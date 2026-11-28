@@ -138,7 +138,7 @@ internal sealed class SetupEngine
         finally { foreach (Process process in processes) process.Dispose(); }
     }
 
-    internal string Install(bool machine, string path, string displayedDefault)
+    internal string Install(bool machine, string path, string displayedDefault, IProgress<int> progress = null)
     {
         if (machine && !CanInstallForAll) throw new InvalidOperationException("This account cannot install for everyone.");
         if (AppIsRunning()) throw new InvalidOperationException("Close all Dexerion windows, then try again.");
@@ -149,9 +149,11 @@ internal sealed class SetupEngine
         if (!SamePath(path, original)) args += " /D=" + path;
         // Elevate here so there is only one install process to wait for and a declined
         // system prompt cannot be confused with an old successful installation.
-        int exit = RunPayload(args, machine && !IsAdministrator(), true);
+        if (progress != null) progress.Report(25);
+        int exit = RunPayload(args, machine && !IsAdministrator(), true, progress);
         if (exit != 0)
             throw new InvalidOperationException("The installation engine returned exit code " + exit.ToString(CultureInfo.InvariantCulture) + ".");
+        if (progress != null) progress.Report(75);
         string installed = Installation(machine);
         if (!SamePath(installed, path))
             throw new InvalidOperationException("Setup could not verify the installation folder.");
@@ -161,12 +163,13 @@ internal sealed class SetupEngine
         string archive = Path.Combine(installed, "resources", "app.asar");
         if (!File.Exists(archive) || !String.Equals(Hash(archive), archiveHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Setup could not verify the installed application. Do not start it until Setup succeeds.");
+        if (progress != null) progress.Report(100);
         return binary;
     }
 
     // The client passes its real executable, never an arbitrary replacement
     // directory. Scope and path must match an existing registered installation.
-    internal string UpdateInstalled(string installedExe, int parent)
+    internal string UpdateInstalled(string installedExe, int parent, IProgress<int> progress = null)
     {
         string directory = Path.GetDirectoryName(Path.GetFullPath(installedExe));
         if (!File.Exists(installedExe) || !SamePath(Path.Combine(directory, executable), installedExe))
@@ -188,7 +191,7 @@ internal sealed class SetupEngine
         catch (ArgumentException) { /* the parent already exited */ }
         // Chromium children can outlive the main process momentarily; never kill them.
         for (int i = 0; i < 50 && AppIsRunning(); i++) System.Threading.Thread.Sleep(100);
-        return Install(machine, directory, directory);
+        return Install(machine, directory, directory, progress);
     }
 
     internal int Forward(string args)
@@ -196,7 +199,7 @@ internal sealed class SetupEngine
         return RunPayload(args, false, false);
     }
 
-    private int RunPayload(string args, bool elevate, bool checkBrowser)
+    private int RunPayload(string args, bool elevate, bool checkBrowser, IProgress<int> progress = null)
     {
         if (!hasPayload) throw new InvalidOperationException("This preview-only executable has no installation payload.");
         var scratch = Path.Combine(Path.GetTempPath(), "Dexerion-Setup-" + Guid.NewGuid().ToString("N"));
@@ -215,6 +218,7 @@ internal sealed class SetupEngine
                     throw new InvalidOperationException("Setup could not verify the installation package.");
                 if (checkBrowser && AppIsRunning())
                     throw new InvalidOperationException("Close all Dexerion windows, then try again.");
+                if (progress != null) progress.Report(50);
                 var info = new ProcessStartInfo(path, args)
                 {
                     UseShellExecute = elevate,

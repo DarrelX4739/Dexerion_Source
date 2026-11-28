@@ -47,7 +47,9 @@ async function readLogo(file) {
   } finally { await handle.close(); }
 }
 
-async function build({ runtime, payload, output, arch = 'x64', logo = path.join(__dirname, '../../../code/code/assets/logo.png') }) {
+const appAssets = path.join(__dirname, '../../../code/code/assets');
+
+async function build({ runtime, payload, output, arch = 'x64', logo = path.join(appAssets, 'logo.png') }) {
   const logoBytes = await readLogo(logo);
   await checkBinary(path.join(runtime, 'dexerion-bin'), arch, false);
   await checkBinary(payload, arch, true);
@@ -73,6 +75,9 @@ async function build({ runtime, payload, output, arch = 'x64', logo = path.join(
       await fs.copyFile(path.join(__dirname, file), path.join(app, file));
     }
     await fs.writeFile(path.join(app, 'logo.png'), logoBytes, { flag: 'wx' });
+    for (const file of ['setup-progress.css', 'dexi-run-left.png']) {
+      await fs.copyFile(path.join(appAssets, file), path.join(app, file), constants.COPYFILE_EXCL);
+    }
     const packedPayload = path.join(stage, 'bundle', 'Dexerion.AppImage');
     await fs.copyFile(payload, packedPayload);
     await fs.chmod(packedPayload, 0o755);

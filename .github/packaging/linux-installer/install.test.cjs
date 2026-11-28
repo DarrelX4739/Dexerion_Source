@@ -47,6 +47,20 @@ test('installs and upgrades within the disposable account and preserves profile'
   assert.equal(await fs.readFile(profile, 'utf8'), 'untouched');
 });
 
+test('reports completed installation stages and does not report success on copy failure', async t => {
+  const config = await fixture(t);
+  const checkpoints = [];
+  const listen = value => checkpoints.push(value);
+  await install({ ...config, onProgress: listen });
+  assert.deepEqual(checkpoints, [25, 50, 75]);
+  checkpoints.length = 0;
+  await install({ ...config, updateOnly: true, onProgress: listen });
+  assert.deepEqual(checkpoints, [25, 50, 75]);
+  checkpoints.length = 0;
+  await assert.rejects(install({ ...config, payload: config.payload + '.missing', onProgress: listen }), { code: 'ENOENT' });
+  assert.deepEqual(checkpoints, [25]);
+});
+
 test('refuses a populated unmanaged destination', async t => {
   const config = await fixture(t);
   await fs.mkdir(config.destination, { recursive: true });

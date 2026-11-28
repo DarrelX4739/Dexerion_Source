@@ -96,7 +96,7 @@ async function publishFile(source, destination, replace) {
   else await fs.link(source, destination); // Atomic no-clobber publication.
 }
 
-async function install({ home, dataHome, destination, payload, logo, updateOnly = false }) {
+async function install({ home, dataHome, destination, payload, logo, updateOnly = false, onProgress = () => {} }) {
   const folder = inside(home, destination).target;
   if (folder === home) throw Error('Choose a dedicated installation folder rather than your home folder.');
   const menuFolder = inside(home, path.join(dataHome, 'applications')).target;
@@ -126,12 +126,14 @@ async function install({ home, dataHome, destination, payload, logo, updateOnly 
   if (updateOnly && !replaceImage) throw Error('This is not an existing Dexerion installation. Run the regular installer.');
   const replaceIcon = upgrading && await managed(icon);
 
+  onProgress(25);
   await safeDirectory(home, folder, true);
   const work = await fs.mkdtemp(path.join(folder, '.dexerion-stage-'));
   const created = [];
   try {
     const stagedImage = path.join(work, imageName), stagedIcon = path.join(work, iconName), stagedMarker = path.join(work, marker);
     await fs.copyFile(payload, stagedImage, constants.COPYFILE_EXCL);
+    onProgress(50);
     await fs.chmod(stagedImage, 0o755);
     await fs.copyFile(logo, stagedIcon, constants.COPYFILE_EXCL);
     if (!upgrading) await fs.writeFile(stagedMarker, owner, { flag: 'wx' });
@@ -150,6 +152,7 @@ async function install({ home, dataHome, destination, payload, logo, updateOnly 
   } finally {
     await fs.rm(work, { recursive: true, force: true });
   }
+  onProgress(75);
   let warning = '';
   let menuStage;
   try {

@@ -156,12 +156,27 @@
       case 'installing': {
         lead(info.updating ? 'Updating Dexerion' : 'Installing Dexerion', info.updating
           ? 'Keep this window open. Your browser will reopen automatically.' : 'Keep this window open until Setup finishes.');
-        const indicator = element('div');
-        indicator.className = 'dots';
-        indicator.setAttribute('role', 'progressbar');
-        indicator.setAttribute('aria-label', info.updating ? 'Updating Dexerion' : 'Installing Dexerion');
-        indicator.append(element('span'), element('span'), element('span'));
-        page.append(indicator);
+        const meter = element('div');
+        meter.className = 'dex-meter';
+        const track = element('div');
+        track.className = 'dex-meter-track';
+        const indicator = element('progress');
+        indicator.className = 'dex-meter-bar';
+        indicator.max = 100;
+        indicator.value = 0;
+        indicator.setAttribute('aria-label', info.updating ? 'Update stages completed' : 'Installation stages completed');
+        const runner = element('span');
+        runner.className = 'dex-meter-runner';
+        runner.setAttribute('aria-hidden', 'true');
+        const sprite = element('span');
+        sprite.className = 'dex-meter-sprite';
+        runner.append(sprite);
+        track.append(indicator, runner);
+        const label = element('span', '0%');
+        label.className = 'dex-meter-label';
+        label.setAttribute('aria-hidden', 'true');
+        meter.append(track, label);
+        page.append(meter);
         $('#heading').focus();
         break;
       }
@@ -264,6 +279,15 @@
       event.preventDefault();
       proceed();
     }
+  });
+
+  window.setup.onProgress(value => {
+    if (current !== 'installing' || ![25, 50, 75, 100].includes(value)) return;
+    const meter = $('.dex-meter');
+    $('.dex-meter-bar').value = value;
+    $('.dex-meter-label').textContent = value + '%';
+    meter.style.setProperty('--dex-fraction', String(value / 100));
+    meter.toggleAttribute('data-complete', value === 100);
   });
 
   window.setup.info().then(async result => {

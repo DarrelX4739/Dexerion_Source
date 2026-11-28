@@ -76,6 +76,7 @@ try {
     $binaryHash = Get-Sha256 $binary
     $xamlHash = Get-Sha256 (Join-Path $packager 'Setup.xaml')
     $logoHash = Get-Sha256 (Join-Path $app 'assets/logo.png')
+    $runnerHash = Get-Sha256 (Join-Path $app 'assets/dexi-run-left.png')
     $infoStream = $assembly.GetManifestResourceStream('Dexerion.PayloadInfo')
     if ($null -eq $infoStream) { throw 'Missing installer metadata resource.' }
     $reader = [IO.StreamReader]::new($infoStream)
@@ -85,7 +86,8 @@ try {
         $stockHash -ne (Get-ResourceSha256 'Dexerion.Nsis') -or
         $payload.Count -ne 8 -or $payload[1] -cne 'Dexerion.exe' -or $payload[2] -cne 'Dexerion' -or
         $payload[3] -ne $binaryHash -or $payload[6] -ne $stockHash -or $payload[7] -ne (Get-Sha256 $asar) -or
-        $xamlHash -ne (Get-ResourceSha256 'Dexerion.SetupXaml') -or $logoHash -ne (Get-ResourceSha256 'Dexerion.BrandLogo')) {
+        $xamlHash -ne (Get-ResourceSha256 'Dexerion.SetupXaml') -or $logoHash -ne (Get-ResourceSha256 'Dexerion.BrandLogo') -or
+        $runnerHash -ne (Get-ResourceSha256 'Dexerion.Runner')) {
         throw 'The installer, embedded stock NSIS, app metadata, UI, or logo did not match the expected bytes.'
     }
 

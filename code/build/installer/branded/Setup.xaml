@@ -220,29 +220,15 @@
       </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="InstallationProgress" TargetType="ProgressBar">
-      <Setter Property="Height" Value="8"/>
-      <Setter Property="Margin" Value="0,24,0,0"/>
+      <Setter Property="Height" Value="6"/>
+      <Setter Property="Background" Value="{DynamicResource Line}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+      <Setter Property="FlowDirection" Value="RightToLeft"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ProgressBar">
-        <StackPanel Orientation="Horizontal">
-          <Ellipse x:Name="DotA" Width="8" Height="8" Fill="{DynamicResource Accent}" Margin="0,0,5,0"/>
-          <Ellipse x:Name="DotB" Width="8" Height="8" Fill="{DynamicResource Accent}" Margin="0,0,5,0"/>
-          <Ellipse x:Name="DotC" Width="8" Height="8" Fill="{DynamicResource Accent}"/>
-        </StackPanel>
-        <ControlTemplate.Triggers>
-          <Trigger Property="IsIndeterminate" Value="True">
-            <Trigger.EnterActions><BeginStoryboard x:Name="Activity">
-              <Storyboard RepeatBehavior="Forever">
-                <DoubleAnimation Storyboard.TargetName="DotA" Storyboard.TargetProperty="Opacity"
-                                 To="0.28" Duration="0:0:0.32" AutoReverse="True"/>
-                <DoubleAnimation Storyboard.TargetName="DotB" Storyboard.TargetProperty="Opacity"
-                                 To="0.28" Duration="0:0:0.32" BeginTime="0:0:0.12" AutoReverse="True"/>
-                <DoubleAnimation Storyboard.TargetName="DotC" Storyboard.TargetProperty="Opacity"
-                                 To="0.28" Duration="0:0:0.32" BeginTime="0:0:0.24" AutoReverse="True"/>
-              </Storyboard>
-            </BeginStoryboard></Trigger.EnterActions>
-            <Trigger.ExitActions><StopStoryboard BeginStoryboardName="Activity"/></Trigger.ExitActions>
-          </Trigger>
-        </ControlTemplate.Triggers>
+        <Grid>
+          <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="3"/>
+          <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="3"/>
+        </Grid>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
   </Window.Resources>

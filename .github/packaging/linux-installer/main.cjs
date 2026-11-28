@@ -92,6 +92,12 @@ async function boot() {
   handle('install', async destination => {
     if (busy || result) return { error: 'Setup is already running or has already finished.' };
     busy = true;
+    const progress = value => {
+      // A closing renderer must not interrupt a filesystem operation.
+      if (window.isDestroyed() || window.webContents.isDestroyed()) return;
+      try { window.webContents.send('setup:progress', value); }
+      catch (error) { console.warn('Setup progress display unavailable:', error.message); }
+    };
     try {
       if (updating) {
         if (!validUpdate || destination !== defaultPath) throw Error('Open the installed Dexerion browser to update it.');
@@ -105,12 +111,16 @@ async function boot() {
       }
       inside(home, destination);
       if (preview) {
-        await delay(smokeTest ? 20 : 800);
+        for (const checkpoint of [25, 50, 75]) {
+          progress(checkpoint);
+          await delay(smokeTest ? 65 : 265);
+        }
         result = { warning: '' };
       } else {
         result = await install({ home, dataHome, destination, payload: path.join(setupRoot, 'Dexerion.AppImage'),
-          logo: path.join(__dirname, 'logo.png'), updateOnly: updating });
+          logo: path.join(__dirname, 'logo.png'), updateOnly: updating, onProgress: progress });
       }
+      progress(100);
       return { warning: result.warning };
     } catch (error) {
       return { error: error.message };

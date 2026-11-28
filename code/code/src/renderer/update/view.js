@@ -15,8 +15,12 @@ action.onState(({ phase, percent }) => {
       el('cancel').textContent = 'Cancel download';
       el('cancel').focus();
     }
-    el('progress').value = percent;
-    el('percent').textContent = percent + '%';
+    const value = Math.round(Math.min(100, Math.max(0, Number(percent) || 0)));
+    const meter = el('meter');
+    el('progress').value = value;
+    meter.style.setProperty('--dex-fraction', String(value / 100));
+    meter.toggleAttribute('data-complete', value === 100);
+    el('percent').textContent = value + '%';
   } else if (phase === 'error') {
     el('heading').textContent = 'Update interrupted';
     el('detail').textContent = 'Your installation hasn’t changed. You can try again in Settings → Auto Update.';

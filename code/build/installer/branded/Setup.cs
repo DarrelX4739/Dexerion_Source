@@ -13,6 +13,7 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 internal static class Setup
 {
@@ -68,6 +69,7 @@ internal sealed class Wizard
     private TextBlock status;
     private ListBox folders;
     private CheckBox launch;
+    private SetupProgress installProgress;
 
     internal Window Window { get { return window; } }
 
@@ -134,7 +136,8 @@ internal sealed class Wizard
                 updateStarted = true;
                 try
                 {
-                    string executable = await Task.Run(() => engine.UpdateInstalled(updateExe, parent));
+                    var progress = CaptureProgress();
+                    string executable = await Task.Run(() => engine.UpdateInstalled(updateExe, parent, progress));
                     Process.Start(new ProcessStartInfo(executable) { UseShellExecute = false,
                         WorkingDirectory = Path.GetDirectoryName(executable) });
                     stage = Stage.Ready;
@@ -206,6 +209,7 @@ internal sealed class Wizard
     {
         stage = next;
         pages.Children.Clear();
+        installProgress = null;
         scroller.ScrollToTop();
         pages.Margin = new Thickness(0, next == Stage.Welcome ? 86 : next == Stage.Installing || next == Stage.Ready ? 41 : 0, 10, 0);
         primary.Tag = next == Stage.Ready ? "finish" : next == Stage.Error ? "back" : null;
@@ -232,9 +236,8 @@ internal sealed class Wizard
             case Stage.Installing:
                 Lead(updateExe == null ? "Installing Dexerion" : "Updating Dexerion", updateExe == null ?
                     "Keep this window open until Setup finishes." : "Keep this window open. Your browser will reopen automatically.");
-                var indicator = new ProgressBar { Style = (Style)window.FindResource("InstallationProgress"), IsIndeterminate = true };
-                AutomationProperties.SetName(indicator, "Installing Dexerion");
-                pages.Children.Add(indicator);
+                installProgress = new SetupProgress(window, updateExe != null);
+                pages.Children.Add(installProgress);
                 break;
             case Stage.Ready:
                 Lead(preview ? "Preview complete" : "Dexerion is installed",
@@ -247,6 +250,16 @@ internal sealed class Wizard
             case Stage.Error:
                 break;
         }
+    }
+
+    private IProgress<int> CaptureProgress()
+    {
+        var active = installProgress;
+        return new Progress<int>(value =>
+        {
+            if (active != null && stage == Stage.Installing && ReferenceEquals(active, installProgress))
+                active.SetValue(value);
+        });
     }
 
     private Button SmallButton(string label, string icon)
@@ -484,13 +497,102 @@ internal sealed class Wizard
         Show(Stage.Installing);
         try
         {
-            if (preview) await Task.Delay(650);
-            else installedExe = await Task.Run(() => engine.Install(allUsers, target, shownDefault));
+            var progress = CaptureProgress();
+            if (preview)
+            {
+                foreach (int checkpoint in new[] { 25, 50, 75 })
+                {
+                    progress.Report(checkpoint);
+                    await Task.Delay(216);
+                }
+                progress.Report(100);
+            }
+            else installedExe = await Task.Run(() => engine.Install(allUsers, target, shownDefault, progress));
             Show(Stage.Ready);
         }
         catch (Exception exception)
         {
             ShowInstalledError(exception.Message);
         }
+    }
+}
+
+
+internal sealed class SetupProgress : Grid
+{
+    private const double SpriteSize = 48;
+    private readonly Canvas lane = new Canvas();
+    private readonly Image runner = new Image { Width = SpriteSize, Height = SpriteSize, IsHitTestVisible = false };
+    private readonly ProgressBar bar;
+    private readonly TextBlock label;
+    private readonly BitmapSource[] frames = new BitmapSource[7];
+    private readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Background);
+    private int value, frame;
+
+    internal SetupProgress(Window window, bool updating)
+    {
+        Margin = new Thickness(0, 16, 0, 0);
+        Height = 56;
+        ColumnDefinitions.Add(new ColumnDefinition());
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(49) });
+        var track = new Grid();
+        Children.Add(track);
+        bar = new ProgressBar { Maximum = 100, VerticalAlignment = VerticalAlignment.Bottom,
+            Style = (Style)window.FindResource("InstallationProgress") };
+        AutomationProperties.SetName(bar, updating ? "Update stages completed" : "Installation stages completed");
+        if (SystemParameters.HighContrast)
+        {
+            bar.Background = SystemColors.WindowTextBrush;
+            bar.Foreground = SystemColors.HighlightBrush;
+        }
+        track.Children.Add(bar);
+        track.Children.Add(lane);
+        lane.IsHitTestVisible = false;
+        lane.ClipToBounds = true;
+        lane.Children.Add(runner);
+        Canvas.SetBottom(runner, 5);
+        RenderOptions.SetBitmapScalingMode(runner, BitmapScalingMode.NearestNeighbor);
+
+        label = new TextBlock { Text = "0%", FontSize = 13, FontWeight = FontWeights.SemiBold,
+            TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(12, 0, 0, -4) };
+        SetColumn(label, 1);
+        Children.Add(label);
+
+        using (var stream = typeof(SetupProgress).Assembly.GetManifestResourceStream("Dexerion.Runner"))
+        {
+            var atlas = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            for (int i = 0; i < frames.Length; i++)
+            {
+                var pose = new CroppedBitmap(atlas, new Int32Rect(i * 48, 0, 48, 48));
+                pose.Freeze();
+                frames[i] = pose;
+            }
+        }
+        runner.Source = frames[0];
+        lane.SizeChanged += delegate { PlaceRunner(); };
+        timer.Interval = TimeSpan.FromMilliseconds(100);
+        timer.Tick += delegate
+        {
+            if (!SystemParameters.ClientAreaAnimation || value == 100) { timer.Stop(); return; }
+            frame = (frame + 1) % frames.Length;
+            runner.Source = frames[frame];
+        };
+        Loaded += delegate { if (SystemParameters.ClientAreaAnimation && value < 100) timer.Start(); };
+        Unloaded += delegate { timer.Stop(); };
+    }
+
+    internal void SetValue(int percent)
+    {
+        value = Math.Max(value, Math.Min(100, percent));
+        bar.Value = value;
+        label.Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+        PlaceRunner();
+        if (value == 100) timer.Stop();
+    }
+
+    private void PlaceRunner()
+    {
+        Canvas.SetLeft(runner, Math.Max(0, lane.ActualWidth - SpriteSize) * (100 - value) / 100.0);
     }
 }
