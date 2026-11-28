@@ -10,6 +10,8 @@ on:
       - code/build/e2e/synthetic-pdf.cjs
       - code/build/scripts/test-ai-pdf-attachment.cjs
       - code/code/src/main/ai-pdf-attachment.js
+      - code/code/src/main/secret-storage.js
+      - code/build/scripts/test-linux-keyring.sh
       - code/build/package.json
       - code/build/package-lock.json
       - code/build/electron-builder.json
@@ -77,12 +79,18 @@ jobs:
           $env:DEX_REFRESHED_PACKED_EXE = Join-Path $env:RUNNER_TEMP 'dexerion-refreshed-smoke/win-unpacked/Dexerion.exe'
           npm run test:e2e -- e2e/refreshed-packaged-boot.spec.js e2e/pdf-first-chat.spec.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install the Linux test-only OS secret store
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
       - name: Exercise the real unpacked product on Linux
         if: runner.os == 'Linux'
         shell: bash
         run: |
           DEX_REFRESHED_PACKED_EXE="$RUNNER_TEMP/dexerion-refreshed-smoke/linux-unpacked/dexerion" \
-            xvfb-run -a -s '-screen 0 1280x900x24' npm run test:e2e -- e2e/refreshed-packaged-boot.spec.js e2e/pdf-first-chat.spec.js
+            xvfb-run -a -s '-screen 0 1280x900x24' bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/refreshed-packaged-boot.spec.js e2e/pdf-first-chat.spec.js
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

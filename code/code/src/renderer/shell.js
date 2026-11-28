@@ -1130,7 +1130,9 @@ window.dexerion.on('dex:login-prompt', ({ host, username }) => {
 $('#loginbar-save').onclick = async () => {
   $('#loginbar').hidden = true;
   reportChrome();
-  await window.dexerion.invoke('dex:login-save', true).catch(() => {});
+  await window.dexerion.invoke('dex:login-save', true).catch(() => {
+    alert('Password not saved. Check your system keychain and try again.');
+  });
 };
 $('#loginbar-x').onclick = () => {
   $('#loginbar').hidden = true;

@@ -1,6 +1,7 @@
 // JSON-file profile store. Own data dir via app.getPath('userData').
 // Persists: settings, bookmarks, history, downloads, tabs/session, extensions.
-const { app } = require('electron');
+const { app, safeStorage } = require('electron');
+const secretStorage = require('./secret-storage');
 const fs = require('fs');
 const path = require('path');
 const adaptivePower = require('./adaptive-power');
@@ -144,7 +145,6 @@ class ProfileStore {
         history: this.data.history,
         topSites: this.data.topSites,
         closedTabs: this.data.closedTabs,
-        logins: [],
         chats: [],
       });
     }
@@ -167,11 +167,25 @@ class ProfileStore {
     for (const k of Object.keys(data)) {
       try {
         const p = path.join(d, k === 'topSites' ? 'topsites.json' : k === 'closedTabs' ? 'closed-tabs.json' : k + '.json');
-        if (fs.existsSync(p)) data[k] = readJson(p);
+        if (k === 'logins') {
+          // Migrate on opening the account. Leave locked/damaged stores alone
+          // and retry on an explicit password operation (not a history write).
+          data.logins = null;
+          data.logins = secretStorage.loadLogins(safeStorage, p);
+        } else if (fs.existsSync(p)) data[k] = readJson(p);
       } catch {}
     }
     if (!data.bookmarks.roots) data.bookmarks = this.blankAccountData().bookmarks;
     return data;
+  }
+
+  loginRows(id, data) {
+    if (data.logins === null) data.logins = secretStorage.loadLogins(safeStorage, path.join(this.accountDir(id), 'logins.json'));
+    return data.logins;
+  }
+
+  saveLogins(id, rows) {
+    secretStorage.saveLogins(safeStorage, path.join(this.accountDir(id), 'logins.json'), rows);
   }
 
   // Returns true when every account file was written, false when any write
@@ -182,7 +196,7 @@ class ProfileStore {
     try {
       const d = this.accountDir(id);
       fs.mkdirSync(d, { recursive: true });
-      const names = { bookmarks: 'bookmarks.json', history: 'history.json', topSites: 'topsites.json', closedTabs: 'closed-tabs.json', logins: 'logins.json', chats: 'chats.json', memory: 'memory.json', tasks: 'tasks.json', missions: 'missions.json', projects: 'projects.json' };
+      const names = { bookmarks: 'bookmarks.json', history: 'history.json', topSites: 'topsites.json', closedTabs: 'closed-tabs.json', chats: 'chats.json', memory: 'memory.json', tasks: 'tasks.json', missions: 'missions.json', projects: 'projects.json' };
       for (const k of Object.keys(names)) {
         writeJsonAtomic(path.join(d, names[k]), data[k] ?? this.blankAccountData()[k]);
       }

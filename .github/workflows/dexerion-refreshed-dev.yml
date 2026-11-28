@@ -42,20 +42,26 @@ jobs:
           node scripts/test-scout-mapping.js
           node --test scripts/test-updater.cjs scripts/test-text-size.cjs
           shopt -s nullglob
-          focused=(scripts/test-search-*cache.cjs scripts/test-chat-wire-image-budget.cjs scripts/test-provider-reasoning-cap.cjs scripts/test-provider-sse-scanning.cjs scripts/test-provider-control-channel.cjs scripts/test-files-search-offset.cjs scripts/test-lucide-shell.cjs  scripts/test-agent-deadline-lifecycle.cjs scripts/test-bookmark-membership.cjs scripts/test-scout-scoring-parity.cjs scripts/test-artifact-menu-focus.cjs scripts/test-first-chat-draft.cjs scripts/test-extension-compat.cjs scripts/test-draft-sleep.cjs)
+          focused=(scripts/test-search-*cache.cjs scripts/test-chat-wire-image-budget.cjs scripts/test-provider-reasoning-cap.cjs scripts/test-provider-sse-scanning.cjs scripts/test-provider-control-channel.cjs scripts/test-files-search-offset.cjs scripts/test-lucide-shell.cjs  scripts/test-agent-deadline-lifecycle.cjs scripts/test-bookmark-membership.cjs scripts/test-scout-scoring-parity.cjs scripts/test-artifact-menu-focus.cjs scripts/test-first-chat-draft.cjs scripts/test-extension-compat.cjs scripts/test-draft-sleep.cjs scripts/test-site-permissions.cjs scripts/test-secret-storage.cjs)
           if (( ${#focused[@]} )); then node --test "${focused[@]}"; fi
+      - name: Install the Linux test-only OS secret store
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
       - name: Exercise real segmented AI streaming on Windows
         if: runner.os == 'Windows'
         run: npm run test:e2e -- e2e/segmented-provider-stream.spec.js e2e/files-search-offset.spec.js e2e/image-stream-validation.spec.js
       - name: Exercise real segmented AI streaming on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:e2e -- e2e/segmented-provider-stream.spec.js e2e/files-search-offset.spec.js e2e/image-stream-validation.spec.js
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/segmented-provider-stream.spec.js e2e/files-search-offset.spec.js e2e/image-stream-validation.spec.js
       - name: Exercise installed MV3 management and popup on Windows
         if: runner.os == 'Windows'
         run: npm run test:e2e -- e2e/extension-compat.spec.js
       - name: Exercise installed MV3 management and popup on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:e2e -- e2e/extension-compat.spec.js
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/extension-compat.spec.js
       - name: Verify exact displayed shell icons on Windows
         if: runner.os == 'Windows'
         env:
@@ -65,7 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         env:
           DEX_LUCIDE_DIAGNOSTIC_EXPECT: subset
-        run: xvfb-run -a npm run test:e2e -- e2e/lucide-shell.spec.js
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/lucide-shell.spec.js
       - name: Verify real planned-step cleanup on Windows
         if: runner.os == 'Windows'
         env:
@@ -82,7 +88,7 @@ jobs:
         run: npm run test:e2e -- e2e/boot.spec.js e2e/sidebar.spec.js e2e/search.spec.js e2e/site-offline-assets.spec.js
       - name: Exercise actual desktop and AI search on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:e2e -- e2e/boot.spec.js e2e/sidebar.spec.js e2e/search.spec.js e2e/site-offline-assets.spec.js
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/boot.spec.js e2e/sidebar.spec.js e2e/search.spec.js e2e/site-offline-assets.spec.js
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

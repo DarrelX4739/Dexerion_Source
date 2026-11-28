@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/dexerion-snip-preview-retention.yml'
       - 'code/code/src/renderer/snip.html'
+      - 'code/code/src/main/browser.js'
+      - 'code/code/src/main/site-permissions.js'
       - 'code/build/e2e/snip-preview-retention.spec.js'
       - 'code/build/scripts/test-snip-preview-retention.cjs'
 permissions:

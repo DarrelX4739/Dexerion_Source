@@ -7,6 +7,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { SEARCH_ENGINES } = require('./profile');
 const { BRAND } = require('./branding');
+const { installSitePermissions } = require('./site-permissions');
+const { pathToFileURL } = require('node:url');
 // ---------- B3: lazy main-process AI/module stack ----------
 // Boot only needs the browsing core. The AI/report/agent stack below is
 // required on first use instead of at load: every accessor hands back the
@@ -523,6 +525,33 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
 
   const ses = sessionModule.session.defaultSession;
 
+  const snipPage = pathToFileURL(path.join(__dirname, '../renderer/snip.html')).href;
+  function protectBrowsingSession(session) {
+    installSitePermissions(session, {
+      currentWindow(wc) {
+        for (const st of windows.values()) {
+          if (st.tabs.get(st.active)?.view?.webContents === wc && !st.win.isDestroyed()) return st.win;
+        }
+        for (const pop of popupWindows) if (!pop.isDestroyed() && pop.webContents === wc) return pop;
+        return null;
+      },
+      isSnip(wc, requestedUrl) {
+        if (requestedUrl !== snipPage || wc.getURL() !== snipPage) return false;
+        for (const rec of snipState.values()) if (rec.view.webContents === wc) return true;
+        return false;
+      },
+      async ask(win, from, action) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'question', title: 'Site permission', message: from + ' wants to ' + action + '.',
+          detail: 'This choice expires when you reload, leave, or close this page.',
+          buttons: ['Deny', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
+        });
+        return response === 1;
+      },
+    });
+  }
+  protectBrowsingSession(ses);
+
   // ---------- accounts ----------
   // Each Dexerion account gets its own Chromium session (persist partition),
   // so web logins (Gmail, Teams, …) and saved credentials stay isolated —
@@ -563,6 +592,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         const ua = cleanUaString(s.getUserAgent() || app.userAgentFallback || '');
         if (ua) { s.setUserAgent(ua); try { app.userAgentFallback = ua; } catch {} }
       } catch {}
+      protectBrowsingSession(s);
       accountSessions.set(id, s);
       // A fresh partition has no dexerion:// handler of its own; without this
       // every internal page in this account is an unknown scheme to Chromium,
@@ -1140,7 +1170,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       webPreferences: {
         partition: st.accountId === 'default' ? undefined : 'persist:dexacc-' + st.accountId,
         preload: path.join(__dirname, '../../preload.js'),
-        contextIsolation: true, nodeIntegration: false, sandbox: false,
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
         // Video fullscreen in this tab must never resize the window behind our
         // back — the built-in behaviour fullscreened the window and failed to
         // restore it (borderless, no taskbar) until force-closed. The
@@ -1220,7 +1250,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       webPreferences: {
         partition: accountId === 'default' ? undefined : 'persist:dexacc-' + accountId,
         preload: path.join(__dirname, '../../preload.js'),
-        contextIsolation: true, nodeIntegration: false, sandbox: false,
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
         // Same rule as tabs: a video fullscreen in a popup must never resize
         // the window behind our back (see enterHtmlFullscreen).
         disableHtmlFullscreenWindowResize: true,
@@ -2828,29 +2858,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
 
   // ---------- password manager ----------
-  // Credentials are stored per account, encrypted at rest with safeStorage
-  // (OS keychain) where available. Pages can only ever receive logins for
-  // their own origin — the main process enforces the match.
-  function encryptSecret(plain) {
-    try {
-      if (safeStorage.isEncryptionAvailable()) {
-        return { enc: true, data: safeStorage.encryptString(String(plain)).toString('base64') };
-      }
-    } catch {}
-    return { enc: false, data: Buffer.from(String(plain)).toString('base64') };
-  }
-  function decryptSecret(rec) {
-    try {
-      if (rec && rec.enc) return safeStorage.decryptString(Buffer.from(rec.data, 'base64'));
-      if (rec) return Buffer.from(rec.data, 'base64').toString('utf8');
-    } catch {}
-    return '';
-  }
+  const secretStorage = require('./secret-storage');
+  const encryptSecret = plain => secretStorage.seal(safeStorage, plain);
+  const decryptSecret = rec => secretStorage.open(safeStorage, rec);
   function senderOrigin(e) {
     try { return new URL(e.sender.getURL()).origin; } catch { return ''; }
   }
   function loginsFor(accountId, origin) {
-    return accData(accountId).logins
+    return profile.loginRows(accountId, accData(accountId))
       .filter(l => l.origin === origin)
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }
@@ -5612,13 +5627,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!k.st) throw new Error('denied');
     const so = senderOrigin(e);
     if (!so || so !== origin) throw new Error('denied'); // own origin only
-    return loginsFor(k.st.accountId, origin).map(l => ({ username: l.username, password: decryptSecret(l.secret) }));
+    // Autofill runs on document mutations. A locked store is not an IPC
+    // error to log on every mutation; no metadata or secrets leave main.
+    if (!secretStorage.secureBackend(safeStorage)) return [];
+    try { return loginsFor(k.st.accountId, origin).map(l => ({ username: l.username, password: decryptSecret(l.secret) })); }
+    catch { return []; }
   });
   ipcMain.handle('dex:login-capture', (e, { origin, username, password } = {}) => {
     const k = chromeSender(e);
     if (!k.st || k.shell || k.internal) return false; // real web tab pages only
     const so = senderOrigin(e);
-    if (!so || so !== origin || !password) return false;
+    if (!so || so !== origin || !password || !secretStorage.secureBackend(safeStorage)) return false;
     pendingLogins.set(k.st.id, { origin, username: String(username || '').slice(0, 200), password: String(password).slice(0, 2000) });
     try {
       const u = new URL(origin);
@@ -5632,20 +5651,23 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     pendingLogins.delete(st.id);
     if (!save || !p) return false;
     const A = accData(st.accountId);
-    const i = A.logins.findIndex(l => l.origin === p.origin && l.username === p.username);
+    const rows = profile.loginRows(st.accountId, A).slice();
+    const i = rows.findIndex(l => l.origin === p.origin && l.username === p.username);
     const rec = { origin: p.origin, username: p.username, secret: encryptSecret(p.password), updatedAt: Date.now() };
-    if (i >= 0) A.logins[i] = rec; else A.logins.push(rec);
-    saveAcc(st.accountId);
+    if (i >= 0) rows[i] = rec; else rows.push(rec);
+    profile.saveLogins(st.accountId, rows);
+    A.logins = rows;
     return true;
   });
   ipcMain.handle('dex:logins', (e) => {
-    const { A } = Aof(e);
-    return A.logins.map(l => ({ origin: l.origin, username: l.username, updatedAt: l.updatedAt }));
+    const { st, A } = Aof(e);
+    return profile.loginRows(st.accountId, A).map(l => ({ origin: l.origin, username: l.username, updatedAt: l.updatedAt }));
   });
   ipcMain.handle('dex:login-delete', (e, { origin, username } = {}) => {
     const { st, A } = Aof(e);
-    A.logins = A.logins.filter(l => !(l.origin === origin && l.username === username));
-    saveAcc(st.accountId);
+    const rows = profile.loginRows(st.accountId, A).filter(l => !(l.origin === origin && l.username === username));
+    profile.saveLogins(st.accountId, rows);
+    A.logins = rows;
     return true;
   });
 

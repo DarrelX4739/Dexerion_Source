@@ -8,6 +8,7 @@ const { createRequire } = require('node:module');
 const { performance } = require('node:perf_hooks');
 const { test } = require('node:test');
 
+const fixtureStorage = require('./synthetic-keyring.cjs').syntheticKeyring();
 const file = path.resolve(__dirname, '../../code/src/main/ai.js');
 const source = fs.readFileSync(file, 'utf8');
 const requireAi = createRequire(file);
@@ -18,7 +19,7 @@ function fixtures(code, { onSerialize, chat } = {}) {
   const hook = '  function buildWireMessages(';
   assert.ok(code.includes(hook));
   const localRequire = name => {
-    if (name === 'electron') return { safeStorage: { isEncryptionAvailable: () => false } };
+    if (name === 'electron') return { safeStorage: fixtureStorage };
     if (name === './ai-providers' && chat) return { ...realProviders, chat };
     return requireAi(name);
   };
