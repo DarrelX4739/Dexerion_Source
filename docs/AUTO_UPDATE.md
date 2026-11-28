@@ -1,0 +1,95 @@
+# Auto Update
+
+**Supported:** Windows x64 registered per-user and all-users installs, and Linux
+x64 installations created by Dexerion's branded AppImage installer (including
+custom locations in the user's home). This is not an updater for arbitrary
+portable executables, distro-managed packages, developer builds, or macOS.
+
+## Browser behavior
+On the first restored window, an enrolled browser checks one small metadata file
+after the UI is ready. There is no persistent polling service. Disable startup
+checks under **Settings → Auto Update**, or choose **Check for updates** manually.
+An update must be newer, correctly signed, unexpired, and suitable for the
+platform. Choosing **Not now** downloads nothing. **Update now** opens download
+progress, with cancel available before the browser exits. After verifying the
+entire installer, Dexerion requests a normal quit so tabs can protect unsaved
+work. The external branded Setup waits for the old browser, updates the existing
+installation in place and opens the verified new browser. Machine-wide Windows
+installations can require a normal UAC approval. No updater removes user profiles.
+
+An unsigned/unconfigured build shows that the channel is unavailable. Offline
+startup is quiet; manual failures are shown in Settings. A download or signature
+failure does not launch an installer. If the native installation fails, read the
+wizard's message before restarting. A user can reinstall a known-good authentic
+installer into the original location without erasing the profile.
+
+## One-time release preparation (owner/release administrator)
+1. On a trusted signing machine, generate a dedicated Ed25519 keypair. The public
+   part is PEM SubjectPublicKeyInfo (`BEGIN PUBLIC KEY`). The private part is PEM
+   PKCS#8 (`BEGIN PRIVATE KEY`). Do not paste private keys into chat, upload them
+   as workflow artifacts, or commit them to this repository.
+2. Set repository **Actions variable** `DEX_UPDATE_PUBLIC_KEY` to the public PEM.
+   Configure the protected **dexerion-stable-updates** environment to allow only
+   the protected `main` branch; restrict release administrators and select
+   required reviewers according to release policy. Set **environment secret**
+   `DEX_UPDATE_SIGNING_KEY` to the matching private PEM. Do not override the
+   build public key with an environment variable of the same name.
+3. Review the workflow, protect changes to release code and required checks, and
+   allow the publication job `contents:write` in the canonical repository. Other
+   jobs have read permissions; they never receive the private key. A configured
+   production key is not required for branch or protocol testing.
+4. After separate review and an authorized merge, main builds stamp the public
+   key, commit SHA and monotonic Actions sequence inside each `app.asar`. The
+   first stable signing-enabled release must be installed **once manually** by
+   legacy users. Already-installed old versions have no updater to receive a
+   notification. Manually reinstalling an unsigned branch rehearsal does not
+   enroll a user. Never publish a trial release merely to test this feature.
+
+## What gets published
+A push builds and smoke-tests a Windows and Linux pair, for every newly pushed
+first-parent commit (Actions matrix limit: 256). Only the latest main tip
+is published; intermediate pushed commits remain downloadable as run artifacts.
+The protected publisher waits for both OS checks, revalidates same-run source
+provenance and file hashes, and signs metadata with expiration bounded at 90 days.
+Assets in a uniquely named stable release:
+* `Dexerion-Setup-Branded.exe`
+* `Dexerion-Setup-Linux-x64.run`
+* `dexerion-update.json` (Ed25519 envelope over exact signed bytes)
+
+The client constructs its own canonical GitHub Release URL, checks permitted
+HTTPS redirects, signed size and SHA-256, and rejects stale, replayed older,
+wrong-platform and malformed candidates. The update signature is **not**
+Windows Authenticode: SmartScreen policy still applies. The stable channel is
+the canonical repository's latest stable release. Do not mark unrelated,
+legacy or unsigned releases as “latest”. Do not delete installer assets that
+are referenced by active signatures.
+
+A failed upload leaves an unpublished draft; inspect the same-run artifacts,
+fix the cause and rerun. Never promote an incomplete draft manually. Publishing
+checks the current main tip again immediately before promotion. Build number is
+`workflow run number × 256 + zero-based commit index`, not the display SemVer;
+preserve the workflow identity/run-number sequence across future migrations.
+Re-running the same build doesn't force reinstall. If no newer main commit
+ships for 90 days, manual checks report an unavailable/expired feed, not a false
+“up to date”. To reestablish service, publish a tested, signed, newer main build.
+Changing or losing an embedded key is a trust migration: use a properly
+authenticated transition signed with the old trust root or manually install a
+new trusted build. Never silently trust a key supplied by a download server.
+
+## Rehearsal and validation
+* `node --test code/build/scripts/test-updater.cjs .github/packaging/linux-installer/install.test.cjs .github/packaging/linux-launcher.test.cjs`
+  checks ephemeral-key signing, rollback prevention, tampering, download bounds,
+  error cleanup, consent/defer, opt-out, graceful handoff and install preservation.
+* With `code/build` dependencies and its Playwright Chromium installed, run
+  `node code/build/scripts/test-updater-ui.cjs --output /tmp/dexerion-update-qa`.
+  Optionally supply `--browser /path/to/chromium`. The renderer transport is a
+  deterministic fixture and never calls release infrastructure.
+* The Windows and Linux workflow jobs additionally build their native package,
+  validate embedded payload/application bytes and run actual branded upgrade
+  and relaunch checks with disposable fixtures. The Windows smoke runs only
+  inside Actions; no verification step operates on an owner's computer.
+* A `dev-T` push or manual run never signs with a production key, publishes or
+  replaces a release, or contacts installed browsers. Before production rollout,
+  supplement CI with a staging rehearsal on both OSes using separate throwaway
+  credentials/builds; verify actual startup consent, download, quit/relaunch and
+  preservation of a populated disposable profile before promoting.

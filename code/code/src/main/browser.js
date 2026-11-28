@@ -251,7 +251,7 @@ function resolvePopupSize(m, bounds) {
   return { ...b, width: s.width, height: s.height, x: b.x + b.width - s.width };
 }
 
-function createBrowser({ profile, extensions, permissions, sessionModule, ai }) {
+function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater }) {
   const S = profile.data;
   // Dexerion is vertical-tabs only: migrate any stored horizontal preference
   // once, then never consult the setting again.
@@ -3404,7 +3404,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // The welcome goes to the FIRST window and only once its shell is up —
     // by then the restored tabs exist, so "a lone newtab becomes the welcome"
     // sees the real tab list instead of racing the deferred creation.
-    const welcome = () => { if (!opts.noWelcome) maybeOpenWelcome(); };
+    const welcome = id => {
+      if (!opts.noWelcome) maybeOpenWelcome();
+      const win = windows.get(id)?.win;
+      if (win && typeof opts.onFirstReady === 'function') opts.onFirstReady(win);
+    };
     const wins = S.settings.restoreSession ? S.tabs.windows : [];
     const valid = (wins || []).filter(w => w.tabs && w.tabs.length);
     if (!valid.length) {
@@ -5151,6 +5155,35 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
 
   // settings
   ipcMain.handle('dex:settings', (e) => { needChrome(e); return { ...S.settings, engines: SEARCH_ENGINES }; });
+  // Update commands are only reachable from the top-level Settings document.
+  // No IPC input may control the feed, release, executable, or command line.
+  function requireUpdateSettings(e) {
+    const { st, tab } = needChrome(e);
+    const wc = st.tabs.get(tab)?.view?.webContents;
+    if (wc !== e.sender || !e.senderFrame || e.senderFrame !== wc.mainFrame ||
+        !/^dexerion:\/\/settings\/?(?:[?#].*)?$/.test(e.senderFrame.url)) throw Error('denied');
+    return st;
+  }
+  ipcMain.handle('dex:update-status', e => {
+    requireUpdateSettings(e);
+    return updater?.status() || { supported: false };
+  });
+  ipcMain.handle('dex:update-check', e => {
+    const { win } = requireUpdateSettings(e);
+    return updater?.checkAndOffer(win, true) || { state: 'unsupported' };
+  });
+  ipcMain.handle('dex:update-preference', (e, enabled) => {
+    requireUpdateSettings(e);
+    if (typeof enabled !== 'boolean') throw Error('Invalid update preference');
+    const old = S.settings.autoUpdate;
+    S.settings.autoUpdate = enabled;
+    if (!profile.saveNow()) {
+      S.settings.autoUpdate = old;
+      throw Error('Could not save your update preference.');
+    }
+    return enabled;
+  });
+
   // inspector (Chromium DevTools in Dexerion's own frame)
   ipcMain.handle('dex:inspector-toggle', (e, tabId) => {
     const { st } = needChrome(e);
