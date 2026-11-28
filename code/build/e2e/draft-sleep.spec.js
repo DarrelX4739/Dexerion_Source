@@ -14,7 +14,11 @@ for (const mode of ['idle', 'pressure']) {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       const label = new URL(req.url, 'http://localhost').pathname.slice(1);
       const pages = {
-        typed: '<textarea id="field"></textarea><script>window.trustedInput=false;field.oninput=e=>window.trustedInput=e.isTrusted</script>',
+        typed: '<textarea id="field" maxlength="1"></textarea><script>' +
+          'window.trustedKey=false;window.trustedInput=false;' +
+          'const field=document.querySelector("#field");' +
+          'field.addEventListener("keydown",e=>{if(e.isTrusted&&e.key.toLowerCase()==="x")window.trustedKey=true});' +
+          'field.addEventListener("input",e=>{if(e.isTrusted)window.trustedInput=true});</script>',
         seeded: '<textarea id="field"></textarea><script>field.value="locally seeded"</script>',
         pristine: '<input value="default"><textarea></textarea>',
         nested: '<iframe srcdoc="<textarea>nested</textarea>"></iframe>',
@@ -48,22 +52,44 @@ for (const mode of ['idle', 'pressure']) {
           return t && t.title === 'draft-fixture-' + name && !t.loading;
         }).toBe(true);
         if (name === 'typed') {
-          await app.evaluate(async ({ webContents }, url) => {
+          // sendInputEvent requires the actual owning window to have focus.
+          // Focus can lag a fresh launch (especially the second Windows case).
+          // Retry only while the fixture is empty and affirm BOTH trusted events.
+          await expect.poll(() => app.evaluate(async ({ BrowserWindow, webContents }, url) => {
             const wc = webContents.getAllWebContents().find(w => w.getURL() === url);
+            if (!wc) return 'fixture web contents not found';
+            const window = BrowserWindow.getAllWindows()
+              .find(w => w.contentView.children.some(view => view.webContents?.id === wc.id));
+            if (!window) return 'fixture view not attached to a window';
+            const status = () => wc.executeJavaScript(`(() => {
+              const field = document.querySelector('#field');
+              return { ready: document.readyState === 'complete', focused: document.hasFocus() &&
+                document.activeElement === field, length: field.value.length, value: field.value,
+                trustedKey: globalThis.trustedKey, trustedInput: globalThis.trustedInput };
+            })()`);
+            const check = s => s.value === 'x' && s.trustedKey && s.trustedInput;
+            let s = await status();
+            if (check(s)) return 'trusted key and input observed';
+            if (!s.ready || s.length) return { stage: 'fixture not ready or already typed', ...s };
+            if (window.isMinimized()) window.restore();
+            if (!window.isFocused()) window.focus();
             wc.focus();
             await wc.executeJavaScript("document.querySelector('#field').focus()");
+            s = await status();
+            if (check(s)) return 'trusted key and input observed';
+            if (s.length || !window.isFocused() || !s.focused) return { stage: 'waiting for foreground focus', ...s };
             wc.sendInputEvent({ type:'keyDown', keyCode:'X' });
             wc.sendInputEvent({ type:'char', keyCode:'x' });
             wc.sendInputEvent({ type:'keyUp', keyCode:'X' });
-          }, origin + '/typed');
-          await expect.poll(() => app.evaluate(({ webContents }, url) =>
-            webContents.getAllWebContents().find(w => w.getURL() === url)
-              .executeJavaScript('window.trustedInput && document.querySelector("#field").value === "x"'), origin+'/typed')).toBe(true);
+            s = await status();
+            return check(s) ? 'trusted key and input observed' : { stage: 'waiting for native edit', ...s };
+          }, origin+'/typed'), { timeout: 12000, intervals: [150, 300, 500] }).toBe('trusted key and input observed');
         }
       }
       if (mode === 'pressure') {
         // Simulate an over-budget process report in this disposable app
-        // only. Age is ABOVE the 60s pressure floor but BELOW 5m idle cutoff.
+        // only. 90s is above the 60s pressure floor and below the
+        // 180s stock idle cutoff for this explicit test sweep.
         await app.evaluate(({ app }) => {
           const real = app.getAppMetrics.bind(app);
           app.getAppMetrics = () => real().map(p => ({ ...p, memory: { ...p.memory, workingSetSize: 3 * 1024 * 1024 } }));

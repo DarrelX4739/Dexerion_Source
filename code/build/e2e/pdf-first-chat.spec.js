@@ -8,7 +8,7 @@ const { launchDexerion } = require('./app');
 const { syntheticPdf, PDF_TEXT } = require('./synthetic-pdf.cjs');
 
 async function launchForPdf(aiBase) {
-  if (!process.env.DEX_REFRESHED_PACKED_EXE) return launchDexerion({ aiBase });
+  if (!process.env.DEX_REFRESHED_PACKED_EXE) return launchDexerion({ aiBase, chromiumSandbox: process.env.DEX_PDF_SANDBOX === '1' });
   // Optional exact packaged arm, following refreshed-packaged-boot.spec.js.
   const exe = path.resolve(process.env.DEX_REFRESHED_PACKED_EXE);
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'dex-pdf-attachment-'));
@@ -41,7 +41,10 @@ test('first chat sends the exact extracted text from a real two-page PDF', async
   let launched;
   try {
     launched = await launchForPdf(mock.url);
-    const { win } = launched;
+    const { app, win } = launched;
+    if (process.env.DEX_PDF_SANDBOX === '1') {
+      expect(await app.evaluate(({ app }) => app.commandLine.hasSwitch('no-sandbox'))).toBe(false);
+    }
     await win.evaluate(async () => {
       await window.dexerion.invoke('dex:ai-key-set', 'nvapi-e2e-pdf-attachment');
       await window.dexerion.invoke('dex:ai-open');

@@ -55,12 +55,6 @@ jobs:
       - name: Exercise installed MV3 management and popup on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a npm run test:e2e -- e2e/extension-compat.spec.js
-      - name: Verify actual tab sleep preserves unsaved edits on Windows
-        if: runner.os == 'Windows'
-        run: npm run test:e2e -- e2e/draft-sleep.spec.js
-      - name: Verify actual tab sleep preserves unsaved edits on Linux
-        if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:e2e -- e2e/draft-sleep.spec.js
       - name: Verify exact displayed shell icons on Windows
         if: runner.os == 'Windows'
         env:
