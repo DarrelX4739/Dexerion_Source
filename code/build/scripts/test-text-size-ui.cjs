@@ -60,6 +60,11 @@ async function main(){
      await p.waitForURL(new URL(href,url).href);
      assert.equal(await visibleCards.count(),1);
      assert.equal(await visibleCards.getAttribute('id'),new URL(href,url).searchParams.get('section'));
+     if(new URL(href,url).searchParams.get('section')==='performance'){
+      assert.equal(await p.getByText('Adaptive GPU',{exact:true}).count(),0);
+      assert(await p.getByRole('checkbox',{name:'Memory Saver'}).isVisible());
+      assert(await p.getByRole('combobox',{name:'Memory cap'}).isVisible());
+     }
     }
     await p.goto(url+'#assistant');
     assert.equal(await visibleCards.getAttribute('id'),'assistant');
