@@ -1,10 +1,16 @@
 # Dexerion dev-M task plan
 
-**Status: planned only.** This branch was created to hold the integration plan. Do not start the port, merge code, change sandbox settings, or publish a release until Darrel asks. The base is `dev-T` at `70eed524e6e762874390b0a4397436c3bf4837ac`; its tracked files are inherited, not reimplemented. The `dev-V` head observed when writing this plan was `e5896bfb18cd11da4d175a953ac26a0ff6a95c33`. Pin the latest agreed snapshots again before any work starts.
+**Status: dev-T candidate integrated; no public release.** The original dev-T base was
+`70eed524e6e762874390b0a4397436c3bf4837ac`. The reviewed local dev-T candidate
+`e0d079b95c1cd99bad3cb16834af97aa4c06ab0c` was integrated through `3e08c9d`.
+The source verification and all 16 updater/text-size unit tests passed on that
+integration. Full signed-package verification is still open. No dev-V port,
+sandbox change or release was started in this pass. The recorded dev-V reference
+is `e5896bfb18cd11da4d175a953ac26a0ff6a95c33`; pin the agreed revision before porting.
 
 ## 1. Carry forward dev-T
 
-- [ ] Verify the new branch has the intended dev-T baseline and [design system](DESIGN_SYSTEM.md). Review any changes to dev-T since the branch was cut and explicitly decide which to bring over.
+- [x] Verify the dev-T baseline and [design system](DESIGN_SYSTEM.md). The integration preserves the existing dev-M plan and otherwise matches the reviewed candidate tree, including report editing, Settings navigation, the sidebar divider and the Windows Setup progress correction.
 - [ ] Build and launch the unmodified baseline on Windows and Linux. Record the source revision, a basic feature inventory and screenshots of the actual app. Keep this baseline available for comparison and rollback.
 - [ ] Treat dev-T's design system as the product direction: browser content first, compact chrome, restrained SC Teal, original branding, accessible keyboard controls, and working alternative themes. Learn from Dia, Arc and Zen without copying their layouts.
 
@@ -28,5 +34,17 @@
 - [ ] Keep the browser-wide sandbox upgrade a separate approval and compatibility pass. Before a public release, review sandbox coverage and Chromium updates, and prove sign-in popups, profile isolation and supported extensions still work in the hardened candidate.
 - [ ] Keep installer/UI behavior unchanged unless a specific issue is agreed. Before an approved release, verify the actual downloadable build, profile-safe upgrade, uninstall and rollback; document supported platforms, AI data handling, extension limits, known issues and support contact.
 - [ ] Present the final dev-M revision, checks, known limitations and rollback point. A merge to another branch, tag, publication or deployment requires separate direction.
+
+## 5. Missing public-release gates
+
+- [ ] **Site isolation and permissions.** In the separately approved hardening pass, require renderer sandboxing for ordinary tabs and popups, verify the boundary between websites and privileged browser controls, and add origin-specific, default-deny site permission handling. Check grant, deny, revoke, account isolation, sign-in, extensions and normal browsing on both platforms.
+- [ ] **Protect credentials and AI keys.** Do not write new secrets when the OS cannot provide secure storage. Remove unencrypted fallbacks; handle existing data with a tested, non-destructive migration or explicit re-entry path. Cover Linux with and without a working secret store, plus the Windows path. Make UI claims match the actual storage behavior.
+- [ ] **Sign and rehearse updates.** Verify Authenticode on the final Windows installer and verify the signed update manifest separately. Rehearse a real staged download, consent/cancel, install, restart, interruption/retry and authentic recovery on disposable Windows and Linux profiles. Verify that tabs, bookmarks, settings and user files survive. Follow [the updater runbook](docs/AUTO_UPDATE.md), use separate staging credentials, and keep stable promotion explicitly approved.
+- [ ] **Verify the exact shippable revision.** Get Windows and Linux packaging and smoke checks running for dev-M in CI without stable publication. Test the resulting downloads on clean supported systems, including Linux X11 and Wayland, Windows display scaling, and installer/updater progress and reduced motion. Run source, native UI, report editing/save/reopen, update and profile checks. Record artifact hashes and check Chromium/Electron and shipped dependency security before sign-off.
+- [ ] **Finish user-facing release materials.** Add concise install/update and recovery instructions, platform support, extension and font-size limitations, an explanation of what AI sends to providers, third-party notices, and a private way to report security issues. Keep existing browser UI unless testing finds a release-blocking issue.
+
+## After release
+
+- [ ] Add bookmark HTML import/export with folder preservation and duplicate handling. This is not a launch gate.
 
 **Working rules:** Keep `main`, `dev-T` and `dev-V` unchanged during integration. Update the checklist with evidence as each item is completed. Do not mark an item done just because code was written or a test was queued.
