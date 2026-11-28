@@ -11,6 +11,13 @@ development checks run on dev-M without publishing. Historical experiments and
 unqualified cross-browser benchmarks stay on their source branch. Browser-wide
 sandbox changes and release activity remain out of scope.
 
+## Inactive reference branches
+
+- [UI-DD](https://github.com/DarrelX4739/Dexerion_Source/tree/UI-DD): **Inactive.** Original UI iterations and branded Windows Setup history.
+- [UI-DD-test](https://github.com/DarrelX4739/Dexerion_Source/tree/UI-DD-test): **Inactive.** UI experiments and narrow-window fixes; the fixes worth retaining are already in dev-M.
+
+Keep both branches for reference. Do not merge them wholesale; port only a specific fix if release testing identifies a regression.
+
 ## 1. Carry forward dev-T
 
 - [x] Verify the dev-T baseline and [design system](DESIGN_SYSTEM.md). The integration preserves the existing dev-M plan and otherwise matches the reviewed candidate tree, including report editing, Settings navigation, the sidebar divider and the Windows Setup progress correction.
