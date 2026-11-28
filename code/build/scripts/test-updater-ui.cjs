@@ -22,7 +22,7 @@ async function run() {
         if (u.host !== 'dex.test') return route.abort();
         const name=u.pathname.replace(/^\//, '');
         const file=name==='settings'?path.join(app,'src/renderer/pages/settings.html'):
-          name==='logo.png'?path.join(app,'assets/logo.png'):
+          ['logo.png','setup-progress.css','dexi-run-right.png'].includes(name)?path.join(app,'assets',name):
           name.startsWith('assets/')?path.join(app,name):
           name.startsWith('prompt/')?path.join(app,'src/renderer/update',name.slice(7)):path.join(engine,name);
         if (![app,engine].some(base=>file.startsWith(base+path.sep))) return route.abort();
@@ -48,6 +48,7 @@ async function run() {
         window.setup={
           info:async()=>({updating:true,preview:false,defaultPath:'/example/Dexerion'}),
           install:()=>new Promise(resolve=>{window.completeInstall=resolve;}),
+          onProgress(cb){window.drawSetupProgress=cb;},
           finish:async launch=>{window.events.push(['finish',launch]);return {};},
           close(){},minimize(){}
         };
@@ -75,6 +76,9 @@ async function run() {
       await page.getByRole('heading',{name:'Updating Dexerion'}).waitFor();
       assert.equal(await page.getByRole('button',{name:'Back',exact:true}).isVisible(),false);
       assert.equal(await page.locator('#primary').isVisible(),false);
+      await page.evaluate(()=>drawSetupProgress(50));
+      assert.equal(await page.getByRole('progressbar',{name:'Update stages completed'}).evaluate(el=>el.value),50);
+      assert.equal(await page.locator('.dex-meter-label').textContent(),'50%');
       if(out) await page.screenshot({path:path.join(out,'updating-'+width+'.png')});
       await page.evaluate(()=>completeInstall({warning:''}));
       await page.waitForFunction(()=>events.some(([k,v])=>k==='finish'&&v===true));
