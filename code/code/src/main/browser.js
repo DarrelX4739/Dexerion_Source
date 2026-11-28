@@ -8982,16 +8982,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     try {
       let result;
       if (fileType === 'application/pdf') {
-        // Use pdf.js in main process for server-side extraction
-        const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
-        const pdf = await pdfjsLib.getDocument({ data: Buffer.from(fileData, 'base64') }).promise;
-        let fullText = '';
-        for (let i = 1; i <= pdf.numPages; i++) {
-          const page = await pdf.getPage(i);
-          const textContent = await page.getTextContent();
-          fullText += textContent.items.map(item => item.str).join(' ') + '\n\n';
-        }
-        result = { type: 'pdf', text: fullText, pages: pdf.numPages };
+        const { extractPdfAttachment } = require('./ai-pdf-attachment');
+        result = { type: 'pdf', ...await extractPdfAttachment(e.sender, fileData) };
       } else if (fileType.startsWith('text/') || isCodeFile(fileName)) {
         const text = Buffer.from(fileData, 'base64').toString('utf8');
         result = { type: 'text', text };

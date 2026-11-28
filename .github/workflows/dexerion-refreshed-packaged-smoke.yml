@@ -6,6 +6,10 @@ on:
     paths:
       - .github/workflows/dexerion-refreshed-packaged-smoke.yml
       - code/build/e2e/refreshed-packaged-boot.spec.js
+      - code/build/e2e/pdf-first-chat.spec.js
+      - code/build/e2e/synthetic-pdf.cjs
+      - code/build/scripts/test-ai-pdf-attachment.cjs
+      - code/code/src/main/ai-pdf-attachment.js
       - code/build/package.json
       - code/build/package-lock.json
       - code/build/electron-builder.json
@@ -44,7 +48,7 @@ jobs:
       - name: Install exact packaged app dependencies
         run: npm ci --include=dev
       - name: Verify package budget controls
-        run: node --test scripts/test-packaged-footprint.cjs
+        run: node --test scripts/test-packaged-footprint.cjs scripts/test-ai-pdf-attachment.cjs
       - name: Build an unpacked product only, never sign or publish
         shell: pwsh
         run: |
@@ -71,14 +75,14 @@ jobs:
         shell: pwsh
         run: |
           $env:DEX_REFRESHED_PACKED_EXE = Join-Path $env:RUNNER_TEMP 'dexerion-refreshed-smoke/win-unpacked/Dexerion.exe'
-          npm run test:e2e -- e2e/refreshed-packaged-boot.spec.js
+          npm run test:e2e -- e2e/refreshed-packaged-boot.spec.js e2e/pdf-first-chat.spec.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise the real unpacked product on Linux
         if: runner.os == 'Linux'
         shell: bash
         run: |
           DEX_REFRESHED_PACKED_EXE="$RUNNER_TEMP/dexerion-refreshed-smoke/linux-unpacked/dexerion" \
-            xvfb-run -a -s '-screen 0 1280x900x24' npm run test:e2e -- e2e/refreshed-packaged-boot.spec.js
+            xvfb-run -a -s '-screen 0 1280x900x24' npm run test:e2e -- e2e/refreshed-packaged-boot.spec.js e2e/pdf-first-chat.spec.js
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
