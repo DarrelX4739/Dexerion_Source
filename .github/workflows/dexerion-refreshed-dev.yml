@@ -41,7 +41,7 @@ jobs:
           node scripts/test-polish-unit.js
           node scripts/test-scout-mapping.js
           shopt -s nullglob
-          focused=(scripts/test-search-*cache.cjs scripts/test-chat-wire-image-budget.cjs scripts/test-provider-reasoning-cap.cjs scripts/test-provider-sse-scanning.cjs scripts/test-provider-control-channel.cjs scripts/test-files-search-offset.cjs scripts/test-lucide-shell.cjs  scripts/test-agent-deadline-lifecycle.cjs scripts/test-bookmark-membership.cjs scripts/test-scout-scoring-parity.cjs scripts/test-artifact-menu-focus.cjs scripts/test-first-chat-draft.cjs)
+          focused=(scripts/test-search-*cache.cjs scripts/test-chat-wire-image-budget.cjs scripts/test-provider-reasoning-cap.cjs scripts/test-provider-sse-scanning.cjs scripts/test-provider-control-channel.cjs scripts/test-files-search-offset.cjs scripts/test-lucide-shell.cjs  scripts/test-agent-deadline-lifecycle.cjs scripts/test-bookmark-membership.cjs scripts/test-scout-scoring-parity.cjs scripts/test-artifact-menu-focus.cjs scripts/test-first-chat-draft.cjs scripts/test-extension-compat.cjs)
           if (( ${#focused[@]} )); then node --test "${focused[@]}"; fi
       - name: Exercise real segmented AI streaming on Windows
         if: runner.os == 'Windows'
@@ -49,6 +49,12 @@ jobs:
       - name: Exercise real segmented AI streaming on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a npm run test:e2e -- e2e/segmented-provider-stream.spec.js e2e/files-search-offset.spec.js e2e/image-stream-validation.spec.js
+      - name: Exercise installed MV3 management and popup on Windows
+        if: runner.os == 'Windows'
+        run: npm run test:e2e -- e2e/extension-compat.spec.js
+      - name: Exercise installed MV3 management and popup on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:e2e -- e2e/extension-compat.spec.js
       - name: Verify exact displayed shell icons on Windows
         if: runner.os == 'Windows'
         env:

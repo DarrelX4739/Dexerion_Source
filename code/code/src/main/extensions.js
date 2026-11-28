@@ -1,11 +1,8 @@
 // Extension manager: unpacked loading, enable/disable/reload/remove,
 // Chrome Web Store install (best-effort), persistence.
-// Uses the shared Chromium session's native extension engine
-// (session.loadExtension) — Manifest V3 + supported V2 — so APIs like
-// tabs, storage, runtime, scripting, commands, contextMenus, notifications,
-// cookies, webNavigation, contentScripts, popups, service workers work
-// through Chromium itself, not fakes.
-const { dialog, shell } = require('electron');
+// Each persistent Electron session loads unpacked extensions using the subset
+// of Chrome APIs supported by the embedded runtime (see EXTENSIONS.md).
+const { randomUUID } = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
@@ -31,21 +28,44 @@ function createExtensionManager({ profile, session }) {
   const extDir = path.join(profile.dir, 'Extensions');
   fs.mkdirSync(extDir, { recursive: true });
 
+  // Native loads are asynchronous. Order all lifecycle operations per record,
+  // including account registration, so a pending load cannot revive an
+  // extension after a later Disable/Remove completes. Other extensions do
+  // not wait for this one, and a failed operation does not block recovery.
+  const pending = new WeakMap();
+  function inOrder(rec, operation) {
+    const result = (pending.get(rec) || Promise.resolve()).then(operation);
+    pending.set(rec, result.then(() => {}, () => {}));
+    return result;
+  }
+  async function change(id, operation) {
+    const rec = findRec(id);
+    if (!rec) throw new Error('unknown extension');
+    return inOrder(rec, () => {
+      if (!records().includes(rec)) throw new Error('unknown extension');
+      return operation(rec);
+    });
+  }
   function records() { return profile.data.extensions; }
   function saveSoon() { profile.saveSoon(); }
 
   function normalize(rec) {
     if (!rec.ids) rec.ids = rec.id ? { default: rec.id } : {};
+    // Keep a management handle independent of live runtime IDs. A broken
+    // reload can legitimately remove every live ID; Repair/Remove still need
+    // to address the row, including orphaned records from older profiles.
+    if (!rec.managementId) rec.managementId = rec.id || rec.ids.default ||
+      Object.values(rec.ids)[0] || 'record-' + randomUUID();
     return rec;
   }
   function findRec(id) {
     if (!id) return null;
     return records().map(normalize).find(r =>
-      Object.values(r.ids).includes(id) || r.id === id) || null;
+      r.managementId === id || Object.values(r.ids).includes(id) || r.id === id) || null;
   }
   function displayId(rec) {
     normalize(rec);
-    return rec.ids.default || Object.values(rec.ids)[0] || rec.id || '';
+    return rec.ids.default || Object.values(rec.ids)[0] || rec.managementId;
   }
 
   async function loadInto(key, rec) {
@@ -56,15 +76,28 @@ function createExtensionManager({ profile, session }) {
     if (rec.ids) delete rec.ids[key];
     const ext = await api.loadExtension(rec.path);
     rec.ids[key] = ext.id;
+    if (!rec.managementId) rec.managementId = ext.id;
     return ext;
   }
   async function unloadFrom(key, rec) {
     const api = sessions.get(key);
     const eid = rec.ids && rec.ids[key];
     if (!api || !eid) return;
-    try { await api.removeExtension(eid); } catch {}
-    // Keep rec.ids[key]: Chromium ids are stable per path, and the mapping
-    // is how a disabled extension is re-identified for re-enable/reload.
+    await api.removeExtension(eid);
+    delete rec.ids[key]; // managementId remains available for recovery
+  }
+
+  async function unloadAll(rec) {
+    const errors = [];
+    for (const key of sessions.keys()) {
+      try { await unloadFrom(key, rec); }
+      catch (e) { errors.push('[' + key + '] ' + String(e.message || e)); }
+    }
+    if (errors.length) {
+      rec.loadError = errors.join('; ');
+      saveSoon();
+      throw new Error(rec.loadError);
+    }
   }
 
   function addSession(key, ses) {
@@ -72,10 +105,12 @@ function createExtensionManager({ profile, session }) {
     // Load all enabled extensions into the new session.
     return (async () => {
       for (const rec of records().map(normalize)) {
-        if (rec.enabled === false) continue;
-        if (!rec.path || !fs.existsSync(rec.path)) continue;
-        try { await loadInto(key, rec); delete rec.loadError; }
-        catch (e) { rec.loadError = String(e.message || e); }
+        await inOrder(rec, async () => {
+          if (!records().includes(rec) || rec.enabled === false) return;
+          if (!rec.path || !fs.existsSync(rec.path)) return;
+          try { await loadInto(key, rec); delete rec.loadError; }
+          catch (e) { rec.loadError = String(e.message || e); }
+        });
       }
       saveSoon();
     })();
@@ -157,23 +192,24 @@ function createExtensionManager({ profile, session }) {
 
   async function restore() {
     for (const rec of records().map(normalize)) {
-      if (rec.enabled === false) continue;
-      if (!rec.path || !fs.existsSync(rec.path)) {
-        rec.loadError = 'Extension directory not found: ' + (rec.path || '(none)');
-        continue;
-      }
-      delete rec.loadError;
-      for (const key of sessions.keys()) {
-        try { await loadInto(key, rec); }
-        catch (e) { rec.loadError = `[${key}] ` + String(e.message || e); }
-      }
+      await inOrder(rec, async () => {
+        if (!records().includes(rec) || rec.enabled === false) return;
+        if (!rec.path || !fs.existsSync(rec.path)) {
+          rec.loadError = 'Extension directory not found: ' + (rec.path || '(none)');
+          return;
+        }
+        delete rec.loadError;
+        for (const key of sessions.keys()) {
+          try { await loadInto(key, rec); }
+          catch (e) { rec.loadError = `[${key}] ` + String(e.message || e); }
+        }
+      });
     }
     saveSoon();
   }
 
-  async function setEnabled(id, enabled) {
-    const rec = findRec(id);
-    if (!rec) throw new Error('unknown extension');
+  async function setEnabled(rec, enabled) {
+    const previousEnabled = rec.enabled;
     rec.enabled = enabled;
     delete rec.loadError;
     try {
@@ -184,17 +220,26 @@ function createExtensionManager({ profile, session }) {
         }
         if (!Object.keys(rec.ids).length && rec.loadError) throw new Error(rec.loadError);
       } else {
-        for (const key of sessions.keys()) await unloadFrom(key, rec);
+        await unloadAll(rec);
       }
-    } catch (e) { rec.loadError = String(e.message || e); if (enabled) throw e; }
+    } catch (e) {
+      rec.enabled = previousEnabled;
+      rec.loadError = String(e.message || e);
+      saveSoon();
+      throw e;
+    }
     saveSoon();
     return rec;
   }
 
-  async function reload(id) {
-    const rec = findRec(id);
-    if (!rec) throw new Error('unknown extension');
-    for (const key of sessions.keys()) await unloadFrom(key, rec);
+  async function reload(rec) {
+    if (rec.enabled === false) {
+      // Reload in developer mode may refresh the browser-owned files, but
+      // it is not consent to run a disabled extension in any account.
+      syncUnpacked(rec);
+      return rec;
+    }
+    await unloadAll(rec);
     // Developer mode: pull the latest code from the original folder first.
     syncUnpacked(rec);
     delete rec.loadError;
@@ -202,17 +247,15 @@ function createExtensionManager({ profile, session }) {
       try { await loadInto(key, rec); }
       catch (e) { rec.loadError = `[${key}] ` + String(e.message || e); }
     }
-    if (!Object.keys(rec.ids || {}).length && rec.loadError) throw new Error(rec.loadError);
     saveSoon();
+    if (!Object.keys(rec.ids || {}).length && rec.loadError) throw new Error(rec.loadError);
     return rec;
   }
 
-  async function remove(id) {
-    const rec = findRec(id);
-    if (!rec) throw new Error('unknown extension');
+  async function remove(rec) {
+    await unloadAll(rec);
     const i = records().indexOf(rec);
     if (i >= 0) records().splice(i, 1);
-    for (const key of sessions.keys()) await unloadFrom(key, rec);
     // Only delete Dexerion-owned copies (pre-in-place-loading records);
     // a developer's own folder is never touched.
     if (rec.unpacked && rec.path && rec.path.startsWith(extDir)) {
@@ -341,7 +384,12 @@ function createExtensionManager({ profile, session }) {
     return rec;
   }
 
-  return { loadUnpacked, restore, setEnabled, reload, remove, records, parseStoreId, installFromWebStoreUrl, installFromCrxOrZip, addSession, displayId, findRec };
+  return {
+    loadUnpacked, restore, records, parseStoreId, installFromWebStoreUrl,
+    installFromCrxOrZip, addSession, displayId, findRec,
+    setEnabled: (id, enabled) => change(id, rec => setEnabled(rec, enabled)),
+    reload: id => change(id, reload), remove: id => change(id, remove),
+  };
 }
 
 function sanitize(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'ext'; }
