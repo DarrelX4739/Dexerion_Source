@@ -365,24 +365,51 @@ test('boots with shared tokens and streams a mock NIM reply', async ({}, testInf
     // Design above exercises keyboard selection. Use real pointer events for
     // Undo, with a separate turn after opening so focus-driven scroll can fire.
     const more = card.getByRole('button', { name: 'More actions' });
-    await more.click();
-    await expect(more).toHaveAttribute('aria-expanded', 'true');
-    await expect(card.getByRole('menuitem').first()).toBeFocused();
-    await win.keyboard.press('Escape');
-    await expect(more).toBeFocused();
-    await expect(more).toHaveAttribute('aria-expanded', 'false');
-    await more.click();
-    const undo = card.getByRole('menuitem', { name: 'Undo edit', exact: true });
-    await expect(undo).toBeInViewport();
-    // Click where the user sees the item. Locator.click() can intentionally
-    // scroll the thread as part of its preparation; a real user does not.
-    const point = await undo.evaluate(el => {
-      const r = el.getBoundingClientRect();
-      const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
-    });
-    expect(point, 'Undo must be reachable by pointer in the open menu').not.toBeNull();
-    await win.mouse.click(point.x, point.y);
+    try {
+      await more.click();
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
+      await expect(card.getByRole('menuitem').first()).toBeFocused();
+      await win.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      await more.click();
+      const undo = card.getByRole('menuitem', { name: 'Undo edit', exact: true });
+      await expect(undo).toBeInViewport();
+      // Click where the user sees the item. Locator.click() can intentionally
+      // scroll the thread as part of its preparation; a real user does not.
+      const point = await undo.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      });
+      expect(point, 'Undo must be reachable by pointer in the open menu').not.toBeNull();
+      await win.mouse.click(point.x, point.y);
+    } catch (error) {
+      const geometry = await card.evaluate(el => {
+        const menu = el.querySelector('[role="menu"]');
+        const trigger = el.querySelector('[aria-haspopup="menu"]');
+        const thread = el.closest('#ai-messages');
+        const message = el.closest('.ai-message');
+        const items = [...(menu?.querySelectorAll('[role="menuitem"]') || [])].map(item => {
+          const r = item.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return { action: item.textContent, rect: r.toJSON(), hit: hit?.className || hit?.tagName };
+        });
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          thread: { scrollTop: thread?.scrollTop, rect: thread?.getBoundingClientRect().toJSON() },
+          trigger: { expanded: trigger?.getAttribute('aria-expanded'), rect: trigger?.getBoundingClientRect().toJSON() },
+          menu: { hidden: menu?.hidden, nativeOpen: menu?.matches(':popover-open'), rect: menu?.getBoundingClientRect().toJSON(), items },
+          message: message && { rect: message.getBoundingClientRect().toJSON(), animation: getComputedStyle(message).animation },
+        };
+      }).catch(() => null);
+      await testInfo.attach('report-menu-pointer-geometry', {
+        body: JSON.stringify(geometry, null, 2), contentType: 'application/json',
+      });
+      await win.screenshot({ timeout: 3000 }).then(body =>
+        testInfo.attach('report-menu-pointer', { body, contentType: 'image/png' })).catch(() => {});
+      throw error;
+    }
     await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText(
       'The Moon dominates the tide.', { timeout: 15000 });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide.');

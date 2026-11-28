@@ -3063,6 +3063,10 @@
     const menu = node(doc, 'div', 'dxa-menu');
     menu.hidden = true;
     menu.setAttribute('role', 'menu');
+    // Paint above the animated message and its clipping ancestors, without
+    // moving the menu in the DOM or changing its existing dismissal behavior.
+    const useTopLayer = typeof menu.showPopover === 'function' && typeof menu.hidePopover === 'function';
+    if (useTopLayer) menu.setAttribute('popover', 'manual');
     const menuItem = (label, title, run) => {
       const b = node(doc, 'button', 'dxa-menu-item', label);
       b.type = 'button';
@@ -3240,6 +3244,7 @@
       closeMenu();
     }
     function closeMenu() {
+      if (useTopLayer && menu.matches(':popover-open')) menu.hidePopover();
       menu.hidden = true;
       moreBtn.setAttribute('aria-expanded', 'false');
       openedAtScrollTop = null;
@@ -3250,11 +3255,12 @@
     }
     function onDocClick(ev) {
       const t = ev.target;
-      if (t && typeof t.closest === 'function' && t.closest('.dxa-more')) return;
+      if (menu.isConnected && t && typeof t.closest === 'function' && t.closest('.dxa-more')) return;
       closeMenu();
     }
     function onKey(ev) {
       if (!ev) return;
+      if (!menu.isConnected) { closeMenu(); return; }
       if (ev.key === 'Escape') {
         closeMenu();
         try { moreBtn.focus(); } catch { /* focus is best effort */ }
@@ -3291,8 +3297,9 @@
     moreBtn.onclick = () => {
       const next = menu.hidden;
       closeMenu();
-      if (!next) return;
+      if (!next || !menu.isConnected) return;
       menu.hidden = false;
+      if (useTopLayer) menu.showPopover();
       moreBtn.setAttribute('aria-expanded', 'true');
       placeMenu();
       // Click-away and Escape close it; capture phase so a card click cannot
