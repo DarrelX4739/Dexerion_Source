@@ -1,0 +1,168 @@
+name: Mock branch staged updates
+
+on:
+  push:
+    branches: [mock]
+    paths:
+      - '.github/workflows/dexerion-mock-updates.yml'
+      - '.github/rehearsal/**'
+
+permissions:
+  contents: read
+
+# No downloads of an unpublished candidate, production secrets/environments,
+# release writes, or output uploads. Installers and signing material stay on
+# the ephemeral hosted runners. Only the already public v1.0.0 is fetched.
+env:
+  OLDER: d2ca1daf0468e542db269bf4bb5e41ded34e6098
+  NEWER: 2ba13741dd42df9fe0719f8a2789b4344d84cc15
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  windows:
+    name: Windows x64 legacy and staged upgrade
+    if: github.ref == 'refs/heads/mock'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: rehearsal
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.OLDER }}
+          path: a
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.NEWER }}
+          path: b
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: b/code/build/package-lock.json
+      - name: Build enrolled Windows versions with a single disposable update key
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'dex-rehearsal'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          node rehearsal/.github/rehearsal/exercise-update.cjs keygen (Join-Path $root 'keys')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not make fixture keys.' }
+          $env:DEX_PUBLIC_KEY = Get-Content -Raw (Join-Path $root 'keys/test-public.pem')
+          $pairs = @(@{Slot='a'; Source=$env:OLDER; Index=0}, @{Slot='b'; Source=$env:NEWER; Index=1})
+          foreach ($pair in $pairs) {
+            $app = Join-Path $env:GITHUB_WORKSPACE $pair.Slot
+            $env:DEX_SOURCE_SHA = $pair.Source
+            $env:DEX_MATRIX_INDEX = $pair.Index.ToString()
+            Push-Location -LiteralPath $app
+            try {
+              node .github/updates/release.cjs stamp code/code/update-build-info.json
+              if ($LASTEXITCODE -ne 0) { throw 'Could not stamp fixture identity.' }
+            } finally { Pop-Location }
+            Push-Location -LiteralPath (Join-Path $app 'code/build')
+            try {
+              npm ci --include=dev
+              if ($LASTEXITCODE -ne 0) { throw 'Could not install locked dependencies.' }
+            } finally { Pop-Location }
+            $script = Join-Path $app 'code/build/installer/branded/ci-build.ps1'
+            $out = Join-Path $root $pair.Slot
+            & $script -SourceDirectory $app -SourceCommit $pair.Source -ToolingCommit $pair.Source -OutputDirectory $out
+            Copy-Item -LiteralPath (Join-Path $app 'code/code/update-build-info.json') -Destination (Join-Path $out 'update-build-info.json')
+          }
+          Remove-Item Env:\DEX_PUBLIC_KEY
+      - name: Rehearse real legacy install, signed isolated update, recovery and uninstall
+        shell: pwsh
+        run: |
+          & ./rehearsal/.github/rehearsal/windows.ps1 -Root (Join-Path $env:RUNNER_TEMP 'dex-rehearsal')
+
+  linux:
+    name: Linux x64 staged upgrade
+    if: github.ref == 'refs/heads/mock'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: rehearsal
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.OLDER }}
+          path: a
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.NEWER }}
+          path: b
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: b/code/build/package-lock.json
+      - name: Install isolated Linux desktop dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth openbox xdotool
+          unshare --user --map-root-user --pid --fork true
+      - name: Build enrolled Linux versions with a single disposable update key
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dex-rehearsal"
+          mkdir -m 700 "$root"
+          node rehearsal/.github/rehearsal/exercise-update.cjs keygen "$root/keys"
+          export DEX_PUBLIC_KEY="$(cat "$root/keys/test-public.pem")"
+          for slot in a b; do
+            if [[ "$slot" == a ]]; then export DEX_SOURCE_SHA="$OLDER" DEX_MATRIX_INDEX=0
+            else export DEX_SOURCE_SHA="$NEWER" DEX_MATRIX_INDEX=1; fi
+            app="$GITHUB_WORKSPACE/$slot"
+            out="$root/$slot"
+            mkdir "$out"
+            (cd "$app" && node .github/updates/release.cjs stamp code/code/update-build-info.json)
+            cp "$app/code/code/update-build-info.json" "$out/update-build-info.json"
+            (
+              cd "$app/code/build"
+              npm ci --include=dev
+              node <<'NODE'
+              const path = require('node:path');
+              const fs = require('node:fs');
+              const config = require('./electron-builder.json');
+              config.directories = { ...config.directories, output: 'dist' };
+              config.extraMetadata = { ...config.extraMetadata, author: 'Dexerion',
+                homepage: 'https://github.com/' + process.env.GITHUB_REPOSITORY };
+              config.linux = {
+                target: ['AppImage'],
+                artifactName: 'Dexerion-${version}-${arch}.${ext}',
+                icon: '../code/assets/logo.png',
+                category: 'Network',
+                executableName: 'dexerion',
+                desktop: { entry: { StartupWMClass: 'Dexerion' } },
+              };
+              config.afterPack = path.resolve('../../.github/packaging/after-pack.cjs');
+              fs.writeFileSync('electron-builder.ci.json', JSON.stringify(config, null, 2));
+          NODE
+              npx --no-install electron-builder --linux AppImage --x64 --config electron-builder.ci.json --publish never
+              if [[ -f ../code/update-build-info.json ]]; then
+                node -e "const {extractFile}=require('@electron/asar'),fs=require('node:fs'); if (!extractFile('dist/linux-unpacked/resources/app.asar','update-build-info.json').equals(fs.readFileSync('../code/update-build-info.json'))) throw Error('Packaged update identity mismatch');"
+              fi
+            )
+            shopt -s nullglob
+            images=( "$app"/code/build/dist/*.AppImage )
+            [[ ${#images[@]} -eq 1 ]]
+            setup="$out/Dexerion-Setup-Linux-x64.run"
+            node "$app/.github/packaging/linux-installer/build.cjs" \
+              --runtime "$app/code/build/dist/linux-unpacked" --payload "${images[0]}" \
+              --logo "$app/code/code/assets/logo.png" --output "$setup"
+            chmod +x "$setup"
+            "$setup" --verify
+            mv "${images[0]}" "$out/browser.AppImage"
+          done
+      - name: Rehearse clean install, signed isolated update, recovery and uninstall
+        shell: bash
+        run: |
+          xvfb-run -a -s '-screen 0 1280x900x24' bash rehearsal/.github/rehearsal/linux.sh "$RUNNER_TEMP/dex-rehearsal"
