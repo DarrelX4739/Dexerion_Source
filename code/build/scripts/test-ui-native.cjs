@@ -163,6 +163,7 @@ function installIpc(){
  handle('dex:update-status',()=>({supported:true,build:'0.0.0-fixture'}));
  handle('dex:default-status',()=>({supported:false}));
  handle('dex:ai-status',r=>({provider:'nim',hasKey:r.hasDemoReport,models:[],allModels:r.hasDemoReport?['fixture-only']:[],providers:[],model:r.hasDemoReport?'fixture-only':''}));
+ handle('dex:report-overlay-open',()=>true);
  handle('dex:ai-chat-open',(_r,id)=>id==='qa-report-chat'?syntheticChat():null);
  handle('dex:ai-artifact-look',(_r,req)=>({ok:true,artifact:{...syntheticChat().messages[1].artifact,...req.look}}));
  handle('dex:logins',()=>[]);
@@ -545,6 +546,10 @@ async function targeted(){
   await waitFor(()=>calls.some(c=>c.name==='dex:ai-artifact-look'&&c.args[0]?.look?.paper==='blue'),'paper selection did not call existing report look IPC');
   assert.equal(await js(preview,`document.querySelector('.report-palette summary').getAttribute('aria-label')`),'Paper colour: blue');
   note('Report sidebar opens actual existing artifact Design menu; keyboard Blue changes the sample and sends unchanged report-look IPC.');
+  await click(preview,'#ai-report-back');
+  await until(preview,'.dxa-report-edit-btn');
+  await click(preview,'.dxa-report-edit-btn');
+  await waitFor(()=>calls.some(c=>c.name==='dex:report-overlay-open'&&c.args[0]?.edit===true&&c.args[0]?.chatId==='qa-report-chat'),'Report Edit did not open the formatted preview');
  }
  logCase(preview,'report-sidebar',{title:await js(preview,`document.querySelector('#ai-report-title').textContent`)});
  close(preview);

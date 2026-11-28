@@ -1781,6 +1781,11 @@
     body.dataset.font = artifact.font || ((theme === 'editorial' || theme === 'magazine' || theme === 'academic' || theme === 'notebook') ? 'editorial' : 'neutral');
   }
 
+  function reportEditTarget(el, group, index, field, rich) {
+    el.dataset.reportEdit = [group, index, field, rich ? 'rich' : 'plain'].join(':');
+    return el;
+  }
+
   function renderReport(doc, artifact, opts) {
     // Numbered references turn in-text [n] markers into links across the whole
     // report body (summary, blocks, actions) in one place.
@@ -1788,9 +1793,9 @@
     opts = citations.length ? Object.assign({}, opts, { citations }) : opts;
     const body = node(doc, 'div', 'dxa-report');
     applyReportLook(doc, body, artifact);
-    if (artifact.kicker) body.appendChild(node(doc, 'p', 'dxa-kicker', artifact.kicker));
-    if (artifact.subtitle) body.appendChild(node(doc, 'p', 'dxa-subtitle', artifact.subtitle));
-    if (artifact.summary) body.appendChild(markdown(doc, artifact.summary, opts));
+    if (artifact.kicker) body.appendChild(reportEditTarget(node(doc, 'p', 'dxa-kicker', artifact.kicker), 'report', 0, 'kicker', false));
+    if (artifact.subtitle) body.appendChild(reportEditTarget(node(doc, 'p', 'dxa-subtitle', artifact.subtitle), 'report', 0, 'subtitle', false));
+    if (artifact.summary) body.appendChild(reportEditTarget(markdown(doc, artifact.summary, opts), 'report', 0, 'summary', true));
     const blocks = Array.isArray(artifact.blocks) ? artifact.blocks : [];
     if (blocks.length) {
       let sec = null;
@@ -1819,7 +1824,10 @@
         const hook = EDIT_HOOKS[block.type];
         const target = hook ? (hook(el) || el) : el;
         target.dataset.blockIndex = String(index);
-        if (hook) target.dataset.dxaField = 'text';
+        if (hook) {
+          target.dataset.dxaField = 'text';
+          reportEditTarget(target, 'blocks', index, 'text', ['paragraph', 'callout'].includes(block.type));
+        }
         sec.appendChild(el);
       });
       // A leading level-3 heading can leave the first section empty; trim it.
@@ -1827,10 +1835,10 @@
         if (!section.childNodes.length) section.remove();
       }
     } else {
-      for (const section of artifact.sections || []) {
+      for (const [index, section] of (artifact.sections || []).entries()) {
         const sec = node(doc, 'section', 'dxa-section');
-        if (section.heading) sec.appendChild(node(doc, 'h3', 'dxa-h', section.heading));
-        if (section.body) sec.appendChild(markdown(doc, section.body, opts));
+        if (section.heading) sec.appendChild(reportEditTarget(node(doc, 'h3', 'dxa-h', section.heading), 'sections', index, 'heading', false));
+        if (section.body) sec.appendChild(reportEditTarget(markdown(doc, section.body, opts), 'sections', index, 'body', true));
         if (section.table) sec.appendChild(renderTable(doc, section.table));
         if (section.chart) sec.appendChild(renderChart(doc, section.chart));
         if (sec.childNodes.length) body.appendChild(sec);
@@ -3124,10 +3132,10 @@
     if (canEditReport) {
       editBtn = node(doc, 'button', 'dxa-btn dxa-btn-quiet dxa-edit-btn dxa-report-edit-btn', 'Edit');
       editBtn.type = 'button';
-      editBtn.title = 'Edit the report text: click a heading or paragraph, Enter saves, Escape cancels';
+      editBtn.title = 'Open the formatted report to edit directly';
       editBtn.setAttribute('aria-label', 'Edit report text directly');
       editBtn.setAttribute('aria-pressed', 'false');
-      editBtn.onclick = () => toggleReportEdit();
+      editBtn.onclick = () => typeof options.onEditReport === 'function' ? options.onEditReport(artifact) : toggleReportEdit();
       actions.appendChild(editBtn);
     }
 

@@ -234,6 +234,18 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
 /* Print/export polish: a clean single-column article with no viewer chrome.
    Interactive blocks print fully expanded and cards/tables never split. */
 @page{size:A4;margin:16mm 14mm;background:#fff}
+/* A quiet, contextual toolbar; the document itself keeps its report design. */
+#reportEditTools{display:flex;align-items:center;gap:7px;flex-wrap:wrap;width:100%}
+#reportEditTools[hidden],.bar.report-edit-mode>:not(#reportEditTools){display:none}
+#reportEditTools .edit-label{font-weight:650;color:var(--pfg);margin-inline-end:3px}
+#reportEditTools .edit-format{display:flex;gap:3px}
+#reportEditTools .edit-format button{min-width:30px}
+#reportEditTools .edit-format button[aria-pressed=true]{background:var(--phover);box-shadow:inset 0 -2px var(--accent)}
+#reportEditTools [data-format=italic]{font-style:italic}
+#reportEditTools button:disabled{opacity:.55}
+#reportEditMessage{font-size:11px;color:var(--pmuted);flex:1 1 130px}
+#wrap.report-is-editing [contenteditable]:not([contenteditable=false]){cursor:text;border-radius:2px;outline:1px dashed var(--pborder-2);outline-offset:3px}
+#wrap.report-is-editing [contenteditable]:focus{outline:2px solid var(--accent)}
 @media print{
   html,body{color-scheme:light!important;background:#fff!important;color:#111!important}
   .bar,.panel,.overlay,.top-btn,.copy-status,.hint,
@@ -274,6 +286,17 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   <label for="font">Font</label>
   <select id="font" aria-label="Font"></select>
   <button type="button" class="btn primary" id="btnToc" title="Table of contents">Contents</button>
+  <button type="button" class="btn" id="btnEditReport">Edit</button>
+  <div id="reportEditTools" hidden>
+    <span class="edit-label">Editing report</span>
+    <div class="edit-format" role="group" aria-label="Format selected text">
+      <button type="button" class="btn" aria-label="Bold" aria-pressed="false" data-format="bold"><b>B</b></button>
+      <button type="button" class="btn" aria-label="Italic" aria-pressed="false" data-format="italic">I</button>
+    </div>
+    <span id="reportEditMessage" role="status">Type directly on the report.</span>
+    <button type="button" class="btn" id="cancelReportEdit">Cancel</button>
+    <button type="button" class="btn primary" id="saveReportEdit">Save changes</button>
+  </div>
   <button type="button" class="btn" id="btnSearch" title="Search in report">Search</button>
   <button type="button" class="btn" id="btnAnnotations" title="Annotations">Notes</button>
   <button type="button" class="btn" id="btnCopy" title="Copy report HTML to clipboard">Copy</button>
@@ -345,6 +368,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/ai-markdown.js"></script>
 <script src="dexerion://assets/ai-artifacts.js"></script>
+<script src="dexerion://assets/report-editor.js"></script>
 <script>
 (async () => {
   const wrap = document.getElementById('wrap');
@@ -354,6 +378,33 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   let chatId = params.get('chat') || '';
   let index = parseInt(params.get('i'), 10);
   let message = null;
+  const editButton = document.getElementById('btnEditReport');
+  const editor = window.DexReportEditor.make({
+    root: wrap, toolbar: document.getElementById('reportEditTools'),
+    save: document.getElementById('saveReportEdit'), cancel: document.getElementById('cancelReportEdit'),
+    format: document.querySelectorAll('#reportEditTools [data-format]'),
+    status(text) {
+      if (editor.active) document.getElementById('reportEditMessage').textContent = text;
+      else showCopyStatus(text);
+    },
+    async write(changes) {
+      const result = await window.dexerion.invoke('dex:ai-report-edit', { chatId, index, changes });
+      if (result?.ok && result.artifact) {
+        message.artifact = result.artifact;
+        document.title = (result.artifact.title || 'Report') + ' — Dexerion';
+      }
+      return result;
+    },
+    rerender: () => render(),
+    controls(on) {
+      bar.classList.toggle('report-edit-mode', on);
+      if (on) {
+        closeAll(false);
+        document.getElementById('reportEditMessage').textContent = 'Type directly on the report.';
+      } else editButton.focus({preventScroll:true});
+    },
+  });
+  editButton.addEventListener('click', () => editor.start(message?.artifact));
 
   // ---------- feature state ----------
   // One panel at a time behaves as a dialog: it is focus-trapped, Escape
@@ -1034,6 +1085,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
       const h1 = document.createElement('h1');
       h1.className = 'dxa-report-title';
       h1.textContent = String(art.title);
+      h1.dataset.reportEdit = 'report:0:title:plain';
       body.insertBefore(h1, body.firstChild);
     }
     paintControls();
@@ -1041,7 +1093,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     buildToc(message.artifact);
     // Notes re-resolve against the fresh DOM and repaint (the cascade moves
     // highlights when text shifted; orphaned notes stay listed).
-    repaintAnnotations();
+    if (!editor.active) repaintAnnotations();
     // The design bar belongs to the viewer: restyling happens right here.
     bar.hidden = false;
   }
@@ -1257,7 +1309,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   // Single-letter shortcuts are deliberately input-safe: a field owns its own
   // keys, modifier chords belong to the shell, and a panel owns Escape/Tab.
   document.addEventListener('keydown', (ev) => {
-    if (!ev || ev.defaultPrevented) return;
+    if (!ev || ev.defaultPrevented || editor.active) return;
     const t = ev.target;
     if (t && t.closest && t.closest('input, textarea, select, [contenteditable]')) return;
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -1376,7 +1428,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
       });
     });
     document.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'Escape') return;
+      if (ev.key !== 'Escape' || editor.active) return;
       if (activePanel) { closeAll(); return; }
       // Escape first leaves fullscreen, then closes the preview.
       window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'report' })
@@ -1422,6 +1474,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     }
     document.title = (found.artifact.title || 'Report') + ' — Dexerion';
     render();
+    if (params.get('edit') === '1') editor.start(message.artifact);
     // Deep link (?b=N): land on that section and flash it. One short delay so
     // the freshly rendered document has layout to scroll against.
     try {

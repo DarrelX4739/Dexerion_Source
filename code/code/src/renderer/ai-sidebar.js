@@ -823,6 +823,7 @@
         // back here; the model gets the list, not a vague complaint.
         onFixIssues: (issues) => fixSiteIssues(extra.index, issues),
         onOpen: (artifact) => openReportTab(artifact, extra.index),
+        onEditReport: (artifact) => openReportTab(artifact, extra.index, true),
         onDesign: (artifact) => openReport(artifact, extra.index),
         // The card's notes chip (V18): the same overlay, notes panel ready.
         onOpenNotes: () => {
@@ -3893,16 +3894,17 @@ function sanitizeInput(text) {
   // current tab — the chat stays readable beside it, and the viewer carries
   // its own × (plus an "Open in tab" escape hatch). If the overlay cannot
   // open, fall back to the full page in a tab so a report is never stuck.
-  function openReportTab(artifact, index) {
+  function openReportTab(artifact, index, edit = false) {
     if (!artifact || artifact.kind !== 'report') return;
     const chatId = activeChat ? activeChat.id : '';
     const idx = Number.isInteger(index) ? index : -1;
-    window.dexerion.invoke('dex:report-overlay-open', { chatId, index: idx })
+    window.dexerion.invoke('dex:report-overlay-open', { chatId, index: idx, edit })
       .then((ok) => { if (ok === false) throw new Error('overlay unavailable'); })
       .catch(() => {
         const query = [];
         if (chatId) query.push('chat=' + encodeURIComponent(chatId));
         if (idx >= 0) query.push('i=' + idx);
+        if (edit) query.push('edit=1');
         const url = 'dexerion://report' + (query.length ? '?' + query.join('&') : '');
         window.dexerion.invoke('dex:new-tab', url, false).catch(() => {});
       });

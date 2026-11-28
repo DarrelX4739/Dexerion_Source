@@ -1914,6 +1914,7 @@ function validateReportQuality(artifact) {
 }
 
 module.exports = {
+  sectionsFromBlocks,
   KINDS,
   LIMITS,
   normalizeAnnotation,

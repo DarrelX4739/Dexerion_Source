@@ -1900,7 +1900,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     rec.priorBounds = null;
   }
 
-  function openReportOverlay(st, chatId, index, panel) {
+  function openReportOverlay(st, chatId, index, panel, edit = false) {
     // The overlay needs the chrome back: video fullscreen hands the window
     // over first, so the preview can never open inside a fullscreen window.
     if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
@@ -1908,6 +1908,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (chatId) query.push('chat=' + encodeURIComponent(chatId));
     if (Number.isInteger(index) && index >= 0) query.push('i=' + String(index));
     if (panel) query.push('panel=' + encodeURIComponent(panel));
+    if (edit) query.push('edit=1');
     query.push('overlay=1');
     const url = 'dexerion://report?' + query.join('&');
     const cur = reportOverlayState.get(st.id);
@@ -3536,7 +3537,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // only the three real panel names ride through.
     const panel = ['notes', 'toc', 'search'].includes(String(payload && payload.panel || ''))
       ? String(payload.panel) : '';
-    return openReportOverlay(st, chatId, Number.isInteger(raw) ? raw : -1, panel);
+    return openReportOverlay(st, chatId, Number.isInteger(raw) ? raw : -1, panel, payload?.edit === true);
   });
   ipcMain.handle('dex:report-overlay-close', (e) => {
     const { st } = needChrome(e);
