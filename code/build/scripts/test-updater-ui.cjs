@@ -53,6 +53,12 @@ async function run() {
         };
       });
       await page.goto('https://dex.test/settings');
+      // dev-M opens one Settings section at a time; exercise the real route.
+      const sections=page.locator('.settings-index details');
+      if (!(await sections.evaluate(el=>el.open))) await sections.locator('summary').click();
+      await page.getByRole('link',{name:'Auto Update',exact:true}).click();
+      await page.waitForURL(url=>url.searchParams.get('section')==='auto-update');
+      assert.equal(await page.locator('#auto-update').isVisible(),true);
       const check=page.getByRole('button',{name:'Check for updates'});
       const enabled=page.getByRole('checkbox',{name:'Check for updates on startup'});
       await check.waitFor();
