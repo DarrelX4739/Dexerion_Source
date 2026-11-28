@@ -8,3 +8,9 @@ button{background:transparent;color:#eee;border:0;border-radius:4px;min-height:3
 button:hover{background:#282828}.primary{background:#1f6f6b;color:white}.primary:hover{background:#267c77}.primary span{padding-left:12px}
 button:focus-visible{outline:2px solid #a6ceca;outline-offset:2px}
 .sr{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+
+/* Keep the download meter and Cancel button in the fixed-height dialog.
+   Reduce only the content's vertical padding; don't clip or shrink controls. */
+@media (max-height: 340px) {
+  main { padding-block: 16px; }
+}
