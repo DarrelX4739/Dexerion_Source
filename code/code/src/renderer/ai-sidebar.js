@@ -3969,7 +3969,14 @@ function sanitizeInput(text) {
     const swatches = $('#ai-report-papers');
     if (swatches) {
       for (const dot of swatches.querySelectorAll('.ai-paper-dot')) {
-        dot.classList.toggle('sel', dot.dataset.paper === (art.paper || 'paper'));
+        const selected=dot.dataset.paper === (art.paper || 'paper');
+        dot.classList.toggle('sel',selected);dot.setAttribute('aria-pressed',String(selected));
+        if(selected){
+          const palette=swatches.closest('details'), sample=palette?.querySelector('.paper-sample'), name=palette?.querySelector('.paper-name');
+          if(sample)sample.dataset.paper=dot.dataset.paper;
+          if(name)name.textContent=dot.dataset.paper.charAt(0).toUpperCase()+dot.dataset.paper.slice(1);
+          palette?.querySelector('summary')?.setAttribute('aria-label','Paper colour: '+dot.dataset.paper);
+        }
       }
     }
     const body = $('#ai-report-body');
