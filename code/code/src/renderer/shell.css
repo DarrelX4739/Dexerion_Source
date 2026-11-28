@@ -2668,11 +2668,12 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 .timer-options{flex:none;min-width:0}
 .timer-options summary{padding-inline:3px}
 .rt-btns button{display:flex;align-items:center;justify-content:center}
+.rt-btns svg{flex:none;width:15px;height:15px}
 .transport-pause,[data-running="true"] .transport-play{display:none}
 [data-running="true"] .transport-pause{display:block}
 :root:not([data-skin]) body.vertical #tabstrip.rail-open:not(.show-tasks) #rail-timer{flex:0 0 auto;min-height:88px;max-height:46%;padding:12px 7px 7px;gap:7px;border-top:1px solid var(--hair2);scroll-padding-block:6px}
 :root:not([data-skin]) #rail-timer .rt-btns{gap:2px}
-:root:not([data-skin]) #rail-timer .rt-btns button{height:28px;border:0;background:transparent;border-radius:4px;color:var(--fg2)}
+:root:not([data-skin]) #rail-timer .rt-btns button{height:28px;padding:0;min-width:24px;border:0;background:transparent;border-radius:4px;color:var(--fg2)}
 :root:not([data-skin]) #rail-timer .rt-btns button:hover{background:var(--hover);color:var(--fg)}
 :root:not([data-skin]) #rail-timer #rt-toggle{flex:1.5;background:var(--accent);color:var(--accent-ink)}
 :root:not([data-skin]) .rt-bar{height:2px;flex:none;border-radius:0;background:var(--hair2)}
@@ -2729,3 +2730,13 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
  :root:not([data-skin]) #toolbar button[data-nav]{width:27px;min-width:27px}
  :root:not([data-skin]) body.vertical #tabstrip.rail-open{width:clamp(168px,32vw,190px);min-width:clamp(168px,32vw,190px)}
 }
+
+/* Keep each report dial with its own label even in a narrow auxiliary pane.
+   Expanding paper colours reflows the tools; it does not cover the document. */
+#ai-sidebar #ai-report-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:6px 10px;max-height:43%;overflow-y:auto}
+#ai-report-tools .report-tool{display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:3px}
+#ai-report-tools .report-tool .ai-label{color:var(--fg2);line-height:1.25}
+#ai-sidebar #ai-report-tools .report-palette>summary{background:var(--field);border:1px solid var(--hair2);min-height:28px}
+#ai-report-sheet .ai-panel-head h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ai-report-sheet .ai-panel-head .ai-icon-btn{width:27px;height:28px;min-width:27px;flex:none;padding:0;display:grid;place-items:center}
+#ai-report-sheet .ai-panel-head .ai-icon-btn svg{width:15px;height:15px;flex:none}

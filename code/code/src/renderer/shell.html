@@ -252,20 +252,20 @@
     </header>
     <div class="ai-report-menu" id="ai-report-menu" hidden role="menu" aria-label="Download format"></div>
     <div class="ai-report-tools" id="ai-report-tools">
-      <label class="ai-label" for="ai-report-theme">Design</label>
+      <div class="report-tool"><label class="ai-label" for="ai-report-theme">Design</label>
       <select class="ai-select" id="ai-report-theme">
         <option value="clean">Clean</option><option value="editorial">Editorial</option><option value="brief">Brief</option>
         <option value="modern">Modern</option><option value="magazine">Magazine</option><option value="academic">Academic</option><option value="notebook">Notebook</option>
-      </select>
-      <details class="dx-palette report-palette"><summary aria-label="Paper colour"><span class="paper-sample ai-paper-dot" data-paper="paper" aria-hidden="true"></span><span class="paper-name">Paper</span></summary><span class="ai-report-swatches" id="ai-report-papers" role="group" aria-label="Paper colours"></span></details>
-      <label class="ai-label" for="ai-report-pattern">Pattern</label>
+      </select></div>
+      <div class="report-tool"><span class="ai-label">Paper colour</span><details class="dx-palette report-palette"><summary aria-label="Paper colour"><span class="paper-sample ai-paper-dot" data-paper="paper" aria-hidden="true"></span><span class="paper-name">Paper</span></summary><span class="ai-report-swatches" id="ai-report-papers" role="group" aria-label="Paper colours"></span></details></div>
+      <div class="report-tool"><label class="ai-label" for="ai-report-pattern">Pattern</label>
       <select class="ai-select" id="ai-report-pattern">
         <option value="solid">Solid</option><option value="hatch">Hatched</option><option value="diagonal">Diagonal</option>
-      </select>
-      <label class="ai-label" for="ai-report-font">Type</label>
+      </select></div>
+      <div class="report-tool"><label class="ai-label" for="ai-report-font">Type</label>
       <select class="ai-select" id="ai-report-font">
         <option value="neutral">Neutral</option><option value="editorial">Editorial</option><option value="typewriter">Typewriter</option>
-      </select>
+      </select></div>
     </div>
     <div class="ai-panel-body ai-report-scroll">
       <button class="ai-report-comment" id="ai-report-comment" type="button" hidden>Comment</button>
