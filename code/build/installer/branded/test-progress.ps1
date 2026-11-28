@@ -101,6 +101,8 @@ internal static class ProgressTest
             view.Update(new InstallProgress(InstallPhase.Installing));
             Pump(280);
             double start = runner.X;
+            var segment = Field<Border>(view, "busySegment");
+            Require(segment.Background == bar.Foreground && segment.Background != null, "Activity accent is not bound to the track");
             Require(bar.IsIndeterminate && !label.Text.Contains("%"), "Unmeasured installation displays a percent");
             Pump(340);
             double later = runner.X;

@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
@@ -561,6 +562,7 @@ internal sealed class SetupProgress : Grid
         SetColumn(track, 1);
         Children.Add(track);
         bar = new ProgressBar { Maximum = 100, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 5),
             Style = (Style)window.FindResource("InstallationProgress") };
         if (SystemParameters.HighContrast)
         {
@@ -568,7 +570,8 @@ internal sealed class SetupProgress : Grid
             bar.Foreground = SystemColors.HighlightBrush;
         }
         track.Children.Add(bar);
-        busySegment.Background = bar.Foreground;
+        busySegment.SetBinding(Border.BackgroundProperty, new Binding("Foreground") { Source = bar });
+        busySegment.Margin = bar.Margin;
         busySegment.HorizontalAlignment = HorizontalAlignment.Left;
         busySegment.VerticalAlignment = VerticalAlignment.Bottom;
         busySegment.RenderTransform = segmentOffset;
@@ -578,13 +581,13 @@ internal sealed class SetupProgress : Grid
         lane.IsHitTestVisible = false;
         lane.ClipToBounds = true;
         lane.Children.Add(runner);
-        Canvas.SetBottom(runner, 5);
+        Canvas.SetBottom(runner, 9);
         runner.RenderTransform = runnerOffset;
         RenderOptions.SetBitmapScalingMode(runner, BitmapScalingMode.NearestNeighbor);
 
         label = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold,
             TextAlignment = TextAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 12, -4) };
+            Margin = new Thickness(0, 0, 12, 0) };
         SetRow(label, 1);
         Children.Add(label);
 
