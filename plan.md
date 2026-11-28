@@ -46,3 +46,7 @@ On the matched 1200 × 800 baseline, the expanded 204px rail exposes **7 complet
 ## 5. Boundaries for handoff
 
 Do not modify the existing quote/task algorithms, alternate saved colors, browser zoom settings, engine power features, AI generation, credentials, extension permissions, release workflow, or updater as collateral. Keep CSS changes local to their surfaces, no new runtime dependencies. Local focused commits only; no main, production rollout, site deployment, or write through any other route while branch publication approval is pending. Final report must separate implementation, renderer coverage, native proof and explicitly unverified cases.
+
+## 6. Execution note (after the planned milestones)
+
+The [completed validation and visual evidence](docs/UI_VALIDATION.md) distinguish the original targets above from what shipped on the development branch. One intentional deviation: a blanket website text adjustment was **rejected** after it exposed author-hidden text in the pinned Chromium. Dexerion pages keep the live three-size picker; normal websites receive a reversible, screen-only, author-respecting reading-text subset. Embedded documents and explicitly site-sized text remain unchanged. Do not infer a full all-website font override or native OS installation success from the original plan.
