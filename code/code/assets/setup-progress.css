@@ -1,23 +1,26 @@
-/* The track reads right-to-left so Dexi runs in the direction it fills. */
-.dex-meter { display: grid; grid-template-columns: minmax(0, 1fr) 4ch; align-items: end;
-  column-gap: 14px; margin-top: 16px; }
-.dex-meter-track { position: relative; height: 56px; min-width: 0; }
-.dex-meter-bar { display: block; position: absolute; inset: auto 0 0; width: 100%; height: 6px;
-  direction: rtl; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: #343434; }
-.dex-meter-bar::-webkit-progress-bar { background: #343434; }
-.dex-meter-bar::-webkit-progress-value { background: #1f6f6b; }
-.dex-meter-runner { position: absolute; right: 0; bottom: 5px; width: 48px; height: 48px;
-  margin-right: calc((100% - 48px) * var(--dex-fraction, 0)); pointer-events: none; }
-.dex-meter-sprite { display: block; width: 48px; height: 48px; background: url('dexi-run-left.png') no-repeat 0 0 / 336px 48px; }
-.dex-meter-label { text-align: right; line-height: 1; margin-bottom: -3px; color: inherit;
+/* Animate one painted value so the fill and Dexi stay in step. The native
+   progress element and the numeric label keep the actual reported value. */
+@property --dex-painted { syntax: "<number>"; inherits: true; initial-value: 0; }
+.dex-meter { display: grid; grid-template-columns: 4ch minmax(0, 1fr); align-items: end;
+  column-gap: 14px; margin-top: 16px; --dex-painted: var(--dex-fraction, 0); }
+.dex-meter-track { grid-area: 1 / 2; position: relative; height: 56px; min-width: 0; }
+.dex-meter-bar { position: absolute; inset: auto 0 0; width: 100%; height: 6px; opacity: 0; pointer-events: none; }
+.dex-meter-track::before,.dex-meter-track::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 6px; border-radius: 3px; pointer-events: none; }
+.dex-meter-track::before { background: #343434; }
+.dex-meter-track::after { background: #1f6f6b; transform: scaleX(var(--dex-painted)); transform-origin: left; }
+.dex-meter-runner { position: absolute; bottom: 5px; width: 48px; height: 48px;
+  left: clamp(0px, calc(100% * var(--dex-painted) - 24px), max(0px, calc(100% - 48px)));
+  pointer-events: none; }
+.dex-meter-sprite { display: block; width: 48px; height: 48px; background: url('dexi-run-right.png') no-repeat 0 0 / 336px 48px; }
+.dex-meter-label { grid-area: 1 / 1; text-align: left; line-height: 1; margin-bottom: -3px; color: inherit;
   font-size: 13px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) {
-  .dex-meter:not([data-complete]) .dex-meter-sprite { animation: dex-run .7s steps(7, end) infinite; }
-  .dex-meter-runner { transition: margin-right .24s ease-out; }
+  .dex-meter { transition: --dex-painted .42s cubic-bezier(.22,.61,.36,1); }
+  .dex-meter:not([data-complete]) .dex-meter-sprite { animation: dex-run .56s steps(7, end) infinite; }
   @keyframes dex-run { to { background-position-x: -336px; } }
 }
 @media (forced-colors: active) {
-  .dex-meter-bar { outline: 1px solid CanvasText; background: Canvas; }
-  .dex-meter-bar::-webkit-progress-bar { background: Canvas; }
-  .dex-meter-bar::-webkit-progress-value { background: Highlight; }
+  .dex-meter-track::before { outline: 1px solid CanvasText; background: Canvas; forced-color-adjust: none; }
+  .dex-meter-track::after { background: Highlight; forced-color-adjust: none; }
 }

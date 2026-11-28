@@ -13,6 +13,7 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 internal static class Setup
@@ -505,7 +506,8 @@ internal sealed class Wizard
                     progress.Report(checkpoint);
                     await Task.Delay(216);
                 }
-                progress.Report(100);
+                installProgress.SetValue(100);
+                if (SystemParameters.ClientAreaAnimation) await Task.Delay(SetupProgress.MotionMilliseconds);
             }
             else installedExe = await Task.Run(() => engine.Install(allUsers, target, shownDefault, progress));
             Show(Stage.Ready);
@@ -521,6 +523,11 @@ internal sealed class Wizard
 internal sealed class SetupProgress : Grid
 {
     private const double SpriteSize = 48;
+    internal const int MotionMilliseconds = 420;
+    private static readonly DependencyProperty PaintedValueProperty = DependencyProperty.Register(
+        "PaintedValue", typeof(double), typeof(SetupProgress),
+        new PropertyMetadata(0.0, (owner, args) => ((SetupProgress)owner).Paint((double)args.NewValue)));
+    private readonly TranslateTransform runnerOffset = new TranslateTransform();
     private readonly Canvas lane = new Canvas();
     private readonly Image runner = new Image { Width = SpriteSize, Height = SpriteSize, IsHitTestVisible = false };
     private readonly ProgressBar bar;
@@ -533,9 +540,10 @@ internal sealed class SetupProgress : Grid
     {
         Margin = new Thickness(0, 16, 0, 0);
         Height = 56;
-        ColumnDefinitions.Add(new ColumnDefinition());
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(49) });
+        ColumnDefinitions.Add(new ColumnDefinition());
         var track = new Grid();
+        SetColumn(track, 1);
         Children.Add(track);
         bar = new ProgressBar { Maximum = 100, VerticalAlignment = VerticalAlignment.Bottom,
             Style = (Style)window.FindResource("InstallationProgress") };
@@ -551,12 +559,12 @@ internal sealed class SetupProgress : Grid
         lane.ClipToBounds = true;
         lane.Children.Add(runner);
         Canvas.SetBottom(runner, 5);
+        runner.RenderTransform = runnerOffset;
         RenderOptions.SetBitmapScalingMode(runner, BitmapScalingMode.NearestNeighbor);
 
         label = new TextBlock { Text = "0%", FontSize = 13, FontWeight = FontWeights.SemiBold,
-            TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(12, 0, 0, -4) };
-        SetColumn(label, 1);
+            TextAlignment = TextAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 12, -4) };
         Children.Add(label);
 
         using (var stream = typeof(SetupProgress).Assembly.GetManifestResourceStream("Dexerion.Runner"))
@@ -570,8 +578,8 @@ internal sealed class SetupProgress : Grid
             }
         }
         runner.Source = frames[0];
-        lane.SizeChanged += delegate { PlaceRunner(); };
-        timer.Interval = TimeSpan.FromMilliseconds(100);
+        lane.SizeChanged += delegate { Paint((double)GetValue(PaintedValueProperty)); };
+        timer.Interval = TimeSpan.FromMilliseconds(80);
         timer.Tick += delegate
         {
             if (!SystemParameters.ClientAreaAnimation || value == 100) { timer.Stop(); return; }
@@ -584,15 +592,25 @@ internal sealed class SetupProgress : Grid
 
     internal void SetValue(int percent)
     {
-        value = Math.Max(value, Math.Min(100, percent));
-        bar.Value = value;
+        int next = Math.Max(value, Math.Min(100, percent));
+        if (next == value) return;
+        value = next;
         label.Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
-        PlaceRunner();
+        var from = (double)GetValue(PaintedValueProperty);
+        SetValue(PaintedValueProperty, (double)value);
+        var animation = SystemParameters.ClientAreaAnimation && IsLoaded
+            ? new DoubleAnimation(from, value, TimeSpan.FromMilliseconds(MotionMilliseconds)) {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            } : null;
+        BeginAnimation(PaintedValueProperty, animation, HandoffBehavior.SnapshotAndReplace);
         if (value == 100) timer.Stop();
     }
 
-    private void PlaceRunner()
+    private void Paint(double painted)
     {
-        Canvas.SetLeft(runner, Math.Max(0, lane.ActualWidth - SpriteSize) * (100 - value) / 100.0);
+        bar.Value = painted;
+        runnerOffset.X = Math.Max(0, Math.Min(lane.ActualWidth - SpriteSize,
+            lane.ActualWidth * painted / 100.0 - SpriteSize / 2));
     }
 }

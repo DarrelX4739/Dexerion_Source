@@ -223,7 +223,7 @@
       <Setter Property="Height" Value="6"/>
       <Setter Property="Background" Value="{DynamicResource Line}"/>
       <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
-      <Setter Property="FlowDirection" Value="RightToLeft"/>
+      <Setter Property="FlowDirection" Value="LeftToRight"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ProgressBar">
         <Grid>
           <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="3"/>

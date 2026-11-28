@@ -83,7 +83,7 @@ run(csc, ['/nologo', '/codepage:65001', '/target:winexe', '/platform:x64', '/opt
   ...refs,
   `/resource:${payloadInfo},Dexerion.PayloadInfo`,
   `/resource:${path.join(assets, 'logo.png')},Dexerion.BrandLogo`,
-  `/resource:${path.join(assets, 'dexi-run-left.png')},Dexerion.Runner`,
+  `/resource:${path.join(assets, 'dexi-run-right.png')},Dexerion.Runner`,
   `/resource:${path.join(__dirname, 'Setup.xaml')},Dexerion.SetupXaml`,
   ...(previewOnly ? [] : [`/resource:${stock},Dexerion.Nsis`]),
   path.join(__dirname, 'SetupEngine.cs'), path.join(__dirname, 'Setup.cs')]);

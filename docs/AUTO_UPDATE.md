@@ -102,5 +102,7 @@ destination checks, payload preparation, application installation, and final
 verification/registration. A stage percentage is not a byte or time estimate
 and can hold while the platform installer works. A failed install never reports
 completion. The renderer leaves reduced-motion users with the same progress and
-a still Dexi pose. All three views use the same seven-frame left-facing Dexi strip
+a still Dexi pose. All three views use the same seven-frame right-facing Dexi strip
 from the project owner's original mascot atlas.
+The percentage is on the left. The bar and mascot glide right in sync between
+confirmed checkpoints, and reduced motion disables that interpolation.

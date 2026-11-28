@@ -76,7 +76,7 @@ try {
     $binaryHash = Get-Sha256 $binary
     $xamlHash = Get-Sha256 (Join-Path $packager 'Setup.xaml')
     $logoHash = Get-Sha256 (Join-Path $app 'assets/logo.png')
-    $runnerHash = Get-Sha256 (Join-Path $app 'assets/dexi-run-left.png')
+    $runnerHash = Get-Sha256 (Join-Path $app 'assets/dexi-run-right.png')
     $infoStream = $assembly.GetManifestResourceStream('Dexerion.PayloadInfo')
     if ($null -eq $infoStream) { throw 'Missing installer metadata resource.' }
     $reader = [IO.StreamReader]::new($infoStream)

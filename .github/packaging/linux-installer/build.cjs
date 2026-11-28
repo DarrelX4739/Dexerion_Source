@@ -75,7 +75,7 @@ async function build({ runtime, payload, output, arch = 'x64', logo = path.join(
       await fs.copyFile(path.join(__dirname, file), path.join(app, file));
     }
     await fs.writeFile(path.join(app, 'logo.png'), logoBytes, { flag: 'wx' });
-    for (const file of ['setup-progress.css', 'dexi-run-left.png']) {
+    for (const file of ['setup-progress.css', 'dexi-run-right.png']) {
       await fs.copyFile(path.join(appAssets, file), path.join(app, file), constants.COPYFILE_EXCL);
     }
     const packedPayload = path.join(stage, 'bundle', 'Dexerion.AppImage');
