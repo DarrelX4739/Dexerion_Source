@@ -362,8 +362,27 @@ test('boots with shared tokens and streams a mock NIM reply', async ({}, testInf
     });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide. Edited.');
     expect((await storedReport()).history).toBe(1);
-    // Undo edit: the newest snapshot comes back through the shared restore.
-    await chooseCardAction('Undo edit');
+    // Design above exercises keyboard selection. Use real pointer events for
+    // Undo, with a separate turn after opening so focus-driven scroll can fire.
+    const more = card.getByRole('button', { name: 'More actions' });
+    await more.click();
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await expect(card.getByRole('menuitem').first()).toBeFocused();
+    await win.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await more.click();
+    const undo = card.getByRole('menuitem', { name: 'Undo edit', exact: true });
+    await expect(undo).toBeInViewport();
+    // Click where the user sees the item. Locator.click() can intentionally
+    // scroll the thread as part of its preparation; a real user does not.
+    const point = await undo.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+    });
+    expect(point, 'Undo must be reachable by pointer in the open menu').not.toBeNull();
+    await win.mouse.click(point.x, point.y);
     await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText(
       'The Moon dominates the tide.', { timeout: 15000 });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide.');
