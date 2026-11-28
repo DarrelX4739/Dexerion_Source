@@ -35,11 +35,30 @@ process.exit(1);
 NODE
 }
 wait_browser() {
-  for ((t=0;t<180;t++)); do
+  for ((t=0;t<40;t++)); do
     if browser_pid >/dev/null; then return; fi
     sleep 1
   done
   echo 'Expected actual browser relaunch from the disposable AppImage.'
+  if [[ -x "$image" ]]; then
+    sha256sum "$image"
+    # The native Setup deliberately detaches without logging child output.
+    # Boot the exact installed bytes directly to distinguish a packaged boot
+    # failure from a Setup handoff or a process-matching failure.
+    timeout --signal=TERM --kill-after=5s 20s env APPIMAGE_EXTRACT_AND_RUN=1 "$image" >"$root/direct-browser.log" 2>&1 &
+    local diag=$!
+    sleep 12
+    if browser_pid >/dev/null; then
+      echo 'Direct launch found a live matching payload process.'
+      xdotool search --onlyvisible --pid "$(browser_pid)" getwindowname %@ || true
+    else
+      echo 'Direct launch did not match an installed browser process; visible windows:'
+      xdotool search --onlyvisible --name 'Dexerion' getwindowname %@ || true
+    fi
+    wait "$diag" || true
+    sed -n '1,80p' "$root/direct-browser.log"
+    (cd "$root" && "$image" --appimage-extract AppRun && sed -n '1,150p' squashfs-root/AppRun) || true
+  fi
   return 1
 }
 close_browser() {
@@ -77,6 +96,7 @@ manual_install() {
   sleep 2
   xdotool key --clearmodifiers Return
   wait "$setup_pid"
+  echo 'Manual Setup wrote the exact installed AppImage and closed; checking the actual browser handoff.'
   wait_browser
 }
 manual_install "$a" "$root/a/browser.AppImage"
