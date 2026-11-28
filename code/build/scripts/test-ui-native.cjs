@@ -594,7 +594,9 @@ async function targeted(){
  await until(page,'.dx-card');
  await capture(page,'settings-entry');
  const appSel=isBaseline?'.dx-card:has(#swatches)':'#appearance';
- await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView();true`);
+ if(isBaseline)await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView();true`);
+ else if(await js(page,"!!document.querySelector('.settings-links a[href^=\"?section=\"]')"))await click(page,'.settings-links a[href="?section=appearance"]');
+ else await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView();true`);
  await wait(140);
  await capture(page,'settings-appearance-small');
  if(!isBaseline){

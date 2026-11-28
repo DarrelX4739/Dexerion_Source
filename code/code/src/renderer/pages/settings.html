@@ -92,9 +92,14 @@
 .settings-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:1px}
 .settings-links a{display:flex;align-items:center;min-height:30px;padding:4px 7px;color:var(--pfg-2);font-size:12px;border-radius:4px;text-decoration:none;overflow-wrap:anywhere}
 .settings-links a:hover,.settings-links a:focus-visible{color:var(--pfg);background:var(--phover)}
-.settings-links a[aria-current="location"]{color:var(--pfg);font-weight:650;box-shadow:inset 2px 0 var(--accent)}
+.settings-links a[aria-current="page"]{color:var(--pfg);font-weight:650;box-shadow:inset 2px 0 var(--accent)}
 .settings-index a:focus-visible,.settings-index summary:focus-visible{outline:2px solid var(--pfg);outline-offset:-2px}
-.settings-workbench>.dx-card{scroll-margin-top:16px;min-width:0}
+.settings-workbench>.dx-card{min-width:0}
+.settings-workbench>.dx-card[hidden]{display:none!important}
+.settings-workbench .dx-card-head h3:focus{outline:none}
+.settings-workbench .dx-card-head h3:focus-visible{outline:2px solid var(--pfg);outline-offset:4px}
+.settings-current{margin-inline-start:6px;color:var(--pfg);font-weight:500}
+@media(min-width:980px){.settings-current{display:none}}
 #appearance .dx-palette{--fg:var(--pfg);--fg2:var(--pfg-2);--hover:var(--phover);--index-focus:var(--pfg);min-width:144px}
 #appearance .dx-palette>summary{padding-inline:8px;min-height:32px;border:1px solid var(--pborder);background:var(--pfield)}
 #appearance #swatches{margin-top:5px;display:flex;align-items:center;gap:2px;flex-wrap:wrap}
@@ -105,7 +110,7 @@
 @media(min-width:980px){
  .dx-page.settings-workbench{max-width:1100px;display:grid;grid-template-columns:minmax(132px,170px) minmax(0,1fr);column-gap:clamp(24px,4vw,52px);align-items:start}
  .settings-workbench>.dx-head{grid-column:1/-1}
- .settings-index{grid-column:1;grid-row:2/span 11;position:sticky;top:18px;max-height:calc(100dvh - 34px);overflow:auto;margin:0;padding-inline-end:12px;border-inline-end:1px solid var(--pborder)}
+ .settings-index{grid-column:1;grid-row:2;position:sticky;top:18px;max-height:calc(100dvh - 34px);overflow:auto;margin:0;padding-inline-end:12px;border-inline-end:1px solid var(--pborder)}
  .settings-links{grid-template-columns:1fr}
  .settings-workbench>.dx-card{grid-column:2}
 }
@@ -121,7 +126,7 @@
   </div>
 </div>
 
-<nav class="settings-index" aria-label="Settings sections"><details open><summary>Sections</summary><div class="settings-links"><a href="#search-settings">Search</a><a href="#ai-search">AI Search</a><a href="#appearance">Appearance</a><a href="#performance">Performance</a><a href="#downloads">Downloads</a><a href="#default-browser">Default browser</a><a href="#assistant">Assistant</a><a href="#privacy">Privacy</a><a href="#passwords">Passwords</a><a href="#auto-update">Auto Update</a><a href="#about">About</a></div></details></nav>
+<nav class="settings-index" aria-label="Settings sections"><details open><summary>Sections <span class="settings-current" id="current-section"></span></summary><div class="settings-links"><a href="?section=search-settings">Search</a><a href="?section=ai-search">AI Search</a><a href="?section=appearance">Appearance</a><a href="?section=performance">Performance</a><a href="?section=downloads">Downloads</a><a href="?section=default-browser">Default browser</a><a href="?section=assistant">Assistant</a><a href="?section=privacy">Privacy</a><a href="?section=passwords">Passwords</a><a href="?section=auto-update">Auto Update</a><a href="?section=about">About</a></div></details></nav>
 <div class="dx-card" id="search-settings">
   <div class="dx-card-head"><h3>Search</h3></div>
   <div class="dx-card-body">
@@ -130,7 +135,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="ai-search">
+<div class="dx-card" id="ai-search" hidden>
   <div class="dx-card-head"><h3>Dexerion AI Search</h3><p>Search With Dexerion AI writes its own searches, reads the pages and answers with citations.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Recommendations while typing</b><small>Google autocomplete in the Search With Dexerion AI bar. Off by default.</small></div>
@@ -142,7 +147,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="appearance">
+<div class="dx-card" id="appearance" hidden>
   <div class="dx-card-head"><h3>Appearance</h3><p>The accent is a signal colour — it marks focus, the active tab and primary actions.</p></div>
   <div class="dx-card-body">
     <div class="themes">
@@ -164,7 +169,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="performance">
+<div class="dx-card" id="performance" hidden>
   <div class="dx-card-head"><h3>Performance</h3><p>Memory Saver keeps Dexerion inside a memory budget by putting background tabs to sleep. A slept tab reloads when you click it.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Memory Saver</b><small>Sleep background tabs while the browser is over its memory budget</small></div>
@@ -177,7 +182,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="downloads">
+<div class="dx-card" id="downloads" hidden>
   <div class="dx-card-head"><h3>Downloads</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Download location</b><small>Where files are saved on this device</small></div>
@@ -185,7 +190,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="default-browser">
+<div class="dx-card" id="default-browser" hidden>
   <div class="dx-card-head"><h3>Default browser</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><span class="dx-status"><span class="statusdot" id="defdot"></span></span><b id="defstate">Checking…</b><small id="defsub">Dexerion registers itself with Windows so you can pick it in Settings.</small></div>
@@ -194,7 +199,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="assistant">
+<div class="dx-card" id="assistant" hidden>
   <div class="dx-card-head"><h3>Dexerion Assistant</h3><p>Powered by NVIDIA NIM. Connect once with a free key, pick a model, and it remembers things across chats for this account.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b><span class="statusdot" id="aistat-dot"></span> <span id="aistate">Checking…</span></b><small id="aisub">Get a key in ~1 minute:<br>1. Open build.nvidia.com and sign in (free).<br>2. Generate an API key starting with <code>nvapi-</code>.<br>3. Paste it on the right, then Save &amp; test.</small></div>
@@ -210,7 +215,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="privacy">
+<div class="dx-card" id="privacy" hidden>
   <div class="dx-card-head"><h3>Privacy</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Browsing history</b><small>Clear all visited pages and top sites for this profile</small></div>
@@ -218,12 +223,12 @@
   </div>
 </div>
 
-<div class="dx-card" id="passwords">
+<div class="dx-card" id="passwords" hidden>
   <div class="dx-card-head"><h3>Passwords</h3><p>Saved for this account only, encrypted on this device. Dexerion offers to save whenever you sign in to a website.</p></div>
   <div class="dx-card-body" id="logins"></div>
 </div>
 
-<div class="dx-card" id="auto-update">
+<div class="dx-card" id="auto-update" hidden>
   <div class="dx-card-head"><h3>Auto Update</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Check on startup</b><small>Notify me about new versions. Nothing installs without my approval.</small></div>
@@ -232,7 +237,7 @@
       <div class="ctl"><button class="btn ghost" id="update-check" disabled>Check for updates</button></div></div>
   </div>
 </div>
-<div class="dx-card" id="about">
+<div class="dx-card" id="about" hidden>
   <div class="dx-card-head"><h3>About</h3></div>
   <div class="dx-card-body">
     <div class="about">
@@ -251,11 +256,40 @@ const SC_TEAL='#1f6f6b';
 const ACCENT_NAMES={[SC_TEAL]:'SC Teal','#35c4ff':'Sky','#8b7bff':'Iris','#3ddc84':'Mint','#ffb020':'Amber','#ff6b9d':'Rose'};
 const PRESETS=Object.keys(ACCENT_NAMES);
 const sections=document.querySelector('.settings-index details'), desktopIndex=matchMedia('(min-width:980px)');
+const sectionLinks=new Map([...sections.querySelectorAll('a')].map(link=>[new URL(link.href).searchParams.get('section'),link]));
 sections.open=desktopIndex.matches;
 desktopIndex.addEventListener('change',e=>{sections.open=e.matches;});
-function syncIndex(){for(const link of sections.querySelectorAll('a')){if(link.hash===location.hash)link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');}}
-sections.addEventListener('click',e=>{if(e.target.closest('a')&&!desktopIndex.matches)sections.open=false;});
-window.addEventListener('hashchange',syncIndex);syncIndex();
+function renderSection(focus=false){
+  const url=new URL(location.href);
+  const requested=url.searchParams.get('section') || url.hash.slice(1);
+  const active=sectionLinks.has(requested)?requested:'search-settings';
+  for(const [id,link] of sectionLinks){
+    const selected=id===active;
+    document.getElementById(id).hidden=!selected;
+    if(selected)link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  const label=sectionLinks.get(active).textContent;
+  document.getElementById('current-section').textContent='· '+label;
+  document.title='Settings: '+label+' · Dexerion';
+  if(focus){
+    const heading=document.querySelector('#'+active+' h3');
+    heading.tabIndex=-1;
+    heading.focus({preventScroll:true});
+    scrollTo(0,0);
+  }
+}
+sections.addEventListener('click',event=>{
+  const link=event.target.closest('a');
+  if(!link||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();
+  if(link.href!==location.href)history.pushState(null,'',link.href);
+  if(!desktopIndex.matches)sections.open=false;
+  renderSection(true);
+});
+window.addEventListener('popstate',()=>renderSection(true));
+window.addEventListener('hashchange',()=>renderSection());
+renderSection();
 /* Browser themes. 'dexerion' is the shipped look — no stylesheet at all — and
    each entry's caption says what the theme does to the chrome, so the choice is
    legible before it is made. The tile itself is drawn by .mock rules further up. */

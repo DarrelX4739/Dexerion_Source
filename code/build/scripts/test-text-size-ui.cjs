@@ -33,7 +33,38 @@ async function main(){
     }};
    });
    const p=await ctx.newPage(),errors=[];p.on('pageerror',e=>errors.push(String(e)));
-   await p.goto('https://dex.test/src/renderer/pages/settings.html');await p.evaluate(()=>document.fonts.ready);
+   const url='https://dex.test/src/renderer/pages/settings.html';
+   await p.goto(url);
+   const visibleCards=p.locator('.dx-card:visible');
+   assert.equal(await visibleCards.count(),1);
+   assert.equal(await visibleCards.getAttribute('id'),'search-settings');
+   const index=p.locator('.settings-index details');
+   if(width<980)await index.locator('summary').click();
+   await p.getByRole('link',{name:'Appearance',exact:true}).click();
+   assert.equal(new URL(p.url()).searchParams.get('section'),'appearance');
+   assert.equal(await visibleCards.count(),1);
+   assert.equal(await visibleCards.getAttribute('id'),'appearance');
+   assert.equal(await p.getByRole('link',{name:'Appearance',exact:true,includeHidden:true}).getAttribute('aria-current'),'page');
+   assert.equal(await p.evaluate(()=>document.activeElement.textContent),'Appearance');
+   await p.goBack();
+   assert.equal(await visibleCards.getAttribute('id'),'search-settings');
+   await p.goForward();
+   assert.equal(await visibleCards.getAttribute('id'),'appearance');
+   if(width===1200){
+    const links=await p.locator('.settings-links a').all();
+    assert.equal(links.length,11);
+    for(const link of links){
+     const href=await link.getAttribute('href');
+     await link.click();
+     assert.equal(await visibleCards.count(),1);
+     assert.equal(await visibleCards.getAttribute('id'),new URL(href,url).searchParams.get('section'));
+    }
+    await p.goto(url+'#assistant');
+    assert.equal(await visibleCards.getAttribute('id'),'assistant');
+    await p.goto(url+'?section=unknown');
+    assert.equal(await visibleCards.getAttribute('id'),'search-settings');
+   }
+   await p.goto(url+'?section=appearance');await p.evaluate(()=>document.fonts.ready);
    const choices=p.getByRole('group',{name:'Font size'});const small=choices.getByRole('radio',{name:'Small'});const medium=choices.getByRole('radio',{name:'Medium'}),large=choices.getByRole('radio',{name:'Large'});
    await small.waitFor({state:'attached'});assert(await small.isChecked());await choices.scrollIntoViewIfNeeded();
    const widthOf=()=>p.locator('#font-size-label').evaluate(n=>{const r=document.createRange();r.selectNodeContents(n);return r.getBoundingClientRect().width;});
