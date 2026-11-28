@@ -565,7 +565,6 @@ body.vertical #tabstrip:not(.rail-open) #rail-timer > :not(#rail-mini) { display
    their halves, so the bottom pair reads as one symmetrical stack. */
 body.vertical #tabstrip:not(.rail-open) #rail-timer,
 body.vertical #tabstrip:not(.rail-open) #rail-tasks { padding-left:0; padding-right:0; justify-content:center; }
-body.vertical #tabstrip:not(.rail-open) #rm-time { font-size:11px; }
 /* Full timer UI only when expanded; mini only when collapsed. */
 #rail-mini { display:none; }
 body.vertical #tabstrip:not(.rail-open) #rail-mini { display:flex; flex-direction:column; gap:8px; align-items:center; width:100%; padding:2px 0 4px; }
@@ -583,9 +582,11 @@ body.vertical #tabstrip:not(.rail-open) #rail-mini { display:flex; flex-directio
 /* Collapsed running state is display-only: just the time, no card, no buttons.
    Expand the rail for pause / skip / reset / sound. */
 #rm-time {
-  display:block; width:100%; box-sizing:border-box; text-align:center; font-size:17px; font-weight:200; font-variant-numeric:tabular-nums; line-height:1.2;
-  color:var(--fg); background:none; border:none; padding:2px 0; margin:0;
+  display:grid; justify-items:center; gap:1px; width:100%; box-sizing:border-box;
+  text-align:center; font-size:19px; font-weight:500; font-variant-numeric:tabular-nums;
+  line-height:1; color:var(--fg); padding:2px 0; margin:0;
 }
+#rm-seconds { font-size:15px; color:var(--muted, var(--fg)); }
 #rm-run button { display:none; }
 body.vertical .tab {
   max-width:none; min-width:0; width:100%; height:30px;

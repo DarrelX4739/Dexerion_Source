@@ -299,6 +299,34 @@ const geom=`(() => {
  return {tabs,plus,timer,omni,toolbar,visibleTransportSvg:icons,complete,toolbarScrollable:tr.scrollWidth>tr.clientWidth,scrollHeight:q('#tabs').scrollHeight,timerSummary:s?.getBoundingClientRect().toJSON()||null};
 })()`;
 
+async function compactTimerReading(){
+ const rec=await newView('shell',{size:[480,390],ui:{textSize:'large'}});
+ await mouse(rec,470,380);
+ const readings=[['38','53',2333000],['01','00',60000],['00','59',59000],['180','00',10800000],['00','00',0]];
+ for(const [minutes,seconds,remainMs] of readings){
+  Object.assign(rec.state.pomodoro,{phase:'work',running:true,remainMs});
+  publish(rec);
+  await waitFor(()=>js(rec,`document.querySelector('#rm-minutes').textContent===${JSON.stringify(minutes)} &&
+   document.querySelector('#rm-seconds').textContent===${JSON.stringify(seconds)}`),'compact timer did not update');
+  const placement=await js(rec,`(() => {
+   const q=id=>document.getElementById(id), rect=id=>q(id).getBoundingClientRect();
+   const a=rect('rm-minutes'),b=rect('rm-seconds'),rail=rect('tabstrip');
+   return {fits:a.width>0&&a.left>=rail.left&&a.right<=rail.right&&b.top>=a.bottom,
+    transportHidden:getComputedStyle(q('rm-toggle')).display==='none',
+    expanded:q('rt-time').textContent,label:q('rm-time').getAttribute('aria-label')}
+  })()`);
+  assert(placement.fits&&placement.transportHidden);
+  assert.equal(placement.expanded,minutes+':'+seconds);
+  assert.equal(placement.label,Number(minutes)+' minutes, '+Number(seconds)+' seconds remaining');
+  if(minutes==='38')await capture(rec,'compact-focus-timer');
+ }
+ Object.assign(rec.state.pomodoro,{phase:'idle',running:false,remainMs:1500000});publish(rec);
+ await until(rec,'#rm-start:not([hidden])');
+ assert(await js(rec,'document.querySelector("#rm-run").hidden'));
+ logCase(rec,'compact-focus-timer',{});close(rec);
+ note('Compact timer stacks minutes over seconds for Large, including minute rollover, a three-digit maximum and idle.');
+}
+
 async function commonCaptures(){
  for(const [name,opt,act] of [
   ['expanded',{},expanded],['compact',{},null],['medium',{size:[760,510]},expanded],
@@ -661,7 +689,7 @@ async function targeted(){
   installProtocol(session.defaultSession);installIpc();
   if(stage!=='quick')await commonCaptures();
   await targeted();
-  if(!isBaseline)await addressAcceptance();
+  if(!isBaseline){await addressAcceptance();await compactTimerReading();}
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');
   const rendererErrors=report.rendererLogs.filter(x=>x[1]==='error'||x[1]==='renderer');

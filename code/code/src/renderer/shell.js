@@ -573,7 +573,16 @@ function updateRailMini(p, running) {
   start.hidden = active;
   run.hidden = !active;
   const t = $('#rm-time');
-  if (t) t.textContent = pomoFmt(p.remainMs);
+  if (t) {
+    const formatted = pomoFmt(p.remainMs);
+    if (t.dataset.reading !== formatted) {
+      const [minutes, seconds] = formatted.split(':');
+      $('#rm-minutes').textContent = minutes;
+      $('#rm-seconds').textContent = seconds;
+      t.dataset.reading = formatted;
+      t.setAttribute('aria-label', (+minutes) + ' minutes, ' + (+seconds) + ' seconds remaining');
+    }
+  }
   reflectTransport($('#rm-toggle'), running);
   const snd = $('#rm-sound');
   if (snd) {
