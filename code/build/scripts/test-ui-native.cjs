@@ -302,6 +302,14 @@ const geom=`(() => {
 async function compactTimerReading(){
  const rec=await newView('shell',{size:[480,390],ui:{textSize:'large'}});
  await mouse(rec,470,380);
+ const marker=await js(rec,`(() => {
+  const style=getComputedStyle(document.querySelector('.tab.active'),'::after');
+  const c=document.createElement('canvas').getContext('2d');
+  c.fillStyle=style.backgroundColor;c.fillRect(0,0,1,1);
+  return [style.width,style.height,...c.getImageData(0,0,1,1).data.slice(0,3)];
+ })()`);
+ assert.deepEqual(marker.slice(0,2),['2px','12px']);
+ assert(marker[3]>marker[2]+25&&Math.abs(marker[3]-marker[4])<15,'compact active marker must be teal, not focus white');
  const readings=[['38','53',2333000],['01','00',60000],['00','59',59000],['180','00',10800000],['00','00',0]];
  for(const [minutes,seconds,remainMs] of readings){
   Object.assign(rec.state.pomodoro,{phase:'work',running:true,remainMs});
@@ -595,8 +603,12 @@ async function targeted(){
  await capture(page,'settings-entry');
  const appSel=isBaseline?'.dx-card:has(#swatches)':'#appearance';
  if(isBaseline)await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView();true`);
- else if(await js(page,"!!document.querySelector('.settings-links a[href^=\"?section=\"]')"))await click(page,'.settings-links a[href="?section=appearance"]');
- else await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView();true`);
+ else {
+  await click(page,'.settings-links a[href$="?section=appearance"]');
+  await waitFor(()=>page.wc.getURL().includes('?section=appearance'),'Settings did not navigate to Appearance');
+  await until(page,'#appearance:not([hidden])');
+  assert.equal(await js(page,"[...document.querySelectorAll('.settings-workbench>.dx-card:not([hidden])')].map(card=>card.id).join()"),'appearance');
+ }
  await wait(140);
  await capture(page,'settings-appearance-small');
  if(!isBaseline){

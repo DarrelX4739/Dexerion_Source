@@ -256,7 +256,13 @@ const SC_TEAL='#1f6f6b';
 const ACCENT_NAMES={[SC_TEAL]:'SC Teal','#35c4ff':'Sky','#8b7bff':'Iris','#3ddc84':'Mint','#ffb020':'Amber','#ff6b9d':'Rose'};
 const PRESETS=Object.keys(ACCENT_NAMES);
 const sections=document.querySelector('.settings-index details'), desktopIndex=matchMedia('(min-width:980px)');
-const sectionLinks=new Map([...sections.querySelectorAll('a')].map(link=>[new URL(link.href).searchParams.get('section'),link]));
+const sectionLinks=new Map([...sections.querySelectorAll('a')].map(link=>{
+  const target=new URL(location.href);
+  target.search=link.getAttribute('href');
+  target.hash='';
+  link.href=target.href;
+  return [target.searchParams.get('section'),link];
+}));
 sections.open=desktopIndex.matches;
 desktopIndex.addEventListener('change',e=>{sections.open=e.matches;});
 function renderSection(focus=false){
@@ -279,17 +285,8 @@ function renderSection(focus=false){
     scrollTo(0,0);
   }
 }
-sections.addEventListener('click',event=>{
-  const link=event.target.closest('a');
-  if(!link||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
-  event.preventDefault();
-  if(link.href!==location.href)history.pushState(null,'',link.href);
-  if(!desktopIndex.matches)sections.open=false;
-  renderSection(true);
-});
-window.addEventListener('popstate',()=>renderSection(true));
-window.addEventListener('hashchange',()=>renderSection());
-renderSection();
+window.addEventListener('hashchange',()=>renderSection(true));
+renderSection(new URL(location.href).searchParams.has('section'));
 /* Browser themes. 'dexerion' is the shipped look — no stylesheet at all — and
    each entry's caption says what the theme does to the chrome, so the choice is
    legible before it is made. The tile itself is drawn by .mock rules further up. */

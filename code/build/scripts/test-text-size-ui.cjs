@@ -41,6 +41,7 @@ async function main(){
    const index=p.locator('.settings-index details');
    if(width<980)await index.locator('summary').click();
    await p.getByRole('link',{name:'Appearance',exact:true}).click();
+   await p.waitForURL(u=>u.searchParams.get('section')==='appearance');
    assert.equal(new URL(p.url()).searchParams.get('section'),'appearance');
    assert.equal(await visibleCards.count(),1);
    assert.equal(await visibleCards.getAttribute('id'),'appearance');
@@ -56,6 +57,7 @@ async function main(){
     for(const link of links){
      const href=await link.getAttribute('href');
      await link.click();
+     await p.waitForURL(new URL(href,url).href);
      assert.equal(await visibleCards.count(),1);
      assert.equal(await visibleCards.getAttribute('id'),new URL(href,url).searchParams.get('section'));
     }

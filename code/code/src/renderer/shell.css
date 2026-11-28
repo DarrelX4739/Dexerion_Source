@@ -2714,10 +2714,14 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 :root:not([data-skin]) #ai-sidebar[data-ai-layout="a"] #ai-setup{border-width:1px 0 0;border-radius:0;margin-inline:12px;padding-inline:0}
 
 .tab button.t{border:0;appearance:none;background:none;color:inherit;font:inherit;min-width:0;padding:0;min-height:24px;text-align:start;cursor:inherit}
-:root:not([data-skin]) body.vertical #tabstrip.rail-collapsed .tab.active::after{background:var(--index-focus)}
+/* Compact selection uses a short teal mark; the brighter focus ink remains for keyboards. */
+:root:not([data-skin]) body.vertical #tabstrip.rail-collapsed .tab.active::after{
+  width:2px;inset-block:0;inset-inline-end:1px;margin-block:auto;height:12px;border-radius:1px;
+  background:color-mix(in srgb,var(--accent) 80%,var(--fg));
+}
 :root:not([data-skin]) body.vertical #tabstrip.rail-collapsed #tabs{overflow-y:auto;scrollbar-width:none}
 :root:not([data-skin]) .gchip .gct{font-size:11px;color:var(--fg2)}
-@media(forced-colors:active){:root:not([data-skin]) body.vertical #tabstrip .tab.active::after{background:Highlight;forced-color-adjust:none}}
+@media(forced-colors:active){:root:not([data-skin]) body.vertical :is(#tabstrip,#tabstrip.rail-collapsed) .tab.active::after{background:Highlight;forced-color-adjust:none}}
 
 /* In a short viewport keep transports and the labelled settings disclosure
    on one line. Expanding the disclosure restores the single scrolling column. */
