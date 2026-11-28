@@ -2739,18 +2739,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     });
     // Accent selection: re-apply per document (the sheet lives with the loaded
     // page) and per subframe, which insertCSS cannot reach.
-    wc.on('dom-ready', () => {
-      applySelectionAccent(wc);
-      if (S.settings.fontSize && S.settings.fontSize !== 'small') {
-        try { void textSize.applyToFrame(wc.mainFrame, S.settings.fontSize); } catch {}
-      }
-    });
+    textSize.bindTabDocuments(wc, () => S.settings.fontSize, (pid,rid) => webFrameMain.fromId(pid,rid));
+    wc.on('dom-ready', () => { applySelectionAccent(wc); });
     wc.on('did-frame-finish-load', (e, isMainFrame, pid, rid) => {
-      // New, restored and just-woken views all use this document lifecycle.
-      // On the default size no script, frame lookup or style mutation runs.
-      if (!isMainFrame && S.settings.fontSize && S.settings.fontSize !== 'small') {
-        try { void textSize.applyToFrame(webFrameMain.fromId(pid, rid), S.settings.fontSize); } catch {}
-      }
       if (isMainFrame) { applySelectionAccent(wc); return; }
       try { applySelectionAccentToFrame(webFrameMain.fromId(pid, rid)); } catch {}
     });

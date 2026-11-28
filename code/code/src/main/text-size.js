@@ -61,6 +61,20 @@ async function applyToFrame(frame, value) {
   }
 }
 
+// Every newly created, restored or just-woken tab comes through this wire-up.
+function bindTabDocuments(wc, readSize, frameForId) {
+  wc.on('dom-ready', () => {
+    const value=readSize();
+    if(!value || value==='small')return;
+    try { void applyToFrame(wc.mainFrame,value); } catch { /* view was destroyed */ }
+  });
+  wc.on('did-frame-finish-load', (_e,isMain,pid,rid) => {
+    if(isMain)return;
+    const value=readSize();
+    if(!value || value==='small')return;
+    try { void applyToFrame(frameForId(pid,rid),value); } catch { /* frame detached */ }
+  });
+}
 async function applyToTabs(windows, value) {
   const work = [];
   for (const st of windows.values()) {
@@ -75,4 +89,4 @@ async function applyToTabs(windows, value) {
   await Promise.all(work);
 }
 
-module.exports = { validSize, normalizeSize, applyToFrame, applyToTabs };
+module.exports = { validSize, normalizeSize, applyToFrame, applyToTabs, bindTabDocuments };

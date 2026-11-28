@@ -82,7 +82,7 @@ async function runElectron() {
   assert.equal(path.basename(folder).startsWith('dex-text-test-'), true);
   assert.equal(process.argv.some(x => x === '--no-sandbox'), false);
   const { app, WebContentsView, webFrameMain, session } = require('electron');
-  const { applyToFrame, applyToTabs } = require(path.join(appRoot, 'src/main/text-size'));
+  const { bindTabDocuments, applyToTabs } = require(path.join(appRoot, 'src/main/text-size'));
   const { ProfileStore } = require(path.join(appRoot, 'src/main/profile'));
   app.setPath('userData', folder);
   const timeout = setTimeout(() => app.exit(124), 25000);
@@ -99,17 +99,8 @@ async function runElectron() {
   const owner = new Map();
 
   function wire(wc) {
-    // Match the application lifecycle without creating a top-level window.
-    // Reading S here catches new navigations after a settings change.
-    wc.on('dom-ready', () => {
-      if (S.fontSize !== 'small') void applyToFrame(wc.mainFrame, S.fontSize);
-    });
-    wc.on('did-frame-finish-load', (_event, isMain, pid, rid) => {
-      if (!isMain && S.fontSize !== 'small') {
-        const frame = webFrameMain.fromId(pid, rid);
-        if (frame) void applyToFrame(frame, S.fontSize);
-      }
-    });
+    // Exercise the exact production callbacks used for new/restored/woken views.
+    bindTabDocuments(wc, () => S.fontSize, (pid,rid) => webFrameMain.fromId(pid,rid));
   }
 
   async function open(win, tab, ses, zoom = 1.25) {
