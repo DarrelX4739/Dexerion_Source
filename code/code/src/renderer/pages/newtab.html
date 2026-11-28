@@ -438,6 +438,27 @@ body.ai .daylight{display:none}
   .daylight{position:static;width:min(620px,92vw);margin:0 auto;text-align:center}
   .daylight .quote,.daylight .author{display:none}
 }
+
+/* Keep the original launch composition. Let density come from alignment
+   instead of enclosing each bookmark and task in a separate panel. */
+html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .cmd #q{
+ border-radius:7px;background:color-mix(in srgb,var(--pbg) 70%,var(--pfg) 7%);font-size:15px}
+html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .cmd #q:focus{
+ outline:2px solid color-mix(in srgb,var(--pfg-2) 60%,var(--accent));outline-offset:-2px}
+html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) #starred .tile{
+ border-color:transparent;background:transparent;padding-inline:6px 25px;gap:9px;border-radius:5px}
+html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) #starred .tile:is(:hover,:focus-within){
+ background:var(--phover);border-color:var(--pborder)}
+html[data-theme="dark"]:not([data-skin]) #starred .tile small{font-size:11px;color:var(--pmuted);letter-spacing:0}
+html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo{
+ border-width:1px 0 0;border-radius:0;background:transparent;padding-inline:3px;gap:8px}
+/* The list is already inside the page entrance. A second stagger on each
+   row momentarily clips the third task and makes later bookmarks wait. */
+body:not(.ai) #starred .tile,body:not(.ai) #tasks-panel .tk-todo{animation:none}
+html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo:focus-within{background:var(--phover)}
+#tasks-panel .tk-todo :is(.tk-exp,.tk-box):focus-visible{outline:2px solid var(--pfg-2);outline-offset:2px}
+@media(forced-colors:active){#starred .tile,.tk-todo,.cmd #q{border:1px solid CanvasText}}
+
 </style>
 </head><body>
 
@@ -638,7 +659,20 @@ function paintFav(favEl,dataUrl){
     const day=d.toLocaleDateString(undefined,{month:'short',day:'numeric'});
     return t.hasTime?day+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}):day;
   }
+  // Observe only the first three rows, not the whole list. A font/width
+  // change must preserve the ranked-three fold without measuring on scroll.
+  function sizeTaskFold(){
+    const third=box.children.length>3 && box.children[2];
+    // Reading a long note must scroll inside the existing viewport, not
+    // move the whole task panel or hide the rest of the browser.
+    if(third && [0,1,2].some(i=>box.children[i].classList.contains('expanded')))return;
+    const next=third && third.offsetHeight ? (third.offsetTop+third.offsetHeight-box.offsetTop+2)+'px' : '';
+    if(box.style.maxHeight!==next)box.style.maxHeight=next;
+  }
+  const foldObserver=new ResizeObserver(sizeTaskFold);
   function paint(list){
+    foldObserver.disconnect();
+    box.style.maxHeight='';
     box.innerHTML='';
     const open=(Array.isArray(list)?list:[]).filter(t=>t&&!t.done);
     if(nEl)nEl.textContent=open.length?String(open.length):'';
@@ -691,12 +725,8 @@ function paintFav(favEl,dataUrl){
     // the fold (the entrance animation is transform/opacity only). The +2
     // covers offsetTop/offsetHeight integer rounding — the 9px gap means it
     // can only ever expose background, never a clipped card.
-    if(open.length>3&&box.children[2]&&box.children[2].offsetHeight){
-      const third=box.children[2];
-      box.style.maxHeight=(third.offsetTop+third.offsetHeight-box.offsetTop+2)+'px';
-    }else{
-      box.style.maxHeight='';
-    }
+    sizeTaskFold();
+    if(open.length>3)for(let i=0;i<3;i++)foldObserver.observe(box.children[i]);
   }
   async function load(){
     try{paint(await window.dexerion.invoke('dex:tasks-list'));}
