@@ -743,7 +743,23 @@ body.vertical #dmenu { top:56px; }
 :root:not([data-skin]) body.vertical #tabstrip {
   padding-inline: 0;
   border-right: 0;
-  box-shadow: inset -1px 0 var(--hair);
+}
+/* Paint a single continuous divider above edge-to-edge rows. An inset shadow
+   on the rail itself is covered by the selected tab and the New Tab button. */
+:root:not([data-skin]) body.vertical #tabstrip::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 1px;
+  z-index: 3;
+  background: var(--hair);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  :root:not([data-skin]) body.vertical #tabstrip::after {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
 }
 :root:not([data-skin]) #tabstrip.rail-collapsed { --index-inset: 4px; }
 :root:not([data-skin]) #rail-timer,
