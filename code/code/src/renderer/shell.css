@@ -2658,7 +2658,7 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 :root:not([data-skin]) .location-field #lock{width:22px}
 :root:not([data-skin]) .location-field #omni-wrap{margin:0;min-width:0}
 :root[data-theme]:not([data-skin]) .location-field #omnibox,:root[data-theme]:not([data-skin]) .location-field #omnibox:focus{background:transparent;border:0;outline:none;box-shadow:none;height:30px;padding-inline:6px}
-@media(max-width:760px){:root:not([data-skin]) .location-field{margin-inline:1px;min-width:180px;padding-inline:3px 1px}}
+@media(max-width:760px){:root:not([data-skin]) .location-field{margin-inline:1px;min-width:211px;padding-inline:3px 1px}}
 .timer-reading{display:flex;align-items:center;justify-content:space-between;gap:7px;min-width:0}
 .timer-caption{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
 .timer-caption>span:first-child{font:600 12px/1.3 var(--font);color:var(--fg)}
@@ -2683,9 +2683,9 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 :root:not([data-skin]) body.vertical #tabstrip.rail-open .tab{padding-inline-end:5px;min-height:32px}
 :root:not([data-skin]) body.vertical #tabstrip.rail-open .tab .x{width:24px;height:24px;align-self:center}
 :root:not([data-skin]) body.vertical .tab.active::after{width:3px;inset-block:7px}
-:root:not([data-skin]) body.vertical .gchip .gstate{position:relative;font-size:0;width:10px;height:14px}
-:root:not([data-skin]) body.vertical .gchip .gstate:before{content:"";position:absolute;left:2px;top:4px;width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
-:root:not([data-skin]) body.vertical .gchip.collapsed .gstate:before{transform:rotate(-45deg)}
+.gchip .gstate svg{display:block;max-width:100%;height:10px}
+.gchip.collapsed .gstate svg{transform:rotate(-90deg)}
+:root:not([data-skin]) body.vertical .gchip .gstate{width:10px;align-self:center}
 :root:not([data-skin]) #gedit{backdrop-filter:none;background:var(--bg2);padding:11px}
 #gedit .dx-palette{margin-bottom:8px}
 #gedit .dx-palette>summary{padding:0 4px}
@@ -2740,3 +2740,23 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 #ai-report-sheet .ai-panel-head h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ai-report-sheet .ai-panel-head .ai-icon-btn{width:27px;height:28px;min-width:27px;flex:none;padding:0;display:grid;place-items:center}
 #ai-report-sheet .ai-panel-head .ai-icon-btn svg{width:15px;height:15px;flex:none}
+
+/* At small window widths scroll secondary toolbar actions, not the address
+   before its origin has even fit. Keep original editable URL, value and zoom. */
+@media(max-width:760px){
+ :root[data-text-size="medium"]:not([data-skin]) .location-field{min-width:236px}
+ :root[data-text-size="large"]:not([data-skin]) .location-field{min-width:265px}
+}
+@media(max-width:520px){
+ :root[data-text-size="large"]:not([data-skin]) #toolbar{padding-inline-start:2px}
+ :root[data-text-size="large"]:not([data-skin]) #toolbar button[data-nav]{width:24px;min-width:24px}
+ :root[data-text-size="large"]:not([data-skin]) .location-field #lock{width:14px}
+ :root[data-text-size="large"]:not([data-skin]) .location-field #omnibox{padding-inline-start:3px}
+}
+@media(max-height:560px){
+ :root:not([data-skin]) body.vertical #tabstrip.rail-open:not(.show-tasks) #rail-timer:not(:has(.timer-options[open])){
+  grid-template-columns:minmax(76px,1fr) max-content;column-gap:1px;padding-inline:2px}
+ :root:not([data-skin]) #rail-timer .timer-options:not([open])>summary{min-height:27px;padding:2px 4px;line-height:1.2;background:var(--field);box-shadow:inset 0 0 0 1px var(--hair2)}
+ :root:not([data-skin]) #rail-timer .timer-options:not([open])>summary:after{display:none}
+}
+:root:not([data-skin]) #gedit input{appearance:none;border:1px solid var(--hair2);border-radius:4px;min-height:29px;padding:4px 6px;font:500 12px/1.35 var(--font)}

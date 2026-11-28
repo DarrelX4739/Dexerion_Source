@@ -197,7 +197,8 @@ function groupChip(g, s) {
   d.setAttribute('role', 'button');
   d.setAttribute('aria-expanded', String(!collapsed));
   d.tabIndex = 0;
-  const state = document.createElement('span'); state.className = 'gstate'; state.textContent = collapsed ? '▸' : '▾';
+  const state = document.createElement('span'); state.className = 'gstate'; state.setAttribute('aria-hidden','true');
+  state.innerHTML='<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>';
   const dot = document.createElement('span'); dot.className = 'gdot';
   const nm = document.createElement('span'); nm.className = 'gnm'; nm.textContent = g.name || 'Group';
   const n = document.createElement('span'); n.className = 'gct'; n.textContent = count;
