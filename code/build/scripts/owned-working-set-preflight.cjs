@@ -39,7 +39,7 @@ function verify(raw,root,sentAt,receivedAt){
     const t=ticks(row.providerQpc);
     assert(t>=lo&&t<=hi&&ticks(row.providerFreq)===f,'stale, future, or different-clock PerfProc timestamp');
     min=t<min?t:min;max=t>max?t:max;
-    pids.set(row.pid,{parent:row.ppid,birth:ticks(row.birth),bytes:row.privateWorkingSetBytes});
+    pids.set(row.pid,{parent:row.ppid,birth:ticks(row.birth),bytes:row.privateWorkingSetBytes,...(typeof row.cpu100ns==='string'&&/^[0-9]{1,19}$/.test(row.cpu100ns)?{cpu100ns:BigInt(row.cpu100ns)}:{})});
   }
   assert(ms(max-min)<=25,'PerfProc rows do not represent one acquisition');
   const rootRow=pids.get(root);
@@ -98,12 +98,12 @@ class Collector {
     if(this.onReady){this.onReady.reject(error);this.onReady=null;}
     if(this.pending){this.pending.reject(error);this.pending=null;}
   }
-  static async launch(kind,launched){
-    const names={edge:'msedge.exe',dexerion:'dexerion.exe'};
+  static async launch(kind,launched,{cpu=false}={}){
+    const names={edge:'msedge.exe',dexerion:'dexerion.exe',chrome:'chrome.exe',firefox:'firefox.exe'};
     assert(Object.hasOwn(names,kind)&&time(launched.processId)&&path.isAbsolute(launched.profileDir)&&
       path.basename(launched.profileDir).startsWith('dex-native-'+kind+'-'),'not a privately launched native fixture');
     const child=spawn('powershell.exe',['-NoProfile','-NoLogo','-File',path.join(__dirname,'probe-owned-working-set.ps1'),
-      '-RootProcess',String(launched.processId),'-ProfileDir',launched.profileDir,'-ImageName',names[kind]],
+      '-RootProcess',String(launched.processId),'-ProfileDir',launched.profileDir,'-ImageName',names[kind],...(cpu?['-IncludeCpu']:[])],
     {windowsHide:true,stdio:['pipe','pipe','ignore']});
     child.stdin.on('error',()=>{}); // early Windows helper exit fails via child events
     const c=new Collector(child);

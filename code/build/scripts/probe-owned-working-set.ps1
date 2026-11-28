@@ -2,12 +2,13 @@
 param(
   [Parameter(Mandatory=$true)][uint32]$RootProcess,
   [Parameter(Mandatory=$true)][string]$ProfileDir,
-  [Parameter(Mandatory=$true)][ValidateSet('msedge.exe','dexerion.exe')][string]$ImageName
+  [Parameter(Mandatory=$true)][ValidateSet('msedge.exe','dexerion.exe','chrome.exe','firefox.exe')][string]$ImageName,
+  [switch]$IncludeCpu
 )
 
 $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS -or $env:GITHUB_REF -ne 'refs/heads/dev-V') { throw 'hosted dev-V only' }
-if ((Split-Path $ProfileDir -Leaf) -notmatch '^dex-native-(edge|dexerion)-[\w-]+$') { throw 'not a known disposable native profile' }
+if ((Split-Path $ProfileDir -Leaf) -notmatch '^dex-native-(edge|dexerion|chrome|firefox)-[\w-]+$') { throw 'not a known disposable native profile' }
 if (-not [System.Diagnostics.Stopwatch]::IsHighResolution) { throw 'high resolution QPC not available' }
 Add-Type -Path (Join-Path $PSScriptRoot 'OwnedWorkingSetInventory.cs')
 $freq = [System.Diagnostics.Stopwatch]::Frequency
@@ -28,9 +29,11 @@ function Get-VerifiedSample($Id) {
   # command line or identity is written to stdout, disk, or the artifact.
   $perfFilter = (($before | ForEach-Object { 'IDProcess = ' + $_.Id }) -join ' OR ')
   $cmdFilter = (($before | ForEach-Object { 'ProcessId = ' + $_.Id }) -join ' OR ')
+  $metrics = @('IDProcess','WorkingSetPrivate','Timestamp_PerfTime','Frequency_PerfTime')
+  if ($IncludeCpu) { $metrics += 'PercentProcessorTime' }
   $acquireBeginUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   $low = [System.Diagnostics.Stopwatch]::GetTimestamp()
-  $measure = @(Get-CimInstance -ClassName Win32_PerfRawData_PerfProc_Process -Filter $perfFilter -Property IDProcess,WorkingSetPrivate,Timestamp_PerfTime,Frequency_PerfTime -OperationTimeoutSec 4)
+  $measure = @(Get-CimInstance -ClassName Win32_PerfRawData_PerfProc_Process -Filter $perfFilter -Property $metrics -OperationTimeoutSec 4)
   $high = [System.Diagnostics.Stopwatch]::GetTimestamp()
   $acquireEndUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   $after = @([OwnedWorkingSetInventory]::Read($RootProcess))
@@ -71,9 +74,11 @@ function Get-VerifiedSample($Id) {
         $null -eq $m.Frequency_PerfTime) { throw 'missing or ambiguous scoped WorkingSetPrivate row' }
     $metricSeen[$mId] = $true
     $p = $byId[$mId]
-    $counts += @{ pid=$p.Id; ppid=$p.Parent; birth=$p.BirthFileTime.ToString();
+    $row = @{ pid=$p.Id; ppid=$p.Parent; birth=$p.BirthFileTime.ToString();
       privateWorkingSetBytes=[uint64]$m.WorkingSetPrivate;
       providerQpc=$m.Timestamp_PerfTime.ToString(); providerFreq=$m.Frequency_PerfTime.ToString() }
+    if ($IncludeCpu -and $null -ne $m.PercentProcessorTime) { $row.cpu100ns = $m.PercentProcessorTime.ToString() }
+    $counts += $row
   }
   return @{ id=$Id; acquisition=@{
     beforeInventoryUtcMs=$beforeInventoryAt; afterInventoryUtcMs=$afterInventoryAt;

@@ -1,0 +1,67 @@
+name: Dexerion installed-browser benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev-V]
+    paths:
+      - .github/workflows/dexerion-installed-browser-bench.yml
+      - code/build/scripts/bench-installed-windows.cjs
+      - code/build/scripts/test-bench-installed-windows.cjs
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.ref == 'refs/heads/dev-V'
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, chrome, edge]
+    runs-on: windows-2025
+    timeout-minutes: 66
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: product
+          ref: 4757c540f676fdfc016514f4cfbfd0dcc1bafefe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: product/code/build/package-lock.json
+      - name: Verify exact product and focused protocol gates
+        shell: pwsh
+        run: |
+          if ((git -C product rev-parse HEAD) -ne '4757c540f676fdfc016514f4cfbfd0dcc1bafefe') { throw 'Unexpected product version' }
+          node --test harness/code/build/scripts/test-bench-installed-windows.cjs harness/code/build/scripts/test-owned-working-set-preflight.cjs
+          exit $LASTEXITCODE
+      - name: Build original unchanged Windows app without publication
+        working-directory: product/code/build
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --no-install electron-builder --win dir --x64 --config electron-builder.json --config.directories.output=cross-bench-dist --publish never
+          exit $LASTEXITCODE
+      - name: Compare installed browser against the exact packaged app
+        shell: pwsh
+        env:
+          COMPARATOR: ${{ matrix.browser }}
+        run: |
+          $app = (Resolve-Path product/code/build/cross-bench-dist/win-unpacked/Dexerion.exe).Path
+          $out = Join-Path $env:RUNNER_TEMP "dex-bench-$env:COMPARATOR.json"
+          node harness/code/build/scripts/bench-installed-windows.cjs $env:COMPARATOR $app $out 4757c540f676fdfc016514f4cfbfd0dcc1bafefe
+          exit $LASTEXITCODE
+      - name: Save qualified observations and explicit missing reasons
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-windows-${{ matrix.browser }}
+          path: ${{ runner.temp }}/dex-bench-${{ matrix.browser }}.json
+          if-no-files-found: warn
+          retention-days: 14
