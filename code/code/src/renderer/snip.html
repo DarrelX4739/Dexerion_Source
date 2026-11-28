@@ -1,4 +1,5 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>Dexerion Snip</title>
+<link rel="stylesheet" href="../../assets/text-size.css">
 <style>
 :root{
   color-scheme:dark;
@@ -223,7 +224,9 @@ let recVideoBlob = null;
 let recVideoSecs = 0;
 let frozenShot = null, frozenImg = null; // frozen tab frame (see dex:snip-init)
 
+window.dexerion.on('dex:ui-theme', d => { if (d?.fontSize) document.documentElement.dataset.textSize = d.fontSize; });
 window.dexerion.on('dex:snip-init', (d) => {
+  document.documentElement.dataset.textSize = d?.fontSize || 'small';
   document.documentElement.dataset.theme = (d && d.theme) || 'dark';
   document.documentElement.style.setProperty('--accent', (d && d.accent) || '#35c4ff');
   // Attach mode (opened from the AI composer): offer "Attach to chat"

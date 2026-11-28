@@ -71,6 +71,7 @@ const { BUDGETS, activeProfile } = require('./debloat-budgets');
 const tasks = require('./tasks');
 const { attachSyncBridge } = require('./ext-sync-bridge');
 const adaptivePower = require('./adaptive-power');
+const textSize = require('./text-size');
 
 const CHROME_TOP = 104; // tabstrip(38) + toolbar(46) + bookmarkbar(20 when shown)
 const CHROME_TOP_NO_BOOKMARKS = 84;
@@ -2575,7 +2576,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // black; the rgba() line above is the fallback for older engines.
     return `::selection{background:${plain} !important;background:color-mix(in srgb, ${accent} ${Math.round(SELECTION_ALPHA * 100)}%, transparent) !important}`;
   }
-  function accentSelectionCss() { return selectionCss((S.settings && S.settings.accent) || '#35c4ff'); }
+  function accentSelectionCss() { return selectionCss((S.settings && S.settings.accent) || '#1f6f6b'); }
   // Replace (don't stack) the previous sheet, so switching the accent never
   // leaves the old colour behind.
   function applySelectionAccent(wc) {
@@ -2738,8 +2739,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     });
     // Accent selection: re-apply per document (the sheet lives with the loaded
     // page) and per subframe, which insertCSS cannot reach.
-    wc.on('dom-ready', () => applySelectionAccent(wc));
+    wc.on('dom-ready', () => {
+      applySelectionAccent(wc);
+      if (S.settings.fontSize && S.settings.fontSize !== 'small') {
+        try { void textSize.applyToFrame(wc.mainFrame, S.settings.fontSize); } catch {}
+      }
+    });
     wc.on('did-frame-finish-load', (e, isMainFrame, pid, rid) => {
+      // New, restored and just-woken views all use this document lifecycle.
+      // On the default size no script, frame lookup or style mutation runs.
+      if (!isMainFrame && S.settings.fontSize && S.settings.fontSize !== 'small') {
+        try { void textSize.applyToFrame(webFrameMain.fromId(pid, rid), S.settings.fontSize); } catch {}
+      }
       if (isMainFrame) { applySelectionAccent(wc); return; }
       try { applySelectionAccentToFrame(webFrameMain.fromId(pid, rid)); } catch {}
     });
@@ -3187,9 +3198,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       win.once('blur', () => { if (!opts.stickyFocus) done(null); });
       win.webContents.once('did-finish-load', () => {
         win.webContents.send('dex:ctx-data', {
-          id, items, variant: 'sheet',
+          id, items, variant: 'sheet', fontSize: S.settings.fontSize,
           theme: S.settings.theme || 'light',
-          accent: S.settings.accent || '#35c4ff',
+          accent: S.settings.accent || '#1f6f6b',
         });
         if (opts.inactive) win.showInactive(); else win.show();
       });
@@ -3284,8 +3295,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       bookmarks: A.bookmarks,
       bookmarksBar: S.settings.showBookmarksBar,
       ui: {
+        fontSize: S.settings.fontSize,
         theme: S.settings.theme || 'light',
-        accent: S.settings.accent || '#35c4ff',
+        accent: S.settings.accent || '#1f6f6b',
         verticalTabs: true,
         skin: uiSkin(),
         // The inspector's geometry travels with the state so the shell's header
@@ -3320,11 +3332,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // the pages actually use.
   function broadcastUiTheme() {
     const theme = S.settings.theme || 'dark';
-    const accent = S.settings.accent || '#35c4ff';
+    const accent = S.settings.accent || '#1f6f6b';
     for (const st of windows.values()) {
       for (const t of st.tabs.values()) {
         if (!t || !t.view) continue;
-        try { t.view.webContents.send('dex:ui-theme', { theme, accent }); } catch {}
+        try { t.view.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
+      }
+      for (const views of [reportOverlayState, siteOverlayState, snipState]) {
+        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
       }
     }
   }
@@ -3809,9 +3824,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
   function sugPacket(id, items) {
     return {
-      id, items, variant: 'sheet', sel: 0,
+      id, items, variant: 'sheet', sel: 0, fontSize: S.settings.fontSize,
       theme: S.settings.theme || 'light',
-      accent: S.settings.accent || '#35c4ff',
+      accent: S.settings.accent || '#1f6f6b',
     };
   }
   // A rail resize slides the page (and the shell's omnibox) sideways while an
@@ -5239,6 +5254,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:settings-save', (e, patch) => {
     needChrome(e);
+    const previousSize = textSize.normalizeSize(S.settings.fontSize);
+    if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
+    if (patch.fontSize !== undefined) S.settings.fontSize = patch.fontSize;
     const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'theme', 'accent', 'aiModel', 'uiDensity'];
     for (const k of allowed) if (patch[k] !== undefined) S.settings[k] = patch[k];
     // Search With Dexerion AI: bounds live in ai-search.js so every read path
@@ -5261,9 +5279,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // disk failure, which would leave the page claiming a change that is not
     // on disk. saveNow() writes it synchronously and reports the failure.
     if (!profile.saveNow()) {
+      S.settings.fontSize = previousSize;
       throw new Error('Could not save your settings: ' + (profile.lastError || 'the profile could not be written'));
     }
     syncTheme();
+    if (previousSize !== S.settings.fontSize) void textSize.applyToTabs(windows, S.settings.fontSize);
     applySelectionAccentAll();
     for (const id of windows.keys()) { layout(id); pushState(id); }
     broadcastUiTheme();
@@ -8508,7 +8528,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       adaptations: aiSearch.clampAdaptations(S.settings.aiSearchAdaptations),
       difficulty: difficultyOf(A),
       theme: S.settings.theme || 'dark',
-      accent: S.settings.accent || '#35c4ff',
+      accent: S.settings.accent || '#1f6f6b',
     };
   }
 
@@ -9300,7 +9320,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!shot) console.log('[snip] no frozen frame; overlay falls back to live capture');
       try {
         view.webContents.send('dex:snip-init', {
-          theme: S.settings.theme || 'light', accent: S.settings.accent || '#35c4ff',
+          fontSize: S.settings.fontSize,
+          theme: S.settings.theme || 'light', accent: S.settings.accent || '#1f6f6b',
           attach: Boolean(opts && opts.attach),
           shot,
           mediaSourceId: rec.mediaSourceId || '',
