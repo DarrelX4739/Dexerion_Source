@@ -9,6 +9,19 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.Win32;
 
+internal enum InstallPhase { GettingReady, Preparing, Installing, Verifying, Complete }
+
+internal struct InstallProgress
+{
+    internal readonly InstallPhase Phase;
+    internal readonly int Percent;
+    internal InstallProgress(InstallPhase phase, int percent = 0)
+    {
+        Phase = phase;
+        Percent = percent;
+    }
+}
+
 internal sealed class SetupEngine
 {
     private readonly Assembly assembly = typeof(SetupEngine).Assembly;
@@ -138,7 +151,7 @@ internal sealed class SetupEngine
         finally { foreach (Process process in processes) process.Dispose(); }
     }
 
-    internal string Install(bool machine, string path, string displayedDefault, IProgress<int> progress = null)
+    internal string Install(bool machine, string path, string displayedDefault, IProgress<InstallProgress> progress = null)
     {
         if (machine && !CanInstallForAll) throw new InvalidOperationException("This account cannot install for everyone.");
         if (AppIsRunning()) throw new InvalidOperationException("Close all Dexerion windows, then try again.");
@@ -149,11 +162,10 @@ internal sealed class SetupEngine
         if (!SamePath(path, original)) args += " /D=" + path;
         // Elevate here so there is only one install process to wait for and a declined
         // system prompt cannot be confused with an old successful installation.
-        if (progress != null) progress.Report(25);
         int exit = RunPayload(args, machine && !IsAdministrator(), true, progress);
         if (exit != 0)
             throw new InvalidOperationException("The installation engine returned exit code " + exit.ToString(CultureInfo.InvariantCulture) + ".");
-        if (progress != null) progress.Report(75);
+        if (progress != null) progress.Report(new InstallProgress(InstallPhase.Verifying));
         string installed = Installation(machine);
         if (!SamePath(installed, path))
             throw new InvalidOperationException("Setup could not verify the installation folder.");
@@ -163,13 +175,13 @@ internal sealed class SetupEngine
         string archive = Path.Combine(installed, "resources", "app.asar");
         if (!File.Exists(archive) || !String.Equals(Hash(archive), archiveHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Setup could not verify the installed application. Do not start it until Setup succeeds.");
-        if (progress != null) progress.Report(100);
+        if (progress != null) progress.Report(new InstallProgress(InstallPhase.Complete));
         return binary;
     }
 
     // The client passes its real executable, never an arbitrary replacement
     // directory. Scope and path must match an existing registered installation.
-    internal string UpdateInstalled(string installedExe, int parent, IProgress<int> progress = null)
+    internal string UpdateInstalled(string installedExe, int parent, IProgress<InstallProgress> progress = null)
     {
         string directory = Path.GetDirectoryName(Path.GetFullPath(installedExe));
         if (!File.Exists(installedExe) || !SamePath(Path.Combine(directory, executable), installedExe))
@@ -199,7 +211,7 @@ internal sealed class SetupEngine
         return RunPayload(args, false, false);
     }
 
-    private int RunPayload(string args, bool elevate, bool checkBrowser, IProgress<int> progress = null)
+    private int RunPayload(string args, bool elevate, bool checkBrowser, IProgress<InstallProgress> progress = null)
     {
         if (!hasPayload) throw new InvalidOperationException("This preview-only executable has no installation payload.");
         var scratch = Path.Combine(Path.GetTempPath(), "Dexerion-Setup-" + Guid.NewGuid().ToString("N"));
@@ -209,16 +221,17 @@ internal sealed class SetupEngine
         {
             using (var source = assembly.GetManifestResourceStream("Dexerion.Nsis"))
             using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                source.CopyTo(file);
+                CopyPayload(source, file, progress);
             // Verify after opening the read lock and keep it through execution. This
             // prevents the temporary payload being modified or swapped before elevation.
             using (var lockedPayload = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                if (!String.Equals(Hash(lockedPayload), payloadHash, StringComparison.OrdinalIgnoreCase))
+                if (!String.Equals(HashPayload(lockedPayload, progress), payloadHash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Setup could not verify the installation package.");
                 if (checkBrowser && AppIsRunning())
                     throw new InvalidOperationException("Close all Dexerion windows, then try again.");
-                if (progress != null) progress.Report(50);
+                // Silent NSIS does not supply a reliable installation percentage.
+                if (progress != null) progress.Report(new InstallProgress(InstallPhase.Installing));
                 var info = new ProcessStartInfo(path, args)
                 {
                     UseShellExecute = elevate,
@@ -246,6 +259,46 @@ internal sealed class SetupEngine
             try { File.Delete(path); Directory.Delete(scratch); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    internal static void CopyPayload(Stream source, Stream target, IProgress<InstallProgress> progress)
+    {
+        if (progress == null) { source.CopyTo(target); return; }
+        progress.Report(new InstallProgress(InstallPhase.Preparing));
+        ReadPayload(source, 0, 50, progress, (bytes, count) => target.Write(bytes, 0, count));
+    }
+
+    internal static string HashPayload(Stream source, IProgress<InstallProgress> progress)
+    {
+        if (progress == null) return Hash(source);
+        using (var sha = SHA256.Create())
+        {
+            ReadPayload(source, 50, 50, progress, (bytes, count) => sha.TransformBlock(bytes, 0, count, bytes, 0));
+            sha.TransformFinalBlock(new byte[0], 0, 0);
+            return BitConverter.ToString(sha.Hash).Replace("-", "");
+        }
+    }
+
+    // This number is limited to package preparation: one full copy and one
+    // full hash pass. It never estimates how much NSIS work is left.
+    private static void ReadPayload(Stream source, int start, int span, IProgress<InstallProgress> progress,
+        Action<byte[], int> consume)
+    {
+        var bytes = new byte[128 * 1024];
+        long total = source.Length - source.Position, done = 0;
+        int reported = start;
+        for (int count; (count = source.Read(bytes, 0, bytes.Length)) != 0;)
+        {
+            consume(bytes, count);
+            done += count;
+            // Do not show 100% before the hash has been finalized and checked.
+            int percent = Math.Min(99, start + (int)(span * done / total));
+            if (percent > reported)
+            {
+                reported = percent;
+                progress.Report(new InstallProgress(InstallPhase.Preparing, percent));
+            }
         }
     }
 

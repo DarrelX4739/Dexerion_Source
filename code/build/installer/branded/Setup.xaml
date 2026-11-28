@@ -229,6 +229,11 @@
           <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="3"/>
           <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="3"/>
         </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsIndeterminate" Value="True">
+            <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed"/>
+          </Trigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
   </Window.Resources>

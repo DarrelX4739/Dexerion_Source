@@ -39,6 +39,15 @@ before offering to launch it. Argument-driven invocations forward the raw
 argument tail to stock NSIS, preserving the special last, unquoted `/D=`
 argument used by deployment tools.
 
+Setup and Update show a byte-based percentage while preparing the package
+(copy and SHA-256). Silent NSIS does not expose trustworthy progress, so its
+running phase shows activity instead of inventing a percentage. The activity
+continues during verification and completion only follows successful checks.
+Reduced-motion settings disable both runner and bar movement.
+
+On Windows, run `pwsh -File installer/branded/test-progress.ps1` from
+the build directory for the copy/hash and native progress regression tests.
+
 The visual preview has no install side effects. Before making the branded
 artifact the default release, run the following on a disposable Windows
 account or VM, not against a live Dexerion profile:

@@ -253,13 +253,13 @@ internal sealed class Wizard
         }
     }
 
-    private IProgress<int> CaptureProgress()
+    private IProgress<InstallProgress> CaptureProgress()
     {
         var active = installProgress;
-        return new Progress<int>(value =>
+        return new Progress<InstallProgress>(value =>
         {
             if (active != null && stage == Stage.Installing && ReferenceEquals(active, installProgress))
-                active.SetValue(value);
+                active.Update(value);
         });
     }
 
@@ -501,13 +501,16 @@ internal sealed class Wizard
             var progress = CaptureProgress();
             if (preview)
             {
-                foreach (int checkpoint in new[] { 25, 50, 75 })
+                for (int percent = 0; percent < 100; percent += 2)
                 {
-                    progress.Report(checkpoint);
-                    await Task.Delay(216);
+                    progress.Report(new InstallProgress(InstallPhase.Preparing, percent));
+                    await Task.Delay(20);
                 }
-                installProgress.SetValue(100);
-                if (SystemParameters.ClientAreaAnimation) await Task.Delay(SetupProgress.MotionMilliseconds);
+                progress.Report(new InstallProgress(InstallPhase.Installing));
+                await Task.Delay(4600);
+                progress.Report(new InstallProgress(InstallPhase.Verifying));
+                await Task.Delay(1100);
+                installProgress.Update(new InstallProgress(InstallPhase.Complete));
             }
             else installedExe = await Task.Run(() => engine.Install(allUsers, target, shownDefault, progress));
             Show(Stage.Ready);
@@ -523,7 +526,7 @@ internal sealed class Wizard
 internal sealed class SetupProgress : Grid
 {
     private const double SpriteSize = 48;
-    internal const int MotionMilliseconds = 420;
+    private const int MotionMilliseconds = 140;
     private static readonly DependencyProperty PaintedValueProperty = DependencyProperty.Register(
         "PaintedValue", typeof(double), typeof(SetupProgress),
         new PropertyMetadata(0.0, (owner, args) => ((SetupProgress)owner).Paint((double)args.NewValue)));
@@ -531,29 +534,46 @@ internal sealed class SetupProgress : Grid
     private readonly Canvas lane = new Canvas();
     private readonly Image runner = new Image { Width = SpriteSize, Height = SpriteSize, IsHitTestVisible = false };
     private readonly ProgressBar bar;
-    private readonly TextBlock label;
+    private readonly TextBlock label, phaseLabel;
+    private readonly Border busySegment = new Border { Width = 64, Height = 6, CornerRadius = new CornerRadius(3) };
+    private readonly TranslateTransform segmentOffset = new TranslateTransform();
     private readonly BitmapSource[] frames = new BitmapSource[7];
     private readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Background);
-    private int value, frame;
+    private InstallPhase phase = InstallPhase.GettingReady;
+    private int value, frame, shownPercent = -1;
+    private bool Busy { get { return phase != InstallPhase.Preparing && phase != InstallPhase.Complete; } }
 
     internal SetupProgress(Window window, bool updating)
     {
         Margin = new Thickness(0, 16, 0, 0);
-        Height = 56;
+        Height = 79;
+        RowDefinitions.Add(new RowDefinition { Height = new GridLength(23) });
+        RowDefinitions.Add(new RowDefinition());
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(49) });
         ColumnDefinitions.Add(new ColumnDefinition());
-        var track = new Grid();
+        phaseLabel = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold };
+        phaseLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        AutomationProperties.SetLiveSetting(phaseLabel, AutomationLiveSetting.Polite);
+        SetColumnSpan(phaseLabel, 2);
+        Children.Add(phaseLabel);
+        var track = new Grid { ClipToBounds = true };
+        SetRow(track, 1);
         SetColumn(track, 1);
         Children.Add(track);
         bar = new ProgressBar { Maximum = 100, VerticalAlignment = VerticalAlignment.Bottom,
             Style = (Style)window.FindResource("InstallationProgress") };
-        AutomationProperties.SetName(bar, updating ? "Update stages completed" : "Installation stages completed");
         if (SystemParameters.HighContrast)
         {
             bar.Background = SystemColors.WindowTextBrush;
             bar.Foreground = SystemColors.HighlightBrush;
         }
         track.Children.Add(bar);
+        busySegment.Background = bar.Foreground;
+        busySegment.HorizontalAlignment = HorizontalAlignment.Left;
+        busySegment.VerticalAlignment = VerticalAlignment.Bottom;
+        busySegment.RenderTransform = segmentOffset;
+        busySegment.IsHitTestVisible = false;
+        track.Children.Add(busySegment);
         track.Children.Add(lane);
         lane.IsHitTestVisible = false;
         lane.ClipToBounds = true;
@@ -562,9 +582,10 @@ internal sealed class SetupProgress : Grid
         runner.RenderTransform = runnerOffset;
         RenderOptions.SetBitmapScalingMode(runner, BitmapScalingMode.NearestNeighbor);
 
-        label = new TextBlock { Text = "0%", FontSize = 13, FontWeight = FontWeights.SemiBold,
+        label = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold,
             TextAlignment = TextAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 12, -4) };
+        SetRow(label, 1);
         Children.Add(label);
 
         using (var stream = typeof(SetupProgress).Assembly.GetManifestResourceStream("Dexerion.Runner"))
@@ -582,35 +603,99 @@ internal sealed class SetupProgress : Grid
         timer.Interval = TimeSpan.FromMilliseconds(80);
         timer.Tick += delegate
         {
-            if (!SystemParameters.ClientAreaAnimation || value == 100) { timer.Stop(); return; }
+            if (!SystemParameters.ClientAreaAnimation || phase == InstallPhase.Complete) { timer.Stop(); return; }
             frame = (frame + 1) % frames.Length;
             runner.Source = frames[frame];
         };
-        Loaded += delegate { if (SystemParameters.ClientAreaAnimation && value < 100) timer.Start(); };
-        Unloaded += delegate { timer.Stop(); };
+        Loaded += delegate { RefreshMotion(); };
+        Unloaded += delegate { timer.Stop(); BeginAnimation(PaintedValueProperty, null); };
+        ApplyPhase();
+        AutomationProperties.SetName(bar, updating ? "Update progress" : "Installation progress");
     }
 
-    internal void SetValue(int percent)
+    internal void Update(InstallProgress progress)
     {
-        int next = Math.Max(value, Math.Min(100, percent));
+        if (phase != progress.Phase)
+        {
+            bool wasBusy = Busy;
+            phase = progress.Phase;
+            value = phase == InstallPhase.Complete ? 100 : 0;
+            ApplyPhase();
+            // A change of caption must not reset the runner mid-stride.
+            if (wasBusy != Busy) RefreshMotion();
+        }
+        if (phase != InstallPhase.Preparing) return;
+        int next = Math.Max(value, Math.Min(99, progress.Percent));
         if (next == value) return;
-        value = next;
-        label.Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
         var from = (double)GetValue(PaintedValueProperty);
+        value = next;
         SetValue(PaintedValueProperty, (double)value);
         var animation = SystemParameters.ClientAreaAnimation && IsLoaded
             ? new DoubleAnimation(from, value, TimeSpan.FromMilliseconds(MotionMilliseconds)) {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
             } : null;
         BeginAnimation(PaintedValueProperty, animation, HandoffBehavior.SnapshotAndReplace);
-        if (value == 100) timer.Stop();
+    }
+
+    private void ApplyPhase()
+    {
+        string next;
+        switch (phase)
+        {
+            case InstallPhase.Preparing: next = "Preparing package"; break;
+            case InstallPhase.Installing: next = "Applying Dexerion files"; break;
+            case InstallPhase.Verifying: next = "Verifying installation"; break;
+            case InstallPhase.Complete: next = "Verified"; break;
+            default: next = "Getting ready"; break;
+        }
+        phaseLabel.Text = next;
+        var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(phaseLabel);
+        if (peer != null) peer.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+        bar.IsIndeterminate = Busy;
+        busySegment.Visibility = Busy ? Visibility.Visible : Visibility.Collapsed;
+        label.Text = Busy ? "…" : "";
+        shownPercent = -1;
+    }
+
+    private void RefreshMotion()
+    {
+        bool animate = SystemParameters.ClientAreaAnimation && IsLoaded;
+        BeginAnimation(PaintedValueProperty, null);
+        double baseline = Busy ? 50.0 : value;
+        SetValue(PaintedValueProperty, baseline);
+        Paint(baseline);
+        if (Busy && animate)
+        {
+            BeginAnimation(PaintedValueProperty, new DoubleAnimation(0, 100, TimeSpan.FromMilliseconds(2400)) {
+                RepeatBehavior = RepeatBehavior.Forever
+            });
+        }
+        if (animate && phase != InstallPhase.Complete) timer.Start();
+        else timer.Stop();
     }
 
     private void Paint(double painted)
     {
+        double width = lane.ActualWidth;
+        if (Busy)
+        {
+            // No ETA or percentage is available from the silent installer. The
+            // moving segment is activity, not a partially filled progress bar.
+            double travel = painted / 100.0;
+            double leadingEdge = travel * (width + busySegment.Width);
+            segmentOffset.X = leadingEdge - busySegment.Width;
+            runnerOffset.X = leadingEdge - SpriteSize / 2;
+            runner.Opacity = busySegment.Opacity = Math.Max(0, Math.Min(1, 8 * Math.Min(travel, 1 - travel)));
+            return;
+        }
+        runner.Opacity = 1;
         bar.Value = painted;
-        runnerOffset.X = Math.Max(0, Math.Min(lane.ActualWidth - SpriteSize,
-            lane.ActualWidth * painted / 100.0 - SpriteSize / 2));
+        int percent = (int)Math.Floor(painted);
+        if (percent != shownPercent)
+        {
+            shownPercent = percent;
+            label.Text = percent.ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+        }
+        runnerOffset.X = Math.Max(0, Math.Min(width - SpriteSize, width * painted / 100.0 - SpriteSize / 2));
     }
 }
