@@ -10,6 +10,8 @@
    and pages at runtime; --dx-accent is only the fallback.
    ========================================================================= */
 
+@import url("text-size.css");
+
 /* ---------- type: vendored, no network ----------
    Geist (chrome + UI), Geist Mono (URLs, code, typewriter captions) and
    Newsreader (report editorial face). All SIL Open Font License; licences sit
@@ -79,7 +81,7 @@
   --dx-text-faint: #8a8a8a;
   --dx-text-ghost: #a6a6a6;
 
-  --dx-accent: oklch(0.65 0.105 200);
+  --dx-accent: #1f6f6b; /* SC Teal, before a saved accent arrives */
   --dx-accent-hover: oklch(0.58 0.105 200);
   --dx-accent-soft: oklch(0.65 0.105 200 / 0.12);
   --dx-on-accent: oklch(0.99 0 0);
@@ -152,7 +154,7 @@
   --dx-text-faint: #888888;
   --dx-text-ghost: #6f6f6f;
 
-  --dx-accent: oklch(0.72 0.105 200);
+  --dx-accent: #1f6f6b;
   --dx-accent-hover: oklch(0.78 0.105 200);
   --dx-accent-soft: oklch(0.72 0.105 200 / 0.16);
   --dx-on-accent: #111111;

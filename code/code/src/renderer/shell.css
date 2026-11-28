@@ -544,7 +544,7 @@ body.vertical #tabstrip.rail-collapsed .gchip { justify-content:center; padding:
 body.vertical #tabstrip.rail-collapsed .gchip .gnm,
 body.vertical #tabstrip.rail-collapsed .gchip .gct,
 body.vertical #tabstrip.rail-collapsed .gchip .gstate { display:none; }
-body.vertical #tabstrip.rail-collapsed #newtab-btn { font-size:0; }
+body.vertical #tabstrip.rail-collapsed #newtab-btn { font-size:0; font-size-adjust:none; }
 /* Tab / group text fades in only once the expand animation has landed, so it
    never renders half-clipped at narrow widths mid-transition. */
 body.vertical #tabstrip .tab .t,
@@ -565,7 +565,6 @@ body.vertical #tabstrip:not(.rail-open) #rail-timer > :not(#rail-mini) { display
    their halves, so the bottom pair reads as one symmetrical stack. */
 body.vertical #tabstrip:not(.rail-open) #rail-timer,
 body.vertical #tabstrip:not(.rail-open) #rail-tasks { padding-left:0; padding-right:0; justify-content:center; }
-body.vertical #tabstrip:not(.rail-open) #rm-time { font-size:11px; }
 /* Full timer UI only when expanded; mini only when collapsed. */
 #rail-mini { display:none; }
 body.vertical #tabstrip:not(.rail-open) #rail-mini { display:flex; flex-direction:column; gap:8px; align-items:center; width:100%; padding:2px 0 4px; }
@@ -583,9 +582,11 @@ body.vertical #tabstrip:not(.rail-open) #rail-mini { display:flex; flex-directio
 /* Collapsed running state is display-only: just the time, no card, no buttons.
    Expand the rail for pause / skip / reset / sound. */
 #rm-time {
-  display:block; width:100%; box-sizing:border-box; text-align:center; font-size:17px; font-weight:200; font-variant-numeric:tabular-nums; line-height:1.2;
-  color:var(--fg); background:none; border:none; padding:2px 0; margin:0;
+  display:grid; justify-items:center; gap:1px; width:100%; box-sizing:border-box;
+  text-align:center; font-size:19px; font-weight:500; font-variant-numeric:tabular-nums;
+  line-height:1; color:var(--fg); padding:2px 0; margin:0;
 }
+#rm-seconds { font-size:15px; color:var(--muted, var(--fg)); }
 #rm-run button { display:none; }
 body.vertical .tab {
   max-width:none; min-width:0; width:100%; height:30px;
@@ -742,7 +743,23 @@ body.vertical #dmenu { top:56px; }
 :root:not([data-skin]) body.vertical #tabstrip {
   padding-inline: 0;
   border-right: 0;
-  box-shadow: inset -1px 0 var(--hair);
+}
+/* Paint a single continuous divider above edge-to-edge rows. An inset shadow
+   on the rail itself is covered by the selected tab and the New Tab button. */
+:root:not([data-skin]) body.vertical #tabstrip::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 1px;
+  z-index: 3;
+  background: var(--hair);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  :root:not([data-skin]) body.vertical #tabstrip::after {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
 }
 :root:not([data-skin]) #tabstrip.rail-collapsed { --index-inset: 4px; }
 :root:not([data-skin]) #rail-timer,
@@ -2649,3 +2666,118 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
     outline-offset: -1px;
   }
 }
+
+/* Index & instrument: address identity and value are one field. Alternate skins
+   retain their own address geometry through the display:contents wrapper. */
+.location-field{display:contents}
+:root:not([data-skin]) .location-field{display:flex;align-items:center;flex:1 1 160px;min-width:96px;height:34px;margin-inline:4px;padding-inline:7px 2px;border:1px solid var(--hair2);border-radius:6px;background:var(--field);color:var(--fg2)}
+:root:not([data-skin]) .location-field:focus-within{outline:2px solid var(--index-focus);outline-offset:-2px}
+:root:not([data-skin]) .location-field #lock{width:22px}
+:root:not([data-skin]) .location-field #omni-wrap{margin:0;min-width:0}
+:root[data-theme]:not([data-skin]) .location-field #omnibox,:root[data-theme]:not([data-skin]) .location-field #omnibox:focus{background:transparent;border:0;outline:none;box-shadow:none;height:30px;padding-inline:6px}
+@media(max-width:760px){:root:not([data-skin]) .location-field{margin-inline:1px;min-width:211px;padding-inline:3px 1px}}
+.timer-reading{display:flex;align-items:center;justify-content:space-between;gap:7px;min-width:0}
+.timer-caption{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+.timer-caption>span:first-child{font:600 12px/1.3 var(--font);color:var(--fg)}
+.timer-caption .rt-phase{font:500 11px/1.3 var(--font);letter-spacing:normal;text-transform:none;text-align:start}
+.timer-reading .rt-time{font:450 25px/1.1 var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-.045em}
+.timer-fields{display:flex;flex-direction:column;gap:8px;padding-block:6px 3px}
+.timer-options{flex:none;min-width:0}
+.timer-options summary{padding-inline:3px}
+.rt-btns button{display:flex;align-items:center;justify-content:center}
+.rt-btns svg{flex:none;width:15px;height:15px}
+.transport-pause,[data-running="true"] .transport-play{display:none}
+[data-running="true"] .transport-pause{display:block}
+:root:not([data-skin]) body.vertical #tabstrip.rail-open:not(.show-tasks) #rail-timer{flex:0 0 auto;min-height:88px;max-height:46%;padding:12px 7px 7px;gap:7px;border-top:1px solid var(--hair2);scroll-padding-block:6px}
+:root:not([data-skin]) #rail-timer .rt-btns{gap:2px}
+:root:not([data-skin]) #rail-timer .rt-btns button{height:28px;padding:0;min-width:24px;border:0;background:transparent;border-radius:4px;color:var(--fg2)}
+:root:not([data-skin]) #rail-timer .rt-btns button:hover{background:var(--hover);color:var(--fg)}
+:root:not([data-skin]) #rail-timer #rt-toggle{flex:1.5;background:var(--accent);color:var(--accent-ink)}
+:root:not([data-skin]) .rt-bar{height:2px;flex:none;border-radius:0;background:var(--hair2)}
+:root:not([data-skin]) .timer-fields :is(input,select){accent-color:var(--accent)}
+:root:not([data-skin]) #rail-timer .rt-blockhead{font:550 11px/1.35 var(--font);text-transform:none;letter-spacing:normal}
+:root:not([data-skin]) #rail-timer .timer-fields :is(label,.rt-empty){font-size:11px;color:var(--fg2)}
+:root:not([data-skin]) body.vertical #tabstrip.rail-open .tab{padding-inline-end:5px;min-height:32px}
+:root:not([data-skin]) body.vertical #tabstrip.rail-open .tab .x{width:24px;height:24px;align-self:center}
+:root:not([data-skin]) body.vertical .tab.active::after{width:3px;inset-block:7px}
+.gchip .gstate svg{display:block;max-width:100%;height:10px}
+.gchip.collapsed .gstate svg{transform:rotate(-90deg)}
+:root:not([data-skin]) body.vertical .gchip .gstate{width:10px;align-self:center}
+:root:not([data-skin]) #gedit{backdrop-filter:none;background:var(--bg2);padding:11px}
+#gedit .dx-palette{margin-bottom:8px}
+#gedit .dx-palette>summary{padding:0 4px}
+#gedit .dx-palette .gsw{margin:4px 2px 0;grid-template-columns:repeat(auto-fit,minmax(24px,1fr));gap:2px}
+#gedit .dx-palette .gswb{position:relative;width:100%;min-width:24px;height:26px;border:4px solid var(--bg2);border-radius:7px;box-shadow:none}
+#gedit .dx-palette .gswb.on:after{content:"";display:block;width:6px;height:3px;margin:auto;border:solid #fff;border-width:0 0 2px 2px;transform:rotate(-45deg);filter:drop-shadow(0 1px 1px #141414)}
+@media(max-height:440px){:root:not([data-skin]) body.vertical #tabstrip.rail-open:not(.show-tasks) #rail-timer{padding-block:6px 2px;gap:3px}.timer-reading .rt-time{font-size:22px}}
+
+:root:not([data-skin]) body.vertical #tabs #newtab-btn{box-shadow:inset 0 1px var(--hair2)}
+/* Keep the profile setup usable while the message scroller is behind it. */
+#ai-sidebar:has(#ai-setup:not([hidden])) .ai-scroll-float{display:none}
+#ai-sidebar .report-palette{flex:0 1 auto;max-width:100%}
+#ai-sidebar .report-palette>summary{padding-inline:5px;gap:5px;min-height:28px}
+#ai-sidebar .report-palette>summary:before{display:none}
+#ai-sidebar .report-palette .paper-sample{display:block;width:11px;height:13px;flex:none;border:1px solid var(--hair2);border-radius:2px}
+#ai-sidebar .report-palette .ai-report-swatches{display:flex;flex-wrap:wrap;gap:3px;padding-block:3px}
+#ai-sidebar .report-palette button.ai-paper-dot{width:25px;height:25px;position:relative;border:4px solid var(--bg2);border-radius:6px;box-shadow:none}
+#ai-sidebar .report-palette button.ai-paper-dot.sel:after{content:"";display:block;width:7px;height:3px;margin:auto;border:solid #242627;border-width:0 0 2px 2px;transform:rotate(-45deg)}
+:root:not([data-skin]) #ai-sidebar[data-ai-layout="a"] .ai-keywarn{padding:6px 12px;gap:6px;color:var(--fg2);background:var(--bg2);border-bottom:1px solid var(--hair2)}
+:root:not([data-skin]) #ai-sidebar[data-ai-layout="a"] .ai-keywarn button{color:var(--fg);text-decoration:underline;text-underline-offset:2px}
+:root:not([data-skin]) #ai-sidebar[data-ai-layout="a"] .ai-empty{align-items:flex-start;text-align:start;margin:auto 0;padding:clamp(14px,3.6vh,32px) 12px;gap:8px}
+:root:not([data-skin]) #ai-sidebar[data-ai-layout="a"] .ai-empty-title{font-size:21px;letter-spacing:-.035em;line-height:1.2}
+:root:not([data-skin]) #ai-sidebar[data-ai-layout="a"] .ai-suggestions{margin-top:4px;gap:0}
+:root:not([data-skin]) #ai-sidebar[data-ai-layout="a"] .ai-suggestions button{padding:8px 4px;border-radius:0}
+:root:not([data-skin]) #ai-sidebar[data-ai-layout="a"] #ai-setup{border-width:1px 0 0;border-radius:0;margin-inline:12px;padding-inline:0}
+
+.tab button.t{border:0;appearance:none;background:none;color:inherit;font:inherit;min-width:0;padding:0;min-height:24px;text-align:start;cursor:inherit}
+/* Compact selection uses a short teal mark; the brighter focus ink remains for keyboards. */
+:root:not([data-skin]) body.vertical #tabstrip.rail-collapsed .tab.active::after{
+  width:2px;inset-block:0;inset-inline-end:1px;margin-block:auto;height:12px;border-radius:1px;
+  background:color-mix(in srgb,var(--accent) 80%,var(--fg));
+}
+:root:not([data-skin]) body.vertical #tabstrip.rail-collapsed #tabs{overflow-y:auto;scrollbar-width:none}
+:root:not([data-skin]) .gchip .gct{font-size:11px;color:var(--fg2)}
+@media(forced-colors:active){:root:not([data-skin]) body.vertical :is(#tabstrip,#tabstrip.rail-collapsed) .tab.active::after{background:Highlight;forced-color-adjust:none}}
+
+/* In a short viewport keep transports and the labelled settings disclosure
+   on one line. Expanding the disclosure restores the single scrolling column. */
+@media(max-height:560px){
+ :root:not([data-skin]) body.vertical #tabstrip.rail-open:not(.show-tasks) #rail-timer:not(:has(.timer-options[open])){
+  display:grid;grid-template-columns:minmax(80px,1.3fr) minmax(0,1fr);grid-auto-rows:min-content;align-items:center;gap:4px 6px;min-height:0}
+ #rail-timer:not(:has(.timer-options[open])) :is(.timer-reading,.rt-bar){grid-column:1/-1}
+ #rail-timer:not(:has(.timer-options[open])) .rt-btns button{min-width:24px}
+}
+@media(max-width:640px){
+ :root:not([data-skin]) #toolbar button[data-nav]{width:27px;min-width:27px}
+ :root:not([data-skin]) body.vertical #tabstrip.rail-open{width:clamp(168px,32vw,190px);min-width:clamp(168px,32vw,190px)}
+}
+
+/* Keep each report dial with its own label even in a narrow auxiliary pane.
+   Expanding paper colours reflows the tools; it does not cover the document. */
+#ai-sidebar #ai-report-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:6px 10px;max-height:43%;overflow-y:auto}
+#ai-report-tools .report-tool{display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:3px}
+#ai-report-tools .report-tool .ai-label{color:var(--fg2);line-height:1.25}
+#ai-sidebar #ai-report-tools .report-palette>summary{background:var(--field);border:1px solid var(--hair2);min-height:28px}
+#ai-report-sheet .ai-panel-head h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ai-report-sheet .ai-panel-head .ai-icon-btn{width:27px;height:28px;min-width:27px;flex:none;padding:0;display:grid;place-items:center}
+#ai-report-sheet .ai-panel-head .ai-icon-btn svg{width:15px;height:15px;flex:none}
+
+/* At small window widths scroll secondary toolbar actions, not the address
+   before its origin has even fit. Keep original editable URL, value and zoom. */
+@media(max-width:760px){
+ :root[data-text-size="medium"]:not([data-skin]) .location-field{min-width:236px}
+ :root[data-text-size="large"]:not([data-skin]) .location-field{min-width:265px}
+}
+@media(max-width:520px){
+ :root[data-text-size="large"]:not([data-skin]) #toolbar{padding-inline-start:2px}
+ :root[data-text-size="large"]:not([data-skin]) #toolbar button[data-nav]{width:24px;min-width:24px}
+ :root[data-text-size="large"]:not([data-skin]) .location-field #lock{width:14px}
+ :root[data-text-size="large"]:not([data-skin]) .location-field #omnibox{padding-inline-start:3px}
+}
+@media(max-height:560px){
+ :root:not([data-skin]) body.vertical #tabstrip.rail-open:not(.show-tasks) #rail-timer:not(:has(.timer-options[open])){
+  grid-template-columns:minmax(76px,1fr) max-content;column-gap:1px;padding-inline:2px}
+ :root:not([data-skin]) #rail-timer .timer-options:not([open])>summary{min-height:27px;padding:2px 4px;line-height:1.2;background:var(--field);box-shadow:inset 0 0 0 1px var(--hair2)}
+ :root:not([data-skin]) #rail-timer .timer-options:not([open])>summary:after{display:none}
+}
+:root:not([data-skin]) #gedit input{appearance:none;border:1px solid var(--hair2);border-radius:4px;min-height:29px;padding:4px 6px;font:500 12px/1.35 var(--font)}

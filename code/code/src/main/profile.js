@@ -4,6 +4,7 @@ const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const adaptivePower = require('./adaptive-power');
+const { normalizeSize } = require('./text-size');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -36,6 +37,7 @@ const DEFAULT_SETTINGS = {
   customSearchUrl: 'https://www.google.com/search?q=%s',
   homepage: 'dexerion://newtab',
   restoreSession: true,
+  autoUpdate: true,
   showBookmarksBar: true,
   // Search With Dexerion AI (fullscreen search): suggestions are off until the
   // user turns them on; the counts stay inside the supported 4-16 / 2-8.
@@ -45,7 +47,8 @@ const DEFAULT_SETTINGS = {
   downloadDir: '',
   clearOnExit: [],
   theme: 'dark', // dark | light (dark is the default)
-  accent: '#35c4ff',
+  accent: '#1f6f6b', // SC Teal; an existing profile's saved colour always wins.
+  fontSize: 'small',
   // V51+ interface density: compact | comfortable | spacious.
   uiDensity: 'comfortable',
   verticalTabs: true, // Dexerion is vertical-tabs only (migrated on launch)
@@ -208,6 +211,7 @@ class ProfileStore {
           const raw = readJson(p);
           if (key === 'settings') {
             this.data.settings = { ...DEFAULT_SETTINGS, ...raw };
+            this.data.settings.fontSize = normalizeSize(this.data.settings.fontSize);
             // One-time migration of the old off/balanced/full GPU picker:
             // 'off' keeps its meaning (legal choice again), balanced/full map
             // to Adaptive. The write is deferred to the end of load() (after

@@ -3,7 +3,7 @@
 <style>
 .hint{color:var(--pfaint)}
 </style>
-</head><body><div class="dx-page">
+</head><body><div class="dx-page library-page">
 <div class="dx-head">
   <div class="eyebrow">Library</div>
   <h1>History</h1>
@@ -47,7 +47,7 @@ async function load(){
     fav.style.setProperty('--h',hueOf(host));
     fav.textContent=(host[0]||'◆').toUpperCase();
 
-    const main=document.createElement('div');main.className='main';
+    const main=document.createElement('button');main.className='main';main.type='button';
     const b=document.createElement('b');b.textContent=x.title||x.url;
     const sm=document.createElement('small');sm.textContent=x.url;
     main.append(b,sm);

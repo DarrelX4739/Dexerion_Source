@@ -1,7 +1,7 @@
 // Dexerion V1 — main entry. Bootstraps profile, browser windows, extensions, IPC.
 // Technology choice: Electron (embedded Chromium + Node). See ARCHITECTURE.md for
 // the evaluation of alternatives (Tauri/WRY, CEF, NW.js, Qt WebEngine).
-const { app, session, protocol } = require('electron');
+const { app, session, protocol, dialog } = require('electron');
 const path = require('path');
 
 // E2E dependency seam. Playwright launches the source tree through
@@ -60,6 +60,11 @@ const { buildAppMenu } = require('./src/main/menu');
 const { DexPermissions } = require('./src/main/permissions');
 const { BRAND } = require('./src/main/branding');
 const adaptivePower = require('./src/main/adaptive-power');
+const { createUpdater } = require('./src/main/updater');
+function updaterBuildInfo() {
+  if (!app.isPackaged) return null;
+  try { return require('./update-build-info.json'); } catch { return null; }
+}
 
 app.setName(BRAND.name);
 if (process.platform === 'win32') app.setAppUserModelId('com.dexerion.browser');
@@ -285,7 +290,8 @@ async function startup(initialUrl) {
   });
 
   extensions = createExtensionManager({ profile, session: ses });
-  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai });
+  const updater = createUpdater({ app, dialog, profile, info: updaterBuildInfo() });
+  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater });
 
   buildAppMenu({ browser, extensions, profile });
   browser.registerInternalProtocol();
@@ -317,7 +323,16 @@ async function startup(initialUrl) {
   // restoreSessionOrNewTab (tabs exist only after the shell loads, so calling
   // it directly here would race the freshly planted newtab). A link/file
   // launch skips it — that destination was explicitly asked for.
-  browser.restoreSessionOrNewTab({ noWelcome: Boolean(initialUrl) });
+  browser.restoreSessionOrNewTab({
+    noWelcome: Boolean(initialUrl),
+    onFirstReady(win) {
+      if (!updater.status().supported) return;
+      // Do not race cold session restore or steal focus on a minimized launch.
+      const check = () => { if (!win.isDestroyed()) void updater.checkAndOffer(win); };
+      if (win.isMinimized() || !win.isVisible()) win.once('focus', check);
+      else setImmediate(check);
+    },
+  });
   // Boot memory report: one summed figure across every Dexerion process.
   // (workingSetSize/privateBytes are already KB in Electron's MemoryInfo; the
   // old `…KB` names never existed, which made this line print ~0 forever.)

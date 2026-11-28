@@ -775,3 +775,12 @@ html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) > :i
 html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .mark .sub {
   animation: none;
 }
+
+/* Library entries are titles to open, with the complete address one level
+   below; keyboard and pointer expose the same existing row actions. */
+.library-page .dx-item button.main{appearance:none;border:0;background:transparent;color:var(--pfg);font:inherit;padding:4px 0;text-align:start;min-height:32px;border-radius:3px}
+.library-page .dx-item button.main:hover b{text-decoration:underline;text-underline-offset:3px}
+.library-page .dx-item :focus-visible{outline:2px solid var(--pfg-2);outline-offset:1px}
+.library-page .dx-item:focus-within{background:var(--phover)}
+.library-page .dx-item .actions button{min-height:28px;line-height:1.35}
+.library-page .dx-item .main small{line-height:1.45}

@@ -84,13 +84,15 @@ window.dexerion.on('dex:html-fullscreen', (on) => {
 
 function render(s) {
   // theme / accent / layout
+  const size = s.ui?.fontSize || 'small';
+  if (document.documentElement.dataset.textSize !== size) document.documentElement.dataset.textSize = size;
   document.documentElement.dataset.theme = SKIN_MODE || (s.ui && s.ui.theme) || 'dark';
   // The accent is one signal colour. Without a saved choice it comes from the
   // design token (--dx-accent), never a hardcoded hex copy of it: the token is
   // the single source for the palette.
   const savedAccent = (s.ui && s.ui.accent) || '';
   const tokenAccent = getComputedStyle(document.documentElement).getPropertyValue('--dx-accent').trim();
-  document.documentElement.style.setProperty('--accent', savedAccent || tokenAccent || '#35c4ff');
+  document.documentElement.style.setProperty('--accent', savedAccent || tokenAccent || '#1f6f6b');
   document.body.classList.add('vertical');
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
@@ -163,6 +165,9 @@ function buildTabs(s) {
   // The + button lives inside the scroll region, directly under the last tab,
   // so hold it aside across the wipe and re-park it at the end.
   const plus = $('#newtab-btn');
+  const focused = document.activeElement;
+  const restoreId = tabsEl.contains(focused) && focused.dataset.tabAction ? focused.dataset.tabId : null;
+  const restoreAction = restoreId && focused.dataset.tabAction;
   tabsEl.innerHTML = '';
   // Keep the rename/color editor open across re-renders unless its group died.
   if (groupEditor && !(s.groups || []).some(g => g.id === groupEditor.id)) closeGroupEditor();
@@ -177,6 +182,7 @@ function buildTabs(s) {
     tabsEl.appendChild(tabEl(t, i, s, g));
   });
   if (plus) tabsEl.appendChild(plus);
+  if (restoreId) tabsEl.querySelector('[data-tab-id="'+CSS.escape(restoreId)+'"][data-tab-action="'+restoreAction+'"]')?.focus({preventScroll:true});
   if (groupEditor) positionGroupEditor();
 }
 
@@ -191,7 +197,8 @@ function groupChip(g, s) {
   d.setAttribute('role', 'button');
   d.setAttribute('aria-expanded', String(!collapsed));
   d.tabIndex = 0;
-  const state = document.createElement('span'); state.className = 'gstate'; state.textContent = collapsed ? '▸' : '▾';
+  const state = document.createElement('span'); state.className = 'gstate'; state.setAttribute('aria-hidden','true');
+  state.innerHTML='<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>';
   const dot = document.createElement('span'); dot.className = 'gdot';
   const nm = document.createElement('span'); nm.className = 'gnm'; nm.textContent = g.name || 'Group';
   const n = document.createElement('span'); n.className = 'gct'; n.textContent = count;
@@ -203,7 +210,15 @@ function groupChip(g, s) {
     if (S) render(S);
   };
   d.onclick = toggle;
-  d.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') toggle(e); };
+  d.onkeydown = (e) => {
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault(); e.stopPropagation(); openGroupEditor(g); return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      toggle(e);
+      $('#tabs').querySelector('.gchip[data-group-id="' + CSS.escape(g.id) + '"]')?.focus({ preventScroll: true });
+    }
+  };
   d.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); openGroupEditor(g); };
   d.ondragover = (e) => {
     if (!e.dataTransfer.types.includes('text/tab')) return;
@@ -237,10 +252,15 @@ function tabEl(t, i, s, g) {
     } else {
       fav.appendChild(letterAvatar(t.url));
     }
-    const title = document.createElement('span');
-    title.className = 't'; title.textContent = t.title || t.url || 'New Tab';
+    const title = document.createElement('button');
+    title.type='button';title.className='t';title.textContent=t.title || t.url || 'New Tab';
+    title.dataset.tabId=t.id;title.dataset.tabAction='activate';title.tabIndex=t.id===s.active?0:-1;
+    title.setAttribute('aria-label','Activate '+title.textContent);
+    title.setAttribute('aria-pressed',String(t.id===s.active));
     const x = document.createElement('button');
     x.className = 'x'; x.title = 'Close tab';
+    x.dataset.tabId=t.id;x.dataset.tabAction='close';x.tabIndex=t.id===s.active?0:-1;
+    x.setAttribute('aria-label','Close '+title.textContent);
     x.innerHTML = ICONS.x;
     const bar = document.createElement('span');
     bar.className = 'loadbar';
@@ -253,7 +273,7 @@ function tabEl(t, i, s, g) {
       d.appendChild(zzz);
     }
     d.title = t.url || '';
-    d.onclick = (e) => { if (!e.target.classList.contains('x')) window.dexerion.invoke('dex:activate-tab', t.id); };
+    d.onclick = (e) => { if (!e.target.closest('.x')) window.dexerion.invoke('dex:activate-tab', t.id); };
     d.querySelector('.x').onclick = () => window.dexerion.invoke('dex:close-tab', t.id);
     d.ondblclick = () => window.dexerion.invoke('dex:duplicate-tab', t.id);
     d.ondragstart = (e) => { e.dataTransfer.setData('text/tab', t.id); d.classList.add('dragging'); };
@@ -321,10 +341,11 @@ function openGroupEditor(g) {
   clearTimeout(railStowT);
   expandRail();
   const p = document.createElement('div');
-  p.id = 'gedit';
+  p.id = 'gedit'; p.setAttribute('role','dialog'); p.setAttribute('aria-label','Tab group options');
   p.style.setProperty('--gc', G_COLORS[g.color] || G_COLORS.grey);
   p.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   const nm = document.createElement('input');
+  nm.setAttribute('aria-label', 'Group name');
   nm.value = g.name || ''; nm.placeholder = 'Group name'; nm.maxLength = 40;
   const namePatch = () => {
     const v = nm.value.trim();
@@ -336,7 +357,10 @@ function openGroupEditor(g) {
   };
   groupEditor = { id: g.id, saveName };
   p.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); closeGroupEditor(); }
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation(); closeGroupEditor();
+      $('#tabs').querySelector('.gchip[data-group-id="' + CSS.escape(g.id) + '"]')?.focus({ preventScroll:true });
+    }
     else if (e.target === nm) {
       e.stopPropagation();
       if (e.key === 'Enter') closeGroupEditor(true);
@@ -345,11 +369,16 @@ function openGroupEditor(g) {
   p.addEventListener('focusout', (e) => {
     if (groupEditor && !p.contains(e.relatedTarget)) closeGroupEditor(true);
   });
-  const sw = document.createElement('div'); sw.className = 'gsw';
+  const colors = document.createElement('details'); colors.className = 'dx-palette';
+  const label = document.createElement('summary'); label.textContent = 'Group colour';
+  label.style.setProperty('--picked', G_COLORS[g.color] || G_COLORS.grey);
+  colors.append(label); DexPalette.bind(colors);
+  const sw = document.createElement('div'); sw.className = 'gsw'; colors.append(sw);
+  colors.addEventListener('toggle', () => { if (groupEditor) positionGroupEditor(); });
   for (const name of Object.keys(G_COLORS)) {
     const b = document.createElement('button');
     b.className = 'gswb' + (name === g.color ? ' on' : '');
-    b.style.background = G_COLORS[name]; b.title = name;
+    b.style.background = G_COLORS[name]; b.title = name; b.setAttribute('aria-label', name); b.setAttribute('aria-pressed', String(name === g.color));
     b.onclick = async () => {
       const patch = namePatch(); patch.color = name;
       await window.dexerion.invoke('dex:group-set', g.id, patch);
@@ -372,7 +401,7 @@ function openGroupEditor(g) {
     closeGroupEditor();
   };
   row.append(un, cl);
-  p.append(nm, sw, row);
+  p.append(nm, colors, row);
   railEl().appendChild(p);
   if (railEl().classList.contains('rail-open')) focusGroupEditor();
   document.addEventListener('pointerdown', geditOutside, true);
@@ -515,7 +544,7 @@ function updateTimer(s) {
   time.textContent = pomoFmt(p.remainMs);
   const total = (p.phase === 'break' ? p.breakMin : p.workMin) * 60000;
   fill.style.width = total ? Math.min(100, Math.max(0, (1 - p.remainMs / total) * 100)) + '%' : '0%';
-  if (toggle) toggle.textContent = running ? '⏸' : '▶';
+  reflectTransport(toggle, running);
   // Reflect server state without fighting the user's typing.
   const w = $('#rt-work'), b = $('#rt-break');
   if (w && document.activeElement !== w) w.value = p.workMin;
@@ -531,6 +560,12 @@ function updateTimer(s) {
 // Collapsed-rail timer: idle shows only the start button; running shows the
 // time remaining plus pause / skip / reset / sound stacked vertically. The
 // full #rail-timer UI is untouched and shows when the rail is expanded.
+function reflectTransport(button, running) {
+  if (!button || button.dataset.running === String(running)) return;
+  button.dataset.running = String(running);
+  button.title = running ? 'Pause timer' : 'Start / resume timer';
+  button.setAttribute('aria-label', button.title);
+}
 function updateRailMini(p, running) {
   const start = $('#rm-start'), run = $('#rm-run');
   if (!start || !run || !p) return;
@@ -538,12 +573,17 @@ function updateRailMini(p, running) {
   start.hidden = active;
   run.hidden = !active;
   const t = $('#rm-time');
-  if (t) t.textContent = pomoFmt(p.remainMs);
-  const tg = $('#rm-toggle');
-  if (tg) {
-    tg.textContent = running ? '⏸' : '▶';
-    tg.title = running ? 'Pause' : 'Start / resume';
+  if (t) {
+    const formatted = pomoFmt(p.remainMs);
+    if (t.dataset.reading !== formatted) {
+      const [minutes, seconds] = formatted.split(':');
+      $('#rm-minutes').textContent = minutes;
+      $('#rm-seconds').textContent = seconds;
+      t.dataset.reading = formatted;
+      t.setAttribute('aria-label', (+minutes) + ' minutes, ' + (+seconds) + ' seconds remaining');
+    }
   }
+  reflectTransport($('#rm-toggle'), running);
   const snd = $('#rm-sound');
   if (snd) {
     const off = p.sound === 'off';
@@ -913,6 +953,21 @@ function closeMenu() {
   window.dexerion.invoke('dex:menu-close').catch(() => {});
 }
 $('#menu-btn').onclick = openMenu;
+// Chromium can stop scrolling once a sliver of the final action is visible.
+// Keep the entire keyboard-focused key in view, not just its leading edge.
+$('#toolbar').addEventListener('focusin', e => {
+  const key=e.target.closest('button');
+  if(!key || !key.matches(':focus-visible'))return;
+  const bar=e.currentTarget;
+  if(bar.scrollWidth<=bar.clientWidth)return;
+  requestAnimationFrame(()=>{
+    if(document.activeElement!==key)return;
+    if(key.id==='menu-btn'){bar.scrollLeft=bar.scrollWidth-bar.clientWidth;return;}
+    const edge=key.getBoundingClientRect(), box=bar.getBoundingClientRect();
+    if(edge.right>box.right)bar.scrollLeft+=edge.right-box.right;
+    else if(edge.left<box.left)bar.scrollLeft+=edge.left-box.left;
+  });
+});
 // Snip tool (screenshot: area / full page + window video). The overlay is an
 // in-window view over the tab content; the button just opens/focuses it
 // (during a recording it brings back the Stop strip).
@@ -1022,6 +1077,7 @@ function scheduleRailStow() {
     const ae = document.activeElement;
     const el = railEl();
     if (groupEditor && el && el.matches(':hover')) return;
+    if(el && ae && el.contains(ae) && ae.matches(':focus-visible'))return;
     if (el && ae && !ae.closest('#gedit') && el.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) { scheduleRailStow(); return; }
     if (el) {
       if (groupEditor) closeGroupEditor(true);
@@ -1036,6 +1092,17 @@ function scheduleRailStow() {
 (function initRailCollapse() {
   const el = railEl();
   if (!el || el._railCollapse) return;
+  // A single stop enters the tab index; arrows explore its visible titles.
+  // Enter/Space activate the same existing button as a pointer click.
+  $('#tabs').addEventListener('keydown', e => {
+    if(e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button.t'))return;
+    if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+    const nodes=Array.from($('#tabs').querySelectorAll('button.t'));
+    const idx=nodes.indexOf(e.target), last=nodes.length-1;
+    const next=e.key==='Home'?0:e.key==='End'?last:Math.max(0,Math.min(last,idx+(['ArrowUp','ArrowLeft'].includes(e.key)?-1:1)));
+    const to=nodes[next];if(to){e.preventDefault();to.focus();}
+  });
+  el.addEventListener('focusout',e=>{if(!el.contains(e.relatedTarget))scheduleRailStow();});
   el._railCollapse = true;
   el.classList.add('rail-collapsed');
   el.addEventListener('mouseenter', () => {

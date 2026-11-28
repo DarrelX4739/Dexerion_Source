@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <title>Dexerion</title>
 <link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="../../assets/color-disclosure.css">
 <link rel="stylesheet" href="../../assets/ai-artifacts.css">
 </head>
 <body>
 <div id="tabstrip"><div id="tabs"><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
 <div id="rail-timer" aria-label="Focus timer">
-  <div class="rt-phase" id="rt-phase">Ready</div>
-  <div class="rt-time" id="rt-time">25:00</div>
+  <div class="timer-reading"><div class="timer-caption"><span>Focus timer</span><span class="rt-phase" id="rt-phase">Ready</span></div><div class="rt-time" id="rt-time">25:00</div></div>
   <div class="rt-bar"><i id="rt-fill"></i></div>
-  <div class="rt-btns"><button id="rt-toggle" title="Start / pause">▶</button><button id="rt-skip" title="Skip to next phase">⏭</button><button id="rt-reset" title="Reset timer">↺</button></div>
+  <div class="rt-btns"><button id="rt-toggle" title="Start / pause" aria-label="Start / pause"><svg class="transport-play" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m8 5 10 7-10 7z"/></svg><svg class="transport-pause" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 5v14m8-14v14"/></svg></button><button id="rt-skip" title="Skip to next phase" aria-label="Skip to next phase"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m6 6 9 6-9 6zm12 0v12"/></svg></button><button id="rt-reset" title="Reset timer" aria-label="Reset timer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 10a7.2 7.2 0 1 1 1 7M4 5v6h6"/></svg></button></div>
+  <details class="timer-options"><summary aria-label="Timer settings">Settings</summary><div class="timer-fields">
   <div class="rt-grid">
     <label>Work<input id="rt-work" type="number" min="1" max="180" value="25"></label>
     <label>Break<input id="rt-break" type="number" min="1" max="60" value="5"></label>
@@ -20,15 +21,16 @@
   <label class="rt-row">Sound<select id="rt-sound"><option value="drizzlo">Drizzlo</option><option value="cuphaze">Cuphaze</option><option value="nodland">Nodland</option><option value="glidelo">Glidelo</option><option value="white">White noise</option><option value="rain">Rain</option><option value="brown">Deep hum</option><option value="pad">Ambient pad</option><option value="off">Silent</option></select></label>
   <label class="rt-row">Volume<input id="rt-vol" type="range" min="0" max="100" value="45"></label>
   <div class="rt-blockhead">Blocked during work</div>
-  <div class="rt-row"><input id="rt-site" placeholder="e.g. youtube.com" autocomplete="off" spellcheck="false"><button id="rt-site-add" title="Block site">＋</button></div>
+  <div class="rt-row"><input id="rt-site" aria-label="Site to block while working" placeholder="e.g. youtube.com" autocomplete="off" spellcheck="false"><button id="rt-site-add" title="Block site">＋</button></div>
   <div id="rt-sites"></div>
+  </div></details>
   <div id="rail-mini" aria-label="Focus timer (collapsed)">
     <button id="rm-start" title="Start the pomodoro timer" aria-label="Start the pomodoro timer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.5"/><path d="M12 9.5V13l2.5 1.5M9.5 2.5h5"/></svg></button>
     <div id="rm-run" hidden>
-      <div id="rm-time" title="Time remaining">25:00</div>
-      <button id="rm-toggle" title="Start / pause">▶</button>
-      <button id="rm-skip" title="Skip to next phase">⏭</button>
-      <button id="rm-reset" title="Reset timer">↺</button>
+      <div id="rm-time" role="timer" aria-label="25 minutes, 0 seconds remaining" title="Time remaining"><span id="rm-minutes" aria-hidden="true">25</span><span id="rm-seconds" aria-hidden="true">00</span></div>
+      <button id="rm-toggle" title="Start / pause" aria-label="Start / pause"><svg class="transport-play" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m8 5 10 7-10 7z"/></svg><svg class="transport-pause" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 5v14m8-14v14"/></svg></button>
+      <button id="rm-skip" title="Skip to next phase" aria-label="Skip to next phase"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m6 6 9 6-9 6zm12 0v12"/></svg></button>
+      <button id="rm-reset" title="Reset timer" aria-label="Reset timer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 10a7.2 7.2 0 1 1 1 7M4 5v6h6"/></svg></button>
       <button id="rm-sound" title="Sound on / off">♪</button>
     </div>
   </div>
@@ -61,9 +63,10 @@
   <button data-nav="back" aria-label="Go back" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
   <button data-nav="forward" aria-label="Go forward" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
   <button data-nav="reload" aria-label="Reload page" aria-haspopup="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1.6 6"/><path d="M20 4v7h-7"/></svg></button>
-  <div id="lock" aria-label="Connection status" role="status" aria-live="polite"></div>
+  <div class="location-field"><div id="lock" aria-label="Connection status" role="status" aria-live="polite"></div>
   <div id="omni-wrap">
     <input id="omnibox" spellcheck="false" autocomplete="off" placeholder="Search Dexerion or type a URL" aria-label="Search Dexerion or type a URL" class="dx-focus-ring">
+  </div>
   </div>
   <button id="bookmark-btn" title="Bookmark this page" aria-label="Bookmark this page" aria-pressed="false" class="dx-focus-ring"></button>
   <div id="extbar"></div>
@@ -249,20 +252,20 @@
     </header>
     <div class="ai-report-menu" id="ai-report-menu" hidden role="menu" aria-label="Download format"></div>
     <div class="ai-report-tools" id="ai-report-tools">
-      <label class="ai-label" for="ai-report-theme">Design</label>
+      <div class="report-tool"><label class="ai-label" for="ai-report-theme">Design</label>
       <select class="ai-select" id="ai-report-theme">
         <option value="clean">Clean</option><option value="editorial">Editorial</option><option value="brief">Brief</option>
         <option value="modern">Modern</option><option value="magazine">Magazine</option><option value="academic">Academic</option><option value="notebook">Notebook</option>
-      </select>
-      <span class="ai-report-swatches" id="ai-report-papers" role="radiogroup" aria-label="Paper colour"></span>
-      <label class="ai-label" for="ai-report-pattern">Pattern</label>
+      </select></div>
+      <div class="report-tool"><span class="ai-label">Paper colour</span><details class="dx-palette report-palette"><summary aria-label="Paper colour"><span class="paper-sample ai-paper-dot" data-paper="paper" aria-hidden="true"></span><span class="paper-name">Paper</span></summary><span class="ai-report-swatches" id="ai-report-papers" role="group" aria-label="Paper colours"></span></details></div>
+      <div class="report-tool"><label class="ai-label" for="ai-report-pattern">Pattern</label>
       <select class="ai-select" id="ai-report-pattern">
         <option value="solid">Solid</option><option value="hatch">Hatched</option><option value="diagonal">Diagonal</option>
-      </select>
-      <label class="ai-label" for="ai-report-font">Type</label>
+      </select></div>
+      <div class="report-tool"><label class="ai-label" for="ai-report-font">Type</label>
       <select class="ai-select" id="ai-report-font">
         <option value="neutral">Neutral</option><option value="editorial">Editorial</option><option value="typewriter">Typewriter</option>
-      </select>
+      </select></div>
     </div>
     <div class="ai-panel-body ai-report-scroll">
       <button class="ai-report-comment" id="ai-report-comment" type="button" hidden>Comment</button>
@@ -459,6 +462,7 @@
 </div>
 <script src="lofi-player.js"></script>
 <script src="lofi-songs.js"></script>
+<script src="../../assets/color-disclosure.js"></script>
 <script src="shell.js"></script>
 <script src="../../assets/ai-markdown.js"></script>
 <script src="../../assets/ai-artifacts.js"></script>

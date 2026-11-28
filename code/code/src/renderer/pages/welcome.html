@@ -61,7 +61,7 @@ body.s3 .enter{opacity:1;transform:none;pointer-events:auto}
 [data-theme="dark"] h1 { font-size:clamp(28px, 5vw, 44px); letter-spacing:-.04em; line-height:1.1; }
 [data-theme="dark"] .date,
 [data-theme="dark"] .author { color:var(--pfg-2); }
-[data-theme="dark"] .qline { border-top:2px solid #1F6F6B; padding-top:16px; }
+[data-theme="dark"] .qline { border-top:1px solid var(--pborder-2); padding-top:16px; }
 [data-theme="dark"] .enter { margin-top:20px; }
 [data-theme="dark"] .enter:focus-visible { outline-color:var(--pfg); outline-offset:3px; }
 @media (max-height: 520px) {
@@ -90,7 +90,7 @@ body.s3 .enter{opacity:1;transform:none;pointer-events:auto}
     greet.textContent = 'Welcome to Dexerion.';
     const sub = document.getElementById('sub');
     sub.hidden = false;
-    sub.textContent = 'Everything is ready — the assistant lives behind the ✦ in the toolbar.';
+    sub.textContent = 'Open Dexi from the mascot in the toolbar whenever you need a hand.';
   } else {
     greet.textContent = h < 12 ? 'Good morning.' : h < 18 ? 'Good afternoon.' : 'Good evening.';
   }

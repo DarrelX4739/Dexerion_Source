@@ -87,10 +87,54 @@ function applySourceEdit(current, payload) {
 // every other artifact save.
 const REPORT_EDIT_FIELDS = new Set(['text', 'body', 'label', 'attribution']);
 
+// A formatted-reader save is atomic. Validate every field and original value
+// before creating one history entry; a stale tab cannot overwrite newer text.
+function applyReportDraft(current, payload) {
+  const edits = payload.changes;
+  if (!edits.length || edits.length > 160) return { ok: false, error: 'No editable changes, or too many at once.' };
+  const next = { ...current };
+  const seen = new Set();
+  const copies = {};
+  for (const edit of edits) {
+    if (!edit || typeof edit !== 'object') return { ok: false, error: 'Invalid report edit.' };
+    const { group, index, field, before, value } = edit;
+    let source = group === 'report' && index === 0 && ['title', 'kicker', 'subtitle', 'summary'].includes(field) ? current : null;
+    if (group === 'blocks' || group === 'sections') {
+      const candidate = Number.isInteger(index) && index >= 0 && Array.isArray(current[group]) ? current[group][index] : null;
+      if (group === 'blocks' && field === 'text' && candidate && ['heading','paragraph','callout','quote'].includes(candidate.type)) source = candidate;
+      if (group === 'sections' && !current.blocks?.length && candidate && ['heading','body'].includes(field)) source = candidate;
+    }
+    const key = group + ':' + index + ':' + field;
+    if (!source || seen.has(key) || typeof value !== 'string' || typeof before !== 'string') return { ok: false, error: 'That part of the report cannot be edited.' };
+    seen.add(key);
+    if (String(source[field] ?? '') !== before) return { ok: false, error: 'This report changed in another view. Reopen it before editing.' };
+    const clean = value.replace(/\r\n/g, '\n').trim();
+    const limits = aiArtifacts.LIMITS;
+    const max = group === 'report' ? (field === 'kicker' ? 120 : limits[field]) :
+      group === 'sections' ? (field === 'heading' ? limits.title : limits.sectionBody) :
+      ({heading:limits.title, paragraph:limits.sectionBody, quote:3000, callout:4000})[source.type];
+    if (!clean || clean.length > max || /<script\b|<iframe\b|<style\b|javascript:\s*/i.test(clean))
+      return { ok: false, error: 'A text field is empty, too long, or contains unsupported markup.' };
+    if (source === current) next[field] = clean;
+    else {
+      if (!copies[group]) next[group] = copies[group] = current[group].slice();
+      copies[group][index] = { ...copies[group][index], [field]: clean };
+    }
+  }
+  if (copies.blocks) next.sections = aiArtifacts.sectionsFromBlocks(next.blocks);
+  const snapshot = pushHistory(current.history, current, 'edited in the report preview');
+  next.history = snapshot.list;
+  next.version = (Number(current.version) || 1) + 1;
+  next.updatedAt = Date.now();
+  const warnings = snapshot.kept ? [] : ['This version was too large to keep a copy of, so this edit cannot be undone.'];
+  return { ok: true, artifact: next, warnings, undoable: snapshot.kept };
+}
+
 function applyReportEdit(current, payload) {
   const p = payload || {};
   if (!current || typeof current !== 'object') return { ok: false, error: 'There is no artifact to edit.' };
   if (current.kind !== 'report') return { ok: false, error: 'Only reports can be edited here yet.' };
+  if (Array.isArray(p.changes)) return applyReportDraft(current, p);
   const blocks = Array.isArray(current.blocks) ? current.blocks : [];
   if (!blocks.length) return { ok: false, error: 'This report has no editable blocks.' };
   const index = Number(p.blockIndex);

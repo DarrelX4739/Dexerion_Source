@@ -1,4 +1,5 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>Dexerion menu</title>
+<link rel="stylesheet" href="../../assets/text-size.css">
 <style>
 /* Overlay menu. Self-contained (it loads from disk, not dexerion://) but it
    mirrors the shell's tokens so it reads as the same instrument. Glass is
@@ -122,6 +123,7 @@ function renderTx(tx,label,boldFrom){
 window.dexerion.on('dex:ctx-data',(d)=>{
   window.__ctxId=d.id;
   document.documentElement.dataset.theme=d.theme||'light';
+  document.documentElement.dataset.textSize=d.fontSize||'small';
   document.documentElement.style.setProperty('--accent',d.accent||'#35c4ff');
   document.body.classList.toggle('sheetmode',d.variant==='sheet');
   panel.classList.toggle('sheet',d.variant==='sheet');

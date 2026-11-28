@@ -17,7 +17,8 @@
     });
   }
 
-  function applyTheme(theme, accent) {
+  function applyTheme(theme, accent, fontSize) {
+    if (fontSize) document.documentElement.dataset.textSize = fontSize;
     if (theme) state.theme = theme;
     if (accent) state.accent = accent;
     document.documentElement.dataset.theme = state.theme;
@@ -28,7 +29,7 @@
   (async () => {
     try {
       const s = await window.dexerion.invoke('dex:get-state');
-      applyTheme((s && s.ui && s.ui.theme) || 'dark', s && s.ui && s.ui.accent);
+      applyTheme((s && s.ui && s.ui.theme) || 'dark', s && s.ui && s.ui.accent, s && s.ui && s.ui.fontSize);
     } catch (e) { applyTheme('dark', ''); }
     paintLogos();
     try {
@@ -44,7 +45,7 @@
   try {
     window.dexerion.on('dex:ui-theme', (p) => {
       if (!p) return;
-      applyTheme(p.theme, p.accent);
+      applyTheme(p.theme, p.accent, p.fontSize);
     });
   } catch {}
 

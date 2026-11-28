@@ -823,6 +823,7 @@
         // back here; the model gets the list, not a vague complaint.
         onFixIssues: (issues) => fixSiteIssues(extra.index, issues),
         onOpen: (artifact) => openReportTab(artifact, extra.index),
+        onEditReport: (artifact) => openReportTab(artifact, extra.index, true),
         onDesign: (artifact) => openReport(artifact, extra.index),
         // The card's notes chip (V18): the same overlay, notes panel ready.
         onOpenNotes: () => {
@@ -3893,16 +3894,17 @@ function sanitizeInput(text) {
   // current tab — the chat stays readable beside it, and the viewer carries
   // its own × (plus an "Open in tab" escape hatch). If the overlay cannot
   // open, fall back to the full page in a tab so a report is never stuck.
-  function openReportTab(artifact, index) {
+  function openReportTab(artifact, index, edit = false) {
     if (!artifact || artifact.kind !== 'report') return;
     const chatId = activeChat ? activeChat.id : '';
     const idx = Number.isInteger(index) ? index : -1;
-    window.dexerion.invoke('dex:report-overlay-open', { chatId, index: idx })
+    window.dexerion.invoke('dex:report-overlay-open', { chatId, index: idx, edit })
       .then((ok) => { if (ok === false) throw new Error('overlay unavailable'); })
       .catch(() => {
         const query = [];
         if (chatId) query.push('chat=' + encodeURIComponent(chatId));
         if (idx >= 0) query.push('i=' + idx);
+        if (edit) query.push('edit=1');
         const url = 'dexerion://report' + (query.length ? '?' + query.join('&') : '');
         window.dexerion.invoke('dex:new-tab', url, false).catch(() => {});
       });
@@ -3969,7 +3971,14 @@ function sanitizeInput(text) {
     const swatches = $('#ai-report-papers');
     if (swatches) {
       for (const dot of swatches.querySelectorAll('.ai-paper-dot')) {
-        dot.classList.toggle('sel', dot.dataset.paper === (art.paper || 'paper'));
+        const selected=dot.dataset.paper === (art.paper || 'paper');
+        dot.classList.toggle('sel',selected);dot.setAttribute('aria-pressed',String(selected));
+        if(selected){
+          const palette=swatches.closest('details'), sample=palette?.querySelector('.paper-sample'), name=palette?.querySelector('.paper-name');
+          if(sample)sample.dataset.paper=dot.dataset.paper;
+          if(name)name.textContent=dot.dataset.paper.charAt(0).toUpperCase()+dot.dataset.paper.slice(1);
+          palette?.querySelector('summary')?.setAttribute('aria-label','Paper colour: '+dot.dataset.paper);
+        }
       }
     }
     const body = $('#ai-report-body');

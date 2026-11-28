@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Dexerion Update</title>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="../../../assets/setup-progress.css"><script defer src="view.js"></script></head>
+<body><header><img src="../../../assets/logo.png" alt=""><strong>Dexerion</strong><span>Update</span></header>
+<main><h1 id="heading">Update detected</h1>
+<p id="detail">Install the latest Dexerion build. Your tabs, bookmarks and settings stay in place. The browser will close and reopen automatically.</p>
+<div id="meter" class="dex-meter" hidden>
+  <div class="dex-meter-track">
+    <progress id="progress" class="dex-meter-bar" aria-label="Update download" max="100" value="0"></progress>
+    <span class="dex-meter-runner" aria-hidden="true"><span class="dex-meter-sprite"></span></span>
+  </div>
+  <span id="percent" class="dex-meter-label" aria-hidden="true">0%</span>
+</div>
+<p id="status" class="sr" role="status"></p></main>
+<footer><button id="cancel" autofocus>Not now</button><button id="accept" class="primary">Update now <span aria-hidden="true">→</span></button></footer></body></html>

@@ -71,6 +71,7 @@ const { BUDGETS, activeProfile } = require('./debloat-budgets');
 const tasks = require('./tasks');
 const { attachSyncBridge } = require('./ext-sync-bridge');
 const adaptivePower = require('./adaptive-power');
+const textSize = require('./text-size');
 
 const CHROME_TOP = 104; // tabstrip(38) + toolbar(46) + bookmarkbar(20 when shown)
 const CHROME_TOP_NO_BOOKMARKS = 84;
@@ -251,7 +252,7 @@ function resolvePopupSize(m, bounds) {
   return { ...b, width: s.width, height: s.height, x: b.x + b.width - s.width };
 }
 
-function createBrowser({ profile, extensions, permissions, sessionModule, ai }) {
+function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater }) {
   const S = profile.data;
   // Dexerion is vertical-tabs only: migrate any stored horizontal preference
   // once, then never consult the setting again.
@@ -1899,7 +1900,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     rec.priorBounds = null;
   }
 
-  function openReportOverlay(st, chatId, index, panel) {
+  function openReportOverlay(st, chatId, index, panel, edit = false) {
     // The overlay needs the chrome back: video fullscreen hands the window
     // over first, so the preview can never open inside a fullscreen window.
     if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
@@ -1907,6 +1908,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (chatId) query.push('chat=' + encodeURIComponent(chatId));
     if (Number.isInteger(index) && index >= 0) query.push('i=' + String(index));
     if (panel) query.push('panel=' + encodeURIComponent(panel));
+    if (edit) query.push('edit=1');
     query.push('overlay=1');
     const url = 'dexerion://report?' + query.join('&');
     const cur = reportOverlayState.get(st.id);
@@ -2575,7 +2577,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // black; the rgba() line above is the fallback for older engines.
     return `::selection{background:${plain} !important;background:color-mix(in srgb, ${accent} ${Math.round(SELECTION_ALPHA * 100)}%, transparent) !important}`;
   }
-  function accentSelectionCss() { return selectionCss((S.settings && S.settings.accent) || '#35c4ff'); }
+  function accentSelectionCss() { return selectionCss((S.settings && S.settings.accent) || '#1f6f6b'); }
   // Replace (don't stack) the previous sheet, so switching the accent never
   // leaves the old colour behind.
   function applySelectionAccent(wc) {
@@ -2736,9 +2738,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     wc.on('did-navigate-in-page', (e, url) => {
       installCredentialHelper(winId, tabId, wc, url || wc.getURL());
     });
+    textSize.bindTabDocuments(wc, () => S.settings.fontSize);
     // Accent selection: re-apply per document (the sheet lives with the loaded
     // page) and per subframe, which insertCSS cannot reach.
-    wc.on('dom-ready', () => applySelectionAccent(wc));
+    wc.on('dom-ready', () => { applySelectionAccent(wc); });
     wc.on('did-frame-finish-load', (e, isMainFrame, pid, rid) => {
       if (isMainFrame) { applySelectionAccent(wc); return; }
       try { applySelectionAccentToFrame(webFrameMain.fromId(pid, rid)); } catch {}
@@ -3187,9 +3190,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       win.once('blur', () => { if (!opts.stickyFocus) done(null); });
       win.webContents.once('did-finish-load', () => {
         win.webContents.send('dex:ctx-data', {
-          id, items, variant: 'sheet',
+          id, items, variant: 'sheet', fontSize: S.settings.fontSize,
           theme: S.settings.theme || 'light',
-          accent: S.settings.accent || '#35c4ff',
+          accent: S.settings.accent || '#1f6f6b',
         });
         if (opts.inactive) win.showInactive(); else win.show();
       });
@@ -3284,8 +3287,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       bookmarks: A.bookmarks,
       bookmarksBar: S.settings.showBookmarksBar,
       ui: {
+        fontSize: S.settings.fontSize,
         theme: S.settings.theme || 'light',
-        accent: S.settings.accent || '#35c4ff',
+        accent: S.settings.accent || '#1f6f6b',
         verticalTabs: true,
         skin: uiSkin(),
         // The inspector's geometry travels with the state so the shell's header
@@ -3320,11 +3324,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   // the pages actually use.
   function broadcastUiTheme() {
     const theme = S.settings.theme || 'dark';
-    const accent = S.settings.accent || '#35c4ff';
+    const accent = S.settings.accent || '#1f6f6b';
     for (const st of windows.values()) {
       for (const t of st.tabs.values()) {
         if (!t || !t.view) continue;
-        try { t.view.webContents.send('dex:ui-theme', { theme, accent }); } catch {}
+        try { t.view.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
+      }
+      for (const views of [reportOverlayState, siteOverlayState, snipState]) {
+        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
       }
     }
   }
@@ -3404,7 +3411,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // The welcome goes to the FIRST window and only once its shell is up —
     // by then the restored tabs exist, so "a lone newtab becomes the welcome"
     // sees the real tab list instead of racing the deferred creation.
-    const welcome = () => { if (!opts.noWelcome) maybeOpenWelcome(); };
+    const welcome = id => {
+      if (!opts.noWelcome) maybeOpenWelcome();
+      const win = windows.get(id)?.win;
+      if (win && typeof opts.onFirstReady === 'function') opts.onFirstReady(win);
+    };
     const wins = S.settings.restoreSession ? S.tabs.windows : [];
     const valid = (wins || []).filter(w => w.tabs && w.tabs.length);
     if (!valid.length) {
@@ -3526,7 +3537,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // only the three real panel names ride through.
     const panel = ['notes', 'toc', 'search'].includes(String(payload && payload.panel || ''))
       ? String(payload.panel) : '';
-    return openReportOverlay(st, chatId, Number.isInteger(raw) ? raw : -1, panel);
+    return openReportOverlay(st, chatId, Number.isInteger(raw) ? raw : -1, panel, payload?.edit === true);
   });
   ipcMain.handle('dex:report-overlay-close', (e) => {
     const { st } = needChrome(e);
@@ -3805,9 +3816,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   }
   function sugPacket(id, items) {
     return {
-      id, items, variant: 'sheet', sel: 0,
+      id, items, variant: 'sheet', sel: 0, fontSize: S.settings.fontSize,
       theme: S.settings.theme || 'light',
-      accent: S.settings.accent || '#35c4ff',
+      accent: S.settings.accent || '#1f6f6b',
     };
   }
   // A rail resize slides the page (and the shell's omnibox) sideways while an
@@ -5151,6 +5162,35 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
 
   // settings
   ipcMain.handle('dex:settings', (e) => { needChrome(e); return { ...S.settings, engines: SEARCH_ENGINES }; });
+  // Update commands are only reachable from the top-level Settings document.
+  // No IPC input may control the feed, release, executable, or command line.
+  function requireUpdateSettings(e) {
+    const { st, tab } = needChrome(e);
+    const wc = st.tabs.get(tab)?.view?.webContents;
+    if (wc !== e.sender || !e.senderFrame || e.senderFrame !== wc.mainFrame ||
+        !/^dexerion:\/\/settings\/?(?:[?#].*)?$/.test(e.senderFrame.url)) throw Error('denied');
+    return st;
+  }
+  ipcMain.handle('dex:update-status', e => {
+    requireUpdateSettings(e);
+    return updater?.status() || { supported: false };
+  });
+  ipcMain.handle('dex:update-check', e => {
+    const { win } = requireUpdateSettings(e);
+    return updater?.checkAndOffer(win, true) || { state: 'unsupported' };
+  });
+  ipcMain.handle('dex:update-preference', (e, enabled) => {
+    requireUpdateSettings(e);
+    if (typeof enabled !== 'boolean') throw Error('Invalid update preference');
+    const old = S.settings.autoUpdate;
+    S.settings.autoUpdate = enabled;
+    if (!profile.saveNow()) {
+      S.settings.autoUpdate = old;
+      throw Error('Could not save your update preference.');
+    }
+    return enabled;
+  });
+
   // inspector (Chromium DevTools in Dexerion's own frame)
   ipcMain.handle('dex:inspector-toggle', (e, tabId) => {
     const { st } = needChrome(e);
@@ -5206,6 +5246,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   });
   ipcMain.handle('dex:settings-save', (e, patch) => {
     needChrome(e);
+    const previousSize = textSize.normalizeSize(S.settings.fontSize);
+    if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
+    if (patch.fontSize !== undefined) S.settings.fontSize = patch.fontSize;
     const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'theme', 'accent', 'aiModel', 'uiDensity'];
     for (const k of allowed) if (patch[k] !== undefined) S.settings[k] = patch[k];
     // Search With Dexerion AI: bounds live in ai-search.js so every read path
@@ -5228,9 +5271,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // disk failure, which would leave the page claiming a change that is not
     // on disk. saveNow() writes it synchronously and reports the failure.
     if (!profile.saveNow()) {
+      S.settings.fontSize = previousSize;
       throw new Error('Could not save your settings: ' + (profile.lastError || 'the profile could not be written'));
     }
     syncTheme();
+    if (previousSize !== S.settings.fontSize) void textSize.applyToTabs(windows, S.settings.fontSize);
     applySelectionAccentAll();
     for (const id of windows.keys()) { layout(id); pushState(id); }
     broadcastUiTheme();
@@ -8475,7 +8520,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       adaptations: aiSearch.clampAdaptations(S.settings.aiSearchAdaptations),
       difficulty: difficultyOf(A),
       theme: S.settings.theme || 'dark',
-      accent: S.settings.accent || '#35c4ff',
+      accent: S.settings.accent || '#1f6f6b',
     };
   }
 
@@ -9267,7 +9312,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       if (!shot) console.log('[snip] no frozen frame; overlay falls back to live capture');
       try {
         view.webContents.send('dex:snip-init', {
-          theme: S.settings.theme || 'light', accent: S.settings.accent || '#35c4ff',
+          fontSize: S.settings.fontSize,
+          theme: S.settings.theme || 'light', accent: S.settings.accent || '#1f6f6b',
           attach: Boolean(opts && opts.attach),
           shot,
           mediaSourceId: rec.mediaSourceId || '',
