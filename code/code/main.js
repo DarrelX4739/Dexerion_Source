@@ -1880,7 +1880,7 @@ async function runSelfTest() {
       let swept = null;
       for (let i = 0; i < 4 && !(swept && swept.slept >= 1); i++) {
         if (i) await new Promise((r) => setTimeout(r, 1500));
-        swept = browser._test.memorySweep(999999999, 0);
+        swept = await browser._test.memorySweep(999999999, 0);
       }
       const st = await browser.shellContents(mwid).executeJavaScript("window.dexerion.invoke('dex:get-state')");
       const asleep = (st.tabs || []).filter(t => t.sleeping).length;

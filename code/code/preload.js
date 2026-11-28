@@ -4,6 +4,59 @@
 // through permission checks in the main process.
 const { contextBridge, ipcRenderer } = require('electron');
 
+// This function lives only in Electron's isolated preload world, not in the
+// contextBridge. The main process queries it only for background sleep candidates.
+// Remember edits even for SPAs that replace the input node. Never copy, send,
+// log or persist a field's contents. Losing track of an editor means keep awake.
+if (process.isMainFrame) {
+  let edited = false;
+  for (const event of ['beforeinput', 'input', 'change', 'compositionstart', 'paste', 'cut', 'drop']) {
+    window.addEventListener(event, () => { edited = true; }, { capture: true, once: true });
+  }
+  globalThis.__dexerionSafeToDiscard = () => {
+    if (edited || document.readyState !== 'complete' || document.designMode === 'on') return false;
+    const walk = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT);
+    let count = 0;
+    for (let el = walk.nextNode(); el; el = walk.nextNode()) {
+      // Bound work on very large documents. Don't inspect frames/shadow trees
+      // or try to infer whether rich/custom editors have saved their contents.
+      const tag = el.localName;
+      if (++count > 4096 || tag.includes('-') || el.shadowRoot ||
+          el.isContentEditable || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false') || el.hasAttribute('is') ||
+          /^(iframe|frame|embed|object|canvas)$/.test(tag) ||
+          (el.getAttribute('role') === 'textbox' && tag !== 'input' && tag !== 'textarea')) return false;
+      if (tag === 'textarea' && el.value !== el.defaultValue) return false;
+      if (tag === 'input') {
+        if (el.type === 'file') { if (el.files?.length !== 0) return false; continue; }
+        // Never read a password or a file path. An explicit visible placeholder
+        // proves an empty password; without that signal stay conservative.
+        if (el.type === 'password') {
+          if (!el.hasAttribute('placeholder') || !el.matches(':placeholder-shown')) return false;
+          continue;
+        }
+        if (el.type === 'checkbox' || el.type === 'radio') {
+          if (el.checked !== el.defaultChecked || el.indeterminate) return false;
+        } else if (!['button', 'submit', 'image', 'reset', 'hidden'].includes(el.type)
+                   && el.value !== el.defaultValue) return false;
+      }
+      if (tag === 'select') {
+        // With no explicit default, single-selects start at the first enabled
+        // option, not at 'none'. Check selection flags, never option values.
+        if (el.options.length > 4096) return false;
+        let lastDefault = -1, firstEnabled = -1;
+        for (let i = 0; i < el.options.length; i++) {
+          const o = el.options[i];
+          if (el.multiple && o.selected !== o.defaultSelected) return false;
+          if (o.defaultSelected) lastDefault = i;
+          if (firstEnabled < 0 && !o.matches(':disabled')) firstEnabled = i;
+        }
+        if (!el.multiple && el.selectedIndex !== (lastDefault >= 0 ? lastDefault : (el.size <= 1 ? firstEnabled : -1))) return false;
+      }
+    }
+    return true;
+  };
+}
+
 // Dexerion's own renderers may call any channel: the shell (file://) and the
 // internal pages (dexerion://) are first-party code, and every privileged
 // handler re-checks the sender in the main process (needChrome/chromeSender)
