@@ -34,19 +34,10 @@ function isEligible(s, nowMs, floorMs) {
   return true;
 }
 
-// Decide which tabs to sleep for a given budget. Victims come back
-// heaviest-process-first — the power hogs go before anything else; ties by
-// least-recently-used — and the projected total credits each renderer process
-// once. process-per-site shares one renderer across same-site tabs, so a
-// victim always takes its whole process group (sleeping half of a group would
-// free nothing). The estimate is optimistic; the next sweep re-measures.
-function planSweep(snaps, opts) {
-  const o = opts || {};
-  const total = Number(o.totalMB) || 0;
-  const cap = Number(o.capMB) || 0;
-  const now = Number(o.now) || Date.now();
-  const floorMs = o.floorMs === undefined ? IDLE_FLOOR_MS : o.floorMs;
-  if (!(cap > 0) || total <= cap) return { victims: [], projectedMB: total, overMB: 0 };
+// A retained/unsleepable process may release no memory. Callers that actually
+// tear down views can continue to the next eligible group rather than assuming
+// all planned victims were reclaimed.
+function orderedEligibleGroups(snaps, now, floorMs) {
   const eligible = (Array.isArray(snaps) ? snaps : []).filter(s => isEligible(s, now, floorMs));
   const groupOf = new Map();
   for (const s of eligible) {
@@ -61,6 +52,23 @@ function planSweep(snaps, opts) {
     if (mb !== ma) return mb - ma; // heaviest process first
     return (ga[0].lastActive || 0) - (gb[0].lastActive || 0); // then LRU
   });
+  return groups;
+}
+
+// Decide which tabs to sleep for a given budget. Victims come back
+// heaviest-process-first — the power hogs go before anything else; ties by
+// least-recently-used — and the projected total credits each renderer process
+// once. process-per-site shares one renderer across same-site tabs, so a
+// victim always takes its whole process group (sleeping half of a group would
+// free nothing). The estimate is optimistic; the next sweep re-measures.
+function planSweep(snaps, opts) {
+  const o = opts || {};
+  const total = Number(o.totalMB) || 0;
+  const cap = Number(o.capMB) || 0;
+  const now = Number(o.now) || Date.now();
+  const floorMs = o.floorMs === undefined ? IDLE_FLOOR_MS : o.floorMs;
+  if (!(cap > 0) || total <= cap) return { victims: [], projectedMB: total, overMB: 0 };
+  const groups = orderedEligibleGroups(snaps, now, floorMs);
   const victims = [];
   let projected = total;
   for (const group of groups) {
@@ -80,4 +88,4 @@ function shouldNoticeHog(activeMB, capMB, overMB) {
   return (Number(overMB) || 0) > 0 && (Number(activeMB) || 0) >= hogFloorMB(capMB);
 }
 
-module.exports = { planSweep, isEligible, clampCapMB, hogFloorMB, shouldNoticeHog, IDLE_FLOOR_MS, CAP_MIN_MB, CAP_MAX_MB, CAP_DEFAULT_MB };
+module.exports = { orderedEligibleGroups, planSweep, isEligible, clampCapMB, hogFloorMB, shouldNoticeHog, IDLE_FLOOR_MS, CAP_MIN_MB, CAP_MAX_MB, CAP_DEFAULT_MB };

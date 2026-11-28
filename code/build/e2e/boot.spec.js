@@ -28,7 +28,7 @@ function findMarker(dir, marker) {
   return false;
 }
 
-test('boots with shared tokens and streams a mock NIM reply', async () => {
+test('boots with shared tokens and streams a mock NIM reply', async ({}, testInfo) => {
   const mock = await startAiMock({ reply: 'Dexerion e2e reply.' });
   const { app, win, profile } = await launchDexerion({ aiBase: mock.url });
   try {
@@ -80,34 +80,57 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     await win.keyboard.press('Control+Shift+A');
     await expect(win.locator('#ai-sidebar')).toBeVisible();
     await expect(win.locator('#ai-resize')).toHaveCount(1);
-    const appliedWidth = await win.evaluate(() =>
-      getComputedStyle(document.querySelector('#ai-sidebar')).getPropertyValue('--ai-w').trim());
-    expect(appliedWidth).toBe('600px');
-    // The rendered panel must match the reserved width (a stale 480px rule
-    // once left the panel pinned while main reserved the dragged width).
-    const geometry = await win.evaluate(() => {
-      const rect = document.querySelector('#ai-sidebar').getBoundingClientRect();
+    const panel = win.locator('#ai-sidebar');
+    const readGeometry = () => panel.evaluate(element => {
+      const rect = element.getBoundingClientRect();
       return { left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), inner: window.innerWidth };
     });
-    expect(geometry.width).toBe(600);
-    expect(Math.abs(geometry.right - geometry.inner)).toBeLessThanOrEqual(2);
-    expect(Math.abs(geometry.left - (geometry.inner - 600))).toBeLessThanOrEqual(2);
+    const appliedWidth = () => panel.evaluate(element => getComputedStyle(element).getPropertyValue('--ai-w').trim());
+    await expect.poll(appliedWidth).toBe('600px');
 
-    // A real drag: the rendered width and the persisted width move together.
-    const handleBox = await win.locator('#ai-resize').boundingBox();
-    await win.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 160);
+    // The preference is 600px on every desktop, but a narrow host correctly
+    // renders the panel inside the production breakpoint budget. Assert its
+    // exact visible width and both edges, rather than changing the viewport.
+    const geometry = await readGeometry();
+    const cap = geometry.inner <= 650 ? geometry.inner
+      : geometry.inner <= 1100 ? geometry.inner * 0.52 : 720;
+    const visibleWidth = Math.round(Math.min(600, cap));
+    expect(geometry.width).toBe(visibleWidth);
+    expect(Math.abs(geometry.right - geometry.inner)).toBeLessThanOrEqual(2);
+    expect(Math.abs(geometry.left - (geometry.inner - visibleWidth))).toBeLessThanOrEqual(2);
+
+    // The real drag must still move visible pixels and persist that exact
+    // rendered width. Start below the cap so it has runway on small CI screens.
+    const dragStart = Math.min(600, Math.max(320, Math.floor(cap) - 100));
+    const dragPixels = Math.min(80, Math.floor(cap) - dragStart - 4);
+    expect(dragPixels, 'desktop must leave sufficient visible drag room').toBeGreaterThanOrEqual(16);
+    if (dragStart !== 600) {
+      await win.locator('#ai-btn').click();
+      await expect(panel).toBeHidden();
+      await win.evaluate(width => window.dexerion.invoke('dex:ai-ui-set', { width }), dragStart);
+      await win.locator('#ai-btn').click();
+      await expect(panel).toBeVisible();
+      await expect.poll(appliedWidth).toBe(dragStart + 'px');
+    }
+    expect((await readGeometry()).width).toBe(dragStart);
+
+    const handle = win.locator('#ai-resize');
+    await expect(handle).toBeVisible();
+    const handleBox = await handle.boundingBox();
+    expect(handleBox).not.toBeNull();
+    const startX = handleBox.x + handleBox.width / 2;
+    const dragY = handleBox.y + Math.min(160, handleBox.height / 2);
+    await win.mouse.move(startX, dragY);
     await win.mouse.down();
-    await win.mouse.move(handleBox.x + handleBox.width / 2 - 80, handleBox.y + 160, { steps: 8 });
+    await win.mouse.move(startX - dragPixels, dragY, { steps: 8 });
     await win.mouse.up();
-    await win.waitForTimeout(400);
-    const afterDrag = await win.evaluate(async () => {
-      const rect = document.querySelector('#ai-sidebar').getBoundingClientRect();
-      const prefs = await window.dexerion.invoke('dex:ai-ui-get');
-      return { width: Math.round(rect.width), right: Math.round(rect.right), prefs: prefs.width, inner: window.innerWidth };
-    });
-    expect(afterDrag.width).toBeGreaterThan(600);
-    expect(Math.abs(afterDrag.width - afterDrag.prefs)).toBeLessThanOrEqual(1);
+    const savedWidth = () => win.evaluate(() => window.dexerion.invoke('dex:ai-ui-get').then(prefs => prefs.width));
+    await expect.poll(savedWidth).toBeGreaterThanOrEqual(dragStart + dragPixels - 2);
+    const afterDrag = await readGeometry();
+    expect(afterDrag.width).toBeGreaterThanOrEqual(dragStart + dragPixels - 2);
+    expect(Math.abs(afterDrag.width - await savedWidth())).toBeLessThanOrEqual(1);
     expect(Math.abs(afterDrag.right - afterDrag.inner)).toBeLessThanOrEqual(2);
+    expect(Math.abs(afterDrag.left - (afterDrag.inner - afterDrag.width))).toBeLessThanOrEqual(2);
     // The one-click Summarise button is gone; the same job is now a sentence.
     const posts = () => mock.requests.filter((r) => r.url.includes('/chat/completions')).length;
     const before = posts();
@@ -178,6 +201,93 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     await win.press('#ai-input', 'Enter');
     const card = win.locator('#ai-messages .dxa-card[data-kind="report"]').last();
     await expect(card).toBeVisible({ timeout: 30000 });
+    // A report card may appear before its stream settles. The fixed menu
+    // closes on a real chat scroll, so prepare its trigger before opening and
+    // use its existing keyboard path instead of scrolling a fixed item into view.
+    const chooseCardAction = async name => {
+      const trigger = card.getByRole('button', { name: 'More actions' });
+      const action = card.getByRole('menuitem', { name, exact: true });
+      await expect(win.locator('#ai-send')).not.toHaveClass(/\bis-stop\b/);
+      await trigger.scrollIntoViewIfNeeded();
+      await trigger.focus();
+      await expect(trigger).toBeFocused();
+      const stableScroll = () => win.evaluate(async () => {
+        const thread = document.getElementById('ai-messages');
+        const start = thread.scrollTop;
+        for (let i = 0; i < 3; i++) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        return Math.abs(thread.scrollTop - start) < 1;
+      });
+      await expect.poll(stableScroll, { timeout: 5000 }).toBe(true);
+      // Read-only trace of the synthetic card so an intermittent
+      // Windows dismiss produces evidence instead of a 30 second selector wait.
+      await card.evaluate(el => {
+        const thread = document.getElementById('ai-messages');
+        const menu = el.querySelector('[role="menu"]');
+        const trigger = el.querySelector('button[aria-label="More actions"]');
+        const rows = [];
+        function record(event, detail = '') {
+          if (rows.length >= 80) return;
+          rows.push({ event, detail, now:Math.round(performance.now()), scrollTop:thread.scrollTop,
+            active:document.activeElement === trigger ? 'trigger' : document.activeElement?.getAttribute('role'),
+            expanded:trigger.getAttribute('aria-expanded'), hidden:menu.hidden, connected:trigger.isConnected });
+        }
+        const scroll = () => record('scroll');
+        const focus = event => record('focus', event.target === trigger ? 'trigger' : event.target.getAttribute?.('role') || event.target.tagName);
+        const key = event => { if (/^(Enter|ArrowDown|Escape|Tab)$/.test(event.key)) record('key', event.key); };
+        const mutation = new MutationObserver(list => {
+          for (const m of list) record('mutation', m.attributeName);
+        });
+        thread.addEventListener('scroll', scroll, true);
+        document.addEventListener('focusin', focus, true);
+        document.addEventListener('keydown', key, true);
+        mutation.observe(trigger, {attributes:true,attributeFilter:['aria-expanded']});
+        mutation.observe(menu, {attributes:true,attributeFilter:['hidden']});
+        window.__dexTestReportMenuSnapshot = {
+          read() {
+            return { innerWidth, innerHeight, devicePixelRatio, scrollHeight:thread.scrollHeight, connected:trigger.isConnected,
+              thread:thread.getBoundingClientRect().toJSON(), trigger:trigger.getBoundingClientRect().toJSON(),
+              menu:menu.getBoundingClientRect().toJSON(), rows };
+          },
+          close() {
+            mutation.disconnect();
+            thread.removeEventListener('scroll', scroll, true);
+            document.removeEventListener('focusin', focus, true);
+            document.removeEventListener('keydown', key, true);
+            delete window.__dexTestReportMenuSnapshot;
+          },
+        };
+        record('ready');
+      });
+      try {
+        await win.keyboard.press('Enter');
+        await expect(trigger).toHaveAttribute('aria-expanded', 'true', { timeout: 5000 });
+        await expect(action).toBeVisible({ timeout: 5000 });
+        const items = await card.getByRole('menuitem').count();
+        for (let i = 0; i < items; i++) {
+          await expect(trigger, 'menu closed before focus reached its intended action').toHaveAttribute('aria-expanded','true', { timeout:2000 });
+          const hasFocus = await card.evaluate((el, label) =>
+            el.contains(document.activeElement) && document.activeElement?.getAttribute('role') === 'menuitem' &&
+            document.activeElement?.textContent.trim() === label, name);
+          if (hasFocus) break;
+          await win.keyboard.press('ArrowDown');
+        }
+        await expect(action).toBeFocused({ timeout: 3000 });
+        await win.keyboard.press('Enter');
+      } catch (e) {
+        const state = await win.evaluate(() => window.__dexTestReportMenuSnapshot?.read()).catch(() => ({}));
+        const f = testInfo.outputPath('report-menu-' + name.toLowerCase().replace(/\s+/g,'-') + '.json');
+        fs.mkdirSync(path.dirname(f), {recursive:true});
+        fs.writeFileSync(f,JSON.stringify(state,null,2)+'\n','utf8');
+        await testInfo.attach('report-menu-diagnostic', {path:f,contentType:'application/json'});
+        console.error('[report-menu-fixture]', JSON.stringify(state));
+        throw e;
+      } finally {
+        await win.evaluate(() => window.__dexTestReportMenuSnapshot?.close()).catch(() => {});
+      }
+    };
+
     // Open lands the report as a full page beside the sidebar: a dedicated
     // overlay WebContentsView over the content area — NOT a new tab, because
     // the tab strip belongs to the person.
@@ -203,8 +313,7 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     expect(await win.evaluate(() => document.querySelectorAll('#tabs .tab').length)).toBe(tabsBefore);
     // …and Design opens the in-panel view with versions and look controls
     // (it lives in the card's ⋯ menu so the primary pair always fits).
-    await card.getByRole('button', { name: 'More actions' }).click();
-    await card.getByRole('menuitem', { name: 'Design', exact: true }).click();
+    await chooseCardAction('Design');
     await expect(win.locator('#ai-report-sheet')).toBeVisible();
     await expect(win.locator('#ai-report-version')).toHaveText('v1');
     await expect(win.locator('#ai-report-body .dxa-report')).toHaveCount(1);
@@ -227,14 +336,29 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     await win.evaluate(() => window.dexerion.invoke('dex:report-overlay-close')).catch(() => {});
     await expect.poll(async () => (await overlay()).urls.length, { timeout: 10000 }).toBe(0);
 
-    // 9b. Direct report editing (V14): edit a paragraph in the card; Enter
-    //     saves through the store (history grows); Undo edit restores it.
+    const inReport = (code) => app.evaluate(async ({ webContents }, js) => {
+      const wc = webContents.getAllWebContents().find((w) => /^dexerion:\/\/report/.test(w.getURL() || ''));
+      if (!wc) return null;
+      return wc.executeJavaScript(js);
+    }, code);
+    // Edit opens dev-M's formatted viewer, not the old inline card editor.
+    // Save through the real viewer and require its card and history to follow
+    // without reopening the chat before dev-V's pointer Undo is exercised.
     await card.getByRole('button', { name: 'Edit report text directly' }).click();
-    const para = card.locator('.dxa-report [data-block-index="1"]');
-    await expect(para).toHaveAttribute('contenteditable', 'plaintext-only');
-    await para.click();
-    await para.fill('The Moon dominates the tide. Edited.');
-    await para.press('Enter');
+    await expect.poll(async () => inReport(`new URLSearchParams(location.search).get('edit')`), {timeout:20000}).toBe('1');
+    const editable = '[data-report-edit="blocks:1:text:rich"][contenteditable="true"]';
+    await expect.poll(async () => inReport(`Boolean(document.querySelector('${editable}'))`), {timeout:20000}).toBe(true);
+    await inReport(`(() => {
+      const field = document.querySelector('${editable}');
+      field.focus();
+      field.textContent = 'The Moon dominates the tide. Edited.';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#saveReportEdit').click();
+      return true;
+    })()`);
+    await expect.poll(async () => inReport(`document.querySelector('#reportEditTools').hidden`), {timeout:15000}).toBe(true);
+    await inReport(`document.querySelector('#btnCloseOverlay').click()`);
+    await expect.poll(async () => (await overlay()).urls.length, {timeout:10000}).toBe(0);
     await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText(
       'The Moon dominates the tide. Edited.', { timeout: 15000 });
     const storedReport = () => win.evaluate(async () => {
@@ -253,24 +377,63 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide. Edited.');
     expect((await storedReport()).history).toBe(1);
-    // Undo edit: the newest snapshot comes back through the shared restore.
-    await card.getByRole('button', { name: 'More actions' }).click();
-    await card.getByRole('menuitem', { name: 'Undo edit', exact: true }).click();
+    // Design above exercises keyboard selection. Use real pointer events for
+    // Undo, with a separate turn after opening so focus-driven scroll can fire.
+    const more = card.getByRole('button', { name: 'More actions' });
+    try {
+      await more.click();
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
+      await expect(card.getByRole('menuitem').first()).toBeFocused();
+      await win.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      await more.click();
+      const undo = card.getByRole('menuitem', { name: 'Undo edit', exact: true });
+      await expect(undo).toBeInViewport();
+      // Click where the user sees the item. Locator.click() can intentionally
+      // scroll the thread as part of its preparation; a real user does not.
+      const point = await undo.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      });
+      expect(point, 'Undo must be reachable by pointer in the open menu').not.toBeNull();
+      await win.mouse.click(point.x, point.y);
+    } catch (error) {
+      const geometry = await card.evaluate(el => {
+        const menu = el.querySelector('[role="menu"]');
+        const trigger = el.querySelector('[aria-haspopup="menu"]');
+        const thread = el.closest('#ai-messages');
+        const message = el.closest('.ai-message');
+        const items = [...(menu?.querySelectorAll('[role="menuitem"]') || [])].map(item => {
+          const r = item.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return { action: item.textContent, rect: r.toJSON(), hit: hit?.className || hit?.tagName };
+        });
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          thread: { scrollTop: thread?.scrollTop, rect: thread?.getBoundingClientRect().toJSON() },
+          trigger: { expanded: trigger?.getAttribute('aria-expanded'), rect: trigger?.getBoundingClientRect().toJSON() },
+          menu: { hidden: menu?.hidden, nativeOpen: menu?.matches(':popover-open'), rect: menu?.getBoundingClientRect().toJSON(), items },
+          message: message && { rect: message.getBoundingClientRect().toJSON(), animation: getComputedStyle(message).animation },
+        };
+      }).catch(() => null);
+      await testInfo.attach('report-menu-pointer-geometry', {
+        body: JSON.stringify(geometry, null, 2), contentType: 'application/json',
+      });
+      await win.screenshot({ timeout: 3000 }).then(body =>
+        testInfo.attach('report-menu-pointer', { body, contentType: 'image/png' })).catch(() => {});
+      throw error;
+    }
     await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText(
       'The Moon dominates the tide.', { timeout: 15000 });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide.');
-    await card.getByRole('button', { name: 'Finish editing the report' }).click();
 
     // 9c. Annotations (V15): select a passage in the report overlay, add a
     //     note; the CSS Custom Highlight API paints it (asserted through the
     //     real registry) and the anchor persists on the stored artifact.
     await card.getByRole('button', { name: 'Open', exact: true }).click();
     await expect.poll(async () => (await overlay()).urls.length, { timeout: 20000 }).toBe(1);
-    const inReport = (code) => app.evaluate(async ({ webContents }, js) => {
-      const wc = webContents.getAllWebContents().find((w) => /^dexerion:\/\/report/.test(w.getURL() || ''));
-      if (!wc) return null;
-      return wc.executeJavaScript(js);
-    }, code);
     await expect.poll(async () => inReport(`Boolean(document.querySelector('.dxa-report [data-block-index="1"]'))`), { timeout: 20000 }).toBe(true);
     const composerState = await inReport(`(function(){
       const block = document.querySelector('.dxa-report [data-block-index="1"]');

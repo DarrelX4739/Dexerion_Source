@@ -1,49 +1,52 @@
-# Dexerion V1 — Extension support & limitations
+# Dexerion extension support
 
-## Supported (via Chromium's native extension engine)
+Dexerion can load Chrome extensions, but accepting a manifest or opening a
+popup does **not** mean every feature works. Electron implements a
+[subset of the Chrome extension APIs](https://www.electronjs.org/docs/latest/api/extensions)
+and does not guarantee compatibility with arbitrary Chrome Web Store items.
+Manifest V3 support depends on the individual APIs the extension uses.
+Legacy Manifest V2 support also depends on the embedded Chromium version.
 
-- Loading **unpacked** extensions (`dexerion://extensions` → Load unpacked):
-  reads `manifest.json`, validates, `session.loadExtension`, starts background
-  service workers, injects content scripts, enables `chrome.*` APIs per manifest.
-- Management page: icon, name, description, version, enabled state, details,
-  reload, remove, unpacked error display.
-- Toolbar: one button per enabled extension → opens its popup.
-- Manifest V3 fully; Manifest V2 where the underlying Chromium still supports it.
-- Tested APIs (through Chromium, not fakes): `tabs`, `storage`, `runtime`,
-  `scripting`, `commands`, `contextMenus`, `cookies`,
-  `webNavigation`, content scripts, extension pages, popups, service workers.
-  `notifications` and `sidePanel` are best-effort (Electron does not expose
-  those manifest permissions; sidePanel-style extensions still load and their
-  popups/pages work, but the docked side panel is a tracked future feature).
-- Loading also accepts a **folder, .zip or .crx** in one picker.
+## Installing and managing extensions
 
-## Context-menu limitation
+- Use **Load unpacked** on `dexerion://extensions` for a local folder
+  containing a manifest. Dexerion keeps its own copy in the profile; **Reload**
+  copies developer edits over. Reloading a disabled extension does not enable it.
+- The manager also accepts supported ZIP or CRX packages and attempts to
+  fetch Chrome Web Store items through Google's update service. A blocked
+  download, sign-in requirement or licensing check can prevent installation.
+  If the publisher provides a trusted unpacked folder or package, use the
+  local installer; this does not add missing APIs.
+- Enabled extensions load in persistent browser sessions. The toolbar can
+  open a manifest-declared popup. An extension without a popup gets a
+  Dexerion action menu, **not** full Chrome toolbar action-event semantics.
+- After a failed load, the manager shows the error. For an unpacked extension,
+  correct the source and choose **Reload**, or **Remove** the broken record.
 
-Dexerion renders right-click menus as its own styled popups (native OS menus
-cannot match the UI). Extension-contributed `chrome.contextMenus` entries are
-therefore not merged into Dexerion's page menu in V1 — the underlying
-`chrome.contextMenus` API still registers without errors where Chromium
-supports it. Merging extension items into the custom menu is tracked future work.
-- Security: permissions enforced by Chromium (manifest-declared permissions,
-  origin isolation, content-script isolated worlds, sandboxing).
+## Known differences from Chrome
 
-## Chrome Web Store
+- Extension-provided context-menu items are not merged into Dexerion's
+  custom page menu. There is no docked Chrome extension side panel.
+- Electron implements only some `chrome.tabs` methods and query fields.
+  An extension that depends on an unimplemented tab, identity, or other
+  browser service may install but fail when that feature is used.
+- Dexerion’s page/content-world `storage.sync` compatibility bridge uses
+  local storage; it does not sync settings to a Google account. Worker
+  behavior depends on the native Electron API. See the
+  [Chrome storage API](https://developer.chrome.com/docs/extensions/reference/api/storage)
+  for the Chrome contract, not a list of Dexerion guarantees.
 
-Flow: open the item page in Dexerion → banner “Install in Dexerion”, or paste
-the URL at `dexerion://extensions` → Dexerion fetches the CRX via Google's
-update service (`clients2.google.com/service/update2/crx`) and loads it.
+## What the tests cover
 
-**Known limitations (Google-side, unavoidable for third-party browsers):**
-1. Google may rate-limit/block automated CRX fetches, or require sign-in /
-   licensing checks for some items. Dexerion surfaces the exact HTTP error
-   instead of pretending success.
-2. `chrome.webstore.install()` inline-install API only works in official
-   Chrome. Dexerion replaces it with the download-and-load flow above.
-3. Fallback: download the extension `.zip`/`.crx` from the developer → use
-   “Install from .crx / .zip” or “Load unpacked”.
-
-## Test record
-
-See `scripts/smoke.js` and the V1 test log. `test-extensions/hello-mv3`
-covers popup, content script, service worker, storage, permissions,
-reload, remove.
+- `code/build/scripts/test-extension-compat.cjs`: actual manager-page actions
+  against simulated persistent extension engines; disabled reload, failed
+  reload, repair/removal, recovery after restart, and change events in the
+  actual injected storage bridge source.
+- `code/build/e2e/extension-compat.spec.js`: real Dexerion using a disposable
+  profile and a synthetic MV3 extension, with a declared popup, runtime
+  messages, a service worker and local settings. No store traffic or real
+  third-party extensions are needed.
+- The bundled `test-extensions/hello-mv3` is a minimal manifest-only
+  **loader fixture**, not evidence for popup, content-script or worker
+  compatibility. A specific store extension needs its own install and
+  behavior test on the target runtime.

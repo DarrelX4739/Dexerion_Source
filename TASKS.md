@@ -1,12 +1,15 @@
 # Dexerion dev-M task plan
 
-**Status: dev-T candidate integrated; no public release.** The original dev-T base was
+**Status: dev-T candidate integrated; dev-V fixes ported for validation. No public release.** The original dev-T base was
 `70eed524e6e762874390b0a4397436c3bf4837ac`. The reviewed local dev-T candidate
 `e0d079b95c1cd99bad3cb16834af97aa4c06ab0c` was integrated through `3e08c9d`.
 The source verification and all 16 updater/text-size unit tests passed on that
-integration. Full signed-package verification is still open. No dev-V port,
-sandbox change or release was started in this pass. The recorded dev-V reference
-is `e5896bfb18cd11da4d175a953ac26a0ff6a95c33`; pin the agreed revision before porting.
+integration. Full signed-package verification is still open. The integration applies the net
+product fixes and matching regression tests from dev-V
+`e5896bfb18cd11da4d175a953ac26a0ff6a95c33` onto dev-M `b2ab180`. The
+development checks run on dev-M without publishing. Historical experiments and
+unqualified cross-browser benchmarks stay on their source branch. Browser-wide
+sandbox changes and release activity remain out of scope.
 
 ## 1. Carry forward dev-T
 

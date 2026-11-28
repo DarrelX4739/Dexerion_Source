@@ -98,7 +98,7 @@ const SYNC_BRIDGE_SOURCE = `(function () {
         var wrapped = function (changes, area) {
           try {
             if (area === 'local') {
-              var s = {}, l = {}, hs = false, hl = false, k, i;
+              var s = {}, l = {}, hs = false, hl = false, k;
               for (k in changes) {
                 if (!Object.prototype.hasOwnProperty.call(changes, k)) continue;
                 if (k.indexOf(PREFIX) === 0) { s[k.slice(PREFIX.length)] = changes[k]; hs = true; }
@@ -106,9 +106,6 @@ const SYNC_BRIDGE_SOURCE = `(function () {
               }
               if (hs) {
                 try { fn(s, 'sync'); } catch (e) {}
-                for (i = 0; i < syncListeners.length; i++) {
-                  try { syncListeners[i](s, 'sync'); } catch (e2) {}
-                }
               }
               if (hl) { try { fn(l, 'local'); } catch (e3) {} }
             } else {
@@ -133,6 +130,12 @@ const SYNC_BRIDGE_SOURCE = `(function () {
       try { Object.defineProperty(realChanged, '__dexSyncWrapped', { value: true, configurable: true }); }
       catch (e) { try { realChanged.__dexSyncWrapped = true; } catch (e2) {} }
     }
+    // One subscription for the area event, independent of whether the
+    // extension also listens to storage.onChanged (and how many times).
+    function notifySync(changes, area) {
+      if (area !== 'sync') return;
+      syncListeners.slice().forEach(function (fn) { try { fn(changes); } catch (e) {} });
+    }
     var bridge = {
       QUOTA_BYTES: 102400,
       QUOTA_BYTES_PER_ITEM: 8192,
@@ -140,6 +143,7 @@ const SYNC_BRIDGE_SOURCE = `(function () {
       MAX_WRITE_OPERATIONS_PER_HOUR: 1800,
       MAX_WRITE_OPERATIONS_PER_MINUTE: 120,
       get: function (keys, cb) {
+        if (typeof keys === 'function') { cb = keys; keys = null; }
         var spec = normKeys(keys);
         return callAsync(function (resolve) {
           var query = spec.mode === 'all' ? null : (spec.mode === 'list'
@@ -193,11 +197,15 @@ const SYNC_BRIDGE_SOURCE = `(function () {
       },
       onChanged: {
         addListener: function (fn) {
-          if (typeof fn === 'function' && syncListeners.indexOf(fn) === -1) syncListeners.push(fn);
+          if (typeof fn !== 'function' || syncListeners.indexOf(fn) !== -1) return;
+          if (!syncListeners.length) realChanged.addListener(notifySync);
+          syncListeners.push(fn);
         },
         removeListener: function (fn) {
           var i = syncListeners.indexOf(fn);
-          if (i >= 0) syncListeners.splice(i, 1);
+          if (i < 0) return;
+          syncListeners.splice(i, 1);
+          if (!syncListeners.length) realChanged.removeListener(notifySync);
         },
         hasListener: function (fn) { return syncListeners.indexOf(fn) >= 0; }
       }

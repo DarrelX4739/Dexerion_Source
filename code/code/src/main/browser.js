@@ -66,7 +66,8 @@ const siteSystemPrompt = lazyFn('./site-system-prompt', 'siteSystemPrompt');
 const reportVersions = lazyModule('./report-version-spec');
 const reportSystemPrompt = lazyFn('./report-system-prompt', 'reportSystemPrompt');
 const { createPomodoro, SOUNDS, DEFAULTS, SLEEP_IDLE_MS, shouldSleepTab } = require('./pomodoro');
-const { planSweep, clampCapMB, shouldNoticeHog } = require('./memsaver');
+const { createProbeBudget, createSleepGuard } = require('./sleep-guard');
+const { IDLE_FLOOR_MS, orderedEligibleGroups, clampCapMB, shouldNoticeHog } = require('./memsaver');
 const { BUDGETS, activeProfile } = require('./debloat-budgets');
 const tasks = require('./tasks');
 const { attachSyncBridge } = require('./ext-sync-bridge');
@@ -253,6 +254,9 @@ function resolvePopupSize(m, bounds) {
 }
 
 function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater }) {
+  const sleepGuard = createSleepGuard();
+  const lastIdleProbe = new WeakMap(), lastPressureProbe = new WeakMap();
+  let probeRound = 0;
   const S = profile.data;
   // Dexerion is vertical-tabs only: migrate any stored horizontal preference
   // once, then never consult the setting again.
@@ -433,17 +437,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     power.timer = setTimeout(() => {
       power.timer = null;
-      try { runPowerSweep(); } catch {}
+      runPowerSweep().catch(() => {});
     }, delay);
     if (power.timer.unref) power.timer.unref();
   }
-  function runPowerSweep() {
+  async function runPowerSweep() {
     const plan = power.plan || applyPowerPlan('sweep');
-    sleepSweep(plan.idleSleepMs);
-    memorySweep();
-    // Refresh CPU signal for the next decision, then re-evaluate (the plan
-    // itself reschedules the next sweep, so there is exactly one timer alive).
-    applyPowerPlan('sweep');
+    try {
+      await sleepSweep(plan.idleSleepMs);
+      await memorySweep();
+    } finally {
+      // Re-evaluation schedules the next tick even if a view closed mid-sweep.
+      applyPowerPlan('sweep');
+    }
   }
   function markInteraction() {
     power.lastInteraction = Date.now();
@@ -1392,6 +1398,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const cur = st.tabs.get(tabId);
     let needLoad = false;
     if (cur) {
+      if (cur.view) sleepGuard.invalidate(cur.view.webContents);
       cur.lastActive = Date.now();
       // Waking a slept tab recreates its view; it still needs its page loaded.
       if (!cur.view) { wakeTab(winId, tabId); needLoad = true; }
@@ -1441,46 +1448,55 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return t;
   }
 
-  // One-way teardown for a tab's renderer — shared by the idle sweep and the
-  // memory budget. The entry keeps url/title/favicon, so waking is one click.
-  function sleepTabNow(st, t) {
-    // Never tear down the video-fullscreen tab: its page state (element
-    // fullscreen) dies with the view and the window would lose its exit path.
-    if (st.htmlFullscreen && st.htmlFullscreenTab === t.id) return;
-    try { st.win.contentView.removeChildView(t.view); } catch {}
-    try { t.view.webContents.close(); } catch {}
-    t.view = null;
-    t.sleeping = true;
+  // A positive answer belongs only to this view and document. Navigation,
+  // input, tab activation or a renderer replacement invalidates the answer.
+  // Missing preload, busy/detached renderers and child frames all fail closed.
+  function sleepDecision(st, t, idle) {
+    let audible;
+    try { audible = Boolean(t.view && t.view.webContents.isCurrentlyAudible()); } catch { return 'no'; }
+    return shouldSleepTab({
+      active: st.active === t.id, loading: t.loading, lazy: t.lazy, sleeping: t.sleeping,
+      audible, hasView: Boolean(t.view), lastActive: t.lastActive || 0,
+    }, Date.now(), idle);
+  }
+  async function sleepTabNow(st, t, idle, pressure = false) {
+    const view = t.view, wc = view && view.webContents;
+    if (!wc) return false;
+    const activity = t.lastActive;
+    return sleepGuard.discardIfSafe(wc, () =>
+      windows.get(st.id) === st && st.tabs.get(t.id) === t && t.view === view && t.lastActive === activity &&
+      !(st.htmlFullscreen && st.htmlFullscreenTab === t.id) &&
+      (!pressure || (S.settings.memorySaver !== false && !String(t.url).startsWith('dexerion://blocked'))) &&
+      sleepDecision(st, t, idle) === 'sleep', () => {
+        wc.close();
+        try { st.win.contentView.removeChildView(view); } catch {}
+        t.view = null;
+        t.sleeping = true;
+      });
   }
 
-  function sleepSweep(maxIdleMs) {
+  async function sleepSweep(maxIdleMs) {
     const idle = maxIdleMs === undefined ? SLEEP_IDLE_MS : maxIdleMs;
-    const now = Date.now();
+    const candidates = [], budget = createProbeBudget(), round = ++probeRound;
+    const changed = new Set();
     for (const st of windows.values()) {
-      let changed = false;
-      for (const [id, t] of st.tabs) {
+      for (const t of st.tabs.values()) {
         if (!t) continue;
-        let audible = false;
-        try { audible = Boolean(t.view && t.view.webContents.isCurrentlyAudible()); } catch {}
-        const decision = shouldSleepTab({
-          active: id === st.active,
-          loading: Boolean(t.loading),
-          lazy: Boolean(t.lazy),
-          sleeping: Boolean(t.sleeping),
-          audible,
-          hasView: Boolean(t.view),
-          lastActive: t.lastActive || 0,
-        }, now, idle);
+        const decision = sleepDecision(st, t, idle);
         if (decision === 'mark') {
           t.sleeping = true;
-          changed = true;
-        } else if (decision === 'sleep' && t.view) {
-          sleepTabNow(st, t);
-          changed = true;
+          changed.add(st);
+        } else if (decision === 'sleep') {
+          candidates.push({ st, t });
         }
       }
-      if (changed) { layout(st.id); pushState(st.id); }
     }
+    candidates.sort((a, b) => (lastIdleProbe.get(a.t) || 0) - (lastIdleProbe.get(b.t) || 0));
+    await budget.run(candidates, async ({ st, t }) => {
+      lastIdleProbe.set(t, round);
+      if (await sleepTabNow(st, t, idle)) changed.add(st);
+    });
+    for (const st of changed) { if (windows.has(st.id)) { layout(st.id); pushState(st.id); } }
   }
 
   // ---------- memory budget ("Memory Saver") ----------
@@ -1557,7 +1573,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Over budget → sleep LRU background tabs until the projected total fits.
   // Runs on the same 30s tick as the idle sweep; the next tick re-measures,
   // so a shared-renderer estimate can never snowball. No auto-wake, ever.
-  function memorySweep(forcedTotalMB, floorMs) {
+  async function memorySweep(forcedTotalMB, floorMs) {
     if (S.settings.memorySaver === false) {
       const st0 = focusedState();
       if (st0 && st0.memNotice) { st0.memNotice = null; pushState(st0.id); }
@@ -1566,21 +1582,43 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const snap = memSnapshot();
     const totalMB = Number.isFinite(Number(forcedTotalMB)) ? Number(forcedTotalMB) : snap.workingSetMB;
     const capMB = clampCapMB(S.settings.memoryCapMB);
-    const plan = planSweep(collectTabSnaps(snap), {
-      totalMB, capMB, now: Date.now(),
-      floorMs: Number.isFinite(floorMs) ? Number(floorMs) : undefined,
-    });
+    const plan = { projectedMB: totalMB };
+    let slept = 0;
     const changed = new Set();
-    for (const v of plan.victims) {
-      const st = windows.get(v.winId);
-      const t = st && st.tabs.get(v.tabId);
-      if (!st || !t || !t.view) continue;
-      sleepTabNow(st, t);
-      changed.add(v.winId);
+    if (totalMB > capMB) {
+      const floor = Number.isFinite(floorMs) ? floorMs : IDLE_FLOOR_MS;
+      const snaps = collectTabSnaps(snap);
+      // All eligible groups in existing priority order. If a group contains a
+      // protected tab, never credit its RSS; try the next group if still over.
+      const groups = orderedEligibleGroups(snaps, Date.now(), floor);
+      const tab = v => windows.get(v.winId)?.tabs.get(v.tabId);
+      const last = v => lastPressureProbe.get(tab(v)) || 0;
+      // Stable order for equally recent probes preserves heaviest-first/LRU.
+      // Across ticks, rotate past non-discardable candidates instead of
+      // spending the whole bounded budget repeatedly querying the same views.
+      for (const group of groups) group.sort((a, b) => last(a) - last(b));
+      groups.sort((a, b) => last(a[0]) - last(b[0]));
+      const budget = createProbeBudget(), round = ++probeRound;
+      for (const group of groups) {
+        if (plan.projectedMB <= capMB || !budget.available()) break;
+        let discards = 0;
+        await budget.run(group, async v => {
+          const st = windows.get(v.winId), t = st && st.tabs.get(v.tabId);
+          if (!t) return;
+          lastPressureProbe.set(t, round);
+          if (await sleepTabNow(st, t, floor, true)) {
+            changed.add(v.winId); discards++; slept++;
+          }
+        });
+        const first = group[0];
+        if (discards === group.length && first.pid && !collectTabSnaps(snap).some(s => s.pid === first.pid)) {
+          plan.projectedMB = Math.max(0, plan.projectedMB - first.memMB);
+        }
+      }
     }
-    for (const wid of changed) { layout(wid); pushState(wid); }
+    for (const wid of changed) { if (windows.has(wid)) { layout(wid); pushState(wid); } }
     memoryNoticeCheck(snap, plan, capMB);
-    return { totalMB, capMB, slept: plan.victims.length, projectedMB: plan.projectedMB };
+    return { totalMB, capMB, slept, projectedMB: plan.projectedMB };
   }
 
   // Still over budget with nothing left to sleep: when the CURRENT tab is a
@@ -2625,6 +2663,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
 
   function wireTabEvents(winId, tabId, wc) {
+    sleepGuard.watch(wc);
     // The suggestion sheet is a separate always-on-top window, and pressing an
     // item no longer steals focus from the search box (see ctxmenu.html) — so
     // the box never blurs when the user clicks a suggestion. Conversely a
@@ -4696,6 +4735,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     chat.updatedAt = Date.now();
     store.persist();
     store.notify();
+    // A save from the formatted viewer does not pass through the chat card.
+    // Mirror just this committed report into its owning window's shell. Never
+    // broadcast the artifact to other windows (session chats may be private).
+    if (e.sender !== st.win.webContents) {
+      try {
+        st.win.webContents.send('dex:report-saved', {
+          accountId: st.accountId, chatId: chat.id, index: at, messageId: message.id,
+          artifact: edit.artifact,
+        });
+      } catch { /* closing the window cannot invalidate a committed save */ }
+    }
     return { ok: true, artifact: edit.artifact, version: edit.artifact.version, warnings: edit.warnings };
   });
 
@@ -8988,16 +9038,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try {
       let result;
       if (fileType === 'application/pdf') {
-        // Use pdf.js in main process for server-side extraction
-        const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
-        const pdf = await pdfjsLib.getDocument({ data: Buffer.from(fileData, 'base64') }).promise;
-        let fullText = '';
-        for (let i = 1; i <= pdf.numPages; i++) {
-          const page = await pdf.getPage(i);
-          const textContent = await page.getTextContent();
-          fullText += textContent.items.map(item => item.str).join(' ') + '\n\n';
-        }
-        result = { type: 'pdf', text: fullText, pages: pdf.numPages };
+        const { extractPdfAttachment } = require('./ai-pdf-attachment');
+        result = { type: 'pdf', ...await extractPdfAttachment(e.sender, fileData) };
       } else if (fileType.startsWith('text/') || isCodeFile(fileName)) {
         const text = Buffer.from(fileData, 'base64').toString('utf8');
         result = { type: 'text', text };
@@ -9785,10 +9827,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const t of st.tabs.values()) { t.lastActive = Date.now() - ageMs; count += 1; }
     return { ok: true, count, at: Date.now() };
   });
-  ipcMain.handle('dex:debloat-sweep', (e) => {
+  ipcMain.handle('dex:debloat-sweep', async (e) => {
     needChrome(e);
-    sleepSweep();
-    memorySweep();
+    await sleepSweep();
+    await memorySweep();
     return { ok: true, at: Date.now() };
   });
   // Fills the real preview registry with bounded synthetic sites so the A/B
@@ -9818,7 +9860,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // budget-governed workload in both profiles and returns *measured* counters.
   // Whole-process averages are useless here: Chromium's fixed overhead dwarfs
   // the debloatable envelope and GPU is disabled by default. Chrome-only.
-  ipcMain.handle('dex:debloat-exercise', (e, payload) => {
+  ipcMain.handle('dex:debloat-exercise', async (e, payload) => {
     needChrome(e);
     const p = payload || {};
     const windowMs = Math.max(1000, Math.min(30 * 60 * 1000, Number(p.windowMs) || 10 * 60 * 1000));
@@ -9852,14 +9894,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     //    and CPU is measured with microsecond resolution (not Task Manager ticks).
     const sweepCount = Math.max(1, Math.round(windowMs / BUDGETS.sweepIntervalMs));
     const before = process.cpuUsage();
-    for (let i = 0; i < sweepCount; i += 1) { sleepSweep(); memorySweep(); }
+    for (let i = 0; i < sweepCount; i += 1) { await sleepSweep(); await memorySweep(); }
     const cpuDelta = process.cpuUsage(before);
     const sweepCpuUs = Math.max(1, cpuDelta.user + cpuDelta.system);
 
     // 4) Idle renderer teardown: age tabs between the two idle thresholds.
     const now = Date.now();
     for (const st of windows.values()) for (const t of st.tabs.values()) t.lastActive = now - idleAgeMs;
-    sleepSweep();
+    await sleepSweep();
     let renderersLive = 0, renderersSleeping = 0;
     for (const st of windows.values()) for (const t of st.tabs.values()) {
       if (t.sleeping) renderersSleeping += 1;
@@ -9984,7 +10026,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         return contextMenuFor(winId, t.id, t.view.webContents, params || {});
       },
       // Forcing a sleep sweep from a test (0 = only idle rules apply).
-      sleepSweep(maxIdleMs) { sleepSweep(maxIdleMs); return true; },
+      sleepSweep(maxIdleMs) { return sleepSweep(maxIdleMs); },
       // Memory Saver: forced sweeps for tests (fake total, optional floor).
       memorySweep(forcedTotalMB, floorMs) { return memorySweep(forcedTotalMB, floorMs); },
       memReport() { return buildMemoryReport(); },

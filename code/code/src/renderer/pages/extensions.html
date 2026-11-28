@@ -87,6 +87,13 @@ const list=document.getElementById('list');
 function mkBtn(label,cls,fn){
   const b=document.createElement('button');b.className='btn '+(cls||'ghost');b.textContent=label;b.onclick=fn;return b;
 }
+async function changeExtension(channel,...args){
+  try { await window.dexerion.invoke(channel,...args); }
+  catch(err){ console.warn('Extension update failed',err); }
+  // Even a failed native load updates the record's error and recovery handle.
+  // Refresh the row rather than leaving its old state and an unhandled promise.
+  await load();
+}
 async function load(){
   // A failed load must not look like "no extensions installed": DexPage.guard
   // shows what went wrong and offers a retry.
@@ -134,8 +141,8 @@ async function load(){
 
     const acts=document.createElement('div');acts.className='acts';
     acts.append(
-      mkBtn(x.enabled?'Disable':'Enable',x.enabled?'':'primary',async()=>{await window.dexerion.invoke('dex:ext-toggle',x.id,!x.enabled);load();}),
-      mkBtn('Reload','',async()=>{await window.dexerion.invoke('dex:ext-reload',x.id);load();}),
+      mkBtn(x.enabled?'Disable':'Enable',x.enabled?'':'primary',()=>changeExtension('dex:ext-toggle',x.id,!x.enabled)),
+      mkBtn('Reload','',()=>changeExtension('dex:ext-reload',x.id)),
       mkBtn('Popup','',()=>window.dexerion.invoke('dex:ext-popup',x.id)),
       mkBtn('Remove','danger',async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Remove '+x.name+'?'})){await window.dexerion.invoke('dex:ext-remove',x.id);}}catch(err){alert('Remove failed: '+err.message);}load();}),
     );

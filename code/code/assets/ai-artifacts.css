@@ -89,11 +89,10 @@
 .dxa-more-btn svg { width: 14px; height: 14px; display: block; }
 /* [hidden] must win over the display below, or the menu is always open. */
 .dxa-menu[hidden] { display: none; }
-/* Fixed while open — the renderer sets left/top from the button's rect. An
-   absolute menu was clipped by the card's own overflow, losing its last items
-   on a short card (timeline, one-metric chart). */
+/* The renderer sets left/top from the button's viewport rect; reset the
+   native popover's centered inset and margin. */
 .dxa-menu {
-  position: fixed; z-index: 40;
+  position: fixed; z-index: 40; inset: auto; margin: 0;
   min-width: 172px; padding: 4px;
   display: flex; flex-direction: column;
   background: var(--dxa-bg, var(--surface, #1b1a18));

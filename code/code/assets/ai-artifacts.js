@@ -3062,7 +3062,8 @@
     const head = node(doc, 'div', 'dxa-head');
     const ident = node(doc, 'div', 'dxa-ident');
     ident.appendChild(node(doc, 'span', 'dxa-kind', kindLabel(artifact.kind)));
-    ident.appendChild(node(doc, 'h3', 'dxa-title', artifact.title));
+    const cardTitle = node(doc, 'h3', 'dxa-title', artifact.title);
+    ident.appendChild(cardTitle);
     head.appendChild(ident);
     const actions = node(doc, 'div', 'dxa-actions');
     // Two levels, so the row always fits: Open + Download HTML stay visible,
@@ -3071,6 +3072,10 @@
     const menu = node(doc, 'div', 'dxa-menu');
     menu.hidden = true;
     menu.setAttribute('role', 'menu');
+    // Paint above the animated message and its clipping ancestors, without
+    // moving the menu in the DOM or changing its existing dismissal behavior.
+    const useTopLayer = typeof menu.showPopover === 'function' && typeof menu.hidePopover === 'function';
+    if (useTopLayer) menu.setAttribute('popover', 'manual');
     const menuItem = (label, title, run) => {
       const b = node(doc, 'button', 'dxa-menu-item', label);
       b.type = 'button';
@@ -3248,6 +3253,7 @@
       closeMenu();
     }
     function closeMenu() {
+      if (useTopLayer && menu.matches(':popover-open')) menu.hidePopover();
       menu.hidden = true;
       moreBtn.setAttribute('aria-expanded', 'false');
       openedAtScrollTop = null;
@@ -3258,11 +3264,12 @@
     }
     function onDocClick(ev) {
       const t = ev.target;
-      if (t && typeof t.closest === 'function' && t.closest('.dxa-more')) return;
+      if (menu.isConnected && t && typeof t.closest === 'function' && t.closest('.dxa-more')) return;
       closeMenu();
     }
     function onKey(ev) {
       if (!ev) return;
+      if (!menu.isConnected) { closeMenu(); return; }
       if (ev.key === 'Escape') {
         closeMenu();
         try { moreBtn.focus(); } catch { /* focus is best effort */ }
@@ -3279,7 +3286,7 @@
       const current = items.indexOf(doc.activeElement);
       const step = ev.key === 'ArrowDown' ? 1 : -1;
       const next = current < 0 ? (step > 0 ? 0 : items.length - 1) : (current + step + items.length) % items.length;
-      try { items[next].focus(); } catch { /* focus is best effort */ }
+      try { items[next].focus({ preventScroll: true }); } catch { /* focus is best effort */ }
     }
     // The menu is position:fixed, so its place is computed from the button when
     // it opens (and kept in view on a narrow panel).
@@ -3299,8 +3306,9 @@
     moreBtn.onclick = () => {
       const next = menu.hidden;
       closeMenu();
-      if (!next) return;
+      if (!next || !menu.isConnected) return;
       menu.hidden = false;
+      if (useTopLayer) menu.showPopover();
       moreBtn.setAttribute('aria-expanded', 'true');
       placeMenu();
       // Click-away and Escape close it; capture phase so a card click cannot
@@ -3310,9 +3318,10 @@
       const thread = doc.getElementById ? doc.getElementById('ai-messages') : null;
       openedAtScrollTop = thread ? thread.scrollTop : null;
       if (thread && thread.addEventListener) thread.addEventListener('scroll', onThreadScroll);
-      // Open on the first action, so Enter/arrows continue from there.
+      // Keep keyboard focus on the first action, but do not let focus
+      // scroll the thread: that would dismiss this fixed menu immediately.
       const first = Array.from(menu.children).find((el) => el && el.tagName === 'BUTTON');
-      if (first) { try { first.focus(); } catch { /* focus is best effort */ } }
+      if (first) { try { first.focus({ preventScroll: true }); } catch { /* focus is best effort */ } }
     };
     more.append(moreBtn, menu);
     actions.appendChild(more);
@@ -3384,6 +3393,7 @@
     function replaceCardArtifact(next) {
       if (!next) return;
       artifact = next;
+      cardTitle.textContent = next.title || '';
       if (typeof options.onArtifactSaved === 'function') options.onArtifactSaved(next);
       // Old diagnostics describe the old site; clear them before the fresh
       // render attaches its own issue strip to the same chat-level host.
@@ -3507,6 +3517,7 @@
       }
       if (undoEditBtn) undoEditBtn.hidden = !(arr(artifact.history).length);
     };
+    if (canEditReport && typeof options.onBindReport === 'function') options.onBindReport(replaceCardArtifact);
     container.appendChild(card);
     // The whole card is the affordance (Dia/Claude-style): clicking anywhere
     // on it opens the report viewer. Controls inside and text selections keep

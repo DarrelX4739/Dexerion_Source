@@ -35,6 +35,7 @@ async function launchOnce(options) {
     // minute (measured app-side cold start is 12-15 s; the rest is contention).
     app = await electron.launch({
       executablePath: require('electron'),
+      chromiumSandbox: options.chromiumSandbox === true,
       cwd: buildDir,
       // Throwaway-profile E2E only. Compositor timing inside a sandboxed
       // iframe was flaky with a real GPU, so the default harness forces

@@ -1,0 +1,103 @@
+name: Dexerion dev-M sandboxed integration checks
+on:
+  push:
+    branches: [dev-M]
+    paths:
+      - '.github/workflows/dexerion-tab-draft-sleep.yml'
+      - 'code/code/**'
+      - 'code/build/scripts/test-report-editor.cjs'
+      - 'code/build/scripts/test-updater-ui.cjs'
+      - 'code/build/scripts/test-ui-native.cjs'
+      - 'code/build/scripts/test-text-size*.cjs'
+      - 'code/code/preload.js'
+      - 'code/code/src/main/browser.js'
+      - 'code/code/src/main/sleep-guard.js'
+      - 'code/code/src/main/memsaver.js'
+      - 'code/build/e2e/draft-sleep.spec.js'
+      - 'code/build/e2e/pdf-first-chat.spec.js'
+      - 'code/build/e2e/app.js'
+      - 'code/code/src/main/ai-pdf-attachment.js'
+      - 'code/build/package-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-drafts:
+    if: github.ref == 'refs/heads/dev-M'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Use the same sandbox-enabled Linux desktop runner as Snip.
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: code/build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: code/build/package-lock.json
+      - name: Install locked desktop runtime
+        run: npm ci
+      - name: Install a Linux window manager for native foreground focus
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openbox x11-utils
+          command -v xvfb-run openbox xprop
+      - name: Verify native sandboxed drafts on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          DEBUG: pw:browser
+          DEX_PDF_SANDBOX: '1'
+        run: |
+          xvfb-run -a -s '-screen 0 1280x900x24' bash -eu -c '
+            openbox >"$RUNNER_TEMP/dex-draft-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            for ((i=0; i<25; ++i)); do
+              if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id # 0x"; then break; fi
+              sleep 0.2
+            done
+            xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id # 0x"
+            npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js
+          '
+      - name: Verify native sandboxed drafts on Windows
+        if: runner.os == 'Windows'
+        env:
+          DEBUG: pw:browser
+          DEX_PDF_SANDBOX: '1'
+        run: npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js
+      - name: Install locked Playwright Chromium for first-party UI checks
+        run: npx --no-install playwright install chromium
+      - name: Verify dev-M report editing, text controls and updater consent UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/test-report-editor.cjs --output "$RUNNER_TEMP/dex-m-report-editor"
+          node scripts/test-text-size-ui.cjs --output "$RUNNER_TEMP/dex-m-text-ui"
+          node scripts/test-updater-ui.cjs --output "$RUNNER_TEMP/dex-m-updater-ui"
+      - name: Check the Linux Electron text and rail fixtures
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/test-text-size-electron.cjs
+          node scripts/test-ui-native.cjs --quick --ref "$GITHUB_SHA" --output "$RUNNER_TEMP/dex-m-native-rail"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: sandboxed-tab-sleep-failure-${{ matrix.os }}
+          path: |
+            code/build/test-results/
+            ${{ runner.temp }}/dex-draft-openbox.log
+            ${{ runner.temp }}/dex-m-*/
+          if-no-files-found: ignore
+          retention-days: 7
