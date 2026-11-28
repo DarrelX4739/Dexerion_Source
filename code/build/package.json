@@ -37,6 +37,7 @@
     "test:text-size": "node --test scripts/test-text-size.cjs",
     "test:text-size:electron": "node scripts/test-text-size-electron.cjs",
     "test:text-size:ui": "node scripts/test-text-size-ui.cjs",
+    "test:ui:native": "node scripts/test-ui-native.cjs",
     "verify": "node scripts/verify-all.js",
     "test:self": "electron . --run-selftest",
     "test:power": "node scripts/test-adaptive-power.js",
