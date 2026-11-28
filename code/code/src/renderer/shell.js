@@ -944,6 +944,21 @@ function closeMenu() {
   window.dexerion.invoke('dex:menu-close').catch(() => {});
 }
 $('#menu-btn').onclick = openMenu;
+// Chromium can stop scrolling once a sliver of the final action is visible.
+// Keep the entire keyboard-focused key in view, not just its leading edge.
+$('#toolbar').addEventListener('focusin', e => {
+  const key=e.target.closest('button');
+  if(!key || !key.matches(':focus-visible'))return;
+  const bar=e.currentTarget;
+  if(bar.scrollWidth<=bar.clientWidth)return;
+  requestAnimationFrame(()=>{
+    if(document.activeElement!==key)return;
+    if(key.id==='menu-btn'){bar.scrollLeft=bar.scrollWidth-bar.clientWidth;return;}
+    const edge=key.getBoundingClientRect(), box=bar.getBoundingClientRect();
+    if(edge.right>box.right)bar.scrollLeft+=edge.right-box.right;
+    else if(edge.left<box.left)bar.scrollLeft+=edge.left-box.left;
+  });
+});
 // Snip tool (screenshot: area / full page + window video). The overlay is an
 // in-window view over the tab content; the button just opens/focuses it
 // (during a recording it brings back the Stop strip).
