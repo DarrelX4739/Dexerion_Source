@@ -26,6 +26,7 @@
   let attachments = [];
   const queue = []; // messages typed while a run is in flight (max 3)
   let busy = false;
+  let savingDraft = false; // one create/append transaction per submit, before streaming
   let requestId = null;
   let liveBubble = null;
   let liveStepsEl = null; // live step trace while skills run (sibling of the bubble)
@@ -100,6 +101,7 @@
 
   function accountChanged(next) {
     if (accountId === next) return;
+    ++navEpoch; // pending opens/creates belong to the previous account
     accountId = next;
     activeChat = null;
     chats = [];
@@ -2464,7 +2466,10 @@
 
   async function loadChats(selectId) {
     if (!accountId) return;
+    const epoch = navEpoch;
+    const selected = activeChat && activeChat.id;
     const next = await window.dexerion.invoke('dex:ai-chats-list').catch(() => []);
+    if (epoch !== navEpoch || selected !== (activeChat && activeChat.id)) return;
     chats = next || [];
     const wanted = selectId || (activeChat && activeChat.id);
     const match = chats.find(chat => chat.id === wanted) || chats[0];
@@ -2480,8 +2485,10 @@
   // (titles/counts stay current; a deleted active chat closes the view).
   async function refreshChatList() {
     if (!accountId) return;
+    const epoch = navEpoch;
+    const selected = activeChat && activeChat.id;
     const next = await window.dexerion.invoke('dex:ai-chats-list').catch(() => null);
-    if (!next) return;
+    if (!next || epoch !== navEpoch || selected !== (activeChat && activeChat.id)) return;
     chats = next;
     if (activeChat) {
       const still = chats.find(chat => chat.id === activeChat.id);
@@ -2510,23 +2517,27 @@
     input.focus();
   }
 
-  async function createChat() {
+  async function createChat({ preserveDraft = false } = {}) {
     if (busy) return;
     const my = ++navEpoch;
     const chat = await window.dexerion.invoke('dex:ai-chat-create').catch(() => null);
     if (!chat || my !== navEpoch) return;
     activeChat = chat;
     search.value = '';
-    input.value = '';
-    input.style.height = 'auto';
-    clearAttachments();
+    if (!preserveDraft) { // explicit New chat starts with an empty composer
+      input.value = '';
+      input.style.height = 'auto';
+      clearAttachments();
+    }
     cancelLivePaint();
     liveBubble = null;
     liveText = '';
     requestId = null;
     await refreshChatList();
+    if (my !== navEpoch || activeChat?.id !== chat.id) return;
     renderMessages();
     input.focus();
+    return { id: chat.id, epoch: my };
   }
 
   // Inline rename: the row title becomes an editable field (Enter commits,
@@ -3184,11 +3195,26 @@ function sanitizeInput(text) {
 
   async function submit() {
     if (inspecting) { hintNote('Reading your tabs — one moment.'); return; }
-    // Capture the draft before createChat() clears the composer; otherwise the
-    // very first message in a fresh profile was silently dropped.
-    const text = input.value.trim();
+    if (savingDraft) return;
+    const raw = input.value;
+    const text = raw.trim();
     if (!text && !attachments.length) return;
     if (busy) { queueDraft(text); return; }
+    savingDraft = true;
+    let saved;
+    try {
+      saved = await saveDraft(raw, text, attachments.slice(), activePreset, targetedMessage);
+    } finally {
+      savingDraft = false;
+    }
+    if (!saved) return;
+    if (saved.stillSelected()) await deliver(saved.pageUrl);
+    else { busy = false; paintSendState(); paintStatus(''); }
+  }
+
+  async function saveDraft(raw, text, files, preset, target) {
+    const startEpoch = navEpoch;
+    let destination = { id: activeChat?.id, epoch: startEpoch };
     // The sanitised copy is for LOCAL matching only (typed intents, /help).
     // The message the model receives is the person's own text: mangling a prompt
     // containing `onclick=` or `one=1` would be worse than useless, and nothing
@@ -3200,7 +3226,7 @@ function sanitizeInput(text) {
     if (editingMessageId) { await commitEdit(editingMessageId); return; }
     // Typed intents first: deterministic, local, and they work even before a
     // key exists ("open settings", "show my files", …). No model call.
-    if (sanitized && !attachments.length && await handleIntent(sanitized)) {
+    if (sanitized && !files.length && await handleIntent(sanitized)) {
       // Intents consume the message; an intent that pre-filled the composer
       // ("read my page" → a summarise prompt) keeps its text.
       if (input.value.trim() === text.trim()) {
@@ -3211,7 +3237,7 @@ function sanitizeInput(text) {
       return;
     }
     // "/help" lists every skill, straight from the registry the model sees.
-    if (/^\/help$/i.test(sanitized) && !attachments.length) {
+    if (/^\/help$/i.test(sanitized) && !files.length) {
       input.value = '';
       input.style.height = 'auto';
       await showSkillHelp();
@@ -3233,14 +3259,20 @@ function sanitizeInput(text) {
       if (msg) msg.textContent = 'Connect your ' + ((lastStatus && (lastStatus.providerLabel || lastStatus.provider)) || 'provider') + ' key first (step 1 above).';
       return;
     }
-    if (!activeChat) {
+    if (startEpoch !== navEpoch || destination.id !== activeChat?.id) return;
+    if (!destination.id) {
       hintNote('Starting a new chat…');
-      await createChat();
-      if (!activeChat) return;
+      destination = await createChat({ preserveDraft: true });
+      if (!destination) {
+        if (navEpoch === startEpoch + 1 && !activeChat) hintNote('Could not start a chat — try again.');
+        return;
+      }
     }
+    const stillSelected = () => destination.epoch === navEpoch && destination.id === activeChat?.id;
+    if (!stillSelected()) return;
     const images = [];
     const pdfParts = [];
-    for (const att of attachments) {
+    for (const att of files) {
       if (att.type === 'pdf' && att.text) {
         pdfParts.push('\n\n[PDF: ' + (att.name || 'document') + ']\n' + att.text);
       } else {
@@ -3253,18 +3285,18 @@ function sanitizeInput(text) {
     const mentions = extractMentions(text);
     // A chosen report preset rides in front of the message; the sent bubble
     // shows the composed text, so nothing is hidden from the person.
-    const composed = activePreset
-      ? ('Write a ' + activePreset.name + ' as a report. ' + activePreset.shape + '\n\nSubject and notes from the person:\n' + text)
+    const composed = preset
+      ? ('Write a ' + preset.name + ' as a report. ' + preset.shape + '\n\nSubject and notes from the person:\n' + text)
       : text;
     // Build the user message. PDF text is appended so the assistant can read
     // attached PDFs; images pass through separately for vision-capable models.
     const userMessage = { role: 'user', text: composed + pdfSuffix, images, mentions };
-    if (targetedMessage) {
-      if (targetedMessage.kind === 'reply') {
-        userMessage.replyTo = targetedMessage.id;
-      } else if (targetedMessage.kind === 'forward') {
-        userMessage.text = '↪ Forwarded: ' + targetedMessage.text + '\n\n' + text;
-        userMessage.forwardedFrom = targetedMessage.id;
+    if (target) {
+      if (target.kind === 'reply') {
+        userMessage.replyTo = target.id;
+      } else if (target.kind === 'forward') {
+        userMessage.text = '↪ Forwarded: ' + target.text + '\n\n' + text;
+        userMessage.forwardedFrom = target.id;
       }
     }
     busy = true;
@@ -3287,7 +3319,11 @@ function sanitizeInput(text) {
     }
     if (pageChip) userMessage.context = pageChip;
     try {
-      activeChat = await window.dexerion.invoke('dex:ai-chat-append', { id: activeChat.id, message: userMessage });
+      if (!stillSelected()) throw new Error('Chat changed before sending.');
+      const saved = await window.dexerion.invoke('dex:ai-chat-append', { id: destination.id, message: userMessage });
+      if (!saved || saved.id !== destination.id) throw new Error('Could not save your message — try again.');
+      if (!stillSelected()) throw new Error('Chat changed; the saved message was not sent to the assistant.');
+      activeChat = saved;
     } catch (error) {
       hintNote(error.message || 'Could not save your message — try again.');
       busy = false;
@@ -3296,16 +3332,22 @@ function sanitizeInput(text) {
       input.focus();
       return;
     }
-    input.value = '';
-    input.style.height = 'auto';
-    clearAttachments();
-    activePreset = null;
-    paintPreset();
-    clearTarget();
+    if (input.value === raw) {
+      input.value = '';
+      input.style.height = 'auto';
+    }
+    // Only consume the submitted files; a new pick may have finished during IPC.
+    if (files.length) {
+      attachments = attachments.filter(file => !files.includes(file));
+      pending.replaceChildren(...attachments.map(pendingThumb));
+      pending.hidden = !attachments.length;
+    }
+    if (activePreset === preset) { activePreset = null; paintPreset(); }
+    if (targetedMessage === target) clearTarget();
     renderList();
     renderMessages();
     hintNote('Sent');
-    await deliver(pageUrl);
+    return { pageUrl, stillSelected };
   }
 
   // Sends the current tail of activeChat (plain completion or agent loop).

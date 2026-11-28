@@ -11,7 +11,7 @@ const payloadHash = data => ({ length: data.length, digest: createHash('sha256')
 const imagesOf = body => (body.messages || []).flatMap(message => Array.isArray(message.content)
   ? message.content.filter(part => part.type === 'image_url').map(part => part.image_url.url) : []);
 
-test('real file attachments retain the exact uploaded bytes and ordinary two-leg answer', async () => {
+for (const fresh of [false, true]) test((fresh ? 'first attachment-only turn' : 'existing chat with text') + ': real file attachments retain the exact uploaded bytes and ordinary two-leg answer', async () => {
   const mock = await startAiMock({ replyFor: body => body.max_tokens === 300 ? NOTE : ANSWER });
   let launched;
   try {
@@ -23,12 +23,14 @@ test('real file attachments retain the exact uploaded bytes and ordinary two-leg
     });
     await expect(win.locator('#ai-sidebar:not([hidden])')).toBeVisible();
     await expect(win.locator('#ai-setup')).toBeHidden();
-    // Use the supported existing-conversation path. The pre-existing auto-new
-    // chat path clears pending attachments, which is a distinct UI defect.
-    await win.getByRole('button', { name: 'New chat', exact: true }).click();
     const listChats = () => win.evaluate(() => window.dexerion.invoke('dex:ai-chats-list'));
-    await expect.poll(async () => (await listChats()).length).toBe(1);
-    const chatId = (await listChats())[0].id;
+    await expect.poll(async () => (await listChats()).length).toBe(0);
+    let chatId;
+    if (!fresh) {
+      await win.getByRole('button', { name: 'New chat', exact: true }).click();
+      await expect.poll(async () => (await listChats()).length).toBe(1);
+      chatId = (await listChats())[0].id;
+    }
 
     const images = await win.evaluate(() => [23, 417].map(seed => {
       const canvas = document.createElement('canvas');
@@ -51,15 +53,19 @@ test('real file attachments retain the exact uploaded bytes and ordinary two-leg
     expect(attached.every(url => url.startsWith('data:image/jpeg;base64,') && url.length > 4096)).toBe(true);
     expect(attached[0]).not.toBe(attached[1]);
     const expected = attached.map(payloadHash);
-    await win.fill('#ai-input', 'Compare these two fictional texture samples.');
+    if (!fresh) await win.fill('#ai-input', 'Compare these two fictional texture samples.');
     await win.press('#ai-input', 'Enter');
     await expect(win.locator('#ai-messages')).toContainText(ANSWER, { timeout: 30000 });
     await expect(win.locator('#ai-messages')).not.toContainText(NOTE);
+    await expect(win.locator('#ai-pending')).toBeHidden();
+    const chats = await listChats();
+    expect(chats).toHaveLength(1);
+    if (!fresh) expect(chats[0].id).toBe(chatId);
     const stored = await win.evaluate(async id => {
       const chat = await window.dexerion.invoke('dex:ai-chat-open', id);
       const turn = chat.messages.find(message => message.role === 'user');
       return (turn?.images || []).map(image => image.url);
-    }, chatId);
+    }, chats[0].id);
     expect(stored.map(payloadHash)).toEqual(expected);
     const sent = mock.requests.map(request => request.body).filter(body => body.stream && imagesOf(body).length);
     expect(sent.length).toBe(2);
