@@ -65,3 +65,19 @@ test('OS keychain: save and autofill a local login, persist and clear a syntheti
     }
   }
 });
+
+test('Linux without an OS secret store rejects a key without creating a config file', async () => {
+  test.skip(process.platform !== 'linux', 'Linux basic_text is platform specific.');
+  const { app, win, profile } = await launchDexerion({ attempts: 1, checkWeakKeyring: true });
+  try {
+    expect(await app.evaluate(({ safeStorage }) => safeStorage.getSelectedStorageBackend())).toBe('basic_text');
+    expect(await win.evaluate(async () => {
+      try { await window.dexerion.invoke('dex:ai-key-set', 'synthetic-refused-key'); return false; }
+      catch (err) { return /secure storage is unavailable/i.test(err.message); }
+    })).toBe(true);
+    expect(fs.existsSync(path.join(profile, 'ai-config.json'))).toBe(false);
+  } finally {
+    try { await app.close(); }
+    finally { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); }
+  }
+});

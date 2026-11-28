@@ -49,7 +49,11 @@ test('ordinary site requires notification consent, honors denial and expires the
     expect(await questions()).toEqual([{ message:'https://site-permission-fixture.test wants to show notifications.',
       defaultId:0, cancelId:0, buttons:['Deny','Allow'] }]);
     await reload();
-    expect(await ask()).toBe('granted');
+    await expect.poll(ready).toBe(true);
+    await expect.poll(focus).toBe(true);
+    const result = await ask();
+    expect(await questions(), 'a fresh focused document must prompt again').toHaveLength(2);
+    expect(result).toBe('granted');
     expect(await read('Notification.permission')).toBe('granted');
     await reload();
     expect(await read('Notification.permission')).not.toBe('granted');

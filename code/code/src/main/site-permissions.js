@@ -56,11 +56,12 @@ function installSitePermissions(session, { currentWindow, isSnip, ask }) {
     // These existing interactions remain gated by Chromium's own activation,
     // embedding and focus rules. Automatic fullscreen is a DIFFERENT capability.
     if (permission === 'fullscreen' || permission === 'clipboard-sanitized-write') return { simple: true };
-    if (d.isMainFrame !== true || d.embeddingOrigin) return null;
+    if (d.isMainFrame !== true) return null;
     if ((permission === 'media' || permission === 'display-capture') && isSnip(wc, d.requestingUrl) &&
         (!d.mediaTypes || !d.mediaTypes.includes('audio')) && d.mediaType !== 'audio') return { simple: true };
     const from = origin(d.requestingUrl);
     if (!from || from !== origin(wc.getURL()) || from !== origin(wc.mainFrame.origin) ||
+        (d.embeddingOrigin !== undefined && from !== origin(d.embeddingOrigin)) ||
         (checkOrigin !== undefined && from !== origin(checkOrigin)) ||
         (d.securityOrigin !== undefined && from !== origin(d.securityOrigin))) return null;
     const cap = capability(permission, d, checkOrigin !== undefined);
@@ -80,9 +81,10 @@ function installSitePermissions(session, { currentWindow, isSnip, ask }) {
 
   session.setPermissionCheckHandler((wc, permission, requestingOrigin, d) => {
     try {
-      if (!wc && permission === 'notifications' && d && !d.requestingUrl && !d.embeddingOrigin) {
+      if (!wc && permission === 'notifications' && d && !d.requestingUrl) {
         const from = origin(requestingOrigin);
-        if (from) for (const [owner, granted] of notificationGrants) {
+        if (!from || (d.embeddingOrigin !== undefined && from !== origin(d.embeddingOrigin))) return false;
+        for (const [owner, granted] of notificationGrants) {
           if (granted === from && !owner.isDestroyed() && origin(owner.mainFrame.origin) === from) return true;
         }
         return false;

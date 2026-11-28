@@ -79,6 +79,10 @@ test('notification origin-only checks require a surviving grant; revoke on navig
     assert.equal(a.check('notifications', {}, from, null), false);
     assert.equal(await a.req('notifications'), true);
     assert.equal(a.check('notifications', {}, from, null), true);
+    assert.equal(a.check('notifications', {...top, embeddingOrigin:from + '/'}), true);
+    assert.equal(a.check('notifications', {...top, isMainFrame:false, embeddingOrigin:from}), false);
+    assert.equal(a.check('notifications', {embeddingOrigin:from + '/'}, from, null), true);
+    assert.equal(a.check('notifications', {embeddingOrigin:'https://different.test/'}, from, null), false);
     assert.equal(a.check('notifications', {}, 'https://other.test', null), false);
     assert.equal(other.check('notifications', {}, from, null), false);
     assert.equal(a.check('geolocation', {}, from, null), false);
