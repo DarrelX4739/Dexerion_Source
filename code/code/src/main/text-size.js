@@ -1,29 +1,41 @@
 'use strict';
 
-// Small leaves the author's document entirely alone. Medium/Large adjust glyphs,
-// not the site's zoom or the CSS pixel. No element scan or mutation observer.
-const factors = Object.freeze({ small: 1, medium: 1.16, large: 1.32 });
-function validSize(value) { return typeof value === 'string' && Object.hasOwn(factors, value); }
+const { randomUUID } = require('node:crypto');
+const sizes = Object.freeze({ small: 1, medium: 1.16, large: 1.32 });
+function validSize(value) { return typeof value === 'string' && Object.hasOwn(sizes, value); }
 function normalizeSize(value) { return validSize(value) ? value : 'small'; }
 
-function htmlFrame(frame) {
-  // about:blank/srcdoc inherit the enclosing document. Never style devtools,
-  // extensions, PDF viewers or arbitrary local files.
-  for (let f = frame; f; f = f.parent) {
-    const u = f.url || '';
-    if (/^https?:\/\//i.test(u)) return true;
-    if (!/^about:(?:blank|srcdoc)(?:[?#].*)?$/i.test(u)) return false;
-  }
-  return false;
+// Only ordinary reading blocks. An inline link should read with its sentence;
+// an editor, nested list, custom element, control or figure should keep its
+// site's layout. :empty skips decorative nodes and shadow-only hosts.
+const blocks = 'p,li,dd,dt,blockquote,figcaption';
+const phrasing = 'a,abbr,b,bdi,bdo,br,cite,code,data,del,dfn,em,i,ins,kbd,mark,q,rp,rt,ruby,s,samp,small,span,strong,sub,sup,time,u,var,wbr';
+const widgetRoles = ['application','button','combobox','dialog','grid','listbox','menu','menubar','slider','spinbutton','tablist','textbox','toolbar','tree'];
+const widgets = ['button','form','pre','code','nav','table','dialog','details','[contenteditable]',
+  '[tabindex]:not([tabindex="-1"])','[aria-hidden="true"]', ...widgetRoles.map(role => `[role="${role}"]`)].join(',');
+const selector = `:where(:is(${blocks}):not(:empty):not(:has(:not(:is(${phrasing})))):not(:has(:is(span,i,a,b,em):empty)):not(:is(${widgets})):not(:is(${widgets}) *):not(:has(:is(${widgets}))))`;
+
+function userCSS(token) {
+  // Normal USER origin, deliberately not !important: all author declarations,
+  // including first-layer/inline font-size:0, take precedence. Unlike a root
+  // font override, this does not enlarge every rem box on the site.
+  const variants = ['medium','large'].map(size => {
+    const percent = Math.round(sizes[size] * 100);
+    return `@container style(${token}: ${size}) { ${selector} { font-size: ${percent}%; } }\n` +
+      `@container style(${token}: ${size}-plain) { :where(body > pre) { font-size: ${percent}%; } }`;
+  });
+  return `@layer dexerion_reading { @media screen { ${variants.join('\n')} } }`;
 }
 
-// Serialized into the document by Electron. No IPC, no user data and no
-// cross-origin DOM access; each frame owns only its sheet. Privileged code
-// doesn't use any page-supplied value. One constructed sheet, never a stack.
-// Electron 44.4.5 cannot reliably remove a USER-origin insertCSS sheet.
-function setDocumentType(css) {
-  if (document.contentType !== 'text/html' && document.contentType !== 'application/xhtml+xml') return false;
-  const key = Symbol.for('dexerion.appearance.typeSheet');
+// Set one private switch in this HTML document. No element inspection, DOM
+// observer, author-node edits, privileged bridge, cross-origin access or reload.
+// Removing the switch turns off the user rules even in Electron versions
+// which do not reliably remove user-origin insertCSS. Print never matches.
+function signalDocument(css, plainCSS) {
+  if (!/^https?:$/.test(location.protocol)) return false;
+  if (document.contentType === 'text/plain') css = plainCSS;
+  else if (!['text/html','application/xhtml+xml'].includes(document.contentType)) return false;
+  const key = Symbol.for('dexerion.appearance.readingPreference');
   const sheet = document[key];
   if (!css) {
     if (sheet) {
@@ -34,59 +46,52 @@ function setDocumentType(css) {
   }
   const next = sheet || new CSSStyleSheet();
   next.replaceSync(css);
-  if (!document.adoptedStyleSheets.includes(next)) {
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, next];
-  }
+  if (!document.adoptedStyleSheets.includes(next)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, next];
   if (!sheet) Object.defineProperty(document, key, { value: next, configurable: true });
   return true;
 }
 
-const scripts = Object.freeze(Object.fromEntries(Object.entries(factors).map(([key, factor]) => {
-  // A cascade layer gives this user choice priority over ordinary unlayered
-  // author !important rules. An earlier author-important layer can still win.
-  // In screen media only: don't change printed documents or generated PDFs.
-  const css = key === 'small' ? '' :
-    `@layer dexerion_type_preference { @media screen { *, *::before, *::after { font-size-adjust: ic-height ${factor} !important; } } }`;
-  return [key, `(${setDocumentType.toString()})(${JSON.stringify(css)})`];
-})));
-
-async function applyToFrame(frame, value) {
+const documents = new WeakMap();
+async function applyToContents(wc, value) {
   try {
-    if (!frame || !htmlFrame(frame)) return false;
-    return (await frame.executeJavaScript(scripts[normalizeSize(value)])) === true;
+    if (!wc || wc.isDestroyed() || !/^https?:\/\//i.test(wc.getURL())) return false;
+    const size = normalizeSize(value);
+    let doc = documents.get(wc);
+    if (!doc && size === 'small') return true; // no work on stock pages
+    if (!doc) {
+      doc = { token: '--dexerion-reading-' + randomUUID(), revision: 0, install: null };
+      documents.set(wc, doc);
+    }
+    const revision = ++doc.revision;
+    if (!doc.install) doc.install = Promise.resolve(wc.insertCSS(userCSS(doc.token), { cssOrigin: 'user' }));
+    try { await doc.install; } catch { if (documents.get(wc) === doc) documents.delete(wc); return false; }
+    if (documents.get(wc) !== doc || revision !== doc.revision) return false;
+    const css = size === 'small' ? '' : `@media screen { :root { ${doc.token}: ${size}; } }`;
+    const plain = size === 'small' ? '' : `@media screen { :root { ${doc.token}: ${size}-plain; } }`;
+    const script = `(${signalDocument.toString()})(${JSON.stringify(css)},${JSON.stringify(plain)})`;
+    return (await wc.mainFrame.executeJavaScript(script)) === true;
   } catch {
-    // Detached frames, sandboxed no-script frames and non-HTML viewer surfaces
-    // can decline styling. Never relax their sandbox or reload them to retry.
+    // A tab may have closed, navigated or declined scripts. Don't retry with
+    // a debugger, page zoom, a weaker sandbox or a site-authority stylesheet.
     return false;
   }
 }
-
-// Every newly created, restored or just-woken tab comes through this wire-up.
-function bindTabDocuments(wc, readSize, frameForId) {
+function bindTabDocuments(wc, readSize) {
   wc.on('dom-ready', () => {
-    const value=readSize();
-    if(!value || value==='small')return;
-    try { void applyToFrame(wc.mainFrame,value); } catch { /* view was destroyed */ }
-  });
-  wc.on('did-frame-finish-load', (_e,isMain,pid,rid) => {
-    if(isMain)return;
-    const value=readSize();
-    if(!value || value==='small')return;
-    try { void applyToFrame(frameForId(pid,rid),value); } catch { /* frame detached */ }
+    documents.delete(wc);
+    const size = readSize();
+    if (size && size !== 'small') void applyToContents(wc, size);
   });
 }
 async function applyToTabs(windows, value) {
   const work = [];
   for (const st of windows.values()) {
     for (const tab of st.tabs.values()) {
-      try {
-        const wc = tab.view?.webContents;
-        if (!wc || wc.isDestroyed()) continue; // do not wake a discarded tab
-        for (const frame of wc.mainFrame.framesInSubtree) work.push(applyToFrame(frame, value));
-      } catch { /* a tab can disappear between enumeration and access */ }
+      const wc = tab.view?.webContents;
+      if (wc && !wc.isDestroyed()) work.push(applyToContents(wc, value));
     }
   }
   await Promise.all(work);
 }
 
-module.exports = { validSize, normalizeSize, applyToFrame, applyToTabs, bindTabDocuments };
+module.exports = { validSize, normalizeSize, applyToContents, applyToTabs, bindTabDocuments };

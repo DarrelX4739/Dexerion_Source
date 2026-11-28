@@ -2737,9 +2737,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     wc.on('did-navigate-in-page', (e, url) => {
       installCredentialHelper(winId, tabId, wc, url || wc.getURL());
     });
+    textSize.bindTabDocuments(wc, () => S.settings.fontSize);
     // Accent selection: re-apply per document (the sheet lives with the loaded
     // page) and per subframe, which insertCSS cannot reach.
-    textSize.bindTabDocuments(wc, () => S.settings.fontSize, (pid,rid) => webFrameMain.fromId(pid,rid));
     wc.on('dom-ready', () => { applySelectionAccent(wc); });
     wc.on('did-frame-finish-load', (e, isMainFrame, pid, rid) => {
       if (isMainFrame) { applySelectionAccent(wc); return; }

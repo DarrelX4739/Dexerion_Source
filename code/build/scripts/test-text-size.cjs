@@ -1,38 +1,49 @@
 'use strict';
-const {test} = require('node:test');
-const assert = require('node:assert/strict');
-const vm = require('node:vm');
-const {validSize,normalizeSize,applyToFrame,applyToTabs} = require('../../code/src/main/text-size');
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const {validSize,normalizeSize,applyToContents,applyToTabs,bindTabDocuments}=require('../../code/src/main/text-size');
 
-function makeFrame(url, parent) {
-  const document = {contentType:'text/html',adoptedStyleSheets:[]};
-  const context = vm.createContext({document,CSSStyleSheet:class {replaceSync(v){this.css=v;}}});
-  const frame = {url,parent,calls:0, async executeJavaScript(script) { this.calls++; return vm.runInContext(script,context); }};
-  return {document,frame};
+function fixture(url='https://reader.example/') {
+  const author={};const document={contentType:'text/html',adoptedStyleSheets:[author]};
+  const context=vm.createContext({document,location:new URL(url),CSSStyleSheet:class{replaceSync(css){this.css=css;}}});
+  const calls={css:[],scripts:[]};const events={};
+  const wc={isDestroyed:()=>false,getURL:()=>url,on:(name,fn)=>{events[name]=fn;},
+    async insertCSS(css,options){calls.css.push([css,options]);return 'key';},
+    mainFrame:{async executeJavaScript(s){calls.scripts.push(s);return vm.runInContext(s,context);}}};
+  return {document,author,wc,calls,events};
 }
-test('only three finite fixed presentation options; invalid disk state is Small',()=>{
-  for(const v of ['small','medium','large']) assert.ok(validSize(v));
-  for(const v of [undefined,null,{},'LARGE','constructor','__proto__','medium; @import','']) {assert.ok(!validSize(v));assert.equal(normalizeSize(v),'small');}
+test('finite options, invalid disk state is Small',()=>{
+ for(const v of ['small','medium','large'])assert.ok(validSize(v));
+ for(const v of [undefined,null,{},'LARGE','constructor','__proto__','large; @import','']){assert.ok(!validSize(v));assert.equal(normalizeSize(v),'small');}
 });
-test('same sheet updates in place without affecting author sheets; exact removal on Small', async()=>{
-  const {document,frame}=makeFrame('https://a.example/');
-  const siteSheet={};document.adoptedStyleSheets.push(siteSheet);
-  await applyToFrame(frame,'medium');const ours=document.adoptedStyleSheets[1];
-  assert.match(ours.css,/ic-height 1\.16/);assert.match(ours.css,/@media screen/);
-  await applyToFrame(frame,'large');assert.equal(ours,document.adoptedStyleSheets[1]);assert.equal(document.adoptedStyleSheets.length,2);assert.match(ours.css,/ic-height 1\.32/);
-  await applyToFrame(frame,'small');assert.equal(document.adoptedStyleSheets.length,1);assert.equal(document.adoptedStyleSheets[0],siteSheet);
+test('default no-op, one normal USER sheet/document; exact marker removal and author sheet preserved',async()=>{
+ const {document,author,wc,calls}=fixture();
+ assert.ok(await applyToContents(wc,'small'));assert.deepEqual(calls,{css:[],scripts:[]});
+ assert.ok(await applyToContents(wc,'medium'));assert.equal(calls.css.length,1);
+ const [css,opts]=calls.css[0];assert.deepEqual(opts,{cssOrigin:'user'});assert.doesNotMatch(css,/!important|font-size-adjust|zoom\s*:/);
+ assert.match(css,/@media screen/);assert.match(css,/font-size: 116%/);assert.match(css,/font-size: 132%/);assert.match(css,/contenteditable/);
+ const first=document.adoptedStyleSheets[1];assert.match(first.css,/: medium;/);
+ assert.ok(await applyToContents(wc,'large'));assert.equal(document.adoptedStyleSheets[1],first);assert.match(first.css,/: large;/);
+ assert.ok(await applyToContents(wc,'small'));assert.equal(document.adoptedStyleSheets.length,1);assert.equal(document.adoptedStyleSheets[0],author);
+ assert.equal(calls.css.length,1);
 });
-test('eligible embedded HTML follows HTTP(S) ancestry only; viewers and nested internal docs are not reached',async()=>{
-  const {frame}=makeFrame('https://b.test/');let f=makeFrame('about:srcdoc',makeFrame('about:blank',frame).frame).frame;
-  assert.ok(await applyToFrame(f,'large'));assert.equal(f.calls,1);
-  for(const url of ['chrome-extension://pdf/viewer','file:///personal.html','dexerion://settings','data:text/html,','devtools://inspect','about:blank','chrome://settings/']) {
-    const u=makeFrame(url).frame;assert.equal(await applyToFrame(u,'large'),false);assert.equal(u.calls,0);
-  }
+test('internal, file and viewer URLs get no website rules; detached or declined documents fail closed',async()=>{
+ for(const url of ['chrome-extension://viewer/','file:///local.html','dexerion://settings','data:text/html,','devtools://inspect','about:blank']){
+  const {wc,calls}=fixture(url);assert.equal(await applyToContents(wc,'large'),false);assert.deepEqual(calls,{css:[],scripts:[]});
+ }
+ const {wc}=fixture();wc.mainFrame.executeJavaScript=async()=>{throw new Error('gone');};assert.equal(await applyToContents(wc,'large'),false);
 });
-test('all live frames in separate windows get the preference without waking sleeping or discarded tabs',async()=>{
- const a=makeFrame('https://a.test/').frame,b=makeFrame('https://b.test/',a).frame,c=makeFrame('https://c.test/').frame;
- a.framesInSubtree=[a,b]; c.framesInSubtree=[c];const live=f=>({view:{webContents:{isDestroyed:()=>false,mainFrame:f}}});
- const windows=new Map([['one',{tabs:new Map([[1,live(a)],[2,{view:null,sleeping:true}]])}],['two',{tabs:new Map([[3,live(c)],[4,{view:{webContents:{isDestroyed:()=>true}}}]])}]]);
- await applyToTabs(windows,'medium');assert.deepEqual([a.calls,b.calls,c.calls],[1,1,1]);
- const gone=makeFrame('https://example.test').frame;gone.executeJavaScript=async()=>{throw new Error('detached');};assert.equal(await applyToFrame(gone,'large'),false);
+test('live contents in two windows update; no discarded tab is woken or subframe accessed',async()=>{
+ const a=fixture(),b=fixture();let discarded=0;
+ const windows=new Map([['A',{tabs:new Map([[1,{view:{webContents:a.wc}}],[2,{view:null,sleeping:true}]])}],
+  ['B',{tabs:new Map([[3,{view:{webContents:b.wc}}],[4,{view:{webContents:{isDestroyed:()=>true,mainFrame:{executeJavaScript:()=>discarded++}}}}]])}]]);
+ await applyToTabs(windows,'medium');assert.equal(a.calls.scripts.length,1);assert.equal(b.calls.scripts.length,1);assert.equal(discarded,0);
+});
+test('under rapid changes the current request wins; a new document is not assigned a previous preference',async()=>{
+ const {wc,calls,document,events}=fixture();let release;
+ wc.insertCSS=()=>new Promise(r=>{release=r;});
+ const old=applyToContents(wc,'large');const next=applyToContents(wc,'small');release('key');
+ assert.equal(await old,false);assert.ok(await next);assert.equal(calls.scripts.length,1);assert.equal(document.adoptedStyleSheets.length,1);
+ bindTabDocuments(wc,()=> 'small');events['dom-ready']();await applyToContents(wc,'small');assert.equal(calls.scripts.length,1);
 });

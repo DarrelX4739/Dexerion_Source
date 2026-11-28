@@ -544,7 +544,7 @@ body.vertical #tabstrip.rail-collapsed .gchip { justify-content:center; padding:
 body.vertical #tabstrip.rail-collapsed .gchip .gnm,
 body.vertical #tabstrip.rail-collapsed .gchip .gct,
 body.vertical #tabstrip.rail-collapsed .gchip .gstate { display:none; }
-body.vertical #tabstrip.rail-collapsed #newtab-btn { font-size:0; }
+body.vertical #tabstrip.rail-collapsed #newtab-btn { font-size:0; font-size-adjust:none; }
 /* Tab / group text fades in only once the expand animation has landed, so it
    never renders half-clipped at narrow widths mid-transition. */
 body.vertical #tabstrip .tab .t,

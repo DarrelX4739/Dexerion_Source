@@ -1,260 +1,141 @@
 'use strict';
-// Launch with Node. This starts two independent exact-version sandboxed
-// Electron processes using the same disposable ProfileStore directory.
-// Uses real WebContentsViews but no BrowserWindow/display or network.
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { once } = require('node:events');
-const { spawnSync } = require('node:child_process');
-const appRoot = process.env.DEX_TEXT_TEST_APP_ROOT || path.join(__dirname, '../../code');
-const url = 'https://alpha.example/';
-const selector = ['fixed', 'relative', 'authored', 'cjk', 'rtl'];
-const closeEnough = (a, b, epsilon = 0.8) => Math.abs(a - b) <= epsilon;
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-function runParent() {
-  const electron = process.env.DEX_TEXT_TEST_ELECTRON || require(path.join(appRoot, '../build/node_modules/electron'));
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-text-test-'));
-  try {
-    for (const stage of ['seed', 'relaunch']) {
-      const args = ['--headless', '--disable-gpu', '--site-per-process', `--user-data-dir=${profile}`];
-      if (process.platform === 'linux') args.push('--ozone-platform=headless');
-      const p = spawnSync(electron, [...args, __filename, profile, stage], {
-        encoding: 'utf8', timeout: 30000, windowsHide: true,
-      });
-      if (p.stdout) process.stdout.write(p.stdout);
-      if (p.status !== 0 && p.stderr) process.stderr.write(p.stderr);
-      if (p.error) throw p.error;
-      assert.equal(p.status, 0, `${stage}: Electron exited ${p.status} (${p.signal || 'no signal'})`);
-    }
-  } finally {
-    // Only the unique directory made immediately above, never an app profile.
-    if (fs.existsSync(profile)) fs.rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+// Exact-pinned Electron smoke; no display, production account or external request.
+// The production tab lifecycle and sizing functions are used unchanged.
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {once}=require('node:events'); const {spawnSync}=require('node:child_process');
+const appRoot=process.env.DEX_TEXT_TEST_APP_ROOT||path.join(__dirname,'../../code');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function parent(){
+ const binary=process.env.DEX_TEXT_TEST_ELECTRON||require(path.join(appRoot,'../build/node_modules/electron'));
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-text-test-'));
+ try {
+  for(const phase of ['seed','relaunch']){
+   const argv=['--headless','--disable-gpu','--site-per-process','--user-data-dir='+dir];
+   if(process.platform==='linux')argv.push('--ozone-platform=headless');
+   const p=spawnSync(binary,[...argv,__filename,dir,phase],{encoding:'utf8',timeout:45000,windowsHide:true});
+   if(p.stdout)process.stdout.write(p.stdout);
+   if(p.status!==0&&p.stderr)process.stderr.write(p.stderr);
+   if(p.error)throw p.error;assert.equal(p.status,0,phase+': electron exit '+p.status+' '+p.signal);
   }
+ }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:8,retryDelay:150});}
 }
-
-const htmlEscape = s => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
-const documentHTML = '<!doctype html><meta charset="utf-8"><title>Type fixture</title><link rel="stylesheet" href="/styles.css">';
-const samples = '<main><span id="fixed">Fixed pixels</span> <span id="relative">Relative units</span> ' +
-  '<span id="authored">Explicit font-size-adjust</span> <span id="cjk">漢字假名交じり</span> ' +
-  '<span id="rtl">قراءة النص</span><img id="image" src="/sample.svg" alt=""></main>';
-const typeCSS = 'body{font:16px Arial}span{display:inline-block;white-space:nowrap}' +
-  '#fixed{font:20px Georgia}#relative{font:1.2em monospace}#authored{font-size-adjust:ex-height .5!important}' +
-  '#cjk{font:20px "Noto Sans CJK SC",sans-serif}#rtl{font:20px "Noto Naskh Arabic",sans-serif}' +
-  '#image{width:3em;height:12px}';
-const CSP = "default-src 'none'; frame-src https: about:; img-src 'self'; style-src 'self'; script-src 'none'";
-
-function routeFixture({ url: requestURL }) {
-  const u = new URL(requestURL);
-  if (u.pathname === '/styles.css') return new Response(typeCSS, { headers: { 'content-type': 'text/css' } });
-  if (u.pathname === '/sample.svg') {
-    return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"><rect width="16" height="8" fill="teal"/></svg>',
-      { headers: { 'content-type': 'image/svg+xml' } });
-  }
-  const frames = u.pathname === '/'
-    ? '<iframe id="same" src="/same"></iframe><iframe id="cross" src="https://beta.example/cross"></iframe>' +
-      '<iframe id="limited" sandbox="allow-same-origin" src="/limited"></iframe>' +
-      `<iframe id="srcdoc" srcdoc="${htmlEscape(documentHTML + samples)}"></iframe><iframe id="blank" src="about:blank"></iframe>`
-    : u.pathname === '/cross'
-      ? '<iframe id="nested-same" src="/same"></iframe><iframe id="nested-cross" src="https://gamma.example/nested"></iframe>'
-      : '';
-  return new Response(documentHTML + samples + frames,
-    { headers: { 'content-type': 'text/html;charset=utf-8', 'content-security-policy': CSP } });
+const base='https://alpha.example/';
+const BODY='<main role="main"><p id=prose>DXPRINTPROFILE <a id=inline href=#section>inline phrase</a></p>'+
+ '<p id=rtl dir=rtl>قراءة النص</p><p id=cjk>静かな文章</p><p id=site>Fixed site text</p><p id=relative>Authored relative</p>'+
+ '<p id=layer>Hidden layered</p><p id=directzero>Hidden inline</p><section id=hidden><p id=inheritedzero>Hidden inherited</p></section>'+
+ '<p id=pseudo>Generated zero</p><p id=emptyhost></p><div id=webapp>Application text</div>'+
+ '<p id=media>Photo <img id=picture src=/i.svg alt=""></p><img id=rempicture src=/i.svg alt="">'+
+ '<p id=withcontrol>Preface <input id=editor aria-label="Draft"></p><div contenteditable><p id=editing>Editable text</p></div>'+
+ '<blockquote id=outer><p id=nested>Nested prose</p></blockquote><p id=decor>Icon <span></span></p></main>';
+const STYLES='body{font:16px Arial;margin:0}p,blockquote{margin:2px 0;white-space:nowrap} '+
+ '#site{font:20px Georgia} #relative{font:1.2em monospace} @layer legacy{#layer{font-size:0}} #hidden{font-size:0} '+
+ '#pseudo::before,#pseudo::after{content:"Hidden";font-size:0;display:inline-block;width:1em}'+
+ '#picture{width:3em;height:12px}#rempicture{width:3rem;height:12px} #rtl,#cjk{font-family:sans-serif} '+
+ '#decor span::before{content:"";display:inline-block;width:3em}iframe{width:420px;height:85px}';
+function route({url}) {
+ const u=new URL(url);
+ if(u.pathname==='/plain')return new Response('A raw plain text document for Dexerion.\nSecond line.',{headers:{'content-type':'text/plain;charset=utf-8'}});
+ if(u.pathname==='/s.css')return new Response(STYLES,{headers:{'content-type':'text/css'}});
+ if(u.pathname==='/i.svg')return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"><rect width="16" height="8"/></svg>',{headers:{'content-type':'image/svg+xml'}});
+ const head='<!doctype html><meta charset=utf-8><link rel="stylesheet" href="/s.css">';
+ const children=u.pathname==='/'?'<iframe id=same src=/same></iframe><iframe id=cross src=https://beta.example/cross></iframe>'+
+  '<iframe sandbox="allow-same-origin" id=limited src=/limited></iframe>':
+  u.pathname==='/cross'?'<iframe src=/inside></iframe><iframe src=https://gamma.example/nested></iframe>':'';
+ return new Response(head+BODY+children,{headers:{'content-type':'text/html;charset=utf-8',
+  'content-security-policy':"default-src 'none'; img-src 'self'; style-src 'self'; script-src 'none'; frame-src https:;"}});
 }
-
-function sample(doc = document) {
-  return Object.fromEntries([...doc.querySelectorAll('span,img')].map(node => {
-    const rect = node.getBoundingClientRect();
-    const s = doc.defaultView.getComputedStyle(node);
-    return [node.id, { width: rect.width, height: rect.height, font: s.fontFamily,
-      declaredSize: s.fontSize, adjust: s.fontSizeAdjust, naturalWidth: node.naturalWidth ?? null }];
-  }));
+function sample(doc=document){
+ const result={};for(const id of ['prose','inline','rtl','cjk','site','relative','layer','directzero','inheritedzero','pseudo','webapp','media','picture','rempicture','withcontrol','editing','nested','decor']){
+  const node=doc.getElementById(id),cs=doc.defaultView.getComputedStyle(node),r=doc.createRange();r.selectNodeContents(node);
+  const rect=node.tagName==='IMG'?node.getBoundingClientRect():r.getBoundingClientRect();
+  result[id]={size:cs.fontSize,family:cs.fontFamily,w:Math.round(rect.width*64)/64,h:Math.round(rect.height*64)/64};
+ }
+ const pseudo=doc.getElementById('pseudo');
+ result.pseudoZero=['::before','::after'].map(p=>doc.defaultView.getComputedStyle(pseudo,p).width);
+ result.emPictureIntrinsic=doc.getElementById('picture').naturalWidth;
+ return result;
 }
-const sampleScript = `(${sample.toString()})()`;
-const limitedScript = `(${sample.toString()})(document.querySelector('#limited').contentDocument)`;
-
-async function runElectron() {
-  const stage = process.argv.at(-1);
-  const folder = process.argv.at(-2);
-  assert.ok(['seed', 'relaunch'].includes(stage), 'run under the Node driver, not against a real app profile');
-  assert.equal(path.basename(folder).startsWith('dex-text-test-'), true);
-  assert.equal(process.argv.some(x => x === '--no-sandbox'), false);
-  const { app, WebContentsView, webFrameMain, session } = require('electron');
-  const { bindTabDocuments, applyToTabs } = require(path.join(appRoot, 'src/main/text-size'));
-  const { ProfileStore } = require(path.join(appRoot, 'src/main/profile'));
-  app.setPath('userData', folder);
-  const timeout = setTimeout(() => app.exit(124), 25000);
-  await app.whenReady();
-  const store = new ProfileStore();
-  store.load();
-  const S = store.data.settings;
-  const winA = { tabs: new Map([['sleeping', { view: null }]]) };
-  const winB = { tabs: new Map() };
-  const windows = new Map([[1, winA], [2, winB]]);
-  const partitions = [session.defaultSession, session.fromPartition('persist:dexacc-independent')];
-  assert.notEqual(partitions[0], partitions[1], 'independent account session');
-  for (const ses of partitions) await ses.protocol.handle('https', routeFixture);
-  const owner = new Map();
-
-  function wire(wc) {
-    // Exercise the exact production callbacks used for new/restored/woken views.
-    bindTabDocuments(wc, () => S.fontSize, (pid,rid) => webFrameMain.fromId(pid,rid));
-  }
-
-  async function open(win, tab, ses, zoom = 1.25) {
-    const view = new WebContentsView({ webPreferences: {
-      session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false,
-    } });
-    const wc = view.webContents;
-    assert.equal(wc.getLastWebPreferences().sandbox, true);
-    owner.set(wc.id, view);
-    win.tabs.set(tab, { view });
-    wire(wc);
-    await wc.loadURL(url);
-    wc.setZoomFactor(zoom);
-    // about:blank inherits its parent's origin. Give it actual text from
-    // the parent fixture, not by changing the blank frame's permissions.
-    const blankHTML = documentHTML + samples;
-    await wc.executeJavaScript(`(() => {
-      const d = document.getElementById('blank').contentDocument;
-      const parsed = new DOMParser().parseFromString(${JSON.stringify(blankHTML)},'text/html');
-      d.head.replaceChildren(...parsed.head.childNodes);
-      d.body.replaceChildren(...parsed.body.childNodes);
-    })()`);
-    // Host zoom propagation to independently scheduled OOPIFs is asynchronous.
-    await delay(250);
-    return wc;
-  }
-
-  async function snap(wc) {
-    const fns = wc.mainFrame.framesInSubtree.filter(f => !f.url.endsWith('/limited'));
-    assert.equal(fns.length, 7, 'main, direct same/cross, nested same/cross, srcdoc and blank');
-    const data = new Map();
-    for (const f of fns) {
-      let key = f.url;
-      if (key === 'about:blank') key = 'about:blank';
-      assert.ok(!data.has(key), `duplicate frame url: ${key}`);
-      data.set(key, { pid: f.processId, samples: await f.executeJavaScript(sampleScript) });
-    }
-    assert.equal(new Set([...data.values()].map(v => v.pid)).size, 3, 'verify real out-of-process frames');
-    data.set('limited', { samples: await wc.executeJavaScript(limitedScript) });
-    for (const [key, { samples: s }] of data) {
-      assert.ok(s?.fixed?.width > 0, `fixture has content in ${key}`);
-      assert.ok(closeEnough(s.image.width, 48) && closeEnough(s.image.height, 12), `unchanged image bounds in ${key}`);
-      assert.equal(s.image.naturalWidth, 16, `fixture image loaded in ${key}`);
-    }
-    return data;
-  }
-
-  function scales(before, after, ratio, { same = false } = {}) {
-    assert.deepEqual([...after.keys()].sort(), [...before.keys()].sort());
-    for (const [key, { samples: row }] of before) {
-      const expectedSame = same || key === 'limited';
-      const cand = after.get(key).samples;
-      for (const id of selector) {
-        if (expectedSame) {
-          assert.ok(closeEnough(cand[id].width, row[id].width), `width restored: ${key} ${id}`);
-          assert.ok(closeEnough(cand[id].height, row[id].height), `height restored: ${key} ${id}`);
-          assert.equal(cand[id].adjust, row[id].adjust, `author font adjustment restored: ${key} ${id}`);
-        } else {
-          assert.ok(cand[id].width > row[id].width * ratio, `text grew: ${key} ${id}: ${row[id].width} → ${cand[id].width}`);
-        }
-        assert.equal(cand[id].font, row[id].font);
-        assert.equal(cand[id].declaredSize, row[id].declaredSize);
-      }
-      assert.ok(closeEnough(cand.image.width, row.image.width) && closeEnough(cand.image.height, row.image.height));
-      assert.equal(cand.image.naturalWidth, row.image.naturalWidth);
-    }
-  }
-
-  async function change(size, ...contents) {
-    S.fontSize = size;
-    await applyToTabs(windows, size);
-    for (const wc of contents) {
-      const expected = wc.session === partitions[0] ? 1.25 : 1;
-      assert.ok(closeEnough(wc.getZoomFactor(), expected, 0.001), 'font picker does not alter independent per-site zoom');
-    }
-  }
-
-  async function sleep(win, key) {
-    const { view } = win.tabs.get(key);
-    const wc = view.webContents;
-    win.tabs.set(key, { view: null });
-    const id = wc.id;
-    owner.delete(id);
-    const closed = once(wc, 'destroyed');
-    wc.close();
-    await closed;
-    assert.equal(wc.isDestroyed(), true);
-    return id;
-  }
-
-  async function checkPrint(wc) {
-    wc.debugger.attach('1.3');
-    try {
-      await wc.debugger.sendCommand('Emulation.setEmulatedMedia', { media: 'print' });
-      const print = await wc.mainFrame.executeJavaScript(sampleScript);
-      assert.equal(print.fixed.adjust, 'none', 'screen typography must not affect print');
-      assert.equal(print.authored.adjust, '0.5', 'author print adjustment left intact');
-    } finally {
-      await wc.debugger.sendCommand('Emulation.setEmulatedMedia', { media: '' });
-      wc.debugger.detach();
-    }
-  }
-
-  if (stage === 'seed') {
-    assert.equal(S.fontSize, 'small', 'fresh profile is Small');
-    const a = await open(winA, 'live', partitions[0]);
-    const b = await open(winB, 'separate', partitions[1], 1);
-    const base = [await snap(a), await snap(b)];
-    const oldId = await sleep(winB, 'separate');
-    await change('medium', a);
-    const ma = await snap(a);
-    scales(base[0], ma, 1.09);
-    const woke = await open(winB, 'separate', partitions[1], 1);
-    assert.notEqual(woke.id, oldId);
-    const mb = await snap(woke);
-    scales(base[1], mb, 1.09);
-    await change('large', a, woke);
-    const large = [await snap(a), await snap(woke)];
-    scales(ma, large[0], 1.08);
-    scales(mb, large[1], 1.08);
-    await checkPrint(a);
-    await change('small', a, woke);
-    const restored = [await snap(a), await snap(woke)];
-    scales(base[0], restored[0], 1, { same: true });
-    scales(base[1], restored[1], 1, { same: true });
-    const widths = [base[0], ma, large[0], restored[0]].map(frames => frames.get(url).samples.fixed.width.toFixed(2));
-    console.log(`Electron ${process.versions.electron} / Chromium ${process.versions.chrome}: fixed text widths ${widths.join(' → ')} CSS px at 125% zoom.`);
-    await change('large', a, woke);
-    assert.equal(store.saveNow(), true, store.lastError);
-    console.log('PASS Small → Medium → Large → Small across real frames, isolated accounts, recreated view, strict CSP, unchanged zoom/images, and print exclusion.');
-  } else {
-    assert.equal(S.fontSize, 'large', 'ProfileStore restores Large in a second process');
-    const fresh = await open(winA, 'fresh', partitions[0]);
-    const large = await snap(fresh);
-    for (const [key, { samples: d }] of large) {
-      if (key !== 'limited') assert.notEqual(d.fixed.adjust, 'none', `restored preference reaches fresh ${key}`);
-    }
-    await change('small', fresh);
-    const small = await snap(fresh);
-    scales(small, large, 1.2);
-    console.log('PASS reloaded profile in a distinct Electron process and applied Large to a new WebContentsView before resetting to Small.');
-  }
-  clearTimeout(timeout);
-  for (const view of owner.values()) {
-    if (!view.webContents.isDestroyed()) view.webContents.close();
-  }
-  app.exit(0);
+const js='('+sample.toString()+')()';
+async function electron(){
+ const {app,WebContentsView,session}=require('electron');
+ const {applyToTabs,bindTabDocuments}=require(path.join(appRoot,'src/main/text-size'));
+ const {ProfileStore}=require(path.join(appRoot,'src/main/profile'));
+ const pathArg=process.argv.at(-2),phase=process.argv.at(-1);
+ assert.ok(['seed','relaunch'].includes(phase)&&path.basename(pathArg).startsWith('dex-text-test-'));assert.ok(!process.argv.includes('--no-sandbox'));
+ app.setPath('userData',pathArg);const watchdog=setTimeout(()=>app.exit(124),34000);
+ await app.whenReady();const store=new ProfileStore();store.load();const cfg=store.data.settings;
+ const sessions=[session.defaultSession,session.fromPartition('persist:dexacc-reader-test')];
+ for(const s of sessions)await s.protocol.handle('https',route);
+ const A={tabs:new Map()},B={tabs:new Map()},windows=new Map([[0,A],[1,B]]);
+ async function open(owner,key,si,zoom){
+  const view=new WebContentsView({webPreferences:{session:sessions[si],sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true}});
+  view.setBounds({x:0,y:0,width:1200,height:850});const wc=view.webContents;
+  assert.equal(wc.getLastWebPreferences().sandbox,true);owner.tabs.set(key,{view});
+  bindTabDocuments(wc,()=>cfg.fontSize);await wc.loadURL(base);wc.setZoomFactor(zoom);
+  await wc.executeJavaScript('document.getElementById("directzero").style.fontSize="0px"');
+  await wc.executeJavaScript('(()=>{const host=document.getElementById("emptyhost"),root=host.attachShadow({mode:"closed"}),s=new CSSStyleSheet();s.replaceSync("i{font-size:0}img{width:3em;height:12px}");root.adoptedStyleSheets=[s];root.innerHTML="<i>Hidden shadow text</i><img alt>";window.measureShadow=()=>{let r=document.createRange();r.selectNodeContents(root.querySelector("i"));return [r.getBoundingClientRect().width,root.querySelector("img").getBoundingClientRect().width]};})()');
+  await wait(130);return wc;
+ }
+ function frameRows(wc){return wc.mainFrame.framesInSubtree.filter(f=>!f.url.endsWith('/limited'));}
+ async function all(wc){
+  const frames=frameRows(wc);assert.equal(frames.length,5);assert.equal(new Set(frames.map(f=>f.processId)).size,3);
+  const out={};for(const f of frames)out[f.url]=await f.executeJavaScript(js);
+  out.limited=await wc.executeJavaScript('('+sample.toString()+')(document.querySelector("#limited").contentDocument)');
+  return out;
+ }
+ async function expectProse(wc,size){
+  const target={small:16,medium:18.56,large:21.12}[size];let value;
+  for(let i=0;i<30;i++){value=await wc.executeJavaScript('parseFloat(getComputedStyle(document.getElementById("prose")).fontSize)');if(Math.abs(value-target)<.05)return;await wait(20);}
+  assert.fail('expected '+target+'px, actual '+value);
+ }
+ async function change(size,...views){
+  cfg.fontSize=size;await applyToTabs(windows,size);
+  for(const v of views){await expectProse(v,size);assert.equal(v.getZoomFactor(),v.session===sessions[0]?1.25:1);}
+ }
+ function compare(a,b,ratio){
+  const main=a[base],other=b[base];const changes=['prose','inline','rtl','cjk','pseudo','nested'];
+  for(const id of changes){assert.ok(Math.abs(other[id].w/main[id].w-ratio)<.035,'reading ratio '+id+' '+other[id].w+'/'+main[id].w);assert.equal(main[id].family,other[id].family);}
+  for(const id of ['site','relative','layer','directzero','inheritedzero','webapp','media','picture','rempicture','withcontrol','editing','decor','emPictureIntrinsic','pseudoZero'])
+    assert.deepEqual(other[id],main[id],id+' stays under site control');
+  for(const id of ['layer','directzero','inheritedzero'])assert.equal(other[id].w,0,id+' must remain hidden');
+  assert.deepEqual(other.pseudoZero,['0px','0px']);assert.equal(other.emPictureIntrinsic,16);
+  for(const key of Object.keys(a))if(key!==base)assert.deepEqual(a[key],b[key],key+' is outside top-document USER origin');
+ }
+ async function pdfWords(wc){
+  const pdf=await wc.printToPDF({printBackground:true});const r=spawnSync('pdftotext',['-bbox','-','-'],{input:pdf,encoding:'utf8'});
+  if(r.error?.code==='ENOENT')return null;
+  if(r.error)throw r.error;assert.equal(r.status,0);return r.stdout.split('\n').filter(x=>x.includes('>DXPRINTPROFILE<')).sort();
+ }
+ async function close(owner,key){const wc=owner.tabs.get(key).view.webContents;owner.tabs.set(key,{view:null});const done=once(wc,'destroyed');wc.close();await done;}
+ if(phase==='seed'){
+  assert.equal(cfg.fontSize,'small');const a=await open(A,'a',0,1.25),b=await open(B,'b',1,1);
+  const [baseA,baseB]=[await all(a),await all(b)];const print=await pdfWords(a);
+  if(print)assert.ok(print.length>=3,'PDF includes root and child documents');
+  await a.executeJavaScript('(()=>{const n=document.getElementById("editor");n.value="a draft";n.focus();n.setSelectionRange(2,4)})()');
+  await close(B,'b');await change('medium',a);
+  const ma=await all(a);compare(baseA,ma,1.16);
+  const woke=await open(B,'b',1,1);await expectProse(woke,'medium');compare(baseB,await all(woke),1.16);
+  await change('large',a,woke);const la=await all(a);compare(baseA,la,1.32);compare(baseB,await all(woke),1.32);
+  assert.deepEqual(await a.executeJavaScript('measureShadow()'),[0,48],'empty closed shadow host is unstyled');
+  assert.deepEqual(await a.executeJavaScript('(()=>{const n=document.activeElement;return[n.id,n.value,n.selectionStart,n.selectionEnd]})()'),['editor','a draft',2,4]);
+  const dyn=await a.executeJavaScript('(()=>{const p=document.createElement("p");p.textContent="Dynamic article";document.querySelector("main").append(p);const before=getComputedStyle(p).fontSize;const img=document.createElement("img");img.style.width="3em";p.append(img);const out=[before,getComputedStyle(p).fontSize,img.getBoundingClientRect().width];p.remove();return out})()');
+  assert.deepEqual(dyn,['21.12px','16px',48]);
+  const afterPrint=await pdfWords(a);if(print)assert.deepEqual(afterPrint,print,'real PDF word boxes are unchanged across all frames');
+  await change('small',a,woke);assert.deepEqual(await all(a),baseA);assert.deepEqual(await all(woke),baseB);
+  const plain=new WebContentsView({webPreferences:{session:sessions[0],sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true}});
+  A.tabs.set('plain',{view:plain});bindTabDocuments(plain.webContents,()=>cfg.fontSize);await plain.webContents.loadURL(base+'plain');
+  const plainSize=()=>plain.webContents.executeJavaScript('getComputedStyle(document.querySelector("pre")).fontSize');
+  const plainRows=[await plainSize()];for(const sz of ['medium','large','small']){cfg.fontSize=sz;await applyToTabs(windows,sz);plainRows.push(await plainSize());}
+  assert.deepEqual(plainRows,['13px','15.08px','17.16px','13px'],'renderer-owned text/plain Viewer scales without touching authored code editors');
+  console.log('Electron '+process.versions.electron+' / Chromium '+process.versions.chrome+'; prose CSS px widths '+[baseA,ma,la,await all(a)].map(v=>v[base].prose.w).join(' → '));
+  console.log('PASS: live mixed prose + link; author, hidden, media, frame, zoom, keyboard/input + Small restore. PDF comparison: '+(print?print.length+' identical word boxes':'SKIPPED (pdftotext unavailable)'));
+  await change('large',a,woke);assert.equal(store.saveNow(),true,store.lastError);
+ }else{
+  assert.equal(cfg.fontSize,'large');const a=await open(A,'restarted',0,1.25);await expectProse(a,'large');const large=await all(a);
+  await change('small',a);const small=await all(a);compare(small,large,1.32);
+  console.log('PASS: separate Electron process restores Large on a new tab; Small restores the original.');
+ }
+ clearTimeout(watchdog);for(const x of windows.values())for(const t of x.tabs.values())if(t.view)t.view.webContents.close();app.exit(0);
 }
-
-if (!process.versions.electron) {
-  runParent();
-} else {
-  runElectron().catch(err => {
-    console.error(err);
-    require('electron').app.exit(1);
-  });
-}
+if(process.versions.electron)electron().catch(e=>{console.error(e);require('electron').app.exit(1);});else parent();
