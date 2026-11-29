@@ -26,6 +26,16 @@
 .library-page .dx-item .bookmark-location{display:flex;align-items:baseline;gap:7px}
 .bookmark-location .bookmark-address{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--pfg-2)}
 .bookmark-location .folder-context{color:var(--pfg-2);flex:none}
+.library-tools,.library-folder-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:12px 0}
+.library-folder-tools{margin:0 0 12px;color:var(--pfg-2);font-size:12px}
+.library-folder-tools strong{color:var(--pfg)}
+.library-dialog{max-width:min(380px,calc(100vw - 32px));width:100%;padding:18px;border:1px solid var(--pborder);
+ border-radius:8px;background:var(--pbg);color:var(--pfg)}
+.library-dialog::backdrop{background:#0009}
+.library-dialog h2{font-size:16px;margin:0 0 14px}
+.library-dialog label{display:grid;gap:5px;margin:0 0 12px}
+.library-dialog input,.library-dialog select{width:100%;min-width:0}
+.library-dialog .library-tools{justify-content:flex-end;margin-bottom:0}
 @media(max-width:540px){
   .library-page{padding-inline:16px}
   .library-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -42,7 +52,12 @@
 <div class="dx-head">
   <div class="eyebrow">Library</div>
   <h1>Bookmarks</h1>
-  <p>Bookmarks in the bar appear under the toolbar. Everything else lives here until you pin it.</p>
+  <p>Keep bookmarks in folders, pin them to the toolbar, or transfer a collection from another browser.</p>
+  <div class="library-tools" aria-label="Bookmark actions">
+    <button type="button" class="btn ghost" id="new-folder">New folder</button>
+    <button type="button" class="btn ghost" id="import-bookmarks">Import HTML</button>
+    <button type="button" class="btn ghost" id="export-bookmarks">Export HTML</button>
+  </div>
 </div>
 
 <div class="library-filters">
@@ -66,6 +81,12 @@
   </select>
  </label>
 </div>
+<div class="library-folder-tools" id="folder-tools" hidden>
+ <strong id="folder-path"></strong>
+ <button type="button" class="btn ghost" id="parent-folder">Up one level</button>
+ <button type="button" class="btn ghost" id="edit-folder">Edit folder</button>
+ <span id="child-folders"></span>
+</div>
 <p class="library-result" id="results" role="status" aria-atomic="true"></p>
 <p class="library-result" id="action-status" role="status" aria-atomic="true"></p>
 <div id="error"></div>
@@ -79,7 +100,20 @@
 <div class="dx-list" id="other"></div>
 <div class="library-more" id="otherMore" hidden><span></span><button class="btn ghost" type="button" data-folder="other">Show more</button></div>
 </div>
+<dialog class="library-dialog" id="organize-bookmark" aria-labelledby="organize-heading">
+ <form id="organize-form">
+  <h2 id="organize-heading"></h2>
+  <label id="organize-name-label">Folder name <input type="text" id="organize-name" maxlength="120" autocomplete="off"></label>
+  <label>Location <select id="organize-destination" required></select></label>
+  <p class="library-result" role="status" id="organize-error"></p>
+  <div class="library-tools">
+   <button type="button" class="btn ghost" id="cancel-organize">Cancel</button>
+   <button type="submit" class="btn" id="save-organize">Save</button>
+  </div>
+ </form>
+</dialog>
 <script src="dexerion://assets/page-theme.js"></script>
+<script src="dexerion://assets/bookmark-tree.js"></script>
 <script>
 function hueOf(h){let n=0;for(const c of h)n=(n*31+c.charCodeAt(0))%360;return n;}
 function hostOf(u){try{return new URL(u).hostname;}catch{return String(u||'');}}
@@ -97,6 +131,8 @@ const resetWindows=()=>{windows.bar=batchSize;windows.other=batchSize;};
 const compare=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 const error=document.getElementById('error');
 let roots=null;
+let tree=null;
+let pendingFolder=new URLSearchParams(location.search).get('folder');
 let names=new Map();
 let index=new WeakMap();
 let generation=0;
@@ -113,6 +149,12 @@ async function load(){
     if(request!==generation)return;
     if(!s?.bookmarks?.roots)throw new Error('Bookmark data is unavailable.');
     roots=s.bookmarks.roots;
+    tree=window.DexBookmarkTree?.build(s.bookmarks.tabFolders)||null;
+    const oldScope=scope.value;
+    fillFolders(scope,{all:true});
+    const nextScope=pendingFolder||oldScope;
+    scope.value=[...scope.options].some(option=>option.value===nextScope)?nextScope:'';
+    pendingFolder=null;
     buildIndex(roots);
     error.replaceChildren();
     render();
@@ -125,6 +167,47 @@ function keyOf(b){
   return JSON.stringify([b.id,b.url]);
 }
 function titleOf(b){return index.get(b)?.title||String(b.title||hostOf(b.url));}
+function fillFolders(select,{all=false,onlyRoot=null,exclude=null}={}){
+  select.replaceChildren();
+  const add=(id,label)=>{const opt=document.createElement('option');opt.value=id;opt.textContent=label;select.appendChild(opt);};
+  if(all)add('','All folders');
+  function visit(id,depth){
+    if(id===exclude)return;
+    add(id,'\u00a0\u00a0'.repeat(depth)+tree.label(id));
+    for(const child of tree.children.get(id)||[])visit(child,depth+1);
+  }
+  for(const root of Object.keys(folders)){
+    if(onlyRoot&&root!==onlyRoot)continue;
+    add(root,folders[root]);
+    for(const id of tree?.top(root)||[])visit(id,1);
+  }
+}
+function setScope(value){
+  scope.value=value;
+  updateFilters();
+  scope.focus({preventScroll:true});
+}
+function paintFolderTools(selected){
+  const container=document.getElementById('folder-tools');
+  const childHost=document.getElementById('child-folders');
+  const custom=!!tree?.folders.has(selected);
+  const root=custom?tree.rootOf(selected):selected;
+  const children=custom?(tree.children.get(selected)||[]):tree?.top(root)||[];
+  container.hidden=!selected||(!custom&&!children.length);
+  document.getElementById('folder-path').textContent=custom?folders[root]+' › '+tree.path(selected):(folders[root]||'');
+  document.getElementById('parent-folder').hidden=!custom;
+  document.getElementById('parent-folder').onclick=()=>setScope(tree.parents.get(selected)??root);
+  document.getElementById('edit-folder').hidden=!custom;
+  childHost.replaceChildren();
+  // The select keeps every destination accessible without thousands of
+  // inline buttons when importing large browser libraries.
+  for(const id of children.slice(0,8)){
+    const b=document.createElement('button');
+    b.type='button';b.className='btn ghost';b.textContent=tree.label(id);
+    b.onclick=()=>setScope(id);
+    childHost.appendChild(b);
+  }
+}
 function displayAddress(b,duplicate){
   const host=index.get(b).host;
   if(!duplicate)return host;
@@ -141,7 +224,9 @@ function buildIndex(snapshot){
       const title=String(bookmark.title||originalHost);
       const key=title.toLocaleLowerCase();
       names.set(key,(names.get(key)||0)+1);
-      index.set(bookmark,{title,host,haystack:(title+' '+String(bookmark.url||'')).toLocaleLowerCase()});
+      const parents=tree?.ancestors(bookmark.tabFolderId)||[];
+      const folderPath=parents.slice().reverse().map(id=>tree.label(id)).join(' › ');
+      index.set(bookmark,{title,host,parents,folderPath,haystack:(title+' '+String(bookmark.url||'')+' '+folderPath).toLocaleLowerCase()});
     }
   }
 }
@@ -166,11 +251,17 @@ function render(){
   const previous=oldRow?{key:oldRow.dataset.key,folder:oldRow.dataset.folder,action:target.dataset.action}:null;
   const terms=q.value.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
   const searching=terms.length>0;
-  const included=scope.value?[scope.value]:Object.keys(folders);
-  const total=included.reduce((n,folder)=>n+(roots[folder]||[]).length,0);
+  const selected=scope.value;
+  const custom=!!tree?.folders.has(selected);
+  const included=selected?[custom?tree.rootOf(selected):selected]:Object.keys(folders);
+  const scoped=new Map(included.map(folder=>[folder,custom
+    ? (roots[folder]||[]).filter(bookmark=>index.get(bookmark).parents.includes(selected))
+    : (roots[folder]||[])]));
+  const total=[...scoped.values()].reduce((n,bookmarks)=>n+bookmarks.length,0);
+  paintFolderTools(selected);
   let matches=0;
   for(const folder of Object.keys(folders)){
-    const bookmarks=included.includes(folder)?(roots[folder]||[]):[];
+    const bookmarks=scoped.get(folder)||[];
     const visible=searching?bookmarks.filter(b=>{
       const haystack=index.get(b).haystack;
       return terms.every(term=>haystack.includes(term));
@@ -204,7 +295,7 @@ async function bookmarkAction(action,folder,bookmark){
   actionStatus.textContent='';
   try{
     const result=await window.dexerion.invoke('dex:bookmark-library-mutate',action,
-      {folder,id:bookmark.id,url:bookmark.url});
+      {folder,id:bookmark.id,url:bookmark.url,fromFolderId:bookmark.tabFolderId??null});
     if(result?.reason==='stale'){
       await load();
       actionStatus.textContent='That bookmark changed. Check the updated folder before trying again.';
@@ -220,13 +311,100 @@ async function bookmarkAction(action,folder,bookmark){
   }finally{busy=false;}
 }
 
+const organizer=document.getElementById('organize-bookmark');
+const organizerForm=document.getElementById('organize-form');
+const organizerName=document.getElementById('organize-name');
+const organizerDestination=document.getElementById('organize-destination');
+const organizerError=document.getElementById('organize-error');
+const organizerSave=document.getElementById('save-organize');
+let organizerState=null;
+
+function openOrganizer(action,folder,bookmark){
+  if(busy||!roots||organizer.open)return;
+  const selected=scope.value;
+  const custom=tree?.folders.has(selected);
+  if(action==='update'&&!custom)return;
+  const parent=action==='update'?tree.parents.get(selected):null;
+  const root=custom?tree.rootOf(selected):null;
+  organizerState={action,folder,bookmark,id:action==='update'?selected:null};
+  document.getElementById('organize-heading').textContent=action==='move'?'Move bookmark':action==='update'?'Edit folder':'New folder';
+  document.getElementById('organize-name-label').hidden=action==='move';
+  organizerName.required=action!=='move';
+  organizerName.value=action==='update'?tree.label(selected):'';
+  organizerError.textContent='';
+  fillFolders(organizerDestination,{onlyRoot:action==='update'?root:null,exclude:organizerState.id});
+  organizerDestination.value=action==='move'?(bookmark.tabFolderId||folder)
+    : action==='update'?(parent??root) : (selected||'other');
+  if(!organizerDestination.value)organizerDestination.value=folder||'other';
+  organizer.showModal();
+  (action==='move'?organizerDestination:organizerName).focus();
+}
+
+organizer.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+document.getElementById('cancel-organize').onclick=()=>{if(!busy)organizer.close();};
+organizerForm.onsubmit=async event=>{
+  event.preventDefault();
+  if(busy||!organizerState)return;
+  const {action,folder,bookmark,id}=organizerState;
+  const destination=organizerDestination.value;
+  const root=folders[destination]?destination:tree?.rootOf(destination);
+  busy=true;
+  organizerSave.disabled=true;
+  organizerError.textContent='';
+  try {
+    if(action==='move'){
+      const result=await window.dexerion.invoke('dex:bookmark-library-mutate','move',{
+        folder,id:bookmark.id,url:bookmark.url,fromFolderId:bookmark.tabFolderId??null,destination,
+      });
+      if(result?.reason==='stale')throw new Error('This bookmark or folder changed. Close this dialog and refresh the library.');
+      if(result?.reason==='ambiguous')throw new Error('Identical bookmark records cannot be safely moved.');
+      if(!result?.ok)throw new Error('Bookmark could not be moved.');
+      actionStatus.textContent='Bookmark moved to '+(folders[destination]||tree.path(destination))+'.';
+    } else {
+      const result=await window.dexerion.invoke('dex:bookmark-folder-edit',{
+        action,id,name:organizerName.value.trim(),parentId:folders[destination]?null:destination,root,
+      });
+      if(!result?.ok)throw new Error('Folder could not be saved.');
+      pendingFolder=result.folder.id;
+      actionStatus.textContent=action==='update'?'Folder updated.':'Folder created.';
+    }
+    organizer.close();
+    await load();
+  } catch(error) {
+    organizerError.textContent=error.message.replace(/^Error invoking remote method '[^']+': Error: /,'');
+  } finally {busy=false;organizerSave.disabled=false;}
+};
+
+async function transferBookmarks(action){
+  if(busy||!roots)return;
+  busy=true;
+  actionStatus.textContent='';
+  try {
+    const result=await window.dexerion.invoke('dex:bookmark-transfer',action);
+    if(!result)return;
+    if(result.exported)actionStatus.textContent='Bookmarks exported.';
+    else {
+      await load();
+      const links=result.added===1?'1 bookmark':result.added+' bookmarks';
+      const count=result.foldersAdded===1?'1 folder':result.foldersAdded+' folders';
+      actionStatus.textContent=result.added||result.foldersAdded?'Imported '+links+' and '+count+'.':'No new bookmarks or folders in that file.';
+    }
+  } catch(err) {window.DexPage.fail(err,retry,error);}
+  finally {busy=false;}
+}
+document.getElementById('new-folder').onclick=()=>openOrganizer('create');
+document.getElementById('edit-folder').onclick=()=>openOrganizer('update');
+document.getElementById('import-bookmarks').onclick=()=>transferBookmarks('import');
+document.getElementById('export-bookmarks').onclick=()=>transferBookmarks('export');
+
 function put(el,list,folder,names){
   const box=document.getElementById(el);
   if(!list.length){
     const d=document.createElement('div');d.className='dx-empty';
     d.innerHTML='<b></b><span></span>';
-    d.querySelector('b').textContent=folder==='bar'?'Nothing pinned yet':'Nothing saved here yet';
-    d.querySelector('span').textContent=folder==='bar'
+    const custom=!!tree?.folders.has(scope.value);
+    d.querySelector('b').textContent=custom?'This folder has no bookmarks':folder==='bar'?'Nothing pinned yet':'Nothing saved here yet';
+    d.querySelector('span').textContent=custom?'Use Move to place a bookmark here, or select a different folder.':folder==='bar'
       ? 'Press ☆ in the toolbar on any page to pin it to the bar.'
       : 'Starred pages land here until you move them to the bar.';
     box.replaceChildren(d);
@@ -250,9 +428,10 @@ function put(el,list,folder,names){
     const address=document.createElement('span');address.className='bookmark-address';
     address.textContent=displayAddress(b,duplicate);
     sm.appendChild(address);
-    if(duplicate){
+    const folderPath=index.get(b).folderPath;
+    if(duplicate||folderPath){
       const context=document.createElement('span');context.className='folder-context';
-      context.textContent='· '+folders[folder];
+      context.textContent='· '+(folderPath||folders[folder]);
       sm.appendChild(context);
     }
     main.append(t,sm);
@@ -261,7 +440,7 @@ function put(el,list,folder,names){
 
     const mv=document.createElement('button');mv.className='btn ghost';mv.type='button';mv.dataset.action='move';
     mv.textContent=folder==='bar'?'Move to Other':'Pin to bar';
-    const context=titleOf(b)+(duplicate?' · '+displayAddress(b,true)+' · '+folders[folder]:'');
+    const context=titleOf(b)+(duplicate||folderPath?' · '+displayAddress(b,true)+' · '+(folderPath||folders[folder]):'');
     mv.setAttribute('aria-label',mv.textContent+': '+context);
     mv.onclick=()=>bookmarkAction('move',folder,b);
 
@@ -271,6 +450,12 @@ function put(el,list,folder,names){
     del.onclick=()=>bookmarkAction('remove',folder,b);
 
     const acts=document.createElement('div');acts.className='actions';acts.append(mv,del);
+    if(tree?.folders.size){
+      const choose=document.createElement('button');choose.className='btn ghost';choose.type='button';choose.dataset.action='organize';
+      choose.textContent='Move';choose.setAttribute('aria-label','Choose folder: '+context);
+      choose.onclick=()=>openOrganizer('move',folder,b);
+      acts.insertBefore(choose,del);
+    }
     row.append(fav,main,acts);
     fragment.appendChild(row);
   }

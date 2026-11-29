@@ -590,7 +590,10 @@ function paintFav(favEl,dataUrl){
 (async()=>{
   const st=await window.dexerion.invoke('dex:get-state');
   const s=document.getElementById('starred');s.innerHTML='';
-  const all=[...(st.bookmarks.roots.bar||[]),...(st.bookmarks.roots.other||[])];
+  // The Starred grid is for directly starred pages, not the potentially
+  // thousands of entries in a separately imported Bookmark Library.
+  const all=[...(st.bookmarks.roots.bar||[]),...(st.bookmarks.roots.other||[])]
+    .filter(bookmark=>!bookmark.imported&&!bookmark.tabFolderId);
   const shown=all;
   document.getElementById('starred-n').textContent=all.length?String(all.length):'';
   if(!shown.length){

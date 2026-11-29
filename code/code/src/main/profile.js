@@ -201,6 +201,20 @@ class ProfileStore {
     }
   }
 
+  // Library edits acknowledge success after the one bookmarks file is
+  // replaced. The browser only updates its cached account on success.
+  saveAccountBookmarks(id, bookmarks) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'bookmarks.json'), bookmarks);
+      return true;
+    } catch (error) {
+      this.lastError = String(error?.message || error);
+      return false;
+    }
+  }
+
   // Returns true when every account file was written, false when any write
   // failed (the reason stays in lastError). A silent empty catch here would
   // hide a full disk or a locked profile — the person quitting Dexerion would

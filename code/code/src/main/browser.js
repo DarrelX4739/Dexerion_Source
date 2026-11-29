@@ -5522,7 +5522,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const b of Object.values(A.bookmarks.roots).flat()) {
       if (!b || !b.url) continue;
       if (b.favicon) out[b.url] = String(b.favicon);
-      else if (/^https?:\/\//i.test(b.url)) resolveBookmarkFavicon(st.accountId, b.url, '');
+      else if (!b.imported && !b.tabFolderId && /^https?:\/\//i.test(b.url)) resolveBookmarkFavicon(st.accountId, b.url, '');
     }
     return out;
   });
@@ -5533,21 +5533,32 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:bookmark-move', (e, id, folder) => {
     const { st, A } = Aof(e);
+    const destination = folder === 'bar' ? 'bar' : 'other';
     for (const k of Object.keys(A.bookmarks.roots)) {
       const i = A.bookmarks.roots[k].findIndex(b => b.id === id);
-      if (i >= 0) { const [b] = A.bookmarks.roots[k].splice(i, 1); A.bookmarks.roots[folder === 'bar' ? 'bar' : 'other'].push(b); }
+      if (i < 0) continue;
+      const [b] = A.bookmarks.roots[k].splice(i, 1);
+      delete b.tabFolderId;
+      A.bookmarks.roots[destination].push(b);
+      break;
     }
     saveAcc(st.accountId); pushStateForAccount(st.accountId); return true;
   });
-  ipcMain.handle('dex:bookmark-library-mutate', (e, action, target) => {
-    const st = featureWindow(e, 'bookmarks');
-    const A = accData(st.accountId);
-    const result = require('./bookmark-library').mutateBookmarkEntry(A.bookmarks.roots, action, target);
-    if (!result.ok) return result;
-    A.bookmarks.roots = result.roots;
-    saveAcc(st.accountId);
-    pushStateForAccount(st.accountId);
-    return {ok:true};
+  require('./bookmark-library-ipc').registerBookmarkLibraryHandlers({
+    ipcMain, dialog,
+    authorize(e) {
+      const st = featureWindow(e, 'bookmarks');
+      if (st.private || st.preview || !getAccountMeta(st.accountId)) throw new Error('denied');
+      return st;
+    },
+    read: st => accData(st.accountId).bookmarks,
+    commit(st, next) {
+      const data = accData(st.accountId);
+      if (data.bookmarks === next) return;
+      if (!profile.saveAccountBookmarks(st.accountId, next)) throw new Error('Could not save your bookmarks.');
+      data.bookmarks = next;
+      pushStateForAccount(st.accountId);
+    },
   });
   ipcMain.handle('dex:is-bookmarked', (e, url) => {
     const { A } = Aof(e);
