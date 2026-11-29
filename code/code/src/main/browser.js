@@ -1,12 +1,27 @@
 // Core browser: windows, WebContentsView tabs, navigation, history,
 // bookmarks, downloads, context menus, IPC, internal pages, session restore.
-const { app, BrowserWindow, WebContentsView, ipcMain, protocol, net, dialog, shell, Menu, nativeTheme, screen, safeStorage, desktopCapturer, clipboard, nativeImage, ClipboardItem, webFrameMain, Notification } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, protocol, net, dialog, shell, Menu, nativeTheme, screen, safeStorage, desktopCapturer, clipboard, nativeImage, ClipboardItem, webFrameMain, webContents: electronWebContents, Notification } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { credentialOrigin, createCredentialVault, matchingLoginChoices } = require('./credential-vault');
+const { beginCredentialSubmission, advanceCredentialSubmission, eligibleCredentialDocument } = require('./credential-navigation');
+const { stageIdentifier, advanceIdentifier, isIdentifierDestination } = require('./credential-steps');
+const { MAX_RULES: MAX_POPUP_RULES, popupRuleOrigin, popupBlockList, blocksSeparatePopup } = require('./site-popups');
+const { readKeywordRules, changeKeywordRules, resolveKeywordInput } = require('./search-keywords');
 const { SEARCH_ENGINES } = require('./profile');
 const { BRAND } = require('./branding');
+const parity = require('./browser-parity');
+const readerStyle = require('./reader-appearance');
+const downloadRouting = require('./download-routing');
+const autoplay = require('./autoplay');
+const pinnedTabs = require('./pinned-tabs');
+const workspaceTabs = require('./workspaces');
+const splitView = require('./split-view');
+const tabSelection = require('./tab-selection');
+const { appearancePatch } = require('./appearance');
+const { TOUR_URL, needsOnboarding, isOnboardingUrl, tourToolPatch, onboardingPatch } = require('./onboarding');
 // ---------- B3: lazy main-process AI/module stack ----------
 // Boot only needs the browsing core. The AI/report/agent stack below is
 // required on first use instead of at load: every accessor hands back the
@@ -83,7 +98,7 @@ const VERTICAL_RAIL = 204;
 const AI_SIDEBAR_W = 480;      // default open width
 const AI_SIDEBAR_MIN_W = 320;  // resize floor
 const AI_SIDEBAR_MAX_W = 720;  // resize ceiling
-const TOOLBAR_H = 46, BOOKMARKBAR_H = 20;
+const TOOLBAR_H = 52, BOOKMARKBAR_H = 30;
 const APP_ICON = path.join(__dirname, '../../assets/icon.ico');
 
 const GOOGLE_SERVICES = {
@@ -252,6 +267,9 @@ function resolvePopupSize(m, bounds) {
 }
 
 function createBrowser({ profile, extensions, permissions, sessionModule, ai }) {
+  // main.js applies the app-wide theme after createBrowser returns. Capture
+  // Electron's unoverridden system preference before that, for Reader only.
+  const readerSystemDark = Boolean(nativeTheme.shouldUseDarkColors);
   const S = profile.data;
   // Dexerion is vertical-tabs only: migrate any stored horizontal preference
   // once, then never consult the setting again.
@@ -268,6 +286,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     }
   }
   const windows = new Map(); // winId -> { win, tabs: Map, order: [], active }
+  const nowPlaying = require('./now-playing').createNowPlaying(
+    (st, rows) => { if (!st.win.isDestroyed()) st.win.webContents.send('dex:now-playing-state', rows); },
+    (st, tabId) => focusWorkspaceTab(st, tabId),
+  );
+  const credentialVault = createCredentialVault(safeStorage);
+  const credentialIdentifiers = new WeakMap(); // in-memory only; keyed to the real normal tab
+  const credentialSubmissions = new WeakMap(); // real normal tab WebContents
+  const credentialPrompts = new Map(); // window id -> one explicit consent
+  const credentialChoices = new Map(); // window id -> one exact frame/form intent
+  const credentialSubmissionMs = 30000;
+  const credentialPromptMs = 60000;
+  const credentialChoiceMs = 30000;
   let winSeq = 0, tabSeq = 0;
 
   // ---------- adaptive power management ----------
@@ -323,6 +353,34 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     try { if (st) st.win.contentView.addChildView(view); } catch {}
     try { view.setVisible(true); } catch {}
   }
+  // Derive active-page visibility from the window/surface state, not from the
+  // last IPC that happened to toggle this particular tab. A resize, activation,
+  // navigation, or restore can all repair a missing view without forcing a reload.
+  function isPresented(st, id) {
+    return st.active === id || Boolean(st.split?.includes(id));
+  }
+  function syncActivePage(st, visible, detachWhenHidden = true) {
+    const searchDetach = st.searchOpen && Number(BUDGETS.searchPageDetach) !== 0 && process.env.DEX_SEARCH_DETACH !== 'off';
+    const shouldShow = visible && !st.commandPaletteOpen && !searchDetach;
+    const content = st.win.contentView;
+    const pair = st.split;
+    if (pair) st.syncingSplitViews = true;
+    try {
+      for (const id of pair || [st.active]) {
+        const view = st.tabs.get(id)?.view;
+        if (!view || view.webContents.isDestroyed()) continue;
+        const attached = content.children.includes(view);
+        if (shouldShow) {
+          if (!attached) content.addChildView(view);
+          if (!view.getVisible()) view.setVisible(true);
+        } else {
+          if (attached && (detachWhenHidden || searchDetach || st.commandPaletteOpen)) content.removeChildView(view);
+          if (view.getVisible()) view.setVisible(false);
+        }
+      }
+    } finally { if (pair) st.syncingSplitViews = false; }
+  }
+
   function setWindowViewsVisible(winId, visible) {
     const st = windows.get(winId); if (!st) return;
     const detachLev = Number(BUDGETS.tabDetachOnMinimize) !== 0 && process.env.DEX_TAB_DETACH !== 'off';
@@ -333,23 +391,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // again by definition.
     let windowHidden = true;
     try { windowHidden = !st.win.isVisible() || st.win.isMinimized(); } catch {}
-    const canDetach = detachLev && (visible || windowHidden);
+    if (!visible && !windowHidden) return;
+    const canDetach = detachLev;
     for (const [tid, t] of st.tabs) {
-      if (!t || !t.view) continue;
-      const show = visible && tid === st.active && !st.searchOpen;
-      if (canDetach) {
-        if (show) {
-          try { st.win.contentView.addChildView(t.view); } catch {}
-          try { t.view.setVisible(true); } catch {}
-        } else {
-          detachView(winId, t.view);
-        }
-      } else {
-        // Legacy behaviour (tabDetachOnMinimize=0 / DEX_TAB_DETACH=off):
-        // visibility flags only, exactly as before B1.
-        try { t.view.setVisible(visible && tid === st.active); } catch {}
-      }
+      if (!t || !t.view || isPresented(st, tid)) continue;
+      if (canDetach) detachView(winId, t.view);
+      else { try { t.view.setVisible(false); } catch {} }
     }
+    try { syncActivePage(st, visible, canDetach); } catch {}
     // B1 consistency: overlays ride the same visibility as their window
     // (minimized -> detached+hidden, restored -> still-open overlays
     // re-attached above the tab views; layout() then re-syncs their bounds).
@@ -365,7 +414,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         }
       }
     }
-    if (canDetach && visible) {
+    if (visible) {
       // Re-sync geometry after the re-attach (bounds, overlay stacking).
       try { layout(winId); } catch {}
     }
@@ -503,6 +552,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   // Opening context for allow-path windows (frame name / features / opener
   // URL), keyed by the opener's webContents; read by did-create-window.
   let popOpenCtx = new WeakMap();
+  const suggestRequests = new Map(); // window ID -> latest request for address bar or New Tab
   const snipState = new Map(); // winId -> { view } snip overlay as an in-window WebContentsView (declared up here so layout() can realign it)
   // Report viewer: a card in the chat opens its document as an in-window child
   // view layered over the current tab (rail to sidebar), closed with its own ×.
@@ -522,6 +572,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   // a new account really has nothing saved. The 'default' account uses the
   // shared default session.
   const accountCache = new Map(); // id -> { bookmarks, history, topSites, closedTabs, logins }
+  const accountKeywords = new Map(); // loaded only from Settings or an explicit address prefix
+  const accountPopupBlocks = new Map(); // lazy, separate from general profile writes
+  const accountDownloadRules = new Map(); // loaded on first download or Settings visit
+  const choosingDownloadFolder = new Set();
   const accountSessions = new Map(); // id -> session
   const accountTimers = new Map();
   const AVATAR_COLORS = ['#35c4ff', '#8b7bff', '#3ddc84', '#ffb020', '#ff6b9d', '#ff7a7a'];
@@ -531,6 +585,23 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   function accData(id) {
     if (!accountCache.has(id)) accountCache.set(id, profile.loadAccountData(id));
     return accountCache.get(id);
+  }
+  function keywordsFor(id) {
+    if (!accountKeywords.has(id)) {
+      accountKeywords.set(id, { rules: readKeywordRules(profile.loadAccountKeywords(id)), revision: 0 });
+    }
+    return accountKeywords.get(id);
+  }
+  function addressKeyword(st, raw) {
+    if (st.preview || st.private || typeof raw !== 'string' || !raw.trimStart().startsWith('!') ||
+        !getAccountMeta(st.accountId)) return null;
+    const { rules, revision } = keywordsFor(st.accountId);
+    const shortcut = resolveKeywordInput(raw, rules);
+    return shortcut && { ...shortcut, revision };
+  }
+  function popupBlocksFor(id) {
+    if (!accountPopupBlocks.has(id)) accountPopupBlocks.set(id, popupBlockList(profile.loadAccountPopupBlocks(id)));
+    return accountPopupBlocks.get(id);
   }
   function saveAcc(id) {
     clearTimeout(accountTimers.get(id));
@@ -561,7 +632,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       // every internal page in this account is an unknown scheme to Chromium,
       // which hands the URL to Windows instead of opening the page.
       installInternalProtocol(s);
-      setupDownloadHandling(s);
+      setupDownloadHandling(s, id);
       installBlockGuard(s);
       extensions.addSession(id, s).catch(() => {});
     }
@@ -569,8 +640,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   }
   function sessKey(st) { return (st && st.accountId) || 'default'; }
 
+  // Keep caption buttons in Electron's native Window Controls Overlay rather
+  // than reimplementing window state, dragging, accessibility or Windows Snap
+  // in the renderer. Opt out for desktops that need their own decorations.
+  const customWindowFrame = ['win32', 'linux'].includes(process.platform)
+    && !process.argv.includes('--native-titlebar') && !nativeTheme.shouldUseHighContrastColors;
+  function captionStyle(mode) {
+    // The bar and native buttons share the same row. An alpha-zero overlay
+    // lets Windows/Linux draw their own controls over the current skin.
+    return { height: TOOLBAR_H, color: 'rgba(0, 0, 0, 0)',
+      symbolColor: mode === 'light' ? '#111111' : '#f2f2f2' };
+  }
+
   function defaultChromeH() {
-    // Vertical-tabs only: toolbar + bookmark bar, no horizontal strip.
+    // No extra caption strip: this is the same 52 px before shell measurement.
     return TOOLBAR_H + (S.settings.showBookmarksBar ? BOOKMARKBAR_H : 0);
   }
   function chromeH(st) {
@@ -589,6 +672,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   // prefers-color-scheme render in the matching mode too.
   function syncTheme() {
     try { nativeTheme.themeSource = S.settings.theme === 'light' ? 'light' : 'dark'; } catch {}
+    if (customWindowFrame) {
+      for (const st of windows.values()) {
+        if (!st.preview && !st.win.isDestroyed()) st.win.setTitleBarOverlay(captionStyle(S.settings.theme));
+      }
+    }
   }
   // `protocol.handle` is per-session, and every non-default account gets its
   // own partition. Registering only on the default session left dexerion://
@@ -735,14 +823,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         return net.fetch('file://' + file.replace(/\\/g, '/'));
       }
       const page = u.hostname || 'newtab';
+      if (page === 'reader') {
+        const article = readerPages.get(u.pathname.slice(1));
+        if (!article || article.session !== sess) return new Response('Reader view has expired. Return to the original article and reopen Reader view.', { status: 404 });
+        return new Response(parity.readerPage(article.reader, readerAppearanceFor(article.accountId), readerSystemDark), {
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+          },
+        });
+      }
       const map = {
-        newtab: 'newtab.html', welcome: 'welcome.html', settings: 'settings.html', history: 'history.html',
+        newtab: 'newtab.html', welcome: 'welcome.html', onboarding: 'onboarding.html', settings: 'settings.html', history: 'history.html',
         bookmarks: 'bookmarks.html', downloads: 'downloads.html', extensions: 'extensions.html',
         accounts: 'accounts.html', blocked: 'blocked.html',
         inspector: 'inspector-fallback.html',
         connecting: 'connecting.html', offline: 'offline.html',
         report: 'report.html', files: 'files.html',
-        artifact: 'artifact.html',
+        artifact: 'artifact.html', privacy: 'privacy.html', reading: 'reading.html',
       };
       const file = map[page] || 'newtab.html';
       return serveInternalPage(path.join(__dirname, '../renderer/pages', file));
@@ -759,6 +859,45 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   // JS location changes — is covered, in every tab and account.
   // Main-frame only: a blocked page's own subresources are not filtered.
   const guardedSessions = new Set();
+  const mainFrameResponses = require('./main-frame-responses').createMainFrameResponses();
+  const firstNoDocument = require('./first-no-document').createFirstNoDocument(mainFrameResponses);
+  const autoplayPreloads = new Map();
+  let autoplayPolicy = autoplay.compileAutoplay(S.settings);
+  function setAutoplayPreload(sess) {
+    const registration = autoplayPreloads.get(sess);
+    if (autoplayPolicy.needed && !registration) {
+      autoplayPreloads.set(sess, sess.registerPreloadScript({
+        type: 'frame', filePath: path.join(__dirname, 'autoplay-preload.js'),
+      }));
+    } else if (!autoplayPolicy.needed && registration) {
+      sess.unregisterPreloadScript(registration);
+      autoplayPreloads.delete(sess);
+    }
+  }
+  function syncAutoplayPolicy() {
+    autoplayPolicy = autoplay.compileAutoplay(S.settings);
+    for (const sess of guardedSessions) setAutoplayPreload(sess);
+  }
+  // The opted-in preload asks once at document start, before site scripts.
+  // Only the committed top frame's own URL may select its playback rule;
+  // no caller-supplied origin, file IO, preference data or page API.
+  ipcMain.on('dex:autoplay-document-policy', e => {
+    const frame = frameOf(e);
+    // Setting returnValue sends the reply immediately. Compute before assigning;
+    // a later assignment can't replace the fallback value.
+    e.returnValue = Boolean(frame &&
+      autoplayPreloads.has(e.sender.session) && autoplayPolicy.holds(frame.url));
+  });
+  const readerPages = new Map();
+  const accountReaderAppearance = new Map();
+  function readerAppearanceFor(accountId) {
+    if (!accountReaderAppearance.has(accountId)) {
+      accountReaderAppearance.set(accountId, readerStyle.readerAppearance(profile.loadAccountReaderAppearance(accountId)));
+    }
+    return accountReaderAppearance.get(accountId);
+  }
+  let readerScript;
+  let blockedTrackers = 0;
   function blockedUrl(intended, info) {
     const q = new URLSearchParams({
       url: String(intended || '').slice(0, 2048),
@@ -774,15 +913,33 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   function installBlockGuard(sess) {
     if (!sess || guardedSessions.has(sess)) return;
     guardedSessions.add(sess);
+    try { setAutoplayPreload(sess); }
+    catch (err) { console.warn('[dexerion] could not install autoplay preference:', err.message); }
     try {
       sess.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
         try {
-          if (details.resourceType && details.resourceType !== 'mainFrame') return cb({});
-          if (!pomoBlocked(details.url)) return cb({});
-          return cb({ redirectURL: blockedUrl(details.url, pomodoro.blockInfo(details.url)) });
+          if (details.resourceType === 'mainFrame') {
+            const wc = details.webContents || (details.webContentsId && electronWebContents.fromId(details.webContentsId));
+            if (wc) advanceTabIdentifier(wc, 'request', details.url, details);
+            if (pomoBlocked(details.url)) return cb({ redirectURL: blockedUrl(details.url, pomodoro.blockInfo(details.url)) });
+            const upgrade = S.settings.httpsOnly && parity.httpsUpgrade(details.url, S.settings.httpsExceptions);
+            if (upgrade) return cb(details.method && !['GET', 'HEAD'].includes(details.method)
+              ? { cancel: true } : { redirectURL: upgrade });
+            if (wc) firstNoDocument.allowedRequest(wc, details);
+          } else if (S.settings.trackingMode !== 'off') {
+            const pageUrl = details.frame?.top?.url || details.webContents?.getURL() || details.initiatorOrigin || details.referrer;
+            if (parity.trackingDecision({ ...details, pageUrl }, S.settings)) {
+              blockedTrackers++;
+              return cb({ cancel: true });
+            }
+          }
+          return cb({});
         } catch (err) { /* fall through to allow, never wedge navigation */ }
         cb({});
       });
+      // This normal session already uses Electron's native request policy.
+      // A response observer must never change which sessions use that routing.
+      mainFrameResponses.enable(sess);
     } catch (e) { console.warn('[dexerion] block guard failed to install:', e.message); }
   }
   // Re-check every open tab after a timer transition: block newly disallowed
@@ -820,6 +977,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     return tpl.replace('%s', encodeURIComponent(t));
   }
 
+  // Private browsing does not register with the normal windows or profile.
+  // Delay loading the implementation and allocating a session until requested.
+  let privateWindows;
+  function newPrivateWindow() {
+    if (!privateWindows) {
+      privateWindows = require('./private-window').createPrivateWindows(() => ({
+        ...appearancePatch(S.settings), searchEngine: S.settings.searchEngine,
+      }));
+    }
+    return privateWindows.open();
+  }
+
   // ---------- windows (each window belongs to one account) ----------
   function newWindow(urls, accountId, saved, opts = {}) {
     const id = ++winSeq;
@@ -831,6 +1000,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       ...(Number.isFinite(opts.x) ? { x: Math.round(opts.x) } : {}),
       ...(Number.isFinite(opts.y) ? { y: Math.round(opts.y) } : {}),
       title: BRAND.name,
+      ...(customWindowFrame ? { titleBarStyle: 'hidden', titleBarOverlay: captionStyle(mode) } : {}),
       autoHideMenuBar: true,
       icon: APP_ICON,
       backgroundColor: mode === 'light' ? '#f6f6f4' : '#0a0a0c',
@@ -856,27 +1026,58 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         return Object.keys(query).length ? { query } : undefined;
       })(),
     );
-    const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, searchOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, searchPageHidden: false };
+    const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, searchOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, commandPaletteOpen: false, optionsMenu: null, previewMode: opts.skin ? mode : null };
+    const workspaceRestore = workspaceTabs.readWorkspaces(saved);
+    state.workspaces = workspaceRestore.workspaces;
+    state.split = null; // Presentation-only; never persisted or restored.
+    state.activeWorkspace = workspaceRestore.activeWorkspace;
     windows.set(id, state);
     win.on('resize', () => layoutSoon(id));
     // A fullscreen transition resizes the window: re-layout so the tab view
     // tracks the new content area. Also heals the reverse case — the OS window
     // left fullscreen on its own while the html-fullscreen flag was still set.
-    win.on('enter-full-screen', () => layoutSoon(id));
-    win.on('leave-full-screen', () => layoutSoon(id));
+    // Native Windows fullscreen may not send an overlay geometry update.
+    const notifyWindowFullscreen = (on = win.isFullScreen()) => {
+      if (customWindowFrame && !win.webContents.isDestroyed()) {
+        win.webContents.send('dex:window-fullscreen', on);
+      }
+    };
+    const onWindowFullscreen = on => {
+      // Electron 44 emits this event before updating isFullScreen() on Windows.
+      notifyWindowFullscreen(on);
+      closeOptionsMenu(state);
+      closeSuggest(id);
+      layoutSoon(id);
+    };
+    win.on('enter-full-screen', () => onWindowFullscreen(true));
+    win.on('leave-full-screen', () => onWindowFullscreen(false));
     win.on('focus', () => {
       lastAudioWin = id;
       markInteraction();
     });
-    win.on('blur', () => markWindowEvent());
-    win.on('minimize', () => { markWindowEvent(); try { setWindowViewsVisible(id, false); } catch {} });
+    win.on('blur', () => {
+      markWindowEvent();
+      closeOptionsMenu(state);
+      // Windows may deliver blur and the corresponding activation together
+      // during native child view creation. Check the top-level state before
+      // closing the focused input's list, without losing real app-switch blur.
+      setImmediate(() => {
+        if (!win.isDestroyed() && !win.isFocused()) closeSuggest(id);
+      });
+    });
+    win.on('minimize', () => { clearTabIdentifier(state.tabs.get(state.active)?.view?.webContents); clearCredentialChoice(state); closeSuggest(id); closeOptionsMenu(state); markWindowEvent(); try { setWindowViewsVisible(id, false); } catch {} });
     win.on('restore', () => { markInteraction(); try { setWindowViewsVisible(id, true); } catch {} });
     win.on('show', () => { markInteraction(); try { setWindowViewsVisible(id, true); } catch {} });
     win.on('close', () => { try { persistAll(); } catch {} });
     win.on('closed', () => {
+      clearCredentialChoice(state, null, false);
+      nowPlaying.setVisible(state, false);
+      closeOptionsMenu(state);
       // Child views die with the window; drop the overlay record so a stale
       // entry can never resolve a sender to a dead window.
       clearTimeout(state.fsHealTimer);
+      closeSuggest(id);
+      disposeSuggestView(state);
       try {
         const sn = snipState.get(id);
         if (sn) { try { sn.view.webContents.close(); } catch {} snipState.delete(id); }
@@ -914,7 +1115,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       } catch {}
       windows.delete(id);
     });
+    win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+      if ((_event.isMainFrame ?? mainFrame) && !(_event.isSameDocument ?? inPlace)) nowPlaying.setVisible(state, false);
+      if (!mainFrame || inPlace) return;
+      closeOptionsMenu(state);
+      if (state.commandPaletteOpen) {
+        state.commandPaletteOpen = false;
+        layout(id);
+      }
+    });
     win.webContents.on('did-finish-load', () => {
+      notifyWindowFullscreen();
       pushState(id);
       // A shell that (re)loaded while a tab was video-fullscreen has no chrome
       // state yet: replay the flag so the chrome stays out of the video's way.
@@ -943,11 +1154,22 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       : (urls && urls.length ? urls : ['dexerion://newtab']);
     // Defer tab creation until shell is ready.
     win.webContents.once('did-finish-load', () => {
-      const activeIndex = Number.isInteger(saved && saved.activeIndex) ? saved.activeIndex : list.length - 1;
-      // Lazy restore: only the active tab loads now; the rest load on first
-      // click (see newTab lazy + activateTab). Preview windows load
-      // everything — their screenshots must show real pages.
-      list.forEach((u, i) => newTab(id, u, true, { lazy: !opts.preview && i !== activeIndex }));
+      const savedIndex = Number.isInteger(saved?.activeIndex) ? saved.activeIndex : list.length - 1;
+      const activeIndex = savedIndex >= 0 && savedIndex < list.length ? savedIndex : -1;
+      // Restore metadata only. A workspace that has never been opened has
+      // neither a native view nor a page renderer until a tab is selected.
+      // Preview windows still load everything for their screenshots.
+      const restored = list.map((url, i) => newTab(id, url, true, {
+        lazy: !opts.preview, restoring: true, title: savedTabs?.[i]?.title,
+        pinned: savedTabs?.[i]?.pinned === true,
+        workspaceId: state.workspaces.has(savedTabs?.[i]?.workspaceId)
+          ? savedTabs[i].workspaceId : (savedTabs ? workspaceTabs.DEFAULT_ID : state.activeWorkspace),
+      }));
+      for (const [workspace, index] of workspaceRestore.selection) {
+        const tab = state.tabs.get(restored[index]);
+        if (workspaceTabs.belongs(state, tab, workspace)) state.workspaces.get(workspace).lastTab = tab.id;
+      }
+      state.order = pinnedTabs.pinPrefix(state.order, state.tabs);
       // Restore tab groups (ids are session-local, so re-register them here
       // and re-attach members by position).
       if (saved && Array.isArray(saved.groups) && saved.groups.length) {
@@ -960,17 +1182,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
             });
           }
         }
-        state.order.forEach((tid, idx) => {
-          const sv = savedTabs[idx];
+        restored.forEach((tid, idx) => {
+          const sv = savedTabs?.[idx];
           const t = state.tabs.get(tid);
-          if (t && sv && sv.groupId && state.groups.has(sv.groupId)) t.groupId = sv.groupId;
+          if (t && !t.pinned && sv?.groupId && state.groups.has(sv.groupId)) t.groupId = sv.groupId;
         });
         sweepGroups(state);
       }
-      if (state.order.length) {
-        const activeIndex = Number.isInteger(saved && saved.activeIndex) ? saved.activeIndex : state.order.length - 1;
-        activateTab(id, state.order[Math.max(0, Math.min(activeIndex, state.order.length - 1))]);
-      }
+      ensureWorkspaceTab(state, restored[activeIndex]);
       // Ready for work — callers may add tabs of their own now. The daily
       // welcome rides this hook: tabs only exist after the shell loads, so
       // opening it from startup() would race the freshly planted newtab.
@@ -1168,6 +1387,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     const kind = classifyWindowOpen(d);
     if (!st) return { action: 'deny' };
     if (kind === 'ignore') return { action: 'deny' };
+    // The browser's top-level committed opener identifies this rule (even
+    // when the open originates in an embedded frame). The target/referrer
+    // is not a permission, and private/preview sessions do not inherit it.
+    if (kind === 'popup' || kind === 'popup-hidden') {
+      const session = st.accountId === 'default' ? ses : accountSessions.get(st.accountId);
+      try {
+        if (!st.preview && !st.private && getAccountMeta(st.accountId) && opener && !opener.isDestroyed() &&
+            opener.session === session && blocksSeparatePopup(popupBlocksFor(st.accountId), kind, opener.mainFrame?.url)) {
+          return { action: 'deny' };
+        }
+      } catch { /* spent opener or unavailable account data: keep the prior default */ }
+    }
     if (kind === 'tab-background') {
       try { newTab(winId, (details && details.url) || 'dexerion://newtab', true); } catch {}
       return { action: 'deny' };
@@ -1350,34 +1581,54 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     try { pop.loadURL(target).catch(() => {}); } catch {}
     return pop;
   }
+  function loadExplicitTabAddress(st, tab, target) {
+    const wc = tab.view.webContents;
+    const attempt = !st.preview && !st.private ? firstNoDocument.begin(wc, target) : null;
+    let load;
+    try { load = wc.loadURL(target); }
+    catch { firstNoDocument.finish(wc, attempt, false); return; }
+    void load.then(
+      () => firstNoDocument.finish(wc, attempt, false),
+      () => {
+        const retry = firstNoDocument.finish(wc, attempt, true);
+        if (!retry || st.win.isDestroyed() || st.tabs.get(tab.id) !== tab || tab.view?.webContents !== wc || tab.failure) return;
+        // This is a server response with no document, not a network failure.
+        // After settling, expose only the notice; don't persist the retry target.
+        tabPatch(st.id, tab.id, { url: '', failure: { kind: 'no-document', target: retry }, loading: false, stalledNavigation: false });
+      },
+    );
+  }
   function newTab(winId, url, background, opts = {}) {
     const st = windows.get(winId); if (!st) return null;
     const tabId = 't' + (++tabSeq);
-    const view = createTabView(winId, tabId);
-    const wc = view.webContents;
     const target = resolveInput(url || 'dexerion://newtab');
-    // Lazy restore: the view exists (layout/tabs work) but nothing loads
-    // until the tab is activated — cold start costs one page, not N.
     const lazy = Boolean(opts.lazy);
-    st.tabs.set(tabId, { id: tabId, view, url: target, title: lazy ? target : 'New Tab', loading: !lazy, groupId: null, lazy, pendingUrl: lazy ? target : null, sleeping: false, lastActive: Date.now() });
+    const view = lazy ? null : createTabView(winId, tabId);
+    const workspaceId = st.workspaces.has(opts.workspaceId) ? opts.workspaceId : st.activeWorkspace;
+    st.tabs.set(tabId, {
+      id: tabId, view, url: target, title: typeof opts.title === 'string' && opts.title ? opts.title : (lazy ? target : 'New Tab'),
+      loading: !lazy, groupId: null, pinned: Boolean(opts.pinned), workspaceId,
+      lazy, pendingUrl: lazy ? target : null, sleeping: false, lastActive: Date.now(),
+    });
     st.order.push(tabId);
-    if (background) {
-      // A background tab must never composite: keep the view out of the window
-      // and mark it hidden so Chromium throttles rAF/timers exactly like a
-      // hidden tab. activateTab() re-attaches and shows it on selection.
-      try { view.setVisible(false); } catch {}
-    } else {
-      st.win.contentView.addChildView(view);
+    if (view) {
+      view.setVisible(false);
+      if (opts.explicitAddress) loadExplicitTabAddress(st, st.tabs.get(tabId), target);
+      else view.webContents.loadURL(target).catch(() => {});
     }
-    if (!lazy) wc.loadURL(target).catch(() => {});
+    if (opts.restoring) return tabId;
     if (!background) activateTab(winId, tabId);
-    layout(winId);
-    pushState(winId);
+    else {
+      layout(winId);
+      pushState(winId);
+      nowPlaying.sync(st);
+    }
     return tabId;
   }
 
   function activateTab(winId, tabId) {
-    const st = windows.get(winId); if (!st || !st.tabs.has(tabId)) return;
+    const st = windows.get(winId); if (!st || !workspaceTabs.belongs(st, st.tabs.get(tabId))) return;
+    if (st.split && !st.split.includes(tabId)) clearSplit(st, tabId);
     // Switching away from the video-fullscreen tab drops fullscreen first (like
     // Chrome): the outgoing tab's element exits and the window/chrome restore
     // before the next tab takes the view slot.
@@ -1388,28 +1639,25 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       }
       exitHtmlFullscreen(winId);
     }
+    if (st.active !== tabId) {
+      clearTabCredentials(st, st.tabs.get(st.active)?.view?.webContents);
+      closeSuggest(winId);
+      closeOptionsMenu(st);
+      try { st.tabs.get(st.active)?.view?.webContents.stopFindInPage('clearSelection'); } catch {}
+    }
     const cur = st.tabs.get(tabId);
     let needLoad = false;
     if (cur) {
       cur.lastActive = Date.now();
       // Waking a slept tab recreates its view; it still needs its page loaded.
-      if (!cur.view) { wakeTab(winId, tabId); needLoad = true; }
+      if (!cur.view) { wakeTab(winId, tabId, false); needLoad = true; }
     }
     for (const [id, t] of st.tabs) {
-      if (id === tabId) {
-        st.win.contentView.addChildView(t.view);
-        // WebContentsViews start life visibility-hidden: without an explicit
-        // setVisible(true) the active tab's document reports visibilityState
-        // "hidden" even in a focused, on-screen window. Cloudflare Turnstile
-        // and managed challenges refuse to complete on hidden documents and
-        // fail with "Verification failed".
-        try { t.view.setVisible(true); } catch {}
-      } else {
-        try { st.win.contentView.removeChildView(t.view); } catch {}
-        try { t.view.setVisible(false); } catch {}
-      }
+      if (id !== tabId && !st.split?.includes(id) && t.view) detachView(winId, t.view);
     }
     st.active = tabId;
+    st.workspaces.get(st.activeWorkspace).lastTab = tabId;
+    layout(winId);
     // First activation of a lazily restored tab actually loads it.
     if (cur && cur.lazy) {
       cur.lazy = false;
@@ -1418,25 +1666,28 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       delete cur.pendingUrl;
       cur.loading = true;
       try { cur.view.webContents.loadURL(u).catch(() => {}); } catch {}
-    } else if (cur && needLoad && cur.view) {
+    } else if (cur && needLoad && cur.view && !cur.failure) {
       cur.loading = true;
       try { cur.view.webContents.loadURL(cur.url).catch(() => {}); } catch {}
     }
-    layout(winId);
+    nowPlaying.sync(st);
     pushState(winId);
   }
 
   // Recreate a slept tab's view (no navigation yet — callers load after).
-  function wakeTab(winId, tabId) {
+  function wakeTab(winId, tabId, notify = true) {
     const st = windows.get(winId);
     const t = st && st.tabs.get(tabId);
-    if (!t || t.view) return t;
+    if (!t || t.view || !workspaceTabs.belongs(st, t)) return t;
     const view = createTabView(winId, tabId);
     t.view = view;
     t.sleeping = false;
-    try { st.win.contentView.addChildView(view); } catch {}
-    layout(winId);
-    pushState(winId);
+    view.setVisible(false);
+    if (notify) {
+      layout(winId);
+      pushState(winId);
+      nowPlaying.sync(st);
+    }
     return t;
   }
 
@@ -1445,7 +1696,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   function sleepTabNow(st, t) {
     // Never tear down the video-fullscreen tab: its page state (element
     // fullscreen) dies with the view and the window would lose its exit path.
-    if (st.htmlFullscreen && st.htmlFullscreenTab === t.id) return;
+    if ((st.htmlFullscreen && st.htmlFullscreenTab === t.id) || st.split?.includes(t.id)) return;
     try { st.win.contentView.removeChildView(t.view); } catch {}
     try { t.view.webContents.close(); } catch {}
     t.view = null;
@@ -1462,7 +1713,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         let audible = false;
         try { audible = Boolean(t.view && t.view.webContents.isCurrentlyAudible()); } catch {}
         const decision = shouldSleepTab({
-          active: id === st.active,
+          active: isPresented(st, id),
           loading: Boolean(t.loading),
           lazy: Boolean(t.lazy),
           sleeping: Boolean(t.sleeping),
@@ -1544,7 +1795,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         out.push({
           winId: st.id, tabId: id, url: t.url, pid,
           memMB: pid ? (snap.pidMB.get(pid) || 0) : 0,
-          active: id === st.active, loading: Boolean(t.loading), lazy: Boolean(t.lazy),
+          active: isPresented(st, id), loading: Boolean(t.loading), lazy: Boolean(t.lazy),
           sleeping: Boolean(t.sleeping), hasView: Boolean(t.view), audible,
           lastActive: t.lastActive || 0,
         });
@@ -1619,6 +1870,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
 
   function closeTab(winId, tabId) {
     const st = windows.get(winId); if (!st || !st.tabs.has(tabId)) return;
+    const otherPane = splitPeer(st, tabId);
+    let focusOther = false;
+    if (otherPane && st.active === tabId) {
+      try { focusOther = st.tabs.get(tabId)?.view?.webContents.isFocused(); } catch {}
+    }
+    if (otherPane) clearSplit(st, otherPane);
+    if (otherPane || st.active === tabId) closeOptionsMenu(st);
     // Closing the video-fullscreen tab must restore the window first: the
     // leave event dies with the webContents below, and without this the
     // window would stay borderless with no taskbar.
@@ -1627,7 +1885,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // The inspected target is going away, so the panel goes with it.
     if (st.inspector && st.inspector.open && st.inspector.tabId === tabId) closeInspector(winId);
     const t = st.tabs.get(tabId);
-    pushClosed(winId, { url: t.url, title: t.title });
+    if (!isOnboardingUrl(t.url)) pushClosed(winId, { url: restorableTabUrl(t.url, st.accountId), title: t.title });
     clearNet(t);   // stop any offline wait this tab was running
     try {
       if (t.view) {
@@ -1638,19 +1896,29 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     st.tabs.delete(tabId);
     st.order = st.order.filter(x => x !== tabId);
     sweepGroups(st); // drop groups left with no members
-    if (st.active === tabId) st.active = st.order[st.order.length - 1] || null;
-    if (st.active) activateTab(winId, st.active);
-    if (st.order.length === 0) newTab(winId, 'dexerion://newtab', false);
-    else pushState(winId);
+    if (st.active === tabId) {
+      const visible = workspaceTabs.visibleIds(st);
+      ensureWorkspaceTab(st, otherPane || (visible.includes(t.onboardingReturnId) ? t.onboardingReturnId : visible.at(-1)));
+      if (focusOther) focusSplitPage(st);
+    } else {
+      if (otherPane) layout(winId);
+      pushState(winId);
+    }
+    nowPlaying.sync(st);
     persistSoon();
   }
 
   function duplicateTab(winId, tabId) {
     const st = windows.get(winId); const t = st && st.tabs.get(tabId);
-    if (!t) return;
+    if (!t || !workspaceTabs.belongs(st, t)) return;
     const nid = newTab(winId, t.url, false);
     const nt = nid && st.tabs.get(nid);
-    if (nt && t.groupId && st.groups.has(t.groupId)) nt.groupId = t.groupId;
+    if (nt && t.groupId && st.groups.has(t.groupId)) {
+      nt.groupId = t.groupId;
+      settleInGroup(st, nid, t.groupId);
+      pushState(st.id);
+      persistSoon();
+    }
   }
 
   function reopenClosed(winId) {
@@ -1661,6 +1929,71 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     saveAcc(st.accountId);
     if (last) newTab(st.id, last.url, false);
     return last || null;
+  }
+
+  function splitPeer(st, id) {
+    return st?.split?.includes(id) ? st.split.find(other => other !== id) : null;
+  }
+
+  function clearSplit(st, keep = st.active) {
+    if (!st.split) return false;
+    const previous = st.split;
+    st.split = null;
+    for (const id of previous) {
+      const view = st.tabs.get(id)?.view;
+      if (id !== keep && view) detachView(st.id, view);
+    }
+    return true;
+  }
+
+  function splitSurfaceAvailable(st) {
+    return !st.preview && !st.htmlFullscreen && !st.searchOpen && !st.inspector?.open
+      && !snipState.has(st.id) && !reportOverlayState.has(st.id) && !siteOverlayState.has(st.id);
+  }
+
+  function splitCandidate(st, id) {
+    return id !== st.active && workspaceTabs.belongs(st, st.tabs.get(id))
+      && splitView.readyToSplit(st.tabs.get(id)) && splitView.readyToSplit(st.tabs.get(st.active));
+  }
+
+  function startSplit(st, id) {
+    if (st.split || !splitSurfaceAvailable(st) || st.commandPaletteOpen || !splitCandidate(st, id)
+        || !splitView.splitRects(reportOverlayBounds(st))) return false;
+    closeSuggest(st.id);
+    closeOptionsMenu(st);
+    st.split = [st.active, id];
+    layout(st.id);
+    pushState(st.id);
+    return Boolean(st.split);
+  }
+
+  function focusSplitPage(st) {
+    try { if (st.win.isVisible() && !st.win.isMinimized() && !st.commandPaletteOpen) st.tabs.get(st.active)?.view?.webContents.focus(); } catch {}
+  }
+
+  function selectSplitPane(st, id) {
+    if (!st?.split?.includes(id) || st.active === id || st.syncingSplitViews || st.commandPaletteOpen
+        || st.win.isDestroyed() || !st.win.isVisible() || st.win.isMinimized()) return;
+    const view = st.tabs.get(id)?.view;
+    if (view?.getVisible()) activateTab(st.id, id);
+  }
+
+  function brokenSplitPane(st, id) {
+    const peer = splitPeer(st, id);
+    if (!peer) return;
+    const changeFocus = st.active === id;
+    clearSplit(st, peer);
+    if (changeFocus) activateTab(st.id, peer);
+    else { layout(st.id); pushState(st.id); }
+  }
+
+  // Use the existing native view surface. Never add a browser renderer or
+  // reparent a tab just to draw a corner.
+  const pageCornerRadii = new WeakMap();
+  function updatePageCornerRadius(view, radius) {
+    if ((pageCornerRadii.get(view) || 0) === radius || typeof view.setBorderRadius !== 'function') return;
+    view.setBorderRadius(radius);
+    pageCornerRadii.set(view, radius);
   }
 
   function layout(winId) {
@@ -1683,42 +2016,27 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         width: Math.max(0, b.width - rail - (fs ? 0 : (st.aiOpen ? aiSidebarWidth(st, b.width) : 0))),
         height: Math.max(0, b.height - top),
       });
+      const pair = st.split;
+      const panes = pair && splitSurfaceAvailable(st) ? splitView.splitRects(page) : null;
+      const endedSplit = pair && !panes && clearSplit(st);
+      const radius = !fs && !ins && (st.skin || uiSkin()) === 'dexerion' ? 10 : 0;
       // A slept tab has no view (and a destroyed one throws): skip it per-tab so
       // one dead entry can never abort positioning for the tabs after it.
       for (const [id, t] of st.tabs) {
         if (!t || !t.view) continue;
         try {
-          if (id === st.active) {
-            t.view.setBounds(page);
+          const pane = panes && panes[pair.indexOf(id)];
+          const bounds = pane || (id === st.active ? page : null);
+          if (bounds) {
+            t.view.setBounds(bounds);
+            updatePageCornerRadius(t.view, radius);
           } else t.view.setBounds({ x: 0, y: top, width: 0, height: 0 });
         } catch {}
       }
-      // B1 consistency: while the fullscreen search surface owns the window,
-      // the covered page view is parked at 0x0 but still produces frames
-      // (setVisible-only does not stop rAF on an attached view). The proven
-      // off-switch is detach+hidden - the exact state the background-tab fix
-      // uses. Closing the surface re-attaches. The tracked flag is per
-      // WINDOW; the attached check re-detaches whatever activateTab re-ran
-      // while the surface was open. A minimized window never re-attaches
-      // here (setWindowViewsVisible(true) owns the restore attach once the
-      // surface is closed, since st.searchOpen is then false).
-      try {
-        const act = st.tabs.get(st.active);
-        if (act && act.view && !act.view.webContents.isDestroyed()) {
-          const searchLev = Number(BUDGETS.searchPageDetach) !== 0 && process.env.DEX_SEARCH_DETACH !== 'off';
-          if (searchLev && st.searchOpen) {
-            let attached = true;
-            try { attached = st.win.contentView.getChildViews().includes(act.view); } catch {}
-            if (attached) detachView(winId, act.view);
-            st.searchPageHidden = true;
-          } else if (searchLev && st.searchPageHidden) {
-            let minimized = true;
-            try { minimized = st.win.isMinimized(); } catch {}
-            if (!minimized) attachView(winId, act.view);
-            st.searchPageHidden = false;
-          }
-        }
-      } catch {}
+      const visible = st.win.isVisible() && !st.win.isMinimized();
+      // The fullscreen AI surface and the command palette are the only chrome
+      // that intentionally cover the whole page. The ⋮ menu lives above it.
+      try { syncActivePage(st, visible, false); } catch {}
       if (ins && st.inspector.win && !st.inspector.win.isDestroyed()) {
         // The DevTools surface is a frameless child window pinned to the panel's
         // body; the header above it is drawn by the shell in the user's theme.
@@ -1756,6 +2074,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
           sv.view.setBounds(overlayViewBounds(st, sv));
         } catch {}
       }
+      repositionSuggest(st);
+      positionOptionsMenu(st, b);
+      if (endedSplit) pushState(winId);
     } catch {}
   }
 
@@ -1828,6 +2149,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   function enterHtmlFullscreen(winId, tabId) {
     const st = windows.get(winId); if (!st || st.win.isDestroyed()) return;
     if (st.htmlFullscreen && st.htmlFullscreenTab === tabId) return;
+    if (st.split?.includes(tabId) && st.active !== tabId) activateTab(winId, tabId);
+    clearTabIdentifier(st.tabs.get(st.active)?.view?.webContents);
+    clearCredentialChoice(st);
     if (!st.htmlFullscreen) {
       // One snapshot per fullscreen run: a window that was maximised comes
       // back maximised, a window with normal bounds comes back to them.
@@ -1836,6 +2160,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       try { if (!maximized) bounds = st.win.getNormalBounds ? st.win.getNormalBounds() : st.win.getBounds(); } catch {}
       st.fsRestore = { maximized, bounds };
     }
+    closeOptionsMenu(st);
     st.htmlFullscreen = true;
     st.htmlFullscreenTab = tabId;
     try { if (!st.win.isFullScreen()) st.win.setFullScreen(true); } catch {}
@@ -2622,21 +2947,63 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     }
   }
 
+  function retryTarget(raw, allowInternal = false) {
+    const web = parity.webUrl(raw);
+    if (web) return web.href;
+    if (!allowInternal || typeof raw !== 'string' || raw.length > 8192) return null;
+    if (raw === 'about:blank' || /^dexerion:\/\//i.test(raw)) return raw;
+    return null;
+  }
+
   function wireTabEvents(winId, tabId, wc) {
-    // The suggestion sheet is a separate always-on-top window, and pressing an
-    // item no longer steals focus from the search box (see ctxmenu.html) — so
-    // the box never blurs when the user clicks a suggestion. Conversely a
-    // click into the page below is a separate native view the renderer cannot
-    // observe, so its blur handler never fires either. Dismiss from here: any
-    // real input aimed at the page means the user has moved on.
-    wc.on('before-input-event', (ev) => {
-      if (!ev.input) return;
-      closeSuggest(winId);
+    const leaveOmnibox = () => {
+      const st = windows.get(winId);
+      if (st && st.active === tabId) st.win.webContents.send('dex:omnibox-release', tabId);
+    };
+    // A native page view is outside the shell DOM. Dismiss address-bar rows
+    // when the pointer goes into the page, without dismissing New Tab's own
+    // embedded suggestions on a click into that input (or an option).
+    function closeShellSuggestions() {
+      const request = suggestRequests.get(winId);
+      if (request && !request.tab && windows.get(winId)?.active === tabId) closeSuggest(winId);
+    }
+    wc.on('focus', () => selectSplitPane(windows.get(winId), tabId));
+    wc.on('before-mouse-event', (_ev, mouse) => {
+      if (mouse?.type === 'mouseDown') {
+        selectSplitPane(windows.get(winId), tabId);
+        leaveOmnibox();
+      }
+      if (mouse?.type === 'mouseDown' || mouse?.type === 'mouseWheel') closeShellSuggestions();
+    });
+    wc.on('before-input-event', (ev, input) => {
+      if (!input) return;
+      const st = windows.get(winId);
+      if (input.type === 'keyDown') {
+        selectSplitPane(st, tabId);
+        closeShellSuggestions();
+        if (st?.active === tabId) closeOptionsMenu(st);
+      }
+      if (st && st.active === tabId && input.type === 'keyDown' && !input.isAutoRepeat) {
+        const mod = process.platform === 'darwin' ? input.meta : input.control;
+        const key = input.key.toLowerCase();
+        const command = !input.alt && (mod
+          ? (input.shift ? ({ d: 'bookmark-all-tabs', e: 'tab-search', p: 'new-private-window', '+': 'zoom-in' })[key] : ({
+            f: 'find-page', k: 'command-palette', p: 'print', s: 'save-page',
+            '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset',
+          })[key])
+          : ({ f9: 'reader', f11: 'fullscreen' })[key]);
+        if (command) {
+          ev.preventDefault();
+          st.win.webContents.focus();
+          st.win.webContents.send('dex:menu', command);
+          return;
+        }
+      }
       // Esc must always leave video fullscreen. Chromium normally exits and
       // fires leave-html-full-screen, but if that event ever fails to arrive
       // (the Electron bug class that used to wedge a window until force-close),
       // verify shortly after and force the exit from here.
-      if (ev.input.type === 'keyDown' && ev.input.key === 'Escape') {
+      if (input.type === 'keyDown' && input.key === 'Escape') {
         const st = windows.get(winId);
         if (st && st.htmlFullscreen && st.htmlFullscreenTab === tabId) {
           setTimeout(() => {
@@ -2647,6 +3014,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
           }, 350);
         }
       }
+    });
+    wc.on('found-in-page', (_event, result) => {
+      const st = windows.get(winId);
+      if (st && st.active === tabId) st.win.webContents.send('dex:find-result', { ...result, tabId });
     });
     // Video fullscreen in this tab: the transitions below own the window
     // (tabs run with disableHtmlFullscreenWindowResize, so Electron's built-in
@@ -2660,55 +3031,162 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         try { exitHtmlFullscreen(winId); } catch {}
       }
     });
-    // Safety net: no load may spin the UI indicator forever (failed /
-    // stalled loads that never emit did-stop-loading).
-    let loadTimer = null;
-    const armWatchdog = () => {
-      clearTimeout(loadTimer);
-      loadTimer = setTimeout(() => tabPatch(winId, tabId, { loading: false }), 30000);
+    // Chrome's loading signal also covers subresources after the document
+    // has committed. Keep that old spinner cap separate from the case where
+    // the user is still waiting for the first main-frame response.
+    let loadTimer = null, navigation = 0, requestedUrl, awaitingDocument = false;
+    const currentTab = () => {
+      const tab = windows.get(winId)?.tabs.get(tabId);
+      return tab?.view?.webContents === wc ? tab : null;
     };
+    const clearWatchdog = () => { clearTimeout(loadTimer); loadTimer = null; };
+    const armWatchdog = () => {
+      clearWatchdog();
+      const seen = navigation;
+      loadTimer = setTimeout(() => {
+        loadTimer = null;
+        const tab = currentTab();
+        if (!tab || wc.isDestroyed() || seen !== navigation) return;
+        if (awaitingDocument && wc.isLoadingMainFrame()) {
+          // Keep Stop available. Do not replace the previous content, issue
+          // another request, or assume a response will never arrive.
+          if (!tab.stalledNavigation) tabPatch(winId, tabId, { stalledNavigation: true, loading: true });
+        } else if (tab.loading) {
+          tabPatch(winId, tabId, { loading: false });
+        }
+      }, 30000);
+      loadTimer.unref();
+    };
+    wc.once('destroyed', () => {
+      clearWatchdog();
+      firstNoDocument.cancel(wc);
+      const st = windows.get(winId);
+      clearTabCredentials(st, wc);
+      if (st && !st.win.isDestroyed()) brokenSplitPane(st, tabId);
+    });
+    function markFailure(kind, target) {
+      const tab = currentTab();
+      if (!tab) return;
+      clearWatchdog();
+      awaitingDocument = false;
+      tabPatch(winId, tabId, { failure: { kind, target }, stalledNavigation: false, loading: false });
+      brokenSplitPane(windows.get(winId), tabId);
+    }
+    wc.on('did-start-navigation', (event, oldUrl, oldInPlace, oldMainFrame) => {
+      const url = event.url ?? oldUrl;
+      if (!(event.isMainFrame ?? oldMainFrame)) return;
+      clearCredentialChoice(windows.get(winId), wc);
+      if (event.isSameDocument ?? oldInPlace) { clearTabIdentifier(wc); return; }
+      advanceTabIdentifier(wc, 'start', url);
+      nowPlaying.forgetDocument(wc);
+      clearCredentialPrompt(windows.get(winId), wc);
+      advanceTabCredential(wc, 'start', url);
+      if (typeof url !== 'string' || /^chrome-error:/i.test(url)) { firstNoDocument.cancel(wc); return; }
+      firstNoDocument.started(wc, url);
+      navigation += 1;
+      requestedUrl = url;
+      awaitingDocument = /^https?:\/\//i.test(url);
+      const tab = currentTab();
+      if (tab && (!tab.loading || tab.failure || tab.stalledNavigation)) {
+        tabPatch(winId, tabId, { loading: true, failure: null, stalledNavigation: false });
+      }
+      nowPlaying.sync(windows.get(winId));
+      // A replacement navigation may begin while WebContents is already
+      // loading, in which case did-start-loading need not fire again.
+      armWatchdog();
+    });
+    wc.on('did-redirect-navigation', (event, url, _inPlace, mainFrame) => {
+      if (event.isMainFrame ?? mainFrame) {
+        firstNoDocument.cancel(wc); // no guessing or retrying a redirect chain
+        requestedUrl = event.url ?? url;
+        advanceTabCredential(wc, 'redirect', requestedUrl);
+        advanceTabIdentifier(wc, 'redirect', requestedUrl);
+        awaitingDocument = /^https?:\/\//i.test(requestedUrl || '');
+      }
+    });
     wc.on('did-start-loading', () => { tabPatch(winId, tabId, { loading: true }); armWatchdog(); });
-    wc.on('did-stop-loading', () => { clearTimeout(loadTimer); tabPatch(winId, tabId, { loading: false, url: wc.getURL() }); });
+    wc.on('did-stop-loading', () => {
+      const tab = currentTab();
+      if (!tab || (awaitingDocument && wc.isLoadingMainFrame())) return;
+      clearWatchdog();
+      awaitingDocument = false;
+      const patch = { loading: false, stalledNavigation: false };
+      if (!tab.failure) patch.url = wc.getURL();
+      tabPatch(winId, tabId, patch);
+    });
     wc.on('page-title-updated', (e, title) => { tabPatch(winId, tabId, { title }); });
     wc.on('page-favicon-updated', (e, favs) => {
       tabPatch(winId, tabId, { favicon: favs && favs.length ? favs[0] : undefined });
     });
-    wc.on('did-fail-load', (e, code, desc, failedUrl, isMainFrame) => {
-      clearTimeout(loadTimer);
-      tabPatch(winId, tabId, { loading: false });
-      // Safety net for the block guard: if a main-frame navigation was blocked
-      // (ERR_BLOCKED_BY_CLIENT) rather than redirected, still show the block page.
-      try {
-        if (isMainFrame && pomoBlocked(failedUrl || wc.getURL())) {
-          const target = failedUrl || wc.getURL();
-          wc.loadURL(blockedUrl(target, pomodoro.blockInfo(target))).catch(() => {});
-          return;   // the block guard owns this failure, not the network
-        }
-      } catch {}
-      // Offline handling: only when the failure really is the connection. The
-      // verdict is pure; the ambiguous cases additionally need a second signal.
-      try {
-        const target = failedUrl || wc.getURL();
-        const verdict = offlineVerdict(code, { isMainFrame, url: target, online: net.isOnline() });
-        if (verdict === 'offline') startWaiting(winId, tabId, target);
-        else if (verdict === 'maybe') {
-          connectivityOk().then((ok) => { if (!ok) startWaiting(winId, tabId, target); }).catch(() => {});
-        }
-      } catch {}
-      void code; void desc;
+    wc.on('render-process-gone', (_event, details) => {
+      firstNoDocument.cancel(wc);
+      clearTabCredentials(windows.get(winId), wc);
+      const tab = currentTab();
+      if (!tab || wc.isDestroyed() || details.reason === 'clean-exit') return;
+      // Do not infer that this was a network failure (or auto-reload a tab).
+      // Capture a safe retry address without surfacing process details.
+      const target = retryTarget(tabNet(tab)?.target || wc.getURL() || tab.url, true);
+      clearNet(tab);
+      navigation += 1;
+      const st = windows.get(winId);
+      if (st?.htmlFullscreenTab === tabId) exitHtmlFullscreen(winId);
+      markFailure('renderer', target);
+      nowPlaying.sync(st);
     });
-    wc.on('did-navigate', (e, url) => {
+    wc.on('did-fail-load', (_event, code, _description, failedUrl, isMainFrame) => {
+      // Ignore subframe failures, displaced navigations and downloads
+      // (ERR_ABORTED). None is a failed tab navigation.
+      if (isMainFrame && code !== -3) clearTabCredentials(windows.get(winId), wc);
+      if (!isMainFrame || code === -3 || !currentTab()) return;
+      const target = failedUrl || wc.getURL();
+      const safeTarget = retryTarget(target);
+      const requested = retryTarget(requestedUrl);
+      if (safeTarget && requested && safeTarget.split('#')[0] !== requested.split('#')[0]) return;
+      clearWatchdog();
+      awaitingDocument = false;
+      tabPatch(winId, tabId, { loading: false, stalledNavigation: false });
+      // Pomodoro restriction and existing connecting/offline UX take priority.
+      if (pomoBlocked(target)) {
+        wc.loadURL(blockedUrl(target, pomodoro.blockInfo(target))).catch(() => {});
+        return;
+      }
+      if (code === -20) return; // an extension deliberately blocked the page
+      const seen = navigation;
+      const fail = () => {
+        if (!safeTarget || navigation !== seen || !currentTab()) return;
+        markFailure(code <= -200 && code > -300 ? 'certificate' : 'navigation', safeTarget);
+      };
+      const verdict = offlineVerdict(code, { isMainFrame, url: target, online: net.isOnline() });
+      if (verdict === 'offline') startWaiting(winId, tabId, target);
+      else if (verdict === 'maybe') {
+        connectivityOk().then((ok) => {
+          if (navigation !== seen || !currentTab()) return;
+          if (ok) fail();
+          else startWaiting(winId, tabId, target);
+        }).catch(fail);
+      } else fail();
+    });
+    wc.on('did-navigate', (_event, url, status) => {
+      firstNoDocument.didCommit(wc);
+      advanceTabCredential(wc, 'commit', url, status);
+      advanceTabIdentifier(wc, 'commit', url, status);
+      awaitingDocument = false;
       // The user went somewhere themselves: stop waiting on the old target.
       const navSt = windows.get(winId);
       const navTab = navSt && navSt.tabs.get(tabId);
       const net = tabNet(navTab);
       if (net && net.state === 'waiting' && !/^dexerion:\/\/(connecting|offline)/i.test(url)) clearNet(navTab);
+      if (!navTab || navTab.view?.webContents !== wc || navTab.failure) return;
+      // Late success clears the notice. Give any subresources the same
+      // bounded spinner window without presenting a stalled-page notice.
+      if (navTab.stalledNavigation) armWatchdog();
       // Drop the previous page's favicon immediately so it never lingers.
-      tabPatch(winId, tabId, { url, favicon: undefined });
+      tabPatch(winId, tabId, { url, favicon: undefined, stalledNavigation: false });
       if (shouldRecord(url)) addHistory(winId, { url, title: wc.getTitle() });
       trackTopSite(winId, url);
     });
     wc.on('did-finish-load', () => {
+      if (currentTab()?.failure) return;
       const url = wc.getURL();
       tabPatch(winId, tabId, { url, title: wc.getTitle(), loading: false });
       // A real page loaded, so the connection works: the next failure gets a
@@ -2731,10 +3209,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         const st = windows.get(winId);
         if (st) st.win.webContents.send('dex:store-detected', { tabId, url });
       }
-      installCredentialHelper(winId, tabId, wc, url);
+      installGoogleDetect(wc, url);
     });
-    wc.on('did-navigate-in-page', (e, url) => {
-      installCredentialHelper(winId, tabId, wc, url || wc.getURL());
+    wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      // A fragment or SPA route changes the current address without loading
+      // a new document. An iframe's own route must never become the tab URL.
+      if (isMainFrame) {
+        clearTabIdentifier(wc);
+        clearCredentialChoice(windows.get(winId), wc);
+        tabPatch(winId, tabId, { url });
+        installGoogleDetect(wc, url || wc.getURL());
+      }
     });
     // Accent selection: re-apply per document (the sheet lives with the loaded
     // page) and per subframe, which insertCSS cannot reach.
@@ -2743,6 +3228,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       if (isMainFrame) { applySelectionAccent(wc); return; }
       try { applySelectionAccentToFrame(webFrameMain.fromId(pid, rid)); } catch {}
     });
+    wc.on('focus', leaveOmnibox);
     wc.on('context-menu', (e, params) => showContextMenu(winId, tabId, wc, params));
   }
 
@@ -2785,131 +3271,92 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     saveAcc(st ? st.accountId : 'default');
   }
 
-  // ---------- password manager ----------
-  // Credentials are stored per account, encrypted at rest with safeStorage
-  // (OS keychain) where available. Pages can only ever receive logins for
-  // their own origin — the main process enforces the match.
-  function encryptSecret(plain) {
+  // ---------- profile-scoped password manager ----------
+  function clearCredentialSubmission(wc) {
+    clearTimeout(credentialSubmissions.get(wc)?.timer);
+    credentialSubmissions.delete(wc);
+  }
+  function clearCredentialPrompt(st, wc, notify = true) {
+    if (!st) return;
+    const pending = credentialPrompts.get(st.id);
+    if (!pending || (wc && pending.wc !== wc)) return;
+    clearTimeout(pending.timer);
+    credentialPrompts.delete(st.id);
+    if (notify) {
+      try { st.win.webContents.send('dex:login-dismiss', pending.token); } catch {}
+    }
+  }
+  function clearTabIdentifier(wc) {
+    clearTimeout(credentialIdentifiers.get(wc)?.timer);
+    credentialIdentifiers.delete(wc);
+  }
+  function currentIdentifier(wc) {
+    const step = credentialIdentifiers.get(wc);
+    if (step?.expiry > Date.now()) return step;
+    if (step) clearTabIdentifier(wc);
+    return null;
+  }
+  function advanceTabIdentifier(wc, event, url, detail) {
+    const step = currentIdentifier(wc);
+    if (step && !advanceIdentifier(step, event, url, detail)) clearTabIdentifier(wc);
+  }
+  function liveCredentialRecord(k, record) {
+    const matches = profileLogins(k.profileId).filter(item => item?.origin === k.origin && item.username === record.username);
+    return matches.length === 1 && matches[0] === record;
+  }
+  function clearTabCredentials(st, wc) {
+    clearTabIdentifier(wc);
+    clearCredentialSubmission(wc);
+    clearCredentialPrompt(st, wc);
+    clearCredentialChoice(st, wc);
+  }
+  function clearCredentialChoice(st, wc, notifyFrame = true) {
+    const pending = st && credentialChoices.get(st.id);
+    if (!pending || (wc && wc !== pending.wc)) return;
+    clearTimeout(pending.timer);
+    credentialChoices.delete(st.id);
+    try { if (!st.win.isDestroyed()) st.win.webContents.send('dex:login-choice-dismiss', pending.token); } catch {}
+    if (notifyFrame) try { pending.frame.send('dex:credential-choice-close', pending.intent); } catch {}
+  }
+  function isCurrentChoice(st, pending) {
     try {
-      if (safeStorage.isEncryptionAvailable()) {
-        return { enc: true, data: safeStorage.encryptString(String(plain)).toString('base64') };
-      }
-    } catch {}
-    return { enc: false, data: Buffer.from(String(plain)).toString('base64') };
+      return Boolean(pending && pending.expiry > Date.now() && pending.profileId === st.accountId &&
+        !st.preview && !st.private && !st.htmlFullscreen && !st.win.isMinimized() && getAccountMeta(st.accountId) &&
+        st.tabs.get(st.active)?.view?.webContents === pending.wc && !pending.wc.isDestroyed() &&
+        !pending.wc.isLoadingMainFrame() && pending.wc.mainFrame === pending.frame &&
+        pending.frame.url === pending.href && credentialOrigin(pending.href) === pending.origin);
+    } catch { return false; }
   }
-  function decryptSecret(rec) {
+  function frameOf(e) {
     try {
-      if (rec && rec.enc) return safeStorage.decryptString(Buffer.from(rec.data, 'base64'));
-      if (rec) return Buffer.from(rec.data, 'base64').toString('utf8');
-    } catch {}
-    return '';
+      const frame = e.senderFrame;
+      return frame && !e.sender.isDestroyed() && frame === e.sender.mainFrame ? frame : null;
+    } catch { return null; }
   }
-  function senderOrigin(e) {
-    try { return new URL(e.sender.getURL()).origin; } catch { return ''; }
+  function credentialSender(e) {
+    const frame = frameOf(e);
+    if (!frame) return null;
+    const origin = credentialOrigin(frame.url);
+    if (!origin) return null;
+    const k = chromeSender(e);
+    if (!k.st || !k.tab || k.internal || k.shell || k.st.active !== k.tab ||
+        k.st.preview || k.st.private || !getAccountMeta(k.st.accountId)) return null;
+    return { st: k.st, frame, wc: e.sender, origin, profileId: k.st.accountId };
   }
-  function loginsFor(accountId, origin) {
-    return accData(accountId).logins
-      .filter(l => l.origin === origin)
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  function profileLogins(id) {
+    const records = accData(id).logins;
+    return Array.isArray(records) ? records : [];
   }
-  const pendingLogins = new Map(); // winId -> { origin, username, password }
-
-  const CRED_HELPER = `(function(){
-    if (window.__dexCred) return; window.__dexCred = true;
-    // Identifier-first sign-ins (Onshape, Google…): step 1 asks for the
-    // email with NO password field on the page yet. idField() finds that
-    // standalone email/username input (conservative selectors only — never
-    // generic text/search boxes) so the saved email fills on step 1, and
-    // the password fills when step 2 renders (the observer re-runs fill).
-    function idField(scope) {
-      const q = (s) => { try { return scope.querySelector(s); } catch { return null; } };
-      return q('input[type=email]') ||
-        q('input[autocomplete*=email i]') ||
-        q('input[autocomplete*=username i]') ||
-        q('input[name*=email i]:not([type=password])') ||
-        q('input[name*=user i]:not([type=password])') ||
-        q('input[name*=login i]:not([type=password])') ||
-        q('input[id*=email i]') ||
-        q('input[id*=user i]:not([type=password])') ||
-        q('input[placeholder*=email i]') ||
-        null;
+  function advanceTabCredential(wc, event, url, status) {
+    const candidate = credentialSubmissions.get(wc);
+    if (candidate && !advanceCredentialSubmission(candidate, event, url, status)) {
+      clearCredentialSubmission(wc);
     }
-    function fields() {
-      const pw = document.querySelector('input[type=password]');
-      if (pw && pw.isConnected) {
-        const form = pw.form;
-        const scope = form || document;
-        const user = idField(scope) ||
-          scope.querySelector('input[type=tel]') ||
-          scope.querySelector('input[type=text]:not([type=password])');
-        return { pw, user };
-      }
-      const u = idField(document);
-      if (u && u.isConnected) return { pw: null, user: u };
-      return null;
-    }
-    function setVal(el, v) {
-      el.focus();
-      el.value = v;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      el.blur();
-    }
-    async function fill() {
-      try {
-        const f = fields(); if (!f) return;
-        if (f.user && f.user.value && f.pw && f.pw.value) return; // nothing to do
-        const origin = location.origin;
-        const creds = await window.dexerion.invoke('dex:login-query', { origin });
-        if (!creds || !creds.length) return;
-        const c = creds[0];
-        if (f.user && !f.user.value && c.username) setVal(f.user, c.username || '');
-        if (f.pw && !f.pw.value && c.password) setVal(f.pw, c.password);
-      } catch {}
-    }
-    function watch() {
-      const f = fields(); if (!f) return;
-      const form = (f.pw && f.pw.form) || (f.user && f.user.form) || document;
-      if (form.__dexWatched) return; form.__dexWatched = true;
-      const submit = () => {
-        try {
-          const ff = fields(); if (!ff || !ff.pw || !ff.pw.value) return;
-          window.dexerion.invoke('dex:login-capture', {
-            origin: location.origin,
-            username: (ff.user && ff.user.value) || '',
-            password: ff.pw.value,
-          }).catch(() => {});
-        } catch {}
-      };
-      if (f.pw) {
-        if (f.pw.form) f.pw.form.addEventListener('submit', submit);
-        f.pw.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') submit(); });
-        const btn = (f.pw.form && f.pw.form.querySelector('[type=submit],button:not([type])')) || null;
-        if (btn) btn.addEventListener('click', () => setTimeout(submit, 300));
-        f.pw.addEventListener('focus', () => setTimeout(fill, 50));
-      }
-      // Refill when the user focuses the fields (covers flows that render
-      // or clear the form after load, e.g. Google's two-step sign-in).
-      if (f.user) f.user.addEventListener('focus', () => setTimeout(fill, 50));
-    }
-    fill();
-    watch();
-    new MutationObserver(() => { fill(); watch(); }).observe(document.documentElement, { childList: true, subtree: true });
-  })();`;
-
-  function installCredentialHelper(winId, tabId, wc, url) {
-    try {
-      if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) return;
-      if (wc.isDestroyed()) return;
-      wc.executeJavaScript(CRED_HELPER).catch(() => {});
-      installGoogleDetect(wc, url);
-    } catch {}
   }
 
   // ---------- downloads ----------
   function isDownloadsTab(tab) {
-    try { return Boolean(tab && (tab.view.webContents.getURL() || '').startsWith('dexerion://downloads')); }
-    catch { return false; }
+    return Boolean(tab && (tab.url || '').startsWith('dexerion://downloads'));
   }
 
   function notifyDownloads() {
@@ -2918,7 +3365,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       st.win.webContents.send('dex:downloads-updated');
       for (const tabId of st.order) {
         const t = st.tabs.get(tabId);
-        if (!isDownloadsTab(t)) continue;
+        if (!t?.view || !isDownloadsTab(t)) continue;
         t.view.webContents.send('dex:downloads-updated');
       }
     }
@@ -2940,7 +3387,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     }
     if (!st) st = focusedState();
     if (!st) return;
-    const existing = st.order.find(tabId => isDownloadsTab(st.tabs.get(tabId)));
+    const existing = workspaceTabs.visibleIds(st).find(tabId => isDownloadsTab(st.tabs.get(tabId)));
     if (existing) activateTab(st.id, existing);
     else newTab(st.id, 'dexerion://downloads', false);
     try { st.win.focus(); } catch {}
@@ -2981,36 +3428,30 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       if (!dir) continue;
       try {
         fs.mkdirSync(dir, { recursive: true });
-        if (fs.statSync(dir).isDirectory()) return dir;
+        const usable = downloadRouting.nativeDirectory(path.resolve(dir));
+        if (usable) return usable;
       } catch {}
     }
     return configured || os.homedir();
   }
 
-  function uniqueSavePath(dir, fileName) {
-    // Chrome-style uniquification: never hand two downloads the same path.
-    // Re-saving a common name used to overwrite / interrupt the transfer.
-    let base = path.basename(String(fileName || '').trim() || 'download');
-    base = base.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').slice(0, 180) || 'download';
-    const ext = path.extname(base);
-    const stem = path.basename(base, ext) || 'download';
-    const taken = new Set(
-      S.downloads.filter(d => d && d.active && d.path).map(d => d.path)
-    );
-    let candidate = path.join(dir, base);
-    let n = 0;
-    while ((fs.existsSync(candidate) || taken.has(candidate)) && n < 1000) {
-      n += 1;
-      candidate = path.join(dir, `${stem} (${n})${ext}`);
+  function downloadRuleFor(accountId) {
+    if (!getAccountMeta(accountId)) return null;
+    if (!accountDownloadRules.has(accountId)) {
+      accountDownloadRules.set(accountId, downloadRouting.storedRule(profile.loadAccountDownloadRule(accountId)));
     }
-    return candidate;
+    return accountDownloadRules.get(accountId);
   }
 
-  function setupDownloadHandling(targetSes) {
+  function setupDownloadHandling(targetSes, accountId = 'default') {
     const s = targetSes || ses;
     s.on('will-download', (e, item, initiatingWebContents) => {
-      const dir = resolveDownloadDir();
-      const savePath = uniqueSavePath(dir, item.getFilename());
+      const name = downloadRouting.safeDownloadName(item.getFilename());
+      const routed = downloadRouting.routedDirectory(downloadRuleFor(accountId), name);
+      const running = S.downloads.filter(d => d && d.path && downloadItems.has(d.id)).map(d => d.path);
+      const savePath = (routed && downloadRouting.uniqueSavePath(routed, name, running))
+        || downloadRouting.uniqueSavePath(resolveDownloadDir(), name, running);
+      if (!savePath) { e.preventDefault(); return; }
       const fileName = path.basename(savePath);
       item.setSavePath(savePath);
       const rec = {
@@ -3088,25 +3529,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (!w) return false;
     // ctxWindows holds the context-menu BrowserWindows themselves.
     for (const cw of ctxWindows) if (cw === w) return true;
-    // sugPopups is keyed by the Dexerion window id; its record carries the
-    // popup window that reports the pick.
-    for (const rec of sugPopups.values()) if (rec && rec.win === w) return true;
     return false;
   }
   ipcMain.handle('dex:ctx-result', (e, { id, index }) => {
     if (!ctxSender(e)) return 0;
     const r = ctxResolvers.get(id);
     if (r) { r(index); return 0; }
-    // Click inside a suggest sheet.
-    for (const [wid, rec] of sugPopups) {
-      if (rec.id === id) {
-        const st = windows.get(wid);
-        const item = rec.items[index];
-        closeSuggest(wid);
-        if (st && item && index >= 0) navigateSuggestItem(st, item);
-        return 0;
-      }
-    }
     return 0;
   });
   ipcMain.handle('dex:ctx-dismiss', (e) => {
@@ -3135,13 +3563,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   function closeAllCtx() {
     for (const w of [...ctxWindows]) { try { w.destroy(); } catch {} }
     ctxWindows.clear();
-    for (const wid of [...sugPopups.keys()]) closeSuggest(wid);
-  }
-  function closeSuggest(winId) {
-    const rec = sugPopups.get(winId);
-    if (!rec) return;
-    sugPopups.delete(winId);
-    try { rec.win.destroy(); } catch {}
+    for (const wid of suggestRequests.keys()) closeSuggest(wid);
   }
   function popupMenu(items, pt, opts = {}) {
     closeAllCtx();
@@ -3155,14 +3577,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       // Chrome: the panel's own 5px padding + 1px borders (box-sizing is
       // border-box). Rows are 36px (see ctxmenu.html).
       let h = 12;
-      for (const it of items) h += it.separator ? 9 : SUG_ROW_H;
+      for (const it of items) h += it.separator ? 9 : 36;
       h = Math.min(h, (opts.maxHeight || 408) + 12);
       const area = screen.getDisplayNearestPoint({ x: pt.x, y: pt.y }).workArea;
       const x = Math.max(area.x, Math.min(pt.x, area.x + area.width - width - 8));
       const y = Math.max(area.y, Math.min(pt.y, area.y + area.height - h - 8));
       const win = new BrowserWindow({
         width, height: h, x, y: Math.round(y), frame: false, transparent: false,
-        // Opaque on purpose (same reason as openSuggestWin): this compositor
+        // Opaque on purpose: this compositor
         // leaves a transparent window's raw surface visible as white, which
         // showed as ugly borders around the rounded panel. The sheet panel
         // below fills the window edge-to-edge in the theme color.
@@ -3267,20 +3689,30 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (!st) return null;
     const A = accData(st.accountId);
     const active = st.active;
+    const visible = workspaceTabs.visibleIds(st);
+    const groupIds = new Set(visible.map(id => st.tabs.get(id)?.groupId).filter(Boolean));
     return {
-      winId, active,
+      winId, active, activeWorkspace: st.activeWorkspace, split: st.split ? [...st.split] : null,
+      workspaces: [...st.workspaces.values()].map(({ id, name }) => ({ id, name })),
       memNotice: st.memNotice ? { ...st.memNotice } : null,
+      navigationWaiting: Boolean(st.tabs.get(active)?.stalledNavigation),
+      tabFailure: (() => {
+        const failure = st.tabs.get(active)?.failure;
+        // Never expose the failed URL, request body, or Chromium's detail to
+        // the chrome panel. The retry address stays with the tab in main.
+        return failure ? { kind: failure.kind, canRetry: Boolean(failure.target) } : null;
+      })(),
       account: accountPublic(st.accountId),
       accounts: listAccounts().map(a => accountPublic(a.id)),
       defaultAccountId: S.defaultAccountId || 'default',
-      tabs: st.order.map(id => {
+      tabs: visible.map(id => {
         const t = st.tabs.get(id);
         const wc = t.view && t.view.webContents;
         let canBack = false, canForward = false;
         try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
-        return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, sleeping: Boolean(t.sleeping) };
+        return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping) };
       }),
-      groups: [...st.groups.values()],
+      groups: [...st.groups.values()].filter(group => groupIds.has(group.id)),
       bookmarks: A.bookmarks,
       bookmarksBar: S.settings.showBookmarksBar,
       ui: {
@@ -3341,16 +3773,27 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   const pendingRows = new Map(); // winId -> row of a window closed within the grace
   let lastRowWids = [];          // winId order of the rows written last (row order = window order)
   let shrinkTimer = null;
+  function restorableTabUrl(url, accountId) {
+    const match = /^dexerion:\/\/reader\/([^/?#]+)/.exec(String(url));
+    if (!match) return url;
+    const article = readerPages.get(match[1]);
+    return article?.accountId === accountId ? article.source : 'dexerion://newtab';
+  }
   function snapshotRow(st) {
-    // The daily welcome is disposable: it never comes back as a restored tab.
+    // Startup-only pages are not part of the browsing session.
     const keep = st.order.filter(id => {
       const t = st.tabs.get(id);
-      return t && !/^dexerion:\/\/welcome/i.test(String(t.url || ''));
+      return t && !isOnboardingUrl(t.url) && !/^dexerion:\/\/welcome/i.test(String(t.url || ''));
     });
     return {
       accountId: st.accountId,
-      activeIndex: Math.max(0, keep.indexOf(st.active)),
-      tabs: keep.map(id => { const t = st.tabs.get(id); return { url: t.url, title: t.title, groupId: t.groupId || null }; }),
+      activeIndex: keep.indexOf(st.active),
+      activeWorkspace: st.activeWorkspace,
+      workspaces: [...st.workspaces.values()].map(({ id, name, lastTab }) => ({ id, name, activeIndex: keep.indexOf(lastTab) })),
+      tabs: keep.map(id => {
+        const t = st.tabs.get(id);
+        return { url: restorableTabUrl(t.url, st.accountId), title: t.title, groupId: t.groupId || null, workspaceId: t.workspaceId, ...(t.pinned ? { pinned: true } : {}) };
+      }),
       groups: [...st.groups.values()],
     };
   }
@@ -3404,9 +3847,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // The welcome goes to the FIRST window and only once its shell is up —
     // by then the restored tabs exist, so "a lone newtab becomes the welcome"
     // sees the real tab list instead of racing the deferred creation.
-    const welcome = () => { if (!opts.noWelcome) maybeOpenWelcome(); };
+    const welcome = id => {
+      const hasLaunchTarget = typeof opts.noWelcome === 'function' ? opts.noWelcome() : opts.noWelcome;
+      opts.onReady?.();
+      const st = windows.get(id);
+      // An external link keeps the foreground. The setup tab is still queued
+      // for unseen profiles, but never takes focus away from that link.
+      if (st && (process.env.DEX_AI_TEST !== '1' || process.env.DEX_TEST_ONBOARDING === '1')
+          && needsOnboarding(S.settings)) {
+        openOnboarding(st, { background: Boolean(hasLaunchTarget), reuseNewTab: !hasLaunchTarget });
+      } else if (!hasLaunchTarget) maybeOpenWelcome();
+    };
     const wins = S.settings.restoreSession ? S.tabs.windows : [];
-    const valid = (wins || []).filter(w => w.tabs && w.tabs.length);
+    const valid = (wins || []).filter(w => Array.isArray(w?.tabs) && (w.tabs.length || w.workspaces?.length > 1));
     if (!valid.length) {
       newWindow(undefined, S.defaultAccountId || 'default', null, { onReady: welcome });
       return;
@@ -3418,10 +3871,39 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       // activeIndex has to be forwarded: newWindow() honours it when deciding
       // which tab to activate, so omitting it made every restored session come
       // back on whichever tab happened to finish activating last.
-      newWindow(null, aid, { tabs: w.tabs.slice(0, 50), groups: w.groups, activeIndex: w.activeIndex },
+      newWindow(null, aid, { ...w, tabs: w.tabs.slice(0, 50) },
         first ? { onReady: welcome } : {});
       first = false;
     }
+  }
+
+  function openOnboarding(st, { background = false, reuseNewTab = false } = {}) {
+    const open = st.order.find(id => isOnboardingUrl(st.tabs.get(id)?.url));
+    if (open) {
+      if (!background) focusWorkspaceTab(st, open);
+      return open;
+    }
+    const visible = workspaceTabs.visibleIds(st);
+    const only = visible.length === 1 && st.tabs.get(visible[0]);
+    if (reuseNewTab && only?.view && !only.pinned && /^dexerion:\/\/newtab(?:[/?#]|$)/i.test(only.url)) {
+      only.url = TOUR_URL;
+      only.title = 'Quick setup';
+      only.loading = true;
+      only.view.webContents.loadURL(TOUR_URL).catch(() => {});
+      pushState(st.id);
+      return only.id;
+    }
+    const returnId = st.active;
+    const id = newTab(st.id, TOUR_URL, background, { lazy: background });
+    const tab = st.tabs.get(id);
+    if (tab) {
+      tab.onboardingReturnId = returnId;
+      if (background) {
+        tab.title = 'Quick setup';
+        pushState(st.id);
+      }
+    }
+    return id;
   }
 
   // One quiet hello per launch: after the session is up, the welcome page
@@ -3440,8 +3922,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (!st) return false;
     const url = 'dexerion://welcome' + (firstRun ? '?first=1' : '');
     // A fresh start's lone new tab becomes the welcome; otherwise a new tab.
-    if (st.order.length === 1) {
-      const only = st.tabs.get(st.order[0]);
+    const visible = workspaceTabs.visibleIds(st);
+    if (visible.length === 1) {
+      const only = st.tabs.get(visible[0]);
       if (only && only.view && /^dexerion:\/\/newtab/i.test(String(only.url || ''))) {
         try {
           only.url = url;
@@ -3513,8 +3996,375 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (!k.st || (!k.shell && !k.internal)) throw new Error('denied');
     return k;
   }
+  // Unlike generic internal-page handlers, page commands only accept the
+  // top-level shell. They target its active tab, never arbitrary webContents.
+  function parityShell(e) {
+    const { st, shell: fromShell } = needChrome(e);
+    if (!fromShell || e.senderFrame !== e.sender.mainFrame) throw new Error('denied');
+    return st;
+  }
+
+  async function openReader(st, wc) {
+    const source = wc.getURL();
+    if (source.startsWith('dexerion://reader/') && wc.navigationHistory.canGoBack()) {
+      wc.navigationHistory.goBack();
+      return { ok: true };
+    }
+    if (!parity.webUrl(source)) return { ok: false, error: 'Open a web article first.' };
+    readerScript ??= fs.readFileSync(path.join(__dirname, '../../assets/vendor/readability.js'), 'utf8');
+    const article = await wc.executeJavaScriptInIsolatedWorld(792, [{ code: `(() => {
+      ${readerScript}
+      const doc = document.cloneNode(true);
+      const result = new Readability(doc, { maxElemsToParse: 45000, serializer: el => el }).parse();
+      if (!result || !result.content) return null;
+      const blocks = [];
+      let budget = 240000;
+      for (const node of result.content.querySelectorAll('p,h1,h2,h3,h4,blockquote,pre,li')) {
+        if (node.querySelector('p,h2,h3,blockquote,pre,li')) continue;
+        const text = node.textContent.trim().slice(0, Math.min(budget, 12000));
+        if (!text) continue;
+        blocks.push({ tag: node.localName, text });
+        budget -= text.length;
+        if (!budget || blocks.length >= 1400) break;
+      }
+      if (!blocks.length && result.textContent.trim()) blocks.push({ tag: 'p', text: result.textContent.trim().slice(0, 12000) });
+      return { title: result.title, blocks };
+    })()` }]).catch(() => null);
+    if (wc.isDestroyed() || wc.getURL() !== source || st.tabs.get(st.active)?.view?.webContents !== wc) return { ok: false, error: 'The active page changed. Try again.' };
+    const reader = parity.prepareReader(source, article);
+    if (!reader) return { ok: false, error: 'No readable article was found on this page.' };
+    const id = crypto.randomUUID();
+    readerPages.set(id, { reader, source, session: wc.session, accountId: st.accountId });
+    while (readerPages.size > 25) readerPages.delete(readerPages.keys().next().value);
+    await wc.loadURL('dexerion://reader/' + id);
+    return { ok: true };
+  }
+
+  ipcMain.handle('dex:search-open-tabs', (e) => {
+    const current = parityShell(e);
+    const tabs = [];
+    for (const st of windows.values()) {
+      if (st.accountId !== current.accountId || st.preview) continue;
+      for (const id of st.order) {
+        const t = st.tabs.get(id);
+        if (t) tabs.push({ winId: st.id, id, title: t.title, url: restorableTabUrl(t.url, st.accountId),
+          workspaceName: !t.pinned && st.workspaces.size > 1 ? st.workspaces.get(t.workspaceId)?.name : undefined });
+      }
+    }
+    return tabs;
+  });
+  ipcMain.handle('dex:focus-search-tab', (e, winId, id) => {
+    const current = parityShell(e);
+    const st = windows.get(winId);
+    if (!st || st.accountId !== current.accountId || st.preview || !st.tabs.has(id)) throw new Error('That tab is no longer open.');
+    focusWorkspaceTab(st, id);
+    focusWindow(st.id);
+    return true;
+  });
+
+  ipcMain.handle('dex:find-page', (e, text, direction = 'new') => {
+    const st = parityShell(e);
+    const wc = st.tabs.get(st.active)?.view?.webContents;
+    if (!wc || wc.isDestroyed()) return null;
+    if (typeof text !== 'string' || !text.trim()) {
+      wc.stopFindInPage('clearSelection');
+      return null;
+    }
+    if (!['new', 'next', 'previous'].includes(direction)) return null;
+    return { requestId: wc.findInPage(text.slice(0, 500), {
+      forward: direction !== 'previous', findNext: direction === 'new',
+    }), tabId: st.active };
+  });
+
+  ipcMain.handle('dex:browser-command', async (e, action) => {
+    const st = parityShell(e);
+    if (action === 'bookmark-all-tabs') return bookmarkAllTabs(st);
+    if (action === 'fullscreen') {
+      if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
+      else st.win.setFullScreen(!st.win.isFullScreen());
+      return { ok: true };
+    }
+    const wc = st.tabs.get(st.active)?.view?.webContents;
+    if (!wc || wc.isDestroyed()) return { ok: false, error: 'No active page.' };
+    if (action === 'reader') return openReader(st, wc);
+    if (action === 'save-reading') {
+      const data = accData(st.accountId);
+      const prev = data.readingList;
+      const next = parity.changeReadingList(prev, 'add', wc.getURL(), wc.getTitle());
+      if (!next) return { ok: false, error: 'Open a web page first or make room in your reading list.' };
+      if (next !== prev) {
+        data.readingList = next;
+        if (!profile.saveAccountData(st.accountId, data)) {
+          data.readingList = prev;
+          throw new Error('Could not save the reading list.');
+        }
+      }
+      return { ok: true, message: next === prev ? 'Already in your reading list' : 'Saved to reading list' };
+    }
+    if (action === 'json-view') {
+      const tabId = st.active;
+      if (st.preview || st.private || st.htmlFullscreen) return { ok: false, error: 'JSON view is unavailable in this window.' };
+      return require('./json-view').showJsonView(wc, () =>
+        st.active === tabId && st.tabs.get(tabId)?.view?.webContents === wc && !st.htmlFullscreen);
+    }
+    if (action === 'print') { wc.print(); return { ok: true }; }
+    if (['zoom-in', 'zoom-out', 'zoom-reset'].includes(action)) {
+      const delta = action === 'zoom-in' ? 0.1 : -0.1;
+      const factor = action === 'zoom-reset' ? 1 : Math.min(3, Math.max(0.5, Math.round((wc.getZoomFactor() + delta) * 10) / 10));
+      wc.setZoomFactor(factor);
+      return { ok: true, message: 'Zoom: ' + Math.round(factor * 100) + '%' };
+    }
+    if (action === 'picture-in-picture') {
+      if (!parity.webUrl(wc.getURL())) return { ok: false, error: 'Open a page with a video first.' };
+      return wc.executeJavaScriptInIsolatedWorld(792, [{ code: `(async () => {
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+          return { ok: true };
+        }
+        const video = [...document.querySelectorAll('video')].find(v => v.readyState >= 1 && !v.paused)
+          || [...document.querySelectorAll('video')].find(v => v.readyState >= 1);
+        if (!video) return { ok: false, error: 'No playable video found on this page.' };
+        if (!document.pictureInPictureEnabled || video.disablePictureInPicture) return { ok: false, error: 'This page does not allow picture-in-picture.' };
+        await video.requestPictureInPicture();
+        return { ok: true };
+      })()` }], true).catch(() => ({ ok: false, error: 'Picture-in-picture could not start on this page.' }));
+    }
+    if (action === 'save-page') {
+      const source = wc.getURL();
+      const { canceled, filePath } = await dialog.showSaveDialog(st.win, {
+        title: 'Save page as', defaultPath: 'page.html',
+        filters: [
+          { name: 'Web page (HTML only)', extensions: ['html'] },
+          { name: 'Web archive (MHTML)', extensions: ['mhtml', 'mht'] },
+        ],
+      });
+      if (canceled) return { ok: true };
+      if (wc.isDestroyed() || wc.getURL() !== source) return { ok: false, error: 'The page changed while the save dialog was open.' };
+      await wc.savePage(filePath, /\.mhtml?$/i.test(filePath) ? 'MHTML' : 'HTMLOnly');
+      return { ok: true, message: 'Page saved' };
+    }
+    return { ok: false, error: 'Unknown browser command.' };
+  });
+
+  function parityPage(e, host) {
+    const { st, tab } = needChrome(e);
+    const frame = e.senderFrame;
+    if (!tab || !frame || frame !== e.sender.mainFrame || (new URL(frame.url).protocol !== 'dexerion:' || new URL(frame.url).host !== host)) throw new Error('denied');
+    return st;
+  }
+
+  ipcMain.handle('dex:reader-appearance-save', (e, patch) => {
+    const st = parityPage(e, 'reader');
+    const url = new URL(e.senderFrame.url);
+    const article = readerPages.get(url.pathname.slice(1));
+    if (!article || article.session !== e.sender.session || article.accountId !== st.accountId) throw new Error('denied');
+    const change = readerStyle.readerPatch(patch);
+    if (!change) throw new Error('Invalid reading appearance.');
+    const next = { ...readerAppearanceFor(st.accountId), ...change };
+    if (!profile.saveAccountReaderAppearance(st.accountId, next)) throw new Error('Could not save reading appearance.');
+    accountReaderAppearance.set(st.accountId, next);
+    const display = readerStyle.readerSurface(next, readerSystemDark);
+    // Update other open readers only on a deliberate saved change; never
+    // enumerate or start views at boot, and never send account data across.
+    for (const window of windows.values()) {
+      if (window.accountId !== st.accountId) continue;
+      for (const tab of window.tabs.values()) {
+        try {
+          const wc = tab.view?.webContents;
+          if (!wc || wc === e.sender || wc.isDestroyed()) continue;
+          const current = new URL(wc.getURL());
+          if (current.protocol !== 'dexerion:' || current.hostname !== 'reader') continue;
+          const rec = readerPages.get(current.pathname.slice(1));
+          if (rec?.accountId === st.accountId && rec.session === wc.session) wc.send('dex:reader-appearance-changed', display);
+        } catch {}
+      }
+    }
+    return display;
+  });
+
+  function nowPlayingSender(e) {
+    const k = chromeSender(e);
+    if (!k.shell || e.senderFrame !== e.sender.mainFrame) throw new Error('denied');
+    return k.st;
+  }
+  ipcMain.handle('dex:now-playing-watch', (e, visible) => {
+    if (typeof visible !== 'boolean') return false;
+    nowPlaying.setVisible(nowPlayingSender(e), visible);
+    return true;
+  });
+  ipcMain.handle('dex:now-playing-action', (e, id, action) =>
+    nowPlaying.action(nowPlayingSender(e), id, action));
+  ipcMain.handle('dex:sidebar-settings', async (e, patch = null) => {
+    const st = parityPage(e, 'settings');
+    const { defaults } = require('../renderer/tab-rail');
+    const { catalog } = require('../renderer/sidebar-tools');
+    const sender = st.win.webContents;
+    if (patch !== null) {
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).length !== 1)
+        throw new Error('Invalid sidebar setting.');
+      let toggle, updates;
+      if (patch.rail && typeof patch.rail === 'object' && !Array.isArray(patch.rail)) {
+        toggle = 'DexSidebarRailSettings';
+        updates = Object.fromEntries(Object.entries(patch.rail).filter(([key, value]) => {
+          if (!Object.hasOwn(defaults, key)) return false;
+          if (key === 'railMode') return ['auto', 'expanded', 'compact'].includes(value);
+          if (key === 'railAnimate') return typeof value === 'boolean';
+          return typeof value === 'number' && Number.isFinite(value);
+        }));
+      } else if (patch.tools && typeof patch.tools === 'object' && !Array.isArray(patch.tools)) {
+        toggle = 'DexSidebarToolSettings';
+        updates = Object.fromEntries(catalog.flatMap(({ id }) => ['off', 'inline', 'popup'].includes(patch.tools[id]) ? [[id, patch.tools[id]]] : []));
+      }
+      if (!toggle || !Object.keys(updates).length) throw new Error('Invalid sidebar setting.');
+      // The fixed shell bridge reuses the same device preferences as the rail
+      // pin and setup tour. Only allowlisted finite/enum values cross it.
+      const ok = await sender.executeJavaScript('window.' + toggle + '?.apply(' + JSON.stringify(updates) + ')');
+      if (!ok) throw new Error('Could not save the sidebar setting.');
+    }
+    const current = await sender.executeJavaScript(
+      '({ rail: window.DexSidebarRailSettings?.read(), tools: window.DexSidebarToolSettings?.read() })');
+    if (!current?.rail || !current.tools) throw new Error('Sidebar settings are not ready yet.');
+    return { ...current, catalog: catalog.map(({ id, title }) => ({ id, title })) };
+  });
+
+  ipcMain.handle('dex:onboarding-open', e => openOnboarding(parityPage(e, 'settings')));
+  ipcMain.handle('dex:onboarding-state', async e => {
+    const st = parityPage(e, 'onboarding');
+    const tools = await st.win.webContents.executeJavaScript('window.DexSidebarToolSettings?.read()').catch(() => null);
+    return { appearance: appearancePatch(S.settings), tools: tourToolPatch(tools), toolsAvailable: Boolean(tools) };
+  });
+  ipcMain.handle('dex:onboarding-complete', async (e, action, choices) => {
+    const st = parityPage(e, 'onboarding');
+    const tabId = chromeSender(e).tab;
+    if (st.onboardingSaving) return false;
+    st.onboardingSaving = true;
+    try {
+      const patch = onboardingPatch(action, choices);
+      const keys = Object.keys(patch.tools);
+      let oldTools;
+      if (keys.length) {
+        oldTools = await st.win.webContents.executeJavaScript('window.DexSidebarToolSettings?.read()');
+        // Only fixed tool IDs and their three allowed placement strings enter
+        // the shell. Keep its existing per-profile storage and live controls.
+        if (!oldTools || !await st.win.webContents.executeJavaScript(
+          'window.DexSidebarToolSettings?.apply(' + JSON.stringify(patch.tools) + ')')) {
+          throw new Error('Could not save the sidebar tools. Try again or skip setup.');
+        }
+      }
+      const previous = { onboardingDecision: S.settings.onboardingDecision, ...appearancePatch(S.settings) };
+      Object.assign(S.settings, patch.appearance, { onboardingDecision: patch.decision });
+      if (!profile.saveNow()) {
+        Object.assign(S.settings, previous);
+        if (oldTools) {
+          const rollback = Object.fromEntries(keys.map(id => [id, oldTools[id] || 'off']));
+          await st.win.webContents.executeJavaScript('window.DexSidebarToolSettings?.apply(' + JSON.stringify(tourToolPatch(rollback)) + ')').catch(() => {});
+        }
+        throw new Error('Could not save setup on this profile.');
+      }
+      if (S.settings.theme !== previous.theme || S.settings.accent !== previous.accent) {
+        syncTheme();
+        applySelectionAccentAll();
+        for (const id of windows.keys()) pushState(id);
+        broadcastUiTheme();
+      }
+      // Send the successful IPC response before closing its own renderer.
+      setImmediate(() => {
+        const tab = st.tabs.get(tabId);
+        if (tab && isOnboardingUrl(tab.url)) closeTab(st.id, tabId);
+      });
+      return true;
+    } finally {
+      st.onboardingSaving = false;
+    }
+  });
+
+  ipcMain.handle('dex:reading-list', (e, action = 'list', value) => {
+    const st = parityPage(e, 'reading');
+    const data = accData(st.accountId);
+    const prev = data.readingList;
+    if (action === 'list') return Array.isArray(prev) ? prev : [];
+    if (!['toggle', 'remove'].includes(action)) throw new Error('Invalid reading-list action.');
+    const next = parity.changeReadingList(prev, action, value);
+    if (!next) throw new Error('That reading-list item no longer exists.');
+    data.readingList = next;
+    if (!profile.saveAccountData(st.accountId, data)) {
+      data.readingList = prev;
+      throw new Error('Could not save the reading list.');
+    }
+    return next;
+  });
+
+  ipcMain.handle('dex:search-keywords', (e, patch = null) => {
+    const st = parityPage(e, 'settings');
+    if (st.preview || st.private || !getAccountMeta(st.accountId)) throw new Error('denied');
+    const current = keywordsFor(st.accountId);
+    if (patch === null) return [...current.rules.values()];
+    const rules = changeKeywordRules(current.rules, patch);
+    const list = [...rules.values()];
+    if (!profile.saveAccountKeywords(st.accountId, list)) throw new Error('Could not save the shortcuts.');
+    accountKeywords.set(st.accountId, { rules, revision: current.revision + 1 });
+    for (const win of windows.values()) if (win.accountId === st.accountId) closeSuggest(win.id);
+    return list;
+  });
+  ipcMain.handle('dex:popup-site-settings', (e, patch = null) => {
+    const st = parityPage(e, 'privacy');
+    if (st.preview || st.private || !getAccountMeta(st.accountId)) throw new Error('denied');
+    const rules = popupBlocksFor(st.accountId);
+    if (patch === null) return [...rules];
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) ||
+        !['block', 'default'].includes(patch.action)) throw new Error('Invalid pop-up setting.');
+    const origin = popupRuleOrigin(patch.origin);
+    if (!origin) throw new Error('Enter a site origin only, such as https://example.com (no path).');
+    const next = new Set(rules);
+    if (patch.action === 'block') next.add(origin);
+    else next.delete(origin);
+    if (next.size > MAX_POPUP_RULES) throw new Error('You can block up to ' + MAX_POPUP_RULES + ' site origins.');
+    if (next.size === rules.size) return [...rules];
+    if (!profile.saveAccountPopupBlocks(st.accountId, [...next])) throw new Error('Could not save the pop-up setting.');
+    accountPopupBlocks.set(st.accountId, next);
+    return [...next];
+  });
+
+  ipcMain.handle('dex:privacy-settings', (e, patch) => {
+    parityPage(e, 'privacy');
+    if (patch != null) {
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid privacy settings.');
+      const prev = S.settings;
+      const media = autoplay.autoplayPatch(patch);
+      const next = { ...prev, ...media };
+      if (Object.keys(media).length) {
+        const allowed = new Set(Array.isArray(next.autoplayAllowedHosts) ? next.autoplayAllowedHosts : []);
+        if (Array.isArray(next.autoplayBlockedHosts) && next.autoplayBlockedHosts.some(host => allowed.has(host))) {
+          throw new Error('Remove any host listed in both autoplay exception lists.');
+        }
+      }
+      if (['off', 'standard', 'strict'].includes(patch.trackingMode)) next.trackingMode = patch.trackingMode;
+      if (typeof patch.httpsOnly === 'boolean') next.httpsOnly = patch.httpsOnly;
+      for (const key of ['trackingExceptions', 'httpsExceptions']) {
+        if (!Array.isArray(patch[key])) continue;
+        const hosts = patch[key].slice(0, 200).map(parity.normalizeHost);
+        if (hosts.some(host => !host)) throw new Error('Enter host names only, one per line (for example, example.com).');
+        next[key] = [...new Set(hosts)];
+      }
+      S.settings = next;
+      const changedMedia = Object.keys(media).length > 0;
+      try {
+        if (changedMedia) syncAutoplayPolicy();
+        if (!profile.saveNow()) throw new Error('Could not save privacy settings.');
+      } catch (err) {
+        S.settings = prev;
+        if (changedMedia) {
+          try { syncAutoplayPolicy(); } catch {}
+        }
+        throw err;
+      }
+    }
+    const { trackingMode, trackingExceptions, httpsOnly, httpsExceptions } = S.settings;
+    return { trackingMode, trackingExceptions, httpsOnly, httpsExceptions, blockedTrackers, ...autoplay.readAutoplaySettings(S.settings) };
+  });
   ipcMain.handle('dex:new-tab', (e, url, background) => {
-    const { st } = needChrome(e); return newTab(st.id, url || 'dexerion://newtab', background);
+    const { st, shell } = needChrome(e);
+    return newTab(st.id, url || 'dexerion://newtab', background, { explicitAddress: shell && e.senderFrame === e.sender.mainFrame });
   });
   // Report viewer: the chat card (and the report page itself) open/close the
   // in-window overlay that sits on top of the current tab, beside the chat.
@@ -3589,13 +4439,189 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       : kind === 'report' ? reportOverlayState.get(st.id) : null;
     return !!(rec && rec.fullscreen);
   });
-  ipcMain.handle('dex:close-tab', (e, tabId) => { const { st } = needChrome(e); closeTab(st.id, tabId || st.active); });
+  function ensureWorkspaceTab(st, preferred) {
+    const id = workspaceTabs.pickTab(st, st.activeWorkspace, preferred);
+    if (id) activateTab(st.id, id);
+    else newTab(st.id, 'dexerion://newtab', false);
+  }
+
+  function selectWorkspace(st, workspace, preferred) {
+    if (!st.workspaces.has(workspace)) return false;
+    if (st.activeWorkspace === workspace && !preferred) return true;
+    if (st.activeWorkspace !== workspace) clearSplit(st);
+    if (st.inspector?.open && !workspaceTabs.belongs(st, st.tabs.get(st.inspector.tabId), workspace)) closeInspector(st.id);
+    st.activeWorkspace = workspace;
+    ensureWorkspaceTab(st, preferred);
+    persistSoon();
+    return true;
+  }
+
+  function focusWorkspaceTab(st, id) {
+    const tab = st.tabs.get(id);
+    if (!tab) return false;
+    if (!workspaceTabs.belongs(st, tab)) return selectWorkspace(st, tab.workspaceId, id);
+    activateTab(st.id, id);
+    return true;
+  }
+
+  function moveToWorkspace(st, id, workspace) {
+    const tab = st.tabs.get(id);
+    if (!workspaceTabs.belongs(st, tab) || tab.pinned || !st.workspaces.has(workspace)
+        || st.activeWorkspace === workspace) return false;
+    const endedSplit = st.split?.includes(id) && clearSplit(st);
+    const ordinary = workspaceTabs.visibleIds(st).filter(other => !st.tabs.get(other)?.pinned);
+    const index = ordinary.indexOf(id);
+    const adjacent = ordinary[index + 1] || ordinary[index - 1];
+    if (st.inspector?.tabId === id) closeInspector(st.id);
+    tab.workspaceId = workspace;
+    tab.groupId = null;
+    st.order.splice(st.order.indexOf(id), 1);
+    st.order.push(id);
+    sweepGroups(st);
+    if (st.active === id) ensureWorkspaceTab(st, adjacent);
+    else { if (endedSplit) layout(st.id); pushState(st.id); }
+    persistSoon();
+    return true;
+  }
+
+  function liveSelectionFallback(st, excluded) {
+    const ids = workspaceTabs.visibleIds(st).filter(id => !st.tabs.get(id)?.pinned);
+    const ready = id => {
+      const tab = st.tabs.get(id), wc = tab?.view?.webContents;
+      return !excluded.has(id) && !tab?.lazy && !tab?.sleeping && wc && !wc.isDestroyed();
+    };
+    return tabSelection.nearestLive(ids, ids.indexOf(st.active), ready) ||
+      workspaceTabs.visibleIds(st).find(id => st.tabs.get(id)?.pinned && ready(id));
+  }
+
+  ipcMain.handle('dex:tabs-bulk', (e, action, workspace, input, destination) => {
+    const st = parityShell(e);
+    const ids = tabSelection.selectedIds(st, workspace, input);
+    if (!ids || st.preview) return { ok: false, error: 'The selection changed. Select the tabs again.' };
+    if (action === 'bookmark') return bookmarkTabs(st, ids, true);
+    if (action !== 'move' || destination === workspace || !st.workspaces.has(destination)) {
+      return { ok: false, error: 'Choose another workspace.' };
+    }
+    const selected = new Set(ids);
+    const activeMoved = selected.has(st.active);
+    const fallback = activeMoved ? liveSelectionFallback(st, selected) : null;
+    const endedSplit = st.split?.some(id => selected.has(id)) && clearSplit(st);
+    if (st.inspector?.open && selected.has(st.inspector.tabId)) closeInspector(st.id);
+    tabSelection.moveSelection(st, ids, destination);
+    sweepGroups(st);
+    if (activeMoved) {
+      // Moving the current tab stays in this workspace. Choose a live local
+      // pane or a fresh visible new-tab page, never revive a dormant tab.
+      if (fallback) activateTab(st.id, fallback);
+      else newTab(st.id, 'dexerion://newtab', false);
+    } else {
+      if (endedSplit) layout(st.id);
+      pushState(st.id);
+    }
+    persistSoon();
+    return { ok: true, message: `Moved ${ids.length} ${ids.length === 1 ? 'tab' : 'tabs'} to “${st.workspaces.get(destination).name}”.` };
+  });
+
+  ipcMain.handle('dex:workspace-create', (e, rawName) => {
+    const st = parityShell(e);
+    const result = workspaceTabs.workspaceName(st.workspaces, rawName);
+    if (result.error) return result;
+    if (st.workspaces.size >= workspaceTabs.MAX_WORKSPACES) return { error: 'This window has reached its workspace limit.' };
+    const id = crypto.randomUUID();
+    st.workspaces.set(id, { id, name: result.name, lastTab: null });
+    selectWorkspace(st, id);
+    return { id };
+  });
+  ipcMain.handle('dex:workspace-switch', (e, id) => selectWorkspace(parityShell(e), id));
+  ipcMain.handle('dex:workspace-rename', (e, id, name) => {
+    const st = parityShell(e);
+    const result = workspaceTabs.renameWorkspace(st, id, name);
+    if (!result.error) {
+      pushState(st.id);
+      persistSoon();
+    }
+    return result;
+  });
+  ipcMain.handle('dex:workspace-remove', (e, id) => {
+    const st = parityShell(e);
+    if (!workspaceTabs.rehomeWorkspace(st, id)) return { error: 'That workspace cannot be removed.' };
+    if (st.activeWorkspace === id) {
+      const endedSplit = clearSplit(st);
+      // The selected tab joined Main. Keep its live native view in place;
+      // there is no reason to touch a cold tab just to update the label.
+      st.activeWorkspace = workspaceTabs.DEFAULT_ID;
+      if (workspaceTabs.belongs(st, st.tabs.get(st.active))) {
+        st.workspaces.get(workspaceTabs.DEFAULT_ID).lastTab = st.active;
+        if (endedSplit) layout(st.id);
+        pushState(st.id);
+      } else ensureWorkspaceTab(st);
+    } else pushState(st.id);
+    persistSoon();
+    return { ok: true };
+  });
+
+  ipcMain.handle('dex:split-exit', e => {
+    const st = parityShell(e);
+    if (!clearSplit(st)) return false;
+    closeSuggest(st.id);
+    closeOptionsMenu(st);
+    layout(st.id);
+    pushState(st.id);
+    focusSplitPage(st);
+    return true;
+  });
+  ipcMain.handle('dex:close-tab', (e, tabId) => {
+    const { st } = needChrome(e);
+    const id = tabId || st.active;
+    if (workspaceTabs.belongs(st, st.tabs.get(id))) closeTab(st.id, id);
+  });
   ipcMain.handle('dex:activate-tab', (e, tabId) => { const { st } = needChrome(e); activateTab(st.id, tabId); });
   ipcMain.handle('dex:reorder-tab', (e, tabId, toIndex) => {
     const { st } = needChrome(e);
-    st.order = st.order.filter(x => x !== tabId);
-    st.order.splice(Math.max(0, Math.min(toIndex, st.order.length)), 0, tabId);
+    if (!st.tabs.has(tabId) || !Number.isInteger(toIndex)) return false;
+    const others = workspaceTabs.visibleIds(st).filter(id => id !== tabId);
+    const target = others[Math.max(0, toIndex)] || null;
+    return moveTab(st, tabId, target, 'before');
+  });
+  function setTabPinned(st, id, pinned) {
+    const tab = st.tabs.get(id);
+    if (!workspaceTabs.belongs(st, tab) || !pinnedTabs.setPinned(st, id, pinned)) return false;
+    if (!pinned) tab.workspaceId = st.activeWorkspace;
+    sweepGroups(st);
     pushState(st.id);
+    persistSoon();
+    return true;
+  }
+  ipcMain.handle('dex:tab-pin', (e, id, pinned) => setTabPinned(parityShell(e), id, pinned));
+  ipcMain.handle('dex:tab-menu', (e, id) => {
+    const st = parityShell(e);
+    const tab = st.tabs.get(id);
+    if (!workspaceTabs.belongs(st, tab)) return false;
+    const destinations = tab.pinned ? [] : [...st.workspaces.values()].filter(w => w.id !== st.activeWorkspace);
+    const otherVisible = () => pinnedTabs.closeOtherIds(st, id).filter(other => workspaceTabs.belongs(st, st.tabs.get(other)));
+    const menu = Menu.buildFromTemplate([
+      { label: tab.pinned ? 'Unpin tab' : 'Pin tab', click: () => setTabPinned(st, id, !tab.pinned) },
+      ...(!st.split && id !== st.active ? [{
+        label: 'Split with current tab',
+        enabled: splitSurfaceAvailable(st) && splitCandidate(st, id) && Boolean(splitView.splitRects(reportOverlayBounds(st))),
+        click: () => startSplit(st, id),
+      }] : []),
+      ...(destinations.length ? [{ label: 'Move to workspace', submenu: destinations.map(w => ({
+        label: w.name.replaceAll('&', '&&'), click: () => moveToWorkspace(st, id, w.id),
+      })) }] : []),
+      { label: 'Bookmark all tabs', accelerator: 'CmdOrCtrl+Shift+D', click: () => {
+        if (!st.win.isDestroyed()) st.win.webContents.send('dex:menu', 'bookmark-all-tabs');
+      } },
+      { type: 'separator' },
+      { label: 'Close tab', click: () => closeTab(st.id, id) },
+      { label: 'Close other tabs', enabled: otherVisible().length > 0,
+        click: () => {
+          if (!st.tabs.has(id)) return;
+          for (const other of otherVisible()) closeTab(st.id, other);
+        } },
+    ]);
+    menu.popup({ window: st.win });
+    return true;
   });
   ipcMain.handle('dex:duplicate-tab', (e, tabId) => { const { st } = needChrome(e); duplicateTab(st.id, tabId || st.active); });
   ipcMain.handle('dex:reopen-closed', (e) => { const { st } = needChrome(e); return reopenClosed(st.id); });
@@ -3633,17 +4659,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   function moveTab(st, id, targetId, side) {
     const order = st.order;
     const from = order.indexOf(id);
-    if (from < 0) return false;
+    if (from < 0 || !workspaceTabs.belongs(st, st.tabs.get(id))) return false;
     if (targetId === id) return true;
     let idx = order.length;
     if (targetId) {
       const ti = order.indexOf(targetId);
-      if (ti < 0) return false;
+      if (ti < 0 || !workspaceTabs.belongs(st, st.tabs.get(targetId))) return false;
       idx = ti + (side === 'after' ? 1 : 0);
     }
     order.splice(from, 1);
     if (idx > from) idx -= 1;
     const dragged = st.tabs.get(id);
+    idx = pinnedTabs.insertionIndex(order, st.tabs, id, idx);
     if (!targetId) dragged.groupId = null;
     const runs = groupRuns(st, order);
     if (dragged.groupId) {
@@ -3677,7 +4704,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   function groupPair(st, tabId, targetTabId) {
     if (!tabId || !targetTabId || tabId === targetTabId) return false;
     const a = st.tabs.get(tabId), b = st.tabs.get(targetTabId);
-    if (!a || !b) return false;
+    if (!workspaceTabs.belongs(st, a) || !workspaceTabs.belongs(st, b) || a.pinned || b.pinned) return false;
     if (a.groupId && a.groupId === b.groupId) return true;
     let gid = b.groupId && st.groups.has(b.groupId) ? b.groupId : null;
     if (!gid) {
@@ -3700,7 +4727,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   ipcMain.handle('dex:group-add', (e, tabId, groupId) => {
     const { st } = needChrome(e);
     const t = st.tabs.get(tabId);
-    if (!t || !groupId || !st.groups.has(groupId)) return false;
+    if (!workspaceTabs.belongs(st, t) || t.pinned || !groupId || !st.groups.has(groupId)
+        || !workspaceTabs.visibleIds(st).some(id => st.tabs.get(id)?.groupId === groupId)) return false;
     t.groupId = groupId;
     settleInGroup(st, tabId, groupId);
     sweepGroups(st);
@@ -3729,7 +4757,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   ipcMain.handle('dex:group-set', (e, groupId, patch = {}) => {
     const { st } = needChrome(e);
     const g = st.groups.get(groupId);
-    if (!g) return false;
+    if (!g || !workspaceTabs.visibleIds(st).some(id => st.tabs.get(id)?.groupId === groupId)) return false;
     if (typeof patch.name === 'string') g.name = patch.name.slice(0, 40);
     if (typeof patch.color === 'string' && GROUP_COLORS.includes(patch.color)) g.color = patch.color;
     pushState(st.id);
@@ -3739,108 +4767,76 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   ipcMain.handle('dex:group-close', (e, groupId) => {
     const { st } = needChrome(e);
     if (!st.groups.has(groupId)) return false;
-    for (const id of [...st.order]) {
+    for (const id of workspaceTabs.visibleIds(st)) {
       const t = st.tabs.get(id);
-      if (t && t.groupId === groupId) closeTab(st.id, id);
+      if (t && !t.pinned && t.groupId === groupId) closeTab(st.id, id);
     }
     sweepGroups(st);
     pushState(st.id);
     return true;
   });
-  ipcMain.handle('dex:navigate', (e, tabId, input) => {
+  ipcMain.handle('dex:navigate', (e, tabId, input, address = null) => {
     const k = chromeSender(e); if (!k.st) return;
     closeAllCtx();
     // Untrusted pages may only navigate their own tab (equivalent to
     // window.location, which they already have). Shell/internal may target any.
     const target = (k.shell || k.internal) ? (tabId || senderTabId(e) || k.st.active) : k.tab;
     const t = k.st.tabs.get(target); if (!t) return;
+    const shortcutIntent = address?.source === 'keyword';
+    const fromAddress = address?.source === 'typed' || shortcutIntent;
+    if (fromAddress && (!k.shell || e.senderFrame !== e.sender.mainFrame || target !== k.st.active)) {
+      return { error: 'The active tab changed. Try again.' };
+    }
+    const shortcut = fromAddress ? addressKeyword(k.st, input) : null;
+    if (shortcutIntent && (!shortcut || shortcut.revision !== address.revision)) {
+      return { error: 'That shortcut changed. Check Settings → Search and try again.' };
+    }
+    if (shortcut?.error) return { error: shortcut.error };
     if (!t.view) wakeTab(k.st.id, target); // navigating a slept tab wakes it first
     if (!t.view) return;
     // A direct navigation supersedes both lazy and slept state.
     t.lazy = false; t.sleeping = false; delete t.pendingUrl;
     // Navigating a lazily restored tab retires the pending URL first.
     if (t.lazy) { t.lazy = false; delete t.pendingUrl; t.loading = true; }
-    t.view.webContents.loadURL(resolveInput(input)).catch(() => {});
+    const destination = shortcut?.url || resolveInput(input);
+    const explicitAddress = fromAddress || (address?.source === 'omnibox' && k.shell &&
+      e.senderFrame === e.sender.mainFrame && target === k.st.active);
+    if (explicitAddress) loadExplicitTabAddress(k.st, t, destination);
+    else t.view.webContents.loadURL(destination).catch(() => {});
   });
   ipcMain.handle('dex:nav', (e, tabId, action) => {
     const { st } = needChrome(e); const t = st.tabs.get(tabId || st.active); if (!t) return;
+    if (t.id === st.active) { closeOptionsMenu(st); layout(st.id); }
     const wasSleeping = !t.view;
     if (wasSleeping) wakeTab(st.id, t.id);
     if (!t.view) return;
     const wc = t.view.webContents;
+    if ((action === 'reload' || action === 'hard-reload') && t.failure) {
+      // Only an explicit click/shortcut retries, using a new GET request.
+      // Reloading the failed history entry could replay a form submission.
+      if (t.id !== st.active || !t.failure.target) return false;
+      if (t.failure.kind === 'no-document') {
+        if (e.sender !== st.win.webContents || e.senderFrame !== e.sender.mainFrame) return false;
+        loadExplicitTabAddress(st, t, t.failure.target);
+      } else wc.loadURL(t.failure.target).catch(() => {});
+      return true;
+    }
     if (action === 'back' && !wasSleeping && wc.navigationHistory.canGoBack()) wc.goBack();
     if (action === 'forward' && !wasSleeping && wc.navigationHistory.canGoForward()) wc.goForward();
     if (action === 'reload') (wasSleeping ? wc.loadURL(t.url).catch(() => {}) : wc.reload());
     if (action === 'hard-reload') wc.reloadIgnoringCache();
-    if (action === 'stop') wc.stop();
+    if (action === 'stop') {
+      firstNoDocument.cancel(wc);
+      wc.stop();
+    }
+  });
+  ipcMain.handle('dex:new-private-window', e => {
+    parityShell(e);
+    return newPrivateWindow();
   });
   ipcMain.handle('dex:new-window', (e, url) => { needChrome(e); return newWindow(url ? [resolveInput(url)] : undefined); });
   ipcMain.handle('dex:omnibox-suggest', (e, q) => { const { A } = Aof(e); return suggest(A, q); });
-  // Suggestions as an Edge-style attached sheet: full-width dropdown under
-  // the toolbar — first row searches what you typed, then history/bookmark
-  // matches, then live search-engine completions. Arrow keys + Enter work.
-  const sugPopups = new Map(); // winId -> { win, id, items }
-  // Row/padding metrics must match ctxmenu.html: items are 36px tall and the
-  // sheet window adds the panel's 5px padding + 1px borders (12px). The sheet
-  // panel is edge-to-edge (no body gutter), so the window is sized for an
-  // exact fit — any slack would expose bare window surface as a pale strip.
-  // Sizing from a stale 34px clipped the last row.
-  const SUG_ROW_H = 36, SUG_SHEET_PAD = 12, SUG_SHEET_MAX = 380;
-  function sugWindowHeight(n) { return Math.min(n * SUG_ROW_H + SUG_SHEET_PAD, SUG_SHEET_MAX); }
-  function suggestGeometry(st, anchor) {
-    const c = st.win.getContentBounds();
-    if (anchor && typeof anchor.x === 'number') {
-      // Page-anchored (e.g. new-tab search box): position under the input
-      // the request came from, clamped to the content area.
-      const w = Math.max(280, Math.min(anchor.width || 420, c.width - 32));
-      const x = Math.max(c.x + 8, Math.min(anchor.x, c.x + c.width - w - 8));
-      return { x: Math.round(x), y: Math.round(anchor.y), width: Math.round(w) };
-    }
-    const left = railW(st);
-    return {
-      x: Math.round(c.x + left),
-      y: Math.round(c.y + chromeH(st) - 2),
-      width: Math.max(320, Math.round(c.width - left)),
-    };
-  }
-  function sugPacket(id, items) {
-    return {
-      id, items, variant: 'sheet', sel: 0,
-      theme: S.settings.theme || 'light',
-      accent: S.settings.accent || '#35c4ff',
-    };
-  }
-  // A rail resize slides the page (and the shell's omnibox) sideways while an
-  // open suggest popup would stay parked at its old screen rect. Re-anchor it
-  // from the stored reference so it tracks its input instead of displacing.
-  function repositionSuggest(st) {
-    const rec = sugPopups.get(st.id);
-    if (!rec || !rec.win || rec.win.isDestroyed()) return;
-    try {
-      const c = st.win.getContentBounds();
-      let a = rec.anchor;
-      if (rec.anchorPage && rec.anchorTab) {
-        const t = st.tabs.get(rec.anchorTab);
-        const b = t && t.view && t.view.getBounds();
-        if (!b) return;
-        a = {
-          x: Math.round(c.x + b.x + rec.anchorPage.x),
-          y: Math.round(c.y + b.y + rec.anchorPage.y),
-          width: rec.anchorPage.width,
-        };
-      } else if (rec.anchorShell && a) {
-        const d = (st.railW || 0) - (rec.railW || 0);
-        if (!d) return;
-        a = { x: Math.round(a.x + d), y: a.y, width: a.width };
-      } else return;
-      rec.anchor = a;
-      rec.railW = st.railW;
-      const g = suggestGeometry(st, a);
-      const h = rec.win.getBounds().height;
-      rec.win.setBounds({ ...g, height: h });
-    } catch {}
-  }
-  async function engineCompletions(query, engineOverride) {
+  async function engineCompletions(query, engineOverride, signal) {
     const eng = engineOverride || S.settings.searchEngine;
     const q = encodeURIComponent(query);
     const urls = {
@@ -3851,10 +4847,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     const u = urls[eng];
     if (!u) return [];
     try {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 1500);
-      const r = await fetch(u, { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } });
-      clearTimeout(t);
+      const deadline = AbortSignal.timeout(1500);
+      signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      const r = await fetch(u, { signal, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } });
       if (!r.ok) return [];
       const j = await r.json();
       if (Array.isArray(j) && Array.isArray(j[1])) return j[1].filter(x => typeof x === 'string');
@@ -3891,147 +4886,259 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     }
     return out.slice(0, cap);
   }
-  async function buildSuggest(e, q, maxRows) {
-    const local = buildSuggestLocal(e, q, maxRows);
-    const query = String(q || '').trim();
-    if (!query) return local;
-    const cap = maxRows || 10;
+  async function enrichSuggestions(request) {
+    const { query, max, abort } = request;
+    const local = request.items;
+    if (local.length >= max) return local;
     const out = [...local];
-    const seen = new Set(out.map(x => (x.kind === 'goto' ? x.url : x.label).toLowerCase()));
+    const seen = new Set(out.map(item => (item.url || item.label).toLowerCase()));
     const lq = query.toLowerCase();
+    for (const completion of await engineCompletions(query, undefined, abort.signal)) {
+      if (out.length >= max) break;
+      const lower = completion.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      out.push({
+        label: completion, icon: '⌕', kind: 'search', phrase: completion,
+        boldFrom: lower.startsWith(lq) ? query.length : null,
+      });
+    }
+    return out;
+  }
+  // New Tab renders the list in its own DOM. The address bar is a different
+  // renderer from the page, so position one native child view over the page
+  // instead of squeezing/reflowing it or opening another desktop window.
+  let suggestSeq = 0;
+  function suggestOwner(e) {
+    if (e.senderFrame !== e.sender.mainFrame) return null;
+    const k = chromeSender(e);
+    if (k.shell) return k;
+    if (k.tab && k.tab === k.st.active && k.internal && /^dexerion:\/\/newtab(?:[/?#]|$)/.test(e.sender.getURL())) return k;
+    return null;
+  }
+  function validSuggestAnchor(a) {
+    return a && Number.isFinite(a.x) && Number.isFinite(a.y) && Number.isFinite(a.width) && a.width > 0;
+  }
+  function repositionSuggest(st) {
+    const request = suggestRequests.get(st.id);
+    const overlay = st.suggestView;
+    if (!request?.anchor || overlay?.painted !== request.id || overlay.view.webContents.isDestroyed()) return;
+    if (st.htmlFullscreen || st.searchOpen) { closeSuggest(st.id); return; }
+    const { width: winW, height: winH } = st.win.getContentBounds();
+    const a = request.anchor;
+    const x = Math.round(Math.min(Math.max(0, a.x), winW));
+    const y = Math.round(Math.min(Math.max(0, a.y), winH));
+    const width = Math.round(Math.max(0, Math.min(a.width, winW - x)));
+    // Width and remaining height are clamped to the containing window. The
+    // panel scrolls internally if work-area constraints leave fewer rows.
+    const height = Math.max(0, Math.min(36 * request.items.length + 12, winH - y));
+    if (height < 48 || width < 90) {
+      hideSuggestView(st, overlay);
+      return;
+    }
+    const content = st.win.contentView;
+    // Re-adding an already topmost view can kick native focus back to the page
+    // during a Windows resize or when Chromium emits a late layout callback.
+    if (content.children.at(-1) !== overlay.view) content.addChildView(overlay.view);
+    const bounds = overlay.view.getBounds();
+    if (bounds.x !== x || bounds.y !== y || bounds.width !== width || bounds.height !== height) {
+      overlay.view.setBounds({ x, y, width, height });
+    }
+    if (!overlay.attached) {
+      overlay.view.setVisible(true);
+      overlay.published = 0;
+    }
+    overlay.attached = true;
+    if (overlay.published !== overlay.paintedRevision) {
+      overlay.published = overlay.paintedRevision;
+      // Keep screen-reader state in sync with the matching visible list.
+      try { request.owner.send('dex:suggest-data', suggestPacket(request)); } catch {}
+    }
+  }
+  function hideSuggestView(st, overlay) {
+    if (!overlay.attached) return;
+    overlay.attached = false;
+    try { overlay.view.setVisible(false); } catch {}
+    try { st.win.contentView.removeChildView(overlay.view); } catch {}
+  }
+  function disposeSuggestView(st) {
+    const overlay = st.suggestView;
+    if (!overlay) return;
+    st.suggestView = null;
+    clearTimeout(overlay.idle);
+    clearTimeout(overlay.startup);
+    hideSuggestView(st, overlay);
+    try { overlay.view.webContents.close(); } catch {}
+  }
+  function closeSuggest(winId) {
+    const request = suggestRequests.get(winId);
+    if (!request) return;
+    suggestRequests.delete(winId);
+    request.abort.abort();
+    try { request.owner.send('dex:suggest-closed', request.token); } catch {}
+    const st = windows.get(winId);
+    const overlay = st?.suggestView;
+    if (!overlay) return;
+    hideSuggestView(st, overlay);
+    // Reuse across fast edits; don't hold on to a dormant renderer.
+    clearTimeout(overlay.idle);
+    overlay.idle = setTimeout(() => {
+      if (!suggestRequests.get(winId)?.anchor) disposeSuggestView(st);
+    }, 2400);
+  }
+  function suggestPacket(request) {
+    return {
+      id: request.id, token: request.token, items: request.items, index: request.index,
+      theme: S.settings.theme || 'dark', accent: S.settings.accent || '#35c4ff',
+    };
+  }
+  function paintSuggest(st, request) {
+    const packet = suggestPacket(request);
+    if (!request.anchor) {
+      try { request.owner.send('dex:suggest-data', packet); } catch {}
+      return;
+    }
+    const overlay = st.suggestView;
+    if (!overlay?.ready) return;
     try {
-      const comps = await engineCompletions(query);
-      for (const c of comps) {
-        if (out.length >= cap) break;
-        if (!seen.has(String(c).toLowerCase())) {
-          seen.add(String(c).toLowerCase());
-          const boldFrom = String(c).toLowerCase().startsWith(lq) ? query.length : null;
-          out.push({ label: String(c), sub: '', icon: '⌕', kind: 'search', phrase: String(c), boldFrom });
-        }
-      }
+      overlay.view.webContents.send('dex:suggest-data', { ...packet, revision: ++overlay.revision });
     } catch {}
-    return out.slice(0, cap);
   }
-  function navigateSuggestItem(st, item) {
-    const t = st.tabs.get(st.active);
-    if (!t || !item) return;
-    const url = item.kind === 'goto' ? item.url : resolveInput(item.phrase || item.label);
-    t.view.webContents.loadURL(url).catch(() => {});
-  }
-  function openSuggestWin(st, id, items, anchor) {
-    const g = suggestGeometry(st, anchor);
-    const h = sugWindowHeight(items.length);
-    const win = new BrowserWindow({
-      width: g.width, height: h, x: g.x, y: g.y,
-      // Opaque (not transparent): on this machine the compositor leaves raw
-      // window surface visible as a pale frame, so transparency is a
-      // liability here. The sheet panel is edge-to-edge and the window paint
-      // is the theme color, leaving nowhere for white to come from.
-      frame: false, transparent: false, alwaysOnTop: true, skipTaskbar: true,
-      backgroundColor: (S.settings.theme || 'dark') === 'light' ? '#f6f6f4' : '#171614',
-      resizable: false, show: false, hasShadow: false, icon: APP_ICON, autoHideMenuBar: true,
+  function ensureSuggestView(st) {
+    if (st.suggestView && !st.suggestView.view.webContents.isDestroyed()) {
+      clearTimeout(st.suggestView.idle);
+      return;
+    }
+    const view = new WebContentsView({
       webPreferences: {
         preload: path.join(__dirname, '../../preload.js'),
         contextIsolation: true, nodeIntegration: false, sandbox: true,
       },
     });
-    win.webContents.once('did-finish-load', () => {
-      const rec = sugPopups.get(st.id);
-      if (!rec || rec.win !== win) { try { win.destroy(); } catch {} return; }
-      win.webContents.send('dex:ctx-data', sugPacket(id, rec.items));
-      win.showInactive();
-    });
-    win.on('closed', () => {
-      const rec = sugPopups.get(st.id);
-      if (rec && rec.win === win) sugPopups.delete(st.id);
-    });
-    win.loadFile(path.join(__dirname, '../renderer/ctxmenu.html'));
-    return win;
+    const overlay = st.suggestView = { view, ready: false, attached: false, painted: 0, revision: 0, paintedRevision: 0, published: 0, idle: null, startup: null };
+    const wc = view.webContents;
+    view.setBackgroundColor((S.settings.theme || 'dark') === 'light' ? '#ffffff' : '#202020');
+    view.setVisible(false);
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (event) => event.preventDefault());
+    const fail = () => {
+      if (st.suggestView !== overlay) return;
+      const request = suggestRequests.get(st.id);
+      disposeSuggestView(st);
+      if (!request?.anchor) return;
+      // A cold renderer can disappear or load without its resource script.
+      // Recreate once while the same request is live, then dismiss cleanly.
+      if (!request.restarted) { request.restarted = true; ensureSuggestView(st); }
+      else closeSuggest(st.id);
+    };
+    wc.on('render-process-gone', fail);
+    overlay.startup = setTimeout(fail, 3000);
+    wc.loadFile(path.join(__dirname, '../renderer/suggest.html')).catch(fail);
   }
-  ipcMain.handle('dex:suggest-show', async (e, q, opts = {}) => {
-    const k = chromeSender(e);
-    if (!k.st || (!k.shell && !k.internal)) throw new Error('denied');
-    const st = k.st;
-    // Phase 1: local results (typed query + history/bookmarks) render
-    // immediately — engine completions must never delay first paint.
-    const items = buildSuggestLocal(e, q, opts.max);
-    if (!items.length) { closeSuggest(st.id); return []; }
-    // Page-anchored requests (new-tab search box): convert the input's
-    // page-viewport rect to screen coords via the sending tab's bounds.
-    let anchor = null;
-    if (opts.anchor && k.tab) {
-      try {
-        const t = st.tabs.get(k.tab);
-        const c = st.win.getContentBounds();
-        const b = t.view.getBounds();
-        anchor = {
-          x: c.x + b.x + opts.anchor.x,
-          y: c.y + b.y + opts.anchor.y,
-          width: opts.anchor.width,
-        };
-      } catch {}
-    } else if (opts.anchor && k.shell) {
-      // Shell omnibox: its rect is already in window-content coords (the
-      // shell fills the content view), so only the window origin is added.
-      try {
-        const c = st.win.getContentBounds();
-        anchor = {
-          x: c.x + opts.anchor.x,
-          y: c.y + opts.anchor.y,
-          width: opts.anchor.width,
-        };
-      } catch {}
+  function suggestOverlaySender(e) {
+    if (e.senderFrame !== e.sender.mainFrame) return null;
+    for (const st of windows.values()) {
+      if (st.suggestView?.view.webContents === e.sender) return st;
     }
-    let rec = sugPopups.get(st.id);
-    if (rec && !rec.win.isDestroyed()) {
-      rec.items = items;
-      rec.anchor = anchor;
-      rec.anchorTab = (opts.anchor && k.tab) || null;
-      rec.anchorPage = (opts.anchor && k.tab)
-        ? { x: opts.anchor.x, y: opts.anchor.y, width: opts.anchor.width } : null;
-      rec.anchorShell = Boolean(opts.anchor && !k.tab && k.shell);
-      rec.railW = st.railW;
-      const g = suggestGeometry(st, anchor);
-      try { rec.win.setBounds({ ...g, height: sugWindowHeight(items.length) }); } catch {}
-      try { rec.win.webContents.send('dex:ctx-data', sugPacket(rec.id, items)); } catch {}
-    } else {
-      closeSuggest(st.id);
-      const id = 'sug' + Date.now() + Math.floor(Math.random() * 1e6);
-      const win = openSuggestWin(st, id, items, anchor);
-      sugPopups.set(st.id, {
-        win, id, items, anchor,
-        anchorTab: (opts.anchor && k.tab) || null,
-        anchorPage: (opts.anchor && k.tab)
-          ? { x: opts.anchor.x, y: opts.anchor.y, width: opts.anchor.width } : null,
-        anchorShell: Boolean(opts.anchor && !k.tab && k.shell),
-        railW: st.railW,
-      });
-    }
-    // Phase 2 (async): enrich with engine completions when they arrive.
-    const winIdAtEnrich = st.id;
-    buildSuggest(e, q, opts.max).then(full => {
-      const r2 = sugPopups.get(winIdAtEnrich);
-      if (!r2 || r2.win.isDestroyed() || !full.length) return;
-      r2.items = full;
-      try { r2.win.setBounds({ ...suggestGeometry(st, r2.anchor), height: sugWindowHeight(full.length) }); } catch {}
-      try { r2.win.webContents.send('dex:ctx-data', sugPacket(r2.id, full)); } catch {}
-    }).catch(() => {});
-    return items;
-  });
-  ipcMain.handle('dex:suggest-select', (e, idx) => {
-    const { st } = needChrome(e);
-    const rec = sugPopups.get(st.id);
-    if (rec && !rec.win.isDestroyed()) {
-      try { rec.win.webContents.send('dex:ctx-select', idx); } catch {}
-    }
+    return null;
+  }
+  ipcMain.handle('dex:suggest-overlay-ready', e => {
+    const st = suggestOverlaySender(e);
+    if (!st) return false;
+    const overlay = st.suggestView;
+    if (overlay.ready) return true;
+    overlay.ready = true;
+    const request = suggestRequests.get(st.id);
+    if (request?.anchor) paintSuggest(st, request);
     return true;
   });
-  ipcMain.handle('dex:suggest-pick', (e, idx) => {
-    const { st } = needChrome(e);
-    const rec = sugPopups.get(st.id);
-    const item = rec && rec.items[idx >= 0 ? idx : 0];
+  ipcMain.handle('dex:suggest-overlay-painted', (e, id, revision) => {
+    const st = suggestOverlaySender(e);
+    const request = st && suggestRequests.get(st.id);
+    if (!request?.anchor || request.id !== id || revision !== st.suggestView.revision) return false;
+    const overlay = st.suggestView;
+    overlay.painted = id;
+    overlay.paintedRevision = revision;
+    clearTimeout(overlay.startup);
+    repositionSuggest(st);
+    return overlay.attached;
+  });
+  ipcMain.handle('dex:suggest-show', (e, rawQuery, opts = {}) => {
+    const k = suggestOwner(e);
+    if (!k || (k.shell && !validSuggestAnchor(opts?.anchor))) return false;
+    const query = String(rawQuery || '').trim().slice(0, 2048);
+    if (!query || !Number.isSafeInteger(opts?.token)) return false;
+    const { st } = k;
+    if (st.win.isMinimized() || st.htmlFullscreen || st.searchOpen || st.optionsMenu) return false;
+    const max = Math.max(1, Math.min(10, Math.round(Number(opts.max)) || 10));
+    const shortcut = k.shell ? addressKeyword(st, rawQuery) : null;
     closeSuggest(st.id);
-    return item || null;
+    if (shortcut?.error) return false; // never send a recognized shortcut to the default suggestion provider
+    const items = shortcut ? [{
+      label: (shortcut.kind === 'search' ? 'Search ' : 'Open ') + shortcut.host,
+      sub: 'Shortcut · !' + shortcut.keyword, kind: 'keyword', phrase: shortcut.phrase,
+      revision: shortcut.revision, icon: shortcut.kind === 'search' ? '⌕' : '★',
+    }] : buildSuggestLocal(e, query, max);
+    const request = {
+      id: ++suggestSeq, token: opts.token, owner: e.sender, tab: k.tab,
+      query, max, items, index: 0, anchor: k.shell ? opts.anchor : null,
+      abort: new AbortController(),
+    };
+    suggestRequests.set(st.id, request);
+    if (request.anchor) ensureSuggestView(st);
+    paintSuggest(st, request);
+    if (!shortcut) enrichSuggestions(request).then(full => {
+      if (suggestRequests.get(st.id) !== request || full.length === items.length) return;
+      request.items = full;
+      paintSuggest(st, request);
+    }).catch(() => {});
+    return true;
+  });
+  function currentSuggest(e, token) {
+    const k = suggestOwner(e);
+    const request = k && suggestRequests.get(k.st.id);
+    return request && request.owner === e.sender && request.token === token ? { st: k.st, request } : null;
+  }
+  function selectSuggest(st, request, index) {
+    if (!Number.isInteger(index) || !request.items[index]) return false;
+    request.index = index;
+    const packet = { id: request.id, token: request.token, index };
+    if (request.anchor && st.suggestView?.ready) st.suggestView.view.webContents.send('dex:suggest-selection', packet);
+    return true;
+  }
+  ipcMain.handle('dex:suggest-select', (e, token, index) => {
+    const current = currentSuggest(e, token);
+    return current ? selectSuggest(current.st, current.request, index) : false;
+  });
+  ipcMain.handle('dex:suggest-anchor', (e, token, anchor) => {
+    const current = currentSuggest(e, token);
+    if (!current?.request.anchor || !validSuggestAnchor(anchor)) return false;
+    current.request.anchor = anchor;
+    repositionSuggest(current.st);
+    return true;
+  });
+  ipcMain.handle('dex:suggest-close', (e, token) => {
+    const current = currentSuggest(e, token);
+    if (current) closeSuggest(current.st.id);
+  });
+  ipcMain.handle('dex:suggest-overlay-command', (e, id, command, index) => {
+    if (e.senderFrame !== e.sender.mainFrame) return;
+    for (const [winId, request] of suggestRequests) {
+      const st = windows.get(winId);
+      if (!request.anchor || request.id !== id || st?.suggestView?.view.webContents !== e.sender) continue;
+      if (command === 'pick') {
+        const item = request.items[index ?? request.index];
+        if (item) request.owner.send('dex:suggest-activate', { token: request.token, item });
+      } else if (command === 'close') {
+        closeSuggest(winId);
+        request.owner.focus();
+      } else if (command === 'up' || command === 'down') {
+        const count = request.items.length;
+        const i = (request.index + (command === 'up' ? count - 1 : 1)) % count;
+        if (selectSuggest(st, request, i)) request.owner.send('dex:suggest-selection', { token: request.token, index: i });
+      }
+      return;
+    }
   });
   ipcMain.handle('dex:get-state', (e) => { const { st } = needChrome(e); return serial(st.id); });
   // Shell reports its measured chrome height so tab content never slides
@@ -4053,7 +5160,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (w >= 40 && w <= 640 && st.railW !== w) {
       st.railW = w;
       layoutSoon(st.id);
-      repositionSuggest(st);
     }
     return true;
   });
@@ -5009,16 +6115,90 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     }
   }
 
+  function publishBookmarks(accountId) {
+    pushStateForAccount(accountId);
+    for (const st of windows.values()) {
+      if (st.accountId !== accountId) continue;
+      for (const tab of st.tabs.values()) {
+        if (!/^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(tab.url)) continue;
+        const wc = tab.view?.webContents;
+        if (wc && !wc.isDestroyed()) wc.send('dex:bookmarks-changed');
+      }
+    }
+  }
+
+  function saveBookmarkChanges(st, data, next) {
+    if (data.bookmarks === next) return;
+    // A generic account save can write bookmarks successfully and then fail
+    // writing an unrelated file. This edit must have one transaction boundary.
+    if (!profile.saveAccountBookmarks(st.accountId, next)) throw new Error('Could not save your bookmarks.');
+    data.bookmarks = next;
+    publishBookmarks(st.accountId);
+  }
+
+  function bookmarkAllTabs(st) { return bookmarkTabs(st, st.order, false); }
+
+  function bookmarkTabs(st, ids, selectedOnly) {
+    if (st.preview) return { ok: false, error: 'Preview tabs cannot be bookmarked.' };
+    const data = accData(st.accountId);
+    const tabs = ids.map(id => st.tabs.get(id)).filter(Boolean)
+      .map(tab => ({ url: restorableTabUrl(tab.url, st.accountId), title: tab.title }));
+    const result = parity.bookmarkWindowTabs(data.bookmarks, tabs);
+    if (!result.added) return { ok: true, message: selectedOnly
+      ? (result.already ? 'Selected web pages are already bookmarked.' : 'No selected web pages to bookmark.')
+      : (result.already ? 'All open web pages in this window are already bookmarked.' : 'No web pages in this window to bookmark.') };
+    try { saveBookmarkChanges(st, data, result.bookmarks); }
+    catch { return { ok: false, error: 'Could not save the tabs to bookmarks.' }; }
+    const skipped = result.already ? ` · ${result.already} already saved` : '';
+    return { ok: true, message: `Saved ${result.added} ${result.added === 1 ? 'tab' : 'tabs'} to “${result.name}”${skipped}.` };
+  }
+
+  ipcMain.handle('dex:bookmark-transfer', async (e, action) => {
+    const st = parityPage(e, 'bookmarks');
+    const data = accData(st.accountId);
+    if (action === 'export') {
+      const { canceled, filePath } = await dialog.showSaveDialog(st.win, {
+        title: 'Export bookmarks', defaultPath: 'dexerion-bookmarks.html', filters: [{ name: 'HTML', extensions: ['html'] }],
+      });
+      if (canceled) return null;
+      await fs.promises.writeFile(filePath, parity.exportBookmarkHtml(data.bookmarks.roots, data.bookmarks.tabFolders), 'utf8');
+      return { exported: true };
+    }
+    if (action !== 'import') throw new Error('Invalid bookmark action.');
+    const { canceled, filePaths } = await dialog.showOpenDialog(st.win, {
+      title: 'Import bookmarks', properties: ['openFile'], filters: [{ name: 'HTML', extensions: ['html', 'htm'] }],
+    });
+    if (canceled || !filePaths[0]) return null;
+    const input = await fs.promises.open(filePaths[0], 'r');
+    let raw;
+    try {
+      const stat = await input.stat();
+      if (!stat.isFile() || stat.size > parity.BOOKMARK_FILE_LIMIT) throw new Error('Choose an HTML bookmark file smaller than 10 MB.');
+      const bytes = Buffer.alloc(stat.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await input.read(bytes, offset, bytes.length - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      raw = bytes.subarray(0, offset).toString('utf8');
+    } finally { await input.close(); }
+    const result = parity.mergeBookmarkLibrary(raw, data.bookmarks);
+    if (!result) throw new Error('That HTML bookmark file could not be read or is nested too deeply.');
+    saveBookmarkChanges(st, data, result.bookmarks);
+    return { added: result.added, foldersAdded: result.foldersAdded };
+  });
   ipcMain.handle('dex:bookmark-add', (e, bm) => {
     const { st, A } = Aof(e);
     const hint = bm && typeof bm.favicon === 'string' ? bm.favicon : '';
     // A data-URL hint stores as-is; a remote URL is resolved out of band and
     // patched onto the record when it lands.
-    A.bookmarks.roots.other.unshift(Object.assign(
+    const folder = bm.folder === 'bar' && chromeSender(e).shell ? 'bar' : 'other';
+    A.bookmarks.roots[folder].unshift(Object.assign(
       { id: 'b' + Date.now(), title: bm.title, url: bm.url, at: Date.now() },
       /^data:image\//i.test(hint) ? { favicon: hint } : {}
     ));
-    saveAcc(st.accountId); pushStateForAccount(st.accountId);
+    saveAcc(st.accountId); publishBookmarks(st.accountId);
     if (!/^data:image\//i.test(hint)) resolveBookmarkFavicon(st.accountId, bm.url, hint, true);
     return true;
   });
@@ -5032,22 +6212,28 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     for (const b of Object.values(A.bookmarks.roots).flat()) {
       if (!b || !b.url) continue;
       if (b.favicon) out[b.url] = String(b.favicon);
-      else if (/^https?:\/\//i.test(b.url)) resolveBookmarkFavicon(st.accountId, b.url, '');
+      else if (!b.tabFolderId && /^https?:\/\//i.test(b.url)) resolveBookmarkFavicon(st.accountId, b.url, '');
     }
     return out;
   });
   ipcMain.handle('dex:bookmark-remove', (e, url) => {
     const { st, A } = Aof(e);
     for (const k of Object.keys(A.bookmarks.roots)) A.bookmarks.roots[k] = A.bookmarks.roots[k].filter(b => b.url !== url);
-    saveAcc(st.accountId); pushStateForAccount(st.accountId); return true;
+    parity.pruneBookmarkFolders(A.bookmarks);
+    saveAcc(st.accountId); publishBookmarks(st.accountId); return true;
   });
-  ipcMain.handle('dex:bookmark-move', (e, id, folder) => {
-    const { st, A } = Aof(e);
-    for (const k of Object.keys(A.bookmarks.roots)) {
-      const i = A.bookmarks.roots[k].findIndex(b => b.id === id);
-      if (i >= 0) { const [b] = A.bookmarks.roots[k].splice(i, 1); A.bookmarks.roots[folder === 'bar' ? 'bar' : 'other'].push(b); }
-    }
-    saveAcc(st.accountId); pushStateForAccount(st.accountId); return true;
+  ipcMain.handle('dex:bookmark-folder-edit', (e, change) => {
+    const st = parityPage(e, 'bookmarks');
+    const data = accData(st.accountId);
+    const result = parity.editBookmarkFolder(data.bookmarks, change);
+    saveBookmarkChanges(st, data, result.bookmarks);
+    return result.folder;
+  });
+  ipcMain.handle('dex:bookmark-move', (e, id, destination) => {
+    const st = parityPage(e, 'bookmarks');
+    const data = accData(st.accountId);
+    saveBookmarkChanges(st, data, parity.placeBookmark(data.bookmarks, id, destination));
+    return true;
   });
   ipcMain.handle('dex:is-bookmarked', (e, url) => {
     const { A } = Aof(e);
@@ -5150,6 +6336,43 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   });
 
   // settings
+  ipcMain.handle('dex:download-rule', (e) => {
+    const { accountId } = parityPage(e, 'settings');
+    return downloadRuleFor(accountId);
+  });
+  ipcMain.handle('dex:download-rule-remove', (e) => {
+    const { accountId } = parityPage(e, 'settings');
+    if (choosingDownloadFolder.has(accountId)) throw new Error('Finish choosing a folder first.');
+    if (!profile.saveAccountDownloadRule(accountId, null)) throw new Error('Could not remove the download rule.');
+    accountDownloadRules.set(accountId, null);
+    return null;
+  });
+  ipcMain.handle('dex:download-rule-choose', async (e, input) => {
+    const st = parityPage(e, 'settings');
+    const accountId = st.accountId;
+    const extension = downloadRouting.extensionRule(input);
+    if (!extension) throw new Error('Enter one file extension, such as pdf.');
+    if (choosingDownloadFolder.has(accountId)) throw new Error('A folder picker is already open.');
+    choosingDownloadFolder.add(accountId);
+    try {
+      const current = downloadRuleFor(accountId);
+      const result = await dialog.showOpenDialog(st.win, {
+        title: 'Choose a download folder for .' + extension,
+        defaultPath: (current && downloadRouting.routedDirectory(current, 'file.' + current.extension)) || app.getPath('downloads'),
+        properties: ['openDirectory'],
+      });
+      if (result.canceled || result.filePaths.length !== 1) return null;
+      if (parityPage(e, 'settings') !== st || st.accountId !== accountId || !getAccountMeta(accountId)) throw new Error('Settings changed while the folder picker was open.');
+      const folder = downloadRouting.nativeDirectory(result.filePaths[0]);
+      if (!folder) throw new Error('Choose an existing, writable folder.');
+      const rule = { extension, folder };
+      if (!profile.saveAccountDownloadRule(accountId, rule)) throw new Error('Could not save the download rule.');
+      accountDownloadRules.set(accountId, rule);
+      return rule;
+    } finally {
+      choosingDownloadFolder.delete(accountId);
+    }
+  });
   ipcMain.handle('dex:settings', (e) => { needChrome(e); return { ...S.settings, engines: SEARCH_ENGINES }; });
   // inspector (Chromium DevTools in Dexerion's own frame)
   ipcMain.handle('dex:inspector-toggle', (e, tabId) => {
@@ -5206,7 +6429,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   });
   ipcMain.handle('dex:settings-save', (e, patch) => {
     needChrome(e);
-    const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'theme', 'accent', 'aiModel', 'uiDensity'];
+    const oldAppearance = appearancePatch(S.settings);
+    Object.assign(S.settings, appearancePatch(patch));
+    const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'aiModel', 'uiDensity'];
     for (const k of allowed) if (patch[k] !== undefined) S.settings[k] = patch[k];
     // Search With Dexerion AI: bounds live in ai-search.js so every read path
     // (settings page, search run) agrees on 4-12 sources and 2-6 adaptations.
@@ -5221,19 +6446,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (patch.gpuMode !== undefined) S.settings.gpuMode = adaptivePower.normalizeGpuMode(patch.gpuMode);
     // Daily welcome toggle (Settings > Appearance).
     if (patch.welcomeDaily !== undefined) S.settings.welcomeDaily = Boolean(patch.welcomeDaily);
-    // Theme: whitelisted, because the value becomes a stylesheet path.
+    // Skin: whitelisted, because the value becomes a stylesheet path.
     if (patch.skin !== undefined && UI_SKINS.includes(String(patch.skin))) S.settings.skin = String(patch.skin);
     // The Settings page tells the user "Saved" the moment this returns, so
     // the write has to have happened. saveSoon() is deferred and swallows a
     // disk failure, which would leave the page claiming a change that is not
     // on disk. saveNow() writes it synchronously and reports the failure.
     if (!profile.saveNow()) {
+      Object.assign(S.settings, oldAppearance);
       throw new Error('Could not save your settings: ' + (profile.lastError || 'the profile could not be written'));
     }
     syncTheme();
     applySelectionAccentAll();
     for (const id of windows.keys()) { layout(id); pushState(id); }
-    broadcastUiTheme();
+    if (S.settings.theme !== oldAppearance.theme || S.settings.accent !== oldAppearance.accent) broadcastUiTheme();
     return S.settings;
   });
   // ---------- Focus Timer (Pomodoro) ----------
@@ -5476,8 +6702,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     return accountPublic(id);
   });
   ipcMain.handle('dex:account-switch', (e, id) => {
-    needChrome(e);
+    const { st: prior } = needChrome(e);
     if (!getAccountMeta(id)) throw new Error('unknown account');
+    clearTabIdentifier(prior.tabs.get(prior.active)?.view?.webContents);
+    clearCredentialChoice(prior);
     const wid = newWindow(undefined, id);
     const st = windows.get(wid);
     if (st) st.win.focus();
@@ -5502,6 +6730,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     listAccounts().splice(i, 1);
     if (S.defaultAccountId === id) S.defaultAccountId = 'default';
     accountCache.delete(id);
+    accountPopupBlocks.delete(id);
+    accountKeywords.delete(id);
+    accountReaderAppearance.delete(id);
+    accountDownloadRules.delete(id);
+    for (const [key, article] of readerPages) if (article.accountId === id) readerPages.delete(key);
     try { fs.rmSync(profile.accountDir(id), { recursive: true, force: true }); } catch {}
     try { fs.unlinkSync(path.join(profile.dir, 'avatar-' + id + '.png')); } catch {}
     try { await sesFor(id).clearStorageData(); } catch {}
@@ -5512,45 +6745,190 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   });
 
   // ---------- password manager IPC ----------
-  ipcMain.handle('dex:login-query', (e, { origin } = {}) => {
-    const k = chromeSender(e);
-    if (!k.st) throw new Error('denied');
-    const so = senderOrigin(e);
-    if (!so || so !== origin) throw new Error('denied'); // own origin only
-    return loginsFor(k.st.accountId, origin).map(l => ({ username: l.username, password: decryptSecret(l.secret) }));
+  ipcMain.handle('dex:credential-suggest', (e, input) => {
+    const k = credentialSender(e);
+    const username = input?.username;
+    if (!k || currentIdentifier(k.wc) || typeof username !== 'string' || username.length > 512 || !credentialVault.available()) return null;
+    const matches = profileLogins(k.profileId).filter(l => l?.origin === k.origin &&
+      (!username || l.username === username));
+    if (matches.length !== 1) return null; // no arbitrary choice among logins
+    const record = matches[0];
+    const password = credentialVault.open({ ...k, username: record.username }, record.secret);
+    return password ? { username: record.username, password } : null;
   });
-  ipcMain.handle('dex:login-capture', (e, { origin, username, password } = {}) => {
-    const k = chromeSender(e);
-    if (!k.st || k.shell || k.internal) return false; // real web tab pages only
-    const so = senderOrigin(e);
-    if (!so || so !== origin || !password) return false;
-    pendingLogins.set(k.st.id, { origin, username: String(username || '').slice(0, 200), password: String(password).slice(0, 2000) });
+  ipcMain.on('dex:credential-choices', (e, input) => {
+    const k = credentialSender(e);
+    const intent = input?.intent;
+    if (!k || typeof intent !== 'string' || !/^[a-f0-9-]{36}$/.test(intent)) return;
+    clearCredentialChoice(k.st);
+    const mode = input?.mode;
+    const site = stageIdentifier(k.origin, input?.action);
+    const step = currentIdentifier(k.wc);
+    const records = mode === 'login' && !step ? matchingLoginChoices(profileLogins(k.profileId), k.origin)
+      : mode === 'identifier' && site ? matchingLoginChoices(profileLogins(k.profileId), k.origin, true)
+      : mode === 'password' && site && step?.profileId === k.profileId &&
+        isIdentifierDestination(step, k.frame.url) && liveCredentialRecord(k, step.record) ? [step.record] : [];
+    if (!records.length || !credentialVault.available()) {
+      try { k.frame.send('dex:credential-choice-close', intent); } catch {}
+      return;
+    }
+    const pending = { ...k, href: k.frame.url, token: crypto.randomUUID(), intent, records, selected: null,
+      mode, site, step, expiry: Date.now() + credentialChoiceMs };
+    if (!isCurrentChoice(k.st, pending)) {
+      try { k.frame.send('dex:credential-choice-close', intent); } catch {}
+      return;
+    }
+    pending.timer = setTimeout(() => clearCredentialChoice(k.st, k.wc), credentialChoiceMs);
+    pending.timer.unref();
+    credentialChoices.set(k.st.id, pending);
     try {
-      const u = new URL(origin);
-      k.st.win.webContents.send('dex:login-prompt', { host: u.host, username: String(username || '') });
-    } catch {}
+      if (input.keyboard === true) k.st.win.webContents.focus();
+      k.st.win.webContents.send('dex:login-choice', { token: pending.token, host: new URL(k.origin).host,
+        usernames: records.map(record => record.username), mode, keyboard: input.keyboard === true });
+    } catch { clearCredentialChoice(k.st, k.wc); }
+  });
+  ipcMain.handle('dex:login-choice-pick', (e, input) => {
+    const frame = frameOf(e);
+    const { st, shell: fromShell } = chromeSender(e);
+    if (!frame || !fromShell || !frame.url.startsWith('file:')) throw new Error('denied');
+    const pending = credentialChoices.get(st.id);
+    if (!pending || pending.token !== input?.token || pending.selected !== null) return false;
+    if (!isCurrentChoice(st, pending) || input.index === null) {
+      clearCredentialChoice(st, pending.wc);
+      return false;
+    }
+    if (!Number.isInteger(input.index) || !pending.records[input.index]) return false;
+    pending.selected = pending.records[input.index];
+    try { pending.frame.send('dex:credential-choice-check', pending.intent); }
+    catch { clearCredentialChoice(st, pending.wc); return false; }
     return true;
   });
-  ipcMain.handle('dex:login-save', (e, save) => {
-    const { st } = needChrome(e);
-    const p = pendingLogins.get(st.id);
-    pendingLogins.delete(st.id);
-    if (!save || !p) return false;
-    const A = accData(st.accountId);
-    const i = A.logins.findIndex(l => l.origin === p.origin && l.username === p.username);
-    const rec = { origin: p.origin, username: p.username, secret: encryptSecret(p.password), updatedAt: Date.now() };
-    if (i >= 0) A.logins[i] = rec; else A.logins.push(rec);
-    saveAcc(st.accountId);
-    return true;
+  ipcMain.on('dex:credential-choice-cancel', (e, intent) => {
+    const k = credentialSender(e);
+    const pending = k && credentialChoices.get(k.st.id);
+    if (pending && pending.intent === intent && pending.frame === k.frame) clearCredentialChoice(k.st, k.wc);
   });
-  ipcMain.handle('dex:logins', (e) => {
-    const { A } = Aof(e);
-    return A.logins.map(l => ({ origin: l.origin, username: l.username, updatedAt: l.updatedAt }));
+  ipcMain.on('dex:credential-choice-ready', (e, intent) => {
+    const k = credentialSender(e);
+    const pending = k && credentialChoices.get(k.st.id);
+    if (!pending?.selected || pending.intent !== intent || pending.frame !== k.frame || pending.wc !== k.wc ||
+        k.profileId !== pending.profileId || !isCurrentChoice(k.st, pending)) return;
+    clearCredentialChoice(k.st, k.wc, false); // single-use; preload still waits for this intent
+    const record = pending.selected;
+    let fill = null;
+    if (liveCredentialRecord(k, record) && credentialVault.available()) {
+      if (pending.mode === 'identifier') {
+        clearTabIdentifier(k.wc);
+        const step = { ...pending.site, profileId: k.profileId, record, frame: k.frame, href: k.frame.url,
+          intent, expiry: Date.now() + credentialPromptMs };
+        step.timer = setTimeout(() => clearTabIdentifier(k.wc), credentialPromptMs);
+        step.timer.unref();
+        credentialIdentifiers.set(k.wc, step);
+        // No vault decrypt or passwords in the first document. The selected
+        // identifier is written only by the still-current, isolated preload.
+        fill = { username: record.username };
+      } else if (pending.mode === 'password') {
+        const step = currentIdentifier(k.wc);
+        if (step === pending.step && step?.profileId === k.profileId && step.record === record &&
+            isIdentifierDestination(step, k.frame.url)) {
+          clearTabIdentifier(k.wc);
+          const password = credentialVault.open({ ...k, username: record.username }, record.secret);
+          if (password) fill = { password };
+        }
+      } else if (!currentIdentifier(k.wc)) {
+        const password = credentialVault.open({ ...k, username: record.username }, record.secret);
+        if (password) fill = { username: record.username, password };
+      }
+    }
+    try {
+      if (fill) k.frame.send('dex:credential-choice-fill', intent, fill);
+      else k.frame.send('dex:credential-choice-close', intent);
+    } catch { if (pending.mode === 'identifier') clearTabIdentifier(k.wc); }
+  });
+  ipcMain.on('dex:credential-identifier-submit', (e, input) => {
+    const k = credentialSender(e);
+    if (!k || k.st.htmlFullscreen || k.st.win.isMinimized()) return;
+    const step = currentIdentifier(k.wc);
+    if (!step || step.phase !== 'offered' || step.intent !== input?.intent ||
+        step.profileId !== k.profileId || step.frame !== k.frame || step.href !== k.frame.url ||
+        !liveCredentialRecord(k, step.record)) return;
+    advanceTabIdentifier(k.wc, 'submit', input.action);
+  });
+  ipcMain.on('dex:credential-identifier-cancel', e => {
+    const k = credentialSender(e);
+    if (k && currentIdentifier(k.wc)?.phase === 'offered') clearTabIdentifier(k.wc);
+  });
+  ipcMain.on('dex:credential-submission', (e, input) => {
+    const k = credentialSender(e);
+    if (!k) return;
+    clearTabCredentials(k.st, k.wc);
+    const record = beginCredentialSubmission(k.origin, input);
+    if (!record) return;
+    record.profileId = k.profileId;
+    record.expiry = Date.now() + credentialSubmissionMs;
+    record.timer = setTimeout(() => clearCredentialSubmission(k.wc), credentialSubmissionMs);
+    record.timer.unref();
+    credentialSubmissions.set(k.wc, record);
+  });
+  ipcMain.on('dex:credential-document-ready', (e, state) => {
+    const k = credentialSender(e);
+    if (!k) return;
+    const record = credentialSubmissions.get(k.wc);
+    if (!record || record.phase !== 'document') return;
+    clearCredentialSubmission(k.wc);
+    if (record.expiry <= Date.now() || record.profileId !== k.profileId ||
+        !eligibleCredentialDocument(record, k.frame.url, state)) return;
+    const match = profileLogins(k.profileId).find(l => l?.origin === k.origin && l.username === record.username);
+    const previous = credentialVault.open(record, match?.secret);
+    if (previous === record.password) return;
+    clearCredentialPrompt(k.st);
+    const token = crypto.randomUUID();
+    const pending = { token, wc: k.wc, frame: k.frame, profileId: k.profileId, origin: k.origin,
+      username: record.username, password: record.password, expiry: Date.now() + credentialPromptMs };
+    pending.timer = setTimeout(() => clearCredentialPrompt(k.st, k.wc), credentialPromptMs);
+    pending.timer.unref();
+    credentialPrompts.set(k.st.id, pending);
+    try {
+      k.st.win.webContents.send('dex:login-prompt', {
+        token, host: new URL(k.origin).host, username: record.username, update: Boolean(match),
+      });
+    } catch { clearCredentialPrompt(k.st, k.wc, false); }
+  });
+  ipcMain.handle('dex:login-save', (e, input) => {
+    const frame = frameOf(e);
+    const { st, shell: fromShell } = chromeSender(e);
+    if (!frame || !fromShell || !frame.url.startsWith('file:')) throw new Error('denied');
+    const pending = credentialPrompts.get(st.id);
+    if (!pending || input?.token !== pending.token) return { ok: false, reason: 'expired' };
+    clearCredentialPrompt(st, pending.wc, false);
+    if (input?.save !== true) return { ok: false, reason: 'dismissed' };
+    if (pending.expiry <= Date.now() || pending.profileId !== st.accountId || st.preview || st.private ||
+        !getAccountMeta(st.accountId) || st.tabs.get(st.active)?.view?.webContents !== pending.wc ||
+        pending.wc.isDestroyed() || pending.wc.mainFrame !== pending.frame ||
+        credentialOrigin(pending.frame.url) !== pending.origin) return { ok: false, reason: 'expired' };
+    const secret = credentialVault.seal(pending, pending.password);
+    if (!secret) return { ok: false, reason: 'vault' };
+    const logins = profileLogins(st.accountId).filter(l =>
+      !(l?.origin === pending.origin && l.username === pending.username));
+    logins.push({ origin: pending.origin, username: pending.username, secret, updatedAt: Date.now() });
+    if (!profile.saveAccountLogins(st.accountId, logins)) return { ok: false, reason: 'disk' };
+    accData(st.accountId).logins = logins;
+    for (const w of windows.values()) if (w.accountId === st.accountId) clearCredentialChoice(w);
+    return { ok: true };
+  });
+  ipcMain.handle('dex:logins', e => {
+    const { st } = Aof(e);
+    return profileLogins(st.accountId).filter(l => l && typeof l.origin === 'string').map(l => ({
+      origin: l.origin, username: l.username, updatedAt: l.updatedAt,
+      legacy: l.secret?.format !== 'dex-os-credential-v1',
+    }));
   });
   ipcMain.handle('dex:login-delete', (e, { origin, username } = {}) => {
     const { st, A } = Aof(e);
-    A.logins = A.logins.filter(l => !(l.origin === origin && l.username === username));
-    saveAcc(st.accountId);
+    const logins = profileLogins(st.accountId).filter(l => !(l?.origin === origin && l.username === username));
+    if (!profile.saveAccountLogins(st.accountId, logins)) return false;
+    A.logins = logins;
+    for (const w of windows.values()) if (w.accountId === st.accountId) clearCredentialChoice(w);
     return true;
   });
 
@@ -5591,8 +6969,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   })();`;
   function installGoogleDetect(wc, url) {
     try {
-      const host = new URL(url).hostname;
-      if (!host.endsWith('.google.com')) return;
+      const { hostname, protocol } = new URL(url);
+      if (!['http:', 'https:'].includes(protocol) || !hostname.endsWith('.google.com')) return;
       if (wc.isDestroyed()) return;
       wc.executeJavaScript(GOOGLE_DETECT).catch(() => {});
     } catch {}
@@ -5680,33 +7058,112 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   });
   // Future-AI capability requests (deny-by-default; see permissions.js).
   ipcMain.handle('dex:ai-request', (e, perm) => permissions.request('assist', perm));
-  // Overlay ⋮ menu: the tab content view is a native child that paints over
-  // any HTML, so it is hidden while the menu is open (works windowed and
-  // fullscreen alike) and restored on close.
-  function menuWindowState(e) {
-    try { return needChrome(e).st; } catch { /* fall through to sender window */ }
-    try {
-      const w = BrowserWindow.fromWebContents(e.sender);
-      return (w && windows.get(w.id)) || null;
-    } catch { return null; }
+  // The page and the three-dot menu are two siblings in the same window.
+  // Only the menu rectangle sits above the active page; no tab is hidden or
+  // resized to paint the menu. Create the little renderer on demand and close
+  // it when dismissed so it costs no idle renderer or compositing work.
+  function optionsMenuShell(e) {
+    const st = needChrome(e).st;
+    if (e.sender !== st.win.webContents || e.senderFrame !== e.sender.mainFrame) throw new Error('denied');
+    return st;
   }
-  ipcMain.handle('dex:menu-open', (e) => {
-    // Hiding the native tab view is best effort: the HTML overlay is painted
-    // by the shell and must never be left invisible by a strict sender check.
-    const st = menuWindowState(e);
-    const t = st && st.tabs.get(st.active);
-    if (t) { try { t.view.setVisible(false); } catch {} }
-    return true;
+  function closeOptionsMenu(st, restoreFocus = false) {
+    const rec = st?.optionsMenu;
+    if (!rec) return;
+    st.optionsMenu = null;
+    for (const wc of rec.pageContents) { try { wc.off('before-mouse-event', rec.onPagePress); } catch {} }
+    try { st.win.contentView.removeChildView(rec.view); } catch {}
+    try { rec.view.webContents.close(); } catch {}
+    try {
+      if (restoreFocus) st.win.webContents.focus();
+      st.win.webContents.send('dex:options-menu-state', { open: false, restoreFocus });
+    } catch {}
+  }
+  function positionOptionsMenu(st, b = st.win.getContentBounds()) {
+    const rec = st.optionsMenu;
+    if (!rec?.ready || !st.win.isVisible() || st.win.isMinimized()) return;
+    const width = Math.max(1, Math.min(320, b.width - 12));
+    const x = Math.max(0, Math.min(b.width - width, b.width - rec.right - width));
+    const height = Math.max(1, Math.min(684, b.height - 12));
+    // Short windows keep room under the toolbar, with a scrollable menu.
+    const y = Math.max(0, Math.min(rec.top, b.height - Math.min(height, 160)));
+    const content = st.win.contentView;
+    if (content.children.at(-1) !== rec.view) content.addChildView(rec.view); // above tab and preview views
+    rec.view.setBounds({ x, y, width, height: Math.min(height, b.height - y - (b.height > 12 ? 6 : 0)) });
+  }
+  ipcMain.handle('dex:options-menu-toggle', async (e, anchor = {}) => {
+    const st = optionsMenuShell(e);
+    if (st.optionsMenu) { closeOptionsMenu(st, true); return false; }
+    if (st.htmlFullscreen || st.commandPaletteOpen || !Number.isFinite(anchor?.x) || !Number.isFinite(anchor?.y)) return false;
+    closeSuggest(st.id);
+    const b = st.win.getContentBounds();
+    const view = new WebContentsView({
+      webPreferences: {
+        preload: path.join(__dirname, 'options-menu-preload.js'),
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
+      },
+    });
+    const wc = view.webContents;
+    view.setBackgroundColor('#00000000');
+    view.setVisible(false);
+    const rec = {
+      view, ready: false,
+      pageContents: (st.split || [st.active]).map(id => st.tabs.get(id)?.view?.webContents).filter(Boolean),
+      // Add listeners only to the pages actually beneath an open menu.
+      onPagePress: (_event, input) => { if (input.type === 'mouseDown') closeOptionsMenu(st); },
+      right: Math.max(6, b.width - Math.round(anchor.x)),
+      top: Math.max(0, Math.round(anchor.y) + 5),
+    };
+    st.optionsMenu = rec;
+    for (const pageContents of rec.pageContents) pageContents.on('before-mouse-event', rec.onPagePress);
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', ev => ev.preventDefault());
+    wc.on('render-process-gone', () => { if (st.optionsMenu === rec) closeOptionsMenu(st); });
+    wc.on('destroyed', () => { if (st.optionsMenu === rec) closeOptionsMenu(st); });
+    wc.on('blur', () => {
+      // Shell clicks have their own pointerdown handling, which also lets
+      // someone click the same toolbar button a second time to toggle it off.
+      setImmediate(() => {
+        if (st.optionsMenu === rec && !st.win.webContents.isFocused() && !wc.isFocused()) closeOptionsMenu(st);
+      });
+    });
+    st.win.webContents.send('dex:options-menu-state', { open: true });
+    try {
+      const account = accountPublic(st.accountId).name + ((S.defaultAccountId || 'default') === st.accountId ? ' (default)' : '');
+      await wc.loadFile(path.join(__dirname, '../renderer/options-menu.html'), { query: {
+        theme: st.previewMode || S.settings.theme || 'dark', skin: st.skin || uiSkin(),
+        accent: S.settings.accent || '', account, keyboard: anchor.keyboard === true ? '1' : '0',
+      } });
+      if (st.optionsMenu !== rec) return false;
+      if (st.win.isMinimized() || !st.win.isVisible()) { closeOptionsMenu(st); return false; }
+      rec.ready = true;
+      positionOptionsMenu(st);
+      view.setVisible(true);
+      wc.focus();
+      return true;
+    } catch {
+      if (st.optionsMenu === rec) closeOptionsMenu(st);
+      return false;
+    }
   });
-  ipcMain.handle('dex:menu-close', (e) => {
-    // Closing a menu is Dexerion UI work: the shell or an internal page may
-    // ask for it, but a page on the web must not be able to dismiss the
-    // menu the person is using.
-    const k = chromeSender(e);
-    if (!k.st || (!k.shell && !k.internal)) return false;
-    const st = menuWindowState(e) || k.st;
-    const t = st.tabs.get(st.active);
-    if (t) { try { t.view.setVisible(true); } catch {} layout(st.id); pushState(st.id); }
+  ipcMain.handle('dex:options-menu-close', e => { closeOptionsMenu(optionsMenuShell(e)); });
+  ipcMain.on('dex:options-menu-choice', (e, action) => {
+    const st = [...windows.values()].find(w => w.optionsMenu?.view.webContents === e.sender);
+    if (!st || e.senderFrame !== e.sender.mainFrame) return;
+    const picked = typeof action === 'string' && /^[a-z-]{1,30}$/.test(action);
+    if (action !== null && !picked) return;
+    closeOptionsMenu(st, true);
+    if (picked) st.win.webContents.send('dex:menu', action);
+  });
+  ipcMain.handle('dex:command-palette-visible', (e, visible) => {
+    const st = optionsMenuShell(e);
+    const open = visible === true;
+    if (open && st.htmlFullscreen) return false;
+    if (open) closeOptionsMenu(st);
+    if (st.commandPaletteOpen !== open) {
+      st.commandPaletteOpen = open;
+      layout(st.id);
+    }
     return true;
   });
   // ---------- default browser (Settings UI) ----------
@@ -7656,17 +9113,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     const { st: tst, t } = got;
     let twc = t.view && t.view.webContents;
     let woke = false;
-    if ((!twc || twc.isDestroyed()) && t.sleeping) {
-      // Wake a slept tab in the background: recreate its view, detach it
-      // from display immediately (it must not cover the active tab), reload,
-      // then read. The tab stays awake for the user afterwards.
+    if ((!twc || twc.isDestroyed()) && (t.sleeping || t.lazy)) {
+      // Preserve explicit reads of visible lazy/slept tabs. wakeTab refuses
+      // to materialize a tab outside the current workspace. The detached
+      // view must never cover the active page.
       const woken = wakeTab(tst.id, tid);
       twc = woken && woken.view && woken.view.webContents;
       try { if (woken && woken.view) tst.win.contentView.removeChildView(woken.view); } catch {}
-      if (twc) {
+      if (twc && !twc.isDestroyed()) {
+        const u = t.pendingUrl || t.url;
+        delete t.pendingUrl;
+        t.lazy = false;
         woke = true;
         t.loading = true;
-        try { twc.loadURL(t.url).catch(() => {}); } catch {}
+        try { twc.loadURL(u).catch(() => {}); } catch {}
       }
     } else if (twc && !twc.isDestroyed() && t.lazy) {
       // A lazily restored tab has a view but has never loaded its page; a
@@ -8084,7 +9544,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         if (!isRunTab && !crossTab) {
           return { ok: false, error: 'Switching other tabs is turned off (Dexerion AI → Settings → Acting on pages).' };
         }
-        activateTab(tst.id, tid);
+        focusWorkspaceTab(tst, tid);
         try { focusWindow(tst.id); } catch {}
         // Actions follow the run's tab, so move it rather than leaving the
         // next click to land wherever it was.
@@ -8486,6 +9946,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // The search surface is shell chrome (toolbar etc.): video fullscreen
     // hands the window over first so the surface has its chrome to draw in.
     if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
+    closeOptionsMenu(st);
     if (!st.searchOpen) { st.searchOpen = true; layout(st.id); }
     try { st.win.webContents.send('dex:aisearch-show', aiSearchConfig(A)); } catch {}
     try { st.win.webContents.focus(); } catch {}
@@ -9194,7 +10655,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     notifyDownloads();
   }
   // Freeze-frame overlay as an in-window child view: this machine's compositor
-  // does not composite transparent windows (see openSuggestWin: raw surface
+  // does not composite transparent windows (raw surface
   // shows as a pale frame), so a see-through overlay can never show the live
   // page here. Instead the tab is captured up front and the overlay displays
   // that shot full-bleed: area snips crop the frozen frame (WYSIWYG), no
@@ -9226,6 +10687,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     try { mediaSourceId = st.win.getMediaSourceId() || ''; } catch {}
     const rec = { view, attach: Boolean(opts && opts.attach), recording: false, mediaSourceId };
     snipState.set(st.id, rec);
+    if (st.split) layout(st.id);
     try { st.win.webContents.send('dex:snip-active', { open: true, recording: false }); } catch {}
     let shown = false;
     let guard = null;
@@ -9839,7 +11301,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   });
 
   return {
-    newWindow, newTab, openExternalUrl, windowCount, closeWindow, focusWindow, registerInternalProtocol, openSkinPreview, capturePreviewShots, skinDirections: () => SKIN_DIRECTIONS.map(d => ({ ...d })),
+    newWindow, newPrivateWindow, newTab, openExternalUrl, windowCount, closeWindow, focusWindow, registerInternalProtocol, openSkinPreview, capturePreviewShots, skinDirections: () => SKIN_DIRECTIONS.map(d => ({ ...d })),
     setupDownloadHandling, restoreSessionOrNewTab, persistAll, syncTheme, openExtensionPopup,
     openPopup, handleWindowOpen, popupCount() { return popupWindows.size; },
     closePopups() { for (const w of [...popupWindows]) { try { if (!w.isDestroyed()) w.close(); } catch {} } },
@@ -9896,17 +11358,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       const st = windows.get(winId);
       return st ? st.win.webContents : null;
     },
-    ctxCount() { return ctxWindows.size + sugPopups.size; },
+    ctxCount() { return ctxWindows.size; },
     snipCount() { return snipState.size; },
     closeSnips() { for (const [wid, rec] of [...snipState]) { const st = windows.get(wid); try { if (st) destroySnipView(st, rec); else rec.view.webContents.close(); } catch {} snipState.delete(wid); } },
     snipContents(winId) { const rec = snipState.get(winId); return rec && !rec.view.webContents.isDestroyed() ? rec.view.webContents : null; },
-    // Lets the self-test read what the suggest sheet actually painted. The
-    // window existing proves nothing: a popup whose document failed to parse
-    // (or a renderer that never received dex:ctx-data) is a fully transparent
-    // window that swallows clicks while every "did it open" check passes.
     suggestContents(winId) {
-      const rec = sugPopups.get(winId);
-      return rec && !rec.win.isDestroyed() ? rec.win.webContents : null;
+      const overlay = windows.get(winId)?.suggestView;
+      return overlay?.attached ? overlay.view.webContents : null;
     },
     chromeH(winId) { const st = windows.get(winId); return (st && st.chromeH) || null; },
     railW(winId) { const st = windows.get(winId); return st ? railW(st) : null; },
@@ -10078,7 +11536,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       },
     },
     _accounts: { listAccounts, accData, saveAcc, sesFor, getAccountMeta, createAccount, googleStatus },
-    _logins: { encryptSecret, decryptSecret, loginsFor },
+    _logins: { vault: credentialVault, profileLogins },
     _power: { state: powerState, apply: applyPowerPlan, markInteraction, markWindowEvent, setWindowViewsVisible },
   };
 }

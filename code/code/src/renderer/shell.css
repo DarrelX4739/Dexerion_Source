@@ -38,11 +38,7 @@
   --hair: var(--dx-border); --hair2: var(--dx-border-strong); --hl: transparent;
   --sh1: var(--dx-shadow-1); --sh2: var(--dx-shadow-2); --sh3: var(--dx-shadow-3); --shpop: var(--dx-shadow-3);
   --accent: var(--dx-accent);
-}
-/* Keep accent-filled chrome readable without changing the saved colour or
-   overriding custom skins' own ink choices. */
-@supports (color: contrast-color(#1f6f6b)) {
-  :root:not([data-skin]) { --accent-ink: contrast-color(var(--accent)); }
+  --accent-ink: var(--dx-accent-ink, var(--dx-on-accent));
 }
 /* Native form controls (select popups, checkboxes, date fields) are painted
    by Chromium from color-scheme, not from CSS: without this the model/effort
@@ -123,6 +119,47 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     transition-duration:.01ms !important; scroll-behavior:auto !important;
   }
 }
+
+/* The native Window Controls Overlay occupies one end (sometimes both)
+   of the first toolbar row. Chromium's safe bounds are viewport-relative;
+   the sidebar width is measured by reportChrome, not a fixed guess. */
+:root {
+  --window-caption-height:0px;
+  --window-caption-x:0px;
+  --window-caption-width:100vw;
+  --window-caption-right:0px;
+}
+:root[data-window-overlay] {
+  --window-caption-height:env(titlebar-area-height, 52px);
+  --window-caption-x:env(titlebar-area-x, 0px);
+  --window-caption-width:env(titlebar-area-width, 100vw);
+  --window-caption-right:max(0px, calc(100vw - var(--window-caption-x) - var(--window-caption-width)));
+}
+/* On a left-caption desktop the rail still occupies its normal width;
+   move its header below native hit areas, not the whole browser toolbar. */
+:root[data-window-caption-left] body.vertical #tabstrip {
+  padding-top:calc(8px + var(--window-caption-height));
+}
+#toolbar-controls {
+  display:flex; flex:1; align-items:center; min-width:0;
+  height:100%; gap:inherit; -webkit-app-region:no-drag;
+}
+#window-drag-handle { display:none; }
+:root[data-window-overlay] #window-drag-handle {
+  display:block; flex:0 0 clamp(20px, 3vw, 38px); align-self:stretch;
+  -webkit-app-region:drag;
+}
+:root[data-window-overlay] #toolbar-controls {
+  overflow:auto hidden;
+  scrollbar-width:none;
+}
+:root[data-window-overlay] #toolbar-controls::-webkit-scrollbar { display:none; }
+:root[data-window-overlay] #toolbar-controls #omni-wrap { min-width:70px; }
+:root[data-window-overlay] #toolbar-controls :focus-visible { outline-offset:-2px; }
+:root[data-window-overlay] #menu-btn { -webkit-app-region:no-drag; }
+/* An existing full-window surface and toolbar popovers retain safe access
+   to the native caption. Find/status stay over chrome, not over a tab view. */
+#ais { margin-top:var(--window-caption-height); }
 
 /* ---------- tab strip ---------- */
 #tabstrip {
@@ -231,7 +268,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 /* ---------- toolbar ---------- */
 #toolbar {
-  display:flex; align-items:center; gap:3px; height:52px; padding:0 12px;
+  display:flex; align-items:center; gap:3px; height:52px; padding-block:0;
+  --toolbar-inset:12px; padding-inline:var(--toolbar-inset);
   background:var(--bg2);
   border-bottom:1px solid var(--hair);
   box-shadow:inset 0 1px 0 var(--hl);
@@ -248,12 +286,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 #toolbar button:active:not(:disabled) { background:var(--active); }
 #toolbar button:disabled { opacity:.25; cursor:default; }
 #toolbar button svg { display:block; }
+#toolbar #split-exit {
+  gap:5px; width:auto; padding:0 7px; white-space:nowrap;
+  border-color:var(--hair); color:var(--fg); background:var(--field);
+}
+#toolbar #split-exit[hidden] { display:none; }
+#split-exit svg { color:var(--accent); }
+.tab[data-split-side]:not(.active) .tab-select { color:var(--accent); }
 
 #lock { width:24px; display:grid; place-items:center; color:var(--faint); flex:none; }
 #lock svg { display:block; }
 #lock.secure { color:var(--ok); }
 
 #omni-wrap { position:relative; flex:1; margin:0 6px; min-width:0; }
+.suggestions-a11y {
+  position:absolute; width:1px; height:1px; padding:0; overflow:hidden;
+  clip-path:inset(50%); white-space:nowrap; pointer-events:none;
+}
 #omnibox {
   width:100%; height:36px; padding:0 15px; font-size:12.5px;
   font-family:var(--font-mono);
@@ -288,8 +337,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   animation:sniprec 1.2s ease-in-out infinite; }
 @keyframes sniprec { 0%,100% { background:transparent; } 50% { background:color-mix(in srgb,var(--err) 16%,transparent); } }
 
-/* ---------- transient bars (password prompt, store offer, memory notice) ---------- */
-#loginbar, #store-banner, #membar {
+/* ---------- transient bars (passwords, store offer, memory notice) ---------- */
+#loginbar, #loginchoice, #store-banner, #membar {
   display:flex; align-items:center; gap:12px;
   margin:0; padding:10px 16px; font-size:12.5px;
   background:var(--surface); border-bottom:1px solid var(--hair);
@@ -298,21 +347,28 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 /* Opacity only, no fill mode: a throttled renderer pins an animation's first
    frame, and `both` made that frame invisible. */
 @keyframes barslide { from { opacity:0; } to { opacity:1; } }
-#loginbar[hidden], #store-banner[hidden], #membar[hidden] { display:none; }
+#loginbar[hidden], #loginchoice[hidden], #store-banner[hidden], #membar[hidden] { display:none; }
 #loginbar #loginbar-tx { flex:1; color:var(--fg2); }
-#loginbar-save, #store-install {
+#loginchoice label { min-width:0; overflow-wrap:anywhere; color:var(--fg2); }
+#loginchoice select {
+  background:var(--field); color:var(--fg); border:1px solid var(--hair2); border-radius:var(--r);
+  padding:4px 6px; min-width:70px; max-width:min(42vw, 330px);
+}
+#loginchoice button { white-space:nowrap; }
+#loginchoice-fill:disabled { opacity:.45; cursor:default; }
+#loginbar-save, #loginchoice-fill, #store-install {
   background:var(--accent); color:var(--accent-ink);
   border:none; font-weight:600; font-size:12px;
   border-radius:var(--r); padding:6px 13px; cursor:pointer;
   transition:filter var(--dur) var(--ease);
 }
-#loginbar-save:hover, #store-install:hover { filter:brightness(1.08); }
-#loginbar-x, #store-dismiss {
+#loginbar-save:hover, #loginchoice-fill:not(:disabled):hover, #store-install:hover { filter:brightness(1.08); }
+#loginbar-x, #loginchoice-x, #store-dismiss {
   background:none; border:none; color:var(--muted); cursor:pointer;
   border-radius:var(--r); padding:5px; display:grid; place-items:center;
   transition:background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
-#loginbar-x:hover, #store-dismiss:hover { background:var(--hover); color:var(--fg); }
+#loginbar-x:hover, #loginchoice-x:hover, #store-dismiss:hover { background:var(--hover); color:var(--fg); }
 #store-banner { color:var(--fg2); }
 #store-banner span { flex:1; }
 
@@ -333,6 +389,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   transition:filter var(--dur) var(--ease);
 }
 #membar-close:hover { filter:brightness(1.08); }
+#tab-failure {
+  margin:6px 12px; padding:7px 10px; min-height:40px;
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  background:var(--bg2); color:var(--fg); border:1px solid var(--hair);
+  border-inline-start:3px solid var(--err); border-radius:var(--r-sm);
+  font-size:12px;
+}
+#tab-failure[hidden], #tab-failure [hidden] { display:none; }
+#tab-failure button { flex:none; }
+
 
 #bookmark-btn.disabled { opacity:.4; cursor:default; }
 
@@ -349,6 +415,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   white-space:nowrap; border-radius:var(--r-sm);
   transition:background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
+#bookmarkbar .bookmarkbar-folder::before { content:'▸'; margin-inline-end:.35em; color:var(--accent); }
+
 #bookmarkbar a:hover { color:var(--fg); background:var(--hover); }
 
 /* ---------- tab groups ---------- */
@@ -418,55 +486,6 @@ body.vertical #tabs.drop-end { box-shadow:inset 0 -2px 0 var(--accent); }
 .grow button:hover { background:var(--active); color:var(--fg); }
 .grow button.danger { color:var(--err); }
 .grow button.danger:hover { background:color-mix(in srgb,var(--err) 14%,transparent); border-color:color-mix(in srgb,var(--err) 40%,transparent); }
-
-/* ---------- overlay menu (glass is correct here) ---------- */
-/* The menu is a modal: it must paint above the AI sidebar and settings
-   overlays, otherwise it opens but is hidden behind a full-screen layer. */
-#scrim { position:fixed; inset:0; z-index:260; background:rgba(0,0,0,.32); }
-#scrim[hidden] { display:none; }
-#dmenu {
-  position:fixed; top:96px; right:12px; width:300px; z-index:270;
-  max-height:calc(100vh - 120px); overflow-x:hidden; overflow-y:auto;
-  overscroll-behavior:contain;
-  background:color-mix(in srgb,var(--bg2) 92%,transparent);
-  backdrop-filter:blur(28px) saturate(1.3);
-  border:1px solid var(--hair2); border-radius:var(--r-lg);
-  box-shadow:var(--shpop); padding:6px;
-}
-#dmenu[hidden] { display:none; }
-#dmenu.show { animation:pop .18s var(--ease) both; }
-.mgroup { padding:3px 0; }
-.mgroup + .mgroup { border-top:1px solid var(--hair); margin-top:3px; }
-.mlabel {
-  font-family:var(--font-display); font-size:9.5px; letter-spacing:.16em;
-  text-transform:uppercase; color:var(--faint); padding:9px 11px 5px;
-}
-.mitem {
-  display:flex; align-items:center; gap:11px; width:100%; min-height:36px;
-  background:none; border:none; color:var(--fg); text-align:left;
-  padding:8px 11px; cursor:pointer; border-radius:var(--r-sm);
-  /* Visible by DEFAULT; the shared pop keyframes move only, never fade. */
-  font-size:13px; opacity:1; animation:pop .2s var(--ease) forwards;
-  transition:background var(--dur-fast) var(--ease);
-}
-.mitem:hover { background:var(--hover); }
-.mitem .ic { width:18px; display:grid; place-items:center; color:var(--muted); flex:none; }
-.mitem .ic svg { display:block; }
-.mitem:hover .ic { color:var(--accent); }
-.mitem .tx { flex:1; }
-.mitem kbd {
-  font-family:var(--font-mono); font-size:10px; color:var(--faint);
-  background:var(--hover); border:1px solid var(--hair);
-  border-radius:4px; padding:2px 6px;
-}
-.mfoot {
-  padding:9px 11px 6px; margin-top:4px; font-size:11px; color:var(--faint);
-  display:flex; align-items:center; gap:8px;
-  border-top:1px solid var(--hair);
-}
-.mdot { width:5px; height:5px; border-radius:50%; background:var(--ok); }
-.mfoot .about-link { margin-left:auto; color:var(--muted); cursor:pointer; }
-.mfoot .about-link:hover { color:var(--accent); }
 
 /* ---------- vertical tabs ---------- */
 body.vertical { display:flex; }
@@ -609,7 +628,6 @@ body.vertical .tab.grouped::before { display:none; }
 body.vertical .gchip { width:100%; margin:3px 0; }
 body.vertical #newtab-btn { width:100%; height:28px; margin:5px 0 0; flex:none; }
 body.vertical #mid { flex:1; display:flex; flex-direction:column; min-width:0; }
-body.vertical #dmenu { top:56px; }
 
 /* The address is the persistent field. Adjacent actions retain separate
    32px hit targets and their native popup anchors. */
@@ -631,17 +649,6 @@ body.vertical #dmenu { top:56px; }
 }
 :root:not([data-skin]) #omnibox::placeholder,
 :root:not([data-skin]) #bookmarkbar a { color: var(--fg2); }
-@media (max-width: 760px) {
-  :root:not([data-skin]) #toolbar {
-    gap: 1px;
-    padding-inline: 4px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  :root:not([data-skin]) #lock { width: 16px; }
-  :root:not([data-skin]) #omni-wrap { min-width: 66px; margin-inline: 2px; }
-  :root:not([data-skin]) #omnibox { padding-inline: 6px; }
-}
 :root:not([data-skin]) #menu-btn.open { color: var(--fg); }
 :root:not([data-skin]) #dmenu,
 :root:not([data-skin]) #gedit {
@@ -732,96 +739,17 @@ body.vertical #dmenu { top:56px; }
 }
 
 
-/* Default vertical chrome. The tab list reaches the page edge while the timer
-   and tasks keep their original insets. Skin styles retain their own geometry. */
+/* Upstream state accents, inside the fork's existing rail geometry. */
 :root:not([data-skin]) {
-  --index-inset: 7px;
   --index-selected: color-mix(in srgb, var(--fg) 13%, var(--bg2));
   --index-focus: color-mix(in srgb, var(--fg) 78%, var(--accent));
 }
-:root:not([data-skin]) body.vertical #tabstrip {
-  padding-inline: 0;
-  border-right: 0;
-  box-shadow: inset -1px 0 var(--hair);
-}
-:root:not([data-skin]) #tabstrip.rail-collapsed { --index-inset: 4px; }
-:root:not([data-skin]) #rail-timer,
-:root:not([data-skin]) #rail-tasks {
-  margin-inline: var(--index-inset) calc(var(--index-inset) + 1px);
-}
-:root:not([data-skin]) body.vertical .tab {
-  padding-inline: calc(var(--index-inset) + 12px) calc(var(--index-inset) + 9px);
-  border: 0;
-  border-radius: 0;
-  color: var(--fg2);
-  animation: none;
-}
-:root:not([data-skin]) body.vertical .tab.grouped { background: transparent; }
-:root:not([data-skin]) body.vertical .tab:hover { background: var(--hover); color: var(--fg); }
-:root:not([data-skin]) body.vertical .tab.active {
-  color: var(--fg);
-  background: var(--index-selected);
-  font-weight: 600;
-}
-:root:not([data-skin]) body.vertical .tab.active::after {
-  inset: 9px 0 9px auto;
-  width: 2px;
-  height: auto;
-  border-radius: 0;
-  background: var(--accent);
-  pointer-events: none;
-}
-:root:not([data-skin]) body.vertical .tab.grouped::before {
-  display: block;
-  inset: 2px auto 2px var(--index-inset);
-  width: 2px;
-  border-radius: 0;
-  background: var(--gc);
-  pointer-events: none;
-}
-:root:not([data-skin]) body.vertical .tab.sleeping { opacity: 1; color: var(--muted); }
-:root:not([data-skin])[data-theme="light"] body.vertical .tab.sleeping { color: var(--fg2); }
-:root:not([data-skin]) body.vertical .tab .zzz { color: var(--fg2); }
+:root:not([data-skin]) body.vertical .tab.active { color: var(--fg); background: var(--index-selected); }
+:root:not([data-skin]) body.vertical .tab.active::after { background: var(--accent); pointer-events: none; }
 :root:not([data-skin]) .tab .x:focus-visible { opacity: 1; }
-:root:not([data-skin]) body.vertical #tabstrip.rail-collapsed .tab { padding: 0; }
-:root:not([data-skin]) body.vertical .gchip {
-  padding-inline: calc(var(--index-inset) + 7px);
-  border: 0;
-  background: transparent;
-  color: var(--fg2);
-  border-radius: 0;
-  animation: none;
-}
-:root:not([data-skin]) body.vertical .gchip:hover { background: var(--hover); color: var(--fg); }
-:root:not([data-skin]) .gchip .gnm { max-width: none; }
-:root:not([data-skin]) .gchip .gct {
-  margin-inline-start: auto;
-  padding: 0 3px;
-  background: transparent;
-  color: var(--fg2);
-  font-variant-numeric: tabular-nums;
-}
-:root:not([data-skin]) body.vertical #tabs #newtab-btn {
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 0;
-  border-radius: 0;
-  color: var(--fg2);
-  background: var(--bg2);
-  box-shadow: inset -1px 0 var(--hair);
-  font: 500 12px var(--font);
-}
-:root:not([data-skin]) body.vertical #tabstrip.rail-open #newtab-btn {
-  justify-content: flex-start;
-  padding-inline: calc(var(--index-inset) + 14px);
-}
 #newtab-btn .newtab-label { display: none; }
-:root:not([data-skin]) #tabstrip.rail-open .newtab-label { display: inline; }
-:root:not([data-skin]) body.vertical #tabs #newtab-btn:hover { color: var(--fg); background: var(--hover); }
-
+:root:not([data-skin]) body.vertical #tabstrip.rail-open #newtab-btn { gap: 7px; }
+:root:not([data-skin]) body.vertical #tabstrip.rail-open #newtab-btn .newtab-label { display: inline; }
 
 #toolbar #ai-btn:is(:hover,:active) { background:transparent; border-color:transparent; }
 #ai-sidebar[hidden] { display:none !important; }
@@ -1602,32 +1530,19 @@ body.vertical #tabstrip.rail-open.show-tasks #rail-mini {
 body.vertical #tabstrip.rail-open.show-tasks #rail-tasks { flex:0 0 50%; max-height:none; }
 body.vertical #tabstrip.rail-open.show-tasks #tasks-mini { display:none; }
 
-/* Give open tabs more room in short windows without changing which utility
-   is shown. Both panels retain their existing internal scroll containers. */
-@media (max-height: 600px) {
-  :root:not([data-skin]) body.vertical #tabstrip.rail-open:not(.show-tasks) #rail-timer,
-  :root:not([data-skin]) body.vertical #tabstrip.rail-open.show-tasks #rail-tasks {
-    flex-basis: min(50%, max(128px, calc(110vh - 365px)));
-  }
-  :root:not([data-skin]) body.vertical #tabstrip.rail-open:not(.show-tasks) #rail-timer > *,
-  :root:not([data-skin]) body.vertical #tabstrip.rail-open.show-tasks #rail-tasks > #tasks-body {
-    flex-shrink: 0;
-  }
-}
 
 /* ============================================================================
    Video fullscreen (body.html-fs)
    ----------------------------------------------------------------------------
    A page's video/element fullscreen hands the window to the tab view: the
    shell drops every piece of chrome — rail, toolbar (searchbar), bookmark
-   bar, banners, AI sidebar, scrim, inspector header — so the page owns every
+   bar, banners, AI sidebar, inspector header — so the page owns every
    pixel. Main process keeps the flag in sync (dex:html-fullscreen) and
    restores the window state on exit; these rules only ever toggle with it.
    ========================================================================= */
 body.html-fs #tabstrip,
 body.html-fs #mid,
 body.html-fs #store-banner,
-body.html-fs #scrim,
 body.html-fs #inspector { display:none !important; }
 
 /* ============================================================================
@@ -2476,6 +2391,24 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   #ai-sidebar .ai-overflow-menu, #ai-sidebar .ai-panel { border:1px solid CanvasText; }
 }
 
+/* Command palette and tab search share the same keyboard-first surface. */
+#command-dialog { position:fixed; inset:12vh 0 auto; width:min(560px, 88vw); max-height:72vh; margin:0 auto; padding:16px; color:var(--fg); background:var(--bg2); border:1px solid var(--hair2); border-radius:var(--r-lg); box-shadow:var(--shpop); }
+#command-dialog::backdrop { background:rgba(0,0,0,.44); }
+#command-label { display:block; font-weight:650; }
+#command-query { width:100%; margin:8px 0; padding:10px; border:1px solid var(--hair2); border-radius:7px; color:inherit; background:var(--bg); }
+#command-results { max-height:46vh; overflow:auto; margin-bottom:8px; }
+#command-results button { display:grid; gap:2px; width:100%; padding:8px; text-align:left; color:inherit; background:none; border:0; border-radius:6px; cursor:pointer; }
+#command-results button.selected, #command-results button:hover, #command-results button:focus-visible { background:color-mix(in srgb,var(--accent) 17%,transparent); }
+#command-results button span, #command-results button small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#command-dialog small { color:var(--muted); }
+#browser-command-status { position:fixed; top:8px; right:calc(46px + var(--window-caption-right)); max-width:min(48vw,400px); z-index:290; padding:6px 10px; background:var(--bg2); color:var(--fg); border:1px solid var(--hair2); border-radius:7px; }
+#browser-command-status[hidden] { display:none; }
+#page-find { position:fixed; z-index:250; top:5px; right:calc(44px + var(--window-caption-right)); height:36px; display:flex; align-items:center; gap:5px; padding:3px 5px; background:var(--bg2); border:1px solid var(--hair2); border-radius:7px; }
+#page-find[hidden] { display:none; }
+#page-find-query { width:min(29vw,230px); color:inherit; background:var(--bg); border:1px solid var(--hair2); border-radius:5px; padding:3px 5px; }
+#page-find-count { font-size:11px; white-space:nowrap; }
+#page-find button { color:inherit; background:none; border:1px solid var(--hair2); border-radius:5px; cursor:pointer; }
+
 /* The idle pose replaces the empty-thread illustration within its existing footprint. */
 .dexi-idle { object-fit: contain; margin-bottom: 4px; flex: none; }
 
@@ -2648,4 +2581,103 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }
+}
+
+/* Soft workspace chrome. Use a quiet tint, not translucency or a second
+   compositor surface. Custom skins and fullscreen keep their own styling. */
+:root:not([data-skin]) {
+  --workspace-shell: #1d2025;
+  --workspace-bar: #21252a;
+  --workspace-field: #2a2f35;
+  --workspace-rule: color-mix(in srgb, var(--fg) 13%, transparent);
+  --workspace-tint: color-mix(in srgb, var(--accent) 9%, var(--workspace-shell));
+  --workspace-focus: color-mix(in srgb, var(--fg) 78%, var(--accent));
+}
+:root:not([data-skin])[data-theme="light"] {
+  --workspace-shell: #f2f0ed;
+  --workspace-bar: #fbfaf8;
+  --workspace-field: #eeece8;
+  --workspace-rule: color-mix(in srgb, var(--fg) 13%, transparent);
+  --workspace-tint: color-mix(in srgb, var(--accent) 8%, var(--workspace-shell));
+}
+:root:not([data-skin]) body.vertical:not(.html-fs) #mid {
+  background: var(--workspace-tint);
+}
+:root:not([data-skin]) body.vertical:not(.html-fs) #toolbar {
+  gap: 4px;
+  --toolbar-inset:10px;
+  padding-inline:var(--toolbar-inset);
+  border: 0;
+  border-bottom: 1px solid var(--workspace-rule);
+  border-radius: 12px 12px 0 0;
+  background: var(--workspace-bar);
+  box-shadow: none;
+}
+:root:not([data-skin]) body.vertical #toolbar button {
+  border-radius: 8px;
+}
+:root:not([data-skin]) body.vertical #toolbar button:hover:not(:disabled) {
+  background: var(--workspace-field);
+  border-color: transparent;
+}
+:root:not([data-skin]) body.vertical #toolbar #lock {
+  width: 19px;
+}
+:root:not([data-skin]) body.vertical #omni-wrap {
+  margin-inline: 3px;
+}
+:root:not([data-skin]) body.vertical #omnibox {
+  height: 33px;
+  padding-inline: 12px;
+  color: var(--fg);
+  background: var(--workspace-field);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  box-shadow: none;
+  font-family: var(--font);
+  font-size: 13px;
+}
+:root:not([data-skin]) body.vertical #omnibox::placeholder { color: var(--fg2); }
+:root:not([data-skin]) body.vertical #omnibox:hover { border-color: var(--workspace-rule); }
+:root:not([data-skin]) body.vertical #omnibox:focus {
+  background: var(--workspace-bar);
+  border-color: var(--workspace-focus);
+  outline: 1px solid var(--workspace-focus);
+  outline-offset: 0;
+}
+:root:not([data-skin]) body.vertical #bookmarkbar {
+  background: var(--workspace-bar);
+  border-bottom: 1px solid var(--workspace-rule);
+  box-shadow: none;
+}
+:root:not([data-skin]) body.vertical #bookmarkbar a { border-radius: 7px; }
+:root:not([data-skin]) #ai-sidebar {
+  background: var(--workspace-bar);
+  border-inline-start: 1px solid var(--workspace-rule);
+}
+:root:not([data-skin]) #ai-sidebar .ai-taskbar {
+  background: var(--workspace-bar);
+  border-bottom-color: var(--workspace-rule);
+}
+@media (max-width: 640px) {
+  :root:not([data-skin]) body.vertical #toolbar { gap: 1px; --toolbar-inset:4px; padding-inline:var(--toolbar-inset); }
+  :root:not([data-skin]) body.vertical #toolbar button:not(#split-exit) { width: 28px; }
+  :root:not([data-skin]) body.vertical #toolbar #lock { width: 16px; }
+  :root:not([data-skin]) body.vertical #omnibox { padding-inline: 7px; font-size: 12px; }
+}
+@media (forced-colors: active) {
+  :root:not([data-skin]) body.vertical #toolbar,
+  :root:not([data-skin]) body.vertical #bookmarkbar { border-bottom: 1px solid CanvasText; }
+  :root:not([data-skin]) body.vertical #omnibox { border-color: CanvasText; }
+  :root:not([data-skin]) body.vertical #omnibox:focus { outline-color: Highlight; }
+}
+
+
+/* Reserve the actual caption bounds without making a second chrome row.
+   Use physical sides: the native geometry describes physical coordinates,
+   even when the content locale or window decorations are right-to-left. */
+:root[data-window-overlay] body.vertical:not(.html-fs) #toolbar {
+  min-height:var(--window-caption-height);
+  padding-left:max(var(--toolbar-inset), calc(var(--window-caption-x) - var(--rail-w, 48px) + 4px));
+  padding-right:max(var(--toolbar-inset), calc(var(--window-caption-right) + 4px));
 }

@@ -1,193 +1,314 @@
-name: Build branded Windows and Linux installers
+name: Build installers and optionally publish
 
+# Packaging PRs and relevant main updates produce test artifacts. Only explicit manual opt-in can publish.
 on:
   push:
     branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/packaging/**'
+      - 'code/build/package*.json'
+      - 'code/build/electron-builder.json'
+      - 'code/build/installer/**'
+      - 'code/code/**'
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/packaging/**'
+      - 'code/build/electron-builder.json'
+      - 'code/build/package*.json'
+      - 'code/build/installer/**'
+      - 'code/build/e2e/app.js'
+      - 'code/build/e2e/appimage-smoke.spec.js'
+      - 'code/build/scripts/test-appimage-smoke.sh'
+      - 'code/build/e2e/sidebar-tools.spec.js'
+      - 'code/build/e2e/dia-tab-rail.spec.js'
+      - 'code/build/e2e/window-chrome.spec.js'
+      - 'code/build/e2e/sidebar-settings.js'
+      - 'code/build/e2e/bookmark-bar.spec.js'
+      - 'code/build/e2e/tab-recovery.spec.js'
+      - 'code/code/src/main/first-no-document.js'
+      - 'code/code/src/main/main-frame-responses.js'
+      - 'code/build/e2e/tab-stall.spec.js'
+      - 'code/build/e2e/credential-profile.spec.js'
+      - 'code/build/scripts/test-credential-keyring.sh'
+      - 'code/build/e2e/private-window.spec.js'
+      - 'code/build/e2e/site-privacy.spec.js'
+      - 'code/build/e2e/json-view.spec.js'
+      - 'code/build/e2e/download-routing.spec.js'
+      - 'code/build/e2e/search-keywords.spec.js'
+      - 'code/code/src/main/search-keywords.js'
+      - 'code/code/src/main/download-routing.js'
+      - 'code/code/src/main/json-view.js'
+      - 'code/code/src/main/site-popups.js'
+      - 'code/build/e2e/autoplay.spec.js'
+      - 'code/build/e2e/workspaces.spec.js'
+      - 'code/build/e2e/reader-appearance.spec.js'
+      - 'code/code/src/main/reader-appearance.js'
+      - 'code/code/src/preload/reader-controller.js'
+      - 'code/build/e2e/tab-selection.spec.js'
+      - 'code/code/src/main/tab-selection.js'
+      - 'code/build/e2e/split-view.spec.js'
+      - 'code/build/e2e/desktop-pixel-fixture.js'
+      - 'code/build/e2e/fixtures/read-*-crop.*'
+      - 'code/code/src/main/split-view.js'
+      - 'code/code/src/main/autoplay*.js'
+      - 'code/code/src/main/private-*.js'
+      - 'code/code/src/renderer/private.*'
+      - 'code/code/src/renderer/private-preload.js'
+      - 'code/build/e2e/onboarding.spec.js'
+      - 'code/code/src/renderer/sidebar-tools.*'
+      - 'code/code/src/main/defaultbrowser.js'
+      - 'code/build/scripts/test-desktop-launch-args.js'
+      - 'code/build/e2e/windows-registration*'
+      - 'code/build/scripts/test-windows-registration.js'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 1.2.3, v1.0.0_buildtest, or 1.2.3-beta.1'
+        required: true
+        type: string
+      publish:
+        description: 'Publish a GitHub Release and create its tag (off for verification builds)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# Update this to a validated commit on installer-tooling to change the Setup UI.
-# Only the packaging helpers are imported. Application source is always the
-# exact main commit being built. No releases, tags, or pushes are made here.
-env:
-  INSTALLER_TOOLING_SHA: 321711f143e8e5389ed79c71ad1c30cdb7afa70f
-  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+concurrency:
+  group: installers-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.version }}
+  cancel-in-progress: false
 
 jobs:
-  plan:
-    name: Identify commits to build
-    if: github.event.deleted != true
+  validate:
+    name: Validate release version
     runs-on: ubuntu-24.04
     outputs:
-      commits: ${{ steps.matrix.outputs.commits }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Build each newly pushed first-parent commit
-        id: matrix
+      - uses: actions/checkout@v4
+      - name: Validate version and check release availability when publishing
+        id: version
         shell: bash
         env:
-          BEFORE: ${{ github.event.before }}
-          TIP: ${{ github.sha }}
+          REQUESTED_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '1.0.0-ci' }}
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          [[ "$TIP" =~ ^[0-9a-f]{40}$ ]]
-          if [[ -z "$BEFORE" || "$BEFORE" == 0000000000000000000000000000000000000000 ]]; then
-            commits="$TIP"
-          else
-            [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]]
-            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              git fetch --no-tags origin "$BEFORE"
-            fi
-            commits="$(git rev-list --first-parent --reverse "$TIP" --not "$BEFORE")"
-            if [[ -z "$commits" ]]; then commits="$TIP"; fi
-          fi
-          count="$(wc -l <<< "$commits")"
-          if (( count > 256 )); then
-            echo '::error::This push exceeds the 256-commit matrix limit. Push smaller batches.'
+          requested="${REQUESTED_VERSION#v}"
+          if [[ ! "$requested" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)([-_]([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$ ]]; then
+            echo '::error::Use X.Y.Z with an optional -suffix or _suffix (for example v1.0.0_buildtest or 1.2.3-beta.1).'
             exit 1
           fi
-          printf 'commits=%s\n' "$(jq -cn --arg lines "$commits" '$lines|split("\n")')" >> "$GITHUB_OUTPUT"
+          suffix="${BASH_REMATCH[5]}"
+          version="$requested"
+          prerelease=false
+          if [[ -n "$suffix" ]]; then
+            # SemVer numeric prerelease identifiers cannot have leading zeros.
+            IFS='.' read -ra identifiers <<< "$suffix"
+            for identifier in "${identifiers[@]}"; do
+              if [[ "$identifier" =~ ^0[0-9]+$ ]]; then
+                echo '::error::Numeric prerelease identifiers must not have leading zeros.'
+                exit 1
+              fi
+            done
+            # Preserve the requested tag, but use a SemVer-compatible package version.
+            version="${requested/_/-}"
+            prerelease=true
+          fi
+          tag="v$requested"
+          if [[ "$PUBLISH" == true ]]; then
+            # ls-remote errors must fail validation, not look like an unused tag.
+            tags="$(git ls-remote --tags origin "refs/tags/$tag")"
+            if [[ -n "$tags" ]]; then
+              echo "::error::Tag $tag already exists. Choose a new version."
+              exit 1
+            fi
+            releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
+            if grep -Fxq "$tag" <<< "$releases"; then
+              echo "::error::Release $tag already exists. Choose a new version."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
-  windows:
-    name: Windows x64 · ${{ matrix.commit }}
-    needs: plan
-    runs-on: windows-2025
-    timeout-minutes: 30
+  build:
+    name: Build ${{ matrix.platform }} (x64)
+    needs: validate
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
-        commit: ${{ fromJSON(needs.plan.outputs.commits) }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ matrix.commit }}
-          path: app
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ env.INSTALLER_TOOLING_SHA }}
-          path: installer-tooling
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: app/code/build/package-lock.json
-      - name: Install locked dependencies
-        working-directory: app/code/build
-        run: npm ci --include=dev
-      - name: Build and verify custom Windows Setup
-        shell: pwsh
-        env:
-          SOURCE_SHA: ${{ matrix.commit }}
-        run: |
-          $script = Join-Path $env:GITHUB_WORKSPACE 'installer-tooling/code/build/installer/branded/ci-build.ps1'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'app'
-          $out = Join-Path $env:RUNNER_TEMP "dexerion-windows-$env:SOURCE_SHA"
-          & $script -SourceDirectory $source -SourceCommit $env:SOURCE_SHA -ToolingCommit $env:INSTALLER_TOOLING_SHA -OutputDirectory $out
-          if (-not $?) { exit 1 }
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: dexerion-windows-x64-${{ matrix.commit }}
-          path: ${{ runner.temp }}/dexerion-windows-${{ matrix.commit }}/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-
-  linux:
-    name: Linux x64 · ${{ matrix.commit }}
-    needs: plan
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        commit: ${{ fromJSON(needs.plan.outputs.commits) }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ matrix.commit }}
-          path: app
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ env.INSTALLER_TOOLING_SHA }}
-          path: installer-tooling
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: app/code/build/package-lock.json
-      - name: Install Linux packaging and test dependencies
+        include:
+          - platform: Windows
+            os: windows-latest
+            target: win
+          - platform: Linux
+            os: ubuntu-24.04
+            target: linux
+    defaults:
+      run:
         shell: bash
+        working-directory: code/build
+    env:
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+      # The repository has no signing credentials. Do not search runner keychains.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: code/build/package-lock.json
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth
+          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2t64 rpm
+      - name: Test Linux packaging launcher
+        if: runner.os == 'Linux'
+        run: node --test ../../.github/packaging/linux-launcher.test.cjs
+      - name: Test desktop launch arguments
+        run: node --test scripts/test-desktop-launch-args.js scripts/test-windows-registration.js
       - name: Install locked dependencies
-        working-directory: app/code/build
-        run: npm ci --include=dev
-      - name: Verify the existing Linux launcher
-        working-directory: app
-        run: node --test .github/packaging/linux-launcher.test.cjs
-      - name: Package the pushed app with the existing Linux launcher
-        working-directory: app/code/build
-        shell: bash
+        run: npm ci
+      - name: Generate CI-only packaging configuration
         run: |
-          set -euo pipefail
-          node <<'NODE'
-          const path = require('node:path');
-          const fs = require('node:fs');
-          const config = require('./electron-builder.json');
-          config.directories = { ...config.directories, output: 'dist' };
-          config.extraMetadata = { ...config.extraMetadata, author: 'Dexerion',
-            homepage: 'https://github.com/' + process.env.GITHUB_REPOSITORY };
-          config.linux = {
-            target: ['AppImage'],
-            artifactName: 'Dexerion-${version}-${arch}.${ext}',
-            icon: '../code/assets/logo.png',
-            category: 'Network',
-            executableName: 'dexerion',
-            desktop: { entry: { StartupWMClass: 'Dexerion' } },
-          };
-          config.afterPack = path.resolve('../../.github/packaging/after-pack.cjs');
-          fs.writeFileSync('electron-builder.ci.json', JSON.stringify(config, null, 2));
-          NODE
-          npx --no-install electron-builder --linux AppImage --x64 --config electron-builder.ci.json --publish never
-      - name: Package and smoke-test custom Linux Setup
-        shell: bash
-        env:
-          SOURCE_SHA: ${{ matrix.commit }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/dexerion-linux-$SOURCE_SHA"
-          mkdir -p "$out"
-          shopt -s nullglob
-          payloads=( "$GITHUB_WORKSPACE"/app/code/build/dist/*.AppImage )
-          [[ ${#payloads[@]} -eq 1 ]]
-          setup="$out/Dexerion-Setup-Linux-x64.run"
-          node --test "$GITHUB_WORKSPACE/installer-tooling/.github/packaging/linux-installer/install.test.cjs"
-          node "$GITHUB_WORKSPACE/installer-tooling/.github/packaging/linux-installer/build.cjs" \
-            --runtime "$GITHUB_WORKSPACE/app/code/build/dist/linux-unpacked" \
-            --payload "${payloads[0]}" --logo "$GITHUB_WORKSPACE/app/code/code/assets/logo.png" \
-            --output "$setup"
-          chmod +x "$setup"
-          "$setup" --verify
-          unshare --user --map-root-user --pid --fork true
-          xvfb-run -a "$setup" --smoke-test
-          (cd "$out"; sha256sum Dexerion-Setup-Linux-x64.run > Dexerion-Setup-Linux-x64.run.sha256)
-          node -e 'console.log(JSON.stringify({source:process.env.SOURCE_SHA,installerTooling:process.env.INSTALLER_TOOLING_SHA,runner:"ubuntu-22.04",platform:"linux",arch:"x64",githubRun:process.env.GITHUB_RUN_ID},null,2))' > "$out/build-provenance.json"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+          node ../../.github/packaging/config.cjs
+      - name: Build installers
+        run: npx --no-install electron-builder --${{ matrix.target }} --x64 --config electron-builder.ci.json --publish never
+      - name: Upload Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
         with:
-          name: dexerion-linux-x64-${{ matrix.commit }}
-          path: ${{ runner.temp }}/dexerion-linux-${{ matrix.commit }}/
+          name: installer-windows-x64
+          path: code/build/dist/Main_Exe_Dexerion.exe
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Upload Linux packages
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-linux-x64
+          path: |
+            code/build/dist/*.AppImage
+            code/build/dist/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Inventory packages
+        run: node ../../.github/packaging/inventory.cjs dist
+      - name: Install and smoke-test the Ubuntu package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install --yes --no-install-recommends xvfb xauth openbox python3 libglib2.0-bin desktop-file-utils dbus-x11 gnome-keyring libsecret-1-0 ./dist/*.deb
+          test -x "$(command -v dexerion)"
+          desktop=/usr/share/applications/dexerion.desktop
+          desktop-file-validate "$desktop"
+          xvfb-run -a node ../../.github/packaging/test-desktop-links.cjs "$desktop"
+          DEX_E2E_PACKAGED_EXECUTABLE="$(command -v dexerion)" xvfb-run -a npx --no-install playwright test e2e/dia-tab-rail.spec.js e2e/tab-sidebar.spec.js e2e/sidebar-tools.spec.js e2e/appearance.spec.js e2e/onboarding.spec.js e2e/bookmark-bar.spec.js e2e/tab-recovery.spec.js e2e/tab-stall.spec.js e2e/credential-profile.spec.js e2e/private-window.spec.js e2e/site-privacy.spec.js e2e/reader-appearance.spec.js e2e/json-view.spec.js e2e/download-routing.spec.js e2e/search-keywords.spec.js e2e/autoplay.spec.js e2e/workspaces.spec.js e2e/tab-selection.spec.js
+          DEX_E2E_PACKAGED_EXECUTABLE="$(command -v dexerion)" DEX_E2E_DESKTOP_PIXELS=1 xvfb-run -a sh -c 'openbox & npx --no-install playwright test e2e/split-view.spec.js e2e/window-chrome.spec.js'
+          DEX_E2E_PACKAGED_EXECUTABLE="$(command -v dexerion)" bash scripts/test-credential-keyring.sh
+      - name: Smoke-test the actual Ubuntu AppImage launcher without FUSE
+        if: runner.os == 'Linux'
+        run: bash scripts/test-appimage-smoke.sh ./dist/*.AppImage
+      - name: Install and smoke-test the Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $PWD 'dist/Main_Exe_Dexerion.exe'
+          $installDir = Join-Path $env:RUNNER_TEMP 'Dexerion Smoke Ω'
+          # NSIS requires its unquoted /D argument to be the last argument.
+          $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with code $($setup.ExitCode)" }
+          $env:DEX_E2E_PACKAGED_EXECUTABLE = Join-Path $installDir 'Dexerion.exe'
+          if (!(Test-Path -LiteralPath $env:DEX_E2E_PACKAGED_EXECUTABLE)) { throw 'Installed Dexerion executable not found' }
+          npx --no-install playwright test e2e/windows-registration.spec.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:DEX_E2E_DESKTOP_PIXELS = '1'
+          npx --no-install playwright test e2e/dia-tab-rail.spec.js e2e/tab-sidebar.spec.js e2e/sidebar-tools.spec.js e2e/appearance.spec.js e2e/onboarding.spec.js e2e/bookmark-bar.spec.js e2e/tab-recovery.spec.js e2e/tab-stall.spec.js e2e/credential-profile.spec.js e2e/private-window.spec.js e2e/site-privacy.spec.js e2e/reader-appearance.spec.js e2e/json-view.spec.js e2e/download-routing.spec.js e2e/search-keywords.spec.js e2e/autoplay.spec.js e2e/workspaces.spec.js e2e/tab-selection.spec.js e2e/split-view.spec.js e2e/window-chrome.spec.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  debian:
+    name: Smoke-test the Debian 12 package
+    needs: build
+    runs-on: ubuntu-24.04
+    container:
+      image: node:24-bookworm
+      options: --shm-size=256m
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-linux-x64
+          path: linux-packages
+      - name: Install the package and desktop test prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends xvfb xauth openbox python3 libgtk-3-0 libnss3 libasound2 libgbm1 libx11-xcb1 libxkbcommon0 libxss1 fonts-liberation dbus-x11 gnome-keyring libsecret-1-0 libfuse2 ./linux-packages/*.deb
+          test -x "$(command -v dexerion)"
+      - name: Launch the installed app and exercise the sidebar
+        working-directory: code/build
+        run: |
+          npm ci --no-audit --no-fund
+          DEX_E2E_PACKAGED_EXECUTABLE="$(command -v dexerion)" xvfb-run -a npx --no-install playwright test e2e/dia-tab-rail.spec.js e2e/tab-sidebar.spec.js e2e/sidebar-tools.spec.js e2e/appearance.spec.js e2e/onboarding.spec.js e2e/bookmark-bar.spec.js e2e/tab-recovery.spec.js e2e/tab-stall.spec.js e2e/credential-profile.spec.js e2e/private-window.spec.js e2e/site-privacy.spec.js e2e/reader-appearance.spec.js e2e/json-view.spec.js e2e/download-routing.spec.js e2e/search-keywords.spec.js e2e/autoplay.spec.js e2e/workspaces.spec.js e2e/tab-selection.spec.js
+          DEX_E2E_PACKAGED_EXECUTABLE="$(command -v dexerion)" DEX_E2E_DESKTOP_PIXELS=1 xvfb-run -a sh -c 'openbox & npx --no-install playwright test e2e/split-view.spec.js e2e/window-chrome.spec.js'
+          DEX_E2E_PACKAGED_EXECUTABLE="$(command -v dexerion)" bash scripts/test-credential-keyring.sh
+      - name: Smoke-test the actual Debian AppImage launcher without FUSE
+        working-directory: code/build
+        run: bash scripts/test-appimage-smoke.sh ../../linux-packages/*.AppImage
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [validate, build, debian]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+      IS_PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify packages and generate checksums
+        working-directory: release-assets
+        shell: bash
+        run: |
+          shopt -s nullglob
+          windows=(*.exe)
+          appimages=(*.AppImage)
+          debs=(*.deb)
+          if (( ${#windows[@]} != 1 || ${#appimages[@]} != 1 || ${#debs[@]} != 1 )); then
+            echo '::error::Expected one Windows installer, one AppImage, and one Debian package.'
+            exit 1
+          fi
+          sha256sum "${windows[@]}" "${appimages[@]}" "${debs[@]}" > SHA256SUMS.txt
+      - name: Create draft and upload all assets before publishing
+        shell: bash
+        run: |
+          release_flags=()
+          if [[ "$IS_PRERELEASE" == 'true' ]]; then
+            release_flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$RELEASE_TAG" release-assets/* \
+            --target "$GITHUB_SHA" \
+            --title "Dexerion $RELEASE_TAG" \
+            --generate-notes \
+            --draft "${release_flags[@]}"
+          gh release edit "$RELEASE_TAG" --draft=false

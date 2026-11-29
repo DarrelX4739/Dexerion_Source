@@ -10,16 +10,24 @@ const { contextBridge, ipcRenderer } = require('electron');
 // before it acts.
 //
 // A page on the WEB is different. It runs in the same preload, so without a
-// rule here a hostile site could call window.dexerion.invoke() with any
-// channel name it liked and let the main process decide. Only three channels
-// are actually injected into web pages: the password manager's save prompt
-// and its autofill, and the "continue with Google" email detector. Everything
-// else is refused in the page itself, before it reaches the main process.
-const WEB_CHANNELS = new Set([
-  'dex:login-capture',   // password manager: offer to save
-  'dex:login-query',     // password manager: autofill
-  'dex:google-detected', // the Google sign-in email detector
-]);
+// rule here concrete page script could request privileged operations. Only
+// Google sign-in detection is public. Credential IPC belongs exclusively to
+// the isolated top-frame preload and is never reachable via this bridge.
+const WEB_CHANNELS = new Set(['dex:google-detected']);
+
+if (process.isMainFrame && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
+  // Other contexts can use a sandboxed version of this preload, where local
+  // require is unavailable. Main separately accepts only attached normal tabs.
+  try { require('./src/preload/credential-controller').installCredentialController(window, ipcRenderer); } catch {}
+}
+
+if (process.isMainFrame && window.location.protocol === 'dexerion:' && window.location.hostname === 'reader') {
+  // The article itself remains scriptless: only this isolated, bundled
+  // preload can wire its native controls, with sender checks in main.
+  window.addEventListener('DOMContentLoaded', () => {
+    try { require('./src/preload/reader-controller').installReaderController(window, ipcRenderer); } catch {}
+  }, { once: true });
+}
 
 function isWebPage() {
   try {
@@ -35,6 +43,7 @@ function isWebPage() {
 // notifications for first-party pages only; web pages keep the WEB_CHANNELS
 // restriction above and cannot subscribe here.
 const RENDERER_EVENTS = new Set([
+  'dex:window-fullscreen', // BrowserWindow has entered or left OS fullscreen
   'dex:overlay-fullscreen-changed', // preview overlay button label/aria-pressed
 ]);
 

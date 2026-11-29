@@ -4,6 +4,7 @@ const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const adaptivePower = require('./adaptive-power');
+const { DEFAULT_THEME, DEFAULT_ACCENT, appearancePatch } = require('./appearance');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -44,8 +45,15 @@ const DEFAULT_SETTINGS = {
   aiSearchAdaptations: 5,
   downloadDir: '',
   clearOnExit: [],
-  theme: 'dark', // dark | light (dark is the default)
-  accent: '#35c4ff',
+  trackingMode: 'off',
+  trackingExceptions: [],
+  httpsOnly: false,
+  httpsExceptions: [],
+  autoplayDefault: 'allow',
+  autoplayAllowedHosts: [],
+  autoplayBlockedHosts: [],
+  theme: DEFAULT_THEME, // dark | light
+  accent: DEFAULT_ACCENT,
   // V51+ interface density: compact | comfortable | spacious.
   uiDensity: 'comfortable',
   verticalTabs: true, // Dexerion is vertical-tabs only (migrated on launch)
@@ -64,6 +72,7 @@ const DEFAULT_SETTINGS = {
   memoryCapMB: 2048,
   // Show the welcome page when Dexerion launches (Settings > Appearance).
   welcomeDaily: true,
+  onboardingDecision: null, // null | skipped | finished (independent of the daily welcome)
   // GPU policy: a single Adaptive mode (src/main/adaptive-power.js). Legacy
   // off/balanced/full preferences are migrated to 'adaptive' on load.
   gpuMode: 'adaptive',
@@ -154,7 +163,7 @@ class ProfileStore {
       // Assistant missions (agent runs: plan, steps, result) and research
       // projects (user-approved goals, sources, findings, decisions,
       // questions). Both are separate from personal memory.
-      missions: [], projects: [],
+      missions: [], projects: [], readingList: [],
     };
   }
 
@@ -171,6 +180,94 @@ class ProfileStore {
     return data;
   }
 
+  saveAccountBookmarks(id, bookmarks) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'bookmarks.json'), bookmarks);
+      return true;
+    } catch (e) {
+      this.lastError = String((e && e.message) || e);
+      console.warn('[dexerion] bookmark save failed', id, this.lastError);
+      return false;
+    }
+  }
+
+  loadAccountKeywords(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'search-keywords.json');
+      return fs.statSync(file).size <= 128 * 1024 ? readJson(file) : [];
+    } catch { return []; }
+  }
+
+  saveAccountKeywords(id, rules) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'search-keywords.json'), rules);
+      return true;
+    } catch { return false; }
+  }
+
+  loadAccountPopupBlocks(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'popup-blocks.json');
+      return fs.statSync(file).size <= 128 * 1024 ? readJson(file) : [];
+    } catch { return []; }
+  }
+
+  saveAccountPopupBlocks(id, origins) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'popup-blocks.json'), origins);
+      return true;
+    } catch { return false; }
+  }
+
+  loadAccountReaderAppearance(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'reader-appearance.json');
+      return fs.statSync(file).size <= 1024 ? readJson(file) : null;
+    } catch { return null; }
+  }
+
+  saveAccountReaderAppearance(id, prefs) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'reader-appearance.json'), prefs);
+      return true;
+    } catch { return false; }
+  }
+
+  loadAccountDownloadRule(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'download-rule.json');
+      return fs.statSync(file).size <= 32 * 1024 ? readJson(file) : null;
+    } catch { return null; }
+  }
+
+  saveAccountDownloadRule(id, rule) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'download-rule.json'), rule);
+      return true;
+    } catch { return false; }
+  }
+
+  saveAccountLogins(id, logins) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'logins.json'), logins);
+      return true;
+    } catch {
+      return false; // no site, username, or credential contents in logs
+    }
+  }
+
   // Returns true when every account file was written, false when any write
   // failed (the reason stays in lastError). A silent empty catch here would
   // hide a full disk or a locked profile — the person quitting Dexerion would
@@ -179,7 +276,7 @@ class ProfileStore {
     try {
       const d = this.accountDir(id);
       fs.mkdirSync(d, { recursive: true });
-      const names = { bookmarks: 'bookmarks.json', history: 'history.json', topSites: 'topsites.json', closedTabs: 'closed-tabs.json', logins: 'logins.json', chats: 'chats.json', memory: 'memory.json', tasks: 'tasks.json', missions: 'missions.json', projects: 'projects.json' };
+      const names = { bookmarks: 'bookmarks.json', history: 'history.json', topSites: 'topsites.json', closedTabs: 'closed-tabs.json', logins: 'logins.json', chats: 'chats.json', memory: 'memory.json', tasks: 'tasks.json', missions: 'missions.json', projects: 'projects.json', readingList: 'readingList.json' };
       for (const k of Object.keys(names)) {
         writeJsonAtomic(path.join(d, names[k]), data[k] ?? this.blankAccountData()[k]);
       }
@@ -207,7 +304,9 @@ class ProfileStore {
         if (fs.existsSync(p)) {
           const raw = readJson(p);
           if (key === 'settings') {
-            this.data.settings = { ...DEFAULT_SETTINGS, ...raw };
+            this.data.settings = {
+              ...DEFAULT_SETTINGS, ...raw, theme: DEFAULT_THEME, accent: DEFAULT_ACCENT, ...appearancePatch(raw),
+            };
             // One-time migration of the old off/balanced/full GPU picker:
             // 'off' keeps its meaning (legal choice again), balanced/full map
             // to Adaptive. The write is deferred to the end of load() (after

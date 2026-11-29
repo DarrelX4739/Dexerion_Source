@@ -52,7 +52,7 @@ try {
 } catch (e) { console.warn('[dexerion] scheme privileges failed:', e && e.message); }
 
 const { ProfileStore } = require('./src/main/profile');
-const { registerBrowser, findLaunchUrl } = require('./src/main/defaultbrowser');
+const { registerBrowser, findLaunchUrls } = require('./src/main/defaultbrowser');
 const { createAi } = require('./src/main/ai');
 const { createBrowser } = require('./src/main/browser');
 const { createExtensionManager } = require('./src/main/extensions');
@@ -223,11 +223,26 @@ const ai = createAi({ profile });
 let browser = null;
 let extensions = null;
 
-async function startup(initialUrl) {
+const startupLinks = findLaunchUrls(process.argv);
+let canOpenExternalLinks = false;
+let didOpenStartupLinks = false;
+function routeExternalLinks(urls) {
+  for (const url of urls) {
+    if (!canOpenExternalLinks) {
+      // Electron can forward a second invocation while the first is still
+      // initializing. Bound the early queue but don't drop ordinary links.
+      if (startupLinks.length < 100) startupLinks.push(url);
+      continue;
+    }
+    try { browser.openExternalUrl(url); }
+    catch (err) { console.warn('[dexerion] could not open an external link:', err.message); }
+  }
+}
+async function startup() {
   await app.whenReady();
   // Default-browser registration (packaged builds only — in dev the exe
   // path would be the Electron dev binary). Best-effort, HKCU, no admin.
-  if (app.isPackaged) {
+  if (app.isPackaged && process.platform === 'win32') {
     try { await registerBrowser(app.getPath('exe')); }
     catch (e) { console.warn('[dexerion] browser registration skipped:', e.message); }
   }
@@ -317,7 +332,14 @@ async function startup(initialUrl) {
   // restoreSessionOrNewTab (tabs exist only after the shell loads, so calling
   // it directly here would race the freshly planted newtab). A link/file
   // launch skips it — that destination was explicitly asked for.
-  browser.restoreSessionOrNewTab({ noWelcome: Boolean(initialUrl) });
+  browser.restoreSessionOrNewTab({
+    noWelcome: () => startupLinks.length > 0 || didOpenStartupLinks,
+    onReady: () => {
+      didOpenStartupLinks = startupLinks.length > 0;
+      canOpenExternalLinks = true;
+      routeExternalLinks(startupLinks.splice(0));
+    },
+  });
   // Boot memory report: one summed figure across every Dexerion process.
   // (workingSetSize/privateBytes are already KB in Electron's MemoryInfo; the
   // old `…KB` names never existed, which made this line print ~0 forever.)
@@ -349,9 +371,6 @@ async function startup(initialUrl) {
   // Sweep restored tabs now that windows exist: a tab saved on the block page
   // returns to its site if work mode is no longer blocking it.
   try { browser.refreshPomodoro(); } catch {}
-  // Opened with a link/file (default-browser invocation).
-  if (initialUrl) browser.openExternalUrl(initialUrl);
-
   app.on('activate', () => {
     if (browser.windowCount() === 0) browser.newWindow();
   });
@@ -456,12 +475,18 @@ async function runSelfTest() {
       const sNew = browser._accounts.sesFor(aid);
       const okIsolated = sDef !== sNew;
       const L = browser._logins;
-      const secret = L.encryptSecret('s3cr3t-pw');
-      const okCrypto = L.decryptSecret(secret) === 's3cr3t-pw' && browser._accounts.accData('default').logins !== browser._accounts.accData(aid).logins;
-      browser._accounts.accData(aid).logins.push({ origin: 'https://example.com', username: 'tester', secret, updatedAt: Date.now() });
-      const mine = L.loginsFor(aid, 'https://example.com');
-      const leaked = L.loginsFor('default', 'https://example.com').some(l => l.username === 'tester');
-      const okStore = mine.length === 1 && mine[0].username === 'tester' && !leaked;
+      const scope = { profileId: aid, origin: 'https://example.com', username: 'tester' };
+      const secret = L.vault.seal(scope, 'fixture-password');
+      const okCrypto = L.vault.available()
+        ? Boolean(secret && L.vault.open(scope, secret) === 'fixture-password' &&
+            !L.vault.open({ ...scope, profileId: 'default' }, secret))
+        : secret === null;
+      const fixture = [{ origin: scope.origin, username: scope.username, secret, updatedAt: Date.now() }];
+      const stored = !secret || profile.saveAccountLogins(aid, fixture);
+      if (secret && stored) browser._accounts.accData(aid).logins = fixture;
+      const mine = L.profileLogins(aid);
+      const leaked = L.profileLogins('default').some(l => l.username === 'tester');
+      const okStore = stored && mine.length === (secret ? 1 : 0) && !leaked;
       // Google link: email stored, fresh partition reports signed-out.
       const meta = profile.data.accounts.find(a => a.id === aid);
       if (meta) meta.googleEmail = 'tester@gmail.com';
@@ -1670,8 +1695,7 @@ async function runSelfTest() {
       await sh.executeJavaScript("window.dexerion.invoke('dex:navigate', null, 'dexerion://newtab')");
       await waitFor(() => /^dexerion:\/\/newtab/.test(urlOf()), 15000);
     } catch (e) { out.t.shellHandlers = { ok: false, error: String(e && e.message || e) }; }
-    // Styled popup menus: open the suggest popup from the shell, verify a
-    // glass popup window appears, then dismiss it.
+    // Verify address-bar suggestions paint inside their owning window.
     let suggestOk = false;
     let suggestDbg = {};
     try {
@@ -1699,38 +1723,28 @@ async function runSelfTest() {
             id: 'selftest-suggest', title: 'Example Org', url: 'https://example.org/', at: Date.now(),
           });
         } catch {}
-        const rows = await shell.executeJavaScript("window.dexerion.invoke('dex:suggest-show','example')");
-        const firstIsSearch = rows && rows[0] && rows[0].kind === 'search' && rows[0].label === 'example';
-        const hasGoto = rows && rows.some(r => r.kind === 'goto');
-        const capped = rows && rows.length <= 10;
-        const appeared = await waitFor(() => browser.ctxCount() > 0, 8000);
-        // The window opening is not enough — it must have PAINTED the rows. A
-        // popup window whose document never parsed shows up as a transparent
-        // always-on-top rectangle that eats clicks, and every count-based
-        // assertion above still passes. Regression: ctxmenu.html lost its
-        // </style>, so the whole body (panel + script) was parsed as CSS and
-        // the sheet silently never appeared.
+        const { BrowserWindow } = require('electron');
+        const windowCount = BrowserWindow.getAllWindows().length;
+        await shell.executeJavaScript(`(() => {
+          const input = document.getElementById('omnibox');
+          input.focus(); input.value = 'example';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
         let painted = [];
-        try {
-          const sw = browser.suggestContents(wid);
-          if (sw) {
-            // waitFor resolves to a boolean, so stash the labels as we probe.
-            await waitFor(async () => {
-              const n = await sw.executeJavaScript(
-                "Array.from(document.querySelectorAll('#panel .item .tx')).map(e=>e.firstChild?e.firstChild.textContent:e.textContent)");
-              if (!Array.isArray(n) || !n.length) return false;
-              painted = n;
-              return true;
-            }, 8000);
-          }
-        } catch (err) { painted = []; void err; }
-        const labels = (rows || []).map(r => r.label);
-        const paintedAll = labels.length > 0 && labels.every(l => painted.includes(l));
-        await shell.executeJavaScript("window.dexerion.invoke('dex:ctx-dismiss')");
-        await waitFor(() => browser.ctxCount() === 0, 5000);
-        const dismissed = browser.ctxCount() === 0;
-        suggestOk = Boolean(firstIsSearch && hasGoto && capped && appeared && paintedAll) && dismissed;
-        suggestDbg = { firstIsSearch, hasGoto, capped, appeared, paintedAll, dismissed, rows: (rows || []).length, painted };
+        const appeared = await waitFor(async () => {
+          const contents = browser.suggestContents(wid);
+          if (!contents) return false;
+          painted = await contents.executeJavaScript(
+            "Array.from(document.querySelectorAll('.dex-suggestion-label')).map(el => el.textContent)");
+          return painted.includes('Example Org') && painted[0] === 'example';
+        }, 8000);
+        const noNewWindow = BrowserWindow.getAllWindows().length === windowCount;
+        const capped = painted.length <= 10;
+        await shell.executeJavaScript(`document.getElementById('omnibox').dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        const dismissed = await waitFor(() => !browser.suggestContents(wid), 5000);
+        suggestOk = Boolean(appeared && noNewWindow && capped && dismissed);
+        suggestDbg = { appeared, noNewWindow, capped, dismissed, painted };
       }
     } catch (err) { suggestDbg = { error: String(err && err.message || err) }; }
     out.t.suggestPopup = { ok: suggestOk, ...suggestDbg };
@@ -1940,21 +1954,20 @@ app.on('before-quit', flushOnQuit);
 
 // Single instance (a proper default browser routes second launches —
 // e.g. clicked links — into the running window instead of a new process).
-const launchUrl = findLaunchUrl(process.argv);
 if (!app.requestSingleInstanceLock()) {
   primaryInstance = false;
   app.quit();
 } else {
   app.on('second-instance', (e, argv) => {
     try {
-      const u = findLaunchUrl(argv);
-      if (u && browser) browser.openExternalUrl(u);
+      const urls = findLaunchUrls(argv);
+      if (urls.length) routeExternalLinks(urls);
       else {
         const w = require('electron').BrowserWindow.getFocusedWindow();
         if (w) w.focus();
       }
     } catch {}
   });
-  startup(launchUrl);
+  startup();
 }
 
