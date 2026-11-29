@@ -175,7 +175,18 @@ class ProfileStore {
         } else if (fs.existsSync(p)) data[k] = readJson(p);
       } catch {}
     }
-    if (!data.bookmarks.roots) data.bookmarks = this.blankAccountData().bookmarks;
+    // Valid JSON isn't necessarily a valid bookmark store. Restore the two
+    // expected roots without discarding an intact sibling or custom root.
+    const roots = data.bookmarks?.roots;
+    if (!roots || typeof roots !== 'object' || Array.isArray(roots)) {
+      data.bookmarks = this.blankAccountData().bookmarks;
+    } else {
+      data.bookmarks.roots = {
+        bar: [],
+        other: [],
+        ...Object.fromEntries(Object.entries(roots).filter(([, rows]) => Array.isArray(rows))),
+      };
+    }
     return data;
   }
 

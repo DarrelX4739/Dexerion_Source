@@ -68,6 +68,30 @@ test('ordinary profile saves leave locked legacy password bytes alone; unlock mi
   assert.deepEqual(profile.loadAccountData('default').logins, []);
 });
 
+
+test('loading malformed bookmark roots preserves intact roots and unrelated account records', t => {
+  const root = dir(t);
+  const { ProfileStore } = withElectron('profile', { app: { getPath: () => root } });
+  const profile = new ProfileStore(), account = profile.accountDir('default');
+  fs.mkdirSync(account, { recursive: true });
+  const file = path.join(account, 'bookmarks.json');
+  const history = [{url:'https://example.test', title:'Unaffected'}];
+  fs.writeFileSync(path.join(account,'history.json'), JSON.stringify(history));
+  for (const bad of [null, [], {roots:null}, {roots:['unexpected']}, {roots:'unexpected'}]) {
+    const raw = JSON.stringify(bad);
+    fs.writeFileSync(file, raw);
+    const data = profile.loadAccountData('default');
+    assert.deepEqual(data.bookmarks,{roots:{bar:[],other:[]}});
+    assert.deepEqual(data.history, history);
+    assert.equal(fs.readFileSync(file,'utf8'), raw, 'loading does not write to disk');
+  }
+  const valid = [{id:'retained',url:'https://example.test',title:'Retained'}];
+  const legacy = {roots:{bar:valid,other:null,custom:valid}, legacy:true};
+  fs.writeFileSync(file, JSON.stringify(legacy));
+  assert.deepEqual(profile.loadAccountData('default').bookmarks,
+    {roots:{bar:valid,other:[],custom:valid},legacy:true});
+});
+
 test('mixed or corrupt password records never partially migrate; encryption mismatch and write failure leave source untouched; retry succeeds', t => {
   const file = path.join(dir(t), 'logins.json'), keyring = syntheticKeyring();
   const put = v => fs.writeFileSync(file, JSON.stringify(v));
