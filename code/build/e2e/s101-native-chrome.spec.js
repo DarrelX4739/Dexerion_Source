@@ -59,6 +59,31 @@ test('Tab Finder owns native focus and keeps the current window and tab stable',
     }).toEqual([true,true]);
     expect((await state()).active).toBe(id);
 
+    async function commandLauncherFromNativePage(){
+      await app.evaluate(({Menu, BrowserWindow}) => {
+        const active = BrowserWindow.getFocusedWindow();
+        const view = Menu.getApplicationMenu().items.find(i=>i.label==='View');
+        const entry = view.submenu.items.find(i=>i.accelerator==='CmdOrCtrl+Shift+P');
+        entry.click(entry,active,{triggeredByAccelerator:true});
+      });
+      await expect(finder.getByRole('heading',{name:'Command launcher'})).toBeVisible();
+      await expect(input).toBeFocused();
+    }
+    await commandLauncherFromNativePage();
+    await input.fill('find an open tab');
+    await input.press('Enter');
+    await expect(finder.getByRole('heading',{name:'Find an open tab'})).toBeVisible();
+    await expect(input).toBeFocused();
+    await input.press('Escape');
+    await expect.poll(async () => (await nativeSnapshot(marker))?.focused?.includes(marker)).toBe(true);
+    await win.waitForTimeout(360); // app coalesces duplicate global accelerators
+    await commandLauncherFromNativePage();
+    await input.fill('refresh current page');
+    await input.press('Enter');
+    await expect(finder).toBeHidden();
+    await expect.poll(async()=>(await nativeSnapshot(marker))?.focused?.includes(marker)).toBe(true);
+    expect((await state()).active).toBe(id);
+
     await win.evaluate(id=>window.dexerion.invoke('dex:activate-tab',id),original);
     await expect.poll(async ()=>(await state()).active).toBe(original);
     await win.locator('#menu-btn').click();
