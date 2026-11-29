@@ -1,0 +1,32 @@
+product	query	result_rows
+Brave	vertical tabs	100
+Brave	tab groups	100
+Brave	omnibox	100
+Brave	toolbar	100
+Zen Desktop	compact mode	100
+Zen Desktop	pinned tabs	100
+Zen Desktop	groups	25
+Zen Desktop	toolbar	100
+Floorp	tab groups	6
+Floorp	sidebar	94
+Floorp	toolbar	52
+Floorp	keyboard	14
+Min	tab groups	0
+Min	keyboard	27
+Min	toolbar	0
+qutebrowser	vertical tabs	2
+qutebrowser	tab bar	27
+qutebrowser	completion	100
+waterfox	sidebar	0
+waterfox	tabs	0
+waterfox	toolbar	0
+Brave	address bar	100
+Brave	focus mode	33
+Brave	context menu	100
+Brave	split view	100
+Zen Desktop	workspace	100
+Zen Desktop	context menu	87
+Zen Desktop	bookmarks	100
+Floorp	new tab	51
+Min	search bar	7
+qutebrowser	context menu	30

@@ -1,0 +1,126 @@
+url	product	stage	topics	first_query	title_excerpt	screened_body_chars
+https://github.com/qutebrowser/qutebrowser/issues/4970	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Pinned tabs grouped into a single row with vertical tab bar	740
+https://github.com/qutebrowser/qutebrowser/issues/1968	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Always reserve space for favicon with vertical tabs	176
+https://github.com/qutebrowser/qutebrowser/issues/9060	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	Allow the tab bar to stay visible in windowed content fullscreen	929
+https://github.com/qutebrowser/qutebrowser/issues/5765	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	Messages overlapping Tab Bar	673
+https://github.com/qutebrowser/qutebrowser/issues/5386	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	Support scrolling tab bar without switching tab	523
+https://github.com/qutebrowser/qutebrowser/issues/4472	qutebrowser	report individually analyzed	keyboard/focus	tab bar	Tab bar steals keyboard focus with >10 tabs	788
+https://github.com/qutebrowser/qutebrowser/issues/5654	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	Hide tab bar upon key release	1081
+https://github.com/qutebrowser/qutebrowser/issues/5308	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	Write custom widget for tab bar?	641
+https://github.com/qutebrowser/qutebrowser/issues/3579	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	Improve scrolling behavior of tab bar	664
+https://github.com/qutebrowser/qutebrowser/issues/2746	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	About the scrollbuttons in the tab bar	1438
+https://github.com/qutebrowser/qutebrowser/issues/4981	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	"[Feature Request] Add ""show pinned only"" option for tab bar"	241
+https://github.com/qutebrowser/qutebrowser/issues/7522	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	Add an ability to customize smooth scrolling threshold for tab bar	416
+https://github.com/qutebrowser/qutebrowser/issues/8521	qutebrowser	report individually analyzed	rail/pinned tabs	tab bar	Make `tabs.wrap` work when scrolling with mouse wheel on tab bar	273
+https://github.com/qutebrowser/qutebrowser/issues/7411	qutebrowser	body retrieved and machine-triaged	theme/state; rail/pinned tabs	tab bar	Currently selected tab bar item not showing text (QT6)	627
+https://github.com/qutebrowser/qutebrowser/issues/5003	qutebrowser	body retrieved and machine-triaged	commands/toolbar	tab bar	External command hooks for tabs and the address bar	609
+https://github.com/qutebrowser/qutebrowser/issues/4295	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	closing tab or opening it in background shows tab bar with tabs.show = never	128
+https://github.com/qutebrowser/qutebrowser/issues/4113	qutebrowser	body retrieved and machine-triaged	rail/pinned tabs	tab bar	Prevent tab bar from consuming window space when active while tabs.show = 'switching'	342
+https://github.com/qutebrowser/qutebrowser/issues/3754	qutebrowser	report individually analyzed	sizing/overflow; rail/pinned tabs	tab bar	Pinned tab titles stretch tabs bar beyond the `tabs.width` value	377
+https://github.com/qutebrowser/qutebrowser/issues/3245	qutebrowser	report individually analyzed	sizing/overflow; rail/pinned tabs	tab bar	Width of pinned tabs in tab-bar flickering	1216
+https://github.com/qutebrowser/qutebrowser/issues/3141	qutebrowser	report individually analyzed	keyboard/focus; rail/pinned tabs	tab bar	"Unhide tab bar when shift is released in ""switching"" mode"	837
+https://github.com/qutebrowser/qutebrowser/issues/4215	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Incorrect completion with completion.delay > 0	966
+https://github.com/qutebrowser/qutebrowser/issues/8635	qutebrowser	report individually analyzed	commands/toolbar	completion	Crash in `:back` completion with empty `completion.timestamp_format`	1526
+https://github.com/qutebrowser/qutebrowser/issues/4794	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	"completion delays while typing, even when completion.show == ""auto"""	762
+https://github.com/qutebrowser/qutebrowser/issues/1784	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Icons in completion	265
+https://github.com/qutebrowser/qutebrowser/issues/601	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Customizable sorting for completion	396
+https://github.com/qutebrowser/qutebrowser/issues/6049	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Completion for search terms	4657
+https://github.com/qutebrowser/qutebrowser/issues/7614	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	add :completion-item-execute command	3299
+https://github.com/qutebrowser/qutebrowser/issues/6883	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Feature request: hinting completion candidates	295
+https://github.com/qutebrowser/qutebrowser/issues/6739	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Strange command completion font artifacts	2225
+https://github.com/qutebrowser/qutebrowser/issues/1099	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Completion performance with giant URL	323
+https://github.com/qutebrowser/qutebrowser/issues/2956	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	:session-save completion completes commands	541
+https://github.com/qutebrowser/qutebrowser/issues/3517	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	vim's wildmode completion setting	155
+https://github.com/qutebrowser/qutebrowser/issues/5948	qutebrowser	body retrieved and machine-triaged	theme/state	completion	Transparent webpage.bg causes completion to be shown behind website	353
+https://github.com/qutebrowser/qutebrowser/issues/2812	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Look into optimizing the completion delegate	452
+https://github.com/qutebrowser/qutebrowser/issues/5358	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Autoselect match like autocomplete in completion	300
+https://github.com/qutebrowser/qutebrowser/issues/5603	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Issues with completion.use_best_match	1578
+https://github.com/qutebrowser/qutebrowser/issues/2159	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Make the completion usable with the mouse	2415
+https://github.com/qutebrowser/qutebrowser/issues/2986	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	:tab-select completion doesn't renumber tabs	327
+https://github.com/qutebrowser/qutebrowser/issues/1874	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Keypresses not reliably ordered in completion list.	608
+https://github.com/qutebrowser/qutebrowser/issues/3989	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	History completion ideally should not be blocking	2209
+https://github.com/qutebrowser/qutebrowser/issues/5897	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Find out why completion views ignore fetchMore	2312
+https://github.com/qutebrowser/qutebrowser/issues/8214	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Add screen picker completion menu for screen sharing	4024
+https://github.com/qutebrowser/qutebrowser/issues/6114	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Match completion terms in any order for listcategory?	698
+https://github.com/qutebrowser/qutebrowser/issues/8011	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Order current/default option consistently for `:bind` completion	345
+https://github.com/qutebrowser/qutebrowser/issues/5537	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Use classes rather than functions for completion models	717
+https://github.com/qutebrowser/qutebrowser/issues/6738	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Case sensitive only for cyrillic in url completion	703
+https://github.com/qutebrowser/qutebrowser/issues/7008	qutebrowser	body retrieved and machine-triaged	sizing/overflow; commands/toolbar	completion	Weird behavior of completion.height set to 100%	482
+https://github.com/qutebrowser/qutebrowser/issues/2562	qutebrowser	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	completion	Handling of keyboard focus after website shows completion	1708
+https://github.com/qutebrowser/qutebrowser/issues/5177	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Keep the original command in the list of tab-completion	1284
+https://github.com/qutebrowser/qutebrowser/issues/5310	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Behavior of :completion-item-del with tabs.last_close = ignore	320
+https://github.com/qutebrowser/qutebrowser/issues/6164	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Can't get correct color with colors.completion.odd.bg	1516
+https://github.com/qutebrowser/qutebrowser/issues/2112	qutebrowser	report individually analyzed	commands/toolbar	completion	"Completion headers not showing properly when font changed to ""8pt fixed"""	105
+https://github.com/qutebrowser/qutebrowser/issues/2145	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Add another mode for keeping completion window open once it's been opened	464
+https://github.com/qutebrowser/qutebrowser/issues/1463	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Command-line window mode to enable faster navigation of completion items and command history	326
+https://github.com/qutebrowser/qutebrowser/issues/5783	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	colors.completion.odd.bg not being aplied on startup, but is on :config-source	1138
+https://github.com/qutebrowser/qutebrowser/issues/8750	qutebrowser	report individually analyzed	keyboard/focus; commands/toolbar	completion	v3.6.0 regression: Page loses focus after opening completion	2679
+https://github.com/qutebrowser/qutebrowser/issues/1529	qutebrowser	body retrieved and machine-triaged	keyboard/focus	completion	Consider <ctrl>+n and <ctrl>+p for completion	386
+https://github.com/qutebrowser/qutebrowser/issues/7291	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Setting for completion item padding	237
+https://github.com/qutebrowser/qutebrowser/issues/7327	qutebrowser	report individually analyzed	commands/toolbar	completion	The Source Code Pro font renders incorrectly in status bar and completion menus	439
+https://github.com/qutebrowser/qutebrowser/issues/7148	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Show current page's setting values in `:set` completion	266
+https://github.com/qutebrowser/qutebrowser/issues/6967	qutebrowser	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	completion	completion-item-del with tab-focus: ValueError: not enough values to unpack	3113
+https://github.com/qutebrowser/qutebrowser/issues/5942	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Show :set-cmd-text bindings in completion?	342
+https://github.com/qutebrowser/qutebrowser/issues/5868	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	completion.web_history.exclude doesn't work when set from config.py	583
+https://github.com/qutebrowser/qutebrowser/issues/5909	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Port completion.models.listcategory to QRegularExpression	417
+https://github.com/qutebrowser/qutebrowser/issues/5848	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	ZeroDivisionError when using PgUp/PgDown in completion	255
+https://github.com/qutebrowser/qutebrowser/issues/5455	qutebrowser	body retrieved and machine-triaged	keyboard/focus	completion	Map <ctrl+i> to <tab> to cycle through command completions	520
+https://github.com/qutebrowser/qutebrowser/issues/1768	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Global blacklist for URL completion model	650
+https://github.com/qutebrowser/qutebrowser/issues/133	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	More sophisticated filtering for completion	82
+https://github.com/qutebrowser/qutebrowser/issues/4903	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	c.colors.completion.odd.bg doesn't always work	1552
+https://github.com/qutebrowser/qutebrowser/issues/4816	qutebrowser	body retrieved and machine-triaged	theme/state; commands/toolbar	completion	Seperate color variables for selected completion match and unselected completion match	1238
+https://github.com/qutebrowser/qutebrowser/issues/4687	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Uncaught SqlEnvironmentError when running completion history query	2655
+https://github.com/qutebrowser/qutebrowser/issues/4411	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	History completion across fields	696
+https://github.com/qutebrowser/qutebrowser/issues/4297	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Completion isn't case-insensitive anymore	143
+https://github.com/qutebrowser/qutebrowser/issues/3628	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Empty completion.timestamp_format crashes	905
+https://github.com/qutebrowser/qutebrowser/issues/3359	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Completion window moves horizontally	414
+https://github.com/qutebrowser/qutebrowser/issues/588	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Rapid firing for completion	156
+https://github.com/qutebrowser/qutebrowser/issues/1794	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Different colors per completion column	650
+https://github.com/qutebrowser/qutebrowser/issues/1651	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Completion: match terms in any order	409
+https://github.com/qutebrowser/qutebrowser/issues/1649	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	History completion by both URL and title	370
+https://github.com/qutebrowser/qutebrowser/issues/3331	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Show the default binding in :bind completion	474
+https://github.com/qutebrowser/qutebrowser/issues/3281	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	:completion-item-yank breaks text copying	445
+https://github.com/qutebrowser/qutebrowser/issues/3016	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Completion behaves incorrectly when there's only a SQL model	1766
+https://github.com/qutebrowser/qutebrowser/issues/1588	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Yank value directly from completion menu	225
+https://github.com/qutebrowser/qutebrowser/issues/3288	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Completion list items not redrawn under Wayland/Sway	320
+https://github.com/qutebrowser/qutebrowser/issues/2814	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	New completion: Pass more information to completion handlers	129
+https://github.com/qutebrowser/qutebrowser/issues/1100	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Add small delay before updating completion	110
+https://github.com/qutebrowser/qutebrowser/issues/3068	qutebrowser	body retrieved and machine-triaged	sizing/overflow; commands/toolbar	completion	`config.py` does not support `c.completion.height` to be set in pixel	1123
+https://github.com/qutebrowser/qutebrowser/issues/2779	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	New config TODO after new completion is merged	1204
+https://github.com/qutebrowser/qutebrowser/issues/74	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Completion model/view revamping	236
+https://github.com/qutebrowser/qutebrowser/issues/2883	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Tab numbers are ordered alphabetically with new completion	146
+https://github.com/qutebrowser/qutebrowser/issues/1765	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Use sqlite internally for completion	698
+https://github.com/qutebrowser/qutebrowser/issues/2874	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Remove unneeded changed signals with new completion	164
+https://github.com/qutebrowser/qutebrowser/issues/2354	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Bookmarks are sorted differently in qute:bookmarks and completion	191
+https://github.com/qutebrowser/qutebrowser/issues/2842	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	Segfaults with new completion in QAbstractItemModelPrivate::removePersistentIndexData	2870
+https://github.com/qutebrowser/qutebrowser/issues/2840	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	:completion-item-del with :bookmark-load/:quickmark-load	133
+https://github.com/qutebrowser/qutebrowser/issues/2839	qutebrowser	body retrieved and machine-triaged	commands/toolbar	completion	:completion-item-del on undeletable items misbehaves	268
+https://github.com/qutebrowser/qutebrowser/issues/349	qutebrowser	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Custom context/right-click menu	129
+https://github.com/qutebrowser/qutebrowser/issues/3663	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	:debug-web-action without context menu segfaults in Qt	169
+https://github.com/qutebrowser/qutebrowser/issues/6988	qutebrowser	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Context menu wont show up on right click mouse location	1133
+https://github.com/qutebrowser/qutebrowser/issues/3465	qutebrowser	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	context menu	Rightclick menu can not be closed with Escape / Pass through keys when a context menu is open	375
+https://github.com/qutebrowser/qutebrowser/issues/8582	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	Right-clicking on webpage when untrusted certificate popup is displayed does not show the context menu but secretly triggers	847
+https://github.com/qutebrowser/qutebrowser/issues/8666	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	`View Image` in the context menu	224
+https://github.com/qutebrowser/qutebrowser/issues/7856	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	picom dims context menu	1148
+https://github.com/qutebrowser/qutebrowser/issues/8112	qutebrowser	body retrieved and machine-triaged	keyboard/focus	context menu	Context menus cannot be interacted with using the keyboard	1332
+https://github.com/qutebrowser/qutebrowser/issues/8111	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	Implement the ability to hide Qt context-menu icons	235
+https://github.com/qutebrowser/qutebrowser/issues/8081	qutebrowser	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	context menu	honour enter key in context menu (enabling keyboard-only navigation)	461
+https://github.com/qutebrowser/qutebrowser/issues/7855	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	With `PyQt6`, the navigation context menu does not have any icon	864
+https://github.com/qutebrowser/qutebrowser/issues/8025	qutebrowser	body retrieved and machine-triaged	theme/state	context menu	window.transparent & set colors.webpage.bg with alpha value brings webpage above context menu	753
+https://github.com/qutebrowser/qutebrowser/issues/6915	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	no context menu in sway	2447
+https://github.com/qutebrowser/qutebrowser/issues/7022	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	Context Menu and Tooltips Don't Disappear	774
+https://github.com/qutebrowser/qutebrowser/issues/6524	qutebrowser	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Right click / context menu sometimes stops working / showing up	884
+https://github.com/qutebrowser/qutebrowser/issues/6542	qutebrowser	body retrieved and machine-triaged	keyboard/focus	context menu	Escape key doesn't close context menus, which is very unconvenient	292
+https://github.com/qutebrowser/qutebrowser/issues/6189	qutebrowser	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	context menu	Cannot activate context menu command with keyboard	638
+https://github.com/qutebrowser/qutebrowser/issues/6174	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	Selecting a hint created with `F` opens context menu	6500
+https://github.com/qutebrowser/qutebrowser/issues/1644	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	Segfault when answering SSL question with context menu open	6500
+https://github.com/qutebrowser/qutebrowser/issues/5720	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	"Context menu pops up while ""grp:menu_toggle"" is set"	797
+https://github.com/qutebrowser/qutebrowser/issues/5531	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	"Middle click + ""back"" (in context menu) should open previous page in new tab"	182
+https://github.com/qutebrowser/qutebrowser/issues/5441	qutebrowser	body retrieved and machine-triaged	theme/state; commands/toolbar	context menu	Feature Request: Please add styling options for disabled context menu entries	706
+https://github.com/qutebrowser/qutebrowser/issues/5110	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	Context menu sometimes appears off-screen	4315
+https://github.com/qutebrowser/qutebrowser/issues/4441	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	can i open mpv with the context menu	90
+https://github.com/qutebrowser/qutebrowser/issues/3838	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	Context menu and tooltips causing flashing	1073
+https://github.com/qutebrowser/qutebrowser/issues/2272	qutebrowser	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Context menu affects cursor behaviour (webengine)	1497
+https://github.com/qutebrowser/qutebrowser/issues/750	qutebrowser	body retrieved and machine-triaged	theme/state; commands/toolbar	context menu	New color options (#707) breaks input context menu.	430
+https://github.com/qutebrowser/qutebrowser/issues/735	qutebrowser	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Can't type in the command-line if a right-click context menu is open	263
+https://github.com/qutebrowser/qutebrowser/issues/494	qutebrowser	body retrieved and machine-triaged	commands/toolbar	context menu	Segfault when closing tab while context menu open	235

@@ -1,0 +1,8 @@
+url	product	stage	topics	first_query	title_excerpt	screened_body_chars
+https://github.com/brave/brave-browser/issues/49512	Brave	body retrieved and machine-triaged	grouping/reordering; theme/state; rail/pinned tabs	split view	[SidebySide] Make split view group themeable when using a color theme	1474
+https://github.com/brave/brave-browser/issues/49529	Brave	body retrieved and machine-triaged	rail/pinned tabs	split view	[CR141] Split view border regressions from `cr141`	741
+https://github.com/brave/brave-browser/issues/47642	Brave	body retrieved and machine-triaged	rail/pinned tabs	split view	[hackerone] Respect SameSite attribute in Split Views	92
+https://github.com/brave/brave-browser/issues/48851	Brave	body retrieved and machine-triaged	rail/pinned tabs	split view	Accidentally activating Split View inside an installed website window crashes Brave	892
+https://github.com/brave/brave-browser/issues/49550	Brave	body retrieved and machine-triaged	rail/pinned tabs	split view	[CR141] Move split view setting to brave://settings/braveContent	893
+https://github.com/brave/brave-browser/issues/49021	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	split view	[SideBySide] Update split view toolbar button's context menu	739
+https://github.com/brave/brave-browser/issues/47666	Brave	body retrieved and machine-triaged	rail/pinned tabs	split view	Enable #side-by-side, disable #brave-split-view	974

@@ -1,0 +1,145 @@
+url	product	topics	title	status	discovery
+https://doi.org/10.1145/3772318.3791979	ACM	tab	From Tabs to Structures: Understanding and Supporting Web Page Management	indexed	publisher-abstract-discovered
+https://lxieyang.github.io/assets/files/pubs/tabsdo-uist-2021/tabsdo-uist-2021.pdf	ACM	tab	Tabs.do: Task-Centric Browser Tab Management	indexed	author-publication-discovered
+https://resources.arc.net/hc/en-us/articles/20498293324823-Arc-for-macOS-2024-2026-Release-Notes	Arc	usability	Arc for macOS - 2024 - 2026 Release Notes – Arc Help Center	indexed	direct-or-discovery-primary
+https://resources.arc.net/hc/en-us/articles/20498377604887-Arc-for-macOS-2023-Release-Notes	Arc	usability	Arc for macOS - 2023 Release Notes – Arc Help Center	indexed	direct-or-discovery-primary
+https://resources.arc.net/hc/en-us/articles/20498417809815-Arc-for-macOS-2022-Release-Notes	Arc	usability	Arc for macOS - 2022 Release Notes – Arc Help Center	indexed	direct-or-discovery-primary
+https://resources.arc.net/hc/en-us/articles/22513842649623-Arc-for-Windows-2023-2026-Release-Notes	Arc	usability	Arc for Windows - 2023-2026 Release Notes – Arc Help Center	indexed	direct-or-discovery-primary
+https://acris.aalto.fi/ws/portalfiles/portal/107553048/SCI_Ma_etal_CHI_2023.pdf	CHI	tab-management;search;study	When Browsing Gets Cluttered (university repository)	evidence-reviewed	targeted-review-cited-in-function-note
+https://joe.cat/images/papers/tabs.pdf	CHI	restore;tab-management;study	When the Tab Comes Due (author manuscript)	evidence-reviewed	targeted-review-cited-in-function-note
+https://blog.google/products-and-platforms/products/chrome/google-chrome-organize-expert-tips	Chrome	usability	5 Google Chrome tips to organize your browser	indexed	direct-or-discovery-primary
+https://blog.google/products-and-platforms/products/chrome/search-your-tabs-bookmarks-and-history-in-the-chrome-address-bar/	Chrome	tab-lookup;bookmarks;history	Chrome address-bar scopes	evidence-reviewed	targeted-review-cited-in-function-note
+https://support.google.com/chrome/answer/10051760	Chrome	tab	Share tabs in Chrome - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/11032183	Chrome	tab;settings	Customize your New Tab page in Chrome - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/114662	Chrome	settings	Change site settings permissions - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/13156494	Chrome	rail	Manage Chrome side panel - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/13730681	Chrome	search	How Chrome keeps your URL & search data private - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/14516713	Chrome	settings	Customize Chrome themes with AI - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/14835450	Chrome	tab;rail;settings	Customize the Chrome toolbar on your device - Android phone & tablet - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/15085120	Chrome	keyboard	Create shortcuts for websites in Chrome - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/15086890	Chrome	search	Search with Google Lens in Chrome - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/15305774	Chrome	search;history	Search your browsing history in Chrome with AI - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/157179	Chrome	keyboard	Chrome keyboard shortcuts, desktop	evidence-reviewed	targeted-review-cited-in-function-note
+https://support.google.com/chrome/answer/165139	Chrome	bookmarks	Get your bookmarks, passwords, and more on all your devices - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/16716225	Chrome	search;history	Search your Chrome history with Gemini in Chrome - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/16988996	Chrome	settings	Customize your Gemini in Chrome experience - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/17025061	Chrome	tab;search	Use AI to search & ask about your tabs - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/188842	Chrome	bookmarks	Create, find and edit bookmarks	evidence-reviewed	targeted-review-cited-in-function-note
+https://support.google.com/chrome/answer/2364824	Chrome	settings	Manage Chrome with multiple profiles - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/2391819	Chrome	tab	Manage tabs in Chrome - Android phone & tablet - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/2539428	Chrome	settings;search	Change your Search browser settings - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/3296214	Chrome	settings	Reset Chrome settings to default - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/6204307	Chrome	tab;keyboard	Create a shortcut for Chrome - Android phone & tablet - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/95426	Chrome	keyboard;search	Set default search engine and site search shortcuts - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/95440	Chrome	search	Search the web in Chrome - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/95589	Chrome	tab;history	Check or delete your Chrome browsing history - Android phone & tablet - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.google.com/chrome/answer/95759	Chrome	downloads	Download a file - Computer - Google Chrome Help	indexed	official-desktop-topic-index
+https://support.microsoft.com/en-us/edge/keyboard-shortcuts-in-microsoft-edge	Edge	keyboard	Microsoft Edge keyboard shortcuts	evidence-reviewed	targeted-review-cited-in-function-note
+https://support.mozilla.org/en-US/kb/accessibility-and-ppt	Firefox	keyboard	Accessibility not available during multi-process support | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/accessibility-features-firefox	Firefox	keyboard	Accessibility features in Firefox - Make Firefox and web content work for all users | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/back-and-restore-information-firefox-profiles	Firefox	restore;settings	Manually back up and restore Firefox profile data | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/bookmarks-firefox	Firefox	bookmarks	Bookmarks in Firefox | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/create-tasks-smart-window	Firefox	usability	Create tasks in Smart Window | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/custom-installation-firefox-on-windows	Firefox	usability	Custom installation of Firefox on Windows | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/customize-firefox-controls-buttons-and-toolbars	Firefox	rail;settings	Customize Firefox controls, buttons and toolbars | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/customize-items-on-firefox-new-tab-page	Firefox	tab;settings	Customize items on your Firefox New Tab page | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/customize-keyboard-shortcuts-firefox	Firefox	keyboard;settings	Customize keyboard shortcuts in Firefox | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/export-firefox-bookmarks-to-backup-or-transfer	Firefox	bookmarks	Export Firefox bookmarks to an HTML file to back up or transfer bookmarks | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/firefox-new-tab-personalization	Firefox	tab	Control Firefox New Tab personalization | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/firefox-new-tab-widgets	Firefox	tab	Use widgets on your Firefox New Tab page | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/firefox-options-preferences-and-settings	Firefox	settings	Settings, preferences and other options	evidence-reviewed	targeted-review-cited-in-function-note
+https://support.mozilla.org/en-US/kb/home-page-pipe-character-opens-extra-tabs-firefox	Firefox	tab	Home page with pipe character opens extra tabs when Firefox starts | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/how-change-your-default-browser-firefox-windows	Firefox	usability	Make Firefox your default browser on Windows | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/how-configure-close-tab-warnings-firefox	Firefox	tab	How to configure Close Tab warnings in Firefox | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/how-set-tab-pickup-firefox-view	Firefox	tab-lookup;restore;history	Firefox View	evidence-reviewed	targeted-review-cited-in-function-note
+https://support.mozilla.org/en-US/kb/how-use-ai-enhanced-tab-groups	Firefox	tab;workspaces	How to use AI-enhanced tab groups | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/import-bookmarks-google-chrome	Firefox	bookmarks	Import bookmarks and other data from Google Chrome | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/keyboard-shortcuts-perform-firefox-tasks-quickly	Firefox	keyboard	Keyboard shortcuts - Perform common Firefox tasks quickly | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/manage-downloads-preferences-using-downloads-menu	Firefox	downloads	How file downloads are handled in Firefox | Firefox Help	indexed	direct-or-discovery-primary
+https://support.mozilla.org/en-US/kb/mute-sound-firefox-tabs	Firefox	tab	Mute sound in Firefox tabs | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/performance-settings	Firefox	settings	Firefox's performance settings | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/pinned-tabs-keep-favorite-websites-open	Firefox	tab;bookmarks	Pinned Tabs - keep favorite websites open and just a click away | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/refresh-firefox-reset-add-ons-and-settings	Firefox	settings	Refresh Firefox - reset add-ons and settings | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/remove-websites-address-bar-suggestions	Firefox	search	Remove websites from the address bar suggestions | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/restore-bookmarks-from-backup-or-move-them	Firefox	restore;bookmarks	Restore bookmarks from backup or move them to another computer | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/restore-bookmarks-passwords-and-data-from-an-old-firefox-profile	Firefox	restore;bookmarks;settings	Restore bookmarks, passwords and data from an old Firefox profile | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/restore-previous-session	Firefox	restore	Restore previous session	evidence-reviewed	targeted-review-cited-in-function-note
+https://support.mozilla.org/en-US/kb/search-firefox-address-bar	Firefox	search	Search with the Firefox address bar | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/search-web-images-firefox-google-lens	Firefox	search	Search the web via images in Firefox with Google Lens | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/smart-form-fill	Firefox	usability	Fill out forms faster with Smart Window | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/sponsor-privacy	Firefox	tab	Sponsors on the home page and New Tab page | Mozilla Support	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/storage	Firefox	settings	Manage local site storage settings | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/tab-context-menu	Firefox	tab	Tab context menu | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/tab-groups	Firefox	tab;workspaces	Tab groups in Firefox | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/tab-notes-firefox	Firefox	tab	Tab Notes in Firefox | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/tab-overview-menu	Firefox	tab	Tab overview menu | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/tab-preferences-and-settings	Firefox	tab;settings	Tab preferences and settings | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/tabs-organize-websites-single-window	Firefox	tab	Use tabs to organize lots of websites in a single window | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/unload-inactive-tabs-save-system-memory-firefox	Firefox	tab;restore	Unload inactive tabs to save system memory in Firefox | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/unload-tabs-reduce-memory-usage-firefox	Firefox	tab;restore	Unload tabs to reduce system memory usage in Firefox | Firefox Help	indexed	official-desktop-topic-index
+https://support.mozilla.org/en-US/kb/where-find-and-manage-downloaded-files-firefox	Firefox	downloads	Find and manage downloaded files	evidence-reviewed	targeted-review-cited-in-function-note
+https://help.opera.com/en/latest/browser-window	Opera	usability	Browser window - Opera Help	indexed	direct-or-discovery-primary
+https://help.opera.com/en/latest/customization	Opera	settings	Customization - Opera Help	indexed	direct-or-discovery-primary
+https://help.opera.com/en/latest/features	Opera	usability	Features - Opera Help	indexed	direct-or-discovery-primary
+https://support.apple.com/guide/mac-pro/search-the-web-apd8c78b9596/mac	Safari	search	Search the web with Safari - Apple Support	indexed	direct-or-discovery-primary
+https://support.apple.com/guide/safari/cpsh003/mac	Safari	keyboard	Keyboard shortcuts and gestures in Safari on Mac - Apple Support (BH)	indexed	direct-or-discovery-primary
+https://support.apple.com/guide/safari/ibrwa2d73908/mac	Safari	tab;workspaces	Group tabs in Safari on Mac - Apple Support	indexed	direct-or-discovery-primary
+https://support.apple.com/guide/safari/ibrwcd8bc28e/mac	Safari	settings	Change settings in Safari on Mac - Apple Support	indexed	direct-or-discovery-primary
+https://support.apple.com/guide/safari/sfri40598/mac	Safari	downloads	Download items from the web using Safari on Mac – Apple Support (AU)	indexed	direct-or-discovery-primary
+https://support.apple.com/guide/safari/welcome/mac	Safari	usability	Safari User Guide for Mac - Apple Support (AZ)	indexed	direct-or-discovery-primary
+https://help.vivaldi.com/desktop/appearance-customization/accessibility-features-and-settings	Vivaldi	keyboard;settings	Accessibility Features and Settings | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/appearance-customization/auto-hide-interface	Vivaldi	rail	Auto-hide browser toolbars | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/appearance-customization/browser-themes	Vivaldi	settings	Themes | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/appearance-customization/customize-application-and-context-menus	Vivaldi	settings	Customize application and context menus | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/appearance-customization/edit-toolbars	Vivaldi	rail;settings	Customize toolbars and the components on them | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/bookmarks-speed-dial/bookmark-manager	Vivaldi	bookmarks	Bookmark Manager | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/bookmarks-speed-dial/bookmark-menu	Vivaldi	bookmarks	Bookmark Menu | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/bookmarks-speed-dial/bookmark-panel	Vivaldi	rail;bookmarks	Bookmark Panel | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/bookmarks-speed-dial/bookmarks-bar	Vivaldi	bookmarks	Bookmark Bar | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/bookmarks-speed-dial/reading-list	Vivaldi	bookmarks	Reading List Popup | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/bookmarks-speed-dial/speed-dials	Vivaldi	bookmarks	Speed Dials | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/install-update/install-the-vivaldi-browser	Vivaldi	downloads	Download and Install Vivaldi on desktop | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/navigation/address-bar	Vivaldi	search	Address Bar | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/navigation/address-field	Vivaldi	search	Address Field | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/navigation/history-panel	Vivaldi	rail;history	History Panel | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/navigation/start-page	Vivaldi	usability	Start Page | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/panels/downloads	Vivaldi	downloads	Download files from the web | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/panels/reading-list-panel	Vivaldi	rail;bookmarks	Reading List Panel | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/panels/sessions-panel	Vivaldi	restore;rail	Sessions Panel | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/panels/web-panels	Vivaldi	rail	Web Panels | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/privacy/private-windows	Vivaldi	usability	Private Windows | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/shortcuts/command-chains	Vivaldi	keyboard	Command Chains | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/shortcuts/keyboard-shortcuts	Vivaldi	keyboard	Keyboard Shortcuts | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/shortcuts/quick-commands/	Vivaldi	keyboard;tab-lookup;settings	Quick Commands	evidence-reviewed	targeted-review-cited-in-function-note
+https://help.vivaldi.com/desktop/shortcuts/shortcuts-to-websites	Vivaldi	keyboard	Shortcuts to websites | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/shortcuts/single-key-shortcuts	Vivaldi	keyboard	Single Key Shortcuts | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/shortcuts/spatial-navigation	Vivaldi	usability	Spatial Navigation | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/shortcuts/webpage-access-key-shortcuts	Vivaldi	keyboard	Webpage Access Key Shortcuts | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/follower-tab	Vivaldi	tab	Follower Tab | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/guest-view	Vivaldi	settings	Guest profile | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/opening-and-closing-tabs	Vivaldi	tab	Opening and Closing Tabs | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/pinned-tabs	Vivaldi	tab	Pinned Tabs | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/previewing-tabs	Vivaldi	tab	Preview Tabs | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/session-management/	Vivaldi	restore;windows	Saved Sessions	evidence-reviewed	targeted-review-cited-in-function-note
+https://help.vivaldi.com/desktop/tabs/tab-bar	Vivaldi	tab	Tab Bar | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/tab-stacks/	Vivaldi	tab-groups	Tab Stacks	evidence-reviewed	targeted-review-cited-in-function-note
+https://help.vivaldi.com/desktop/tabs/tab-tiling	Vivaldi	tab;workspaces	Tab Tiling in Vivaldi | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/window-panel	Vivaldi	rail	Windows Panel | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tabs/workspaces	Vivaldi	workspaces	Workspaces | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://help.vivaldi.com/desktop/tools/status-bar-clock	Vivaldi	rail	Clock on the Toolbar | Vivaldi Browser Help	indexed	official-desktop-topic-index
+https://www.w3.org/TR/2019/NOTE-wai-aria-practices-1.1-20190814/examples/combobox/aria1.1pattern/listbox-combo.html	W3C	usability	ARIA 1.1 Combobox with Listbox Popup Examples | WAI-ARIA Authoring Practices 1.1	indexed	direct-or-discovery-primary
+https://www.w3.org/TR/wai-aria	W3C	usability	Accessible Rich Internet Applications (WAI-ARIA) 1.2	indexed	direct-or-discovery-primary
+https://www.w3.org/WAI/ARIA/apg/patterns/combobox/	W3C	keyboard;accessibility;search	ARIA APG combobox pattern	evidence-reviewed	targeted-review-cited-in-function-note
+https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/	W3C	keyboard;accessibility	ARIA APG modal dialog pattern	evidence-reviewed	targeted-review-cited-in-function-note
+https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/	W3C	keyboard;accessibility	Developing a Keyboard Interface	evidence-reviewed	targeted-review-cited-in-function-note
+https://docs.zen-browser.app/user-manual/compact-mode	Zen	rail;keyboard	Compact Mode user manual	evidence-reviewed	targeted-review-cited-in-function-note
+https://github.com/zen-browser/desktop/blob/dev/src/zen/compact-mode/ZenCompactMode.mjs	Zen	rail	desktop/src/zen/compact-mode/ZenCompactMode.mjs at dev · zen-browser/desktop · GitHub	indexed	direct-or-discovery-primary
+https://github.com/zen-browser/desktop/discussions/10334	Zen	rail	Disable auto hide of Compact Mode sidebar · zen-browser desktop · Discussion #10334 · GitHub	indexed	direct-or-discovery-primary
+https://github.com/zen-browser/desktop/discussions/5961	Zen	rail	How to disable sidebar popup in compact mode? · zen-browser desktop · Discussion #5961 · GitHub	indexed	direct-or-discovery-primary
+https://github.com/zen-browser/desktop/issues/12003	Zen	tab;rail	Issues with Sidebar Dragging Exiting Full-Screen & Legacy Ctrl+Tab Behavior · Issue #12003 · zen-browser/desktop · GitHub	indexed	direct-or-discovery-primary
+https://github.com/zen-browser/desktop/issues/14962	Zen	rail;keyboard;qualitative-report	Compact right rail hover issue 14962	evidence-reviewed	targeted-review-cited-in-function-note
+https://github.com/zen-browser/desktop/issues/15916	Zen	rail	Sidebar, toolbar and URL bar jump during compact-mode transitions on macOS · Issue #15916 · zen-browser/desktop · GitHub	indexed	direct-or-discovery-primary
+https://github.com/zen-browser/desktop/issues/2945	Zen	rail	Hiding sidebar in compact mode bugs out (doesn't hide) · Issue #2945 · zen-browser/desktop · GitHub	indexed	direct-or-discovery-primary
+https://github.com/zen-browser/desktop/issues/3556	Zen	rail;settings	"Missing options in ""Show in compact view"" in settings. · Issue #3556 · zen-browser/desktop · GitHub"	indexed	direct-or-discovery-primary
+https://github.com/zen-browser/desktop/issues/3665	Zen	tab;rail;workspaces	Change Tab(s) to Workspace - When tab is transferred, breaks the Compact Sidebar show/hide state · Issue #3665 · zen-browser/desktop · GitHub	indexed	direct-or-discovery-primary
+https://github.com/zen-browser/desktop/issues/4820	Zen	rail;keyboard;qualitative-report	URL prompt / compact rail interaction report 4820	evidence-reviewed	targeted-review-cited-in-function-note
