@@ -97,6 +97,37 @@ async function run() {
     assert.equal(await p.locator('.rq-group').nth(1).locator('li').count(), 1);
     await capture(p, 'reading-queue-dark');
 
+    const scope=p.getByRole('group',{name:'Filter saved pages'});
+    const unread=scope.getByRole('button',{name:'Unread',exact:true});
+    const finished=scope.getByRole('button',{name:'Finished',exact:true});
+    const all=scope.getByRole('button',{name:'All',exact:true});
+    assert.equal(await all.getAttribute('aria-pressed'),'true');
+    await finished.press('Space');
+    await p.getByRole('heading',{name:'Finished',exact:true}).waitFor();
+    assert.equal(await finished.getAttribute('aria-pressed'),'true');
+    assert.equal(await p.locator('.rq-source').count(),1);
+    await search.fill('Journals reference.example');
+    assert.equal(await open(p,journal.id).count(),1);
+    await search.dispatchEvent('keydown',{key:'Escape',isComposing:true,keyCode:229,bubbles:true});
+    assert.equal(await search.inputValue(),'Journals reference.example');
+    await p.getByRole('button',{name:'Clear saved-page search'}).click();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await search.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await finished.getAttribute('aria-pressed'),'true');
+    await unread.press('Enter');
+    assert.equal(await p.locator('.rq-source').count(),4);
+    await mark(p,trail.id).press('Space');
+    await mark(p,trail.id).waitFor({state:'detached'});
+    assert.equal(await unread.getAttribute('aria-pressed'),'true');
+    assert.equal(await p.locator('.rq-source').count(),3);
+    assert.equal(await p.evaluate(()=>document.activeElement.dataset.action),'mark');
+    await finished.press('Enter');
+    await mark(p,trail.id).press('Space');
+    await mark(p,trail.id).waitFor({state:'detached'});
+    assert.equal(await finished.getAttribute('aria-pressed'),'true');
+    await all.press('Enter');
+    assert.equal(await p.locator('.rq-source').count(),5);
+
     await search.fill('CELADON');
     assert.equal(await p.locator('.rq-source').count(), 1);
     assert.equal(await open(p, glaze.id).count(), 1);
@@ -133,6 +164,9 @@ async function run() {
     ]) {
       const { page, ctx } = await scenario(settings);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+      await page.getByRole('group',{name:'Filter saved pages'}).getByRole('button',{name:'Finished',exact:true}).focus();
+      await capture(page,'reading-scope-'+(settings.force?'forced-'+settings.osScheme:settings.theme||settings.scale));
+      await page.getByRole('group',{name:'Filter saved pages'}).getByRole('button',{name:'All',exact:true}).focus();
       if (settings.force) {
         const contrast = await page.evaluate(() => {
           const luma = color => color.match(/\d+/g).slice(0, 3)

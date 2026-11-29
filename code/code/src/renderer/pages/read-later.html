@@ -11,7 +11,20 @@
 .rq-page .eyebrow { margin-bottom:6px; color:var(--pfg-2); }
 .rq-page h1 { font-size:28px; }
 .rq-page .dx-head p { color:var(--pfg-2); }
-.rq-page .dx-search { margin-bottom:0; }
+.rq-page .dx-search { margin-bottom:0; min-width:0; }
+.rq-tools { display:grid; grid-template-columns:minmax(180px,1fr) auto; align-items:center; gap:10px 16px; }
+.rq-page .dx-search input { padding-inline-end:42px; }
+.rq-page .dx-search input::-webkit-search-cancel-button { display:none; }
+.rq-clear { position:absolute; inset-inline-end:3px; top:50%; transform:translateY(-50%); display:grid; place-items:center;
+  width:32px; height:32px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--pfg-2); cursor:pointer; }
+.rq-clear[hidden],.rq-filters[hidden] { display:none; }
+.rq-clear svg { position:static; pointer-events:none; color:inherit; transform:none; }
+.rq-clear:hover,.rq-filters button:hover { background:var(--phover); color:var(--pfg); }
+.rq-filters { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+.rq-filters button { border:0; background:transparent; border-radius:3px; padding:4px 8px; min-height:32px;
+  font:inherit; font-size:12px; color:var(--pfg-2); cursor:pointer; }
+.rq-filters button[aria-pressed="true"] { box-shadow:inset 0 -2px var(--accent); color:var(--pfg); font-weight:620; }
+.rq-filter-count { color:var(--pfg-2); margin-inline-start:5px; font-variant-numeric:tabular-nums; }
 .rq-page .dx-search input::placeholder { color:var(--pfg-2); }
 .rq-page :is(button,input) { scroll-margin-block:8px; }
 .rq-page :is(button,input):focus-visible {
@@ -22,6 +35,9 @@
   color:var(--pfg-2); font-size:12px;
   font-variant-numeric:tabular-nums;
 }
+.rq-summary.rq-quiet { position:absolute; width:1px; height:1px; min-height:0; margin:0; overflow:hidden;
+  clip-path:inset(50%); white-space:nowrap; }
+.rq-tools { margin-bottom:16px; }
 .rq-group+.rq-group { margin-top:24px; }
 .rq-group h2 {
   margin-bottom:6px; font-size:13px; color:var(--pfg);
@@ -81,6 +97,7 @@
 .rq-error p { overflow-wrap:anywhere; }
 .rq-error .btn { white-space:normal; }
 @media(max-width:560px) {
+  .rq-tools { grid-template-columns:minmax(0,1fr); gap:6px; }
   .rq-page { --rq-title-lines:2; }
   .rq-row { grid-template-columns:minmax(0,1fr); gap:0; padding-bottom:6px; }
   .rq-address { display:grid; }
@@ -104,6 +121,7 @@
   .rq-page .btn,.rq-action { color:ButtonText; border-color:ButtonText; }
   .rq-page :is(button,input):focus-visible { outline-color:Highlight; }
   .rq-action[aria-expanded="true"] { border-style:dashed; }
+  .rq-filters button[aria-pressed="true"] { text-decoration:underline; text-underline-offset:4px; }
   .rq-list,.rq-row,.rq-state,.rq-error,.rq-disclosure { border-color:GrayText; }
 }
 </style>
@@ -114,9 +132,17 @@
     <h1>Read Later</h1>
     <p>Only links and titles stay on this device, in this profile.</p>
   </header>
+  <div class="rq-tools">
   <div class="dx-search">
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input id="queue-search" type="search" aria-label="Search saved pages" placeholder="Search by title or site" maxlength="240" autocomplete="off" spellcheck="false">
+    <button class="rq-clear" id="queue-clear" type="button" aria-label="Clear saved-page search" hidden><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="rq-filters" id="queue-filters" role="group" aria-label="Filter saved pages" hidden>
+    <button type="button" data-scope="all" aria-pressed="true">All<span class="rq-filter-count" aria-hidden="true"></span></button>
+    <button type="button" data-scope="unread" aria-pressed="false">Unread<span class="rq-filter-count" aria-hidden="true"></span></button>
+    <button type="button" data-scope="finished" aria-pressed="false">Finished<span class="rq-filter-count" aria-hidden="true"></span></button>
+  </div>
   </div>
   <p class="rq-summary" id="queue-status" role="status"></p>
   <div id="queue-error" class="rq-error" hidden>
@@ -131,10 +157,14 @@
   'use strict';
   const search = document.querySelector('#queue-search');
   const status = document.querySelector('#queue-status');
+  const clear = document.querySelector('#queue-clear');
+  const filters = document.querySelector('#queue-filters');
   const results = document.querySelector('#queue-results');
   const errorBox = document.querySelector('#queue-error');
   const errorMessage = document.querySelector('#queue-error-message');
   const retry = document.querySelector('#queue-retry');
+  const normalize = text => String(text||'').normalize('NFC').toLocaleLowerCase();
+  let scope='all', searchIndex=new Map();
   let items = null, signature = '', revision = 0, pending = false, refreshing = false, expandedId = null;
 
   function compactLocation(url) {
@@ -252,27 +282,42 @@
     box.append(head, body);
     return box;
   }
-  function matching() {
-    const term = search.value.trim().normalize('NFC').toLocaleLowerCase();
-    return (items || []).filter(item => [item.title, item.site]
-      .some(text => text.normalize('NFC').toLocaleLowerCase().includes(term)));
-  }
   function paint(announcement = '') {
+    clear.hidden=!search.value;
+    filters.hidden=!items?.length;
+    // Counts are already visible in the scope buttons. Keep ordinary updates
+    // available to assistive technology without repeating a line of numbers.
+    status.classList.toggle('rq-quiet',Boolean(items)&&!announcement);
     if (!items) {
       status.textContent = errorBox.hidden ? 'Loading saved pages…' : '';
       results.replaceChildren();
       return;
     }
-    const filtered = matching();
-    const unread = filtered.filter(item => !item.finished);
-    const finished = filtered.filter(item => item.finished);
-    const counts = unread.length + ' unread · ' + finished.length + ' finished';
-    status.textContent = filtered.length ? (announcement ? announcement + ' ' : '') + counts : announcement;
-    if (!items.length) return results.replaceChildren(state('Nothing saved yet', 'Use “Save page to Read Later” in the browser menu while viewing a web page.'));
-    if (!filtered.length) return results.replaceChildren(state('No matching pages', 'Try another title or site, or clear the search.'));
+    const terms=normalize(search.value.trim()).split(/\s+/u).filter(Boolean);
+    const unread=[], finished=[];
+    for(const item of items){
+      const source=searchIndex.get(item.id)||'';
+      if(!terms.every(term=>source.includes(term)))continue;
+      (item.finished?finished:unread).push(item);
+    }
+    const counts={all:unread.length+finished.length,unread:unread.length,finished:finished.length};
+    for(const control of filters.querySelectorAll('button')){
+      const type=control.dataset.scope;
+      control.setAttribute('aria-pressed',String(type===scope));
+      control.querySelector('.rq-filter-count').textContent=counts[type];
+    }
+    const countText=scope==='all'?counts.unread+' unread · '+counts.finished+' finished'
+      : counts[scope]+' '+scope;
+    status.textContent=items.length?(announcement?announcement+' ':'')+countText:announcement;
+    if(!items.length)return results.replaceChildren(state('Nothing saved yet','Use “Save page to Read Later” in the browser menu while viewing a web page.'));
+    if(!counts[scope]){
+      if(terms.length)return results.replaceChildren(state('No matching pages','Try another title or site, clear the search, or choose All.'));
+      return results.replaceChildren(state(scope==='finished'?'Nothing finished yet':'You’re caught up',
+        scope==='finished'?'Mark a saved page finished when you’re done with it.':'Switch to Finished to revisit earlier saved pages.'));
+    }
     const groups = [];
-    if (unread.length) groups.push(section('Unread', unread));
-    if (finished.length) groups.push(section('Finished', finished));
+    if (scope!=='finished'&&unread.length) groups.push(section('Unread', unread));
+    if (scope!=='unread'&&finished.length) groups.push(section('Finished', finished));
     results.replaceChildren(...groups);
   }
   function clearError() {
@@ -297,6 +342,7 @@
     if (signature === json) return false;
     if (expandedId && !next.some(item => item.id === expandedId)) expandedId = null;
     items = next;
+    searchIndex=new Map(items.map(item=>[item.id,normalize(item.title+' '+item.site)]));
     signature = json;
     return true;
   }
@@ -332,7 +378,26 @@
     }
     if (focusRetry) search.focus();
   }
+  function clearSearch(){
+    search.value='';
+    search.focus();
+    paint();
+  }
   search.addEventListener('input', () => paint());
+  clear.addEventListener('click',clearSearch);
+  search.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&search.value&&!event.isComposing&&event.keyCode!==229){
+      event.preventDefault();
+      event.stopPropagation();
+      clearSearch();
+    }
+  });
+  filters.addEventListener('click',event=>{
+    const control=event.target.closest('button[data-scope]');
+    if(!control||control.dataset.scope===scope)return;
+    scope=control.dataset.scope;
+    paint();
+  });
   retry.addEventListener('click', () => reload(true));
   results.addEventListener('click', async e => {
     const control = e.target.closest('button[data-id]');
@@ -368,8 +433,9 @@
     replaceItems(reply.items);
     paint(action === 'remove' ? 'Removed from Read Later.' : (item.finished ? 'Marked unread.' : 'Marked finished.'));
     if (!target) return; // Do not steal focus from search or another surface.
-    const next = action === 'remove' && target.id === id ?
-      { id: order[index + 1] || order[index - 1], action: 'open' } : target;
+    const leavesScope=action==='mark'&&scope!=='all';
+    const next = (action === 'remove'||leavesScope) && target.id === id ?
+      { id: order[index + 1] || order[index - 1], action: action==='remove'?'open':target.action } : target;
     restoreFocus(next);
   });
   window.addEventListener('focus', () => reload());
