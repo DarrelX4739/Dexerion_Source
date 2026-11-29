@@ -7672,6 +7672,45 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
     }
 
+    const taskAccount = st.accountId;
+    const taskChat = st.aiRequestChatId;
+    const taskShell = isTabReadShell(e, st);
+    const taskApprovals = new Map();
+    let taskAsked = false;
+    const taskLive = () => {
+      if (!taskShell || !lastUser?.id || st.accountId !== taskAccount || st.aiRequestId !== id || st.aiRequestChatId !== taskChat || sender.isDestroyed()) return false;
+      const latest = chatStore(st, A).find(taskChat)?.messages?.at(-1);
+      return latest?.role === 'user' && latest.id === lastUser.id && latest.text === lastUser.text && !latest.forwardedFrom;
+    };
+    async function askTaskSkill(entry) {
+      if (!taskLive()) return { allow:false, scope:'deny' };
+      const { validateTaskSkill } = require('./dexi-native-intents');
+      const command = validateTaskSkill(entry.args);
+      if (!command) return { allow:false, scope:'deny' };
+      const key = JSON.stringify(command);
+      if (taskAsked) return { allow:false, scope:'deny' };
+      taskAsked = true;
+      const p = command.input;
+      const title = command.action === 'list' ? 'Share open tasks with your AI provider?' :
+        ({ add:'Add', complete:'Complete', reopen:'Reopen' }[command.action] + ' task: ' + p.title + '?');
+      const detail = command.action === 'list' ? 'Dexi will share up to 10 open task titles from this account to answer your request.' :
+        (command.action === 'add' ? 'Due ' + p.date + (p.time ? ' at ' + p.time : '') + (p.priority ? ', ' + p.priority + ' priority' : '') + '. ' : '') + 'This changes only your current Dexerion account.';
+      const decision = await askSkill(st, {...entry, why:detail}, {once:true, copy:{label:title, desc:detail}});
+      if (!decision.allow || !taskLive()) return { allow:false, scope:'deny' };
+      taskApprovals.set(key, command);
+      return decision;
+    }
+    function runTaskSkill(args) {
+      const { validateTaskSkill, runNativeIntent } = require('./dexi-native-intents');
+      const key = JSON.stringify(validateTaskSkill(args));
+      const command = taskApprovals.get(key);
+      if (!command || !taskLive()) return { ok:false, error:'The task approval is no longer active.' };
+      taskApprovals.delete(key);
+      try {
+        const result = runNativeIntent(command, {tasks:(action,input)=>dexiTasks(taskAccount,action,input)});
+        return {ok:true, result, summary:command.action === 'list' ? 'Read open tasks' : result};
+      } catch (error) { return {ok:false, error:String(error?.message || 'The task could not be saved.')}; }
+    }
     try {
       // The skill loop wraps the stream: proposals become consent cards,
       // executors run, results ride back, and the final reply streams on.
@@ -7686,8 +7725,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           // writing the deliverable, so they carry the artifact treatment.
           artifact: Boolean(hints && hints.artifact),
         }),
-        ask: (entry) => entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry),
-        dispatch: (entry) => runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined),
+        ask: (entry) => entry.skill === 'manage_tasks' ? askTaskSkill(entry) : entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry),
+        dispatch: (entry) => entry.skill === 'manage_tasks' ? runTaskSkill(entry.args) : runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined),
         // A raw tool call can carry a complete artifact payload; validate it
         // with the same normalizer the fence path uses.
         normalizeArtifact: (artifact) => aiArtifacts.normalizeArtifact(artifact),
@@ -7718,7 +7757,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
           try { if (!sender.isDestroyed()) sender.send('dex:ai-skill', { reqId: id, ...ev }); } catch {}
         },
-        record: (row) => approvals.record(row),
+        record: (row) => approvals.record(row.skill === 'manage_tasks' ? {...row, args:''} : row),
       });
       const r = await loop.run(streamMessages, { onDelta: (delta, full) => { chunks.push(delta, full); } });
       // The skill-loop report path (make_report after web research) produces
@@ -7783,7 +7822,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
     const { st } = needChrome(e);
     const pending = approvals.list().find(p => p.id === String(id || ''));
-    if (pending && (pending.skill === 'read_tabs' || pending.skill === 'wake_tabs') &&
+    if (pending && (['read_tabs', 'wake_tabs', 'manage_tasks'].includes(pending.skill)) &&
         (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
     const entry = approvals.decide(String(id || ''), allow === true, scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
@@ -7791,9 +7830,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return { ok: true, decision: entry };
   });
   ipcMain.handle('dex:ai-skill-state', (e, { chatId } = {}) => {
-    needChrome(e);
+    const { st } = needChrome(e);
     const key = String(chatId || '');
-    return { pending: approvals.list(key), grants: approvals.grants(key) };
+    const pending = approvals.list(key).filter(entry => entry.skill !== 'manage_tasks' || (entry.winId === st.id && isTabReadShell(e, st)));
+    return { pending, grants: approvals.grants(key) };
   });
   ipcMain.handle('dex:ai-skill-log', (e) => {
     needChrome(e);

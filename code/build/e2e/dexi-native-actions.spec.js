@@ -53,3 +53,50 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     try {await app.close();} finally {await fs.rm(profile,{recursive:true,force:true,maxRetries:5});}
   }
 });
+
+test('ordinary sidebar language uses the Tasks tool and needs no command retype',async()=>{
+  const {startAiMock}=require('./ai-mock');
+  const date=new Date(); date.setDate(date.getDate()+1);
+  const tomorrow=[date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+  const mock=await startAiMock({replyFor:body=>{
+    const output=body.messages?.findLast(m=>m.role==='tool');
+    if (output) return String(output.content).includes('skill-denied') ? 'No task was changed.' : 'The requested task was added.';
+    if (!body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
+    const tail=body.messages?.findLast(m=>m.role==='user');
+    const title=String(tail?.content).includes('decline-me')?'decline-me':'test';
+    return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,date:tomorrow,priority:'high'}}]};
+  }});
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {win}=fixture;
+    const rpc=(name,...params)=>win.evaluate(([key,args])=>window.dexerion.invoke(key,...args),[name,params]);
+    await rpc('dex:ai-key-set','nvapi-e2e-tasks-key');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'), card=win.locator('#ai-ask'), thread=win.locator('#ai-messages');
+    async function send(text) { await input.fill(text); await input.press('Enter'); }
+    await send('Help me make a new task called test high priority due tomorrow');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Add task: test?');
+    await expect(card).toContainText('high priority');
+    await expect(card).toContainText(tomorrow);
+    await expect(win.locator('#ai-ask-always')).toBeHidden();
+    expect(await rpc('dex:tasks-list')).toEqual([]);
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('The requested task was added.');
+    const created=await rpc('dex:tasks-list');
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({title:'test',priority:'high',done:false});
+    expect(new Date(created[0].dueMs).getDate()).toBe(date.getDate());
+    await send('Please put a high priority reminder named decline-me on my task list for tomorrow');
+    await expect(card).toContainText('Add task: decline-me?');
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No task was changed.');
+    expect(await rpc('dex:tasks-list')).toEqual(created);
+  } finally {
+    try { if(fixture) await fixture.app.close(); } finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});

@@ -170,6 +170,17 @@ const SKILLS = [
 
   // ----- Tier 2: mutations, acting, spending --------------------------------
   {
+    id: 'manage_tasks', name: 'Use Dexerion Tasks', tier: 2, availability: 'ready', executor: 'tasks',
+    description: 'Use the built-in Tasks list in the current Dexerion account: list open tasks, add one task, complete one task, or reopen one task. For add, supply the exact title and date (YYYY-MM-DD in the person\'s local calendar, including relative dates like tomorrow); optional time (HH:MM, 24-hour) and priority (low, medium, high). For complete/reopen, supply the exact title. Requires one in-sidebar approval, never a different app or typed command.',
+    params: {
+      action: { type: 'string', enum: ['list', 'add', 'complete', 'reopen'], required: true },
+      title: { type: 'string', max: 200 },
+      date: { type: 'string', max: 10 },
+      time: { type: 'string', max: 5 },
+      priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+    },
+  },
+  {
     id: 'translate_page', name: 'Translate the page', tier: 2, availability: 'ready', executor: 'translate',
     description: 'Translate the current page in place (restorable).',
     params: { language: { type: 'string', max: 40, required: true } },

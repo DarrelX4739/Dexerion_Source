@@ -28,11 +28,11 @@ test('natural task questions stay local and capability help never reads or write
   assert.equal(parse('What tasks do I have?\nComplete task groceries'),null);
 });
 
-test('provider persona describes local commands without promising provider-side access',()=>{
+test('provider persona teaches the Tasks skill and retains optional local commands',()=>{
   const prompt = require('../../code/src/main/ai-prompts').SYSTEM_PROMPT;
   assert.match(prompt,/List my tasks/);
-  assert.match(prompt,/not model-callable tools/);
-  assert.match(prompt,/Never claim to have read or changed native tasks/);
+  assert.match(prompt,/call manage_tasks in this turn/);
+  assert.match(prompt,/Wait for the actual tool result/);
 });
 
 test('direct Pomodoro commands choose a single action and never edit settings',()=>{
@@ -63,4 +63,17 @@ test('task matching is exact and ambiguous titles cannot be changed',()=>{
   entries.pop();
   assert.match(run(parse('Complete task BOOK TICKETS'),{tasks}),/^Completed/);
   assert.equal(calls,1);
+});
+
+test('Tasks skill validates action-specific details and does not permit bulk actions',()=>{
+  const {validateTaskSkill}=require('../../code/src/main/dexi-native-intents');
+  assert.deepEqual(validateTaskSkill({action:'add',title:'test',date:'2032-02-29',priority:'high'}),
+    {kind:'tasks',action:'add',input:{title:'test',date:'2032-02-29',priority:'high'}});
+  assert.deepEqual(validateTaskSkill({action:'list'}),{kind:'tasks',action:'list',input:{}});
+  assert.deepEqual(validateTaskSkill({action:'complete',title:'test'}),{kind:'tasks',action:'complete',input:{title:'test'}});
+  for(const args of [{action:'delete',title:'test'},{action:'list',title:'test'},
+    {action:'complete',title:'test',date:'2032-02-29'},{action:'add',title:'test',date:'2031-02-29'},
+    {action:'add',title:'test',date:'tomorrow'},{action:'add',title:'test',date:'2032-02-29',time:'25:00'}]) {
+    assert.equal(validateTaskSkill(args),null,JSON.stringify(args));
+  }
 });
