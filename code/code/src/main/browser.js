@@ -6447,7 +6447,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   // Reads the active tab with the full scAI process (sweep, snapshot, video
   // transcripts). Shared by the Read-page IPC and the page skill executors.
-  async function readActivePage(st, A) {
+  async function readActivePage(st, A, request = null) {
+    const forSidebar=request?.sidebar===true;
+    const question=forSidebar&&typeof request.question==='string'?request.question.slice(0,4000):'';
     const winId = st.id;
     const tabId = st.active;
     // Re-resolve the tab on every step: closeTab() destroys the WebContents
@@ -6484,9 +6486,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         url, title,
       };
     }
+    const pinned=first.curWc;
+    let changedDocument=false;
+    const onNavigate=(event,_url,_inPlace,isMainFrame)=>{
+      if((event?.isMainFrame??isMainFrame)===true)changedDocument=true;
+    };
+    const checkSource=()=>{
+      const got=live();
+      if(!got)throw new Error('The tab was closed.');
+      if(forSidebar&&(changedDocument||got.curWc!==pinned||got.curWc.getURL()!==url||siteAiOff(A,url)||!pagePrefs(A).usePage)){
+        throw new Error('The page changed or reading was turned off.');
+      }
+      return got;
+    };
+    const contextFor=data=>forSidebar
+      ? require('./ai-sidebar-context').captureSidebarContext(data,pagePrefs(A),question)
+      : aiPage.buildPageContext(data,pagePrefs(A));
+    if(forSidebar)pinned.on('did-start-navigation',onNavigate);
     const safeExec = (js, ms, what) => {
-      const got = live();
-      if (!got) return Promise.reject(new Error('The tab was closed.'));
+      let got;
+      try { got=checkSource(); } catch(error) { return Promise.reject(error); }
       let timer = null;
       const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(what || 'timed out')), ms); });
       return Promise.race([
@@ -6517,8 +6536,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
             text: '[Video transcript]\n' + text,
             fullText: text,
           };
-          const context = aiPage.buildPageContext(data, pagePrefs(A));
-          return { ok: true, url, title: data.title, context, selection: '' };
+          checkSource();
+          const context = contextFor(data);
+          return context ? { ok:true, url, title:data.title, context, selection:'' }
+            : { ok:false, url, error:'No readable video text was found.' };
         }
       }
       // Whole page, not just the viewport: sweep top-to-bottom first so
@@ -6530,9 +6551,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       } catch {}
       if (!live()) return { ok: false, error: 'The tab was closed.', url };
       const data = await safeExec(aiPage.snapshotScript(), 20000, 'timed out');
-      if (!live()) return { ok: false, error: 'The tab was closed.', url };
+      checkSource();
       if (!data || !data.ok) throw new Error('The page returned no readable content.');
-      const context = aiPage.buildPageContext(data, pagePrefs(A));
+      if(forSidebar&&data.url!==url)throw new Error('The page changed while reading.');
+      const context = contextFor(data);
+      if(!context)return {ok:false,url,error:'No readable text was found on this page.'};
       let title = data.title || '';
       if (!title) {
         const got = live();
@@ -6543,11 +6566,25 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const msg = err && err.message ? err.message : String(err);
       if (/tab was closed/i.test(msg)) return { ok: false, error: 'The tab was closed.', url };
       return { ok: false, error: 'Could not read the page: ' + msg, url };
+    } finally {
+      if(forSidebar&&!pinned.isDestroyed())pinned.removeListener('did-start-navigation',onNavigate);
     }
   }
-  ipcMain.handle('dex:ai-read-page', async (e) => {
+  ipcMain.handle('dex:ai-current-page-source', (e) => {
+    const {st,A}=Aof(e);
+    const tab=st.tabs.get(st.active);
+    const wc=tab?.view?.webContents;
+    if(!pagePrefs(A).usePage||!wc||wc.isDestroyed())return {ok:false};
+    const url=wc.getURL()||tab.url||'';
+    const host=siteHost(url);
+    if(siteAiOff(A,url))return {ok:false,host,off:true};
+    if(aiPage.isUnreadable(url))return {ok:false,host,off:false};
+    return {ok:true,host,off:false,title:String(wc.getTitle()||tab.title||host||'this page').slice(0,220)};
+  });
+  ipcMain.handle('dex:ai-read-page', async (e, options) => {
     const { st, A } = Aof(e);
-    return readActivePage(st, A);
+    if(options?.sidebar===true&&!pagePrefs(A).usePage)return {ok:false,error:'Page context is turned off.'};
+    return readActivePage(st, A, options);
   });
   // Read-button/typed inspection is local. Only the chat skill forwards
   // excerpts to the configured provider, after a separate disclosure card.

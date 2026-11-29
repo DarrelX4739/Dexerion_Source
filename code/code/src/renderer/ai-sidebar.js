@@ -1064,8 +1064,7 @@
 
   // ---------- Page reading (Phase 1: scAI exact extract process) ----------
   // The toggle persists per account in main (dex:ai-page-get/set). When on,
-  // submit() captures the active tab via dex:ai-read-page and the model gets
-  // the whole page as a <page_context> block.
+  // submitting reads the active page once and attaches bounded page evidence.
   let pagePrefs = { usePage: false, fullPage: false, contextChars: 12000, useSelection: true };
   // Per-site switch for the active tab (hostname + off), read from main.
   let sitePrefs = { host: '', off: false };
@@ -1076,16 +1075,18 @@
     if (strip) strip.hidden = !active;
   }
 
+  let pageSourceRevision=0;
   async function refreshPageStrip() {
     const label = document.getElementById('ai-page-label');
+    const revision=++pageSourceRevision;
     if (!pagePrefs.usePage || !label) return;
-    try {
-      const info = await window.dexerion.invoke('dex:ai-read-page').catch(() => null);
-      if (info && info.ok && info.context) label.textContent = 'Reading: ' + (info.title || info.url || 'this page');
-      else label.textContent = 'This page can\'t be read';
-    } catch {
-      label.textContent = 'Reading this page';
+    const info=await window.dexerion.invoke('dex:ai-current-page-source').catch(()=>null);
+    if(revision!==pageSourceRevision||!pagePrefs.usePage||panel.hidden)return;
+    if(info&&typeof info.off==='boolean'){
+      sitePrefs={host:info.host||'',off:info.off};
+      paintPageToggle();
     }
+    label.textContent=info?.ok?'Page context: '+(info.title||'this page'):'This page can\'t be read';
   }
 
   async function loadPagePrefs() {
@@ -1096,6 +1097,7 @@
     if (prefs && typeof prefs === 'object') pagePrefs = prefs;
     if (site && typeof site === 'object') sitePrefs = site;
     paintPageToggle();
+    if(pagePrefs.usePage)void refreshPageStrip();
   }
 
   // Context-menu handoff: a prompt stashed by the page menu, picked up when
@@ -3349,17 +3351,16 @@ function sanitizeInput(text) {
     paintStatus('Working…');
     // Page context (Phase 1): capture the active tab exactly once per send.
     // A failure never blocks the message — it goes out without context.
-    let pageContextText = '';
     let pageChip = null;
+    let pageReadError = '';
     let pageUrl = '';
     if (!nativeCommand && pagePrefs.usePage && !isTabComparison(userMessage.text)) {
-      const page = await window.dexerion.invoke('dex:ai-read-page').catch(() => null);
+      const page = await window.dexerion.invoke('dex:ai-read-page',{sidebar:true,question:text}).catch(() => null);
       if (page && page.ok && page.context) {
-        pageContextText = page.context.text || '';
         pageChip = { kind: page.context.kind, label: page.context.label, text: page.context.text };
         pageUrl = page.url || '';
       } else {
-        hintNote(((page && page.error) || 'Could not read the page').split('\n')[0]);
+        pageReadError=((page && page.error) || 'Could not read the page.').split('\n')[0].slice(0,180);
       }
     }
     if (pageChip) userMessage.context = pageChip;
@@ -3395,7 +3396,7 @@ function sanitizeInput(text) {
     if (targetedMessage === target) clearTarget();
     renderList();
     renderMessages();
-    hintNote('Sent');
+    hintNote(pageReadError ? 'Sent without page context. '+pageReadError : 'Sent');
     return { pageUrl, stillSelected, nativeCommand };
   }
 
@@ -3481,7 +3482,12 @@ function sanitizeInput(text) {
     }
   }
 
+  function pageSourceIdentity(value){
+    const tab=value?.tabs?.find(t=>t.id===value.active);
+    return tab?[value.account?.id,tab.id,tab.url,tab.title].join('\n'):'';
+  }
   window.dexerion.on('dex:state', next => {
+    const changed=!panel.hidden&&pagePrefs.usePage&&pageSourceIdentity(state)!==pageSourceIdentity(next);
     state = next;
     if (state && state.account) {
       accountChanged(state.account.id);
@@ -3490,6 +3496,7 @@ function sanitizeInput(text) {
     // Ctrl+Shift+A, the toolbar button and the menu all toggle through main;
     // this keeps the panel in step even when the close came from outside it.
     if (state && state.aiOpen === false && !panel.hidden) setPanel(false);
+    if (changed&&!panel.hidden)void refreshPageStrip();
   });
   // Multi-page previews: main reports every in-frame navigation on a served
   // site (link click, frame back/forward); hand it to the matching preview so
@@ -4282,7 +4289,11 @@ function sanitizeInput(text) {
 
   function bindSettingsSheet() {
     const patchPage = (p) => window.dexerion.invoke('dex:ai-page-set', p).then(prefs => {
-      if (prefs && typeof prefs === 'object') { pagePrefs = prefs; paintPageToggle(); }
+      if (prefs && typeof prefs === 'object') {
+        pagePrefs = prefs;
+        paintPageToggle();
+        if(pagePrefs.usePage&&!sitePrefs.off)void refreshPageStrip();
+      }
     }).catch(() => {});
     const patchAgent = (p) => window.dexerion.invoke('dex:ai-agent-set', p).then(prefs => {
       if (prefs && typeof prefs === 'object') { agentPrefs = prefs; paintAgentToggle(); paintRunbar(agentRun && agentRun.label, agentRun && agentRun.seenSteps); }

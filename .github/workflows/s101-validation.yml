@@ -48,7 +48,7 @@ jobs:
           npm test
           npm run test:text-size
           npm run test:polish
-          node --test scripts/test-bookmark-library.cjs scripts/test-saved-sessions.cjs scripts/test-recently-closed.cjs scripts/test-reading-queue.cjs scripts/test-task-references.cjs scripts/test-download-delete-order.cjs
+          node --test scripts/test-bookmark-library.cjs scripts/test-ai-sidebar-context.cjs scripts/test-ai-read-tabs.cjs scripts/test-saved-sessions.cjs scripts/test-recently-closed.cjs scripts/test-reading-queue.cjs scripts/test-task-references.cjs scripts/test-download-delete-order.cjs
       - name: Install Linux virtual desktop
         if: runner.os == 'Linux'
         run: |
@@ -67,11 +67,11 @@ jobs:
               sleep 0.2
             done
             xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id # 0x"
-            npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
+            npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/s101-sidebar-context.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
           '
       - name: Real Windows window, page view and keyboard focus
         if: runner.os == 'Windows'
-        run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
+        run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/s101-sidebar-context.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
       - name: Install locked Chromium for offline page fixtures
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: npx --no-install playwright install chromium
