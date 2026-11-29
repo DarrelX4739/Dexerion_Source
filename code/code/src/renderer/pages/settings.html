@@ -161,12 +161,14 @@
   </div>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="startup">
   <div class="dx-card-head"><h3>Startup and setup</h3><p>Choose what opens on startup or replay the one-minute tour.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Setup tour</b><small>Appearance, sidebar tools, and useful shortcuts</small></div>
       <div class="ctl"><button id="setup-tour-open" type="button" class="btn">Replay setup tour</button></div>
     </div>
+    <div class="dx-row"><div class="tx"><b>Restore previous session</b><small id="restore-session-help">Reopen your tabs and windows on startup. Turning this off keeps your bookmarks and manually saved sessions.</small></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="restore-session" aria-label="Restore previous session" aria-describedby="restore-session-help" disabled><i></i></label></div></div>
     <div class="dx-row"><div class="tx"><b>Show welcome page on startup</b><small>Turn off the recurring greeting. This does not change the one-time tour.</small></div>
       <div class="ctl"><label class="dx-sw"><input type="checkbox" id="welcome" aria-label="Show welcome page on startup"><i></i></label></div></div>
     <div class="dx-row"><div class="tx"><b>Sidebar and tools</b><small>Configure expansion and choose your mini apps</small></div><div class="ctl"><a href="#sidebar">Go to Sidebar</a></div>
@@ -508,6 +510,26 @@ initDownloadRule();
   // stored value is normalised to 'adaptive' in the main process; nothing to
   // read or save here.
   document.getElementById('welcome').checked=s.welcomeDaily!==false;
+  const restoreSession=document.getElementById('restore-session');
+  let restoreSaved=s.restoreSession!==false;
+  const showRestore=enabled=>{
+    if(typeof enabled!=='boolean')return;
+    restoreSaved=restoreSession.checked=enabled;
+  };
+  showRestore(restoreSaved);
+  window.dexerion.on('dex:session-restore-changed',showRestore);
+  restoreSession.onchange=async()=>{
+    const next=restoreSession.checked;
+    restoreSession.disabled=true;
+    try{
+      showRestore(await window.dexerion.invoke('dex:session-restore-preference',next));
+      toast();
+    }catch(error){
+      showRestore(restoreSaved);
+      toast(error.message||'Could not save your session restore preference.',true);
+    }finally{restoreSession.disabled=false;}
+  };
+  restoreSession.disabled=false;
   skin=s.skin||'dexerion';
   const sizeControls = [...document.querySelectorAll('input[name="font-size"]')];
   function readSize(value) {

@@ -4015,7 +4015,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!hasLaunchTarget) maybeOpenWelcome();
       if (st) opts.onFirstReady?.(st.win);
     };
-    const wins = S.settings.restoreSession ? S.tabs.windows : [];
+    const wins = S.settings.restoreSession === false ? [] : S.tabs.windows;
     // A named profile is never interchangeable with the current default.
     // Pre-account session rows belong to the built-in Personal account.
     const valid = (Array.isArray(wins) ? wins : []).filter(w => Array.isArray(w?.tabs)
@@ -6573,6 +6573,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
   });
   ipcMain.handle('dex:settings', (e) => { needChrome(e); return { ...S.settings, engines: SEARCH_ENGINES }; });
+  ipcMain.handle('dex:session-restore-preference', (e, enabled) => {
+    parityPage(e, 'settings');
+    if (typeof enabled !== 'boolean') throw new Error('Invalid session restore preference.');
+    if (!profile.saveSessionRestorePreference(enabled)) throw new Error('Could not save your session restore preference.');
+    for (const state of windows.values()) {
+      for (const tab of state.tabs.values()) {
+        if (!/^dexerion:\/\/settings(?:[/?#]|$)/.test(tab.url)) continue;
+        const contents = tab.view?.webContents;
+        try { if (contents && !contents.isDestroyed()) contents.send('dex:session-restore-changed', enabled); } catch {}
+      }
+    }
+    return enabled;
+  });
   ipcMain.handle('dex:release-info', e => {
     needChrome(e);
     return releaseIdentity(app.getVersion?.(), process.versions.chrome);
@@ -6661,6 +6674,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:settings-save', (e, patch) => {
     needChrome(e);
+    if (patch.restoreSession !== undefined && typeof patch.restoreSession !== 'boolean') throw new Error('Invalid session restore preference.');
+    const previousRestoreSession = S.settings.restoreSession;
     const previousSize = textSize.normalizeSize(S.settings.fontSize);
     if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
     if (patch.fontSize !== undefined) S.settings.fontSize = patch.fontSize;
@@ -6690,6 +6705,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!profile.saveNow()) {
       Object.assign(S.settings, oldAppearance);
       S.settings.fontSize = previousSize;
+      S.settings.restoreSession = previousRestoreSession;
       throw new Error('Could not save your settings: ' + (profile.lastError || 'the profile could not be written'));
     }
     syncTheme();

@@ -62,7 +62,7 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
   // beforeunload prompts). Hold graceful exit until the OS accepts the
   // verified updater process; the native wizard waits for this PID to exit.
   function handoff(prepared) {
-    let timeout, requested = false;
+    let timeout, requested = false, launching = false;
     const cleanup = () => fs.rm(prepared.dir, { recursive: true, force: true }).catch(() => {});
     const disarm = () => {
       app.removeListener('before-quit', onBeforeQuit);
@@ -81,32 +81,47 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
     };
     const onQuit = async event => {
       event.preventDefault();
-      disarm();
+      if (launching) return;
+      launching = true;
+      // The consented quit reached will-quit; a new quit no longer means the
+      // original was vetoed. Keep holding quit while spawn/recovery is pending.
+      app.removeListener('before-quit', onBeforeQuit);
+      clearTimeout(timeout);
+      let failed = false;
       try { await launch(app, platform, prepared); }
       catch (error) {
+        failed = true;
         await cleanup();
-        busy = false;
         try {
           await show(null, { type: 'error', title: 'Dexerion Update', message: 'The updater could not open.',
             detail: 'Your existing installation has not been changed.' });
         } catch (dialogError) {
-          console.warn('[dexerion] could not show update recovery:', dialogError.message);
+          console.warn('[dexerion] could not show update recovery:', dialogError?.message);
         }
         // The windows have already closed. Start the unchanged app again.
-        if (enrolledImage) {
-          // Electron's default argv points at dexerion-bin inside the
-          // AppImage's temporary mount/extraction, not the installed file.
-          app.relaunch({ execPath: appImage, args: process.argv.slice(1) });
-        } else {
-          app.relaunch();
+        try {
+          if (enrolledImage) {
+            // Electron's default argv points at dexerion-bin inside the
+            // AppImage's temporary mount/extraction, not the installed file.
+            app.relaunch({ execPath: appImage, args: process.argv.slice(1) });
+          } else {
+            app.relaunch();
+          }
+        } catch (relaunchError) {
+          console.warn('[dexerion] could not restart after update recovery:', relaunchError?.message);
         }
+      } finally {
+        // Electron clears its quitting flag only after the canceled will-quit
+        // dispatch returns. A fast launch can resolve inside that dispatch.
+        setImmediate(() => {
+          disarm();
+          if (failed) busy = false;
+          app.quit();
+        });
       }
-      // Electron clears its quitting flag only after the canceled will-quit
-      // dispatch returns. A fast launch can resolve inside that dispatch.
-      setImmediate(() => app.quit());
     };
     app.on('before-quit', onBeforeQuit);
-    app.once('will-quit', onQuit);
+    app.on('will-quit', onQuit);
     timeout = setTimeout(cancel, 90000);
     timeout.unref?.();
     app.quit();

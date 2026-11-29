@@ -456,6 +456,7 @@ class ProfileStore {
             this.data.settings = {
               ...DEFAULT_SETTINGS, ...raw, theme: DEFAULT_THEME, accent: DEFAULT_ACCENT, ...appearancePatch(raw),
             };
+            this.data.settings.restoreSession = raw?.restoreSession !== false;
             this.data.settings.fontSize = normalizeSize(this.data.settings.fontSize);
             // One-time migration of the old off/balanced/full GPU picker:
             // 'off' keeps its meaning (legal choice again), balanced/full map
@@ -506,6 +507,29 @@ class ProfileStore {
     if (this._migratedGpuMode) {
       this._migratedGpuMode = false;
       try { this.saveNow(); } catch {}
+    }
+  }
+
+  // Change only this preference. A failed tab/history write must not
+  // make a committed setting look like it failed, or touch those stores.
+  saveSessionRestorePreference(enabled) {
+    if (typeof enabled !== 'boolean') return false;
+    const file = this._path('settings');
+    let current;
+    try {
+      current = readJson(file);
+      if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
+    } catch (error) {
+      if (error.code !== 'ENOENT' || !isMissingFile(file)) return false;
+      current = {};
+    }
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      writeJsonAtomic(file, { ...current, restoreSession: enabled });
+      this.data.settings.restoreSession = enabled;
+      return true;
+    } catch {
+      return false;
     }
   }
 

@@ -6,8 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
-test('an update restart does not carry over past a vetoed Electron quit', async () => {
-  test.setTimeout(110000);
+async function withQuitFixture(check) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dexerion-quit-ownership-'));
   const buildDir = path.join(__dirname, '..');
   const updaterPath = path.resolve(buildDir, '../code/src/main/updater.js');
@@ -39,7 +38,13 @@ test('an update restart does not carry over past a vetoed Electron quit', async 
           close(){}, progress(){}, error(){ trace('error'); },
         }),
         download:async (_update, base) => ({dir:fs.mkdtempSync(path.join(base, 'dexerion-update-'))}),
-        launch:async () => trace('installer-launched'),
+        launch:async () => {
+          if (process.argv.includes('--dexerion-test-hold-spawn')) {
+            trace('installer-spawn-requested');
+            await new Promise(resolve => { globalThis.acceptSpawn = resolve; });
+          }
+          trace('installer-launched');
+        },
       });
       globalThis.tryUpdate = () => updater.checkAndOffer(win,true);
       await win.loadURL('data:text/html,'+encodeURIComponent(
@@ -48,11 +53,11 @@ test('an update restart does not carry over past a vetoed Electron quit', async 
       ));
     });
   `);
-  async function launch(slot) {
+  async function launch(slot, holdSpawn = false) {
     const profile = path.join(root, slot);
     const app = await electron.launch({
       cwd: buildDir, executablePath: require('electron'), chromiumSandbox: true,
-      args: [fixture, '--user-data-dir=' + profile], timeout: 45000,
+      args: [fixture, '--user-data-dir=' + profile, ...(holdSpawn ? ['--dexerion-test-hold-spawn'] : [])], timeout: 45000,
     });
     const read = async () => {
       try { return (await fs.readFile(path.join(profile,'trace'),'utf8')).trim().split('\n'); }
@@ -60,7 +65,13 @@ test('an update restart does not carry over past a vetoed Electron quit', async 
     };
     return { app, read };
   }
-  try {
+  try { await check(launch); }
+  finally { await fs.rm(root,{recursive:true,force:true,maxRetries:6}); }
+}
+
+test('an update restart does not carry over past a vetoed Electron quit', async () => {
+  test.setTimeout(110000);
+  await withQuitFixture(async launch => {
     const canceled = await launch('canceled');
     try {
       const page = await canceled.app.firstWindow();
@@ -86,5 +97,31 @@ test('an update restart does not carry over past a vetoed Electron quit', async 
       await closed;
       expect(await allowed.read()).toEqual(['before-quit','installer-launched','before-quit']);
     } finally { await allowed.app.close().catch(() => {}); }
-  } finally { await fs.rm(root,{recursive:true,force:true,maxRetries:6}); }
+  });
+});
+
+test('rapid Electron quits wait for one verified installer spawn', async () => {
+  test.setTimeout(65000);
+  await withQuitFixture(async launch => {
+    const held = await launch('held', true);
+    try {
+      await (await held.app.firstWindow()).locator('#draft').waitFor();
+      expect(await held.app.evaluate(() => globalThis.tryUpdate())).toEqual({state:'restarting'});
+      await expect.poll(held.read).toEqual(['before-quit','installer-spawn-requested']);
+      await held.app.evaluate(({app}) => { app.quit(); app.quit(); });
+      await expect.poll(held.read).toEqual(['before-quit','installer-spawn-requested','before-quit','before-quit']);
+
+      const closed = held.app.waitForEvent('close');
+      // Reply to the control RPC before the held spawn is accepted and Electron exits.
+      await held.app.evaluate(() => { setTimeout(() => globalThis.acceptSpawn(),50); });
+      await closed;
+      expect(await held.read()).toEqual([
+        'before-quit','installer-spawn-requested','before-quit','before-quit','installer-launched','before-quit',
+      ]);
+    } finally {
+      // Release the synthetic child before teardown if an assertion failed mid-handoff.
+      await held.app.evaluate(() => { setTimeout(() => globalThis.acceptSpawn?.(),50); }).catch(() => {});
+      await held.app.close().catch(() => {});
+    }
+  });
 });

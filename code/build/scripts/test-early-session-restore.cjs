@@ -73,9 +73,9 @@ test('after shell-ready, real tab state takes over and a closed tab does not rea
   assert.equal(f.persisted.at(-1)[0].activeWorkspace,workId);
 });
 
-function restore(windows) {
+function restore(windows, settings = {}) {
   const opened = [], registered = new Set(['default', 'work']);
-  const S = { tabs: { windows }, settings: { restoreSession: true }, defaultAccountId: 'work' };
+  const S = { tabs: { windows }, settings, defaultAccountId: 'work' };
   const scope = vm.createContext({ S, getAccountMeta:id => registered.has(id),
     newWindow:(_urls, aid, saved, opts) => opened.push([aid, saved?.tabs, Boolean(opts.onReady)]),
   });
@@ -89,6 +89,14 @@ test('stale or deleted account rows never restore as the currently selected defa
   assert.deepEqual(restore([...Array(11).fill(deleted), { accountId:'work', tabs }, { tabs }]),
     [['work',tabs,true], ['default',tabs,false]]);
   assert.deepEqual(restore([deleted]), [['work',null,true]]);
+});
+
+test('automatic restore defaults on, while explicit off starts only the selected default profile', () => {
+  const tabs = [{url:'https://fixture.invalid/previous'}];
+  const windows = [{ accountId:'default', tabs }];
+  assert.deepEqual(restore(windows), [['default',tabs,true]]);
+  assert.deepEqual(restore(windows, {restoreSession:true}), [['default',tabs,true]]);
+  assert.deepEqual(restore(windows, {restoreSession:false}), [['work',null,true]]);
 });
 
 test('large restored windows pass every saved tab to lazy materialization', () => {

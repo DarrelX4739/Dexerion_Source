@@ -249,3 +249,37 @@ test('SC Teal is the default only when no valid saved accent exists', t => {
     assert.equal(reopened.profile.data.settings.accent, expected);
   }
 });
+
+test('restore preference defaults on and writes settings only; explicit off survives a new profile load', t => {
+  const { profile, root } = fixture(t);
+  const settings = path.join(root, 'settings.json'), tabs = path.join(root, 'tabs.json');
+  const priorTabs = '{"windows":[{"tabs":[{"url":"https://fixture.invalid/old"}]}]}\n';
+  fs.writeFileSync(tabs, priorTabs);
+  fs.writeFileSync(settings, '{"welcomeDaily":false,"customMarker":"leave alone"}');
+  profile.load();
+  assert.equal(profile.data.settings.restoreSession,true);
+  assert.equal(profile.saveSessionRestorePreference('false'),false);
+  assert.equal(profile.saveSessionRestorePreference(false),true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings,'utf8')), {
+    welcomeDaily:false, customMarker:'leave alone', restoreSession:false,
+  });
+  assert.equal(fs.readFileSync(tabs,'utf8'),priorTabs);
+  profile.load();
+  assert.equal(profile.data.settings.restoreSession,false);
+  assert.equal(profile.saveSessionRestorePreference(true),true);
+  profile.load();
+  assert.equal(profile.data.settings.restoreSession,true);
+  assert.equal(fs.readFileSync(tabs,'utf8'),priorTabs);
+});
+
+test('a failed restore preference cannot overwrite invalid preferences or pretend to be applied', t => {
+  const { profile, root } = fixture(t);
+  assert.equal(profile.saveSessionRestorePreference(false),true);
+  const file = path.join(root,'settings.json');
+  for (const invalid of ['partial settings file', '[]', 'null']) {
+    fs.writeFileSync(file,invalid);
+    assert.equal(profile.saveSessionRestorePreference(true),false);
+    assert.equal(profile.data.settings.restoreSession,false);
+    assert.equal(fs.readFileSync(file,'utf8'),invalid);
+  }
+});
