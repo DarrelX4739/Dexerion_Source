@@ -13,6 +13,27 @@ const { _electron: electron } = require('@playwright/test');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A held CDP connection must not turn a shutdown regression into a five-minute
+// fixture hang. Force only the disposable subprocess to stop after reporting
+// failure. A timed-out close is never accepted as a successful restart.
+async function closeFixtureApp(app, label, timeout=12000) {
+  const child=app.process();
+  let timer;
+  try {
+    await Promise.race([
+      app.close(),
+      new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error(label+': graceful Electron shutdown exceeded '+timeout+' ms')),timeout);
+      }),
+    ]);
+  } catch(err) {
+    if(child?.exitCode===null&&child?.signalCode===null)child.kill('SIGKILL');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Tests opt in to a disposable real OS keyring. Setting an explicit
 // executablePath avoids Playwright's default loader and its basic-store flag.
 function keyringArgs() {
@@ -90,13 +111,13 @@ async function launchOnce(options, existingProfile) {
       // Close gracefully so production shutdown code flushes its own state.
       if (restarted) throw new Error('This fixture has already restarted');
       restarted = true;
-      await app.close();
+      await closeFixtureApp(app,'Restart fixture');
       return launchDexerionWithProfile(options, profile);
     } };
   } catch (err) {
     // Never leave a half-launched Electron behind: it would hold the DevTools
     // port and the next attempt would fail for the wrong reason.
-    if (app) { try { await app.close(); } catch {} }
+    if (app) { try { await closeFixtureApp(app,'Failed launch cleanup'); } catch {} }
     if (!existingProfile) {
       try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
     }
@@ -131,4 +152,4 @@ function launchDexerion(options = {}) {
   return launchDexerionWithProfile(options);
 }
 
-module.exports = { launchDexerion, keyringArgs, waitForShell };
+module.exports = { launchDexerion, keyringArgs, waitForShell, closeFixtureApp };

@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const {once} = require('node:events');
 const {test,expect} = require('@playwright/test');
-const {launchDexerion} = require('./app');
+const {launchDexerion,closeFixtureApp} = require('./app');
 
 let durableStep = 0;
 async function libraryShell(launched) {
@@ -45,6 +45,7 @@ test('Library keeps the actual queue, named session and task reference after shu
   await once(server,'listening');
   const url = 'http://127.0.0.1:'+server.address().port+'/fixture';
   let launched, tempProfile;
+  let previousError;
   try {
     launched = await launchDexerion({chromiumSandbox:true,attempts:1,matchShell:true});
     tempProfile = launched.profile;
@@ -78,7 +79,9 @@ test('Library keeps the actual queue, named session and task reference after shu
     const reference = attached.tasks?.find(x=>x.id===task.id)?.references[0];
     expect(reference).toMatchObject({url});
 
+    console.log('[durable-library] explicit reading, session and reference state saved; requesting graceful restart');
     launched = await launched.restart();
+    console.log('[durable-library] replacement shell attached');
     expect(launched.profile).toBe(tempProfile);
     const after = await libraryShell(launched);
     const persisted = await after.internal('read-later','dex:reading-list');
@@ -90,6 +93,7 @@ test('Library keeps the actual queue, named session and task reference after shu
     const storedTasks = await after.internal('task-references','dex:task-references-list');
     expect(storedTasks.source).toBeFalsy();
     expect(storedTasks.tasks.find(x=>x.id===task.id).references).toEqual([reference]);
+    console.log('[durable-library] all three stores verified after restart');
 
     const shellState=await after.shell('dex:get-state');
     const activeRoute=shellState.tabs.find(row=>row.id===shellState.active).url;
@@ -118,12 +122,26 @@ test('Library keeps the actual queue, named session and task reference after shu
     },activeRoute);
     await expect.poll(copyProof).toBe(url);
     expect((await after.shell('dex:get-state')).active).toBe(shellState.active);
+  } catch (err) {
+    previousError=err;
+    throw err;
   } finally {
     try {
-      try { await launched?.app.close(); } catch {}
-      if(tempProfile) await fs.rm(tempProfile,{recursive:true,force:true,maxRetries:5});
+      if(launched&&launched.app.process().exitCode===null&&launched.app.process().signalCode===null){
+        try { await closeFixtureApp(launched.app,'Durable Library test cleanup'); }
+        catch (err) { if(!previousError)throw err; }
+      }
     } finally {
-      await new Promise(resolve=>server.close(resolve));
+      try {
+        if(tempProfile) await fs.rm(tempProfile,{recursive:true,force:true,maxRetries:5});
+      } finally {
+        // These are test-server connections only. Chromium may leave a speculative
+        // connection open even when no page is downloading content.
+        await new Promise((resolve,reject)=>{
+          server.close(err=>err?reject(err):resolve());
+          server.closeAllConnections();
+        });
+      }
     }
   }
 });
