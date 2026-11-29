@@ -99,6 +99,51 @@ test('Tab Finder owns native focus and keeps the current window and tab stable',
     await expect.poll(async ()=>(await state()).active).toBe(id);
     expect((await state()).tabs).toHaveLength(created.tabs.length);
     await expect.poll(async () => (await nativeSnapshot(marker))?.drawn).toBe(true);
+
+    // Open the real first-party reference through the visible chrome menu.
+    // No synthetic menu or clipboard handler, and copying must not invoke the binding.
+    await win.locator('#menu-btn').click();
+    await win.getByRole('button',{name:'Keyboard shortcuts',exact:true}).click();
+    const referenceRoute='dexerion://shortcuts';
+    await expect.poll(async()=>(await state()).tabs.find(t=>t.url.startsWith(referenceRoute))?.id).toBeTruthy();
+    const referenceId=(await state()).tabs.find(t=>t.url.startsWith(referenceRoute)).id;
+    const referenceProbe=(expression)=>app.evaluate(async({webContents},{route,expression})=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL().startsWith(route)&&!w.isLoadingMainFrame());
+      return wc?wc.executeJavaScript(expression):null;
+    },{route:referenceRoute,expression});
+    await expect.poll(()=>referenceProbe('!!document.querySelector("#reopen-tab button")')).toBe(true);
+    await app.evaluate(async({webContents},route)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL().startsWith(route));
+      wc.focus();
+      await wc.executeJavaScript('document.querySelector("#sc-query").focus()');
+      await wc.insertText('Ctrl Shift T');
+    },referenceRoute);
+    await expect.poll(()=>referenceProbe(`Array.from(document.querySelectorAll('.sc-row'))
+      .filter(row=>!row.hidden).map(row=>row.id)`)).toEqual(['reopen-tab']);
+    await app.evaluate(async({webContents},route)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL().startsWith(route));
+      await wc.executeJavaScript('document.querySelector("#reopen-tab button").focus()');
+      wc.sendInputEvent({type:'keyDown',keyCode:'Space'});
+      wc.sendInputEvent({type:'keyUp',keyCode:'Space'});
+    },referenceRoute);
+    await expect.poll(()=>app.evaluate(async({webContents,clipboard},route)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL().startsWith(route));
+      const outcome=await wc.executeJavaScript(`(() => {
+        const field=document.getElementById('sc-manual-text');
+        return {copied:document.getElementById('sc-feedback').textContent.startsWith('Copied '),
+          manual:document.activeElement===field?field.value.slice(field.selectionStart,field.selectionEnd):null};
+      })()`);
+      return outcome.copied?clipboard.readText():outcome.manual;
+    },referenceRoute)).toBe('Ctrl + Shift + T');
+    const withReference=await state();
+    expect(withReference.active).toBe(referenceId);
+    expect(withReference.tabs).toHaveLength(created.tabs.length+1);
+    const shortcutImage=await app.evaluate(async({webContents},route)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL().startsWith(route));
+      await wc.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      return (await wc.capturePage()).toDataURL();
+    },referenceRoute);
+    await fs.writeFile(testInfo.outputPath('shortcuts-native-copy.png'),Buffer.from(shortcutImage.split(',')[1],'base64'));
   } finally {
     try { await app.close(); } finally { await fs.rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:100}); }
   }
