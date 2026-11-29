@@ -38,7 +38,11 @@ async function registeredChords(){
       },
     },
   };
-  vm.runInNewContext(menuSrc,{require(id){assert.equal(id,'electron');return electron;},module});
+  vm.runInNewContext(menuSrc,{require(id){
+    if(id==='electron')return electron;
+    assert.equal(id,'../../assets/browser-shortcuts');
+    return require('../../code/assets/browser-shortcuts');
+  },module});
   module.exports.buildAppMenu({browser:{newWindow(){action='new-window';}}});
   const shellAliases=[
     ['ai-new-chat-chrome','CmdOrCtrl+Shift+N',/if\s*\(e\.shiftKey && k === 'n'\)\s*\{[^}]*menuAction\('ai-new-chat'\)/],

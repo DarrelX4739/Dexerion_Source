@@ -1,5 +1,6 @@
 // Application menu with Chrome-familiar accelerators.
 const { Menu } = require('electron');
+const { accelerator } = require('../../assets/browser-shortcuts');
 
 function buildAppMenu({ browser }) {
   const activeTab = (fn) => {
@@ -12,40 +13,40 @@ function buildAppMenu({ browser }) {
     {
       label: 'File',
       submenu: [
-        { label: 'New tab', accelerator: 'CmdOrCtrl+T', click: () => activeTab('new-tab') },
-        { label: 'New window', accelerator: 'CmdOrCtrl+N', click: () => browser.newWindow() },
-        { label: 'Bookmark this page', accelerator: 'CmdOrCtrl+D', click: () => activeTab('bookmark') },
-        { label: 'Close tab', accelerator: 'CmdOrCtrl+W', click: () => activeTab('close-tab') },
-        { label: 'Reopen closed tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => activeTab('reopen-tab') },
+        { label: 'New tab', accelerator: accelerator('new-tab'), click: () => activeTab('new-tab') },
+        { label: 'New window', accelerator: accelerator('new-window'), click: () => browser.newWindow() },
+        { label: 'Bookmark this page', accelerator: accelerator('bookmark'), click: () => activeTab('bookmark') },
+        { label: 'Close tab', accelerator: accelerator('close-tab'), click: () => activeTab('close-tab') },
+        { label: 'Reopen closed tab', accelerator: accelerator('reopen-tab'), click: () => activeTab('reopen-tab') },
         { type: 'separator' },
-        { label: 'Quit Dexerion', accelerator: 'Alt+F4', role: 'quit' },
+        { label: 'Quit Dexerion', accelerator: accelerator('quit'), role: 'quit' },
       ],
     },
     {
       label: 'View',
       submenu: [
-        { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => activeTab('reload') },
-        { label: 'Hard reload', accelerator: 'CmdOrCtrl+Shift+R', click: () => activeTab('hard-reload') },
-        { label: 'Screenshot / record…', accelerator: 'CmdOrCtrl+Shift+S', click: () => activeTab('snip') },
-        { label: 'Command launcher…', accelerator: 'CmdOrCtrl+Shift+P', click: () => activeTab('find-command') },
-        { label: 'Find open tab…', accelerator: 'CmdOrCtrl+Shift+K', click: () => activeTab('find-tab') },
-        { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => activeTab('focus-url') },
-    { label: 'Dexerion AI', accelerator: 'CmdOrCtrl+Shift+A', click: () => activeTab('ai-panel') },
-        { label: 'New AI chat', accelerator: 'CmdOrCtrl+Shift+O', click: () => activeTab('ai-new-chat') },
+        { label: 'Reload', accelerator: accelerator('reload'), click: () => activeTab('reload') },
+        { label: 'Hard reload', accelerator: accelerator('hard-reload'), click: () => activeTab('hard-reload') },
+        { label: 'Screenshot / record…', accelerator: accelerator('snip'), click: () => activeTab('snip') },
+        { label: 'Command launcher…', accelerator: accelerator('find-command'), click: () => activeTab('find-command') },
+        { label: 'Find open tab…', accelerator: accelerator('find-tab'), click: () => activeTab('find-tab') },
+        { label: 'Focus address bar', accelerator: accelerator('focus-url'), click: () => activeTab('focus-url') },
+        { label: 'Dexerion AI', accelerator: accelerator('ai-panel'), click: () => activeTab('ai-panel') },
+        { label: 'New AI chat', accelerator: accelerator('ai-new-chat'), click: () => activeTab('ai-new-chat') },
         { label: 'Assistant settings', click: () => activeTab('ai-settings') },
         { label: 'Files — reports and chats', click: () => activeTab('files') },
         { type: 'separator' },
-        { label: 'Inspector', accelerator: 'F12', click: () => activeTab('inspector') },
-        { label: 'Inspect element', accelerator: 'CmdOrCtrl+Shift+C', click: () => activeTab('inspect-element') },
+        { label: 'Inspector', accelerator: accelerator('inspector'), click: () => activeTab('inspector') },
+        { label: 'Inspect element', accelerator: accelerator('inspect-element'), click: () => activeTab('inspect-element') },
         { type: 'separator' },
-        { label: 'Next tab', accelerator: 'CmdOrCtrl+Tab', click: () => activeTab('next-tab') },
-        { label: 'Previous tab', accelerator: 'CmdOrCtrl+Shift+Tab', click: () => activeTab('prev-tab') },
+        { label: 'Next tab', accelerator: accelerator('next-tab'), click: () => activeTab('next-tab') },
+        { label: 'Previous tab', accelerator: accelerator('prev-tab'), click: () => activeTab('prev-tab') },
         { type: 'separator' },
         ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ({
-          label: `Go to tab ${n}`, accelerator: `CmdOrCtrl+${n}`,
+          label: `Go to tab ${n}`, accelerator: accelerator(`tab-${n - 1}`),
           click: () => activeTab(`tab-${n - 1}`),
         })),
-        { label: 'Go to last tab', accelerator: 'CmdOrCtrl+9', click: () => activeTab('tab-last') },
+        { label: 'Go to last tab', accelerator: accelerator('tab-last'), click: () => activeTab('tab-last') },
       ],
     },
   ];

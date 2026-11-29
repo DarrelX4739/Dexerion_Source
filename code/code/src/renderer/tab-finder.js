@@ -1,6 +1,7 @@
 'use strict';
 // Local only: filter current window state without navigating or waking tabs.
 (function expose(root) {
+  const catalogue=typeof module!=='undefined'&&module.exports?require('../../assets/browser-shortcuts'):root.DexBrowserShortcuts;
   const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase().trim();
   function tabHost(url) {
     try {
@@ -31,13 +32,13 @@
   // This catalogue contains only explicit, non-destructive browser actions.
   // A query is never a command, URL, JavaScript, or direct IPC channel.
   const commands = [
-    ['new-tab','New tab','Tabs & windows','open page blank','T'],
-    ['new-window','New window','Tabs & windows','open separate window','N'],
-    ['reopen-tab','Reopen last closed tab','Tabs & windows','restore recover undo close','Shift+T'],
-    ['find-tab','Find an open tab','Tabs & windows','switch tab search title','Shift+K'],
-    ['focus-url','Focus address bar','Browse','location omnibox URL search','L'],
-    ['reload','Reload page','Browse','refresh current page','R'],
-    ['bookmark','Toggle bookmark for this page','Browse','star favorite save','D'],
+    ['new-tab','New tab','Tabs & windows','open page blank'],
+    ['new-window','New window','Tabs & windows','open separate window'],
+    ['reopen-tab','Reopen last closed tab','Tabs & windows','restore recover undo close'],
+    ['find-tab','Find an open tab','Tabs & windows','switch tab search title'],
+    ['focus-url','Focus address bar','Browse','location omnibox URL search'],
+    ['reload','Reload page','Browse','refresh current page'],
+    ['bookmark','Toggle bookmark for this page','Browse','star favorite save'],
     ['bookmarks','Open Bookmarks','Library','favorites starred saved pages'],
     ['history','Open History','Library','visited pages browsing'],
     ['downloads','Open Downloads','Library','transfers downloaded files'],
@@ -52,8 +53,8 @@
     ['about','About Dexerion','Browser','browser version update'],
     ['shortcuts','Open Keyboard Shortcuts','Browser','help keyboard keys chords'],
     ['extensions','Manage extensions','Browser','add-ons installed plugins'],
-    ['ai-panel','Toggle Dexerion AI sidebar','Dexi','assistant chat side panel','Shift+A'],
-    ['ai-new-chat','Start a new Dexi chat','Dexi','assistant empty conversation','Shift+O'],
+    ['ai-panel','Toggle Dexerion AI sidebar','Dexi','assistant chat side panel'],
+    ['ai-new-chat','Start a new Dexi chat','Dexi','assistant empty conversation'],
     ['ai-settings','Open Dexerion AI settings','Dexi','assistant configure provider'],
   ];
   function findCommands(raw) {
@@ -62,7 +63,8 @@
       ? query.replace(/^(?:⌘|ctrl|control|cmd|command|meta)[\s+]*/u, '')
         .replace(/(?:shift|⇧)[\s+]*/u, 'shift+').replace(/[\s+]+$/u, '')
       : null;
-    return commands.map(([id,title,group,aliases,chord])=>{
+    return commands.map(([id,title,group,aliases])=>{
+      const chord=catalogue.commandChord(id);
       if (shortcut !== null && (!shortcut || normalize(chord) !== shortcut)) return null;
       const label = normalize(title), value = [label, normalize(group), aliases].join(' ');
       if (shortcut === null && !terms.every(term => value.includes(term))) return null;

@@ -113,41 +113,42 @@
   </div>
 </main>
 <script src="dexerion://assets/page-theme.js"></script>
+<script src="dexerion://assets/browser-shortcuts.js"></script>
 <script>
 (()=>{
-  // Reference only: accelerators come from src/main/menu.js or the explicitly
-  // scoped shell aliases in src/renderer/shell.js. Nothing here dispatches one.
+  // Chords and binding scope come from the catalogue shared with the native
+  // menu. This page contributes only labels, related words and grouping.
   const groups=[
     ['tabs','Tabs and windows',[
-      ['new-tab','New tab','Mod+T','open create'],
-      ['new-window','New window','Mod+N','open create'],
-      ['close-tab','Close tab','Mod+W','remove'],
-      ['reopen-tab','Reopen last closed tab','Mod+Shift+T','restore undo recover'],
-      ['find-tab','Find an open tab','Mod+Shift+K','tab finder search switch'],
-      ['next-tab','Next tab','Mod+Tab','cycle switch forward'],
-      ['prev-tab','Previous tab','Mod+Shift+Tab','cycle switch backwards'],
-      ['tab-number','Go to tab 1–8','Mod+1–8','switch jump first second third numbered'],
-      ['tab-last','Go to the last tab','Mod+9','switch jump rightmost'],
-      ['quit','Quit Dexerion','Alt+F4','exit close application',{desktopOnly:true}],
+      ['new-tab','New tab','open create'],
+      ['new-window','New window','open create'],
+      ['close-tab','Close tab','remove'],
+      ['reopen-tab','Reopen last closed tab','restore undo recover'],
+      ['find-tab','Find an open tab','tab finder search switch'],
+      ['next-tab','Next tab','cycle switch forward'],
+      ['prev-tab','Previous tab','cycle switch backwards'],
+      ['tab-number','Go to tab 1–8','switch jump first second third numbered'],
+      ['tab-last','Go to the last tab','switch jump rightmost'],
+      ['quit','Quit Dexerion','exit close application'],
     ]],
     ['browsing','Browsing',[
-      ['focus-url','Focus the address bar','Mod+L','focus url omnibox address search location'],
-      ['find-command','Open Command Launcher','Mod+Shift+P','find search action commands palette'],
-      ['reload','Reload page','Mod+R','refresh'],
-      ['hard-reload','Reload without cache','Mod+Shift+R','refresh hard reload'],
-      ['bookmark','Bookmark this page','Mod+D','favorite favourite star save'],
+      ['focus-url','Focus the address bar','focus url omnibox address search location'],
+      ['find-command','Open Command Launcher','find search action commands palette'],
+      ['reload','Reload page','refresh'],
+      ['hard-reload','Reload without cache','refresh hard reload'],
+      ['bookmark','Bookmark this page','favorite favourite star save'],
     ]],
     ['assistant','Assistant',[
-      ['ai-panel','Open or close Dexerion AI','Mod+Shift+A','toggle sidebar assistant'],
-      ['ai-new-chat','Start a new AI chat','Mod+Shift+O','assistant conversation'],
-      ['ai-new-chat-chrome','Start a new AI chat (browser controls)','Mod+Shift+N','assistant conversation',{shell:true}],
-      ['ai-history','Open AI chat history','Mod+Shift+H','assistant previous conversation',{shell:true}],
+      ['ai-panel','Open or close Dexerion AI','toggle sidebar assistant'],
+      ['ai-new-chat','Start a new AI chat','assistant conversation'],
+      ['ai-new-chat-chrome','Start a new AI chat (browser controls)','assistant conversation'],
+      ['ai-history','Open AI chat history','assistant previous conversation'],
     ]],
     ['tools','Page tools',[
-      ['snip','Screenshot or record','Mod+Shift+S','capture snip clip'],
-      ['inspector','Toggle Inspector','F12','developer tools devtools'],
-      ['inspect-element','Inspect element (toggles Inspector)','Mod+Shift+C','developer tools devtools inspector'],
-      ['shortcuts','Open this reference',null,'keyboard shortcut help',{unassigned:true}],
+      ['snip','Screenshot or record','capture snip clip'],
+      ['inspector','Toggle Inspector','developer tools devtools'],
+      ['inspect-element','Inspect element (toggles Inspector)','developer tools devtools inspector'],
+      ['shortcuts','Open this reference','keyboard shortcut help'],
     ]],
   ];
   const nav=document.querySelector('.sc-nav');
@@ -172,7 +173,7 @@
     return node;
   }
   function fragment(id){return location.href.split('#')[0]+'#'+id;}
-  const keysFor=chord=>chord?.split('+').map(key=>key==='Mod'?(platform.value==='mac'?'Command':'Ctrl'):key)||[];
+  const keysFor=chord=>chord?chord.split('+').map(key=>key==='Mod'?(platform.value==='mac'?'Command':'Ctrl'):key):[];
   const macGlyph={Command:'⌘',Shift:'⇧'};
   for(const [id,label,commands] of groups){
     const section=el('section','sc-group');
@@ -193,7 +194,9 @@
     nav.append(jump);
     content.append(section);
     nodes.set(id,{focus:heading,section,jump,jumpCount,label});
-    for(const [key,title,chord,aliases,options={}] of commands){
+    for(const [key,title,aliases] of commands){
+      const {chord,scope}=DexBrowserShortcuts.reference(key);
+      const options={shell:scope==='shell',desktopOnly:scope==='desktop',unassigned:scope==='unassigned'};
       const row=el('li','sc-row');
       const label=el('div','sc-label');
       const link=el('a','sc-name',title);
