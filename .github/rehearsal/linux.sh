@@ -31,13 +31,14 @@ browser_pid() {
   [[ -n "$w" ]] && xdotool getwindowpid "$w"
 }
 inspect_launch() {
-  local pid
-  pid=$(browser_pid)
+  local pid=${1:-}
+  [[ -n "$pid" ]] || pid=$(browser_pid)
   [[ "$pid" =~ ^[0-9]+$ ]]
   PID="$pid" EXPECTED_APPIMAGE="$image" node - <<'NODE'
 const assert=require('node:assert/strict'),fs=require('node:fs'),base='/proc/'+process.env.PID;
 const args=fs.readFileSync(base+'/cmdline','utf8').split('\0').filter(Boolean);
-assert(args[0]?.endsWith('/dexerion-bin'), 'Expected the launched AppImage browser');
+const program=require('node:path').basename(args[0] || '') || '(empty)';
+assert(args[0]?.endsWith('/dexerion-bin'), 'Expected the launched AppImage browser; PID '+process.env.PID+' reported argv[0] basename '+JSON.stringify(program));
 assert(!args.some(arg=>/^(--no-sandbox|--disable-seccomp-filter-sandbox|--disable-namespace-sandbox|--disable-setuid-sandbox)(?:=|$)/.test(arg)),
   'Packaged browser started with a Chromium sandbox bypass');
 assert(!args.some(arg=>arg.startsWith('--type=')), 'Expected the visible browser main process');
@@ -54,7 +55,8 @@ NODE
 }
 verify_update_ui() {
   local window expected label
-  window=$(browser_window)
+  window=${2:-}
+  [[ -n "$window" ]] || window=$(browser_window)
   expected=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).build' "$root/$1/update-build-info.json")
   label=$(node -p 'const i=JSON.parse(require("node:fs").readFileSync(process.argv[1])); "Dexerion S" + i.version' "$root/$1/update-build-info.json")
   # This calls the running packaged main process via real Settings, not the
@@ -161,7 +163,7 @@ echo 'Clean install: actual Linux branded Setup launched build A.'
 # The Node inspector is bound to an ephemeral loopback port only on this
 # disposable runner and is not used in ordinary or distributed launches.
 rehearse_failed_handoff() {
-  local pid next endpoint="" runtime_parent
+  local pid next window endpoint="" runtime_parent candidate="" last="" stable=0
   APPIMAGE_EXTRACT_AND_RUN=1 DEXERION_INSTALLED_APPIMAGE="$image" \
     "$image" --inspect=127.0.0.1:0 --user-data-dir="$profile" >"$root/relaunch-extract.log" 2>"$root/relaunch-browser.log" &
   runtime_parent=$!
@@ -174,24 +176,39 @@ rehearse_failed_handoff() {
   done
   [[ -n "$endpoint" ]] || { cat "$root/relaunch-browser.log"; return 1; }
   node "$dir/linux-relaunch.cjs" "$endpoint" "$image" "$profile" "$root/relaunch-receipt"
-  # Wait for a fresh window, not just the old window before quit.
+  # Identify a fresh process only after the original AppImage runtime exits.
+  # Keep the exact X window and PID together through inspection and Settings.
+  window=""
   next=""
   for ((t=0;t<55;t++)); do
-    next=$(browser_pid || true)
-    if [[ -n "$next" && "$next" != "$pid" ]]; then break; fi
+    if ! kill -0 "$runtime_parent" 2>/dev/null; then
+      window=$(browser_window || true)
+      next=""
+      if [[ -n "$window" ]]; then next=$(xdotool getwindowpid "$window" 2>/dev/null || true); fi
+      if [[ "$next" =~ ^[0-9]+$ && "$next" != "$pid" && -r "/proc/$next/stat" ]] && kill -0 "$next" 2>/dev/null; then
+        candidate="$window:$next"
+        if [[ "$candidate" == "$last" ]]; then stable=$((stable+1)); else last=$candidate; stable=1; fi
+        if ((stable >= 3)); then break; fi
+      else
+        last=""
+        stable=0
+      fi
+    fi
     sleep 1
   done
-  if [[ -z "$next" || "$next" == "$pid" ]]; then
+  if ((stable < 3)); then
+    echo "Expected a stable new Linux window after AppImage runtime PID $runtime_parent ended; original browser PID $pid, last candidate ${candidate:-none}."
     cat "$root/relaunch-browser.log" "$root/relaunch-receipt"
     return 1
   fi
-  wait "$runtime_parent" || true # Some runtimes overlap extraction cleanup.
+  wait "$runtime_parent" || true
   grep -Fxq "{\"pid\":$pid}" "$root/relaunch-receipt"
   grep -Fxq '{"message":"The updater could not open."}' "$root/relaunch-receipt"
   test "$(wc -l < "$root/relaunch-receipt")" -eq 2
   cmp "$root/a/browser.AppImage" "$image"
-  inspect_launch
-  verify_update_ui a
+  test "$(xdotool getwindowpid "$window")" = "$next"
+  inspect_launch "$next"
+  verify_update_ui a "$window"
   node "$dir/profile-fixture.cjs" verify "$profile"
   close_browser
   echo 'Linux failed handoff: real launch rejection reopened the exact installed AppImage and same profile.'
