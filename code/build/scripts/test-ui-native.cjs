@@ -452,6 +452,8 @@ async function workspaceControls(){
  const metrics=await js(rec,`(()=>{const b=s=>document.querySelector(s).getBoundingClientRect(), t=b('#toolbar'), d=b('#window-drag-handle'),m=b('#menu-btn'),c=b('#toolbar-controls');
   return {safe:d.right<=innerWidth-138,drag:d.width>=20&&m.right<=d.left+1,controls:c.width>100&&c.right<=m.left+1,height:t.height,rects:[c.toJSON(),m.toJSON(),d.toJSON(),t.toJSON()]};})()`);
  await capture(rec,'workspace-caption-safe-area');
+ const originFit=await js(rec,addressGeom);
+ assert(originFit.visibleTextWidth+.25>=originFit.glyphWidth,'inline native caption must not truncate the representative origin');
  assert(metrics.safe&&metrics.drag&&metrics.controls&&metrics.height>=46,JSON.stringify(metrics));logCase(rec,'workspace-controls',metrics);close(rec);
  note('Workspace switch/create/rename/duplicate/cancel, focus return and confirmation, scoped bookmark folders, on-demand cross-workspace Find Tabs, three-column pins and simulated native caption safe areas passed.');
 }

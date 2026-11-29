@@ -3002,3 +3002,9 @@ body.vertical #tabstrip:not(.rail-open) .tab.pinned:not(.active) {
 @media (max-width:520px) { :root[data-text-size="large"]:not([data-skin]) body.vertical:not(.html-fs) #toolbar { --toolbar-inset:2px; }
   :root[data-text-size="large"]:not([data-skin]) body.vertical:not(.html-fs) #toolbar #lock { width:14px; }
 }
+
+/* Native captions reduce the address row even in a wide window. Prefer
+   scrolling secondary actions to clipping the active site's origin. */
+:root[data-window-overlay]:not([data-skin]) .location-field { min-width:211px; }
+:root[data-window-overlay][data-text-size="medium"]:not([data-skin]) .location-field { min-width:236px; }
+:root[data-window-overlay][data-text-size="large"]:not([data-skin]) .location-field { min-width:265px; }
