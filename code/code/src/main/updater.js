@@ -59,22 +59,32 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
   // verified updater process; the native wizard waits for this PID to exit.
   function handoff(prepared) {
     let timeout;
+    let launching = false;
     const cleanup = () => fs.rm(prepared.dir, { recursive: true, force: true }).catch(() => {});
     const onQuit = async event => {
       event.preventDefault();
+      if (launching) return;
+      launching = true;
       clearTimeout(timeout);
       try { await launch(app, platform, prepared); }
       catch (error) {
         await cleanup();
+        try {
+          await show(null, { type: 'error', title: 'Dexerion Update', message: 'The updater could not open.',
+            detail: 'Your existing installation has not been changed.' });
+        } catch {
+          // The diagnostic is best-effort; the user still needs their browser.
+        }
         busy = false;
-        await show(null, { type: 'error', title: 'Dexerion Update', message: 'The updater could not open.',
-          detail: 'Your existing installation has not been changed.' });
         // The windows have already closed. Start the unchanged app again.
         app.relaunch();
+      } finally {
+        app.removeListener('will-quit', onQuit);
+        app.quit();
       }
-      app.quit();
     };
-    app.once('will-quit', onQuit);
+    // Keep holding subsequent quit events while spawn or recovery is pending.
+    app.on('will-quit', onQuit);
     timeout = setTimeout(async () => {
       app.removeListener('will-quit', onQuit);
       await cleanup();

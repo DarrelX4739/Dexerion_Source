@@ -183,7 +183,8 @@ async function controller(t, opts={}) {
     openPrompt: async()=>{calls.push('Update detected');return {consent:Promise.resolve((opts.response??0)===0),signal:new AbortController().signal,progress(){},close(){},error(){}};},
     check: opts.check || (async()=>{calls.push('check'); return selectUpdate(fixture,local,'win32-x64');}),
     download: async (update, base)=>{calls.push('download'); if(opts.failDownload) throw Error('unavailable'); return downloadInstaller(update,base,async()=>new Response('exe'));},
-    launch: async(_app,_platform,prepared)=>{calls.push('launch:'+await fs.readFile(prepared.file,'utf8'));}});
+    launch: opts.launch || (async(_app,_platform,prepared)=>{calls.push('launch:'+await fs.readFile(prepared.file,'utf8'));})});
+  if(opts.showMessageBox)dialog.showMessageBox=opts.showMessageBox;
   return {updater, app, calls, win};
 }
 test('installed version must match the signed channel stamp, but a legacy controller need not expose getVersion', async t => {
@@ -231,4 +232,41 @@ test('accepted verified installer waits for will-quit; later and failures never 
   const failure=await controller(t,{failDownload:true});
   assert.equal((await failure.updater.checkAndOffer(failure.win)).state,'error');
   assert.ok(!failure.calls.includes('quit'));
+});
+
+function quitEvent(app) {
+  let held=false;
+  app.emit('will-quit',{preventDefault(){held=true;}});
+  return held;
+}
+
+test('every quit is held until the installer accepts the handoff, without a second launch', async t => {
+  let launchCount=0, allow;
+  const starting=new Promise(resolve=>{ allow=resolve; });
+  const r=await controller(t,{launch:()=>{launchCount++; return starting;}});
+  assert.equal((await r.updater.checkAndOffer(r.win)).state,'restarting');
+  assert.equal(launchCount,0);
+  const first=quitEvent(r.app);
+  const second=quitEvent(r.app);
+  assert.equal(launchCount,1);
+  allow();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual([first,second],[true,true]);
+  assert.equal(quitEvent(r.app),false,'the final quit must no longer be blocked');
+  assert.equal(r.calls.filter(call=>call==='quit').length,2);
+});
+
+test('failed installer spawn still recovers if its native error dialog is unavailable', async t => {
+  let staged;
+  const r=await controller(t,{
+    launch:async(_app,_platform,prepared)=>{staged=prepared.dir; throw Error('fixture spawn failed');},
+    showMessageBox:async()=>{throw Error('fixture dialog unavailable');},
+  });
+  assert.equal((await r.updater.checkAndOffer(r.win)).state,'restarting');
+  assert.equal(quitEvent(r.app),true);
+  for(let i=0;i<100&&!r.calls.includes('relaunch');i++) await new Promise(resolve=>setTimeout(resolve,5));
+  assert.deepEqual(r.calls.slice(-2),['relaunch','quit']);
+  assert.equal(r.updater.status().busy,false);
+  assert.equal(quitEvent(r.app),false);
+  await assert.rejects(fs.stat(staged),{code:'ENOENT'});
 });
