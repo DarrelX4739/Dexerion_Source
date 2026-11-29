@@ -91,7 +91,8 @@ exercise() {
   printf '%s\n' '{"autoUpdate":false,"restoreSession":true,"welcomeDaily":false}' > "$profile/settings.json"
   openbox --sm-disable >"$evidence/window-manager.log" 2>&1 &
   local wm=$!
-  trap 'kill "$wm" 2>/dev/null || true' EXIT
+  # Bind only our known PID values while the function locals still exist.
+  trap "kill $wm 2>/dev/null || true" EXIT
   for ((n=0;n<30;n++)); do
     if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id # 0x'; then break; fi
     sleep 0.25
@@ -99,7 +100,7 @@ exercise() {
   xprop -root _NET_SUPPORTING_WM_CHECK | grep 'window id # 0x'
   "$setup" >"$evidence/installer-run.log" 2>&1 &
   local wizard=$!
-  trap 'kill "$wizard" "$wm" 2>/dev/null || true' EXIT
+  trap "kill $wizard $wm 2>/dev/null || true" EXIT
   local win
   win=$(timeout 90s xdotool search --sync --onlyvisible --name '^Dexerion Setup$' | head -1)
   xdotool windowactivate --sync "$win"
@@ -128,13 +129,18 @@ exercise() {
   done
   ! kill -0 "$wizard" 2>/dev/null
   wait "$wizard"
-  trap 'kill "$wm" 2>/dev/null || true' EXIT
+  trap "kill $wm 2>/dev/null || true" EXIT
   # Observe the branded Finish handoff, then close the first window so
   # Playwright can launch and restart the same installed app and profile.
   local browser
   browser=$(timeout 75s xdotool search --sync --onlyvisible --name ' — Dexerion$' | head -1)
   import -window "$browser" "$evidence/setup-finish-browser.png"
-  xdotool windowactivate --sync "$browser" key Alt+F4
+  xdotool windowactivate --sync "$browser"
+  # The X server may retire the window before key-up. Only ignore that race
+  # when our targeted window is already gone; later probes must still pass.
+  if ! xdotool key Alt+F4 2>"$evidence/window-close.log"; then
+    ! xdotool getwindowname "$browser" >/dev/null 2>&1
+  fi
   for ((n=0;n<40;n++)); do
     if ! xdotool search --onlyvisible --name ' — Dexerion$' >/dev/null; then break; fi
     sleep 1

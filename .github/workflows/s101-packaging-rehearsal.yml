@@ -1,12 +1,13 @@
 name: Dexerion S1.0.1 unsigned installer rehearsal
 
-# Opt in by changing this file on S1.0.1. Ordinary code pushes do not
+# Opt in by changing this file or its rehearsal harness on S1.0.1. Ordinary code pushes do not
 # rebuild installers. The push event SHA pins both app and tooling.
 on:
   push:
     branches: ['S1.0.1']
     paths:
       - '.github/workflows/s101-packaging-rehearsal.yml'
+      - '.github/s101-rehearsal/**'
 
 permissions:
   contents: read

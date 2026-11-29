@@ -31,6 +31,20 @@ $auto = [System.Windows.Automation.AutomationElement]
 $button = [System.Windows.Automation.ControlType]::Button
 $edit = [System.Windows.Automation.ControlType]::Edit
 $wizard = $null
+$script:CaptureProblems = @()
+# UI Automation's rectangle is not reliable before the host's desktop
+# composition has painted the HWND. Use the exact native window geometry;
+# never guess dimensions, capture other apps, or let a capture error hide an
+# otherwise useful installer walk-through.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class S101WindowCapture {
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool GetWindowRect(IntPtr window, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+}
+'@
 
 function Wait-SetupWindow {
     $until = [DateTime]::UtcNow.AddSeconds(60)
@@ -67,33 +81,47 @@ function Press-SetupButton($Item) {
     $pattern = $Item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
     $pattern.Invoke()
 }
-function Save-WindowCapture($Element, [string]$Filename) {
-    $bounds = $Element.Current.BoundingRectangle
-    if ($bounds.IsEmpty -or $bounds.Width -le 0 -or $bounds.Height -le 0) { throw 'The hosted window has no visible bounds.' }
-    $width = [Math]::Ceiling($bounds.Width)
-    $height = [Math]::Ceiling($bounds.Height)
-    $image = [Drawing.Bitmap]::new($width, $height)
-    try {
-        $context = [Drawing.Graphics]::FromImage($image)
-        try {
-            $context.CopyFromScreen([int]$bounds.X, [int]$bounds.Y, 0, 0, [Drawing.Size]::new($width, $height))
-            $image.Save((Join-Path $evidence $Filename), [Drawing.Imaging.ImageFormat]::Png)
-        } finally { $context.Dispose() }
-    } finally { $image.Dispose() }
+function Save-WindowCapture([IntPtr]$Handle, [string]$Filename) {
+    $last = 'No visible bounds'
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+        $rect = [S101WindowCapture+RECT]::new()
+        if ([S101WindowCapture]::IsWindowVisible($Handle) -and [S101WindowCapture]::GetWindowRect($Handle, [ref]$rect)) {
+            $width = [int]($rect.Right - $rect.Left)
+            $height = [int]($rect.Bottom - $rect.Top)
+            if ($width -ge 120 -and $width -le 8192 -and $height -ge 120 -and $height -le 8192) {
+                try {
+                    $image = [Drawing.Bitmap]::new([int]$width, [int]$height, [Drawing.Imaging.PixelFormat]::Format32bppRgb)
+                    try {
+                        $context = [Drawing.Graphics]::FromImage($image)
+                        try {
+                            $context.CopyFromScreen($rect.Left, $rect.Top, 0, 0, [Drawing.Size]::new($width, $height))
+                            $path = Join-Path $evidence $Filename
+                            $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
+                            if ((Get-Item -LiteralPath $path).Length -lt 4000) { throw 'Too little image detail.' }
+                            return
+                        } finally { $context.Dispose() }
+                    } finally { $image.Dispose() }
+                } catch { $last = $_.Exception.Message }
+            } else { $last = "Unexpected native dimensions ${width}x${height}" }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $script:CaptureProblems += "${Filename}: $last"
+    Write-Warning "${Filename}: $last"
 }
 
 try {
     $wizard = Start-Process -FilePath $setup -PassThru
-    $root = Wait-SetupWindow
+    [void](Wait-SetupWindow)
     $continue = Wait-Element 'Continue' $button
-    Save-WindowCapture $root 'setup-welcome.png'
+    Save-WindowCapture $wizard.MainWindowHandle 'setup-welcome.png'
     Press-SetupButton $continue
     $folder = Wait-Element 'Installation folder' $edit
     $value = $folder.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue($target)
     if ($value.Current.Value -cne $target) { throw 'The custom WPF destination did not accept the disposable path.' }
     $install = Wait-Element 'Install Dexerion' $button
-    Save-WindowCapture $root 'setup-options.png'
+    Save-WindowCapture $wizard.MainWindowHandle 'setup-options.png'
     Press-SetupButton $install
     $finish = Wait-Element 'Finish' $button 180
     if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $asar -PathType Leaf)) {
@@ -103,7 +131,7 @@ try {
         (Get-FileHash -LiteralPath $asar).Hash -ne $receipt.appAsarSha256) {
         throw 'The installed binary or ASAR differs from the pinned package.'
     }
-    Save-WindowCapture $root 'setup-ready.png'
+    Save-WindowCapture $wizard.MainWindowHandle 'setup-ready.png'
     Press-SetupButton $finish
     if (!$wizard.WaitForExit(30000) -or $wizard.ExitCode -ne 0) { throw 'Branded Setup did not finish successfully.' }
 
@@ -115,12 +143,13 @@ try {
         if (!$browser) { Start-Sleep -Seconds 1 }
     }
     if (!$browser) { throw 'The branded Finish action did not open the installed browser.' }
-    Save-WindowCapture ($auto::FromHandle($browser.MainWindowHandle)) 'setup-finish-browser.png'
+    Save-WindowCapture $browser.MainWindowHandle 'setup-finish-browser.png'
     [void]$browser.CloseMainWindow()
     if (!$browser.WaitForExit(30000)) { throw 'The disposable browser did not close for restart.' }
     & node .github/s101-rehearsal/installed-app.cjs $exe $profile $receipt.appAsarSha256 |
         Tee-Object -FilePath (Join-Path $evidence 'browser-smoke.log')
     if ($LASTEXITCODE -ne 0) { throw 'The installed browser boot/restart test failed.' }
+    if ($script:CaptureProblems.Count) { throw ('Required hosted capture failed: ' + ($script:CaptureProblems -join '; ')) }
 } finally {
     # Exact process only; hosted VM disposal handles its install and profile.
     if ($wizard -and !$wizard.HasExited) {
