@@ -41,10 +41,19 @@ assert(!args.some(arg=>(arg==='--no-sandbox'||arg==='--disable-seccomp-filter-sa
   'Packaged browser started with its Chromium sandbox disabled');
 assert(!args.some(arg=>arg.startsWith('--type=')), 'Expected the visible browser main process');
 try {
-  const info=fs.readFileSync(base+'/environ','utf8').split('\0');
-  const matching=info.includes('APPIMAGE='+process.env.EXPECTED_APPIMAGE);
-  console.log('Visible native browser, browser process sandbox flags intact; APPIMAGE path matches:',matching);
-  assert(matching,'Installed browser did not receive the AppImage identity required for automatic updates');
+  const info = fs.readFileSync(base+'/environ','utf8').split('\0');
+  const actual = info.find(item=>item.startsWith('APPIMAGE='))?.slice('APPIMAGE='.length);
+  const expected = fs.realpathSync(process.env.EXPECTED_APPIMAGE);
+  let canonical;
+  try { if (actual) canonical = fs.realpathSync(actual); } catch {}
+  const same = canonical === expected;
+  console.log('Visible native browser, browser process sandbox flags intact; APPIMAGE path matches:',same);
+  if (!same) {
+    const keys=['APPIMAGE','ARGV0','APPDIR','DEXERION_INSTALLED_APPIMAGE','HOME','DISPLAY'];
+    const selected=info.filter(item=>keys.some(key=>item.startsWith(key+'=')));
+    console.log('Rehearsal process identity:'+JSON.stringify({pid:process.env.PID,argv0:args[0],expected,selected}));
+  }
+  assert(same,'Installed browser did not receive the AppImage identity required for automatic updates');
 } catch(e) {
   if(!['EACCES','EPERM'].includes(e.code)) throw e;
   console.log('Visible native browser, browser process sandbox flags intact; AppImage environment unreadable by this fixture.');

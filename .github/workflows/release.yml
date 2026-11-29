@@ -313,6 +313,7 @@ jobs:
           set -euo pipefail
           is_current() { [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]; }
           if ! is_current; then echo "A newer main push superseded this candidate."; exit 0; fi
+          release_title="$(node -p 'require("./code/code/src/main/branding").releaseIdentity(require("./code/build/package.json").version).name')"
           cd "$RUNNER_TEMP/update-assets"
           # Draft while uploading; never edit a published release or expose half
           # an update. Reruns can resume the same unpublished draft safely.
@@ -320,7 +321,7 @@ jobs:
             [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]] || exit 0
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-              --title "Dexerion · build $GITHUB_RUN_NUMBER" --notes "Verified Windows and Linux installers from main commit $GITHUB_SHA."
+              --title "$release_title" --notes "Verified Windows and Linux installers from main commit $GITHUB_SHA."
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             Dexerion-Setup-Branded.exe Dexerion-Setup-Linux-x64.run dexerion-update.json

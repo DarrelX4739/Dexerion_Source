@@ -50,7 +50,7 @@ Write-Host "Installing enrolled rehearsal build A."
 Install $older
 Assert-Installed $a.appAsarSha256
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
-Write-Host 'Manual enrollment: preserved the profile when moving from the authenticated public legacy installer to build A.'
+Write-Host 'Manual enrollment: preserved the profile when moving from the checksum-matched public legacy installer to build A.'
 
 # Sign the final wrapper before hashing it for the staged update. This is
 # deliberately a fresh, single-run test identity, not publisher trust.
@@ -66,7 +66,12 @@ try {
         Write-Host "Signing final staged Windows Setup $($pair.To)."
         $null = Set-AuthenticodeSignature -LiteralPath $setup -Certificate $cert -HashAlgorithm SHA256
         $auth = Get-AuthenticodeSignature -LiteralPath $setup
-        if ($auth.Status -notin @('Valid','NotTrusted') -or
+        # WinVerifyTrust's untrusted-root result is mapped to UnknownError
+        # on this Windows image. Accept only that identified failure for
+        # our pinned *test* signer, not generic unknown or digest errors.
+        $untrustedRoot = ($auth.Status -eq 'UnknownError' -and
+            $auth.StatusMessage.TrimEnd('.') -eq 'A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider')
+        if (($auth.Status -notin @('Valid','NotTrusted') -and !$untrustedRoot) -or
             $auth.SignatureType -ne 'Authenticode' -or
             $auth.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
             throw "Test Authenticode integrity or expected signer failed: $($auth.Status) $($auth.StatusMessage)"
