@@ -18,7 +18,7 @@ const {spawnSync}=require('node:child_process');
 function runDriver(){
  const {values} = parseArgs({options:{
   electron:{type:'string'},source:{type:'string'},output:{type:'string'},
-  ref:{type:'string'},baseline:{type:'boolean'},quick:{type:'boolean'},'workspace-only':{type:'boolean'},
+  ref:{type:'string'},baseline:{type:'boolean'},quick:{type:'boolean'},'workspace-only':{type:'boolean'},'downloads-only':{type:'boolean'},
  }});
  if(!values.output)throw new Error('Required --output <directory>; optional --source <cloned app code directory>, --electron <binary>, --ref <commit>, --baseline, --quick');
  if(values.baseline&&values.quick)throw new Error('Choose one of --baseline or --quick.');
@@ -33,7 +33,7 @@ function runDriver(){
  const marker=crypto.randomBytes(24).toString('hex');
  const markerFile=path.join(profile,'.fixture-marker');
  fs.writeFileSync(markerFile,marker,{mode:0o600,flag:'wx'});
- const stage=values.baseline?'baseline':values['workspace-only']?'workspaces':values.quick?'quick':'all';
+ const stage=values.baseline?'baseline':values['workspace-only']?'workspaces':values['downloads-only']?'downloads':values.quick?'quick':'all';
  try{
   const p=spawnSync(electron,[
    '--headless','--disable-gpu',
@@ -69,7 +69,7 @@ assert(fs.existsSync(path.join(root,'preload.js')),'Point --source to app code, 
 const captureOn=process.env.DX_NATIVE_CAPTURE!=='0';
 const testFiles=[
  'preload.js','assets/page-theme.css','assets/page-theme.js','assets/text-size.css','assets/color-disclosure.js','assets/color-disclosure.css',
- 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/tab-rail.css','src/renderer/shell.js','assets/bookmark-tree.js',
+ 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/tab-rail.css','src/renderer/shell.js','assets/bookmark-tree.js','assets/download-rule-page.js',
  'src/renderer/ai-sidebar.js','assets/ai-artifacts.css','assets/ai-artifacts.js','src/renderer/pages/settings.html','src/renderer/pages/newtab.html','src/renderer/pages/welcome.html','src/renderer/pages/bookmarks.html','src/renderer/pages/downloads.html','src/renderer/pages/history.html'
  ];
 const fingerprint = () => Object.fromEntries(testFiles.map(f=>[f,fs.existsSync(path.join(root,f))?crypto.createHash('sha256').update(fs.readFileSync(path.join(root,f))).digest('hex'):null]));
@@ -153,6 +153,9 @@ function installIpc(){
  handle('dex:release-info',()=>({name:'Dexerion S1.0.0'}));
  handle('dex:settings',()=>({...cfg}));
  handle('dex:search-keywords',()=>[]);
+ handle('dex:download-rule',r=>r.downloadRule||null);
+ handle('dex:download-rule-choose',(r,ext)=>r.downloadRule={extension:ext,folder:'/fixture/Downloads/research-material-with-a-long-folder-name'});
+ handle('dex:download-rule-remove',r=>{r.downloadRule=null;return null;});
  handle('dex:settings-save',(r,patch)=>{
   if(patch.fontSize!==undefined&&!['small','medium','large'].includes(patch.fontSize))throw new Error('Unsupported fixture size');
   Object.assign(cfg,patch);
@@ -393,6 +396,25 @@ async function pinnedTabReading(){
 
 // Exercises the actual shell DOM, keyboard/pointer events and preload. The
 // fixture main above intentionally does not stand in for native session tests.
+async function downloadRoutingAcceptance(){
+ for(const [width,height] of [[900,620],[380,560]]){
+  const page=await newView('settings?section=downloads',{size:[width,height]});
+  await until(page,'#download-rule-ext:not(:disabled)');
+  await js(page,"document.querySelector('#download-rule').scrollIntoView({block:'center'});true");
+  await capture(page,'download-routing-empty-'+width);
+  await js(page,"document.querySelector('#download-rule-ext').value='pdf';document.querySelector('#download-rule-form').requestSubmit();true");
+  await waitFor(()=>js(page,"document.querySelector('#download-rule-status').textContent==='Download rule saved.'"),'Download rule did not display its saved result');
+  const geometry=await js(page,"({label:document.querySelector('#download-rule-current').textContent,scroll:document.documentElement.scrollWidth,width:document.documentElement.clientWidth,outer:innerWidth})");
+  assert(geometry.label.startsWith('.pdf →') && geometry.scroll<=geometry.outer,JSON.stringify(geometry));
+  await capture(page,'download-routing-saved-'+width);
+  await js(page,"document.querySelector('#download-rule-remove').focus();true");
+  await key(page,'Enter');
+  await waitFor(()=>js(page,"document.querySelector('#download-rule-current').textContent==='No file type rule set.' && document.activeElement.id==='download-rule-ext'"),'Removing the download rule must restore focus to the extension input');
+  logCase(page,'download-routing-'+width,{width,height});
+  close(page);
+ }
+ note('File type routing remains readable at 380px; saving and removing through the real renderer preserve feedback and keyboard focus.');
+}
 async function workspaceControls(){
  const rec=await newView('shell',{size:[900,600],reducedMotion:true});
  rec.state.workspaces=[{id:'main', name:'Main'},{id:'lab',name:'Field notes'}];
@@ -946,10 +968,11 @@ async function s101Chrome(){
   await app.whenReady();fs.mkdirSync(out,{recursive:true});
   installProtocol(session.defaultSession);installIpc();
   if(stage==='workspaces'){await pinnedTabReading();await workspaceControls();}
+  else if(stage==='downloads'){await downloadRoutingAcceptance();}
   else {
   if(stage!=='quick')await commonCaptures();
   await targeted();
-  if(!isBaseline){await addressAcceptance();await compactTimerReading();await pinnedTabReading();await workspaceControls();await s101Chrome();}
+  if(!isBaseline){await addressAcceptance();await compactTimerReading();await pinnedTabReading();await workspaceControls();await downloadRoutingAcceptance();await s101Chrome();}
   }
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');
