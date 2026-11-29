@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const pinnedTabs = require('../../code/src/main/pinned-tabs');
+const workspaceTabs = require('../../code/src/main/workspaces');
 
 // Keep the real window lifecycle, session snapshot, and persistence functions.
 // Stub Electron's two relevant events so the close-vs-render race is repeatable
@@ -31,15 +32,16 @@ function fixture() {
   let tabNo = 0;
   const context = vm.createContext({
     BrowserWindow:Window, windows, winSeq:0, S, BRAND:{name:'Dexerion'}, path, process, __dirname,
-    APP_ICON:null, pinnedTabs, sesFor(){}, getAccountMeta:()=>({}), pushState(){}, flushAccounts(){},
+    APP_ICON:null, pinnedTabs, workspaceTabs, nativeTheme:{shouldUseHighContrastColors:true}, sesFor(){}, getAccountMeta:()=>({}), pushState(){}, flushAccounts(){},
     GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(){}, setTimeout(){return 1;},
     snipState:new Map(),reportOverlayState:new Map(),siteOverlayState:new Map(),siteActiveHostByWin:new Map(),
     agentInstance:null,searchInstance:null,clearNet(){},clearSkillAsks(){},
     profile:{save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
-    newTab(winId,url,_background,opts){const st=windows.get(winId);const id=++tabNo;st.order.push(id);st.tabs.set(id,{url,title:'Loaded',pinned:opts.pinned});return id;},
+    newTab(winId,url,_background,opts){const st=windows.get(winId);const id=++tabNo;st.order.push(id);st.tabs.set(id,{url,title:'Loaded',pinned:opts.pinned,workspaceId:opts.workspaceId});return id;},
     activateTab(winId,id){windows.get(winId).active=id;},
   });
   vm.runInContext(between('  function newWindow(', '  function windowCount()')+
+    between('  function ensureWorkspaceTab(', '  function workspaceShell(')+
     between('  const CLOSE_GRACE_MS', '  // Hang fix: persistAll()'), context);
   return {open:saved=>windows.get(context.newWindow(null,'personal',saved)),persisted, persist:context.persistAll};
 }
@@ -59,6 +61,6 @@ test('after shell-ready, real tab state takes over and a closed tab does not rea
   assert.equal(st.active, st.order[1]);
   st.tabs.delete(st.order.shift());
   f.persist();
-  assert.deepEqual(f.persisted.at(-1)[0].tabs, [{url:'https://two.example/',title:'Loaded',groupId:null}]);
+  assert.deepEqual(f.persisted.at(-1)[0].tabs, [{url:'https://two.example/',title:'Loaded',groupId:null,workspaceId:'main'}]);
   assert.equal(f.persisted.at(-1)[0].activeIndex,0);
 });

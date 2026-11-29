@@ -9,6 +9,7 @@ const { SEARCH_ENGINES, writeJsonAtomic, readJson } = require('./profile');
 const { BRAND, releaseIdentity } = require('./branding');
 const { installSitePermissions } = require('./site-permissions');
 const pinnedTabs = require('./pinned-tabs');
+const workspaceTabs = require('./workspaces');
 const { pathToFileURL } = require('node:url');
 // ---------- B3: lazy main-process AI/module stack ----------
 // Boot only needs the browsing core. The AI/report/agent stack below is
@@ -612,6 +613,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // Vertical-tabs only: toolbar + bookmark bar, no horizontal strip.
     return TOOLBAR_H + (S.settings.showBookmarksBar ? BOOKMARKBAR_H : 0);
   }
+  function captionStyle(mode) {
+    return { height: TOOLBAR_H, color: 'rgba(0, 0, 0, 0)',
+      symbolColor: mode === 'light' ? '#111111' : '#f2f2f2' };
+  }
   function chromeH(st) {
     // Shell reports its real measured chrome height (tabstrip + toolbar +
     // bookmark bar + banners); fallback to estimates until it does.
@@ -868,11 +873,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const aid = (accountId && getAccountMeta(accountId)) ? accountId : (S.defaultAccountId || 'default');
     sesFor(aid); // ensure partition + extensions before tabs exist
     const mode = opts.mode || S.settings.theme || 'dark';
+    const inlineCaption = !opts.preview && ['win32', 'linux'].includes(process.platform)
+      && !process.argv.includes('--native-titlebar') && !nativeTheme.shouldUseHighContrastColors;
     const win = new BrowserWindow({
       width: opts.width || 1280, height: opts.height || 860,
       ...(Number.isFinite(opts.x) ? { x: Math.round(opts.x) } : {}),
       ...(Number.isFinite(opts.y) ? { y: Math.round(opts.y) } : {}),
       title: BRAND.name,
+      ...(inlineCaption ? { titleBarStyle: 'hidden', titleBarOverlay: captionStyle(mode) } : {}),
       autoHideMenuBar: true,
       icon: APP_ICON,
       backgroundColor: mode === 'light' ? '#f6f6f4' : '#0a0a0c',
@@ -899,6 +907,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       })(),
     );
     const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, searchOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, searchPageHidden: false, chromeMenuOpen: false, chromeMenuReturnTab: null };
+    const workspaceRestore = workspaceTabs.readWorkspaces(saved);
+    state.workspaces = workspaceRestore.workspaces;
+    state.activeWorkspace = workspaceRestore.activeWorkspace;
+    state.inlineCaption = inlineCaption;
     // The native window can be closed before its shell finishes and creates
     // the saved tabs. Keep that session row until the view has been rebuilt.
     const savedTabs = saved && Array.isArray(saved.tabs) && saved.tabs.length ? saved.tabs : null;
@@ -907,14 +919,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       tabs: savedTabs,
       activeIndex: Number.isInteger(saved.activeIndex) ? saved.activeIndex : savedTabs.length - 1,
       groups: Array.isArray(saved.groups) ? saved.groups : [],
+      workspaces: saved.workspaces, activeWorkspace: saved.activeWorkspace,
     };
     windows.set(id, state);
     win.on('resize', () => layoutSoon(id));
     // A fullscreen transition resizes the window: re-layout so the tab view
     // tracks the new content area. Also heals the reverse case — the OS window
     // left fullscreen on its own while the html-fullscreen flag was still set.
-    win.on('enter-full-screen', () => layoutSoon(id));
-    win.on('leave-full-screen', () => layoutSoon(id));
+    function onWindowFullscreen(fullscreen) {
+      if (inlineCaption && !win.webContents.isDestroyed()) win.webContents.send('dex:window-fullscreen', fullscreen);
+      layoutSoon(id);
+    }
+    win.on('enter-full-screen', () => onWindowFullscreen(true));
+    win.on('leave-full-screen', () => onWindowFullscreen(false));
     win.on('focus', () => {
       lastAudioWin = id;
       markInteraction();
@@ -999,7 +1016,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // Build metadata in one pass. Background pages get a view only when
       // requested; preview windows remain eager for their screenshots.
       const restored = list.map((url, i) => newTab(id, url, true, {
-        lazy: !opts.preview && i !== activeIndex, restoring: true, title: savedTabs?.[i]?.title,
+        lazy: !opts.preview, restoring: true, title: savedTabs?.[i]?.title,
+        workspaceId: savedTabs ? (savedTabs[i]?.workspaceId || workspaceTabs.DEFAULT_ID) : state.activeWorkspace,
         pinned: savedTabs?.[i]?.pinned === true,
       }));
       state.order = pinnedTabs.pinPrefix(state.order, state.tabs);
@@ -1022,7 +1040,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         });
         sweepGroups(state);
       }
-      if (restored[activeIndex]) activateTab(id, restored[activeIndex]);
+      for (const [workspace, index] of workspaceRestore.selection) {
+        const tabId = restored[index];
+        if (workspaceTabs.belongs(state, state.tabs.get(tabId), workspace)) state.workspaces.get(workspace).lastTab = tabId;
+      }
+      ensureWorkspaceTab(state, restored[activeIndex]);
       state.pendingRestore = null;
       // Ready for work — callers may add tabs of their own now. The daily
       // welcome rides this hook: tabs only exist after the shell loads, so
@@ -1410,7 +1432,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const lazy = Boolean(opts.lazy);
     const view = lazy ? null : createTabView(winId, tabId);
     const title = typeof opts.title === 'string' && opts.title ? opts.title : (lazy ? target : 'New Tab');
-    st.tabs.set(tabId, { id: tabId, view, url: target, title, loading: !lazy, groupId: null, pinned: opts.pinned === true, lazy, pendingUrl: lazy ? target : null, sleeping: false, lastActive: Date.now() });
+    const workspaceId = st.workspaces.has(opts.workspaceId) ? opts.workspaceId : (opts.restoring && opts.workspaceId ? workspaceTabs.DEFAULT_ID : st.activeWorkspace);
+    st.tabs.set(tabId, { id: tabId, workspaceId, view, url: target, title, loading: !lazy, groupId: null, pinned: opts.pinned === true, lazy, pendingUrl: lazy ? target : null, sleeping: false, lastActive: Date.now() });
     st.order.push(tabId);
     if (view) {
       if (background) {
@@ -1429,7 +1452,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
 
   function activateTab(winId, tabId) {
-    const st = windows.get(winId); if (!st || !st.tabs.has(tabId)) return;
+    const st = windows.get(winId); if (!st || !workspaceTabs.belongs(st, st.tabs.get(tabId))) return;
     // Switching away from the video-fullscreen tab drops fullscreen first (like
     // Chrome): the outgoing tab's element exits and the window/chrome restore
     // before the next tab takes the view slot.
@@ -1463,6 +1486,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
     }
     st.active = tabId;
+    st.workspaces.get(st.activeWorkspace).lastTab = tabId;
     // First activation of a lazily restored tab actually loads it.
     if (cur && cur.lazy) {
       cur.lazy = false;
@@ -1723,9 +1747,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     st.tabs.delete(tabId);
     st.order = st.order.filter(x => x !== tabId);
     sweepGroups(st); // drop groups left with no members
-    if (st.active === tabId) st.active = st.order[st.order.length - 1] || null;
-    if (st.active) activateTab(winId, st.active);
-    if (st.order.length === 0) newTab(winId, 'dexerion://newtab', false);
+    if (st.active === tabId) ensureWorkspaceTab(st, workspaceTabs.visibleIds(st).at(-1));
     else pushState(winId);
     persistSoon();
   }
@@ -3024,7 +3046,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     if (!st) st = focusedState();
     if (!st) return;
-    const existing = st.order.find(tabId => isDownloadsTab(st.tabs.get(tabId)));
+    const existing = workspaceTabs.visibleIds(st).find(tabId => isDownloadsTab(st.tabs.get(tabId)));
     if (existing) activateTab(st.id, existing);
     else newTab(st.id, 'dexerion://downloads', false);
     try { st.win.focus(); } catch {}
@@ -3398,20 +3420,23 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!st) return null;
     const A = accData(st.accountId);
     const active = st.active;
+    const visibleIds = workspaceTabs.visibleIds(st);
+    const visibleGroups = new Set(visibleIds.map(id => st.tabs.get(id)?.groupId));
     return {
-      winId, active,
+      winId, active, activeWorkspace: st.activeWorkspace,
+      workspaces: [...st.workspaces.values()].map(({ id, name }) => ({ id, name })),
       memNotice: st.memNotice ? { ...st.memNotice } : null,
       account: accountPublic(st.accountId),
       accounts: listAccounts().map(a => accountPublic(a.id)),
       defaultAccountId: S.defaultAccountId || 'default',
-      tabs: st.order.map(id => {
+      tabs: visibleIds.map(id => {
         const t = st.tabs.get(id);
         const wc = t.view && t.view.webContents;
         let canBack = false, canForward = false;
         try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
         return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping) };
       }),
-      groups: [...st.groups.values()],
+      groups: [...st.groups.values()].filter(g => visibleGroups.has(g.id)),
       bookmarks: A.bookmarks,
       bookmarksBar: S.settings.showBookmarksBar,
       ui: {
@@ -3454,6 +3479,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const theme = S.settings.theme || 'dark';
     const accent = S.settings.accent || '#1f6f6b';
     for (const st of windows.values()) {
+      if (st.inlineCaption) {
+        try { st.win.setTitleBarOverlay(captionStyle(theme)); } catch {}
+      }
       for (const t of st.tabs.values()) {
         if (!t || !t.view) continue;
         try { t.view.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
@@ -3486,7 +3514,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return {
       accountId: st.accountId,
       activeIndex: Math.max(0, keep.indexOf(st.active)),
-      tabs: keep.map(id => { const t = st.tabs.get(id); return { url: t.url, title: t.title, groupId: t.groupId || null, ...(t.pinned ? { pinned: true } : {}) }; }),
+      activeWorkspace: st.activeWorkspace,
+      workspaces: [...st.workspaces.values()].map(({ id, name, lastTab }) => ({ id, name, activeIndex: keep.indexOf(lastTab) })),
+      tabs: keep.map(id => { const t = st.tabs.get(id); return { url: t.url, title: t.title, groupId: t.groupId || null, workspaceId: t.workspaceId, ...(t.pinned ? { pinned: true } : {}) }; }),
       groups: [...st.groups.values()],
     };
   }
@@ -3546,7 +3576,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (win && typeof opts.onFirstReady === 'function') opts.onFirstReady(win);
     };
     const wins = S.settings.restoreSession ? S.tabs.windows : [];
-    const valid = (wins || []).filter(w => Array.isArray(w?.tabs) && w.tabs.length);
+    const valid = (wins || []).filter(w => Array.isArray(w?.tabs) && (w.tabs.length || w.workspaces?.length > 1));
     if (!valid.length) {
       newWindow(undefined, S.defaultAccountId || 'default', null, { onReady: welcome });
       return;
@@ -3922,12 +3952,98 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       : kind === 'report' ? reportOverlayState.get(st.id) : null;
     return !!(rec && rec.fullscreen);
   });
-  ipcMain.handle('dex:close-tab', (e, tabId) => { const { st } = needChrome(e); closeTab(st.id, tabId || st.active); });
-  ipcMain.handle('dex:activate-tab', (e, tabId) => { const { st } = needChrome(e); activateTab(st.id, tabId); });
+  function ensureWorkspaceTab(st, preferred) {
+    const next = workspaceTabs.pickTab(st, st.activeWorkspace, preferred);
+    if (next) activateTab(st.id, next);
+    else newTab(st.id, 'dexerion://newtab', false);
+  }
+  function workspaceShell(e) {
+    const { st, shell: isShell } = needChrome(e);
+    if (!isShell || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || st.preview) throw new Error('denied');
+    return st;
+  }
+  function selectWorkspace(st, id, preferred) {
+    if (!st.workspaces.has(id)) return false;
+    if (st.activeWorkspace === id && !preferred) return true;
+    if (st.inspector?.open && !workspaceTabs.belongs(st, st.tabs.get(st.inspector.tabId), id)) closeInspector(st.id);
+    st.activeWorkspace = id;
+    ensureWorkspaceTab(st, preferred);
+    persistSoon();
+    return true;
+  }
+  function moveToWorkspace(st, id, workspace) {
+    const tab = st.tabs.get(id);
+    if (windows.get(st.id) !== st || !workspaceTabs.belongs(st, tab) || tab.pinned ||
+        !st.workspaces.has(workspace) || workspace === st.activeWorkspace) return false;
+    tab.workspaceId = workspace;
+    tab.groupId = null;
+    st.order = st.order.filter(other => other !== id);
+    st.order.push(id);
+    sweepGroups(st);
+    if (st.inspector?.open && st.inspector.tabId === id) closeInspector(st.id);
+    if (st.active === id) ensureWorkspaceTab(st);
+    else pushState(st.id);
+    persistSoon();
+    return true;
+  }
+  ipcMain.handle('dex:workspace-create', (e, input) => {
+    const st = workspaceShell(e);
+    const result = workspaceTabs.workspaceName(st.workspaces, input);
+    if (result.error) return result;
+    if (st.workspaces.size >= workspaceTabs.MAX_WORKSPACES) return { error: 'This window has reached its workspace limit.' };
+    const id = crypto.randomUUID();
+    st.workspaces.set(id, { id, name: result.name, lastTab: null });
+    selectWorkspace(st, id);
+    return { id };
+  });
+  ipcMain.handle('dex:workspace-switch', (e, id) => selectWorkspace(workspaceShell(e), id));
+  ipcMain.handle('dex:workspace-rename', (e, id, name) => {
+    const st = workspaceShell(e);
+    const result = workspaceTabs.renameWorkspace(st, id, name);
+    if (!result.error) { pushState(st.id); persistSoon(); }
+    return result;
+  });
+  ipcMain.handle('dex:workspace-remove', (e, id) => {
+    const st = workspaceShell(e);
+    if (!workspaceTabs.rehomeWorkspace(st, id)) return { error: 'That workspace cannot be removed.' };
+    if (st.activeWorkspace === id) {
+      st.activeWorkspace = workspaceTabs.DEFAULT_ID;
+      if (workspaceTabs.belongs(st, st.tabs.get(st.active))) {
+        st.workspaces.get(workspaceTabs.DEFAULT_ID).lastTab = st.active;
+        pushState(st.id);
+      } else ensureWorkspaceTab(st);
+    } else pushState(st.id);
+    persistSoon();
+    return { ok: true };
+  });
+  ipcMain.handle('dex:close-tab', (e, tabId) => {
+    const { st } = needChrome(e);
+    const id = tabId || st.active;
+    if (workspaceTabs.belongs(st, st.tabs.get(id))) closeTab(st.id, id);
+  });
+  ipcMain.handle('dex:workspace-finder-tabs', e => {
+    const st = workspaceShell(e);
+    return {
+      tabs: st.order.map(id => {
+        const t = st.tabs.get(id);
+        return { id, url: t.url, title: t.title, groupId: t.groupId, workspaceId: t.workspaceId, sleeping: Boolean(t.sleeping),
+          workspaceName: t.pinned ? '' : st.workspaces.get(t.workspaceId)?.name || '' };
+      }),
+      groups: [...st.groups.values()].map(({ id, name }) => ({ id, name })),
+    };
+  });
+  ipcMain.handle('dex:activate-tab', (e, tabId) => {
+    const { st } = needChrome(e);
+    const tab = st.tabs.get(tabId);
+    if (!tab) return;
+    if (workspaceTabs.belongs(st, tab)) return activateTab(st.id, tabId);
+    workspaceShell(e);
+    return selectWorkspace(st, tab.workspaceId, tabId);
+  });
   ipcMain.handle('dex:reorder-tab', (e, tabId, toIndex) => {
     const { st } = needChrome(e);
     if (!st.tabs.has(tabId) || !Number.isInteger(toIndex)) return false;
-    const others = st.order.filter(id => id !== tabId);
+    const others = workspaceTabs.visibleIds(st).filter(id => id !== tabId);
     return moveTab(st, tabId, others[Math.max(0, toIndex)] || null, 'before');
   });
   ipcMain.handle('dex:tab-menu', (e, id) => {
@@ -3935,18 +4051,24 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (e.sender !== st.win.webContents || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || st.preview)
       throw new Error('denied');
     const tab = st.tabs.get(id);
-    if (!tab) return false;
+    if (!workspaceTabs.belongs(st, tab)) return false;
+    const others = () => pinnedTabs.closeOtherIds(st, id).filter(other => workspaceTabs.belongs(st, st.tabs.get(other)));
+    const destinations = tab.pinned ? [] : [...st.workspaces.values()].filter(w => w.id !== st.activeWorkspace);
     Menu.buildFromTemplate([
+      ...(destinations.length ? [{ label: 'Move to workspace', submenu: destinations.map(w => ({
+        label: w.name.replaceAll('&', '&&'), click: () => moveToWorkspace(st, id, w.id),
+      })) }] : []),
       { label: tab.pinned ? 'Unpin tab' : 'Pin tab', click: () => {
-        if (windows.get(st.id) !== st || !pinnedTabs.setPinned(st, id, !tab.pinned)) return;
+        if (windows.get(st.id) !== st || !workspaceTabs.belongs(st, st.tabs.get(id)) || !pinnedTabs.setPinned(st, id, !tab.pinned)) return;
+        if (!tab.pinned) tab.workspaceId = st.activeWorkspace;
         sweepGroups(st);
         pushState(st.id);
         persistSoon();
       } },
       { type: 'separator' },
-      { label: 'Close other tabs', enabled: pinnedTabs.closeOtherIds(st, id).length > 0, click: () => {
-        if (windows.get(st.id) !== st || !st.tabs.has(id)) return;
-        for (const other of pinnedTabs.closeOtherIds(st, id)) closeTab(st.id, other);
+      { label: 'Close other tabs', enabled: others().length > 0, click: () => {
+        if (windows.get(st.id) !== st || !workspaceTabs.belongs(st, st.tabs.get(id))) return;
+        for (const other of others()) closeTab(st.id, other);
       } },
     ]).popup({ window: st.win });
     return true;
@@ -3987,12 +4109,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function moveTab(st, id, targetId, side) {
     const order = st.order;
     const from = order.indexOf(id);
-    if (from < 0) return false;
+    if (from < 0 || !workspaceTabs.belongs(st, st.tabs.get(id))) return false;
     if (targetId === id) return true;
     let idx = order.length;
     if (targetId) {
       const ti = order.indexOf(targetId);
-      if (ti < 0) return false;
+      if (ti < 0 || !workspaceTabs.belongs(st, st.tabs.get(targetId))) return false;
       idx = ti + (side === 'after' ? 1 : 0);
     }
     order.splice(from, 1);
@@ -4032,7 +4154,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function groupPair(st, tabId, targetTabId) {
     if (!tabId || !targetTabId || tabId === targetTabId) return false;
     const a = st.tabs.get(tabId), b = st.tabs.get(targetTabId);
-    if (!a || !b || a.pinned || b.pinned) return false;
+    if (!workspaceTabs.belongs(st, a) || !workspaceTabs.belongs(st, b) || a.pinned || b.pinned) return false;
     if (a.groupId && a.groupId === b.groupId) return true;
     let gid = b.groupId && st.groups.has(b.groupId) ? b.groupId : null;
     if (!gid) {
@@ -4055,7 +4177,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:group-add', (e, tabId, groupId) => {
     const { st } = needChrome(e);
     const t = st.tabs.get(tabId);
-    if (!t || t.pinned || !groupId || !st.groups.has(groupId)) return false;
+    if (!workspaceTabs.belongs(st, t) || t.pinned || !groupId || !st.groups.has(groupId) ||
+        !workspaceTabs.visibleIds(st).some(id => st.tabs.get(id)?.groupId === groupId)) return false;
     t.groupId = groupId;
     settleInGroup(st, tabId, groupId);
     sweepGroups(st);
@@ -4066,7 +4189,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:tab-ungroup', (e, tabId) => {
     const { st } = needChrome(e);
     const t = st.tabs.get(tabId || st.active);
-    if (!t || !t.groupId) return false;
+    if (!workspaceTabs.belongs(st, t) || !t.groupId) return false;
     t.groupId = null;
     sweepGroups(st);
     pushState(st.id);
@@ -4084,7 +4207,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:group-set', (e, groupId, patch = {}) => {
     const { st } = needChrome(e);
     const g = st.groups.get(groupId);
-    if (!g) return false;
+    if (!g || !workspaceTabs.visibleIds(st).some(id => st.tabs.get(id)?.groupId === groupId)) return false;
     if (typeof patch.name === 'string') g.name = patch.name.slice(0, 40);
     if (typeof patch.color === 'string' && GROUP_COLORS.includes(patch.color)) g.color = patch.color;
     pushState(st.id);
@@ -4093,8 +4216,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:group-close', (e, groupId) => {
     const { st } = needChrome(e);
-    if (!st.groups.has(groupId)) return false;
-    for (const id of [...st.order]) {
+    const visible = workspaceTabs.visibleIds(st);
+    if (!st.groups.has(groupId) || !visible.some(id => st.tabs.get(id)?.groupId === groupId)) return false;
+    for (const id of visible) {
       const t = st.tabs.get(id);
       if (t && !t.pinned && t.groupId === groupId) closeTab(st.id, id);
     }
