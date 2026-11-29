@@ -3043,7 +3043,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         return { ok: false, error: rec.error };
       }
     }
-    S.downloads.splice(index, 1);
+    // A new transfer can arrive (unshift) while the OS moves the selected
+    // file into Trash. Resolve the original ID again before changing the list.
+    const current = S.downloads.findIndex(download => download.id === id);
+    if (current >= 0) S.downloads.splice(current, 1);
     downloadItems.delete(id);
     pendingDownloadDeletes.delete(id);
     profile.saveSoon();

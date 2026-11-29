@@ -47,7 +47,7 @@ jobs:
           npm test
           npm run test:text-size
           npm run test:polish
-          node --test scripts/test-saved-sessions.cjs scripts/test-recently-closed.cjs scripts/test-reading-queue.cjs scripts/test-task-references.cjs
+          node --test scripts/test-saved-sessions.cjs scripts/test-recently-closed.cjs scripts/test-reading-queue.cjs scripts/test-task-references.cjs scripts/test-download-delete-order.cjs
       - name: Install Linux virtual desktop
         if: runner.os == 'Linux'
         run: |
