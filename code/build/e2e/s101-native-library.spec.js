@@ -158,11 +158,11 @@ test('explicit Library recovery, session restore and task links stay inside thei
     const detail=(await page('sessions','dex:sessions-detail',saved.id)).session;
     expect(detail.tabs.map(t=>t.url)).toEqual([coast,archive]);
     expect((await page('sessions','dex:sessions-rename',saved.id,'Reviewed window')).ok).toBe(true);
-    const nWins=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length);
+    const originalWindows=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().map(w=>w.id));
     const countsBefore=hits.filter(p=>p==='/archive').length;
-    const existingTabs=(await state()).tabs.length;
+    const existing=await state();
     expect((await page('sessions','dex:sessions-restore',saved.id)).ok).toBe(true);
-    await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length)).toBe(nWins+1);
+    await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length)).toBe(originalWindows.length+1);
     // A saved internal management page uses the first eligible link as active.
     // Wait for the new window's initial independent state before checking lazy.
     await expect.poll(()=>app.evaluate(async({BrowserWindow},url)=>{
@@ -171,7 +171,24 @@ test('explicit Library recovery, session restore and task links stay inside thei
       return child?.contentView.children.some(v=>v.getVisible()&&v.webContents?.getURL()===url)??false;
     },coast)).toBe(true);
     expect(hits.filter(p=>p==='/archive').length).toBe(countsBefore);
-    expect((await state()).tabs).toHaveLength(existingTabs);
+    const restoredId=await app.evaluate(({BrowserWindow},ids)=>
+      BrowserWindow.getAllWindows().find(w=>!ids.includes(w.id)&&w.webContents.getURL().endsWith('/shell.html'))?.id,originalWindows);
+    expect(restoredId).toBeTruthy();
+    const restoredState = () => app.evaluate(({BrowserWindow},id)=>
+      BrowserWindow.fromId(id).webContents.executeJavaScript("window.dexerion.invoke('dex:get-state')"),restoredId);
+    const deferred=(await restoredState()).tabs.find(t=>t.url===archive);
+    expect(deferred).toBeDefined();
+    await app.evaluate(({BrowserWindow},{wid,tab})=>BrowserWindow.fromId(wid).webContents.executeJavaScript(
+      "window.dexerion.invoke('dex:activate-tab',"+JSON.stringify(tab)+")"),{wid:restoredId,tab:deferred.id});
+    await expect.poll(async()=>{
+      const updated=await restoredState();
+      const active=updated.tabs.find(t=>t.id===updated.active);
+      return [active?.id,active?.url,active?.loading];
+    }).toEqual([deferred.id,archive,false]);
+    expect(hits.filter(p=>p==='/archive').length).toBe(countsBefore+1);
+    const still=await state();
+    expect(still.active).toBe(existing.active);
+    expect(still.tabs.map(t=>t.id)).toEqual(existing.tabs.map(t=>t.id));
 
     await shell('dex:close-tab',a);
     await shell('dex:close-tab',b);

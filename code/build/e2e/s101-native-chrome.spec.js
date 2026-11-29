@@ -174,6 +174,9 @@ for (const scale of [1.25,1.5]) {
       const image=await app.evaluate(async({webContents})=>{
         const wc=webContents.getAllWebContents().find(w=>
           w.getURL().startsWith('dexerion://settings?section=appearance'));
+        // The older Windows compositor frame can outlive the assertion of
+        // DOM focus. Wait until layout is painted before collecting evidence.
+        await wc.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
         return (await wc.capturePage()).toDataURL();
       });
       await fs.writeFile(testInfo.outputPath('settings-native-'+scale+'.png'),Buffer.from(image.split(',')[1],'base64'));
