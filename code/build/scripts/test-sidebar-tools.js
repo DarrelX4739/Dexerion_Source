@@ -1,9 +1,12 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { catalog, preferences, calculate, convert, textCounts } = require('../../code/src/renderer/sidebar-tools');
+const { catalog, preferences, readPreferences, calculate, convert, textCounts } = require('../../code/src/renderer/sidebar-tools');
 
-test('tools default off and only valid built-in placements persist', () => {
+test('Tasks and Focus timer default to inline without overriding saved settings', () => {
+  assert.deepEqual(readPreferences(null), {timer:'inline', tasks:'inline'});
+  assert.deepEqual(readPreferences('{}'), {});
+  assert.deepEqual(readPreferences('{"timer":"popup","notes":"inline"}'), {timer:'popup',notes:'inline'});
   assert.deepEqual(preferences(), {});
   assert.deepEqual(preferences({ timer: 'inline', tasks: 'off', dice: 'popup', notes: 'popup', text: 'wrong' }), {
     timer: 'inline', notes: 'popup',

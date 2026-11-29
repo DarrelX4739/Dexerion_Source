@@ -25,6 +25,11 @@
     for (const { id } of catalog) if (['inline', 'popup'].includes(input?.[id])) prefs[id] = input[id];
     return prefs;
   }
+  function readPreferences(raw) {
+    // Restore the original sidebar tools on an uncustomized profile. Any
+    // saved placement, including a missing key (Off), remains the user's.
+    return raw === null ? {timer:'inline', tasks:'inline'} : preferences(JSON.parse(raw));
+  }
   function calculate(a, b, operation) {
     if (![a, b].every(Number.isFinite)) return null;
     if (operation === '/' && b === 0) return null;
@@ -336,7 +341,7 @@
       } catch { return false; }
     }
     function read() {
-      try { prefs = preferences(JSON.parse(win.localStorage.getItem(storeKey) || '{}')); } catch { prefs ||= {}; }
+      try { prefs = readPreferences(win.localStorage.getItem(storeKey)); } catch { prefs ||= readPreferences(null); }
       render();
     }
     closeButton.onclick = () => dismiss();
@@ -355,7 +360,7 @@
     return Object.freeze({ read: () => ({ ...prefs }), apply: save });
   }
 
-  const api = { catalog, preferences, calculate, convert, textCounts, mount };
+  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DexSidebarTools = api;
 })(globalThis);

@@ -4,26 +4,35 @@ const { launchDexerion } = require('./app');
 const { sidebarSettings } = require('./sidebar-settings');
 const fs = require('node:fs');
 
-test('sidebar tools are opt-in, work in both placements and persist', async () => {
+test('Tasks and Focus timer are in the sidebar by default and tools persist', async () => {
   const run = await launchDexerion({ attempts: 1 });
   const { win } = run;
   const errors = [];
   win.on('pageerror', error => errors.push(error.message));
-  const dock = win.locator('#sidebar-tool-dock');
   const settings = sidebarSettings(run);
   try {
-    await expect(dock).toBeHidden();
-    await expect(win.locator('#sidebar-tool-inline')).toBeHidden();
-    await expect(win.locator('#rail-timer')).toBeHidden();
-    await expect(win.locator('#rail-tasks')).toBeHidden();
     await settings.open();
-    expect(await settings.get('Focus timer placement')).toBe('off');
-    await settings.set('Focus timer placement', 'inline');
+    expect(await settings.get('Focus timer placement')).toBe('inline');
+    expect(await settings.get('Tasks placement')).toBe('inline');
+    expect(await settings.get('Quick notes placement')).toBe('off');
     await settings.set('Quick notes placement', 'inline');
     await settings.set('Calculator placement', 'popup');
     await settings.set('Sidebar mode', 'expanded');
     await settings.close();
     await expect(win.locator('#rail-timer')).toBeVisible();
+    await expect(win.locator('#rail-tasks')).toBeVisible();
+    await expect(win.locator('#rt-time')).toHaveText(/\d{2}:\d{2}/);
+    await expect(win.getByRole('button', {name:'Add task'}).first()).toBeVisible();
+    await win.locator('#rt-sound').selectOption('off');
+    await win.locator('#rt-toggle').click();
+    await expect(win.locator('#rt-phase')).toHaveText('Work');
+    await win.locator('#rt-reset').click();
+    await expect(win.locator('#rt-phase')).toHaveText('Ready');
+    await win.locator('#tk-add-toggle').click();
+    await win.locator('#tk-title').fill('Sidebar fixture task');
+    await win.locator('#tk-date').fill('2035-01-17');
+    await win.locator('#tk-add').click();
+    await expect(win.locator('#tk-list').getByText('Sidebar fixture task',{exact:true})).toBeVisible();
     await win.getByLabel('Local notes').fill('A persistent local note');
     await win.getByRole('button', { name: 'Save note' }).click();
     await expect(win.getByLabel('Notes status')).toHaveText('Note saved.');
@@ -70,8 +79,11 @@ test('sidebar tools are opt-in, work in both placements and persist', async () =
     }
     await expect(calculator).toBeVisible();
     await settings.open();
+    await settings.set('Focus timer placement', 'off');
     await settings.set('Sidebar mode', 'compact');
     await settings.close();
+    await expect(win.getByRole('button', {name:'Open Focus timer',exact:true})).toHaveCount(0);
+    await expect(win.getByRole('button', {name:'Open Tasks',exact:true})).toBeVisible();
     const notesIcon = win.getByRole('button', { name: 'Open Quick notes' });
     await expect(notesIcon).toBeVisible();
     await notesIcon.click();

@@ -19,7 +19,8 @@ test('tab sidebar pins, saves settings, and cancels hover and collapse reliably'
     await settings.open();
     await settings.set('Sidebar mode', 'compact');
     await settings.set('Expanded width (px)', 240);
-    await expect(win.locator('#sidebar-tool-dock')).toBeHidden();
+    await expect(win.locator('#sidebar-tool-dock')).toBeVisible();
+    await expect(win.getByRole('button', {name:'Open Tasks',exact:true})).toBeVisible();
     await expect(win.locator('#rail-tasks')).toBeHidden();
     await settings.close();
     await expect(rail).toHaveClass(/rail-collapsed/);
