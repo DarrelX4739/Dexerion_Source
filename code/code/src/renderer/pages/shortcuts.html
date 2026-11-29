@@ -13,14 +13,23 @@
 .sc-controls label{display:block;margin-bottom:6px;font-size:.94em;font-weight:600}
 .sc-controls .dx-search{margin:0}
 .sc-controls input,.sc-controls select{width:100%;height:36px;font-size:1em}
-.sc-controls input{padding-block:5px}
+.sc-controls input{padding-block:5px;padding-inline-end:42px}
+.sc-controls input::-webkit-search-cancel-button{display:none}
+.sc-search-clear{position:absolute;inset-inline-end:3px;top:50%;transform:translateY(-50%);display:grid;place-items:center;
+ width:30px;height:30px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--pfg-2);cursor:pointer}
+.sc-search-clear[hidden]{display:none}
+.sc-search-clear:hover{background:var(--phover);color:var(--pfg)}
+.sc-search-clear svg{position:static;pointer-events:none;color:inherit;transform:none}
 .sc-controls input::placeholder{color:var(--pfg-2)}
+.shortcuts-page :is(a,button,input,select):focus-visible{outline:2px solid var(--pfg);outline-offset:2px;box-shadow:none}
 .sc-controls svg{color:var(--pfg-2)}
 .sc-controls select{padding:4px 30px 4px 8px;min-inline-size:12em}
 .sc-layout{display:grid;grid-template-columns:170px minmax(0,1fr);gap:24px}
 .sc-nav{border-right:1px solid var(--pborder);padding-right:12px}
 .sc-nav a,.sc-name{color:var(--pfg);text-decoration:none}
-.sc-nav a{display:block;padding:7px 8px;border-radius:var(--r-xs);color:var(--pfg-2)}
+.sc-nav a{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:7px 8px;border-radius:var(--r-xs);color:var(--pfg-2)}
+.sc-nav a[hidden]{display:none}
+.sc-nav .sc-group-count{color:var(--pfg-2);font-size:.88em;font-variant-numeric:tabular-nums}
 .sc-nav a:hover,.sc-row button:hover{background:var(--phover);color:var(--pfg)}
 .sc-nav a[aria-current]{color:var(--pfg);box-shadow:inset 2px 0 var(--accent)}
 .sc-name:hover{text-decoration:underline;text-underline-offset:3px}
@@ -60,6 +69,7 @@
   .sc-row button{grid-column:3}
 }
 @media(forced-colors:active){
+  .shortcuts-page :is(a,button,input,select):focus-visible{outline-color:Highlight}
   .sc-controls select{appearance:auto;background-image:none;padding-right:8px}
   .sc-nav a[aria-current],.sc-row:target .sc-name{text-decoration:underline}
   .sc-chord kbd{border-color:ButtonText}
@@ -78,7 +88,8 @@
       <label for="sc-query">Find a shortcut</label>
       <div class="dx-search">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20 3.5 3.5"/></svg>
-        <input type="search" id="sc-query" placeholder="Try “reopen tab” or “Ctrl Shift T”" autocomplete="off" spellcheck="false">
+        <input type="search" id="sc-query" placeholder="Try “reopen tab” or “Ctrl Shift T”" maxlength="120" autocomplete="off" spellcheck="false">
+        <button class="sc-search-clear" id="sc-clear" type="button" aria-label="Clear shortcut search" hidden><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
     </div>
     <div>
@@ -143,6 +154,7 @@
   const content=document.getElementById('sc-content');
   const q=document.getElementById('sc-query');
   const platform=document.getElementById('sc-platform');
+  const clear=document.getElementById('sc-clear');
   const results=document.getElementById('sc-results');
   const empty=document.getElementById('sc-empty');
   const feedback=document.getElementById('sc-feedback');
@@ -167,6 +179,10 @@
     const heading=el('h2','',label);
     const list=el('ul');
     const jump=el('a','',label);
+    const jumpCount=el('span','sc-group-count');
+    jumpCount.hidden=true;
+    jumpCount.setAttribute('aria-hidden','true');
+    jump.append(jumpCount);
     section.id=id;
     section.tabIndex=-1;
     heading.id='sc-heading-'+id;
@@ -176,7 +192,7 @@
     section.append(heading,list);
     nav.append(jump);
     content.append(section);
-    nodes.set(id,{focus:heading,section,jump});
+    nodes.set(id,{focus:heading,section,jump,jumpCount,label});
     for(const [key,title,chord,aliases,options={}] of commands){
       const row=el('li','sc-row');
       const label=el('div','sc-label');
@@ -266,38 +282,67 @@
   }
   const words=s=>s.toLowerCase().replaceAll('⌘',' command ').replaceAll('⇧',' shift ').match(/[\p{L}\p{N}]+/gu)||[];
   const aliasesForKeys=keys=>keys.flatMap(key=>{
-    if(key==='Ctrl')return ['ctrl','control'];
-    if(key==='Command')return ['command','cmd'];
+    if(key==='Ctrl')return ['ctrl','control','mod'];
+    if(key==='Command')return ['command','cmd','mod'];
     if(key==='Alt')return ['alt'];
     if(key==='1–8')return ['1','2','3','4','5','6','7','8'];
     return [key.toLowerCase()];
   });
+  const modifier=/^(?:ctrl|control|command|cmd|mod|shift|alt)$/;
+  const keyTerm=/^(?:ctrl|control|command|cmd|mod|shift|alt|tab|[a-z0-9]|f[0-9]{1,2})$/;
+  const isModifier=key=>modifier.test(key.toLowerCase());
+  function matchesChord(terms,chord){
+    const keys=keysFor(chord);
+    const pressed=terms.filter(term=>modifier.test(term));
+    const nonMods=terms.filter(term=>!modifier.test(term));
+    const available=aliasesForKeys(keys);
+    if(!terms.every(term=>available.includes(term)))return false;
+    // A modifier-only query is intentionally partial. Once a physical key
+    // is present, don't display chords that require additional modifiers.
+    if(!nonMods.length)return true;
+    if(nonMods.length!==1)return false;
+    return keys.filter(isModifier).every(key=>pressed.some(term=>aliasesForKeys([key]).includes(term)));
+  }
   function filter(){
     copyRevision++;
     manual.hidden=true;
     say('');
+    clear.hidden=!q.value;
     const terms=words(q.value);
-    const keySearch=terms.some(term=>/^(?:ctrl|control|command|cmd|shift|alt)$/.test(term))
-      && terms.every(term=>/^(?:ctrl|control|command|cmd|shift|alt|tab|[a-z0-9]|f[0-9]{1,2})$/.test(term));
+    const keySearch=terms.some(term=>modifier.test(term))&&terms.every(term=>keyTerm.test(term));
     let matchCount=0;
+    const grouped=new Map();
     for(const node of nodes.values()){
       if(!node.row)continue;
       // On macOS, Alt+F4 still finds its entry, marked unavailable.
       const keys=aliasesForKeys(keysFor(node.chord));
       const labels=[...words(node.title+' '+node.aliases),...keys];
-      const matches=keySearch?terms.every(term=>keys.includes(term)):terms.every(term=>labels.some(word=>word.startsWith(term)));
+      const matches=keySearch?matchesChord(terms,node.chord):terms.every(term=>labels.some(word=>word.startsWith(term)));
       node.row.hidden=!matches;
-      if(matches)matchCount++;
+      if(matches){
+        matchCount++;
+        grouped.set(node.section,(grouped.get(node.section)||0)+1);
+      }
     }
     for(const node of nodes.values()){
       if(!node.jump)continue;
-      node.section.hidden=!node.section.querySelector('.sc-row:not([hidden])');
-      node.jump.hidden=node.section.hidden;
+      const count=grouped.get(node.section)||0;
+      node.section.hidden=!count;
+      node.jump.hidden=!count;
+      node.jumpCount.hidden=!terms.length||!count;
+      node.jumpCount.textContent=terms.length&&count?String(count):'';
+      if(terms.length&&count)node.jump.setAttribute('aria-label',node.label+' ('+count+(count===1?' match)':' matches)'));
+      else node.jump.removeAttribute('aria-label');
     }
     nav.hidden=!matchCount;
     results.textContent=q.value.trim()&&matchCount?matchCount+(matchCount===1?' matching shortcut':' matching shortcuts'):'';
     empty.hidden=Boolean(matchCount);
     if(!matchCount)results.textContent='No matching shortcuts';
+  }
+  function clearQuery(){
+    q.value='';
+    q.focus();
+    filter();
   }
   function selectFragment(){
     const id=location.hash.slice(1);
@@ -321,20 +366,21 @@
   content.addEventListener('click',linkClick);
   window.addEventListener('hashchange',selectFragment);
   q.addEventListener('input',filter);
+  clear.addEventListener('click',clearQuery);
   q.addEventListener('keydown',event=>{
-    if(event.isComposing)return;
+    if(event.isComposing||event.keyCode===229)return;
     if(event.key==='ArrowDown'){
       const target=content.querySelector('.sc-row:not([hidden]) a');
       if(target){event.preventDefault();target.focus();}
     }
   });
   document.querySelector('.shortcuts-page').addEventListener('keydown',event=>{
-    if(event.isComposing||event.key!=='Escape')return;
+    if(event.isComposing||event.keyCode===229||event.key!=='Escape')return;
     if(event.target===manualText){
       event.preventDefault();event.stopPropagation();manual.hidden=true;say('');
       copyOrigin?.focus();
     }else if(q.value&&(event.target===q||content.contains(event.target))){
-      event.preventDefault();event.stopPropagation();q.value='';filter();q.focus();
+      event.preventDefault();event.stopPropagation();clearQuery();
     }
   });
   function refreshPlatform(){

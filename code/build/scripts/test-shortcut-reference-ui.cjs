@@ -150,9 +150,23 @@ async function test(b,options,native){
 
     await query.fill('recover tab');
     assert.deepEqual(await visibleRows(page).evaluateAll(r=>r.map(x=>x.id)),['reopen-tab']);
+    await query.fill('mod+t');
+    assert.deepEqual(await visibleRows(page).evaluateAll(r=>r.map(x=>x.id)),['new-tab']);
+    const count=groupNav.getByRole('link',{name:'Tabs and windows (1 match)'});
+    assert.equal(await count.locator('.sc-group-count').textContent(),'1');
+    await query.fill('mod+tab');
+    assert.deepEqual(await visibleRows(page).evaluateAll(r=>r.map(x=>x.id)),['next-tab']);
+    await query.fill('mod+5');
+    assert.deepEqual(await visibleRows(page).evaluateAll(r=>r.map(x=>x.id)),['tab-number']);
+    await query.fill('mod shift');
+    assert.ok(await visibleRows(page).count()>3);
     const exact=host==='mac'?'⌘ ⇧ T':'control shift t';
     await query.fill(exact);
     assert.deepEqual(await visibleRows(page).evaluateAll(r=>r.map(x=>x.id)),['reopen-tab']);
+    await query.dispatchEvent('keydown',{key:'ArrowDown',isComposing:true,keyCode:229,bubbles:true});
+    assert.equal(await focusId(page),'sc-query');
+    await query.dispatchEvent('keydown',{key:'Escape',isComposing:true,keyCode:229,bubbles:true});
+    assert.equal(await query.inputValue(),exact);
     await query.press('ArrowDown');
     assert(await row(page,'reopen-tab').getByRole('link').evaluate(n=>n===document.activeElement));
     assert(await activeInView(page));
@@ -164,7 +178,12 @@ async function test(b,options,native){
     await query.fill('<not a real chord>');
     assert.equal(await page.locator('#sc-empty').isVisible(),true);
     assert.equal(await page.locator('not').count(),0);
-    await query.press('Escape');
+    const clear=page.getByRole('button',{name:'Clear shortcut search'});
+    if(options.touch)await clear.tap();else await clear.press('Space');
+    assert.equal(await query.inputValue(),'');
+    assert.equal(await focusId(page),'sc-query');
+    assert.equal(await platforms.inputValue(),host);
+    assert.equal(await clear.count(),0);
 
     await platforms.selectOption(other);
     assert.equal(await page.locator('#sc-preview').isVisible(),true);
@@ -200,6 +219,7 @@ async function test(b,options,native){
     await page.goto(url+'#reopen-tab');
     // A freshly loaded fragment may be focused by Chromium or the renderer.
     await page.waitForFunction(()=>document.activeElement.closest('.sc-row')?.id==='reopen-tab');
+    const priorSynthetic=await page.evaluate(()=>fixture.syntheticKeys.slice());
     const copied=host==='mac'?'Command + Shift + T':'Ctrl + Shift + T';
     const button=copy(page,'reopen-tab');
     if(options.touch)await button.tap();
@@ -221,10 +241,11 @@ async function test(b,options,native){
       assert.deepEqual(await page.evaluate(()=>fixture.writes),[copied]);
       assert.match(await feedback.innerText(),/Copied /);
     }
-    assert.deepEqual(await page.evaluate(()=>fixture.syntheticKeys),[]);
+    assert.deepEqual(await page.evaluate(()=>fixture.syntheticKeys),priorSynthetic);
     assert.deepEqual(new Set(await page.evaluate(()=>fixture.channels)),new Set(['dex:get-state']));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await query.fill('tab');
+    await page.evaluate(()=>scrollTo(0,0));
     await snap(page,options.name+'-filtered');
     const geometry=await page.locator('.sc-controls :is(input,select)').evaluateAll(items=>items.map(node=>{
       const r=node.getBoundingClientRect();return [r.left,r.right,r.top,r.bottom,innerWidth];
