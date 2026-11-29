@@ -111,7 +111,10 @@ try {
     $uninstall = Join-Path $folder 'Uninstall Dexerion.exe'
     if (!(Test-Path -LiteralPath $uninstall)) { throw 'Expected the install-owned uninstaller.' }
     Wait-Completed (Start-Process -PassThru -FilePath $uninstall -ArgumentList '/S /currentuser') 'Disposable uninstall'
-    if (Test-Path -LiteralPath $exe) { throw 'The executable remained after uninstall.' }
+    # NSIS copies its uninstaller to a temporary executable before continuing,
+    # so the original process can exit before the registered installation is gone.
+    for ($n=0; $n -lt 60 -and (Test-Path -LiteralPath $exe); $n++) { Start-Sleep -Seconds 1 }
+    if (Test-Path -LiteralPath $exe) { throw 'The executable remained after waiting for the native uninstall.' }
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Uninstall removed the installed app but not the profile.'
 } finally {
