@@ -54,6 +54,15 @@ async function exercise(sealed, setup, from, to, installed, profile) {
   assert.equal(path.basename(setup), FILES[platform]);
   const envelope = JSON.parse(await fsp.readFile(sealed, 'utf8'));
   const original = await hash(installed);
+  const cache = path.join(profile, 'updater-cache');
+  const cacheEntries = async () => {
+    try { return (await fsp.readdir(cache)).sort(); }
+    catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  };
+  // Successful Setup handoffs intentionally leave a verified installer in
+  // the cache temporarily; the updater prunes it later. The next declined
+  // or cancelled attempt must not add anything to the existing cache.
+  const oldEntries = await cacheEntries();
   const manifestUrl = trusted + '/latest/download/' + MANIFEST;
   const installerUrl = trusted + '/download/' + releaseTag(higher.build,higher.source) + '/' + FILES[platform];
   const app = Object.assign(new EventEmitter(), {
@@ -98,8 +107,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
   const assertUnchanged=async()=>{
     assert.equal(await hash(installed),original);
     assert.equal(quitCount,0);
-    const cache=path.join(profile,'updater-cache');
-    if(fs.existsSync(cache)) assert.deepEqual(await fsp.readdir(cache),[]);
+    assert.deepEqual(await cacheEntries(),oldEntries);
   };
   assert.equal(u.status().supported,true);
   assert.equal(await state('decline'),'dismissed');
@@ -112,7 +120,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
   assert.equal(await state('interrupted'),'error');
   assert.equal(promptErrors,1);
   await assertUnchanged();
-  console.log('Staging '+lower.version+' → '+higher.version+': decline, download cancellation and interruption preserved the installed file and cleaned staging.');
+  console.log('Staging '+lower.version+' → '+higher.version+': decline, download cancellation and interruption left the installed file and existing cache unchanged.');
   exitState=await state('accept');
   assert.equal(exitState,'restarting');
   assert.equal(total,1);
