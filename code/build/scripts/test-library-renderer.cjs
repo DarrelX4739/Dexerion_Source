@@ -109,6 +109,7 @@ async function start(browser, root, data, opt={}) {
             const item=data.downloads.find(d=>d.id===args[0]);
             item.state=topic.endsWith('pause')?'paused':topic.endsWith('resume')?'progressing':'cancelled';
             item.active=item.state!=='cancelled';
+            item.canResume=item.state==='paused';
             return true;
           }
           case 'dex:download-delete':
@@ -253,16 +254,19 @@ async function downloads(p){
   assert.ok(await p.evaluate(()=>savedRow===document.querySelector('.dl-row')&&savedButton===document.activeElement));
   assert.equal(await p.evaluate(()=>liveMutations),0);
   await p.evaluate(()=>{libraryData.downloads[0].canResume=false;emit('dex:downloads-updated');});
-  await p.waitForFunction(()=>document.activeElement?.getAttribute('aria-disabled')==='true');
-  await p.keyboard.press('Enter');
-  assert.ok(await p.evaluate(()=>!calls.some(c=>c[0]==='dex:download-pause')));
-  await p.evaluate(()=>{libraryData.downloads[0].canResume=true;emit('dex:downloads-updated');});
-  await p.waitForFunction(()=>!document.activeElement?.hasAttribute('aria-disabled'));
-  await p.keyboard.press('Enter');
+  await p.keyboard.press('Enter');await call(p,'dex:download-pause',['d1']);
   const resume=p.getByRole('button',{name:'Resume',exact:true});
   await resume.waitFor();
   await focus(p,resume);
   assert.ok(await p.evaluate(()=>savedButton===document.activeElement));
+  // Chromium's canResume is false while a transfer is progressing, but governs
+  // Resume when paused. A refresh must not replace the focused button.
+  await p.evaluate(()=>{libraryData.downloads[0].canResume=false;emit('dex:downloads-updated');});
+  await p.waitForFunction(()=>document.activeElement?.getAttribute('aria-disabled')==='true');
+  await p.keyboard.press('Enter');
+  assert.ok(await p.evaluate(()=>!calls.some(c=>c[0]==='dex:download-resume')));
+  await p.evaluate(()=>{libraryData.downloads[0].canResume=true;emit('dex:downloads-updated');});
+  await p.waitForFunction(()=>!document.activeElement?.hasAttribute('aria-disabled'));
   await p.keyboard.press('Enter');await call(p,'dex:download-resume',['d1']);
   await p.getByRole('button',{name:'Cancel',exact:true}).click();await call(p,'dex:download-cancel',['d1']);
   await p.getByText('2 active · 2 retryable · 1 complete').waitFor();
@@ -274,7 +278,7 @@ async function downloads(p){
   await p.getByRole('button',{name:'Delete',exact:true}).click();await call(p,'dex:download-delete',['d1']);
   await p.getByText('Delete is unavailable for this download. Try again.').waitFor();
   assert.ok(await p.getByText('Survey notes.pdf').isVisible());
-  assert.ok(await p.evaluate(()=>calls.some(([name,args])=>name==='dex:confirm'&&/remove it from Downloads.*move it to the trash/.test(args.message))));
+  assert.ok(await p.evaluate(()=>calls.some(([name,args])=>name==='dex:confirm'&&args.intent==='download-delete'&&/remove it from Downloads.*move it to the trash/.test(args.message))));
   await p.evaluate(()=>{window.failDelete=false;});
   await p.getByRole('button',{name:'Delete',exact:true}).click();
   await p.getByText('No matching downloads').waitFor();

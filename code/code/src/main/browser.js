@@ -3208,8 +3208,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   // Styled confirm (window.confirm is unreliable in internal-page
   // renderers — it can silently return false, deadlocking Remove buttons).
-  ipcMain.handle('dex:confirm', async (e, { message } = {}) => {
+  ipcMain.handle('dex:confirm', async (e, { message, intent } = {}) => {
     needChrome(e);
+    if (intent === 'download-delete') {
+      featureWindow(e,'downloads');
+      const notice=typeof message==='string' ? message.replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,260) : '';
+      if (!notice) return false;
+      const pt=screen.getCursorScreenPoint();
+      const choice=await popupMenu([
+        {label:'Cancel',icon:'✕'}, {label:'Confirm',danger:true,icon:'🗑'},
+      ],{x:pt.x+2,y:pt.y+2},{width:340,notice});
+      return choice === 1;
+    }
     const items = [
       { label: 'Confirm', danger: true, icon: '✓' },
       { label: 'Cancel', icon: '✕' },
@@ -3240,7 +3250,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // cannot do — the gutter and corners showed as raw white.
       // Chrome: the panel's own 5px padding + 1px borders (box-sizing is
       // border-box). Rows are 36px (see ctxmenu.html).
-      let h = 12;
+      let h = 12 + (opts.notice ? 152 : 0);
       for (const it of items) h += it.separator ? 9 : SUG_ROW_H;
       h = Math.min(h, (opts.maxHeight || 408) + 12);
       const area = screen.getDisplayNearestPoint({ x: pt.x, y: pt.y }).workArea;
@@ -3273,7 +3283,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       win.once('blur', () => { if (!opts.stickyFocus) done(null); });
       win.webContents.once('did-finish-load', () => {
         win.webContents.send('dex:ctx-data', {
-          id, items, variant: 'sheet', fontSize: S.settings.fontSize,
+          id, items, notice: opts.notice, variant: 'sheet', fontSize: S.settings.fontSize,
           theme: S.settings.theme || 'light',
           accent: S.settings.accent || '#1f6f6b',
         });
@@ -5392,7 +5402,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     needChrome(e);
     const rec = S.downloads.find(download => download.id === id);
     const item = downloadItems.get(id);
-    if (!rec || !item || !rec.active || !item.canResume() || item.isPaused()) return false;
+    if (!rec || !item || !rec.active || item.getState() !== 'progressing' || item.isPaused()) return false;
     item.pause();
     rec.state = 'paused';
     rec.bytesPerSecond = 0;

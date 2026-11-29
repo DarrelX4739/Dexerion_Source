@@ -199,10 +199,12 @@ async function runAction(entry,spec,button){
   updateActions(entry);
   try{
     if(spec.slot==='delete'){
-      const message='Delete “'+fileName(x)+'” and remove it from Downloads? '
+      const name=fileName(x);
+      const shown=name.length>88 ? name.slice(0,85)+'…' : name;
+      const message='Delete “'+shown+'” and remove it from Downloads? '
         +(x.active?'This also cancels the active transfer. ':'')
         +'If the file still exists, Dexerion will move it to the trash.';
-      const ok=await window.dexerion.invoke('dex:confirm',{message});
+      const ok=await window.dexerion.invoke('dex:confirm',{message,intent:'download-delete'});
       if(!ok)return;
     }
     const ok=await window.dexerion.invoke(spec.channel,x.id);
@@ -232,7 +234,7 @@ function updateActions(entry){
   const option=(slot,label,channel,available=true)=>options.push({slot,label,channel,available});
   if(x.active){
     const resume=state==='paused'||state==='interrupted';
-    option('transfer',resume?'Resume':'Pause',resume?'dex:download-resume':'dex:download-pause',Boolean(x.canResume));
+    option('transfer',resume?'Resume':'Pause',resume?'dex:download-resume':'dex:download-pause',resume ? Boolean(x.canResume) : state==='progress');
     option('cancel','Cancel','dex:download-cancel');
   }
   if(state==='done')option('open','Open','dex:download-open');
