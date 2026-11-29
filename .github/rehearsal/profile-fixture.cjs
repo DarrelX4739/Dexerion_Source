@@ -31,6 +31,7 @@ if(command==='seed'){
   const settings=read('settings.json');
   assert.equal(settings.autoUpdate,false);
   assert.equal(settings.fontSize,'large');
-  assert(read('tabs.json').windows.some(w=>w.tabs.some(t=>t.url===url)));
+  const savedTabs=read('tabs.json').windows.flatMap(w=>w.tabs.map(t=>t.url));
+  assert(savedTabs.includes(url), 'Restored tabs in the disposable profile: '+JSON.stringify(savedTabs));
   console.log('Synthetic tab, bookmark, settings and user file survived.');
 } else throw Error('Unknown profile fixture command');

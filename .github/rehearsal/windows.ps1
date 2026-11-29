@@ -24,7 +24,12 @@ function Browser-Processes {
     @(Get-Process -Name Dexerion -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.MainWindowHandle -ne 0 })
 }
 function Close-Browser {
-    foreach ($item in @(Browser-Processes)) {
+    $apps = @(Browser-Processes)
+    # The native HWND can exist before the in-app session restore has settled.
+    # Allow it to finish before a close; verify the persisted profile again.
+    if ($apps.Count) { Start-Sleep -Seconds 3 }
+    foreach ($item in $apps) {
+        if ($item.HasExited) { continue }
         [void]$item.CloseMainWindow()
         if (!$item.WaitForExit(30000)) { throw 'The disposable browser did not close.' }
     }
@@ -100,8 +105,10 @@ try {
             Start-Sleep -Seconds 1
         }
         if (!$done) { throw "Build $to did not relaunch with the verified installed ASAR." }
+        Start-Sleep -Seconds 2
         Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
         Close-Browser
+        Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
         Write-Host "Staged Windows update $from to $to relaunched the exact replacement and preserved the profile."
     }
     Install $older
