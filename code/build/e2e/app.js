@@ -20,9 +20,9 @@ function keyringArgs() {
     ? ['--password-store=gnome-libsecret'] : [];
 }
 
-async function launchOnce(options) {
+async function launchOnce(options, existingProfile) {
   const buildDir = path.join(__dirname, '..');
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-'));
+  const profile = existingProfile || fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-'));
   const buildModules = path.join(buildDir, 'node_modules');
   const env = {
     ...process.env,
@@ -56,12 +56,22 @@ async function launchOnce(options) {
     });
     const win = await app.firstWindow({ timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000 });
     await win.waitForLoadState('domcontentloaded');
-    return { app, win, profile };
+    let restarted = false;
+    return { app, win, profile, restart: async () => {
+      // The only reusable path is the fixture created by this launcher.
+      // Close gracefully so production shutdown code flushes its own state.
+      if (restarted) throw new Error('This fixture has already restarted');
+      restarted = true;
+      await app.close();
+      return launchDexerionWithProfile(options, profile);
+    } };
   } catch (err) {
     // Never leave a half-launched Electron behind: it would hold the DevTools
     // port and the next attempt would fail for the wrong reason.
     if (app) { try { await app.close(); } catch {} }
-    try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+    if (!existingProfile) {
+      try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+    }
     throw err;
   }
 }
@@ -69,13 +79,14 @@ async function launchOnce(options) {
 // Playwright attaches over CDP, and on a loaded machine that handshake can time
 // out before the app has even finished booting (the app logs its own boot line
 // while the attach is still waiting). Launching is not the thing under test, so
-// it gets bounded retries with a fresh throwaway profile each time.
-async function launchDexerion(options = {}) {
+// it gets bounded retries. Fresh launches use a new profile for each attempt;
+// a restart keeps its own fixture untouched on launcher failure.
+async function launchDexerionWithProfile(options, existingProfile) {
   const attempts = Math.max(1, Math.min(4, Number(options.attempts) || 3));
   let lastError = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      return await launchOnce(options);
+      return await launchOnce(options, existingProfile);
     } catch (err) {
       lastError = err;
       if (attempt < attempts) {
@@ -86,6 +97,10 @@ async function launchDexerion(options = {}) {
     }
   }
   throw lastError;
+}
+
+function launchDexerion(options = {}) {
+  return launchDexerionWithProfile(options);
 }
 
 module.exports = { launchDexerion, keyringArgs };

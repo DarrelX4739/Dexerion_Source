@@ -6,6 +6,95 @@ const {once} = require('node:events');
 const {test,expect} = require('@playwright/test');
 const {launchDexerion} = require('./app');
 
+let durableStep = 0;
+async function libraryShell(launched) {
+  const {app, win} = launched;
+  const shell = (ch, ...args) => win.evaluate(({ch,args}) =>
+    window.dexerion.invoke(ch,...args),{ch,args});
+  await win.waitForURL(u=>u.protocol==='file'&&u.pathname.endsWith('/shell.html'));
+  await expect.poll(async()=> (await shell('dex:get-state')).account?.id).toBe('default');
+  const internal = async (route, ch, ...args) => {
+    const url = 'dexerion://'+route+'?durable-fixture='+process.pid+'-'+(++durableStep);
+    await shell('dex:new-tab',url,false);
+    const result = async () => app.evaluate(async ({webContents,session},{url,ch,args}) => {
+      const wc = webContents.getAllWebContents().find(w=>w.session===session.defaultSession
+        && w.getURL()===url && !w.isLoadingMainFrame());
+      if (!wc) return { ready:false };
+      const value = await wc.executeJavaScript('window.dexerion.invoke('+
+        [ch,...args].map(v=>JSON.stringify(v)).join(',')+')');
+      return { ready:true, value };
+    },{url,ch,args});
+    let response;
+    await expect.poll(async () => (response=await result()).ready).toBe(true);
+    return response.value;
+  };
+  return {shell,internal};
+}
+
+test('Library keeps the actual queue, named session and task reference after shutdown', async () => {
+  const server = http.createServer((req,res)=>{
+    res.setHeader('content-type','text/html; charset=utf-8');
+    res.end('<!doctype html><title>Durable Library fixture</title>');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const url = 'http://127.0.0.1:'+server.address().port+'/fixture';
+  let launched, tempProfile;
+  try {
+    launched = await launchDexerion({chromiumSandbox:true,attempts:1});
+    tempProfile = launched.profile;
+    const before = await libraryShell(launched);
+    const tabId = await before.shell('dex:new-tab',url,false);
+    await expect.poll(()=>launched.app.evaluate(({webContents},url)=>
+      webContents.getAllWebContents().some(w=>w.getURL()===url&&!w.isLoadingMainFrame()),url)).toBe(true);
+    expect(await before.shell('dex:reading-save-active')).toEqual({ok:true,added:true});
+    const queue = await before.internal('read-later','dex:reading-list');
+    const savedItem = queue.items.find(x=>x.url===url);
+    expect(savedItem).toBeDefined();
+    expect((await before.internal('read-later','dex:reading-mark',savedItem.id,true)).ok).toBe(true);
+    const saved = await before.internal('sessions','dex:sessions-save','Durable window');
+    expect(saved.ok).toBe(true);
+    const date = new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+    const tasks = await before.shell('dex:tasks-add',{title:'Keep source after restart',priority:'high',date});
+    const task = tasks.find(x=>x.title==='Keep source after restart');
+    await before.shell('dex:activate-tab',tabId);
+    expect((await before.shell('dex:task-references-stage')).ok).toBe(true);
+    // Staging binds the source to this exact opened management tab. Use the
+    // normal route chosen by the app so the action sees that staged source.
+    const attached = await launched.app.evaluate(async ({webContents,session},id)=>{
+      for(let i=0;i<80;i++){
+        const wc=webContents.getAllWebContents().find(w=>w.session===session.defaultSession
+          && w.getURL()==='dexerion://task-references'&&!w.isLoadingMainFrame());
+        if(wc)return wc.executeJavaScript("window.dexerion.invoke('dex:task-reference-attach',"+JSON.stringify(id)+")");
+        await new Promise(r=>setTimeout(r,50));
+      }
+      throw new Error('Task references did not load');
+    },task.id);
+    const reference = attached.tasks?.find(x=>x.id===task.id)?.references[0];
+    expect(reference).toMatchObject({url});
+
+    launched = await launched.restart();
+    expect(launched.profile).toBe(tempProfile);
+    const after = await libraryShell(launched);
+    const persisted = await after.internal('read-later','dex:reading-list');
+    expect(persisted.items).toEqual([expect.objectContaining({id:savedItem.id,url,finished:true})]);
+    const storedSession = await after.internal('sessions','dex:sessions-detail',saved.id);
+    expect(storedSession.session).toMatchObject({
+      name:'Durable window', tabs:[expect.objectContaining({url})]
+    });
+    const storedTasks = await after.internal('task-references','dex:task-references-list');
+    expect(storedTasks.source).toBeFalsy();
+    expect(storedTasks.tasks.find(x=>x.id===task.id).references).toEqual([reference]);
+  } finally {
+    try {
+      try { await launched?.app.close(); } catch {}
+      if(tempProfile) await fs.rm(tempProfile,{recursive:true,force:true,maxRetries:5});
+    } finally {
+      await new Promise(resolve=>server.close(resolve));
+    }
+  }
+});
+
 test('explicit Library recovery, session restore and task links stay inside their profile', async () => {
   const hits = [];
   const server=http.createServer((req,res)=>{
