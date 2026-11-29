@@ -67,6 +67,11 @@ async function electron(){
  await app.whenReady();const store=new ProfileStore();store.load();const cfg=store.data.settings;
  const sessions=[session.defaultSession,session.fromPartition('persist:dexacc-reader-test')];
  for(const s of sessions)await s.protocol.handle('https',route);
+ const pdfTool=spawnSync('pdftotext',['-v'],{encoding:'utf8',windowsHide:true});
+ // Windows runners ship Xpdf under the same name. Only Poppler supports the
+ // exact bbox output used here. Always exercise native PDF export regardless.
+ const hasBbox=/\bpoppler\b/i.test(String(pdfTool.stdout)+String(pdfTool.stderr));
+ if(process.platform==='linux'&&process.env.CI) assert.ok(hasBbox,'CI requires Poppler bbox diagnostics');
  const A={tabs:new Map()},B={tabs:new Map()},windows=new Map([[0,A],[1,B]]);
  async function open(owner,key,si,zoom){
   const view=new WebContentsView({webPreferences:{session:sessions[si],sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true}});
@@ -104,6 +109,8 @@ async function electron(){
  }
  async function pdfWords(wc){
   const pdf=await wc.printToPDF({printBackground:true});
+  assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
+  if(!hasBbox)return null;
   const dir=fs.mkdtempSync(path.join(pathArg,'print-'));
   try {
    const input=path.join(dir,'sample.pdf'),output=path.join(dir,'boxes.html');
@@ -136,7 +143,7 @@ async function electron(){
   const plainRows=[await plainSize()];for(const sz of ['medium','large','small']){cfg.fontSize=sz;await applyToTabs(windows,sz);plainRows.push(await plainSize());}
   assert.deepEqual(plainRows,['13px','15.08px','17.16px','13px'],'renderer-owned text/plain Viewer scales without touching authored code editors');
   console.log('Electron '+process.versions.electron+' / Chromium '+process.versions.chrome+'; prose CSS px widths '+[baseA,ma,la,await all(a)].map(v=>v[base].prose.w).join(' → '));
-  console.log('PASS: live mixed prose + link; author, hidden, media, frame, zoom, keyboard/input + Small restore. PDF comparison: '+(print?print.length+' identical word boxes':'SKIPPED (pdftotext unavailable)'));
+  console.log('PASS: live mixed prose + link; author, hidden, media, frame, zoom, keyboard/input + Small restore. PDF: '+(print?print.length+' identical word boxes':'native exports verified; Poppler bbox unavailable'));
   await change('large',a,woke);assert.equal(store.saveNow(),true,store.lastError);
  }else{
   assert.equal(cfg.fontSize,'large');const a=await open(A,'restarted',0,1.25);await expectProse(a,'large');const large=await all(a);
