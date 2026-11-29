@@ -268,6 +268,23 @@ async function downloads(p){
   });
   await p.getByText('75%').waitFor();
   await focus(p,pause);
+  await p.evaluate(()=>{libraryData.downloads[0].bytesPerSecond=2*1024*1024;emit('dex:downloads-updated');});
+  await p.getByText('2.0 MB/s',{exact:true}).waitFor();
+  const metrics=await p.evaluate(()=>{
+    const row=document.querySelector('.dl-row');
+    const amount=row.querySelector('.dl-byte-count');
+    const rate=row.querySelector('.dl-rate');
+    const percentage=row.querySelector('.dl-percent');
+    const bounds=row.getBoundingClientRect();
+    const boxes=[amount,rate,percentage].map(el=>el.getBoundingClientRect());
+    return {byteText:amount.textContent,percent:percentage.textContent,
+      readable:boxes.every(r=>r.width>0&&r.left>=bounds.left&&r.right<=bounds.right),
+      singleLine:boxes[0].height<20,rateAndPercentageClear:boxes[1].right<=boxes[2].left
+        ||boxes[1].top>=boxes[2].bottom,
+      focused:row.querySelector('.dl-actions button')===document.activeElement};
+  });
+  assert.deepEqual(metrics,{byteText:'768 B of 1.0 KB',percent:'75%',readable:true,
+    singleLine:true,rateAndPercentageClear:true,focused:true});
   await capture(p,'downloads-live-focus'+(p.viewportSize().width<600?'-narrow':''));
   assert.ok(await p.evaluate(()=>savedRow===document.querySelector('.dl-row')&&savedButton===document.activeElement));
   assert.equal(await p.evaluate(()=>liveMutations),0);
@@ -275,6 +292,7 @@ async function downloads(p){
   await p.keyboard.press('Enter');await call(p,'dex:download-pause',['d1']);
   const resume=p.getByRole('button',{name:'Resume',exact:true});
   await resume.waitFor();
+  assert.equal(await p.locator('.dl-rate').textContent(),'');
   await focus(p,resume);
   assert.ok(await p.evaluate(()=>savedButton===document.activeElement));
   // Chromium's canResume is false while a transfer is progressing, but governs
