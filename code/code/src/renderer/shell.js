@@ -1249,11 +1249,11 @@ function openTabFinder() {
   paintTabFinder(true);
   window.dexerion.invoke('dex:menu-open').catch(() => {});
 }
-function closeTabFinder({restore = true} = {}) {
+function closeTabFinder({restore = true, resumePage = restore} = {}) {
   if (!tabFinder.open) return;
   tabFinder.close();
   finderInput.removeAttribute('aria-activedescendant');
-  window.dexerion.invoke('dex:menu-close').catch(() => {});
+  window.dexerion.invoke('dex:menu-close', resumePage).catch(() => {});
   if (restore) (finderReturn?.isConnected ? finderReturn : $('#menu-btn')).focus({preventScroll:true});
   finderReturn = null;
 }
@@ -1261,7 +1261,7 @@ function pickTabFinder(i) {
   const picked = finderRows[i];
   const tab = picked && S?.tabs.find(t => t.id === picked.id);
   if (!tab) return;
-  closeTabFinder();
+  closeTabFinder({resumePage:false});
   if (tab.groupId && collapsedGroups.delete(tab.groupId)) { lastTabKey = ''; render(S); }
   if (tab.id !== S.active) window.dexerion.invoke('dex:activate-tab', tab.id).catch(() => {});
 }

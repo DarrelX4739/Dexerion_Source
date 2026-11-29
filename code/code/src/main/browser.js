@@ -343,18 +343,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const canDetach = detachLev && (visible || windowHidden);
     for (const [tid, t] of st.tabs) {
       if (!t || !t.view) continue;
-      const show = visible && tid === st.active && !st.searchOpen;
+      const show = visible && tid === st.active && !st.searchOpen && !st.chromeMenuOpen;
       if (canDetach) {
-        if (show) {
+        if (show || (visible && tid === st.active && st.chromeMenuOpen && !st.searchOpen)) {
           try { st.win.contentView.addChildView(t.view); } catch {}
-          try { t.view.setVisible(true); } catch {}
+          try { t.view.setVisible(show); } catch {}
         } else {
           detachView(winId, t.view);
         }
       } else {
         // Legacy behaviour (tabDetachOnMinimize=0 / DEX_TAB_DETACH=off):
         // visibility flags only, exactly as before B1.
-        try { t.view.setVisible(visible && tid === st.active); } catch {}
+        try { t.view.setVisible(visible && tid === st.active && !st.chromeMenuOpen); } catch {}
       }
     }
     // B1 consistency: overlays ride the same visibility as their window
@@ -894,7 +894,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         return Object.keys(query).length ? { query } : undefined;
       })(),
     );
-    const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, searchOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, searchPageHidden: false };
+    const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, searchOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, searchPageHidden: false, chromeMenuOpen: false, chromeMenuReturnTab: null };
     // The native window can be closed before its shell finishes and creates
     // the saved tabs. Keep that session row until the view has been rebuilt.
     const savedTabs = saved && Array.isArray(saved.tabs) && saved.tabs.length ? saved.tabs : null;
@@ -1452,7 +1452,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         // "hidden" even in a focused, on-screen window. Cloudflare Turnstile
         // and managed challenges refuse to complete on hidden documents and
         // fail with "Verification failed".
-        try { t.view.setVisible(true); } catch {}
+        try { t.view.setVisible(!st.chromeMenuOpen); } catch {}
       } else {
         try { st.win.contentView.removeChildView(t.view); } catch {}
         try { t.view.setVisible(false); } catch {}
@@ -1794,7 +1794,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           } else if (searchLev && st.searchPageHidden) {
             let minimized = true;
             try { minimized = st.win.isMinimized(); } catch {}
-            if (!minimized) attachView(winId, act.view);
+            if (!minimized) {
+              attachView(winId, act.view);
+              if (st.chromeMenuOpen) act.view.setVisible(false);
+            }
             st.searchPageHidden = false;
           }
         }
@@ -5834,19 +5837,40 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // Hiding the native tab view is best effort: the HTML overlay is painted
     // by the shell and must never be left invisible by a strict sender check.
     const st = menuWindowState(e);
-    const t = st && st.tabs.get(st.active);
-    if (t) { try { t.view.setVisible(false); } catch {} }
+    if (!st) return false;
+    const t = st.tabs.get(st.active);
+    if (!st.chromeMenuOpen) {
+      st.chromeMenuReturnTab = null;
+      try { if (t?.view.webContents.isFocused()) st.chromeMenuReturnTab = t.id; } catch {}
+    }
+    st.chromeMenuOpen = true;
+    try { t?.view.setVisible(false); } catch {}
+    // A renderer input can become document.activeElement without its
+    // WebContents owning the native keyboard. Reclaim it from the page view.
+    try { if (st.win.isFocused()) st.win.webContents.focus(); } catch {}
     return true;
   });
-  ipcMain.handle('dex:menu-close', (e) => {
+  ipcMain.handle('dex:menu-close', (e, restorePage = false) => {
     // Closing a menu is Dexerion UI work: the shell or an internal page may
     // ask for it, but a page on the web must not be able to dismiss the
     // menu the person is using.
     const k = chromeSender(e);
     if (!k.st || (!k.shell && !k.internal)) return false;
     const st = menuWindowState(e) || k.st;
+    const restore = k.shell && restorePage === true && st.chromeMenuReturnTab === st.active;
+    st.chromeMenuOpen = false;
+    st.chromeMenuReturnTab = null;
     const t = st.tabs.get(st.active);
-    if (t) { try { t.view.setVisible(true); } catch {} layout(st.id); pushState(st.id); }
+    if (t?.view) {
+      try {
+        if (st.win.isVisible() && !st.win.isMinimized() && !st.searchOpen) {
+          t.view.setVisible(true);
+          if (restore && st.win.isFocused()) t.view.webContents.focus();
+        }
+      } catch {}
+      layout(st.id);
+      pushState(st.id);
+    }
     return true;
   });
   // ---------- default browser (Settings UI) ----------
