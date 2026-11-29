@@ -1,0 +1,106 @@
+name: Dexerion S1.0.1 unsigned installer rehearsal
+
+# Opt in by changing this file on S1.0.1. Ordinary code pushes do not
+# rebuild installers. The push event SHA pins both app and tooling.
+on:
+  push:
+    branches: ['S1.0.1']
+    paths:
+      - '.github/workflows/s101-packaging-rehearsal.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s101-installer-rehearsal-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  REHEARSAL_SOURCE: ${{ github.sha }}
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  installers:
+    name: Unsigned preview on ${{ matrix.os }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/S1.0.1'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record exact candidate and scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REHEARSAL_SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$REHEARSAL_SOURCE" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          test ! -e code/code/update-build-info.json
+          mkdir -p "$RUNNER_TEMP/s101-packaging-evidence"
+          printf 'Source and installer tooling: `%s`\n\nUnsigned preview. No release, update-feed enrollment, or installer upload.\n' "$REHEARSAL_SOURCE" |
+            tee "$RUNNER_TEMP/s101-packaging-evidence/scope.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: code/build/package-lock.json
+      - name: Install locked dependencies
+        working-directory: code/build
+        run: npm ci --include=dev
+      - name: Build and verify real branded Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 's101-windows-package'
+          & ./code/build/installer/branded/ci-build.ps1 -SourceDirectory $env:GITHUB_WORKSPACE -SourceCommit $env:REHEARSAL_SOURCE -ToolingCommit $env:REHEARSAL_SOURCE -OutputDirectory $stage
+          if (!$?) { exit 1 }
+          $evidence = Join-Path $env:RUNNER_TEMP 's101-packaging-evidence'
+          $receipt = Get-Content -Raw (Join-Path $stage 'build-provenance.json') | ConvertFrom-Json
+          if ($receipt.sourceCommit -cne $env:REHEARSAL_SOURCE -or $receipt.toolingCommit -cne $env:REHEARSAL_SOURCE) {
+            throw 'The package receipt does not identify the pinned source and tooling.'
+          }
+          if ($receipt.windowsSignatures.setup.status -ne 'NotSigned' -or $receipt.windowsSignatures.installer.status -ne 'NotSigned' -or
+              $receipt.windowsSignatures.setup.certificateSha256 -or $receipt.windowsSignatures.installer.certificateSha256) {
+            throw 'An unsigned preview unexpectedly contained a Setup or NSIS publisher signature.'
+          }
+          Copy-Item -LiteralPath (Join-Path $stage 'build-provenance.json'), (Join-Path $stage 'Dexerion-Setup-Branded.exe.sha256') -Destination $evidence
+      - name: Windows guided fresh install, boot and restart
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & ./.github/s101-rehearsal/windows.ps1
+          if (!$?) { exit 1 }
+      - name: Install Linux hosted desktop tools
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends libarchive-tools xvfb xauth openbox x11-utils xdotool imagemagick
+          unshare --user --map-root-user --pid --fork true
+      - name: Build and verify real branded Linux installer
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash .github/s101-rehearsal/linux.sh build
+      - name: Linux guided fresh install, boot and restart
+        if: runner.os == 'Linux'
+        shell: bash
+        run: xvfb-run -a -s '-screen 0 1280x900x24' bash .github/s101-rehearsal/linux.sh exercise
+      - name: Retain hashes, receipts and screenshots, never installers
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: unsigned-s101-rehearsal-evidence-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/s101-packaging-evidence/*.md
+            ${{ runner.temp }}/s101-packaging-evidence/*.json
+            ${{ runner.temp }}/s101-packaging-evidence/*.sha256
+            ${{ runner.temp }}/s101-packaging-evidence/*.log
+            ${{ runner.temp }}/s101-packaging-evidence/*.png
+          retention-days: 7
+          if-no-files-found: ignore
