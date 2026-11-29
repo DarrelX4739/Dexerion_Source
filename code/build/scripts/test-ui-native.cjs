@@ -189,6 +189,10 @@ function installIpc(){
  for(const name of ['dex:ai-models-refresh','dex:ai-prewarm','dex:ai-page-get','dex:ai-site-get','dex:ai-agent-get','dex:ai-caps-get','dex:ai-difficulty-get','dex:ai-take-pending'])handle(name,()=>null);
  handle('dex:ai-history',()=>[]);
  handle('dex:bookmark-favicons',()=>({}));
+ handle('dex:reading-save-active',async(r,tab)=>{
+  await wait(120);
+  return tab===r.state.active?{ok:true,added:true}:{ok:false,error:'Fixture: stale item'};
+ });
  handle('dex:suggest',()=>[]);
  handle('dex:chrome-h',(r,n)=>{r.chromeH=n;return true;});
  handle('dex:rail-w',(r,n)=>{r.railW=n;return true;});
@@ -784,6 +788,24 @@ async function s101Chrome(){
  await waitFor(()=>calls.some(c=>c.view===rec.id&&c.name==='dex:navigate'&&c.args.includes('dexerion://downloads')),'validated command did not route to existing Downloads command');
  assert.equal(await js(rec,"document.querySelector('#tab-finder').open"),false);
  note('Command Launcher is a distinct grouped catalogue: actual shortcut key opens it, searching and IME do not execute, keyboard accepts a local allowlisted Downloads command.');
+ const saveCalls=()=>calls.filter(c=>c.view===rec.id&&c.name==='dex:reading-save-active');
+ const heightBefore=rec.chromeH;
+ await js(rec,"menuAction('save-reading',{dedupe:false}); menuAction('save-reading',{dedupe:false}); true");
+ await until(rec,'#chrome-feedback-queue:not([hidden])');
+ assert.equal(saveCalls().length,1);
+ assert.deepEqual(saveCalls()[0].args,[rec.state.active]);
+ assert(await js(rec,`document.querySelector('#chrome-feedback-panel').getBoundingClientRect().top
+   >= document.querySelector('#toolbar').getBoundingClientRect().bottom`));
+ await waitFor(()=>rec.chromeH>heightBefore,'feedback bar did not reserve native space');
+ assert.equal(await js(rec,"document.querySelector('#chrome-feedback-live').textContent"),'Saved to Read Later');
+ assert(!calls.some(c=>c.view===rec.id&&c.name==='dex:new-tab'&&c.args[0]==='dexerion://read-later'));
+ await capture(rec,'s101-read-later-explicit-open');
+ await js(rec,"document.querySelector('#chrome-feedback-queue').focus();true");
+ await key(rec,'Enter');
+ await waitFor(()=>calls.some(c=>c.view===rec.id&&c.name==='dex:new-tab'&&c.args[0]==='dexerion://read-later'),
+   'Explicit queue action did not open the library');
+ assert.equal(await js(rec,"document.querySelector('#chrome-feedback-panel').hidden"),true);
+ await waitFor(()=>rec.chromeH===heightBefore,'feedback bar did not release native space');
  const compact=await newView('shell',{size:[480,390],tabCount:96,ui:{fontSize:'large'},forcedColors:true,reducedMotion:true});
  await js(compact,"document.querySelector('#omnibox').focus();true");
  await key(compact,'k',10);await until(compact,'#tab-finder[open]');

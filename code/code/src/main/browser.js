@@ -3730,9 +3730,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     });
     return readingQueue;
   }
-  ipcMain.handle('dex:reading-save-active', (e) => {
+  ipcMain.handle('dex:reading-save-active', (e, expectedTab) => {
     const st = featureWindow(e, 'read-later', true);
     if (e.sender !== st.win.webContents) throw new Error('denied');
+    if(expectedTab!==undefined&&expectedTab!==st.active)return {ok:false,error:'The active tab changed. Choose Save again on the page you want.'};
     const wc = st.tabs.get(st.active)?.view?.webContents;
     if (!wc || wc.isDestroyed() || wc.isLoadingMainFrame()) return {ok:false,error:'Wait for a web page to finish opening first.'};
     const result = readingApi().save(st.accountId,{url:wc.getURL(),title:wc.getTitle()});

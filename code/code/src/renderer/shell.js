@@ -728,9 +728,10 @@ function reportChrome() {
   const sb = document.getElementById('store-banner');
   const lb = document.getElementById('loginbar');
   const mbar = document.getElementById('membar');
+  const notice = document.getElementById('chrome-feedback-panel');
   const ts = document.getElementById('tabstrip');
   const extra = (!sb.hidden ? sb.offsetHeight + 12 : 0) + (!lb.hidden ? lb.offsetHeight + 12 : 0)
-    + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + 12);
+    + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + 12) + (notice?.offsetHeight || 0);
   const h = tb.offsetHeight + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
   if (h >= 40 && h <= 600 && h !== lastChromeH) {
     lastChromeH = h;
@@ -1392,10 +1393,14 @@ function menuAction(m,{dedupe=true}={}) {
     }).catch(()=>showChromeFeedback('Could not open task references.'));
   }
   if (m === 'save-reading') {
-    window.dexerion.invoke('dex:reading-save-active').then(result=>{
+    const tabId = S.active;
+    if(readingSavesPending.has(tabId))return;
+    readingSavesPending.add(tabId);
+    window.dexerion.invoke('dex:reading-save-active',tabId).then(result=>{
       showChromeFeedback(result?.ok ? (result.added ? 'Saved to Read Later' : 'Already in Read Later')
-        : (result?.error || 'Could not save this page'));
-    }).catch(()=>showChromeFeedback('Could not save this page'));
+        : (result?.error || 'Could not save this page'), {openQueue:result?.ok===true});
+    }).catch(()=>showChromeFeedback('Could not save this page'))
+      .finally(()=>readingSavesPending.delete(tabId));
   }
   if (m === 'settings') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://settings');
   if (m === 'about') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://settings#about');
@@ -1415,13 +1420,39 @@ function menuAction(m,{dedupe=true}={}) {
     if (S.tabs[idx]) window.dexerion.invoke('dex:activate-tab', S.tabs[idx].id);
   }
 }
+const readingSavesPending=new Set();
+const feedbackPanel=$('#chrome-feedback-panel');
+const feedbackQueue=$('#chrome-feedback-queue');
 let chromeFeedbackTimer;
-function showChromeFeedback(message) {
-  const notice=$('#chrome-feedback');
+function hideChromeFeedback(){
   clearTimeout(chromeFeedbackTimer);
-  notice.textContent=message;
-  chromeFeedbackTimer=setTimeout(()=>{notice.textContent='';},3400);
+  feedbackPanel.hidden=true;
+  $('#chrome-feedback').textContent='';
+  $('#chrome-feedback-live').textContent='';
+  feedbackQueue.hidden=true;
+  reportChrome();
 }
+function scheduleFeedbackClose(){
+  clearTimeout(chromeFeedbackTimer);
+  if(feedbackPanel.contains(document.activeElement)||feedbackQueue.matches(':hover'))return;
+  chromeFeedbackTimer=setTimeout(hideChromeFeedback,feedbackQueue.hidden?3400:8500);
+}
+function showChromeFeedback(message,{openQueue=false}={}) {
+  feedbackPanel.hidden=false;
+  $('#chrome-feedback').textContent=message;
+  $('#chrome-feedback-live').textContent=message;
+  feedbackQueue.hidden=!openQueue;
+  reportChrome();
+  scheduleFeedbackClose();
+}
+feedbackQueue.addEventListener('focus',()=>clearTimeout(chromeFeedbackTimer));
+feedbackQueue.addEventListener('blur',()=>queueMicrotask(scheduleFeedbackClose));
+feedbackQueue.addEventListener('mouseenter',()=>clearTimeout(chromeFeedbackTimer));
+feedbackQueue.addEventListener('mouseleave',scheduleFeedbackClose);
+feedbackQueue.addEventListener('click',()=>{
+  hideChromeFeedback();
+  menuAction('read-later',{dedupe:false});
+});
 function cycleTab(d) {
   const i = S.tabs.findIndex(t => t.id === S.active);
   const n = S.tabs[(i + d + S.tabs.length) % S.tabs.length];

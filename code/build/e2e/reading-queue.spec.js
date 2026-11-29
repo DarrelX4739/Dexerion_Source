@@ -48,6 +48,7 @@ test('V07/V08 Read Later saves explicitly, opens the actual page, and stays sepa
     await expect.poll(async () => (await active())?.title).toBe('Field journal');
     await menu(win, 'Save page to Read Later');
     await expect(win.locator('#chrome-feedback')).toContainText('without sign-in tokens');
+    await expect(win.locator('#chrome-feedback-queue')).toBeHidden();
     await expect(disk()).rejects.toMatchObject({ code:'ENOENT' });
 
     await invoke(win, 'dex:new-tab', source, false);
@@ -62,6 +63,10 @@ test('V07/V08 Read Later saves explicitly, opens the actual page, and stays sepa
     const favicon = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
     await invoke(win, 'dex:bookmark-add', { url:source, title:'Separate bookmark', favicon });
     const beforeSave = requests.filter(url => url.startsWith('/journal')).length;
+    const mismatch=await invoke(win,'dex:reading-save-active','stale-tab-fixture');
+    expect(mismatch).toMatchObject({ok:false,error:expect.stringContaining('active tab changed')});
+    await expect(disk()).rejects.toMatchObject({code:'ENOENT'});
+    const articleTab=(await active()).id;
     await menu(win, 'Save page to Read Later');
     await expect(win.locator('#chrome-feedback')).toHaveText('Saved to Read Later');
     const saved = (await disk()).items[0];
@@ -69,7 +74,12 @@ test('V07/V08 Read Later saves explicitly, opens the actual page, and stays sepa
     await menu(win, 'Save page to Read Later');
     await expect(win.locator('#chrome-feedback')).toHaveText('Already in Read Later');
     expect((await disk()).items).toEqual([saved]);
-    await menu(win, 'Read Later');
+    expect((await state()).tabs.some(t=>t.url===queueURL)).toBe(false);
+    expect((await active()).id).toBe(articleTab);
+    const shortcut=win.getByRole('button',{name:'Open Read Later',exact:true});
+    await expect(shortcut).toBeVisible();
+    await shortcut.press('Enter');
+    await expect(shortcut).toBeHidden();
     await expect.poll(queueText).toMatch(/Unread[\s\S]*Field journal/);
     expect(requests.filter(url => url.startsWith('/journal'))).toHaveLength(beforeSave);
 
