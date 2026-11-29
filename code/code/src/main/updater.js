@@ -61,11 +61,26 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
   // beforeunload prompts). Hold graceful exit until the OS accepts the
   // verified updater process; the native wizard waits for this PID to exit.
   function handoff(prepared) {
-    let timeout;
+    let timeout, requested = false;
     const cleanup = () => fs.rm(prepared.dir, { recursive: true, force: true }).catch(() => {});
+    const disarm = () => {
+      app.removeListener('before-quit', onBeforeQuit);
+      app.removeListener('will-quit', onQuit);
+      clearTimeout(timeout);
+    };
+    const cancel = () => {
+      disarm();
+      void cleanup().finally(() => { busy = false; });
+    };
+    const onBeforeQuit = () => {
+      // A new before-quit means Electron abandoned the earlier attempt.
+      // Consent for that attempted restart must not carry over to this quit.
+      if (requested) cancel();
+      else requested = true;
+    };
     const onQuit = async event => {
       event.preventDefault();
-      clearTimeout(timeout);
+      disarm();
       try { await launch(app, platform, prepared); }
       catch (error) {
         await cleanup();
@@ -81,12 +96,9 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
       }
       app.quit();
     };
+    app.on('before-quit', onBeforeQuit);
     app.once('will-quit', onQuit);
-    timeout = setTimeout(async () => {
-      app.removeListener('will-quit', onQuit);
-      await cleanup();
-      busy = false;
-    }, 90000);
+    timeout = setTimeout(cancel, 90000);
     timeout.unref?.();
     app.quit();
   }

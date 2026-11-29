@@ -174,7 +174,7 @@ async function controller(t, opts={}) {
   app.isPackaged=opts.packaged!==false;
   app.getPath=()=>dir;
   if (opts.appVersion !== undefined) app.getVersion=()=>opts.appVersion;
-  app.quit=()=>calls.push('quit');
+  app.quit=()=>{calls.push('quit');app.emit('before-quit');};
   app.relaunch=()=>calls.push('relaunch');
   const profile = {data:{settings:{autoUpdate:opts.enabled!==false}}};
   const win = { isDestroyed:()=>false };
@@ -290,4 +290,21 @@ test('failed installer launch reopens the unchanged app even if its recovery dia
   assert.deepEqual(r.calls.slice(-4),['launch:exe','The updater could not open.','relaunch','quit']);
   assert.deepEqual(await fs.readdir(path.join(r.dir,'updater-cache')),[]);
   assert.equal(r.updater.status().busy,false);
+});
+
+
+test('an ordinary quit after a vetoed update quit does not launch the staged installer', async t => {
+  const r = await controller(t);
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'restarting');
+  assert.equal(r.app.listenerCount('will-quit'),1);
+  // The first quit did not reach will-quit. A later quit has its own
+  // before-quit event and must not be mistaken for the update restart.
+  r.app.quit();
+  r.app.emit('will-quit',{preventDefault:() => assert.fail('An ordinary quit must not be blocked')});
+  assert.equal(r.app.listenerCount('will-quit'),0);
+  assert.equal(r.app.listenerCount('before-quit'),0);
+  for(let i=0;i<50 && r.updater.status().busy;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(r.updater.status().busy,false);
+  assert.ok(!r.calls.some(c=>c.startsWith('launch:')));
+  assert.deepEqual(await fs.readdir(path.join(r.dir,'updater-cache')),[]);
 });
