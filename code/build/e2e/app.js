@@ -67,7 +67,7 @@ async function waitForShell(app, timeout) {
 
 async function launchOnce(options, existingProfile) {
   const buildDir = path.join(__dirname, '..');
-  const profile = existingProfile || fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-'));
+  const profile = existingProfile || options.profile || fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-'));
   const buildModules = path.join(buildDir, 'node_modules');
   const env = {
     ...process.env,
@@ -118,7 +118,7 @@ async function launchOnce(options, existingProfile) {
     // Never leave a half-launched Electron behind: it would hold the DevTools
     // port and the next attempt would fail for the wrong reason.
     if (app) { try { await closeFixtureApp(app,'Failed launch cleanup'); } catch {} }
-    if (!existingProfile) {
+    if (!existingProfile && !options.profile) {
       try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
     }
     throw err;

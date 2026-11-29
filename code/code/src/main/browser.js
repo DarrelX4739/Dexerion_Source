@@ -993,11 +993,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       : (urls && urls.length ? urls : ['dexerion://newtab']);
     // Defer tab creation until shell is ready.
     win.webContents.once('did-finish-load', () => {
-      const activeIndex = Number.isInteger(saved && saved.activeIndex) ? saved.activeIndex : list.length - 1;
-      // Lazy restore: only the active tab loads now; the rest load on first
-      // click (see newTab lazy + activateTab). Preview windows load
-      // everything — their screenshots must show real pages.
-      list.forEach((u, i) => newTab(id, u, true, { lazy: !opts.preview && i !== activeIndex }));
+      const savedIndex = Number.isInteger(saved?.activeIndex) ? saved.activeIndex : list.length - 1;
+      const activeIndex = Math.max(0, Math.min(savedIndex, list.length - 1));
+      // Build metadata in one pass. Background pages get a view only when
+      // requested; preview windows remain eager for their screenshots.
+      list.forEach((url, i) => newTab(id, url, true, {
+        lazy: !opts.preview && i !== activeIndex, restoring: true, title: savedTabs?.[i]?.title,
+      }));
       // Restore tab groups (ids are session-local, so re-register them here
       // and re-attach members by position).
       if (saved && Array.isArray(saved.groups) && saved.groups.length) {
@@ -1017,10 +1019,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         });
         sweepGroups(state);
       }
-      if (state.order.length) {
-        const activeIndex = Number.isInteger(saved && saved.activeIndex) ? saved.activeIndex : state.order.length - 1;
-        activateTab(id, state.order[Math.max(0, Math.min(activeIndex, state.order.length - 1))]);
-      }
+      if (state.order.length) activateTab(id, state.order[activeIndex]);
       state.pendingRestore = null;
       // Ready for work — callers may add tabs of their own now. The daily
       // welcome rides this hook: tabs only exist after the shell loads, so
@@ -1404,23 +1403,22 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function newTab(winId, url, background, opts = {}) {
     const st = windows.get(winId); if (!st) return null;
     const tabId = 't' + (++tabSeq);
-    const view = createTabView(winId, tabId);
-    const wc = view.webContents;
     const target = resolveInput(url || 'dexerion://newtab');
-    // Lazy restore: the view exists (layout/tabs work) but nothing loads
-    // until the tab is activated — cold start costs one page, not N.
     const lazy = Boolean(opts.lazy);
-    st.tabs.set(tabId, { id: tabId, view, url: target, title: lazy ? target : 'New Tab', loading: !lazy, groupId: null, lazy, pendingUrl: lazy ? target : null, sleeping: false, lastActive: Date.now() });
+    const view = lazy ? null : createTabView(winId, tabId);
+    const title = typeof opts.title === 'string' && opts.title ? opts.title : (lazy ? target : 'New Tab');
+    st.tabs.set(tabId, { id: tabId, view, url: target, title, loading: !lazy, groupId: null, lazy, pendingUrl: lazy ? target : null, sleeping: false, lastActive: Date.now() });
     st.order.push(tabId);
-    if (background) {
-      // A background tab must never composite: keep the view out of the window
-      // and mark it hidden so Chromium throttles rAF/timers exactly like a
-      // hidden tab. activateTab() re-attaches and shows it on selection.
-      try { view.setVisible(false); } catch {}
-    } else {
-      st.win.contentView.addChildView(view);
+    if (view) {
+      if (background) {
+        // Detached background pages must not composite or run visible timers.
+        try { view.setVisible(false); } catch {}
+      } else {
+        st.win.contentView.addChildView(view);
+      }
+      view.webContents.loadURL(target).catch(() => {});
     }
-    if (!lazy) wc.loadURL(target).catch(() => {});
+    if (opts.restoring) return tabId;
     if (!background) activateTab(winId, tabId);
     layout(winId);
     pushState(winId);
@@ -1456,7 +1454,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         // and managed challenges refuse to complete on hidden documents and
         // fail with "Verification failed".
         try { t.view.setVisible(!st.chromeMenuOpen); } catch {}
-      } else {
+      } else if (t.view) {
         try { st.win.contentView.removeChildView(t.view); } catch {}
         try { t.view.setVisible(false); } catch {}
       }
@@ -3545,7 +3543,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (win && typeof opts.onFirstReady === 'function') opts.onFirstReady(win);
     };
     const wins = S.settings.restoreSession ? S.tabs.windows : [];
-    const valid = (wins || []).filter(w => w.tabs && w.tabs.length);
+    const valid = (wins || []).filter(w => Array.isArray(w?.tabs) && w.tabs.length);
     if (!valid.length) {
       newWindow(undefined, S.defaultAccountId || 'default', null, { onReady: welcome });
       return;
@@ -3554,11 +3552,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const w of valid.slice(0, 10)) {
       // Skip windows whose account was deleted.
       const aid = (w.accountId && getAccountMeta(w.accountId)) ? w.accountId : (S.defaultAccountId || 'default');
-      // activeIndex has to be forwarded: newWindow() honours it when deciding
-      // which tab to activate, so omitting it made every restored session come
-      // back on whichever tab happened to finish activating last.
-      newWindow(null, aid, { tabs: w.tabs.slice(0, 50), groups: w.groups, activeIndex: w.activeIndex },
-        first ? { onReady: welcome } : {});
+      // Do not drop the tail of large sessions: background views are lazy
+      // and subsequent saves would otherwise permanently erase those tabs.
+      newWindow(null, aid, w, first ? { onReady: welcome } : {});
       first = false;
     }
   }
