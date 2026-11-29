@@ -96,6 +96,15 @@ async function publishFile(source, destination, replace) {
   else await fs.link(source, destination); // Atomic no-clobber publication.
 }
 
+async function cleanStage(dir) {
+  try { await fs.rm(dir, { recursive: true, force: true }); }
+  catch (error) {
+    // Do not turn an already committed install into a reported failure, or
+    // hide the actual reason an uncommitted install failed.
+    console.warn('Could not remove Dexerion setup staging directory:', error.message);
+  }
+}
+
 async function install({ home, dataHome, destination, payload, logo, updateOnly = false, onProgress = () => {} }) {
   const folder = inside(home, destination).target;
   if (folder === home) throw Error('Choose a dedicated installation folder rather than your home folder.');
@@ -150,7 +159,7 @@ async function install({ home, dataHome, destination, payload, logo, updateOnly 
     await Promise.allSettled(created.map(file => fs.unlink(file)));
     throw error;
   } finally {
-    await fs.rm(work, { recursive: true, force: true });
+    await cleanStage(work);
   }
   onProgress(75);
   let warning = '';
@@ -166,7 +175,7 @@ async function install({ home, dataHome, destination, payload, logo, updateOnly 
   } catch {
     warning = 'Dexerion is installed, but Setup could not add it to the application menu.';
   } finally {
-    if (menuStage) await fs.rm(menuStage, { recursive: true, force: true });
+    if (menuStage) await cleanStage(menuStage);
   }
   return { executable, warning };
 }

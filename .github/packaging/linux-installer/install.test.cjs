@@ -137,3 +137,32 @@ test('update-only requires a managed installed image and never creates an instal
   await fs.unlink(executable);
   await assert.rejects(install({...config, updateOnly: true}), /not an existing/);
 });
+
+
+function failStageCleanup(t) {
+  const remove = fs.rm;
+  t.mock.method(fs, 'rm', async (file, options) => {
+    if (path.basename(file).startsWith('.dexerion-stage-')) {
+      throw Object.assign(Error('staging directory cleanup failed'), {code:'EBUSY'});
+    }
+    return remove(file, options);
+  });
+}
+
+test('a committed upgrade still succeeds if staging cleanup fails', async t => {
+  const config = await fixture(t);
+  const { executable } = await install(config);
+  await fs.writeFile(config.payload, 'replaced executable');
+  failStageCleanup(t);
+  assert.deepEqual(await install({...config, updateOnly:true}), {executable, warning:''});
+  assert.equal(await fs.readFile(executable,'utf8'), 'replaced executable');
+  assert.match(await fs.readFile(shortcut(config),'utf8'), /X-Dexerion-Setup=1/);
+});
+
+test('a failed upgrade keeps the previous executable and reports the real error despite cleanup failure', async t => {
+  const config = await fixture(t);
+  const { executable } = await install(config);
+  failStageCleanup(t);
+  await assert.rejects(install({...config, updateOnly:true, payload:config.payload+'.missing'}), {code:'ENOENT'});
+  assert.equal(await fs.readFile(executable,'utf8'), 'app bytes');
+});
