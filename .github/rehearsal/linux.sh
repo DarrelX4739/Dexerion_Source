@@ -37,29 +37,55 @@ inspect_launch() {
   PID="$pid" EXPECTED_APPIMAGE="$image" node - <<'NODE'
 const assert=require('node:assert/strict'),fs=require('node:fs'),base='/proc/'+process.env.PID;
 const args=fs.readFileSync(base+'/cmdline','utf8').split('\0').filter(Boolean);
-assert(!args.some(arg=>(arg==='--no-sandbox'||arg==='--disable-seccomp-filter-sandbox'||arg==='--disable-namespace-sandbox')),
-  'Packaged browser started with its Chromium sandbox disabled');
+assert(args[0]?.endsWith('/dexerion-bin'), 'Expected the launched AppImage browser');
+assert(!args.some(arg=>/^(--no-sandbox|--disable-seccomp-filter-sandbox|--disable-namespace-sandbox|--disable-setuid-sandbox)(?:=|$)/.test(arg)),
+  'Packaged browser started with a Chromium sandbox bypass');
 assert(!args.some(arg=>arg.startsWith('--type=')), 'Expected the visible browser main process');
+let actual;
 try {
-  const info = fs.readFileSync(base+'/environ','utf8').split('\0');
-  const actual = info.find(item=>item.startsWith('APPIMAGE='))?.slice('APPIMAGE='.length);
-  const expected = fs.realpathSync(process.env.EXPECTED_APPIMAGE);
-  let canonical;
-  try { if (actual) canonical = fs.realpathSync(actual); } catch {}
-  const same = canonical === expected;
-  console.log('Visible native browser, browser process sandbox flags intact; APPIMAGE path matches:',same);
-  if (!same) {
-    const keys=['APPIMAGE','ARGV0','APPDIR','DEXERION_INSTALLED_APPIMAGE','HOME','DISPLAY'];
-    const selected=info.filter(item=>keys.some(key=>item.startsWith(key+'=')));
-    console.log('Rehearsal process identity:'+JSON.stringify({pid:process.env.PID,argv0:args[0],expected,selected}));
-  }
-  assert(same,'Installed browser did not receive the AppImage identity required for automatic updates');
+  const env = fs.readFileSync(base+'/environ','utf8');
+  actual = env.split('\0').find(item=>item.startsWith('APPIMAGE='))?.slice('APPIMAGE='.length);
 } catch(e) {
   if(!['EACCES','EPERM'].includes(e.code)) throw e;
-  console.log('Visible native browser, browser process sandbox flags intact; AppImage environment unreadable by this fixture.');
 }
+if (actual) assert.equal(fs.realpathSync(actual), fs.realpathSync(process.env.EXPECTED_APPIMAGE));
+console.log('Visible native browser launched without a Chromium sandbox bypass; Linux exposed APPIMAGE:', Boolean(actual));
 NODE
 }
+verify_update_ui() {
+  local window expected label
+  window=$(browser_window)
+  expected=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).build' "$root/$1/update-build-info.json")
+  label=$(node -p 'const i=JSON.parse(require("node:fs").readFileSync(process.argv[1])); "Dexerion " + (i.version==="1.0.0" ? "S1" : "S"+i.version)' "$root/$1/update-build-info.json")
+  # This calls the running packaged main process via real Settings, not the
+  # protocol fixture. A disabled or wrong-version installation cannot pass.
+  # Keep the original tab and do not click Check for updates.
+  xdotool windowactivate --sync "$window" key --clearmodifiers ctrl+t
+  sleep 1
+  xdotool key --clearmodifiers ctrl+l
+  xdotool type --clearmodifiers 'dexerion://settings?section=auto-update'
+  xdotool key Return
+  for ((t=0;t<20;t++)); do
+    sleep 1
+    printf '' | xclip -selection clipboard -in
+    xdotool mousemove --window "$window" 650 250 click 1 key --clearmodifiers ctrl+a ctrl+c
+    sleep 0.2
+    local copied
+    copied=$(timeout 2s xclip -selection clipboard -out 2>/dev/null) || true
+    if grep -Fq "Installed: $label (build $expected)" <<< "$copied"; then
+      echo "Real packaged Auto Update reports Installed: $label (build $expected)."
+      xdotool key --clearmodifiers Escape ctrl+w
+      return
+    fi
+    if grep -Fq 'Automatic updates aren’t available for this build.' <<< "$copied"; then
+      echo 'Real packaged Auto Update reports that this installed build is ineligible.'
+      return 1
+    fi
+  done
+  echo "Could not verify updater enrollment for $label in real Settings."
+  return 1
+}
+
 wait_browser() {
   for ((t=0;t<40;t++)); do
     if browser_pid >/dev/null; then inspect_launch; return; fi
@@ -126,6 +152,7 @@ manual_install() {
   wait_browser
 }
 manual_install "$a" "$root/a/browser.AppImage"
+verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
 echo 'Clean install: actual Linux branded Setup launched build A.'
@@ -138,6 +165,7 @@ apply_update() {
     "$root/$from/update-build-info.json" "$root/$to/update-build-info.json" "$image" "$root/controller-profile"
   wait_browser
   cmp "$root/$to/browser.AppImage" "$image"
+  verify_update_ui "$to"
   node "$dir/profile-fixture.cjs" verify "$profile"
   close_browser
   echo "Staged Linux update $from → $to relaunched the exact replacement and retained the profile."
@@ -145,6 +173,7 @@ apply_update() {
 apply_update a b "$b"
 apply_update b c "$c"
 manual_install "$a" "$root/a/browser.AppImage"
+verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
 echo 'Recovery: reinstalling the known build A preserved the profile.'
