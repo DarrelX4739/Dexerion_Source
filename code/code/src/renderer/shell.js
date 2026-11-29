@@ -172,14 +172,8 @@ function render(s) {
   }
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
-  // tabs — diffed: rebuilding mid-drag or mid-click eats the gesture, so
-  // only touch the DOM when something actually changed.
-  const key = s.tabs.map(t => t.id + '|' + (t.title || '') + '|' + (t.url || '') + '|' + (t.loading ? 1 : 0) + '|' + (t.sleeping ? 1 : 0) + '|' + (t.pinned ? 1 : 0) + '|' + (t.favicon || '') + '|' + (t.groupId || '')).join('~') + '@' + s.active + ':' + (s.split?.join(',') || '') + '#' + ((s.groups || []).map(g => g.id + '|' + (g.name || '') + '|' + g.color).join('~'));
   reconcileTabSelection(s);
-  if (key !== lastTabKey && !draggingTab) {
-    lastTabKey = key;
-    buildTabs(s);
-  }
+  updateTabRail(s);
   updateTabFailure(s.tabFailure, s.navigationWaiting);
   updateChromeRest(s);
   updateTimer(s);
@@ -248,6 +242,48 @@ function updateInspector(s) {
 }
 
 let lastTabKey = '', draggingTab = false;
+let lastRailSelection = null;
+
+function sameTabRailSelection(previous, next) {
+  const priorTabs = previous.tabs, tabs = next.tabs;
+  if (previous.active !== next.active || priorTabs.length !== tabs.length) return false;
+  const aSplit = previous.split || [], bSplit = next.split || [];
+  if (aSplit.length !== bSplit.length || !aSplit.every((id, i) => id === bSplit[i])) return false;
+  for (let i = 0; i < tabs.length; i++) {
+    const a = priorTabs[i], b = tabs[i];
+    if (a.id !== b.id || (a.title || '') !== (b.title || '') || (a.url || '') !== (b.url || '') ||
+        !!a.loading !== !!b.loading || !!a.sleeping !== !!b.sleeping || !!a.pinned !== !!b.pinned ||
+        (a.favicon || '') !== (b.favicon || '') || (a.groupId || '') !== (b.groupId || '')) return false;
+  }
+  const priorGroups = previous.groups || [], groups = next.groups || [];
+  if (priorGroups.length !== groups.length) return false;
+  for (let i = 0; i < groups.length; i++) {
+    const a = priorGroups[i], b = groups[i];
+    if (a.id !== b.id || (a.name || '') !== (b.name || '') || a.color !== b.color) return false;
+  }
+  return true;
+}
+
+function updateTabRail(s) {
+  // The bridge delivers fresh snapshots; shell code never mutates their tab
+  // or group arrays. Skip the expensive fingerprint strings (including
+  // favicon data URLs) only when all fields used in the old key match.
+  if (draggingTab) return;
+  if (lastTabKey && lastRailSelection && sameTabRailSelection(lastRailSelection, s)) {
+    // Follow the live snapshot instead of retaining a second array copy.
+    lastRailSelection.tabs = s.tabs;
+    lastRailSelection.groups = s.groups;
+    lastRailSelection.split = s.split;
+    return;
+  }
+  lastRailSelection = { tabs: s.tabs, groups: s.groups, split: s.split, active: s.active };
+  const key = s.tabs.map(t => t.id + '|' + (t.title || '') + '|' + (t.url || '') + '|' + (t.loading ? 1 : 0) + '|' + (t.sleeping ? 1 : 0) + '|' + (t.pinned ? 1 : 0) + '|' + (t.favicon || '') + '|' + (t.groupId || '')).join('~') + '@' + s.active + ':' + (s.split?.join(',') || '') + '#' + ((s.groups || []).map(g => g.id + '|' + (g.name || '') + '|' + g.color).join('~'));
+  if (key !== lastTabKey) {
+    lastTabKey = key;
+    buildTabs(s);
+  }
+}
+
 document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.tab')) draggingTab = true; });
 document.addEventListener('dragend', () => { draggingTab = false; lastTabKey = ''; if (S) render(S); });
 document.addEventListener('drop', () => { draggingTab = false; lastTabKey = ''; });
@@ -775,19 +811,100 @@ function updateChromeRest(s) {
   }
   $('#account-btn').title = `Signed in as ${an}${s.account && s.account.googleEmail ? ' (' + s.account.googleEmail + ')' : ''} — manage accounts`;
   updateBookmarkStar(act);
+  updateBookmarksBar(s);
+  updateExtensionsToolbar(s.extensions);
+  reportChrome();
+}
+
+// Reconcile the toolbar by extension ID and occurrence. Unrelated state
+// pushes need neither new controls nor repeat pending icon requests.
+const toolbarExtensions = new Map();
+function updateExtensionsToolbar(extensions) {
+  if (!extensions.length && !toolbarExtensions.size) return;
+  const bar = $('#extbar');
+  if (!bar) return;
+  const installed = new Map();
+  for (const { id, enabled } of extensions) {
+    installed.set(id, (installed.get(id) || 0) + (enabled ? 1 : 0));
+  }
+
+  // Remove old buttons before reordering survivors. Keep icons when an
+  // extension is disabled. Broken records can share an empty display ID;
+  // preserve their separate buttons and original ordering.
+  for (const [id, entry] of toolbarExtensions) {
+    const visible = installed.get(id);
+    while (entry.buttons.length > (visible || 0)) entry.buttons.pop().remove();
+    if (visible === undefined) toolbarExtensions.delete(id);
+    else entry.nextSlot = 0;
+  }
+
+  let next = bar.firstElementChild;
+  for (const { id, name, version, loadError, enabled } of extensions) {
+    if (!enabled) continue;
+    let entry = toolbarExtensions.get(id);
+    if (!entry) {
+      entry = { buttons: [], nextSlot: 0, icon: null, pending: false };
+      toolbarExtensions.set(id, entry);
+    }
+    const slot = entry.nextSlot++;
+    let btn = entry.buttons[slot];
+    if (!btn) {
+      btn = entry.buttons[slot] = document.createElement('button');
+      btn.onclick = () => window.dexerion.invoke('dex:ext-popup', id);
+      setExtBtnIcon(btn, entry.icon);
+    }
+    const title = `${name} ${version || ''}${loadError ? ' — error: ' + loadError : ''}`;
+    if (btn.title !== title) btn.title = title;
+    const hasError = Boolean(loadError);
+    if (Boolean(btn._extError) !== hasError) {
+      btn._extError = hasError;
+      btn.classList.toggle('exterr', hasError);
+    }
+    if (btn !== next) {
+      const focused = document.activeElement === btn;
+      bar.insertBefore(btn, next);
+      if (focused && document.activeElement !== btn) btn.focus({ preventScroll: true });
+    }
+    next = btn.nextElementSibling;
+
+    if (entry.icon || entry.pending) continue;
+    entry.pending = true;
+    window.dexerion.invoke('dex:ext-icon', id).then(src => {
+      // A late reply for a removed extension must not affect a reinstall of
+      // the same ID. A merely disabled extension can keep the cached icon.
+      if (toolbarExtensions.get(id) !== entry) return;
+      entry.pending = false;
+      entry.icon = src || 'fallback';
+      for (const button of entry.buttons) setExtBtnIcon(button, entry.icon);
+    }).catch(() => { entry.pending = false; }); // retry on the next update
+  }
+}
+
+// Preserve focus and scroll by keeping exact existing nodes across unchanged state.
+let bookmarkBarRows = null, bookmarkBarActive;
+function updateBookmarksBar(s) {
   // When enabled, show the bar even if empty, with a way to find older
   // bookmarks that were saved to Other bookmarks.
   const bar = $('#bookmarkbar');
   const barItems = (s.bookmarks?.roots?.bar || []).filter(b => b && !b.tabFolderId);
   const folders = Array.isArray(s.bookmarks?.tabFolders) ? s.bookmarks.tabFolders : [];
   const barFolders = folders.filter(f => f?.root === 'bar' && f.parentId == null && typeof f.id === 'string');
-  bar.style.display = s.bookmarksBar ? 'flex' : 'none';
+  bookmarkBarActive = s.active;
+  const display = s.bookmarksBar ? 'flex' : 'none';
+  if (bar.style.display !== display) bar.style.display = display;
+  const current = [
+    ...barItems.map(b => ['link', b.url, b.title || b.url]),
+    ...barFolders.map(f => ['folder', f.id, f.name || 'Bookmark folder']),
+  ];
+  if (bookmarkBarRows && current.length === bookmarkBarRows.length &&
+      current.every((row, i) => row.every((value, j) => value === bookmarkBarRows[i][j]))) return;
+  bookmarkBarRows = current;
   bar.innerHTML = '';
   // No cap: every bookmark on the bar (it scrolls horizontally when it overflows).
   for (const b of barItems) {
     const a = document.createElement('a'); a.textContent = b.title || b.url;
     a.title = b.url;
-    a.onclick = () => window.dexerion.invoke('dex:navigate', s.active, b.url);
+    a.onclick = () => window.dexerion.invoke('dex:navigate', bookmarkBarActive, b.url);
     bar.appendChild(a);
   }
   // A top-level imported toolbar folder opens its branch in the Library.
@@ -809,29 +926,6 @@ function updateChromeRest(s) {
     manage.onclick = e => { e.preventDefault(); window.dexerion.invoke('dex:new-tab', manage.href, false); };
     bar.appendChild(manage);
   }
-  // extensions toolbar — real action icons, cached per session
-  const eb = $('#extbar'); eb.innerHTML = '';
-  window.__extIcons = window.__extIcons || {};
-  const liveIds = new Set(s.extensions.map(x => x.id));
-  for (const k of Object.keys(window.__extIcons)) if (!liveIds.has(k)) delete window.__extIcons[k];
-  for (const x of s.extensions.filter(x => x.enabled)) {
-    const btn = document.createElement('button');
-    btn.title = `${x.name} ${x.version || ''}${x.loadError ? ' — error: ' + x.loadError : ''}`;
-    if (x.loadError) btn.classList.add('exterr');
-    btn.onclick = () => window.dexerion.invoke('dex:ext-popup', x.id);
-    eb.appendChild(btn);
-    const cached = window.__extIcons && window.__extIcons[x.id];
-    if (cached) { setExtBtnIcon(btn, cached); }
-    else {
-      btn._icon = null; setIcon(btn, 'ext');
-      window.dexerion.invoke('dex:ext-icon', x.id).then(src => {
-        window.__extIcons = window.__extIcons || {};
-        window.__extIcons[x.id] = src || 'fallback';
-        setExtBtnIcon(btn, window.__extIcons[x.id]);
-      }).catch(() => {});
-    }
-  }
-  reportChrome();
 }
 
 // Memoised chrome measurements. The calls earlier in the module run from state
@@ -894,11 +988,18 @@ function updateRailMini(p, running) {
     snd.title = off ? 'Unmute (restore White noise)' : 'Mute sound';
   }
 }
+let lastPomoSites = null;
 function renderPomoSites(p) {
   const box = $('#rt-sites');
   if (!box) return;
-  box.replaceChildren();
   const list = (p && p.blocklist) || [];
+  // The timer sends fresh state twice a second, but elapsed time does not
+  // change which sites are listed. Keep the same controls (including focus)
+  // until the ordered host set actually changes.
+  if (lastPomoSites && lastPomoSites.length === list.length &&
+      list.every((host, i) => host === lastPomoSites[i])) return;
+  lastPomoSites = list.slice();
+  box.replaceChildren();
   if (!list.length) {
     const d = document.createElement('div');
     d.className = 'rt-empty';
@@ -1078,11 +1179,15 @@ function displayUrl(u) {
 
 // Local mirror of the bookmarked URLs, so the star can be painted synchronously
 // (no IPC on the render path) and flips the instant it is clicked.
-function bookmarkSet() {
-  const set = new Set();
+function isBookmarked(url) {
   const roots = S && S.bookmarks && S.bookmarks.roots;
-  if (roots) for (const k of Object.keys(roots)) for (const b of (roots[k] || [])) set.add(b.url);
-  return set;
+  let marked = false;
+  if (roots) for (const k of Object.keys(roots)) for (const b of (roots[k] || [])) {
+    const saved = b.url;
+    // Match Set.has's SameValueZero equality and visit the same entries.
+    if (saved === url || (saved !== saved && url !== url)) marked = true;
+  }
+  return marked;
 }
 function updateBookmarkStar(act) {
   const btn = $('#bookmark-btn');
@@ -1093,7 +1198,7 @@ function updateBookmarkStar(act) {
     return;
   }
   btn.classList.remove('disabled');
-  const marked = bookmarkSet().has(url);
+  const marked = isBookmarked(url);
   setIcon(btn, marked ? 'starOn' : 'star');
   btn.classList.toggle('bookmarked', marked);
   btn.title = marked ? 'Remove this bookmark' : 'Bookmark this page';
@@ -1171,7 +1276,7 @@ function toggleBookmark() {
   if (!/^https?:\/\//i.test(act.url)) return;
   const url = act.url;
   const btn = $('#bookmark-btn');
-  const nowMarked = !(bookmarkSet().has(url) || btn.classList.contains('bookmarked'));
+  const nowMarked = !(isBookmarked(url) || btn.classList.contains('bookmarked'));
   // Flip the star immediately; persist in the background. Nothing on the click
   // path awaits, so there is no perceptible delay.
   setIcon(btn, nowMarked ? 'starOn' : 'star');
@@ -1817,14 +1922,21 @@ async function tasksRefresh() {
     if (Array.isArray(list)) { TASKS = list; renderTasks(); }
   } catch {}
 }
-function tkDueText(t) {
+const TASK_DATE_OPTIONS = { month: 'short', day: 'numeric' };
+const TASK_TIME_OPTIONS = { hour: '2-digit', minute: '2-digit' };
+function tkDueText(t, formatters) {
   if (!t || !t.dueMs) return '';
   const d = new Date(t.dueMs);
-  const day = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const valid = Number.isFinite(d.getTime());
+  const day = valid
+    ? (formatters.date ||= new Intl.DateTimeFormat(undefined, TASK_DATE_OPTIONS)).format(d)
+    : d.toLocaleDateString(undefined, TASK_DATE_OPTIONS);
   if (!t.hasTime) return day;
-  return day + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return day + ' ' + (valid
+    ? (formatters.time ||= new Intl.DateTimeFormat(undefined, TASK_TIME_OPTIONS)).format(d)
+    : d.toLocaleTimeString(undefined, TASK_TIME_OPTIONS));
 }
-function tkRow(t) {
+function tkRow(t, formatters) {
   const row = document.createElement('div');
   row.className = 'tk-row' + (t.done ? ' done' : '');
   const box = document.createElement('button');
@@ -1840,7 +1952,7 @@ function tkRow(t) {
   b.textContent = t.title;
   b.title = t.notes || t.title;
   main.appendChild(b);
-  const meta = (t.notes ? t.notes + ' · ' : '') + tkDueText(t);
+  const meta = (t.notes ? t.notes + ' · ' : '') + tkDueText(t, formatters);
   if (meta) {
     const sm = document.createElement('small');
     sm.textContent = meta;
@@ -1894,6 +2006,9 @@ function renderTasks() {
   const peek = $('#tk-peek');
   const list = $('#tk-list');
   if (!badge || !peek || !list) return;
+  // Share Intl setup within this render only. A later render picks up the
+  // current locale/time zone and still recomputes the overdue labels.
+  const formatters = {};
   const open = TASKS.filter((t) => t && !t.done);
   if (open.length) {
     badge.hidden = false;
@@ -1911,7 +2026,7 @@ function renderTasks() {
     d.textContent = 'No open tasks.';
     peek.appendChild(d);
   } else {
-    for (const t of top) peek.appendChild(tkRow(t));
+    for (const t of top) peek.appendChild(tkRow(t, formatters));
   }
   if (open.length > 3) {
     const more = document.createElement('button');
@@ -1928,7 +2043,7 @@ function renderTasks() {
     d.textContent = 'No tasks yet — add one above.';
     list.appendChild(d);
   } else {
-    for (const t of TASKS) list.appendChild(tkRow(t));
+    for (const t of TASKS) list.appendChild(tkRow(t, formatters));
   }
   tkSyncListCap();
 }

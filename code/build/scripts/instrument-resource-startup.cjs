@@ -108,8 +108,10 @@ function instrument(checkout) {
     // Workspaces avoid constructing a view for a lazy tab. The requested
     // external tab still takes this immediate foreground load path.
     const workspaceDispatch = '      view.setVisible(false);\n      view.webContents.loadURL(target).catch(() => {});';
-    browser = replaceOnce(browser, workspaceDispatch, workspaceDispatch.replace(
-      '      view.webContents.loadURL', '      dexResourceStartupProbe?.dispatched(target);\n      view.webContents.loadURL'));
+    const retryDispatch = '      view.setVisible(false);\n      if (opts.explicitAddress) loadExplicitTabAddress(st, st.tabs.get(tabId), target);';
+    const anchor = browser.includes(retryDispatch) ? retryDispatch : workspaceDispatch;
+    browser = replaceOnce(browser, anchor, anchor.replace(
+      '      view.setVisible(false);', '      view.setVisible(false);\n      dexResourceStartupProbe?.dispatched(target);'));
   }
   // Write only after all shared anchors were validated.
   fs.writeFileSync(mainFile, main);
