@@ -4053,7 +4053,9 @@ function sanitizeInput(text) {
     const swatches = $('#ai-report-papers');
     if (swatches) {
       for (const dot of swatches.querySelectorAll('.ai-paper-dot')) {
-        dot.classList.toggle('sel', dot.dataset.paper === (art.paper || 'paper'));
+        const selected = dot.dataset.paper === (art.paper || 'paper');
+        dot.classList.toggle('sel', selected);
+        dot.setAttribute('aria-pressed', String(selected));
       }
     }
     const body = $('#ai-report-body');

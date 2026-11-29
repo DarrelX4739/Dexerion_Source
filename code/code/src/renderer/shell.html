@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Dexerion</title>
+<script src="shell-appearance.js"></script>
 <link rel="stylesheet" href="shell.css">
 <link rel="stylesheet" href="tab-rail.css">
 <link rel="stylesheet" href="sidebar-tools.css">
@@ -40,7 +41,7 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
     </button>
   </div>
-  <div id="tabs"><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
+  <div id="tabs"><div id="rail-pins" role="region" aria-label="Pinned tabs and starred bookmarks" hidden><div id="rail-stars"></div></div><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
   <div id="sidebar-tool-inline" hidden></div>
   <div id="sidebar-tool-dock" hidden>
     <div id="sidebar-tool-icons" aria-label="Sidebar tools"></div>
@@ -51,10 +52,10 @@
   </div>
   <div id="sidebar-tool-stash" hidden>
 <div id="rail-timer" aria-label="Focus timer" hidden>
-  <div class="rt-phase" id="rt-phase">Ready</div>
-  <div class="rt-time" id="rt-time">25:00</div>
+  <div class="timer-reading"><div class="timer-caption"><span>Focus timer</span><span class="rt-phase" id="rt-phase">Ready</span></div><div class="rt-time" id="rt-time">25:00</div></div>
   <div class="rt-bar"><i id="rt-fill"></i></div>
-  <div class="rt-btns"><button id="rt-toggle" title="Start / pause" aria-label="Start focus timer">▶</button><button id="rt-skip" title="Skip to next phase" aria-label="Skip to next phase">⏭</button><button id="rt-reset" title="Reset timer" aria-label="Reset focus timer">↺</button></div>
+  <div class="rt-btns"><button id="rt-toggle" title="Start / pause" aria-label="Start / pause"><svg class="transport-play" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m8 5 10 7-10 7z"/></svg><svg class="transport-pause" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 5v14m8-14v14"/></svg></button><button id="rt-skip" title="Skip to next phase" aria-label="Skip to next phase"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m6 6 9 6-9 6zm12 0v12"/></svg></button><button id="rt-reset" title="Reset timer" aria-label="Reset timer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 10a7.2 7.2 0 1 1 1 7M4 5v6h6"/></svg></button></div>
+  <details class="timer-options" id="rt-options"><summary aria-label="Timer settings">Settings</summary><div class="timer-fields">
   <div class="rt-grid">
     <label>Work<input id="rt-work" type="number" min="1" max="180" value="25"></label>
     <label>Break<input id="rt-break" type="number" min="1" max="60" value="5"></label>
@@ -64,20 +65,21 @@
   <div class="rt-blockhead">Blocked during work</div>
   <div class="rt-row"><input id="rt-site" aria-label="Website to block during focus" placeholder="e.g. youtube.com" autocomplete="off" spellcheck="false"><button id="rt-site-add" title="Block site" aria-label="Block site">＋</button></div>
   <div id="rt-sites"></div>
-  <div id="rail-mini" aria-label="Focus timer (collapsed)">
-    <button id="rm-start" title="Start the pomodoro timer" aria-label="Start the pomodoro timer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.5"/><path d="M12 9.5V13l2.5 1.5M9.5 2.5h5"/></svg></button>
+  </div></details>
+  <div id="rail-mini" aria-label="Focus timer (collapsed)" data-compact-sidebar-tool>
+    <button id="rm-start" title="Start focus timer" aria-label="Start focus timer"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.5"/><path d="M12 9.5V13l2.5 1.5M9.5 2.5h5"/></svg></button>
     <div id="rm-run" hidden>
-      <div id="rm-time" title="Time remaining">25:00</div>
-      <button id="rm-toggle" title="Start / pause">▶</button>
-      <button id="rm-skip" title="Skip to next phase">⏭</button>
-      <button id="rm-reset" title="Reset timer">↺</button>
-      <button id="rm-sound" title="Sound on / off">♪</button>
+      <div class="rm-reading"><div id="rm-time" role="timer" aria-atomic="true" aria-label="25 minutes, 0 seconds remaining"><span id="rm-minutes" aria-hidden="true">25</span><span id="rm-seconds" aria-hidden="true">00</span></div><button id="rm-open" type="button" aria-haspopup="dialog" aria-controls="sidebar-tool-popup" aria-describedby="rm-time" aria-label="Open Focus timer" title="Open Focus timer"></button></div>
+      <button id="rm-toggle" title="Start / pause" aria-label="Start / pause"><svg class="transport-play" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m8 5 10 7-10 7z"/></svg><svg class="transport-pause" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 5v14m8-14v14"/></svg></button>
+      <button id="rm-skip" title="Skip to next phase" aria-label="Skip to next phase"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m6 6 9 6-9 6zm12 0v12"/></svg></button>
+      <button id="rm-reset" title="Reset timer" aria-label="Reset timer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 10a7.2 7.2 0 1 1 1 7M4 5v6h6"/></svg></button>
+      <button id="rm-sound" title="Mute focus timer sound" aria-label="Mute focus timer sound">♪</button>
     </div>
   </div>
 </div>
 <div id="rail-tasks" aria-label="Tasks" hidden>
-  <div id="tasks-mini">
-    <button id="tm-open" title="Tasks" aria-label="Open tasks"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 5 1 1 2-2M3.5 11l1 1 2-2M3.5 17l1 1 2-2"/></svg><span id="tm-count" hidden></span></button>
+  <div id="tasks-mini" data-compact-sidebar-tool>
+    <button id="tm-open" title="Tasks" aria-label="Open Tasks" aria-haspopup="dialog" aria-controls="sidebar-tool-popup" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 5 1 1 2-2M3.5 11l1 1 2-2M3.5 17l1 1 2-2"/></svg><span id="tm-count" hidden aria-hidden="true"></span></button>
   </div>
   <div id="tasks-body">
     <div class="tk-head"><span class="tk-title">Tasks</span><span id="tk-count"></span><button id="tk-add-toggle" title="Add task" aria-label="Add task">＋</button><button id="tk-expand" title="Show all tasks" aria-label="Show all tasks">⋯</button></div>
@@ -131,7 +133,7 @@
   <button id="loginchoice-x" type="button" aria-label="Dismiss saved logins" title="Dismiss saved logins">✕</button>
 </form>
 <div id="membar" hidden><span id="membar-tx"></span><button id="membar-allow">Allow</button><button id="membar-close">Close tab</button></div>
-<div id="bookmarkbar"></div>
+<div id="bookmarkbar" hidden></div>
 <section id="tab-failure" hidden aria-label="Page problem">
   <span id="tab-failure-message" role="alert"></span>
   <span id="tab-stall-message" role="status" hidden>Still waiting for this page to respond.</span>
@@ -317,7 +319,7 @@
         <option value="clean">Clean</option><option value="editorial">Editorial</option><option value="brief">Brief</option>
         <option value="modern">Modern</option><option value="magazine">Magazine</option><option value="academic">Academic</option><option value="notebook">Notebook</option>
       </select>
-      <span class="ai-report-swatches" id="ai-report-papers" role="radiogroup" aria-label="Paper colour"></span>
+      <span class="ai-report-swatches" id="ai-report-papers" role="group" aria-label="Paper colours"></span>
       <label class="ai-label" for="ai-report-pattern">Pattern</label>
       <select class="ai-select" id="ai-report-pattern">
         <option value="solid">Solid</option><option value="hatch">Hatched</option><option value="diagonal">Diagonal</option>

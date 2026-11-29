@@ -403,6 +403,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 #bookmark-btn.disabled { opacity:.4; cursor:default; }
 
 /* ---------- bookmark bar ---------- */
+#bookmarkbar[hidden] { display:none !important; }
 #bookmarkbar {
   display:flex; gap:2px; padding:4px 12px; height:30px;
   font-size:12px; align-items:center;
@@ -1242,9 +1243,9 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
 }
 .ai-report-tools .ai-label { font-size:11px; }
 .ai-report-tools .ai-select { height:28px; padding:4px 8px; font-size:12px; }
-.ai-report-swatches { display:flex; align-items:center; gap:5px; }
+.ai-report-swatches { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; }
 .ai-paper-dot {
-  width:17px; height:17px; padding:0; border-radius:50%;
+  width:24px; height:24px; padding:0; border-radius:50%;
   border:1px solid var(--hair2); cursor:pointer;
   transition:transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
@@ -2586,18 +2587,16 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 /* Soft workspace chrome. Use a quiet tint, not translucency or a second
    compositor surface. Custom skins and fullscreen keep their own styling. */
 :root:not([data-skin]) {
-  --workspace-shell: #1d2025;
-  --workspace-bar: #21252a;
-  --workspace-field: #2a2f35;
+  /* Resolve the address field, toolbar and rail from the same shell scheme
+     even before the first (potentially large) tab-state snapshot arrives. */
+  --workspace-shell: light-dark(#f2f0ed, #1d2025);
+  --workspace-bar: light-dark(#fbfaf8, #21252a);
+  --workspace-field: light-dark(#eeece8, #2a2f35);
   --workspace-rule: color-mix(in srgb, var(--fg) 13%, transparent);
   --workspace-tint: color-mix(in srgb, var(--accent) 9%, var(--workspace-shell));
   --workspace-focus: color-mix(in srgb, var(--fg) 78%, var(--accent));
 }
 :root:not([data-skin])[data-theme="light"] {
-  --workspace-shell: #f2f0ed;
-  --workspace-bar: #fbfaf8;
-  --workspace-field: #eeece8;
-  --workspace-rule: color-mix(in srgb, var(--fg) 13%, transparent);
   --workspace-tint: color-mix(in srgb, var(--accent) 8%, var(--workspace-shell));
 }
 :root:not([data-skin]) body.vertical:not(.html-fs) #mid {

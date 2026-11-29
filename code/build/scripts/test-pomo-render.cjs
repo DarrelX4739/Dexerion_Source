@@ -16,7 +16,8 @@ function setup() {
   let allocations = 0, replacements = 0;
   function node(tag) {
     return {
-      tag, attrs: {}, children: [], style: {},
+      tag, attrs: {}, dataset: {}, children: [], style: {},
+      contains(target) { return this.children.includes(target); },
       append(...nodes) { this.children.push(...nodes); },
       appendChild(child) { this.children.push(child); },
       setAttribute(name, value) { this.attrs[name] = value; },
@@ -24,7 +25,7 @@ function setup() {
     };
   }
   const nodes = new Map(['#rail-timer', '#rt-phase', '#rt-time', '#rt-fill', '#rt-toggle', '#rt-work', '#rt-break',
-    '#rt-sound', '#rt-vol', '#rt-sites', '#rm-start', '#rm-run', '#rm-time', '#rm-toggle', '#rm-sound']
+    '#rt-sound', '#rt-vol', '#rt-sites', '#rm-start', '#rm-run', '#rm-time', '#rm-toggle', '#rm-sound', '#rm-minutes', '#rm-seconds']
     .map((id) => [id, node('div')]));
   const document = { activeElement: null, createElement(tag) { allocations++; return node(tag); } };
   nodes.get('#rt-sites').replaceChildren = function () {
@@ -58,9 +59,11 @@ test('500 ms timer updates still update clocks, controls and audio but do not re
   assert.equal(mt.children, rows);
   assert.equal(f.document.activeElement, remove);
   assert.equal(f.nodes.get('#rt-time').textContent, '00:03');
-  assert.equal(f.nodes.get('#rm-time').textContent, '00:03');
-  assert.equal(f.nodes.get('#rt-toggle').textContent, '⏸');
-  assert.equal(f.nodes.get('#rm-toggle').title, 'Pause');
+  assert.equal(f.nodes.get('#rm-time').dataset.reading, '00:03');
+  assert.equal(f.nodes.get('#rm-minutes').textContent,'00');
+  assert.equal(f.nodes.get('#rm-seconds').textContent,'03');
+  assert.equal(f.nodes.get('#rt-toggle').dataset.running, 'true');
+  assert.equal(f.nodes.get('#rm-toggle').title, 'Pause focus timer');
   assert.equal(f.nodes.get('#rm-start').hidden, true);
   assert.equal(f.calls.length, 121);
   assert.deepEqual(f.calls.at(-1), ['audio', true, true]);
@@ -79,8 +82,9 @@ test('ordered updates rebuild the correct controls, including empty list and pau
   f.update(timing(['two.test', 'one.test'], { running: false, sound: 'off' }));
   assert.deepEqual(mt.children.map((n) => n.children[0].title), ['two.test', 'one.test']);
   assert.equal(f.nodes.get('#rt-phase').textContent, 'Work · paused');
-  assert.equal(f.nodes.get('#rt-toggle').textContent, '▶');
-  assert.equal(f.nodes.get('#rm-sound').title, 'Unmute (restore White noise)');
+  assert.equal(f.nodes.get('#rt-toggle').dataset.running, 'false');
+  assert.equal(f.nodes.get('#rt-toggle').title, 'Resume focus timer');
+  assert.equal(f.nodes.get('#rm-sound').title, 'Unmute focus timer sound');
   const remove = mt.children[0].children[1];
   assert.equal(remove.attrs['aria-label'], 'Unblock two.test');
   remove.onclick();

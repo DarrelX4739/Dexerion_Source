@@ -23,7 +23,9 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await expect(win.locator('#rail-tasks')).toBeVisible();
     await expect(win.locator('#rt-time')).toHaveText(/\d{2}:\d{2}/);
     await expect(win.getByRole('button', {name:'Add task'}).first()).toBeVisible();
+    await win.getByLabel('Timer settings').click();
     await win.locator('#rt-sound').selectOption('off');
+    await win.getByLabel('Timer settings').click();
     await win.locator('#rt-toggle').click();
     await expect(win.locator('#rt-phase')).toHaveText('Work');
     await win.locator('#rt-reset').click();
@@ -240,5 +242,61 @@ test('Now Playing uses native audio for the current window only while its tool i
       if (run) fs.rmSync(run.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       await new Promise(resolve => fixture.close(resolve));
     }
+  }
+});
+
+test('compact and expanded sidebar share the real S1-mock timer and Tasks state', async () => {
+  const run = await launchDexerion({ attempts:1 });
+  const {win} = run;
+  const settings = sidebarSettings(run);
+  const rpc = (channel,...args) => win.evaluate(([name,params]) => window.dexerion.invoke(name,...params),[channel,args]);
+  try {
+    await settings.open();
+    await settings.set('Sidebar mode','compact');
+    await settings.close();
+    await rpc('dex:pomo-configure',{ sound:'off' });
+    const rail = win.locator('#tabstrip'), start = win.locator('#rm-start'), clock = win.locator('#rm-open');
+    await expect(rail).toHaveClass(/rail-collapsed/);
+    await expect(start).toBeVisible();
+    await start.focus();
+    await expect(rail).toHaveClass(/rail-collapsed/);
+    await start.press('Enter');
+    await expect(clock).toBeFocused();
+    await expect(clock).toBeVisible();
+    await expect(win.locator('#rm-toggle')).toBeHidden();
+    const stack = await win.getByRole('timer').evaluate(reading => {
+      const [mm, ss] = [...reading.querySelectorAll('span')].map(el=>el.getBoundingClientRect());
+      return mm.width>0 && ss.width>0 && ss.top>=mm.bottom;
+    });
+    expect(stack).toBe(true);
+
+    await clock.press('Enter');
+    const focus = win.getByRole('dialog',{name:'Focus timer'});
+    await expect(focus).toBeVisible();
+    await expect(focus.locator('#rt-phase')).toHaveText('Work');
+    await focus.getByRole('button',{name:'Pause focus timer'}).click();
+    await expect(focus.locator('#rt-phase')).toHaveText('Work · paused');
+    await win.keyboard.press('Escape');
+    await expect(clock).toBeFocused();
+
+    const tasks = win.locator('#tm-open');
+    await tasks.click();
+    const list = win.getByRole('dialog',{name:'Tasks'});
+    await list.getByRole('button',{name:'Add task'}).first().click();
+    await list.getByRole('textbox',{name:'Task title'}).fill('Draft across sidebar modes');
+    await win.keyboard.press('Escape');
+    await expect(tasks).toBeFocused();
+    await settings.open();
+    await settings.set('Sidebar mode','expanded');
+    await settings.close();
+    await expect(win.locator('#sidebar-tool-inline #rt-phase')).toHaveText('Work · paused');
+    await expect(win.locator('#sidebar-tool-inline #tk-title')).toHaveValue('Draft across sidebar modes');
+    await win.locator('#tk-date').fill('2030-01-27');
+    await win.locator('#tk-add').click();
+    await expect(win.locator('#tk-list')).toContainText('Draft across sidebar modes');
+    await expect.poll(async () => (await rpc('dex:tasks-list')).some(t=>t.title==='Draft across sidebar modes')).toBe(true);
+  } finally {
+    try { await run.app.close(); }
+    finally { fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }
   }
 });

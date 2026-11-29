@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
 
-const options = { attempts: 1, env: { DEX_TEST_ONBOARDING: '1' } };
+const options = { attempts: 2 };
 const tourUrl = 'dexerion://onboarding';
 const settingsUrl = 'dexerion://settings';
 const profileDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-onboarding-'));
@@ -24,24 +24,31 @@ function connect(run) {
   const activeUrl = async () => { const s = await state(); return s.tabs.find(tab => tab.id === s.active)?.url; };
   const ready = () => expect.poll(() => tour('!document.getElementById("tour-next").disabled')).toBe(true);
   const toolPrefs = () => run.win.evaluate(() => window.DexSidebarToolSettings.read());
-  return { invoke, page, tour, click, state, tourOpen, activeUrl, ready, toolPrefs };
+  async function openSetup() {
+    await invoke('dex:new-tab', settingsUrl, false);
+    await expect.poll(() => page(settingsUrl, 'Boolean(document.getElementById("setup-tour-open")?.onclick)')).toBe(true);
+    await page(settingsUrl, 'document.getElementById("setup-tour-open").click()');
+    await ready();
+  }
+  return { invoke, page, tour, click, state, tourOpen, activeUrl, ready, toolPrefs, openSetup };
 }
 
-test('a fresh profile sees setup, can skip, and can replay from Settings without changing defaults', async () => {
+test('a fresh profile opens New Tab, with optional setup in Settings', async () => {
   const profile = profileDir();
   let run;
   try {
     run = await launchDexerion({ ...options, profile });
     let browser = connect(run);
-    await expect.poll(browser.activeUrl).toBe(tourUrl);
-    await browser.ready();
-    expect(await browser.toolPrefs()).toEqual({});
+    await expect.poll(browser.activeUrl).toBe('dexerion://newtab');
+    expect(await browser.tourOpen()).toBe(false);
+    await browser.openSetup();
+    expect(await browser.toolPrefs()).toEqual({timer: 'inline', tasks: 'inline'});
     await browser.tour(`document.querySelector('[name=theme][value=light]').click()`);
     await browser.click('tour-next');
-    await browser.tour('document.getElementById("tour-timer").value="inline"');
+    await browser.tour('document.getElementById("tour-timer").value="off"');
     await browser.click('tour-skip');
     await expect.poll(browser.tourOpen).toBe(false);
-    expect(await browser.toolPrefs()).toEqual({});
+    expect(await browser.toolPrefs()).toEqual({timer: 'inline', tasks: 'inline'});
     expect((await browser.state()).ui.theme).toBe('dark');
     await run.app.close();
     run = null;
@@ -50,11 +57,8 @@ test('a fresh profile sees setup, can skip, and can replay from Settings without
     browser = connect(run);
     await expect.poll(async () => Boolean(await browser.activeUrl())).toBe(true);
     expect(await browser.tourOpen()).toBe(false);
-    await browser.invoke('dex:new-tab', settingsUrl, false);
-    await expect.poll(() => browser.page(settingsUrl, 'Boolean(document.getElementById("setup-tour-open").onclick)')).toBe(true);
-    await browser.page(settingsUrl, 'document.getElementById("setup-tour-open").click()');
-    await browser.ready();
-    expect(await browser.tour('document.getElementById("tour-timer").value')).toBe('off');
+    await browser.openSetup();
+    expect(await browser.tour('document.getElementById("tour-timer").value')).toBe('inline');
     await browser.click('tour-skip');
     await expect.poll(browser.tourOpen).toBe(false);
   } finally {
@@ -75,8 +79,9 @@ test('an existing unseen profile can finish setup and keep opt-in placements acr
   try {
     run = await launchDexerion({ ...options, profile });
     let browser = connect(run);
-    await expect.poll(browser.activeUrl).toBe(tourUrl);
-    await browser.ready();
+    await expect.poll(browser.activeUrl).toBe('dexerion://history');
+    expect(await browser.tourOpen()).toBe(false);
+    await browser.openSetup();
     expect((await browser.state()).tabs.some(tab => tab.url === 'dexerion://history')).toBe(true);
     expect(await browser.tour('document.documentElement.dataset.theme')).toBe('light');
     expect(await browser.tour('document.getElementById("tour-accent").value')).toBe('#8844cc');
@@ -89,13 +94,13 @@ test('an existing unseen profile can finish setup and keep opt-in placements acr
     expect(await browser.tour('document.documentElement.dataset.theme')).toBe('dark');
     await browser.click('tour-next');
     await expect.poll(() => browser.tour('document.activeElement.id')).toBe('tools-title');
-    await browser.tour('document.getElementById("tour-timer").value="inline";document.getElementById("tour-notes").value="popup"');
+    await browser.tour('document.getElementById("tour-timer").value="popup";document.getElementById("tour-notes").value="popup"');
     await browser.click('tour-next');
     await expect.poll(() => browser.tour('document.activeElement.id')).toBe('shortcuts-title');
     await browser.click('tour-next');
     await expect.poll(browser.tourOpen).toBe(false);
-    await expect.poll(browser.activeUrl).toBe('dexerion://history');
-    await expect.poll(browser.toolPrefs).toEqual({timer: 'inline', notes: 'popup'});
+    await expect.poll(browser.activeUrl).toBe('dexerion://settings');
+    await expect.poll(browser.toolPrefs).toEqual({timer: 'popup', tasks: 'inline', notes: 'popup'});
     expect((await browser.state()).ui.theme).toBe('dark');
     await run.app.close();
     run = null;
@@ -104,7 +109,7 @@ test('an existing unseen profile can finish setup and keep opt-in placements acr
     browser = connect(run);
     await expect.poll(async () => Boolean(await browser.activeUrl())).toBe(true);
     expect(await browser.tourOpen()).toBe(false);
-    expect(await browser.toolPrefs()).toEqual({timer: 'inline', notes: 'popup'});
+    expect(await browser.toolPrefs()).toEqual({timer: 'popup', tasks: 'inline', notes: 'popup'});
   } finally {
     try { if (run) await run.app.close(); }
     finally { remove(profile); }

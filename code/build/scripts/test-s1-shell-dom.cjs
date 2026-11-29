@@ -15,7 +15,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function task(id) {
   return { id, title:'Task '+id, notes:'', priority:'medium', done:false, dueMs:2e12, hasTime:false };
 }
-async function shell(t, railMode = 'expanded') {
+async function shell(t, railMode = 'expanded', gate = null) {
   const errors = [], calls = [], listeners = new Map();
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'shell.html'), 'utf8'), {
     url:'https://shell.example/shell.html', runScripts:'outside-only', pretendToBeVisual:true,
@@ -41,7 +41,11 @@ async function shell(t, railMode = 'expanded') {
   const emit = (key, value) => { for (const fn of listeners.get(key) || []) fn(structuredClone(value)); };
   w.dexerion = {on,onRendererEvent:on,send:(...a) => calls.push(a),invoke:async (key,...args) => {
     calls.push([key,...args]);
-    if (key === 'dex:get-state') return structuredClone(state);
+    if (key === 'dex:get-state') {
+      const snapshot = structuredClone(state);
+      if (gate) await gate;
+      return snapshot;
+    }
     if (key === 'dex:tasks-list') return structuredClone(state.tasks);
     if (key === 'dex:ai-status') return {hasKey:false};
     return null;
@@ -129,13 +133,15 @@ test('bookmarks, workspace, split focus, window captions and compact tool dismis
   assert.equal(doc.documentElement.hasAttribute('data-window-caption-left'),true);
   emit('dex:window-fullscreen',true);
   assert.equal(doc.documentElement.hasAttribute('data-window-overlay'),false);
-  const open = $('[data-tool-id="timer"]');
+  assert.equal($('#rail-settings-btn').getAttribute('aria-label'),'Tab sidebar settings');
+  assert.equal($('[data-tool-id="tasks"]'),null);
+  const open = $('#tm-open');
   open.click();
   assert.equal($('#sidebar-tool-popup').hidden,false);
   assert.equal(doc.activeElement,$('#sidebar-tool-close'));
   doc.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
   assert.equal($('#sidebar-tool-popup').hidden,true);
-  assert.equal(doc.activeElement,$('[data-tool-id="timer"]'));
+  assert.equal(doc.activeElement,$('#tm-open'));
 });
 
 test('sidebar task submission is single-flight; errors and intervening edits preserve the draft for retry', async t => {
@@ -171,4 +177,133 @@ test('sidebar task submission is single-flight; errors and intervening edits pre
   assert.equal($('#tk-err').hidden,true);
   assert.equal($('#tk-title').value,'');
   assert.equal($('#tk-date').value,'');
+});
+
+test('pinned rows and bookmarks share the rail without duplicate URLs or unsolicited tab creation', async t => {
+  const {doc,$,state,calls,emit}=await shell(t);
+  state.starredShortcuts={rows:[
+    {url:'https://alpha.example/',title:'Alpha'},
+    {url:'https://beta.example/',title:'Beta'},
+    {url:'https://saved.example/',title:'Only saved'},
+  ],more:false};
+  state.tabs[0].pinned=true;
+  calls.length=0;
+  emit('dex:state',state);
+  assert.equal($('#rail-pins').hidden,false);
+  assert.equal(doc.querySelectorAll('#rail-pins > .tab.pinned').length,1);
+  assert.equal(doc.querySelectorAll('.starred-shortcut').length,2);
+  assert.equal($('.starred-shortcut[data-bookmark-url="https://alpha.example/"]'),null);
+  assert.equal(calls.some(([op])=>op==='dex:new-tab'||op==='dex:activate-tab'),false);
+  const saved=$('.starred-shortcut[data-bookmark-url="https://saved.example/"]');
+  saved.focus();
+  state.tabs[0].title='Updated favorite';
+  emit('dex:state',state);
+  assert.equal(doc.activeElement,saved,'a title update does not redraw or unfocus bookmarks');
+  saved.click();
+  assert.deepEqual(calls.at(-1),['dex:new-tab','https://saved.example/',false]);
+  $('.starred-shortcut[data-bookmark-url="https://beta.example/"]').click();
+  assert.deepEqual(calls.at(-1),['dex:activate-tab','two']);
+  state.tabs[0].pinned=false;
+  emit('dex:state',state);
+  assert.equal(doc.querySelectorAll('#rail-pins .tab.pinned').length,0);
+  assert.equal($('.starred-shortcut[data-bookmark-url="https://alpha.example/"]').getAttribute('aria-label'),'Open starred bookmark: Alpha');
+});
+
+test('window chrome takes a committed theme without waiting for a full tab redraw', async t => {
+  const {doc, $, emit} = await shell(t);
+  const controls = [$('#tabstrip'), $('#toolbar'), $('#omnibox')];
+  emit('dex:ui-theme', {theme:'light',accent:'#1f6f6b'});
+  assert.equal(doc.documentElement.dataset.theme, 'light');
+  assert.equal(doc.documentElement.style.getPropertyValue('--accent'), '#1f6f6b');
+  for (const node of controls) assert.equal(node.closest('[data-theme]').dataset.theme, 'light');
+  emit('dex:ui-theme', {theme:'invalid',accent:'invalid'});
+  assert.equal(doc.documentElement.dataset.theme, 'light');
+  assert.equal(doc.documentElement.style.getPropertyValue('--accent'), '#1f6f6b');
+});
+
+test('compact focus timer starts directly and its clock opens the same running timer and task form', async t=>{
+  const {w,doc,$,state,calls,emit}=await shell(t,'compact');
+  assert.equal($('#rail-timer').hidden,false);
+  assert.equal($('#rail-tasks').hidden,false);
+  assert.equal($('[data-tool-id="timer"]'),null);
+  const full = $('#rt-toggle'), mini = $('#rm-start'), clock = $('#rm-open');
+  mini.focus();
+  assert.equal($('#tabstrip').classList.contains('rail-collapsed'),true);
+  mini.click();
+  assert.deepEqual(calls.at(-1),['dex:pomo-toggle']);
+  const running={...state.pomodoro,running:true,phase:'work',remainMs:180*60000};
+  emit('dex:pomodoro',running);
+  assert.equal(doc.activeElement,clock);
+  assert.equal($('#rm-time').getAttribute('role'),'timer');
+  assert.equal($('#rm-time').getAttribute('aria-label'),'180 minutes, 0 seconds remaining');
+  assert.equal($('#rm-minutes').textContent,'180');
+  assert.equal($('#rm-seconds').textContent,'00');
+  assert.equal($('#rt-time').textContent,'180:00');
+  assert.equal(full.dataset.running,'true');
+  const repeats = new w.MutationObserver(()=>{});
+  repeats.observe($('#rm-time'),{attributes:true,childList:true,subtree:true});
+  emit('dex:pomodoro',{...running,remainMs:running.remainMs-499});
+  assert.equal(repeats.takeRecords().length,0,'same displayed tick leaves spoken and visible reading untouched');
+  repeats.disconnect();
+  clock.click();
+  assert.equal($('#sidebar-tool-popup-title').textContent,'Focus timer');
+  assert.equal($('#sidebar-tool-popup-body #rt-toggle'),full);
+  state.pomodoro=running;
+  full.click();assert.deepEqual(calls.at(-1),['dex:pomo-toggle']);
+  emit('dex:pomodoro',{...running,running:false,remainMs:59000});
+  assert.equal(full.getAttribute('aria-label'),'Resume focus timer');
+  assert.equal($('#rm-seconds').textContent,'59');
+  const esc=()=>doc.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  esc();assert.equal(doc.activeElement,clock);
+  $('#tm-open').click();
+  assert.equal($('#sidebar-tool-popup-title').textContent,'Tasks');
+  $('#tk-add-toggle').click();
+  assert.equal(doc.activeElement,$('#tk-title'));
+  $('#tk-title').value='Keep this draft';
+  esc();assert.equal(doc.activeElement,$('#tm-open'));
+  $('#tm-open').click();
+  assert.equal($('#tk-title').value,'Keep this draft');
+  esc();
+  w.DexSidebarRailSettings.apply({railMode:'expanded'});
+  assert.equal($('#sidebar-tool-inline #rt-toggle'),full);
+  assert.equal($('#sidebar-tool-inline #tk-title').value,'Keep this draft');
+});
+
+test('auto rail does not replace a hovered or focused compact control before activation', async t=>{
+  const {w,doc,$}=await shell(t,'auto');
+  w.DexSidebarRailSettings.apply({railHoverDelay:0,railCloseDelay:0});
+  const start=$('#rm-start'), rail=$('#tabstrip');
+  start.dispatchEvent(new w.PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+  assert.equal(rail.classList.contains('rail-collapsed'),true);
+  start.focus();
+  assert.equal(doc.activeElement,start);
+  assert.equal(rail.classList.contains('rail-collapsed'),true);
+  $('#newtab-btn').dispatchEvent(new w.PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+  assert.equal(rail.classList.contains('rail-open'),true,'ordinary tab hover still expands the rail');
+});
+
+test('a late boot snapshot does not repaint dark after a Light save', async t => {
+  let resume;
+  const gate = new Promise(resolve => {resume = resolve;});
+  const {doc, $, emit} = await shell(t, 'compact', gate);
+  emit('dex:ui-theme', {theme:'light',accent:'#123446',fontSize:'large'});
+  resume();
+  await tick();
+  assert.equal(doc.documentElement.dataset.theme, 'light');
+  assert.equal(doc.documentElement.style.getPropertyValue('--accent'), '#123446');
+  assert.equal(doc.documentElement.dataset.textSize, 'large');
+  assert.ok($('.tab.active'), 'the rest of the first tab snapshot still renders');
+});
+
+test('Settings can read effective placements separately without changing saved placement format',async t=>{
+  const {w}=await shell(t,'compact');
+  const tools=w.DexSidebarToolSettings;
+  assert.deepEqual({...tools.read()},{timer:'inline',tasks:'inline'});
+  assert.equal(tools.readEffective().timer,'inline');
+  assert.equal(tools.readEffective().notes,'off');
+  assert.equal(Object.keys(tools.readEffective()).length,10);
+  tools.apply({timer:'off',tasks:'popup'});
+  assert.deepEqual({...tools.read()},{tasks:'popup'});
+  assert.equal(tools.readEffective().timer,'off');
+  assert.equal(tools.readEffective().tasks,'popup');
 });

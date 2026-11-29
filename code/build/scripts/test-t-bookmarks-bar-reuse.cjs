@@ -25,7 +25,15 @@ test('the T bookmark bar retains existing links while preserving folders, curren
     {id:'parent',root:'bar',parentId:null,name:'Parent'},
     {id:'child',root:'bar',parentId:'parent',name:'Child'},
   ]}};
+  // A fresh hidden strip does not traverse even a large nonempty collection.
+  let scanned=false;
+  const disabled={...data,bookmarksBar:false,get bookmarks(){scanned=true;return data.bookmarks;}};
+  draw(disabled);
+  assert.equal(scanned,false);
+  assert.equal(bar.childElementCount,0);
+  assert.equal(bar.hidden,true);
   draw(data);
+  assert.equal(bar.hidden,false);
   assert.deepEqual(Array.from(bar.children,x=>x.textContent),['One','Parent']);
   const [link,folder] = bar.children;
   draw({...structuredClone(data), active:9});

@@ -130,8 +130,14 @@ function updateWindowOverlay() {
 }
 
 async function refresh() {
-  S = await window.dexerion.invoke('dex:get-state');
-  if (S) render(S);
+  // A save or navigation can push newer state while this snapshot is in
+  // flight. Never repaint an old palette, tab or workspace over that push.
+  const atRequest = S, palette = window.DexShellAppearance.lastChange;
+  const latest = await window.dexerion.invoke('dex:get-state');
+  if (!latest || S !== atRequest) return;
+  const now = window.DexShellAppearance.lastChange;
+  S = now !== palette ? { ...latest, ui: { ...latest.ui, ...now } } : latest;
+  render(S);
 }
 
 window.dexerion.on('dex:state', (s) => { S = s; render(s); });
@@ -141,6 +147,7 @@ window.dexerion.on('dex:store-detected', ({ url }) => {
 });
 window.dexerion.on('dex:menu', (action) => menuAction(action));
 window.dexerion.on('dex:history-updated', () => {});
+window.dexerion.on('dex:bookmark-error', message => commandStatus(message));
 // Video fullscreen: the main process owns the window state; the shell only
 // drops/restores its chrome (rail, toolbar/searchbar, bookmark bar, banners,
 // AI sidebar) so the tab view covers every pixel while the flag is set.
@@ -151,15 +158,7 @@ window.dexerion.on('dex:html-fullscreen', (on) => {
 
 function render(s) {
   // theme / accent / layout
-  const size = s.ui?.fontSize || 'small';
-  if (document.documentElement.dataset.textSize !== size) document.documentElement.dataset.textSize = size;
-  document.documentElement.dataset.theme = SKIN_MODE || (s.ui && s.ui.theme) || 'dark';
-  // The accent is one signal colour. Without a saved choice it comes from the
-  // design token (--dx-accent), never a hardcoded hex copy of it: the token is
-  // the single source for the palette.
-  const savedAccent = (s.ui && s.ui.accent) || '';
-  const tokenAccent = getComputedStyle(document.documentElement).getPropertyValue('--dx-accent').trim();
-  document.documentElement.style.setProperty('--accent', savedAccent || tokenAccent || '#35c4ff');
+  window.DexShellAppearance.apply(s.ui);
   document.body.classList.add('vertical');
   const activeWorkspace = s.workspaces?.find(w => w.id === s.activeWorkspace);
   $('#workspace-name').textContent = activeWorkspace?.name || 'Main';
@@ -176,6 +175,7 @@ function render(s) {
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
   reconcileTabSelection(s);
   updateTabRail(s);
+  updateStarredShortcuts(s);
   updateTabFailure(s.tabFailure, s.navigationWaiting);
   updateChromeRest(s);
   updateTimer(s);
@@ -443,33 +443,88 @@ $('#tabstrip').addEventListener('keydown', e => {
 });
 
 const tabsEl = $('#tabs');
+const railPins = $('#rail-pins');
+const railStars = $('#rail-stars');
+
 function buildTabs(s) {
-  // The + button lives inside the scroll region, directly under the last tab,
-  // so hold it aside across the wipe and re-park it at the end.
+  // Keep saved controls and the pinned viewport while ordinary tabs redraw.
   const plus = $('#newtab-btn');
   const focused = document.activeElement;
   const focusRow = focused?.closest('.tab');
   const focusPart = focused?.dataset.tabPart;
-  tabsEl.innerHTML = '';
-  // Keep the rename/color editor open across re-renders unless its group died.
-  if (geditFor && !(s.groups || []).some(g => g.id === geditFor)) closeGroupEditor();
+  for (const node of railPins.querySelectorAll(':scope > .tab')) node.remove();
+  for (const node of [...tabsEl.children]) if (node !== railPins && node !== plus) node.remove();
   const groups = new Map((s.groups || []).map(g => [g.id, g]));
+  if (geditFor && !groups.has(geditFor)) closeGroupEditor();
   for (const id of collapsedGroups) if (!groups.has(id)) collapsedGroups.delete(id);
   let lastG = null;
   s.tabs.forEach((t, i) => {
+    if (t.pinned) { railPins.insertBefore(tabEl(t,i,s,null), railStars); return; }
     const g = t.groupId ? groups.get(t.groupId) : null;
-    if (g && g.id !== lastG) tabsEl.appendChild(groupChip(g, s));
+    if (g && g.id !== lastG) tabsEl.insertBefore(groupChip(g,s),plus);
     lastG = g ? g.id : null;
     if (g && collapsedGroups.has(g.id)) return;
-    tabsEl.appendChild(tabEl(t, i, s, g));
+    tabsEl.insertBefore(tabEl(t,i,s,g),plus);
   });
-  if (plus) tabsEl.appendChild(plus);
+  railPins.hidden = !railStars.childElementCount && !railPins.querySelector('.tab.pinned');
   if (focusRow && focusPart) {
     const row = [...tabsEl.querySelectorAll('.tab')].find(el => el.dataset.tabId === focusRow.dataset.tabId);
     (row?.querySelector('[data-tab-part="' + focusPart + '"]') || row?.querySelector('.tab-select')
       || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });
   }
   if (geditFor) positionGroupEditor();
+}
+
+let lastStarredRows = [], lastStarredMore = false;
+function updateStarredShortcuts(s) {
+  const pinned = new Set(s.tabs.filter(t => t.pinned).map(t => t.url));
+  const shortcuts = s.starredShortcuts;
+  const rows = (shortcuts?.rows || []).filter(row => !pinned.has(row.url));
+  const more = Boolean(shortcuts?.more);
+  railPins.hidden = !pinned.size && !rows.length && !more;
+  if (lastStarredMore === more && lastStarredRows.length === rows.length && rows.every((row, i) => {
+    const previous = lastStarredRows[i];
+    return row.url === previous.url && row.title === previous.title && row.favicon === previous.favicon;
+  })) return;
+  lastStarredRows = rows; lastStarredMore = more;
+  const focused = railStars.contains(document.activeElement) ? document.activeElement.dataset.bookmarkUrl : undefined;
+  const buttons = rows.map(row => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'starred-shortcut'; button.dataset.bookmarkUrl = row.url;
+    const title = row.title || row.url;
+    button.title = title; button.setAttribute('aria-label', 'Open starred bookmark: ' + title);
+    const icon = document.createElement('span'); icon.className = 'starred-shortcut-icon'; icon.setAttribute('aria-hidden','true');
+    if (row.favicon && /^data:image\//i.test(row.favicon)) {
+      const image = document.createElement('img'); image.src = row.favicon; image.alt = ''; icon.append(image);
+    } else {
+      const initial = title.match(/[\p{L}\p{N}]/u)?.[0];
+      if (initial) {
+        icon.classList.add('starred-shortcut-monogram');
+        icon.textContent = initial.toUpperCase();
+      } else icon.innerHTML = ICONS.star;
+    }
+    button.append(icon);
+    button.onclick = () => {
+      const existing = S?.tabs.find(tab => tab.url === row.url);
+      const run = existing ? window.dexerion.invoke('dex:activate-tab',existing.id)
+        : window.dexerion.invoke('dex:new-tab',row.url,false);
+      run.catch(() => commandStatus('Could not open this bookmark.'));
+    };
+    return button;
+  });
+  if (more) {
+    const all = document.createElement('button'); all.type = 'button'; all.className = 'starred-shortcut';
+    all.textContent = '⋯'; all.title = 'All bookmarks'; all.setAttribute('aria-label','All bookmarks');
+    all.onclick = () => window.dexerion.invoke('dex:new-tab','dexerion://bookmarks',false).catch(() => {});
+    buttons.push(all);
+  }
+  railStars.replaceChildren(...buttons);
+  if (focused !== undefined) {
+    const shortcut = buttons.find(button => button.dataset.bookmarkUrl === focused);
+    const opened = s.tabs.find(tab => tab.pinned && tab.url === focused);
+    const real = opened && [...railPins.querySelectorAll('.tab')].find(row => row.dataset.tabId === opened.id);
+    (shortcut || real?.querySelector('.tab-select') || buttons[0] || $('#newtab-btn'))?.focus({preventScroll:true});
+  }
 }
 
 function groupChip(g, s) {
@@ -612,7 +667,7 @@ function tabEl(t, i, s, g) {
       const r = d.getBoundingClientRect();
       const vertical = document.body.classList.contains('vertical');
       const pinned = e.dataTransfer.types.includes('text/tab-pin');
-      const tileAxis = vertical && t.pinned && pinned && !SKIN &&
+      const tileAxis = vertical && t.pinned && pinned &&
         $('#tabstrip').classList.contains('rail-open');
       const useBlockAxis = vertical && !tileAxis;
       const pos = useBlockAxis ? e.clientY - r.top
@@ -888,12 +943,17 @@ function updateBookmarksBar(s) {
   // When enabled, show the bar even if empty, with a way to find older
   // bookmarks that were saved to Other bookmarks.
   const bar = $('#bookmarkbar');
+  bookmarkBarActive = s.active;
+  const enabled = Boolean(s.bookmarksBar);
+  const display = enabled ? 'flex' : 'none';
+  if (bar.hidden === enabled) bar.hidden = !enabled;
+  if (bar.style.display !== display) bar.style.display = display;
+  // An opt-out does not need any bookmark-strip nodes at startup or on each
+  // title/state push. Existing links can be reused if the strip is reopened.
+  if (!enabled) return;
   const barItems = (s.bookmarks?.roots?.bar || []).filter(b => b && !b.tabFolderId);
   const folders = Array.isArray(s.bookmarks?.tabFolders) ? s.bookmarks.tabFolders : [];
   const barFolders = folders.filter(f => f?.root === 'bar' && f.parentId == null && typeof f.id === 'string');
-  bookmarkBarActive = s.active;
-  const display = s.bookmarksBar ? 'flex' : 'none';
-  if (bar.style.display !== display) bar.style.display = display;
   const current = [
     ...barItems.map(b => ['link', b.url, b.title || b.url]),
     ...barFolders.map(f => ['folder', f.id, f.name || 'Bookmark folder']),
@@ -956,17 +1016,15 @@ function updateTimer(s) {
   if (!phase || !p) return;
   syncPomoAudio(p, Boolean(s && s.pomoAudio));
   if ($('#rail-timer').hidden) return;
-  phase.textContent = (p.phase === 'work' ? 'Work' : p.phase === 'break' ? 'Break' : 'Ready')
+  const phaseText = (p.phase === 'work' ? 'Work' : p.phase === 'break' ? 'Break' : 'Ready')
     + (!running && p.phase !== 'idle' ? ' · paused' : '');
+  if (phase.textContent !== phaseText) phase.textContent = phaseText;
   phase.classList.toggle('work', p.phase === 'work');
-  time.textContent = pomoFmt(p.remainMs);
+  const reading = pomoFmt(p.remainMs);
+  if (time.textContent !== reading) time.textContent = reading;
   const total = (p.phase === 'break' ? p.breakMin : p.workMin) * 60000;
   fill.style.width = total ? Math.min(100, Math.max(0, (1 - p.remainMs / total) * 100)) + '%' : '0%';
-  if (toggle) {
-    const label = running ? 'Pause focus timer' : p.phase === 'idle' ? 'Start focus timer' : 'Resume focus timer';
-    if (toggle.ariaLabel !== label) toggle.ariaLabel = label;
-    toggle.textContent = running ? '⏸' : '▶';
-  }
+  reflectTimerControl(toggle,p);
   // Reflect server state without fighting the user's typing.
   const w = $('#rt-work'), b = $('#rt-break');
   if (w && document.activeElement !== w) w.value = p.workMin;
@@ -976,30 +1034,53 @@ function updateTimer(s) {
   const vol = $('#rt-vol');
   if (vol && document.activeElement !== vol) vol.value = p.volume;
   renderPomoSites(p);
-  updateRailMini(p, running);
+  updateRailMini(p, reading);
 }
 // Collapsed-rail timer: idle shows only the start button; running shows the
 // time remaining plus pause / skip / reset / sound stacked vertically. The
 // full #rail-timer UI is untouched and shows when the rail is expanded.
-function updateRailMini(p, running) {
+function reflectTimerControl(button,p) {
+  if (!button) return;
+  const running = Boolean(p.running);
+  const label = running ? 'Pause focus timer' : p.phase === 'idle' ? 'Start focus timer' : 'Resume focus timer';
+  if (button.title !== label) {
+    button.dataset.running = String(running);
+    button.title = label;
+    button.setAttribute('aria-label',label);
+  }
+}
+function updateRailMini(p, reading) {
   const start = $('#rm-start'), run = $('#rm-run');
   if (!start || !run || !p) return;
   const active = p.phase !== 'idle';
+  const previous = document.activeElement;
+  const moveToTransport = active && previous === start;
+  const moveToStart = !active && run.contains(previous);
   start.hidden = active;
   run.hidden = !active;
   const t = $('#rm-time');
-  if (t) t.textContent = pomoFmt(p.remainMs);
-  const tg = $('#rm-toggle');
-  if (tg) {
-    tg.textContent = running ? '⏸' : '▶';
-    tg.title = running ? 'Pause' : 'Start / resume';
+  if (t && t.dataset.reading !== reading) {
+    const [minutes, seconds] = reading.split(':');
+    const min = $('#rm-minutes'), sec = $('#rm-seconds');
+    if (min.textContent !== minutes) min.textContent = minutes;
+    if (sec.textContent !== seconds) sec.textContent = seconds;
+    t.dataset.reading = reading;
+    t.setAttribute('aria-label',Number(minutes) + ' minutes, ' + Number(seconds) + ' seconds remaining');
   }
-  const snd = $('#rm-sound');
-  if (snd) {
-    const off = p.sound === 'off';
-    snd.textContent = off ? '🔇' : '♪';
-    snd.title = off ? 'Unmute (restore White noise)' : 'Mute sound';
+  const toggle = $('#rm-toggle');
+  reflectTimerControl(toggle,p);
+  const sound = $('#rm-sound');
+  if (sound) {
+    const muted = p.sound === 'off';
+    const label = muted ? 'Unmute focus timer sound' : 'Mute focus timer sound';
+    if (sound.title !== label) {
+      sound.textContent = muted ? '🔇' : '♪';
+      sound.title = label;
+      sound.setAttribute('aria-label',label);
+    }
   }
+  if (moveToTransport) $('#rm-open')?.focus({preventScroll:true});
+  if (moveToStart) start.focus({preventScroll:true});
 }
 let lastPomoSites = null;
 function renderPomoSites(p) {
@@ -1281,35 +1362,20 @@ $('#tabstrip').ondrop = (e) => {
   if (id) window.dexerion.invoke('dex:tab-drop', id, null, 'end');
 };
 $('#bookmark-btn').onclick = toggleBookmark;
+const savingBookmark = new Set();
 function toggleBookmark() {
   if (!S) return;
   const act = S.tabs.find(t => t.id === S.active);
-  if (!act || !act.url) return;
-  // Internal / non-web pages aren't bookmarkable — never silently store them.
-  if (!/^https?:\/\//i.test(act.url)) return;
-  const url = act.url;
-  const btn = $('#bookmark-btn');
-  const nowMarked = !(isBookmarked(url) || btn.classList.contains('bookmarked'));
-  // Flip the star immediately; persist in the background. Nothing on the click
-  // path awaits, so there is no perceptible delay.
-  setIcon(btn, nowMarked ? 'starOn' : 'star');
-  btn.classList.toggle('bookmarked', nowMarked);
-  btn.title = nowMarked ? 'Remove this bookmark' : 'Bookmark this page';
-  if (S.bookmarks && S.bookmarks.roots) {
-    if (nowMarked) {
-      S.bookmarks.roots[S.bookmarksBar ? 'bar' : 'other'].unshift({ id: 'tmp' + Date.now(), title: act.title, url, at: Date.now() });
-    } else {
-      for (const k of Object.keys(S.bookmarks.roots)) {
-        S.bookmarks.roots[k] = (S.bookmarks.roots[k] || []).filter(b => b.url !== url);
-      }
-    }
-  }
-  (nowMarked
-    // The tab's favicon (page-favicon-updated) travels along so main can
-    // inline the site icon onto the bookmark record for the start page grid.
-    ? window.dexerion.invoke('dex:bookmark-add', { title: act.title, url, favicon: act.favicon, folder: S.bookmarksBar ? 'bar' : 'other' })
-    : window.dexerion.invoke('dex:bookmark-remove', url)
-  ).catch(() => {});
+  const url = act?.url;
+  if (!url || !/^https?:\/\//i.test(url) || savingBookmark.has(url)) return;
+  const shouldMark = !isBookmarked(url);
+  savingBookmark.add(url);
+  // The native push redraws all bookmark surfaces only once the file is saved.
+  const operation = shouldMark
+    ? window.dexerion.invoke('dex:bookmark-add', { title:act.title,url,favicon:act.favicon,folder:S.bookmarksBar?'bar':'other' })
+    : window.dexerion.invoke('dex:bookmark-remove',url);
+  operation.catch(() => commandStatus('Could not save the bookmark change.'))
+    .finally(() => { savingBookmark.delete(url); });
 }
 const menuButton = $('#menu-btn');
 window.dexerion.on('dex:options-menu-state', ({ open, restoreFocus }) => {
@@ -2202,35 +2268,6 @@ const _tkExpand = $('#tk-expand');
 if (_tkExpand) _tkExpand.onclick = () => tkSetView(tkView === 'list' ? 'peek' : 'list');
 const _tkClear = $('#tk-clear-done');
 if (_tkClear) _tkClear.onclick = () => tkRun('dex:tasks-clear-done');
-// Independent expand: hovering one mini shows only that panel when the rail
-// opens; hovering the tabs shows both. New listeners only — the rail's own
-// hover/stow timers and widths are untouched.
-function tkRailMode(mode) {
-  const el = $('#tabstrip');
-  if (!el) return;
-  el.classList.toggle('show-tasks', mode === 'tasks');
-  el.classList.toggle('show-pomo', mode === 'pomo');
-}
-(function tkBindMini() {
-  const tm = $('#tm-open');
-  if (tm && !tm._tkMode) {
-    tm._tkMode = true;
-    tm.addEventListener('mouseenter', () => tkRailMode('tasks'));
-    tm.addEventListener('focus', () => tkRailMode('tasks'));
-  }
-  const rm = $('#rail-mini');
-  if (rm && !rm._tkMode) {
-    rm._tkMode = true;
-    rm.addEventListener('mouseenter', () => tkRailMode('pomo'));
-    const rs = $('#rm-start');
-    if (rs) rs.addEventListener('focus', () => tkRailMode('pomo'));
-  }
-  const tabs = $('#tabs');
-  if (tabs && !tabs._tkMode) {
-    tabs._tkMode = true;
-    tabs.addEventListener('mouseenter', () => tkRailMode(''));
-  }
-})();
 tasksRefresh();
 
 

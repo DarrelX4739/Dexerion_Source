@@ -247,7 +247,15 @@ function createPrivateWindows(readAppearance) {
     if (!state || !frame || frame !== e.sender.mainFrame || frame.url !== shellURL) throw new Error('denied');
     return command(state, action, value);
   });
-  return { open };
+  // Private renderers never subscribe to normal account/window state. Only
+  // repaint the trusted address chrome with the two public appearance values.
+  function setAppearance(theme, accent) {
+    for (const st of windows.values()) {
+      st.appearance = { ...st.appearance, theme, accent };
+      try { emit(st); } catch {} // A closing private window cannot block other windows.
+    }
+  }
+  return { open, setAppearance };
 }
 
 module.exports = { createPrivateWindows };

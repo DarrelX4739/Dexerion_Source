@@ -18,13 +18,15 @@ test('the default rail lays out real pinned tabs as tiles only while expanded', 
     run = await launchDexerion({ attempts: 1 });
     const { app, win } = run;
     const rail = win.locator('#tabstrip');
-    const tiles = rail.locator('#tabs > .tab.pinned');
+    const pinGrid = rail.locator('#rail-pins');
+    const tiles = pinGrid.locator('.tab.pinned');
     const tabs = rail.locator('#tabs');
     const invoke = (name, ...args) => win.evaluate(([name, args]) => window.dexerion.invoke(name, ...args), [name, args]);
     const setRail = mode => win.evaluate(mode => window.DexSidebarRailSettings.apply({ railMode: mode }), mode);
     const state = () => invoke('dex:get-state');
     const liveLayout = ordinaryId => win.evaluate(ordinaryId => {
       const list = document.querySelector('#tabstrip #tabs');
+      const grid = document.querySelector('#rail-pins');
       const rect = row => {
         if (!row) return null;
         const { x, y, width, height } = row.getBoundingClientRect();
@@ -34,7 +36,7 @@ test('the default rail lays out real pinned tabs as tiles only while expanded', 
       // replace every row between Playwright resolving a locator list and
       // evaluating its handles, leaving a detached row's zero-sized rect.
       return {
-        tiles: Array.from(list.querySelectorAll(':scope > .tab.pinned'), rect),
+        tiles: Array.from(grid.querySelectorAll('.tab.pinned'), rect),
         ordinary: rect(Array.from(list.children).find(row => row.dataset.tabId === ordinaryId)),
       };
     }, ordinaryId);
@@ -71,7 +73,7 @@ test('the default rail lays out real pinned tabs as tiles only while expanded', 
       });
     }).toEqual(fixtures);
     await expect(tiles).toHaveCount(4);
-    await expect(tabs).toHaveCSS('display', 'grid');
+    await expect(pinGrid).toHaveCSS('display', 'grid');
     const { tiles: [a, b, c, d], ordinary } = await renderedLayout(ordinaryId);
     expect(a.y).toBe(b.y);
     expect(a.y).toBe(c.y);

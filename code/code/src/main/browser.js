@@ -20,8 +20,8 @@ const pinnedTabs = require('./pinned-tabs');
 const workspaceTabs = require('./workspaces');
 const splitView = require('./split-view');
 const tabSelection = require('./tab-selection');
-const { appearancePatch } = require('./appearance');
-const { TOUR_URL, needsOnboarding, isOnboardingUrl, tourToolPatch, onboardingPatch } = require('./onboarding');
+const { DEFAULT_ACCENT, DEFAULT_THEME, appearancePatch } = require('./appearance');
+const { TOUR_URL, isOnboardingUrl, tourToolPatch, onboardingPatch } = require('./onboarding');
 const { installSitePermissions } = require('./site-permissions');
 const { pathToFileURL } = require('node:url');
 // ---------- B3: lazy main-process AI/module stack ----------
@@ -713,7 +713,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try { nativeTheme.themeSource = S.settings.theme === 'light' ? 'light' : 'dark'; } catch {}
     if (customWindowFrame) {
       for (const st of windows.values()) {
-        if (!st.preview && !st.win.isDestroyed()) st.win.setTitleBarOverlay(captionStyle(S.settings.theme));
+        if (st.preview || st.win.isDestroyed()) continue;
+        // A desktop may refuse an overlay update while closing or changing
+        // its decorations. It must not prevent the browser chrome from repainting.
+        try { st.win.setTitleBarOverlay(captionStyle(S.settings.theme)); } catch {}
       }
     }
   }
@@ -3009,7 +3012,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // black; the rgba() line above is the fallback for older engines.
     return `::selection{background:${plain} !important;background:color-mix(in srgb, ${accent} ${Math.round(SELECTION_ALPHA * 100)}%, transparent) !important}`;
   }
-  function accentSelectionCss() { return selectionCss((S.settings && S.settings.accent) || '#35c4ff'); }
+  function accentSelectionCss() { return selectionCss((S.settings && S.settings.accent) || DEFAULT_ACCENT); }
   // Replace (don't stack) the previous sheet, so switching the accent never
   // leaves the old colour behind.
   function applySelectionAccent(wc) {
@@ -3763,8 +3766,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       win.webContents.once('did-finish-load', () => {
         win.webContents.send('dex:ctx-data', {
           id, items, variant: 'sheet', fontSize: S.settings.fontSize,
-          theme: S.settings.theme || 'light',
-          accent: S.settings.accent || '#35c4ff',
+          theme: S.settings.theme || DEFAULT_THEME,
+          accent: S.settings.accent || DEFAULT_ACCENT,
         });
         if (opts.inactive) win.showInactive(); else win.show();
       });
@@ -3867,11 +3870,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }),
       groups: [...st.groups.values()].filter(group => groupIds.has(group.id)),
       bookmarks: A.bookmarks,
+      starredShortcuts: starredShortcuts(A.bookmarks),
       bookmarksBar: S.settings.showBookmarksBar,
       ui: {
         fontSize: S.settings.fontSize,
-        theme: S.settings.theme || 'light',
-        accent: S.settings.accent || '#35c4ff',
+        theme: S.settings.theme || DEFAULT_THEME,
+        accent: S.settings.accent || DEFAULT_ACCENT,
         verticalTabs: true,
         skin: uiSkin(),
         // The inspector's geometry travels with the state so the shell's header
@@ -3898,22 +3902,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function broadcast(ch, ...args) {
     for (const st of windows.values()) st.win.webContents.send(ch, ...args);
   }
-  // The theme and the accent are chrome-wide, so every renderer that paints
-  // them has to hear about a change - not just the shell. The shell gets the
-  // full state through pushState(), but the internal pages live in tab views
-  // and were never told: switching the theme in Settings repainted Settings
-  // and left every other open page on the old one. This sends the two values
-  // the pages actually use.
+  // Publish the same small committed palette to the window chrome and the
+  // open internal documents. Updating chrome must not depend on tab layout.
   function broadcastUiTheme() {
-    const theme = S.settings.theme || 'dark';
-    const accent = S.settings.accent || '#35c4ff';
+    const theme = S.settings.theme || DEFAULT_THEME, accent = S.settings.accent || DEFAULT_ACCENT;
+    const appearance = { theme, accent, fontSize: S.settings.fontSize };
+    privateWindows?.setAppearance(theme, accent);
     for (const st of windows.values()) {
+      try { st.win.webContents.send('dex:ui-theme', appearance); } catch {}
       for (const t of st.tabs.values()) {
-        if (!t || !t.view) continue;
-        try { t.view.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
+        if (!t?.view) continue;
+        try { t.view.webContents.send('dex:ui-theme', appearance); } catch {}
       }
       for (const views of [reportOverlayState, siteOverlayState, snipState]) {
-        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
+        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', appearance); } catch {}
       }
     }
   }
@@ -4009,12 +4011,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const hasLaunchTarget = typeof opts.noWelcome === 'function' ? opts.noWelcome() : opts.noWelcome;
       opts.onReady?.();
       const st = windows.get(id);
-      // An external link keeps the foreground. The setup tab is still queued
-      // for unseen profiles, but never takes focus away from that link.
-      if (st && (process.env.DEX_AI_TEST !== '1' || process.env.DEX_TEST_ONBOARDING === '1')
-          && needsOnboarding(S.settings)) {
-        openOnboarding(st, { background: Boolean(hasLaunchTarget), reuseNewTab: !hasLaunchTarget });
-      } else if (!hasLaunchTarget) maybeOpenWelcome();
+      // Quick setup is opt-in via Settings and never takes over startup.
+      if (!hasLaunchTarget) maybeOpenWelcome();
       if (st) opts.onFirstReady?.(st.win);
     };
     const wins = S.settings.restoreSession ? S.tabs.windows : [];
@@ -4032,38 +4030,22 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // activeIndex has to be forwarded: newWindow() honours it when deciding
       // which tab to activate, so omitting it made every restored session come
       // back on whichever tab happened to finish activating last.
-      newWindow(null, aid, { ...w, tabs: w.tabs.slice(0, 50) },
+      newWindow(null, aid, w,
         first ? { onReady: welcome } : {});
       first = false;
     }
   }
 
-  function openOnboarding(st, { background = false, reuseNewTab = false } = {}) {
+  function openOnboarding(st) {
     const open = st.order.find(id => isOnboardingUrl(st.tabs.get(id)?.url));
     if (open) {
-      if (!background) focusWorkspaceTab(st, open);
+      focusWorkspaceTab(st, open);
       return open;
     }
-    const visible = workspaceTabs.visibleIds(st);
-    const only = visible.length === 1 && st.tabs.get(visible[0]);
-    if (reuseNewTab && only?.view && !only.pinned && /^dexerion:\/\/newtab(?:[/?#]|$)/i.test(only.url)) {
-      only.url = TOUR_URL;
-      only.title = 'Quick setup';
-      only.loading = true;
-      only.view.webContents.loadURL(TOUR_URL).catch(() => {});
-      pushState(st.id);
-      return only.id;
-    }
     const returnId = st.active;
-    const id = newTab(st.id, TOUR_URL, background, { lazy: background });
+    const id = newTab(st.id, TOUR_URL, false);
     const tab = st.tabs.get(id);
-    if (tab) {
-      tab.onboardingReturnId = returnId;
-      if (background) {
-        tab.title = 'Quick setup';
-        pushState(st.id);
-      }
-    }
+    if (tab) tab.onboardingReturnId = returnId;
     return id;
   }
 
@@ -4398,7 +4380,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:onboarding-open', e => openOnboarding(parityPage(e, 'settings')));
   ipcMain.handle('dex:onboarding-state', async e => {
     const st = parityPage(e, 'onboarding');
-    const tools = await st.win.webContents.executeJavaScript('window.DexSidebarToolSettings?.read()').catch(() => null);
+    const tools = await st.win.webContents.executeJavaScript('window.DexSidebarToolSettings?.readEffective()').catch(() => null);
     return { appearance: appearancePatch(S.settings), tools: tourToolPatch(tools), toolsAvailable: Boolean(tools) };
   });
   ipcMain.handle('dex:onboarding-complete', async (e, action, choices) => {
@@ -4411,7 +4393,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const keys = Object.keys(patch.tools);
       let oldTools;
       if (keys.length) {
-        oldTools = await st.win.webContents.executeJavaScript('window.DexSidebarToolSettings?.read()');
+        oldTools = await st.win.webContents.executeJavaScript('window.DexSidebarToolSettings?.readEffective()');
         // Only fixed tool IDs and their three allowed placement strings enter
         // the shell. Keep its existing per-profile storage and live controls.
         if (!oldTools || !await st.win.webContents.executeJavaScript(
@@ -4431,9 +4413,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
       if (S.settings.theme !== previous.theme || S.settings.accent !== previous.accent) {
         syncTheme();
+        broadcastUiTheme();
         applySelectionAccentAll();
         for (const id of windows.keys()) pushState(id);
-        broadcastUiTheme();
       }
       // Send the successful IPC response before closing its own renderer.
       setImmediate(() => {
@@ -4755,10 +4737,28 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   function setTabPinned(st, id, pinned) {
     const tab = st.tabs.get(id);
-    if (!workspaceTabs.belongs(st, tab) || !pinnedTabs.setPinned(st, id, pinned)) return false;
+    if (st.preview || st.private || !getAccountMeta(st.accountId) || !workspaceTabs.belongs(st, tab) ||
+        !st.order.includes(id) || typeof pinned !== 'boolean' || Boolean(tab.pinned) === pinned) return false;
+    const url = tab.pendingUrl || tab.url;
+    let saved = false;
+    if (pinned && parity.webUrl(url)) {
+      const data = accData(st.accountId);
+      // Pinning must not duplicate or move a bookmark that is already filed.
+      if (!findPageBookmark(data.bookmarks, url)) {
+        try {
+          addPageBookmark(st, data, {url,title:tab.title, favicon:tab.favicon}, S.settings.showBookmarksBar ? 'bar' : 'other', false);
+          saved = true;
+        } catch {
+          st.win.webContents.send('dex:bookmark-error','Could not save the bookmark, so the tab was not pinned.');
+          return false;
+        }
+      }
+    }
+    if (!pinnedTabs.setPinned(st, id, pinned)) return false;
     if (!pinned) tab.workspaceId = st.activeWorkspace;
     sweepGroups(st);
-    pushState(st.id);
+    if (saved) publishBookmarks(st.accountId);
+    else pushState(st.id);
     persistSoon();
     return true;
   }
@@ -5159,7 +5159,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function suggestPacket(request) {
     return {
       id: request.id, token: request.token, items: request.items, index: request.index,
-      theme: S.settings.theme || 'dark', accent: S.settings.accent || '#35c4ff',
+      theme: S.settings.theme || 'dark', accent: S.settings.accent || DEFAULT_ACCENT,
     };
   }
   function paintSuggest(st, request) {
@@ -6275,7 +6275,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         try { dataUrl = await faviconDataUrl(new URL(pageUrl).origin + '/favicon.ico'); } catch {}
       }
       if (!dataUrl) { faviconNoIcon.add(key); return; }
-      if (patchBookmarkFavicon(accData(accountId), pageUrl, dataUrl)) {
+      const data = accData(accountId);
+      if (patchBookmarkFavicon(data, pageUrl, dataUrl)) {
         saveAcc(accountId); pushStateForAccount(accountId);
       }
     } catch {
@@ -6290,20 +6291,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const st of windows.values()) {
       if (st.accountId !== accountId) continue;
       for (const tab of st.tabs.values()) {
-        if (!/^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(tab.url)) continue;
+        if (!/^dexerion:\/\/(?:bookmarks|newtab)(?:[/?#]|$)/.test(tab.url)) continue;
         const wc = tab.view?.webContents;
         if (wc && !wc.isDestroyed()) wc.send('dex:bookmarks-changed');
       }
     }
   }
 
-  function saveBookmarkChanges(st, data, next) {
+  function saveBookmarkChanges(st, data, next, notify = true) {
     if (data.bookmarks === next) return;
     // A generic account save can write bookmarks successfully and then fail
     // writing an unrelated file. This edit must have one transaction boundary.
     if (!profile.saveAccountBookmarks(st.accountId, next)) throw new Error('Could not save your bookmarks.');
     data.bookmarks = next;
-    publishBookmarks(st.accountId);
+    if (notify) publishBookmarks(st.accountId);
   }
 
   function bookmarkAllTabs(st) { return bookmarkTabs(st, st.order, false); }
@@ -6358,19 +6359,68 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     saveBookmarkChanges(st, data, result.bookmarks);
     return { added: result.added, foldersAdded: result.foldersAdded };
   });
+  // Keep repeated tab/title state pushes cheap. Bookmark edits replace
+  // the root object; references to existing rows also let structured clone
+  // share the already-serialized favicon with the full bookmark state.
+  const starredCache = new WeakMap();
+  function starredShortcuts(bookmarks) {
+    const saved = starredCache.get(bookmarks);
+    if (saved) return saved;
+    const best = new Map();
+    for (const rows of Object.values(bookmarks.roots)) {
+      for (const row of rows || []) {
+        if (!parity.webUrl(row?.url)) continue;
+        const prior = best.get(row.url);
+        const time = Number.isFinite(row.at) ? row.at : 0;
+        if (!prior || prior.time < time) best.set(row.url, { row, time });
+      }
+    }
+    const rows = [...best.values()].sort((a,b) => b.time-a.time).slice(0,60).map(entry => entry.row);
+    const result = { rows, more:best.size>rows.length };
+    starredCache.set(bookmarks,result);
+    return result;
+  }
+  function findPageBookmark(bookmarks, url) {
+    let filed;
+    for (const root of Object.keys(bookmarks.roots)) {
+      for (const row of bookmarks.roots[root] || []) {
+        if (row?.url !== url) continue;
+        const result = { id:row.id, url, root, folderId:row.tabFolderId ?? null };
+        if (result.folderId === null) return result;
+        filed ||= result;
+      }
+    }
+    return filed;
+  }
+  function addPageBookmark(st, data, bm, folder, notify = true) {
+    if (!parity.webUrl(bm?.url)) throw new Error('Only web pages can be bookmarked.');
+    const hint = typeof bm.favicon === 'string' ? bm.favicon : '';
+    const inline = /^data:image\//i.test(hint) && hint.length <= 512 * 1024;
+    const row = { id:crypto.randomUUID(), title:String(bm.title || bm.url).slice(0,500), url:bm.url, at:Date.now() };
+    if (inline) row.favicon = hint;
+    const roots = { ...data.bookmarks.roots, [folder]:[row,...data.bookmarks.roots[folder]] };
+    saveBookmarkChanges(st,data,{...data.bookmarks,roots},notify);
+    if (!inline) resolveBookmarkFavicon(st.accountId,bm.url,hint,true);
+    return true;
+  }
+  // The toolbar star describes a URL, not an individual folder row. New Tab
+  // and the Library use the separate exact-row command for their remove UI.
+  function removePageBookmark(st, data, url) {
+    let changed = false;
+    const roots = { ...data.bookmarks.roots };
+    for (const [root, rows] of Object.entries(roots)) {
+      const kept = rows.filter(row => row?.url !== url);
+      if (kept.length !== rows.length) { roots[root] = kept; changed = true; }
+    }
+    if (!changed) return;
+    const next = { ...data.bookmarks, roots };
+    parity.pruneBookmarkFolders(next);
+    saveBookmarkChanges(st,data,next);
+  }
   ipcMain.handle('dex:bookmark-add', (e, bm) => {
     const { st, A } = Aof(e);
-    const hint = bm && typeof bm.favicon === 'string' ? bm.favicon : '';
-    // A data-URL hint stores as-is; a remote URL is resolved out of band and
-    // patched onto the record when it lands.
-    const folder = bm.folder === 'bar' && chromeSender(e).shell ? 'bar' : 'other';
-    A.bookmarks.roots[folder].unshift(Object.assign(
-      { id: 'b' + Date.now(), title: bm.title, url: bm.url, at: Date.now() },
-      /^data:image\//i.test(hint) ? { favicon: hint } : {}
-    ));
-    saveAcc(st.accountId); publishBookmarks(st.accountId);
-    if (!/^data:image\//i.test(hint)) resolveBookmarkFavicon(st.accountId, bm.url, hint, true);
-    return true;
+    if (st.preview || st.private || !getAccountMeta(st.accountId)) throw new Error('denied');
+    return addPageBookmark(st,A,bm,bm?.folder === 'bar' && chromeSender(e).shell ? 'bar' : 'other');
   });
   // Favicon map for the start page's starred grid, keyed by bookmark URL.
   // Records without an icon get a one-shot background fetch (origin
@@ -6388,9 +6438,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:bookmark-remove', (e, url) => {
     const { st, A } = Aof(e);
-    for (const k of Object.keys(A.bookmarks.roots)) A.bookmarks.roots[k] = A.bookmarks.roots[k].filter(b => b.url !== url);
-    parity.pruneBookmarkFolders(A.bookmarks);
-    saveAcc(st.accountId); publishBookmarks(st.accountId); return true;
+    if (st.preview || st.private || !getAccountMeta(st.accountId)) throw new Error('denied');
+    removePageBookmark(st,A,url);
+    return true;
   });
   ipcMain.handle('dex:bookmark-entry-remove', (e, target) => {
     const st = parityPage(e, 'bookmarks', 'newtab');
@@ -6675,8 +6725,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     syncTheme();
     if (previousSize !== S.settings.fontSize) void textSize.applyToTabs(windows, S.settings.fontSize);
     applySelectionAccentAll();
-    for (const id of windows.keys()) { layout(id); pushState(id); }
     if (S.settings.theme !== oldAppearance.theme || S.settings.accent !== oldAppearance.accent) broadcastUiTheme();
+    for (const id of windows.keys()) { layout(id); pushState(id); }
     return S.settings;
   });
   // ---------- Focus Timer (Pomodoro) ----------
@@ -10353,7 +10403,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       adaptations: aiSearch.clampAdaptations(S.settings.aiSearchAdaptations),
       difficulty: difficultyOf(A),
       theme: S.settings.theme || 'dark',
-      accent: S.settings.accent || '#35c4ff',
+      accent: S.settings.accent || DEFAULT_ACCENT,
     };
   }
 
@@ -11172,7 +11222,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       try {
         view.webContents.send('dex:snip-init', {
           fontSize: S.settings.fontSize,
-          theme: S.settings.theme || 'light', accent: S.settings.accent || '#35c4ff',
+          theme: S.settings.theme || DEFAULT_THEME, accent: S.settings.accent || DEFAULT_ACCENT,
           attach: Boolean(opts && opts.attach),
           shot,
           mediaSourceId: rec.mediaSourceId || '',

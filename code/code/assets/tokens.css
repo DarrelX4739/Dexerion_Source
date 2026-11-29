@@ -81,7 +81,7 @@
   --dx-text-faint: #8a8a8a;
   --dx-text-ghost: #a6a6a6;
 
-  --dx-accent: oklch(0.65 0.105 200);
+  --dx-accent: #1f6f6b; /* SC Teal until the saved accent is applied. */
   --dx-accent-hover: oklch(0.58 0.105 200);
   --dx-accent-soft: oklch(0.65 0.105 200 / 0.12);
   --dx-on-accent: oklch(0.99 0 0);
@@ -154,10 +154,9 @@
   --dx-text-faint: #888888;
   --dx-text-ghost: #6f6f6f;
 
-  --dx-accent: oklch(0.72 0.105 200);
   --dx-accent-hover: oklch(0.78 0.105 200);
   --dx-accent-soft: oklch(0.72 0.105 200 / 0.16);
-  --dx-on-accent: #111111;
+  --dx-on-accent: #ffffff;
   --dx-focus-ring: oklch(0.72 0.105 200 / 0.6);
 
   --dx-success: oklch(0.72 0.13 155);

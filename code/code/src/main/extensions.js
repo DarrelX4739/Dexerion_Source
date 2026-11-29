@@ -344,14 +344,18 @@ function createExtensionManager({ profile, session }) {
 
   async function installFromCrxOrZip(filePath) {
     const suffix = path.extname(filePath).toLowerCase();
-    const dest = path.join(extDir, 'file-' + Date.now());
-    fs.mkdirSync(dest, { recursive: true });
+    let archive = filePath;
     if (suffix === '.crx') {
       const buf = fs.readFileSync(filePath);
-      const headerLen = buf.readUInt32LE(8);
-      fs.writeFileSync(path.join(dest, 'pkg.zip'), buf.subarray(12 + headerLen));
-      filePath = path.join(dest, 'pkg.zip');
+      if (buf.length < 12) throw new Error('This CRX extension file is incomplete.');
+      const zipStart = 12 + buf.readUInt32LE(8);
+      if (zipStart >= buf.length) throw new Error('This CRX extension file has no archive payload.');
+      // Pass the bytes straight to the same safe extractor. A temporary
+      // pkg.zip inside dest would hide the single extension folder below.
+      archive = buf.subarray(zipStart);
     }
+    const dest = path.join(extDir, 'file-' + Date.now());
+    fs.mkdirSync(dest, { recursive: true });
     const AdmUnzip = tryRequireUnzip();
     if (!AdmUnzip) {
       // No unzip dep: if user pointed at an extracted dir, copy it directly.
@@ -361,8 +365,8 @@ function createExtensionManager({ profile, session }) {
       // Hardened extraction: adm-zip's own extractAllTo() follows symlinks at
       // the destination and trusts the archive's declared sizes (the HIGH
       // advisory npm reports for adm-zip). See src/main/safe-unzip.js.
-      safeUnzip.extractZipSafely(AdmUnzip, filePath, dest);
-      // Handle zips with a single top-level folder.
+      safeUnzip.extractZipSafely(AdmUnzip, archive, dest);
+      // Handle archives with a single top-level folder.
       const entries = fs.readdirSync(dest);
       if (entries.length === 1 && fs.statSync(path.join(dest, entries[0])).isDirectory()
           && fs.existsSync(path.join(dest, entries[0], 'manifest.json'))) {

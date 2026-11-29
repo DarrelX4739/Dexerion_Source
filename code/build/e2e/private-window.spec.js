@@ -51,6 +51,14 @@ test('private windows use only temporary shared state and never join the normal 
     const p1 = await nextPrivate();
     await expect(p1.getByRole('heading', { name: 'Browse in a private window' })).toBeVisible();
     const address = window => window.getByRole('textbox', { name: 'Private address and search' });
+    // This already-open private address bar follows the saved browser mode;
+    // changing appearance must not join normal and private sessions.
+    await ipc('dex:settings-save', {theme:'light'});
+    await expect(p1.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(address(p1)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await ipc('dex:settings-save', {theme:'dark'});
+    await expect(p1.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(address(p1)).toHaveCSS('background-color', 'rgb(18, 18, 18)');
     async function navigate(window, url) {
       await address(window).fill(url);
       await address(window).press('Enter');

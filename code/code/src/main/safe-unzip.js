@@ -96,7 +96,7 @@ function human(bytes) {
  * Extract a zip into `destDir`.
  *
  * @param {Function} AdmZipCtor  the adm-zip constructor
- * @param {string}   filePath    the archive to read
+ * @param {string|Buffer} filePath  the archive path or bytes to read
  * @param {string}   destDir     the folder to write into (created if missing)
  * @param {object}   [options]   { limits } - the caps above
  * @returns {{files:number, bytes:number, skipped:string[]}}

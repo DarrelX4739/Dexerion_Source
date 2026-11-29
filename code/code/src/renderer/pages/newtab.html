@@ -549,27 +549,34 @@ function paintFav(favEl,dataUrl){
   img.onerror=()=>img.remove();
 }
 
-(async()=>{
-  const st=await window.dexerion.invoke('dex:get-state');
-  const s=document.getElementById('starred');s.innerHTML='';
-  const shown=['bar','other'].flatMap(root=>(st.bookmarks.roots[root]||[]).map(b=>({root,b})));
+(()=>{
+  const s=document.getElementById('starred');
+  let epoch=0,iconTimer;
+  async function paintStarred(){
+  const current=++epoch;
+  const st=await window.dexerion.invoke('dex:get-state').catch(()=>null);
+  if(current!==epoch||!st?.bookmarks?.roots)return;
+  const active=document.activeElement;
+  const activeKey=s.contains(active)?active.closest('.tile')?.dataset.bookmarkKey:null;
+  const removeFocus=active?.classList.contains('x');
+  s.replaceChildren();
+  const shown=['bar','other'].flatMap(root=>(st.bookmarks.roots[root]||[]).filter(b=>b?.url).map(b=>({root,b})));
   document.getElementById('starred-n').textContent=shown.length?String(shown.length):'';
   if(!shown.length){
-    s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Press <b>☆</b> in the toolbar on any page to pin it here.</div>';
+    s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Star or pin any web page to see it here.</div>';
     return;
   }
   // Site icons for the grid: bookmark records carry the favicon the page
   // reported, inlined as a data URL by main (the internal-page CSP only lets
   // dexerion:/data: images through, so a remote icon URL would never paint).
   // Asking also nudges main to fetch icons for bookmarks that predate this.
-  let favs={};
-  try{favs=await window.dexerion.invoke('dex:bookmark-favicons')||{};}catch{}
   shown.forEach(({root,b},i)=>{
     const host=hostOf(b.url);
     const d=document.createElement('div');
     d.className='tile';d.style.animationDelay=(i*38)+'ms';
     d.title=b.url;
     d.dataset.url=b.url;
+    d.dataset.bookmarkKey=JSON.stringify([root,b.id,b.url,b.tabFolderId??null]);
     d.tabIndex=0;
     const go=()=>window.dexerion.invoke('dex:navigate',null,b.url);
     d.onclick=go;
@@ -578,7 +585,7 @@ function paintFav(favEl,dataUrl){
     fav.className='fav';
     fav.style.setProperty('--h',hueOf(host));
     fav.textContent=(host[0]||'◆').toUpperCase();
-    paintFav(fav,favs[b.url]);
+    paintFav(fav,b.favicon);
     const tx=document.createElement('span');tx.className='tx';
     const nm=document.createElement('b');nm.textContent=b.title||host;
     const sm=document.createElement('small');sm.textContent=host;
@@ -604,22 +611,33 @@ function paintFav(favEl,dataUrl){
       d.remove();
       const left=s.querySelectorAll('.tile').length;
       document.getElementById('starred-n').textContent=left?String(left):'';
-      if(!left)s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Press <b>☆</b> in the toolbar on any page to pin it here.</div>';
+      if(!left)s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Star or pin any web page to see it here.</div>';
     };
     d.append(fav,tx,x);
     s.appendChild(d);
   });
-  // Icons fetched in the background for older bookmarks land after this
-  // paint; pick them up once so a first visit already shows them.
-  setTimeout(async()=>{
+  if(activeKey){
+    const tile=[...s.querySelectorAll('.tile')].find(d=>d.dataset.bookmarkKey===activeKey);
+    (removeFocus?tile?.querySelector('.x'):tile)?.focus({preventScroll:true});
+  }
+  // Read icon results without delaying the grid; an obsolete response can
+  // neither replace current bookmarks nor paint on a different account.
+  const fillIcons=async()=>{
     try{
       const later=await window.dexerion.invoke('dex:bookmark-favicons')||{};
+      if(epoch!==current)return;
       for(const tile of s.querySelectorAll('.tile')){
-        const favEl=tile.querySelector('.fav');
-        if(favEl&&!favEl.querySelector('img'))paintFav(favEl,later[tile.dataset.url]);
+        const fav=tile.querySelector('.fav');
+        if(fav&&!fav.querySelector('img'))paintFav(fav,later[tile.dataset.url]);
       }
     }catch{}
-  },4000);
+  };
+  clearTimeout(iconTimer);
+  void fillIcons();
+  iconTimer=setTimeout(fillIcons,4000);
+  }
+  window.dexerion.on('dex:bookmarks-changed',paintStarred);
+  void paintStarred();
 })();
 
 /* ================= Tasks (read + toggle; add from the rail panel) ================= */

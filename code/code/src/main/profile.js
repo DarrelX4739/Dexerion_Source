@@ -45,7 +45,7 @@ const DEFAULT_SETTINGS = {
   homepage: 'dexerion://newtab',
   restoreSession: true,
   autoUpdate: true,
-  showBookmarksBar: true,
+  showBookmarksBar: false,
   // Search With Dexerion AI (fullscreen search): suggestions are off until the
   // user turns them on; the counts stay inside the supported 4-16 / 2-8.
   aiSearchSuggest: false,

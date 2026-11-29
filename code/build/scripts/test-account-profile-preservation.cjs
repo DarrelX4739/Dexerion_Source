@@ -233,3 +233,19 @@ test('Reading List writes only readingList.json, preserving unknown fields and u
     assert.equal(fs.readFileSync(file,'utf8'),original);
   }
 });
+
+test('SC Teal is the default only when no valid saved accent exists', t => {
+  const { profile, root } = fixture(t);
+  const settings = path.join(root, 'settings.json');
+  profile.load();
+  assert.equal(profile.data.settings.accent, '#1f6f6b');
+  for (const [input, expected] of [[undefined, '#1f6f6b'], ['unrecognised', '#1f6f6b'],
+    ['#35c4ff', '#35c4ff'], ['#bEA603', '#bea603']]) {
+    fs.writeFileSync(settings, JSON.stringify({ theme: 'light', accent: input }));
+    const reopened = fixture(t);
+    fs.copyFileSync(settings, path.join(reopened.root, 'settings.json'));
+    reopened.profile.load();
+    assert.equal(reopened.profile.data.settings.theme, 'light');
+    assert.equal(reopened.profile.data.settings.accent, expected);
+  }
+});

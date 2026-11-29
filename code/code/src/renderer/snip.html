@@ -11,7 +11,7 @@
   --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --font-display:"Bahnschrift","Segoe UI Variable Display","Segoe UI",sans-serif;
   --font-mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
-  --accent:#35c4ff; --accent-ink:#07131a; --rec:#ff5a5a; --ok:#45d483;
+  --accent:#1f6f6b; --accent-ink:#fff; --rec:#ff5a5a; --ok:#45d483;
 }
 [data-theme="light"]{
   color-scheme:light;
@@ -228,7 +228,7 @@ window.dexerion.on('dex:ui-theme', d => { if (d?.fontSize) document.documentElem
 window.dexerion.on('dex:snip-init', (d) => {
   document.documentElement.dataset.textSize = d?.fontSize || 'small';
   document.documentElement.dataset.theme = (d && d.theme) || 'dark';
-  document.documentElement.style.setProperty('--accent', (d && d.accent) || '#35c4ff');
+  document.documentElement.style.setProperty('--accent', (d && d.accent) || '#1f6f6b');
   // Attach mode (opened from the AI composer): offer "Attach to chat"
   // wherever a finished capture is shown.
   attachMode = Boolean(d && d.attach);

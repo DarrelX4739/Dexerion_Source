@@ -541,10 +541,10 @@ async function areaTasks(ctx) {
 
 async function areaFocus(ctx) {
   const { win } = ctx;
-  // The vertical rail swaps in the full timer on hover/focus of its mini tab.
-  await win.locator('#rm-start').focus();
+  // The compact timer starts directly; the live reading opens the same full controls.
+  await win.locator('#rm-start').click();
+  await win.locator('#rm-open').click();
   await expect(win.locator('#rt-toggle')).toBeVisible({ timeout: 10000 });
-  await win.click('#rt-toggle');
   await expect.poll(async () => win.evaluate(async () => {
     const state = await window.dexerion.invoke('dex:get-state');
     return Boolean(state.pomodoro && state.pomodoro.running);
@@ -561,7 +561,7 @@ async function areaFocus(ctx) {
       sound: document.querySelector('#rt-sound').value,
       work: Number(document.querySelector('#rt-work').value),
       breakMin: Number(document.querySelector('#rt-break').value),
-      toggle: document.querySelector('#rt-toggle').textContent,
+      toggle: document.querySelector('#rt-toggle').dataset.running,
       miniHidden: document.querySelector('#rm-run').hidden,
     };
   });
@@ -580,7 +580,7 @@ async function areaFocus(ctx) {
     check('sound selected', arg.running.sound.length > 0, arg.running.sound);
     check('work length valid', arg.running.work >= 1 && arg.running.work <= 180, arg.running.work);
     check('break length valid', arg.running.breakMin >= 1 && arg.running.breakMin <= 60, arg.running.breakMin);
-    check('pause glyph shown', arg.running.toggle === '⏸', arg.running.toggle);
+    check('pause glyph shown', arg.running.toggle === 'true', arg.running.toggle);
     check('timer reset', arg.reset === false, 'running after reset');
     window.__dxProbe(arg.probes);
   }, { running, reset: false, probes: TIMER_PROBES });

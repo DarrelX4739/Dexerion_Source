@@ -5,7 +5,7 @@ const { DEFAULT_THEME, DEFAULT_ACCENT, appearancePatch } = require('../../code/s
 
 test('appearance accepts only supported modes and canonical opaque hex accents', () => {
   assert.equal(DEFAULT_THEME, 'dark');
-  assert.equal(DEFAULT_ACCENT, '#35c4ff');
+  assert.equal(DEFAULT_ACCENT, '#1f6f6b');
   assert.deepEqual(appearancePatch({ theme: 'light', accent: '#A1b2C3', unrelated: true }), { theme: 'light', accent: '#a1b2c3' });
   assert.deepEqual(appearancePatch({ theme: 'dark' }), { theme: 'dark' });
   for (const accent of [null, '', '#abc', '#aabbcc00', 'red', 'url(local.svg)', '#abc000; color:red']) {
@@ -75,6 +75,11 @@ test('Settings appearance controls save only that preference and reject malforme
     doc.getElementById('resetAccent').click();
     await flush();
     assert.deepEqual(patches.at(-1), { accent: DEFAULT_ACCENT });
-    assert.equal(doc.querySelector('[aria-label="Dexerion blue"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(doc.querySelector('[aria-label="SC Teal"]').getAttribute('aria-pressed'), 'true');
+    const blue = doc.querySelector('[aria-label="Dexerion blue"]');
+    assert.equal(blue.getAttribute('aria-pressed'), 'false');
+    blue.click();
+    await flush();
+    assert.deepEqual(patches.at(-1), { accent: '#35c4ff' });
   } finally { dom.window.close(); }
 });

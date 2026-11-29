@@ -131,11 +131,18 @@
     }
     show(read());
     win.addEventListener('storage', e => { if (e.key === storageKey || e.key === null) show(read()); });
-    rail.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') policy.pointerOver(true); });
+    const compactTool = el => rail.classList.contains('rail-collapsed') &&
+      Boolean(el?.closest?.('[data-compact-sidebar-tool]'));
+    // Sidebar mini controls must not vanish from underneath the pointer or
+    // keyboard focus as the enclosed rail's auto-expand timer elapses.
+    rail.addEventListener('pointerover', e => {
+      if (e.pointerType !== 'touch') policy.pointerOver(!compactTool(e.target));
+    });
     rail.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') policy.pointerOver(false); });
     const reportFocus = () => {
       const active = doc.activeElement;
-      policy.keyboardFocus(Boolean(active && rail.contains(active) && active.matches(':focus-visible')));
+      policy.keyboardFocus(Boolean(active && rail.contains(active) && !compactTool(active) &&
+        !active.closest('#sidebar-tool-popup') && active.matches(':focus-visible')));
     };
     rail.addEventListener('focusin', reportFocus);
     rail.addEventListener('focusout', () => queueMicrotask(reportFocus));

@@ -19,6 +19,8 @@ test('an enabled bookmarks bar shows the first page starred from the address bar
     const invoke = (name, ...args) => win.evaluate(([id, params]) => window.dexerion.invoke(id, ...params), [name, args]);
     await expect.poll(async () => Boolean((await invoke('dex:get-state')).active)).toBe(true);
     const bar = win.locator('#bookmarkbar');
+    await expect(bar).toBeHidden();
+    await invoke('dex:settings-save', { showBookmarksBar: true });
     await expect(bar.getByRole('link', { name: 'Manage bookmarks' })).toBeVisible();
     const url = 'http://127.0.0.1:' + fixture.address().port + '/bookmark';
     await invoke('dex:new-tab', url, false);

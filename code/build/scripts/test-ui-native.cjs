@@ -538,15 +538,15 @@ async function targeted(){
  await until(preview,'#ai-report-sheet:not([hidden]) .ai-paper-dot');
  await capture(preview,'report-sidebar');
  if(!isBaseline){
-  await click(preview,'.report-palette summary');
-  await until(preview,'.report-palette[open]');
+  assert.equal(await js(preview,`document.querySelector('#ai-report-papers').getAttribute('role')`),'group');
+  assert.equal(await js(preview,`document.querySelector('#ai-report-papers button[data-paper=paper]').getAttribute('aria-pressed')`),'true');
   await waitFor(()=>js(preview,`document.querySelector('#ai-report-papers button').getBoundingClientRect().width>=24`),'report paper swatches still concealed');
   await capture(preview,'report-sidebar-colours');
   assert.equal(await js(preview,`(() => {const b=document.querySelector('#ai-report-papers button[data-paper=blue]');b.focus();return document.activeElement===b;})()`),true,'Blue must support keyboard focus');
   await key(preview,'Enter');
   await waitFor(()=>calls.some(c=>c.name==='dex:ai-artifact-look'&&c.args[0]?.look?.paper==='blue'),'paper selection did not call existing report look IPC');
-  assert.equal(await js(preview,`document.querySelector('.report-palette summary').getAttribute('aria-label')`),'Paper colour: blue');
-  note('Report sidebar opens actual existing artifact Design menu; keyboard Blue changes the sample and sends unchanged report-look IPC.');
+  assert.equal(await js(preview,`Array.from(document.querySelectorAll('#ai-report-papers [aria-pressed=true]'),button=>button.dataset.paper).join(',')`),'blue');
+  note('Report sidebar opens actual existing artifact Design menu; keyboard Blue updates its accessible pressed state and sends unchanged report-look IPC.');
   await click(preview,'#ai-report-back');
   await until(preview,'.dxa-report-edit-btn');
   await click(preview,'.dxa-report-edit-btn');

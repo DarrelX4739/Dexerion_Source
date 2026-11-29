@@ -57,6 +57,9 @@
     const stash = find('sidebar-tool-stash'), closeButton = find('sidebar-tool-close');
     const records = new Map();
     let prefs, active = null, expanded = rail.isExpanded();
+    const miniTasks = find('tm-open'), miniClock = find('rm-open');
+    const inlineNative = id => (id === 'timer' || id === 'tasks') && prefs[id] === 'inline';
+    const openFromRail = item => prefs[item.id] === 'inline' && (expanded || inlineNative(item.id));
     function make(name, text) {
       const e = doc.createElement(name);
       if (text != null) e.textContent = text;
@@ -256,6 +259,7 @@
       if (records.has(item.id)) return records.get(item.id);
       const wrapper = make('section'); wrapper.className = 'sidebar-tool-panel'; wrapper.hidden = true;
       wrapper.setAttribute('aria-label', item.title);
+      wrapper.dataset.sidebarTool = item.id;
       const title = make('h3', item.title);
       const existing = find(item.id === 'timer' ? 'rail-timer' : item.id === 'tasks' ? 'rail-tasks' : '');
       let changed;
@@ -282,7 +286,7 @@
       const state = show ? record(item) : records.get(item.id);
       if (!state) return;
       if (state.wrapper.parentElement !== parent) parent.append(state.wrapper);
-      state.title.hidden = parent === popupBody;
+      state.title.hidden = parent === popupBody || inlineNative(item.id);
       state.wrapper.hidden = !show;
       if (state.visible !== show) { state.visible = show; state.changed?.(show); }
     }
@@ -298,10 +302,17 @@
       const id = active; active = null;
       rail.setToolPopup(false);
       render();
-      if (restore) (icons.querySelector('[data-tool-id="' + id + '"]') || find('rail-settings-btn'))?.focus();
+      if (restore) {
+        const inline = inlineNative(id);
+        const miniTimer = find('rm-run')?.hidden ? find('rm-start') : miniClock;
+        const mini = inline && !expanded ? (id === 'tasks' ? miniTasks : miniTimer) : null;
+        const full = inline ? find(id === 'tasks' ? 'tk-add-toggle' : 'rt-toggle') : null;
+        (mini || icons.querySelector('[data-tool-id="' + id + '"]') || full || find('rail-settings-btn') || find('rail-pin'))?.focus();
+      }
     }
     function render() {
-      const iconIds = catalog.filter(item => prefs[item.id] && (prefs[item.id] === 'popup' || !expanded || active === item.id)).map(item => item.id);
+      const iconIds = catalog.filter(item => prefs[item.id] && (!inlineNative(item.id) &&
+        (prefs[item.id] === 'popup' || !expanded || active === item.id))).map(item => item.id);
       if (active && !prefs[active]) { dismiss(false); return; }
       const iconKey = iconIds.join('|');
       if (icons.dataset.items !== iconKey) {
@@ -323,11 +334,13 @@
       for (const b of icons.children) b.setAttribute('aria-expanded', String(b.dataset.toolId === active));
       for (const item of catalog) {
         const inPopup = item.id === active;
-        const inRail = expanded && prefs[item.id] === 'inline' && !inPopup;
+        const inRail = openFromRail(item) && !inPopup;
         display(item, inPopup ? popupBody : inRail ? inline : stash, inRail || inPopup);
       }
-      inline.hidden = !catalog.some(item => expanded && prefs[item.id] === 'inline' && item.id !== active);
-      dock.hidden = iconIds.length === 0;
+      inline.hidden = !catalog.some(item => openFromRail(item) && item.id !== active);
+      dock.hidden = iconIds.length === 0 && !active;
+      miniTasks?.setAttribute('aria-expanded',String(active === 'tasks'));
+      miniClock?.setAttribute('aria-expanded',String(active === 'timer'));
       popup.hidden = !active;
       if (active) find('sidebar-tool-popup-title').textContent = catalog.find(item => item.id === active).title;
     }
@@ -345,19 +358,25 @@
       render();
     }
     closeButton.onclick = () => dismiss();
+    if (miniClock) miniClock.onclick = () => { if (inlineNative('timer')) open('timer'); };
+    if (miniTasks) miniTasks.onclick = () => { if (inlineNative('tasks')) open('tasks'); };
     tabstrip.addEventListener('dexerion:rail-layout', e => { expanded = e.detail.expanded; render(); });
     doc.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || !active) return;
       e.preventDefault(); dismiss();
     }, true);
-    doc.addEventListener('pointerdown', e => { if (active && !dock.contains(e.target)) dismiss(false); });
+    doc.addEventListener('pointerdown', e => { if (active && !dock.contains(e.target) && !miniTasks?.contains(e.target) && !miniClock?.contains(e.target)) dismiss(false); });
     win.addEventListener('blur', () => dismiss(false));
     doc.addEventListener('visibilitychange', () => {
       for (const [id, state] of records) if (builders[id]) state.changed?.(state.visible);
     });
     win.addEventListener('storage', e => { if (e.key === storeKey || e.key === null) read(); });
     read();
-    return Object.freeze({ read: () => ({ ...prefs }), apply: save });
+    return Object.freeze({
+      read: () => ({ ...prefs }),
+      readEffective: () => Object.fromEntries(catalog.map(({ id }) => [id, prefs[id] || 'off'])),
+      apply: save,
+    });
   }
 
   const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, mount };

@@ -1,7 +1,7 @@
 'use strict';
 
 const DEFAULT_THEME = 'dark';
-const DEFAULT_ACCENT = '#35c4ff';
+const DEFAULT_ACCENT = '#1f6f6b';
 
 function appearancePatch(input) {
   const patch = {};

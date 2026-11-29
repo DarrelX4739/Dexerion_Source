@@ -13,7 +13,7 @@
   --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --font-display:"Bahnschrift","Segoe UI Variable Display","Segoe UI",sans-serif;
   --font-mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
-  --accent:#35c4ff; --err:#ff6b6b;
+  --accent:#1f6f6b; --err:#ff6b6b;
 }
 [data-theme="light"]{
   --bg:#f6f6f4; --bg2:#ffffff; --field:#ffffff;
@@ -124,7 +124,7 @@ window.dexerion.on('dex:ctx-data',(d)=>{
   window.__ctxId=d.id;
   document.documentElement.dataset.theme=d.theme||'light';
   document.documentElement.dataset.textSize=d.fontSize||'small';
-  document.documentElement.style.setProperty('--accent',d.accent||'#35c4ff');
+  document.documentElement.style.setProperty('--accent',d.accent||'#1f6f6b');
   document.body.classList.toggle('sheetmode',d.variant==='sheet');
   panel.classList.toggle('sheet',d.variant==='sheet');
   panel.innerHTML='';panel.hidden=false;

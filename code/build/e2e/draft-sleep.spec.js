@@ -99,7 +99,7 @@ for (const mode of ['idle', 'pressure']) {
               if (s.length || !s.visible || !s.fieldFocused) {
                 return { stage: 'waiting for visible fixture focus', attachedToShell, ...s };
               }
-              if (!allowTargetedKeys && attachedToShell && window.isFocused() && s.focused) {
+              if (attachedToShell && window.isFocused() && s.focused) {
                 wc.sendInputEvent({ type:'keyDown', keyCode:'X' });
                 wc.sendInputEvent({ type:'char', keyCode:'x' });
                 wc.sendInputEvent({ type:'keyUp', keyCode:'X' });
@@ -108,13 +108,23 @@ for (const mode of ['idle', 'pressure']) {
                 // dispatch explicitly targets the existing selected, visible
                 // tab; it still has to deliver trusted events and a real edit.
                 const session = wc.debugger;
-                if (session.isAttached()) return 'fixture keyboard debugger unexpectedly occupied';
-                session.attach('1.3');
+                let attachedHere = false;
                 try {
+                  // A listener can already own the debugger on this disposable
+                  // fixture. Dispatch to the same exact WebContents and never
+                  // detach an existing session that this helper didn't open.
+                  if (!session.isAttached()) {
+                    session.attach('1.3');
+                    attachedHere = true;
+                  }
                   const key = { key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88 };
                   await session.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: 'x', unmodifiedText: 'x' });
                   await session.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
-                } finally { session.detach(); }
+                } catch (error) {
+                  return { stage: 'waiting for targeted fixture keyboard', error: String(error?.message || error) };
+                } finally {
+                  if (attachedHere && session.isAttached()) session.detach();
+                }
               } else {
                 return { stage: 'waiting for native window focus', attachedToShell, windowFocused: window.isFocused(), ...s };
               }

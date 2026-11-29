@@ -91,6 +91,12 @@ test('stale or deleted account rows never restore as the currently selected defa
   assert.deepEqual(restore([deleted]), [['work',null,true]]);
 });
 
+test('large restored windows pass every saved tab to lazy materialization', () => {
+  const tabs = Array.from({length: 96}, (_, i) => ({url: 'https://fixture.invalid/' + i}));
+  const [window] = restore([{accountId: 'work', tabs, activeIndex: 95}]);
+  assert.deepEqual(window, ['work', tabs, true]);
+});
+
 test('deleting an account removes its on-disk session and pending close-grace rows without touching other profiles', async () => {
   const directory = require('node:os').tmpdir();
   const data = { defaultAccountId:'retired', tabs:{windows:[

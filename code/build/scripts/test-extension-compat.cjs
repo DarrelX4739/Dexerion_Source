@@ -212,3 +212,27 @@ test('the local extension importer accepts ZIP filenames regardless of case', as
     assert.equal(fs.readFileSync(path.join(rec.path, 'manifest.json'), 'utf8'), manifest);
   }
 });
+
+
+test('a local CRX with one wrapper folder loads without staging ZIP bytes inside the installed extension', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-extension-crx-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const archive = new (require('adm-zip'))();
+  const manifest = JSON.stringify({ name: 'Wrapped extension', manifest_version: 3, version: '1.0' });
+  archive.addFile('extension/manifest.json', Buffer.from(manifest));
+  archive.addFile('extension/icon.txt', Buffer.from('local extension fixture'));
+  const header = Buffer.alloc(12);
+  header.write('Cr24');
+  header.writeUInt32LE(3, 4);
+  const input = path.join(dir, 'publisher-package.CrX');
+  fs.writeFileSync(input, Buffer.concat([header, archive.toBuffer()]));
+  const primary = engine('wrapped-id');
+  const manager = createExtensionManager({
+    profile: { dir, data: { extensions: [] }, saveSoon() {} }, session: primary,
+  });
+  const rec = await manager.installFromCrxOrZip(input);
+  assert.equal(rec.name, 'Wrapped extension');
+  assert.ok(primary.loaded.has('wrapped-id'));
+  assert.deepEqual(fs.readdirSync(rec.path).sort(), ['icon.txt', 'manifest.json']);
+  assert.equal(fs.readFileSync(path.join(rec.path, 'manifest.json'), 'utf8'), manifest);
+});

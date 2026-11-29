@@ -11,7 +11,10 @@ async function page(t,name,invoke,state={ui:{}}) {
     {url:'dexerion://'+name,runScripts:'outside-only',pretendToBeVisual:true});
   t.after(()=>dom.window.close());
   const {document}=dom.window;
-  dom.window.dexerion={invoke:(channel,...args)=>channel==='dex:get-state'?Promise.resolve(state):invoke(channel,...args),on(){}};
+  const listeners=new Map();
+  document.sendFixtureEvent=(name,...args)=>listeners.get(name)?.(...args);
+  dom.window.dexerion={invoke:(channel,...args)=>channel==='dex:get-state'?Promise.resolve(state):invoke(channel,...args),
+    on:(name,handler)=>listeners.set(name,handler)};
   dom.window.eval(fs.readFileSync(path.join(dir,'assets/page-theme.js'),'utf8'));
   for(const script of document.querySelectorAll('script:not([src])'))dom.window.eval(script.textContent);
   await flush();
@@ -92,4 +95,19 @@ test('New Tab removes only the chosen duplicate tile and leaves the tile intact 
   reject=false;x.click();await flush();
   assert.equal(tiles().length,1);assert.equal(d.getElementById('starred-n').textContent,'1');
   assert.equal(d.querySelector('[data-bookmark-error]'),null);
+});
+
+test('open New Tab shows fresh stars and removed bookmarks on the account-scoped notification',async t=>{
+  const state={ui:{},bookmarks:{roots:{bar:[],other:[]}}};
+  const d=await page(t,'newtab',async channel=>channel==='dex:tasks-list'?[]:{},state);
+  const tile=()=>d.querySelector('#starred .tile');
+  assert.equal(tile(),null);
+  state.bookmarks.roots.other=[{url:'https://later.test/',id:'later',title:'Starred after opening'}];
+  d.sendFixtureEvent('dex:bookmarks-changed');await flush();
+  assert.equal(tile().dataset.url,'https://later.test/');
+  assert.match(tile().textContent,/Starred after opening/);
+  state.bookmarks.roots.other=[];
+  d.sendFixtureEvent('dex:bookmarks-changed');await flush();
+  assert.equal(tile(),null);
+  assert.match(d.getElementById('starred').textContent,/Nothing starred/);
 });

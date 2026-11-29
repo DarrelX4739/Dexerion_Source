@@ -68,7 +68,7 @@
           <label class="mode"><input type="radio" name="theme" value="light"><span class="mode-mark light" aria-hidden="true"></span>Light</label>
           <label class="mode"><input type="radio" name="theme" value="dark"><span class="mode-mark dark" aria-hidden="true"></span>Dark</label>
         </div>
-        <label class="accent-line">Accent colour <input id="tour-accent" type="color" value="#35c4ff"></label>
+        <label class="accent-line">Accent colour <input id="tour-accent" type="color" value="#1f6f6b"></label>
       </fieldset>
     </section>
     <section class="tour-step" aria-labelledby="tools-title" hidden>
@@ -193,7 +193,7 @@
   window.dexerion.invoke('dex:onboarding-state').then(value => {
     initial = value;
     for (const radio of radios) radio.checked = radio.value === (value.appearance.theme || 'dark');
-    accentInput.value = value.appearance.accent || '#35c4ff';
+    accentInput.value = value.appearance.accent || '#1f6f6b';
     for (const select of tools) select.value = value.tools[select.dataset.tool] || 'off';
     loaded = true;
     previewAppearance();
