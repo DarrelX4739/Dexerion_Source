@@ -50,7 +50,10 @@ test('Sidebar forwards the relevant current-page excerpt, not another open tab',
     await expect(sourceLabel).toContainText('Other fixture');
     await call('dex:activate-tab',current);
     await expect(sourceLabel).toContainText('Cedar field calibration');
-    expect(mock.requests).toHaveLength(0);
+    // Saving a mock key can prewarm the transport with a fixed, empty
+    // probe. Opening/switching the sidebar must not send page information.
+    expect(mock.requests.every(({body})=>body.max_tokens===1&&
+      body.messages?.length===2&&body.messages[0]?.content===''&&body.messages[1]?.content==='hi')).toBe(true);
     await win.screenshot({path:testInfo.outputPath('sidebar-context-source.png')});
     const prompt=win.locator('#ai-input');
     await prompt.fill('What is the cedar seasonal correction?');
