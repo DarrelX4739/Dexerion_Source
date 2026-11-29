@@ -80,7 +80,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
   });
   if(process.platform==='linux') process.env.APPIMAGE=installed;
   let mode, reads=0, total=0, promptErrors=0, exitState, handoffFailed=false;
-  let quitCount=0;
+  let quitCount=0, promptController;
   app.on('will-quit',()=>quitCount++);
   const fixtureFetch=async (url, options)=>{
     assert.equal(options.redirect,'manual');
@@ -90,6 +90,11 @@ async function exercise(sealed, setup, from, to, installed, profile) {
     if(mode==='interrupted') {
       return new Response(new ReadableStream({start(c){ c.error(Error('fixture interruption')); }}));
     }
+    if(mode==='cancel') {
+      // The transport does not react to fetch's optional signal; the updater
+      // must abort its own streaming pipeline even if reads stop arriving.
+      return new Response(new ReadableStream({start(c){ c.enqueue(new Uint8Array([42])); }}));
+    }
     return new Response(Readable.toWeb(fs.createReadStream(setup,{highWaterMark:64*1024})),{status:200});
   };
   const u=createUpdater({app, info:lower, platform, profile:{data:{settings:{}}},
@@ -97,7 +102,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
     check:(local,os)=>checkRelease(local,os,fixtureFetch),
     download:(update,cache,_unused,options)=>downloadInstaller(update,cache,fixtureFetch,options),
     openPrompt:async()=>{
-      const ct=new AbortController();
+      const ct=promptController=new AbortController();
       return {consent:Promise.resolve(mode!=='decline'), signal:ct.signal, close(){},
         error(){promptErrors++;}, progress(frac){if(!ct.signal.aborted) total=frac; if(mode==='cancel') ct.abort();}};
     },
@@ -119,6 +124,10 @@ async function exercise(sealed, setup, from, to, installed, profile) {
   await assertUnchanged();
   assert.equal(await state('interrupted'),'error');
   assert.equal(promptErrors,1);
+  assert.equal(await state('accept'),'busy','A failed update cannot open another prompt before dismissal.');
+  assert.equal(reads,2);
+  promptController.abort();
+  assert.equal(u.status().busy,false);
   await assertUnchanged();
   console.log('Staging '+lower.version+' → '+higher.version+': decline, download cancellation and interruption left the installed file and existing cache unchanged.');
   exitState=await state('accept');
@@ -130,7 +139,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
 (async()=>{
   assert.equal(process.env.CI,'true');
   assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.GITHUB_REF,'refs/heads/mock');
+  assert(['refs/heads/mock','refs/heads/S1'].includes(process.env.GITHUB_REF));
   const [command,...args]=process.argv.slice(2);
   if(command==='keygen'){assert.equal(args.length,1);await keygen(temporary(args[0]));}
   else if(command==='seal'){assert.equal(args.length,7);const [dir,...files]=args.map(temporary);await signAll(dir,[files.slice(0,3),files.slice(3)]);}

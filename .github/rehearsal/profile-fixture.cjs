@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
-assert.equal(process.env.GITHUB_REF,'refs/heads/mock');
+assert(['refs/heads/mock','refs/heads/S1'].includes(process.env.GITHUB_REF));
 const [, , command, dir]=process.argv;
 assert(dir && path.isAbsolute(dir));
 const sentinel='Dexerion rehearsal profile sentinel';
