@@ -117,6 +117,7 @@ class ProfileStore {
     this.dir = app.getPath('userData');
     this._unreadableAccountFiles = new Map();
     this._unreadableSessionFiles = new Set();
+    this._unreadableSettings = false;
     this._unreadableLogins = new Set();
     this.files = {
       settings: 'settings.json',
@@ -421,6 +422,8 @@ class ProfileStore {
     // The session and its account registry form a pair. Never open tabs
     // with a guessed owner, or overwrite the original on an unrelated save.
     this._unreadableSessionFiles.clear();
+    this._unreadableSettings = false;
+    this.data.settings = { ...DEFAULT_SETTINGS };
     this.data.accounts = [];
     this.data.defaultAccountId = 'default';
     this.data.tabs = { windows: [] };
@@ -450,9 +453,15 @@ class ProfileStore {
           }
           continue;
         }
-        if (fs.existsSync(p)) {
-          const raw = readJson(p);
+        if (key === 'settings' || fs.existsSync(p)) {
+          let raw;
+          try { raw = readJson(p); }
+          catch (error) {
+            if (key === 'settings' && error.code === 'ENOENT' && isMissingFile(p)) continue;
+            throw error;
+          }
           if (key === 'settings') {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid settings data');
             this.data.settings = {
               ...DEFAULT_SETTINGS, ...raw, theme: DEFAULT_THEME, accent: DEFAULT_ACCENT, ...appearancePatch(raw),
             };
@@ -486,6 +495,7 @@ class ProfileStore {
         }
       } catch (e) {
         if (key === 'tabs' || key === 'accounts') this._unreadableSessionFiles.add(key);
+        if (key === 'settings') this._unreadableSettings = true;
         console.warn('[dexerion] profile load failed for', key, e.message);
       }
     }
@@ -510,10 +520,11 @@ class ProfileStore {
     }
   }
 
-  // Change only this preference. A failed tab/history write must not
-  // make a committed setting look like it failed, or touch those stores.
-  saveSessionRestorePreference(enabled) {
-    if (typeof enabled !== 'boolean') return false;
+  // Settings controls write only their approved fields. Unrelated tab or
+  // history failures must not turn a committed preference into a false error.
+  saveSettingsPatch(change) {
+    if (this._unreadableSettings || !change || typeof change !== 'object' || Array.isArray(change)) return false;
+    if (!Object.keys(change).length) return true;
     const file = this._path('settings');
     let current;
     try {
@@ -525,12 +536,16 @@ class ProfileStore {
     }
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      writeJsonAtomic(file, { ...current, restoreSession: enabled });
-      this.data.settings.restoreSession = enabled;
+      writeJsonAtomic(file, { ...current, ...change });
+      Object.assign(this.data.settings, change);
       return true;
     } catch {
       return false;
     }
+  }
+
+  saveSessionRestorePreference(enabled) {
+    return typeof enabled === 'boolean' && this.saveSettingsPatch({ restoreSession: enabled });
   }
 
   // Write the profile to disk NOW and report whether it worked.
@@ -544,16 +559,19 @@ class ProfileStore {
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       for (const key of Object.keys(this.files)) {
-        if (this._unreadableSessionFiles.has(key)) continue;
+        if (this._unreadableSessionFiles.has(key) || (key === 'settings' && this._unreadableSettings)) continue;
         const val = key === 'accounts'
           ? { accounts: this.data.accounts, defaultAccountId: this.data.defaultAccountId }
           : this.data[key];
         writeJsonAtomic(this._path(key), val);
       }
-      this.lastError = this._unreadableSessionFiles.size
-        ? 'Session recovery needed; kept ' + [...this._unreadableSessionFiles].map(k => this.files[k]).join(', ') + ' unchanged'
-        : '';
-      return !this._unreadableSessionFiles.size;
+      const recovery = [];
+      if (this._unreadableSessionFiles.size) {
+        recovery.push('Session recovery needed; kept ' + [...this._unreadableSessionFiles].map(k => this.files[k]).join(', ') + ' unchanged');
+      }
+      if (this._unreadableSettings) recovery.push('Settings recovery needed; kept settings.json unchanged');
+      this.lastError = recovery.join(' · ');
+      return !recovery.length;
     } catch (e) {
       this.lastError = String((e && e.message) || e);
       console.warn('[dexerion] profile save failed', this.lastError);

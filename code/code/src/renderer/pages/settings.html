@@ -153,7 +153,7 @@
   <div class="dx-card-head"><h3>Dexerion AI Search</h3><p>Search With Dexerion AI writes its own searches, reads the pages and answers with citations.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Recommendations while typing</b><small>Google autocomplete in the Search With Dexerion AI bar. Off by default.</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="aisuggest"><i></i></label></div></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="aisuggest" aria-label="Show AI search suggestions"><i></i></label></div></div>
     <div class="dx-row"><div class="tx"><b>Sources to read</b><small>How many pages each search reads before answering (4-16)</small></div>
       <div class="ctl"><select id="aisources" aria-label="Sources to read"><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option></select></div></div>
     <div class="dx-row"><div class="tx"><b>Question adaptations</b><small>Distinct searches the AI writes for one question (2-8)</small></div>
@@ -339,18 +339,6 @@ function toast(msg,err){
   t.classList.toggle('err',!!err);
   t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),err?4200:1700);
 }
-async function collect(){return{searchEngine:document.getElementById('se').value,showBookmarksBar:document.getElementById('bar').checked,skin,downloadDir:document.getElementById('dl').value,aiSearchSuggest:document.getElementById('aisuggest').checked,aiSearchSources:Number(document.getElementById('aisources').value),aiSearchAdaptations:Number(document.getElementById('aiadapt').value)};}
-async function save(){
-  // The page shows "Saved" only when the change is on disk. If the write
-  // failed, say so instead - an optimistic "Saved" on a full disk is a
-  // change that silently disappears on the next launch.
-  try{
-    await window.dexerion.invoke('dex:settings-save',await collect());
-    toast('Saved');
-  }catch(e){
-    toast((e&&e.message)||'Could not save your settings',true);
-  }
-}
 function paintTheme(){
   document.querySelectorAll('[data-theme-opt]').forEach(o=>{
     const active=o.dataset.themeOpt===theme;
@@ -397,7 +385,7 @@ function paintSkin(){
     o.setAttribute('aria-pressed',on?'true':'false');
   });
 }
-function buildSkins(){
+function buildSkins(choose){
   const box=document.getElementById('skins');if(!box)return;box.innerHTML='';
   SKINS.forEach(([id,name,desc])=>{
     const b=document.createElement('button');
@@ -408,7 +396,7 @@ function buildSkins(){
       +'<span class="lbl"><span class="ltx"><b></b><small></small></span><span class="tick"></span></span>';
     b.querySelector('b').textContent=name;
     b.querySelector('small').textContent=desc;
-    b.onclick=async()=>{skin=id;paintSkin();await save();};
+    b.onclick=()=>choose(id);
     box.appendChild(b);
   });
 }
@@ -585,22 +573,49 @@ initDownloadRule();
     try{await window.dexerion.invoke('dex:onboarding-open');}
     catch(e){toast(e.message||'Could not open setup',true);}
   };
-  document.getElementById('se').onchange=save;
-  document.getElementById('bar').onchange=save;
-  document.getElementById('dl').onchange=save;
-  document.getElementById('aisuggest').onchange=save;
-  document.getElementById('aisources').onchange=save;
-  document.getElementById('aiadapt').onchange=save;
-  // These three save on their own (a patch, not the whole page), so they
-  // report the failure the same way save() does.
-  const savePatch=async(patch)=>{
-    try{await window.dexerion.invoke('dex:settings-save',patch);toast();}
-    catch(e){toast((e&&e.message)||'Could not save your settings',true);}
-  };
-  document.getElementById('memsaver').onchange=async()=>{await savePatch({memorySaver:document.getElementById('memsaver').checked});paintMem();};
-  document.getElementById('memcap').onchange=async()=>{await savePatch({memoryCapMB:Number(document.getElementById('memcap').value)});paintMem();};
-  document.getElementById('welcome').onchange=async()=>{await savePatch({welcomeDaily:document.getElementById('welcome').checked});};
-  buildSkins();paintSkin();
+  // A second Settings tab can hold an old snapshot. Submit only the
+  // changed field and never overwrite its current edit with an older reply.
+  const settingsRevision=new Map();
+  const lastCommitted={...s};
+  async function saveField(key,detail,paint) {
+    const revision=(settingsRevision.get(key)||0)+1;
+    settingsRevision.set(key,revision);
+    try{
+      const saved=await window.dexerion.invoke('dex:settings-save',{[key]:detail});
+      if(settingsRevision.get(key)!==revision)return;
+      lastCommitted[key]=saved?.[key]??detail;
+      paint(lastCommitted[key]);
+      toast();
+    }catch(error){
+      if(settingsRevision.get(key)!==revision)return;
+      const latest=await window.dexerion.invoke('dex:settings').catch(()=>null);
+      if(settingsRevision.get(key)!==revision)return;
+      const value=latest?.[key]??lastCommitted[key];
+      if(value!==undefined)paint(value);
+      toast(error.message||'Could not save your settings',true);
+    }
+  }
+  function bindField(id,key,type) {
+    const el=document.getElementById(id);
+    const get=()=>type==='flag'?el.checked:type==='number'?Number(el.value):el.value;
+    const set=value=>{if(type==='flag')el.checked=Boolean(value);else el.value=String(value);};
+    if(!Object.hasOwn(lastCommitted,key))lastCommitted[key]=get();
+    el.onchange=()=>saveField(key,get(),set);
+  }
+  for(const [id,key,type] of [
+    ['se','searchEngine'], ['bar','showBookmarksBar','flag'], ['dl','downloadDir'],
+    ['aisuggest','aiSearchSuggest','flag'], ['aisources','aiSearchSources','number'], ['aiadapt','aiSearchAdaptations','number'],
+    ['memsaver','memorySaver','flag'], ['memcap','memoryCapMB','number'], ['welcome','welcomeDaily','flag'],
+  ]) bindField(id,key,type);
+  for(const id of ['memsaver','memcap']) {
+    const el=document.getElementById(id), save=el.onchange;
+    el.onchange=async()=>{await save();paintMem();};
+  }
+  buildSkins(id=>{
+    skin=id;paintSkin();
+    return saveField('skin',id,value=>{skin=value;paintSkin();});
+  });
+  paintSkin();
   document.getElementById('clear').onclick=async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Clear all history?'})){await window.dexerion.invoke('dex:history-clear');toast();}}catch(err){alert(err.message);}};
   async function loadLogins(){
     const box=document.getElementById('logins');

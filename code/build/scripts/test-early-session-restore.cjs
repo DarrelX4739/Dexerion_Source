@@ -20,35 +20,46 @@ function between(first, last) {
   assert(i >= 0 && j > i, 'Expected actual browser lifecycle functions.');
   return source.slice(i, j);
 }
-function fixture() {
+function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {}) {
   class Window extends EventEmitter {
     constructor() { super(); this.webContents = new EventEmitter(); }
     loadFile() {} // Tests deliberately control shell-ready.
     isFullScreen() { return false; }
-    close() { this.emit('close'); this.emit('closed'); }
+    close() {
+      const event={defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}};
+      this.emit("close",event);
+      if (!event.defaultPrevented) this.emit("closed");
+    }
   }
   const windows = new Map();
-  const S = {settings:{},tabs:{windows:[]}};
-  const persisted = [];
+  const S = {settings,tabs:{windows:savedWindows},defaultAccountId:"personal"};
+  const persisted = [], timerCallbacks = new Map();
+  const registered = new Set(["default","personal","work"]);
+  let timerNo = 0;
   let tabNo = 0;
   const context = vm.createContext({
     BrowserWindow:Window, windows, winSeq:0, S, BRAND:{name:'Dexerion'}, path, process, __dirname,
     customWindowFrame:false, workspaceTabs, pinnedTabs, isOnboardingUrl:()=>false,
-    APP_ICON:null, sesFor(){}, getAccountMeta:()=>({}), pushState(){}, flushAccounts(){},
-    GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(){}, setTimeout(){return 1;},
+    APP_ICON:null, sesFor(){}, getAccountMeta:id=>registered.has(id), pushState(){}, flushAccounts(){},
+    GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(id){timerCallbacks.delete(id);},
+    setTimeout(fn){const id=++timerNo;timerCallbacks.set(id,fn);return id;},
     snipState:new Map(),reportOverlayState:new Map(),siteOverlayState:new Map(),siteActiveHostByWin:new Map(),
     agentInstance:null,searchInstance:null,clearNet(){},clearSkillAsks(){},
     clearCredentialChoice(){},nowPlaying:{setVisible(){}},closeOptionsMenu(){},
     closeSuggest(){},disposeSuggestView(){},readerPages:new Map(),
-    profile:{save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
+    profile:{accountRegistryNeedsRecovery:registryNeedsRecovery,save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
     newTab(winId,url,_quiet,{workspaceId}){
       const st=windows.get(winId);const id=++tabNo;st.order.push(id);st.tabs.set(id,{id,url,title:'Loaded',workspaceId});return id;
     },
     ensureWorkspaceTab(st,id){st.active=id;},
   });
   vm.runInContext(between('  function newWindow(', '  function windowCount()')+
-    between('  const CLOSE_GRACE_MS', '  // Hang fix: persistAll()'), context);
-  return {open:saved=>windows.get(context.newWindow(null,'personal',saved)),persisted, persist:context.persistAll};
+    between("  const CLOSE_GRACE_MS", "  // Hang fix: persistAll()")+
+    between("  function restoreSessionOrNewTab(", "  function openOnboarding("), context);
+  return {open:saved=>windows.get(context.newWindow(null,"personal",saved)),persisted, persist:context.persistAll,
+    restore:context.restoreSessionOrNewTab, windows, registered,
+    runTimers(){for (const [id,fn] of timerCallbacks) { timerCallbacks.delete(id); fn(); }},
+  };
 }
 const workId = 'c92b0d65-8736-4cd7-9384-6f793d13c56e';
 const saved = {tabs:[{url:'https://one.example/',title:'One',groupId:'g1',workspaceId:'main'},{url:'https://two.example/',title:'Two',groupId:null,workspaceId:workId}],
@@ -73,13 +84,83 @@ test('after shell-ready, real tab state takes over and a closed tab does not rea
   assert.equal(f.persisted.at(-1)[0].activeWorkspace,workId);
 });
 
+function largeSession() {
+  return Array.from({length:14},(_,i)=>({
+    accountId:i===1 ? "unknown" : i===13 ? "work" : "personal",
+    tabs:[{url:"https://fixture.invalid/window-"+i,title:"Window "+i,groupId:null,workspaceId:"main",pinned:i===12}],
+    groups:[],activeIndex:0,activeWorkspace:"main",workspaces:[{id:"main",name:"Main",activeIndex:0}],
+    ...(i>=11 ? { futureMetadata:{ ordinal:i } } : {}),
+  }));
+}
+
+test("only ten windows open and the exact remaining rows survive quit before any shell is ready and a restart",()=>{
+  const rows=largeSession(), valid=rows.filter(row=>row.accountId!=="unknown");
+  const f=fixture({savedWindows:rows});
+  f.restore();
+  assert.equal(f.windows.size,10);
+  assert.ok([...f.windows.values()].every(st=>st.order.length===0));
+  for (const st of [...f.windows.values()]) st.win.close();
+  assert.equal(f.windows.size,0);
+  assert.deepEqual(f.persisted.at(-1).map(row=>row.tabs[0].url), valid.map(row=>row.tabs[0].url));
+  assert.deepEqual(f.persisted.at(-1).slice(10),valid.slice(10));
+  const next=fixture({savedWindows:f.persisted.at(-1)});
+  next.restore();
+  assert.equal(next.windows.size,10);
+  next.persist();
+  assert.deepEqual(next.persisted.at(-1),f.persisted.at(-1));
+});
+
+test("closing one window deliberately makes the oldest deferred row eligible before a newly opened window",()=>{
+  const f=fixture({savedWindows:largeSession()});
+  f.restore();
+  const first=[...f.windows.values()][0];
+  first.win.close();
+  f.runTimers();
+  const fresh={...saved, tabs:[{url:"https://fixture.invalid/new"}]};
+  f.open(fresh);
+  f.persist();
+  const persisted=f.persisted.at(-1);
+  assert.ok(!persisted.some(row=>row.tabs[0].url==="https://fixture.invalid/window-0"));
+  assert.equal(persisted[9].tabs[0].url,"https://fixture.invalid/window-11");
+  assert.equal(persisted.at(-1).tabs[0].url,"https://fixture.invalid/new");
+  const restart=fixture({savedWindows:persisted});
+  restart.restore();
+  assert.equal(restart.windows.size,10);
+  assert.equal([...restart.windows.values()].at(-1).pendingRestore.tabs[0].url,persisted[9].tabs[0].url);
+});
+
+test("quit veto and account removal cannot drop retained profiles or migrate another account into Personal",()=>{
+  const f=fixture({savedWindows:largeSession()});
+  f.restore();
+  const first=[...f.windows.values()][0];
+  first.win.once("close",event=>event.preventDefault());
+  first.win.close();
+  assert.equal(f.windows.size,10);
+  assert.ok(f.persisted.at(-1).some(row=>row.accountId==="work"));
+  f.registered.delete("work");
+  f.persist();
+  assert.ok(!f.persisted.at(-1).some(row=>!f.registered.has(row.accountId)));
+  assert.ok(!f.persisted.at(-1).some(row=>row.tabs[0].url==="https://fixture.invalid/window-13"));
+  assert.equal(f.persisted.at(-1).length,12);
+});
+
+test("a damaged account registry cannot erase unrecognized saved windows during a fallback-profile save",()=>{
+  const rows=largeSession(), f=fixture({savedWindows:rows,registryNeedsRecovery:true});
+  f.registered.delete("work");
+  f.restore();
+  assert.ok([...f.windows.values()].every(st=>st.accountId!=="work"));
+  f.persist();
+  assert.deepEqual(f.persisted.at(-1),rows);
+});
+
 function restore(windows, settings = {}) {
   const opened = [], registered = new Set(['default', 'work']);
   const S = { tabs: { windows }, settings, defaultAccountId: 'work' };
   const scope = vm.createContext({ S, getAccountMeta:id => registered.has(id),
     newWindow:(_urls, aid, saved, opts) => opened.push([aid, saved?.tabs, Boolean(opts.onReady)]),
   });
-  vm.runInContext(between('  function restoreSessionOrNewTab(', '  function openOnboarding('), scope);
+  vm.runInContext(between('  const CLOSE_GRACE_MS', '  function restorableTabUrl(')+
+    between('  function restoreSessionOrNewTab(', '  function openOnboarding('), scope);
   scope.restoreSessionOrNewTab();
   return opened.map(entry => JSON.parse(JSON.stringify(entry)));
 }
@@ -113,9 +194,11 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   ]}};
   const accounts = [{id:'retired'},{id:'default'}], pendingRows = new Map([[2,data.tabs.windows[1]]]);
   const windows = new Map([[1,{accountId:'retired',win:{close(){pendingRows.set(1,data.tabs.windows[0]);}}}]]);
+  const retireKey=Symbol(), keepKey=Symbol();
+  const deferredRestoreRows=new Map([[retireKey,data.tabs.windows[0]],[keepKey,data.tabs.windows[1]]]);
   let remove, saved;
   const context = vm.createContext({ ipcMain:{handle(_event,cb){remove=cb;}}, needChrome(){}, listAccounts:()=>accounts,
-    windows, pendingRows, S:data, readerPages:new Map(), accountCache:new Map(), accountPopupBlocks:new Map(),
+    windows, pendingRows, deferredRestoreRows, S:data, readerPages:new Map(), accountCache:new Map(), accountPopupBlocks:new Map(),
     accountKeywords:new Map(), accountReaderAppearance:new Map(), accountDownloadRules:new Map(), accountSessions:new Map(),
     fs:{rmSync(){},unlinkSync(){}}, path, profile:{dir:directory, accountDir:()=>directory, requireAccountRegistry(){},
       saveSoon(){saved=JSON.parse(JSON.stringify(data));}}, sesFor:()=>({clearStorageData:async()=>{}}), broadcastState(){},
@@ -124,6 +207,7 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   assert.equal(await remove({},'retired'), true);
   assert.deepEqual(saved.tabs.windows, [{accountId:'default',tabs:[{url:'https://kept.example/'}]}]);
   assert.deepEqual([...pendingRows.keys()], [2]);
+  assert.deepEqual([...deferredRestoreRows.keys()], [keepKey]);
   assert.equal(saved.defaultAccountId, 'default');
   assert.deepEqual(restore(saved.tabs.windows), [['default',saved.tabs.windows[0].tabs,true]]);
 });

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { extensionRule, storedRule, routedDirectory, nativeDirectory, safeDownloadName, uniqueSavePath } = require('../../code/src/main/download-routing');
+const { extensionRule, storedRule, routedDirectory, nativeDirectory, safeDownloadName, uniqueSavePath, sameSavePath } = require('../../code/src/main/download-routing');
 
 test('download rules accept one case-insensitive terminal extension and no path or wildcard', () => {
   assert.equal(extensionRule(' .PDF '), 'pdf');
@@ -50,4 +50,18 @@ test('safe save paths strip path pieces and avoid files, links, and active downl
     assert.equal(uniqueSavePath(parent, 'report.pdf', running), path.join(parent, 'report (3).pdf'));
     assert.equal(fs.existsSync(path.join(parent, 'missing.pdf')), false);
   }
+});
+
+test('download reservations follow a renamed directory alias without reusing an old record name', t => {
+  const parent=fs.mkdtempSync(path.join(os.tmpdir(),'dex-download-alias-'));
+  t.after(()=>fs.rmSync(parent,{recursive:true,force:true}));
+  const target=path.join(parent,'Downloads'), alias=path.join(parent,'Older downloads');
+  fs.mkdirSync(target);
+  fs.symlinkSync(target,alias,process.platform==='win32'?'junction':'dir');
+  const name='shared.pdf', slot=path.join(target,name), old=path.join(alias,name);
+  assert.equal(sameSavePath(old,slot),true);
+  assert.equal(sameSavePath(old,path.join(target,'other.pdf')),false);
+  assert.equal(sameSavePath(null,slot),false);
+  assert.equal(uniqueSavePath(target,name,[old]),path.join(target,'shared (1).pdf'));
+  assert.equal(uniqueSavePath(alias,name,[slot]),path.join(alias,'shared (1).pdf'));
 });

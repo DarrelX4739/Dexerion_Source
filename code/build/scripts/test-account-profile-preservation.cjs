@@ -283,3 +283,46 @@ test('a failed restore preference cannot overwrite invalid preferences or preten
     assert.equal(fs.readFileSync(file,'utf8'),invalid);
   }
 });
+
+test('saving general settings commits one field at a time without touching unreadable tabs', t => {
+  const { profile, root } = fixture(t);
+  const settings = path.join(root,'settings.json'), tabs = path.join(root,'tabs.json');
+  fs.writeFileSync(settings,'{"opaque":42,"showBookmarksBar":false}');
+  fs.writeFileSync(tabs,'partial-unreadable-session');
+  profile.load();
+  assert.equal(profile.saveSettingsPatch({showBookmarksBar:true}),true);
+  assert.equal(profile.saveSettingsPatch({searchEngine:'duckduckgo'}),true);
+  assert.equal(fs.readFileSync(tabs,'utf8'),'partial-unreadable-session');
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings,'utf8')),{
+    opaque:42,showBookmarksBar:true,searchEngine:'duckduckgo',
+  });
+  const rename=fs.renameSync;
+  const mock=t.mock.method(fs,'renameSync',(from,to)=>{
+    if(to===settings)throw new Error('mock filesystem refused atomic replacement');
+    return rename(from,to);
+  });
+  assert.equal(profile.saveSettingsPatch({downloadDir:'/cannot-save'}),false);
+  assert.notEqual(profile.data.settings.downloadDir,'/cannot-save');
+  assert.equal(JSON.parse(fs.readFileSync(settings,'utf8')).downloadDir,undefined);
+  mock.mock.restore();
+});
+
+test('ordinary autosave continues without replacing an unreadable settings store', t => {
+  const { profile, root } = fixture(t);
+  const file = path.join(root,'settings.json');
+  const partial = '{"restoreSession":false,';
+  fs.writeFileSync(file,partial);
+  profile.load();
+  profile.data.downloads=[{id:'completed-fixture'}];
+  assert.equal(profile.saveNow(),false);
+  assert.match(profile.lastError,/kept settings\.json unchanged/);
+  assert.equal(fs.readFileSync(file,'utf8'),partial);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'downloads.json'),'utf8')),[{id:'completed-fixture'}]);
+  assert.equal(profile.saveSessionRestorePreference(true),false);
+
+  fs.writeFileSync(file,'{"restoreSession":false,"opaque":"recovered"}');
+  profile.load();
+  assert.equal(profile.data.settings.restoreSession,false);
+  assert.equal(profile.saveSettingsPatch({showBookmarksBar:true}),true);
+  assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).opaque,'recovered');
+});

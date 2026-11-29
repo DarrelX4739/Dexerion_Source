@@ -44,13 +44,46 @@ function safeDownloadName(value) {
   return name || 'download';
 }
 
+function savePathKeys(file, directories) {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) return [];
+  const absolute = path.resolve(file);
+  const dir = path.dirname(absolute);
+  if (!directories.has(dir)) {
+    let resolved = dir;
+    try { resolved = fs.realpathSync.native(dir); } catch {}
+    directories.set(dir, resolved);
+  }
+  const lexical = pathKey(absolute);
+  const canonical = pathKey(path.join(directories.get(dir), path.basename(absolute)));
+  return canonical === lexical ? [lexical] : [lexical, canonical];
+}
+
+function sameSavePath(first, second, directories = new Map()) {
+  if (typeof first !== 'string' || typeof second !== 'string' ||
+      pathKey(path.basename(first)) !== pathKey(path.basename(second))) return false;
+  if (!path.isAbsolute(first) || !path.isAbsolute(second)) return false;
+  if (pathKey(path.resolve(first)) === pathKey(path.resolve(second))) return true;
+  const keys = savePathKeys(first, directories);
+  return savePathKeys(second, directories).some(key => keys.includes(key));
+}
+
 function uniqueSavePath(dir, safeFilename, running) {
   const ext = path.extname(safeFilename);
   const stem = path.basename(safeFilename, ext);
-  const taken = new Set(running.map(p => pathKey(path.resolve(p))));
+  // Old records may retain a directory alias. Resolve each directory once
+  // and reserve that filename even if its previous file is now missing.
+  const directories = new Map();
+  const exact = pathKey(safeFilename), prefix = pathKey(stem) + ' (', suffix = ')' + pathKey(ext);
+  const taken = new Set(running.flatMap(file => {
+    if (typeof file !== 'string') return [];
+    const name = pathKey(path.basename(file));
+    const numbered = name.startsWith(prefix) && name.endsWith(suffix) &&
+      /^(?:[1-9][0-9]{0,2}|1000)$/.test(name.slice(prefix.length, -suffix.length));
+    return name === exact || numbered ? savePathKeys(file, directories) : [];
+  }));
   for (let n = 0; n <= 1000; n++) {
     const candidate = path.join(dir, n ? `${stem} (${n})${ext}` : safeFilename);
-    if (taken.has(pathKey(path.resolve(candidate)))) continue;
+    if (savePathKeys(candidate, directories).some(key => taken.has(key))) continue;
     try { fs.lstatSync(candidate); } catch (err) {
       // Dangling symlinks or inaccessible files are not available slots.
       if (err.code === 'ENOENT') return candidate;
@@ -60,4 +93,4 @@ function uniqueSavePath(dir, safeFilename, running) {
   return null;
 }
 
-module.exports = { extensionRule, nativeDirectory, storedRule, routedDirectory, safeDownloadName, uniqueSavePath };
+module.exports = { extensionRule, nativeDirectory, storedRule, routedDirectory, safeDownloadName, uniqueSavePath, sameSavePath };

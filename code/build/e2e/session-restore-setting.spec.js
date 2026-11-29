@@ -53,6 +53,15 @@ test('startup restore defaults on, can be turned off and back on, and keeps book
     expect(await inside(settingsA,pref+".getAttribute('aria-label')")).toBe('Restore previous session');
     await open(settingsB);
     await checked(settingsB,true);
+    // Both Settings tabs deliberately loaded the old state before any
+    // changes. Updating the second page must not overwrite the first.
+    await inside(settingsA,"document.getElementById('bar').click()");
+    await expect.poll(async()=>(await readSettings()).showBookmarksBar).toBe(true);
+    await inside(settingsB,`(() => {
+      const choice=document.getElementById('se');choice.value='duckduckgo';
+      choice.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await expect.poll(async()=>await readSettings()).toMatchObject({searchEngine:'duckduckgo',showBookmarksBar:true});
     await inside(settingsB,pref+'.click()');
     await checked(settingsA,false); // other open Settings uses the same committed preference
     await checked(settingsB,false);

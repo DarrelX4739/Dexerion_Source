@@ -451,6 +451,7 @@ function buildTabs(s) {
   const plus = $('#newtab-btn');
   const focused = document.activeElement;
   const focusRow = focused?.closest('.tab');
+  const focusGroupId = focused?.closest('.gchip')?.dataset.groupId;
   const focusPart = focused?.dataset.tabPart;
   for (const node of railPins.querySelectorAll(':scope > .tab')) node.remove();
   for (const node of [...tabsEl.children]) if (node !== railPins && node !== plus) node.remove();
@@ -467,7 +468,11 @@ function buildTabs(s) {
     tabsEl.insertBefore(tabEl(t,i,s,g),plus);
   });
   railPins.hidden = !railStars.childElementCount && !railPins.querySelector('.tab.pinned');
-  if (focusRow && focusPart) {
+  if (focusGroupId) {
+    // Keyboard disclosure and unrelated tab updates rebuild group chips.
+    // Keep the same disclosure focused, unless that group is now gone.
+    (groupEditorAnchor(focusGroupId) || tabsEl.querySelector('.tab.active .tab-select') || plus).focus({ preventScroll: true });
+  } else if (focusRow && focusPart) {
     const row = [...tabsEl.querySelectorAll('.tab')].find(el => el.dataset.tabId === focusRow.dataset.tabId);
     (row?.querySelector('[data-tab-part="' + focusPart + '"]') || row?.querySelector('.tab-select')
       || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });

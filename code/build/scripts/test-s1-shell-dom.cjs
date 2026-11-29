@@ -307,3 +307,28 @@ test('Settings can read effective placements separately without changing saved p
   assert.equal(tools.readEffective().timer,'off');
   assert.equal(tools.readEffective().tasks,'popup');
 });
+
+test('tab group disclosure keeps keyboard focus through redraws and removal', async t => {
+  const {w,doc,$,state,emit} = await shell(t);
+  state.groups = [{id:'group-focus',name:'Research',color:'blue'}];
+  state.tabs[1].groupId = 'group-focus';
+  emit('dex:state',state);
+  const press = key => doc.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  const startingChip = $('.gchip');
+  startingChip.focus();
+  assert.equal($('.gchip').getAttribute('aria-expanded'),'true');
+  press('Enter');
+  assert.notEqual($('.gchip'),startingChip,'collapse rebuilds the disclosure');
+  assert.equal($('.gchip').getAttribute('aria-expanded'),'false');
+  assert.equal(doc.activeElement,$('.gchip'));
+  press(' ');
+  assert.equal($('.gchip').getAttribute('aria-expanded'),'true');
+  assert.equal(doc.activeElement,$('.gchip'));
+  state.tabs[0].title = 'Background title change';
+  emit('dex:state',state);
+  assert.equal(doc.activeElement,$('.gchip'));
+  state.groups = [];
+  delete state.tabs[1].groupId;
+  emit('dex:state',state);
+  assert.equal(doc.activeElement,$('.tab.active .tab-select'),'missing groups return focus to a useful rail control');
+});

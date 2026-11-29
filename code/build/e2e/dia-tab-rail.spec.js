@@ -126,6 +126,27 @@ test('the default rail lays out real pinned tabs as tiles only while expanded', 
     await first.locator('.tab-pin-btn').press('Enter');
     await expect(tiles).toHaveCount(3);
     await expect(rail.locator('#sidebar-tool-dock')).toBeHidden();
+
+    const companionId = await invoke('dex:new-tab', base + '/group-companion', true);
+    expect(await invoke('dex:tab-drop', companionId, ordinaryId, 'center')).toBe(true);
+    const chip = rail.locator('.gchip');
+    await expect(chip).toHaveAttribute('aria-expanded', 'true');
+    await chip.press('Enter');
+    await expect(chip).toHaveAttribute('aria-expanded', 'false');
+    await expect(chip).toBeFocused();
+    await win.keyboard.press('Space');
+    await expect(chip).toHaveAttribute('aria-expanded', 'true');
+    await expect(chip).toBeFocused();
+    // A native renderer updating its title causes the same rail redraw while
+    // the user's keyboard focus is still on the existing group.
+    await expect.poll(() => app.evaluate(async ({webContents}, url) => {
+      const page = webContents.getAllWebContents().find(wc => wc.getURL() === url);
+      if (!page) return false;
+      await page.executeJavaScript('document.title = "Background group fixture"; void 0');
+      return true;
+    }, base + '/group-companion')).toBe(true);
+    await expect(rail.locator('.tab[data-tab-id="'+companionId+'"] .tab-select')).toHaveAccessibleName('Background group fixture');
+    await expect(chip).toBeFocused();
   } finally {
     try { if (run) await run.app.close(); }
     finally {

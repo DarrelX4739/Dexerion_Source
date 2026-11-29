@@ -70,3 +70,47 @@ test('96 saved tabs survive startup and restart without creating background view
     }
   }
 });
+
+test('startup keeps eleven saved windows without launching more than ten at once', async () => {
+  const profile=await fs.mkdtemp(path.join(os.tmpdir(),'dex-window-overflow-'));
+  const sessionPath=path.join(profile,'tabs.json');
+  const targets=Array.from({length:11},(_,i)=>'dexerion://newtab?restore-window='+i);
+  let run;
+  const launch=()=>launchDexerion({profile,attempts:2,chromiumSandbox:true});
+  const read=()=>fs.readFile(sessionPath,'utf8').then(JSON.parse);
+  async function shellCount() {
+    return run.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
+      .filter(w=>w.webContents.getURL().includes('/shell.html')).length);
+  }
+  try {
+    await fs.writeFile(path.join(profile,'settings.json'),JSON.stringify({welcomeDaily:false}));
+    await fs.writeFile(sessionPath,JSON.stringify({windows:targets.map(url=>({
+      accountId:'default',activeIndex:0,tabs:[{url,title:'Saved window fixture'}],
+    }))}));
+    run=await launch();
+    await expect.poll(shellCount).toBe(10);
+    await run.app.close();
+    run=null;
+    const afterQuit=(await read()).windows;
+    expect(afterQuit.map(w=>w.tabs[0]?.url)).toEqual(targets);
+
+    run=await launch();
+    await expect.poll(shellCount).toBe(10);
+    // A deliberate close exhausts the normal grace while other windows
+    // remain open. The extra saved window becomes eligible on next start.
+    await run.win.close();
+    await expect.poll(shellCount).toBe(9);
+    await expect.poll(async()=>(await read()).windows.length,{timeout:14000}).toBe(10);
+    expect((await read()).windows.at(-1).tabs[0]?.url).toBe(targets.at(-1));
+    await run.app.close();
+    run=null;
+
+    run=await launch();
+    await expect.poll(shellCount).toBe(10);
+    await expect.poll(()=>run.app.evaluate(({webContents},url)=>webContents.getAllWebContents()
+      .some(w=>!w.isDestroyed()&&w.getURL()===url),targets.at(-1))).toBe(true);
+  } finally {
+    try { await run?.app.close(); }
+    finally { await fs.rm(profile,{recursive:true,force:true,maxRetries:6,retryDelay:200}); }
+  }
+});

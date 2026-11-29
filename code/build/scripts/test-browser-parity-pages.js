@@ -11,7 +11,7 @@ async function startPage(name, invoke) {
     url: 'https://fixture.invalid/',
     runScripts: 'outside-only',
   });
-  dom.window.dexerion = { invoke };
+  dom.window.dexerion = { invoke, on() {} };
   for (const script of dom.window.document.querySelectorAll('script:not([src])')) dom.window.eval(script.textContent);
   await flush();
   return dom;
@@ -208,4 +208,39 @@ it('omnibox protects a draft only while editing the active tab', async () => {
     assert.equal(address.value, '', 'switching tabs must not leak a draft or show the new-tab special URL');
     assert.notEqual(document.activeElement, address);
   } finally { window.close(); }
+});
+
+it('two Settings tabs can save different fields without resetting the other view', async () => {
+  const saved={searchEngine:'google',downloadDir:'/initial',showBookmarksBar:false,skin:'dexerion',theme:'dark',accent:'#1f6f6b'};
+  const patches=[];
+  let rejectSearch=false;
+  const invoke=async(channel,value)=>{
+    if(channel==='dex:settings')return {...saved};
+    if(channel==='dex:settings-save'){
+      patches.push({...value});
+      if(rejectSearch && value.searchEngine)throw new Error('Fixture could not save search engine');
+      return {...Object.assign(saved,value)};
+    }
+    if(channel==='dex:logins'||channel==='dex:ai-memory-list')return [];
+    if(channel==='dex:update-status')return {supported:false};
+    return {};
+  };
+  const a=await startPage('settings.html',invoke), b=await startPage('settings.html',invoke);
+  try{
+    a.window.document.getElementById('bar').click();
+    await flush();
+    const location=b.window.document.getElementById('dl');
+    location.value='/new-location';
+    location.dispatchEvent(new b.window.Event('change'));
+    await flush();
+    assert.deepEqual(patches,[{showBookmarksBar:true},{downloadDir:'/new-location'}]);
+    assert.equal(saved.showBookmarksBar,true,'a different setting retains the already-saved bookmark toolbar');
+    const engine=b.window.document.getElementById('se');
+    rejectSearch=true;
+    engine.value='bing';
+    engine.dispatchEvent(new b.window.Event('change'));
+    await flush();
+    assert.equal(engine.value,'google');
+    assert.match(b.window.document.getElementById('saved').textContent,/could not save search engine/i);
+  }finally{a.window.close();b.window.close();}
 });

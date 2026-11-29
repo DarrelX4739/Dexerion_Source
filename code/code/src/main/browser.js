@@ -3528,16 +3528,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
 
   function sharedDownloadPath(rec) {
-    const key = downloadPathKey(rec.path);
-    return Boolean(key && S.downloads.some(other => other !== rec && downloadPathKey(other?.path) === key));
+    const directories = new Map();
+    return S.downloads.some(other => other !== rec && downloadRouting.sameSavePath(rec.path, other?.path, directories));
   }
 
-  function refuseSharedDownload(rec) {
-    rec.error = 'This file belongs to more than one download record. No file was deleted.';
+  function refuseDownloadFile(rec, reason, message) {
+    rec.error = message;
     pendingDownloadDeletes.delete(rec.id);
     profile.saveSoon();
     notifyDownloads();
-    return { ok: false, reason: 'shared-path', error: rec.error };
+    return { ok: false, reason, error: rec.error };
+  }
+
+  function refuseSharedDownload(rec) {
+    return refuseDownloadFile(rec, 'shared-path', 'This file belongs to more than one download record. No file was deleted.');
   }
 
   async function removeDownload(id, trashFile) {
@@ -3548,6 +3552,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try {
       if (trashFile && downloadPathKey(rec.path) && fs.existsSync(rec.path)) {
         if (sharedDownloadPath(rec)) return refuseSharedDownload(rec);
+        // A folder, link or relocated target may now occupy a historical
+        // download name. Never trash a replacement that is not a file.
+        let stillFile = false;
+        try { stillFile = fs.lstatSync(rec.path).isFile(); } catch {}
+        if (!stillFile) return refuseDownloadFile(rec, 'not-a-file', 'The downloaded file is no longer at this path. Nothing was deleted.');
         try { await shell.trashItem(rec.path); }
         catch (error) {
           rec.error = error.message || 'Could not delete the file';
@@ -3604,7 +3613,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const name = downloadRouting.safeDownloadName(item.getFilename());
       const routed = downloadRouting.routedDirectory(downloadRuleFor(accountId), name);
       // Old terminal records retain ownership of their recorded path too.
-      const reserved = S.downloads.map(d => downloadPathKey(d?.path)).filter(Boolean);
+      const reserved = S.downloads.map(d => d?.path).filter(downloadPathKey);
       const savePath = (routed && downloadRouting.uniqueSavePath(routed, name, reserved))
         || downloadRouting.uniqueSavePath(resolveDownloadDir(), name, reserved);
       if (!savePath) { e.preventDefault(); return; }
@@ -3929,8 +3938,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // further closes. Without this, a multi-window quit saved only the last
   // window closed — every other window was silently dropped from the session.
   const CLOSE_GRACE_MS = 5000;
+  const MAX_STARTUP_WINDOWS = 10;
   const pendingRows = new Map(); // winId -> row of a window closed within the grace
-  let lastRowWids = [];          // winId order of the rows written last (row order = window order)
+  const deferredRestoreRows = new Map(); // token -> intact session row with no native window
+  let lastRowWids = [];          // ordered native window IDs and deferred row tokens
   let shrinkTimer = null;
   function restorableTabUrl(url, accountId) {
     const match = /^dexerion:\/\/reader\/([^/?#]+)/.exec(String(url));
@@ -3969,17 +3980,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }, CLOSE_GRACE_MS);
   }
   function persistAll() {
-    // Preview windows (?skin=…) are inspection surfaces, not browsing — saving
-    // them would push four copies of the demo tabs into the user's session.
-    const live = [...windows.values()].filter(st => !st.preview && getAccountMeta(st.accountId));
-    const liveById = new Map(live.map(st => [st.id, st]));
-    // Rows keep their previous order; windows closed within the grace keep
-    // their old row so a close burst can't shrink the saved session mid-quit.
-    const wids = lastRowWids.filter(id => liveById.has(id) || pendingRows.has(id));
-    for (const st of live) if (!wids.includes(st.id)) wids.push(st.id);
-    for (const id of pendingRows.keys()) if (!wids.includes(id)) wids.push(id);
-    S.tabs.windows = wids.map(id => (liveById.has(id) ? snapshotRow(liveById.get(id)) : pendingRows.get(id)));
-    lastRowWids = wids;
+    // If account identity needs recovery, do not replace the session with
+    // the fallback account's windows. The saved rows remain available after repair.
+    if (!profile.accountRegistryNeedsRecovery) {
+      // Preview windows are inspection surfaces, not part of the saved session.
+      const live = [...windows.values()].filter(st => !st.preview && getAccountMeta(st.accountId));
+      const liveById = new Map(live.map(st => [st.id, st]));
+      for (const [key, row] of deferredRestoreRows) {
+        if (!getAccountMeta(row.accountId ?? 'default')) deferredRestoreRows.delete(key);
+      }
+      // Keep original order (including delayed restores), plus the short-lived
+      // snapshot of each recently closed window so a quit burst loses nothing.
+      const wids = new Set(lastRowWids.filter(id => liveById.has(id) || pendingRows.has(id) || deferredRestoreRows.has(id)));
+      for (const st of live) wids.add(st.id);
+      for (const id of pendingRows.keys()) wids.add(id);
+      lastRowWids = [...wids];
+      S.tabs.windows = lastRowWids.map(id => {
+        const st = liveById.get(id);
+        return st ? snapshotRow(st) : pendingRows.get(id) ?? deferredRestoreRows.get(id);
+      });
+    }
     flushAccounts();
     profile.save();
   }
@@ -4024,15 +4044,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       newWindow(undefined, S.defaultAccountId || 'default', null, { onReady: welcome });
       return;
     }
-    let first = true;
-    for (const w of valid.slice(0, 10)) {
-      const aid = w.accountId ?? 'default';
-      // activeIndex has to be forwarded: newWindow() honours it when deciding
-      // which tab to activate, so omitting it made every restored session come
-      // back on whichever tab happened to finish activating last.
-      newWindow(null, aid, w,
-        first ? { onReady: welcome } : {});
-      first = false;
+    // Keep every saved row in order, but only make the first ten native
+    // windows. As windows are closed deliberately, deferred rows become
+    // eligible on a later startup without jumping ahead of today's windows.
+    lastRowWids = valid.map(row => {
+      const key = Symbol();
+      deferredRestoreRows.set(key, row);
+      return key;
+    });
+    for (let index = 0; index < Math.min(valid.length, MAX_STARTUP_WINDOWS); index++) {
+      const key = lastRowWids[index], row = deferredRestoreRows.get(key);
+      // Keep activeIndex and workspace metadata for the original account.
+      lastRowWids[index] = newWindow(null, row.accountId ?? 'default', row,
+        index === 0 ? { onReady: welcome } : {});
+      deferredRestoreRows.delete(key);
     }
   }
 
@@ -6573,10 +6598,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
   });
   ipcMain.handle('dex:settings', (e) => { needChrome(e); return { ...S.settings, engines: SEARCH_ENGINES }; });
-  ipcMain.handle('dex:session-restore-preference', (e, enabled) => {
-    parityPage(e, 'settings');
-    if (typeof enabled !== 'boolean') throw new Error('Invalid session restore preference.');
-    if (!profile.saveSessionRestorePreference(enabled)) throw new Error('Could not save your session restore preference.');
+  function announceSessionRestore(enabled) {
     for (const state of windows.values()) {
       for (const tab of state.tabs.values()) {
         if (!/^dexerion:\/\/settings(?:[/?#]|$)/.test(tab.url)) continue;
@@ -6584,6 +6606,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         try { if (contents && !contents.isDestroyed()) contents.send('dex:session-restore-changed', enabled); } catch {}
       }
     }
+  }
+  ipcMain.handle('dex:session-restore-preference', (e, enabled) => {
+    const state = parityPage(e, 'settings');
+    if (state.preview) throw new Error('denied');
+    if (typeof enabled !== 'boolean') throw new Error('Invalid session restore preference.');
+    if (!profile.saveSessionRestorePreference(enabled)) throw new Error('Could not save your session restore preference.');
+    announceSessionRestore(enabled);
     return enabled;
   });
   ipcMain.handle('dex:release-info', e => {
@@ -6674,44 +6703,31 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:settings-save', (e, patch) => {
     needChrome(e);
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid settings.');
     if (patch.restoreSession !== undefined && typeof patch.restoreSession !== 'boolean') throw new Error('Invalid session restore preference.');
+    if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
     const previousRestoreSession = S.settings.restoreSession;
     const previousSize = textSize.normalizeSize(S.settings.fontSize);
-    if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
-    if (patch.fontSize !== undefined) S.settings.fontSize = patch.fontSize;
     const oldAppearance = appearancePatch(S.settings);
-    Object.assign(S.settings, appearancePatch(patch));
-    const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'aiModel', 'uiDensity'];
-    for (const k of allowed) if (patch[k] !== undefined) S.settings[k] = patch[k];
-    // Search With Dexerion AI: bounds live in ai-search.js so every read path
-    // (settings page, search run) agrees on 4-12 sources and 2-6 adaptations.
-    if (patch.aiSearchSuggest !== undefined) S.settings.aiSearchSuggest = Boolean(patch.aiSearchSuggest);
-    if (patch.aiSearchSources !== undefined) S.settings.aiSearchSources = aiSearch.clampSources(patch.aiSearchSources);
-    if (patch.aiSearchAdaptations !== undefined) S.settings.aiSearchAdaptations = aiSearch.clampAdaptations(patch.aiSearchAdaptations);
-    // Memory Saver (Performance): cap clamped to the 1-4 GB the UI offers.
-    if (patch.memorySaver !== undefined) S.settings.memorySaver = Boolean(patch.memorySaver);
-    if (patch.memoryCapMB !== undefined) S.settings.memoryCapMB = clampCapMB(patch.memoryCapMB);
-    // GPU policy: a single Adaptive mode. Legacy values are accepted from older
-    // profiles and normalized, never resurrected as a user-facing choice.
-    if (patch.gpuMode !== undefined) S.settings.gpuMode = adaptivePower.normalizeGpuMode(patch.gpuMode);
-    // Daily welcome toggle (Settings > Appearance).
-    if (patch.welcomeDaily !== undefined) S.settings.welcomeDaily = Boolean(patch.welcomeDaily);
-    // Skin: whitelisted, because the value becomes a stylesheet path.
-    if (patch.skin !== undefined && UI_SKINS.includes(String(patch.skin))) S.settings.skin = String(patch.skin);
-    // The Settings page tells the user "Saved" the moment this returns, so
-    // the write has to have happened. saveSoon() is deferred and swallows a
-    // disk failure, which would leave the page claiming a change that is not
-    // on disk. saveNow() writes it synchronously and reports the failure.
-    if (!profile.saveNow()) {
-      Object.assign(S.settings, oldAppearance);
-      S.settings.fontSize = previousSize;
-      S.settings.restoreSession = previousRestoreSession;
-      throw new Error('Could not save your settings: ' + (profile.lastError || 'the profile could not be written'));
-    }
-    syncTheme();
+    const change = appearancePatch(patch);
+    const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'aiModel', 'uiDensity', 'fontSize'];
+    for (const key of allowed) if (patch[key] !== undefined) change[key] = patch[key];
+    if (patch.aiSearchSuggest !== undefined) change.aiSearchSuggest = Boolean(patch.aiSearchSuggest);
+    if (patch.aiSearchSources !== undefined) change.aiSearchSources = aiSearch.clampSources(patch.aiSearchSources);
+    if (patch.aiSearchAdaptations !== undefined) change.aiSearchAdaptations = aiSearch.clampAdaptations(patch.aiSearchAdaptations);
+    if (patch.memorySaver !== undefined) change.memorySaver = Boolean(patch.memorySaver);
+    if (patch.memoryCapMB !== undefined) change.memoryCapMB = clampCapMB(patch.memoryCapMB);
+    if (patch.gpuMode !== undefined) change.gpuMode = adaptivePower.normalizeGpuMode(patch.gpuMode);
+    if (patch.welcomeDaily !== undefined) change.welcomeDaily = Boolean(patch.welcomeDaily);
+    if (patch.skin !== undefined && UI_SKINS.includes(String(patch.skin))) change.skin = String(patch.skin);
+    if (!profile.saveSettingsPatch(change)) throw new Error('Could not save your settings.');
     if (previousSize !== S.settings.fontSize) void textSize.applyToTabs(windows, S.settings.fontSize);
-    applySelectionAccentAll();
-    if (S.settings.theme !== oldAppearance.theme || S.settings.accent !== oldAppearance.accent) broadcastUiTheme();
+    if (S.settings.theme !== oldAppearance.theme || S.settings.accent !== oldAppearance.accent) {
+      syncTheme();
+      applySelectionAccentAll();
+      broadcastUiTheme();
+    }
+    if (previousRestoreSession !== S.settings.restoreSession) announceSessionRestore(S.settings.restoreSession);
     for (const id of windows.keys()) { layout(id); pushState(id); }
     return S.settings;
   });
@@ -6993,6 +7009,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // Window close events save a short-lived recovery snapshot. Forget
     // deleted-account URLs immediately, including a quit within that grace.
     for (const [wid, row] of pendingRows) if (row.accountId === id) pendingRows.delete(wid);
+    for (const [key, row] of deferredRestoreRows) if (row.accountId === id) deferredRestoreRows.delete(key);
     S.tabs.windows = S.tabs.windows.filter(row => row?.accountId !== id);
     accountCache.delete(id);
     accountPopupBlocks.delete(id);

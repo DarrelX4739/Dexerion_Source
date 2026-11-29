@@ -138,6 +138,14 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
     await download(win, '/notes');
     const [notes] = await records(win, ['/notes'], 'completed');
     expect(notes.path).toBe(path.join(fs.realpathSync.native(normal), 'notes.txt'));
+    // A file chosen from Downloads may meanwhile have been replaced by
+    // another local object. The old record must never send a folder to Trash.
+    fs.unlinkSync(notes.path);
+    fs.mkdirSync(notes.path);
+    const keep=path.join(notes.path,'keep.txt');
+    fs.writeFileSync(keep,'keep this replacement folder');
+    expect(await invoke(win,'dex:download-delete',notes.id)).toMatchObject({ok:false,reason:'not-a-file'});
+    expect(fs.readFileSync(keep,'utf8')).toBe('keep this replacement folder');
 
     const other = await invoke(win, 'dex:account-create', { name: 'Download rule isolation fixture' });
     await invoke(win, 'dex:account-switch', other.id);

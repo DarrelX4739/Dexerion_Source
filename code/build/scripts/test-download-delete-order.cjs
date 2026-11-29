@@ -11,7 +11,7 @@ const begin=source.indexOf('  function downloadPathKey(value)');
 const end=source.indexOf('  function resolveDownloadDir()',begin);
 assert(begin>=0&&end>begin,'download deletion transaction present');
 
-function fixture() {
+function fixture({fileAtDestination=true}={}) {
   let settle, reject, notifications=0, saves=0;
   const awaiting=new Promise((ok,error)=>{settle=ok;reject=error;});
   const pathA='/test/download/a.txt';
@@ -20,7 +20,8 @@ function fixture() {
   const pendingDownloadDeletes=new Set(['a']);
   const trash=[];
   const remove=vm.runInNewContext(source.slice(begin,end)+'\nremoveDownload;',{
-    S,downloadItems,pendingDownloadDeletes,downloadRemovals:new Set(),path:path.posix,process:{platform:'linux'},fs:{existsSync:()=>true},
+    S,downloadItems,pendingDownloadDeletes,downloadRemovals:new Set(),path:path.posix,process:{platform:'linux'},fs:{existsSync:()=>true,lstatSync:()=>({isFile:()=>fileAtDestination})},
+    downloadRouting:require('../../code/src/main/download-routing'),
     shell:{trashItem(file){trash.push(file); return awaiting;}}, profile:{saveSoon(){saves++;}},
     notifyDownloads(){notifications++;},
   });
@@ -69,4 +70,12 @@ test('concurrent delete requests do not trash the same file twice',async()=>{
   f.settle();
   assert.equal(await op,true);
   assert.deepEqual(f.trash,[f.pathA]);
+});
+
+test('an old download path that is now a folder is never sent to Trash',async()=>{
+  const f=fixture({fileAtDestination:false});
+  const result=await f.remove('a',true);
+  assert.equal(result.reason,'not-a-file');
+  assert.deepEqual(f.trash,[]);
+  assert.deepEqual(f.S.downloads.map(row=>row.id),['a','b']);
 });
