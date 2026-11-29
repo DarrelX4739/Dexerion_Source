@@ -258,6 +258,7 @@ jobs:
       - name: Admit tested artifacts from this run
         shell: bash
         env:
+          DEX_WINDOWS_RELEASE_POLICY: ${{ vars.DEX_WINDOWS_RELEASE_POLICY }}
           DEX_WINDOWS_PUBLISHER_SHA256: ${{ vars.DEX_WINDOWS_PUBLISHER_SHA256 }}
           GH_TOKEN: ${{ github.token }}
           DEX_MATRIX_INDEX: ${{ needs.plan.outputs.tip_index }}
@@ -278,7 +279,10 @@ jobs:
             cmp "$RUNNER_TEMP/expected-update-build-info.json" "$dst/update-build-info.json"
             if [[ "$os" == windows ]]; then
               setup_hash="$(sha256sum "$dst/$name" | cut -d ' ' -f1)"
-              node .github/updates/windows-release-trust.cjs "$dst/build-provenance.json" "$setup_hash"
+              setup_size="$(stat -c %s "$dst/$name")"
+              lock_hash="$(sha256sum code/build/package-lock.json | cut -d ' ' -f1)"
+              node .github/updates/windows-release-trust.cjs "$dst/build-provenance.json" "$setup_hash" \
+                "$DEX_WINDOWS_RELEASE_POLICY" "$GITHUB_SHA" "$setup_size" "$lock_hash"
             fi
             cp -- "$dst/$name" "$RUNNER_TEMP/update-assets/$name"
           done
@@ -306,23 +310,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.signed.outputs.tag }}
           DEX_ALLOW_S1_LEGACY_BOOTSTRAP: ${{ vars.DEX_ALLOW_S1_LEGACY_BOOTSTRAP }}
+          DEX_WINDOWS_RELEASE_POLICY: ${{ vars.DEX_WINDOWS_RELEASE_POLICY }}
         run: |
           set -euo pipefail
           is_current() { [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]; }
           if ! is_current; then echo "A newer main push superseded this candidate."; exit 0; fi
           release_title="$(node -p 'require("./code/code/src/main/branding").releaseIdentity(require("./code/build/package.json").version).name')"
+          release_notes="Verified Windows and Linux installers from main commit $GITHUB_SHA."
+          if [[ "$DEX_WINDOWS_RELEASE_POLICY" == dexerion-manifest ]]; then
+            release_notes+=" The Windows installer may show an unknown-publisher warning or be blocked by device policy. In-app updates verify a Dexerion-signed manifest and the exact installer bytes."
+          fi
           # Draft while uploading; never edit a published release or expose half
           # an update. Reruns can resume the same unpublished draft safely.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft >/dev/null 2>&1; then
             [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]] || exit 0
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-              --title "$release_title" --notes "Verified Windows and Linux installers from main commit $GITHUB_SHA."
+              --title "$release_title" --notes "$release_notes"
           fi
+          canonical="$RUNNER_TEMP/update-assets/Dexerion-Setup-Branded.exe"
+          alias="$RUNNER_TEMP/Main_Exe_Dexerion.exe"
+          cp -- "$canonical" "$alias"
+          cmp -- "$canonical" "$alias"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            "$RUNNER_TEMP/update-assets/Dexerion-Setup-Branded.exe" \
+            "$canonical" "$alias" \
             "$RUNNER_TEMP/update-assets/Dexerion-Setup-Linux-x64.run" \
             "$RUNNER_TEMP/update-assets/dexerion-update.json"
+          # A resumed draft may contain stale assets. Check the full remote set
+          # against the signed manifest and this exact approved main commit.
+          draft_id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | \
+            jq -r --arg tag "$TAG" --arg sha "$GITHUB_SHA" \
+              '.[] | select(.draft == true and .prerelease == false and .tag_name == $tag and .target_commitish == $sha) | .id')"
+          [[ "$draft_id" =~ ^[1-9][0-9]*$ ]]
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$draft_id/assets?per_page=100" | \
+            jq -es 'add' > "$RUNNER_TEMP/update-draft-assets.json"
+          node .github/updates/verify-draft.cjs "$RUNNER_TEMP/update-draft-assets.json" \
+            "$RUNNER_TEMP/update-assets/dexerion-update.json" "$RUNNER_TEMP/expected-update-build-info.json" "$TAG"
           # Recheck the observable Latest just before changing public state.
           # Any error leaves the old feed live and this candidate a draft.
           if ! is_current; then echo "A newer main push superseded this candidate."; exit 0; fi

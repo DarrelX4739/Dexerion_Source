@@ -3062,8 +3062,7 @@
     const head = node(doc, 'div', 'dxa-head');
     const ident = node(doc, 'div', 'dxa-ident');
     ident.appendChild(node(doc, 'span', 'dxa-kind', kindLabel(artifact.kind)));
-    const cardTitle = node(doc, 'h3', 'dxa-title', artifact.title);
-    ident.appendChild(cardTitle);
+    ident.appendChild(node(doc, 'h3', 'dxa-title', artifact.title));
     head.appendChild(ident);
     const actions = node(doc, 'div', 'dxa-actions');
     // Two levels, so the row always fits: Open + Download HTML stay visible,
@@ -3393,7 +3392,6 @@
     function replaceCardArtifact(next) {
       if (!next) return;
       artifact = next;
-      cardTitle.textContent = next.title || '';
       if (typeof options.onArtifactSaved === 'function') options.onArtifactSaved(next);
       // Old diagnostics describe the old site; clear them before the fresh
       // render attaches its own issue strip to the same chat-level host.
@@ -3517,7 +3515,6 @@
       }
       if (undoEditBtn) undoEditBtn.hidden = !(arr(artifact.history).length);
     };
-    if (canEditReport && typeof options.onBindReport === 'function') options.onBindReport(replaceCardArtifact);
     container.appendChild(card);
     // The whole card is the affordance (Dia/Claude-style): clicking anywhere
     // on it opens the report viewer. Controls inside and text selections keep

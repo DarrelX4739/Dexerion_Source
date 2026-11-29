@@ -83,3 +83,59 @@ test('rejects invalid duration and unsupported commands/settings, without mutati
   assert.equal(timer.state().phase, 'idle');
   assert.equal(changes.length, 0);
 });
+
+test('AI session settings affect the existing timer and blocklist without writing defaults', t=>{
+  const {timer,dexi}=fixture(t);
+  const {validatePomodoroSkill:validate,executePomodoroSkill:run}=require('../../code/src/main/dexi-pomodoro-skill');
+  const start=validate({action:'start',workMin:40,breakMin:10,sound:'cuphaze',volume:25,sites:'youtube.com, facebook.com'});
+  assert.equal(run(start,timer,dexi).ok,true);
+  assert.equal(timer.state().remainMs,2400000);
+  assert.equal(timer.state().sound,'cuphaze');
+  assert.equal(timer.state().volume,25);
+  assert.equal(timer.blocks('https://m.facebook.com/'),true);
+  assert.equal(timer.blocks('https://youtube.com/'),true);
+  assert.equal(timer.blocks('https://notyoutube.com/'),false);
+  assert.equal(timer.blocks('https://example.test/'),true);
+  assert.equal(run(start,timer,dexi).ok,false);
+  assert.equal(run(validate({action:'pause'}),timer,dexi).ok,true);
+  assert.equal(timer.state().running,false);
+  assert.equal(timer.blocks('https://youtube.com/'),true);
+  assert.equal(run(validate({action:'resume'}),timer,dexi).ok,true);
+  assert.equal(timer.state().running,true);
+  run(validate({action:'skip'}),timer,dexi);
+  assert.equal(timer.state().remainMs,600000);
+  assert.equal(timer.blocks('https://youtube.com/'),false);
+  run(validate({action:'skip'}),timer,dexi);
+  assert.equal(timer.state().remainMs,37*60000);
+  assert.deepEqual(timer.state().blocklist,['example.test']);
+  assert.equal(timer.state().sound,'off');
+});
+test('Pomodoro skill refuses malformed controls before showing approval or starting a timer',()=>{
+  const {validatePomodoroSkill:validate}=require('../../code/src/main/dexi-pomodoro-skill');
+  for(const bad of [
+    {action:'start',workMin:181},{action:'start',workMin:0},{action:'start',breakMin:61},
+    {action:'start',volume:101},{action:'pause',workMin:40},{action:'configure',phase:'break'},
+    {action:'configure'},{action:'configure',sound:'arbitrary url'},
+    {action:'block',sites:'youtube.com, invalid'},{action:'block',sites:'*.test.com'},
+    {action:'block',sites:'good.com@bad.com'},{action:'unblock',sites:''},{action:'start',extra:true}
+  ]) assert.equal(validate(bad),null,JSON.stringify(bad));
+});
+test('saved timer edits do not copy temporary settings into defaults',t=>{
+  let saves=0;
+  const profile={data:{settings:{pomoBlocklist:['example.test']}},saveSoon(){saves++;}};
+  const timer=createPomodoro({profile}), basic=createDexiPomodoro(timer);
+  const {validatePomodoroSkill:validate,executePomodoroSkill:run}=require('../../code/src/main/dexi-pomodoro-skill');
+  t.after(()=>timer.reset());
+  run(validate({action:'start',workMin:40,breakMin:10,sound:'rain',sites:'youtube.com'}),timer,basic);
+  assert.equal(saves,0);
+  run(validate({action:'configure',workMin:45,volume:35}),timer,basic);
+  run(validate({action:'block',sites:'facebook.com'}),timer,basic);
+  assert.deepEqual(timer.state().blocklist,['example.test','youtube.com','facebook.com']);
+  assert.deepEqual(profile.data.settings.pomoBlocklist,['example.test','facebook.com']);
+  run(validate({action:'unblock',sites:'facebook.com,youtube.com'}),timer,basic);
+  assert.deepEqual(timer.state().blocklist,['example.test']);
+  assert.equal(timer.state().remainMs,2400000);
+  assert.equal(timer.state().breakMin,10);
+  timer.reset();
+  assert.deepEqual(timer.savedConfig(),{workMin:45,breakMin:5,sound:'white',volume:35,blocklist:['example.test']});
+});

@@ -1,6 +1,5 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Settings — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
-<link rel="stylesheet" href="dexerion://assets/color-disclosure.css">
 <style>
 /* Settings: grouped bands inside hairline cards, controls right-aligned. */
 .dx-head .eyebrow{color:var(--pfaint)}
@@ -13,13 +12,12 @@
   overflow:hidden;transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease),transform var(--dur) var(--ease);
 }
 .themeopt:hover{border-color:var(--pborder-2);transform:translateY(-2px)}
-.themeopt.sel{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.themeopt.sel{border-color:var(--appearance-indicator,var(--accent));box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
 /* The mock is a miniature of the chrome: a strip, a toolbar, a page. Every part
    reads its colour and shape from --m-* variables, so one markup shape draws all
    six previews and each theme is shown by its own geometry (squared key, rising
    card, floating lozenge, printed block) rather than described in a caption. The
-   Dark/Light tiles set no variables, so they fall back to the live page tokens
-   and keep showing this theme in either mode. */
+   Dark/Light tiles use their own colours so both previews stay legible. */
 .mock{height:74px;padding:7px 8px;display:flex;flex-direction:column;gap:5px;
   --m-bg:var(--pbg);--m-line:var(--pborder);--m-page:var(--phover);
   --m-tab:var(--pbtn);--m-on:var(--accent);--m-onmark:inset 0 2px 0 var(--accent);
@@ -62,8 +60,15 @@
 /* the theme grid flows so five tiles never leave a hole in the row */
 .themes.pick{grid-template-columns:repeat(auto-fill,minmax(176px,1fr))}
 .themeopt .tick{width:15px;height:15px;border-radius:50%;border:1px solid var(--pborder-2)}
-.themeopt.sel .tick{background:var(--accent);border-color:transparent;
+.themeopt.sel .tick{background:var(--appearance-indicator,var(--accent));border-color:transparent;
   box-shadow:inset 0 0 0 3px var(--pcard)}
+
+.appearance-card{--appearance-indicator:color-mix(in srgb,var(--accent) 48%,var(--pfg))}
+.dx-row .accent-controls{display:grid;gap:10px}
+.accent-custom{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.accent-custom input[type=color]{height:30px;width:36px;padding:3px;cursor:pointer}
+.accent-custom input[type=text]{width:88px;font-family:var(--font-mono)}
+.appearance-card :is(.themeopt,.dx-swatch,input):focus-visible{outline-color:var(--appearance-indicator)}
 
 .type-choice{display:inline-flex;min-width:0;margin:0;padding:2px;border:1px solid var(--pborder-2);border-radius:6px;background:var(--pfield)}
 .type-choice label{position:relative;cursor:pointer}
@@ -81,65 +86,74 @@
 .dx-note code{font-family:var(--font-mono);font-size:11.5px;background:var(--pfield);
   border:1px solid var(--pborder);border-radius:var(--r-xs);padding:1px 5px}
 
+#sidebar { scroll-margin-block-start: 14px; }
+#sidebar input[type=number] { width:90px; }
+#sidebar-save-status { min-height:1em; color:var(--pmuted); font-size:12px; }
+#sidebar-save-status[data-error], #download-rule-status[data-error] { color:var(--dx-danger); }
+#download-rule .ctl { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+#download-rule-ext { width:104px; }
+#download-rule-current { overflow-wrap:anywhere; }
+#search-shortcuts h4 {margin:1.2rem 0 .4rem}
+#keyword-fields {display:grid; grid-template-columns:minmax(95px, 1fr) minmax(110px, 1fr) minmax(200px, 3fr); gap:8px 12px; padding:0; margin:0; border:0}
+#keyword-fields label {display:grid; gap:4px; min-width:0}
+#keyword-fields input,#keyword-fields select {width:100%; min-width:0}
+#keyword-actions {grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px; margin-top:4px}
+#keyword-list {list-style:none; padding:0; margin:8px 0}
+#keyword-list li {display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:7px 0; border-top:1px solid var(--pborder)}
+#keyword-list li > span {flex:1; min-width:130px; overflow-wrap:anywhere}
+#keyword-list code {margin-inline-end:8px}
+#keyword-status {min-height:1em}
+@media(max-width:660px){#keyword-fields{grid-template-columns:1fr}}
 @media (max-width:520px){.themes{grid-template-columns:1fr}}
-/* The custom swatch only shows a colour when a custom accent is active. */
-#customAccent.preset-active::-webkit-color-swatch {background:var(--pfield)!important}
-
-/* Alongside the existing browser rail, the index earns its column only on
-   wide surfaces. Narrow windows get one disclosable list, not a second rail. */
-.settings-index{min-width:0;margin-bottom:14px;color:var(--pfg-2)}
-.settings-index summary{font:600 12px/1.35 var(--font);padding:7px 3px;cursor:pointer;color:var(--pmuted)}
-.settings-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:1px}
-.settings-links a{display:flex;align-items:center;min-height:30px;padding:4px 7px;color:var(--pfg-2);font-size:12px;border-radius:4px;text-decoration:none;overflow-wrap:anywhere}
-.settings-links a:hover,.settings-links a:focus-visible{color:var(--pfg);background:var(--phover)}
-.settings-links a[aria-current="page"]{color:var(--pfg);font-weight:650;box-shadow:inset 2px 0 var(--accent)}
-.settings-index a:focus-visible,.settings-index summary:focus-visible{outline:2px solid var(--pfg);outline-offset:-2px}
-.settings-workbench>.dx-card{min-width:0}
-.settings-workbench>.dx-card[hidden]{display:none!important}
-.settings-workbench .dx-card-head h3:focus{outline:none}
-.settings-workbench .dx-card-head h3:focus-visible{outline:2px solid var(--pfg);outline-offset:4px}
-.settings-current{margin-inline-start:6px;color:var(--pfg);font-weight:500}
-@media(min-width:980px){.settings-current{display:none}}
-#appearance .dx-palette{--fg:var(--pfg);--fg2:var(--pfg-2);--hover:var(--phover);--index-focus:var(--pfg);min-width:144px}
-#appearance .dx-palette>summary{padding-inline:8px;min-height:32px;border:1px solid var(--pborder);background:var(--pfield)}
-#appearance #swatches{margin-top:5px;display:flex;align-items:center;gap:2px;flex-wrap:wrap}
-#appearance #swatches .dx-swatch{position:relative;width:25px;height:27px;box-shadow:none;border:4px solid var(--pbg);border-radius:7px;transform:none}
-#appearance #swatches .dx-swatch.sel:after{content:"";position:absolute;left:5px;top:5px;width:6px;height:3px;border:solid white;border-width:0 0 2px 2px;transform:rotate(-45deg);filter:drop-shadow(0 1px 1px #222)}
-#appearance #swatches :focus-visible{outline:2px solid var(--pfg);outline-offset:-2px}
-#appearance .themeopt:hover{transform:none}
-@media(min-width:980px){
- .dx-page.settings-workbench{max-width:1100px;display:grid;grid-template-columns:minmax(132px,170px) minmax(0,1fr);column-gap:clamp(24px,4vw,52px);align-items:start}
- .settings-workbench>.dx-head{grid-column:1/-1}
- .settings-index{grid-column:1;grid-row:2;position:sticky;top:18px;max-height:calc(100dvh - 34px);overflow:auto;margin:0;padding-inline-end:12px;border-inline-end:1px solid var(--pborder)}
- .settings-links{grid-template-columns:1fr}
- .settings-workbench>.dx-card{grid-column:2}
-}
-@media(max-width:979px){.settings-index{border-block-end:1px solid var(--pborder);padding-block-end:6px}}
-
+.dx-card[data-settings-filtered]{display:none!important}
+#settings-find{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
+#settings-query{min-width:min(240px,100%);max-width:100%}
+#settings-search-status{display:block;flex-basis:100%;color:var(--pfg-2);font-size:12px}
+#settings-search-status:empty{display:none}
 </style>
-</head><body><div class="dx-page settings-workbench">
+</head><body><div class="dx-page">
 
 <div class="dx-head">
   <div class="eyebrow">Dexerion</div>
   <div class="dx-head-row">
     <div><h1>Settings</h1><p>Every change applies immediately and is saved to this profile.</p></div>
   </div>
+  <form id="settings-find" role="search" aria-label="Find a setting">
+    <input id="settings-query" type="search" aria-label="Find a setting" placeholder="Find a setting…" maxlength="96" autocomplete="off">
+    <button id="settings-search-clear" class="btn ghost" type="button" hidden>Clear</button>
+    <span id="settings-search-status" role="status" aria-live="polite"></span>
+  </form>
 </div>
 
-<nav class="settings-index" aria-label="Settings sections"><details open><summary>Sections <span class="settings-current" id="current-section"></span></summary><div class="settings-links"><a href="?section=search-settings">Search</a><a href="?section=ai-search">AI Search</a><a href="?section=appearance">Appearance</a><a href="?section=performance">Performance</a><a href="?section=downloads">Downloads</a><a href="?section=default-browser">Default browser</a><a href="?section=assistant">Assistant</a><a href="?section=privacy">Privacy</a><a href="?section=passwords">Passwords</a><a href="?section=auto-update">Auto Update</a><a href="?section=about">About</a></div></details></nav>
-<div class="dx-card" id="search-settings">
+<div class="dx-card">
   <div class="dx-card-head"><h3>Search</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Default search engine</b><small>Used by the address bar and the new-tab search field</small></div>
       <div class="ctl"><select id="se" aria-label="Default search engine"><option value="google">Google</option><option value="bing">Bing</option><option value="duckduckgo">DuckDuckGo</option></select></div></div>
+    <section id="search-shortcuts" aria-labelledby="keyword-title">
+      <h4 id="keyword-title">Address shortcuts</h4>
+      <p class="dx-note">Only for this profile. In the address bar, type <code>!docs</code> to open a saved page, or <code>!find your search</code> to search a site. Ordinary searches are unchanged.</p>
+      <form id="keyword-form">
+        <fieldset id="keyword-fields" disabled>
+          <label>Keyword <input id="keyword-word" type="text" required maxlength="24" placeholder="docs" spellcheck="false"></label>
+          <label>Shortcut type <select id="keyword-kind"><option value="open">Open a page</option><option value="search">Search a site</option></select></label>
+          <label>Destination or search template <input id="keyword-target" type="text" inputmode="url" required maxlength="2048" aria-describedby="keyword-help" spellcheck="false"></label>
+          <div id="keyword-actions"><button class="btn" type="submit" id="keyword-save">Add shortcut</button><button class="btn ghost" type="button" id="keyword-cancel" hidden>Cancel edit</button></div>
+        </fieldset>
+      </form>
+      <p class="dx-note" id="keyword-help"></p>
+      <p class="dx-note" id="keyword-empty" hidden>No address shortcuts yet.</p>
+      <ul id="keyword-list" aria-label="Saved address shortcuts"></ul>
+      <p class="dx-note" id="keyword-status" role="status"></p>
+    </section>
   </div>
 </div>
 
-<div class="dx-card" id="ai-search" hidden>
+<div class="dx-card">
   <div class="dx-card-head"><h3>Dexerion AI Search</h3><p>Search With Dexerion AI writes its own searches, reads the pages and answers with citations.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Recommendations while typing</b><small>Google autocomplete in the Search With Dexerion AI bar. Off by default.</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="aisuggest" aria-label="Recommendations while typing"><i></i></label></div></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="aisuggest"><i></i></label></div></div>
     <div class="dx-row"><div class="tx"><b>Sources to read</b><small>How many pages each search reads before answering (4-16)</small></div>
       <div class="ctl"><select id="aisources" aria-label="Sources to read"><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option></select></div></div>
     <div class="dx-row"><div class="tx"><b>Question adaptations</b><small>Distinct searches the AI writes for one question (2-8)</small></div>
@@ -147,12 +161,44 @@
   </div>
 </div>
 
-<div class="dx-card" id="appearance" hidden>
-  <div class="dx-card-head"><h3>Appearance</h3><p>The accent is a signal colour — it marks focus, the active tab and primary actions.</p></div>
+<div class="dx-card">
+  <div class="dx-card-head"><h3>Startup and setup</h3><p>Choose what opens on startup or replay the one-minute tour.</p></div>
   <div class="dx-card-body">
-    <div class="themes">
-      <button class="themeopt" data-theme-opt="dark"><div class="mock"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Dark <span class="tick"></span></span></button>
-      <button class="themeopt" data-theme-opt="light"><div class="mock light"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Light <span class="tick"></span></span></button>
+    <div class="dx-row"><div class="tx"><b>Setup tour</b><small>Appearance, sidebar tools, and useful shortcuts</small></div>
+      <div class="ctl"><button id="setup-tour-open" type="button" class="btn">Replay setup tour</button></div>
+    </div>
+    <div class="dx-row"><div class="tx"><b>Show welcome page on startup</b><small>Turn off the recurring greeting. This does not change the one-time tour.</small></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="welcome" aria-label="Show welcome page on startup"><i></i></label></div></div>
+    <div class="dx-row"><div class="tx"><b>Sidebar and tools</b><small>Configure expansion and choose your mini apps</small></div><div class="ctl"><a href="#sidebar">Go to Sidebar</a></div>
+    </div>
+  </div>
+</div>
+
+<section class="dx-card" id="sidebar" aria-labelledby="sidebar-title">
+  <div class="dx-card-head"><h3 id="sidebar-title" tabindex="-1">Sidebar</h3><p>Set how the tab sidebar opens and choose the tools you want. No tools are enabled by default.</p></div>
+  <div class="dx-card-body">
+    <div class="dx-row"><div class="tx"><b>Sidebar mode</b><small>Auto-expand on hover, keep it expanded, or use the compact rail.</small></div>
+      <div class="ctl"><select id="sidebar-mode" data-sidebar="railMode" aria-label="Sidebar mode" disabled><option value="auto">Auto-expand</option><option value="expanded">Always expanded</option><option value="compact">Compact</option></select></div></div>
+    <div class="dx-row"><div class="tx"><b>Expanded width</b><small>The width of the open rail, between 176 and 300 px.</small></div>
+      <div class="ctl"><input type="number" id="sidebar-width" data-sidebar="railWidth" min="176" max="300" aria-label="Expanded width (px)" disabled></div></div>
+    <div class="dx-row"><div class="tx"><b>Open delay</b><small>How long to hover before the rail opens.</small></div>
+      <div class="ctl"><input type="number" id="sidebar-open-delay" data-sidebar="railHoverDelay" min="0" max="900" aria-label="Open delay (ms)" disabled></div></div>
+    <div class="dx-row"><div class="tx"><b>Close delay</b><small>How long the rail stays open after the pointer leaves.</small></div>
+      <div class="ctl"><input type="number" id="sidebar-close-delay" data-sidebar="railCloseDelay" min="0" max="1500" aria-label="Close delay (ms)" disabled></div></div>
+    <div class="dx-row"><div class="tx"><b>Animate auto-expand</b><small>Use a short reveal when the sidebar opens or closes. Respects your reduced-motion setting.</small></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="sidebar-animate" data-sidebar="railAnimate" aria-label="Animate auto-expand" disabled><i></i></label></div></div>
+    <div class="dx-row"><div class="tx"><b>Sidebar tools</b><small>Inline tools fill a panel in the open rail. Icon / popup tools open only when selected.</small></div></div>
+    <div id="sidebar-tool-rows" aria-label="Sidebar tools"></div>
+    <p id="sidebar-save-status" role="status"></p>
+  </div>
+</section>
+
+<div class="dx-card appearance-card">
+  <div class="dx-card-head"><h3>Appearance</h3><p>Choose Light or Dark mode and a highlight colour for the browser.</p></div>
+  <div class="dx-card-body">
+    <div class="themes" role="group" aria-label="Colour mode">
+      <button type="button" class="themeopt" data-theme-opt="dark" aria-pressed="false" disabled><div class="mock dark" aria-hidden="true"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Dark <span class="tick"></span></span></button>
+      <button type="button" class="themeopt" data-theme-opt="light" aria-pressed="false" disabled><div class="mock light" aria-hidden="true"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Light <span class="tick"></span></span></button>
     </div>
     <div class="dx-row"><div class="tx"><b id="font-size-label">Font size</b><small id="font-size-desc">Changes Dexerion and supported website reading text. Fixed site text, embedded pages and page zoom stay unchanged.</small></div>
       <div class="ctl"><fieldset class="type-choice" aria-labelledby="font-size-label" aria-describedby="font-size-desc">
@@ -161,34 +207,52 @@
         <label><input type="radio" name="font-size" value="large"><span>Large</span></label>
       </fieldset></div></div>
     <div class="dx-row"><div class="tx"><b>Accent colour</b><small>Tints the active tab rail, focus rings and primary buttons</small></div>
-      <div class="ctl"><details class="dx-palette" id="accent-palette"><summary id="picked-accent">SC Teal</summary><div class="dx-swatches" id="swatches" role="group" aria-label="Accent colour choices"></div></details></div></div>
-    <div class="dx-row"><div class="tx"><b>Bookmarks bar</b><small>Show pinned bookmarks under the toolbar</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="bar" aria-label="Show bookmarks bar"><i></i></label></div></div>
-    <div class="dx-row"><div class="tx"><b>Welcome page</b><small>Show a welcome page each time Dexerion opens</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="welcome" aria-label="Show the welcome page"><i></i></label></div></div>
+      <div class="ctl accent-controls">
+        <div class="dx-swatches" id="swatches" role="group" aria-label="Accent presets"></div>
+        <div class="accent-custom">
+          <input id="customAccent" type="color" aria-label="Choose a custom accent colour" disabled>
+          <input id="accentHex" type="text" spellcheck="false" maxlength="7" aria-label="Accent hex colour" disabled>
+          <button id="resetAccent" type="button" class="btn ghost" disabled>Reset accent</button>
+        </div>
+      </div>
+    </div>
+    <div class="dx-row"><div class="tx"><b>Bookmarks bar</b><small>Show pinned bookmarks under the toolbar. New starred pages go here while enabled.</small></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="bar"><i></i></label></div></div>
   </div>
 </div>
 
-<div class="dx-card" id="performance" hidden>
+<div class="dx-card">
   <div class="dx-card-head"><h3>Performance</h3><p>Memory Saver keeps Dexerion inside a memory budget by putting background tabs to sleep. A slept tab reloads when you click it.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Memory Saver</b><small>Sleep background tabs while the browser is over its memory budget</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="memsaver" aria-label="Memory Saver"><i></i></label></div></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="memsaver"><i></i></label></div></div>
     <div class="dx-row"><div class="tx"><b>Memory cap</b><small>Keep total memory under this budget when possible</small></div>
       <div class="ctl"><select id="memcap" aria-label="Memory cap"><option value="1024">1 GB</option><option value="1536">1.5 GB</option><option value="2048">2 GB</option><option value="3072">3 GB</option><option value="4096">4 GB</option></select></div></div>
+    <div class="dx-row"><div class="tx"><b>Adaptive GPU</b><small>Rendering runs in software to keep power draw low, while the adaptive controller manages background work automatically. Restart to apply.</small></div>
+      <div class="ctl"><b>Adaptive</b></div></div>
     <div class="dx-row"><div class="tx"><b>Current usage</b><small id="memline">Measuring…</small></div></div>
   </div>
 </div>
 
-<div class="dx-card" id="downloads" hidden>
+<div class="dx-card">
   <div class="dx-card-head"><h3>Downloads</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Download location</b><small>Where files are saved on this device</small></div>
       <div class="ctl"><input type="text" id="dl" aria-label="Download location" style="width:290px"></div></div>
+    <div class="dx-row" id="download-rule"><div class="tx">
+      <b>Route a file type to another folder</b>
+      <small>Optional. Applies only to this browser account. Other files, or files whose rule folder is unavailable, use the regular download location.</small>
+      <small id="download-rule-current"></small>
+      <small id="download-rule-status" role="status"></small>
+    </div><form class="ctl" id="download-rule-form">
+      <input type="text" id="download-rule-ext" placeholder="e.g. pdf" aria-label="File extension" spellcheck="false" maxlength="13" required disabled>
+      <button type="submit" class="btn" id="download-rule-choose" disabled>Choose folder</button>
+      <button type="button" class="btn" id="download-rule-remove" hidden>Remove rule</button>
+    </form></div>
   </div>
 </div>
 
-<div class="dx-card" id="default-browser" hidden>
+<div class="dx-card">
   <div class="dx-card-head"><h3>Default browser</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><span class="dx-status"><span class="statusdot" id="defdot"></span></span><b id="defstate">Checking…</b><small id="defsub">Dexerion registers itself with Windows so you can pick it in Settings.</small></div>
@@ -197,7 +261,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="assistant" hidden>
+<div class="dx-card">
   <div class="dx-card-head"><h3>Dexerion Assistant</h3><p>Powered by NVIDIA NIM. Connect once with a free key, pick a model, and it remembers things across chats for this account.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b><span class="statusdot" id="aistat-dot"></span> <span id="aistate">Checking…</span></b><small id="aisub">Get a key in ~1 minute:<br>1. Open build.nvidia.com and sign in (free).<br>2. Generate an API key starting with <code>nvapi-</code>.<br>3. Paste it on the right, then Save &amp; test.</small></div>
@@ -213,7 +277,7 @@
   </div>
 </div>
 
-<div class="dx-card" id="privacy" hidden>
+<div class="dx-card">
   <div class="dx-card-head"><h3>Privacy</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Browsing history</b><small>Clear all visited pages and top sites for this profile</small></div>
@@ -221,12 +285,12 @@
   </div>
 </div>
 
-<div class="dx-card" id="passwords" hidden>
-  <div class="dx-card-head"><h3>Passwords</h3><p>Passwords are saved for this account only. Dexerion can offer to save them when your system keychain is available.</p></div>
+<div class="dx-card">
+  <div class="dx-card-head"><h3>Passwords</h3><p>Saved for this account only, encrypted on this device. Dexerion offers to save whenever you sign in to a website.</p></div>
   <div class="dx-card-body" id="logins"></div>
 </div>
 
-<div class="dx-card" id="auto-update" hidden>
+<div class="dx-card" id="auto-update">
   <div class="dx-card-head"><h3>Auto Update</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Check on startup</b><small>Notify me about new versions. Nothing installs without my approval.</small></div>
@@ -235,56 +299,25 @@
       <div class="ctl"><button class="btn ghost" id="update-check" disabled>Check for updates</button></div></div>
   </div>
 </div>
-<div class="dx-card" id="about" hidden>
+<div class="dx-card" id="about">
   <div class="dx-card-head"><h3>About</h3></div>
   <div class="dx-card-body">
     <div class="about">
       <img src="dexerion://assets/logo.png" alt="Dexerion" style="width:46px;height:46px;border-radius:13px;border:1px solid var(--pborder)">
-      <div><b id="about-release" style="font-size:14px">Dexerion</b><br><span class="dx-note" id="about-version"></span><br><span class="dx-note">Chromium-based desktop browser. Your profile stays in the existing “Dexerion” app-data folder.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
+      <div><b id="about-release" style="font-size:14px">Dexerion</b><br><span class="dx-note" id="about-version"></span><br><span class="dx-note">Standalone Chromium-based desktop browser. Profile data lives in your OS app-data directory under “Dexerion”.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
     </div>
   </div>
 </div>
 
 </div>
-<div id="saved" class="dx-toast">Saved</div>
+<div id="saved" class="dx-toast" role="status" aria-live="polite"></div>
 <script src="dexerion://assets/page-theme.js"></script>
-<script src="dexerion://assets/color-disclosure.js"></script>
+<script src="dexerion://assets/sidebar-settings-page.js"></script>
+<script src="dexerion://assets/search-keywords-page.js"></script>
+<script src="dexerion://assets/settings-finder.js"></script>
 <script>
-const SC_TEAL='#1f6f6b';
-const ACCENT_NAMES={[SC_TEAL]:'SC Teal','#35c4ff':'Sky','#8b7bff':'Iris','#3ddc84':'Mint','#ffb020':'Amber','#ff6b9d':'Rose'};
-const PRESETS=Object.keys(ACCENT_NAMES);
-const sections=document.querySelector('.settings-index details'), desktopIndex=matchMedia('(min-width:980px)');
-const sectionLinks=new Map([...sections.querySelectorAll('a')].map(link=>{
-  const target=new URL(location.href);
-  target.search=link.getAttribute('href');
-  target.hash='';
-  link.href=target.href;
-  return [target.searchParams.get('section'),link];
-}));
-sections.open=desktopIndex.matches;
-desktopIndex.addEventListener('change',e=>{sections.open=e.matches;});
-function renderSection(focus=false){
-  const url=new URL(location.href);
-  const requested=url.searchParams.get('section') || url.hash.slice(1);
-  const active=sectionLinks.has(requested)?requested:'search-settings';
-  for(const [id,link] of sectionLinks){
-    const selected=id===active;
-    document.getElementById(id).hidden=!selected;
-    if(selected)link.setAttribute('aria-current','page');
-    else link.removeAttribute('aria-current');
-  }
-  const label=sectionLinks.get(active).textContent;
-  document.getElementById('current-section').textContent='· '+label;
-  document.title='Settings: '+label+' · Dexerion';
-  if(focus){
-    const heading=document.querySelector('#'+active+' h3');
-    heading.tabIndex=-1;
-    heading.focus({preventScroll:true});
-    scrollTo(0,0);
-  }
-}
-window.addEventListener('hashchange',()=>renderSection(true));
-renderSection(new URL(location.href).searchParams.has('section'));
+const DEFAULT_ACCENT='#35c4ff';
+const PRESETS=[['Dexerion blue',DEFAULT_ACCENT],['Violet','#8b7bff'],['Mint','#3ddc84'],['Amber','#ffb020'],['Rose','#ff6b9d'],['SC Teal','#1f6f6b']];
 /* Browser themes. 'dexerion' is the shipped look — no stylesheet at all — and
    each entry's caption says what the theme does to the chrome, so the choice is
    legible before it is made. The tile itself is drawn by .mock rules further up. */
@@ -295,7 +328,8 @@ const SKINS=[
   ['halo','Halo','Deep indigo, floating tabs'],
   ['riso','Riso','Newsprint, two spot inks'],
 ];
-let theme='light', accent=PRESETS[0];
+let theme='dark', accent=DEFAULT_ACCENT;
+let appearanceRequest=0;
 let skin='dexerion';
 function toast(msg,err){
   const t=document.getElementById('saved');
@@ -303,7 +337,7 @@ function toast(msg,err){
   t.classList.toggle('err',!!err);
   t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),err?4200:1700);
 }
-async function collect(){return{searchEngine:document.getElementById('se').value,showBookmarksBar:document.getElementById('bar').checked,theme,accent,skin,downloadDir:document.getElementById('dl').value,aiSearchSuggest:document.getElementById('aisuggest').checked,aiSearchSources:Number(document.getElementById('aisources').value),aiSearchAdaptations:Number(document.getElementById('aiadapt').value)};}
+async function collect(){return{searchEngine:document.getElementById('se').value,showBookmarksBar:document.getElementById('bar').checked,skin,downloadDir:document.getElementById('dl').value,aiSearchSuggest:document.getElementById('aisuggest').checked,aiSearchSources:Number(document.getElementById('aisources').value),aiSearchAdaptations:Number(document.getElementById('aiadapt').value)};}
 async function save(){
   // The page shows "Saved" only when the change is on disk. If the write
   // failed, say so instead - an optimistic "Saved" on a full disk is a
@@ -315,20 +349,43 @@ async function save(){
     toast((e&&e.message)||'Could not save your settings',true);
   }
 }
-function paintTheme(){document.querySelectorAll('[data-theme-opt]').forEach(o=>o.classList.toggle('sel',o.dataset.themeOpt===theme));document.documentElement.dataset.theme=theme;}
+function paintTheme(){
+  document.querySelectorAll('[data-theme-opt]').forEach(o=>{
+    const active=o.dataset.themeOpt===theme;
+    o.classList.toggle('sel',active);
+    o.setAttribute('aria-pressed',String(active));
+  });
+  document.documentElement.dataset.theme=theme;
+}
 function paintAccent(){
   document.documentElement.style.setProperty('--accent',accent);
-  const current=accent.toLowerCase();
-  const picked=document.getElementById('picked-accent');
-  picked.textContent=ACCENT_NAMES[current] || 'Custom '+current.toUpperCase();
-  picked.setAttribute('aria-label','Accent colour: '+picked.textContent);
-  picked.style.setProperty('--picked',current);
-  document.querySelectorAll('#swatches .dx-swatch').forEach(s=>{const on=s.dataset.c===current;s.classList.toggle('sel',on);s.setAttribute('aria-pressed',String(on));});
-  const custom=document.getElementById('customAccent');
-  if(custom){
-    const preset=PRESETS.includes(current);
-    custom.classList.toggle('preset-active',preset);
-    if(!preset)custom.value=current;
+  document.querySelectorAll('#swatches .dx-swatch').forEach(s=>{
+    const active=s.dataset.c===accent;
+    s.classList.toggle('sel',active);
+    s.setAttribute('aria-pressed',String(active));
+  });
+  document.getElementById('customAccent').value=accent;
+  const hex=document.getElementById('accentHex');
+  hex.value=accent;
+  hex.removeAttribute('aria-invalid');
+}
+function syncAppearance(value){
+  if(!value)return;
+  if(value.theme==='dark'||value.theme==='light')theme=value.theme;
+  if(/^#[0-9a-f]{6}$/i.test(value.accent))accent=value.accent.toLowerCase();
+  paintTheme();paintAccent();
+}
+async function saveAppearance(patch){
+  const request=++appearanceRequest;
+  try{
+    const saved=await window.dexerion.invoke('dex:settings-save',patch);
+    if(request===appearanceRequest){syncAppearance(saved);toast('Appearance saved');}
+  }catch(err){
+    if(request!==appearanceRequest)return;
+    const saved=await window.dexerion.invoke('dex:settings').catch(()=>null);
+    if(request!==appearanceRequest)return;
+    syncAppearance(saved);
+    toast(err.message||'Could not save appearance',true);
   }
 }
 function paintSkin(){
@@ -353,6 +410,53 @@ function buildSkins(){
     box.appendChild(b);
   });
 }
+async function initDownloadRule() {
+  const form=document.getElementById('download-rule-form');
+  const ext=document.getElementById('download-rule-ext');
+  const choose=document.getElementById('download-rule-choose');
+  const remove=document.getElementById('download-rule-remove');
+  const current=document.getElementById('download-rule-current');
+  const status=document.getElementById('download-rule-status');
+  let rule;
+  function render(next, populate=true) {
+    rule=next;
+    if(populate) ext.value=rule?.extension||'';
+    current.textContent=rule ? '.'+rule.extension+' → '+rule.folder : 'No file type rule set.';
+    choose.textContent=rule ? 'Change rule' : 'Choose folder';
+    remove.hidden=!rule;
+  }
+  function busy(active) { ext.disabled=choose.disabled=remove.disabled=active; }
+  function say(text, error=false) {
+    status.textContent=text;
+    status.toggleAttribute('data-error',error);
+  }
+  try {
+    render(await window.dexerion.invoke('dex:download-rule'));
+    busy(false);
+  } catch { say('Could not load the download rule.',true); return; }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const input=ext.value.trim();
+    if(!/^\.?[a-z0-9]{1,12}$/i.test(input)){say('Enter one file extension, such as pdf.',true);ext.focus();return;}
+    busy(true);
+    say('');
+    try{
+      const next=await window.dexerion.invoke('dex:download-rule-choose',input);
+      if(next){render(next);say('Download rule saved.');}
+      else {say('No change.');}
+    }catch(err){say(String(err.message||err).replace(/^.*Error: /,''),true);}
+    finally{busy(false);choose.focus();}
+  };
+  remove.onclick=async()=>{
+    busy(true);
+    say('');
+    try{await window.dexerion.invoke('dex:download-rule-remove');render(null);say('Download rule removed.');}
+    catch{say('Could not remove the download rule.',true);}
+    finally{busy(false);(rule?remove:ext).focus();}
+  };
+}
+initDownloadRule();
+
 (async()=>{
   const s=await window.dexerion.invoke('dex:settings');
   const release=window.dexerion.invoke('dex:release-info').catch(()=>null);
@@ -404,7 +508,6 @@ function buildSkins(){
   // stored value is normalised to 'adaptive' in the main process; nothing to
   // read or save here.
   document.getElementById('welcome').checked=s.welcomeDaily!==false;
-  theme=s.theme||'light';accent=s.accent||PRESETS[0];
   skin=s.skin||'dexerion';
   const sizeControls = [...document.querySelectorAll('input[name="font-size"]')];
   function readSize(value) {
@@ -421,12 +524,45 @@ function buildSkins(){
     }
   };
   const box=document.getElementById('swatches');
-  PRESETS.forEach(c=>{const b=document.createElement('button');b.className='dx-swatch';b.dataset.c=c;b.style.background=c;b.title=ACCENT_NAMES[c]+' ('+c.toUpperCase()+')';b.setAttribute('aria-label',b.title);
-    b.onclick=async()=>{accent=c;paintAccent();await save();};box.appendChild(b);});
-  const custom=document.createElement('input');custom.type='color';custom.id='customAccent';custom.title='Custom colour';custom.setAttribute('aria-label','Choose a custom accent colour');
-  custom.oninput=async()=>{accent=custom.value;paintAccent();};
-  custom.onchange=save;box.appendChild(custom);
-  document.querySelectorAll('[data-theme-opt]').forEach(o=>o.onclick=async()=>{theme=o.dataset.themeOpt;paintTheme();await save();});
+  PRESETS.forEach(([name,c])=>{
+    const b=document.createElement('button');
+    b.type='button';b.className='dx-swatch';b.dataset.c=c;b.style.background=c;
+    b.title=name+' ('+c+')';b.setAttribute('aria-label',name);
+    b.onclick=()=>saveAppearance({accent:c});
+    box.appendChild(b);
+  });
+  const custom=document.getElementById('customAccent');
+  const hex=document.getElementById('accentHex');
+  const reset=document.getElementById('resetAccent');
+  custom.oninput=()=>{
+    document.documentElement.style.setProperty('--accent',custom.value);
+    hex.value=custom.value;
+    hex.removeAttribute('aria-invalid');
+  };
+  custom.onchange=()=>saveAppearance({accent:custom.value});
+  hex.onchange=()=>{
+    const next='#'+hex.value.trim().replace(/^#/,'').toLowerCase();
+    if(!/^#[0-9a-f]{6}$/.test(next)){
+      hex.setAttribute('aria-invalid','true');
+      toast('Enter six hex digits, such as #35c4ff.',true);
+      return;
+    }
+    if(next===accent){paintAccent();return;}
+    saveAppearance({accent:next});
+  };
+  hex.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();hex.blur();}};
+  reset.onclick=()=>saveAppearance({accent:DEFAULT_ACCENT});
+  document.querySelectorAll('[data-theme-opt]').forEach(o=>{
+    o.onclick=()=>saveAppearance({theme:o.dataset.themeOpt});
+    o.disabled=false;
+  });
+  custom.disabled=hex.disabled=reset.disabled=false;
+  syncAppearance(s);
+  window.dexerion.on('dex:ui-theme',syncAppearance);
+  document.getElementById('setup-tour-open').onclick=async()=>{
+    try{await window.dexerion.invoke('dex:onboarding-open');}
+    catch(e){toast(e.message||'Could not open setup',true);}
+  };
   document.getElementById('se').onchange=save;
   document.getElementById('bar').onchange=save;
   document.getElementById('dl').onchange=save;
@@ -442,7 +578,6 @@ function buildSkins(){
   document.getElementById('memsaver').onchange=async()=>{await savePatch({memorySaver:document.getElementById('memsaver').checked});paintMem();};
   document.getElementById('memcap').onchange=async()=>{await savePatch({memoryCapMB:Number(document.getElementById('memcap').value)});paintMem();};
   document.getElementById('welcome').onchange=async()=>{await savePatch({welcomeDaily:document.getElementById('welcome').checked});};
-  paintTheme();paintAccent();
   buildSkins();paintSkin();
   document.getElementById('clear').onclick=async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Clear all history?'})){await window.dexerion.invoke('dex:history-clear');toast();}}catch(err){alert(err.message);}};
   async function loadLogins(){
@@ -460,10 +595,17 @@ function buildSkins(){
       const r=document.createElement('div');r.className='dx-row';
       const tx=document.createElement('div');tx.className='tx';
       const b=document.createElement('b');b.textContent=l.origin;
-      const sm=document.createElement('small');sm.textContent=l.username||'(no username)';
+      const sm=document.createElement('small');sm.textContent=(l.username||'(no username)')+
+        (l.legacy?' · Older entry; sign in again to enable secure autofill.':'');
       tx.append(b,sm);
       const del=document.createElement('button');del.className='btn danger';del.textContent='Delete';
-      del.onclick=async()=>{await window.dexerion.invoke('dex:login-delete',{origin:l.origin,username:l.username});loadLogins();};
+      del.onclick=async()=>{
+        try{
+          const ok=await window.dexerion.invoke('dex:login-delete',{origin:l.origin,username:l.username});
+          if(!ok)throw new Error('Could not delete this password');
+          loadLogins();
+        }catch(e){toast(e.message||'Could not delete this password',true);}
+      };
       const ctl=document.createElement('div');ctl.className='ctl';ctl.appendChild(del);
       r.append(tx,ctl);box.appendChild(r);
     });
@@ -474,7 +616,13 @@ function buildSkins(){
     try{
       const d=await window.dexerion.invoke('dex:default-status');
       dot.className='statusdot';
-      if(!d.supported){b.textContent='Default browser: Windows only';m.style.display='none';return;}
+      if(!d.supported){
+        b.textContent='Default browser';
+        sub.textContent=d.platform==='linux'
+          ? 'If Dexerion is installed, select it under Default Applications in your system settings.'
+          : 'Choose your default browser in your system settings.';
+        m.style.display='none';return;
+      }
       if(d.isDefault){b.textContent='Dexerion is your default browser ✓';sub.textContent='Links and web pages open here.';m.style.display='none';dot.classList.add('on');}
       else{b.textContent='Dexerion is not your default browser';sub.textContent=d.registered?'Registered with Windows — one click away.':'Not registered yet — Make default registers it first.';dot.classList.add('off');}
     }catch(err){b.textContent='Could not check status';sub.textContent=String(err.message||err);}

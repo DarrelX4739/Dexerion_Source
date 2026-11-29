@@ -2,7 +2,7 @@ name: Dexerion S1 staged update rehearsal
 
 on:
   push:
-    branches: [mock, S1]
+    branches: [mock, S1, s1-github-update-rehearsal]
     paths:
       - '.github/workflows/dexerion-mock-updates.yml'
       - '.github/rehearsal/**'
@@ -22,7 +22,7 @@ env:
 jobs:
   windows:
     name: Windows x64 legacy and staged upgrade
-    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1')
+    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/s1-github-update-rehearsal')
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -36,7 +36,7 @@ jobs:
           cache: npm
           cache-dependency-path: rehearsal/code/build/package-lock.json
       - name: Check stable Windows publisher admission rules without a production certificate
-        run: node --test rehearsal/.github/updates/windows-release-trust.test.cjs rehearsal/.github/updates/stable-predecessor.test.cjs rehearsal/code/build/installer/branded/windows-signing.test.cjs
+        run: node --test rehearsal/.github/updates/windows-release-trust.test.cjs rehearsal/.github/updates/stable-predecessor.test.cjs rehearsal/.github/updates/windows-download-alias.test.cjs rehearsal/.github/updates/verify-draft.test.cjs rehearsal/code/build/installer/branded/windows-signing.test.cjs
       - name: Prepare exact S1 and local-only maintenance revisions
         working-directory: rehearsal
         shell: bash
@@ -100,7 +100,7 @@ jobs:
             Copy-Item -LiteralPath (Join-Path $app 'code/code/update-build-info.json') -Destination (Join-Path $out 'update-build-info.json')
           }
           Remove-Item Env:\DEX_PUBLIC_KEY
-      - name: Ensure the real unsigned rehearsal cannot be published
+      - name: Verify both admission policies against the actual rehearsal installer
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'dex-rehearsal/a'
@@ -119,6 +119,10 @@ jobs:
             throw "Expected an unsigned-Setup policy refusal, got: $reason"
           }
           Write-Host 'Production gate rejected the unsigned Setup for the expected trust reason.'
+          $size = (Get-Item -LiteralPath (Join-Path $out 'Dexerion-Setup-Branded.exe')).Length
+          $lock = (Get-FileHash -LiteralPath './a/code/build/package-lock.json' -Algorithm SHA256).Hash
+          & node rehearsal/.github/updates/windows-release-trust.cjs $receipt $sha dexerion-manifest $env:GITHUB_SHA "$size" $lock
+          if ($LASTEXITCODE -ne 0) { throw 'The manifest-only candidate must accept the exact native bytes without a Windows certificate.' }
           exit 0
       - name: Rehearse real legacy install, signed isolated update, recovery and uninstall
         shell: pwsh
@@ -128,7 +132,7 @@ jobs:
 
   linux:
     name: Linux x64 staged upgrade
-    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1')
+    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/s1-github-update-rehearsal')
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:

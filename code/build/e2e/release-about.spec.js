@@ -10,8 +10,15 @@ test('installed release label agrees in the browser menu and About', async () =>
     expect(engine.version).toMatch(/^1\.0\.(0|[1-9]\d*)$/);
     const label = 'Dexerion S' + engine.version;
     await win.waitForURL(u => u.protocol === 'file:' && u.pathname.endsWith('/shell.html'));
-    await expect(win.locator('#menu-release')).toHaveText(label);
-    await win.evaluate(() => window.dexerion.invoke('dex:new-tab', 'dexerion://settings#about', false));
+    await win.locator('#menu-btn').click();
+    await expect.poll(() => app.evaluate(({webContents}) => {
+      const menu = webContents.getAllWebContents().find(w => w.getURL().includes('/options-menu.html'));
+      return menu && menu.executeJavaScript("document.getElementById('menu-release')?.textContent");
+    })).toBe(label);
+    await app.evaluate(async ({webContents}) => {
+      const menu = webContents.getAllWebContents().find(w => w.getURL().includes('/options-menu.html'));
+      await menu?.executeJavaScript("window.dexOptions.choose('about')");
+    });
     await expect.poll(async () => app.evaluate(({webContents}) => {
       const page = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://settings'));
       return page && page.executeJavaScript(`[

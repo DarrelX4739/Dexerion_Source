@@ -1,10 +1,11 @@
-# Dexerion S1
+# Dexerion S1.0.0
 
 Real, functional browser built from scratch on embedded Chromium (Electron).
 Owns its windows, tabs (`WebContentsView` per tab), profile, and extension
-engine. No external Chrome/Edge involved.
+engine. No external Chrome or Edge browser is required.
 
-See the [S1 release guide](docs/S1_RELEASE.md) for supported platforms, upgrades, recovery, and release limits.
+See the [S1 release guide](docs/S1_RELEASE.md) for Windows and Linux support,
+installer trust, signed updates, upgrade recovery, and known limits.
 
 ## Run (dev)
 
@@ -14,44 +15,93 @@ npm ci
 npm start
 ```
 
+## Window controls
+
+On Windows and Linux, the top strip uses Dexerion's theme with your desktop's
+native window controls. Drag or double-click the strip as you would the system
+titlebar. If your desktop hides a caption button, press Alt to reach the
+**Window** menu. To switch back to the system titlebar, launch with
+`--native-titlebar` (e.g. `dexerion --native-titlebar` on Linux).
+
+## Tab workspaces
+
+Open **Workspaces** in the sidebar to name a workspace or switch to an existing
+one. Right-click an ordinary tab and choose **Move to workspace**. Pinned tabs
+stay visible in every workspace in that window, and tab search can find tabs
+across workspaces. Open the **⋯** next to a named workspace to rename or remove
+it. Removing a workspace moves all its tabs and groups to **Main** without
+closing anything. Workspaces follow each normal window when restoring your
+session; they do not share data with private windows.
+
+## Select several tabs
+
+Ctrl-click to select or deselect tabs, or Shift-click to select a range.
+On the keyboard, focus a tab and use Ctrl+Space to toggle it or Shift+Space to
+select a range. Use the sidebar's selection actions to bookmark those pages or
+choose and confirm a destination workspace. Escape or a normal tab click
+clears the selection. Pins and tabs in collapsed groups are not included.
+
+## Split view
+
+Open both tabs once, then right-click the other tab in your current workspace
+and choose **Split with current tab**. Click either pane to make it the toolbar
+and keyboard target. The toolbar shows which pane is focused; click that button
+to return to one pane without closing either tab. Split view is not restored
+after a restart and ends when you choose a different tab or workspace.
+
+## Reader view
+
+Press **F9** on an article to enter Reader view, and again to return to the
+original page. The reader lets you adjust text size, line spacing, page width
+and its own light or dark colors. **System at launch** uses the desktop's
+appearance when Dexerion started. These choices are saved separately for each
+normal account and do not change the browser's theme.
+
 ## Verify the release candidate
 
-From `code/build`, run `npm test` for the source checks and focused regression
-suite. Run `npm run test:smoke` on a desktop with a display to launch real
-Electron and check **Settings → About**, sandboxed web content, and Dexi's
-local task and Pomodoro controls using disposable profiles. The Linux CI
-supplies a virtual display and a test-only keyring.
+Run `npm test` from `code/build` for offline source and regression checks.
+Desktop checks require supported desktop dependencies, a display, and the OS
+keyring for credential tests. Keep Chromium sandboxing enabled.
+
+## Dexi Tasks and Focus Timer
+
+The sidebar uses the same native tasks and Focus Timer as Dexi. With a
+configured provider, a fresh, direct sidebar message can ask for a task or
+timer change in ordinary language. Dexi shows the exact proposed action for
+confirmation and reports the result from the browser. It does not execute tasks
+or timer commands found in pages, files or prior chats. Tasks are stored per
+account; the browser Focus Timer is shared and uses per-session settings.
 
 ## Package (Windows)
 
-`npm run dist:win` builds the stock NSIS package for development; it is
-not the public S1 branded Setup. Public packaging and signing follow the
-[S1 release guide](docs/S1_RELEASE.md). The branded Windows artifact is
-`Dexerion-Setup-Branded.exe` and the Linux x64 artifact is
-`Dexerion-Setup-Linux-x64.run`. A branch build is not a public release.
+```powershell
+npm run dist:win
+```
+
+Produces `dist\win-unpacked\Dexerion.exe` and `dist\Dexerion-Setup-1.0.0.exe`
+(NSIS installer: Start Menu entry, desktop shortcut, taskbar-pinnable,
+per-user install, clean uninstall). Icon + new-tab branding use the supplied
+`assets/logo.png` (see `src/main/branding.js` for the reskin point).
 
 ## Profile data
 
 `%APPDATA%\Dexerion\` — settings, bookmarks, history, downloads, tabs, focus,
 closed tabs, extensions. Restored on launch.
 
-## Modes (focus)
+## Library and privacy
 
-Open `dexerion://modes` (toolbar lock button, or the overflow menu). Create a
-**mode**: a name, a site list that either **allows only** those sites or
-**blocks** them, and how it runs — either a **timer** (its own on/off switch, and
-optionally a duration or “until turned off”) or a **time frame** (a daily from→to
-window that repeats on the weekdays you pick, or just today). There is no `.ics`
-import and no default mode: nothing is enforced until you create a mode. While a
-mode is on, Dexerion enforces it across all tabs and accounts and shows a branded
-`dexerion://blocked` page. Everything persists in `focus.json`.
+Use the Library menu for nested bookmarks, history, the single Reading List,
+Recently Closed, or named Saved Sessions. A saved session includes the current
+workspace's tabs and shared pins without opening hidden tabs. Private windows
+do not enter the ordinary restore, library history, or saved session data.
 
 ## Docs
 
-- [S1 highlights](docs/S1_HIGHLIGHTS.md) — features, performance and compatibility
-- [Architecture](code/code/ARCHITECTURE.md) — tech evaluation + module map + future-AI hook point
-- [Extensions](code/code/EXTENSIONS.md) — extension support, Web Store flow, honest limitations
-- [Historical test log](code/code/TESTLOG.md) — V1 verification record
+- [S1 release and recovery](docs/S1_RELEASE.md)
+- [Auto-update security and release operation](docs/AUTO_UPDATE.md)
+- [Extension support and limits](code/code/EXTENSIONS.md)
+- [S1 feature decisions and source catalogue](docs/research/s1-overnight/S1_FEATURE_DECISIONS.md)
+- [Private security reporting](SECURITY.md)
 
 Copyright (c) 2026 scSpace. All Rights Reserved.
 

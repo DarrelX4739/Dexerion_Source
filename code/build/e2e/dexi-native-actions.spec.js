@@ -22,7 +22,10 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     let tasks=await rpc('dex:tasks-list');
     expect(tasks).toHaveLength(1);
     expect(tasks[0]).toMatchObject({title:'pack my bag',priority:'high',hasTime:true,done:false});
-    await ask('List my tasks','Your open tasks:');
+    await ask('Can you use my tasks?','Dexi can use your built-in Tasks and Pomodoro timer right here');
+    expect((await rpc('dex:tasks-list'))).toEqual(tasks);
+    await ask('What tasks do I have?','Your open tasks:');
+    await expect(thread).toContainText('pack my bag');
     await ask('Complete task pack my bag','Completed pack my bag.');
     expect((await rpc('dex:tasks-list'))[0].done).toBe(true);
     await ask('Reopen task pack my bag','Reopened pack my bag.');
@@ -48,5 +51,119 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     expect((await rpc('dex:pomo-state')).phase).toBe('idle');
   } finally {
     try {await app.close();} finally {await fs.rm(profile,{recursive:true,force:true,maxRetries:5});}
+  }
+});
+
+test('ordinary sidebar language uses the Tasks tool and needs no command retype',async()=>{
+  const {startAiMock}=require('./ai-mock');
+  const date=new Date(); date.setDate(date.getDate()+1);
+  const tomorrow=[date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+  const mock=await startAiMock({replyFor:body=>{
+    const output=body.messages?.findLast(m=>m.role==='tool');
+    if (output) return String(output.content).includes('skill-denied') ? 'No task was changed.' : 'The requested task was added.';
+    if (!body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
+    const tail=body.messages?.findLast(m=>m.role==='user');
+    const title=String(tail?.content).includes('decline-me')?'decline-me':'test';
+    return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,date:tomorrow,priority:'high'}}]};
+  }});
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {win}=fixture;
+    const rpc=(name,...params)=>win.evaluate(([key,args])=>window.dexerion.invoke(key,...args),[name,params]);
+    await rpc('dex:ai-key-set','nvapi-e2e-tasks-key');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'), card=win.locator('#ai-ask'), thread=win.locator('#ai-messages');
+    async function send(text) { await input.fill(text); await input.press('Enter'); }
+    await send('Help me make a new task called test high priority due tomorrow');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Add task: test?');
+    await expect(card).toContainText('high priority');
+    await expect(card).toContainText(tomorrow);
+    await expect(win.locator('#ai-ask-always')).toBeHidden();
+    expect(await rpc('dex:tasks-list')).toEqual([]);
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Added test to your tasks');
+    const created=await rpc('dex:tasks-list');
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({title:'test',priority:'high',done:false});
+    expect(new Date(created[0].dueMs).getDate()).toBe(date.getDate());
+    await send('Please put a high priority reminder named decline-me on my task list for tomorrow');
+    await expect(card).toContainText('Add task: decline-me?');
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No task was changed or shared.');
+    expect(await rpc('dex:tasks-list')).toEqual(created);
+  } finally {
+    try { if(fixture) await fixture.app.close(); } finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});
+
+test('sidebar Pomodoro tool starts the requested work and break and applies native blocking', async()=>{
+  const {startAiMock}=require('./ai-mock');
+  const mock=await startAiMock({replyFor:body=>{
+    const output=body.messages?.findLast(m=>m.role==='tool');
+    if (output) return String(output.content).includes('skill-denied') ? 'Timer unchanged.' : 'Focus Timer request completed.';
+    if (!body.tools?.some(t=>t.function?.name==='control_pomodoro')) return 'The timer tool is missing.';
+    const text=String(body.messages?.findLast(m=>m.role==='user')?.content);
+    const args=text.includes('rain')?{action:'configure',sound:'rain',volume:25}:
+      text.includes('unblock')?{action:'unblock',sites:'facebook.com'}:
+      text.includes('block Facebook in my defaults')?{action:'block',sites:'facebook.com'}:
+      text.includes('without changing anything')?{action:'status'}:
+      {action:'start',workMin:40,breakMin:10,sites:'youtube.com,facebook.com'};
+    return {toolCalls:[{name:'control_pomodoro',args}]};
+  }});
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {app,win}=fixture;
+    const rpc=(name,...params)=>win.evaluate(([key,args])=>window.dexerion.invoke(key,...args),[name,params]);
+    await rpc('dex:ai-key-set','nvapi-e2e-pomodoro-key');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'), card=win.locator('#ai-ask'), thread=win.locator('#ai-messages');
+    const before=await rpc('dex:pomo-state');
+    async function send(text) { await input.fill(text); await input.press('Enter'); await expect(card).toBeVisible(); }
+    async function confirm(after) {
+      await win.click('#ai-ask-yes');
+      await expect.poll(async()=>after(await rpc('dex:pomo-state'))).toBe(true);
+      await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+    }
+    await send('can you start a promodoro timer for 40 minutes work 10 minute break with youtube andfacebook blocked?');
+    await expect(card).toContainText('40 min work, 10 min break');
+    await expect(card).toContainText('youtube.com, facebook.com');
+    await expect(card).toContainText('Saved defaults stay unchanged');
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+    await confirm(s=>s.phase==='work' && s.running && s.workMin===40 && s.breakMin===10 &&
+      s.blocklist.includes('youtube.com') && s.blocklist.includes('facebook.com') && s.remainMs>39*60000);
+    await expect(thread).toContainText('The work phase is running');
+    const blocked = await rpc('dex:new-tab','https://www.youtube.com/',false);
+    expect(blocked).toBeTruthy();
+    await expect.poll(()=>app.evaluate(({webContents})=>webContents.getAllWebContents().some(w=>w.getURL().startsWith('dexerion://blocked') && w.getURL().includes('youtube.com')))).toBe(true);
+    await rpc('dex:pomo-skip');
+    expect(await rpc('dex:pomo-state')).toMatchObject({phase:'break',running:false,remainMs:600000,blocking:false});
+    await rpc('dex:pomo-reset');
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+    await send('Set the Focus Timer sound to rain at 25 percent');
+    await expect(card).toContainText('Rain, volume 25%');
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('Timer unchanged.');
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+    await send('Set the Focus Timer sound to rain at 25 percent');
+    await confirm(s=>s.sound==='rain' && s.volume===25);
+    await send('Please block Facebook in my defaults for the Focus Timer');
+    await confirm(s=>s.blocklist.includes('facebook.com'));
+    await send('Please unblock Facebook in the Focus Timer');
+    await confirm(s=>!s.blocklist.includes('facebook.com'));
+    await send('Tell me the Focus Timer status without changing anything');
+    await expect(card).toContainText('No timer data is sent');
+    await win.click('#ai-ask-no');
+    await expect(card).toBeHidden();
+  } finally {
+    try { if(fixture) await fixture.app.close(); } finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
   }
 });

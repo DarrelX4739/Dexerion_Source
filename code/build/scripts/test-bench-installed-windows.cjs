@@ -1,0 +1,49 @@
+'use strict';
+const test=require('node:test'),a=require('node:assert/strict'),http=require('node:http'),vm=require('node:vm');
+const {SCENES,TRIALS,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
+test('balanced orders across all four scenarios and three separate same-host comparators',()=>{
+ for(const kind of ['chrome','firefox','edge'])for(const scene of Object.keys(SCENES)){
+  const orders=Array.from({length:TRIALS},(_,r)=>order(kind,r,scene));a.equal(orders.filter(x=>x[0]===kind).length,2);
+  a(orders.every(x=>x.length===2&&x.includes(kind)&&x.includes('dexerion')));
+ }
+});
+function native(t,childCPU=100n,birth=3n,freq=10000000n){
+ return {rootBirth:1n,clockFrequency:freq,minProviderQpc:BigInt(t)*freq,
+ scopeOfGenerations:new Map([[10,{birth:1n,parent:0,cpu100ns:100n}],[11,{birth,parent:10,cpu100ns:childCPU}]])};
+}
+test('CPU counts require stable generations and positive observable ticks, one-core units',()=>{
+ a.equal(cpuSpan(native(1),native(12,110000100n)).oneCorePercent,100);
+ for(const y of [native(12),native(12,99n),native(12,200n,4n),native(100,200n),native(12,200n,3n,30n)])a.equal(cpuSpan(native(1),y).oneCorePercent,null);
+});
+const proof=t=>({slot:0,now:t,origin:123,visible:true,compiled:true,frameProofMs:20,area:'480x280',width:800,height:600,scale:1,animation:true,draft:true,frames:t*.06});
+test('page proof checks actual foreground delivered frames/clock, identical document and fixed visible area',()=>{
+ const x=proof(1000),y=proof(14000);a.equal(frontProof(x,y,'one-live-animated',13010).fps,60);
+ for(const fix of [{origin:777},{frames:x.frames},{visible:false},{width:300},{scale:2},{draft:false},{frameProofMs:0}])a.throws(()=>frontProof(x,{...y,...fix},'one-live-animated',13000));
+ a.throws(()=>frontProof(x,y,'one-live-animated',15000));
+});
+const ar=(kind,ram=100)=>({kind,valid:true,front:{fps:60,viewport:[800,600,1]},cpu:{oneCorePercent:20},samples:[{relativeMs:28100,privateMiB:ram},{relativeMs:39070,privateMiB:ram}]});
+test('median of paired (not pooled) percent; no claim when a pair or CPU is missing',()=>{
+ const d=ar('dexerion',75),c=ar('firefox'),got=qualifyPair(d,c,'one-live-animated');a.equal(got.privateRamChangePct,-25);
+ a.equal(qualifyPair(d,{...c,cpu:{oneCorePercent:null}},'one-live-animated').cpuChangePct,null);
+ for(const bad of [{valid:false},{front:{fps:30,viewport:[800,600,1]}},{front:{fps:60,viewport:[800,600,2]}},{samples:[{relativeMs:32400,privateMiB:100},{relativeMs:39000,privateMiB:100}]}])a.throws(()=>qualifyPair(d,{...c,...bad},'one-live-animated'));
+ const rows=[-35,-25,-15,-5].map(n=>({scene:'one-live-animated',pair:{...got,privateRamChangePct:n}}));let s=summarize(rows)['one-live-animated'];a.equal(s.privateRamChangePct.median,-20);
+ s=summarize(rows.slice(0,3))['one-live-animated'];a.equal(s.qualified,3);a.equal(s.privateRamChangePct,null);a.equal(median([2,1,8,5]),3.5);
+});
+function request(u,host){const p=new URL(u);return new Promise((ok,no)=>http.get({hostname:'127.0.0.1',port:+p.port,path:p.pathname,headers:{host:host||p.host}},r=>{
+ let s='';r.on('data',d=>s+=d);r.on('end',()=>ok({code:r.statusCode,s}));
+}).on('error',no));}
+test('loopback fixture entry point: nine separately identified hosts, one paint surface, visible-only animation, no external page I/O',async()=>{
+ const f=await serve('nine-live-animated');
+ try{a.equal(f.urls.length,9);a.equal(new Set(f.urls.map(s=>new URL(s).host)).size,9);
+ for(const [i,url] of f.urls.entries()){
+  a.equal((await request(url,'example.invalid')).code,404);const {code,s}=await request(url);a.equal(code,200);
+  a.doesNotMatch(s,/https?:\/\/|fetch\(|XMLHttpRequest|setInterval/);
+  const handlers=[],ctx={fillRect(){}},canvas={getContext:()=>ctx},input={value:''},document={hidden:false,
+    querySelector:s=>s==='canvas'?canvas:s==='#draft'?input:{getBoundingClientRect:()=>({width:480})}};
+  const window={};vm.runInNewContext(s.match(/<script>([\s\S]*?)<\/script>/)[1],{document,window,requestAnimationFrame:cb=>handlers.push(cb),performance:{now:()=>10,timeOrigin:2},innerWidth:800,innerHeight:600,devicePixelRatio:1});
+  a.equal(window.dxProbe().slot,i);a.equal(window.dxProbe().draft,true);
+  if(i===0){handlers.shift()();a.equal(window.dxProbe().frames,1);document.hidden=true;handlers.shift()();a.equal(window.dxProbe().frames,1);}else a.equal(handlers.length,0);
+ }
+ a(f.loads.every(x=>x===1));
+ }finally{await f.close();}
+});

@@ -8,6 +8,7 @@ const BRAND = {
   logoPng: path.join(__dirname, '../../assets/logo.png'),
   searchPlaceholder: 'Search Dexerion or type a URL',
   newTabTitle: 'New Tab — Dexerion',
+  aboutText: 'Dexerion V1 — standalone Chromium-based desktop browser.',
 };
 
 function releaseIdentity(version, chromium) {

@@ -26,7 +26,7 @@
   let attachments = [];
   const queue = []; // messages typed while a run is in flight (max 3)
   let busy = false;
-  let savingDraft = false; // one create/append transaction per submit, before streaming
+  let savingDraft = false; // one create/append transaction per submit
   let requestId = null;
   let liveBubble = null;
   let liveStepsEl = null; // live step trace while skills run (sibling of the bubble)
@@ -784,13 +784,12 @@
         badge.textContent = 'New';
         wrap.appendChild(badge);
       }
-      const cardChatId = activeChat?.id;
       window.DexArtifacts.render(wrap, extra.artifact, {
         onLink: openAiLink,
         onToast: hintNote,
         // The Code panel edits this exact message: it needs where the artifact
         // lives so a save can write back to the stored chat.
-        chatId: cardChatId,
+        chatId: activeChat && activeChat.id,
         index: extra.index,
         // Quiz answers / known flashcards: restored from the stored message and
         // written back (debounced) so a reload keeps the person's place.
@@ -837,14 +836,7 @@
           window.dexerion.invoke('dex:report-overlay-open', { chatId, index: extra.index, panel: 'notes' })
             .catch(() => hintNote('Could not open the notes.'));
         },
-        onBindReport: update => {
-          message.dataset.reportIndex = String(extra.index);
-          message.updateReportCard = update;
-        },
         onArtifactSaved: (artifact) => {
-          const current = activeChat?.messages[extra.index];
-          if (artifact?.kind === 'report' && activeChat?.id === cardChatId &&
-              current?.artifact?.kind === 'report' && current.id === extra.id) current.artifact = artifact;
           // Keep the in-memory transcript in step with the saved artifact so a
           // repaint does not show the pre-edit version.
           if (extra) extra.artifact = artifact;
@@ -2283,7 +2275,7 @@
     if (keywarn) {
       keywarn.hidden = configured;
       const kwt = $('#ai-keywarn-text');
-      if (kwt && !configured) kwt.textContent = 'Connect ' + providerName + ' for AI replies. Tasks and Pomodoro work without a key.';
+      if (kwt && !configured) kwt.textContent = 'No ' + providerName + ' API key — Dexerion AI is idle until you add one.';
     }
     if (setup) setup.hidden = ready;
     const stepKey = $('#ai-step-key'), stepModel = $('#ai-step-model');
@@ -2496,10 +2488,7 @@
 
   async function loadChats(selectId) {
     if (!accountId) return;
-    const epoch = navEpoch;
-    const selected = activeChat && activeChat.id;
     const next = await window.dexerion.invoke('dex:ai-chats-list').catch(() => []);
-    if (epoch !== navEpoch || selected !== (activeChat && activeChat.id)) return;
     chats = next || [];
     const wanted = selectId || (activeChat && activeChat.id);
     const match = chats.find(chat => chat.id === wanted) || chats[0];
@@ -2515,10 +2504,8 @@
   // (titles/counts stay current; a deleted active chat closes the view).
   async function refreshChatList() {
     if (!accountId) return;
-    const epoch = navEpoch;
-    const selected = activeChat && activeChat.id;
     const next = await window.dexerion.invoke('dex:ai-chats-list').catch(() => null);
-    if (!next || epoch !== navEpoch || selected !== (activeChat && activeChat.id)) return;
+    if (!next) return;
     chats = next;
     if (activeChat) {
       const still = chats.find(chat => chat.id === activeChat.id);
@@ -3284,9 +3271,9 @@ function sanitizeInput(text) {
       return;
     }
     let nativeCommand = null;
-    if (!files.length && !preset && !target && /\b(?:tasks?|pomodoro|focus timer)\b/i.test(text)) {
+    if (!files.length && !preset && !target && text.length <= 700 && !isTabComparison(text)) {
       const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true }).catch(() => null);
-      if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, preview:false };
+      if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, ticket:preview.ticket, preview:false };
     }
     // The setup card starts hidden, and a key seeded from Settings arrives via
     // a debounced status load. A send can therefore beat that load and see a
@@ -3403,6 +3390,7 @@ function sanitizeInput(text) {
   // Context comes from the last user message's stored chip, so Retry sends
   // exactly what the original turn sent — no re-read.
   async function deliver(runUrl, nativeCommand) {
+    const nativeDestination = nativeCommand ? {epoch:navEpoch,id:activeChat.id} : null;
     const lastUser = [...activeChat.messages].reverse().find(m => m.role === 'user');
     const pageContextText = (lastUser && lastUser.context && lastUser.context.text) || '';
     // Agent mode runs the main-owned loop instead of a single chat send.
@@ -3430,8 +3418,9 @@ function sanitizeInput(text) {
     try {
       requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
       const result = nativeCommand
-        ? await window.dexerion.invoke('dex:ai-native-action', nativeCommand)
+        ? await window.dexerion.invoke('dex:ai-native-action', {...nativeCommand,reqId:requestId})
         : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText });
+      if (nativeDestination && (nativeDestination.epoch !== navEpoch || nativeDestination.id !== activeChat?.id)) return;
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };
         if (skillSteps && skillSteps.length) modelMessage.steps = skillSteps.slice();
@@ -3513,16 +3502,6 @@ function sanitizeInput(text) {
   });
   window.dexerion.on('dex:ai-history-open', showChatsSheet);
   window.dexerion.on('dex:ai-close', () => setPanel(false));
-  window.dexerion.on('dex:report-saved', payload => {
-    if (!payload || payload.accountId !== accountId || payload.chatId !== activeChat?.id ||
-        !Number.isInteger(payload.index) || payload.artifact?.kind !== 'report') return;
-    const message = activeChat.messages[payload.index];
-    if (message?.artifact?.kind !== 'report' || message.id !== payload.messageId) return;
-    message.artifact = payload.artifact;
-    const row = messages.querySelector('[data-report-index="' + payload.index + '"]');
-    row?.updateReportCard?.(payload.artifact);
-    if ($('#ai-report-sheet')?.hidden === false) refreshReportItems();
-  });
   window.dexerion.on('dex:ai-chats-updated', nextAccount => {
     if (nextAccount === accountId && !busy) refreshChatList();
   });
@@ -4074,14 +4053,7 @@ function sanitizeInput(text) {
     const swatches = $('#ai-report-papers');
     if (swatches) {
       for (const dot of swatches.querySelectorAll('.ai-paper-dot')) {
-        const selected=dot.dataset.paper === (art.paper || 'paper');
-        dot.classList.toggle('sel',selected);dot.setAttribute('aria-pressed',String(selected));
-        if(selected){
-          const palette=swatches.closest('details'), sample=palette?.querySelector('.paper-sample'), name=palette?.querySelector('.paper-name');
-          if(sample)sample.dataset.paper=dot.dataset.paper;
-          if(name)name.textContent=dot.dataset.paper.charAt(0).toUpperCase()+dot.dataset.paper.slice(1);
-          palette?.querySelector('summary')?.setAttribute('aria-label','Paper colour: '+dot.dataset.paper);
-        }
+        dot.classList.toggle('sel', dot.dataset.paper === (art.paper || 'paper'));
       }
     }
     const body = $('#ai-report-body');

@@ -6,7 +6,7 @@ The webpage is the main surface. The vertical rail works as its index. The selec
 
 Use dark monochrome surfaces, restrained borders and SC Teal (#1F6F6B) for intentional product branding. Use the original logo on the dark Welcome page. Keep saved accent and skin selection semantics. A selected tab and keyboard focus remain legible with a low-contrast saved accent or in grayscale.
 
-The toolbar uses separate 32px buttons and a recessed persistent address field. Keep control order and popup anchors on their existing elements. At widths where the controls exceed available space, the default toolbar can scroll horizontally so the address field and buttons keep separate hit areas. Keep the wider layout and each alternate skin's established sizing. Use solid menu and editor surfaces, square swatches with a visible selection ring, and distinct drag indicators. A solid horizontal rule shows insertion and a dashed rectangle shows grouping. Keep the native click and drag handlers as the source of these states.
+The toolbar uses separate 32px buttons and a recessed persistent address field. Keep control order and popup anchors on their existing elements. The fork retains its toolbar layout so the in-window suggestion panel is not clipped by a scrolling toolbar. Keep the wider layout and each alternate skin's established sizing. Use solid menu and editor surfaces, square swatches with a visible selection ring, and distinct drag indicators. A solid horizontal rule shows insertion and a dashed rectangle shows grouping. Keep the native click and drag handlers as the source of these states.
 
 Dexi marks the existing AI toolbar button and the empty conversation. The button uses a head crop and the empty conversation uses a full idle pose from the supplied Dexi Robot Pixel Art Sprite Atlas. Both assets are static, retaining the original expression and teal details. Keep the accessible name on the control and the image decorative. The primary Dexerion mark remains the product logo.
 
@@ -23,7 +23,7 @@ Dexi marks the existing AI toolbar button and the empty conversation. The button
 1. Capture the exact baseline with at least 15 mixed tabs. Measure complete rows before scrolling on expanded, compact and short views.
 2. Inspect matched rail and branded-page captures. Preserve full-row hit targets and test long and duplicate titles, loading, sleeping and pinned fixtures.
 3. Launch address, menu, toolbar and editor states. Check independent controls, swatches and bookmark height.
-4. Check normal text at 4.5:1 and meaningful focus indicators at 3:1. Test keyboard, mouse, reorder versus grouping, light and alternate skins, reduced motion and forced colors. Use 1200×800, 760×510, 600×390 and 480px where supported. The default geometry is a 48px or 204px rail, a 52px toolbar and a 30px bookmark bar.
+4. Check normal text at 4.5:1 and meaningful focus indicators at 3:1. Test keyboard, mouse, reorder versus grouping, light and alternate skins, reduced motion and forced colors. Use 1200×800, 760×510, 600×390 and 480px where supported. The fork uses a 48px compact rail or a configurable expanded rail (176–300px, capped in narrow windows).
 5. Run matched repeated baseline and candidate measurements for startup, New Tab, tab switching, rail expansion, long-list scrolling, drag and idle CPU/memory. Review visual evidence independently. Record separately any native window, popup, accelerators or performance gate that the renderer fixture cannot exercise.
 
 ## UI-DD review history
@@ -32,12 +32,6 @@ Base `cfe8aca4edd3f8e2a2c7548357c40bca4a2d79e1` restored the prior browser prese
 
 ## UI-DD-test group editor and AI identity
 
-The native page begins at the rail width reported by the shell. Keep the group editor inside that rail with 8px side insets, wrap the nine colours in two rows, and dismiss the editor when the rail stows or its group scrolls out of view. Preserve Enter to save and Escape to cancel. On the default 30px tab, the page-side mark is 2×12px and follows the saved accent. Row fill and title weight retain selection in grayscale, and forced colors use the system Highlight.
+The native page begins at the rail width reported by the shell. Keep the group editor inside that rail with 8px side insets, wrap the nine colours in two rows, and keep it anchored when the list moves. Opening group options temporarily expands the rail without changing the saved preference. Preserve Enter to save and Escape to cancel. On the default 30px tab, the page-side mark is 2×12px and follows the saved accent. Row fill and title weight retain selection in grayscale, and forced colors use the system Highlight.
 
 The sidebar shows a white person outline on the current accent disk for the user and the approved Dexi face for the assistant. Reply previews use the same artwork. In AI Search, the header and answer use the face, including while the answer is being prepared. The full-body idle pose fits the existing 54px hero mark. The composer keeps its existing face. All artwork is static.
-
-## Current dev-T geometry and reading preference
-
-The `dev-T` browser keeps the original shell footprint on ordinary desktop windows, and gives rows priority over unused timer space. The default expanded rail is 204px on desktop; in a short narrow window it now contracts between 168 and 190px. Compact stays 48px. Expanded tab rows are at least 32px, with a separate 24px close target. Keep the neutral selected fill, resolved page-side active mark, and independent group seam. The 52px toolbar and 30px bookmarks bar remain. Never trade the site identity on a short window for a completely visible row of secondary actions: scroll overflow and reveal the **whole** keyboard-focused action instead. Keep timer transport keys visible, with the other settings behind the named disclosure.
-
-Do not remove New Tab's original clock, quote, font, logo, search, Starred destinations or ranked task pane in the name of minimalism. The Settings index is for navigation only, not a new preference hierarchy. On websites, size ordinary reading text only when the site permits it; print, form state, independent site zoom, hidden labels and explicit author styling take precedence over broad coverage. See [development validation](docs/UI_VALIDATION.md) for the evidence, unsupported documents and the limits of the native offscreen render.

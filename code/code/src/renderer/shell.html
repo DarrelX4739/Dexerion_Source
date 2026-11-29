@@ -4,16 +4,57 @@
 <meta charset="utf-8">
 <title>Dexerion</title>
 <link rel="stylesheet" href="shell.css">
-<link rel="stylesheet" href="../../assets/color-disclosure.css">
+<link rel="stylesheet" href="tab-rail.css">
+<link rel="stylesheet" href="sidebar-tools.css">
 <link rel="stylesheet" href="../../assets/ai-artifacts.css">
 </head>
 <body>
-<div id="tabstrip"><div id="tabs"><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
-<div id="rail-timer" aria-label="Focus timer">
-  <div class="timer-reading"><div class="timer-caption"><span>Focus timer</span><span class="rt-phase" id="rt-phase">Ready</span></div><div class="rt-time" id="rt-time">25:00</div></div>
+<div id="tabstrip" class="rail-collapsed" aria-label="Tab sidebar">
+  <div id="rail-head">
+    <span id="rail-label">Tabs</span>
+    <button type="button" id="rail-settings-btn" aria-label="Tab sidebar settings" title="Open Sidebar in Settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>
+    </button>
+    <button type="button" id="rail-pin" aria-label="Keep tab sidebar expanded" aria-pressed="false" title="Keep tab sidebar expanded">
+      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 5v14m4-9 2 2-2 2"/></svg>
+    </button>
+  </div>
+  <button id="workspace-btn" type="button" aria-label="Workspaces" aria-haspopup="dialog" title="Workspaces">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-9 0v10"/></svg>
+    <span id="workspace-name">Main</span>
+  </button>
+  <div id="tab-bulk" aria-label="Selected tab actions" hidden>
+    <span id="tab-bulk-status" role="status" aria-live="polite"></span>
+    <span id="tab-bulk-count" aria-hidden="true"><span></span><span></span></span>
+    <button id="tab-bulk-save" type="button" aria-label="Bookmark selected tabs" title="Bookmark selected tabs">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg>
+    </button>
+    <label id="tab-bulk-move" title="Move selected tabs">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6M4 6v12"/></svg>
+      <select id="tab-bulk-destination" aria-label="Move selected tabs"></select>
+    </label>
+    <button id="tab-bulk-confirm" type="button" aria-label="Confirm move" title="Confirm move" hidden>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+    </button>
+    <button id="tab-bulk-clear" type="button" aria-label="Clear tab selection" title="Clear selection (Esc)">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <div id="tabs"><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
+  <div id="sidebar-tool-inline" hidden></div>
+  <div id="sidebar-tool-dock" hidden>
+    <div id="sidebar-tool-icons" aria-label="Sidebar tools"></div>
+    <section id="sidebar-tool-popup" role="dialog" aria-labelledby="sidebar-tool-popup-title" hidden>
+      <header><strong id="sidebar-tool-popup-title"></strong><button type="button" id="sidebar-tool-close" aria-label="Close sidebar tool">×</button></header>
+      <div id="sidebar-tool-popup-body"></div>
+    </section>
+  </div>
+  <div id="sidebar-tool-stash" hidden>
+<div id="rail-timer" aria-label="Focus timer" hidden>
+  <div class="rt-phase" id="rt-phase">Ready</div>
+  <div class="rt-time" id="rt-time">25:00</div>
   <div class="rt-bar"><i id="rt-fill"></i></div>
-  <div class="rt-btns"><button id="rt-toggle" title="Start / pause" aria-label="Start / pause"><svg class="transport-play" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m8 5 10 7-10 7z"/></svg><svg class="transport-pause" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 5v14m8-14v14"/></svg></button><button id="rt-skip" title="Skip to next phase" aria-label="Skip to next phase"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m6 6 9 6-9 6zm12 0v12"/></svg></button><button id="rt-reset" title="Reset timer" aria-label="Reset timer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 10a7.2 7.2 0 1 1 1 7M4 5v6h6"/></svg></button></div>
-  <details class="timer-options"><summary aria-label="Timer settings">Settings</summary><div class="timer-fields">
+  <div class="rt-btns"><button id="rt-toggle" title="Start / pause" aria-label="Start focus timer">▶</button><button id="rt-skip" title="Skip to next phase" aria-label="Skip to next phase">⏭</button><button id="rt-reset" title="Reset timer" aria-label="Reset focus timer">↺</button></div>
   <div class="rt-grid">
     <label>Work<input id="rt-work" type="number" min="1" max="180" value="25"></label>
     <label>Break<input id="rt-break" type="number" min="1" max="60" value="5"></label>
@@ -21,26 +62,26 @@
   <label class="rt-row">Sound<select id="rt-sound"><option value="drizzlo">Drizzlo</option><option value="cuphaze">Cuphaze</option><option value="nodland">Nodland</option><option value="glidelo">Glidelo</option><option value="white">White noise</option><option value="rain">Rain</option><option value="brown">Deep hum</option><option value="pad">Ambient pad</option><option value="off">Silent</option></select></label>
   <label class="rt-row">Volume<input id="rt-vol" type="range" min="0" max="100" value="45"></label>
   <div class="rt-blockhead">Blocked during work</div>
-  <div class="rt-row"><input id="rt-site" aria-label="Site to block while working" placeholder="e.g. youtube.com" autocomplete="off" spellcheck="false"><button id="rt-site-add" title="Block site">＋</button></div>
+  <div class="rt-row"><input id="rt-site" aria-label="Website to block during focus" placeholder="e.g. youtube.com" autocomplete="off" spellcheck="false"><button id="rt-site-add" title="Block site" aria-label="Block site">＋</button></div>
   <div id="rt-sites"></div>
-  </div></details>
   <div id="rail-mini" aria-label="Focus timer (collapsed)">
     <button id="rm-start" title="Start the pomodoro timer" aria-label="Start the pomodoro timer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.5"/><path d="M12 9.5V13l2.5 1.5M9.5 2.5h5"/></svg></button>
     <div id="rm-run" hidden>
-      <div id="rm-time" role="timer" aria-label="25 minutes, 0 seconds remaining" title="Time remaining"><span id="rm-minutes" aria-hidden="true">25</span><span id="rm-seconds" aria-hidden="true">00</span></div>
-      <button id="rm-toggle" title="Start / pause" aria-label="Start / pause"><svg class="transport-play" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m8 5 10 7-10 7z"/></svg><svg class="transport-pause" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 5v14m8-14v14"/></svg></button>
-      <button id="rm-skip" title="Skip to next phase" aria-label="Skip to next phase"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m6 6 9 6-9 6zm12 0v12"/></svg></button>
-      <button id="rm-reset" title="Reset timer" aria-label="Reset timer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 10a7.2 7.2 0 1 1 1 7M4 5v6h6"/></svg></button>
+      <div id="rm-time" title="Time remaining">25:00</div>
+      <button id="rm-toggle" title="Start / pause">▶</button>
+      <button id="rm-skip" title="Skip to next phase">⏭</button>
+      <button id="rm-reset" title="Reset timer">↺</button>
       <button id="rm-sound" title="Sound on / off">♪</button>
     </div>
   </div>
 </div>
-<div id="rail-tasks" aria-label="Tasks">
+<div id="rail-tasks" aria-label="Tasks" hidden>
   <div id="tasks-mini">
     <button id="tm-open" title="Tasks" aria-label="Open tasks"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 5 1 1 2-2M3.5 11l1 1 2-2M3.5 17l1 1 2-2"/></svg><span id="tm-count" hidden></span></button>
   </div>
   <div id="tasks-body">
     <div class="tk-head"><span class="tk-title">Tasks</span><span id="tk-count"></span><button id="tk-add-toggle" title="Add task" aria-label="Add task">＋</button><button id="tk-expand" title="Show all tasks" aria-label="Show all tasks">⋯</button></div>
+    <div class="tk-err" id="tk-err" role="alert" hidden></div>
     <div id="tk-peek"></div>
     <div id="tasks-full" hidden>
       <form id="tk-form" autocomplete="off">
@@ -49,7 +90,6 @@
         <input id="tk-time" type="time" aria-label="Due time (optional)">
         <select id="tk-pri" aria-label="Priority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>
         <textarea id="tk-notes" placeholder="Description (optional)" maxlength="2000" rows="1" title="Enter adds the task · Shift+Enter for a new line" aria-label="Task description"></textarea>
-        <div class="tk-err" id="tk-err" hidden></div>
         <button id="tk-add" type="submit">Add task</button>
       </form>
       <div id="tk-list"></div>
@@ -57,27 +97,47 @@
     </div>
   </div>
 </div>
+  </div>
 </div>
 <div id="mid">
 <div id="toolbar">
-  <button data-nav="back" aria-label="Go back" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
-  <button data-nav="forward" aria-label="Go forward" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
-  <button data-nav="reload" aria-label="Reload page" aria-haspopup="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1.6 6"/><path d="M20 4v7h-7"/></svg></button>
-  <div class="location-field"><div id="lock" aria-label="Connection status" role="status" aria-live="polite"></div>
-  <div id="omni-wrap">
-    <input id="omnibox" spellcheck="false" autocomplete="off" placeholder="Search Dexerion or type a URL" aria-label="Search Dexerion or type a URL" class="dx-focus-ring">
+  <div id="toolbar-controls">
+    <button data-nav="back" aria-label="Go back" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button data-nav="forward" aria-label="Go forward" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button data-nav="reload" aria-label="Reload page" aria-haspopup="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1.6 6"/><path d="M20 4v7h-7"/></svg></button>
+    <div id="lock" aria-label="Connection status" role="status" aria-live="polite"></div>
+    <div id="omni-wrap">
+      <input id="omnibox" spellcheck="false" autocomplete="off" placeholder="Search Dexerion or type a URL" aria-label="Search Dexerion or type a URL" class="dx-focus-ring">
+      <div id="address-suggestions" class="suggestions-a11y" hidden></div>
+    </div>
+    <button id="bookmark-btn" title="Bookmark this page" aria-label="Bookmark this page" aria-pressed="false" class="dx-focus-ring"></button>
+    <div id="extbar"></div>
+    <button id="ai-btn" title="Dexerion AI sidebar" aria-label="Open Dexerion AI sidebar" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><img src="../../assets/dexi-face.png" width="24" height="18" alt="" draggable="false"></button>
+    <button id="account-btn" title="Dexerion account" aria-label="Dexerion account" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><span id="account-av">D</span></button>
+    <button id="split-exit" type="button" aria-label="Exit split view" class="dx-focus-ring" hidden>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M12 5v14"/></svg>
+      <span id="split-side"></span>
+    </button>
+    <button id="snip-btn" title="Screenshot / record (Ctrl+Shift+S)" aria-label="Screenshot or record screen" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8.1 20 18M20 6 8.2 15.9"/></svg></button>
   </div>
-  </div>
-  <button id="bookmark-btn" title="Bookmark this page" aria-label="Bookmark this page" aria-pressed="false" class="dx-focus-ring"></button>
-  <div id="extbar"></div>
-  <button id="ai-btn" title="Dexerion AI sidebar" aria-label="Open Dexerion AI sidebar" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><img src="../../assets/dexi-face.png" width="24" height="18" alt="" draggable="false"></button>
-  <button id="account-btn" title="Dexerion account" aria-label="Dexerion account" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><span id="account-av">D</span></button>
-  <button id="snip-btn" title="Screenshot / record (Ctrl+Shift+S)" aria-label="Screenshot or record screen" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8.1 20 18M20 6 8.2 15.9"/></svg></button>
   <button id="menu-btn" title="Menu" aria-label="Open menu" aria-haspopup="menu" aria-expanded="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button>
+  <div id="window-drag-handle" aria-hidden="true"></div>
 </div>
 <div id="loginbar" hidden><span id="loginbar-tx"></span><button id="loginbar-save">Save password</button><button id="loginbar-x" title="Dismiss"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<form id="loginchoice" aria-labelledby="loginchoice-label" hidden>
+  <label id="loginchoice-label" for="loginchoice-user"></label>
+  <select id="loginchoice-user" required><option value="">Choose a username</option></select>
+  <button id="loginchoice-fill" type="submit" disabled>Fill login</button>
+  <button id="loginchoice-x" type="button" aria-label="Dismiss saved logins" title="Dismiss saved logins">✕</button>
+</form>
 <div id="membar" hidden><span id="membar-tx"></span><button id="membar-allow">Allow</button><button id="membar-close">Close tab</button></div>
 <div id="bookmarkbar"></div>
+<section id="tab-failure" hidden aria-label="Page problem">
+  <span id="tab-failure-message" role="alert"></span>
+  <span id="tab-stall-message" role="status" hidden>Still waiting for this page to respond.</span>
+  <button type="button" id="tab-retry">Try again</button>
+  <button type="button" id="tab-stop-loading" hidden>Stop loading</button>
+</section>
 <aside id="ai-sidebar" aria-label="Dexerion AI" data-ai-layout="a" hidden>
   <div class="ai-resize" id="ai-resize" role="separator" aria-orientation="vertical" aria-label="Resize Dexerion AI" tabindex="0" title="Drag to resize · arrow keys"></div>
   <div class="ai-wash" aria-hidden="true"></div>
@@ -252,20 +312,20 @@
     </header>
     <div class="ai-report-menu" id="ai-report-menu" hidden role="menu" aria-label="Download format"></div>
     <div class="ai-report-tools" id="ai-report-tools">
-      <div class="report-tool"><label class="ai-label" for="ai-report-theme">Design</label>
+      <label class="ai-label" for="ai-report-theme">Design</label>
       <select class="ai-select" id="ai-report-theme">
         <option value="clean">Clean</option><option value="editorial">Editorial</option><option value="brief">Brief</option>
         <option value="modern">Modern</option><option value="magazine">Magazine</option><option value="academic">Academic</option><option value="notebook">Notebook</option>
-      </select></div>
-      <div class="report-tool"><span class="ai-label">Paper colour</span><details class="dx-palette report-palette"><summary aria-label="Paper colour"><span class="paper-sample ai-paper-dot" data-paper="paper" aria-hidden="true"></span><span class="paper-name">Paper</span></summary><span class="ai-report-swatches" id="ai-report-papers" role="group" aria-label="Paper colours"></span></details></div>
-      <div class="report-tool"><label class="ai-label" for="ai-report-pattern">Pattern</label>
+      </select>
+      <span class="ai-report-swatches" id="ai-report-papers" role="radiogroup" aria-label="Paper colour"></span>
+      <label class="ai-label" for="ai-report-pattern">Pattern</label>
       <select class="ai-select" id="ai-report-pattern">
         <option value="solid">Solid</option><option value="hatch">Hatched</option><option value="diagonal">Diagonal</option>
-      </select></div>
-      <div class="report-tool"><label class="ai-label" for="ai-report-font">Type</label>
+      </select>
+      <label class="ai-label" for="ai-report-font">Type</label>
       <select class="ai-select" id="ai-report-font">
         <option value="neutral">Neutral</option><option value="editorial">Editorial</option><option value="typewriter">Typewriter</option>
-      </select></div>
+      </select>
     </div>
     <div class="ai-panel-body ai-report-scroll">
       <button class="ai-report-comment" id="ai-report-comment" type="button" hidden>Comment</button>
@@ -430,7 +490,6 @@
   </div>
 </div>
 <div id="store-banner" hidden><span>Chrome Web Store extension detected.</span><button id="store-install">Install in Dexerion</button><button id="store-dismiss" title="Dismiss"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-<div id="scrim" hidden></div>
 <div id="inspector" hidden>
   <span class="ins-mark"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3"/><path d="m9.5 14.5 5-5M14 9.5h-3.2M14 9.5v3.2"/></svg></span>
   <span class="ins-title">Inspector</span>
@@ -438,31 +497,50 @@
   <button id="ins-dock" title="Dock to the right"></button>
   <button id="ins-close" title="Close inspector (F12)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
-<div id="dmenu" hidden>
-  <div class="mgroup">
-    <div class="mlabel">Account</div>
-    <button class="mitem" data-m="accounts"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span><span class="tx" id="dmenu-acc">Account</span><kbd>switch</kbd></button>
+<form id="page-find" role="search" aria-label="Find in page" hidden>
+  <input id="page-find-query" type="search" aria-label="Find in page" placeholder="Find in page" maxlength="500" autocomplete="off">
+  <span id="page-find-count" aria-live="polite"></span>
+  <button type="button" id="page-find-prev" aria-label="Previous match">↑</button>
+  <button type="submit" aria-label="Next match">↓</button>
+  <button type="button" id="page-find-close" aria-label="Close find">×</button>
+</form>
+<dialog id="workspace-dialog" aria-labelledby="workspace-title">
+  <header><h2 id="workspace-title">Workspaces</h2><button id="workspace-close" type="button" aria-label="Close workspaces">×</button></header>
+  <p>Group tabs in this window. Pinned tabs stay visible in every workspace.</p>
+  <div id="workspace-picker">
+    <div id="workspace-list" aria-label="Switch workspace"></div>
+    <form id="workspace-create">
+      <label for="workspace-input">New workspace</label>
+      <div><input id="workspace-input" type="text" autocomplete="off" maxlength="40" required><button type="submit">Create</button></div>
+    </form>
   </div>
-  <div class="mgroup">
-    <div class="mlabel">Tabs &amp; windows</div>
-    <button class="mitem" data-m="new-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="tx">New tab</span><kbd>Ctrl T</kbd></button>
-    <button class="mitem" data-m="new-window"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="5" width="12" height="14" rx="2"/><path d="M9 3h10a2 2 0 0 1 2 2v10"/></svg></span><span class="tx">New window</span><kbd>Ctrl N</kbd></button>
-    <button class="mitem" data-m="reopen-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1.6 6"/><path d="M4 4v6h6"/></svg></span><span class="tx">Reopen closed tab</span><kbd>Ctrl ⇧ T</kbd></button>
-  </div>
-  <div class="mgroup">
-    <div class="mlabel">Library</div>
-    <button class="mitem" data-m="bookmarks"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8z"/></svg></span><span class="tx">Bookmarks</span></button>
-    <button class="mitem" data-m="history"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.4l3 1.8"/></svg></span><span class="tx">History</span></button>
-    <button class="mitem" data-m="downloads"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10M8 10.5l4 4 4-4"/><path d="M5 19h14"/></svg></span><span class="tx">Downloads</span></button>
-    <button class="mitem" data-m="extensions"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M10 4.5a2 2 0 1 1 4 0V6h2.5a2 2 0 1 1 0 4H16v3.5a2 2 0 1 1-4 0V13H9.5a2 2 0 1 1 0-4H10z"/></svg></span><span class="tx">Extensions</span></button>
-    <button class="mitem" data-m="settings"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M21 12h-2.2M5.2 12H3M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6M18.4 18.4l-1.6-1.6M7.2 7.2 5.6 5.6"/></svg></span><span class="tx">Settings</span></button>
-  </div>
-  <div class="mfoot"><span class="mdot"></span><span id="menu-release">Dexerion</span><span data-m="about" class="about-link">About</span></div>
-</div>
+  <form id="workspace-edit" hidden>
+    <label for="workspace-edit-name">Workspace name</label>
+    <div><input id="workspace-edit-name" type="text" autocomplete="off" maxlength="40" required><button type="submit">Save name</button></div>
+    <footer><button type="button" id="workspace-edit-back">Back</button><button type="button" id="workspace-remove-open">Remove workspace…</button></footer>
+  </form>
+  <section id="workspace-remove" hidden aria-label="Confirm workspace removal">
+    <p id="workspace-remove-note" tabindex="-1"></p>
+    <footer><button type="button" id="workspace-remove-cancel">Keep workspace</button><button type="button" id="workspace-remove-confirm">Remove workspace</button></footer>
+  </section>
+  <p id="workspace-error" role="status" hidden></p>
+</dialog>
+<dialog id="command-dialog" aria-labelledby="command-label">
+  <label id="command-label" for="command-query">Command palette</label>
+  <input id="command-query" type="search" role="combobox" aria-autocomplete="list" aria-controls="command-results" aria-expanded="false" autocomplete="off" placeholder="Search commands or open tabs">
+  <div id="command-results" role="listbox" aria-labelledby="command-label"></div>
+  <small>↑ ↓ Select · Enter Open · Esc Close</small>
+</dialog>
+<div id="browser-command-status" role="status" hidden></div>
+
 </div>
 <script src="lofi-player.js"></script>
 <script src="lofi-songs.js"></script>
-<script src="../../assets/color-disclosure.js"></script>
+<script src="tab-rail.js"></script>
+<script src="sidebar-tools.js"></script>
+<script src="../../assets/search-suggestions.js"></script>
+<script src="options-menu-content.js"></script>
+<script src="command-search.js"></script>
 <script src="shell.js"></script>
 <script src="../../assets/ai-markdown.js"></script>
 <script src="../../assets/ai-artifacts.js"></script>

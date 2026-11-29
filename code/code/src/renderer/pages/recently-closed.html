@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Recently Closed — Dexerion</title>
+<link rel="stylesheet" href="dexerion://assets/page-theme.css">
+<style>
+.recent-page { padding:clamp(16px,5vh,36px) clamp(16px,4vw,32px) 32px; }
+.recent-page .dx-head { margin-bottom:20px; }
+.recent-page .dx-head p { color:var(--pfg-2); }
+.recent-page .dx-search { margin-bottom:12px; }
+.recent-page .dx-search input { padding-inline-end:42px; }
+.recent-page .dx-search input::-webkit-search-cancel-button { display:none; }
+.recent-clear { position:absolute; inset-inline-end:3px; top:50%; transform:translateY(-50%); display:grid; place-items:center;
+  width:32px; height:32px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--pfg-2); cursor:pointer; }
+.recent-clear[hidden] { display:none; }
+.recent-clear:hover { color:var(--pfg); background:var(--phover); }
+.recent-clear svg { position:static; pointer-events:none; color:inherit; transform:none; }
+.recent-page .dx-search input::placeholder { color:var(--pfg-2); }
+.recent-page .dx-search input:focus-visible { box-shadow:none; }
+.recent-page .dx-list { margin:0; padding:0; list-style:none; border-radius:8px; box-shadow:none; }
+.recent-page .dx-item {
+  display:grid; grid-template-columns:minmax(0,1fr) max-content;
+  align-items:center; gap:8px 16px;
+}
+.recent-entry { display:grid; min-width:0; gap:3px; }
+.recent-title, .recent-url {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  overflow:hidden; overflow-wrap:anywhere;
+}
+.recent-title { color:var(--pfg); font-weight:650; }
+.recent-url { color:var(--pfg-2); font-size:.93em; overflow-wrap:anywhere; }
+.recent-date { color:var(--pfg-2); font-size:.9em; }
+.recent-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.recent-actions .btn { min-height:32px; }
+.recent-actions [aria-disabled="true"] { cursor:wait; }
+.recent-page :focus-visible { outline:2px solid var(--pfg); outline-offset:2px; }
+.recent-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; margin-bottom:9px; }
+.recent-toolbar[hidden], #reopen-latest[hidden] { display:none; }
+.recent-toolbar .btn { min-height:30px; }
+.recent-kbd { color:var(--pfg-2); font-size:.88em; margin:0 0 12px; }
+.recent-group + .recent-group { margin-top:18px; }
+.recent-group h2 { font-size:13px; color:var(--pfg-2); margin:0 0 6px; }
+.recent-count, .recent-message { color:var(--pfg-2); font-size:.93em; margin:0 0 10px; }
+.recent-count, .recent-count:empty, .recent-message:empty { margin:0; }
+.recent-message[data-error="true"] { color:var(--pfg); }
+.recent-page .dx-empty { border:1px solid var(--pborder); border-radius:8px; padding:24px 18px; }
+@media (max-width:590px) {
+  .recent-page .dx-item { grid-template-columns:minmax(0,1fr); padding:10px 12px; }
+  .recent-actions { justify-self:start; }
+}
+@media (forced-colors:active) {
+  .recent-page :focus-visible { outline-color:Highlight; }
+  .recent-page .dx-search input::placeholder { color:GrayText; }
+}
+</style>
+</head>
+<body>
+<main class="dx-page recent-page">
+  <header class="dx-head">
+    <div class="eyebrow">Library</div>
+    <h1>Recently Closed</h1>
+    <p>Reopen a web tab closed in this profile. Removing an entry leaves browsing history intact.</p>
+  </header>
+  <div class="dx-search">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" aria-label="Search closed tabs" placeholder="Search closed tabs" maxlength="192" autocomplete="off">
+    <button class="recent-clear" id="clear-search" type="button" aria-label="Clear closed-tab search" hidden>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <p class="recent-message" id="message" role="status" aria-atomic="true"></p>
+  <div class="recent-toolbar" id="recent-toolbar">
+    <p class="recent-count" id="count" role="status" aria-atomic="true">Loading closed tabs…</p>
+    <button class="btn ghost" id="reopen-latest" type="button" hidden>Reopen latest web tab</button>
+  </div>
+  <p class="recent-kbd" id="legacy-hint" hidden><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>T</kbd> reopens the last closed tab from any page.</p>
+  <div id="error"></div>
+  <div class="dx-empty" id="empty" hidden><b>No recently closed tabs</b><span>Web tabs you close will appear here.</span></div>
+  <div class="dx-empty" id="nomatch" hidden><b>No matching closed tabs</b><span>Try another page title or address.</span></div>
+  <div id="list" aria-label="Recently closed web tabs" hidden></div>
+</main>
+<script src="dexerion://assets/page-theme.js"></script>
+<script>
+'use strict';
+
+const input=document.getElementById('q');
+const clearSearch=document.getElementById('clear-search');
+const message=document.getElementById('message');
+const count=document.getElementById('count');
+const error=document.getElementById('error');
+const empty=document.getElementById('empty');
+const nomatch=document.getElementById('nomatch');
+const list=document.getElementById('list');
+const latest=document.getElementById('reopen-latest');
+const legacyHint=document.getElementById('legacy-hint');
+const dateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'medium'});
+const dayFormat=new Intl.DateTimeFormat(undefined,{dateStyle:'full'});
+const timeFormat=new Intl.DateTimeFormat(undefined,{timeStyle:'medium'});
+let entries=null;
+let visible=[];
+let pending=false;
+let loadVersion=0;
+
+function announce(text,isError=false){
+  message.textContent=text;
+  message.dataset.error=String(isError);
+}
+
+function trustedRows(value){
+  if(!Array.isArray(value))throw new TypeError('Closed tabs could not be read.');
+  const valid=value.filter(row=>row&&typeof row.id==='string'&&typeof row.title==='string'&&
+    typeof row.url==='string'&&/^https?:\/\//i.test(row.url));
+  const sizes=new Map();
+  for(const row of valid)sizes.set(row.id,(sizes.get(row.id)||0)+1);
+  return valid.filter(row=>sizes.get(row.id)===1);
+}
+
+function closureDate(ms){
+  if(!Number.isSafeInteger(ms)||ms<=0)return 'Closure date unavailable';
+  const date=new Date(ms);
+  return Number.isNaN(date.getTime())?'Closure date unavailable':dateFormat.format(date);
+}
+
+function entryCopy(row,tallies,ordinals){
+  const title=row.title.trim()||row.url;
+  const time=closureDate(row.closedAt);
+  const key=JSON.stringify([title,row.url,time]);
+  const nth=(ordinals.get(key)||0)+1;
+  ordinals.set(key,nth);
+  return {title,time,key,duplicate:tallies.get(key)>1?'Entry '+nth+' of '+tallies.get(key):''};
+}
+
+function buildRow(row,copy){
+  const item=document.createElement('li');item.className='dx-item';item.dataset.entryId=row.id;
+  const content=document.createElement('div');content.className='recent-entry';
+  const title=document.createElement('bdi');title.className='recent-title';title.textContent=copy.title;title.title=copy.title;
+  const url=document.createElement('bdi');url.className='recent-url';url.textContent=row.url;url.title=row.url;
+  const date=document.createElement('time');date.className='recent-date';
+  const clockTime=copy.time==='Closure date unavailable'?'':timeFormat.format(row.closedAt);
+  date.textContent=(clockTime||copy.time)+(copy.duplicate?' · '+copy.duplicate:'');
+  date.hidden=!clockTime&&!copy.duplicate;
+  if(clockTime){date.dateTime=new Date(row.closedAt).toISOString();date.title=copy.time;}
+  content.append(title,url,date);
+  const actions=document.createElement('div');actions.className='recent-actions';
+  for(const [action,label] of [['restore','Reopen'],['remove','Remove']]){
+    const button=document.createElement('button');button.type='button';
+    button.className='btn'+(action==='remove'?' ghost':'');
+    button.dataset.action=action;
+    button.textContent=label;
+    button.setAttribute('aria-label',label+' '+copy.title+' · '+row.url+' · '+copy.time+
+      (copy.duplicate?' · '+copy.duplicate:''));
+    if(pending)button.setAttribute('aria-disabled','true');
+    button.addEventListener('click',()=>mutate(action,row.id,button));
+    actions.appendChild(button);
+  }
+  item.append(content,actions);
+  return item;
+}
+
+function makeDay(date,i){
+  const panel=document.createElement('section');
+  panel.className='recent-group';
+  const heading=document.createElement('h2');
+  heading.id='closed-day-'+i;
+  heading.textContent=date;
+  panel.setAttribute('aria-labelledby',heading.id);
+  const group=document.createElement('ul');
+  group.className='dx-list';
+  group.setAttribute('role','list');
+  panel.append(heading,group);
+  return {panel,group};
+}
+
+function render(){
+  clearSearch.hidden=!input.value;
+  if(!entries)return;
+  const terms=input.value.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  const tallies=new Map(),ordinals=new Map();
+  for(const row of entries){
+    const key=JSON.stringify([row.title.trim()||row.url,row.url,closureDate(row.closedAt)]);
+    tallies.set(key,(tallies.get(key)||0)+1);
+  }
+  const fragment=document.createDocumentFragment();
+  visible=[];
+  let currentDay='', currentGroup=null;
+  for(const row of entries){
+    const copy=entryCopy(row,tallies,ordinals);
+    const haystack=(copy.title+' '+row.url).toLocaleLowerCase();
+    if(!terms.every(term=>haystack.includes(term)))continue;
+    const date=copy.time==='Closure date unavailable'?'Date not recorded':dayFormat.format(row.closedAt);
+    // Stack order is authoritative. Date headings partition consecutive rows;
+    // they never reorder entries across a clock change or imported history.
+    if(date!==currentDay){
+      currentDay=date;
+      const {panel,group}=makeDay(date,visible.length);
+      currentGroup=group;
+      fragment.appendChild(panel);
+    }
+    currentGroup.appendChild(buildRow(row,copy));
+    visible.push(row.id);
+  }
+  list.replaceChildren(fragment);
+  list.hidden=!visible.length;
+  empty.hidden=Boolean(entries.length);
+  nomatch.hidden=!entries.length||Boolean(visible.length);
+  latest.hidden=Boolean(terms.length)||!visible.length;
+  legacyHint.hidden=Boolean(terms.length)||!entries.length;
+  if(pending)latest.setAttribute('aria-disabled','true');
+  else latest.removeAttribute('aria-disabled');
+  document.getElementById('recent-toolbar').hidden=!entries.length;
+  count.textContent=!entries.length?'':terms.length
+    ? visible.length+' of '+entries.length+' closed '+(entries.length===1?'tab':'tabs')
+    : entries.length+' closed '+(entries.length===1?'tab':'tabs');
+}
+
+async function load(){
+  const current=++loadVersion;
+  try{
+    const rows=trustedRows(await window.dexerion.invoke('dex:recently-closed-list'));
+    if(current!==loadVersion)return false;
+    entries=rows;
+    error.replaceChildren();
+    render();
+    return true;
+  }catch{
+    if(current!==loadVersion)return false;
+    if(!entries)count.textContent='';
+    window.DexPage.fail('The closed-tab list is unavailable. No browsing history was changed.',load,error);
+    return false;
+  }
+}
+
+function lockRows(locked){
+  if(locked)latest.setAttribute('aria-disabled','true');
+  else latest.removeAttribute('aria-disabled');
+  for(const button of list.querySelectorAll('button')){
+    if(locked)button.setAttribute('aria-disabled','true');
+    else button.removeAttribute('aria-disabled');
+  }
+}
+
+async function mutate(action,id,button){
+  if(pending||!visible.includes(id))return;
+  const from=visible.indexOf(id);
+  pending=true;
+  lockRows(true);
+  try{
+    const result=await window.dexerion.invoke('dex:recently-closed-'+action,id);
+    if(!result?.ok){
+      if(result?.reason==='stale'){
+        announce('That closed tab is no longer available.',true);
+        const restoreFocus=document.activeElement===button;
+        // A confirmed stale id must disappear even if refresh is unavailable.
+        // Do not remove a same-address entry or loosen exact identity checks.
+        entries=entries.filter(row=>row.id!==id);
+        render();
+        if(restoreFocus&&document.activeElement===document.body)input.focus();
+        await load();
+      }else{
+        announce(action==='restore'?'The tab could not be reopened.':'The entry could not be removed.',true);
+      }
+      return;
+    }
+    // Update by the exact opaque id, not by moving index or duplicate URL.
+    const restoreFocus=document.activeElement===button;
+    entries=entries.filter(row=>row.id!==id);
+    render();
+    announce(action==='restore'?'Tab reopened.':'Removed from Recently Closed.');
+    if(restoreFocus){
+      const rows=list.querySelectorAll('[data-entry-id]');
+      const next=rows[Math.min(from,rows.length-1)]?.querySelector('[data-action="'+action+'"]');
+      (button===latest&&!latest.hidden ? latest : next||input).focus();
+    }
+  }catch{
+    announce(action==='restore'?'The tab could not be reopened.':'The entry could not be removed.',true);
+  }finally{
+    pending=false;
+    lockRows(false);
+  }
+}
+
+function resetSearch(){
+  input.value='';
+  render();
+  input.focus();
+}
+latest.addEventListener('click',()=>{if(!latest.hidden&&visible.length)mutate('restore',visible[0],latest);});
+input.addEventListener('input',render);
+clearSearch.addEventListener('click',resetSearch);
+input.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&input.value&&!event.isComposing&&event.keyCode!==229){
+    event.preventDefault();
+    event.stopPropagation();
+    resetSearch();
+  }
+});
+load();
+</script>
+</body>
+</html>

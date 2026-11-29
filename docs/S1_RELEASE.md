@@ -25,11 +25,23 @@ application identifiers, installer locations, or default-browser registration.
   official installer into the same location. The automatic updater will not
   downgrade the browser. See the [updater runbook](AUTO_UPDATE.md).
 
-## Stable Windows signing gate (release operators)
+## Stable Windows update policies (release operators)
 
-The public S1 release requires **two different signatures**. The Ed25519
-update key authenticates the update manifest; it does not authenticate a
-Windows publisher. Before authorising a public release:
+Every supported automatic update requires the Dexerion Ed25519 signature and
+the exact signed installer bytes. A Windows publisher certificate is a separate
+choice, not a prerequisite for that cryptographic update check.
+
+**GitHub installer without a Windows certificate.** Follow the
+[updater runbook](AUTO_UPDATE.md) for the protected `dexerion-manifest`
+policy. This admits only measured Windows build receipts for the exact reviewed
+source, tooling, dependency lock, and installer bytes. It does not claim a
+verified Windows publisher; SmartScreen may warn and managed PCs may block the
+installer. Legacy installs still require manual first enrollment. Do not change
+policy, expose the release key, or publish to test this route.
+
+**Default: pinned Windows publisher.** Leave the release policy unset or set
+it to `authenticode` to require **both** the Ed25519 manifest and trusted
+Windows signatures. For this route:
 
 1. Provision an approved, publicly trusted Windows code-signing provider and
    timestamp service. Integrate it with the protected release build. The

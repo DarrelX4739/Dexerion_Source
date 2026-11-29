@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "${GITHUB_ACTIONS:-}" == true && ( "${GITHUB_REF:-}" == refs/heads/mock || "${GITHUB_REF:-}" == refs/heads/S1 ) && -n "${DISPLAY:-}" ]]
+[[ "${GITHUB_ACTIONS:-}" == true && ( "${GITHUB_REF:-}" == refs/heads/mock || "${GITHUB_REF:-}" == refs/heads/S1 || "${GITHUB_REF:-}" == refs/heads/s1-github-update-rehearsal ) && -n "${DISPLAY:-}" ]]
 root=$(realpath "$1")
 [[ "$root" == "$RUNNER_TEMP/"* ]]
 dir=$(cd -- "$(dirname -- "$0")" && pwd)

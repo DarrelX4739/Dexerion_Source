@@ -170,6 +170,28 @@ const SKILLS = [
 
   // ----- Tier 2: mutations, acting, spending --------------------------------
   {
+    id: 'control_pomodoro', name: 'Use Dexerion Focus Timer', tier: 2, availability: 'ready', executor: 'pomodoro',
+    description: 'Control the built-in Pomodoro focus timer. Start with optional work and break minutes, sound, volume percent and comma-separated blocked domains; start applies temporary settings and preserves saved defaults. Configure changes only the specified saved controls. Use block or unblock to add or remove specific sites from saved settings. Status, pause, resume, skip and reset take no other fields. For common sites resolve the name to its domain (YouTube = youtube.com, Facebook = facebook.com).',
+    params: {
+      action: { type:'string', enum:['status','start','pause','resume','skip','reset','configure','block','unblock'], required:true },
+      phase: { type:'string', enum:['work','break'] },
+      workMin: { type:'number' }, breakMin: { type:'number' }, volume: { type:'number' },
+      sound: { type:'string', enum:require('./pomodoro').SOUNDS },
+      sites: { type:'string', max:500 },
+    },
+  },
+  {
+    id: 'manage_tasks', name: 'Use Dexerion Tasks', tier: 2, availability: 'ready', executor: 'tasks',
+    description: 'Use the built-in Tasks list in the current Dexerion account: list open tasks, add one task, complete one task, or reopen one task. For add, supply the exact title and date (YYYY-MM-DD in the person\'s local calendar, including relative dates like tomorrow); optional time (HH:MM, 24-hour) and priority (low, medium, high). For complete/reopen, supply the exact title. Requires one in-sidebar approval, never a different app or typed command.',
+    params: {
+      action: { type: 'string', enum: ['list', 'add', 'complete', 'reopen'], required: true },
+      title: { type: 'string', max: 200 },
+      date: { type: 'string', max: 10 },
+      time: { type: 'string', max: 5 },
+      priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+    },
+  },
+  {
     id: 'translate_page', name: 'Translate the page', tier: 2, availability: 'ready', executor: 'translate',
     description: 'Translate the current page in place (restorable).',
     params: { language: { type: 'string', max: 40, required: true } },
@@ -258,8 +280,8 @@ function readySkills() {
 }
 
 // One compact line per ready skill: `- id (T1) description {required, optional?}`
-function catalogueText() {
-  return readySkills().map((skill) => {
+function catalogueText(exclude = []) {
+  return readySkills().filter(skill => !exclude.includes(skill.id)).map((skill) => {
     const keys = Object.keys(skill.params || {});
     let hint = '';
     if (keys.length) {
@@ -270,8 +292,8 @@ function catalogueText() {
 }
 
 // The full prompt block: rules, then the catalogue.
-function skillPrompt() {
-  return 'Available skills:\n' + SKILL_RULES + '\n' + catalogueText();
+function skillPrompt(exclude) {
+  return 'Available skills:\n' + SKILL_RULES + '\n' + catalogueText(exclude);
 }
 
 // OpenAI-style tool definitions for models that support native tool calls.

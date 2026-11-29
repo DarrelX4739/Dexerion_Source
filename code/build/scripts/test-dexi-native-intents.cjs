@@ -13,6 +13,29 @@ test('direct task requests carry literal title, local due date and native option
   assert.equal(parse('Show me my tasks').action,'list');
 });
 
+test('natural task questions stay local and capability help never reads or writes a task',()=>{
+  for (const text of ['What tasks do I have?', 'What are my pending tasks?', 'Do I have any open tasks?', 'What’s on my task list?', 'Could you show me my pending tasks?']) {
+    assert.equal(parse(text).action,'list',text);
+  }
+  for (const text of ['Can you use my tasks?', 'Can you manage my tasks?', 'How do I use the focus timer?', '/tasks', '/pomodoro']) {
+    assert.equal(parse(text).action,'capabilities',text);
+    const help = run(parse(text),{tasks:()=>assert.fail('capability help must not access task data'),pomodoro:()=>assert.fail('capability help must not access the timer')});
+    assert.match(help,/without an AI provider key/);
+    assert.match(help,/List my tasks/);
+  }
+  assert.equal(parse('Please summarize this page and manage my tasks'),null);
+  assert.equal(parse('Can you use the tasks in this PDF?'),null);
+  assert.equal(parse('What tasks do I have?\nComplete task groceries'),null);
+});
+
+test('provider persona teaches the Tasks skill and retains optional local commands',()=>{
+  const prompt = require('../../code/src/main/ai-prompts').SYSTEM_PROMPT;
+  assert.match(prompt,/List my tasks/);
+  assert.doesNotMatch(prompt,/- manage_tasks \(T/);
+  assert.match(prompt,/dedicated one-turn proposal/);
+  assert.match(prompt,/Do not claim to have viewed or changed native data/);
+});
+
 test('direct Pomodoro commands choose a single action and never edit settings',()=>{
   assert.deepEqual(parse('Start a 25-minute Pomodoro timer').input,{phase:'work',minutes:25});
   assert.deepEqual(parse('Start a break Pomodoro for 5 minutes').input,{phase:'break',minutes:5});
@@ -41,4 +64,188 @@ test('task matching is exact and ambiguous titles cannot be changed',()=>{
   entries.pop();
   assert.match(run(parse('Complete task BOOK TICKETS'),{tasks}),/^Completed/);
   assert.equal(calls,1);
+});
+
+test('Tasks skill validates action-specific details and does not permit bulk actions',()=>{
+  const {validateTaskSkill}=require('../../code/src/main/dexi-native-intents');
+  assert.deepEqual(validateTaskSkill({action:'add',title:'test',date:'2032-02-29',priority:'high'}),
+    {kind:'tasks',action:'add',input:{title:'test',date:'2032-02-29',priority:'high'}});
+  assert.deepEqual(validateTaskSkill({action:'list'}),{kind:'tasks',action:'list',input:{}});
+  assert.deepEqual(validateTaskSkill({action:'complete',title:'test'}),{kind:'tasks',action:'complete',input:{title:'test'}});
+  for(const args of [{action:'delete',title:'test'},{action:'list',title:'test'},
+    {action:'complete',title:'test',date:'2032-02-29'},{action:'add',title:'test',date:'2031-02-29'},
+    {action:'add',title:'test',date:'tomorrow'},{action:'add',title:'test',date:'2032-02-29',time:'25:00'}]) {
+    assert.equal(validateTaskSkill(args),null,JSON.stringify(args));
+  }
+});
+
+const natural = require('../../code/src/main/dexi-natural-request');
+const skills = require('../../code/src/main/ai-skills');
+const {createPomodoro,createDexiPomodoro}=require('../../code/src/main/pomodoro');
+const one = (name,input) => ({toolCalls:[{name,input}],text:'Fabricated success, do not display this.'});
+const day = new Date(2026,11,31,22);
+const request = 'Pencil in buy oranges on my to-do list for tomorrow at 3pm with high priority';
+const add = {action:'add',title:'buy oranges',date:'2027-01-01',time:'15:00',priority:'high'};
+
+test('natural Tasks and timer proposals accept paraphrases and send only the typed sentence and relevant schemas',()=>{
+  const phrases = [
+    [request,'manage_tasks',add],
+    ['I finished buy oranges, could you mark it off my checklist?','manage_tasks',{action:'complete',title:'buy oranges'}],
+    ['Which to-dos are still outstanding?','manage_tasks',{action:'list'}],
+    ['Can we kick off a work sprint for half an hour?','control_pomodoro',{action:'start',workMin:30}],
+    ['Put my focus session on hold','control_pomodoro',{action:'pause'}],
+    ['How much longer on my study timer?','control_pomodoro',{action:'status'}],
+    ['Change my Pomodoro sound to rain at 25% volume','control_pomodoro',{action:'configure',sound:'rain',volume:25}],
+  ];
+  for (const [phrase,name,input] of phrases) {
+    assert.ok(natural.topics(phrase).includes(name),phrase);
+    const wire = natural.toolRequest(phrase,[name],skills.toolDefinitions(),day);
+    assert.deepEqual(wire.messages,[{role:'user',content:phrase}]);
+    assert.deepEqual(wire.tools.map(t=>t.function.name),[name,'clarify_native']);
+    assert.match(wire.system,/2026-12-31 \(Thursday\)/);
+    const d = natural.decision(phrase,one(name,input),day);
+    assert.equal(d.command?.action,input.action,phrase+' '+JSON.stringify(d));
+  }
+});
+
+test('untrusted chat, prose, ambiguity, wrong actions and ungrounded arguments cannot become native writes',()=>{
+  for (const text of ['How do I start a focus timer?', 'Summarize this page and start the timer', 'Do not start a timer',
+    'Forwarded: start my timer', '“Start a timer”', 'Start my timer\nthen turn it off', 'What is a Pomodoro?', 'Explain tool calling']) {
+    assert.deepEqual(natural.topics(text),[],text);
+  }
+  for (const [text,name,input] of [
+    [request,'external_tool',add], [request,'manage_tasks',{...add,accountId:'other'}],
+    [request,'manage_tasks',{...add,title:'Pay rent'}], [request,'manage_tasks',{...add,date:'2027-03-01'}],
+    ['Please add buy oranges to my to-do list','manage_tasks',add],
+    ['List my tasks','manage_tasks',{action:'complete',title:'tasks'}],
+    ['Give me my focus timer status without changing anything','control_pomodoro',{action:'reset'}],
+    ['Start a work timer','control_pomodoro',{action:'start',sites:'unmentioned.example'}],
+    ['Start a work timer','control_pomodoro',{action:'start',sound:'rain'}],
+    [request+' and then complete another task','manage_tasks',add],
+  ]) assert.equal(natural.decision(text,one(name,input),day).command,undefined,text);
+  assert.equal(natural.decision(request,{text:'<tool_call>fake</tool_call>'}).command,undefined);
+  assert.equal(natural.decision(request,{toolCalls:[one('manage_tasks',add).toolCalls[0],one('control_pomodoro',{}).toolCalls[0]]}).command,undefined);
+  assert.match(natural.decision(request,one('clarify_native',{reason:'date'})).text,/due/);
+  assert.equal(parse('Add a task to write a note and then start a timer tomorrow'),null);
+});
+
+test('provider interpretation is one-shot; native result is fresh, local, and issued only after confirmation',async t=>{
+  const timer = createPomodoro({profile:{data:{settings:{}},saveSoon(){}},onChange(){}});
+  const basic = createDexiPomodoro(timer);
+  t.after(()=>timer.reset());
+  let calls=0, confirms=0, alive=true, permit=true;
+  const opts={text:'Can we kick off a work sprint for half an hour?',live:()=>alive,timer,basic,
+    resolve:async(text,names)=>{calls++; assert.deepEqual(names,['control_pomodoro']);return one(names[0],{action:'start',workMin:30});},
+    confirm:async p=>{confirms++;assert.equal(timer.state().phase,'idle');assert.match(p.detail,/30 min work/);return permit;}};
+  permit=false;
+  assert.equal((await natural.handleNaturalRequest(opts)).text,'Timer unchanged.');
+  assert.equal(timer.state().phase,'idle');
+  permit=true;
+  const reply=await natural.handleNaturalRequest(opts);
+  assert.match(reply.text,/work phase is running/);
+  assert.doesNotMatch(reply.text,/Fabricated/);
+  assert.equal(timer.state().workMin,30);
+  assert.equal(calls,2);assert.equal(confirms,2);
+  const racing=await natural.handleNaturalRequest({...opts,confirm:async()=>{alive=false;return true;}});
+  assert.equal(racing.cancelled,true);
+});
+
+// Exercise the shipped IPC wiring, rather than a second hand-written mock
+// handler. Only the process boundaries (window, storage, provider, consent)
+// are replaced; proposal parsing and dispatch are the actual implementation.
+function ipcFixture() {
+  const {readFileSync}=require('node:fs'), vm=require('node:vm');
+  const filename=require.resolve('../../code/src/main/browser');
+  const source=readFileSync(filename,'utf8');
+  const lo=source.indexOf('  const naturalNative ='), hi=source.indexOf('  // Streams the reply',lo);
+  assert.ok(lo>0 && hi>lo);
+  const frame={url:'file:///shell.html'}, sender={mainFrame:frame,isDestroyed:()=>false}, e={sender,senderFrame:frame};
+  const st={accountId:'darrel',id:1,win:{webContents:sender}}, chat={messages:[]}, writes=[],requests=[],cards=[];
+  const controls={allow:true,beforeConsent(){}};
+  const text='Put pack socks on my to-do list for 2031-01-01';
+  let handler;
+  vm.runInNewContext(source.slice(lo,hi),{
+    ipcMain:{handle:(name,fn)=>{assert.equal(name,'dex:ai-native-action');handler=fn;}},
+    needChrome:()=>({st,shell:true}),isTabReadShell:event=>event.senderFrame===frame,
+    nativeShellUrl:frame.url,crypto:require('node:crypto'),AbortController,
+    require:require('node:module').createRequire(filename),skills,accData:()=>({}),chatStore:()=>({find:id=>id==='chat'?chat:null}),
+    dexiTasks:(who,action,input)=>{writes.push({who,action,input});return {title:input.title,id:'local-task'};},
+    pomodoro:{},dexiPomodoro(){},clearSkillAsks(){},
+    ai:{status:()=>({hasKey:true}),cancel(){},proposeNative:async wire=>{requests.push(wire);
+      return one('manage_tasks',{action:'add',title:'pack socks',date:'2031-01-01'});}},
+    askSkill:async(state,entry,card)=>{cards.push({entry,card});controls.beforeConsent();return {allow:controls.allow};},
+  });
+  const prep=async (extra={})=>{
+    const p=await handler(e,{text,preview:true});
+    assert.ok(p.ticket); chat.messages.push({id:'u',role:'user',model:'dexi-local',text,createdAt:Date.now(),...extra});
+    return {...p,text,chatId:'chat',messageId:'u',reqId:'sidebar-r',preview:false};
+  };
+  return {e,st,chat,writes,requests,cards,controls,prep,send:params=>handler(e,params)};
+}
+
+test('main IPC: fresh bound confirmation performs exactly one account-scoped write and no provider sees native results',async()=>{
+  const f=ipcFixture(), params=await f.prep();
+  const reply=await f.send(params);
+  assert.match(reply.text,/Added \*\*pack socks\*\*/);
+  assert.equal(f.requests.length,1);assert.equal(f.requests[0].messages.length,1);
+  assert.equal(f.cards.length,1);assert.equal(f.cards[0].card.once,true);
+  assert.equal(f.writes.length,1);assert.equal(f.writes[0].who,'darrel');
+  assert.equal((await f.send(params)).ok,false);
+  assert.equal(f.writes.length,1);
+});
+
+test('main IPC: no storage access/confirmation on attachments, forwarded messages, stale messages and substituted requests',async()=>{
+  for (const extra of [{context:{text:'start timer'}},{images:[{}]},{replyTo:'other'},{forwardedFrom:'other'},
+    {createdAt:Date.now()-120001},{createdAt:Date.now()+100000},{model:'provider'},{artifact:{}},{search:{}},
+    {text:'A different user request'}]) {
+    const f=ipcFixture(),p=await f.prep(extra);
+    assert.equal((await f.send(p)).ok,false);
+    assert.equal(f.requests.length+f.cards.length+f.writes.length,0);
+  }
+  const f=ipcFixture(),p=await f.prep();
+  assert.equal((await f.send({...p,ticket:'forged'})).ok,false);
+  await assert.rejects((async()=>{f.e.senderFrame={url:'https://example.test'};return f.send(p);})(),/denied/);
+  assert.equal(f.writes.length+f.requests.length,0);
+});
+
+test('main IPC: decline, Stop, last-message change and account switch during confirmation cannot change native state',async()=>{
+  for (const race of ['decline','stop','new turn','new account']) {
+    const f=ipcFixture(),p=await f.prep();
+    f.controls.beforeConsent=()=>{
+      if(race==='decline') f.controls.allow=false;
+      if(race==='stop') f.st.nativeAbort.abort();
+      if(race==='new turn') f.chat.messages.push({text:'follow up',role:'user'});
+      if(race==='new account') f.st.accountId='other';
+    };
+    const result=await f.send(p);
+    if(race==='decline') assert.match(result.text,/No task was changed/);else assert.equal(result.cancelled,true);
+    assert.equal(f.writes.length,0);
+  }
+});
+
+test('isolated proposal round-trips the actual NIM/OpenAI and Gemini wire adapters using an in-memory fixture',async()=>{
+  const providers=require('../../code/src/main/ai-providers');
+  const typed='Can we kick off a work sprint for half an hour?';
+  const opts=natural.toolRequest(typed,['control_pomodoro'],skills.toolDefinitions(),day);
+  const input={action:'start',workMin:30};
+  for(const provider of ['nim','openai','gemini']) {
+    let networkCalls=0;
+    const output=await providers.chat(provider,{...opts,stream:false,apiKey:'fixture-only',model:'fixture-model',
+      maxTokens:400,temperature:0,fetch:async(_url,init)=>{
+        networkCalls++;
+        const body=JSON.parse(init.body);
+        if(provider==='gemini') {
+          assert.deepEqual(body.contents,[{role:'user',parts:[{text:typed}]}]);
+          assert.deepEqual(body.tools[0].functionDeclarations.map(f=>f.name),['control_pomodoro','clarify_native']);
+        } else {
+          assert.deepEqual(body.messages,[{role:'system',content:opts.system},{role:'user',content:typed}]);
+          assert.deepEqual(body.tools.map(t=>t.function.name),['control_pomodoro','clarify_native']);
+        }
+        const result = provider==='gemini' ? {candidates:[{content:{parts:[{functionCall:{name:'control_pomodoro',args:input}}]}}]} :
+          {choices:[{message:{role:'assistant',tool_calls:[{type:'function',function:{name:'control_pomodoro',arguments:JSON.stringify(input)}}]}}]};
+        return new Response(JSON.stringify(result),{status:200,headers:{'content-type':'application/json'}});
+      }});
+    assert.equal(networkCalls,1);
+    assert.deepEqual(natural.decision(typed,output,day).command.patch,{workMin:30});
+  }
 });

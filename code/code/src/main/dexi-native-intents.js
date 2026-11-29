@@ -2,7 +2,7 @@
 
 // Only the fresh, direct sidebar submission is eligible. No provider tool,
 // attachment, page text, forwarded message, chat history or agent can call
-// these operations. Unsupported phrasing is deliberately not inferred.
+// this direct route. The separate Tasks skill uses in-sidebar confirmation.
 const dayToken = 'today|tomorrow|\\d{4}-\\d{2}-\\d{2}';
 const dueSuffix = new RegExp('(?:\\s+(?:due|on|by|for)\\s+|\\s+)('+dayToken+')'+
   '(?:\\s+at\\s+([01]?\\d|2[0-3]):([0-5]\\d))?(?:\\s+(?:with\\s+)?(high|medium|low)\\s+priority)?$', 'i');
@@ -19,12 +19,13 @@ function localDate(input, now) {
   return [String(d.getFullYear()),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 }
 function parseNativeIntent(text, now = Date.now()) {
-  if (typeof text !== 'string' || text.length > 700 || /[\r\n\u0000-\u0008]/.test(text)) return null;
+  if (typeof text !== 'string' || text.length > 700 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text) || /\b(?:and then|then (?:start|add|create|complete|pause|reset|reopen))\b/i.test(text)) return null;
   const t = text.trim().replace(/^(?:(?:(?:can|could|would) you|please|dexi,?)\s+){1,3}/i,'')
     .replace(/\s+please[.!?]?$/i,'').replace(/[.!?]$/,'').trim();
   const tasks = (action,input={}) => ({kind:'tasks',action,input});
   const pomo = (action,input={}) => ({kind:'pomo',action,input});
-  if (/^(?:(?:show|list)(?: me)?(?: (?:my|the|open))? tasks|what are my tasks)$/i.test(t)) return tasks('list');
+  if (/^(?:(?:show|list)(?: me)?(?: (?:my|the))?(?: (?:open|pending|outstanding))? tasks|what are my(?: (?:open|pending|outstanding))? tasks|what(?: (?:open|pending|outstanding))? tasks do i have|do i have (?:any|any open|any pending) tasks|what(?:'s|’s| is) on my (?:task list|tasks))$/i.test(t)) return tasks('list');
+  if (/^(?:\/(?:tasks|pomodoro)|(?:use|access|read|see|manage|help with) (?:(?:my|the|dexerion|built-in) )?(?:tasks?|pomodoro(?: timer)?|focus timer)|how (?:do i|can i|can you) (?:use|access|manage) (?:(?:my|the|dexerion|built-in) )?(?:tasks?|pomodoro(?: timer)?|focus timer))(?: (?:in dexerion|here|in this chat))?$/i.test(t)) return tasks('capabilities');
   const newTask = /^(?:add|create|make)(?: me)? (?:a |a new |new |the )?task$/i;
   if (newTask.test(t)) return tasks('help');
   const add = /^(?:add|create|make)(?: me)? (?:a |a new |new |the )?task(?:\s*:\s*|\s+(?:named|called|to)\s+)(.+)$/i.exec(t);
@@ -76,6 +77,10 @@ function runNativeIntent(command, { tasks, pomodoro }) {
     const result=pomodoro(action,input);
     return result.ok ? describeClock(result.state) : result.error;
   }
+  if (action === 'capabilities') return 'Dexi can use your built-in Tasks and Pomodoro timer right here, without an AI provider key.\n\n'+
+    '- **Tasks:** Try “List my tasks”, “Add a task to buy groceries tomorrow”, “Complete task buy groceries”, or “Reopen task buy groceries”.\n'+
+    '- **Pomodoro:** Try “Start a 25-minute Pomodoro”, “Check my Pomodoro”, or “Pause my Pomodoro”.\n\n'+
+    'These examples run locally. With your AI provider connected, you can use your own words, like “Pencil in buy oranges on my to-do list for tomorrow” or “Kick off a half-hour work sprint”. Only that request goes to your provider. Dexi shows the proposed action before using your account’s tasks or the shared timer.';
   if (action === 'help') return 'A task needs a title and due date. Try “Add a task to buy groceries tomorrow at 15:30”.';
   if (action === 'add') {
     const created=tasks('add',input);
@@ -94,4 +99,20 @@ function runNativeIntent(command, { tasks, pomodoro }) {
   const changed=tasks(action,{id:matches[0].id});
   return (action==='complete'?'Completed ':'Reopened ')+'**'+display(changed.title)+'**.';
 }
-module.exports = { parseNativeIntent, runNativeIntent };
+function validateTaskSkill(params) {
+  if (!params || typeof params !== 'object' || Array.isArray(params) ||
+      Object.keys(params).some(k => !['action','title','date','time','priority'].includes(k))) return null;
+  const { action, title, date, time, priority } = params;
+  const hasDetails = date !== undefined || time !== undefined || priority !== undefined;
+  if (action === 'list' && title === undefined && !hasDetails) return { kind:'tasks', action, input:{} };
+  const name = typeof title === 'string' && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(title) ? title.trim() : '';
+  if (!name || name.length > 200) return null;
+  if (['complete','reopen'].includes(action) && !hasDetails) return { kind:'tasks', action, input:{title:name} };
+  if (action !== 'add' || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      (time !== undefined && (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) ||
+      (priority !== undefined && !['low','medium','high'].includes(priority))) return null;
+  const day = new Date(date + 'T00:00:00Z');
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0,10) !== date) return null;
+  return { kind:'tasks', action, input:{title:name,date,...(time ? {time} : {}),...(priority ? {priority} : {})} };
+}
+module.exports = { parseNativeIntent, runNativeIntent, validateTaskSkill };

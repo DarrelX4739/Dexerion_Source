@@ -1399,6 +1399,16 @@ function createAi({ profile }) {
     }
   }
 
+  // One bounded, tool-only proposal. No chat history, search, memory, agent
+  // loop, automatic retries, or tool output is ever sent on this path.
+  async function proposeNative(request, signal) {
+    requireKey();
+    const { c,p } = activeConfig();
+    const plan = resolveModel(c,false,{task:'conversation'});
+    return providers.chat(c.provider,{...request,apiKey:p.key,baseUrl:p.baseUrl,model:plan.model,
+      maxTokens:400,temperature:0,stream:false,signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])});
+  }
+
   // Automatic memory: distill durable user facts from a fresh exchange.
   // Runs AFTER the reply is delivered (never blocks it). Returns
   // { add: [fact], forget: [query] }; the caller persists them.
@@ -1704,7 +1714,7 @@ function createAi({ profile }) {
   }
 
   return {
-    status, save, test, verifyModel, stream, streamSite, streamReport, cancel, refreshModels, prewarm, keepWarm,
+    status, save, test, verifyModel, proposeNative, stream, streamSite, streamReport, cancel, refreshModels, prewarm, keepWarm,
     runScout, scoutState: () => (load().scout || null),
     setModel, setMode: setModel, setProvider, setRouting, extractMemory, gradeShort,
     parseMemoryCommand, addMemory, removeMemory, memoryPrompt, memoryRecap,

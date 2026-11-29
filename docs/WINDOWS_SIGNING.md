@@ -3,7 +3,11 @@
 The package builder supports an **explicit** Windows SDK SignTool mode. No
 branch, manual GitHub dispatch, or default package build uses it. This is an
 operator path, not an enabled production signer. Never configure a key or
-publish an installer without separate authorization.
+publish an installer without separate authorization. This guide covers the
+**Authenticode** release policy only. For GitHub distribution where Windows may
+show an unknown-publisher warning, see the separate protected
+[Dexerion-signed manifest policy](AUTO_UPDATE.md). Both policies require
+Ed25519 verification for automatic updates.
 
 ## Prerequisites
 

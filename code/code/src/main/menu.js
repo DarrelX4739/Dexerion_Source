@@ -1,9 +1,8 @@
 // Application menu with Chrome-familiar accelerators.
-const { Menu } = require('electron');
+const { BrowserWindow, Menu } = require('electron');
 
 function buildAppMenu({ browser }) {
   const activeTab = (fn) => {
-    const { BrowserWindow } = require('electron');
     const w = BrowserWindow.getFocusedWindow();
     if (!w) return;
     w.webContents.send('dex:menu', fn);
@@ -14,11 +13,15 @@ function buildAppMenu({ browser }) {
       submenu: [
         { label: 'New tab', accelerator: 'CmdOrCtrl+T', click: () => activeTab('new-tab') },
         { label: 'New window', accelerator: 'CmdOrCtrl+N', click: () => browser.newWindow() },
+        { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+P', click: () => browser.newPrivateWindow() },
         { label: 'Bookmark this page', accelerator: 'CmdOrCtrl+D', click: () => activeTab('bookmark') },
+        { label: 'Bookmark all tabs', accelerator: 'CmdOrCtrl+Shift+D', click: () => activeTab('bookmark-all-tabs') },
         { label: 'Close tab', accelerator: 'CmdOrCtrl+W', click: () => activeTab('close-tab') },
         { label: 'Reopen closed tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => activeTab('reopen-tab') },
         { type: 'separator' },
-        { label: 'Quit Dexerion', accelerator: 'Alt+F4', role: 'quit' },
+        { label: 'Save page as HTML or MHTML', accelerator: 'CmdOrCtrl+S', click: () => activeTab('save-page') },
+        { label: 'Print page', accelerator: 'CmdOrCtrl+P', click: () => activeTab('print') },
+        { label: 'Quit Dexerion', accelerator: 'CmdOrCtrl+Shift+Q', role: 'quit' },
       ],
     },
     {
@@ -27,6 +30,11 @@ function buildAppMenu({ browser }) {
         { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => activeTab('reload') },
         { label: 'Hard reload', accelerator: 'CmdOrCtrl+Shift+R', click: () => activeTab('hard-reload') },
         { label: 'Screenshot / record…', accelerator: 'CmdOrCtrl+Shift+S', click: () => activeTab('snip') },
+        { label: 'Find in page', accelerator: 'CmdOrCtrl+F', click: () => activeTab('find-page') },
+        { label: 'Reader view', accelerator: 'F9', click: () => activeTab('reader') },
+        { label: 'Command palette', accelerator: 'CmdOrCtrl+K', click: () => activeTab('command-palette') },
+        { label: 'Search tabs', accelerator: 'CmdOrCtrl+Shift+E', click: () => activeTab('tab-search') },
+        { label: 'Full screen', accelerator: 'F11', click: () => activeTab('fullscreen') },
         { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => activeTab('focus-url') },
     { label: 'Dexerion AI', accelerator: 'CmdOrCtrl+Shift+A', click: () => activeTab('ai-panel') },
         { label: 'New AI chat', accelerator: 'CmdOrCtrl+Shift+O', click: () => activeTab('ai-new-chat') },
@@ -47,6 +55,23 @@ function buildAppMenu({ browser }) {
       ],
     },
   ];
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    // Some Linux desktops hide Minimize and Maximize in their caption layout.
+    // Keep all three actions available through the keyboard-accessible menu.
+    tpl.push({
+      label: '&Window',
+      submenu: [
+        { label: 'Minimize Window', role: 'minimize' },
+        { label: 'Maximize or Restore Window', click: (_item, win) => {
+          if (!win || !win.isMaximizable() || win.isFullScreen()) return;
+          if (win.isMaximized()) win.unmaximize();
+          else win.maximize();
+        } },
+        // The close role binds Ctrl+W, which belongs to Close Tab here.
+        { label: 'Close Window', click: (_item, win) => win?.close() },
+      ],
+    });
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
 }
 

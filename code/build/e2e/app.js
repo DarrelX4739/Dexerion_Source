@@ -1,10 +1,9 @@
 'use strict';
 // Launches the real Dexerion app for e2e tests.
 //
-// Every run gets a throwaway --user-data-dir (never the real profile) and the
-// DEX_AI_TEST flag, which is the only way the NIM base can be redirected to
-// the local mock. The shell window is returned first because it owns the
-// trusted bridge the tests use to seed keys and open the sidebar.
+// Every run gets a throwaway --user-data-dir (never the real profile).
+// Source runs enable local mock configuration; installed runs use the
+// packaged app and its own dependencies. The first window is the shell.
 
 const fs = require('fs');
 const os = require('os');
@@ -13,26 +12,21 @@ const { _electron: electron } = require('@playwright/test');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Tests opt in to a disposable real OS keyring. Setting an explicit
-// executablePath avoids Playwright's default loader and its basic-store flag.
-function keyringArgs() {
-  return process.platform === 'linux' && process.env.DEX_TEST_OS_KEYRING === '1'
-    ? ['--password-store=gnome-libsecret'] : [];
-}
-
 async function launchOnce(options) {
   const buildDir = path.join(__dirname, '..');
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-'));
+  const packaged = process.env.DEX_E2E_PACKAGED_EXECUTABLE;
+  if (packaged && !path.isAbsolute(packaged)) throw new Error('Set an absolute path to the installed Dexerion executable');
+  const profile = options.profile || fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-'));
   const buildModules = path.join(buildDir, 'node_modules');
   const env = {
     ...process.env,
     // Source lives in ../code while dependencies live in build/node_modules.
     // Keep that search path here so the clean distributable needs no junction.
-    NODE_PATH: process.env.NODE_PATH
-      ? buildModules + path.delimiter + process.env.NODE_PATH
-      : buildModules,
-    DEX_AI_TEST: '1',
-    ...(options.aiBase ? { DEX_AI_BASE: options.aiBase } : {}),
+    ...(!packaged ? {
+      NODE_PATH: process.env.NODE_PATH ? buildModules + path.delimiter + process.env.NODE_PATH : buildModules,
+      DEX_AI_TEST: '1',
+      ...(options.aiBase ? { DEX_AI_BASE: options.aiBase } : {}),
+    } : {}),
     ...(options.env || {}),
   };
   let app = null;
@@ -41,16 +35,14 @@ async function launchOnce(options) {
     // and on a busy machine the handshake alone has been seen to exceed a
     // minute (measured app-side cold start is 12-15 s; the rest is contention).
     app = await electron.launch({
-      executablePath: require('electron'),
-      chromiumSandbox: options.chromiumSandbox === true,
+      executablePath: packaged || require('electron'),
       cwd: buildDir,
       // Throwaway-profile E2E only. Compositor timing inside a sandboxed
       // iframe was flaky with a real GPU, so the default harness forces
       // software compositing. Power benchmarks pass gpu:'adaptive' to launch
       // the shipped Adaptive GPU policy instead; it is not a user setting.
-      args: ['.', '--user-data-dir=' + profile,
-        ...(process.platform === 'linux' && options.checkWeakKeyring ? ['--password-store=basic'] : keyringArgs()),
-        ...(options.gpu === 'adaptive' ? [] : ['--gpu=off'])],
+      args: [...(packaged ? [] : ['.']), '--user-data-dir=' + profile,
+        ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']), ...(options.args || [])],
       env,
       timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
     });
@@ -61,7 +53,7 @@ async function launchOnce(options) {
     // Never leave a half-launched Electron behind: it would hold the DevTools
     // port and the next attempt would fail for the wrong reason.
     if (app) { try { await app.close(); } catch {} }
-    try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+    if (!options.profile) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} }
     throw err;
   }
 }
@@ -88,4 +80,4 @@ async function launchDexerion(options = {}) {
   throw lastError;
 }
 
-module.exports = { launchDexerion, keyringArgs };
+module.exports = { launchDexerion };

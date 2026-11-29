@@ -81,7 +81,7 @@
   --dx-text-faint: #8a8a8a;
   --dx-text-ghost: #a6a6a6;
 
-  --dx-accent: #1f6f6b; /* SC Teal, before a saved accent arrives */
+  --dx-accent: oklch(0.65 0.105 200);
   --dx-accent-hover: oklch(0.58 0.105 200);
   --dx-accent-soft: oklch(0.65 0.105 200 / 0.12);
   --dx-on-accent: oklch(0.99 0 0);
@@ -154,7 +154,7 @@
   --dx-text-faint: #888888;
   --dx-text-ghost: #6f6f6f;
 
-  --dx-accent: #1f6f6b;
+  --dx-accent: oklch(0.72 0.105 200);
   --dx-accent-hover: oklch(0.78 0.105 200);
   --dx-accent-soft: oklch(0.72 0.105 200 / 0.16);
   --dx-on-accent: #111111;
@@ -168,6 +168,12 @@
   --dx-shadow-1: 0 0 0 1px var(--dx-border);
   --dx-shadow-2: 0 0 0 1px var(--dx-border), 0 2px 8px rgb(0 0 0 / 0.3);
   --dx-shadow-3: 0 0 0 1px var(--dx-border), 0 4px 8px rgb(0 0 0 / 0.25), 0 20px 48px rgb(0 0 0 / 0.5);
+}
+
+/* The user's accent can be very light or very dark. Use the high-contrast
+   foreground for solid controls rather than guessing from the window mode. */
+@supports (color: contrast-color(#fff)) {
+  :root { --dx-accent-ink: contrast-color(var(--accent)); }
 }
 
 @media (prefers-contrast: more) {

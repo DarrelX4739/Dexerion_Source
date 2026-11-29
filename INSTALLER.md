@@ -1,27 +1,75 @@
 # Installer download
 
-The Windows installer is hosted as a GitHub Release asset because it (124.8 MiB)
+The original upstream Windows installer is hosted as a GitHub Release asset because it (124.8 MiB)
 exceeds GitHub's 100 MiB limit for files stored directly in Git.
 
 - **Download:** [Main_Exe_Dexerion.exe](https://github.com/DarrelX4739/Dexerion_Source/releases/download/v1.0.0/Main_Exe_Dexerion.exe)
 - **Expected hashes:** [`installer/FINAL_HASHES.txt`](installer/FINAL_HASHES.txt)
 
 The original installer file remains on the local machine; only this link and the
-hash file are stored in the repository.
+hash file are stored in the repository. This historical download does not include the changes on Dexerion’s current branch.
 
-## Current branded installers and updates
+## Build and verify installers without publishing
 
-The **Build branded Windows and Linux installers** workflow packages the original
-application using a custom Windows x64 Setup and a custom Linux x64 AppImage
-installer. Each first-parent commit in a push to `main` is built; `dev-T` builds
-are isolated rehearsals. A manual run produces test artifacts and **never**
-publishes a stable release. Downloadable workflow artifacts are retained for
-14 days. Only a tested main tip may be promoted to a signed update.
+Open **Actions → Build installers and optionally publish → Run workflow**,
+select the branch to test, and enter a version such as `1.2.3`. Leave
+**Publish a GitHub Release and create its tag** unchecked. Packaging pull
+requests also run in this mode automatically. Neither path creates a tag or
+release. Download the Windows NSIS installer and Linux `.deb`/AppImage from
+the run’s **Artifacts** section; they expire after seven days. The build job
+summary records each file’s size and SHA-256 checksum.
 
-See [Auto Update: installation, trust and release operations](docs/AUTO_UPDATE.md)
-for the real artifact names, bootstrap and signing requirements, supported
-platforms, protections, smoke tests and recovery. The historical download above
-is not silently replaced and cannot acquire the update feature by itself.
+The CI smoke test installs the Windows NSIS and Linux `.deb` packages and
+runs the sidebar test against the installed application using a throwaway
+profile. The Ubuntu job uses the installed desktop entry to open local test
+links on first launch and while Dexerion is running. The installed Linux entry
+declares HTTP and HTTPS handlers so Dexerion can be selected in your system’s
+Default Applications settings. The test uses Xvfb; selecting it in a GNOME or
+KDE session, AppImage launch, update, and uninstall are separate checks.
+
+## Publish a release (manual opt-in)
+
+When the packages are ready for distribution, run the workflow from the
+release branch, enter an unused version, and explicitly enable the publish
+option. Only a manual run with this option and successful package checks
+creates and publishes a GitHub Release. The release is tagged at the selected
+source commit and contains the Windows NSIS installer, both Linux packages,
+and `SHA256SUMS.txt`.
+
+### Test versions and prereleases
+
+An optional leading `v` is accepted; release tags always have one. A suffix can
+start with `_` or `-`, followed by dot-separated identifiers containing letters,
+numbers, or hyphens. Core version numbers and purely numeric suffix identifiers
+must not have leading zeros. Spaces, additional underscores, and `+` build
+metadata are not supported.
+
+For example, entering `v1.0.0_buildtest` produces:
+
+- Release tag/title: `v1.0.0_buildtest` / `Dexerion v1.0.0_buildtest`.
+- Embedded application version: `1.0.0-buildtest` (valid SemVer for packaging).
+- Linux packages: `Dexerion-1.0.0-buildtest-x64.AppImage` and
+  `Dexerion-1.0.0-buildtest-x64.deb`; the Windows filename stays unchanged.
+- A GitHub **prerelease**, explicitly not marked as the latest stable release.
+
+Hyphenated suffixes such as `v1.0.0-beta.1` also produce prereleases. Unsuffixed
+versions continue to produce normal releases. Tags retain the chosen suffix
+separator, so `_buildtest` and `-buildtest` are distinct tags even though they map
+to the same package version; use one spelling consistently to avoid duplicates.
+
+The package version is embedded in the built application using a temporary CI
+configuration; no source files, package manifests, lockfiles, or existing builder
+settings are committed or modified by the workflow. Build artifacts are also kept
+on the workflow run for seven days. Release assets remain on the GitHub Release.
+The upstream `v1.0.0` download and historical hash file above are not updated.
+
+Publishing uses the automatic `GITHUB_TOKEN`; no personal access token or signing
+secret is required. The release job requests `contents: write` (repository or
+organization policies must allow it). Builds are **unsigned** and may trigger
+Windows SmartScreen warnings. Linux packaging does not certify Linux runtime
+compatibility; test the packages on your target distributions before distribution.
+For an AppImage, make it executable with `chmod +x Dexerion-*.AppImage` before
+launching; the host may also require FUSE support.
 
 ## Linux / Kubuntu launch compatibility
 
@@ -62,4 +110,6 @@ exit status, and preservation of the native executable and application archive.
 They do not replace testing the resulting AppImage on a Kubuntu desktop; the
 reported popup behavior has not been reproduced in this build environment.
 
-The signed update publisher stages both custom installers and the manifest in a draft before promotion. See the recovery procedure in the Auto Update guide.
+Assets are uploaded to a draft before the release is published. If publishing
+fails after draft creation, check the draft and its assets before publishing it
+manually, or delete the draft and any tag it created before retrying that version.

@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Root)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -notin @('refs/heads/mock','refs/heads/S1')) { throw 'Use hosted mock or S1 rehearsal only.' }
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -notin @('refs/heads/mock','refs/heads/S1', 'refs/heads/s1-github-update-rehearsal')) { throw 'Use hosted mock or S1 rehearsal only.' }
 $folder = Join-Path $Root 'Windows fixture install\Dexerion'
 $exe = Join-Path $folder 'Dexerion.exe'
 $asar = Join-Path $folder 'resources\app.asar'

@@ -121,3 +121,115 @@ test('direct Dexi writes also preserve a task file that could not be read', t =>
   assert.equal(profile.saveTasks('default', [{ id: 'new' }]), true);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [{ id: 'new' }]);
 });
+
+const namedAccount = { id: 'work', name: 'Work' };
+const registry = JSON.stringify({ accounts: [namedAccount], defaultAccountId: namedAccount.id }) + '\n';
+const namedWindow = { accountId: namedAccount.id, tabs: [page], activeIndex: 0 };
+const session = JSON.stringify({ windows: [namedWindow] }) + '\n';
+
+test('an unreadable registry never opens or rewrites its session, even during GPU migration', t => {
+  const { profile, root } = fixture(t);
+  const accounts = path.join(root, 'accounts.json'), tabs = path.join(root, 'tabs.json');
+  fs.writeFileSync(accounts, registry);
+  fs.writeFileSync(tabs, session);
+  fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({ gpuMode: 'balanced' }));
+  const read = fs.readFileSync;
+  const fail = t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === accounts) throw Object.assign(new Error('temporarily offline'), { code: 'EIO' });
+    return read(file, ...args);
+  });
+  profile.load();
+  fail.mock.restore();
+  assert.deepEqual(profile.data.tabs, { windows: [] });
+  assert.equal(profile.data.defaultAccountId, 'default');
+  assert.throws(() => profile.requireAccountRegistry(), /restart Dexerion/);
+  profile.data.tabs.windows = [{ accountId: 'default', tabs: [] }];
+  profile.data.settings.homepage = 'https://example.test/changed';
+  assert.equal(profile.saveNow(), false);
+  assert.match(profile.lastError, /accounts.json/);
+  assert.equal(fs.readFileSync(accounts, 'utf8'), registry);
+  assert.equal(fs.readFileSync(tabs, 'utf8'), session);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'settings.json'))).homepage, 'https://example.test/changed');
+  profile.load();
+  assert.equal(profile.data.defaultAccountId, 'work');
+  assert.doesNotThrow(() => profile.requireAccountRegistry());
+  assert.deepEqual(profile.data.tabs.windows, [namedWindow]);
+  assert.equal(profile.saveNow(), true, profile.lastError);
+});
+
+test('partial and malformed session files survive autosave and load again after repair', t => {
+  const { profile, root } = fixture(t);
+  const tabs = path.join(root, 'tabs.json');
+  fs.writeFileSync(path.join(root, 'accounts.json'), registry);
+  for (const raw of ['{"windows":', '{"windows":null}', 'null']) {
+    fs.writeFileSync(tabs, raw);
+    profile.load();
+    assert.deepEqual(profile.data.tabs.windows, []);
+    profile.data.tabs.windows = [namedWindow];
+    assert.equal(profile.saveNow(), false);
+    assert.match(profile.lastError, /tabs.json/);
+    assert.equal(fs.readFileSync(tabs, 'utf8'), raw);
+  }
+  fs.writeFileSync(tabs, session);
+  profile.load();
+  assert.deepEqual(profile.data.tabs.windows, [namedWindow]);
+  assert.equal(profile.saveNow(), true);
+});
+
+test('a missing registry on a restored multi-profile session is not seeded over; legacy single-account sessions still migrate', t => {
+  const { profile, root } = fixture(t);
+  const accounts = path.join(root, 'accounts.json'), tabs = path.join(root, 'tabs.json');
+  fs.writeFileSync(tabs, session);
+  profile.load();
+  assert.deepEqual(profile.data.tabs.windows, []);
+  assert.equal(profile.saveNow(), false);
+  assert.equal(fs.existsSync(accounts), false);
+  assert.equal(fs.readFileSync(tabs, 'utf8'), session);
+  fs.writeFileSync(accounts, 'null');
+  profile.load();
+  assert.deepEqual(profile.data.tabs.windows, []);
+  assert.equal(profile.saveNow(), false);
+  assert.equal(fs.readFileSync(accounts, 'utf8'), 'null');
+  assert.equal(fs.readFileSync(tabs, 'utf8'), session);
+  fs.unlinkSync(accounts);
+  const legacyWindow = { tabs: [page] };
+  fs.writeFileSync(tabs, JSON.stringify({ windows: [legacyWindow] }));
+  profile.load();
+  assert.deepEqual(profile.data.tabs.windows, [legacyWindow]);
+  assert.equal(profile.saveNow(), true);
+  assert.equal(JSON.parse(fs.readFileSync(accounts)).accounts[0].id, 'default');
+});
+
+test('malformed closed-tab store is not overwritten by dedicated or ordinary account writes', t=>{
+  const {profile,accountDir}=fixture(t);
+  fs.mkdirSync(accountDir,{recursive:true});
+  const file=path.join(accountDir,'closed-tabs.json'), raw='{"unknown":"format"}';
+  fs.writeFileSync(file,raw);
+  const account=profile.loadAccountData('default');
+  assert.deepEqual(account.closedTabs,[]);
+  assert.equal(profile.saveClosedTabs('default',[]),false);
+  assert.equal(profile.saveAccountData('default',account),false);
+  assert.equal(fs.readFileSync(file,'utf8'),raw);
+});
+
+test('Reading List writes only readingList.json, preserving unknown fields and unrelated profile failures',t=>{
+  const {profile,accountDir}=fixture(t);
+  fs.mkdirSync(accountDir,{recursive:true});
+  const file=path.join(accountDir,'readingList.json'),other=path.join(accountDir,'history.json');
+  const row={id:'legacy',url:'https://example.test/old',read:true,title:'Old',extra:{icon:1}};
+  fs.writeFileSync(file,JSON.stringify([row]));fs.writeFileSync(other,'parse failed');
+  const account=profile.loadAccountData('default');
+  assert.equal(profile.canReadReadingList('default'),true);
+  assert.equal(profile.saveReadingList('default',[{...account.readingList[0],read:false}]),true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),[{...row,read:false}]);
+  assert.equal(fs.readFileSync(other,'utf8'),'parse failed');
+  assert.equal(fs.existsSync(path.join(accountDir,'bookmarks.json')),false);
+  for (const original of ['broken JSON','{}','[null]','[{"id":"123","url":"data:text/html,test"}]']) {
+    fs.writeFileSync(file,original);
+    const data=profile.loadAccountData('default');
+    assert.equal(profile.canReadReadingList('default'),false);
+    assert.equal(profile.saveReadingList('default',[]),false);
+    assert.equal(profile.saveAccountData('default',data),false);
+    assert.equal(fs.readFileSync(file,'utf8'),original);
+  }
+});

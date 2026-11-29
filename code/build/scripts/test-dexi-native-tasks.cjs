@@ -104,7 +104,7 @@ test('unknown account, cross-account IDs, invalid details, bulk/deletion and dis
   assert.deepEqual(dexiTasks('work','list'), [task]);
 });
 
-test('native task IPC still authenticates, shows sorted lists, and schedules the original debounced save', t => {
+test('manual task IPC authenticates, shows sorted lists and writes just the task file before returning', t => {
   const {calls, ipc, taskFile} = fixture(t);
   const accountId = 'personal', e = {trusted:true,accountId}, add = ipc.get('dex:tasks-add');
   assert.throws(() => add({accountId},{title:'External',date:'2030-07-13'}), /denied/);
@@ -116,6 +116,35 @@ test('native task IPC still authenticates, shows sorted lists, and schedules the
   const result = toggle(e,later.id,true);
   assert.ok(result.every(task => task.done && task.doneAt > 0));
   assert.deepEqual(result.map(task => task.id), [earlier.id,later.id]);
-  assert.equal(fs.existsSync(taskFile(accountId)), false, 'native writes use the existing timer');
-  assert.deepEqual(calls.map(call=>call.channel), Array(4).fill(['schedule-save','dex:tasks-updated','arm-heartbeat']).flat());
+  assert.deepEqual(tasks.sortTasks(JSON.parse(fs.readFileSync(taskFile(accountId),'utf8'))), result);
+  assert.deepEqual(fs.readdirSync(path.dirname(taskFile(accountId))), ['tasks.json']);
+  assert.deepEqual(calls.map(call=>call.channel), Array(4).fill(['dex:tasks-updated','arm-heartbeat']).flat());
+  assert.deepEqual(ipc.get('dex:tasks-delete')(e, later.id).map(t => t.id), [earlier.id]);
+  assert.deepEqual(ipc.get('dex:tasks-clear-done')(e), []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(taskFile(accountId),'utf8')), []);
+});
+
+
+test('manual task mutations never change the displayed list or file after a read or write failure', t => {
+  const {profile,calls,ipc,taskFile} = fixture(t), accountId = 'work', e = {trusted:true,accountId};
+  const [task] = ipc.get('dex:tasks-add')(e, {title:'Keep me', date:'2030-07-15'});
+  const saved = fs.readFileSync(taskFile(accountId),'utf8');
+  const actions = [
+    ['dex:tasks-add',{title:'Unsaved',date:'2030-07-17'}],
+    ['dex:tasks-toggle',task.id,true], ['dex:tasks-delete',task.id], ['dex:tasks-clear-done'],
+  ];
+  function reject() {
+    calls.length = 0;
+    for (const [action,...args] of actions) assert.throws(() => ipc.get(action)(e,...args), /Could not save/);
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(ipc.get('dex:tasks-list')(e),[task]);
+  }
+  fs.mkdirSync(taskFile(accountId)+'.tmp');
+  reject();
+  assert.equal(fs.readFileSync(taskFile(accountId),'utf8'),saved);
+  fs.rmdirSync(taskFile(accountId)+'.tmp');
+  fs.writeFileSync(taskFile(accountId),'[broken');
+  profile.loadAccountData(accountId); // established store is unavailable until recovered
+  reject();
+  assert.equal(fs.readFileSync(taskFile(accountId),'utf8'),'[broken');
 });

@@ -139,7 +139,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
 (async()=>{
   assert.equal(process.env.CI,'true');
   assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert(['refs/heads/mock','refs/heads/S1'].includes(process.env.GITHUB_REF));
+  assert(['refs/heads/mock','refs/heads/S1', 'refs/heads/s1-github-update-rehearsal'].includes(process.env.GITHUB_REF));
   const [command,...args]=process.argv.slice(2);
   if(command==='keygen'){assert.equal(args.length,1);await keygen(temporary(args[0]));}
   else if(command==='seal'){assert.equal(args.length,7);const [dir,...files]=args.map(temporary);await signAll(dir,[files.slice(0,3),files.slice(3)]);}

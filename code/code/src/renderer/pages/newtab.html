@@ -1,5 +1,6 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>New Tab — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
+<link rel="stylesheet" href="dexerion://assets/search-suggestions.css">
 <link rel="stylesheet" href="dexerion://assets/ai-artifacts.css">
 <script src="dexerion://assets/quotes.js"></script>
 <style>
@@ -35,6 +36,9 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
   font-family:var(--font-display);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
   color:var(--pfaint);background:var(--pbtn);border:1px solid var(--pborder);
   border-radius:var(--r-xs);padding:4px 7px;pointer-events:none}
+
+.cmd:has(.dex-suggestions:not([hidden])){z-index:3}
+.cmd .dex-suggestions{position:absolute;inset:calc(100% + 5px) 0 auto;max-height:min(170px,33vh);box-shadow:var(--sh-2)}
 
 /* ---------- actions row ---------- */
 .acts{display:flex;gap:10px;margin-top:16px;animation:dx-rise .4s .16s var(--ease) both}
@@ -438,27 +442,6 @@ body.ai .daylight{display:none}
   .daylight{position:static;width:min(620px,92vw);margin:0 auto;text-align:center}
   .daylight .quote,.daylight .author{display:none}
 }
-
-/* Keep the original launch composition. Let density come from alignment
-   instead of enclosing each bookmark and task in a separate panel. */
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .cmd #q{
- border-radius:7px;background:color-mix(in srgb,var(--pbg) 70%,var(--pfg) 7%);font-size:15px}
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .cmd #q:focus{
- outline:2px solid color-mix(in srgb,var(--pfg-2) 60%,var(--accent));outline-offset:-2px}
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) #starred .tile{
- border-color:transparent;background:transparent;padding-inline:6px 25px;gap:9px;border-radius:5px}
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) #starred .tile:is(:hover,:focus-within){
- background:var(--phover);border-color:var(--pborder)}
-html[data-theme="dark"]:not([data-skin]) #starred .tile small{font-size:11px;color:var(--pmuted);letter-spacing:0}
-html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo{
- border-width:1px 0 0;border-radius:0;background:transparent;padding-inline:3px;gap:8px}
-/* The list is already inside the page entrance. A second stagger on each
-   row momentarily clips the third task and makes later bookmarks wait. */
-body:not(.ai) #starred .tile,body:not(.ai) #tasks-panel .tk-todo{animation:none}
-html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo:focus-within{background:var(--phover)}
-#tasks-panel .tk-todo :is(.tk-exp,.tk-box):focus-visible{outline:2px solid var(--pfg-2);outline-offset:2px}
-@media(forced-colors:active){#starred .tile,.tk-todo,.cmd #q{border:1px solid CanvasText}}
-
 </style>
 </head><body>
 
@@ -488,6 +471,7 @@ html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo:focus-within{back
   <input id="q" aria-label="Search Dexerion or type a URL" placeholder="Search Dexerion or type a URL" autocomplete="off" spellcheck="false">
   <span class="lead" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
   <span class="go">Enter</span>
+  <div id="newtab-suggestions" class="dex-suggestions" hidden></div>
 </div>
 
 <div class="acts">
@@ -538,40 +522,18 @@ html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo:focus-within{back
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/ai-markdown.js"></script>
 <script src="dexerion://assets/ai-artifacts.js"></script>
+<script src="dexerion://assets/search-suggestions.js"></script>
 <script>
 const q=document.getElementById('q');
-let sugItems=[],sugIdx=0,sugT=null;
-function sugGo(item){
-  if(!item)return window.dexerion.invoke('dex:navigate',null,q.value);
-  if(item.kind==='goto'&&item.url)return window.dexerion.invoke('dex:navigate',null,item.url);
-  return window.dexerion.invoke('dex:navigate',null,item.phrase||item.label);
+function sugGo(item, value=q.value){
+  return window.dexerion.invoke('dex:navigate',null,item?.url||item?.phrase||item?.label||value);
 }
-q.addEventListener('keydown',async e=>{
-  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
-    if(!sugItems.length)return;e.preventDefault();
-    sugIdx=(sugIdx+(e.key==='ArrowDown'?1:-1)+sugItems.length)%sugItems.length;
-    window.dexerion.invoke('dex:suggest-select',sugIdx).catch(()=>{});
-  }else if(e.key==='Enter'&&q.value.trim()){
-    clearTimeout(sugT);
-    const item=sugItems.length?await window.dexerion.invoke('dex:suggest-pick',sugIdx).catch(()=>null):null;
-    sugItems=[];sugIdx=0;
-    window.dexerion.invoke('dex:ctx-dismiss').catch(()=>{});
-    await sugGo(item);
-  }else if(e.key==='Escape'){sugItems=[];window.dexerion.invoke('dex:ctx-dismiss').catch(()=>{});}
+const newTabSuggestions=window.DexerionSuggestions?.attach(q,document.getElementById('newtab-suggestions'),{
+  embedded:true,max:4,onPick:sugGo,
 });
-q.addEventListener('input',()=>{
-  clearTimeout(sugT);
-  sugT=setTimeout(async()=>{
-    const v=q.value;
-    if(!v.trim()){sugItems=[];return;}
-    try{
-      const r=q.getBoundingClientRect();
-      sugItems=await window.dexerion.invoke('dex:suggest-show',v,{max:4,anchor:{x:r.left,y:r.bottom+6,width:r.width}})||[];
-      sugIdx=0;
-    }catch{sugItems=[];}
-  },180);
+if(!newTabSuggestions)q.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.isComposing&&q.value.trim())sugGo();
 });
-q.addEventListener('blur',()=>{setTimeout(()=>{sugItems=[];window.dexerion.invoke('dex:ctx-dismiss').catch(()=>{});},180);});
 q.focus();
 
 // deterministic hue for a hostname, so letter avatars look intentional
@@ -590,9 +552,8 @@ function paintFav(favEl,dataUrl){
 (async()=>{
   const st=await window.dexerion.invoke('dex:get-state');
   const s=document.getElementById('starred');s.innerHTML='';
-  const all=[...(st.bookmarks.roots.bar||[]),...(st.bookmarks.roots.other||[])];
-  const shown=all;
-  document.getElementById('starred-n').textContent=all.length?String(all.length):'';
+  const shown=['bar','other'].flatMap(root=>(st.bookmarks.roots[root]||[]).map(b=>({root,b})));
+  document.getElementById('starred-n').textContent=shown.length?String(shown.length):'';
   if(!shown.length){
     s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Press <b>☆</b> in the toolbar on any page to pin it here.</div>';
     return;
@@ -603,7 +564,7 @@ function paintFav(favEl,dataUrl){
   // Asking also nudges main to fetch icons for bookmarks that predate this.
   let favs={};
   try{favs=await window.dexerion.invoke('dex:bookmark-favicons')||{};}catch{}
-  shown.forEach((b,i)=>{
+  shown.forEach(({root,b},i)=>{
     const host=hostOf(b.url);
     const d=document.createElement('div');
     d.className='tile';d.style.animationDelay=(i*38)+'ms';
@@ -612,7 +573,7 @@ function paintFav(favEl,dataUrl){
     d.tabIndex=0;
     const go=()=>window.dexerion.invoke('dex:navigate',null,b.url);
     d.onclick=go;
-    d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}};
+    d.onkeydown=e=>{if(e.target===d&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go();}};
     const fav=document.createElement('span');
     fav.className='fav';
     fav.style.setProperty('--h',hueOf(host));
@@ -625,9 +586,21 @@ function paintFav(favEl,dataUrl){
     const x=document.createElement('button');
     x.className='x';x.type='button';x.title='Remove bookmark';x.setAttribute('aria-label','Remove bookmark');
     x.textContent='✕';
-    x.onclick=(ev)=>{
+    x.onclick=async(ev)=>{
       ev.stopPropagation();ev.preventDefault();
-      window.dexerion.invoke('dex:bookmark-remove',b.url).catch(()=>{});
+      if(x.disabled)return;
+      x.disabled=true;
+      try{
+        await window.dexerion.invoke('dex:bookmark-entry-remove',{id:b.id,url:b.url,root,folderId:b.tabFolderId??null});
+      }catch(error){
+        x.disabled=false;
+        x.title=error.message||'Could not remove this bookmark.';
+        let status=s.querySelector('[data-bookmark-error]');
+        if(!status){status=document.createElement('div');status.setAttribute('role','alert');status.dataset.bookmarkError='';s.append(status);}
+        status.textContent=x.title;
+        return;
+      }
+      s.querySelector('[data-bookmark-error]')?.remove();
       d.remove();
       const left=s.querySelectorAll('.tile').length;
       document.getElementById('starred-n').textContent=left?String(left):'';
@@ -659,20 +632,7 @@ function paintFav(favEl,dataUrl){
     const day=d.toLocaleDateString(undefined,{month:'short',day:'numeric'});
     return t.hasTime?day+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}):day;
   }
-  // Observe only the first three rows, not the whole list. A font/width
-  // change must preserve the ranked-three fold without measuring on scroll.
-  function sizeTaskFold(){
-    const third=box.children.length>3 && box.children[2];
-    // Reading a long note must scroll inside the existing viewport, not
-    // move the whole task panel or hide the rest of the browser.
-    if(third && [0,1,2].some(i=>box.children[i].classList.contains('expanded')))return;
-    const next=third && third.offsetHeight ? (third.offsetTop+third.offsetHeight-box.offsetTop+2)+'px' : '';
-    if(box.style.maxHeight!==next)box.style.maxHeight=next;
-  }
-  const foldObserver=new ResizeObserver(sizeTaskFold);
   function paint(list){
-    foldObserver.disconnect();
-    box.style.maxHeight='';
     box.innerHTML='';
     const open=(Array.isArray(list)?list:[]).filter(t=>t&&!t.done);
     if(nEl)nEl.textContent=open.length?String(open.length):'';
@@ -725,8 +685,12 @@ function paintFav(favEl,dataUrl){
     // the fold (the entrance animation is transform/opacity only). The +2
     // covers offsetTop/offsetHeight integer rounding — the 9px gap means it
     // can only ever expose background, never a clipped card.
-    sizeTaskFold();
-    if(open.length>3)for(let i=0;i<3;i++)foldObserver.observe(box.children[i]);
+    if(open.length>3&&box.children[2]&&box.children[2].offsetHeight){
+      const third=box.children[2];
+      box.style.maxHeight=(third.offsetTop+third.offsetHeight-box.offsetTop+2)+'px';
+    }else{
+      box.style.maxHeight='';
+    }
   }
   async function load(){
     try{paint(await window.dexerion.invoke('dex:tasks-list'));}

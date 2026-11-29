@@ -13,16 +13,12 @@ async function until(check) {
   for (let i = 0; i < 150; i++) { if (check()) return; await tick(); }
   assert.ok(check(), 'expected renderer state did not arrive');
 }
-async function setup(t, seedReport) {
+async function setup(t) {
   const dom = new JSDOM(fs.readFileSync(path.join(dir, 'shell.html'), 'utf8'), {
     url: 'https://fixture.invalid/', runScripts: 'outside-only', pretendToBeVisual: true,
   });
   t.after(() => dom.window.close());
   const w = dom.window, chats = new Map(), calls = [], control = {}, events = new Map();
-  if (seedReport) {
-    chats.set(seedReport.id, structuredClone(seedReport));
-    w.eval(fs.readFileSync(path.join(dir, '../../assets/ai-artifacts.js'), 'utf8'));
-  }
   const el = id => w.document.getElementById(id);
   w.dexerion = { on: (key, fn) => events.set(key, fn), invoke: async (key, args) => {
     calls.push({ key, args: structuredClone(args) });
@@ -147,31 +143,4 @@ test('switching accounts while create is in flight never forwards the old draft'
   gate.resolve(); await tick();
   assert.equal(h.forKey('dex:ai-chat-append').length, 0);
   assert.equal(h.forKey('dex:ai-send').length, 0);
-});
-
-test('a formatted preview save updates only its matching card and reveals Undo without losing a draft', async t => {
-  const original = {kind:'report', title:'Field notes', blocks:[{type:'paragraph', text:'Before'}]};
-  const h = await setup(t, {id:'chat-fixture', title:'Reports', messages:[{role:'model', id:'m1', text:'', artifact:original}]});
-  h.events.get('dex:ai-open')();
-  const thread = h.el('ai-messages');
-  await until(() => thread.querySelector('.dxa-card'));
-  const card = thread.querySelector('.dxa-card');
-  const undo = [...card.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === 'Undo edit');
-  assert.ok(undo.hidden);
-  h.el('ai-input').value = 'draft preserved';
-  const artifact = { ...original, title:'Revised notes', version:2, history:[{version:1, artifact:original}],
-    blocks:[{type:'paragraph', text:'After'}] };
-  const packet = {accountId:'fixture', chatId:'chat-fixture', index:0, messageId:'m1', artifact};
-  const accept = h.events.get('dex:report-saved');
-  for (const other of [{accountId:'else'}, {chatId:'else'}, {index:1}, {messageId:'else'}]) {
-    accept({...packet,...other});
-    assert.equal(card.querySelector('.dxa-title').textContent, 'Field notes');
-    assert.ok(undo.hidden);
-  }
-  accept(packet);
-  assert.equal(card, thread.querySelector('.dxa-card'), 'do not replace the thread or card');
-  assert.equal(card.querySelector('.dxa-title').textContent, 'Revised notes');
-  assert.equal(card.querySelector('[data-block-index="0"]').textContent, 'After');
-  assert.equal(undo.hidden, false);
-  assert.equal(h.el('ai-input').value, 'draft preserved');
 });
