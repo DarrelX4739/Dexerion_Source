@@ -24,7 +24,8 @@ function parseNativeIntent(text, now = Date.now()) {
     .replace(/\s+please[.!?]?$/i,'').replace(/[.!?]$/,'').trim();
   const tasks = (action,input={}) => ({kind:'tasks',action,input});
   const pomo = (action,input={}) => ({kind:'pomo',action,input});
-  if (/^(?:(?:show|list)(?: me)?(?: (?:my|the|open))? tasks|what are my tasks)$/i.test(t)) return tasks('list');
+  if (/^(?:(?:show|list)(?: me)?(?: (?:my|the))?(?: (?:open|pending|outstanding))? tasks|what are my(?: (?:open|pending|outstanding))? tasks|what(?: (?:open|pending|outstanding))? tasks do i have|do i have (?:any|any open|any pending) tasks|what(?:'s|’s| is) on my (?:task list|tasks))$/i.test(t)) return tasks('list');
+  if (/^(?:\/(?:tasks|pomodoro)|(?:use|access|read|see|manage|help with) (?:(?:my|the|dexerion|built-in) )?(?:tasks?|pomodoro(?: timer)?|focus timer)|how (?:do i|can i|can you) (?:use|access|manage) (?:(?:my|the|dexerion|built-in) )?(?:tasks?|pomodoro(?: timer)?|focus timer))(?: (?:in dexerion|here|in this chat))?$/i.test(t)) return tasks('capabilities');
   const newTask = /^(?:add|create|make)(?: me)? (?:a |a new |new |the )?task$/i;
   if (newTask.test(t)) return tasks('help');
   const add = /^(?:add|create|make)(?: me)? (?:a |a new |new |the )?task(?:\s*:\s*|\s+(?:named|called|to)\s+)(.+)$/i.exec(t);
@@ -76,6 +77,10 @@ function runNativeIntent(command, { tasks, pomodoro }) {
     const result=pomodoro(action,input);
     return result.ok ? describeClock(result.state) : result.error;
   }
+  if (action === 'capabilities') return 'Dexi can use your built-in Tasks and Pomodoro timer right here, without an AI provider key.\n\n'+
+    '- **Tasks:** Try “List my tasks”, “Add a task to buy groceries tomorrow”, “Complete task buy groceries”, or “Reopen task buy groceries”.\n'+
+    '- **Pomodoro:** Try “Start a 25-minute Pomodoro”, “Check my Pomodoro”, or “Pause my Pomodoro”.\n\n'+
+    'These commands run locally in this sidebar. Task commands only use the active account.';
   if (action === 'help') return 'A task needs a title and due date. Try “Add a task to buy groceries tomorrow at 15:30”.';
   if (action === 'add') {
     const created=tasks('add',input);

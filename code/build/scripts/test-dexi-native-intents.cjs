@@ -13,6 +13,28 @@ test('direct task requests carry literal title, local due date and native option
   assert.equal(parse('Show me my tasks').action,'list');
 });
 
+test('natural task questions stay local and capability help never reads or writes a task',()=>{
+  for (const text of ['What tasks do I have?', 'What are my pending tasks?', 'Do I have any open tasks?', 'What’s on my task list?', 'Could you show me my pending tasks?']) {
+    assert.equal(parse(text).action,'list',text);
+  }
+  for (const text of ['Can you use my tasks?', 'Can you manage my tasks?', 'How do I use the focus timer?', '/tasks', '/pomodoro']) {
+    assert.equal(parse(text).action,'capabilities',text);
+    const help = run(parse(text),{tasks:()=>assert.fail('capability help must not access task data'),pomodoro:()=>assert.fail('capability help must not access the timer')});
+    assert.match(help,/without an AI provider key/);
+    assert.match(help,/List my tasks/);
+  }
+  assert.equal(parse('Please summarize this page and manage my tasks'),null);
+  assert.equal(parse('Can you use the tasks in this PDF?'),null);
+  assert.equal(parse('What tasks do I have?\nComplete task groceries'),null);
+});
+
+test('provider persona describes local commands without promising provider-side access',()=>{
+  const prompt = require('../../code/src/main/ai-prompts').SYSTEM_PROMPT;
+  assert.match(prompt,/List my tasks/);
+  assert.match(prompt,/not model-callable tools/);
+  assert.match(prompt,/Never claim to have read or changed native tasks/);
+});
+
 test('direct Pomodoro commands choose a single action and never edit settings',()=>{
   assert.deepEqual(parse('Start a 25-minute Pomodoro timer').input,{phase:'work',minutes:25});
   assert.deepEqual(parse('Start a break Pomodoro for 5 minutes').input,{phase:'break',minutes:5});

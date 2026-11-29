@@ -22,7 +22,10 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     let tasks=await rpc('dex:tasks-list');
     expect(tasks).toHaveLength(1);
     expect(tasks[0]).toMatchObject({title:'pack my bag',priority:'high',hasTime:true,done:false});
-    await ask('List my tasks','Your open tasks:');
+    await ask('Can you use my tasks?','Dexi can use your built-in Tasks and Pomodoro timer right here');
+    expect((await rpc('dex:tasks-list'))).toEqual(tasks);
+    await ask('What tasks do I have?','Your open tasks:');
+    await expect(thread).toContainText('pack my bag');
     await ask('Complete task pack my bag','Completed pack my bag.');
     expect((await rpc('dex:tasks-list'))[0].done).toBe(true);
     await ask('Reopen task pack my bag','Reopened pack my bag.');
