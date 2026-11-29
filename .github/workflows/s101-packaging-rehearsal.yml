@@ -54,6 +54,8 @@ jobs:
       - name: Install locked dependencies
         working-directory: code/build
         run: npm ci --include=dev
+      - name: Verify release admission rejects unsigned or mismatched fixtures
+        run: node --test .github/updates/stable-predecessor.test.cjs .github/updates/windows-release-trust.test.cjs code/build/installer/branded/windows-signing.test.cjs
       - name: Build and verify real branded Windows installer
         if: runner.os == 'Windows'
         shell: pwsh

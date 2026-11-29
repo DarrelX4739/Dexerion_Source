@@ -24,9 +24,15 @@ Read the [major scope](S1_0_1_MAJOR_PLAN.md), [initial foundation](S1_0_1_UPGRAD
 - Large Bookmark Library, exact `51352d9` renderer versus `f067687`: same 1,500 synthetic pinned rows; clearing a single-result query rendered 1,500 versus 100 rows initially, with explicit incremental reveal. In seven repeated query clears per variant with the same Chromium, median synchronous query-clear/render work was 44.1 → 1.8 ms in one sandboxed Chromium fixture. All 1,500 remain in the sort/search index, pinned order and focus are tested. This is local DOM work, not end-to-end browser or memory performance.
 - Native fractional scale passed at 1.25× and 1.5× on Windows and Ubuntu in [46222968733](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46222968733) and [46224282879](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46224282879), including native input, hit-tested Settings controls, focus, unchanged font preference and finder overlay geometry. Both runs still failed the new Library restart fixture at its shell-load barrier, so no overall native pass or persistence claim for either revision.
 
-## Candidate check status
+## Exact historical candidates and profile adoption
 
-No row below is declared fully release-ready from a component fixture. Update with distinct tested exact snapshots, tasks and proof; do not count the same implementation twice.
+Use the [exact-version evidence](S1_0_1_VERSION_EVIDENCE.md) for the 20 individually archived trees and their four scoped changes, including narrow or accessibility states. Those runs are separate from the hosted desktop and packaging gates.
+
+[Hosted native migration 46231479817](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46231479817) passed on both Windows and Linux at exact commit `e8e4f57786fc89b11b885bc9a1b5bc73499fbb78`. The real S1 browser wrote an isolated profile, then the candidate opened the same profile using identical locked dependencies. Tests checked original storage for a local website, exact named group and tab order/selection, toolbar bookmark record, saved theme/font/teal settings, Pomodoro preferences, and the original top-three task fold and full scrollable order. This is source-to-source compatibility, not an enrolled update or installer-over-installed-profile result. S1 stayed read-only.
+
+## Initial candidate status (historical)
+
+This table records the original gaps from component fixtures; the exact-version ledger and hosted evidence above supersede it where those checks are documented. No row is fully release-ready from a component fixture alone.
 
 | Gates | Evidence available | Remaining checks |
 |---|---|---|
