@@ -90,7 +90,20 @@
   .rq-disclosure dd+dt { margin-top:5px; }
 }
 @media(forced-colors:active) {
+  :root[data-theme] {
+    /* Let the operating system choose the scheme, not the Dexerion theme. */
+    color-scheme:light dark;
+    background:Canvas;
+    --pbg:Canvas; --pfg:CanvasText; --pfg-2:CanvasText;
+    --pfield:Field; --pbtnfg:ButtonText; --pfaint:CanvasText;
+    --pactive:ButtonFace; --pborder:GrayText; --pborder-2:CanvasText;
+    --phover:ButtonFace; --err:ButtonText;
+  }
+  .rq-page .dx-search input,.rq-page .dx-search input::placeholder { color:FieldText; }
+  .rq-page .dx-search input { border-color:FieldText; }
+  .rq-page .btn,.rq-action { color:ButtonText; border-color:ButtonText; }
   .rq-page :is(button,input):focus-visible { outline-color:Highlight; }
+  .rq-action[aria-expanded="true"] { border-style:dashed; }
   .rq-list,.rq-row,.rq-state,.rq-error,.rq-disclosure { border-color:GrayText; }
 }
 </style>

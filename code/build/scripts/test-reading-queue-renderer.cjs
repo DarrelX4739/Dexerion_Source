@@ -41,8 +41,8 @@ async function run() {
     let brokenList = false;
     queue.mark('default', journal.id, true);
 
-    async function scenario({ viewport = size, theme = 'dark', scale = 'small', account = 'default', force = 'none', dpr = 1 } = {}) {
-      const ctx = await browser.newContext({ viewport, deviceScaleFactor:dpr, reducedMotion:'reduce', forcedColors:force });
+    async function scenario({ viewport = size, theme = 'dark', scale = 'small', account = 'default', force = 'none', dpr = 1, osScheme = 'light' } = {}) {
+      const ctx = await browser.newContext({ viewport, deviceScaleFactor:dpr, reducedMotion:'reduce', forcedColors:force, colorScheme:osScheme });
       await ctx.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin !== SITE) { external.push(url.href); return route.abort(); }
@@ -128,10 +128,31 @@ async function run() {
       { viewport:narrow, scale:'large', dpr:1.25 },
       { viewport:narrow, scale:'large', theme:'light' },
       { viewport:narrow, scale:'large', force:'active' },
+      { viewport:narrow, scale:'large', force:'active', osScheme:'dark', theme:'light' },
       { viewport:narrow, scale:'small' },
     ]) {
       const { page, ctx } = await scenario(settings);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+      if (settings.force) {
+        const contrast = await page.evaluate(() => {
+          const luma = color => color.match(/\d+/g).slice(0, 3)
+            .map(n => Number(n) / 255)
+            .map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4)
+            .reduce((sum, n, index) => sum + n * [.2126, .7152, .0722][index], 0);
+          const ratio = (fg, bg) => {
+            const [light, dark] = [luma(fg), luma(bg)].sort((a, b) => b - a);
+            return (light + .05) / (dark + .05);
+          };
+          const canvas = getComputedStyle(document.body).backgroundColor;
+          const field = getComputedStyle(document.querySelector('#queue-search'));
+          return [
+            ...['h1', '.rq-source b', '.rq-site', '.rq-route', '.rq-action']
+              .map(selector => ratio(getComputedStyle(document.querySelector(selector)).color, canvas)),
+            ratio(field.color, field.backgroundColor),
+          ];
+        });
+        assert.ok(contrast.every(ratio => ratio >= 4.5), 'Forced-colors text contrast: ' + contrast.join(', '));
+      }
       const lines = await open(page, trail.id).locator('b').evaluate(b => {
         const style = getComputedStyle(b);
         return { height:b.clientHeight, lineHeight:parseFloat(style.lineHeight), font:style.fontSize, adjustment:style.fontSizeAdjust };
@@ -180,7 +201,7 @@ async function run() {
         focus.rect.left >= 0 && focus.rect.right <= focus.viewport[0] &&
         focus.rect.top >= 0 && focus.rect.bottom <= focus.viewport[1],
       'keyboard focus is visible and the actual narrow button is not occluded: ' + JSON.stringify(focus));
-      await capture(page, settings.force ? 'reading-queue-forced' : settings.theme ?
+      await capture(page, settings.force ? ('reading-queue-forced' + (settings.osScheme ? '-' + settings.osScheme : '')) : settings.theme ?
         'reading-queue-narrow-light' : settings.dpr ? 'reading-queue-narrow-dark' : 'reading-queue-narrow-small');
       await ctx.close();
     }
