@@ -170,12 +170,44 @@ test('explicit Library recovery, session restore and task links stay inside thei
 
     await shell('dex:close-tab',a);
     await shell('dex:close-tab',b);
-    await open('dexerion://recently-closed');
+    const closedTab=await open('dexerion://recently-closed');
     const recent=await page('recently-closed','dex:recently-closed-list');
     const idx=recent.find(x=>x.url===coast);
     expect(recent[0].url).toBe(archive);
     expect((await page('recently-closed','dex:recently-closed-restore',idx.id)).ok).toBe(true);
     await expect.poll(async()=>{ const value=await state(); return value.tabs.find(t=>t.id===value.active)?.url; }).toBe(coast);
+
+    const restoredCoast=(await state()).active;
+    // Reopen the remaining newest row through the real legacy accelerator
+    // command, then remove its next closure without changing visit history.
+    await shell('dex:activate-tab',closedTab);
+    const closedRoute='dexerion://recently-closed';
+    await expect.poll(async()=>app.evaluate(({BrowserWindow},url)=>{
+      const host=BrowserWindow.getAllWindows().find(w=>w.contentView.children.some(v=>
+        v.getVisible()&&v.webContents?.getURL()===url));
+      host?.focus();
+      return Boolean(host&&BrowserWindow.getFocusedWindow()===host);
+    },closedRoute)).toBe(true);
+    await app.evaluate(({BrowserWindow,Menu})=>{
+      const entry=Menu.getApplicationMenu().items.find(i=>i.label==='File').submenu.items
+        .find(i=>i.accelerator==='CmdOrCtrl+Shift+T');
+      entry.click(entry,BrowserWindow.getFocusedWindow(),{triggeredByAccelerator:true});
+    });
+    await expect.poll(async()=> {
+      const value=await state();
+      const active=value.tabs.find(t=>t.id===value.active);
+      return active?.url===archive && !active.loading;
+    }).toBe(true);
+    const visits=await shell('dex:history',site,50);
+    expect(visits.map(visit=>visit.url)).toEqual(expect.arrayContaining([coast,archive]));
+    await shell('dex:close-tab',(await state()).active);
+    await shell('dex:activate-tab',closedTab);
+    const secondClose=(await page('recently-closed','dex:recently-closed-list')).find(x=>x.url===archive);
+    expect(secondClose).toBeDefined();
+    expect((await page('recently-closed','dex:recently-closed-remove',secondClose.id)).ok).toBe(true);
+    expect((await page('recently-closed','dex:recently-closed-list')).some(x=>x.id===secondClose.id)).toBe(false);
+    expect(await shell('dex:history',site,50)).toEqual(visits);
+    await shell('dex:activate-tab',restoredCoast);
 
     const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
     const tasks=await shell('dex:tasks-add',{title:'Prepare coastal brief',priority:'high',date});

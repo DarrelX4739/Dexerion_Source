@@ -121,18 +121,24 @@ async function run() {
 
       // Search stays local to this list and search reset does not fetch history.
       const q=page.getByRole('searchbox');
-      await q.fill('archive.example');
+      await q.fill('notes ARCHIVE.example');
       await count(page,1);
+      await page.getByText('1 of 3 closed tabs',{exact:true}).waitFor();
+      await q.dispatchEvent('keydown',{key:'Escape',isComposing:true,keyCode:229,bubbles:true});
+      assert.equal(await q.inputValue(),'notes ARCHIVE.example');
       assert.deepEqual(await page.locator('#list > li').evaluateAll(nodes=>nodes.map(n=>n.dataset.entryId)),['old']);
       await action(page,'old','remove').focus();
       await page.keyboard.press('Space');
       await page.getByText('No matching closed tabs').waitFor();
       assert.deepEqual((await calls(page)).at(-1),['dex:recently-closed-remove','old']);
       assert.equal(await page.evaluate(()=>document.activeElement.id),'q');
-      assert.equal(await q.inputValue(),'archive.example');
+      assert.equal(await q.inputValue(),'notes ARCHIVE.example');
+      await page.getByText('0 of 2 closed tabs',{exact:true}).waitFor();
       assert(await page.evaluate(()=>window.calls.every(c=>!/^dex:history/.test(c[0]))));
-      await q.fill('');
+      await q.press('Escape');
       await count(page,2);
+      assert.equal(await q.inputValue(),'');
+      assert.equal(await page.getByRole('button',{name:'Clear closed-tab search'}).count(),0);
     });
     await check({ width: 380, height: 490, theme:'light', dpr:1.25, rows:[
       ...records, {id:'long',title:'<img src=x onerror=window.pwned=true> '+ 'A'.repeat(300),
@@ -144,10 +150,21 @@ async function run() {
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.getByRole('searchbox').fill('coast');
       await count(page,2);
+      const clear=page.getByRole('button',{name:'Clear closed-tab search'});
+      assert(await clear.evaluate(el=>{const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}));
       await shot(page,'v10-search-narrow-light');
+      await clear.click();
+      await count(page,5);
+      await page.waitForFunction(()=>document.activeElement.id==='q');
+      await page.getByRole('searchbox').fill('coast field');
+      await count(page,2);
       // In another renderer the selected entry has been consumed: never fall
       // back to URL or neighboring index, refresh and recover keyboard focus.
-      await page.evaluate(()=>{window.closedRows=window.closedRows.filter(row=>row.id!=='duplicate-a');});
+      await page.evaluate(()=>{
+        window.closedRows=window.closedRows.filter(row=>row.id!=='duplicate-a');
+        window.failList=true;
+      });
       await action(page,'duplicate-a','restore').focus();
       await page.keyboard.press('Enter');
       await page.getByText('That closed tab is no longer available.').waitFor();
@@ -155,7 +172,12 @@ async function run() {
       assert.deepEqual((await calls(page)).slice(-2),[['dex:recently-closed-restore','duplicate-a'],['dex:recently-closed-list']]);
       assert.equal(await page.evaluate(()=>document.activeElement.id),'q');
       assert.equal(await action(page,'duplicate-b','restore').count(),1);
-      await page.evaluate(()=>{window.failAction=true;});
+      assert.equal(await action(page,'duplicate-a','restore').count(),0);
+      await page.getByText('The closed-tab list is unavailable.',{exact:false}).waitFor();
+      await page.evaluate(()=>{window.failList=false;window.failAction=true;});
+      await page.getByRole('button',{name:'Try again'}).click();
+      await count(page,1);
+      assert.equal(await page.locator('#q').inputValue(),'coast field');
       await action(page,'duplicate-b','remove').click();
       await page.getByText('The entry could not be removed.').waitFor();
       await count(page,1);

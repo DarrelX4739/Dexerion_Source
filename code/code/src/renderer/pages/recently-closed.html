@@ -9,6 +9,13 @@
 .recent-page .dx-head { margin-bottom:20px; }
 .recent-page .dx-head p { color:var(--pfg-2); }
 .recent-page .dx-search { margin-bottom:12px; }
+.recent-page .dx-search input { padding-inline-end:42px; }
+.recent-page .dx-search input::-webkit-search-cancel-button { display:none; }
+.recent-clear { position:absolute; inset-inline-end:3px; top:50%; transform:translateY(-50%); display:grid; place-items:center;
+  width:32px; height:32px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--pfg-2); cursor:pointer; }
+.recent-clear[hidden] { display:none; }
+.recent-clear:hover { color:var(--pfg); background:var(--phover); }
+.recent-clear svg { position:static; pointer-events:none; color:inherit; transform:none; }
 .recent-page .dx-search input::placeholder { color:var(--pfg-2); }
 .recent-page .dx-search input:focus-visible { box-shadow:none; }
 .recent-page .dx-list { margin:0; padding:0; list-style:none; border-radius:8px; box-shadow:none; }
@@ -51,7 +58,10 @@
   </header>
   <div class="dx-search">
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="q" type="search" aria-label="Search closed tabs" placeholder="Search closed tabs" autocomplete="off">
+    <input id="q" type="search" aria-label="Search closed tabs" placeholder="Search closed tabs" maxlength="192" autocomplete="off">
+    <button class="recent-clear" id="clear-search" type="button" aria-label="Clear closed-tab search" hidden>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
   </div>
   <p class="recent-message" id="message" role="status" aria-atomic="true"></p>
   <p class="recent-count" id="count" role="status" aria-atomic="true">Loading closed tabs…</p>
@@ -65,6 +75,7 @@
 'use strict';
 
 const input=document.getElementById('q');
+const clearSearch=document.getElementById('clear-search');
 const message=document.getElementById('message');
 const count=document.getElementById('count');
 const error=document.getElementById('error');
@@ -131,8 +142,9 @@ function buildRow(row,copy){
 }
 
 function render(){
+  clearSearch.hidden=!input.value;
   if(!entries)return;
-  const term=input.value.trim().toLocaleLowerCase();
+  const terms=input.value.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
   const tallies=new Map(),ordinals=new Map();
   for(const row of entries){
     const key=JSON.stringify([row.title.trim()||row.url,row.url,closureDate(row.closedAt)]);
@@ -142,7 +154,8 @@ function render(){
   visible=[];
   for(const row of entries){
     const copy=entryCopy(row,tallies,ordinals);
-    if(term&&!copy.title.toLocaleLowerCase().includes(term)&&!row.url.toLocaleLowerCase().includes(term))continue;
+    const haystack=(copy.title+' '+row.url).toLocaleLowerCase();
+    if(!terms.every(term=>haystack.includes(term)))continue;
     fragment.appendChild(buildRow(row,copy));
     visible.push(row.id);
   }
@@ -150,7 +163,9 @@ function render(){
   list.hidden=!visible.length;
   empty.hidden=Boolean(entries.length);
   nomatch.hidden=!entries.length||Boolean(visible.length);
-  count.textContent=entries.length?(visible.length+(visible.length===1?' closed tab':' closed tabs')):'';
+  count.textContent=!entries.length?'':terms.length
+    ? visible.length+' of '+entries.length+' closed '+(entries.length===1?'tab':'tabs')
+    : entries.length+' closed '+(entries.length===1?'tab':'tabs');
 }
 
 async function load(){
@@ -188,8 +203,12 @@ async function mutate(action,id,button){
       if(result?.reason==='stale'){
         announce('That closed tab is no longer available.',true);
         const restoreFocus=document.activeElement===button;
-        await load();
+        // A confirmed stale id must disappear even if refresh is unavailable.
+        // Do not remove a same-address entry or loosen exact identity checks.
+        entries=entries.filter(row=>row.id!==id);
+        render();
         if(restoreFocus&&document.activeElement===document.body)input.focus();
+        await load();
       }else{
         announce(action==='restore'?'The tab could not be reopened.':'The entry could not be removed.',true);
       }
@@ -212,7 +231,20 @@ async function mutate(action,id,button){
   }
 }
 
+function resetSearch(){
+  input.value='';
+  render();
+  input.focus();
+}
 input.addEventListener('input',render);
+clearSearch.addEventListener('click',resetSearch);
+input.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&input.value&&!event.isComposing&&event.keyCode!==229){
+    event.preventDefault();
+    event.stopPropagation();
+    resetSearch();
+  }
+});
 load();
 </script>
 </body>
