@@ -94,7 +94,9 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
         // The windows have already closed. Start the unchanged app again.
         app.relaunch();
       }
-      app.quit();
+      // Electron clears its quitting flag only after the canceled will-quit
+      // dispatch returns. A fast launch can resolve inside that dispatch.
+      setImmediate(() => app.quit());
     };
     app.on('before-quit', onBeforeQuit);
     app.once('will-quit', onQuit);

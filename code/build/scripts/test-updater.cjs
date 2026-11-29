@@ -234,7 +234,7 @@ test('accepted verified installer waits for will-quit; later and failures never 
   assert.deepEqual(r.calls,['check','Update detected','download','quit']);
   let held=false; r.app.emit('will-quit',{preventDefault(){held=true;}});
   assert.ok(held);
-  for(let i=0;i<100&&!r.calls.some(c=>c.startsWith('launch:'));i++) await new Promise(done=>setTimeout(done,5));
+  for(let i=0;i<100&&r.calls.filter(c=>c==='quit').length<2;i++) await new Promise(done=>setTimeout(done,5));
   assert.deepEqual(r.calls.slice(-2),['launch:exe','quit']);
   const failure=await controller(t,{failDownload:true});
   assert.equal((await failure.updater.checkAndOffer(failure.win)).state,'error');
@@ -286,6 +286,7 @@ test('failed installer launch reopens the unchanged app even if its recovery dia
   const terminate = r.app.listeners('will-quit')[0];
   let held = false;
   await terminate({preventDefault(){held=true;}});
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(held,true);
   assert.deepEqual(r.calls.slice(-4),['launch:exe','The updater could not open.','relaunch','quit']);
   assert.deepEqual(await fs.readdir(path.join(r.dir,'updater-cache')),[]);
