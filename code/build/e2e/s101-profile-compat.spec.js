@@ -77,7 +77,17 @@ async function captureTaskFold({app,win},phase,testInfo){
   expect(result.scrollable).toBe(true);
   const png=await app.evaluate(async({webContents},url)=>{
     const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
-    await wc.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    await wc.executeJavaScript(`(async()=>{
+      const panel=document.getElementById('tasks-panel');
+      const list=document.getElementById('tasks-nt');
+      // Let the shipping entrance animation complete, and scroll the page,
+      // not the inner list. Its default three-task reading position is evidence.
+      await Promise.allSettled(panel.getAnimations({subtree:true})
+        .filter(a=>Number.isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished));
+      panel.scrollIntoView({block:'center',behavior:'instant'});
+      if(list.scrollTop!==0)throw new Error('The task list did not start at the top');
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    })()`);
     return (await wc.capturePage()).toDataURL();
   },route);
   await fs.writeFile(testInfo.outputPath('profile-'+phase+'-newtab.png'),Buffer.from(png.split(',')[1],'base64'));
@@ -154,7 +164,7 @@ test('exact S1 profile keeps website state, grouped tabs, bookmarks, task fold a
     await expect.poll(()=>pageAction(next.app,second,"localStorage.getItem('dex-compat-fixture')")).toBe('S1 local value');
     expect(await invoke(next.win,'dex:tasks-list')).toEqual(taskState);
     expect(await captureTaskFold(next,'candidate',testInfo)).toEqual(baselineOrder);
-    console.log('[profile-compat] corrected baseline unchanged: restored groups, bookmark, first-party controls, task order and same-origin data');
+    console.log('[profile-compat] baseline state preserved: restored groups, bookmark, first-party controls, task order and same-origin data');
   }finally{
     try{
       if(opened&&opened.app.process().exitCode===null&&opened.app.process().signalCode===null)
