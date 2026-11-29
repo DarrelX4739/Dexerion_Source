@@ -39,6 +39,7 @@ jobs:
           cache: npm
           cache-dependency-path: code/build/package-lock.json
       - name: Install locked dependencies and Electron
+        id: dependencies
         run: |
           npm ci --include=dev
           node node_modules/electron/install.js
@@ -72,8 +73,10 @@ jobs:
         if: runner.os == 'Windows'
         run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
       - name: Install locked Chromium for offline page fixtures
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: npx --no-install playwright install chromium
       - name: Test Library and Settings renderers
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         shell: bash
         run: |
           node scripts/test-library-renderer.cjs

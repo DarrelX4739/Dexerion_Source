@@ -11,7 +11,12 @@ async function libraryShell(launched) {
   const {app, win} = launched;
   const shell = (ch, ...args) => win.evaluate(({ch,args}) =>
     window.dexerion.invoke(ch,...args),{ch,args});
-  await win.waitForURL(u=>u.protocol==='file'&&u.pathname.endsWith('/shell.html'));
+  // The launcher selects the real shell and waits for DOMContentLoaded.
+  // The generic load event can still be delayed by shell assets; readiness
+  // here is the bootstrapped bridge, not a second navigation on that page.
+  const shellUrl=new URL(win.url());
+  expect(shellUrl.protocol).toBe('file:');
+  expect(shellUrl.pathname).toMatch(/\/renderer\/shell\.html$/);
   await expect.poll(async()=> (await shell('dex:get-state')).account?.id).toBe('default');
   const internal = async (route, ch, ...args) => {
     const url = 'dexerion://'+route+'?durable-fixture='+process.pid+'-'+(++durableStep);
