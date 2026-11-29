@@ -2852,3 +2852,11 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 #chrome-feedback-queue:hover { background:var(--hover); }
 #chrome-feedback-queue:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
 @media(forced-colors:active) { #chrome-feedback-queue:focus-visible { outline-color:Highlight; } }
+
+/* Pinned tabs retain the rail's existing row and focus geometry. In compact
+   mode the subtle leading inset distinguishes a pin without another icon. */
+.tab-pin-mark { display:flex; flex:none; color:var(--muted); margin-inline:2px; }
+body.vertical #tabstrip:not(.rail-open) .tab-pin-mark { display:none; }
+body.vertical #tabstrip:not(.rail-open) .tab.pinned:not(.active) {
+  box-shadow:inset 2px 0 var(--identity);
+}

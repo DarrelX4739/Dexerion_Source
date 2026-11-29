@@ -344,6 +344,26 @@ async function compactTimerReading(){
  note('Compact timer stacks minutes over seconds for Large, including minute rollover, a three-digit maximum and idle.');
 }
 
+async function pinnedTabReading(){
+ const rec=await newView('shell',{size:[760,510],reducedMotion:true});
+ Object.assign(rec.state.tabs[0],{pinned:true,groupId:null});
+ publish(rec);
+ await until(rec,'.tab.pinned');
+ assert.equal(await js(rec,`getComputedStyle(document.querySelector('.tab.pinned .tab-pin-mark')).display`),'none');
+ await capture(rec,'pinned-tab-compact');
+ await expanded(rec);
+ assert.equal(await js(rec,`(() => {
+  const pin=document.querySelector('.tab.pinned .tab-pin-mark');
+  const rect=pin.getBoundingClientRect(), row=pin.closest('.tab').getBoundingClientRect();
+  return rect.width>0&&rect.left>=row.left&&rect.right<=row.right&&
+    /\\(pinned\\)$/.test(pin.parentElement.querySelector('.t').getAttribute('aria-label'));
+ })()`),true);
+ await capture(rec,'pinned-tab-expanded');
+ logCase(rec,'pinned-tab-expanded',{});
+ close(rec);
+ note('A restored pinned tab remains labelled; the expanded glyph stays in the row and the compact rail adds no control.');
+}
+
 async function commonCaptures(){
  for(const [name,opt,act] of [
   ['expanded',{},expanded],['compact',{},null],['medium',{size:[760,510]},expanded],
@@ -833,7 +853,7 @@ async function s101Chrome(){
   installProtocol(session.defaultSession);installIpc();
   if(stage!=='quick')await commonCaptures();
   await targeted();
-  if(!isBaseline){await addressAcceptance();await compactTimerReading();await s101Chrome();}
+  if(!isBaseline){await addressAcceptance();await compactTimerReading();await pinnedTabReading();await s101Chrome();}
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');
   const rendererErrors=report.rendererLogs.filter(x=>x[1]==='error'||x[1]==='renderer');

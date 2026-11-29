@@ -6,6 +6,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const pinnedTabs = require('../../code/src/main/pinned-tabs');
 
 // Keep the real window lifecycle, session snapshot, and persistence functions.
 // Stub Electron's two relevant events so the close-vs-render race is repeatable
@@ -30,12 +31,12 @@ function fixture() {
   let tabNo = 0;
   const context = vm.createContext({
     BrowserWindow:Window, windows, winSeq:0, S, BRAND:{name:'Dexerion'}, path, process, __dirname,
-    APP_ICON:null, sesFor(){}, getAccountMeta:()=>({}), pushState(){}, flushAccounts(){},
+    APP_ICON:null, pinnedTabs, sesFor(){}, getAccountMeta:()=>({}), pushState(){}, flushAccounts(){},
     GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(){}, setTimeout(){return 1;},
     snipState:new Map(),reportOverlayState:new Map(),siteOverlayState:new Map(),siteActiveHostByWin:new Map(),
     agentInstance:null,searchInstance:null,clearNet(){},clearSkillAsks(){},
     profile:{save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
-    newTab(winId,url){const st=windows.get(winId);const id=++tabNo;st.order.push(id);st.tabs.set(id,{url,title:'Loaded'});},
+    newTab(winId,url,_background,opts){const st=windows.get(winId);const id=++tabNo;st.order.push(id);st.tabs.set(id,{url,title:'Loaded',pinned:opts.pinned});return id;},
     activateTab(winId,id){windows.get(winId).active=id;},
   });
   vm.runInContext(between('  function newWindow(', '  function windowCount()')+
