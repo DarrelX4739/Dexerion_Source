@@ -6,6 +6,8 @@
   const $list = get('references');
   const $query = get('task-query');
   const $clear = get('task-query-clear');
+  const $manualCopy=get('ref-copy-manual');
+  const $copyText=get('ref-copy-text');
   const $feedback = get('feedback');
   const $attach = get('attach');
   const $retry = get('retry');
@@ -26,6 +28,7 @@
   let chosenTask = '';
   let busy = false;
   let requestId = 0;
+  let copyRevision=0,copyOrigin=null;
 
   get('source').querySelector('.reference-glyph').append(glyph());
 
@@ -114,9 +117,17 @@
       // No anchor/href, favicon, preconnect or any automatic request.
       site.textContent = shownURL(url);
       text.append(name, site);
+      if(Number.isFinite(ref.savedAt)&&Math.abs(ref.savedAt)<=8.64e15){
+        const saved=new Date(ref.savedAt);
+        const when=document.createElement('time');
+        when.className='ref-saved';
+        when.dateTime=saved.toISOString();
+        when.textContent='Saved '+date.format(saved);
+        text.append(when);
+      }
       const actions = document.createElement('div');
       actions.className = 'ref-actions';
-      for (const [action, verb] of [['open', 'Open'], ['remove', 'Remove']]) {
+      for (const [action, verb] of [['open', 'Open'], ['copy', 'Copy link'], ['remove', 'Remove']]) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn ghost';
@@ -126,6 +137,7 @@
         const duplicate=(duplicateNames.get(label.toLocaleLowerCase())||0)>1;
         button.setAttribute('aria-label', verb + ' reference: ' + label + (duplicate?' · '+shownURL(url):''));
         if (action === 'remove') button.title = 'Remove this link only';
+        if (action === 'copy') button.title = 'Copy the original address without opening it';
         actions.append(button);
       }
       item.append(icon, text, actions);
@@ -240,14 +252,63 @@
     }
   }
 
+  function dismissCopy(){
+    ++copyRevision;
+    $manualCopy.hidden=true;
+    $copyText.value='';
+  }
+  async function copyLink(button){
+    const reference=selected()?.references?.find(row=>row.id===button.dataset.id);
+    if(!reference||!infoForURL(reference.url))return;
+    dismissCopy();
+    const revision=copyRevision;
+    copyOrigin=button;
+    const text=reference.url;
+    if(navigator.clipboard?.writeText){
+      try{
+        await navigator.clipboard.writeText(text);
+        if(revision===copyRevision)showMessage('Link copied.');
+        return;
+      }catch{}
+      if(revision!==copyRevision)return;
+    }
+    // Dexerion's opaque first-party scheme may not expose the clipboard API.
+    // Use the explicit click's activation and never read the clipboard.
+    const scratch=document.createElement('textarea');
+    scratch.className='ref-copy-temp';
+    scratch.readOnly=true;
+    scratch.tabIndex=-1;
+    scratch.value=text;
+    document.body.append(scratch);
+    scratch.select();
+    let copied=false;
+    try{copied=document.execCommand('copy');}catch{}
+    if(document.activeElement===scratch&&button.isConnected)button.focus({preventScroll:true});
+    scratch.remove();
+    if(copied){showMessage('Link copied.');return;}
+    $copyText.value=text;
+    $manualCopy.hidden=false;
+    $copyText.select();
+    $manualCopy.scrollIntoView({block:'nearest',inline:'nearest'});
+    showMessage('Automatic copy unavailable. Copy the selected address.');
+  }
+  $copyText.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismissCopy();
+    (copyOrigin?.isConnected?copyOrigin:$task).focus();
+    showMessage('');
+  });
+
   get('saved-heading').tabIndex = -1;
-  $task.addEventListener('change', () => { chosenTask=$task.value; showMessage(''); render(); });
+  $task.addEventListener('change', () => { chosenTask=$task.value; dismissCopy(); showMessage(''); render(); });
   function resetTaskSearch(){
     $query.value='';
     listTasks();
     (get('task-filter').hidden?($task.disabled?get('saved-heading'):$task):$query).focus();
   }
-  $query.addEventListener('input', listTasks);
+  $query.addEventListener('input',()=>{dismissCopy();listTasks();});
   $clear.addEventListener('click',resetTaskSearch);
   $query.addEventListener('keydown',event=>{
     if(event.isComposing||event.keyCode===229)return;
@@ -264,7 +325,9 @@
   $retry.addEventListener('click', () => read('', { initial: true, retry: true }));
   $list.addEventListener('click', event => {
     const button = event.target.closest('button[data-action]');
-    if (button && $list.contains(button)) action(button.dataset.action, button.dataset.id);
+    if(!button||!$list.contains(button))return;
+    if(button.dataset.action==='copy')void copyLink(button);
+    else {dismissCopy();action(button.dataset.action,button.dataset.id);}
   });
   read('', { initial: true });
 })();

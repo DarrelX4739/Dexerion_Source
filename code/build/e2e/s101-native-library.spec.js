@@ -90,6 +90,34 @@ test('Library keeps the actual queue, named session and task reference after shu
     const storedTasks = await after.internal('task-references','dex:task-references-list');
     expect(storedTasks.source).toBeFalsy();
     expect(storedTasks.tasks.find(x=>x.id===task.id).references).toEqual([reference]);
+
+    const shellState=await after.shell('dex:get-state');
+    const activeRoute=shellState.tabs.find(row=>row.id===shellState.active).url;
+    const browser=launched.app;
+    await expect.poll(()=>browser.evaluate(async({webContents},{route,id})=>{
+      const view=webContents.getAllWebContents().find(w=>w.getURL()===route&&!w.isLoadingMainFrame());
+      return view?.executeJavaScript('Array.from(document.querySelectorAll("#task option")).some(option=>option.value==='+JSON.stringify(id)+')')||false;
+    },{route:activeRoute,id:task.id})).toBe(true);
+    await browser.evaluate(async({webContents},{route,id})=>{
+      const view=webContents.getAllWebContents().find(w=>w.getURL()===route);
+      view.focus();
+      await view.executeJavaScript('(() => {const chooser=document.getElementById("task");chooser.value='+
+        JSON.stringify(id)+';chooser.dispatchEvent(new Event("change"));document.querySelector("[data-action=copy]").focus();})()');
+      view.sendInputEvent({type:'keyDown',keyCode:'Space'});
+      view.sendInputEvent({type:'keyUp',keyCode:'Space'});
+    },{route:activeRoute,id:task.id});
+    const copyProof=()=>browser.evaluate(async({webContents,clipboard},url)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
+      const result=await wc.executeJavaScript(`(() => {
+        const message=document.getElementById('feedback').textContent;
+        const field=document.getElementById('ref-copy-text');
+        return {copied:message==='Link copied.',manual:document.activeElement===field?
+          field.value.slice(field.selectionStart,field.selectionEnd):null};
+      })()`);
+      return result.copied?clipboard.readText():result.manual;
+    },activeRoute);
+    await expect.poll(copyProof).toBe(url);
+    expect((await after.shell('dex:get-state')).active).toBe(shellState.active);
   } finally {
     try {
       try { await launched?.app.close(); } catch {}

@@ -39,6 +39,11 @@
 .ref-site { color: var(--pfg-2); font-size: .94em; }
 .ref-state { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-block-end: 10px; }
 #total { color: var(--pfg-2); font-size: .94em; font-variant-numeric: tabular-nums; }
+.ref-saved { color:var(--pfg-2); font-size:.85em; }
+.ref-copy-manual { display:grid; max-inline-size:32em; gap:4px; margin-block:10px 0; color:var(--pfg-2); }
+.ref-copy-manual[hidden] { display:none; }
+.ref-copy-manual input { min-inline-size:0; inline-size:100%; }
+.ref-copy-temp { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 #references { list-style: none; padding: 0; margin: 0; }
 .reference-item { min-block-size: 59px; padding-block: 11px; border-block-end: 1px solid var(--pborder); }
 .reference-item:first-child { border-block-start: 1px solid var(--pborder); }
@@ -97,6 +102,9 @@
     </div>
     <p class="ref-hint" id="source-hint"></p>
     <p id="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
+    <label class="ref-copy-manual" id="ref-copy-manual" hidden>
+      <span>Copy this link manually</span><input id="ref-copy-text" type="text" readonly spellcheck="false">
+    </label>
   </section>
 
   <section class="reference-pane" id="saved-pane" aria-labelledby="saved-heading" hidden>

@@ -80,7 +80,14 @@ async function validate(browser, prefs) {
       default: return null;
     }
   });
-  await ctx.addInitScript(() => { window.dexerion = { invoke: (...args) => window.fixtureInvoke(...args), on() {} }; });
+  await ctx.addInitScript(({manual}) => {
+    window.dexerion = { invoke: (...args) => window.fixtureInvoke(...args), on() {} };
+    window.copiedLinks=[];
+    Object.defineProperty(navigator,'clipboard',{value:manual?undefined:{
+      async writeText(text){window.copiedLinks.push(text);},
+    }});
+    if(manual)document.execCommand=()=>false;
+  },{manual:Boolean(prefs.forced)});
   const page = await ctx.newPage();
   page.on('pageerror', error => errors.push(error.message));
   const select = page.getByRole('combobox', { name: 'Task', exact: true });
@@ -132,6 +139,24 @@ async function validate(browser, prefs) {
       assert.equal(await select.evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
     }
     await capture(page, prefs.name);
+    const copy=page.getByRole('button',{name:'Copy link reference: '+stage.title});
+    assert.equal(await page.locator('.ref-saved').first().getAttribute('datetime'),new Date(ts).toISOString());
+    const openedBefore=call('dex:task-reference-open').length;
+    await press(copy,'Space');
+    if(prefs.forced){
+      const manual=page.getByRole('textbox',{name:'Copy this link manually'});
+      await manual.waitFor();
+      assert.equal(await manual.inputValue(),stage.url);
+      assert.equal(await manual.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),stage.url);
+      await capture(page,prefs.name+'-manual-copy');
+      await manual.press('Escape');
+      assert.equal(await manual.isVisible(),false);
+    }else{
+      await feedback.getByText('Link copied.',{exact:true}).waitFor();
+      assert.deepEqual(await page.evaluate(()=>copiedLinks),[stage.url]);
+    }
+    assert.equal(await copy.evaluate(el=>document.activeElement===el),true);
+    assert.equal(call('dex:task-reference-open').length,openedBefore);
     const open = page.getByRole('button', { name: 'Open reference: ' + stage.title });
     assert.equal(fixture.opened.length, 0);
     await press(open);
