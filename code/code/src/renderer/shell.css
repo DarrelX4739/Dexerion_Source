@@ -1436,7 +1436,7 @@ body.vertical #tabstrip:not(.rail-open) #tasks-body { display:none; }
   flex:1; font-family:var(--font-mono); font-size:9px; letter-spacing:.14em;
   text-transform:uppercase; color:var(--muted);
 }
-#tk-count { font-family:var(--font-mono); font-size:10px; color:var(--faint); }
+#tk-count { font-family:var(--font-mono); font-size:10px; color:var(--fg2); }
 .tk-head button {
   flex:none; width:24px; height:24px; padding:0; display:grid; place-items:center;
   color:var(--fg2); background:var(--field); border:1px solid var(--hair2);

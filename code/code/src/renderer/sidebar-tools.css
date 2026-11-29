@@ -78,6 +78,21 @@ body.vertical #tabstrip.rail-collapsed #sidebar-tool-inline .sidebar-tool-panel 
 .timer-caption { display:grid; gap:3px; text-align:start; color:var(--fg); min-width:0; font-size:12px; font-weight:600; }
 .timer-caption .rt-phase { font-size:11px; letter-spacing:normal; text-align:start; text-transform:none; }
 .timer-reading .rt-time { font-size:25px; font-weight:500; font-family:var(--font-mono); letter-spacing:-.045em; }
+/* Keep the small work label and focus outline readable even when the
+   chosen accent is darker than the chrome (SC Teal in dark mode). */
+.timer-caption .rt-phase.work { color:color-mix(in srgb,var(--accent) 45%,var(--fg)); }
+#sidebar-tool-inline :is(#rm-start,#rm-open,#tm-open):focus-visible,
+#rail-timer :is(button,summary):focus-visible { outline-color:color-mix(in srgb,var(--accent) 35%,var(--fg)); }
+@media (forced-colors:active) {
+  #sidebar-tool-inline :is(#rm-start,#rm-open,#tm-open):focus-visible,
+  #rail-timer :is(button,summary):focus-visible { outline-color:Highlight; }
+}
+@media (max-height:480px) {
+  body.vertical #tabstrip.rail-open #sidebar-tool-inline { max-height:49vh; }
+  body.vertical #tabstrip.rail-open #sidebar-tool-inline .sidebar-tool-panel { padding-block:5px; }
+  #sidebar-tool-inline .sidebar-tool-panel #rail-timer { gap:4px; }
+  #sidebar-tool-inline .timer-options summary { padding-block:1px; }
+}
 .timer-options { min-width:0; flex:none; }
 .timer-options summary { padding:3px; cursor:pointer; color:var(--fg2); font-size:11px; }
 .timer-fields { display:grid; gap:8px; padding-block:6px 3px; }

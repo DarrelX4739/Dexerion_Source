@@ -9,7 +9,7 @@ const { credentialOrigin, createCredentialVault, matchingLoginChoices } = requir
 const { beginCredentialSubmission, advanceCredentialSubmission, eligibleCredentialDocument } = require('./credential-navigation');
 const { stageIdentifier, advanceIdentifier, isIdentifierDestination } = require('./credential-steps');
 const { MAX_RULES: MAX_POPUP_RULES, popupRuleOrigin, popupBlockList, blocksSeparatePopup } = require('./site-popups');
-const { readKeywordRules, changeKeywordRules, resolveKeywordInput } = require('./search-keywords');
+const { readKeywordRules, changeKeywordRules, resolveKeywordInput, isKeywordDraft } = require('./search-keywords');
 const { SEARCH_ENGINES, writeJsonAtomic } = require('./profile');
 const { BRAND, releaseIdentity } = require('./branding');
 const parity = require('./browser-parity');
@@ -5241,7 +5241,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const { st } = k;
     if (st.win.isMinimized() || st.htmlFullscreen || st.searchOpen || st.optionsMenu) return false;
     const max = Math.max(1, Math.min(10, Math.round(Number(opts.max)) || 10));
-    const shortcut = k.shell ? addressKeyword(st, rawQuery) : null;
+    const keywordDraft = k.shell && isKeywordDraft(rawQuery);
+    const shortcut = keywordDraft ? addressKeyword(st, rawQuery) : null;
     closeSuggest(st.id);
     if (shortcut?.error) return false; // never send a recognized shortcut to the default suggestion provider
     const items = shortcut ? [{
@@ -5257,7 +5258,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     suggestRequests.set(st.id, request);
     if (request.anchor) ensureSuggestView(st);
     paintSuggest(st, request);
-    if (!shortcut) enrichSuggestions(request).then(full => {
+    if (!keywordDraft) enrichSuggestions(request).then(full => {
       if (suggestRequests.get(st.id) !== request || full.length === items.length) return;
       request.items = full;
       paintSuggest(st, request);
@@ -6324,40 +6325,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return { ok: true, message: `Saved ${result.added} ${result.added === 1 ? 'tab' : 'tabs'} to “${result.name}”${skipped}.` };
   }
 
-  ipcMain.handle('dex:bookmark-transfer', async (e, action) => {
-    const st = parityPage(e, 'bookmarks');
-    const data = accData(st.accountId);
-    if (action === 'export') {
-      const { canceled, filePath } = await dialog.showSaveDialog(st.win, {
-        title: 'Export bookmarks', defaultPath: 'dexerion-bookmarks.html', filters: [{ name: 'HTML', extensions: ['html'] }],
-      });
-      if (canceled) return null;
-      await fs.promises.writeFile(filePath, parity.exportBookmarkHtml(data.bookmarks.roots, data.bookmarks.tabFolders), 'utf8');
-      return { exported: true };
-    }
-    if (action !== 'import') throw new Error('Invalid bookmark action.');
-    const { canceled, filePaths } = await dialog.showOpenDialog(st.win, {
-      title: 'Import bookmarks', properties: ['openFile'], filters: [{ name: 'HTML', extensions: ['html', 'htm'] }],
-    });
-    if (canceled || !filePaths[0]) return null;
-    const input = await fs.promises.open(filePaths[0], 'r');
-    let raw;
-    try {
-      const stat = await input.stat();
-      if (!stat.isFile() || stat.size > parity.BOOKMARK_FILE_LIMIT) throw new Error('Choose an HTML bookmark file smaller than 10 MB.');
-      const bytes = Buffer.alloc(stat.size);
-      let offset = 0;
-      while (offset < bytes.length) {
-        const { bytesRead } = await input.read(bytes, offset, bytes.length - offset, offset);
-        if (bytesRead === 0) break;
-        offset += bytesRead;
-      }
-      raw = bytes.subarray(0, offset).toString('utf8');
-    } finally { await input.close(); }
-    const result = parity.mergeBookmarkLibrary(raw, data.bookmarks);
-    if (!result) throw new Error('That HTML bookmark file could not be read or is nested too deeply.');
-    saveBookmarkChanges(st, data, result.bookmarks);
-    return { added: result.added, foldersAdded: result.foldersAdded };
+  require('./bookmark-transfer').registerBookmarkTransfer({
+    ipcMain, dialog, authorize: event => parityPage(event, 'bookmarks'),
+    read: state => accData(state.accountId), commit: saveBookmarkChanges,
   });
   // Keep repeated tab/title state pushes cheap. Bookmark edits replace
   // the root object; references to existing rows also let structured clone

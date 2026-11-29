@@ -295,6 +295,16 @@ test('compact and expanded sidebar share the real S1-mock timer and Tasks state'
     await win.locator('#tk-add').click();
     await expect(win.locator('#tk-list')).toContainText('Draft across sidebar modes');
     await expect.poll(async () => (await rpc('dex:tasks-list')).some(t=>t.title==='Draft across sidebar modes')).toBe(true);
+
+    await run.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()
+      .find(w => w.webContents.getURL().includes('shell.html')).setSize(700,430));
+    await expect.poll(() => win.locator('#sidebar-tool-inline').evaluate(inline => {
+      inline.scrollTop=0;
+      return ['#rt-toggle','#tk-add-toggle'].every(sel => {
+        const action = inline.querySelector(sel), r = action.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && action.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      });
+    })).toBe(true);
   } finally {
     try { await run.app.close(); }
     finally { fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }

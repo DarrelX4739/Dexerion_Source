@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { keywordName, validateKeywordRule, readKeywordRules, changeKeywordRules, resolveKeywordInput, MAX_RULES } =
+const { keywordName, validateKeywordRule, readKeywordRules, changeKeywordRules, resolveKeywordInput, isKeywordDraft, MAX_RULES } =
   require('../../code/src/main/search-keywords');
 const search = (target, keyword = 'find') => ({ keyword, kind: 'search', target });
 const open = (target, keyword = 'docs') => ({ keyword, kind: 'open', target });
@@ -57,4 +57,9 @@ test('add, replace and remove are bounded, detect case-insensitive duplicates, a
   const max = readKeywordRules(Array.from({ length: MAX_RULES + 2 }, (_, i) => open('https://example.net/', 'test' + i)));
   assert.equal(max.size, MAX_RULES);
   assert.throws(() => changeKeywordRules(max, { action: 'save', previous: null, ...open('https://example.net/') }), /up to/);
+});
+
+test('the explicit input marker keeps partial and unknown drafts local without changing ordinary searches', () => {
+  for (const draft of ['!', ' !fi', '!find ', '!missing private text', '!manual extra words']) assert.equal(isKeywordDraft(draft), true);
+  for (const text of ['', 'plain text', 'https://example.test/!manual', 'wow!', null]) assert.equal(isKeywordDraft(text), false);
 });

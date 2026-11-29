@@ -132,18 +132,28 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     await omni(win).fill('ordinary autocomplete control');
     await expect.poll(fetches).toContain('ordinary autocomplete control');
     const before = (await fetches()).length;
+    for (const draft of ['!', '!fi', '!find', '!missing local draft']) {
+      await omni(win).fill(draft);
+      await expect(win.locator('#address-suggestions [role="option"]').first()).toContainText(draft);
+    }
+    // The next normal suggestion deliberately reaches the fixture; nothing
+    // between it and the earlier ordinary query should have reached it.
+    await omni(win).fill('ordinary boundary control');
+    await expect.poll(fetches).toContain('ordinary boundary control');
+    expect((await fetches()).slice(before)).toEqual(['ordinary boundary control']);
+    const localOnly = (await fetches()).length;
     const query = 'A/B &q=wrong #tag 🐇';
     const target = lookup.replace('%s', encodeURIComponent(query));
     await omni(win).fill('!FiNd ' + query);
     await expect(win.locator('#address-suggestions [role="option"]')).toHaveCount(1);
     await expect(win.locator('#address-suggestions [role="option"]').first()).toContainText('Search ' + new URL(origin).host);
-    expect(await fetches()).toHaveLength(before);
+    expect(await fetches()).toHaveLength(localOnly);
     expect(requests.some(r => r.path === '/lookup')).toBe(false); // suggestion never visits its target
     await omni(win).press('Enter');
     await expect.poll(() => activeUrl(win)).toBe(target);
     await ready(target);
     expect(requests.filter(r => r.path === '/lookup')).toEqual([{ path: '/lookup', query: { q: query, mode: 'fixture' }, referer: null }]);
-    expect(await fetches()).toHaveLength(before);
+    expect(await fetches()).toHaveLength(localOnly);
 
     const exposed = await page(target, `Promise.all([
       window.dexerion.invoke('dex:search-keywords'),
@@ -152,9 +162,9 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     expect(exposed).toEqual([true, true]);
     expect(await invoke(win, 'dex:navigate', (await state(win)).active, '!find stale secret', { source: 'keyword', revision: -1 }))
       .toMatchObject({ error: expect.stringContaining('shortcut changed') });
-    expect(await fetches()).toHaveLength(before);
+    expect(await fetches()).toHaveLength(localOnly);
     await submit(win, '!MANUAL', origin + '/manual', 'Open ' + new URL(origin).host);
-    expect(await fetches()).toHaveLength(before);
+    expect(await fetches()).toHaveLength(localOnly);
 
     await wireDefaultFallback(origin + '/manual');
     for (const text of ['find usual words', '!manual extra words', '!find']) await submit(win, text, fallback(text));

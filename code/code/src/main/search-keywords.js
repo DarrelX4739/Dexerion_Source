@@ -92,4 +92,11 @@ function resolveKeywordInput(raw, rules) {
   } catch { return { error: 'That shortcut search could not use these characters.' }; }
 }
 
-module.exports = { MAX_RULES, keywordName, validateKeywordRule, readKeywordRules, changeKeywordRules, resolveKeywordInput };
+// A draft typed with the explicit marker belongs only to local
+// completions, even if its keyword is incomplete, unknown or in error.
+// Navigation/fallback still happens on a deliberate submit.
+function isKeywordDraft(input) {
+  return typeof input === 'string' && input.trimStart().startsWith('!');
+}
+
+module.exports = { MAX_RULES, keywordName, validateKeywordRule, readKeywordRules, changeKeywordRules, resolveKeywordInput, isKeywordDraft };
