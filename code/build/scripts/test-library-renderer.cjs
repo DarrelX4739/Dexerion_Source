@@ -409,6 +409,56 @@ async function benchmark(browser){
   }
 }
 
+async function largeBookmarks(browser,root,compareOnly=false){
+  const data=structuredClone(fixtures);
+  data.bookmarks={bar:Array.from({length:1500},(_,i)=>({
+    id:'bulk'+i,title:'Field record '+i,url:'https://'+(i%5)+'.fixture.example/path/'+i
+  })),other:[{id:'other',title:'Other record',url:'https://other.fixture.example/'}]};
+  const {p,ctx,errors}=await start(browser,root,data,{width:390,height:630,dpr:1.25,theme:'dark'});
+  try{
+    await goto(p,'bookmarks');
+    await p.locator('#bar .dx-item').first().waitFor();
+    const evidence=await p.evaluate(()=>{
+      const rows=()=>document.querySelectorAll('#bar .dx-item').length;
+      const query=document.getElementById('q');
+      const initial=rows();
+      const samples=[];
+      for(let i=0;i<7;i++){
+        query.value='record 1499';
+        query.dispatchEvent(new Event('input',{bubbles:true}));
+        const start=performance.now();
+        query.value='';
+        query.dispatchEvent(new Event('input',{bubbles:true}));
+        samples.push(performance.now()-start);
+      }
+      return {initial,medianReopenMs:samples.sort((a,b)=>a-b)[3],samples};
+    });
+    if(compareOnly)return evidence;
+    assert.equal(evidence.initial,100);
+    const show=p.getByRole('button',{name:'Show 100 more in Bookmarks bar'});
+    const total=await p.evaluate(()=>(1500).toLocaleString());
+    await p.locator('#barMore').getByText('Showing 100 of '+total).waitFor();
+    await p.locator('#barHeading').getByText(total+' bookmarks').waitFor();
+    await show.scrollIntoViewIfNeeded();
+    await capture(p,'bookmarks-1500-show-more');
+    await show.press('Enter');
+    assert.equal(await p.locator('#bar .dx-item').count(),200);
+    assert.equal(await p.evaluate(()=>document.activeElement.querySelector('b')?.textContent),'Field record 100');
+    await p.getByRole('searchbox').fill('record 1499');
+    assert.equal(await p.locator('#bar .dx-item').count(),1);
+    assert.equal(await p.locator('#bar .dx-item b').textContent(),'Field record 1499');
+    assert.equal(await show.count(),0);
+    await p.getByRole('button',{name:'Clear bookmark search'}).click();
+    assert.equal(await p.locator('#bar .dx-item').count(),100);
+    await p.locator('#sort').selectOption('host');
+    assert.equal(await p.locator('#bar .dx-item').count(),100);
+    assert.equal(await p.evaluate(()=>libraryData.bookmarks.bar.length),1500);
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(errors,[]);
+    return evidence;
+  }finally{await ctx.close();}
+}
+
 async function main(){
   if(process.env.DEX_LIBRARY_SHOTS)await fs.mkdir(process.env.DEX_LIBRARY_SHOTS,{recursive:true});
   const b=await chromium.launch({chromiumSandbox:true,executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true});
@@ -428,6 +478,11 @@ async function main(){
       if(!options.forced){await bookmarks(p);await downloads(p);await history(p);}
       assert.deepEqual(errors,[]);
       await ctx.close();
+    }
+    const large=await largeBookmarks(b,checkout);
+    if(process.env.DEX_BOOKMARK_WINDOW_BEFORE){
+      const before=await largeBookmarks(b,path.resolve(process.env.DEX_BOOKMARK_WINDOW_BEFORE),true);
+      console.log('1500 bookmarks, renderer-only repeated clear: '+JSON.stringify({before,candidate:large}));
     }
     if(process.env.DEX_LIBRARY_MEASURE)await benchmark(b);
   }finally{await b.close();}

@@ -18,6 +18,11 @@
 @media(forced-colors:active){.library-page :is(input,select,button):focus-visible{outline-color:Highlight}}
 .library-filter{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--pfg-2)}
 #noResults .btn{margin-top:12px}
+.library-more{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;
+  padding:9px 0;color:var(--pfg-2);font-size:12px;border-bottom:1px solid var(--pborder)}
+.library-more .btn{min-height:32px}
+.library-page .dx-section .folder-total{color:var(--pfg-2);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+
 .library-page .dx-item .bookmark-location{display:flex;align-items:baseline;gap:7px}
 .bookmark-location .bookmark-address{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--pfg-2)}
 .bookmark-location .folder-context{color:var(--pfg-2);flex:none}
@@ -66,11 +71,13 @@
 <div id="error"></div>
 <div class="dx-empty" id="noResults" hidden><b>No matching bookmarks</b><span>Try another title, domain, URL, or folder.</span><div><button type="button" class="btn" id="resetSearch">Clear search and folder</button></div></div>
 
-<div class="dx-section" id="barHeading"><h2>Bookmarks bar</h2></div>
+<div class="dx-section" id="barHeading"><h2>Bookmarks bar</h2><span class="folder-total" hidden></span></div>
 <div class="dx-list" id="bar"></div>
+<div class="library-more" id="barMore" hidden><span></span><button class="btn ghost" type="button" data-folder="bar">Show more</button></div>
 
-<div class="dx-section" id="otherHeading"><h2>Other bookmarks</h2></div>
+<div class="dx-section" id="otherHeading"><h2>Other bookmarks</h2><span class="folder-total" hidden></span></div>
 <div class="dx-list" id="other"></div>
+<div class="library-more" id="otherMore" hidden><span></span><button class="btn ghost" type="button" data-folder="other">Show more</button></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
@@ -84,10 +91,14 @@ const actionStatus=document.getElementById('action-status');
 const scope=document.getElementById('scope');
 const sort=document.getElementById('sort');
 const folders={bar:'Bookmarks bar',other:'Other bookmarks'};
+const batchSize=100;
+const windows={bar:batchSize,other:batchSize};
+const resetWindows=()=>{windows.bar=batchSize;windows.other=batchSize;};
 const compare=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 const error=document.getElementById('error');
 let roots=null;
 let names=new Map();
+let index=new WeakMap();
 let generation=0;
 let busy=false;
 
@@ -102,7 +113,7 @@ async function load(){
     if(request!==generation)return;
     if(!s?.bookmarks?.roots)throw new Error('Bookmark data is unavailable.');
     roots=s.bookmarks.roots;
-    names=indexTitles(roots);
+    buildIndex(roots);
     error.replaceChildren();
     render();
   }catch(err){
@@ -113,22 +124,39 @@ async function load(){
 function keyOf(b){
   return JSON.stringify([b.id,b.url]);
 }
-function titleOf(b){return String(b.title||hostOf(b.url));}
+function titleOf(b){return index.get(b)?.title||String(b.title||hostOf(b.url));}
 function displayAddress(b,duplicate){
-  const host=hostOf(b.url).replace(/^www\./,'');
+  const host=index.get(b).host;
   if(!duplicate)return host;
   try{const u=new URL(b.url);return host+(u.pathname==='/'?'':u.pathname)+u.search+u.hash;}
   catch{return host;}
 }
-function indexTitles(snapshot){
-  const titles=new Map();
+function buildIndex(snapshot){
+  names=new Map();
+  index=new WeakMap();
   for(const folder of Object.keys(folders)){
     for(const bookmark of snapshot[folder]||[]){
-      const title=titleOf(bookmark).toLocaleLowerCase();
-      titles.set(title,(titles.get(title)||0)+1);
+      const originalHost=hostOf(bookmark.url);
+      const host=originalHost.replace(/^www\./,'');
+      const title=String(bookmark.title||originalHost);
+      const key=title.toLocaleLowerCase();
+      names.set(key,(names.get(key)||0)+1);
+      index.set(bookmark,{title,host,haystack:(title+' '+String(bookmark.url||'')).toLocaleLowerCase()});
     }
   }
-  return titles;
+}
+function setFolderWindow(folder,visible){
+  const footer=document.getElementById(folder+'More');
+  const total=document.querySelector('#'+folder+'Heading .folder-total');
+  total.hidden=visible<=batchSize;
+  if(!total.hidden)total.textContent=visible.toLocaleString()+' bookmarks';
+  const next=Math.min(batchSize,visible-windows[folder]);
+  footer.hidden=next<=0;
+  if(next<=0)return;
+  footer.querySelector('span').textContent='Showing '+windows[folder].toLocaleString()+' of '+visible.toLocaleString();
+  const button=footer.querySelector('button');
+  button.textContent='Show '+next+' more';
+  button.setAttribute('aria-label','Show '+next+' more in '+folders[folder]);
 }
 function render(){
   clearQuery.hidden=!q.value;
@@ -144,19 +172,20 @@ function render(){
   for(const folder of Object.keys(folders)){
     const bookmarks=included.includes(folder)?(roots[folder]||[]):[];
     const visible=searching?bookmarks.filter(b=>{
-      const haystack=(titleOf(b)+' '+String(b.url||'')).toLocaleLowerCase();
+      const haystack=index.get(b).haystack;
       return terms.every(term=>haystack.includes(term));
     }):bookmarks;
     const show=included.includes(folder)&&(!searching||visible.length>0||!total);
     matches+=visible.length;
     document.getElementById(folder+'Heading').hidden=!show;
     document.getElementById(folder).hidden=!show;
+    setFolderWindow(folder,show?visible.length:0);
     if(!show)continue;
     const ordered=sort.value?[...visible].sort((a,b)=>{
-      const primary=sort.value==='host'?compare.compare(hostOf(a.url).replace(/^www\./,''),hostOf(b.url).replace(/^www\./,'')):0;
+      const primary=sort.value==='host'?compare.compare(index.get(a).host,index.get(b).host):0;
       return primary||compare.compare(titleOf(a),titleOf(b));
     }):visible;
-    put(folder,ordered,folder,names);
+    put(folder,ordered.slice(0,windows[folder]),folder,names);
   }
   document.getElementById('noResults').hidden=!searching||!total||matches>0;
   results.textContent=(searching||scope.value)&&total?(matches===1?'1 bookmark found':matches+' bookmarks found'):'';
@@ -205,7 +234,7 @@ function put(el,list,folder,names){
   }
   const fragment=document.createDocumentFragment();
   for(const b of list){
-    const host=hostOf(b.url).replace(/^www\./,'');
+    const host=index.get(b).host;
     const duplicate=(names.get(titleOf(b).toLocaleLowerCase())||0)>1;
     const row=document.createElement('div');row.className='dx-item';
     row.dataset.key=keyOf(b);row.dataset.folder=folder;
@@ -244,12 +273,16 @@ function put(el,list,folder,names){
   }
   box.replaceChildren(fragment);
 }
+function updateFilters(){
+  resetWindows();
+  render();
+}
 function clearSearch(){
   q.value='';
   q.focus();
-  render();
+  updateFilters();
 }
-q.addEventListener('input',render);
+q.addEventListener('input',updateFilters);
 clearQuery.addEventListener('click',clearSearch);
 q.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&q.value&&!event.isComposing&&event.keyCode!==229){
@@ -258,8 +291,18 @@ q.addEventListener('keydown',event=>{
     clearSearch();
   }
 });
-scope.addEventListener('change',render);
-sort.addEventListener('change',render);
+scope.addEventListener('change',updateFilters);
+sort.addEventListener('change',updateFilters);
+for(const button of document.querySelectorAll('.library-more button')){
+  button.addEventListener('click',()=>{
+    const folder=button.dataset.folder;
+    const previous=windows[folder];
+    windows[folder]+=batchSize;
+    render();
+    const firstNew=document.getElementById(folder).children[previous]?.querySelector('.main');
+    (firstNew||q).focus();
+  });
+}
 document.getElementById('resetSearch').onclick=()=>{
   scope.value='';
   clearSearch();
