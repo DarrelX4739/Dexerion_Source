@@ -4,34 +4,24 @@ Real, functional browser built from scratch on embedded Chromium (Electron).
 Owns its windows, tabs (`WebContentsView` per tab), profile, and extension
 engine. No external Chrome/Edge involved.
 
-## Run (dev)
+## Run and verify a source checkout
 
-```powershell
-npm install
+Run these commands **from `code/build`**, not the application source
+directory:
+
+```sh
+npm ci
+npm test
 npm start
 ```
 
-## Self-test (automated, needs a display + network)
+With a desktop display, `npm run test:smoke` opens actual browser windows
+with disposable test profiles. It checks the S1 label in Settings → About,
+the web sandbox and Dexi's local task and timer controls. Do not disable
+Chromium's sandbox to get a passing run.
 
-```powershell
-node scripts/smoke.js
-npx electron . --no-sandbox --run-selftest
-```
-
-Covers: unpacked MV3 load, background SW, content-script injection,
-`storage`, navigation, history, bookmarks, session persistence,
-disable/re-enable/reload/remove.
-
-## Package (Windows)
-
-```powershell
-npm run dist:win
-```
-
-Produces `dist\win-unpacked\Dexerion.exe` and `dist\Dexerion-Setup-1.0.0.exe`
-(NSIS installer: Start Menu entry, desktop shortcut, taskbar-pinnable,
-per-user install, clean uninstall). Icon + new-tab branding use the supplied
-`assets/logo.png` (see `src/main/branding.js` for the reskin point).
+Use the repository root README and `docs/S1_RELEASE.md` for platform support
+and branded installer details. A development package is not a public release.
 
 ## Profile data
 

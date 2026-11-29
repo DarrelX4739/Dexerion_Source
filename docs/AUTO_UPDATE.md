@@ -34,7 +34,9 @@ installer into the original location without erasing the profile.
    required reviewers according to release policy. Set **environment secret**
    `DEX_UPDATE_SIGNING_KEY` to the matching private PEM. Do not override the
    build public key with an environment variable of the same name.
-3. Review the workflow, protect changes to release code and required checks, and
+3. Configure and verify trusted Windows signing as described in the
+   [S1 signing gate](S1_RELEASE.md#stable-windows-signing-gate-release-operators).
+   Review the workflow, protect changes to release code and required checks, and
    allow the publication job `contents:write` in the canonical repository. Other
    jobs have read permissions; they never receive the private key. A configured
    production key is not required for branch or protocol testing.

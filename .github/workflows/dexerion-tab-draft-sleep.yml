@@ -24,6 +24,7 @@ on:
       - 'code/build/e2e/app.js'
       - 'code/code/src/main/ai-pdf-attachment.js'
       - 'code/build/package-lock.json'
+      - 'code/build/package.json'
   workflow_dispatch:
 permissions:
   contents: read

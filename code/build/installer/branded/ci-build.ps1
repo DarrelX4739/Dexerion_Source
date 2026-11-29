@@ -135,6 +135,23 @@ console.log(JSON.stringify(checks));
     "$installerHash  $name" | Set-Content -LiteralPath (Join-Path $stage "$name.sha256") -Encoding ascii
     $version = (Get-Content -LiteralPath (Join-Path $build 'package.json') -Raw | ConvertFrom-Json).version
     $lock = Get-Content -LiteralPath (Join-Path $build 'package-lock.json') -Raw | ConvertFrom-Json -AsHashtable
+    # Record native observations even for unsigned branch builds, without granting
+    # test fixtures trust or touching a certificate store. Only the stable tip's
+    # protected publisher requires trusted results from all three surfaces.
+    function Get-SignatureReceipt([string] $File) {
+        $auth = Get-AuthenticodeSignature -LiteralPath $File
+        $certificateHash = $null
+        if ($null -ne $auth.SignerCertificate) {
+            $certificateHash = $auth.SignerCertificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256).ToLowerInvariant()
+        }
+        [ordered]@{
+            status = [string]$auth.Status
+            type = [string]$auth.SignatureType
+            timestamped = ($null -ne $auth.TimeStamperCertificate)
+            certificateSha256 = $certificateHash
+            fileSha256 = Get-Sha256 $File
+        }
+    }
     [ordered]@{
         schemaVersion = 1
         platform = 'windows-x64'
@@ -148,6 +165,11 @@ console.log(JSON.stringify(checks));
         artifact = $name
         artifactBytes = (Get-Item -LiteralPath $stagedInstaller).Length
         artifactSha256 = $installerHash
+        windowsSignatures = [ordered]@{
+            setup = Get-SignatureReceipt $stagedInstaller
+            installer = Get-SignatureReceipt $stock
+            browser = Get-SignatureReceipt $binary
+        }
         stockNsisSha256 = $stockHash
         appExeSha256 = $binaryHash
         appAsarSha256 = Get-Sha256 $asar

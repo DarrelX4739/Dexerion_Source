@@ -273,6 +273,7 @@ jobs:
       - name: Admit tested artifacts from this run
         shell: bash
         env:
+          DEX_WINDOWS_PUBLISHER_SHA256: ${{ vars.DEX_WINDOWS_PUBLISHER_SHA256 }}
           GH_TOKEN: ${{ github.token }}
           DEX_MATRIX_INDEX: ${{ needs.plan.outputs.tip_index }}
           DEX_SOURCE_SHA: ${{ github.sha }}
@@ -290,6 +291,10 @@ jobs:
             (cd "$dst"; sha256sum --check "$name.sha256")
             jq -e --arg sha "$GITHUB_SHA" '(.sourceCommit // .source) == $sha' "$dst/build-provenance.json" >/dev/null
             cmp "$RUNNER_TEMP/expected-update-build-info.json" "$dst/update-build-info.json"
+            if [[ "$os" == windows ]]; then
+              setup_hash="$(sha256sum "$dst/$name" | cut -d ' ' -f1)"
+              node .github/updates/windows-release-trust.cjs "$dst/build-provenance.json" "$setup_hash"
+            fi
             cp -- "$dst/$name" "$RUNNER_TEMP/update-assets/$name"
           done
       - name: Sign the complete release manifest

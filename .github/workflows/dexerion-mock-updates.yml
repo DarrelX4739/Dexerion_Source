@@ -35,6 +35,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: rehearsal/code/build/package-lock.json
+      - name: Check stable Windows publisher admission rules without a production certificate
+        run: node --test rehearsal/.github/updates/windows-release-trust.test.cjs
       - name: Prepare exact S1 and local-only maintenance revisions
         working-directory: rehearsal
         shell: bash
@@ -83,6 +85,26 @@ jobs:
             Copy-Item -LiteralPath (Join-Path $app 'code/code/update-build-info.json') -Destination (Join-Path $out 'update-build-info.json')
           }
           Remove-Item Env:\DEX_PUBLIC_KEY
+      - name: Ensure the real unsigned rehearsal cannot be published
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'dex-rehearsal/a'
+          $receipt = Join-Path $out 'build-provenance.json'
+          $report = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+          $sig = $report.windowsSignatures
+          if ($sig.setup.status -ne 'NotSigned' -or $sig.setup.fileSha256 -ne $report.artifactSha256 -or
+              $sig.installer.fileSha256 -ne $report.stockNsisSha256 -or $sig.browser.fileSha256 -ne $report.appExeSha256) {
+            throw 'Real Windows signature receipts missing or inconsistent.'
+          }
+          $env:DEX_WINDOWS_PUBLISHER_SHA256 = 'a' * 64
+          $sha = (Get-FileHash -LiteralPath (Join-Path $out 'Dexerion-Setup-Branded.exe') -Algorithm SHA256).Hash
+          $PSNativeCommandUseErrorActionPreference = $false # the rejection below is expected
+          $reason = (& node rehearsal/.github/updates/windows-release-trust.cjs $receipt $sha 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 1 -or $reason -notmatch 'Missing or untrusted timestamped Windows signature: setup') {
+            throw "Expected an unsigned-Setup policy refusal, got: $reason"
+          }
+          Write-Host 'Production gate rejected the unsigned Setup for the expected trust reason.'
+          exit 0
       - name: Rehearse real legacy install, signed isolated update, recovery and uninstall
         shell: pwsh
         timeout-minutes: 15

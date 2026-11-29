@@ -25,6 +25,32 @@ application identifiers, installer locations, or default-browser registration.
   official installer into the same location. The automatic updater will not
   downgrade the browser. See the [updater runbook](AUTO_UPDATE.md).
 
+## Stable Windows signing gate (release operators)
+
+The public S1 release requires **two different signatures**. The Ed25519
+update key authenticates the update manifest; it does not authenticate a
+Windows publisher. Before authorising a public release:
+
+1. Provision an approved, publicly trusted Windows code-signing provider and
+   timestamp service. Integrate it with the protected release build; this repo
+   does not provision a certificate or configure a signing vendor. Never place a
+   private key in source, developer profiles, branch jobs or build artifacts.
+2. Sign and timestamp the application executable **before** building NSIS, the
+   NSIS installer **before** embedding it in branded Setup, and branded Setup
+   **before** its final SHA-256 and provenance are recorded. Signing the outer
+   installer later does not fix the embedded payloads.
+3. In the protected `dexerion-stable-updates` environment set
+   `DEX_WINDOWS_PUBLISHER_SHA256` to the 64-hex SHA-256 fingerprint of the
+   approved public signing certificate (not its common 40-hex SHA-1 thumbprint).
+   Review certificate rollover before promoting a new signer.
+4. The publisher checks exact file hashes, Windows trust, an embedded
+   Authenticode signature, the pinned publisher and a timestamp for **all three**
+   executables before signing the update manifest. Missing receipts, untrusted
+   test certificates, missing configuration or unsigned artifacts block
+   publication. Branch rehearsals remain intentionally unsigned/test-signed and
+   do not enroll the public channel. Passing this gate does not promise a
+   particular SmartScreen reputation or replace final human release approval.
+
 ## Browser behavior and limits
 
 - Chromium extension compatibility is not identical to Chrome. See the

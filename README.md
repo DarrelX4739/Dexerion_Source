@@ -14,27 +14,21 @@ npm ci
 npm start
 ```
 
-## Self-test (automated, needs a display + network)
+## Verify the release candidate
 
-```powershell
-node scripts/smoke.js
-npx electron . --run-selftest
-```
-
-Covers: unpacked MV3 load, background SW, content-script injection,
-`storage`, navigation, history, bookmarks, session persistence,
-disable/re-enable/reload/remove.
+From `code/build`, run `npm test` for the source checks and focused regression
+suite. Run `npm run test:smoke` on a desktop with a display to launch real
+Electron and check **Settings → About**, sandboxed web content, and Dexi's
+local task and Pomodoro controls using disposable profiles. The Linux CI
+supplies a virtual display and a test-only keyring.
 
 ## Package (Windows)
 
-```powershell
-npm run dist:win
-```
-
-Produces `dist\win-unpacked\Dexerion.exe` and `dist\Dexerion-Setup-1.0.0.exe`
-(NSIS installer: Start Menu entry, desktop shortcut, taskbar-pinnable,
-per-user install, clean uninstall). Icon + new-tab branding use the supplied
-`assets/logo.png` (see `src/main/branding.js` for the reskin point).
+`npm run dist:win` builds the stock NSIS package for development; it is
+not the public S1 branded Setup. Public packaging and signing follow the
+[S1 release guide](docs/S1_RELEASE.md). The branded Windows artifact is
+`Dexerion-Setup-Branded.exe` and the Linux x64 artifact is
+`Dexerion-Setup-Linux-x64.run`. A branch build is not a public release.
 
 ## Profile data
 
@@ -54,9 +48,10 @@ mode is on, Dexerion enforces it across all tabs and accounts and shows a brande
 
 ## Docs
 
-- `ARCHITECTURE.md` — tech evaluation + module map + future-AI hook point
-- `EXTENSIONS.md` — extension support, Web Store flow, honest limitations
-- `TESTLOG.md` — V1 verification record
+- [S1 highlights](docs/S1_HIGHLIGHTS.md) — features, performance and compatibility
+- [Architecture](code/code/ARCHITECTURE.md) — tech evaluation + module map + future-AI hook point
+- [Extensions](code/code/EXTENSIONS.md) — extension support, Web Store flow, honest limitations
+- [Historical test log](code/code/TESTLOG.md) — V1 verification record
 
 Copyright (c) 2026 scSpace. All Rights Reserved.
 
