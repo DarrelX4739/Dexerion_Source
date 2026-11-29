@@ -84,6 +84,7 @@
   }
 
   function setPanel(open) {
+    if (!open) stopTabInspection();
     panel.hidden = !open;
     if (open) {
       input.focus();
@@ -101,6 +102,7 @@
 
   function accountChanged(next) {
     if (accountId === next) return;
+    stopTabInspection();
     ++navEpoch; // pending opens/creates belong to the previous account
     accountId = next;
     activeChat = null;
@@ -1153,6 +1155,18 @@
   let inspecting = false;
   let inspectCard = null;
 
+  function stopTabInspection() {
+    if (inspectCard && !inspectCard.cancelled) {
+      inspectCard.cancelled = true;
+      window.dexerion.invoke('dex:ai-stop', inspectCard.reqId).catch(() => {});
+    }
+    if (skillAsk?.tabRead) {
+      skillAsk = null;
+      closeAsk();
+      if (requestId) window.dexerion.invoke('dex:ai-stop', requestId).catch(() => {});
+    }
+  }
+
   async function runTabInspection() {
     if (inspecting) { hintNote('Already reading your tabs…'); return; }
     if (busy) { hintNote('Wait for the current action to finish.'); return; }
@@ -1164,6 +1178,7 @@
     inspecting = true;
     const reqId = 'inspect-' + Date.now() + Math.random().toString(36).slice(2, 7);
     const chatId = activeChat.id;
+    const epoch = navEpoch;
     // Live card: a status line plus one step row per tab, painted from the
     // main process's per-tab progress events.
     const msgWrap = document.createElement('div');
@@ -1179,12 +1194,17 @@
     inspectCard = { reqId, status, stepsEl, rows: new Map(), steps: [] };
     try {
       const result = await window.dexerion.invoke('dex:ai-inspect-tabs', { reqId });
+      if (inspectCard.cancelled || navEpoch !== epoch || activeChat?.id !== chatId) {
+        status.textContent = 'Tab read stopped.';
+        return;
+      }
       if (!result || !result.ok) {
         status.textContent = '⚠ ' + ((result && result.error) || 'The inspection did not finish.');
         hintNote((result && result.error) || 'The inspection did not finish.');
         return;
       }
-      const message = { role: 'model', text: result.text, steps: inspectCard.steps.slice() };
+      // Keep this local-only report out of later provider chat history.
+      const message = { role: 'model', model: 'dexi-local', text: result.text, steps: inspectCard.steps.slice() };
       const saved = await window.dexerion.invoke('dex:ai-chat-append', { id: chatId, message });
       if (activeChat && activeChat.id === chatId) {
         activeChat = saved;
@@ -1493,6 +1513,7 @@
 
   // Esc / the composer's stop glyph: end whatever is running right now.
   function stopRun() {
+    stopTabInspection();
     if (requestId) window.dexerion.invoke('dex:ai-stop', requestId).catch(() => {});
     if (agentRun) stopAgentRun();
     hintNote('Stopped.');
@@ -2517,6 +2538,7 @@
 
   async function openChat(id) {
     if (busy) return;
+    stopTabInspection();
     const my = ++navEpoch;
     const chat = await window.dexerion.invoke('dex:ai-chat-open', id).catch(() => null);
     if (!chat || my !== navEpoch) return;
@@ -2528,6 +2550,7 @@
 
   async function createChat({ preserveDraft = false } = {}) {
     if (busy) return;
+    stopTabInspection();
     const my = ++navEpoch;
     const chat = await window.dexerion.invoke('dex:ai-chat-create').catch(() => null);
     if (!chat || my !== navEpoch) return;
@@ -2753,9 +2776,7 @@
     });
     mk('Compare my open tabs', async () => {
       if (busy) return;
-      // Research across tabs needs acting on (which implies page reading).
-      if (!agentPrefs.agent) await toggleAgent(true);
-      input.value = 'Find the tabs I have open that are relevant to each other, read them, and compare what they say. Summarise where they agree and disagree, with each point linked to its source.';
+      input.value = 'Compare my open tabs. Summarise where they agree and disagree, with each point linked to its source.';
       submit();
     });
     mk('Read what I see', () => {
@@ -3168,7 +3189,7 @@ function sanitizeInput(text) {
         input.focus();
       }],
       [/^stop acting(?: now)?$/, () => { if (agentRun) stopAgentRun(); toggleAgent(false); }],
-      [/^(?:read|inspect|summarise)(?: all)?(?: my)?(?: open)? tabs$/, () => runTabInspection()],
+      [/^(?:please )?(?:read|inspect|summari[sz]e)(?: all)?(?: my| the)?(?: open)? tabs(?: please)?$/, () => runTabInspection()],
       [/^snip (?:this|the page)$/, () => window.dexerion.invoke('dex:snip-open', { attach: true }).catch(() => hintNote('Could not open the snip tool.'))],
     ];
     for (const [re, fn] of rules) {
@@ -3225,6 +3246,10 @@ function sanitizeInput(text) {
     if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand);
     else { busy = false; paintSendState(); paintStatus(''); }
   }
+
+  // Matches the main process's read-only comparison route. Do not capture
+  // this page separately or start an agent before the tab disclosure card.
+  const isTabComparison = text => /^(?:please\s+)?compare\s+(?:all\s+)?(?:my\s+|the\s+)?(?:open\s+)?tabs(?:\s+again)?(?:[.!?]|\. Summari[sz]e where they agree and disagree, with each point linked to its source\.)?$/i.test(String(text || '').trim());
 
   async function saveDraft(raw, text, files, preset, target) {
     const startEpoch = navEpoch;
@@ -3327,7 +3352,7 @@ function sanitizeInput(text) {
     let pageContextText = '';
     let pageChip = null;
     let pageUrl = '';
-    if (!nativeCommand && pagePrefs.usePage) {
+    if (!nativeCommand && pagePrefs.usePage && !isTabComparison(userMessage.text)) {
       const page = await window.dexerion.invoke('dex:ai-read-page').catch(() => null);
       if (page && page.ok && page.context) {
         pageContextText = page.context.text || '';
@@ -3382,7 +3407,7 @@ function sanitizeInput(text) {
     const pageContextText = (lastUser && lastUser.context && lastUser.context.text) || '';
     // Agent mode runs the main-owned loop instead of a single chat send.
     // A retry starts a fresh run (refs are rebuilt from a new snapshot).
-    if (!nativeCommand && agentPrefs.agent) {
+    if (!nativeCommand && agentPrefs.agent && !isTabComparison(lastUser?.text)) {
       await agentSubmit(pageContextText, runUrl || '');
       return;
     }
@@ -3582,7 +3607,8 @@ function sanitizeInput(text) {
   });
   // Skill loop events: consent cards, step rows, and honest endings.
   window.dexerion.on('dex:ai-skill', payload => {
-    if (!payload || payload.reqId !== requestId) return;
+    if (!payload || (payload.reqId !== requestId && payload.reqId !== inspectCard?.reqId)) return;
+    if (payload.reqId === inspectCard?.reqId && inspectCard.cancelled) return;
     if (payload.type === 'capability-ask') {
       capAsk = { id: payload.id, cap: payload.capability };
       paintStatus('Waiting for you\u2026');
@@ -3614,20 +3640,20 @@ function sanitizeInput(text) {
       return;
     }
     if (payload.type === 'skill-ask') {
-      skillAsk = { id: payload.id, tier: payload.tier };
+      skillAsk = { id: payload.id, tier: payload.tier, tabRead: ['read_tabs', 'wake_tabs'].includes(payload.skill) };
       paintStatus('Waiting for you\u2026');
       const box = document.getElementById('ai-ask');
       if (box) {
-        document.getElementById('ai-ask-what').textContent = 'Run \u201c' + (payload.label || payload.skill) + '\u201d?';
+        document.getElementById('ai-ask-what').textContent = payload.what || ('Run \u201c' + (payload.label || payload.skill) + '\u201d?');
         const query = payload.args && payload.args.query ? ' ("' + payload.args.query + '")' : '';
-        document.getElementById('ai-ask-why').textContent = (payload.why ? payload.why + query + ' ' : '') + 'Dexerion AI asks before skills like this.';
+        document.getElementById('ai-ask-why').textContent = skillAsk.tabRead ? (payload.why || '') : (payload.why ? payload.why + query + ' ' : '') + 'Dexerion AI asks before skills like this.';
         const desc = document.getElementById('ai-ask-desc');
         if (desc) desc.textContent = payload.desc ? payload.desc : '';
         const field = document.getElementById('ai-ask-text');
         if (field) field.hidden = true;
         const always = document.getElementById('ai-ask-always');
         if (always) always.hidden = payload.tier !== 1;
-        setAskButtons('Allow once', 'Don\u2019t');
+        setAskButtons(payload.yes || 'Allow once', payload.no || 'Don\u2019t');
         box.hidden = false;
         const yes = document.getElementById('ai-ask-yes');
         if (yes) yes.focus();

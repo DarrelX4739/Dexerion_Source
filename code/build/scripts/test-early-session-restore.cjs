@@ -33,7 +33,7 @@ function fixture() {
     APP_ICON:null, sesFor(){}, getAccountMeta:()=>({}), pushState(){}, flushAccounts(){},
     GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(){}, setTimeout(){return 1;},
     snipState:new Map(),reportOverlayState:new Map(),siteOverlayState:new Map(),siteActiveHostByWin:new Map(),
-    agentInstance:null,searchInstance:null,clearNet(){},
+    agentInstance:null,searchInstance:null,clearNet(){},clearSkillAsks(){},
     profile:{save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
     newTab(winId,url){const st=windows.get(winId);const id=++tabNo;st.order.push(id);st.tabs.set(id,{url,title:'Loaded'});},
     activateTab(winId,id){windows.get(winId).active=id;},

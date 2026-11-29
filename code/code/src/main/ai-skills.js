@@ -44,8 +44,8 @@ const SKILLS = [
     },
   },
   {
-    id: 'read_tabs', name: 'Read my tabs', tier: 1, availability: 'ready', executor: 'tabs',
-    description: 'Read open tabs (the current one, or the named/mentioned ones) for context.',
+    id: 'read_tabs', name: 'Read my tabs', tier: 2, availability: 'ready', executor: 'tabs',
+    description: 'Read open tabs in this account, or use tabs to filter by title/URL. Omit tabs to read all. Separate consent is required to wake sleeping tabs.',
     params: { tabs: { type: 'string', max: 300 } },
   },
   {
