@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { SEARCH_ENGINES, writeJsonAtomic, readJson } = require('./profile');
+const { createAddressShortcuts, isKeywordDraft } = require('./search-keywords');
 const { BRAND, releaseIdentity } = require('./branding');
 const { installSitePermissions } = require('./site-permissions');
 const pinnedTabs = require('./pinned-tabs');
@@ -560,6 +561,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // so web logins (Gmail, Teams, …) and saved credentials stay isolated —
   // a new account really has nothing saved. The 'default' account uses the
   // shared default session.
+  const addressShortcuts = createAddressShortcuts(profile, {
+    accountExists: id => Boolean(getAccountMeta(id)),
+    onChange: id => {
+      for (const st of windows.values()) if (st.accountId === id) closeSuggest(st.id);
+    },
+  });
   const accountCache = new Map(); // id -> { bookmarks, history, topSites, closedTabs, logins }
   const accountSessions = new Map(); // id -> session
   const accountTimers = new Map();
@@ -3254,7 +3261,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (r) { r(index); return 0; }
     // Click inside a suggest sheet.
     for (const [wid, rec] of sugPopups) {
-      if (rec.id === id) {
+      if (rec.id === id && rec.win.webContents === e.sender) {
         const st = windows.get(wid);
         const item = rec.items[index];
         closeSuggest(wid);
@@ -3710,6 +3717,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         !['', '/', '/' + route + '.html'].includes(u.pathname)) throw new Error('denied');
     return k.st;
   }
+  ipcMain.handle('dex:search-keywords', (e, patch = null) =>
+    addressShortcuts.manage(featureWindow(e, 'settings'), patch));
   function fileForAccount(st, name) {
     // st comes only from featureWindow; filenames are implementation constants.
     return path.join(profile.accountDir(st.accountId), name);
@@ -4242,20 +4251,35 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     pushState(st.id);
     return true;
   });
-  ipcMain.handle('dex:navigate', (e, tabId, input) => {
+  function resolveShortcutPick(st, input, revision) {
+    const shortcut = addressShortcuts.resolve(st, input);
+    if (!shortcut || shortcut.revision !== revision) {
+      return { error: 'That shortcut changed. Check Settings → Search and try again.' };
+    }
+    return shortcut;
+  }
+  ipcMain.handle('dex:navigate', (e, tabId, input, address = null) => {
     const k = chromeSender(e); if (!k.st) return;
     closeAllCtx();
     // Untrusted pages may only navigate their own tab (equivalent to
     // window.location, which they already have). Shell/internal may target any.
     const target = (k.shell || k.internal) ? (tabId || senderTabId(e) || k.st.active) : k.tab;
     const t = k.st.tabs.get(target); if (!t) return;
+    const picked = address?.source === 'keyword';
+    const explicit = picked || (address?.source === 'typed' && isKeywordDraft(input));
+    if (explicit && (!k.shell || e.senderFrame !== e.sender.mainFrame || target !== k.st.active)) {
+      return { error: 'The active tab changed. Try again.' };
+    }
+    const shortcut = !explicit ? null
+      : picked ? resolveShortcutPick(k.st, input, address.revision) : addressShortcuts.resolve(k.st, input);
+    if (shortcut?.error) return { error: shortcut.error };
     if (!t.view) wakeTab(k.st.id, target); // navigating a slept tab wakes it first
     if (!t.view) return;
     // A direct navigation supersedes both lazy and slept state.
     t.lazy = false; t.sleeping = false; delete t.pendingUrl;
     // Navigating a lazily restored tab retires the pending URL first.
     if (t.lazy) { t.lazy = false; delete t.pendingUrl; t.loading = true; }
-    t.view.webContents.loadURL(resolveInput(input)).catch(() => {});
+    t.view.webContents.loadURL(shortcut?.url || resolveInput(input)).catch(() => {});
   });
   ipcMain.handle('dex:nav', (e, tabId, action) => {
     const { st } = needChrome(e); const t = st.tabs.get(tabId || st.active); if (!t) return;
@@ -4414,6 +4438,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function navigateSuggestItem(st, item) {
     const t = st.tabs.get(st.active);
     if (!t || !item) return;
+    if (item.kind === 'keyword') {
+      const shortcut = resolveShortcutPick(st, item.phrase, item.revision);
+      if (item.tabId !== st.active || shortcut.error) {
+        st.win.webContents.send('dex:address-shortcut-feedback', shortcut.error || 'The active tab changed. Try again.');
+        return;
+      }
+      if (!t.view) wakeTab(st.id, t.id);
+      t.view?.webContents.loadURL(shortcut.url).catch(() => {});
+      return;
+    }
     const url = item.kind === 'goto' ? item.url : resolveInput(item.phrase || item.label);
     t.view.webContents.loadURL(url).catch(() => {});
   }
@@ -4453,7 +4487,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const st = k.st;
     // Phase 1: local results (typed query + history/bookmarks) render
     // immediately — engine completions must never delay first paint.
-    const items = buildSuggestLocal(e, q, opts.max);
+    const topLevel = e.senderFrame && e.senderFrame === e.sender.mainFrame;
+    const keywordDraft = k.shell && topLevel && isKeywordDraft(q);
+    const shortcut = keywordDraft && addressShortcuts.resolve(st, q);
+    if (keywordDraft) closeSuggest(st.id); // never reuse an earlier suggestion for a new shortcut
+    if (shortcut?.error) return [];
+    const items = shortcut ? [{
+      label: (shortcut.kind === 'search' ? 'Search ' : 'Open ') + shortcut.host,
+      sub: 'Shortcut · !' + shortcut.keyword, kind: 'keyword', phrase: shortcut.phrase,
+      revision: shortcut.revision, tabId: st.active, icon: shortcut.kind === 'search' ? '⌕' : '★',
+    }] : buildSuggestLocal(e, q, opts.max);
     if (!items.length) { closeSuggest(st.id); return []; }
     // Page-anchored requests (new-tab search box): convert the input's
     // page-viewport rect to screen coords via the sending tab's bounds.
@@ -4481,9 +4524,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         };
       } catch {}
     }
+    const requestToken = Symbol('suggest request');
     let rec = sugPopups.get(st.id);
     if (rec && !rec.win.isDestroyed()) {
       rec.items = items;
+      rec.requestToken = requestToken;
+      rec.requestOwner = e.sender;
       rec.anchor = anchor;
       rec.anchorTab = (opts.anchor && k.tab) || null;
       rec.anchorPage = (opts.anchor && k.tab)
@@ -4498,7 +4544,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const id = 'sug' + Date.now() + Math.floor(Math.random() * 1e6);
       const win = openSuggestWin(st, id, items, anchor);
       sugPopups.set(st.id, {
-        win, id, items, anchor,
+        win, id, items, anchor, requestToken, requestOwner: e.sender,
         anchorTab: (opts.anchor && k.tab) || null,
         anchorPage: (opts.anchor && k.tab)
           ? { x: opts.anchor.x, y: opts.anchor.y, width: opts.anchor.width } : null,
@@ -4508,9 +4554,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     // Phase 2 (async): enrich with engine completions when they arrive.
     const winIdAtEnrich = st.id;
-    buildSuggest(e, q, opts.max).then(full => {
+    // Explicit drafts only show local suggestions, including an incomplete keyword.
+    if (!keywordDraft) buildSuggest(e, q, opts.max).then(full => {
       const r2 = sugPopups.get(winIdAtEnrich);
-      if (!r2 || r2.win.isDestroyed() || !full.length) return;
+      if (!r2 || r2.requestToken !== requestToken || r2.win.isDestroyed() || !full.length) return;
       r2.items = full;
       try { r2.win.setBounds({ ...suggestGeometry(st, r2.anchor), height: sugWindowHeight(full.length) }); } catch {}
       try { r2.win.webContents.send('dex:ctx-data', sugPacket(r2.id, full)); } catch {}
@@ -4529,6 +4576,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const { st } = needChrome(e);
     const rec = sugPopups.get(st.id);
     const item = rec && rec.items[idx >= 0 ? idx : 0];
+    if (item?.kind === 'keyword' &&
+        (rec.requestOwner !== e.sender || !e.senderFrame || e.senderFrame !== e.sender.mainFrame)) {
+      throw new Error('denied');
+    }
     closeSuggest(st.id);
     return item || null;
   });
@@ -6072,6 +6123,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     listAccounts().splice(i, 1);
     if (S.defaultAccountId === id) S.defaultAccountId = 'default';
     accountCache.delete(id);
+    addressShortcuts.removeAccount(id);
     try { fs.rmSync(profile.accountDir(id), { recursive: true, force: true }); } catch {}
     try { fs.unlinkSync(path.join(profile.dir, 'avatar-' + id + '.png')); } catch {}
     try { await sesFor(id).clearStorageData(); } catch {}

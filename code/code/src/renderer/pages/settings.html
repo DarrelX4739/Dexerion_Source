@@ -150,6 +150,19 @@
 }
 @media(max-width:979px){.settings-index{border-block-end:1px solid var(--pborder);padding-block-end:6px}.settings-results{margin-block-end:14px}}
 
+#search-shortcuts h4 {margin:1.2rem 0 .4rem}
+#keyword-fields {display:grid; grid-template-columns:minmax(95px, 1fr) minmax(110px, 1fr) minmax(0, 3fr); gap:8px 12px; padding:0; margin:0; border:0}
+#keyword-fields label {display:grid; gap:4px; min-width:0}
+#keyword-fields input,#keyword-fields select {width:100%; min-width:0}
+#keyword-actions {grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px; margin-top:4px}
+#keyword-list {list-style:none; padding:0; margin:8px 0}
+#keyword-list li {display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:7px 0; border-top:1px solid var(--pborder)}
+#keyword-list li > span {flex:1; min-width:130px; overflow-wrap:anywhere}
+#keyword-list code {margin-inline-end:8px}
+#keyword-status {min-height:1em}
+@media(max-width:760px){#keyword-fields{grid-template-columns:1fr}}
+#search-shortcuts{container-type:inline-size;margin-block-start:18px}
+@container(max-width:420px){#keyword-fields{grid-template-columns:1fr}}
 </style>
 </head><body><div class="dx-page settings-workbench">
 
@@ -177,6 +190,23 @@
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Default search engine</b><small>Used by the address bar and the new-tab search field</small></div>
       <div class="ctl"><select id="se" aria-label="Default search engine"><option value="google">Google</option><option value="bing">Bing</option><option value="duckduckgo">DuckDuckGo</option></select></div></div>
+    <section id="search-shortcuts" aria-labelledby="keyword-title">
+      <h4 id="keyword-title">Address shortcuts</h4>
+      <p class="dx-note">Available only in this profile’s regular windows. In the address bar, type <code>!docs</code> to open a saved page, or <code>!find your search</code> to search a site. Ordinary searches are unchanged.</p>
+      <form id="keyword-form">
+        <fieldset id="keyword-fields" disabled>
+          <label>Keyword <input id="keyword-word" type="text" required maxlength="24" placeholder="docs" spellcheck="false"></label>
+          <label>Shortcut type <select id="keyword-kind"><option value="open">Open a page</option><option value="search">Search a site</option></select></label>
+          <label>Destination or search template <input id="keyword-target" type="text" inputmode="url" required maxlength="2048" aria-describedby="keyword-help" spellcheck="false"></label>
+          <div id="keyword-actions"><button class="btn" type="submit" id="keyword-save">Add shortcut</button><button class="btn ghost" type="button" id="keyword-cancel" hidden>Cancel edit</button></div>
+        </fieldset>
+      </form>
+      <p class="dx-note" id="keyword-help"></p>
+      <p class="dx-note" id="keyword-empty" hidden>No address shortcuts yet.</p>
+      <ul id="keyword-list" aria-label="Saved address shortcuts"></ul>
+      <p class="dx-note" id="keyword-status" role="status"></p>
+      <button class="btn ghost" type="button" id="keyword-reload" hidden>Retry loading shortcuts</button>
+    </section>
   </div>
 </div>
 
@@ -294,6 +324,7 @@
 <div id="saved" class="dx-toast">Saved</div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/color-disclosure.js"></script>
+<script src="dexerion://assets/search-keywords-page.js"></script>
 <script>
 const SC_TEAL='#1f6f6b';
 const ACCENT_NAMES={[SC_TEAL]:'SC Teal','#35c4ff':'Sky','#8b7bff':'Iris','#3ddc84':'Mint','#ffb020':'Amber','#ff6b9d':'Rose'};
@@ -359,6 +390,7 @@ const PRESETS=Object.keys(ACCENT_NAMES);
     entries.push(entry);
   }
   addSetting('search-settings','engine','#se','google bing duckduckgo web address bar omnibox',{control:()=>document.getElementById('se')});
+  addSetting('search-settings','address-shortcuts','#search-shortcuts','bang keyword site custom search shortcuts omnibox',{label:'Address shortcuts',control:()=>document.getElementById('keyword-word')});
   addSetting('ai-search','suggestions','#aisuggest','autocomplete recommendations search suggestions typing',{control:()=>document.getElementById('aisuggest')});
   addSetting('ai-search','sources','#aisources','citations reading pages sources limit',{control:()=>document.getElementById('aisources')});
   addSetting('ai-search','adaptations','#aiadapt','queries followup rewrites different searches',{control:()=>document.getElementById('aiadapt')});

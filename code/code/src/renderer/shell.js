@@ -906,12 +906,26 @@ function updateBookmarkStar(act) {
 // omnibox
 const omni = $('#omnibox');
 // omnibox + Edge-style suggest sheet (arrow keys + Enter)
-let sugItems = [], sugIdx = 0;
-function sugNavigate(item) {
-  if (!item) return window.dexerion.invoke('dex:navigate', S && S.active, omni.value);
-  if (item.kind === 'goto' && item.url) return window.dexerion.invoke('dex:navigate', S && S.active, item.url);
-  return window.dexerion.invoke('dex:navigate', S && S.active, item.phrase || item.label);
+let sugItems = [], sugIdx = 0, suggestSequence = 0;
+const isShortcutDraft = value => value.trimStart().startsWith('!');
+function sugNavigate(item, value = omni.value, tabId = S?.active) {
+  if (!item && !isShortcutDraft(value)) return window.dexerion.invoke('dex:navigate', tabId, value);
+  if (item && item.kind !== 'keyword') {
+    if (item.kind === 'goto' && item.url) return window.dexerion.invoke('dex:navigate', tabId, item.url);
+    // The unexpanded local fallback row retains direct typed semantics.
+    if (!isShortcutDraft(value) || item.phrase !== value.trim()) {
+      return window.dexerion.invoke('dex:navigate', tabId, item.phrase || item.label);
+    }
+  }
+  if (item?.kind === 'keyword' && item.tabId !== tabId) {
+    showChromeFeedback('The active tab changed. Try again.');
+    return;
+  }
+  const meta = item?.kind === 'keyword' ? { source:'keyword', revision:item.revision } : { source:'typed' };
+  return window.dexerion.invoke('dex:navigate', tabId, item?.kind === 'keyword' ? item.phrase : value, meta)
+    .then(reply => { if (reply?.error) showChromeFeedback(reply.error); });
 }
+window.dexerion.on('dex:address-shortcut-feedback', message => showChromeFeedback(String(message)));
 omni.addEventListener('keydown', async (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     if (!sugItems.length) return;
@@ -922,10 +936,16 @@ omni.addEventListener('keydown', async (e) => {
     // Kill the debounce first: without this the sheet can pop open AFTER
     // navigation from a stale keystroke and sit there forever.
     clearTimeout(suggestT);
-    const item = sugItems.length ? await window.dexerion.invoke('dex:suggest-pick', sugIdx).catch(() => null) : null;
+    const ticket = ++suggestSequence, value = omni.value, tabId = S?.active;
+    const shown = sugItems[sugIdx];
+    const picked = sugItems.length ? await window.dexerion.invoke('dex:suggest-pick', sugIdx).catch(() => null) : null;
+    if (ticket !== suggestSequence) return;
+    // If Settings changed after showing a keyword row, still submit its
+    // revision for rejection; never silently use a replacement shortcut.
+    const item = shown?.kind === 'keyword' ? shown : picked;
     sugItems = []; sugIdx = 0;
     window.dexerion.invoke('dex:ctx-dismiss').catch(() => {});
-    await sugNavigate(item);
+    await sugNavigate(item, value, tabId);
   } else if (e.key === 'Escape') { sugItems = []; omni.blur(); window.dexerion.invoke('dex:ctx-dismiss').catch(() => {}); }
 });
 let suggestT = null;
@@ -953,17 +973,21 @@ omni.addEventListener('blur', () => {
 });
 omni.addEventListener('input', () => {
   clearTimeout(suggestT);
+  const q = omni.value, ticket = ++suggestSequence;
+  if (isShortcutDraft(q) || sugItems.some(item => item.kind === 'keyword')) {
+    sugItems = []; sugIdx = 0;
+    window.dexerion.invoke('dex:ctx-dismiss').catch(() => {});
+  }
   suggestT = setTimeout(async () => {
-    const q = omni.value;
-    if (!q.trim()) { sugItems = []; return; }
+    if (!q.trim() || ticket !== suggestSequence) { if (ticket === suggestSequence) sugItems = []; return; }
     try {
       // Anchor the sheet under the omnibox: the main process parks the popup
       // window on this rect (shell coords already match window-content coords).
       const r = omni.getBoundingClientRect();
       const anchor = { x: Math.round(r.left), y: Math.round(r.bottom + 6), width: Math.round(r.width) };
-      sugItems = await window.dexerion.invoke('dex:suggest-show', q, { anchor }) || [];
-      sugIdx = 0;
-    } catch { sugItems = []; }
+      const items = await window.dexerion.invoke('dex:suggest-show', q, { anchor });
+      if (ticket === suggestSequence) { sugItems = items || []; sugIdx = 0; }
+    } catch { if (ticket === suggestSequence) sugItems = []; }
   }, 120);
 });
 

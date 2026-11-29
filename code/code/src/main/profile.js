@@ -201,6 +201,24 @@ class ProfileStore {
     }
   }
 
+  // Independent from ordinary profile writes; never create a file just by reading.
+  loadAccountKeywords(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'search-keywords.json');
+      const stat = fs.statSync(file);
+      return stat.isFile() && stat.size <= 128 * 1024 ? readJson(file) : [];
+    } catch { return []; }
+  }
+
+  saveAccountKeywords(id, rules) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'search-keywords.json'), rules);
+      return true;
+    } catch { return false; }
+  }
+
   // Library edits acknowledge success after the one bookmarks file is
   // replaced. The browser only updates its cached account on success.
   saveAccountBookmarks(id, bookmarks) {
