@@ -32,3 +32,7 @@ The table counts the union, not TSV row totals. Lowercase hosts, remove an initi
 6. **Keep SC Teal exact and reserve it for meaningful states.** [W3C focus appearance](https://www.w3.org/WAI/WCAG22/Understanding/focus-appearance) and [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum) are test references, not certification claims. Test bright/dark/forced colors, actual pointer hit targets and keyboard focus. Do not turn button fills, gradients or rounded cards into a substitute for hierarchy.
 
 Richer session restore, private cross-window suggestions, bookmarks synchronisation, automatically archiving tabs and copying a competitor's sidebar were deliberately not added.
+
+## Deeper review for the major upgrade
+
+The [major recovery and performance addendum](major-recovery-research.md) and [evidence ledger](major-recovery-sources.tsv) cover 51 body-level reviews and one discovery-only lead. After deduplication against prior ledgers and links in the major plan, 38 reviewed sources and one unreviewed lead are genuinely new. Some others deepen an already listed source, so do not mechanically add row counts. This pushes the conservative count of new individual reviews to **at least 118**; the 1,000-plus body-screened figure is still not a count of all individually reviewed sources.
