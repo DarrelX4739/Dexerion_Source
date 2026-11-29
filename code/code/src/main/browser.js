@@ -4058,6 +4058,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const others = workspaceTabs.visibleIds(st).filter(id => id !== tabId);
     return moveTab(st, tabId, others[Math.max(0, toIndex)] || null, 'before');
   });
+  function setTabPinned(st, id, pinned) {
+    const tab = st.tabs.get(id);
+    if (windows.get(st.id) !== st || !workspaceTabs.belongs(st, tab) || !pinnedTabs.setPinned(st, id, pinned)) return false;
+    if (!tab.pinned) tab.workspaceId = st.activeWorkspace;
+    sweepGroups(st);
+    pushState(st.id);
+    persistSoon();
+    return true;
+  }
+  ipcMain.handle('dex:tab-pin', (e, id, pinned) => setTabPinned(workspaceShell(e), id, pinned));
   ipcMain.handle('dex:tab-menu', (e, id) => {
     const { st } = needChrome(e);
     if (e.sender !== st.win.webContents || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || st.preview)
@@ -4070,13 +4080,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       ...(destinations.length ? [{ label: 'Move to workspace', submenu: destinations.map(w => ({
         label: w.name.replaceAll('&', '&&'), click: () => moveToWorkspace(st, id, w.id),
       })) }] : []),
-      { label: tab.pinned ? 'Unpin tab' : 'Pin tab', click: () => {
-        if (windows.get(st.id) !== st || !workspaceTabs.belongs(st, st.tabs.get(id)) || !pinnedTabs.setPinned(st, id, !tab.pinned)) return;
-        if (!tab.pinned) tab.workspaceId = st.activeWorkspace;
-        sweepGroups(st);
-        pushState(st.id);
-        persistSoon();
-      } },
+      { label: tab.pinned ? 'Unpin tab' : 'Pin tab', click: () => setTabPinned(st, id, !tab.pinned) },
       { type: 'separator' },
       { label: 'Close other tabs', enabled: others().length > 0, click: () => {
         if (windows.get(st.id) !== st || !workspaceTabs.belongs(st, st.tabs.get(id))) return;

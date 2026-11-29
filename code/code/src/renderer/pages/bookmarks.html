@@ -25,10 +25,12 @@
 
 .library-page .dx-item .bookmark-location{display:flex;align-items:baseline;gap:7px}
 .bookmark-location .bookmark-address{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--pfg-2)}
-.bookmark-location .folder-context{color:var(--pfg-2);flex:none}
+.bookmark-location .folder-context{color:var(--pfg-2);flex:0 1 auto;max-inline-size:55%;overflow:hidden;text-overflow:ellipsis}
 .library-tools,.library-folder-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:12px 0}
 .library-folder-tools{margin:0 0 12px;color:var(--pfg-2);font-size:12px}
-.library-folder-tools strong{color:var(--pfg)}
+.library-folder-tools strong{color:var(--pfg);min-width:0;overflow-wrap:anywhere}
+#child-folders{display:flex;align-items:center;flex-wrap:wrap;gap:4px;max-inline-size:100%;min-width:0}
+#child-folders button{max-inline-size:100%;overflow:hidden;text-overflow:ellipsis}
 .library-dialog{max-width:min(380px,calc(100vw - 32px));width:100%;padding:18px;border:1px solid var(--pborder);
  border-radius:8px;background:var(--pbg);color:var(--pfg)}
 .library-dialog::backdrop{background:#0009}
@@ -44,6 +46,7 @@
   .library-filter select{width:100%;font-size:12px;padding-block:8px}
   .library-page .dx-item .bookmark-location:has(.folder-context){display:grid;gap:1px}
   .bookmark-location:has(.folder-context) .bookmark-address{white-space:normal;overflow-wrap:anywhere}
+  .bookmark-location .folder-context{max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
   .library-page .dx-item{display:grid;grid-template-columns:28px minmax(0,1fr);gap:4px 10px}
   .library-page .dx-item .actions{grid-column:2;flex-wrap:wrap;opacity:1}
 }
@@ -63,7 +66,7 @@
 <div class="library-filters">
  <div class="dx-search">
   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-  <input id="q" type="search" aria-label="Search bookmarks by title, domain or URL" placeholder="Search titles, domains or URLs" maxlength="192" autocomplete="off">
+  <input id="q" type="search" aria-label="Search bookmarks by title, domain, URL or folder" placeholder="Search bookmarks or folders" maxlength="192" autocomplete="off">
   <button class="library-clear" id="clear-query" type="button" aria-label="Clear bookmark search" hidden><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
  </div>
  <label class="library-filter">Folder
@@ -108,7 +111,7 @@
   <p class="library-result" role="status" id="organize-error"></p>
   <div class="library-tools">
    <button type="button" class="btn ghost" id="cancel-organize">Cancel</button>
-   <button type="submit" class="btn" id="save-organize">Save</button>
+   <button type="submit" class="btn primary" id="save-organize">Save</button>
   </div>
  </form>
 </dialog>

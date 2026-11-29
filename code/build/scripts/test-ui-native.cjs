@@ -18,7 +18,7 @@ const {spawnSync}=require('node:child_process');
 function runDriver(){
  const {values} = parseArgs({options:{
   electron:{type:'string'},source:{type:'string'},output:{type:'string'},
-  ref:{type:'string'},baseline:{type:'boolean'},quick:{type:'boolean'},
+  ref:{type:'string'},baseline:{type:'boolean'},quick:{type:'boolean'},'workspace-only':{type:'boolean'},
  }});
  if(!values.output)throw new Error('Required --output <directory>; optional --source <cloned app code directory>, --electron <binary>, --ref <commit>, --baseline, --quick');
  if(values.baseline&&values.quick)throw new Error('Choose one of --baseline or --quick.');
@@ -33,7 +33,7 @@ function runDriver(){
  const marker=crypto.randomBytes(24).toString('hex');
  const markerFile=path.join(profile,'.fixture-marker');
  fs.writeFileSync(markerFile,marker,{mode:0o600,flag:'wx'});
- const stage=values.baseline?'baseline':values.quick?'quick':'all';
+ const stage=values.baseline?'baseline':values['workspace-only']?'workspaces':values.quick?'quick':'all';
  try{
   const p=spawnSync(electron,[
    '--headless','--disable-gpu',
@@ -69,7 +69,7 @@ assert(fs.existsSync(path.join(root,'preload.js')),'Point --source to app code, 
 const captureOn=process.env.DX_NATIVE_CAPTURE!=='0';
 const testFiles=[
  'preload.js','assets/page-theme.css','assets/page-theme.js','assets/text-size.css','assets/color-disclosure.js','assets/color-disclosure.css',
- 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/shell.js',
+ 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/tab-rail.css','src/renderer/shell.js','assets/bookmark-tree.js',
  'src/renderer/ai-sidebar.js','assets/ai-artifacts.css','assets/ai-artifacts.js','src/renderer/pages/settings.html','src/renderer/pages/newtab.html','src/renderer/pages/welcome.html','src/renderer/pages/bookmarks.html','src/renderer/pages/downloads.html','src/renderer/pages/history.html'
  ];
 const fingerprint = () => Object.fromEntries(testFiles.map(f=>[f,fs.existsSync(path.join(root,f))?crypto.createHash('sha256').update(fs.readFileSync(path.join(root,f))).digest('hex'):null]));
@@ -91,7 +91,7 @@ const makeTabs=(n=18)=>Array.from({length:n},(_,i)=>({
  ...(i===0?{favicon:'dexerion://assets/logo.png'}:{})
 }));
 const groups=[{id:'coast',name:'Fieldwork',color:'green'},{id:'maps',name:'Reference',color:'purple'},{id:'far',name:'Comparative notes',color:'orange'}];
-const baseState=()=>({active:'t1',tabs:makeTabs(),groups:groups.slice(0,2).map(x=>({...x})),ui:{theme:'dark',skin:'dexerion',accent:'#1f6f6b',fontSize:'small'},
+const baseState=()=>({active:'t1',workspaces:[{id:'main',name:'Main'}],activeWorkspace:'main',tabs:makeTabs(),groups:groups.slice(0,2).map(x=>({...x})),ui:{theme:'dark',skin:'dexerion',accent:'#1f6f6b',fontSize:'small'},
  account:{id:'fixture-a',name:'Casey',color:'#1f6f6b'},extensions:Array.from({length:2},(_,i)=>({id:'e'+i,name:['Reader','Citations'][i],enabled:true,version:'1'})),
  bookmarksBar:true,bookmarks:{roots:{bar:Array.from({length:6},(_,i)=>({id:'bm'+i,title:i===5?'Long reading reference for a second field site':'Reference '+(i+1),url:'https://reference-'+(i+1)+'.example/'})),other:[]}},
  pomodoro:{phase:'idle',running:false,remainMs:1500000,workMin:25,breakMin:5,sound:'off',volume:45,blocklist:['video.example']},
@@ -152,6 +152,7 @@ function installIpc(){
  handle('dex:get-state',r=>r.state);
  handle('dex:release-info',()=>({name:'Dexerion S1.0.0'}));
  handle('dex:settings',()=>({...cfg}));
+ handle('dex:search-keywords',()=>[]);
  handle('dex:settings-save',(r,patch)=>{
   if(patch.fontSize!==undefined&&!['small','medium','large'].includes(patch.fontSize))throw new Error('Unsupported fixture size');
   Object.assign(cfg,patch);
@@ -199,7 +200,19 @@ function installIpc(){
  handle('dex:tasks-list',r=>r.tasks);
  handle('dex:tasks-toggle',(r,id,done)=>{const task=r.tasks.find(t=>t.id===id);if(task)task.done=done;return true;});
  handle('dex:ai-toggle',r=>{r.state.aiOpen=!r.state.aiOpen;r.wc.send(r.state.aiOpen?'dex:ai-open':'dex:ai-close');return true;});
- handle('dex:activate-tab',(r,id)=>{if(r.state.tabs.some(t=>t.id===id)){r.state.active=id;publish(r);}return true;});
+ handle('dex:tab-pin',(r,id,value)=>{const t=r.state.tabs.find(t=>t.id===id);if(!t||typeof value!=='boolean')return false;t.pinned=value;t.groupId=null;publish(r);return true;});
+ handle('dex:workspace-create',(r,name)=>{
+  name=name.trim();if(!name||r.state.workspaces.some(w=>w.name===name))return {error:'Choose another name.'};
+  const id='created';r.state.workspaces.push({id,name});r.state.activeWorkspace=id;publish(r);return {id};
+ });
+ handle('dex:workspace-switch',(r,id)=>{if(!r.state.workspaces.some(w=>w.id===id))return false;r.state.activeWorkspace=id;publish(r);return true;});
+ handle('dex:workspace-rename',(r,id,name)=>{const w=r.state.workspaces.find(w=>w.id===id);if(!w||!name.trim())return {error:'Missing name.'};w.name=name.trim();publish(r);return {ok:true};});
+ handle('dex:workspace-remove',(r,id)=>{r.state.workspaces=r.state.workspaces.filter(w=>w.id!==id);if(r.state.activeWorkspace===id)r.state.activeWorkspace='main';publish(r);return {ok:true};});
+ handle('dex:workspace-finder-tabs',r=>({tabs:r.state.tabs.concat(r.otherTabs||[]),groups:r.state.groups}));
+ handle('dex:activate-tab',(r,id)=>{
+  const hidden=r.otherTabs?.find(t=>t.id===id);if(hidden){r.state.activeWorkspace=hidden.workspaceId;r.state.tabs.push(hidden);}
+  if(r.state.tabs.some(t=>t.id===id)){r.state.active=id;publish(r);}return true;
+ });
  handle('dex:close-tab',(r,id)=>{r.state.tabs=r.state.tabs.filter(t=>t.id!==id);if(r.state.active===id)r.state.active=r.state.tabs[0]?.id;publish(r);return true;});
  handle('dex:group-set',(r,id,patch)=>{const g=r.state.groups.find(x=>x.id===id);if(g)Object.assign(g,patch);publish(r);return true;});
  handle('dex:pomo-state',r=>r.state.pomodoro);
@@ -346,7 +359,7 @@ async function compactTimerReading(){
 
 async function pinnedTabReading(){
  const rec=await newView('shell',{size:[760,510],reducedMotion:true});
- Object.assign(rec.state.tabs[0],{pinned:true,groupId:null});
+ for (const tab of rec.state.tabs.slice(0,4)) Object.assign(tab,{pinned:true,groupId:null});
  publish(rec);
  await until(rec,'.tab.pinned');
  assert.equal(await js(rec,`getComputedStyle(document.querySelector('.tab.pinned .tab-pin-mark')).display`),'none');
@@ -358,10 +371,89 @@ async function pinnedTabReading(){
   return rect.width>0&&rect.left>=row.left&&rect.right<=row.right&&
     /\\(pinned\\)$/.test(pin.parentElement.querySelector('.t').getAttribute('aria-label'));
  })()`),true);
+ const grid=await js(rec,`(() => { const parent=document.querySelector('#tabs'), box=e=>e.getBoundingClientRect().toJSON();
+    return {pins:[...parent.querySelectorAll('.pinned')].map(box),row:box(parent.querySelector('.tab:not(.pinned)')),
+    full:parent.clientWidth,horizontal:parent.scrollWidth,activeButton:parent.querySelector('.pinned.active button.t').getAttribute('aria-label')}; })()`);
+ const [first,second,third,fourth]=grid.pins;
+ assert(first.top===second.top&&second.top===third.top&&fourth.top>=first.bottom&&fourth.left===first.left,
+    'Pinned launches form three real columns even with an incomplete final row');
+ assert(grid.row.width>first.width*2.5 && grid.horizontal<=grid.full+1 && /pinned/.test(grid.activeButton));
  await capture(rec,'pinned-tab-expanded');
+ const id=rec.state.tabs[0].id;
+ await click(rec,'.pinned .tab-pin-mark');
+ await waitFor(()=>rec.state.tabs.find(t=>t.id===id)?.pinned===false,'unpin button must call real preload');
+ assert.equal(rec.state.active,'t1','unpin must not activate the tab');
+ await hover(rec,`[data-tab-id="${id}"][data-tab-action="activate"]`);
+ await click(rec,`[data-tab-id="${id}"][data-tab-action="pin"]`);
+ await waitFor(()=>rec.state.tabs.find(t=>t.id===id)?.pinned===true,'pin button must restore the same tab');
  logCase(rec,'pinned-tab-expanded',{});
  close(rec);
  note('A restored pinned tab remains labelled; the expanded glyph stays in the row and the compact rail adds no control.');
+}
+
+// Exercises the actual shell DOM, keyboard/pointer events and preload. The
+// fixture main above intentionally does not stand in for native session tests.
+async function workspaceControls(){
+ const rec=await newView('shell',{size:[900,600],reducedMotion:true});
+ rec.state.workspaces=[{id:'main', name:'Main'},{id:'lab',name:'Field notes'}];
+ rec.state.activeWorkspace='main';
+ rec.otherTabs=[{id:'ocean',workspaceId:'lab',workspaceName:'Field notes',url:'https://ocean.example/',title:'Sonar log',sleeping:true}];
+ rec.state.bookmarks.tabFolders=[{id:'fj',root:'bar',name:'Field journal'}, {id:'fx',root:'bar',parentId:'fj',name:'Inner folder'}];
+ rec.state.bookmarks.roots.bar[0].tabFolderId='fx';
+ publish(rec);await until(rec,'#workspace-btn:not([hidden])');
+ await expanded(rec);
+ assert.equal(await js(rec,"document.querySelectorAll('#bookmarkbar a').length"),5);
+ assert.equal(await js(rec,"document.querySelectorAll('#bookmarkbar .bar-folder').length"),1);
+ await click(rec,'#bookmarkbar .bar-folder');
+ await waitFor(()=>calls.some(c=>c.view===rec.id&&c.name==='dex:navigate'&&c.args[1]==='dexerion://bookmarks?folder=fj'),'folder link not wired');
+ const count=n=>calls.filter(c=>c.view===rec.id&&c.name===n).length;
+ const oldOpen=count('dex:menu-open');
+ await expanded(rec);await click(rec,'#workspace-btn'); await until(rec,'#workspace-dialog[open]');
+ assert.equal(await js(rec,"document.activeElement.textContent"),'Main');
+ assert.equal(await js(rec,"document.querySelector('#workspace-list [aria-current]').textContent"),'Main');
+ const centered=await js(rec,`(()=>{const a=document.querySelector('#workspace-dialog').getBoundingClientRect();
+  return Math.abs(a.x+a.width/2-innerWidth/2)<2 && Math.abs(a.y+a.height/2-innerHeight/2)<2;})()`);assert(centered);
+ await capture(rec,'workspace-picker');
+ await click(rec,'.workspace-manage');await until(rec,'#workspace-edit:not([hidden])');
+ await js(rec,"document.querySelector('#workspace-edit-name').value='Research';true");
+ await key(rec,'Enter');await until(rec,'#workspace-picker:not([hidden])');
+ assert.equal(await js(rec,"document.querySelector('.workspace-manage').getAttribute('aria-label')"),'Manage workspace: Research');
+ await click(rec,'.workspace-manage');await click(rec,'#workspace-remove-open');await until(rec,'#workspace-remove:not([hidden])');
+ await capture(rec,'workspace-remove-confirm');
+ await click(rec,'#workspace-remove-cancel');await until(rec,'#workspace-edit:not([hidden])');
+ assert.equal(count('dex:workspace-remove'),0);
+ await key(rec,'Escape');await until(rec,'#workspace-picker:not([hidden])');await key(rec,'Escape');
+ await until(rec,'#workspace-dialog:not([open])');
+ assert.equal(await js(rec,"document.activeElement.id"),'workspace-btn');
+ await click(rec,'#workspace-btn');await until(rec,'#workspace-dialog[open]');
+ await js(rec,"let i=document.querySelector('#workspace-input');i.value='Main';i.focus();true");await key(rec,'Enter');
+ await until(rec,'#workspace-error:not([hidden])');
+ await js(rec,"document.querySelector('#workspace-input').value='Studio';true");await key(rec,'Enter');
+ await until(rec,'#workspace-dialog:not([open])');
+ await waitFor(()=>js(rec,"document.querySelector('#workspace-name').textContent==='Studio'"),'created workspace name');
+ await click(rec,'#workspace-btn');await until(rec,'#workspace-dialog[open]');
+ await click(rec,'.workspace-row button:first-child');await until(rec,'#workspace-dialog:not([open])');
+ assert.equal(rec.state.activeWorkspace,'main');
+ assert(count('dex:menu-open')>=oldOpen+3&&count('dex:workspace-create')===2&&count('dex:workspace-switch')===1);
+ // This hidden tab is never in ordinary renderer state before selection.
+ rec.wc.send('dex:menu','find-tab');await until(rec,'#tab-finder[open]');
+ await js(rec,"let q=document.querySelector('#tab-finder-query');q.value='Sonar';q.dispatchEvent(new Event('input'));true");
+ await waitFor(()=>js(rec,"document.querySelector('#tab-finder-results').textContent.includes('Field notes')"),'hidden workspace label');
+ assert.equal(count('dex:workspace-finder-tabs'),1);assert.equal(count('dex:activate-tab'),0);
+ await capture(rec,'find-tab-across-workspaces');await key(rec,'Enter');
+ await waitFor(()=>rec.state.active==='ocean','selected other workspace tab');
+ assert.equal(rec.state.activeWorkspace,'lab');
+ // Simulate the metrics supplied by Chromium on desktops with native caption
+ // buttons; the actual platform BrowserWindow is verified separately.
+ await js(rec,`(() => { const r=document.documentElement; r.setAttribute('data-window-overlay','');
+  r.style.setProperty('--window-caption-height','46px');r.style.setProperty('--window-caption-right','138px');
+  return true;})()`);
+ await js(rec,"new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+ const metrics=await js(rec,`(()=>{const b=s=>document.querySelector(s).getBoundingClientRect(), t=b('#toolbar'), d=b('#window-drag-handle'),m=b('#menu-btn'),c=b('#toolbar-controls');
+  return {safe:d.right<=innerWidth-138,drag:d.width>=20&&m.right<=d.left+1,controls:c.width>100&&c.right<=m.left+1,height:t.height,rects:[c.toJSON(),m.toJSON(),d.toJSON(),t.toJSON()]};})()`);
+ await capture(rec,'workspace-caption-safe-area');
+ assert(metrics.safe&&metrics.drag&&metrics.controls&&metrics.height>=46,JSON.stringify(metrics));logCase(rec,'workspace-controls',metrics);close(rec);
+ note('Workspace switch/create/rename/duplicate/cancel, focus return and confirmation, scoped bookmark folders, on-demand cross-workspace Find Tabs, three-column pins and simulated native caption safe areas passed.');
 }
 
 async function commonCaptures(){
@@ -851,9 +943,12 @@ async function s101Chrome(){
   report.filesBefore=fingerprint();
   await app.whenReady();fs.mkdirSync(out,{recursive:true});
   installProtocol(session.defaultSession);installIpc();
+  if(stage==='workspaces'){await pinnedTabReading();await workspaceControls();}
+  else {
   if(stage!=='quick')await commonCaptures();
   await targeted();
-  if(!isBaseline){await addressAcceptance();await compactTimerReading();await pinnedTabReading();await s101Chrome();}
+  if(!isBaseline){await addressAcceptance();await compactTimerReading();await pinnedTabReading();await workspaceControls();await s101Chrome();}
+  }
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');
   const rendererErrors=report.rendererLogs.filter(x=>x[1]==='error'||x[1]==='renderer');

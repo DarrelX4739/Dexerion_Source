@@ -4,11 +4,26 @@
 <meta charset="utf-8">
 <title>Dexerion</title>
 <link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="tab-rail.css">
 <link rel="stylesheet" href="../../assets/color-disclosure.css">
 <link rel="stylesheet" href="../../assets/ai-artifacts.css">
 </head>
 <body>
-<div id="tabstrip"><div id="tabs"><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
+<div id="tabstrip" aria-label="Tab sidebar">
+  <div id="rail-head">
+    <span id="rail-label">Tabs</span>
+    <button type="button" id="rail-settings-btn" aria-label="Appearance settings" title="Open Appearance in Settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>
+    </button>
+    <button type="button" id="rail-pin" aria-label="Keep tab sidebar expanded" aria-pressed="false" title="Keep tab sidebar expanded">
+      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 5v14m4-9 2 2-2 2"/></svg>
+    </button>
+  </div>
+  <button id="workspace-btn" hidden type="button" aria-label="Workspaces" aria-expanded="false" aria-haspopup="dialog" title="Workspaces">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-9 0v10"/></svg>
+    <span id="workspace-name">Main</span>
+  </button>
+  <div id="tabs"><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
 <div id="rail-timer" aria-label="Focus timer">
   <div class="timer-reading"><div class="timer-caption"><span>Focus timer</span><span class="rt-phase" id="rt-phase">Ready</span></div><div class="rt-time" id="rt-time">25:00</div></div>
   <div class="rt-bar"><i id="rt-fill"></i></div>
@@ -60,6 +75,7 @@
 </div>
 <div id="mid">
 <div id="toolbar">
+  <div id="toolbar-controls">
   <button data-nav="back" aria-label="Go back" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
   <button data-nav="forward" aria-label="Go forward" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
   <button data-nav="reload" aria-label="Reload page" aria-haspopup="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1.6 6"/><path d="M20 4v7h-7"/></svg></button>
@@ -73,7 +89,9 @@
   <button id="ai-btn" title="Dexerion AI sidebar" aria-label="Open Dexerion AI sidebar" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><img src="../../assets/dexi-face.png" width="24" height="18" alt="" draggable="false"></button>
   <button id="account-btn" title="Dexerion account" aria-label="Dexerion account" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><span id="account-av">D</span></button>
   <button id="snip-btn" title="Screenshot / record (Ctrl+Shift+S)" aria-label="Screenshot or record screen" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8.1 20 18M20 6 8.2 15.9"/></svg></button>
+  </div>
   <button id="menu-btn" title="Menu" aria-label="Open menu" aria-controls="dmenu" aria-expanded="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button>
+  <div id="window-drag-handle" aria-hidden="true"></div>
 </div>
 <div id="loginbar" hidden><span id="loginbar-tx"></span><button id="loginbar-save">Save password</button><button id="loginbar-x" title="Dismiss"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="membar" hidden><span id="membar-tx"></span><button id="membar-allow">Allow</button><button id="membar-close">Close tab</button></div>
@@ -452,6 +470,7 @@
     <div class="mlabel">Tabs &amp; windows</div>
     <button class="mitem" data-m="new-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="tx">New tab</span><kbd>Ctrl T</kbd></button>
     <button class="mitem" data-m="new-window"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="5" width="12" height="14" rx="2"/><path d="M9 3h10a2 2 0 0 1 2 2v10"/></svg></span><span class="tx">New window</span><kbd>Ctrl N</kbd></button>
+    <button class="mitem" data-m="new-private-window"><span class="ic"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8l2-4h14l2 4v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18"/><path d="M7 13h2m6 0h2" stroke-linecap="round"/></svg></span><span class="tx">New private window</span><kbd>Ctrl Alt N</kbd></button>
     <button class="mitem" data-m="find-command"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 5 6-5 6m9 0h5"/></svg></span><span class="tx">Command launcher…</span><kbd>Ctrl ⇧ P</kbd></button>
     <button class="mitem" data-m="find-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m16 16 4 4"/></svg></span><span class="tx">Find open tab…</span><kbd>Ctrl ⇧ K</kbd></button>
     <button class="mitem" data-m="reopen-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1.6 6"/><path d="M4 4v6h6"/></svg></span><span class="tx">Reopen closed tab</span><kbd>Ctrl ⇧ T</kbd></button>
@@ -477,6 +496,27 @@
   <div class="mfoot"><span class="mdot"></span><span id="menu-release">Dexerion</span><button type="button" data-m="about" class="about-link">About</button></div>
 </div>
 </div>
+<dialog id="workspace-dialog" aria-labelledby="workspace-title">
+  <header><h2 id="workspace-title">Workspaces</h2><button id="workspace-close" type="button" aria-label="Close workspaces">×</button></header>
+  <p>Group tabs in this window. Pinned tabs stay visible in every workspace.</p>
+  <div id="workspace-picker">
+    <div id="workspace-list" aria-label="Switch workspace"></div>
+    <form id="workspace-create">
+      <label for="workspace-input">New workspace</label>
+      <div><input id="workspace-input" type="text" autocomplete="off" maxlength="40" required><button type="submit">Create</button></div>
+    </form>
+  </div>
+  <form id="workspace-edit" hidden>
+    <label for="workspace-edit-name">Workspace name</label>
+    <div><input id="workspace-edit-name" type="text" autocomplete="off" maxlength="40" required><button type="submit">Save name</button></div>
+    <footer><button type="button" id="workspace-edit-back">Back</button><button type="button" id="workspace-remove-open">Remove workspace…</button></footer>
+  </form>
+  <section id="workspace-remove" hidden aria-label="Confirm workspace removal">
+    <p id="workspace-remove-note" tabindex="-1"></p>
+    <footer><button type="button" id="workspace-remove-cancel">Keep workspace</button><button type="button" id="workspace-remove-confirm">Remove workspace</button></footer>
+  </section>
+  <p id="workspace-error" role="status" hidden></p>
+</dialog>
 <dialog id="tab-finder" aria-labelledby="tab-finder-label">
   <header><div><h2 id="tab-finder-label">Find an open tab</h2><p id="tab-finder-scope">This window only</p></div><button id="tab-finder-close" type="button" aria-label="Close tab finder" title="Close (Esc)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
   <label class="tab-finder-field">
@@ -490,6 +530,7 @@
 <script src="lofi-songs.js"></script>
 <script src="../../assets/color-disclosure.js"></script>
 <script src="../../assets/browser-shortcuts.js"></script>
+<script src="../../assets/bookmark-tree.js"></script>
 <script src="tab-finder.js"></script>
 <script src="shell.js"></script>
 <script src="../../assets/ai-markdown.js"></script>
