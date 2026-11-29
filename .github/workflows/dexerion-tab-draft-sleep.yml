@@ -26,7 +26,7 @@ jobs:
         # Use the same sandbox-enabled Linux desktop runner as Snip.
         os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 16
     defaults:
       run:
         working-directory: code/build
@@ -45,7 +45,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends openbox x11-utils
+          sudo apt-get install -y --no-install-recommends openbox x11-utils dbus gnome-keyring libsecret-tools
           command -v xvfb-run openbox xprop
       - name: Verify native sandboxed drafts on Linux
         if: runner.os == 'Linux'
@@ -63,14 +63,14 @@ jobs:
               sleep 0.2
             done
             xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id # 0x"
-            npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js
+            bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js e2e/web-renderer-sandbox.spec.js e2e/site-permissions.spec.js e2e/secure-storage.spec.js
           '
       - name: Verify native sandboxed drafts on Windows
         if: runner.os == 'Windows'
         env:
           DEBUG: pw:browser
           DEX_PDF_SANDBOX: '1'
-        run: npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js
+        run: npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js e2e/web-renderer-sandbox.spec.js e2e/site-permissions.spec.js e2e/secure-storage.spec.js
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

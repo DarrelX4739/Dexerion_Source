@@ -13,6 +13,13 @@ const { _electron: electron } = require('@playwright/test');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Tests opt in to a disposable real OS keyring. Setting an explicit
+// executablePath avoids Playwright's default loader and its basic-store flag.
+function keyringArgs() {
+  return process.platform === 'linux' && process.env.DEX_TEST_OS_KEYRING === '1'
+    ? ['--password-store=gnome-libsecret'] : [];
+}
+
 async function launchOnce(options) {
   const buildDir = path.join(__dirname, '..');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-'));
@@ -42,6 +49,7 @@ async function launchOnce(options) {
       // software compositing. Power benchmarks pass gpu:'adaptive' to launch
       // the shipped Adaptive GPU policy instead; it is not a user setting.
       args: ['.', '--user-data-dir=' + profile,
+        ...(process.platform === 'linux' && options.checkWeakKeyring ? ['--password-store=basic'] : keyringArgs()),
         ...(options.gpu === 'adaptive' ? [] : ['--gpu=off'])],
       env,
       timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
@@ -80,4 +88,4 @@ async function launchDexerion(options = {}) {
   throw lastError;
 }
 
-module.exports = { launchDexerion };
+module.exports = { launchDexerion, keyringArgs };

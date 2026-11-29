@@ -1,0 +1,97 @@
+'use strict';
+
+// Only the fresh, direct sidebar submission is eligible. No provider tool,
+// attachment, page text, forwarded message, chat history or agent can call
+// these operations. Unsupported phrasing is deliberately not inferred.
+const dayToken = 'today|tomorrow|\\d{4}-\\d{2}-\\d{2}';
+const dueSuffix = new RegExp('(?:\\s+(?:due|on|by|for)\\s+|\\s+)('+dayToken+')'+
+  '(?:\\s+at\\s+([01]?\\d|2[0-3]):([0-5]\\d))?(?:\\s+(?:with\\s+)?(high|medium|low)\\s+priority)?$', 'i');
+function cleanTitle(value) {
+  const raw = value.trim();
+  const unquoted = /^["“].*["”]$/.test(raw) || /^'.*'$/.test(raw) ? raw.slice(1,-1).trim() : raw;
+  return unquoted.length <= 200 ? unquoted : '';
+}
+function localDate(input, now) {
+  const day = input.toLowerCase();
+  if (day !== 'today' && day !== 'tomorrow') return input;
+  const d = new Date(now);
+  d.setDate(d.getDate() + (day === 'tomorrow' ? 1 : 0));
+  return [String(d.getFullYear()),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+}
+function parseNativeIntent(text, now = Date.now()) {
+  if (typeof text !== 'string' || text.length > 700 || /[\r\n\u0000-\u0008]/.test(text)) return null;
+  const t = text.trim().replace(/^(?:(?:(?:can|could|would) you|please|dexi,?)\s+){1,3}/i,'')
+    .replace(/\s+please[.!?]?$/i,'').replace(/[.!?]$/,'').trim();
+  const tasks = (action,input={}) => ({kind:'tasks',action,input});
+  const pomo = (action,input={}) => ({kind:'pomo',action,input});
+  if (/^(?:(?:show|list)(?: me)?(?: (?:my|the|open))? tasks|what are my tasks)$/i.test(t)) return tasks('list');
+  const newTask = /^(?:add|create|make)(?: me)? (?:a |a new |new |the )?task$/i;
+  if (newTask.test(t)) return tasks('help');
+  const add = /^(?:add|create|make)(?: me)? (?:a |a new |new |the )?task(?:\s*:\s*|\s+(?:named|called|to)\s+)(.+)$/i.exec(t);
+  if (add) {
+    const tail = add[1] || '';
+    const due = dueSuffix.exec(tail);
+    if (!due) return tasks('help');
+    const title = cleanTitle(tail.slice(0,due.index));
+    if (!title) return tasks('help');
+    return tasks('add',{ title, date:localDate(due[1],now),
+      ...(due[2] ? {time:due[2].padStart(2,'0')+':'+due[3]} : {}),
+      ...(due[4] ? {priority:due[4].toLowerCase()} : {}) });
+  }
+  const mark = /^(complete|reopen|mark as (?:done|complete)|mark as open) (?:the |my )?task\s*(?::\s*|\s+(?:(?:named|called)\s+)?)(.+)$/i.exec(t);
+  const inverse = /^mark (?:the |my )?task\s*(?::\s*|\s+(?:(?:named|called)\s+)?)(.+) as (done|complete|open)$/i.exec(t);
+  if (mark || inverse) {
+    const m = mark || inverse;
+    const title = cleanTitle(m[2] && mark ? m[2] : m[1]);
+    const reopen = mark ? /^(?:reopen|mark as open)$/i.test(m[1]) : /^open$/i.test(m[2]);
+    return title ? tasks(reopen?'reopen':'complete',{title}) : tasks('help');
+  }
+
+  if (/^(?:(?:what is|show|check)(?: me)?(?: the| my)? (?:pomodoro|focus timer)(?: status)?|(?:pomodoro|focus timer) status|how much time is left (?:on (?:my|the) )?(?:pomodoro|focus timer))$/i.test(t)) return pomo('status');
+  const control = /^(pause|resume|reset|cancel|stop|skip) (?:my |the )?(?:pomodoro(?: timer)?|focus timer)(?: phase)?$/i.exec(t);
+  if (control) {
+    const action = control[1].toLowerCase();
+    return pomo(['cancel','stop'].includes(action) ? 'reset' : action);
+  }
+  const start = /^(?:start|set)(?: me)?(?: a| my| the)? (?:(\d{1,4})[ -]?(?:minute|min)(?:s)? )?(?:(work|break) )?(?:pomodoro(?: timer)?|focus timer)(?: for (\d{1,4})\s*(?:minutes?|mins?))?(?: (work|break))?$/i.exec(t);
+  if (start && !(start[1] && start[3]) && !(start[2] && start[4])) {
+    const phase = (start[2] || start[4] || 'work').toLowerCase();
+    const minutes = start[1] || start[3];
+    return pomo('start',{phase,...(minutes ? {minutes:Number(minutes)} : {})});
+  }
+  return null;
+}
+function display(value) {
+  return String(value).replace(/[\u0000-\u001f\u007f]/g,' ').replace(/[\\`*_{}\[\]<>~|]/g,'\\$&');
+}
+function describeClock(state) {
+  if (!state || state.phase === 'idle') return 'The Pomodoro timer is idle.';
+  const secs = Math.max(0,Math.ceil(state.remainMs/1000));
+  const time = Math.floor(secs/60) + ':' + String(secs%60).padStart(2,'0');
+  return 'The '+state.phase+' timer is '+(state.running?'running':'paused')+' with '+time+' left.';
+}
+function runNativeIntent(command, { tasks, pomodoro }) {
+  const {kind,action,input}=command;
+  if (kind === 'pomo') {
+    const result=pomodoro(action,input);
+    return result.ok ? describeClock(result.state) : result.error;
+  }
+  if (action === 'help') return 'A task needs a title and due date. Try “Add a task to buy groceries tomorrow at 15:30”.';
+  if (action === 'add') {
+    const created=tasks('add',input);
+    return 'Added **'+display(created.title)+'** to your tasks for '+display(input.date)+(input.time?' at '+input.time:'')+'.';
+  }
+  const all=tasks('list');
+  if (action === 'list') {
+    const labels=all.filter(task=>!task.done);
+    if (!labels.length) return 'You have no open tasks.';
+    return 'Your open tasks:\n'+labels.slice(0,10).map(task=>'- '+display(task.title)).join('\n')+
+      (labels.length>10?'\n\n'+(labels.length-10)+' more in Tasks.':'');
+  }
+  const matches=all.filter(task=>task.title.trim().toLowerCase()===input.title.toLowerCase());
+  if (matches.length!==1) return matches.length?'More than one task has that title. Use the Tasks panel to choose which one.':'I couldn’t find a task with that exact title in this account.';
+  if (matches[0].done === (action==='complete')) return '**'+display(matches[0].title)+'** is already '+(action==='complete'?'complete':'open')+'.';
+  const changed=tasks(action,{id:matches[0].id});
+  return (action==='complete'?'Completed ':'Reopened ')+'**'+display(changed.title)+'**.';
+}
+module.exports = { parseNativeIntent, runNativeIntent };

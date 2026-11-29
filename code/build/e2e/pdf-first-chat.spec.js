@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { _electron: electron, test, expect } = require('@playwright/test');
 const { startAiMock } = require('./ai-mock');
-const { launchDexerion } = require('./app');
+const { launchDexerion, keyringArgs } = require('./app');
 const { syntheticPdf, PDF_TEXT } = require('./synthetic-pdf.cjs');
 
 async function launchForPdf(aiBase) {
@@ -16,7 +16,7 @@ async function launchForPdf(aiBase) {
   try {
     app = await electron.launch({
       executablePath: exe, cwd: path.dirname(exe),
-      args: ['--user-data-dir=' + profile, '--gpu=off',
+      args: ['--user-data-dir=' + profile, '--gpu=off', ...keyringArgs(),
         ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : [])],
       env: { ...process.env, DEX_AI_TEST: '1', DEX_AI_BASE: aiBase },
       timeout: 60000,

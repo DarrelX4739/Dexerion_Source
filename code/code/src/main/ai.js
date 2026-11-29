@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { safeStorage } = require('electron');
+const secretStorage = require('./secret-storage');
 const providers = require('./ai-providers');
 const router = require('./ai-router');
 const artifacts = require('./ai-artifacts');
@@ -331,36 +332,18 @@ function createAi({ profile }) {
   }
 
   function persist(rec) {
-    try {
-      fs.mkdirSync(profile.dir, { recursive: true });
-      if (safeStorage.isEncryptionAvailable()) {
-        const data = safeStorage.encryptString(JSON.stringify(rec)).toString('base64');
-        fs.writeFileSync(cfgFile, JSON.stringify({ enc: true, data }, null, 2));
-      } else {
-        fs.writeFileSync(cfgFile, JSON.stringify({ plain: JSON.stringify(rec) }, null, 2));
-      }
-    } catch (err) {
-      throw new Error('Could not save the AI settings on disk: ' + (err.message || err));
-    }
+    secretStorage.saveAiConfig(safeStorage, cfgFile, rec);
   }
 
   function load() {
-    if (cached) return cached;
-    let rec = null;
-    try {
-      if (fs.existsSync(cfgFile)) {
-        const raw = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
-        if (raw.enc && safeStorage.isEncryptionAvailable()) {
-          rec = JSON.parse(safeStorage.decryptString(Buffer.from(raw.data, 'base64')));
-        } else if (raw.plain) rec = JSON.parse(raw.plain);
-        else rec = raw;
-      }
-    } catch {}
-    const normalized = normalizeStored(rec);
-    cached = normalized.config;
-    if (normalized.migrated) {
-      try { persist(cached); } catch {}
+    if (cached) {
+      if (PROVIDER_IDS.some(id => cached.providers[id].key)) secretStorage.requireBackend(safeStorage);
+      return cached;
     }
+    // Do not cache defaults on read, decrypt, or migration failure: otherwise
+    // the next settings change can silently overwrite inaccessible keys.
+    const rec = secretStorage.loadAiConfig(safeStorage, cfgFile);
+    cached = normalizeStored(rec).config;
     return cached;
   }
 
@@ -541,7 +524,7 @@ function createAi({ profile }) {
       hasKey: Boolean(c.providers[id].key),
       model: c.providers[id].model,
       baseUrl: c.providers[id].baseUrl,
-      encrypted: safeStorage.isEncryptionAvailable(),
+      encrypted: secretStorage.secureBackend(safeStorage),
     }));
   }
 
@@ -573,7 +556,7 @@ function createAi({ profile }) {
       keyPlaceholder: prov.keyPlaceholder,
       docsUrl: prov.docsUrl,
       docsLabel: prov.docsLabel,
-      encrypted: safeStorage.isEncryptionAvailable(),
+      encrypted: secretStorage.secureBackend(safeStorage),
       model,
       modelAvailable: chosen
         ? Boolean(!cat || (cat.ids.includes(chosen) && !(blocked && blocked.has(chosen))))

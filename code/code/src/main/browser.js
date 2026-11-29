@@ -7,6 +7,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { SEARCH_ENGINES } = require('./profile');
 const { BRAND } = require('./branding');
+const { installSitePermissions } = require('./site-permissions');
+const { pathToFileURL } = require('node:url');
 // ---------- B3: lazy main-process AI/module stack ----------
 // Boot only needs the browsing core. The AI/report/agent stack below is
 // required on first use instead of at load: every accessor hands back the
@@ -65,7 +67,7 @@ const reportIntent = lazyModule('./report-intent');
 const siteSystemPrompt = lazyFn('./site-system-prompt', 'siteSystemPrompt');
 const reportVersions = lazyModule('./report-version-spec');
 const reportSystemPrompt = lazyFn('./report-system-prompt', 'reportSystemPrompt');
-const { createPomodoro, SOUNDS, DEFAULTS, SLEEP_IDLE_MS, shouldSleepTab } = require('./pomodoro');
+const { createPomodoro, createDexiPomodoro, SOUNDS, DEFAULTS, SLEEP_IDLE_MS, shouldSleepTab } = require('./pomodoro');
 const { createProbeBudget, createSleepGuard } = require('./sleep-guard');
 const { IDLE_FLOOR_MS, orderedEligibleGroups, clampCapMB, shouldNoticeHog } = require('./memsaver');
 const { BUDGETS, activeProfile } = require('./debloat-budgets');
@@ -505,6 +507,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       }
     },
   });
+  const dexiPomodoro = createDexiPomodoro(pomodoro);
   let popupWindows = new Set();
   // Opening context for allow-path windows (frame name / features / opener
   // URL), keyed by the opener's webContents; read by did-create-window.
@@ -521,6 +524,33 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   const pendingDownloadDeletes = new Set();
 
   const ses = sessionModule.session.defaultSession;
+
+  const snipPage = pathToFileURL(path.join(__dirname, '../renderer/snip.html')).href;
+  function protectBrowsingSession(session) {
+    installSitePermissions(session, {
+      currentWindow(wc) {
+        for (const st of windows.values()) {
+          if (st.tabs.get(st.active)?.view?.webContents === wc && !st.win.isDestroyed()) return st.win;
+        }
+        for (const pop of popupWindows) if (!pop.isDestroyed() && pop.webContents === wc) return pop;
+        return null;
+      },
+      isSnip(wc, requestedUrl) {
+        if (requestedUrl !== snipPage || wc.getURL() !== snipPage) return false;
+        for (const rec of snipState.values()) if (rec.view.webContents === wc) return true;
+        return false;
+      },
+      async ask(win, from, action) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'question', title: 'Site permission', message: from + ' wants to ' + action + '.',
+          detail: 'This choice expires when you reload, leave, or close this page.',
+          buttons: ['Deny', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
+        });
+        return response === 1;
+      },
+    });
+  }
+  protectBrowsingSession(ses);
 
   // ---------- accounts ----------
   // Each Dexerion account gets its own Chromium session (persist partition),
@@ -562,6 +592,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         const ua = cleanUaString(s.getUserAgent() || app.userAgentFallback || '');
         if (ua) { s.setUserAgent(ua); try { app.userAgentFallback = ua; } catch {} }
       } catch {}
+      protectBrowsingSession(s);
       accountSessions.set(id, s);
       // A fresh partition has no dexerion:// handler of its own; without this
       // every internal page in this account is an unknown scheme to Chromium,
@@ -863,6 +894,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       })(),
     );
     const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, searchOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, searchPageHidden: false };
+    // The native window can be closed before its shell finishes and creates
+    // the saved tabs. Keep that session row until the view has been rebuilt.
+    const savedTabs = saved && Array.isArray(saved.tabs) && saved.tabs.length ? saved.tabs : null;
+    if (savedTabs) state.pendingRestore = {
+      accountId: aid,
+      tabs: savedTabs,
+      activeIndex: Number.isInteger(saved.activeIndex) ? saved.activeIndex : savedTabs.length - 1,
+      groups: Array.isArray(saved.groups) ? saved.groups : [],
+    };
     windows.set(id, state);
     win.on('resize', () => layoutSoon(id));
     // A fullscreen transition resizes the window: re-layout so the tab view
@@ -918,6 +958,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         const st = windows.get(id);
         if (st && !st.preview) { pendingRows.set(id, snapshotRow(st)); scheduleSessionShrink(); }
       } catch {}
+      clearSkillAsks(id);
       windows.delete(id);
     });
     win.webContents.on('did-finish-load', () => {
@@ -943,7 +984,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         win.webContents.send('dex:site-nav', { host: u.hostname, path });
       } catch { /* the chrome just does not follow this navigation */ }
     });
-    const savedTabs = saved && Array.isArray(saved.tabs) && saved.tabs.length ? saved.tabs : null;
     const list = savedTabs
       ? savedTabs.map(t => (t && t.url) || 'dexerion://newtab')
       : (urls && urls.length ? urls : ['dexerion://newtab']);
@@ -977,6 +1017,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         const activeIndex = Number.isInteger(saved && saved.activeIndex) ? saved.activeIndex : state.order.length - 1;
         activateTab(id, state.order[Math.max(0, Math.min(activeIndex, state.order.length - 1))]);
       }
+      state.pendingRestore = null;
       // Ready for work — callers may add tabs of their own now. The daily
       // welcome rides this hook: tabs only exist after the shell loads, so
       // opening it from startup() would race the freshly planted newtab.
@@ -1139,7 +1180,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       webPreferences: {
         partition: st.accountId === 'default' ? undefined : 'persist:dexacc-' + st.accountId,
         preload: path.join(__dirname, '../../preload.js'),
-        contextIsolation: true, nodeIntegration: false, sandbox: false,
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
         // Video fullscreen in this tab must never resize the window behind our
         // back — the built-in behaviour fullscreened the window and failed to
         // restore it (borderless, no taskbar) until force-closed. The
@@ -1219,7 +1260,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       webPreferences: {
         partition: accountId === 'default' ? undefined : 'persist:dexacc-' + accountId,
         preload: path.join(__dirname, '../../preload.js'),
-        contextIsolation: true, nodeIntegration: false, sandbox: false,
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
         // Same rule as tabs: a video fullscreen in a popup must never resize
         // the window behind our back (see enterHtmlFullscreen).
         disableHtmlFullscreenWindowResize: true,
@@ -2662,6 +2703,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
 
   function wireTabEvents(winId, tabId, wc) {
     sleepGuard.watch(wc);
+    // Tracks real document changes, including same-URL reloads, for pending
+    // tab consent. Frame input does not invalidate a tab list.
+    wc.on('did-start-navigation', (_e, details, _inPage, mainFrame) => {
+      if (details?.isMainFrame ?? mainFrame ?? true) {
+        tabReadDocumentEpoch.set(wc, (tabReadDocumentEpoch.get(wc) || 0) + 1);
+      }
+    });
     // The suggestion sheet is a separate always-on-top window, and pressing an
     // item no longer steals focus from the search box (see ctxmenu.html) — so
     // the box never blurs when the user clicks a suggestion. Conversely a
@@ -2825,29 +2873,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   }
 
   // ---------- password manager ----------
-  // Credentials are stored per account, encrypted at rest with safeStorage
-  // (OS keychain) where available. Pages can only ever receive logins for
-  // their own origin — the main process enforces the match.
-  function encryptSecret(plain) {
-    try {
-      if (safeStorage.isEncryptionAvailable()) {
-        return { enc: true, data: safeStorage.encryptString(String(plain)).toString('base64') };
-      }
-    } catch {}
-    return { enc: false, data: Buffer.from(String(plain)).toString('base64') };
-  }
-  function decryptSecret(rec) {
-    try {
-      if (rec && rec.enc) return safeStorage.decryptString(Buffer.from(rec.data, 'base64'));
-      if (rec) return Buffer.from(rec.data, 'base64').toString('utf8');
-    } catch {}
-    return '';
-  }
+  const secretStorage = require('./secret-storage');
+  const encryptSecret = plain => secretStorage.seal(safeStorage, plain);
+  const decryptSecret = rec => secretStorage.open(safeStorage, rec);
   function senderOrigin(e) {
     try { return new URL(e.sender.getURL()).origin; } catch { return ''; }
   }
   function loginsFor(accountId, origin) {
-    return accData(accountId).logins
+    return profile.loginRows(accountId, accData(accountId))
       .filter(l => l.origin === origin)
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }
@@ -3381,6 +3414,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   let lastRowWids = [];          // winId order of the rows written last (row order = window order)
   let shrinkTimer = null;
   function snapshotRow(st) {
+    if (st.pendingRestore) return st.pendingRestore;
     // The daily welcome is disposable: it never comes back as a restored tab.
     const keep = st.order.filter(id => {
       const t = st.tabs.get(id);
@@ -5556,13 +5590,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (!k.st) throw new Error('denied');
     const so = senderOrigin(e);
     if (!so || so !== origin) throw new Error('denied'); // own origin only
-    return loginsFor(k.st.accountId, origin).map(l => ({ username: l.username, password: decryptSecret(l.secret) }));
+    // Autofill runs on document mutations. A locked store is not an IPC
+    // error to log on every mutation; no metadata or secrets leave main.
+    if (!secretStorage.secureBackend(safeStorage)) return [];
+    try { return loginsFor(k.st.accountId, origin).map(l => ({ username: l.username, password: decryptSecret(l.secret) })); }
+    catch { return []; }
   });
   ipcMain.handle('dex:login-capture', (e, { origin, username, password } = {}) => {
     const k = chromeSender(e);
     if (!k.st || k.shell || k.internal) return false; // real web tab pages only
     const so = senderOrigin(e);
-    if (!so || so !== origin || !password) return false;
+    if (!so || so !== origin || !password || !secretStorage.secureBackend(safeStorage)) return false;
     pendingLogins.set(k.st.id, { origin, username: String(username || '').slice(0, 200), password: String(password).slice(0, 2000) });
     try {
       const u = new URL(origin);
@@ -5576,20 +5614,23 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     pendingLogins.delete(st.id);
     if (!save || !p) return false;
     const A = accData(st.accountId);
-    const i = A.logins.findIndex(l => l.origin === p.origin && l.username === p.username);
+    const rows = profile.loginRows(st.accountId, A).slice();
+    const i = rows.findIndex(l => l.origin === p.origin && l.username === p.username);
     const rec = { origin: p.origin, username: p.username, secret: encryptSecret(p.password), updatedAt: Date.now() };
-    if (i >= 0) A.logins[i] = rec; else A.logins.push(rec);
-    saveAcc(st.accountId);
+    if (i >= 0) rows[i] = rec; else rows.push(rec);
+    profile.saveLogins(st.accountId, rows);
+    A.logins = rows;
     return true;
   });
   ipcMain.handle('dex:logins', (e) => {
-    const { A } = Aof(e);
-    return A.logins.map(l => ({ origin: l.origin, username: l.username, updatedAt: l.updatedAt }));
+    const { st, A } = Aof(e);
+    return profile.loginRows(st.accountId, A).map(l => ({ origin: l.origin, username: l.username, updatedAt: l.updatedAt }));
   });
   ipcMain.handle('dex:login-delete', (e, { origin, username } = {}) => {
     const { st, A } = Aof(e);
-    A.logins = A.logins.filter(l => !(l.origin === origin && l.username === username));
-    saveAcc(st.accountId);
+    const rows = profile.loginRows(st.accountId, A).filter(l => !(l.origin === origin && l.username === username));
+    profile.saveLogins(st.accountId, rows);
+    A.logins = rows;
     return true;
   });
 
@@ -6167,28 +6208,30 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     const { st, A } = Aof(e);
     return readActivePage(st, A);
   });
-  // All-tabs inspection for the Read button: the same workflow as the agent's
-  // inspect_tabs tool, with per-tab progress pushed to this window. Reads
-  // every discovered tab individually (in tab order, never substituted) and
-  // returns the consolidated report; tabs it cannot read are recorded as
-  // failures and the sweep continues.
+  // Read-button/typed inspection is local. Only the chat skill forwards
+  // excerpts to the configured provider, after a separate disclosure card.
   ipcMain.handle('dex:ai-inspect-tabs', async (e, { reqId } = {}) => {
     const { st, A } = Aof(e);
+    if (!isTabReadShell(e, st)) throw new Error('denied');
     const id = String(reqId || Date.now());
-    if (st.agentRunId) {
-      return { ok: false, reqId: id, error: 'Dexerion AI is running a task in this window — try again when it finishes.' };
+    if (st.agentRunId || st.aiRequestId || st.tabInspection) {
+      return { ok: false, reqId: id, error: 'Dexerion AI is running a task in this window. Try again when it finishes.' };
     }
-    const report = await inspectAllTabs({
-      key: 'win:' + st.id,
-      account: A,
-      includeText: false,
-      onProgress: (p) => {
-        try { st.win.webContents.send('dex:ai-inspect-progress', { reqId: id, ...p }); } catch {}
-      },
-    });
-    if (!report.ok) return { ok: false, reqId: id, error: report.error };
-    const text = research.inspectionReportText(report, { perTabText: 240 });
-    return { ok: true, reqId: id, report, text, counts: report.counts };
+    st.tabInspection = id;
+    try {
+      const report = await inspectConsentTabs(st, A, {
+        id,
+        live: () => st.tabInspection === id,
+        onProgress: (p) => {
+          try { st.win.webContents.send('dex:ai-inspect-progress', { reqId: id, ...p }); } catch {}
+        },
+      });
+      if (!report.ok) return { ok: false, reqId: id, error: report.error };
+      const text = research.inspectionReportText(report, { perTabText: 240 });
+      return { ok: true, reqId: id, report, text, counts: report.counts };
+    } finally {
+      if (st.tabInspection === id) st.tabInspection = null;
+    }
   });
   // Confirms the key with a real 1-token completion, so a dead key or a retired
   // model is caught at connect time rather than mid-chat.
@@ -6356,7 +6399,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     }
   }
 
-  async function askSkill(st, entry) {
+  async function askSkill(st, entry, card = {}) {
     const A = accData(st.accountId);
     const cap = SKILL_CAPABILITIES[entry.skill];
     if (cap && !aiCaps(A)[cap]) {
@@ -6371,6 +6414,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         ? { allow: true, scope: 'once', capabilityGranted: cap }
         : { allow: false, scope: 'deny' };
     }
+    const reqId = card.reqId || st.aiRequestId;
     const req = approvals.request({
       winId: st.id,
       chatId: st.aiRequestChatId || '',
@@ -6378,12 +6422,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       args: entry.args,
       why: entry.why,
       tier: entry.tier,
+      auto: !card.once,
     });
     if (req.auto) return { allow: true, scope: 'always' };
     const skill = skills.skillOf(entry.skill);
     try {
       st.win.webContents.send('dex:ai-skill', {
-        reqId: st.aiRequestId,
+        reqId,
         type: 'skill-ask',
         id: req.id,
         skill: entry.skill,
@@ -6392,14 +6437,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         args: entry.args,
         why: entry.why,
         tier: entry.tier,
+        ...card.copy,
       });
-    } catch {}
+    } catch {
+      approvals.decide(req.id, false, 'deny');
+      return { allow: false, scope: 'deny' };
+    }
     return await new Promise((resolve) => {
       const timer = setTimeout(() => {
         const decided = approvals.decide(req.id, false, 'timeout');
         if (!decided) return;
         settleSkillAsk(req.id, decided);
-        try { st.win.webContents.send('dex:ai-skill', { reqId: st.aiRequestId, type: 'skill-ask-expired', id: req.id }); } catch {}
+        try { st.win.webContents.send('dex:ai-skill', { reqId, type: 'skill-ask-expired', id: req.id }); } catch {}
       }, SKILL_ASK_TIMEOUT_MS);
       skillWaiters.set(req.id, { resolve, timer });
     });
@@ -6440,7 +6489,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     } catch { return ''; }
   }
 
-  async function runSkill(st, A, skill, args) {
+  async function runSkill(st, A, skill, args, tabRead) {
     const params = args || {};
     switch (skill) {
       case 'read_page':
@@ -6506,67 +6555,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         return { ok: true, result: 'Forgot ' + removed.length + (removed.length === 1 ? ' memory' : ' memories') + '.', summary: 'Forgot a memory' };
       }
       case 'read_tabs': {
-        // Default is the current tab; a query matches titles/URLs and can read
-        // up to three tabs. Off-site and unreadable tabs are skipped with a
-        // reason instead of failing the whole read.
-        const wanted = String(params.tabs || '').trim().toLowerCase();
-        const order = [st.active].concat(st.order.filter((id) => id !== st.active));
-        const picks = [];
-        for (const id of order) {
-          const t = st.tabs.get(id);
-          if (!t) continue;
-          const url = String(t.url || '');
-          if (!/^https?:/i.test(url)) continue;
-          if (wanted && !((String(t.title || '') + ' ' + url).toLowerCase().includes(wanted))) continue;
-          picks.push({ id, url, title: String(t.title || url) });
-          if (picks.length >= (wanted ? 3 : 1)) break;
-        }
-        if (!picks.length) {
-          return { ok: false, error: wanted ? 'No open tab matches "' + params.tabs + '".' : 'No readable tab is active.' };
-        }
-        const parts = [];
-        const skipped = [];
-        let budget = 18000;
-        for (const pick of picks) {
-          if (budget <= 0) break;
-          if (pick.id !== st.active && siteAiOff(A, pick.url)) {
-            skipped.push(pick.title + ' (AI is off for that site)');
-            continue;
-          }
-          try {
-            let text = '';
-            let title = pick.title;
-            if (pick.id === st.active) {
-              const page = await readActivePage(st, A);
-              if (!page.ok) { skipped.push(pick.title + ' (' + page.error + ')'); continue; }
-              text = String((page.context && page.context.text) || '');
-              title = page.title || pick.title;
-            } else {
-              // The shared tab reader: wakes sleeping tabs and re-resolves the
-              // id at call time; the gate re-checks per-site AI off.
-              const read = await readTabById(pick.id, { gate: (target) => !siteAiOff(A, target) });
-              if (!read || !read.ok) {
-                skipped.push(pick.title + ' (' + ((read && (read.error || read.reason)) || 'could not be read') + ')');
-                continue;
-              }
-              text = String(read.text || '');
-              title = read.title || pick.title;
-            }
-            text = text.trim();
-            if (!text) { skipped.push(title + ' (nothing readable)'); continue; }
-            const take = Math.min(text.length, 6000, budget);
-            budget -= take;
-            parts.push('## ' + title + '\n' + pick.url + '\n' + text.slice(0, take));
-          } catch (err) {
-            skipped.push(pick.title + ' (' + String((err && err.message) || err) + ')');
-          }
-        }
-        if (!parts.length) return { ok: false, error: 'Could not read a tab: ' + (skipped.join('; ') || 'no readable text') };
-        return {
-          ok: true,
-          result: parts.join('\n\n---\n\n') + (skipped.length ? '\n\n(Skipped: ' + skipped.join('; ') + ')' : ''),
-          summary: 'Read ' + parts.length + ' tab' + (parts.length === 1 ? '' : 's'),
-        };
+        if (!tabRead) return { ok: false, error: 'The tab read is no longer active.' };
+        const report = await inspectConsentTabs(st, A, { ...tabRead, includeText: true });
+        if (!report.ok) return report;
+        const evidence = consentTabs.providerEvidence(report);
+        if (!evidence.count) return { ok: false, error: evidence.skipped.trim() || 'No matching open tabs could be read.' };
+        return { ok: true, result: evidence.text,
+          summary: 'Read ' + evidence.count + ' of ' + report.counts.discovered + ' tab(s)' };
       }
       case 'read_video': {
         const target = String(params.url || '').trim() || activeTabUrl(st);
@@ -7034,6 +7029,47 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     }
   }
 
+  // Fresh, direct Dexi sidebar commands only. This route is not a provider
+  // tool, agent action, or part of a chat-history retry. Match the account
+  // across the side-effect-free preview and the later explicit submission.
+  const nativeShellUrl = pathToFileURL(path.join(__dirname, '../renderer/shell.html')).href;
+  function isTabReadShell(e, st) {
+    return !st.preview && e.sender === st.win.webContents && e.senderFrame === e.sender.mainFrame &&
+      e.senderFrame?.url.split(/[?#]/, 1)[0] === nativeShellUrl;
+  }
+  const completedNativeCommands = new WeakMap();
+  ipcMain.handle('dex:ai-native-action', (e, { text, preview, accountId, chatId, messageId } = {}) => {
+    const { st, shell } = needChrome(e);
+    const frame = e.senderFrame;
+    if (!shell || !frame || frame !== e.sender.mainFrame ||
+        frame.url.split(/[?#]/,1)[0] !== nativeShellUrl || st.preview) throw Error('denied');
+    const { parseNativeIntent, runNativeIntent } = require('./dexi-native-intents');
+    const command = parseNativeIntent(text);
+    if (preview === true) return command ? { accountId:st.accountId } : null;
+    const chat = accountId === st.accountId && typeof chatId === 'string'
+      ? chatStore(st, accData(st.accountId)).find(chatId) : null;
+    const submitted = chat?.messages?.at(-1);
+    if (preview !== false || !command || !submitted || submitted.id !== messageId ||
+        submitted.role !== 'user' || submitted.model !== 'dexi-local' || submitted.text !== text ||
+        Date.now() - submitted.createdAt > 120000) {
+      return { ok:false, error:'The task or timer command was not run. Check your account and try again.' };
+    }
+    let completed = completedNativeCommands.get(st);
+    if (!completed) completedNativeCommands.set(st, completed = new Set());
+    if (completed.has(messageId)) return { ok:false, error:'That local command was already submitted.' };
+    completed.add(messageId);
+    if (completed.size > 64) completed.delete(completed.values().next().value);
+    try {
+      const reply = runNativeIntent(command, {
+        tasks:(action,input)=>dexiTasks(st.accountId,action,input),
+        pomodoro:dexiPomodoro,
+      });
+      return { ok:true, model:'dexi-local', text:reply };
+    } catch (err) {
+      return { ok:true, model:'dexi-local', text:err?.message || 'Could not run the task or timer command.' };
+    }
+  });
+
   // Streams the reply as 'dex:ai-chunk' events to the requesting renderer.
   // Memory commands ("remember …", "forget …", "what do you remember?")
   // are answered locally from per-account memory — no model call is spent —
@@ -7048,7 +7084,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       ai.cancel(st.aiRequestId);
       clearSkillAsks(st.id);
     }
-    const safeMessages = Array.isArray(messages) ? messages.slice(-80) : [];
+    st.tabReadToken = null;
+    const safeMessages = Array.isArray(messages) ? messages.filter(m => m?.model !== 'dexi-local').slice(-80) : [];
     if (!Array.isArray(A.memory)) A.memory = [];
     // A previous stop leaves window.__dexHalt set in this document, and every
     // page action would instantly refuse with a user-stopped error. scAI's
@@ -7101,7 +7138,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       const store = chatStore(st, A);
       const chat = store.find(st.aiRequestChatId);
       const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : [];
-      const users = msgs.filter((m) => m && m.role === 'user' && String(m.text || '').trim());
+      const users = msgs.filter((m) => m && m.model !== 'dexi-local' && m.role === 'user' && String(m.text || '').trim());
       const anchor = users.find((m) => String(m.text).replace(/\s+/g, ' ').trim().length >= 20) || users[0];
       if (anchor) {
         focusSuffix = 'Conversation focus — the goal of this chat, still active unless the person changes it:\n'
@@ -7115,6 +7152,47 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     const chunks = makeChunkBatcher((payload) => {
       if (!sender.isDestroyed()) sender.send('dex:ai-chunk', payload);
     }, id);
+
+    const tabReadToken = {};
+    st.tabReadToken = tabReadToken;
+    const tabReadLive = () => st.aiRequestId === id && st.tabReadToken === tabReadToken && !sender.isDestroyed();
+    let approvedTabs = null;
+    const askTabRead = async (entry) => {
+      approvedTabs = null;
+      if (!tabReadLive() || !isTabReadShell(e, st)) return { allow: false, scope: 'deny' };
+      const picks = listConsentTabs(st, entry.args?.tabs);
+      if (!picks.length) return { allow: true, scope: 'once' };
+      const decision = await askSkill(st, { ...entry, why: '', tier: 2 }, {
+        once: true, reqId: id, copy: {
+          what: 'Read open tabs?',
+          why: 'Dexerion will send excerpts from readable tabs in this account to your configured AI provider.',
+          desc: 'Sleeping tabs will only be loaded if you separately agree.',
+          yes: 'Read tabs', no: 'Don’t read',
+        },
+      });
+      if (decision.allow && tabReadLive()) approvedTabs = picks;
+      return decision;
+    };
+    const tabRead = () => ({ id, live: tabReadLive, picks: approvedTabs || [] });
+    // Read-only comparison never grants Agent mode, and the model cannot
+    // narrow, broaden or skip the actual tab read for this explicit request.
+    if (lastUser && consentTabs.COMPARE.test(lastUser.text.trim()) && isTabReadShell(e, st)) {
+      try {
+        const allow = await askTabRead({ skill: 'read_tabs', args: {} });
+        if (!allow.allow || !tabReadLive()) return { ok: true, reqId: id, text: 'No tab content was shared.' };
+        const tabs = await runSkill(st, A, 'read_tabs', {}, tabRead());
+        if (!tabReadLive()) return { ok: true, reqId: id, cancelled: true };
+        if (!tabs.ok) return { ok: true, reqId: id, text: tabs.error };
+        const out = await ai.stream(id, [...safeMessages, { role: 'user', text: tabs.result }],
+          (delta, full) => chunks.push(delta, full), { memory: A.memory, difficulty: difficultyOf(A) });
+        return { ok: true, reqId: id, text: out.text || '', model: out.model, cancelled: out.cancelled };
+      } catch (error) {
+        return { ok: false, reqId: id, error: String(error?.message || error) };
+      } finally {
+        chunks.flush();
+        if (st.aiRequestId === id) { st.aiRequestId = null; st.aiRequestChatId = null; }
+      }
+    }
 
     // Deterministic website generation. An explicit website request (or an AI
     // edit of an existing site) goes straight to a single-turn site writer:
@@ -7229,8 +7307,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
           // writing the deliverable, so they carry the artifact treatment.
           artifact: Boolean(hints && hints.artifact),
         }),
-        ask: (entry) => askSkill(st, entry),
-        dispatch: (entry) => runSkill(st, A, entry.skill, entry.args),
+        ask: (entry) => entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry),
+        dispatch: (entry) => runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined),
         // A raw tool call can carry a complete artifact payload; validate it
         // with the same normalizer the fence path uses.
         normalizeArtifact: (artifact) => aiArtifacts.normalizeArtifact(artifact),
@@ -7304,6 +7382,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     const { st } = Aof(e);
     const id = String(reqId || '');
     ai.cancel(id);
+    if (st.aiRequestId === id) st.tabReadToken = null;
+    if (st.tabInspection === id) st.tabInspection = null;
     // A stop also ends any consent card this window is waiting on — and any
     // skill-run search riding under this request id.
     clearSkillAsks(st.id);
@@ -7322,7 +7402,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     return true;
   });
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
-    needChrome(e);
+    const { st } = needChrome(e);
+    const pending = approvals.list().find(p => p.id === String(id || ''));
+    if (pending && (pending.skill === 'read_tabs' || pending.skill === 'wake_tabs') &&
+        (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
     const entry = approvals.decide(String(id || ''), allow === true, scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
     settleSkillAsk(entry.id, entry);
@@ -7446,10 +7529,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   }
   // Every open tab, every window — ids are unique across windows (one
   // sequence), so a tab id from list_tabs/search_tabs resolves anywhere.
-  function allTabsSnapshot() {
+  function allTabsSnapshot(includeWindow = () => true) {
     const out = [];
     for (const st of windows.values()) {
-      if (!st || st.win.isDestroyed()) continue;
+      if (!st || st.win.isDestroyed() || !includeWindow(st)) continue;
       for (const id of st.order) {
         const t = st.tabs.get(id);
         if (!t) continue;
@@ -7688,13 +7771,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (!research.TAB_ID_RE.test(tid)) {
       return { ok: false, tabId: tid, reason: 'invalid tab id', error: 'Tab ids look like "t7" — got "' + String(tidRaw || '(missing)') + '".' };
     }
-    const got = findTabEverywhere(tid);
+    const got = opts.scope ? opts.scope(tid) : findTabEverywhere(tid);
     if (!got) {
       return { ok: false, tabId: tid, reason: 'closed', error: 'No tab with id ' + tid + ' — it may have been closed or navigated away.' };
     }
     const { st: tst, t } = got;
     let twc = t.view && t.view.webContents;
     let woke = false;
+    if (opts.allowWake === false && (t.sleeping || t.lazy)) {
+      return { ok: false, reason: 'tab was not approved to wake' };
+    }
     if ((!twc || twc.isDestroyed()) && t.sleeping) {
       // Wake a slept tab in the background: recreate its view, detach it
       // from display immediately (it must not cover the active tab), reload,
@@ -7726,7 +7812,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     }
     let busyLoad = Boolean(t.loading);
     try { busyLoad = busyLoad || twc.isLoading(); } catch {}
-    if (busyLoad) await settleTab(twc, opts.settleMs || 6000);
+    if (busyLoad && !await settleTab(twc, opts.settleMs || 6000) && opts.scope) {
+      return { ok: false, reason: 'page did not finish loading' };
+    }
+    if (opts.scope && (!opts.scope(tid) || twc.isDestroyed())) return { ok: false, reason: 'tab changed or closed' };
     let cur = t.url || '', title = t.title || '';
     try { cur = twc.getURL() || cur; } catch {}
     try { title = twc.getTitle() || title; } catch {}
@@ -7750,6 +7839,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       }
     }
     let data;
+    let navigated = false;
+    const markNavigation = (_event, details, _inPlace, mainFrame) => {
+      if (details?.isMainFrame ?? mainFrame ?? true) navigated = true;
+    };
+    if (opts.scope) twc.on('did-start-navigation', markNavigation);
     try {
       data = await execTimeout(
         twc.executeJavaScript(aiPage.snapshotScript()),
@@ -7761,6 +7855,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
         reason: 'read failed',
         error: 'Could not read that tab: ' + (err && err.message || err),
       };
+    }
+    finally { if (opts.scope) twc.removeListener('did-start-navigation', markNavigation); }
+    if (opts.scope && (navigated || !opts.scope(tid) || twc.isDestroyed() || t.view?.webContents !== twc ||
+        twc.getURL() !== cur || data?.url !== cur || opts.gate?.(cur))) {
+      return { ok: false, reason: 'tab changed or closed before reading finished' };
     }
     if (!data || !data.ok) {
       return {
@@ -7778,6 +7877,85 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       woke: woke || undefined,
     };
   }
+  const consentTabs = require('./ai-read-tabs');
+  const tabReadDocumentEpoch = new WeakMap();
+  function listConsentTabs(st, query) {
+    return allTabsSnapshot(w => !w.preview && w.accountId === st.accountId)
+      .map(tab => {
+        const originalTab = windows.get(tab.windowId)?.tabs.get(tab.tabId);
+        const wc = originalTab?.view?.webContents;
+        const url = originalTab?.lazy ? (originalTab.pendingUrl || originalTab.url) : tab.url;
+        return { ...tab, url, originalTab, wc, epoch: wc && (tabReadDocumentEpoch.get(wc) || 0) };
+      })
+      .filter(tab => consentTabs.matchesTab(tab, query, st.active));
+  }
+  async function inspectConsentTabs(st, A, opts) {
+    const accountId = st.accountId;
+    const active = st.active;
+    const live = () => opts.live() && windows.get(st.id) === st && !st.win.isDestroyed() &&
+      !st.preview && st.accountId === accountId;
+    const denied = (url, tabId) => {
+      if (!/^https?:\/\//i.test(url) || aiPage.isUnreadable(url)) return { reason: 'internal or restricted page' };
+      if (siteAiOff(A, url)) return { reason: 'AI is off for that site' };
+      const prefs = agentPrefs(A);
+      if (!prefs.agentCrossTab && tabId !== active) return { reason: 'reading other tabs is off in Settings' };
+      if (prefs.agentAllowlistOn && !agentSiteAllowed(A, url)) return { reason: 'not on your allowed sites' };
+      return null;
+    };
+    if (!live()) return { ok: false, error: 'The tab read was stopped.' };
+    // Snapshot only this account's identities before asking. A newly opened
+    // tab or a reused/changed slot can never inherit a pending approval.
+    const list = opts.picks || listConsentTabs(st);
+    const candidates = list.filter(p => !denied(p.url, p.tabId));
+    const exact = new Map(candidates.map(p => [p.tabId, { p, t: p.originalTab }]));
+    const candidateIds = new Set(candidates.map(p => p.tabId));
+    const sleep = new Set(list.slice(0, consentTabs.MAX_TABS).filter(p => candidateIds.has(p.tabId)).filter(p => p.asleep || p.lazy).map(p => p.tabId));
+    let mayWake = false;
+    if (sleep.size) {
+      const choice = await askSkill(st, { skill: 'wake_tabs', tier: 2 }, {
+        once: true, reqId: opts.id, copy: {
+          what: 'Wake ' + sleep.size + ' sleeping or unloaded tab' + (sleep.size === 1 ? '' : 's') + '?',
+          why: 'This loads those pages in the background. Otherwise Dexerion reads only tabs already awake.',
+          yes: 'Wake and read', no: 'Keep sleeping',
+        },
+      });
+      mayWake = choice.allow === true;
+    }
+    if (!live()) return { ok: false, error: 'The tab read was stopped.' };
+    const report = await research.inspectTabs({
+      listTabs: () => list,
+      readTab: (tabId) => {
+        const { p, t } = exact.get(tabId) || {};
+        const wake = mayWake && sleep.has(tabId);
+        const start = () => {
+          const current = scope();
+          if (!current || p.lazy !== Boolean(t.lazy) || p.asleep !== Boolean(t.sleeping || !t.view)) return null;
+          if (p.wc && (t.view?.webContents !== p.wc || (tabReadDocumentEpoch.get(p.wc) || 0) !== p.epoch)) return null;
+          return current;
+        };
+        const scope = () => {
+          if (!live() || !t || denied(p.url, tabId)) return null;
+          const w = windows.get(p.windowId);
+          if (!w || w.accountId !== accountId || w.preview || w.win.isDestroyed() ||
+              w.tabs.get(tabId) !== t || (t.pendingUrl || t.url) !== p.url) return null;
+          return { st: w, t };
+        };
+        if (!start()) return { ok: false, reason: 'tab changed or closed after consent' };
+        return readTabById(tabId, { scope, allowWake: wake,
+          settleMs: research.INSPECT_SETTLE_MS, extractMs: research.INSPECT_EXTRACT_MS,
+          gate: (url) => denied(url, tabId) || (url !== p.url ? { reason: 'tab navigated after consent' } : null),
+        });
+      },
+    }, {
+      includeText: opts.includeText === true,
+      maxTabs: consentTabs.MAX_TABS,
+      onProgress: opts.onProgress,
+      skipTab: (p) => denied(p.url, p.tabId) || (!candidateIds.has(p.tabId) ? { reason: 'tab no longer eligible' } :
+        sleep.has(p.tabId) && !mayWake ? { reason: 'left sleeping' } : null),
+    });
+    return live() ? report : { ok: false, error: 'The tab read was stopped.' };
+  }
+
   // ---------- All-tabs inspection (shared by the Read button + agent) --------
   // Single flight per window: a sweep walks every tab sequentially, so a
   // second concurrent sweep would only duplicate work and tab reads.
@@ -8663,7 +8841,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     if (!agentSiteAllowed(A, url)) {
       return { ok: false, reqId: clientReqId, error: 'Acting is limited to your allowed sites, and this page is not on the list. Add it in Dexerion AI → Settings → Acting on pages.' };
     }
-    const safeMessages = Array.isArray(messages) ? messages.slice(-80) : [];
+    const safeMessages = Array.isArray(messages) ? messages.filter(m => m?.model !== 'dexi-local').slice(-80) : [];
     if (!Array.isArray(A.memory)) A.memory = [];
     // A previous stop leaves window.__dexHalt set in this document, and every
     // page action would instantly refuse with a user-stopped error. scAI's
@@ -9019,6 +9197,51 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       try { st.win.webContents.send('dex:tasks-updated', list); } catch {}
     }
   }
+  function addTask(list, input) {
+    const t = tasks.makeTask(input || {});
+    list.push(t);
+    return t;
+  }
+  function toggleTask(list, id, done) {
+    const t = list.find((x) => x && x.id === String(id || ''));
+    if (!t) throw new Error('Task not found.');
+    t.done = done === undefined ? !t.done : Boolean(done);
+    t.doneAt = t.done ? Date.now() : 0;
+    return t;
+  }
+  function taskChanged(accountId) {
+    broadcastTasks(accountId);
+    armTaskHeartbeat(); // task changed: the near-due answer may have changed
+  }
+  // Directly requested Dexi actions use the existing Tasks model. This is
+  // main-only, not an IPC channel or an AI tool; use the trusted window's account.
+  function dexiTasks(accountId, action, input) {
+    if (typeof accountId !== 'string' || !getAccountMeta(accountId)) throw new Error('Unknown account.');
+    if (!['list', 'add', 'complete', 'reopen'].includes(action)) throw new Error('Unsupported task action.');
+    const A = accData(accountId);
+    if (action === 'list') return tasks.sortTasks(A.tasks);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid task details.');
+
+    // Work on a detached list. The chat should not claim a write succeeded,
+    // or update the rail, until the account's task file is replaced atomically.
+    const list = tasks.sanitizeList(A.tasks);
+    let task;
+    if (action === 'add') {
+      const { title, date, time, notes, priority } = input;
+      if (typeof title !== 'string' || typeof date !== 'string' ||
+          [time, notes, priority].some(v => v !== undefined && typeof v !== 'string')) {
+        throw new Error('Invalid task details.');
+      }
+      task = addTask(list, { title, date, time, notes, priority });
+    } else {
+      if (typeof input.id !== 'string' || !input.id) throw new Error('Task not found.');
+      task = toggleTask(list, input.id, action === 'complete');
+    }
+    if (!profile.saveTasks(accountId, list)) throw new Error('Could not save the task change.');
+    A.tasks = list;
+    taskChanged(accountId);
+    return { ...task };
+  }
   ipcMain.handle('dex:tasks-list', (e) => {
     const { st } = needChrome(e);
     return tasksPublic(st.accountId);
@@ -9026,22 +9249,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   ipcMain.handle('dex:tasks-add', (e, input) => {
     const { st, A } = Aof(e);
     const list = ensureTasks(A);
-    list.push(tasks.makeTask(input || {}));
+    addTask(list, input);
     saveAcc(st.accountId);
-    broadcastTasks(st.accountId);
-    armTaskHeartbeat(); // task changed: the near-due answer may have changed
+    taskChanged(st.accountId);
     return tasks.sortTasks(list);
   });
   ipcMain.handle('dex:tasks-toggle', (e, id, done) => {
     const { st, A } = Aof(e);
     const list = ensureTasks(A);
-    const t = list.find((x) => x && x.id === String(id || ''));
-    if (!t) throw new Error('Task not found.');
-    t.done = done === undefined ? !t.done : Boolean(done);
-    t.doneAt = t.done ? Date.now() : 0;
+    toggleTask(list, id, done);
     saveAcc(st.accountId);
-    broadcastTasks(st.accountId);
-    armTaskHeartbeat(); // task changed: the near-due answer may have changed
+    taskChanged(st.accountId);
     return tasks.sortTasks(list);
   });
   ipcMain.handle('dex:tasks-delete', (e, id) => {

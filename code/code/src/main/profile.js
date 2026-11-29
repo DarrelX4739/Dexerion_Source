@@ -1,6 +1,7 @@
 // JSON-file profile store. Own data dir via app.getPath('userData').
 // Persists: settings, bookmarks, history, downloads, tabs/session, extensions.
-const { app } = require('electron');
+const { app, safeStorage } = require('electron');
+const secretStorage = require('./secret-storage');
 const fs = require('fs');
 const path = require('path');
 const adaptivePower = require('./adaptive-power');
@@ -11,6 +12,12 @@ const adaptivePower = require('./adaptive-power');
 // like "Dexerion reset my settings". Strip the mark before parsing.
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+}
+
+// A denied stat or a dangling symlink isn't proof that the store is absent.
+function isMissingFile(file) {
+  try { fs.lstatSync(file); return false; }
+  catch (e) { return e.code === 'ENOENT'; }
 }
 
 // Atomic write: a crash or power loss mid-write must never truncate a store —
@@ -87,9 +94,16 @@ const DEFAULT_FOCUS = {
   },
 };
 
+const ACCOUNT_FILES = {
+  bookmarks: 'bookmarks.json', history: 'history.json', topSites: 'topsites.json',
+  closedTabs: 'closed-tabs.json', chats: 'chats.json', memory: 'memory.json',
+  tasks: 'tasks.json', missions: 'missions.json', projects: 'projects.json',
+};
+
 class ProfileStore {
   constructor() {
     this.dir = app.getPath('userData');
+    this._unreadableAccountFiles = new Map();
     this.files = {
       settings: 'settings.json',
       bookmarks: 'bookmarks.json',
@@ -135,15 +149,22 @@ class ProfileStore {
     if (!this.data.defaultAccountId) this.data.defaultAccountId = 'default';
     // First-run migration: seed the default account from legacy globals.
     const d = this.accountDir('default');
-    if (!fs.existsSync(path.join(d, 'bookmarks.json'))) {
-      this.saveAccountData('default', {
-        bookmarks: this.data.bookmarks,
-        history: this.data.history,
-        topSites: this.data.topSites,
-        closedTabs: this.data.closedTabs,
-        logins: [],
-        chats: [],
-      });
+    if (isMissingFile(path.join(d, ACCOUNT_FILES.bookmarks))) {
+      const seed = this.blankAccountData();
+      for (const k of ['bookmarks', 'history', 'topSites', 'closedTabs']) {
+        seed[k] = this.data[k] ?? seed[k];
+      }
+      try {
+        fs.mkdirSync(d, { recursive: true });
+        // A partially restored account may have no bookmarks but still have
+        // newer history, chats or tasks. Seed each missing store separately.
+        for (const [key, name] of Object.entries(ACCOUNT_FILES)) {
+          const file = path.join(d, name);
+          if (isMissingFile(file)) writeJsonAtomic(file, seed[key]);
+        }
+      } catch (e) {
+        console.warn('[dexerion] default account migration failed', e.message);
+      }
     }
   }
 
@@ -161,14 +182,60 @@ class ProfileStore {
   loadAccountData(id) {
     const d = this.accountDir(id);
     const data = this.blankAccountData();
-    for (const k of Object.keys(data)) {
+    const unreadable = new Set();
+    for (const [key, name] of Object.entries(ACCOUNT_FILES)) {
+      const file = path.join(d, name);
       try {
-        const p = path.join(d, k === 'topSites' ? 'topsites.json' : k === 'closedTabs' ? 'closed-tabs.json' : k + '.json');
-        if (fs.existsSync(p)) data[k] = readJson(p);
-      } catch {}
+        data[key] = readJson(file);
+      } catch (e) {
+        // Defaults can still be displayed, but must never replace data that
+        // wasn't successfully read. Only a later account load clears this.
+        if (e.code !== 'ENOENT' || !isMissingFile(file)) unreadable.add(key);
+      }
     }
-    if (!data.bookmarks.roots) data.bookmarks = this.blankAccountData().bookmarks;
+    if (unreadable.size) this._unreadableAccountFiles.set(id, unreadable);
+    else this._unreadableAccountFiles.delete(id);
+    // Migrate on opening the account. Leave locked/damaged stores alone
+    // and retry on an explicit password operation (not a history write).
+    data.logins = null;
+    try { data.logins = secretStorage.loadLogins(safeStorage, path.join(d, 'logins.json')); }
+    catch {}
+    // Valid JSON isn't necessarily a valid bookmark store. Restore the two
+    // expected roots without discarding an intact sibling or custom root.
+    const roots = data.bookmarks?.roots;
+    if (!roots || typeof roots !== 'object' || Array.isArray(roots)) {
+      data.bookmarks = this.blankAccountData().bookmarks;
+    } else {
+      data.bookmarks.roots = {
+        bar: [],
+        other: [],
+        ...Object.fromEntries(Object.entries(roots).filter(([, rows]) => Array.isArray(rows))),
+      };
+    }
     return data;
+  }
+
+  loginRows(id, data) {
+    if (data.logins === null) data.logins = secretStorage.loadLogins(safeStorage, path.join(this.accountDir(id), 'logins.json'));
+    return data.logins;
+  }
+
+  saveLogins(id, rows) {
+    secretStorage.saveLogins(safeStorage, path.join(this.accountDir(id), 'logins.json'), rows);
+  }
+
+  // Dexi acknowledges a directly requested task change only after the task
+  // file is replaced. Leave unrelated chats, bookmarks and history untouched.
+  saveTasks(id, tasks) {
+    if (this._unreadableAccountFiles.get(id)?.has('tasks')) return false;
+    try {
+      const d = this.accountDir(id);
+      fs.mkdirSync(d, { recursive: true });
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.tasks), tasks);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // Returns true when every account file was written, false when any write
@@ -179,12 +246,15 @@ class ProfileStore {
     try {
       const d = this.accountDir(id);
       fs.mkdirSync(d, { recursive: true });
-      const names = { bookmarks: 'bookmarks.json', history: 'history.json', topSites: 'topsites.json', closedTabs: 'closed-tabs.json', logins: 'logins.json', chats: 'chats.json', memory: 'memory.json', tasks: 'tasks.json', missions: 'missions.json', projects: 'projects.json' };
-      for (const k of Object.keys(names)) {
-        writeJsonAtomic(path.join(d, names[k]), data[k] ?? this.blankAccountData()[k]);
+      const unreadable = this._unreadableAccountFiles.get(id);
+      for (const [key, name] of Object.entries(ACCOUNT_FILES)) {
+        if (unreadable?.has(key)) continue;
+        writeJsonAtomic(path.join(d, name), data[key] ?? this.blankAccountData()[key]);
       }
-      this.lastError = '';
-      return true;
+      this.lastError = unreadable
+        ? 'Could not read ' + [...unreadable].map(key => ACCOUNT_FILES[key]).join(', ') + '; original data kept'
+        : '';
+      return !unreadable;
     } catch (e) {
       this.lastError = String((e && e.message) || e);
       console.warn('[dexerion] account save failed', id, this.lastError);
