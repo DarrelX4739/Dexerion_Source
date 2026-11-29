@@ -21,7 +21,7 @@ const blockedWrites = [
   'dex:ai-model-set', 'dex:ai-memory-clear',
 ];
 
-async function setup(browser, {width, theme = 'dark', forced = false, updates = true}){
+async function setup(browser, {width, theme = 'dark', forced = false, updates = true, provider = false, fontSize = initial.fontSize}){
   const context = await browser.newContext({
     viewport: {width, height: width < 800 ? 500 : 800},
     hasTouch: width < 980, reducedMotion: 'reduce', forcedColors: forced ? 'active' : 'none',
@@ -39,7 +39,10 @@ async function setup(browser, {width, theme = 'dark', forced = false, updates = 
     return route.fulfill({contentType: type, body: ext === '.html' || ext === '.css'
       ? body.toString().replaceAll('dexerion://assets/','https://dex.test/assets/') : body});
   });
-  await context.addInitScript(({prefs,updates})=>{
+  await context.addInitScript(({prefs,updates,provider})=>{
+    const model='nvidia/llama-3.3-nemotron-super-49b-v1.5-long-context-chat-fixture';
+    const connected={ok:true,hasKey:true,keyMasked:'•••• fixture',model,modelAvailable:true,
+      modelsLoaded:true,models:[model],allModels:[model,'nvidia/alternate-model'],providers:[{active:true}]};
     window.calls = [];
     window.dexerion = {on(){},async invoke(channel,arg){
       calls.push([channel,arg]);
@@ -50,12 +53,13 @@ async function setup(browser, {width, theme = 'dark', forced = false, updates = 
         case 'dex:update-status': return {supported:updates,build:251};
         case 'dex:release-info': return {name:'Dexerion S1.0.1',version:'1.0.1'};
         case 'dex:logins': return [{origin:'https://sensitive-serial.example',username:'backup-secret-serial'}];
-        case 'dex:ai-status': return {hasKey:false,modelsLoaded:true,models:[],allModels:[]};
+        case 'dex:ai-status': return provider?connected:{hasKey:false,modelsLoaded:true,models:[],allModels:[]};
+        case 'dex:ai-models-refresh': return connected;
         case 'dex:memory': return null;
         default: return [];
       }
     }};
-  },{prefs:{...initial,theme},updates});
+  },{prefs:{...initial,theme,fontSize},updates,provider});
   const page = await context.newPage();
   const errors=[];
   page.on('pageerror', error=>errors.push(error.message));
@@ -196,6 +200,84 @@ async function run(browser, options){
   }finally{await context.close();}
 }
 
+async function modelControls(page){
+  const detail=await page.locator('#assistant .dx-row').filter({has:page.locator('#aimodel')}).evaluate(model=>{
+    const r=model.getBoundingClientRect();
+    const card=model.closest('.dx-card').getBoundingClientRect();
+    return [...model.querySelectorAll('select,button,input')].map(control=>{
+      const b=control.getBoundingClientRect();
+      const xPoints=[.2,.5,.8].map(fraction=>b.left+b.width*fraction);
+      const hits=xPoints.map(x=>{
+        const hit=document.elementFromPoint(x,b.top+b.height/2);
+        return hit?.id||hit?.tagName||null;
+      });
+      return {id:control.id,enabled:!control.disabled,width:b.width,height:b.height,
+        left:b.left,right:b.right,top:b.top,bottom:b.bottom,hits,
+        rowLeft:r.left,rowRight:r.right,cardLeft:card.left,cardRight:card.right,
+        widthLimit:document.documentElement.clientWidth,heightLimit:innerHeight};
+    });
+  });
+  for(const c of detail){
+    assert.equal(c.enabled,true,JSON.stringify(c));
+    assert(c.width>=24&&c.height>=24,JSON.stringify(c));
+    assert(c.left>=Math.max(0,c.rowLeft,c.cardLeft)-.5&&c.right<=Math.min(c.widthLimit,c.rowRight,c.cardRight)+.5,JSON.stringify(c));
+    assert(c.top>=0&&c.bottom<=c.heightLimit,JSON.stringify(c));
+    assert.deepEqual(c.hits,[c.id,c.id,c.id],JSON.stringify(c));
+  }
+  return detail;
+}
+
+async function connectedModel(browser,options){
+  const {page,context,errors,outside}=await setup(browser,{...options,provider:true,fontSize:'large'});
+  try{
+    const tone=options.forced?'forced-colours':options.theme;
+    const name=options.width+'-large-'+tone;
+    const direct=url+'?section=assistant&setting=model';
+    const query=page.getByRole('searchbox',{name:'Find a setting'});
+    const model=page.getByRole('combobox',{name:'Model',exact:true});
+    const refresh=page.getByRole('button',{name:'Refresh models',exact:true});
+    const row=page.locator('#assistant .dx-row').filter({has:model});
+    const reveal=async route=>{
+      await page.evaluate(()=>document.fonts.ready);
+      await page.waitForFunction(()=>!document.getElementById('aimodel').disabled);
+      assert.equal(await active(page),'assistant');
+      assert.equal(await page.locator('html').getAttribute('data-text-size'),'large');
+      assert.equal(await page.locator('html').getAttribute('data-theme'),options.theme);
+      assert.equal(await row.getAttribute('data-settings-hit'),'');
+      await row.evaluate(node=>node.scrollIntoView({block:'center',inline:'nearest'}));
+      await screenshot(page,name+'-model-'+route);
+      return modelControls(page);
+    };
+    await page.goto(direct);
+    const directBounds=await reveal('direct');
+    assert(await row.evaluate(n=>n.contains(document.activeElement)));
+    assert.deepEqual(await page.evaluate(keys=>calls.filter(([c])=>keys.includes(c)||c==='dex:ai-models-refresh'),blockedWrites),[]);
+
+    await page.goto(url+'?section=appearance');
+    await page.waitForFunction(()=>!document.getElementById('aimodel').disabled);
+    await query.fill('custom model');
+    const result=page.getByRole('link',{name:'Model Assistant',exact:true});
+    await result.tap();
+    assert.equal(new URL(page.url()).searchParams.get('setting'),'model');
+    assert.equal(await focused(page),'aimodel');
+    const searchBounds=await reveal('search');
+    assert.deepEqual(await page.evaluate(keys=>calls.filter(([c])=>keys.includes(c)||c==='dex:ai-models-refresh'),blockedWrites),[]);
+
+    // Hit-test first, then exercise the existing handler at the rendered
+    // button center against the temporary provider (no credentials/network).
+    await refresh.tap();
+    await page.waitForFunction(()=>calls.filter(([c])=>c==='dex:ai-models-refresh').length===1);
+    assert.deepEqual(await page.evaluate(keys=>calls.filter(([c])=>keys.includes(c)),blockedWrites),[]);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(outside,[]);
+    console.log(name+': connected Model direct + finder bounds and hit-testing passed',JSON.stringify({
+      direct:directBounds.map(c=>[c.id,Math.round(c.left),Math.round(c.right)]),
+      search:searchBounds.map(c=>[c.id,Math.round(c.left),Math.round(c.right)]),
+    }));
+  }finally{await context.close();}
+}
+
 (async()=>{
   if(args.output)await fs.mkdir(args.output,{recursive:true});
   const browser=await chromium.launch({chromiumSandbox:true,...(args.browser?{executablePath:args.browser}:{})});
@@ -203,5 +285,9 @@ async function run(browser, options){
     for(const options of [{width:1200},{width:1200,theme:'light'},{width:480,updates:false},{width:360,forced:true}]){
       await run(browser,options);
     }
+    for(const options of [
+      {width:480,theme:'light'},{width:360,theme:'light'},
+      {width:480,theme:'dark'},{width:360,theme:'dark'},{width:360,theme:'dark',forced:true},
+    ])await connectedModel(browser,options);
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

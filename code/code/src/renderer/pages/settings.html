@@ -96,6 +96,13 @@
 .settings-index a:focus-visible,.settings-index summary:focus-visible{outline:2px solid var(--pfg);outline-offset:-2px}
 .settings-workbench>.dx-card{min-width:0}
 .settings-workbench>.dx-card[hidden]{display:none!important}
+/* Keep dense control groups inside the Settings card in every theme.
+    Narrow rows stack using the shared .dx-row breakpoint. */
+.settings-workbench .dx-row > .ctl{flex:0 1 auto;flex-wrap:wrap;min-inline-size:0;max-inline-size:62%;justify-content:flex-end}
+.settings-workbench .dx-row > .ctl > :is(input,select){min-inline-size:0;max-inline-size:100%}
+#assistant .tx{min-inline-size:0;overflow-wrap:anywhere}
+@media(max-width:560px){.settings-workbench .dx-row > .ctl{max-inline-size:100%;justify-content:flex-start}}
+
 .settings-workbench .dx-card-head h3:focus{outline:none}
 .settings-workbench .dx-card-head h3:focus-visible{outline:2px solid var(--pfg);outline-offset:4px}
 .settings-current{margin-inline-start:6px;color:var(--pfg);font-weight:500}
@@ -240,9 +247,9 @@
     <div class="dx-row"><div class="tx"><b>Connection</b><small id="aikeymsg">Not connected yet</small></div>
       <div class="ctl"><button class="btn ghost" id="aikeyopen">Get a free key</button><button class="btn primary" id="aisave">Save &amp; test</button><button class="btn ghost" id="aiclear">Remove key</button></div></div>
     <div class="dx-row"><div class="tx"><b>Model</b><small id="aimodelsub">Loads from NVIDIA when you connect</small></div>
-      <div class="ctl"><select id="aimodel" aria-label="Model" style="min-width:300px" disabled></select><button class="btn ghost" id="aimodels">Refresh models</button><input id="aimodel-custom" type="text" aria-label="Custom model ID" placeholder="Or enter a custom model ID" style="min-width:200px;margin-left:8px" disabled></div></div>
+      <div class="ctl"><select id="aimodel" aria-label="Model" disabled></select><button class="btn ghost" id="aimodels">Refresh models</button><input id="aimodel-custom" type="text" aria-label="Custom model ID" placeholder="Or enter a custom model ID" disabled></div></div>
     <div class="dx-row"><div class="tx"><b>Base URL</b><small id="aibasesub">Custom API endpoint (leave blank for provider default)</small></div>
-      <div class="ctl"><input id="aibaseurl" type="text" aria-label="Base URL" placeholder="https://api.example.com/v1" style="min-width:300px" disabled></div></div>
+      <div class="ctl"><input id="aibaseurl" type="text" aria-label="Base URL" placeholder="https://api.example.com/v1" disabled></div></div>
     <div class="dx-row"><div class="tx"><b>Memory</b><small id="aimemsub">What the assistant remembers about this account</small></div>
       <div class="ctl"><button class="btn danger" id="aimemclear">Forget everything</button></div></div>
   </div>
