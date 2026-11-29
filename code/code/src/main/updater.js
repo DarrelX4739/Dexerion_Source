@@ -30,11 +30,14 @@ async function prepareCache(app) {
   if (!st.isDirectory() || st.isSymbolicLink()) throw Error('Unsafe update cache.');
   // Remove only completed staging directories belonging to this private cache.
   // The Windows wizard may still be running just after the browser relaunches.
-  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+  // Stale cleanup must not prevent a fresh download (e.g. Windows still
+  // holds an old wizard open, or a directory vanished during enumeration).
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
     if (!entry.isDirectory() || !/^dexerion-update-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
     const target = path.join(dir, entry.name);
-    const stat = await fs.lstat(target);
-    if (Date.now() - stat.mtimeMs > 86400000) await fs.rm(target, { recursive: true, force: true }).catch(() => {});
+    const stat = await fs.lstat(target).catch(() => null);
+    if (stat?.isDirectory() && Date.now() - stat.mtimeMs > 86400000) await fs.rm(target, { recursive: true, force: true }).catch(() => {});
   }
   return dir;
 }
@@ -67,8 +70,12 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
       catch (error) {
         await cleanup();
         busy = false;
-        await show(null, { type: 'error', title: 'Dexerion Update', message: 'The updater could not open.',
-          detail: 'Your existing installation has not been changed.' });
+        try {
+          await show(null, { type: 'error', title: 'Dexerion Update', message: 'The updater could not open.',
+            detail: 'Your existing installation has not been changed.' });
+        } catch (dialogError) {
+          console.warn('[dexerion] could not show update recovery:', dialogError.message);
+        }
         // The windows have already closed. Start the unchanged app again.
         app.relaunch();
       }
@@ -89,7 +96,7 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
     if (busy) return { state: 'busy' };
     if (!manual && (profile.data.settings.autoUpdate === false || !win || win.isDestroyed())) return { state: 'disabled' };
     busy = true;
-    let staged = false, prompt;
+    let hold = false, prompt;
     try {
       const update = await check(local, platform);
       if (!update) return { state: 'current' };
@@ -105,16 +112,27 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
       }
       prompt.close();
       handoff(prepared);
-      staged = true;
+      hold = true;
       return { state: 'restarting' };
     } catch (error) {
       if (prompt?.signal.aborted) return { state: 'dismissed' };
       if (!manual) console.warn('[dexerion] update check or download:', error.message);
       // A failed download stays in the branded window for explicit dismissal.
-      prompt?.error();
+      if (prompt && !prompt.signal.aborted) {
+        try {
+          prompt.error();
+          if (!prompt.signal.aborted) {
+            prompt.signal.addEventListener('abort', () => { busy = false; }, { once: true });
+            hold = true;
+          }
+        } catch {
+          // The renderer may have exited while the download was failing.
+          prompt.close();
+        }
+      }
       return { state: 'error' };
     } finally {
-      if (!staged) busy = false;
+      if (!hold) busy = false;
     }
   }
 

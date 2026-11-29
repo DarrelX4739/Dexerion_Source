@@ -178,13 +178,21 @@ async function controller(t, opts={}) {
   app.relaunch=()=>calls.push('relaunch');
   const profile = {data:{settings:{autoUpdate:opts.enabled!==false}}};
   const win = { isDestroyed:()=>false };
-  const dialog = {showMessageBox:async (_win, spec)=>{ calls.push(spec?.message || _win.message); return {response: opts.response ?? 0}; }};
+  const dialog = {showMessageBox:async (_win, spec)=>{
+    calls.push(spec?.message || _win.message);
+    if (opts.failDialog) throw Error('dialog unavailable');
+    return {response: opts.response ?? 0};
+  }};
+  const promptController = new AbortController();
   const updater = createUpdater({app,dialog,profile,info:opts.info || info,platform:'win32-x64',
-    openPrompt: async()=>{calls.push('Update detected');return {consent:Promise.resolve((opts.response??0)===0),signal:new AbortController().signal,progress(){},close(){},error(){}};},
+    openPrompt: async()=>{calls.push('Update detected');return {consent:Promise.resolve((opts.response??0)===0),signal:promptController.signal,progress(){},close(){promptController.abort();},error(){calls.push('prompt error');}};},
     check: opts.check || (async()=>{calls.push('check'); return selectUpdate(fixture,local,'win32-x64');}),
     download: async (update, base)=>{calls.push('download'); if(opts.failDownload) throw Error('unavailable'); return downloadInstaller(update,base,async()=>new Response('exe'));},
-    launch: async(_app,_platform,prepared)=>{calls.push('launch:'+await fs.readFile(prepared.file,'utf8'));}});
-  return {updater, app, calls, win};
+    launch: async(_app,_platform,prepared)=>{
+      calls.push('launch:'+await fs.readFile(prepared.file,'utf8'));
+      if (opts.failLaunch) throw Error('launch failed');
+    }});
+  return {updater, app, calls, win, dir, dismiss: () => promptController.abort()};
 }
 test('installed version must match the signed channel stamp, but a legacy controller need not expose getVersion', async t => {
   const stamped = identity(25, 0, info.source, publicPem, '1.0.0');
@@ -231,4 +239,55 @@ test('accepted verified installer waits for will-quit; later and failures never 
   const failure=await controller(t,{failDownload:true});
   assert.equal((await failure.updater.checkAndOffer(failure.win)).state,'error');
   assert.ok(!failure.calls.includes('quit'));
+});
+
+
+test('dismissing an in-flight download cancels the stalled stream and removes staging', {timeout:2000}, async t => {
+  const dir = await tmp(t), update = selectUpdate(fixture, local, 'linux-x64');
+  const cancel = new AbortController();
+  let wrote, canceled = false;
+  const started = new Promise(resolve => { wrote = resolve; });
+  const fetcher = async () => new Response(new ReadableStream({
+    start(body) { body.enqueue(Buffer.from('e')); },
+    cancel() { canceled = true; },
+  }));
+  const transfer = downloadInstaller(update, dir, fetcher, {signal:cancel.signal, onProgress:wrote});
+  const rejected = assert.rejects(transfer, {name:'AbortError'});
+  await started;
+  cancel.abort();
+  await rejected;
+  assert.equal(canceled,true);
+  assert.deepEqual(await fs.readdir(dir),[]);
+  await assert.rejects(downloadInstaller(update,dir,() => assert.fail('aborted downloads must not fetch'),
+    {signal:cancel.signal}), {name:'AbortError'});
+  assert.deepEqual(await fs.readdir(dir),[]);
+});
+
+test('failed download retains only one update dialog until it is dismissed', async t => {
+  let fetches = 0;
+  const r = await controller(t, {failDownload:true, check:async () => {
+    if (++fetches === 1) return selectUpdate(fixture, local, 'win32-x64');
+    return null;
+  }});
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'error');
+  assert.ok(r.calls.includes('prompt error'));
+  assert.equal(r.updater.status().busy,true);
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'busy');
+  assert.equal(fetches,1);
+  r.dismiss();
+  assert.equal(r.updater.status().busy,false);
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'current');
+  assert.equal(fetches,2);
+});
+
+test('failed installer launch reopens the unchanged app even if its recovery dialog fails', async t => {
+  const r = await controller(t,{failLaunch:true,failDialog:true});
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'restarting');
+  const terminate = r.app.listeners('will-quit')[0];
+  let held = false;
+  await terminate({preventDefault(){held=true;}});
+  assert.equal(held,true);
+  assert.deepEqual(r.calls.slice(-4),['launch:exe','The updater could not open.','relaunch','quit']);
+  assert.deepEqual(await fs.readdir(path.join(r.dir,'updater-cache')),[]);
+  assert.equal(r.updater.status().busy,false);
 });

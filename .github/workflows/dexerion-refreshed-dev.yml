@@ -1,7 +1,7 @@
 name: Dexerion dev-M desktop checks
 on:
   push:
-    branches: [dev-M, mock]
+    branches: [dev-M, mock, S1]
     paths:
       - '.github/workflows/dexerion-refreshed-dev.yml'
       - 'code/**'

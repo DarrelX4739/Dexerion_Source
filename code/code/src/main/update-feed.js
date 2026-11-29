@@ -112,11 +112,13 @@ async function checkRelease(local, platform, fetchImpl) {
 
 async function downloadInstaller(update, tempBase, fetchImpl, { signal, onProgress } = {}) {
   if (Date.now() >= update.expiresAt) throw Error('The update expired. Check for updates again.');
+  signal?.throwIfAborted();
   const dir = await fs.mkdtemp(path.join(tempBase, 'dexerion-update-'));
   const file = path.join(dir, update.name);
   try {
     const deadline = AbortSignal.timeout(600000);
-    const res = await releaseResponse(update.url, { fetchImpl, signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+    const transfer = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const res = await releaseResponse(update.url, { fetchImpl, signal: transfer });
     if (!res.ok || !res.body) { await res.body?.cancel(); throw Error('Dexerion could not download the update.'); }
     const hash = createHash('sha256');
     let size = 0;
@@ -129,7 +131,9 @@ async function downloadInstaller(update, tempBase, fetchImpl, { signal, onProgre
         done(null, chunk);
       },
     });
-    await pipeline(Readable.fromWeb(res.body), verifier, createWriteStream(file, { flags: 'wx', mode: 0o700 }));
+    await pipeline(Readable.fromWeb(res.body), verifier,
+      createWriteStream(file, { flags: 'wx', mode: 0o700 }), { signal: transfer });
+    transfer.throwIfAborted();
     if (Date.now() >= update.expiresAt) throw Error('The signed update expired during download.');
     if (size !== update.size || hash.digest('hex') !== update.sha256) throw Error('The installer did not match the signed update.');
     return { file, dir };

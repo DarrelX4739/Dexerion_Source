@@ -1,7 +1,7 @@
 name: Dexerion dev-M sandboxed integration checks
 on:
   push:
-    branches: [dev-M, mock]
+    branches: [dev-M, mock, S1]
     paths:
       - '.github/workflows/dexerion-tab-draft-sleep.yml'
       - 'code/code/**'
@@ -34,7 +34,7 @@ permissions:
   contents: read
 jobs:
   native-drafts:
-    if: (github.ref == 'refs/heads/dev-M' || github.ref == 'refs/heads/mock')
+    if: (github.ref == 'refs/heads/dev-M' || github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1')
     strategy:
       fail-fast: false
       matrix:
