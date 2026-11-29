@@ -745,7 +745,9 @@ async function s101Chrome(){
    const input=document.querySelector('#tab-finder-query'); input.value='open downloads';
    input.dispatchEvent(new Event('input'));
    input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,isComposing:true}));
-   return document.querySelector('#tab-finder').open;
+   const edge=new KeyboardEvent('keydown',{key:'Enter',keyCode:229,bubbles:true,isComposing:false});
+   input.dispatchEvent(edge);
+   return edge.keyCode===229 && document.querySelector('#tab-finder').open;
  })()`);
  assert.equal(enterForIme,true);
  assert(!calls.some(c=>c.view===rec.id&&c.name==='dex:navigate'&&c.args.includes('dexerion://downloads')));

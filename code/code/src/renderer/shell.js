@@ -1307,9 +1307,12 @@ function pickTabFinder(i) {
   if (tab.groupId && collapsedGroups.delete(tab.groupId)) { lastTabKey = ''; render(S); }
   if (tab.id !== S.active) window.dexerion.invoke('dex:activate-tab', tab.id).catch(() => {});
 }
+// IME-boundary keydowns may arrive just after compositionend with
+// isComposing already false. The legacy 229 marker covers that boundary.
+const isImeKey = e => e.isComposing || e.keyCode === 229 || e.key === 'Process';
 finderInput.addEventListener('input', () => paintTabFinder(true));
 finderInput.addEventListener('keydown', (e) => {
-  if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (isImeKey(e) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   if (e.key === 'Enter') { e.preventDefault(); pickTabFinder(finderIndex); }
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && finderRows.length) {
     e.preventDefault();
@@ -1410,7 +1413,7 @@ function cycleTab(d) {
 // collapses double delivery (shell handler + app-menu accelerator).
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
-  if (!mod || !S || e.isComposing || e.key === 'Process') return;
+  if (!mod || !S || isImeKey(e)) return;
   const k = e.key.toLowerCase();
   if (k === 'p' && e.shiftKey && !e.altKey) { e.preventDefault(); menuAction('find-command'); }
   else if (k === 'k' && e.shiftKey && !e.altKey) { e.preventDefault(); menuAction('find-tab'); }
