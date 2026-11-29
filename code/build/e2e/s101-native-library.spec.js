@@ -105,7 +105,11 @@ test('explicit Library recovery, session restore and task links stay inside thei
     expect(await shell('dex:tasks-list')).toEqual(tasksBefore);
 
     const other=await shell('dex:account-create',{name:'Independent fixture profile'});
+    const windowOpened=app.waitForEvent('window');
     await shell('dex:account-switch',other.id);
+    const otherWindow=await windowOpened;
+    await otherWindow.waitForURL(u=>u.protocol==='file:'&&u.pathname.endsWith('/shell.html'));
+    await expect.poll(()=>otherWindow.evaluate(async()=>(await window.dexerion.invoke('dex:get-state')).account?.id)).toBe(other.id);
     for (const [route,ch] of [['read-later','dex:reading-list'],['sessions','dex:sessions-list'],['recently-closed','dex:recently-closed-list'],['task-references','dex:task-references-list']]) {
       const result=await app.evaluate(async({BrowserWindow,webContents},{route,ch,id})=>{
         for (const candidate of BrowserWindow.getAllWindows()){

@@ -1178,7 +1178,7 @@ $('#loginbar-x').onclick = () => {
 };
 $('#scrim').onclick = () => closeMenu();
 
-document.querySelectorAll('#dmenu [data-m]').forEach(b => b.onclick = () => { const m = b.dataset.m; closeMenu(m === 'find-tab' || m === 'find-command'); menuAction(m); });
+document.querySelectorAll('#dmenu [data-m]').forEach(b => b.onclick = () => { const m = b.dataset.m; closeMenu(m === 'find-tab' || m === 'find-command'); menuAction(m,{dedupe:false}); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && menuOpen) { e.preventDefault(); closeMenu(true); }
 });
@@ -1298,7 +1298,7 @@ function pickTabFinder(i) {
     if (picked.id === 'find-tab') { openTabFinder(); return; }
     const samePage=['reload','bookmark','save-reading'].includes(picked.id);
     closeTabFinder({resumePage:samePage});
-    menuAction(picked.id);
+    menuAction(picked.id,{dedupe:false});
     return;
   }
   const tab = picked && S?.tabs.find(t => t.id === picked.id);
@@ -1332,12 +1332,14 @@ tabFinder.addEventListener('click', (e) => {
 });
 
 let lastAct = '', lastActT = 0;
-function menuAction(m) {
+function menuAction(m,{dedupe=true}={}) {
   // Shortcuts can arrive twice (shell key handler + app-menu accelerator);
   // collapse duplicates so one press never opens two tabs etc.
   const now = Date.now();
-  if (m === lastAct && now - lastActT < 350) return;
-  lastAct = m; lastActT = now;
+  if (dedupe) {
+    if (m === lastAct && now - lastActT < 350) return;
+    lastAct = m; lastActT = now;
+  }
   closeMenu();
   if (!S) return;
   if (m === 'find-tab') return openTabFinder();
