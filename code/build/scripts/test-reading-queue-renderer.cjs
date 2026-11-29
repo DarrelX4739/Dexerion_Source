@@ -14,7 +14,8 @@ const SITE = 'https://queue.dex.test';
 const TYPES = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.woff2':'font/woff2' };
 const FIXTURES = [
   { title:'Celadon glaze notes', url:'https://studio.example/notes#green' },
-  { title:'A very long reference for the annual trail survey of the northern valleys and the routes across the western watersheds', url:'https://regional-survey.example/trails' },
+  { title:'Trail survey reference for the northern valleys and western watersheds: Cedar Basin field notes', url:'https://regional-survey.example/observations/seasonal-hydrology/cedar-basin' },
+  { title:'Trail survey reference for the northern valleys and western watersheds: Fern Basin field notes', url:'https://regional-survey.example/observations/seasonal-hydrology/fern-basin' },
   { title:'How morning light changes a landscape', url:'https://darkroom.example/morning-light' },
   { title:'A quiet history of field journals', url:'https://reference.example/journals' },
 ];
@@ -35,7 +36,7 @@ async function run() {
         fs.renameSync(file + '.tmp', file);
       },
     });
-    const [glaze, trail, , journal] = FIXTURES.map(page => queue.save('default', page).item);
+    const [glaze, trail, otherTrail, , journal] = FIXTURES.map(page => queue.save('default', page).item);
     const external = [], calls = [], jsErrors = [];
     let brokenList = false;
     queue.mark('default', journal.id, true);
@@ -73,6 +74,7 @@ async function run() {
       page.on('pageerror', e => jsErrors.push(e.message));
       await page.goto(SITE + '/src/renderer/pages/read-later.html');
       await page.waitForFunction(() => document.querySelector('#queue-results').getAttribute('aria-busy') === 'false');
+      await page.waitForFunction(scale => document.documentElement.dataset.textSize === scale, scale);
       await page.evaluate(() => document.fonts.ready);
       return { page, ctx };
     }
@@ -83,6 +85,7 @@ async function run() {
     }
     const open = (p, id) => p.locator('button[data-action="open"][data-id="' + id + '"]');
     const mark = (p, id) => p.locator('button[data-action="mark"][data-id="' + id + '"]');
+    const details = (p, id) => p.locator('button[data-action="details"][data-id="' + id + '"]');
     const spin = p => p.waitForFunction(() => document.querySelector('#queue-results').getAttribute('aria-busy') === 'false');
 
     const full = await scenario();
@@ -90,7 +93,7 @@ async function run() {
     const search = p.getByRole('searchbox', { name:'Search saved pages' });
     await p.getByRole('heading', { name:'Unread', exact:true }).waitFor();
     await p.getByRole('heading', { name:'Finished', exact:true }).waitFor();
-    assert.equal(await p.locator('.rq-group').nth(0).locator('li').count(), 3);
+    assert.equal(await p.locator('.rq-group').nth(0).locator('li').count(), 4);
     assert.equal(await p.locator('.rq-group').nth(1).locator('li').count(), 1);
     await capture(p, 'reading-queue-dark');
 
@@ -114,10 +117,10 @@ async function run() {
 
     await mark(p, trail.id).focus();
     await mark(p, trail.id).press('Space');
-    await p.getByRole('button', { name:/^Mark unread: A very long reference/ }).waitFor();
+    await p.waitForFunction(id => document.querySelector(`[data-action="mark"][data-id="${id}"]`)?.textContent === 'Mark unread', trail.id);
     assert.equal(await mark(p, trail.id).evaluate(b => b === document.activeElement), true);
     await mark(p, trail.id).press('Space');
-    await p.getByRole('button', { name:/^Mark finished: A very long reference/ }).waitFor();
+    await p.waitForFunction(id => document.querySelector(`[data-action="mark"][data-id="${id}"]`)?.textContent === 'Mark finished', trail.id);
     assert.equal(queue.list('default').items.find(item => item.id === trail.id).finished, false);
     await full.ctx.close();
 
@@ -125,11 +128,44 @@ async function run() {
       { viewport:narrow, scale:'large', dpr:1.25 },
       { viewport:narrow, scale:'large', theme:'light' },
       { viewport:narrow, scale:'large', force:'active' },
+      { viewport:narrow, scale:'small' },
     ]) {
       const { page, ctx } = await scenario(settings);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
-      const remove = page.getByRole('button', { name:/^Remove: A very long reference/ });
-      await page.getByRole('button', { name:/^Mark finished: A very long reference/ }).focus();
+      const lines = await open(page, trail.id).locator('b').evaluate(b => {
+        const style = getComputedStyle(b);
+        return { height:b.clientHeight, lineHeight:parseFloat(style.lineHeight), font:style.fontSize, adjustment:style.fontSizeAdjust };
+      });
+      assert.ok(Math.abs(lines.height - lines.lineHeight * 2) < 2, JSON.stringify(lines));
+      assert.equal(lines.font, '13px', 'The shared adjustment does not stack with a local font-size multiplier');
+      assert.equal(lines.adjustment, settings.scale === 'large' ? 'ic-height 1.32' : 'none');
+      assert.equal(await open(page, trail.id).locator('.rq-route').innerText(), '…/seasonal-hydrology/cedar-basin');
+      assert.equal(await open(page, otherTrail.id).locator('.rq-route').innerText(), '…/seasonal-hydrology/fern-basin');
+
+      const disclosure = details(page, trail.id);
+      await open(page, trail.id).focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await disclosure.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true);
+      const navigationCalls = calls.filter(([, channel]) => channel === 'dex:reading-open').length;
+      await page.keyboard.press('Enter');
+      const panel = page.locator('#' + await disclosure.getAttribute('aria-controls'));
+      assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+      assert.equal(await panel.isVisible(), true);
+      assert.equal(await panel.locator('dd').nth(0).innerText(), trail.title);
+      assert.equal(await panel.locator('dd').nth(1).innerText(), trail.url);
+      assert.equal(await disclosure.evaluate(el => el === document.activeElement), true);
+      assert.ok(await panel.evaluate(el => {
+        const {top} = el.getBoundingClientRect();
+        return top >= 0 && top < innerHeight - 16 && document.activeElement.getBoundingClientRect().top >= 0;
+      }), 'The expanded detail and its focused control both stay in the viewport');
+      assert.equal(calls.filter(([, channel]) => channel === 'dex:reading-open').length, navigationCalls);
+      if (settings.dpr) await capture(page, 'reading-queue-narrow-details');
+      await page.keyboard.press('Space');
+      assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+      assert.equal(await panel.isVisible(), false);
+
+      const remove = page.locator(`[data-action="remove"][data-id="${trail.id}"]`);
+      await mark(page, trail.id).focus();
       await page.keyboard.press('Tab');
       const focus = await remove.evaluate(el => {
         const r = el.getBoundingClientRect();
@@ -144,7 +180,8 @@ async function run() {
         focus.rect.left >= 0 && focus.rect.right <= focus.viewport[0] &&
         focus.rect.top >= 0 && focus.rect.bottom <= focus.viewport[1],
       'keyboard focus is visible and the actual narrow button is not occluded: ' + JSON.stringify(focus));
-      await capture(page, settings.force ? 'reading-queue-forced' : settings.theme ? 'reading-queue-narrow-light' : 'reading-queue-narrow-dark');
+      await capture(page, settings.force ? 'reading-queue-forced' : settings.theme ?
+        'reading-queue-narrow-light' : settings.dpr ? 'reading-queue-narrow-dark' : 'reading-queue-narrow-small');
       await ctx.close();
     }
 
@@ -185,7 +222,7 @@ async function run() {
 
     assert.deepEqual(jsErrors, []);
     assert.deepEqual(external, [], 'No remote fetch or navigation from the fixture renderer');
-    console.log('V07/V08 production HTML + store: sections, keyboard mark/unmark, title/site search, open by stable ID, remove and focus fallback, alternate theme/forced colors, empty/error retry, no off-fixture requests. Chromium sandbox:', chromiumSandbox);
+    console.log('V07/V08 production HTML + store: sections, keyboard mark/unmark, title/site search, open by stable ID, remove and focus fallback, narrow two-line titles and path disclosure, shared text sizing, alternate theme/forced colors, empty/error retry, no off-fixture requests. Chromium sandbox:', chromiumSandbox);
   } finally {
     try { if (browser) await browser.close(); }
     finally { fs.rmSync(profile, { recursive:true, force:true }); }

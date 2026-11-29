@@ -5,16 +5,11 @@
 <title>Read Later — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
-:root { --rq-scale: 1; }
-:root[data-text-size="medium"] { --rq-scale: 1.12; }
-:root[data-text-size="large"] { --rq-scale: 1.22; }
 .rq-page { max-width:824px; padding:clamp(24px,5vw,48px) clamp(16px,4vw,36px) 56px; }
+:root[data-text-size="large"] .rq-page { --rq-title-lines:2; }
 .rq-page .dx-head { margin-bottom:24px; }
 .rq-page .eyebrow { margin-bottom:6px; color:var(--pfg-2); }
-.rq-page h1 { font-size:calc(28px * var(--rq-scale)); }
-.rq-page .dx-head p, .rq-page .dx-search input {
-  font-size:calc(13.5px * var(--rq-scale));
-}
+.rq-page h1 { font-size:28px; }
 .rq-page .dx-head p { color:var(--pfg-2); }
 .rq-page .dx-search { margin-bottom:0; }
 .rq-page .dx-search input::placeholder { color:var(--pfg-2); }
@@ -24,12 +19,12 @@
 }
 .rq-summary {
   margin:10px 0 17px; min-height:1.5em;
-  color:var(--pfg-2); font-size:calc(12px * var(--rq-scale));
+  color:var(--pfg-2); font-size:12px;
   font-variant-numeric:tabular-nums;
 }
 .rq-group+.rq-group { margin-top:24px; }
 .rq-group h2 {
-  margin-bottom:6px; font-size:calc(13px * var(--rq-scale)); color:var(--pfg);
+  margin-bottom:6px; font-size:13px; color:var(--pfg);
 }
 .rq-list { list-style:none; padding:0; margin:0; border-block-end:1px solid var(--pborder); }
 .rq-row {
@@ -38,41 +33,65 @@
 }
 .rq-source,.rq-action {
   border:1px solid transparent; border-radius:var(--r-sm); cursor:pointer;
-  background:none; color:var(--pfg); font-size:calc(13px * var(--rq-scale));
+  background:none; color:var(--pfg); font-size:13px;
 }
 .rq-source {
   text-align:start; display:grid; grid-template-columns:minmax(0,1fr) auto;
   gap:1px 8px; min-width:0; padding:7px 7px;
 }
-.rq-source :is(b,small) {
-  grid-column:1; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+.rq-source b {
+  grid-column:1; display:-webkit-box; -webkit-box-orient:vertical;
+  -webkit-line-clamp:var(--rq-title-lines,1); overflow:hidden;
+  overflow-wrap:anywhere; font-weight:600; line-height:1.45;
 }
-.rq-source b { font-weight:600; }
-.rq-source small { font-size:calc(11.5px * var(--rq-scale)); color:var(--pfg-2); }
+.rq-address {
+  grid-column:1; display:flex; min-width:0; gap:0 8px; align-items:baseline;
+  font-size:11.5px; line-height:1.45; color:var(--pfg-2);
+}
+.rq-address > span {
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.rq-site { flex:none; max-width:60%; }
+.rq-site:only-child { max-width:100%; }
+/* URLs are LTR. When the path is long, expose its distinctive tail before
+   resorting to Details. The inner bdi preserves the actual URL direction. */
+.rq-route { direction:rtl; text-align:left; }
 .rq-source svg { grid-column:2; grid-row:1 / 3; align-self:center; color:var(--pfg-2); }
 .rq-actions { display:flex; justify-content:end; flex-wrap:wrap; gap:2px 4px; }
 .rq-action {
-  min-height:32px; padding:4px 8px; color:var(--pfg-2); font-size:calc(12px * var(--rq-scale));
+  min-height:32px; padding:4px 8px; color:var(--pfg-2); font-size:12px;
 }
 .rq-source:hover,.rq-action:hover { color:var(--pfg); background:var(--phover); }
-.rq-source:active,.rq-action:active { background:var(--pactive); }
+.rq-source:active,.rq-action:active,.rq-action[aria-expanded="true"] { background:var(--pactive); }
 .rq-action[data-action="remove"]:hover { color:var(--err); }
+.rq-disclosure {
+  grid-column:1 / -1; display:grid; grid-template-columns:auto minmax(0,1fr);
+  gap:3px 10px; margin:1px 7px 8px; padding:8px 0 0 10px;
+  border-inline-start:1px solid var(--pborder-2); font-size:12px; line-height:1.45;
+}
+.rq-disclosure dt { color:var(--pfg-2); }
+.rq-disclosure dd { margin:0; min-width:0; overflow-wrap:anywhere; user-select:text; }
 .rq-results[aria-busy="true"] [aria-disabled="true"] { cursor:progress; }
 .rq-state,.rq-error {
   border-block-start:1px solid var(--pborder); padding:14px 2px 0;
-  color:var(--pfg-2); font-size:calc(13px * var(--rq-scale));
+  color:var(--pfg-2); font-size:13px;
 }
-.rq-state h2 { font-size:calc(14px * var(--rq-scale)); color:var(--pfg); margin-bottom:4px; }
+.rq-state h2 { font-size:14px; color:var(--pfg); margin-bottom:4px; }
 .rq-error { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; margin-bottom:16px; }
 .rq-error p { overflow-wrap:anywhere; }
 .rq-error .btn { white-space:normal; }
-@media(max-width:540px) {
+@media(max-width:560px) {
+  .rq-page { --rq-title-lines:2; }
   .rq-row { grid-template-columns:minmax(0,1fr); gap:0; padding-bottom:6px; }
+  .rq-address { display:grid; }
+  .rq-site { max-width:100%; }
   .rq-actions { justify-content:start; }
+  .rq-disclosure { grid-template-columns:minmax(0,1fr); gap:1px; }
+  .rq-disclosure dd+dt { margin-top:5px; }
 }
 @media(forced-colors:active) {
   .rq-page :is(button,input):focus-visible { outline-color:Highlight; }
-  .rq-list,.rq-row,.rq-state,.rq-error { border-color:GrayText; }
+  .rq-list,.rq-row,.rq-state,.rq-error,.rq-disclosure { border-color:GrayText; }
 }
 </style>
 </head><body>
@@ -103,14 +122,21 @@
   const errorBox = document.querySelector('#queue-error');
   const errorMessage = document.querySelector('#queue-error-message');
   const retry = document.querySelector('#queue-retry');
-  let items = null, signature = '', revision = 0, pending = false, refreshing = false;
+  let items = null, signature = '', revision = 0, pending = false, refreshing = false, expandedId = null;
 
-  function button(label, action, item) {
+  function compactLocation(url) {
+    const route = (url.pathname === '/' ? '' : url.pathname) + url.search + url.hash;
+    if (route.length <= 42) return route;
+    const tail = route.slice(-41);
+    const boundary = tail.search(/[/\?#]/);
+    return '…' + (boundary >= 0 && boundary <= 15 ? tail.slice(boundary) : tail);
+  }
+  function button(label, action, item, address) {
     const b = document.createElement('button');
     b.type = 'button';
     b.dataset.action = action;
     b.dataset.id = item.id;
-    b.setAttribute('aria-label', label + ': ' + item.title + ' (' + item.site + ')');
+    b.setAttribute('aria-label', label + ': ' + item.title + ' (' + address + ')');
     if (pending) b.setAttribute('aria-disabled', 'true');
     b.textContent = label;
     return b;
@@ -118,16 +144,31 @@
   function row(item) {
     const li = document.createElement('li');
     li.className = 'rq-row';
-    const source = button('Open in new tab', 'open', item);
+    const compactRoute = compactLocation(new URL(item.url));
+    const address = item.site + (compactRoute.startsWith('…') ? ' ' : '') + compactRoute;
+    const source = button('Open in new tab', 'open', item, address);
     source.className = 'rq-source';
     source.title = item.url;
     const title = document.createElement('b');
     title.dir = 'auto';
     title.textContent = item.title;
-    const site = document.createElement('small');
-    site.dir = 'ltr';
+    const location = document.createElement('small');
+    location.className = 'rq-address';
+    location.dir = 'ltr';
+    const site = document.createElement('span');
+    site.className = 'rq-site';
     site.textContent = item.site;
-    source.replaceChildren(title, site);
+    location.append(site);
+    if (compactRoute) {
+      const part = document.createElement('span');
+      part.className = 'rq-route';
+      const value = document.createElement('bdi');
+      value.dir = 'ltr';
+      value.textContent = compactRoute;
+      part.append(value);
+      location.append(part);
+    }
+    source.replaceChildren(title, location);
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     for (const [name, value] of Object.entries({viewBox:'0 0 16 16', width:'14', height:'14', fill:'none', stroke:'currentColor', 'stroke-width':'1.4', 'aria-hidden':'true'})) svg.setAttribute(name, value);
@@ -137,12 +178,44 @@
     source.append(svg);
     const actions = document.createElement('div');
     actions.className = 'rq-actions';
-    const mark = button(item.finished ? 'Mark unread' : 'Mark finished', 'mark', item);
-    const remove = button('Remove', 'remove', item);
-    mark.className = remove.className = 'rq-action';
-    actions.append(mark, remove);
-    li.append(source, actions);
+    const panel = document.createElement('dl');
+    panel.className = 'rq-disclosure';
+    panel.id = 'rq-details-' + item.id;
+    for (const [label, value, direction] of [['Saved title', item.title, 'auto'], ['Original address', item.url, 'ltr']]) {
+      const name = document.createElement('dt');
+      name.textContent = label;
+      const field = document.createElement('dd');
+      field.dir = direction;
+      field.textContent = value;
+      panel.append(name, field);
+    }
+    const details = button('Details', 'details', item, address);
+    details.setAttribute('aria-controls', panel.id);
+    const mark = button(item.finished ? 'Mark unread' : 'Mark finished', 'mark', item, address);
+    const remove = button('Remove', 'remove', item, address);
+    details.className = mark.className = remove.className = 'rq-action';
+    setDisclosure(details, panel, expandedId === item.id);
+    actions.append(details, mark, remove);
+    li.append(source, actions, panel);
     return li;
+  }
+  function setDisclosure(control, panel, open) {
+    control.setAttribute('aria-expanded', String(open));
+    panel.hidden = !open;
+  }
+  function toggleDetails(control) {
+    const wasOpen = control.getAttribute('aria-expanded') === 'true';
+    const previous = results.querySelector('[data-action="details"][aria-expanded="true"]');
+    if (previous) setDisclosure(previous, document.getElementById(previous.getAttribute('aria-controls')), false);
+    expandedId = wasOpen ? null : control.dataset.id;
+    if (wasOpen) return;
+    const panel = document.getElementById(control.getAttribute('aria-controls'));
+    setDisclosure(control, panel, true);
+    // Reveal the start of the detail without stealing focus or scrolling a
+    // focused button out of view, even if a long address spans many lines.
+    const available = Math.max(0, control.getBoundingClientRect().top - 8);
+    const needed = panel.getBoundingClientRect().top + Math.min(panel.offsetHeight, 64) + 8 - innerHeight;
+    if (needed > 0 && available > 0) window.scrollBy(0, Math.min(available, needed));
   }
   function section(name, list) {
     const group = document.createElement('section');
@@ -209,6 +282,7 @@
   function replaceItems(next) {
     const json = JSON.stringify(next);
     if (signature === json) return false;
+    if (expandedId && !next.some(item => item.id === expandedId)) expandedId = null;
     items = next;
     signature = json;
     return true;
@@ -251,6 +325,7 @@
     const control = e.target.closest('button[data-id]');
     if (!control || pending || !items) return;
     const { action, id } = control.dataset;
+    if (action === 'details') return toggleDetails(control);
     const item = items.find(entry => entry.id === id);
     if (!item) return;
     pending = true;
