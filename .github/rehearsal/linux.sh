@@ -163,7 +163,7 @@ echo 'Clean install: actual Linux branded Setup launched build A.'
 rehearse_failed_handoff() {
   local pid next endpoint="" runtime_parent
   APPIMAGE_EXTRACT_AND_RUN=1 DEXERION_INSTALLED_APPIMAGE="$image" \
-    "$image" --inspect=127.0.0.1:0 --user-data-dir="$profile" >"$root/relaunch-browser.log" 2>&1 &
+    "$image" --inspect=127.0.0.1:0 --user-data-dir="$profile" >"$root/relaunch-extract.log" 2>"$root/relaunch-browser.log" &
   runtime_parent=$!
   wait_browser
   pid=$(browser_pid)
