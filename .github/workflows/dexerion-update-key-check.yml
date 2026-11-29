@@ -1,0 +1,36 @@
+name: Verify Dexerion update signing key
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'DarrelX4739/Dexerion_Source' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: dexerion-stable-updates
+    steps:
+      - name: Sign and verify a disposable challenge without uploading anything
+        shell: bash
+        env:
+          DEX_UPDATE_PRIVATE_KEY: ${{ secrets.DEX_UPDATE_SIGNING_KEY }}
+          DEX_EXPECTED_PUBLIC_KEY: |
+            -----BEGIN PUBLIC KEY-----
+            MCowBQYDK2VwAyEAU67eEuphVhg+FWSvyiJdQhaR/NuuwQG6h+wTTzs1HQ8=
+            -----END PUBLIC KEY-----
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const { createPrivateKey, createPublicKey, randomBytes, sign, verify } = require('node:crypto');
+          try {
+            if (!process.env.DEX_UPDATE_PRIVATE_KEY) throw new Error();
+            const privateKey = createPrivateKey(process.env.DEX_UPDATE_PRIVATE_KEY);
+            const publicKey = createPublicKey(process.env.DEX_EXPECTED_PUBLIC_KEY);
+            if (privateKey.asymmetricKeyType !== 'ed25519' || publicKey.asymmetricKeyType !== 'ed25519') throw new Error();
+            const message = Buffer.concat([Buffer.from('Dexerion signing-key check only: '), randomBytes(32)]);
+            if (!verify(null, message, publicKey, sign(null, message, privateKey))) throw new Error();
+            console.log('The protected Ed25519 secret matches the expected public key.');
+          } catch {
+            console.error('The protected secret is missing, invalid or does not match the expected Ed25519 public key.');
+            process.exitCode = 1;
+          }
+          JS
