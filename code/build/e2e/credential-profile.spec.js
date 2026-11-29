@@ -4,7 +4,7 @@ const { test, expect } = require('@playwright/test');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { launchDexerion } = require('./app');
+const { launchDexerion, keyringArgs } = require('./app');
 
 const USER = 'fixture@example.test';
 const SECRET = 'dexerion-fixture-N0t-A-Real-Password';
@@ -31,9 +31,9 @@ async function serve(handler) {
 }
 
 test('explicit permission protects saved passwords, with origin, profile and private-window isolation', async () => {
-  const opts = process.platform === 'linux' ? { args: ['--password-store=' +
-    (process.env.DEX_E2E_REQUIRE_OS_VAULT ? 'gnome-libsecret' : 'basic')] } : {};
-  const secure = process.platform !== 'linux' || Boolean(process.env.DEX_E2E_REQUIRE_OS_VAULT);
+  const linux = process.platform === 'linux';
+  const secure = !linux || keyringArgs().includes('--password-store=gnome-libsecret');
+  const opts = { checkWeakKeyring: linux && !secure };
   let other;
   const stagePosts = [];
   const endpoint = await serve((req, res) => {
@@ -71,6 +71,12 @@ test('explicit permission protects saved passwords, with origin, profile and pri
     run = await launchDexerion(opts);
     const { origin } = endpoint;
     const { app, win, profile } = run;
+    const vault = await app.evaluate(({ safeStorage }) => ({
+      available: safeStorage.isEncryptionAvailable(),
+      backend: process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : null,
+    }));
+    if (secure) expect(vault.available).toBe(true);
+    if (linux) expect(vault.backend).toBe(secure ? 'gnome_libsecret' : 'basic_text');
     const invoke = (w, channel, ...args) => w.evaluate(([name, params]) => window.dexerion.invoke(name, ...params), [channel, args]);
     const navigate = async (w, url) => {
       await expect.poll(async () => Boolean((await invoke(w, 'dex:get-state')).active)).toBe(true);
@@ -117,7 +123,14 @@ test('explicit permission protects saved passwords, with origin, profile and pri
     }, [url, operation, data, privateWindow]);
     const keys = (url) => active(url, 'submit', { fields: [['#user', USER], ['#pass', SECRET]] });
     const fields = (url) => active(url, 'eval', '[document.querySelector("#user")?.value ?? null, document.querySelector("#pass")?.value ?? null]');
-    const saved = () => JSON.parse(fs.readFileSync(path.join(profile, 'Accounts', 'default', 'logins.json'), 'utf8'));
+    const loginFile = path.join(profile, 'Accounts', 'default', 'logins.json');
+    const saved = () => {
+      // The separated vault no longer creates an empty file on ordinary
+      // profile saves. ENOENT is empty, not success: after approval the
+      // assertion still requires a real on-disk entry.
+      try { return JSON.parse(fs.readFileSync(loginFile, 'utf8')); }
+      catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+    };
     const bar = win.locator('#loginbar');
     const loginUrl = origin + '/login';
     await navigate(win, loginUrl);

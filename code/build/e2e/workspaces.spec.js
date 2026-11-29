@@ -95,7 +95,7 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
     const search = run.win.getByRole('dialog', { name: 'Search open tabs' });
     await expect(search).toBeVisible();
     await search.locator('#command-query').fill('Main fixture');
-    await expect(search.getByRole('button', { name: /Main fixture.*Main/ })).toBeVisible();
+    await expect(search.getByRole('option', { name: /Main fixture.*Main/ })).toBeVisible();
     await search.locator('#command-query').press('Enter');
     await expect.poll(active).toBe(base + '/main');
     await expect(row(work)).toHaveCount(0);

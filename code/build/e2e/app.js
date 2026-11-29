@@ -12,6 +12,15 @@ const { _electron: electron } = require('@playwright/test');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Hosted Linux verification opts into its disposable real Secret Service.
+// The explicit weak policy is only for tests verifying failure-closed behavior.
+function keyringArgs({ checkWeakKeyring = false } = {}) {
+  if (process.platform !== 'linux') return [];
+  if (checkWeakKeyring) return ['--password-store=basic'];
+  return process.env.DEX_TEST_OS_KEYRING === '1' || process.env.DEX_E2E_REQUIRE_OS_VAULT === '1'
+    ? ['--password-store=gnome-libsecret'] : [];
+}
+
 async function launchOnce(options) {
   const buildDir = path.join(__dirname, '..');
   const packaged = process.env.DEX_E2E_PACKAGED_EXECUTABLE;
@@ -36,13 +45,14 @@ async function launchOnce(options) {
     // minute (measured app-side cold start is 12-15 s; the rest is contention).
     app = await electron.launch({
       executablePath: packaged || require('electron'),
+      chromiumSandbox: options.chromiumSandbox === true,
       cwd: buildDir,
       // Throwaway-profile E2E only. Compositor timing inside a sandboxed
       // iframe was flaky with a real GPU, so the default harness forces
       // software compositing. Power benchmarks pass gpu:'adaptive' to launch
       // the shipped Adaptive GPU policy instead; it is not a user setting.
       args: [...(packaged ? [] : ['.']), '--user-data-dir=' + profile,
-        ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']), ...(options.args || [])],
+        ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']), ...keyringArgs(options), ...(options.args || [])],
       env,
       timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
     });
@@ -80,4 +90,4 @@ async function launchDexerion(options = {}) {
   throw lastError;
 }
 
-module.exports = { launchDexerion };
+module.exports = { launchDexerion, keyringArgs };

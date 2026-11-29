@@ -20,7 +20,13 @@ const groups = [
 ];
 const repoSuites = [
   'updates/verify-draft.test.cjs', 'updates/stable-predecessor.test.cjs', 'updates/windows-release-trust.test.cjs',
-  'updates/windows-download-alias.test.cjs', 'packaging/linux-installer/install.test.cjs', 'packaging/linux-launcher.test.cjs',
+  'updates/windows-download-alias.test.cjs',
+  // These fixtures call Linux shell scripts, use Unix file modes and require
+  // process.getuid(). They are still exercised in the Linux integration and
+  // updater jobs; Windows should never try to emulate them.
+  ...(process.platform === 'linux' ? [
+    'packaging/linux-installer/install.test.cjs', 'packaging/linux-launcher.test.cjs',
+  ] : []),
 ].map(name => '../../.github/' + name);
 for (const args of [
   ['scripts/verify-all.js'],
