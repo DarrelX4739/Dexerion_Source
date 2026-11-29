@@ -76,7 +76,7 @@ async function start(browser, { width = 1200, height = 760, theme = 'dark', forc
 }
 
 async function count(page, n) {
-  await page.waitForFunction(n => document.querySelectorAll('#list > li').length === n, n);
+  await page.waitForFunction(n => document.querySelectorAll('#list [data-entry-id]').length === n, n);
 }
 async function shot(page, name) {
   if (!process.env.DEX_RECENTLY_CLOSED_SHOTS) return;
@@ -103,12 +103,17 @@ async function run() {
   try {
     await check({}, async page => {
       await count(page,4);
-      assert.deepEqual(await page.locator('#list > li').evaluateAll(nodes=>nodes.map(n=>n.dataset.entryId)),
+      assert.deepEqual(await page.locator('#list [data-entry-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.entryId)),
         records.map(r=>r.id));
       assert.match(await page.locator('[data-entry-id="latest"] time').getAttribute('datetime'), /^2026-11-29T16:35:12/);
       assert.match(await page.locator('[data-entry-id="old"] time').textContent(), /date unavailable/i);
       assert.match(await action(page,'duplicate-a','restore').getAttribute('aria-label'), /Entry 1 of 2/);
       assert.match(await action(page,'duplicate-b','restore').getAttribute('aria-label'), /Entry 2 of 2/);
+      assert.deepEqual(await page.locator('.recent-group').evaluateAll(groups=>groups.map(group=>
+        [...group.querySelectorAll('[data-entry-id]')].map(row=>row.dataset.entryId))),
+        [['latest'],['duplicate-a','duplicate-b'],['old']]);
+      assert.equal(await page.getByRole('heading',{name:'Date not recorded',exact:true}).isVisible(),true);
+      assert.match(await page.locator('#legacy-hint').textContent(),/Ctrl.*Shift.*T.*last closed tab/);
       await shot(page, 'v09-closed-tabs-dark');
       // Native button key activation targets an exact nonlatest duplicate.
       await action(page,'duplicate-b','restore').focus();
@@ -126,7 +131,7 @@ async function run() {
       await page.getByText('1 of 3 closed tabs',{exact:true}).waitFor();
       await q.dispatchEvent('keydown',{key:'Escape',isComposing:true,keyCode:229,bubbles:true});
       assert.equal(await q.inputValue(),'notes ARCHIVE.example');
-      assert.deepEqual(await page.locator('#list > li').evaluateAll(nodes=>nodes.map(n=>n.dataset.entryId)),['old']);
+      assert.deepEqual(await page.locator('#list [data-entry-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.entryId)),['old']);
       await action(page,'old','remove').focus();
       await page.keyboard.press('Space');
       await page.getByText('No matching closed tabs').waitFor();
@@ -150,6 +155,8 @@ async function run() {
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.getByRole('searchbox').fill('coast');
       await count(page,2);
+      assert.equal(await page.getByRole('button',{name:'Reopen latest web tab'}).count(),0);
+      assert.equal(await page.locator('#legacy-hint').isHidden(),true);
       const clear=page.getByRole('button',{name:'Clear closed-tab search'});
       assert(await clear.evaluate(el=>{const r=el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}));
@@ -187,6 +194,21 @@ async function run() {
       await action(page,'latest','restore').focus();
       assert.equal(await action(page,'latest','restore').evaluate(node=>getComputedStyle(node).outlineWidth),'2px');
       await shot(page,'v10-keyboard-forced-colors');
+    });
+    await check({width:480,rows:records},async page=>{
+      await count(page,4);
+      const latest=page.getByRole('button',{name:'Reopen latest web tab'});
+      await latest.press('Enter');
+      await count(page,3);
+      assert.deepEqual((await calls(page)).at(-1),['dex:recently-closed-restore','latest']);
+      await page.evaluate(()=>{window.closedRows=window.closedRows.filter(row=>row.id!=='duplicate-a');});
+      await latest.press('Enter');
+      await page.getByText('That closed tab is no longer available.').waitFor();
+      await count(page,2);
+      assert.equal(await action(page,'duplicate-b','restore').count(),1);
+      assert.deepEqual((await calls(page)).slice(-2),[
+        ['dex:recently-closed-restore','duplicate-a'],['dex:recently-closed-list']]);
+      await shot(page,'v09-quick-restore');
     });
     await check({ width: 420, rows:[], fail:true }, async page=>{
       await page.getByText('The closed-tab list is unavailable.',{exact:false}).waitFor();
