@@ -41,7 +41,7 @@ test('Library keeps the actual queue, named session and task reference after shu
   const url = 'http://127.0.0.1:'+server.address().port+'/fixture';
   let launched, tempProfile;
   try {
-    launched = await launchDexerion({chromiumSandbox:true,attempts:1});
+    launched = await launchDexerion({chromiumSandbox:true,attempts:1,matchShell:true});
     tempProfile = launched.profile;
     const before = await libraryShell(launched);
     const tabId = await before.shell('dex:new-tab',url,false);

@@ -20,6 +20,30 @@ function keyringArgs() {
     ? ['--password-store=gnome-libsecret'] : [];
 }
 
+// Electron can expose the first visual tab or a welcome view before the
+// shell's Page has finished navigating. Find the actual app chrome; waiting
+// on whichever Page arrived first can never succeed in that case.
+async function waitForShell(app, timeout) {
+  const until = Date.now() + timeout;
+  while (Date.now() < until) {
+    const win = app.windows().find(page => {
+      try {
+        const u = new URL(page.url());
+        return u.protocol === 'file:' && u.pathname.endsWith('/renderer/shell.html');
+      } catch { return false; }
+    });
+    if (win) {
+      await win.waitForLoadState('domcontentloaded', {timeout: Math.max(1,until-Date.now())});
+      return win;
+    }
+    await sleep(50);
+  }
+  throw new Error('Dexerion shell did not load; pages: '+app.windows().map(page=>{
+    try { const u=new URL(page.url()); return u.protocol==='file:'?path.basename(u.pathname):u.protocol; }
+    catch { return 'unavailable'; }
+  }).join(', '));
+}
+
 async function launchOnce(options, existingProfile) {
   const buildDir = path.join(__dirname, '..');
   const profile = existingProfile || fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-'));
@@ -56,8 +80,10 @@ async function launchOnce(options, existingProfile) {
       env,
       timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
     });
-    const win = await app.firstWindow({ timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000 });
-    await win.waitForLoadState('domcontentloaded');
+    const win = options.matchShell === true
+      ? await waitForShell(app,Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000)
+      : await app.firstWindow({ timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000 });
+    if (!options.matchShell) await win.waitForLoadState('domcontentloaded');
     let restarted = false;
     return { app, win, profile, restart: async () => {
       // The only reusable path is the fixture created by this launcher.
@@ -105,4 +131,4 @@ function launchDexerion(options = {}) {
   return launchDexerionWithProfile(options);
 }
 
-module.exports = { launchDexerion, keyringArgs };
+module.exports = { launchDexerion, keyringArgs, waitForShell };

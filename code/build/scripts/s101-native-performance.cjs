@@ -4,6 +4,7 @@
 // One pinned Electron binary, two exact source trees, untouched disposable
 // profiles and a local workload. Report raw pairs as well as medians.
 const { _electron } = require('@playwright/test');
+const {waitForShell} = require('../e2e/app');
 const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs/promises');
@@ -60,8 +61,7 @@ async function observe(label,root,base,tabCount) {
       env:{...process.env, DEX_AI_TEST:'1', NODE_PATH:modules},
       timeout:55000,
     });
-    const win=await app.firstWindow({timeout:55000});
-    await win.waitForURL(u=>u.protocol==='file:'&&u.pathname.endsWith('/shell.html'));
+    const win=await waitForShell(app,55000);
     await win.locator('.tab.active').waitFor({timeout:12000});
     const shellReadyMs=performance.now()-since;
     const call=(channel,...args)=>win.evaluate(({channel,args})=>
