@@ -91,3 +91,24 @@ This is a narrow synthetic desktop workload. The working-set sum can double-coun
 The independent cloud review of `3801bfbe08c17642028aa8c31dbdffbed7c4fa26` found a real legacy-parity blocker: normalizing a closed-tab record with a valid URL longer than 8,192 characters dropped the most recent entry. Ctrl+Shift+T could then open an older tab instead; listing Recently Closed could persist the loss. S1 preserved the exact URL. This invalidated the earlier candidate as a final handoff, even though the shorter URL in its native test passed.
 
 The correction removes that arbitrary limit from the existing closed-stack URL validation, while retaining its original malformed and non-navigable scheme checks and 25-record bound. The exact URL is preserved for migrated and new closures, selection, and reopening; the narrow Library UI still clamps the visible address to two lines and searches its full text. The added regression failed against the review candidate and passed once corrected. A distinct hosted fixture uses a real BrowserWindow with two loopback pages: read the Library list, reopen the exact longer latest URL through the real app-menu accelerator, and check that the older stack entry stayed available. The branch-only checkpoint opts into new unsigned packaging and matched performance for this changed product code. The previous performance and installer receipts remain historical, not current-source evidence.
+
+### Corrected exact product gates
+
+All three hosted gates passed on Windows 2025 and Ubuntu 22.04 at exact branch commit `837cff6bade9002591b48324a41717f176e74239`, source tree `97c964c07b34031db65fe50383111c0dc99ff868`, product subtree `854aef91815696c96f0767b6abb164c03f2d60bf`.
+
+- [Native desktop validation](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46233913523): 15/15 Windows, Ubuntu 14/14 plus the isolated real-keyring 1/1. The actual new long-URL reopening case passed on both OSes along with exact S1 profile migration. Model regression 8/8, archived renderer layouts and existing visual checks passed.
+- [Unsigned installer rehearsal](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46233913525): both exact package receipts matched the candidate source and tooling commit. Both real installed apps booted with a sandboxed local tab and restarted in the original isolated profile. Evidence archive SHA-256 values matched the published receipts. No installer was uploaded or published.
+- [Matched performance observation](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46233913661): all six matched pairs per OS had stable process sets. Each uses one warm-up per variant, eight static loopback tabs and 24 switch timings per measured sample. Figures below are medians and relate to this specific workload; no GPU, network, energy or user-device claim.
+
+| Runner | Measure | Pinned S1 | Corrected S1.0.1 | Change |
+|---|---|---:|---:|---:|
+| Windows 2025 | Shell ready | 441.0 ms | 438.7 ms | −0.5% |
+| Windows 2025 | Summed idle working set | 599,522 KiB | 587,644 KiB | −2.0% |
+| Windows 2025 | Tab switch | 9.46 ms | 9.30 ms | −1.7% |
+| Ubuntu 22.04 | Shell ready | 514.9 ms | 513.3 ms | −0.3% |
+| Ubuntu 22.04 | Summed idle working set | 761,250 KiB | 758,644 KiB | −0.3% |
+| Ubuntu 22.04 | Tab switch | 10.75 ms | 10.52 ms | −2.1% |
+
+Idle CPU was too near the clock's resolution on this simple workload to generalize. Results differed between runner sessions, including the earlier result where Ubuntu was slightly slower. Do not claim a general speedup. No release tags, signing credentials or change to the stable update feed were used for this rehearsal.
+
+**Independent Codex Cloud recheck:** the same read-only reviewer matched the corrected whole and product trees, independently replayed the old failure versus the corrected legacy undo behavior, reran all eight Recently Closed model tests, and inspected the exact hosted logs. It closed the P2 blocker with high confidence and recommended the branch for development review. The actual model metadata was not exposed. This documentation-only update is not a product code modification or authorization to sign or release.
