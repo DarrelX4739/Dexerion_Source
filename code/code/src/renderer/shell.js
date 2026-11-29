@@ -1214,6 +1214,12 @@ function paintTabFinder(reset = false) {
   if (fingerprint === finderFingerprint && !reset) return;
   finderFingerprint = fingerprint;
   const keep = !reset && finderRows[finderIndex]?.id;
+  const oldTop = reset ? 0 : finderResults.scrollTop;
+  const previous = !reset && finderOptions[finderIndex];
+  const listBounds = previous && finderResults.getBoundingClientRect();
+  const previousBounds = previous && previous.getBoundingClientRect();
+  const wasVisible = previousBounds && previousBounds.top >= listBounds.top-1 &&
+    previousBounds.bottom <= listBounds.bottom+1;
   const asCommands = finderMode === 'commands';
   const commands = asCommands && DexTabFinder.findCommands(finderInput.value);
   const { matches, count } = asCommands ? { matches:commands, count:commands.length }
@@ -1235,6 +1241,8 @@ function paintTabFinder(reset = false) {
     el.dataset.index = String(i);
     el.setAttribute('role', 'option');
     el.setAttribute('aria-selected', 'false');
+    el.setAttribute('aria-posinset', String(i+1));
+    el.setAttribute('aria-setsize', String(count));
     const title = document.createElement('b'); title.textContent = tab.title; title.title = tab.title;
     const meta = document.createElement('small'); meta.textContent = [tab.host, tab.group].filter(Boolean).join(' · ');
     el.append(title);
@@ -1248,15 +1256,20 @@ function paintTabFinder(reset = false) {
       }
       if (!browseCommands) el.classList.add('filtered-command');
     }
-    if (tab.active) {
-      const marker = document.createElement('span'); marker.className = 'tab-finder-current'; marker.textContent = 'Current tab'; el.append(marker);
+    if (tab.active || (!asCommands && tab.sleeping)) {
+      const marker = document.createElement('span');
+      marker.className = 'tab-finder-current';
+      marker.textContent = tab.active ? 'Current tab' : 'Sleeping';
+      if(!tab.active)marker.title='Searching does not wake this tab';
+      el.append(marker);
     }
     results.append(el); finderOptions.push(el);
   });
   finderResults.replaceChildren(results);
   finderIndex = -1;
-  if (reset) finderResults.scrollTop = 0;
-  selectFinderRow(count ? Math.max(0, matches.findIndex(t => t.id === keep)) : -1);
+  finderResults.scrollTop=oldTop;
+  const retained=matches.findIndex(t=>t.id===keep);
+  selectFinderRow(count ? Math.max(0,retained) : -1,Boolean(wasVisible&&retained>=0));
   finderStatus.textContent = asCommands
     ? (!count ? 'No matching commands' : count + (count === 1 ? ' command' : ' commands') + ' · ↑ ↓ to select · Enter to run')
     : !count ? 'No matching tabs'
@@ -1317,6 +1330,12 @@ finderInput.addEventListener('keydown', (e) => {
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && finderRows.length) {
     e.preventDefault();
     selectFinderRow((finderIndex + finderRows.length + (e.key === 'ArrowDown' ? 1 : -1)) % finderRows.length, true);
+  }
+  if ((e.key==='PageDown'||e.key==='PageUp')&&finderRows.length) {
+    e.preventDefault();
+    const optionHeight=finderOptions[finderIndex]?.offsetHeight||40;
+    const step=Math.max(1,Math.floor(finderResults.clientHeight/optionHeight)-1);
+    selectFinderRow(Math.min(finderRows.length-1,Math.max(0,finderIndex+(e.key==='PageDown'?step:-step))),true);
   }
 });
 finderResults.addEventListener('pointerdown', (e) => {

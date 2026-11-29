@@ -22,7 +22,7 @@
       const score = !query ? Number(tab.id === active)
         : t === query ? 6 : h === query ? 5 : t.startsWith(query) ? 4
           : h.startsWith(query) ? 3 : t.includes(query) ? 2 : g.includes(query) ? 1 : 0;
-      matches.push({ id: tab.id, title, host, group, active: tab.id === active, score });
+      matches.push({ id: tab.id, title, host, group, active: tab.id === active, sleeping: tab.sleeping === true, score });
     }
     // Stable sort preserves tab order for equal relevance, including duplicate titles.
     matches.sort((a,b)=>b.score-a.score);

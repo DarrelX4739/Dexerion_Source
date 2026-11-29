@@ -257,7 +257,7 @@ async function mouse(rec,x,y,type='mouseMove',button='none'){
  await rec.wc.debugger.sendCommand('Input.dispatchMouseEvent',{type:type==='mouseMove'?'mouseMoved':type,x,y,button,clickCount:button==='none'?0:1});
 }
 async function key(rec,key,modifiers=0){
- const codeMap={Enter:13,Tab:9,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,ArrowUp:38,ArrowDown:40,End:35,Home:36,l:76,k:75,p:80};
+ const codeMap={Enter:13,Tab:9,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,ArrowUp:38,ArrowDown:40,PageUp:33,PageDown:34,End:35,Home:36,l:76,k:75,p:80};
  const n=codeMap[key];
  await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:['l','k','p'].includes(key)?'Key'+key.toUpperCase():key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
  await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key,windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
@@ -716,6 +716,34 @@ async function s101Chrome(){
  await until(rec,'#tab-finder[open]');
  assert.equal(await js(rec,"document.activeElement.id"),'tab-finder-query');
  assert.equal(await js(rec,"document.querySelectorAll('#tab-finder-results [role=option]').length"),80);
+ assert.deepEqual(await js(rec,`[document.querySelector('#tab-finder-match-0').getAttribute('aria-setsize'),
+   document.querySelector('#tab-finder-match-79').getAttribute('aria-posinset')]`),['96','80']);
+ assert.equal(await js(rec,`Array.from(document.querySelectorAll('#tab-finder-results [role=option]'))
+   .filter(e=>e.textContent.includes('Sleeping')).length`),2);
+ await capture(rec,"s101-finder-initial-with-sleeping");
+ await key(rec,'PageDown');
+ await key(rec,'PageDown');
+ const scrollProbe=`[document.querySelector('#tab-finder-results').scrollTop,
+   document.querySelector('#tab-finder-query').getAttribute('aria-activedescendant')]`;
+ const scrolled=await js(rec,scrollProbe);
+ assert(scrolled[0]>0);
+ assert.notEqual(scrolled[1],'tab-finder-match-0');
+ assert.equal(await js(rec,"document.activeElement.id"),'tab-finder-query');
+ rec.state.tabs[0].title='Refreshed field notebook';
+ publish(rec);
+ await waitFor(()=>js(rec,"document.querySelector('#tab-finder-results').textContent.includes('Refreshed field notebook')"),
+   'live finder did not paint an updated tab title');
+ const afterRefresh=await js(rec,scrollProbe);
+ assert.equal(afterRefresh[1],scrolled[1]);
+ assert(Math.abs(afterRefresh[0]-scrolled[0])<=2);
+ await key(rec,'PageUp');
+ await key(rec,'PageUp');
+ assert.equal(await js(rec,`document.querySelector('#tab-finder-results [aria-selected=true]').dataset.index`),'0');
+ await js(rec,`(() => {const input=document.querySelector('#tab-finder-query');input.value='Coastline atlas';
+   input.dispatchEvent(new Event('input'));return true})()`);
+ assert.match(await js(rec,"document.querySelector('#tab-finder-results').textContent"),/Coastline atlas.*Sleeping/);
+ assert(!calls.some(c=>c.name==='dex:activate-tab'&&c.args[0]==='t11'));
+ await capture(rec,'s101-finder-sleeping-search');
  await js(rec,`(() => {const input=document.querySelector('#tab-finder-query');input.value='comparative Supplement 68';input.dispatchEvent(new Event('input'));return true})()`);
  assert.match(await js(rec,"document.querySelector('#tab-finder-results').textContent"),/Supplement 68/);
  assert.equal(await js(rec,"document.querySelectorAll('#tab-finder-results [role=option]').length"),1);

@@ -25,6 +25,9 @@ test('count is uncapped while rendered matches are capped, and no query wakes a 
   assert.equal(result.count, 2);
   assert.equal(result.matches.length, 1);
   assert.equal(tabs[1].sleeping, true);
+  const sleeping = findTabs(Object.freeze(tabs),groups,'c','wiki');
+  assert.equal(sleeping.matches[0].id,'b');
+  assert.equal(sleeping.matches[0].sleeping,true);
   assert.deepEqual(findTabs(tabs, groups, 'c', 'no such page'), {matches:[], count:0});
 });
 const {findCommands} = require('../../code/src/renderer/tab-finder');
