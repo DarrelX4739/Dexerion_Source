@@ -44,9 +44,12 @@ jobs:
             code/build/package-lock.json
             .s1-profile-baseline/code/build/package-lock.json
       - run: npm ci --no-fund --no-audit
-      - name: Install the distinct baseline lockfile
+      - name: Install the distinct baseline lockfile and materialize Electron
         working-directory: .s1-profile-baseline/code/build
-        run: npm ci --no-fund --no-audit
+        shell: bash
+        run: |
+          npm ci --no-fund --no-audit
+          node -p "require('electron')"
       - name: Verify the exact integration source
         shell: bash
         run: |
@@ -61,7 +64,10 @@ jobs:
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
           helper="$DEX_S1_PROFILE_BASELINE/code/build/node_modules/electron/dist/chrome-sandbox"
-          test -f "$helper" && test ! -L "$helper"
+          if [[ ! -f "$helper" || -L "$helper" ]]; then
+            echo "Expected a regular baseline Chromium sandbox helper." >&2
+            exit 1
+          fi
           sudo chown root:root "$helper"
           sudo chmod 4755 "$helper"
       - name: Verify native shell, documents and Dexi on Linux
