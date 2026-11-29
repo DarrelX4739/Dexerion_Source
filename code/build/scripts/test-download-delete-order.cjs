@@ -7,7 +7,7 @@ const path=require('node:path');
 const vm=require('node:vm');
 const {test}=require('node:test');
 const source=fs.readFileSync(path.join(__dirname,'../../code/src/main/browser.js'),'utf8');
-const begin=source.indexOf('  async function removeDownload(id, trashFile)');
+const begin=source.indexOf('  function downloadPathKey(value)');
 const end=source.indexOf('  function resolveDownloadDir()',begin);
 assert(begin>=0&&end>begin,'download deletion transaction present');
 
@@ -20,7 +20,7 @@ function fixture() {
   const pendingDownloadDeletes=new Set(['a']);
   const trash=[];
   const remove=vm.runInNewContext(source.slice(begin,end)+'\nremoveDownload;',{
-    S,downloadItems,pendingDownloadDeletes,fs:{existsSync:()=>true},
+    S,downloadItems,pendingDownloadDeletes,path:path.posix,process:{platform:'linux'},fs:{existsSync:()=>true},
     shell:{trashItem(file){trash.push(file); return awaiting;}}, profile:{saveSoon(){saves++;}},
     notifyDownloads(){notifications++;},
   });
@@ -48,4 +48,33 @@ test('a rejected OS trash leaves every transfer record and reports the selected 
   assert.deepEqual(f.S.downloads.map(x=>x.id),['c','a','b']);
   assert.equal(f.S.downloads[1].error,'Locked file fixture');
   assert.equal(f.S.downloads[2].error,undefined);
+});
+
+test('legacy shared destination is not trashed, cancelled or removed',async()=>{
+  const f=fixture();
+  f.S.downloads.unshift({id:'newer',path:'/test/download/work/../a.txt',state:'completed'});
+  const result=await f.remove('a',true);
+  assert.equal(result.reason,'shared-path');
+  assert.equal(result.ok,false);
+  assert.deepEqual(f.trash,[]);
+  assert.deepEqual(f.S.downloads.map(row=>row.id),['newer','a','b']);
+});
+
+function allocate(platform,paths,existing=[]) {
+  const from=source.indexOf('  function uniqueSavePath(dir, fileName)');
+  const until=source.indexOf('  function setupDownloadHandling',from);
+  const stablePath=platform==='win32'?path.win32:path.posix;
+  const dir=platform==='win32'?'C:/Downloads':'/test/download';
+  const helper=vm.runInNewContext(source.slice(begin,source.indexOf('  function sharedDownloadPath',begin))+source.slice(from,until)+'\nuniqueSavePath;', {
+    path:stablePath,process:{platform},S:{downloads:paths.map(path=>({path,active:false}))},fs:{existsSync:p=>existing.includes(p)},
+  });
+  return helper(dir,'report.txt');
+}
+test('retries reserve terminal record destinations, including Windows case equivalence',()=>{
+  assert.equal(allocate('linux',['/test/download/report.txt']),'/test/download/report (1).txt');
+  assert.equal(allocate('win32',['C:/Downloads/REPORT.TXT']),path.win32.join('C:/Downloads','report (1).txt'));
+});
+test('bounded name exhaustion never hands an occupied path to Electron',()=>{
+  const taken=Array.from({length:1001},(_,i)=>'/test/download/report'+(i?' ('+i+')':'')+'.txt');
+  assert.equal(allocate('linux',taken),null);
 });

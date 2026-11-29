@@ -3029,11 +3029,30 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try { st.win.focus(); } catch {}
   }
 
+  function downloadPathKey(value) {
+    if (typeof value !== 'string' || !value || !path.isAbsolute(value)) return null;
+    const normal = path.normalize(value);
+    return process.platform === 'win32' ? normal.toLowerCase() : normal;
+  }
+
+  function sharedDownloadPath(rec) {
+    const key = downloadPathKey(rec.path);
+    return Boolean(key && S.downloads.some(other =>
+      other && other.id !== rec.id && downloadPathKey(other.path) === key
+    ));
+  }
+
   async function removeDownload(id, trashFile) {
     const index = S.downloads.findIndex(download => download.id === id);
     if (index < 0) return true;
     const rec = S.downloads[index];
     if (trashFile && rec.path && fs.existsSync(rec.path)) {
+      // Older records could share a retry destination. Never guess which
+      // record owns the bytes. Keep both records and the file untouched.
+      if (sharedDownloadPath(rec)) {
+        pendingDownloadDeletes.delete(id);
+        return { ok: false, reason: 'shared-path' };
+      }
       try { await shell.trashItem(rec.path); }
       catch (error) {
         rec.error = error.message || 'Could not delete the file';
@@ -3080,12 +3099,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     base = base.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').slice(0, 180) || 'download';
     const ext = path.extname(base);
     const stem = path.basename(base, ext) || 'download';
-    const taken = new Set(
-      S.downloads.filter(d => d && d.active && d.path).map(d => d.path)
-    );
+    // Reserve every tracked destination, even for a terminal retry record:
+    // a later transfer must not reuse a path an older record can delete.
+    const taken = new Set(S.downloads.map(d => downloadPathKey(d?.path)).filter(Boolean));
     let candidate = path.join(dir, base);
     let n = 0;
-    while ((fs.existsSync(candidate) || taken.has(candidate)) && n < 1000) {
+    while (fs.existsSync(candidate) || taken.has(downloadPathKey(candidate))) {
+      if (n >= 1000) return null;
       n += 1;
       candidate = path.join(dir, `${stem} (${n})${ext}`);
     }
@@ -3097,6 +3117,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     s.on('will-download', (e, item, initiatingWebContents) => {
       const dir = resolveDownloadDir();
       const savePath = uniqueSavePath(dir, item.getFilename());
+      if (!savePath) {
+        e.preventDefault();
+        const rec = {
+          id: 'd' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+          fileName: path.basename(String(item.getFilename() || 'download')),
+          url: item.getURL(), state: 'interrupted', active: false, at: Date.now(),
+          error: 'No unused file name in this download folder. Choose a different folder before retrying.',
+        };
+        S.downloads.unshift(rec);
+        showDownloads(initiatingWebContents);
+        profile.saveSoon();
+        notifyDownloads();
+        return;
+      }
       const fileName = path.basename(savePath);
       item.setSavePath(savePath);
       const rec = {
@@ -5441,6 +5475,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     needChrome(e);
     const rec = S.downloads.find(download => download.id === id);
     if (!rec) return true;
+    if (sharedDownloadPath(rec)) return { ok: false, reason: 'shared-path' };
     const item = downloadItems.get(id);
     if (item) {
       pendingDownloadDeletes.add(id);

@@ -208,6 +208,10 @@ async function runAction(entry,spec,button){
       if(!ok)return;
     }
     const ok=await window.dexerion.invoke(spec.channel,x.id);
+    if(ok?.reason==='shared-path'){
+      setText(actionStatus,'File kept: another download record uses the same destination.');
+      return;
+    }
     if(ok===false||ok?.ok===false){
       await load();
       throw new Error('This download action is no longer available.');
