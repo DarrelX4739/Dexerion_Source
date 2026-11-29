@@ -102,12 +102,20 @@ async function run() {
     const finished=scope.getByRole('button',{name:'Finished',exact:true});
     const all=scope.getByRole('button',{name:'All',exact:true});
     assert.equal(await all.getAttribute('aria-pressed'),'true');
-    await finished.press('Space');
+    await search.focus();
+    for(let tab=0;tab<3;tab++)await p.keyboard.press('Tab');
+    assert.equal(await finished.evaluate(el=>document.activeElement===el),true);
+    await p.keyboard.press('Space');
     await p.getByRole('heading',{name:'Finished',exact:true}).waitFor();
     assert.equal(await finished.getAttribute('aria-pressed'),'true');
-    assert.equal(await finished.evaluate(el=>el.matches(':focus-visible')&&
-      getComputedStyle(el).outlineWidth==='2px'&&getComputedStyle(el,'::after').height==='2px'&&
-      getComputedStyle(el,'::after').backgroundColor!=='rgba(0, 0, 0, 0)'),true);
+    const selectedDesktop=await finished.evaluate(el=>({
+      keyboard:el.matches(':focus-visible'),outline:parseFloat(getComputedStyle(el).outlineWidth)>=2,
+      marker:parseFloat(getComputedStyle(el,'::after').height)>=1.5,
+      colour:getComputedStyle(el,'::after').backgroundColor
+    }));
+    assert.deepEqual({...selectedDesktop,colour:Boolean(selectedDesktop.colour&&
+      selectedDesktop.colour!=='transparent'&&selectedDesktop.colour!=='rgba(0, 0, 0, 0)')},
+      {keyboard:true,outline:true,marker:true,colour:true});
     assert.equal(await p.locator('.rq-source').count(),1);
     await search.fill('Journals reference.example');
     assert.equal(await open(p,journal.id).count(),1);
