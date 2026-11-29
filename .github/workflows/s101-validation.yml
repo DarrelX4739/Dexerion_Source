@@ -29,9 +29,16 @@ jobs:
         working-directory: code/build
     env:
       E2E_LAUNCH_TIMEOUT_MS: '55000'
+      DEX_S101_BASELINE_PATH: ${{ github.workspace }}/.s101-baseline
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
+      - name: Checkout exact S1 read-only for the profile compatibility test
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 2f28f88dd7c63db868aae31d6512b13b4ec26f45
+          path: .s101-baseline
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -67,12 +74,12 @@ jobs:
               sleep 0.2
             done
             xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id # 0x"
-            npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
+            npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js e2e/s101-profile-compat.spec.js
             bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/s101-sidebar-context.spec.js
           '
       - name: Real Windows window, page view and keyboard focus
         if: runner.os == 'Windows'
-        run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/s101-sidebar-context.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
+        run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/s101-sidebar-context.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js e2e/s101-profile-compat.spec.js
       - name: Install locked Chromium for offline page fixtures
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: npx --no-install playwright install chromium
