@@ -156,6 +156,48 @@ verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
 echo 'Clean install: actual Linux branded Setup launched build A.'
+
+# Replay the native installer-spawn failure against the actual installed A.
+# The Node inspector is bound to an ephemeral loopback port only on this
+# disposable runner and is not used in ordinary or distributed launches.
+rehearse_failed_handoff() {
+  local pid next endpoint="" runtime_parent
+  APPIMAGE_EXTRACT_AND_RUN=1 DEXERION_INSTALLED_APPIMAGE="$image" \
+    "$image" --inspect=127.0.0.1:0 --user-data-dir="$profile" >"$root/relaunch-browser.log" 2>&1 &
+  runtime_parent=$!
+  wait_browser
+  pid=$(browser_pid)
+  for ((t=0;t<30;t++)); do
+    endpoint=$(sed -nE 's/^Debugger listening on (ws:\/\/127\.0\.0\.1:[0-9]+\/[a-f0-9-]+)$/\1/p' "$root/relaunch-browser.log" | head -1)
+    [[ -z "$endpoint" ]] || break
+    sleep 1
+  done
+  [[ -n "$endpoint" ]] || { cat "$root/relaunch-browser.log"; return 1; }
+  node "$dir/linux-relaunch.cjs" "$endpoint" "$image" "$profile" "$root/relaunch-receipt"
+  # Wait for a fresh window, not just the old window before quit.
+  next=""
+  for ((t=0;t<55;t++)); do
+    next=$(browser_pid || true)
+    if [[ -n "$next" && "$next" != "$pid" ]]; then break; fi
+    sleep 1
+  done
+  if [[ -z "$next" || "$next" == "$pid" ]]; then
+    cat "$root/relaunch-browser.log" "$root/relaunch-receipt"
+    return 1
+  fi
+  wait "$runtime_parent" || true # Some runtimes overlap extraction cleanup.
+  grep -Fxq "{\"pid\":$pid}" "$root/relaunch-receipt"
+  grep -Fxq '{"message":"The updater could not open."}' "$root/relaunch-receipt"
+  test "$(wc -l < "$root/relaunch-receipt")" -eq 2
+  cmp "$root/a/browser.AppImage" "$image"
+  inspect_launch
+  verify_update_ui a
+  node "$dir/profile-fixture.cjs" verify "$profile"
+  close_browser
+  echo 'Linux failed handoff: real launch rejection reopened the exact installed AppImage and same profile.'
+}
+rehearse_failed_handoff
+
 node "$dir/exercise-update.cjs" seal "$root/keys" \
   "$b" "$root/b/update-build-info.json" "$root/b/sealed.json" \
   "$c" "$root/c/update-build-info.json" "$root/c/sealed.json"

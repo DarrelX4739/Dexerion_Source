@@ -44,8 +44,9 @@ async function prepareCache(app) {
 
 function createUpdater({ app, dialog, profile, info, platform = process.platform + '-' + process.arch,
   openPrompt = require('./update-prompt').openUpdatePrompt, check = checkRelease, download = downloadInstaller, launch = nativeLaunch }) {
-  const installed = platform === 'win32-x64' || (platform === 'linux-x64' &&
-    path.isAbsolute(process.env.APPIMAGE || '') && path.basename(process.env.APPIMAGE || '') === 'Dexerion.AppImage');
+  const appImage = platform === 'linux-x64' && process.env.APPIMAGE || '';
+  const enrolledImage = path.isAbsolute(appImage) && path.basename(appImage) === 'Dexerion.AppImage';
+  const installed = platform === 'win32-x64' || enrolledImage;
   const stamped = app.isPackaged && installed ? readBuildInfo(info) : null;
   // The stamped release must identify the same version as the installed
   // package. Legacy stamps deliberately keep the original build-only check.
@@ -92,7 +93,13 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
           console.warn('[dexerion] could not show update recovery:', dialogError.message);
         }
         // The windows have already closed. Start the unchanged app again.
-        app.relaunch();
+        if (enrolledImage) {
+          // Electron's default argv points at dexerion-bin inside the
+          // AppImage's temporary mount/extraction, not the installed file.
+          app.relaunch({ execPath: appImage, args: process.argv.slice(1) });
+        } else {
+          app.relaunch();
+        }
       }
       // Electron clears its quitting flag only after the canceled will-quit
       // dispatch returns. A fast launch can resolve inside that dispatch.

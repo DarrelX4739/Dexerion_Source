@@ -175,7 +175,7 @@ async function controller(t, opts={}) {
   app.getPath=()=>dir;
   if (opts.appVersion !== undefined) app.getVersion=()=>opts.appVersion;
   app.quit=()=>{calls.push('quit');app.emit('before-quit');};
-  app.relaunch=()=>calls.push('relaunch');
+  app.relaunch=(...args)=>{calls.push('relaunch');opts.onRelaunch?.(...args);};
   const profile = {data:{settings:{autoUpdate:opts.enabled!==false}}};
   const win = { isDestroyed:()=>false };
   const dialog = {showMessageBox:async (_win, spec)=>{
@@ -184,7 +184,7 @@ async function controller(t, opts={}) {
     return {response: opts.response ?? 0};
   }};
   const promptController = new AbortController();
-  const updater = createUpdater({app,dialog,profile,info:opts.info || info,platform:'win32-x64',
+  const updater = createUpdater({app,dialog,profile,info:opts.info || info,platform:opts.platform || 'win32-x64',
     openPrompt: async()=>{calls.push('Update detected');return {consent:Promise.resolve((opts.response??0)===0),signal:promptController.signal,progress(){},close(){promptController.abort();},error(){calls.push('prompt error');}};},
     check: opts.check || (async()=>{calls.push('check'); return selectUpdate(fixture,local,'win32-x64');}),
     download: async (update, base)=>{calls.push('download'); if(opts.failDownload) throw Error('unavailable'); return downloadInstaller(update,base,async()=>new Response('exe'));},
@@ -307,5 +307,21 @@ test('an ordinary quit after a vetoed update quit does not launch the staged ins
   for(let i=0;i<50 && r.updater.status().busy;i++) await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(r.updater.status().busy,false);
   assert.ok(!r.calls.some(c=>c.startsWith('launch:')));
+  assert.deepEqual(await fs.readdir(path.join(r.dir,'updater-cache')),[]);
+});
+
+
+test('Linux recovery relaunches the outer installed AppImage with the original browser arguments', async t => {
+  const previous = process.env.APPIMAGE;
+  t.after(() => { if (previous === undefined) delete process.env.APPIMAGE; else process.env.APPIMAGE=previous; });
+  const image = path.join(await tmp(t), 'path with spaces', 'Dexerion.AppImage');
+  process.env.APPIMAGE=image;
+  let actual;
+  const r = await controller(t,{platform:'linux-x64', failLaunch:true, onRelaunch:(...args)=>{actual=args;}});
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'restarting');
+  await r.app.listeners('will-quit')[0]({preventDefault(){}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(actual,[{execPath:image,args:process.argv.slice(1)}]);
+  assert.deepEqual(r.calls.slice(-3),['The updater could not open.','relaunch','quit']);
   assert.deepEqual(await fs.readdir(path.join(r.dir,'updater-cache')),[]);
 });
