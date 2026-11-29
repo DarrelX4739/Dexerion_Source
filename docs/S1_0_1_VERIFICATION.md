@@ -62,3 +62,26 @@ Before final Codex review: close all outstanding VERSION gates; get matching tru
 ## Local update and signing-policy rehearsal
 
 On the exact local candidate `a9610f6` (tree `5beee3f58e2bfa5226296e1d0bed9debaa0f9ce3`), the updater, stable predecessor, Windows release trust and signer-policy tests returned **26 passed, 0 failed**. The isolated Chromium renderer rehearsal exercised the real updater UI files at 900 and 480 px: Settings toggle/manual check, branded consent, keyboard cancellation, progress/fail status and relaunch intent. The tests used isolated inputs and no production feed or certificate. The stable release workflow, update trust sources and existing mock rehearsal are unchanged from the S1 baseline. This evidence does not establish that a candidate is enrolled in the stable update feed or ready to publish with a real certificate.
+
+## Frozen product source: hosted integration, package and performance
+
+Product code tree: `6a6225451e5aa9c96189ca0cfe93f10e6689f55e`. The three hosted gates below built or ran source at the same immutable branch commit, `296f776bac825c07997da3b2c1ad41e31dde212f` (whole tree `9331595eec3f5ae0e40d8236f5008ba10159bda6`). The subsequent capture-only change `7966e4ec966b58862ea5d472f7bef5edd4d44242` changes just the profile test's screenshot timing and scroll. It does not change or repackage product code, runtime dependencies, or distribution tooling.
+
+- [Native desktop validation](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46231945463): Windows 2025 14/14, Ubuntu 22.04 13/13 plus the real disposable-keyring 1/1. Exact older S1 profile adoption, visible controls at 125% and 150%, graceful shutdown/restart, real transfer actions, task and shortcut copy, loopback AI scope, and source/renderer checks all passed.
+- [Unsigned installer rehearsal](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46231945438): both real branded installers passed fresh install, startup, sandbox and same-profile restart. Downloaded evidence archives matched their GitHub SHA-256 receipts; package provenance names the exact source and tool commit. Installer screenshots show the actual wizard, not mockups. Installed browser page readiness is established by the running app's probe, not inferred from an early compositor capture. Policy checks reject unsigned or mismatched production admission. The workflow uploaded only hashes, receipts and screenshots, not either installer.
+- [Matched performance observation](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46231945488): six measured pairs per OS, alternating first/second, plus one separate warm-up per variant. Eight static local tabs, 24 switches per measured sample, same locked Electron, disposable profiles and software rendering. All six pairs per platform had stable idle process sets. Values are medians; lower is better in this table.
+
+| Runner | Measure | Pinned S1 | S1.0.1 | Change |
+|---|---|---:|---:|---:|
+| Windows 2025 | Shell ready | 620.0 ms | 618.6 ms | −0.2% |
+| Windows 2025 | Summed idle working set | 619,364 KiB | 601,172 KiB | −2.9% |
+| Windows 2025 | Tab-switch sample | 14.33 ms | 14.03 ms | −2.1% |
+| Ubuntu 22.04 | Shell ready | 394.6 ms | 406.0 ms | +2.9% |
+| Ubuntu 22.04 | Summed idle working set | 765,922 KiB | 762,130 KiB | −0.5% |
+| Ubuntu 22.04 | Tab-switch sample | 7.60 ms | 7.67 ms | +0.8% |
+
+This is a narrow synthetic desktop workload. The working-set sum can double-count shared pages, Playwright adds overhead, and no GPU hardware, energy or external networking was measured. Ubuntu was slightly slower on time-to-shell and tab switch in this sample; do not describe the upgrade as universally faster.
+
+**Public release boundary:** The build still carries the development package version. No merge, release tag, installer upload, signing credential or stable-channel change was authorized or made. A production-signed Windows installer and a real staged updater rollout would require a separate release decision and proof. The unsigned rehearsal and fixture trust checks do not replace them.
+
+[Capture-only validation](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46232927012) passed on both OSes. The settled native profile screenshot shows the original quote, existing saved bookmark, and the original first three of five ranked tasks with an internal scrollbar. The explicit test checks both tab groups and the task order against the original running S1 browser before and after adoption. Separately, the pinned offscreen Electron shell finished 33 captured states and 15 interaction checks on the same product source, including scrolling 96 tabs, group editor, narrow chrome, all three text sizes, keyboard behavior, reduced motion and forced colors. The shell capture uses synthetic main IPC, not a substitute for the hosted native window test.
