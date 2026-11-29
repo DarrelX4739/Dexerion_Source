@@ -36,7 +36,7 @@ jobs:
           cache: npm
           cache-dependency-path: rehearsal/code/build/package-lock.json
       - name: Check stable Windows publisher admission rules without a production certificate
-        run: node --test rehearsal/.github/updates/windows-release-trust.test.cjs rehearsal/.github/updates/stable-predecessor.test.cjs
+        run: node --test rehearsal/.github/updates/windows-release-trust.test.cjs rehearsal/.github/updates/stable-predecessor.test.cjs rehearsal/code/build/installer/branded/windows-signing.test.cjs
       - name: Prepare exact S1 and local-only maintenance revisions
         working-directory: rehearsal
         shell: bash
@@ -81,6 +81,21 @@ jobs:
             } finally { Pop-Location }
             $script = Join-Path $app 'code/build/installer/branded/ci-build.ps1'
             $out = Join-Path $root $pair.Slot
+            if ($pair.Slot -eq 'a') {
+              $refused = $false
+              $blocked = Join-Path $root 'must-not-stage-unsigned'
+              $env:DEX_WINDOWS_SIGNING_THUMBPRINT = 'invalid-fixture-value'
+              try {
+                & $script -SourceDirectory $app -SourceCommit $env:DEX_SOURCE_SHA -ToolingCommit $env:DEX_SOURCE_SHA -OutputDirectory $blocked -SignRelease
+              } catch {
+                if ($_.Exception.Message -notlike 'Configure the Windows signing certificate*') { throw }
+                $refused = $true
+              } finally {
+                Remove-Item Env:\DEX_WINDOWS_SIGNING_THUMBPRINT -ErrorAction SilentlyContinue
+              }
+              if (!$refused -or (Test-Path -LiteralPath $blocked)) { throw 'Release signing did not reject invalid configuration before staging.' }
+              Write-Host 'Explicit Windows release signing rejected invalid configuration before staging.'
+            }
             & $script -SourceDirectory $app -SourceCommit $env:DEX_SOURCE_SHA -ToolingCommit $env:DEX_SOURCE_SHA -OutputDirectory $out
             Copy-Item -LiteralPath (Join-Path $app 'code/code/update-build-info.json') -Destination (Join-Path $out 'update-build-info.json')
           }

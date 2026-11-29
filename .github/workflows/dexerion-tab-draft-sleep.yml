@@ -28,6 +28,7 @@ on:
       - 'code/code/src/main/ai-pdf-attachment.js'
       - 'code/build/package-lock.json'
       - 'code/build/package.json'
+      - 'code/build/installer/branded/**'
   workflow_dispatch:
 permissions:
   contents: read

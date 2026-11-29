@@ -10,12 +10,14 @@ const buildDir = path.join(__dirname, '..', '..');
 const configPath = path.join(buildDir, 'electron-builder.json');
 const config = require(configPath);
 const metadata = require(path.join(buildDir, 'package.json'));
-const previewOnly = process.argv.slice(2).includes('--preview-only');
+const flags = process.argv.slice(2);
+const previewOnly = flags.includes('--preview-only');
+const signRelease = flags.includes('--sign-release');
 if (process.platform !== 'win32' || process.arch !== 'x64') {
   throw new Error('Build branded Setup from an x64 Node session on Windows.');
 }
-if (process.argv.slice(2).some(arg => arg !== '--preview-only')) {
-  throw new Error('Only --preview-only is accepted. This build never publishes.');
+if (flags.length > 1 || flags.some(arg => !['--preview-only', '--sign-release'].includes(arg))) {
+  throw new Error('Pass at most one of --preview-only or --sign-release. This build never publishes.');
 }
 // This front end models Dexerion's assisted x64 installer, not the generic
 // one-click/per-machine-only configurations in electron-builder.
@@ -48,6 +50,11 @@ function frameworkFile(folder, name) {
 const framework = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319');
 const csc = frameworkFile(framework, 'csc.exe');
 const output = fs.mkdtempSync(path.join(os.tmpdir(), 'Dexerion-Branded-'));
+const signing = signRelease ? require('./windows-signing.cjs') : null;
+if (signing) {
+  signing.settings(process.env);
+  process.env.DEX_WINDOWS_SIGN_ROOT = output;
+}
 const { UUID } = require(require.resolve('builder-util-runtime', {
   paths: [path.dirname(require.resolve('app-builder-lib/package.json', { paths: [buildDir] }))]
 }));
@@ -61,7 +68,13 @@ let executableHash = 'preview-only', archiveHash = 'preview-only';
 if (!previewOnly) {
   const builderPackage = require.resolve('electron-builder/package.json', { paths: [buildDir] });
   const cli = path.resolve(path.dirname(builderPackage), require(builderPackage).bin['electron-builder']);
-  run(process.execPath, [cli, '--win', '--x64', '--config', configPath, '--publish', 'never',
+  // Keep types intact (electron-builder's schema requires an array of
+  // algorithms). The ordinary unsigned invocation keeps its original config.
+  const effectiveConfig = signing ? path.join(output, 'electron-builder.signing.json') : configPath;
+  if (signing) {
+    fs.writeFileSync(effectiveConfig, JSON.stringify(signing.builderConfig(config, output)), { flag: 'wx' });
+  }
+  run(process.execPath, [cli, '--win', '--x64', '--config', effectiveConfig, '--publish', 'never',
     `-c.directories.output=${output}`]);
   if (!fs.existsSync(stock)) throw new Error('The expected stock installer was not built.');
   executableHash = sha(path.join(output, 'win-unpacked', 'Dexerion.exe'));
@@ -89,6 +102,7 @@ run(csc, ['/nologo', '/codepage:65001', '/target:winexe', '/platform:x64', '/opt
   path.join(__dirname, 'SetupEngine.cs'), path.join(__dirname, 'Setup.cs')]);
 
 fs.unlinkSync(payloadInfo);
+if (signing) signing.signReleaseFile(branded); // before the receipt or any final hash
 console.log(`\nBuilt ${branded}\nSHA-256: ${sha(branded)}`);
 console.log(previewOnly ? 'No NSIS payload is embedded. This executable cannot install anything.' :
   'The unchanged stock NSIS package is also in the output directory.');

@@ -32,9 +32,12 @@ update key authenticates the update manifest; it does not authenticate a
 Windows publisher. Before authorising a public release:
 
 1. Provision an approved, publicly trusted Windows code-signing provider and
-   timestamp service. Integrate it with the protected release build; this repo
-   does not provision a certificate or configure a signing vendor. Never place a
-   private key in source, developer profiles, branch jobs or build artifacts.
+   timestamp service. Integrate it with the protected release build. The
+   [Windows signing operator guide](WINDOWS_SIGNING.md) describes an explicit
+   signing hook, but the main workflow is not wired to a production signer
+   until you choose and provision one. Do not push for a public release until
+   that integration is verified. Never place a private key in source,
+   developer profiles, branch jobs or build artifacts.
 2. Sign and timestamp the application executable **before** building NSIS, the
    NSIS installer **before** embedding it in branded Setup, and branded Setup
    **before** its final SHA-256 and provenance are recorded. Signing the outer

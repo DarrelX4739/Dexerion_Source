@@ -24,7 +24,8 @@ branded artifact without installing, start it with `--preview`.
 
 This does not replace `dist:win`, change any installer resources or template on
 the stock route, or change release automation. Both local preview packages are
-unsigned unless a separate signing process is configured for them.
+unsigned. For the separately authorized release-only option, see the
+[Windows signing operator guide](../../../../docs/WINDOWS_SIGNING.md).
 
 ## Install compatibility
 

@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $SourceDirectory,
     [Parameter(Mandatory)] [ValidatePattern('^[0-9a-fA-F]{40}$')] [string] $SourceCommit,
     [Parameter(Mandatory)] [ValidatePattern('^[0-9a-fA-F]{40}$')] [string] $ToolingCommit,
-    [Parameter(Mandatory)] [string] $OutputDirectory
+    [Parameter(Mandatory)] [string] $OutputDirectory,
+    [switch] $SignRelease
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +36,27 @@ if ($stage.Equals($source, [StringComparison]::OrdinalIgnoreCase) -or
     $stage.StartsWith($source + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Stage the installer outside the application checkout.'
 }
+if ($SignRelease) {
+    if ($PSScriptRoot -ne $packager -or $SourceCommit -ne $ToolingCommit) {
+        throw 'Release signing requires the exact source-pinned installer tooling.'
+    }
+    $thumb = $env:DEX_WINDOWS_SIGNING_THUMBPRINT
+    $pin = $env:DEX_WINDOWS_PUBLISHER_SHA256
+    if ($thumb -notmatch '^[a-fA-F0-9]{40}$' -or $pin -notmatch '^[a-fA-F0-9]{64}$') {
+        throw 'Configure the Windows signing certificate thumbprint and publisher SHA-256 pin.'
+    }
+    $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$thumb"
+    if (-not $cert.HasPrivateKey -or
+        $cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ne $pin) {
+        throw 'The runner key does not match the approved Windows signing certificate.'
+    }
+    # A versioned x64 Windows SDK must be preinstalled on the protected runner.
+    $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+    $children = Get-ChildItem -LiteralPath $sdk -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' }
+    $tools = $children | Sort-Object { [Version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/signtool.exe' }
+    $env:DEX_WINDOWS_SIGNTOOL = $tools | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $env:DEX_WINDOWS_SIGNTOOL) { throw 'Install the x64 Windows SDK signing tools on the release runner.' }
+}
 if ($PSScriptRoot -ne $packager) {
     New-Item -ItemType Directory -Force -Path $packager | Out-Null
     foreach ($name in $toolingFiles) {
@@ -45,7 +67,9 @@ if ($PSScriptRoot -ne $packager) {
 Push-Location -LiteralPath $build
 try {
     # A read-only build: no release publishing, no installer launch.
-    $log = & node (Join-Path $packager 'build.cjs') | ForEach-Object { Write-Host $_; $_ }
+    $buildFlags = @()
+    if ($SignRelease) { $buildFlags += '--sign-release' }
+    $log = & node (Join-Path $packager 'build.cjs') @buildFlags | ForEach-Object { Write-Host $_; $_ }
     if ($LASTEXITCODE -ne 0) { throw 'Branded Windows build failed.' }
 
     $exeLines = @($log | Where-Object { $_ -cmatch '^Built .+Dexerion-Setup-Branded\.exe$' })
@@ -177,6 +201,10 @@ console.log(JSON.stringify(checks));
         installerLogoSha256 = $logoHash
         checkedApplicationFiles = ($archive | ConvertFrom-Json)
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $stage 'build-provenance.json') -Encoding utf8
+    if ($SignRelease) {
+        & node (Join-Path $source '.github/updates/windows-release-trust.cjs') (Join-Path $stage 'build-provenance.json') $installerHash
+        if ($LASTEXITCODE -ne 0) { throw 'Release signer failed the final Windows trust check.' }
+    }
     Write-Host "Verified Windows installer staged at $stagedInstaller"
 }
 finally { Pop-Location }
