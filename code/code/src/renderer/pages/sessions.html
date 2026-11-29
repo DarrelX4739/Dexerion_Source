@@ -24,6 +24,21 @@
 #session-error .btn { margin: 6px 8px 0 0; }
 .session-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 9px 0; }
 .session-heading h2 { font-size: 14px; }
+.session-tools { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; align-items:center; margin:8px 0 10px; }
+.session-tools[hidden], #session-no-matches[hidden] { display:none; }
+.session-tools .dx-search { margin:0; }
+.session-tools input { padding-inline-end:40px; }
+.session-tools input::-webkit-search-cancel-button { display:none; }
+.session-tools :is(input,select) { min-height:36px; font:inherit; }
+.sessions .session-tools :is(input,select,button):focus-visible { outline:2px solid var(--pfg); outline-offset:2px; box-shadow:none; }
+.session-filter-clear { position:absolute; inset-inline-end:3px; top:50%; transform:translateY(-50%); display:grid; place-items:center;
+  width:31px; height:31px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--pfg-2); cursor:pointer; }
+.session-filter-clear[hidden] { display:none; }
+.session-filter-clear:hover { background:var(--phover); color:var(--pfg); }
+.session-filter-clear svg { position:static; pointer-events:none; color:inherit; transform:none; }
+#session-no-matches { border-block-start:1px solid var(--pborder); }
+.session-row[hidden] { display:none; }
+
 #session-list { padding: 0; margin: 0; list-style: none; border-bottom: 1px solid var(--pborder); }
 .session-row { border-top: 1px solid var(--pborder); }
 .session-toggle { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto auto 13px; gap: 18px; align-items: center; background: transparent; color: var(--pfg); text-align: start; border: 0; padding: 11px 10px; min-height: 45px; font: inherit; cursor: pointer; }
@@ -49,6 +64,8 @@
 .snapshot-url { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--pfg-2); overflow-wrap: anywhere; }
 .sessions .dx-empty { padding: 24px 0; text-align: start; }
 @media (max-width: 500px) {
+  .session-tools { grid-template-columns:minmax(0,1fr); }
+  .session-tools select { width:100%; }
   .sessions .dx-head-row { align-items: flex-start; gap: 10px; }
   .session-toggle { grid-template-columns: auto 1fr 13px; column-gap: 9px; row-gap: 3px; }
   .session-name { grid-column: 1 / 3; }
@@ -59,7 +76,8 @@
 @media (prefers-reduced-motion: reduce) { .session-caret { transition: none; } }
 @media (forced-colors: active) {
   .session-toggle[aria-expanded="true"] { border-inline-start: 2px solid Highlight; }
-  .session-toggle:focus-visible, .sessions .btn:focus-visible, .sessions input:focus-visible { outline-color: Highlight; }
+  .session-toggle:focus-visible, .sessions .btn:focus-visible, .sessions input:focus-visible,
+  .sessions .session-tools :is(input,select,button):focus-visible { outline-color: Highlight; }
 }
 </style>
 </head>
@@ -92,9 +110,20 @@
   <section aria-labelledby="session-heading">
     <div class="session-heading">
       <h2 id="session-heading">Your sessions</h2>
-      <span class="session-meta" id="session-total"></span>
+      <span class="session-meta" id="session-total" role="status" aria-atomic="true"></span>
+    </div>
+    <div class="session-tools" id="session-tools" hidden>
+      <div class="dx-search">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="session-filter" aria-label="Find a saved session" placeholder="Find a saved session" maxlength="80" autocomplete="off">
+        <button type="button" class="session-filter-clear" id="session-clear" aria-label="Clear saved-session search" hidden><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+      <select id="session-sort" aria-label="Sort saved sessions">
+        <option value="recent">Newest first</option><option value="name">Name (A–Z)</option>
+      </select>
     </div>
     <ul id="session-list" hidden></ul>
+    <div class="dx-empty" id="session-no-matches" hidden><b>No matching sessions</b><span>Try another name or clear the search.</span></div>
     <div class="dx-empty" id="session-empty" hidden>
       <b>No saved sessions yet</b>
       <span>Save a window when you want to set its tabs aside.</span>
@@ -113,6 +142,10 @@ const openSave = byId('save-window');
 const feedback = byId('session-feedback');
 const error = byId('session-error');
 const retryButton = byId('retry-list');
+const shelfQuery = byId('session-filter');
+const shelfSort = byId('session-sort');
+const shelfClear = byId('session-clear');
+const byName = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 const dateFmt = new Intl.DateTimeFormat(undefined, {year:'numeric',month:'short',day:'numeric'});
 const state = { rows: new Map(), openId: null, listRequest: 0, detailRequest: 0, busy: false };
 const feedbackText = {
@@ -206,8 +239,10 @@ saveForm.addEventListener('submit', async event => {
   saveMode(false);
   const refreshed = await refresh();
   const row = state.rows.get(result.id || result.session?.id);
-  (row?.toggle || (refreshed ? openSave : retryButton)).focus();
-  feedback.textContent = refreshed ? 'Session saved.' : 'Session saved. Retry to refresh the list.';
+  const hiddenBySearch = row?.row.hidden;
+  (hiddenBySearch ? shelfQuery : row?.toggle || (refreshed ? openSave : retryButton)).focus();
+  feedback.textContent = !refreshed ? 'Session saved. Retry to refresh the list.'
+    : hiddenBySearch ? 'Session saved. Clear the search to see it.' : 'Session saved.';
 });
 
 function setDetail(row, open) {
@@ -265,12 +300,43 @@ function listEntry(model) {
 }
 
 function syncListSummary() {
-  const count=list.children.length;
-  list.hidden = !count;
+  const previous = list.contains(document.activeElement)?document.activeElement:null;
+  const source=Array.from(state.rows.values());
+  const term=shelfQuery.value.trim().normalize('NFC').toLocaleLowerCase();
+  const ordered=shelfSort.value==='name'?[...source].sort((a,b)=>byName.compare(a.model.name,b.model.name)):source;
+  let visible=0;
+  ordered.forEach((item,index)=>{
+    item.row.hidden=!item.model.name.normalize('NFC').toLocaleLowerCase().includes(term);
+    if(!item.row.hidden)visible++;
+    // Reorder views without re-fetching or rebuilding a selected snapshot.
+    if(list.children[index]!==item.row)list.insertBefore(item.row,list.children[index]||null);
+  });
+  const count=source.length;
+  byId('session-tools').hidden=count<4&&!shelfQuery.value&&shelfSort.value==='recent';
+  shelfClear.hidden=!shelfQuery.value;
+  list.hidden = !visible;
   byId('session-empty').hidden = count !== 0;
-  byId('session-total').textContent = count ? String(count) : '';
+  byId('session-no-matches').hidden = !count||Boolean(visible);
+  byId('session-total').textContent = count ? (term ? visible+' of '+count+' sessions' : count+(count===1?' session':' sessions')) : '';
+  if(previous&&document.activeElement!==previous&&previous.closest('.session-row')?.hidden===false)previous.focus({preventScroll:true});
 }
 
+function clearShelf(){
+  shelfQuery.value='';
+  syncListSummary();
+  (byId('session-tools').hidden?(list.querySelector('.session-toggle')||openSave):shelfQuery).focus();
+}
+shelfQuery.addEventListener('input',syncListSummary);
+shelfSort.addEventListener('change',syncListSummary);
+shelfClear.addEventListener('click',clearShelf);
+shelfQuery.addEventListener('keydown',event=>{
+  if(composing(event))return;
+  if(event.key==='Escape'&&shelfQuery.value){
+    event.preventDefault();
+    event.stopPropagation();
+    clearShelf();
+  }
+});
 async function refresh() {
   const request = ++state.listRequest;
   list.setAttribute('aria-busy','true');
@@ -391,6 +457,8 @@ function renderDetail(item, snapshot) {
     item.model.name = newName;
     item.toggle.querySelector('.session-name').textContent = newName;
     editName(false);
+    syncListSummary();
+    if(item.row.hidden)shelfQuery.focus();
     feedback.textContent = 'Session renamed.';
   });
 
@@ -412,8 +480,9 @@ function renderDetail(item, snapshot) {
       errorMessage(null,'Could not ask for removal confirmation.');
     } finally { state.busy = false; }
     if (confirmed !== true) { remove.focus(); return; }
-    const next = item.row.nextElementSibling || item.row.previousElementSibling;
-    const nextId = next?.dataset.sessionId;
+    const visible=Array.from(list.children).filter(row=>!row.hidden);
+    const index=visible.indexOf(item.row);
+    const nextId=(visible[index+1]||visible[index-1])?.dataset.sessionId;
     const result = await runMutation(() => bridge.invoke('dex:sessions-remove', item.model.id),
       'Could not remove this session.', [restore,rename,remove]);
     if (!result) { if (!state.busy) remove.focus(); return; }
@@ -424,14 +493,14 @@ function renderDetail(item, snapshot) {
     item.row.remove();
     syncListSummary();
     const refreshed = await refresh();
-    (state.rows.get(nextId)?.toggle || (refreshed ? openSave : retryButton)).focus();
+    (state.rows.get(nextId)?.toggle || (refreshed ? (shelfQuery.value ? shelfQuery : openSave) : retryButton)).focus();
     feedback.textContent = refreshed ? 'Saved session removed.' : 'Saved session removed. Retry to refresh the list.';
   });
 }
 
 retryButton.addEventListener('click', async () => {
   if (await refresh() && document.activeElement === document.body) {
-    (list.querySelector('.session-toggle') || openSave).focus();
+    (list.querySelector('.session-row:not([hidden]) .session-toggle') || (shelfQuery.value ? shelfQuery : openSave)).focus();
   }
 });
 refresh();
