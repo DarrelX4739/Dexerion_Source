@@ -23,8 +23,11 @@ test('explicit Library recovery, session restore and task links stay inside thei
     const {app,win}=launched;
     const shell=(ch,...args)=>win.evaluate(({ch,args})=>window.dexerion.invoke(ch,...args),{ch,args});
     const state=()=>shell('dex:get-state');
-    const page=(route,ch,...args)=>app.evaluate(async({webContents},{route,ch,args})=>{
-      const wc=webContents.getAllWebContents().find(w=>w.getURL().startsWith('dexerion://'+route));
+    const page=(route,ch,...args)=>app.evaluate(async({webContents,session},{route,ch,args})=>{
+      // Several profiles can have the same Library route open. Resolve the
+      // original fixture's exact destination and profile, not a URL prefix.
+      const wc=webContents.getAllWebContents().find(w=>
+        w.session===session.defaultSession && w.getURL()==='dexerion://'+route);
       if (!wc) throw new Error('Missing first-party page '+route);
       const expression='window.dexerion.invoke('+[ch,...args].map(v=>JSON.stringify(v)).join(',')+')';
       return wc.executeJavaScript(expression);

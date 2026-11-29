@@ -113,6 +113,7 @@ async function start(browser, root, data, opt={}) {
             return true;
           }
           case 'dex:download-delete':
+            if(window.sharedDownload)return {ok:false,reason:'shared-path'};
             if(window.failDelete)return {ok:false,error:'Could not trash the file.'};
             data.downloads=data.downloads.filter(d=>d.id!==args[0]);
             return true;
@@ -279,8 +280,15 @@ async function downloads(p){
   await p.getByText('Delete is unavailable for this download. Try again.').waitFor();
   assert.ok(await p.getByText('Survey notes.pdf').isVisible());
   assert.ok(await p.evaluate(()=>calls.some(([name,args])=>name==='dex:confirm'&&args.intent==='download-delete'&&/remove it from Downloads.*move it to the trash/.test(args.message))));
-  await p.evaluate(()=>{window.failDelete=false;});
-  await p.getByRole('button',{name:'Delete',exact:true}).click();
+  await p.evaluate(()=>{window.failDelete=false;window.sharedDownload=true;});
+  const remove=p.getByRole('button',{name:'Delete',exact:true});
+  await remove.focus();
+  await p.keyboard.press('Enter');
+  await p.getByRole('status').filter({hasText:'File kept: another download record uses the same destination.'}).waitFor();
+  assert.ok(await p.getByText('Survey notes.pdf').isVisible());
+  await focus(p,remove);
+  await p.evaluate(()=>{window.sharedDownload=false;});
+  await remove.click();
   await p.getByText('No matching downloads').waitFor();
   await q.fill('');
   await p.getByRole('button',{name:'Open download folder'}).click();await call(p,'dex:download-folder');
