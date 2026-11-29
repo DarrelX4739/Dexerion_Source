@@ -40,6 +40,12 @@ A version is an integrated development candidate, **not** a release tag or a lab
 | V19 | Task References | Explicitly attach the active site to the selected existing task; persist link metadata per account; cap and deduplicate links; open only when selected. |
 | V20 | Task References + final integration | View task references without editing scheduling; remove a reference without deleting the task; preserve task sort/three-task New Tab and Pomodoro state; branch-level keyboard and scale recovery checks across persisted links after restart. |
 
+## Owner-added scope: AI sidebar evidence quality
+
+Treat this as an additional browser improvement, not a replacement for any of the ten features or a reason to call more milestone versions complete. [Chrome’s shared-tab controls](https://support.google.com/chrome/answer/16283624) show the value of displaying the current source and letting the person stop sharing. [Edge’s browser-context controls](https://support.microsoft.com/en-us/edge/copilot/how-context-clues-work-copilot-edge) distinguish a lightweight label from providing content for an answer. [Dia’s security notes](https://www.diabrowser.com/security) make provider-bound content an explicit category. Dexerion keeps its existing opt-in page setting and separate all-tabs consent, with no browsing-history context added.
+
+Acceptance: the source label follows the active tab without extracting content; capture only on a sidebar send that uses page context; include short meaningful selections already allowed by the selection setting; prioritize matching portions of long pages under the existing character limit; refuse stale documents and disabled sites; preserve the explicit Full page option; prove the exact outgoing evidence and absence of unrelated tabs through a loopback mock. The ranking check is lexical, not a promise of semantic completeness.
+
 ## Required checks
 
 Every candidate: clean branch-only diff; test each of the four behavior changes, negative cases and baseline regression; run unit/static/source verification and the relevant production renderer integration using temporary fixtures. Inspect captured screenshots at the actual state being changed and at a narrow viewport. Store reproducible commands, exact candidate SHA, inputs, pass/fail, and limitations in the test ledger. If a gate can't run, keep that version pending. Avoid counting a test assertion, a cosmetic rename or documentation alone as an improvement.
