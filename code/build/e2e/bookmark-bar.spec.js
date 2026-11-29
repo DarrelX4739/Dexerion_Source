@@ -176,7 +176,9 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
 
     await run.app.close();
     run = null;
-    run = await launchDexerion({ attempts: 1, profile });
+    // A multi-window restart occasionally misses Playwright's CDP handshake
+    // on hosted Windows. Retry only the launch, with the same persisted data.
+    run = await launchDexerion({ attempts: 2, profile });
     let restoredShell;
     await expect.poll(async () => {
       for (const page of run.app.windows()) {

@@ -21,7 +21,11 @@ env:
 
 jobs:
   windows:
-    name: Windows x64 legacy and staged upgrade
+    name: Windows x64 legacy and staged upgrade (${{ matrix.wrapper-mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        wrapper-mode: [untrusted-authenticode, manifest-only]
     if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/s1-github-update-rehearsal')
     runs-on: windows-2025
     timeout-minutes: 45
@@ -127,8 +131,10 @@ jobs:
       - name: Rehearse real legacy install, signed isolated update, recovery and uninstall
         shell: pwsh
         timeout-minutes: 15
+        env:
+          DEX_FIXTURE_WRAPPER_MODE: ${{ matrix.wrapper-mode }}
         run: |
-          & ./rehearsal/.github/rehearsal/windows.ps1 -Root (Join-Path $env:RUNNER_TEMP 'dex-rehearsal')
+          & ./rehearsal/.github/rehearsal/windows.ps1 -Root (Join-Path $env:RUNNER_TEMP 'dex-rehearsal') -WrapperMode $env:DEX_FIXTURE_WRAPPER_MODE
 
   linux:
     name: Linux x64 staged upgrade

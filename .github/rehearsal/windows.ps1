@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Root)
+param(
+    [Parameter(Mandatory)][string]$Root,
+    [ValidateSet('untrusted-authenticode','manifest-only')][string]$WrapperMode = 'untrusted-authenticode'
+)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -notin @('refs/heads/mock','refs/heads/S1', 'refs/heads/s1-github-update-rehearsal')) { throw 'Use hosted mock or S1 rehearsal only.' }
 $folder = Join-Path $Root 'Windows fixture install\Dexerion'
@@ -57,33 +60,49 @@ Assert-Installed $a.appAsarSha256
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
 Write-Host 'Manual enrollment: preserved the profile when moving from the checksum-matched public legacy installer to build A.'
 
-# Sign the final wrapper before hashing it for the staged update. This is
-# deliberately a fresh, single-run test identity, not publisher trust.
-Write-Host "Creating the disposable Windows signing identity."
-$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Dexerion Rehearsal TEST ONLY' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
-# Do not import a root or trust publisher certificates. These synthetic
-# packages should exercise Windows signing without gaining public trust.
+$pairs = @(@{From='a'; To='b'; Setup=$newer}, @{From='b'; To='c'; Setup=$newest})
+$cert = $null
 try {
-    $pairs = @(@{From='a'; To='b'; Setup=$newer}, @{From='b'; To='c'; Setup=$newest})
-    foreach ($pair in $pairs) {
-        $setup = $pair.Setup
-        $original = (Get-FileHash -LiteralPath $setup).Hash
-        Write-Host "Signing final staged Windows Setup $($pair.To)."
-        $null = Set-AuthenticodeSignature -LiteralPath $setup -Certificate $cert -HashAlgorithm SHA256
-        $auth = Get-AuthenticodeSignature -LiteralPath $setup
-        # WinVerifyTrust's untrusted-root result is mapped to UnknownError
-        # on this Windows image. Accept only that identified failure for
-        # our pinned *test* signer, not generic unknown or digest errors.
-        $untrustedRoot = ($auth.Status -eq 'UnknownError' -and
-            $auth.StatusMessage.TrimEnd('.') -eq 'A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider')
-        if (($auth.Status -notin @('Valid','NotTrusted') -and !$untrustedRoot) -or
-            $auth.SignatureType -ne 'Authenticode' -or
-            $auth.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
-            throw "Test Authenticode integrity or expected signer failed: $($auth.Status) $($auth.StatusMessage)"
+    if ($WrapperMode -eq 'manifest-only') {
+        foreach ($pair in $pairs) {
+            $setup = $pair.Setup
+            $auth = Get-AuthenticodeSignature -LiteralPath $setup
+            if ($auth.Status -ne 'NotSigned' -or $null -ne $auth.SignerCertificate) {
+                throw "Manifest-only Setup $($pair.To) must have no Authenticode signer."
+            }
+            $receipt = Get-Content -Raw (Join-Path $Root "$($pair.To)/build-provenance.json") | ConvertFrom-Json
+            $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+            if ($hash -ne $receipt.artifactSha256 -or
+                $receipt.windowsSignatures.setup.status -ne 'NotSigned' -or
+                $hash -ne $receipt.windowsSignatures.setup.fileSha256) {
+                throw "Unsigned Setup $($pair.To) differs from the exact build receipt."
+            }
+            Write-Host "Unsigned wrapper SHA-256 (to be sealed into Ed25519 manifest): $hash"
         }
-        $newHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($newHash -eq $original) { throw 'The expected post-signing bytes did not change.' }
-        Write-Host "Post-signing wrapper SHA-256: $newHash (disposable test identity, not production)."
+    } else {
+        # Do not import a trusted root. This exercises a signed wrapper without public publisher trust.
+        Write-Host 'Creating the disposable Windows signing identity.'
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Dexerion Rehearsal TEST ONLY' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
+        foreach ($pair in $pairs) {
+            $setup = $pair.Setup
+            $original = (Get-FileHash -LiteralPath $setup).Hash
+            Write-Host "Signing final staged Windows Setup $($pair.To)."
+            $null = Set-AuthenticodeSignature -LiteralPath $setup -Certificate $cert -HashAlgorithm SHA256
+            $auth = Get-AuthenticodeSignature -LiteralPath $setup
+            # WinVerifyTrust's untrusted-root result is mapped to UnknownError
+            # on this Windows image. Accept only that identified failure for
+            # our pinned *test* signer, not generic unknown or digest errors.
+            $untrustedRoot = ($auth.Status -eq 'UnknownError' -and
+                $auth.StatusMessage.TrimEnd('.') -eq 'A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider')
+            if (($auth.Status -notin @('Valid','NotTrusted') -and !$untrustedRoot) -or
+                $auth.SignatureType -ne 'Authenticode' -or
+                $auth.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+                throw "Test Authenticode integrity or expected signer failed: $($auth.Status) $($auth.StatusMessage)"
+            }
+            $newHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($newHash -eq $original) { throw 'The expected post-signing bytes did not change.' }
+            Write-Host "Post-signing wrapper SHA-256: $newHash (disposable test identity, not production)."
+        }
     }
     Node-Checked @((Join-Path $scriptDir 'exercise-update.cjs'), 'seal', (Join-Path $Root 'keys'),
         $newer, (Join-Path $Root 'b/update-build-info.json'), (Join-Path $Root 'b/sealed.json'),
@@ -125,5 +144,5 @@ try {
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Uninstall removed the installed app but not the profile.'
 } finally {
-    Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
+    if ($null -ne $cert) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue }
 }

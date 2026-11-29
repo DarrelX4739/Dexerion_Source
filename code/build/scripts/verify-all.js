@@ -35,7 +35,8 @@ function assert(cond, message) {
 }
 
 function checkSyntax() {
-  const files = [...jsFiles(SRC), ...jsFiles(E2E)];
+  execFileSync(process.execPath, [path.join(BUILD, 'vendor-preload.cjs'), '--check'], { stdio: 'inherit' });
+  const files = [path.resolve(SRC, '../../preload.js'), ...jsFiles(SRC), ...jsFiles(E2E)];
   assert(files.length > 50, 'expected a substantial source tree, found ' + files.length + ' JS files');
   for (const file of files) {
     execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });

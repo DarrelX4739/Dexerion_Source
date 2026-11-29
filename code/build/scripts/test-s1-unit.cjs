@@ -7,11 +7,11 @@ const build = path.resolve(__dirname, '..');
 const env = { ...process.env, NODE_PATH: [path.join(build, 'node_modules'), process.env.NODE_PATH]
   .filter(Boolean).join(path.delimiter) };
 const groups = [
-  'account-profile-preservation.cjs early-session-restore.cjs site-permissions.cjs secret-storage.cjs credential-vault.js private-policy.js',
+  'account-profile-preservation.cjs early-session-restore.cjs site-permissions.cjs secret-storage.cjs credential-vault.js credential-fields.js credential-navigation.js sandbox-preload.cjs private-policy.js',
   'release-brand.cjs updater.cjs updater-settings-dom.cjs',
   'ai-read-tabs.cjs dexi-native-intents.cjs dexi-native-tasks.cjs dexi-pomodoro.cjs ai-pdf-attachment.cjs first-chat-draft.cjs',
   'draft-sleep.cjs adaptive-power.js memory-sweep-fastpath.cjs snip-preview-retention.cjs text-size.cjs',
-  'artifact-menu-focus.cjs extension-compat.cjs lucide-shell.cjs',
+  'artifact-menu-focus.cjs extension-compat.cjs lucide-shell.cjs zip-runtime.cjs',
   'browser-parity.js browser-parity-pages.js first-no-document.js appearance.js onboarding.js',
   'workspaces.js tab-selection.js split-view.js reader-appearance.js json-view.js search-keywords.js',
   'bookmark-membership.cjs recently-closed.cjs saved-sessions.cjs s1-library-integration.cjs library-page-dom.cjs task-references.cjs task-reference-ipc.cjs',

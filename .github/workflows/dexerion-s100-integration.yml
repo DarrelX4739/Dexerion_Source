@@ -25,16 +25,28 @@ jobs:
         working-directory: code/build
     env:
       E2E_LAUNCH_TIMEOUT_MS: '55000'
+      DEX_S1_PROFILE_BASELINE: ${{ github.workspace }}/.s1-profile-baseline
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          persist-credentials: false
+      - name: Check out the exact S1 baseline read-only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 5f00a8a1052d8c63f063a9b160a8bcf7d04d6bfa
+          path: .s1-profile-baseline
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: code/build/package-lock.json
+          cache-dependency-path: |
+            code/build/package-lock.json
+            .s1-profile-baseline/code/build/package-lock.json
       - run: npm ci --no-fund --no-audit
+      - name: Install the distinct baseline lockfile
+        working-directory: .s1-profile-baseline/code/build
+        run: npm ci --no-fund --no-audit
       - name: Verify the exact integration source
         shell: bash
         run: |
@@ -48,19 +60,23 @@ jobs:
           test -f node_modules/electron/dist/chrome-sandbox && test ! -L node_modules/electron/dist/chrome-sandbox
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          helper="$DEX_S1_PROFILE_BASELINE/code/build/node_modules/electron/dist/chrome-sandbox"
+          test -f "$helper" && test ! -L "$helper"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
       - name: Verify native shell, documents and Dexi on Linux
         if: runner.os == 'Linux'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
-          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js --workers=1'
+          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js e2e/s1-populated-profile.spec.js e2e/reader-appearance.spec.js e2e/web-renderer-sandbox.spec.js --workers=1'
           xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
       - name: Verify native shell, documents and Dexi on Windows
         if: runner.os == 'Windows'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
-          npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js --workers=1
+          npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js e2e/s1-populated-profile.spec.js e2e/reader-appearance.spec.js e2e/web-renderer-sandbox.spec.js --workers=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-text-size-electron.cjs
       - name: Verify the report editor and updater with real Chromium
