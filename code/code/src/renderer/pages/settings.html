@@ -118,12 +118,15 @@
 .settings-results{min-width:0;padding-block-start:12px}
 .settings-results[hidden]{display:none}
 .settings-results-head{padding-block-end:9px;border-bottom:1px solid var(--pborder-2)}
+.settings-result-keyhelp{display:none;color:var(--pfg-2);font-size:12px}
+@media(min-width:640px){.settings-result-keyhelp:not([hidden]){display:block}}
 .settings-results h2{margin:0;font:650 16px/1.4 var(--font);color:var(--pfg)}
 .settings-results p{margin:6px 0 0;color:var(--pfg-2);font-size:13px;line-height:1.5}
 .settings-result-list{margin:0;padding:0;list-style:none}
 .settings-result-list>li{border-bottom:1px solid var(--pborder)}
 .settings-result-link{display:flex;align-items:baseline;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;min-height:38px;padding:9px 5px;text-decoration:none;color:var(--pfg);font:600 13px/1.5 var(--font);overflow-wrap:anywhere}
 .settings-result-link:hover{background:var(--phover)}
+.settings-result-link strong{font-weight:720;text-decoration:underline;text-underline-offset:2px}
 .settings-result-link small{color:var(--pfg-2);font:500 12px/1.5 var(--font)}
 .settings-workbench [data-settings-hit]:focus-within{box-shadow:inset 2px 0 var(--accent)}
 .settings-workbench [data-settings-hit]:focus-visible,
@@ -164,7 +167,7 @@
 </div>
 
 <section class="settings-results" id="settings-results" aria-labelledby="settings-results-heading" hidden>
-  <div class="settings-results-head"><h2 id="settings-results-heading">Search results</h2><p id="settings-no-results" hidden>No settings found. Try theme, passwords or downloads.</p></div>
+  <div class="settings-results-head"><h2 id="settings-results-heading">Search results</h2><span class="settings-result-keyhelp" id="settings-key-help" hidden aria-hidden="true">↑ ↓ to browse · Enter to open</span><p id="settings-no-results" hidden>No settings found. Try theme, passwords or downloads.</p></div>
   <ul class="settings-result-list" id="settings-result-list" role="list"></ul>
 </section>
 
@@ -308,6 +311,7 @@ const PRESETS=Object.keys(ACCENT_NAMES);
   const list=document.getElementById('settings-result-list');
   const noResults=document.getElementById('settings-no-results');
   const status=document.getElementById('settings-find-status');
+  const keyHelp=document.getElementById('settings-key-help');
   const currentSection=document.getElementById('current-section');
 
   const sectionAliases={
@@ -384,10 +388,12 @@ const PRESETS=Object.keys(ACCENT_NAMES);
     entry.titleWords=words(entry.label);
     entry.aliasWords=words(entry.aliases);
   }
-  function search(text){
+  function termsFor(text){
     const all=words(text);
     const useful=all.filter(word=>!filler.has(word));
-    const terms=[...new Set(useful.length?useful:all)];
+    return [...new Set(useful.length?useful:all)];
+  }
+  function search(terms){
     if(!terms.length)return [];
     return entries.map(entry=>{
       if(!matches(terms,[...entry.titleWords,...entry.aliasWords]))return null;
@@ -397,6 +403,18 @@ const PRESETS=Object.keys(ACCENT_NAMES);
     }).filter(Boolean).sort((a,b)=>b.score-a.score).map(hit=>hit.entry);
   }
 
+  function renderLabel(label,terms){
+    const marked=document.createDocumentFragment();
+    for(const part of label.split(/([\p{L}\p{N}]+)/gu)){
+      if(!part)continue;
+      if(terms.some(term=>part.toLowerCase().startsWith(term))){
+        const strong=document.createElement('strong');
+        strong.textContent=part;
+        marked.append(strong);
+      }else marked.append(part);
+    }
+    return marked;
+  }
   let highlighted=null;
   function render(focus=false){
     const url=new URL(location.href);
@@ -414,7 +432,8 @@ const PRESETS=Object.keys(ACCENT_NAMES);
     document.title='Settings: '+label+' · Dexerion';
     clearQuery.hidden=!query.value;
     results.hidden=!searching;
-    const found=searching?search(text):[];
+    const terms=searching?termsFor(text):[];
+    const found=search(terms);
     list.replaceChildren(...found.map(entry=>{
       const item=document.createElement('li');
       const link=document.createElement('a');
@@ -422,14 +441,15 @@ const PRESETS=Object.keys(ACCENT_NAMES);
       const context=document.createElement('small');
       link.href=routeHref(entry.section,entry.key);
       link.className='settings-result-link';
-      title.textContent=entry.label;
+      title.append(renderLabel(entry.label,terms));
       context.textContent=entry.context;
       link.append(title,context);
       item.append(link);
       return item;
     }));
     noResults.hidden=found.length>0;
-    status.textContent=searching?(found.length?found.length+' matching settings':'No settings found'):'';
+    keyHelp.hidden=!found.length;
+    status.textContent=searching?(found.length?found.length+(found.length===1?' matching setting':' matching settings'):'No settings found'):'';
     highlighted?.removeAttribute('data-settings-hit');
     highlighted=null;
     if(!focus||searching)return;
@@ -477,14 +497,26 @@ const PRESETS=Object.keys(ACCENT_NAMES);
   });
   query.addEventListener('input',()=>render());
   clearQuery.addEventListener('click',clearFind);
+  const composing=e=>e.isComposing||e.keyCode===229;
   query.addEventListener('keydown',e=>{
-    if(e.isComposing||e.key!=='ArrowDown')return;
-    const first=list.querySelector('a');
-    if(first){e.preventDefault();first.focus();}
+    if(composing(e)||!['ArrowDown','ArrowUp'].includes(e.key)||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    const links=list.querySelectorAll('a');
+    const target=e.key==='ArrowDown'?links[0]:links[links.length-1];
+    if(target){e.preventDefault();target.focus();}
+  });
+  list.addEventListener('keydown',e=>{
+    if(composing(e)||!['ArrowDown','ArrowUp','Home','End'].includes(e.key)||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    const links=Array.from(list.querySelectorAll('a'));
+    const index=links.indexOf(document.activeElement);
+    if(index<0)return;
+    const target=e.key==='Home'?links[0]:e.key==='End'?links.at(-1):
+      e.key==='ArrowDown'?links[index+1]:links[index-1]||query;
+    e.preventDefault();
+    target?.focus();
   });
   for(const host of [find,results]){
     host.addEventListener('keydown',e=>{
-      if(e.isComposing||e.key!=='Escape'||!query.value)return;
+      if(composing(e)||e.key!=='Escape'||!query.value)return;
       e.preventDefault();
       e.stopPropagation();
       clearFind();
@@ -500,7 +532,7 @@ const PRESETS=Object.keys(ACCENT_NAMES);
   }
   desktopIndex.addEventListener('change',e=>{if(e.matches)sections.open=true;else closeIndex();});
   sections.addEventListener('keydown',e=>{
-    if(desktopIndex.matches||!sections.open||e.key!=='Escape')return;
+    if(composing(e)||desktopIndex.matches||!sections.open||e.key!=='Escape')return;
     e.preventDefault();
     e.stopPropagation();
     closeIndex();
