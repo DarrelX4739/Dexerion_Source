@@ -5,6 +5,7 @@
 (function expose(root) {
   const primary = Object.freeze({
     'new-tab':'CmdOrCtrl+T','new-window':'CmdOrCtrl+N','bookmark':'CmdOrCtrl+D',
+    'new-private-window':'CmdOrCtrl+Alt+N',
     'close-tab':'CmdOrCtrl+W','reopen-tab':'CmdOrCtrl+Shift+T','quit':'Alt+F4',
     'reload':'CmdOrCtrl+R','hard-reload':'CmdOrCtrl+Shift+R','snip':'CmdOrCtrl+Shift+S',
     'find-command':'CmdOrCtrl+Shift+P','find-tab':'CmdOrCtrl+Shift+K','focus-url':'CmdOrCtrl+L',

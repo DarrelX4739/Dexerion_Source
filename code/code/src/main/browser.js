@@ -867,6 +867,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return tpl.replace('%s', encodeURIComponent(t));
   }
 
+  // Private windows do not enter the normal windows map or profile.
+  let privateWindows;
+  function newPrivateWindow() {
+    if (!privateWindows) {
+      privateWindows = require('./private-window').createPrivateWindows(() => ({
+        theme: S.settings.theme || 'dark', accent: S.settings.accent || '#1f6f6b',
+        searchEngine: S.settings.searchEngine,
+      }));
+    }
+    return privateWindows.open();
+  }
+
   // ---------- windows (each window belongs to one account) ----------
   function newWindow(urls, accountId, saved, opts = {}) {
     const id = ++winSeq;
@@ -4252,6 +4264,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (action === 'reload') (wasSleeping ? wc.loadURL(t.url).catch(() => {}) : wc.reload());
     if (action === 'hard-reload') wc.reloadIgnoringCache();
     if (action === 'stop') wc.stop();
+  });
+  ipcMain.handle('dex:new-private-window', e => {
+    workspaceShell(e);
+    return newPrivateWindow();
   });
   ipcMain.handle('dex:new-window', (e, url) => { needChrome(e); return newWindow(url ? [resolveInput(url)] : undefined); });
   ipcMain.handle('dex:omnibox-suggest', (e, q) => { const { A } = Aof(e); return suggest(A, q); });
@@ -10687,7 +10703,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
 
   return {
-    newWindow, newTab, openExternalUrl, windowCount, closeWindow, focusWindow, registerInternalProtocol, openSkinPreview, capturePreviewShots, skinDirections: () => SKIN_DIRECTIONS.map(d => ({ ...d })),
+    newWindow, newPrivateWindow, newTab, openExternalUrl, windowCount, closeWindow, focusWindow, registerInternalProtocol, openSkinPreview, capturePreviewShots, skinDirections: () => SKIN_DIRECTIONS.map(d => ({ ...d })),
     setupDownloadHandling, restoreSessionOrNewTab, persistAll, syncTheme, openExtensionPopup,
     openPopup, handleWindowOpen, popupCount() { return popupWindows.size; },
     closePopups() { for (const w of [...popupWindows]) { try { if (!w.isDestroyed()) w.close(); } catch {} } },

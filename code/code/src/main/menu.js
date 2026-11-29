@@ -15,6 +15,7 @@ function buildAppMenu({ browser }) {
       submenu: [
         { label: 'New tab', accelerator: accelerator('new-tab'), click: () => activeTab('new-tab') },
         { label: 'New window', accelerator: accelerator('new-window'), click: () => browser.newWindow() },
+        { label: 'New private window', accelerator: accelerator('new-private-window'), click: () => browser.newPrivateWindow() },
         { label: 'Bookmark this page', accelerator: accelerator('bookmark'), click: () => activeTab('bookmark') },
         { label: 'Close tab', accelerator: accelerator('close-tab'), click: () => activeTab('close-tab') },
         { label: 'Reopen closed tab', accelerator: accelerator('reopen-tab'), click: () => activeTab('reopen-tab') },
