@@ -105,6 +105,9 @@ async function run() {
     await finished.press('Space');
     await p.getByRole('heading',{name:'Finished',exact:true}).waitFor();
     assert.equal(await finished.getAttribute('aria-pressed'),'true');
+    assert.equal(await finished.evaluate(el=>el.matches(':focus-visible')&&
+      getComputedStyle(el).outlineWidth==='2px'&&getComputedStyle(el,'::after').height==='2px'&&
+      getComputedStyle(el,'::after').backgroundColor!=='rgba(0, 0, 0, 0)'),true);
     assert.equal(await p.locator('.rq-source').count(),1);
     await search.fill('Journals reference.example');
     assert.equal(await open(p,journal.id).count(),1);
@@ -166,7 +169,14 @@ async function run() {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
       await page.getByRole('group',{name:'Filter saved pages'}).getByRole('button',{name:'Finished',exact:true}).focus();
       await capture(page,'reading-scope-'+(settings.force?'forced-'+settings.osScheme:settings.theme||settings.scale));
-      await page.getByRole('group',{name:'Filter saved pages'}).getByRole('button',{name:'All',exact:true}).focus();
+      const allFilter=page.getByRole('group',{name:'Filter saved pages'}).getByRole('button',{name:'All',exact:true});
+      await page.getByRole('searchbox',{name:'Search saved pages'}).focus();
+      await page.keyboard.press('Tab');
+      const scopeState=await allFilter.evaluate((el,forced)=>({focused:el===document.activeElement,
+        keyboard:el.matches(':focus-visible'),outline:parseFloat(getComputedStyle(el).outlineWidth)>=2,
+        selected:forced?getComputedStyle(el).textDecorationLine.includes('underline'):
+          getComputedStyle(el,'::after').height==='2px'}),Boolean(settings.force));
+      assert.deepEqual(scopeState,{focused:true,keyboard:true,outline:true,selected:true},JSON.stringify(settings));
       if (settings.force) {
         const contrast = await page.evaluate(() => {
           const luma = color => color.match(/\d+/g).slice(0, 3)

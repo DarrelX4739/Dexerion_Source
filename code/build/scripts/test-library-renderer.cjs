@@ -161,6 +161,10 @@ async function bookmarks(p){
   assert.deepEqual(contexts,['· Bookmarks bar','· Other bookmarks']);
   assert.deepEqual(await p.locator('.bookmark-address:visible').allTextContents(),
     ['notebook.example/field/saved','notebook.example/field/draft']);
+  await p.getByRole('button',{name:'Remove bookmark: Shared notes · notebook.example/field/saved · Bookmarks bar',exact:true}).waitFor();
+  await p.getByRole('button',{name:'Remove bookmark: Shared notes · notebook.example/field/draft · Other bookmarks',exact:true}).waitFor();
+  await p.getByRole('button',{name:'Move to Other: Shared notes · notebook.example/field/saved · Bookmarks bar',exact:true}).waitFor();
+  await p.getByRole('button',{name:'Pin to bar: Shared notes · notebook.example/field/draft · Other bookmarks',exact:true}).waitFor();
   await capture(p,'bookmarks-duplicate-folders'+(p.viewportSize().width<600?'-narrow':''));
   await scope.selectOption('other');
   assert.equal(await q.inputValue(),'Shared notes');

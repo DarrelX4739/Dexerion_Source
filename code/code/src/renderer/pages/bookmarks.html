@@ -261,10 +261,13 @@ function put(el,list,folder,names){
 
     const mv=document.createElement('button');mv.className='btn ghost';mv.type='button';mv.dataset.action='move';
     mv.textContent=folder==='bar'?'Move to Other':'Pin to bar';
+    const context=titleOf(b)+(duplicate?' · '+displayAddress(b,true)+' · '+folders[folder]:'');
+    mv.setAttribute('aria-label',mv.textContent+': '+context);
     mv.onclick=()=>bookmarkAction('move',folder,b);
 
     const del=document.createElement('button');del.className='btn ghost';del.type='button';del.dataset.action='remove';
     del.textContent='Remove';
+    del.setAttribute('aria-label','Remove bookmark: '+context);
     del.onclick=()=>bookmarkAction('remove',folder,b);
 
     const acts=document.createElement('div');acts.className='actions';acts.append(mv,del);

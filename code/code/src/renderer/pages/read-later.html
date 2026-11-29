@@ -21,9 +21,10 @@
 .rq-clear svg { position:static; pointer-events:none; color:inherit; transform:none; }
 .rq-clear:hover,.rq-filters button:hover { background:var(--phover); color:var(--pfg); }
 .rq-filters { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
-.rq-filters button { border:0; background:transparent; border-radius:3px; padding:4px 8px; min-height:32px;
+.rq-filters button { position:relative; border:0; background:transparent; border-radius:3px; padding:4px 8px; min-height:32px;
   font:inherit; font-size:12px; color:var(--pfg-2); cursor:pointer; }
-.rq-filters button[aria-pressed="true"] { box-shadow:inset 0 -2px var(--accent); color:var(--pfg); font-weight:620; }
+.rq-filters button[aria-pressed="true"] { color:var(--pfg); font-weight:620; }
+.rq-filters button[aria-pressed="true"]::after { content:''; position:absolute; inset-inline:4px; inset-block-end:0; height:2px; background:var(--accent); }
 .rq-filter-count { color:var(--pfg-2); margin-inline-start:5px; font-variant-numeric:tabular-nums; }
 .rq-page .dx-search input::placeholder { color:var(--pfg-2); }
 .rq-page :is(button,input) { scroll-margin-block:8px; }
@@ -122,6 +123,7 @@
   .rq-page :is(button,input):focus-visible { outline-color:Highlight; }
   .rq-action[aria-expanded="true"] { border-style:dashed; }
   .rq-filters button[aria-pressed="true"] { text-decoration:underline; text-underline-offset:4px; }
+  .rq-filters button[aria-pressed="true"]::after { content:none; }
   .rq-list,.rq-row,.rq-state,.rq-error,.rq-disclosure { border-color:GrayText; }
 }
 </style>
