@@ -179,6 +179,10 @@ async function validate(browser, prefs) {
     assert.equal(await attach.getAttribute('aria-disabled'),'true');
     await query.dispatchEvent('keydown',{key:'Escape',isComposing:true,keyCode:229,bubbles:true});
     assert.equal(await query.inputValue(),'review 14');
+    await query.press('Escape');
+    assert.equal(await select.inputValue(),'sharing');
+    await page.getByRole('button',{name:'Open reference: Shared checklist · docs.example.test/installer'}).waitFor();
+    await query.fill('review 14');
     await query.press('ArrowDown');
     assert.equal(await select.evaluate(el=>el===document.activeElement),true);
     await select.selectOption('extra14');

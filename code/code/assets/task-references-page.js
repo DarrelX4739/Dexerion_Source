@@ -23,6 +23,7 @@
   let rows = [];
   let source = null;
   let maxPerTask = 12;
+  let chosenTask = '';
   let busy = false;
   let requestId = 0;
 
@@ -71,7 +72,7 @@
     get('task-detail').textContent = task
       ? [task.done ? 'Completed' : 'Open', Number.isFinite(task.dueMs) && Math.abs(task.dueMs) <= 8.64e15 && 'Due ' + (task.hasTime ? dateTime : date).format(task.dueMs)]
         .filter(Boolean).join(' · ')
-       : blockedBySearch ? 'Try another task name.' : hasOpen ? 'Open tasks appear in their current task-list order.' : 'There are no open tasks. Add a task in Tasks to attach a page.';
+       : blockedBySearch ? '' : hasOpen ? 'Open tasks appear in their current task-list order.' : 'There are no open tasks. Add a task in Tasks to attach a page.';
     get('source').hidden = !stagedURL;
     get('source-name').textContent = stagedURL ? source.title || stagedURL.hostname : '';
     get('source-site').textContent = stagedURL ? shownURL(stagedURL) : '';
@@ -79,7 +80,7 @@
       ? 'To attach a link, choose “Attach page to a task…” while viewing a website.'
       : duplicate ? reasonText.duplicate : full ? reasonText.full
         : task?.done ? 'Completed tasks keep existing links, but can’t receive new ones.'
-          : blockedBySearch ? 'Clear the search to choose a task.'
+          : blockedBySearch ? 'Clear the search or try another name.'
             : !task && hasOpen ? 'Choose the task you want to attach this page to.' : '';
     setBlocked($attach, busy || !stagedURL || !task || task.done || Boolean(duplicate || full));
 
@@ -136,7 +137,7 @@
   }
 
   const normalize = text => String(text||'').normalize('NFC').toLocaleLowerCase();
-  function listTasks(preferred){
+  function listTasks(){
     const terms=normalize($query.value.trim()).split(/\s+/u).filter(Boolean);
     const matches=rows.filter(task=>terms.every(term=>normalize(task.title).includes(term)));
     const hasFilter=rows.length>=8||Boolean($query.value);
@@ -154,7 +155,7 @@
       }
       if (group.childElementCount) $task.append(group);
     }
-    $task.value = preferred || '';
+    $task.value = chosenTask;
     if ($task.selectedIndex < 0) $task.value = '';
     $task.disabled = !matches.length;
     render();
@@ -165,7 +166,9 @@
     rows = snapshot.tasks;
     source = snapshot.source || null;
     if (Number.isSafeInteger(snapshot.maxPerTask) && snapshot.maxPerTask > 0) maxPerTask = snapshot.maxPerTask;
-    listTasks(preferred || (initial ? snapshot.initialTaskId : ''));
+    const proposed = preferred || (initial ? snapshot.initialTaskId : '') || chosenTask;
+    chosenTask=rows.some(task=>task.id===proposed)?proposed:'';
+    listTasks();
   }
 
   async function read(preferred, { initial = false, retry = false } = {}) {
@@ -202,7 +205,7 @@
       const result = await invoke(command, task.id, ...(refId ? [refId] : []));
       if (!result?.ok) {
         if (result?.reason === 'stale' || (kind === 'attach' && result?.reason === 'unavailable')) {
-          const selectedId = $task.value;
+          const selectedId = chosenTask;
           await read(selectedId);
           if (document.activeElement === document.body) ($task.disabled ? get('saved-heading') : $task).focus();
         }
@@ -211,7 +214,7 @@
         return;
       }
       if (kind === 'open') return;
-      const preferred = $task.value;
+      const preferred = chosenTask;
       const snapshot = Array.isArray(result.tasks)
         ? (applySnapshot(result, preferred), true)
         : await read(preferred);
@@ -238,13 +241,13 @@
   }
 
   get('saved-heading').tabIndex = -1;
-  $task.addEventListener('change', () => { showMessage(''); render(); });
+  $task.addEventListener('change', () => { chosenTask=$task.value; showMessage(''); render(); });
   function resetTaskSearch(){
     $query.value='';
-    listTasks($task.value);
+    listTasks();
     (get('task-filter').hidden?($task.disabled?get('saved-heading'):$task):$query).focus();
   }
-  $query.addEventListener('input',()=>listTasks($task.value));
+  $query.addEventListener('input', listTasks);
   $clear.addEventListener('click',resetTaskSearch);
   $query.addEventListener('keydown',event=>{
     if(event.isComposing||event.keyCode===229)return;
