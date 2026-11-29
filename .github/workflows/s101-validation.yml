@@ -66,11 +66,11 @@ jobs:
               sleep 0.2
             done
             xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id # 0x"
-            npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
+            npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
           '
       - name: Real Windows window, page view and keyboard focus
         if: runner.os == 'Windows'
-        run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
+        run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/s101-transfer-centre.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
       - name: Install locked Chromium for offline page fixtures
         run: npx --no-install playwright install chromium
       - name: Test Library and Settings renderers
