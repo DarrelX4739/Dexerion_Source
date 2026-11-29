@@ -13,12 +13,16 @@ test('installed release label agrees in the browser menu and About', async () =>
     await expect(win.locator('#menu-release')).toHaveText(label);
     await win.evaluate(() => window.dexerion.invoke('dex:new-tab', 'dexerion://settings#about', false));
     await expect.poll(async () => app.evaluate(({webContents}) => {
-      const page = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://settings'));
-      return page && page.executeJavaScript(`[
-        !document.getElementById('about').hidden,
-        document.getElementById('about-release').textContent,
-        document.getElementById('about-version').textContent
-      ]`);
+      const page = webContents.getAllWebContents().find(w =>
+        w.getURL().startsWith('dexerion://settings') && !w.isLoadingMainFrame());
+      if (!page) return null;
+      return page.executeJavaScript(`(() => {
+        const [card,label,version]=['about','about-release','about-version'].map(id=>document.getElementById(id));
+        // The protocol URL can be visible before its page has built these
+        // nodes. Poll explicit readiness, then verify all three values.
+        if(!card||!label||!version)return null;
+        return [!card.hidden,label.textContent,version.textContent];
+      })()`);
     })).toEqual([true,label,'Version '+engine.version+' · Chromium '+engine.chromium]);
   } finally {
     try { await app.close(); } finally { await fs.rm(profile,{recursive:true,force:true,maxRetries:5}); }
