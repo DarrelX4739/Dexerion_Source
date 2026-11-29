@@ -28,6 +28,9 @@
     "runAfterFinish": true,
     "deleteAppDataOnUninstall": false
   },
+  "appImage": {
+    "executableArgs": []
+  },
   "fileAssociations": [
     { "ext": "html", "name": "Dexerion HTML", "role": "Browser" },
     { "ext": "htm", "name": "Dexerion HTML", "role": "Browser" },

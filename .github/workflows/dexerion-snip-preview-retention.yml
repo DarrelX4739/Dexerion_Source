@@ -1,7 +1,7 @@
 name: Dexerion Snip discarded preview retention
 on:
   push:
-    branches: [dev-M]
+    branches: [dev-M, mock]
     paths:
       - '.github/workflows/dexerion-snip-preview-retention.yml'
       - 'code/code/src/renderer/snip.html'
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   desktop:
-    if: github.ref == 'refs/heads/dev-M'
+    if: (github.ref == 'refs/heads/dev-M' || github.ref == 'refs/heads/mock')
     strategy:
       fail-fast: false
       matrix:

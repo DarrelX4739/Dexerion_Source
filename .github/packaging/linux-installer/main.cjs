@@ -131,7 +131,7 @@ async function boot() {
   handle('finish', async launch => {
     if (!result || typeof launch !== 'boolean') return { error: 'Setup has not finished.' };
     if (!preview && launch) {
-      const env = { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' };
+      const env = { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', DEXERION_INSTALLED_APPIMAGE: result.executable };
       for (const key of ['CACHE_HOME', 'CONFIG_HOME', 'DATA_HOME']) {
         if (env['DEX_SETUP_ORIGINAL_' + key]) env['XDG_' + key] = env['DEX_SETUP_ORIGINAL_' + key];
         else delete env['XDG_' + key];

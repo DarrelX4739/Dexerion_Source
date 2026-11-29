@@ -68,6 +68,9 @@ async function refresh() {
 }
 
 window.dexerion.on('dex:state', (s) => { S = s; render(s); });
+window.dexerion.invoke('dex:release-info').then(info => {
+  if (info?.name) $('#menu-release').textContent = info.name;
+}).catch(() => {});
 window.dexerion.on('dex:store-detected', ({ url }) => {
   pendingStoreUrl = url;
   $('#store-banner').hidden = false;

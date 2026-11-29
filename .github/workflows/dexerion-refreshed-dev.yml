@@ -1,7 +1,7 @@
 name: Dexerion dev-M desktop checks
 on:
   push:
-    branches: [dev-M]
+    branches: [dev-M, mock]
     paths:
       - '.github/workflows/dexerion-refreshed-dev.yml'
       - 'code/**'
@@ -40,7 +40,7 @@ jobs:
           node scripts/test-nextgen-unit.js
           node scripts/test-polish-unit.js
           node scripts/test-scout-mapping.js
-          node --test scripts/test-updater.cjs scripts/test-text-size.cjs
+          node --test scripts/test-updater.cjs scripts/test-release-brand.cjs scripts/test-text-size.cjs
           shopt -s nullglob
           focused=(scripts/test-search-*cache.cjs scripts/test-chat-wire-image-budget.cjs scripts/test-provider-reasoning-cap.cjs scripts/test-provider-sse-scanning.cjs scripts/test-provider-control-channel.cjs scripts/test-files-search-offset.cjs scripts/test-lucide-shell.cjs  scripts/test-agent-deadline-lifecycle.cjs scripts/test-bookmark-membership.cjs scripts/test-scout-scoring-parity.cjs scripts/test-artifact-menu-focus.cjs scripts/test-first-chat-draft.cjs scripts/test-extension-compat.cjs scripts/test-draft-sleep.cjs scripts/test-site-permissions.cjs scripts/test-secret-storage.cjs)
           if (( ${#focused[@]} )); then node --test "${focused[@]}"; fi

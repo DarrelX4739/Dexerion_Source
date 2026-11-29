@@ -113,6 +113,12 @@ for (const item of expected) {
   if (!packed.equals(fs.readFileSync(path.join(source, item)))) {
     throw new Error('Packaged bytes do not match pushed application source: ' + item);
   }
+  if (item === 'update-build-info.json') {
+    const { version } = JSON.parse(packed);
+    if (version !== undefined && version !== JSON.parse(extractFile(archive, 'package.json')).version) {
+      throw new Error('Signed update identity does not match the packaged app version.');
+    }
+  }
   checks[item] = crypto.createHash('sha256').update(packed).digest('hex');
 }
 console.log(JSON.stringify(checks));

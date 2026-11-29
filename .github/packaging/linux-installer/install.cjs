@@ -71,7 +71,7 @@ function desktopEntry(executable, icon) {
 Type=Application
 Name=Dexerion
 Comment=Dexerion Web Browser
-Exec=env APPIMAGE_EXTRACT_AND_RUN=1 ${desktopCommand(executable)} %U
+Exec=env APPIMAGE_EXTRACT_AND_RUN=1 ${desktopCommand('DEXERION_INSTALLED_APPIMAGE=' + executable)} ${desktopCommand(executable)} %U
 Icon=${desktopValue(icon)}
 Terminal=false
 Categories=Network;WebBrowser;

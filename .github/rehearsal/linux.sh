@@ -13,6 +13,7 @@ folder="$HOME/.local/opt/Dexerion"
 image="$folder/Dexerion.AppImage"
 a="$root/a/Dexerion-Setup-Linux-x64.run"
 b="$root/b/Dexerion-Setup-Linux-x64.run"
+c="$root/c/Dexerion-Setup-Linux-x64.run"
 node "$dir/profile-fixture.cjs" seed "$profile"
 openbox --sm-disable > "$root/openbox.log" 2>&1 &
 wm=$!
@@ -119,12 +120,21 @@ manual_install "$a" "$root/a/browser.AppImage"
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
 echo 'Clean install: actual Linux branded Setup launched build A.'
-node "$dir/exercise-update.cjs" exercise "$root/keys" "$b" "$root/a/update-build-info.json" "$root/b/update-build-info.json" "$image" "$root/controller-profile"
-wait_browser
-cmp "$root/b/browser.AppImage" "$image"
-node "$dir/profile-fixture.cjs" verify "$profile"
-close_browser
-echo 'Staged A-to-B Linux update relaunched the exact build B with the profile intact.'
+node "$dir/exercise-update.cjs" seal "$root/keys" \
+  "$b" "$root/b/update-build-info.json" "$root/b/sealed.json" \
+  "$c" "$root/c/update-build-info.json" "$root/c/sealed.json"
+apply_update() {
+  local from=$1 to=$2 setup=$3
+  node "$dir/exercise-update.cjs" exercise "$root/$to/sealed.json" "$setup" \
+    "$root/$from/update-build-info.json" "$root/$to/update-build-info.json" "$image" "$root/controller-profile"
+  wait_browser
+  cmp "$root/$to/browser.AppImage" "$image"
+  node "$dir/profile-fixture.cjs" verify "$profile"
+  close_browser
+  echo "Staged Linux update $from → $to relaunched the exact replacement and retained the profile."
+}
+apply_update a b "$b"
+apply_update b c "$c"
 manual_install "$a" "$root/a/browser.AppImage"
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser

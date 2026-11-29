@@ -92,7 +92,8 @@ jobs:
           DEX_SOURCE_SHA: ${{ matrix.commit }}
         run: |
           node --test code/build/scripts/test-updater.cjs
-          node .github/updates/release.cjs stamp code/code/update-build-info.json
+          DEX_UPDATE_VERSION="$(node -p 'require("./code/build/package.json").version')" \
+            node .github/updates/release.cjs stamp code/code/update-build-info.json
       - name: Install locked dependencies
         working-directory: app/code/build
         run: npm ci --include=dev
@@ -169,7 +170,8 @@ jobs:
           DEX_SOURCE_SHA: ${{ matrix.commit }}
         run: |
           node --test code/build/scripts/test-updater.cjs
-          node .github/updates/release.cjs stamp code/code/update-build-info.json
+          DEX_UPDATE_VERSION="$(node -p 'require("./code/build/package.json").version')" \
+            node .github/updates/release.cjs stamp code/code/update-build-info.json
       - name: Install locked dependencies
         working-directory: app/code/build
         run: npm ci --include=dev
@@ -214,6 +216,8 @@ jobs:
           shopt -s nullglob
           payloads=( "$GITHUB_WORKSPACE"/app/code/build/dist/*.AppImage )
           [[ ${#payloads[@]} -eq 1 ]]
+          checker="$GITHUB_WORKSPACE/app/.github/packaging/check-appimage-launcher.cjs"
+          if [[ -f "$checker" ]]; then node "$checker" "${payloads[0]}"; fi
           setup="$out/Dexerion-Setup-Linux-x64.run"
           engine="$GITHUB_WORKSPACE/installer-tooling/.github/packaging/linux-installer"
           if [[ -f "$GITHUB_WORKSPACE/app/.github/packaging/linux-installer/main.cjs" ]]; then
@@ -275,7 +279,8 @@ jobs:
           DEX_PUBLIC_KEY: ${{ vars.DEX_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          node .github/updates/release.cjs stamp "$RUNNER_TEMP/expected-update-build-info.json"
+          DEX_UPDATE_VERSION="$(node -p 'require("./code/build/package.json").version')" \
+            node .github/updates/release.cjs stamp "$RUNNER_TEMP/expected-update-build-info.json"
           mkdir -p "$RUNNER_TEMP/update-assets"
           for os in windows linux; do
             dst="$RUNNER_TEMP/update-$os"
@@ -294,7 +299,11 @@ jobs:
           DEX_SOURCE_SHA: ${{ github.sha }}
           DEX_PUBLIC_KEY: ${{ vars.DEX_UPDATE_PUBLIC_KEY }}
           DEX_PRIVATE_KEY: ${{ secrets.DEX_UPDATE_SIGNING_KEY }}
-        run: node .github/updates/release.cjs sign "$RUNNER_TEMP/update-assets"
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEX_UPDATE_VERSION="$(node -p 'require("./code/build/package.json").version')" \
+            node .github/updates/release.cjs sign "$RUNNER_TEMP/update-assets"
       - name: Publish only the current main tip
         shell: bash
         env:

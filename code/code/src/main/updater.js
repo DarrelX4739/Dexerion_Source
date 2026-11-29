@@ -43,9 +43,13 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
   openPrompt = require('./update-prompt').openUpdatePrompt, check = checkRelease, download = downloadInstaller, launch = nativeLaunch }) {
   const installed = platform === 'win32-x64' || (platform === 'linux-x64' &&
     path.isAbsolute(process.env.APPIMAGE || '') && path.basename(process.env.APPIMAGE || '') === 'Dexerion.AppImage');
-  const local = app.isPackaged && installed ? readBuildInfo(info) : null;
+  const stamped = app.isPackaged && installed ? readBuildInfo(info) : null;
+  // The stamped release must identify the same version as the installed
+  // package. Legacy stamps deliberately keep the original build-only check.
+  const local = stamped?.version && app.getVersion?.() !== stamped.version ? null : stamped;
   let busy = false;
-  const status = () => ({ supported: Boolean(local), build: local?.build ?? null, busy });
+  const status = () => ({ supported: Boolean(local), build: local?.build ?? null, busy,
+    ...(local?.version ? { version: local.version } : {}) });
   function show(win, options) {
     return win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
   }

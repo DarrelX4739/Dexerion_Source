@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { SEARCH_ENGINES } = require('./profile');
-const { BRAND } = require('./branding');
+const { BRAND, releaseIdentity } = require('./branding');
 const { installSitePermissions } = require('./site-permissions');
 const { pathToFileURL } = require('node:url');
 // ---------- B3: lazy main-process AI/module stack ----------
@@ -5227,6 +5227,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
 
   // settings
   ipcMain.handle('dex:settings', (e) => { needChrome(e); return { ...S.settings, engines: SEARCH_ENGINES }; });
+  ipcMain.handle('dex:release-info', e => {
+    needChrome(e);
+    return releaseIdentity(app.getVersion?.(), process.versions.chrome);
+  });
   // Update commands are only reachable from the top-level Settings document.
   // No IPC input may control the feed, release, executable, or command line.
   function requireUpdateSettings(e) {

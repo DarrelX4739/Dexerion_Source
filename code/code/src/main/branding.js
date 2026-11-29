@@ -8,7 +8,17 @@ const BRAND = {
   logoPng: path.join(__dirname, '../../assets/logo.png'),
   searchPlaceholder: 'Search Dexerion or type a URL',
   newTabTitle: 'New Tab — Dexerion',
-  aboutText: 'Dexerion V1 — standalone Chromium-based desktop browser.',
 };
 
-module.exports = { BRAND };
+function releaseIdentity(version, chromium) {
+  const numeric = typeof version === 'string' &&
+    /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version) ? version : null;
+  const release = numeric === '1.0.0' ? 'S1' : numeric ? 'S' + numeric : null;
+  return Object.freeze({
+    name: release ? BRAND.name + ' ' + release : BRAND.name,
+    version: numeric,
+    chromium: typeof chromium === 'string' && /^\d+(?:\.\d+){1,3}$/.test(chromium) ? chromium : null,
+  });
+}
+
+module.exports = { BRAND, releaseIdentity };

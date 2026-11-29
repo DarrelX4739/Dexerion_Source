@@ -6,7 +6,7 @@ const { generateKeyPairSync, createHash, sign } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { readBuildInfo, selectUpdate, checkRelease, downloadInstaller, trustedLocation, FILES, DAY } =
+const { readBuildInfo, selectUpdate, checkRelease, downloadInstaller, trustedLocation, parseReleaseVersion, releaseTag, FILES, DAY } =
   require('../../code/src/main/update-feed');
 const { createUpdater } = require('../../code/src/main/updater');
 const { identity, signedRelease } = require('../../../.github/updates/release.cjs');
@@ -106,22 +106,105 @@ test('signer constructs a release both clients can validate; wrong key refuses p
   }
   await assert.rejects(signedRelease({...opts, privateKey:generateKeyPairSync('ed25519').privateKey.export({format:'pem',type:'pkcs8'})}));
 });
+test('release versions are canonical bounded numeric triples; malformed stamps and signed fields fail closed', () => {
+  for (const [version, parts] of [['0.0.0',[0,0,0]], ['1.0.2',[1,0,2]], ['10.9.4',[10,9,4]],
+    ['9007199254740991.0.1',[Number.MAX_SAFE_INTEGER,0,1]]])
+    assert.deepEqual(parseReleaseVersion(version), parts);
+  for (const version of [undefined, null, false, 0, ['1.0.1'], {}, '', 'S1.0.1', 'v1.0.1', '1.0',
+    '1.0.1.2', ' 1.0.1', '1.0.1\n', '1.0.01', '01.0.1', '1.-1.0', '１.０.１', '1.0.1-rc.1',
+    '1.0.1+build', '9007199254740992.0.1', '9'.repeat(500) + '.1.2']) {
+    assert.equal(parseReleaseVersion(version), null);
+    assert.equal(readBuildInfo({...info, version}), null);
+    if (version !== undefined) {
+      assert.throws(() => identity(25, 0, info.source, publicPem, version), /version/);
+      assert.throws(() => selectUpdate(envelope({...manifest, version}), local, 'win32-x64'), /version/);
+    }
+  }
+});
+
+test('S1 signed progression advances both package version and anti-rollback build number', async t => {
+  const dir = await tmp(t);
+  for (const filename of Object.values(FILES)) {
+    await fs.writeFile(path.join(dir, filename), filename);
+  }
+  const stamps = ['1.0.0','1.0.1','1.0.2'].map((version, index) =>
+    identity(25, 253+index, 'abcdef'[index].repeat(40), publicPem, version));
+  // Cross both the matrix-index boundary and a decimal digit boundary; neither
+  // prerelease math nor lexicographic string comparison should affect this.
+  const next = identity(26, 0, 'd'.repeat(40), publicPem, '1.0.10');
+  const releases = await Promise.all([...stamps, next].map(info => signedRelease({
+    dir, source:info.source, run:Math.floor(info.build/256), index:info.build%256,
+    publicKey:publicPem, privateKey:privatePem, version:info.version,
+  })));
+  for (const os of Object.keys(FILES)) {
+    for (let i=0; i<stamps.length; i++) {
+      const current = readBuildInfo(stamps[i]), latest = [...stamps, next][i+1];
+      const candidate = selectUpdate(releases[i+1].envelope, current, os);
+      assert.equal(candidate.version, latest.version);
+      assert.equal(candidate.build, latest.build);
+      assert.equal(candidate.url.split('/').at(-2), releaseTag(latest.build, latest.source));
+      assert.equal(selectUpdate(releases[i].envelope, current, os), null);
+    }
+    assert.equal(selectUpdate(releases[2].envelope, readBuildInfo(stamps[0]), os).version, '1.0.2',
+      'a client may skip a stage because latest points directly at the current installer');
+    const current = readBuildInfo(stamps[2]);
+    assert.equal(selectUpdate(releases[1].envelope, current, os), null);
+    assert.equal(selectUpdate(releases[0].envelope, readBuildInfo(info2), os).version, '1.0.0',
+      'versionless signed clients still accept newer signed build numbers');
+    // Exercise a real signature over each invalid relationship independently.
+    const attempted = (patch) => {
+      const update = {...manifest, build:current.build+1, source:'e'.repeat(40), ...patch};
+      return envelope({...update, tag:releaseTag(update.build, update.source)});
+    };
+    for (const version of ['1.0.0','1.0.1','1.0.2','0.99.99']) {
+      assert.equal(selectUpdate(attempted({version}), current, os), null);
+    }
+    assert.equal(selectUpdate(attempted({version:'1.0.3',build:current.build-1}), current, os), null);
+    assert.equal(selectUpdate(attempted({version:'1.0.3',source:current.source}), current, os), null);
+    assert.throws(() => selectUpdate(attempted({}), current, os), /missing.*version/);
+    const unsignedChange = { ...releases[1].envelope, payload: Buffer.from(JSON.stringify({
+      ...JSON.parse(Buffer.from(releases[1].envelope.payload,'base64')), version:'1.0.99',
+    })).toString('base64') };
+    assert.throws(() => selectUpdate(unsignedChange, current, os), /signature/);
+  }
+});
+
 async function controller(t, opts={}) {
   const dir = await tmp(t), calls = [], app = new EventEmitter();
   app.isPackaged=opts.packaged!==false;
   app.getPath=()=>dir;
+  if (opts.appVersion !== undefined) app.getVersion=()=>opts.appVersion;
   app.quit=()=>calls.push('quit');
   app.relaunch=()=>calls.push('relaunch');
   const profile = {data:{settings:{autoUpdate:opts.enabled!==false}}};
   const win = { isDestroyed:()=>false };
   const dialog = {showMessageBox:async (_win, spec)=>{ calls.push(spec?.message || _win.message); return {response: opts.response ?? 0}; }};
-  const updater = createUpdater({app,dialog,profile,info,platform:'win32-x64',
+  const updater = createUpdater({app,dialog,profile,info:opts.info || info,platform:'win32-x64',
     openPrompt: async()=>{calls.push('Update detected');return {consent:Promise.resolve((opts.response??0)===0),signal:new AbortController().signal,progress(){},close(){},error(){}};},
     check: opts.check || (async()=>{calls.push('check'); return selectUpdate(fixture,local,'win32-x64');}),
     download: async (update, base)=>{calls.push('download'); if(opts.failDownload) throw Error('unavailable'); return downloadInstaller(update,base,async()=>new Response('exe'));},
     launch: async(_app,_platform,prepared)=>{calls.push('launch:'+await fs.readFile(prepared.file,'utf8'));}});
   return {updater, app, calls, win};
 }
+test('installed version must match the signed channel stamp, but a legacy controller need not expose getVersion', async t => {
+  const stamped = identity(25, 0, info.source, publicPem, '1.0.0');
+  const never = () => assert.fail('A mismatched version must not check for updates');
+  for (const appVersion of [undefined, '1.0.1', 'S1']) {
+    const r = await controller(t,{info:stamped,appVersion,check:never});
+    assert.deepEqual(r.updater.status(), {supported:false,build:null,busy:false});
+    assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'unsupported');
+  }
+  const r = await controller(t,{info:stamped,appVersion:'1.0.0',check:async local => {
+    assert.equal(local.version,'1.0.0');
+    return null;
+  }});
+  assert.deepEqual(r.updater.status(), {supported:true,build:stamped.build,version:'1.0.0',busy:false});
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'current');
+  const legacy = await controller(t,{check:async()=>null});
+  assert.deepEqual(legacy.updater.status(), {supported:true,build:info.build,busy:false});
+  assert.equal((await legacy.updater.checkAndOffer(legacy.win,true)).state,'current');
+});
+
 test('Settings switch off prevents all startup network; manual checks still require consent', async t => {
   const {updater, calls, win} = await controller(t,{enabled:false,response:1});
   assert.equal((await updater.checkAndOffer(win)).state,'disabled');

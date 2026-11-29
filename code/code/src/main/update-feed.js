@@ -20,14 +20,24 @@ const int = n => Number.isSafeInteger(n) && n > 0;
 const sha = (s, size) => typeof s === 'string' && s.length === size && /^[0-9a-f]+$/.test(s);
 const releaseTag = (build, source) => 'dexerion-build-' + build + '-' + source.slice(0, 12);
 
+// Signed release versions are a bounded numeric SemVer core, not a product
+// name or OS build identifier. No coercion, suffixes or ambiguous spelling.
+function parseReleaseVersion(version) {
+  if (typeof version !== 'string' || !/^(?:0|[1-9][0-9]{0,15})(?:\.(?:0|[1-9][0-9]{0,15})){2}$(?![\s\S])/.test(version)) return null;
+  const parts = version.split('.').map(Number);
+  return parts.every(Number.isSafeInteger) ? parts : null;
+}
+
 function readBuildInfo(raw) {
   if (!raw || !int(raw.build) || !sha(raw.source, 40) || typeof raw.publicKey !== 'string' ||
       raw.publicKey.length > 256) return null;
+  if (Object.hasOwn(raw, 'version') && !parseReleaseVersion(raw.version)) return null;
   try {
     if (!raw.publicKey.startsWith('-----BEGIN PUBLIC KEY-----')) return null;
     const key = createPublicKey(raw.publicKey);
     if (key.asymmetricKeyType !== 'ed25519') return null;
-    return { build: raw.build, source: raw.source, key };
+    return { build: raw.build, source: raw.source, key,
+      ...(Object.hasOwn(raw, 'version') ? { version: raw.version } : {}) };
   } catch { return null; }
 }
 
@@ -44,11 +54,23 @@ function selectUpdate(envelope, local, platform, now = Date.now()) {
       m.tag !== releaseTag(m.build, m.source) || !int(m.issuedAt) || !int(m.expiresAt) ||
       m.issuedAt > now + 300000 || m.expiresAt <= now || m.expiresAt <= m.issuedAt ||
       m.expiresAt - m.issuedAt > 90 * DAY) throw Error('The update metadata is invalid or no longer current.');
+  const current = Object.hasOwn(local, 'version') ? parseReleaseVersion(local.version) : undefined;
+  const candidate = Object.hasOwn(m, 'version') ? parseReleaseVersion(m.version) : undefined;
+  if (current === null || candidate === null) throw Error('The update release version is invalid.');
   if (m.build <= local.build || m.source === local.source) return null;
+  // Legacy identity/envelope pairs retain their existing behavior. Once a
+  // versioned build is installed, a newer build alone is not enough: it must
+  // also carry an explicitly signed, strictly newer release version.
+  if (current) {
+    if (!candidate) throw Error('The signed update is missing its release version.');
+    const changed = candidate.findIndex((part, index) => part !== current[index]);
+    if (changed === -1 || candidate[changed] < current[changed]) return null;
+  }
   const asset = m.assets?.[platform];
   if (!asset || asset.name !== FILES[platform] || !sha(asset.sha256, 64) ||
       !int(asset.size) || asset.size > MAX_INSTALLER) throw Error('There is no valid installer for this platform.');
   return Object.freeze({ build: m.build, source: m.source, sha256: asset.sha256, size: asset.size,
+    ...(candidate ? { version: m.version } : {}),
     name: FILES[platform], expiresAt: m.expiresAt, url: RELEASES + '/download/' + m.tag + '/' + FILES[platform] });
 }
 
@@ -117,4 +139,4 @@ async function downloadInstaller(update, tempBase, fetchImpl, { signal, onProgre
   }
 }
 
-module.exports = { FILES, DAY, MANIFEST, releaseTag, readBuildInfo, selectUpdate, trustedLocation, checkRelease, downloadInstaller };
+module.exports = { FILES, DAY, MANIFEST, releaseTag, parseReleaseVersion, readBuildInfo, selectUpdate, trustedLocation, checkRelease, downloadInstaller };

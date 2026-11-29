@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
+const { constants } = require('node:fs');
 const path = require('node:path');
 
 // Run after Electron has been packaged, before AppImage/deb creation. Only the
@@ -20,6 +21,13 @@ module.exports = async function afterPack(context) {
     await fs.rename(entry, binary);
     await fs.copyFile(path.join(__dirname, 'linux-launcher.sh'), entry);
     await fs.chmod(entry, 0o755);
+    if (context.targets.some(target => target.name === 'appImage')) {
+      // The locked builder writes stock AppRun before overlaying appOutDir.
+      // Only AppImage targets need our replacement; ordinary launchers stay as-is.
+      const appRun = path.join(context.appOutDir, 'AppRun');
+      await fs.copyFile(path.join(__dirname, 'appimage-launcher.sh'), appRun, constants.COPYFILE_EXCL);
+      await fs.chmod(appRun, 0o755);
+    }
     return;
   }
   throw new Error('Refusing to overwrite an existing dexerion-bin');

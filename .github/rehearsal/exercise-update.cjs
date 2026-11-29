@@ -31,26 +31,34 @@ async function keygen(dir) {
   await fsp.writeFile(path.join(dir, 'test-public.pem'), keys.publicKey.export({type:'spki',format:'pem'}), { flag:'wx' });
   await fsp.writeFile(path.join(dir, 'test-private.pem'), keys.privateKey.export({type:'pkcs8',format:'pem'}), { flag:'wx',mode:0o600 });
 }
-async function exercise(dir, setup, from, to, installed, profile) {
+async function signAll(dir, pairs) {
   const privateFile = path.join(dir, 'test-private.pem');
   const privateKey = await fsp.readFile(privateFile);
   await fsp.unlink(privateFile);
+  for (const [setup, identityPath, sealed] of pairs) {
+    const info = JSON.parse(await fsp.readFile(identityPath, 'utf8'));
+    assert.equal(createPublicKey(privateKey).export({type:'spki',format:'pem'}), info.publicKey);
+    assert.equal(path.basename(setup), FILES[platform]);
+    const payload = Buffer.from(JSON.stringify({ schema:1, channel:'stable', build:info.build, source:info.source,
+      version:info.version, tag:releaseTag(info.build,info.source), issuedAt:Date.now(), expiresAt:Date.now()+3600000,
+      assets:{[platform]:{name:FILES[platform],size:(await fsp.stat(setup)).size,sha256:await hash(setup)}} }));
+    const envelope = {payload:payload.toString('base64'),signature:sign(null,payload,privateKey).toString('base64')};
+    await fsp.writeFile(sealed, JSON.stringify(envelope), {flag:'wx'});
+  }
+}
+async function exercise(sealed, setup, from, to, installed, profile) {
   const lower = JSON.parse(await fsp.readFile(from, 'utf8'));
   const higher = JSON.parse(await fsp.readFile(to, 'utf8'));
   assert.equal(lower.publicKey, higher.publicKey);
-  assert.equal(createPublicKey(privateKey).export({type:'spki',format:'pem'}), higher.publicKey);
   assert(higher.build > lower.build && higher.source !== lower.source);
   assert.equal(path.basename(setup), FILES[platform]);
-  const sha256 = await hash(setup);
+  const envelope = JSON.parse(await fsp.readFile(sealed, 'utf8'));
   const original = await hash(installed);
-  const payload = Buffer.from(JSON.stringify({ schema:1, channel:'stable', build:higher.build, source:higher.source,
-    tag:releaseTag(higher.build,higher.source), issuedAt:Date.now(), expiresAt:Date.now()+3600000,
-    assets:{[platform]:{name:FILES[platform],size:(await fsp.stat(setup)).size,sha256}} }));
-  const envelope = {payload:payload.toString('base64'),signature:sign(null,payload,privateKey).toString('base64')};
   const manifestUrl = trusted + '/latest/download/' + MANIFEST;
   const installerUrl = trusted + '/download/' + releaseTag(higher.build,higher.source) + '/' + FILES[platform];
   const app = Object.assign(new EventEmitter(), {
     isPackaged:true,
+    getVersion:()=>lower.version,
     getPath(key) { if(key==='userData') return profile; if(key==='exe') return installed; throw Error('Unmapped staging path'); },
     quit() {
       setImmediate(() => {
@@ -104,12 +112,12 @@ async function exercise(dir, setup, from, to, installed, profile) {
   assert.equal(await state('interrupted'),'error');
   assert.equal(promptErrors,1);
   await assertUnchanged();
-  console.log('Staging: decline made no download; cancel and interruption left build A intact and cleaned the staging cache.');
+  console.log('Staging '+lower.version+' → '+higher.version+': decline, download cancellation and interruption preserved the installed file and cleaned staging.');
   exitState=await state('accept');
   assert.equal(exitState,'restarting');
   assert.equal(total,1);
   assert.equal(reads,3);
-  console.log('Staging: retried immutable build B, verified signed manifest, full size and SHA-256, and started native handoff.');
+  console.log('Staging '+lower.version+' → '+higher.version+': retry verified signed manifest, full size and SHA-256, and started native Setup handoff.');
 }
 (async()=>{
   assert.equal(process.env.CI,'true');
@@ -117,6 +125,7 @@ async function exercise(dir, setup, from, to, installed, profile) {
   assert.equal(process.env.GITHUB_REF,'refs/heads/mock');
   const [command,...args]=process.argv.slice(2);
   if(command==='keygen'){assert.equal(args.length,1);await keygen(temporary(args[0]));}
+  else if(command==='seal'){assert.equal(args.length,7);const [dir,...files]=args.map(temporary);await signAll(dir,[files.slice(0,3),files.slice(3)]);}
   else if(command==='exercise'){assert.equal(args.length,6);await exercise(...args.map(temporary));}
   else throw Error('Unknown rehearsal command');
 })().catch(e=>{console.error(e);process.exit(1);});

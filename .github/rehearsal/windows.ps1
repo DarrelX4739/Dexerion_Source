@@ -9,9 +9,9 @@ $profile = Join-Path $env:APPDATA 'Dexerion'
 $localProfile = Join-Path $Root 'controller-profile'
 $older = Join-Path $Root 'a\Dexerion-Setup-Branded.exe'
 $newer = Join-Path $Root 'b\Dexerion-Setup-Branded.exe'
+$newest = Join-Path $Root 'c\Dexerion-Setup-Branded.exe'
 $legacy = Join-Path $Root 'legacy-stock-v1.exe'
 $a = Get-Content -Raw (Join-Path $Root 'a\build-provenance.json') | ConvertFrom-Json
-$b = Get-Content -Raw (Join-Path $Root 'b\build-provenance.json') | ConvertFrom-Json
 $scriptDir = $PSScriptRoot
 function Node-Checked([string[]]$ArgsList) {
     & node @ArgsList
@@ -62,27 +62,42 @@ try {
         $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
         try { $store.Add($cert) } finally { $store.Close() }
     }
-    Write-Host "Signing the final staged Windows Setup."
-    $null = Set-AuthenticodeSignature -LiteralPath $newer -Certificate $cert -HashAlgorithm SHA256
-    $auth = Get-AuthenticodeSignature -LiteralPath $newer
-    if ($auth.Status -ne 'Valid' -or $auth.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "Test Authenticode verification failed: $($auth.Status)" }
-    $newHash = (Get-FileHash -LiteralPath $newer).Hash.ToLowerInvariant()
-    if ($newHash -eq $b.artifactSha256) { throw 'The expected post-signing bytes did not change.' }
-    Write-Host "Post-signing wrapper SHA-256: $newHash (disposable self-signed identity, not production)."
-    Node-Checked @((Join-Path $scriptDir 'exercise-update.cjs'), 'exercise', (Join-Path $Root 'keys'), $newer,
-        (Join-Path $Root 'a\update-build-info.json'), (Join-Path $Root 'b\update-build-info.json'), $exe, $localProfile)
-    $done = $false
-    for ($n=0; $n -lt 240; $n++) {
-        if ((Test-Path -LiteralPath $asar) -and (Get-FileHash -LiteralPath $asar).Hash -eq $b.appAsarSha256 -and @(Browser-Processes).Count) {
-            $done = $true
-            break
-        }
-        Start-Sleep -Seconds 1
+    $pairs = @(@{From='a'; To='b'; Setup=$newer}, @{From='b'; To='c'; Setup=$newest})
+    foreach ($pair in $pairs) {
+        $setup = $pair.Setup
+        $original = (Get-FileHash -LiteralPath $setup).Hash
+        Write-Host "Signing final staged Windows Setup $($pair.To)."
+        $null = Set-AuthenticodeSignature -LiteralPath $setup -Certificate $cert -HashAlgorithm SHA256
+        $auth = Get-AuthenticodeSignature -LiteralPath $setup
+        if ($auth.Status -ne 'Valid' -or $auth.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "Test Authenticode verification failed: $($auth.Status)" }
+        $newHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($newHash -eq $original) { throw 'The expected post-signing bytes did not change.' }
+        Write-Host "Post-signing wrapper SHA-256: $newHash (disposable test identity, not production)."
     }
-    if (!$done) { throw 'Build B did not relaunch with the verified installed ASAR.' }
-    Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
-    Close-Browser
-    Write-Host 'Staged A-to-B update installed and relaunched the exact build B with the profile intact.'
+    Node-Checked @((Join-Path $scriptDir 'exercise-update.cjs'), 'seal', (Join-Path $Root 'keys'),
+        $newer, (Join-Path $Root 'b/update-build-info.json'), (Join-Path $Root 'b/sealed.json'),
+        $newest, (Join-Path $Root 'c/update-build-info.json'), (Join-Path $Root 'c/sealed.json'))
+    foreach ($pair in $pairs) {
+        $from = $pair.From
+        $to = $pair.To
+        $expected = Get-Content -Raw (Join-Path $Root "$to/build-provenance.json") | ConvertFrom-Json
+        Node-Checked @((Join-Path $scriptDir 'exercise-update.cjs'), 'exercise',
+            (Join-Path $Root "$to/sealed.json"), $pair.Setup,
+            (Join-Path $Root "$from/update-build-info.json"), (Join-Path $Root "$to/update-build-info.json"), $exe, $localProfile)
+        $done = $false
+        for ($n=0; $n -lt 100; $n++) {
+            if ((Test-Path -LiteralPath $asar) -and @(Browser-Processes).Count) {
+                Assert-Installed $expected.appAsarSha256
+                $done = $true
+                break
+            }
+            Start-Sleep -Seconds 1
+        }
+        if (!$done) { throw "Build $to did not relaunch with the verified installed ASAR." }
+        Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
+        Close-Browser
+        Write-Host "Staged Windows update $from to $to relaunched the exact replacement and preserved the profile."
+    }
     Install $older
     Assert-Installed $a.appAsarSha256
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)

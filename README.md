@@ -1,13 +1,16 @@
-# Dexerion V1 — standalone Chromium desktop browser (Windows)
+# Dexerion S1
 
 Real, functional browser built from scratch on embedded Chromium (Electron).
 Owns its windows, tabs (`WebContentsView` per tab), profile, and extension
 engine. No external Chrome/Edge involved.
 
+See the [S1 release guide](docs/S1_RELEASE.md) for supported platforms, upgrades, recovery, and release limits.
+
 ## Run (dev)
 
 ```powershell
-npm install
+cd code/build
+npm ci
 npm start
 ```
 
@@ -15,7 +18,7 @@ npm start
 
 ```powershell
 node scripts/smoke.js
-npx electron . --no-sandbox --run-selftest
+npx electron . --run-selftest
 ```
 
 Covers: unpacked MV3 load, background SW, content-script injection,

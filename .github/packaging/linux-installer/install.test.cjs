@@ -39,6 +39,7 @@ test('installs and upgrades within the disposable account and preserves profile'
   const desktop = await fs.readFile(shortcut(config), 'utf8');
   assert.ok(desktop.includes('%%'));
   assert.ok(desktop.includes('APPIMAGE_EXTRACT_AND_RUN=1'));
+  assert.ok(desktop.includes('DEXERION_INSTALLED_APPIMAGE='));
   try { execFileSync('desktop-file-validate', [shortcut(config)]); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   await fs.writeFile(config.payload, 'app bytes v2');

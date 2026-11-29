@@ -1,4 +1,4 @@
-name: Mock branch staged updates
+name: Dexerion S1 staged update rehearsal
 
 on:
   push:
@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/dexerion-mock-updates.yml'
       - '.github/rehearsal/**'
+      - '.github/packaging/**'
+      - '.github/updates/**'
+      - 'code/**'
 
 permissions:
   contents: read
@@ -14,8 +17,6 @@ permissions:
 # release writes, or output uploads. Installers and signing material stay on
 # the ephemeral hosted runners. Only the already public v1.0.0 is fetched.
 env:
-  OLDER: d2ca1daf0468e542db269bf4bb5e41ded34e6098
-  NEWER: 2ba13741dd42df9fe0719f8a2789b4344d84cc15
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
 jobs:
@@ -29,21 +30,29 @@ jobs:
         with:
           path: rehearsal
           persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.OLDER }}
-          path: a
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.NEWER }}
-          path: b
-          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: b/code/build/package-lock.json
+          cache-dependency-path: rehearsal/code/build/package-lock.json
+      - name: Prepare exact S1 and local-only maintenance revisions
+        working-directory: rehearsal
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          for slot in a b c; do git worktree add --detach "../$slot" "$GITHUB_SHA"; done
+          for slot in b c; do
+            if [[ "$slot" == b ]]; then version=1.0.1; else version=1.0.2; fi
+            (
+              cd "../$slot/code/build"
+              npm version --no-git-tag-version --ignore-scripts "$version"
+              git add package.json package-lock.json
+              git -c user.name=Dexerion-Rehearsal -c user.email=dexerion-rehearsal@example.invalid \
+                commit --no-gpg-sign --no-verify -m "Fixture version $version (never pushed)"
+              test -z "$(git status --porcelain)"
+            )
+          done
       - name: Build enrolled Windows versions with a single disposable update key
         shell: pwsh
         run: |
@@ -52,13 +61,14 @@ jobs:
           node rehearsal/.github/rehearsal/exercise-update.cjs keygen (Join-Path $root 'keys')
           if ($LASTEXITCODE -ne 0) { throw 'Could not make fixture keys.' }
           $env:DEX_PUBLIC_KEY = Get-Content -Raw (Join-Path $root 'keys/test-public.pem')
-          $pairs = @(@{Slot='a'; Source=$env:OLDER; Index=0}, @{Slot='b'; Source=$env:NEWER; Index=1})
+          $pairs = @(@{Slot='a'; Index=0}, @{Slot='b'; Index=1}, @{Slot='c'; Index=2})
           foreach ($pair in $pairs) {
             $app = Join-Path $env:GITHUB_WORKSPACE $pair.Slot
-            $env:DEX_SOURCE_SHA = $pair.Source
+            $env:DEX_SOURCE_SHA = (& git -C $app rev-parse HEAD).Trim()
             $env:DEX_MATRIX_INDEX = $pair.Index.ToString()
             Push-Location -LiteralPath $app
             try {
+              $env:DEX_UPDATE_VERSION = (& node -p 'require("./code/build/package.json").version').Trim()
               node .github/updates/release.cjs stamp code/code/update-build-info.json
               if ($LASTEXITCODE -ne 0) { throw 'Could not stamp fixture identity.' }
             } finally { Pop-Location }
@@ -69,12 +79,13 @@ jobs:
             } finally { Pop-Location }
             $script = Join-Path $app 'code/build/installer/branded/ci-build.ps1'
             $out = Join-Path $root $pair.Slot
-            & $script -SourceDirectory $app -SourceCommit $pair.Source -ToolingCommit $pair.Source -OutputDirectory $out
+            & $script -SourceDirectory $app -SourceCommit $env:DEX_SOURCE_SHA -ToolingCommit $env:DEX_SOURCE_SHA -OutputDirectory $out
             Copy-Item -LiteralPath (Join-Path $app 'code/code/update-build-info.json') -Destination (Join-Path $out 'update-build-info.json')
           }
           Remove-Item Env:\DEX_PUBLIC_KEY
       - name: Rehearse real legacy install, signed isolated update, recovery and uninstall
         shell: pwsh
+        timeout-minutes: 15
         run: |
           & ./rehearsal/.github/rehearsal/windows.ps1 -Root (Join-Path $env:RUNNER_TEMP 'dex-rehearsal')
 
@@ -88,21 +99,29 @@ jobs:
         with:
           path: rehearsal
           persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.OLDER }}
-          path: a
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.NEWER }}
-          path: b
-          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: b/code/build/package-lock.json
+          cache-dependency-path: rehearsal/code/build/package-lock.json
+      - name: Prepare exact S1 and local-only maintenance revisions
+        working-directory: rehearsal
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          for slot in a b c; do git worktree add --detach "../$slot" "$GITHUB_SHA"; done
+          for slot in b c; do
+            if [[ "$slot" == b ]]; then version=1.0.1; else version=1.0.2; fi
+            (
+              cd "../$slot/code/build"
+              npm version --no-git-tag-version --ignore-scripts "$version"
+              git add package.json package-lock.json
+              git -c user.name=Dexerion-Rehearsal -c user.email=dexerion-rehearsal@example.invalid \
+                commit --no-gpg-sign --no-verify -m "Fixture version $version (never pushed)"
+              test -z "$(git status --porcelain)"
+            )
+          done
       - name: Install isolated Linux desktop dependencies
         shell: bash
         run: |
@@ -117,10 +136,12 @@ jobs:
           mkdir -m 700 "$root"
           node rehearsal/.github/rehearsal/exercise-update.cjs keygen "$root/keys"
           export DEX_PUBLIC_KEY="$(cat "$root/keys/test-public.pem")"
-          for slot in a b; do
-            if [[ "$slot" == a ]]; then export DEX_SOURCE_SHA="$OLDER" DEX_MATRIX_INDEX=0
-            else export DEX_SOURCE_SHA="$NEWER" DEX_MATRIX_INDEX=1; fi
+          index=0
+          for slot in a b c; do
             app="$GITHUB_WORKSPACE/$slot"
+            export DEX_SOURCE_SHA="$(git -C "$app" rev-parse HEAD)" DEX_MATRIX_INDEX="$index"
+            export DEX_UPDATE_VERSION="$(cd "$app" && node -p 'require("./code/build/package.json").version')"
+            ((index+=1))
             out="$root/$slot"
             mkdir "$out"
             (cd "$app" && node .github/updates/release.cjs stamp code/code/update-build-info.json)
@@ -148,12 +169,13 @@ jobs:
           NODE
               npx --no-install electron-builder --linux AppImage --x64 --config electron-builder.ci.json --publish never
               if [[ -f ../code/update-build-info.json ]]; then
-                node -e "const {extractFile}=require('@electron/asar'),fs=require('node:fs'); if (!extractFile('dist/linux-unpacked/resources/app.asar','update-build-info.json').equals(fs.readFileSync('../code/update-build-info.json'))) throw Error('Packaged update identity mismatch');"
+                node -e "const {extractFile}=require('@electron/asar'),fs=require('node:fs'),archive='dist/linux-unpacked/resources/app.asar'; const stamp=extractFile(archive,'update-build-info.json'); if (!stamp.equals(fs.readFileSync('../code/update-build-info.json')) || JSON.parse(stamp).version !== JSON.parse(extractFile(archive,'package.json')).version) throw Error('Packaged update identity mismatch');"
               fi
             )
             shopt -s nullglob
             images=( "$app"/code/build/dist/*.AppImage )
             [[ ${#images[@]} -eq 1 ]]
+            node "$app/.github/packaging/check-appimage-launcher.cjs" "${images[0]}"
             setup="$out/Dexerion-Setup-Linux-x64.run"
             node "$app/.github/packaging/linux-installer/build.cjs" \
               --runtime "$app/code/build/dist/linux-unpacked" --payload "${images[0]}" \

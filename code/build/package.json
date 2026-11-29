@@ -2,7 +2,7 @@
   "name": "dexerion",
   "productName": "Dexerion",
   "version": "1.0.0",
-  "description": "Dexerion V1 — standalone Chromium-based desktop web browser for Windows.",
+  "description": "Dexerion S1 series, a Chromium-based desktop browser for Windows and Linux.",
   "main": "../code/main.js",
   "private": true,
   "scripts": {

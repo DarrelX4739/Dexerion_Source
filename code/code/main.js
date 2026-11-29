@@ -1,4 +1,4 @@
-// Dexerion V1 — main entry. Bootstraps profile, browser windows, extensions, IPC.
+// Dexerion — main entry. Bootstraps profile, browser windows, extensions, IPC.
 // Technology choice: Electron (embedded Chromium + Node). See ARCHITECTURE.md for
 // the evaluation of alternatives (Tauri/WRY, CEF, NW.js, Qt WebEngine).
 const { app, session, protocol, dialog } = require('electron');

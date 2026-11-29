@@ -76,6 +76,43 @@ Changing or losing an embedded key is a trust migration: use a properly
 authenticated transition signed with the old trust root or manually install a
 new trusted build. Never silently trust a key supplied by a download server.
 
+## Versioned S1 progression
+
+The user-facing labels **Dexerion S1**, **Dexerion S1.0.1** and **Dexerion
+S1.0.2** are derived from package versions `1.0.0`, `1.0.1` and `1.0.2`
+respectively. Keep `code/build/package.json` and its lockfile in sync. Do
+not use the display label as the package version or as an update identifier.
+
+For versioned builds, set `DEX_UPDATE_VERSION` to the package version of the
+**exact source being packaged** in stamp and sign steps. Package the stamped
+identity, then compare both platform identity sidecars with the expected one
+before signing. This adds a `version` field to the existing schema-1 payload;
+it is covered by the same Ed25519 signature as the build, source and asset
+hashes. The embedded identity's version must match the installed package.
+The base64 envelope, channel, canonical asset names and URL format are
+unchanged. Omit the variable entirely for legacy, versionless stamps.
+
+A versioned client accepts an update only when both the signed build number
+and version increase, the source differs, and all existing trust/platform
+checks pass. Rebuilding a version with a higher build number alone does not
+replace it; issue a new patch version for an installed fix. Never reset build
+numbers when changing product labels or cutover workflow. Allocate production
+S1 build numbers on the existing protected stable publisher's monotonic
+sequence, not a rehearsal workflow's unrelated sequence. Older signed clients
+without a stamped version remain compatible, using their existing build
+comparison. Versioned clients reject new versionless metadata. A client
+without an embedded public key cannot enroll through a Settings check: install
+a separately authenticated signing-enabled S1 baseline manually to enroll.
+
+Exercise the three stages with an isolated throwaway key, staging installer
+pairs and disposable profiles. Verify that accepting the first update
+installs `1.0.1` without altering the profile; then confirm the same for
+`1.0.2`. Verify opt-out/decline/cancel, replay of the preceding version,
+and tampering before any stable rollout. A later launch may skip the
+intermediate version if the current signed feed already points at `1.0.2`;
+each installer is complete. Do not publish public releases, change the
+stable feed or use a production signing key for this rehearsal.
+
 ## Rehearsal and validation
 * `node --test code/build/scripts/test-updater.cjs .github/packaging/linux-installer/install.test.cjs .github/packaging/linux-launcher.test.cjs`
   checks ephemeral-key signing, rollback prevention, tampering, download bounds,

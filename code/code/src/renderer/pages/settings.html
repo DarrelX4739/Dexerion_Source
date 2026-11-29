@@ -240,7 +240,7 @@
   <div class="dx-card-body">
     <div class="about">
       <img src="dexerion://assets/logo.png" alt="Dexerion" style="width:46px;height:46px;border-radius:13px;border:1px solid var(--pborder)">
-      <div><b style="font-size:14px">Dexerion V1</b><br><span class="dx-note">Standalone Chromium-based desktop browser. Profile data lives in your OS app-data directory under “Dexerion”.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
+      <div><b id="about-release" style="font-size:14px">Dexerion</b><br><span class="dx-note" id="about-version"></span><br><span class="dx-note">Chromium-based desktop browser. Your profile stays in the existing “Dexerion” app-data folder.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
     </div>
   </div>
 </div>
@@ -355,13 +355,21 @@ function buildSkins(){
 }
 (async()=>{
   const s=await window.dexerion.invoke('dex:settings');
+  const release=window.dexerion.invoke('dex:release-info').catch(()=>null);
+  release.then(info=>{
+    if(!info)return;
+    document.getElementById('about-release').textContent=info.name;
+    document.getElementById('about-version').textContent=[
+      info.version?'Version '+info.version:'', info.chromium?'Chromium '+info.chromium:''
+    ].filter(Boolean).join(' · ');
+  });
   const autoUpdate=document.getElementById('update-auto');
   const checkUpdate=document.getElementById('update-check');
   const updateStatus=document.getElementById('update-status');
   autoUpdate.checked=s.autoUpdate!==false;
-  window.dexerion.invoke('dex:update-status').then(info=>{
+  Promise.all([window.dexerion.invoke('dex:update-status'),release]).then(([info,local])=>{
     autoUpdate.disabled=checkUpdate.disabled=!info.supported;
-    updateStatus.textContent=info.supported?'Installed build '+info.build:'Automatic updates aren’t available for this build.';
+    updateStatus.textContent=info.supported?'Installed: '+(local?.name || 'Dexerion')+' (build '+info.build+')':'Automatic updates aren’t available for this build.';
   }).catch(()=>{updateStatus.textContent='Update settings are unavailable.';});
   autoUpdate.onchange=async()=>{
     const next=autoUpdate.checked;
