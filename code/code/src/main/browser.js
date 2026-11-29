@@ -895,6 +895,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       })(),
     );
     const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, searchOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, searchPageHidden: false };
+    // The native window can be closed before its shell finishes and creates
+    // the saved tabs. Keep that session row until the view has been rebuilt.
+    const savedTabs = saved && Array.isArray(saved.tabs) && saved.tabs.length ? saved.tabs : null;
+    if (savedTabs) state.pendingRestore = {
+      accountId: aid,
+      tabs: savedTabs,
+      activeIndex: Number.isInteger(saved.activeIndex) ? saved.activeIndex : savedTabs.length - 1,
+      groups: Array.isArray(saved.groups) ? saved.groups : [],
+    };
     windows.set(id, state);
     win.on('resize', () => layoutSoon(id));
     // A fullscreen transition resizes the window: re-layout so the tab view
@@ -975,7 +984,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         win.webContents.send('dex:site-nav', { host: u.hostname, path });
       } catch { /* the chrome just does not follow this navigation */ }
     });
-    const savedTabs = saved && Array.isArray(saved.tabs) && saved.tabs.length ? saved.tabs : null;
     const list = savedTabs
       ? savedTabs.map(t => (t && t.url) || 'dexerion://newtab')
       : (urls && urls.length ? urls : ['dexerion://newtab']);
@@ -1009,6 +1017,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         const activeIndex = Number.isInteger(saved && saved.activeIndex) ? saved.activeIndex : state.order.length - 1;
         activateTab(id, state.order[Math.max(0, Math.min(activeIndex, state.order.length - 1))]);
       }
+      state.pendingRestore = null;
       // Ready for work — callers may add tabs of their own now. The daily
       // welcome rides this hook: tabs only exist after the shell loads, so
       // opening it from startup() would race the freshly planted newtab.
@@ -3404,6 +3413,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   let lastRowWids = [];          // winId order of the rows written last (row order = window order)
   let shrinkTimer = null;
   function snapshotRow(st) {
+    if (st.pendingRestore) return st.pendingRestore;
     // The daily welcome is disposable: it never comes back as a restored tab.
     const keep = st.order.filter(id => {
       const t = st.tabs.get(id);

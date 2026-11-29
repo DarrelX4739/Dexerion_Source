@@ -2262,7 +2262,7 @@
     if (keywarn) {
       keywarn.hidden = configured;
       const kwt = $('#ai-keywarn-text');
-      if (kwt && !configured) kwt.textContent = 'No ' + providerName + ' API key — Dexerion AI is idle until you add one.';
+      if (kwt && !configured) kwt.textContent = 'Connect ' + providerName + ' for AI replies. Tasks and Pomodoro work without a key.';
     }
     if (setup) setup.hidden = ready;
     const stepKey = $('#ai-step-key'), stepModel = $('#ai-step-model');
