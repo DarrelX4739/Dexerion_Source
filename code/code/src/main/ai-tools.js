@@ -179,7 +179,7 @@ const SPECS = [
     name: 'list_tabs',
     tier: 1,
     description:
-      'List every open tab in the browser — all windows — with its id, window, title and URL. ' +
+      'List open tabs in every window of the current account with its id, window, title and URL. ' +
       'This is the starting point for finding things the user already has open.',
     input: { type: 'object', properties: {} },
   },
@@ -187,7 +187,7 @@ const SPECS = [
     name: 'search_tabs',
     tier: 1,
     description:
-      'Find open tabs anywhere in the browser from a natural-language query: matches titles and URLs, ' +
+      'Find open tabs in the current account from a natural-language query: matches titles and URLs, ' +
       'and with scanContent the readable text of open pages too. Use it when the user refers to ' +
       '"the tab about …" or wants several sources compared. Returns tab ids for read_tab / switch_tab, ' +
       'and lists any tabs that were skipped with the reason (asleep, loading, restricted).',
@@ -204,7 +204,7 @@ const SPECS = [
     name: 'inspect_tabs',
     tier: 1,
     description:
-      'Inspect EVERY open tab in the browser (all windows) with one call: it lists the tabs, reads ' +
+      'Inspect open tabs across windows of the current account with one call: it lists the tabs, reads ' +
       'each one individually in tab order, and returns a consolidated report — per-tab title, URL and ' +
       'content summary, confirmed duplicates, and discovered/inspected/failed counts. Use this — not ' +
       'repeated read_tab calls — whenever the user asks about "all my tabs" or everything they have ' +
@@ -582,8 +582,8 @@ const AGENT_PROMPT = [
   '- You cannot solve captchas. Hand those back to the user.',
   '',
   'Open tabs:',
-  '- list_tabs shows every open tab in every window. search_tabs finds them from a description —',
-  '  set scanContent when titles and URLs do not match what the user meant. read_tab reads any tab',
+  '- list_tabs shows open tabs in every window of the current account. search_tabs finds them from a description —',
+  '  set scanContent when titles and URLs do not match what the user meant. read_tab reads an allowed tab',
   '  without switching to it; switch_tab makes one active so page actions land there.',
   '- If a tab is closed, asleep, still loading or restricted, read the reason and adapt: wait_for,',
   '  read it again, open its URL with open_tab, or say plainly in your summary what you could not',

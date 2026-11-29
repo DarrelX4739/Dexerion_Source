@@ -46,7 +46,8 @@ test('hook generation leaves sources untouched and records only the opted-in fix
   assert.throws(() => instrument(root), /hooks already exist/);
 
   const start = main.indexOf('const dexResourceStartupProbe');
-  const end = main.indexOf('const { app, session, protocol }');
+  const end = main.indexOf('const { app, session, protocol');
+  assert.ok(end > start);
   const probe = main.slice(start, end) + '\ndexResourceStartupProbe';
   let tick = 10;
   const url = 'http://site-0.localhost:8765/1/0/warm';

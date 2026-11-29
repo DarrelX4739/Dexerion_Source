@@ -78,6 +78,19 @@ function toolRequest(text, names, toolDefinitions, now=new Date()) {
         parameters:{type:'object',properties:{reason:{type:'string',enum:Object.keys(clarifications)}},required:['reason']}}}],
   };
 }
+// The provider still resolves natural intent. Independently cross-check one
+// unambiguous explicit work/break duration before showing its proposal. Do not
+// infer a unit, interpret word numbers, or guess which of several durations
+// belongs to each phase. Those still use the ordinary confirmation path.
+function clearSingleTimerDuration(text) {
+  const durations = text.match(/\b(?:\d+(?:\.\d+)?)[ -]*(?:min(?:ute)?s?|hours?|hrs?|seconds?|secs?)\b/ig) || [];
+  if (durations.length !== 1 || /\b(?:about|around|roughly|at least|at most|up to|between|rather than|instead|or)\b/i.test(text)) return null;
+  const value = String.raw`(?<![0-9.\-])([0-9]{1,3})[ -]*(?:min(?:ute)?s?)\b`;
+  const work = new RegExp(`\\b(?:focus|work|study) for ${value}|${value} (?:to|of) (?:focus|work|study)\\b`,'i').exec(text);
+  const rest = new RegExp(`\\b(?:break|rest) for ${value}|${value} (?:to|of) (?:rest|take a break)\\b`,'i').exec(text);
+  if (Boolean(work) === Boolean(rest)) return null;
+  return { phase:work?'work':'break', minutes:Number((work||rest)[1]||(work||rest)[2]) };
+}
 function decision(text, response, now=new Date()) {
   const calls = response?.toolCalls;
   if (!Array.isArray(calls) || !calls.length) return {text:'No native action was taken. Try a direct command such as “List my tasks” or “Start a 25-minute Pomodoro”.'};
@@ -103,6 +116,13 @@ function decision(text, response, now=new Date()) {
   }
   const command = validatePomodoroSkill(input);
   if (!command) return {text:clarifications.timer};
+  if (command.action === 'start') {
+    const explicit = clearSingleTimerDuration(text);
+    if (explicit && (explicit.phase !== command.phase ||
+        command.patch[explicit.phase === 'work' ? 'workMin' : 'breakMin'] !== explicit.minutes)) {
+      return {text:'I couldn’t match the requested timer duration. Please restate the phase and minutes.'};
+    }
+  }
   // Do not present a provider-invented site as if the user named it. For
   // common shorthand (e.g. “block YouTube”), confirmation shows the full host.
   const source = text.toLowerCase();

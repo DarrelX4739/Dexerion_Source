@@ -343,9 +343,10 @@ function createExtensionManager({ profile, session }) {
   }
 
   async function installFromCrxOrZip(filePath) {
+    const suffix = path.extname(filePath).toLowerCase();
     const dest = path.join(extDir, 'file-' + Date.now());
     fs.mkdirSync(dest, { recursive: true });
-    if (filePath.endsWith('.crx')) {
+    if (suffix === '.crx') {
       const buf = fs.readFileSync(filePath);
       const headerLen = buf.readUInt32LE(8);
       fs.writeFileSync(path.join(dest, 'pkg.zip'), buf.subarray(12 + headerLen));
@@ -356,7 +357,7 @@ function createExtensionManager({ profile, session }) {
       // No unzip dep: if user pointed at an extracted dir, copy it directly.
       if (fs.statSync(filePath).isDirectory()) { copyDir(filePath, dest); }
       else throw new Error('Install a folder, or add unzip support.');
-    } else if (filePath.endsWith('.zip')) {
+    } else if (suffix === '.zip' || suffix === '.crx') {
       // Hardened extraction: adm-zip's own extractAllTo() follows symlinks at
       // the destination and trusts the archive's declared sizes (the HIGH
       // advisory npm reports for adm-zip). See src/main/safe-unzip.js.

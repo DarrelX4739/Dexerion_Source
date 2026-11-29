@@ -191,3 +191,24 @@ test('failed native disable is visible, retry succeeds, and removal beats queued
   assert.equal(first.loaded.size + other.loaded.size, 0);
   assert.equal(manager.records().length, 0);
 });
+
+test('the local extension importer accepts ZIP filenames regardless of case', async t => {
+  const AdmZip = require('adm-zip');
+  for (const suffix of ['.zip', '.ZIP', '.ZiP']) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-extension-archive-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const archive = new AdmZip();
+    const manifest = JSON.stringify({ name: 'ZIP fixture', manifest_version: 3, version: '1.0' });
+    archive.addFile('manifest.json', Buffer.from(manifest));
+    const input = path.join(dir, 'publisher-package' + suffix);
+    archive.writeZip(input);
+    const primary = engine('archive-id');
+    const manager = createExtensionManager({
+      profile: { dir, data: { extensions: [] }, saveSoon() {} }, session: primary,
+    });
+    const rec = await manager.installFromCrxOrZip(input);
+    assert.equal(rec.name, 'ZIP fixture');
+    assert.ok(primary.loaded.has('archive-id'));
+    assert.equal(fs.readFileSync(path.join(rec.path, 'manifest.json'), 'utf8'), manifest);
+  }
+});

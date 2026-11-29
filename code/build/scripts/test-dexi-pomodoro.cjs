@@ -139,3 +139,19 @@ test('saved timer edits do not copy temporary settings into defaults',t=>{
   timer.reset();
   assert.deepEqual(timer.savedConfig(),{workMin:45,breakMin:5,sound:'white',volume:35,blocklist:['example.test']});
 });
+
+test('a clearly spelled numeric focus duration cannot silently drift or disappear in the AI proposal',()=>{
+  const {decision}=require('../../code/src/main/dexi-natural-request');
+  const respond=input=>({toolCalls:[{name:'control_pomodoro',input:{action:'start',...input}}]});
+  const text='Give me 12 minutes to focus';
+  assert.match(decision(text,respond({workMin:12})).detail,/12 min work/);
+  for(const input of [{workMin:120},{},{phase:'break',breakMin:12}]){
+    const p=decision(text,respond(input));
+    assert.equal(p.command,undefined); assert.match(p.text,/couldn’t match/);
+  }
+  assert.match(decision('Start a timer; rest for 12 minutes',respond({phase:'break',breakMin:12})).detail,/12 min break/);
+  assert.equal(decision('Start a timer; rest for 12 minutes',respond({workMin:12})).command,undefined);
+  assert.match(decision('Focus for 40 minutes then take a 10-minute break',respond({workMin:40,breakMin:10})).detail,/40 min work, 10 min break/);
+  assert.match(decision('Give me twelve minutes to focus',respond({workMin:12})).detail,/12 min work/);
+  assert.match(decision('Give me around 12 minutes to focus',respond({workMin:12})).detail,/12 min work/);
+});

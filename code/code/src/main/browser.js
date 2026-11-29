@@ -7718,19 +7718,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   async function readActivePage(st, A) {
     const winId = st.id;
     const tabId = st.active;
-    // Re-resolve the tab on every step: closeTab() destroys the WebContents
-    // while the sweep/extract awaits below are still in flight. Holding the
-    // original `wc` across those awaits is a use-after-free — the second
-    // executeJavaScript / getTitle then runs on a destroyed WebContents and
-    // crashes the main process. A fresh lookup aborts cleanly instead.
-    const live = () => {
+    const accountId = st.accountId;
+    // A tab ID alone survives navigation, sleep and wake. Bind this read
+    // to the exact WebContents and top-level document that the person picked.
+    const resolve = () => {
       const curSt = windows.get(winId);
-      const curT = curSt && curSt.tabs.get(tabId);
-      const curWc = curT && curT.view && curT.view.webContents;
-      if (!curSt || curSt.win.isDestroyed() || !curT || !curWc || curWc.isDestroyed()) return null;
+      const curT = curSt?.tabs.get(tabId);
+      const curWc = curT?.view?.webContents;
+      if (curSt !== st || st.accountId !== accountId || st.win.isDestroyed() ||
+          !curWc || curWc.isDestroyed()) return null;
       return { curT, curWc };
     };
-    let first = live();
+    const first = resolve();
     if (!first) return { ok: false, error: 'No active tab.' };
     let url = '';
     try { url = first.curWc.getURL() || first.curT.url || ''; } catch { url = first.curT.url || ''; }
@@ -7752,19 +7751,30 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         url, title,
       };
     }
-    const safeExec = (js, ms, what) => {
-      const got = live();
-      if (!got) return Promise.reject(new Error('The tab was closed.'));
+    const epoch = tabReadDocumentEpoch.get(first.curWc) || 0;
+    const changed = 'The page changed before Dexi could read it. Try again on the page you want.';
+    function guard() {
+      const current = resolve();
+      if (!current) throw new Error('The tab was closed.');
+      if (current.curT !== first.curT || current.curWc !== first.curWc ||
+          (tabReadDocumentEpoch.get(current.curWc) || 0) !== epoch || current.curWc.getURL() !== url) {
+        throw new Error(changed);
+      }
+      if (siteAiOff(A, url)) throw new Error('Dexerion AI was turned off for this site.');
+      return current;
+    }
+    const safeExec = async (js, ms, what) => {
+      const { curWc } = guard();
       let timer = null;
       const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(what || 'timed out')), ms); });
-      return Promise.race([
-        got.curWc.executeJavaScript(js).catch((err) => {
-          // The tab died mid-execution: report closure, not a read failure.
-          if (!live()) throw new Error('The tab was closed.');
-          throw err;
-        }),
-        timeout,
-      ]).finally(() => { if (timer) clearTimeout(timer); });
+      try {
+        const result = await Promise.race([curWc.executeJavaScript(js), timeout]);
+        guard();
+        return result;
+      } catch (error) {
+        guard(); // prefer an explicit close/navigation error from this read
+        throw error;
+      } finally { clearTimeout(timer); }
     };
     try {
       // YouTube: the caption list is the real page text and needs one click to
@@ -7796,20 +7806,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       try {
         await safeExec('(' + aiPage.pageSweep.toString() + ')()', 8000, 'sweep timed out');
       } catch {}
-      if (!live()) return { ok: false, error: 'The tab was closed.', url };
       const data = await safeExec(aiPage.snapshotScript(), 20000, 'timed out');
-      if (!live()) return { ok: false, error: 'The tab was closed.', url };
+      const current = guard();
       if (!data || !data.ok) throw new Error('The page returned no readable content.');
+      if (data.url !== url) throw new Error(changed);
       const context = aiPage.buildPageContext(data, pagePrefs(A));
       let title = data.title || '';
       if (!title) {
-        const got = live();
-        if (got) { try { title = got.curWc.getTitle() || got.curT.title || ''; } catch { title = got.curT.title || ''; } }
+        try { title = current.curWc.getTitle() || current.curT.title || ''; } catch { title = current.curT.title || ''; }
       }
-      return { ok: true, url: data.url || url, title, context, selection: data.selection || '' };
+      return { ok: true, url, title, context, selection: data.selection || '' };
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
-      if (/tab was closed/i.test(msg)) return { ok: false, error: 'The tab was closed.', url };
+      if (msg === changed || /tab was closed|turned off for this site/i.test(msg)) return { ok: false, error: msg, url };
       return { ok: false, error: 'Could not read the page: ' + msg, url };
     }
   }
@@ -9161,22 +9170,43 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       tick();
     });
   }
-  function agentTabWc(run) {
-    const st = windows.get(run.actWinId || run.winId);
+  function agentTabScope(run, includeStopped = false) {
+    const owner = windows.get(run.winId);
+    const accountId = run.accountId;
+    const live = () => Boolean((includeStopped || (!run.halted && !run.done)) && owner && windows.get(run.winId) === owner && owner.accountId === accountId &&
+      !owner.win.isDestroyed() && !owner.preview && !owner.private && getAccountMeta(accountId));
+    const allows = st => Boolean(live() && st && !st.win.isDestroyed() &&
+      !st.preview && !st.private && st.accountId === accountId);
+    return {
+      live,
+      tabs: () => allTabsSnapshot(allows),
+      window: id => { const st = windows.get(id); return allows(st) ? st : null; },
+      find(id) {
+        for (const st of windows.values()) {
+          if (!allows(st)) continue;
+          const t = st.tabs.get(id);
+          if (t) return { st, t };
+        }
+        return null;
+      },
+    };
+  }
+  function agentTabWc(run, scope = agentTabScope(run)) {
+    const st = scope.window(run.actWinId || run.winId);
     const t = st && st.tabs.get(run.tabId);
     const wc = t && t.view && t.view.webContents;
     if (!wc || wc.isDestroyed()) return null;
     return wc;
   }
-  // The account driving this run (origin window); null when the window is gone.
+  // The account driving this run (origin window); null if it is gone.
   function accountForRun(run) {
     const st = windows.get(run.winId);
-    if (!st || st.win.isDestroyed()) return null;
+    if (!st || st.accountId !== run.accountId || st.win.isDestroyed() || st.preview || st.private || !getAccountMeta(st.accountId)) return null;
     try { return accData(st.accountId); } catch { return null; }
   }
-  // Every open tab, every window — ids are unique across windows (one
-  // sequence), so a tab id from list_tabs/search_tabs resolves anywhere.
-  function allTabsSnapshot(includeWindow = () => true) {
+  // Callers must supply an explicit window boundary before any tab metadata
+  // is collected. Browser-global tab IDs never authorize accessing a tab.
+  function allTabsSnapshot(includeWindow) {
     const out = [];
     for (const st of windows.values()) {
       if (!st || st.win.isDestroyed() || !includeWindow(st)) continue;
@@ -9204,14 +9234,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
     }
     return out;
-  }
-  function findTabEverywhere(tabId) {
-    const tid = String(tabId || '');
-    for (const st of windows.values()) {
-      const t = st.tabs.get(tid);
-      if (t) return { st, t };
-    }
-    return null;
   }
   // Actions whose meaning comes from snapshot ref numbers.
   function refBasedAction(action, args) {
@@ -9418,11 +9440,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!research.TAB_ID_RE.test(tid)) {
       return { ok: false, tabId: tid, reason: 'invalid tab id', error: 'Tab ids look like "t7" — got "' + String(tidRaw || '(missing)') + '".' };
     }
-    const got = opts.scope ? opts.scope(tid) : findTabEverywhere(tid);
+    const got = opts.scope(tid);
     if (!got) {
       return { ok: false, tabId: tid, reason: 'closed', error: 'No tab with id ' + tid + ' — it may have been closed or navigated away.' };
     }
     const { st: tst, t } = got;
+    if ((t.sleeping || t.lazy) && opts.gate?.(t.pendingUrl || t.url)) {
+      return { ok:false, reason:'not permitted' };
+    }
     let twc = t.view && t.view.webContents;
     let woke = false;
     if (opts.allowWake === false && (t.sleeping || t.lazy)) {
@@ -9530,7 +9555,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   const consentTabs = require('./ai-read-tabs');
   const tabReadDocumentEpoch = new WeakMap();
   function listConsentTabs(st, query) {
-    return allTabsSnapshot(w => !w.preview && w.accountId === st.accountId)
+    return allTabsSnapshot(w => !w.preview && !w.private && w.accountId === st.accountId)
       .map(tab => {
         const originalTab = windows.get(tab.windowId)?.tabs.get(tab.tabId);
         const wc = originalTab?.view?.webContents;
@@ -9541,7 +9566,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
   async function inspectConsentTabs(st, A, opts) {
     const accountId = st.accountId;
-    const active = st.active;
+    const active = opts.activeTabId || st.active;
+    const maxTabs = opts.maxTabs || consentTabs.MAX_TABS;
     const live = () => opts.live() && windows.get(st.id) === st && !st.win.isDestroyed() &&
       !st.preview && st.accountId === accountId;
     const denied = (url, tabId) => {
@@ -9559,7 +9585,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const candidates = list.filter(p => !denied(p.url, p.tabId));
     const exact = new Map(candidates.map(p => [p.tabId, { p, t: p.originalTab }]));
     const candidateIds = new Set(candidates.map(p => p.tabId));
-    const sleep = new Set(list.slice(0, consentTabs.MAX_TABS).filter(p => candidateIds.has(p.tabId)).filter(p => p.asleep || p.lazy).map(p => p.tabId));
+    const sleep = new Set(list.slice(0, maxTabs).filter(p => candidateIds.has(p.tabId)).filter(p => p.asleep || p.lazy).map(p => p.tabId));
     let mayWake = false;
     if (sleep.size) {
       const choice = await askSkill(st, { skill: 'wake_tabs', tier: 2 }, {
@@ -9598,7 +9624,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       },
     }, {
       includeText: opts.includeText === true,
-      maxTabs: consentTabs.MAX_TABS,
+      maxTabs, deadlineMs: opts.deadlineMs,
       onProgress: opts.onProgress,
       skipTab: (p) => denied(p.url, p.tabId) || (!candidateIds.has(p.tabId) ? { reason: 'tab no longer eligible' } :
         sleep.has(p.tabId) && !mayWake ? { reason: 'left sleeping' } : null),
@@ -9606,51 +9632,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return live() ? report : { ok: false, error: 'The tab read was stopped.' };
   }
 
-  // ---------- All-tabs inspection (shared by the Read button + agent) --------
-  // Single flight per window: a sweep walks every tab sequentially, so a
-  // second concurrent sweep would only duplicate work and tab reads.
-  const inspectFleet = new Set();
-  async function inspectAllTabs(opts = {}) {
-    const key = String(opts.key || 'default');
-    if (inspectFleet.has(key)) {
-      return { ok: false, error: 'An all-tabs inspection is already running in this window.' };
-    }
-    inspectFleet.add(key);
-    const A = opts.account || null;
-    const prefs = A ? agentPrefs(A) : null;
-    const allowlistOn = Boolean(prefs && prefs.agentAllowlistOn);
-    const crossTabOff = Boolean(prefs && prefs.agentCrossTab === false) && opts.enforceCrossTab === true;
-    const notAllowed = (url) => ({
-      reason: 'not on your allowed sites',
-      error: (url || 'That tab') + ' is not on your allowed sites list.',
-    });
-    try {
-      return await research.inspectTabs({
-        listTabs: () => allTabsSnapshot(),
-        // The same per-tab reader the read_tab tool uses; the allowlist is
-        // re-checked after the page settles, before any content is extracted.
-        readTab: (tid) => readTabById(tid, {
-          settleMs: research.INSPECT_SETTLE_MS,
-          extractMs: research.INSPECT_EXTRACT_MS,
-          gate: allowlistOn ? (curUrl) => (agentSiteAllowed(A, curUrl) ? null : notAllowed(curUrl)) : undefined,
-        }),
-      }, {
-        includeText: opts.includeText === true,
-        maxTabs: research.INSPECT_MAX_TABS,
-        deadlineMs: research.INSPECT_TOTAL_MS,
-        onProgress: opts.onProgress,
-        skipTab: (tb) => {
-          if (crossTabOff && String(tb.tabId) !== String(opts.runTabId || '')) {
-            return { reason: 'other-tab reading is turned off', error: 'Reading other tabs is turned off in Settings.' };
-          }
-          if (allowlistOn && !agentSiteAllowed(A, tb.url)) return notAllowed(tb.url);
-          return null;
-        },
-      });
-    } finally {
-      inspectFleet.delete(key);
-    }
+  // The agent uses the same scoped reader as the direct sidebar path.
+  // Freeze the target tab before any asynchronous consent or load; a closed
+  // or replaced tab cannot inherit permission even on the same account.
+  function agentTabReadOptions(run, scope, A, tabId) {
+    const captured = scope.find(tabId);
+    const allowsTab = () => Boolean(A && (tabId === run.tabId || agentPrefs(A).agentCrossTab !== false));
+    return {
+      scope: id => {
+        if (!captured || id !== tabId || !allowsTab()) return null;
+        const fresh = scope.find(id);
+        return fresh?.t === captured.t && fresh.st === captured.st ? fresh : null;
+      },
+      gate: url => {
+        if (!allowsTab()) return { reason:'other-tab reading is turned off' };
+        if (siteAiOff(A, url)) return { reason:'AI is off for that site' };
+        return agentSiteAllowed(A, url) ? null : { reason:'not on your allowed sites' };
+      },
+    };
   }
+
   async function requireAgentCap(run, cap, why) {
     const A = accountForRun(run);
     if (!A) return false;
@@ -9664,7 +9665,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     );
   }
   async function dispatchAgentAction(run, action, args, refs) {
-    const wc = agentTabWc(run);
+    const scope = agentTabScope(run);
+    const wc = agentTabWc(run, scope);
     if (!wc) return { ok: false, halted: true, error: 'The tab is gone.' };
     let url = '';
     try { url = wc.getURL() || ''; } catch {}
@@ -9678,6 +9680,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (A && !aiCaps(A).agent) {
         return { ok: false, error: 'Agent mode is off. Turn on the lightning button to act on this page.' };
       }
+      if (A && siteAiOff(A, url)) return {ok:false,error:'Dexerion AI is off for this site.'};
       if (A && !agentSiteAllowed(A, url)) {
         return { ok: false, error: 'This page is not on your allowed sites list, so acting here is blocked. Add it in Dexerion AI → Settings → Acting on pages.' };
       }
@@ -9745,7 +9748,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (action === 'list_tabs') {
       return {
         ok: true, action: 'list_tabs',
-        tabs: allTabsSnapshot().map(tb => ({ ...tb, readable: !aiPage.isUnreadable(tb.url) })),
+        tabs: scope.tabs().map(tb => ({ ...tb, readable: !aiPage.isUnreadable(tb.url) })),
       };
     }
     if (action === 'search_tabs') {
@@ -9755,7 +9758,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // tab strip); only content scans and reads of other tabs are gated.
       const crossTabOn = !A || agentPrefs(A).agentCrossTab !== false;
       const scan = crossTabOn && (args && args.scanContent) === true;
-      const all = allTabsSnapshot();
+      const all = scope.tabs();
       const ranked = research.rankTabs(all, query, research.MAX_MATCHES);
       const matched = new Set(ranked.map(r => r.tab.tabId));
       const matches = ranked.map(r => ({
@@ -9782,28 +9785,24 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
           if (left <= 0) { skipped.push({ tabId: tb.tabId, title: tb.title, url: tb.url, reason: 'scan limit reached' }); continue; }
           left--;
-          const got = findTabEverywhere(tb.tabId);
-          const twc = got && got.t && got.t.view && got.t.view.webContents;
-          if (!twc || twc.isDestroyed()) { skipped.push({ tabId: tb.tabId, title: tb.title, url: tb.url, reason: 'unavailable' }); continue; }
-          try {
-            const data = await execTimeout(
-              twc.executeJavaScript(aiPage.snapshotScript()),
-              4000, 'the tab did not answer'
-            );
-            const text = String((data && data.text) || '');
-            const hits = research.matchInText(text, terms, { maxHits: 2 });
-            if (data && data.ok && hits.length && matches.length < 12) {
-              matches.push({
-                tabId: tb.tabId, windowId: tb.windowId,
-                title: data.title || tb.title, url: data.url || tb.url,
-                active: tb.active, readable: true, why: 'page text',
-                snippet: hits.map(h => h.text).join(' … ').slice(0, 400),
-              });
-              // Text is kept for exact-quote citation checks (capped).
-              scanned.push({ tabId: tb.tabId, url: data.url || tb.url, title: data.title || tb.title, text: text.slice(0, 12000) });
-            }
-          } catch {
-            skipped.push({ tabId: tb.tabId, title: tb.title, url: tb.url, reason: 'read failed' });
+          const result = await readTabById(tb.tabId, {
+            ...agentTabReadOptions(run, scope, A, tb.tabId),
+            allowWake:false, settleMs:4000, extractMs:4000,
+          });
+          if (!result.ok) {
+            skipped.push({ tabId: tb.tabId, title: tb.title, url: tb.url, reason: result.reason || 'read failed' });
+            continue;
+          }
+          const hits = research.matchInText(result.text, terms, { maxHits: 2 });
+          if (hits.length && matches.length < 12) {
+            matches.push({
+              tabId: tb.tabId, windowId: tb.windowId,
+              title: result.title || tb.title, url: result.url || tb.url,
+              active: tb.active, readable: true, why: 'page text',
+              snippet: hits.map(h => h.text).join(' … ').slice(0, 400),
+            });
+            // Text is kept for exact-quote citation checks (capped).
+            scanned.push({ tabId: tb.tabId, url: result.url, title: result.title, text: result.text });
           }
         }
       }
@@ -9823,12 +9822,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!A) return { ok: false, error: 'The window is gone; nothing was inspected.' };
       // The shared all-tabs workflow (same one the Read button runs), with
       // per-tab progress shown on the runbar.
-      const report = await inspectAllTabs({
-        key: 'win:' + (run.actWinId || run.winId),
-        account: A,
+      const report = await inspectConsentTabs(st, A, {
+        id: run.clientReqId,
+        live: () => scope.live() && Boolean(agentTabWc(run, scope)),
+        activeTabId: run.tabId,
+        maxTabs: research.INSPECT_MAX_TABS, deadlineMs: research.INSPECT_TOTAL_MS,
         includeText: true,
-        enforceCrossTab: true,
-        runTabId: run.tabId,
         onProgress: (p) => {
           try { emitAgentEvent(run, { type: 'runbar', label: 'Reading "' + (p.title || p.tabId) + '" (' + p.i + '/' + p.total + ')…' }); } catch {}
         },
@@ -9841,21 +9840,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const tabIds = Array.isArray(args && args.tabIds) ? args.tabIds : [];
       if (!tabIds.length || tabIds.length > 8) return { ok: false, error: 'Provide 2-8 tab ids from list_tabs/search_tabs.' };
       const focus = String(args.focus || '').trim();
-      const pages = [];
-      for (const tid of tabIds) {
-        const got = findTabEverywhere(String(tid));
-        if (!got) continue;
-        const { st: tst, t } = got;
-        const r = await readTabById(tid, {
-          settleMs: 4000,
-          gate: (A && agentPrefs(A).agentAllowlistOn)
-            ? (curUrl) => (agentSiteAllowed(A, curUrl) ? null : { reason: 'not on your allowed sites' })
-            : undefined,
-        });
-        if (r.ok) {
-          pages.push({ id: String(tid), title: r.title || '(untitled)', url: r.finalUrl || r.url, text: r.text || '' });
-        }
-      }
+      const visible = new Map(listConsentTabs(st).map(tab => [tab.tabId, tab]));
+      const picks = [...new Set(tabIds.map(String))].map(id => visible.get(id)).filter(Boolean);
+      if (picks.length < 2) return {ok:false,error:'Could not find two of the requested tabs in this account.'};
+      const report = await inspectConsentTabs(st, A, {
+        id:run.clientReqId, live:scope.live, activeTabId:run.tabId, picks,
+        includeText:true, maxTabs:8, deadlineMs:research.INSPECT_TOTAL_MS,
+      });
+      if (!report.ok) return report;
+      const pages = report.tabs.filter(tab => tab.ok).map(tab => ({
+        id:tab.tabId, title:tab.title || '(untitled)', url:tab.finalUrl || tab.url, text:tab.text || '',
+      }));
       if (pages.length < 2) return { ok: false, error: 'Could not read at least two of the requested tabs.' };
       // Build a structured comparison for the model to answer from.
       const lines = ['Synthesize these pages into a comparison.'];
@@ -9883,7 +9878,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!await requireAgentCap(run, 'websites', 'Dexerion AI asked to open ' + target + ' in a new tab. Website access stays on until you turn it off.')) {
         return { ok: false, error: 'Website access is off, so no new tab was opened.' };
       }
-      const openSt = windows.get(run.actWinId || run.winId) || st;
+      const openSt = scope.window(run.actWinId || run.winId);
+      if (!openSt) return { ok:false, error:'The tab window is gone.' };
       // Tab hygiene: the same URL is already open (the run may have opened it
       // itself a moment ago, or the person had it open) — reuse that tab
       // instead of stacking duplicates.
@@ -9904,6 +9900,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const nt = openSt.tabs.get(nid);
       const nwc = nt && nt.view && nt.view.webContents;
       if (nwc) await settleTab(nwc);
+      if (!scope.window(openSt.id)) return {ok:false,halted:true,error:'The tab window is gone.'};
       let nurl = target, ntitle = '';
       try { nurl = (nwc && !nwc.isDestroyed() && nwc.getURL()) || target; } catch {}
       try { ntitle = (nwc && !nwc.isDestroyed() && nwc.getTitle()) || ''; } catch {}
@@ -9911,13 +9908,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     if (action === 'read_tab' || action === 'switch_tab' || action === 'close_tab') {
       const tid = String((args && args.tabId) || '');
-      const got = findTabEverywhere(tid);
+      const got = scope.find(tid);
       if (!got) {
         // Ids go stale fast (closing/navigating tabs): hand back the current
         // list so the retry can pick a correct id. Never substitute a tab.
         return { ok: false, error: research.withTabRefs(
           'No tab with id ' + (tid || '(missing)') + ' — it may have been closed or navigated away.',
-          allTabsSnapshot()
+          scope.tabs()
         ) };
       }
       const { st: tst, t } = got;
@@ -9929,15 +9926,23 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         }
         // Same reader the all-tabs inspection uses; the allowlist is
         // revalidated after settle, before any content is extracted.
-        const r = await readTabById(tid, {
-          settleMs: 6000,
-          gate: (A && agentPrefs(A).agentAllowlistOn)
-            ? (curUrl) => (agentSiteAllowed(A, curUrl) ? null : {
-              reason: 'not on your allowed sites',
-              error: 'That tab (' + curUrl + ') is not on your allowed sites list. Add it in Dexerion AI → Settings → Acting on pages, or use another source.',
-            })
-            : undefined,
-        });
+        const options = agentTabReadOptions(run, scope, A, tid);
+        let allowWake = false;
+        const sleepy = t.sleeping || t.lazy;
+        if (sleepy) {
+          const url = t.pendingUrl || t.url;
+          if (options.gate(url)) return { ok:false, error:'That tab cannot be read with your current AI settings.' };
+          const approved = await askSkill(st, {skill:'wake_tabs',tier:2}, {
+            once:true, reqId:run.clientReqId,
+            copy:{what:'Wake this sleeping or unloaded tab?',why:'This loads that page in the background so Dexi can read it.',
+              yes:'Wake and read',no:'Keep sleeping'},
+          });
+          if (!approved.allow || !options.scope(tid) || (t.pendingUrl || t.url) !== url) {
+            return { ok:false, error:'The tab was not woken and nothing was read.' };
+          }
+          allowWake = true;
+        }
+        const r = await readTabById(tid, { ...options, allowWake, settleMs:6000 });
         if (r.ok) {
           return {
             ok: true, action: 'read_tab', tabId: r.tabId, windowId: r.windowId,
@@ -10035,7 +10040,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!await requireAgentCap(run, 'vision', 'Dexerion AI asked to look at this page as an image. Vision stays on until you turn it off.')) {
         return { ok: false, error: 'Vision is off, so no screenshot was taken.' };
       }
+      if (agentTabWc(run, scope) !== wc || wc.getURL() !== url || !A || siteAiOff(A, url) || !agentSiteAllowed(A, url)) {
+        return {ok:false,error:'The tab changed or does not allow AI screenshots.'};
+      }
       const image = await captureTabImage(wc);
+      if (agentTabWc(run, scope) !== wc || wc.getURL() !== url || siteAiOff(A, url)) {
+        return {ok:false,error:'The tab changed while taking a screenshot.'};
+      }
       if (!image) return { ok: false, error: 'Vision could not capture this page.' };
       let title = '';
       try { title = wc.getTitle() || ''; } catch {}
@@ -10120,7 +10131,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     },
     onStop: (run) => {
       ai.cancel(run.loopReqId);
-      const wc = agentTabWc(run);
+      const wc = agentTabWc(run, agentTabScope(run, true));
       if (wc) wc.executeJavaScript('window.__dexHalt = true;0').catch(() => {});
       emitAgentEvent(run, { type: 'end', halted: run.halted });
     },
@@ -10508,6 +10519,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     run.clientReqId = clientReqId;
     run.chatId = String(chatId || '');
     run.actWinId = st.id;
+    run.accountId = st.accountId;
     // Plan review is the person's choice: the sidebar passes it per run. A
     // deliverable request also makes the run's final text eligible to become an
     // artifact card, exactly like a chat reply.
@@ -10720,6 +10732,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     const run = agentRef().startRun({ tabId: t.id, winId: st.id, url, settings: agentPrefs(A), memory: [], history: [] });
     run.actWinId = st.id;
+    run.accountId = st.accountId;
     run.clientReqId = clientReqId;
     st.agentRunId = run.id;
     void messages;

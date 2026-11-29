@@ -56,6 +56,12 @@ function insert(source, anchor, snippet, before = true) {
   return replaceOnce(source, anchor, before ? snippet + anchor : anchor + snippet);
 }
 
+function chooseAnchor(source, label, supported) {
+  const matches = supported.filter(anchor => source.includes(anchor));
+  assert.equal(matches.length, 1, 'Unsupported or ambiguous startup shape: ' + label);
+  return matches[0];
+}
+
 function instrument(checkout) {
   const root = path.resolve(checkout, 'code/code');
   const mainFile = path.join(root, 'main.js');
@@ -67,8 +73,14 @@ function instrument(checkout) {
   let browser = read(browserFile);
   assert.ok(!main.includes('dexResourceStartupProbe') && !browser.includes('dexResourceStartupProbe'),
     'Use clean disposable benchmark checkouts; startup hooks already exist');
-  const entry = 'const { app, session, protocol } = require(\'electron\');';
-  const browserCreate = "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai });";
+  const entry = chooseAnchor(main, 'Electron entry', [
+    "const { app, session, protocol } = require('electron');",
+    "const { app, session, protocol, dialog } = require('electron');",
+  ]);
+  const browserCreate = chooseAnchor(main, 'browser initialization', [
+    "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai });",
+    "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater });",
+  ]);
   main = insert(main, entry, 'const dexResourceStartupProbe = (' + makeProbe.toString() + ')(' +
     JSON.stringify(REPORT) + ', ' + JSON.stringify(MARKS) + ');\n');
   main = insert(main, entry,
@@ -91,9 +103,12 @@ function instrument(checkout) {
     const mark = '  dexResourceStartupProbe?.mark(' + JSON.stringify(event) + ');';
     main = insert(main, anchor, before ? mark + '\n' : '\n' + mark, before);
   }
-  main = main.replace(browserCreate, browserCreate.replace(' ai });', ' ai, dexResourceStartupProbe });'));
-  const signature = 'function createBrowser({ profile, extensions, permissions, sessionModule, ai }) {';
-  browser = replaceOnce(browser, signature, signature.replace(' ai })', ' ai, dexResourceStartupProbe })'));
+  main = replaceOnce(main, browserCreate, browserCreate.replace(' });', ', dexResourceStartupProbe });'));
+  const signature = chooseAnchor(browser, 'browser creation signature', [
+    'function createBrowser({ profile, extensions, permissions, sessionModule, ai }) {',
+    'function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater }) {',
+  ]);
+  browser = replaceOnce(browser, signature, signature.replace(' })', ', dexResourceStartupProbe })'));
   browser = insert(browser, "    win.loadFile(\n      path.join(__dirname, '../renderer/shell.html'),",
     '    dexResourceStartupProbe?.mark("shellLoadStarted");\n' +
     '    if (dexResourceStartupProbe) win.webContents.once("dom-ready", () => dexResourceStartupProbe.mark("shellDomReady"));\n');

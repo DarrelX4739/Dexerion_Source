@@ -110,3 +110,66 @@ test('reads every eligible open tab and only wakes sleeping tabs after an explic
     await new Promise(resolve=>server.close(resolve));
   }
 });
+
+test('the full Agent sends tab inventory only from its originating account to a local provider', async () => {
+  const primary = 'DEX_FIXTURE_PRIMARY_INVENTORY';
+  const secondary = 'DEX_FIXTURE_SAME_ACCOUNT_INVENTORY';
+  const alternate = 'DEX_FIXTURE_OTHER_ACCOUNT_INVENTORY';
+  const request = 'Inventory the tabs I already have open in this account.';
+  const markerByPath = { '/primary':primary, '/secondary':secondary, '/alternate':alternate };
+  const server = http.createServer((req, res) => {
+    const marker = markerByPath[req.url] || 'Local fixture';
+    res.writeHead(200, { 'Content-Type':'text/html', 'Cache-Control':'no-store' });
+    res.end('<!doctype html><title>' + marker + '</title><main>' + marker + '</main>');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const mock = await startAiMock({ replyFor: body => {
+    if (!body.messages?.some(m => m.role === 'user' && String(m.content).includes(request))) return 'A local fixture.';
+    return body.messages.some(m => m.role === 'tool')
+      ? {toolCalls:[{name:'done',args:{summary:'Inventory verified.'}}]}
+      : {toolCalls:[{name:'list_tabs',args:{}}]};
+  }});
+  let launched;
+  try {
+    launched = await launchDexerion({ chromiumSandbox:true, aiBase:mock.url, attempts:1 });
+    const {app, win} = launched;
+    const call = (owner, channel, ...args) => owner.evaluate(([key, values]) => window.dexerion.invoke(key, ...values), [channel, args]);
+    async function fixtureTab(owner, route) {
+      await owner.waitForURL(u => u.protocol === 'file:' && u.pathname.endsWith('/shell.html'));
+      const id = await call(owner,'dex:new-tab',base+route,false);
+      await expect.poll(async () => (await call(owner,'dex:get-state')).tabs.find(t => t.id === id)?.title).toBe(markerByPath[route]);
+    }
+    await fixtureTab(win, '/primary');
+    const own = (await call(win,'dex:get-state')).account.id;
+    const sameWindow = app.waitForEvent('window');
+    await call(win,'dex:account-switch',own);
+    await fixtureTab(await sameWindow, '/secondary');
+    const foreign = await call(win,'dex:account-create',{name:'Separate fixture profile'});
+    const foreignWindow = app.waitForEvent('window');
+    await call(win,'dex:account-switch',foreign.id);
+    await fixtureTab(await foreignWindow, '/alternate');
+
+    await call(win,'dex:ai-key-set','nvapi-inventory-fixture');
+    await call(win,'dex:ai-agent-set',{agent:true,agentAllowlistOn:false});
+    await call(win,'dex:ai-caps-set',{agent:true});
+    const result = await call(win,'dex:ai-agent-run',{
+      reqId:'inventory-s1-fixture', messages:[{role:'user',text:request}], planFirst:false,
+    });
+    expect(result.ok).toBe(true);
+    const toolResult = mock.requests.flatMap(r => r.body.messages || []).filter(m => m.role === 'tool')
+      .map(m => String(m.content || '')).find(text => text.includes(primary));
+    expect(toolResult).toContain(secondary);
+    expect(toolResult).not.toContain(alternate);
+    expect(toolResult).not.toContain('/alternate');
+  } finally {
+    try { await launched?.app.close(); }
+    finally {
+      if (launched) await fs.rm(launched.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+      server.closeAllConnections();
+      await new Promise(resolve=>server.close(resolve));
+    }
+  }
+});
