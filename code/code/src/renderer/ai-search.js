@@ -259,7 +259,15 @@
     const detail = state.current ? state.current.detail : '';
     live.detail.textContent = detail;
     live.detail.hidden = !detail;
-    live.stepList.replaceChildren(...state.steps.map(stepRow));
+    // Completed steps only append within one trace. Keep the existing rows
+    // and their SVGs instead of repainting the entire trace on each update.
+    if (live.paintedSteps !== state.steps) {
+      live.stepList.replaceChildren();
+      live.paintedSteps = state.steps;
+    }
+    for (let i = live.stepList.childElementCount; i < state.steps.length; i++) {
+      live.stepList.appendChild(stepRow(state.steps[i]));
+    }
   }
 
   function mountWorking(live) {
@@ -297,7 +305,8 @@
   function beginWorking(live, label) {
     state.steps = [];
     state.current = label ? { label, detail: '' } : null;
-    mountWorking(live);
+    if (live?.work) paintWorking(live);
+    else mountWorking(live);
   }
 
   function setCurrent(label, detail) {
@@ -310,7 +319,14 @@
   }
 
   function finishWorking(live, showActions) {
-    if (live && live.work) live.work.remove();
+    if (live) {
+      live.work?.remove();
+      live.work = null;
+      live.now = null;
+      live.detail = null;
+      live.stepList = null;
+      live.paintedSteps = null;
+    }
     if (state.current) state.steps.push(state.current);
     state.current = null;
     const steps = state.steps.slice();
@@ -328,10 +344,6 @@
     // Settle under the answer, above the sources when they are present.
     const sources = live.root.querySelector('.ais-sources');
     live.root.insertBefore(details, sources || null);
-    live.work = null;
-    live.now = null;
-    live.detail = null;
-    live.stepList = null;
   }
 
   function appendSearchMeta(root, data) {

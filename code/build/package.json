@@ -15,6 +15,7 @@
     "test:skills": "node scripts/test-skills.js",
     "test:scout": "node scripts/test-scout.js",
     "test:search": "node scripts/test-search.js",
+    "test:search-progress": "node --test scripts/test-search-progress-rows.cjs",
     "test:export": "node scripts/test-export.js",
     "test:export-html": "node scripts/test-artifact-html.js",
     "test:project": "node scripts/test-artifact-project.js",
