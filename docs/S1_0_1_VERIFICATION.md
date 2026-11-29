@@ -41,6 +41,12 @@ No row below is declared fully release-ready from a component fixture. Update wi
 | V17–V18 | Four Chromium cases plus isolated pinned Electron internal fragment/focus and clipboard round-trip, exact displayed main/shell chords. | Complete product route, native run and cross-platform notation caveats. |
 | V19–V20 | Task References model verified seven cases including task rank/top three, account isolation and URL safety. | Native exact profile/link isolation and real persistence after restart, release candidate desktop/performance/packaging checks. |
 
+## Unsigned packaging evidence
+
+[Hosted rehearsal 46229318734](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46229318734) passed on Windows 2025 and Ubuntu 22.04 at exact branch commit `a89c0574aa5c2bb7edf8bc9956f30fff49826900`. Both exercised the branded visible Setup, its Finish launch, matching installed content, sandboxed native browser boot and same-profile session restoration. Windows verified the custom destination with spaces; Linux verified the installed AppImage bytes and desktop entry in an isolated account directory. Digest-verified screenshot artifacts show the actual setup controls and clean assets. The Linux Finish screenshot caught the browser loading, so it is evidence of handoff, not of its settled start-page appearance. Installed app logs separately prove the loaded local content and restore checks. Only verification artifacts were uploaded; no installer, signed manifest, tag, release or update-feed change.
+
+The separate [desktop validation at the same SHA](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46229318717) was green on Ubuntu and passed 12/13 native Windows cases; the About probe attempted to read absent DOM nodes during load. The later test waits for the exact About fields without removing its version assertions. Re-run both on the final source revision.
+
 ## Public release gate
 
 Before final Codex review: close all outstanding VERSION gates; get matching true-native packaged Windows/Linux smoke, profile migration/restart, overlay hit targets at 125%/150%, and read-only signing/updater readiness evidence. No forced bypass, no public signing secrets, no release creation or promotion. Record release blockers separately from whether the code branch is reviewable.
