@@ -4,7 +4,7 @@
 // One pinned Electron binary, two exact source trees, untouched disposable
 // profiles and a local workload. Report raw pairs as well as medians.
 const { _electron } = require('@playwright/test');
-const {waitForShell} = require('../e2e/app');
+const {waitForShell,closeFixtureApp} = require('../e2e/app');
 const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs/promises');
@@ -32,6 +32,11 @@ function median(values) {
   if (!sorted.length) return null;
   const mid=sorted.length>>1;
   return sorted.length%2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])/2;
+}
+function pairedOrder(count) {
+  if(!Number.isInteger(count)||count<2||count%2)throw new Error('Use an even number of measured pairs');
+  return Array.from({length:count},(_,pair)=>pair%2===0
+    ? ['baseline','candidate'] : ['candidate','baseline']);
 }
 function compareMetrics(first,last,elapsedMs) {
   const starts=new Map(first.map(p=>[p.pid+':'+p.creationTime,p]));
@@ -93,7 +98,7 @@ async function observe(label,root,base,tabCount) {
     }
     return {label,shellReadyMs,idle,switchMedianMs:median(switchTimes),switchTimesMs:switchTimes};
   }finally{
-    try { await app?.close(); } finally {
+    try { if(app)await closeFixtureApp(app,label+' performance fixture'); } finally {
       await fs.rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:100});
     }
   }
@@ -116,15 +121,22 @@ async function main(){
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const base='http://127.0.0.1:'+server.address().port;
-  const results=[];
+  const order=pairedOrder(6), warmups=[], results=[];
+  const sampleFor=label=>observe(label,label==='baseline'?root:candidate,base,tabCount);
   try{
-    for(const label of ['baseline','candidate','candidate','baseline','baseline','candidate']){
-      const sample=await observe(label,label==='baseline'?root:candidate,base,tabCount);
+    // Initialize the binary/automation stack on both sides before measurement.
+    // Each measured sample still launches a fresh profile. The two warm-up
+    // observations are retained in the raw receipt and never mixed into medians.
+    for(const label of ['candidate','baseline'])warmups.push(await sampleFor(label));
+    for(const [i,scheduled] of order.entries())for(const label of scheduled){
+      const sample={pair:i+1,...await sampleFor(label)};
       results.push(sample);
       console.log(label+': '+JSON.stringify({...sample,switchTimesMs:undefined}));
     }
   }finally{
-    await new Promise(resolve=>server.close(resolve));
+    const closed=new Promise(resolve=>server.close(resolve));
+    server.closeAllConnections();
+    await closed;
   }
   const summary=Object.fromEntries(['baseline','candidate'].map(label=>{
     const subset=results.filter(x=>x.label===label);
@@ -137,10 +149,11 @@ async function main(){
     }];
   }));
   const payload={baseline:baselineSha,candidate:head,platform:process.platform,arch:process.arch,tabCount,
-    comparability:'Same locked Electron and 8 static loopback tabs, alternating order, software compositing; process working-set sums can double-count shared pages. Shell-ready and switch numbers include automation overhead. No GPU, energy, network or cross-hardware claims.',
+    measuredPairs:order.length,order,warmups,
+    comparability:'Same locked Electron and 8 static loopback tabs, balanced measured pairs after two declared warm-ups, software compositing; process working-set sums can double-count shared pages. Shell-ready and switch numbers include automation overhead. No GPU, energy, network or cross-hardware claims.',
     summary,results};
   await fs.mkdir(path.dirname(output),{recursive:true});
   await fs.writeFile(output,JSON.stringify(payload,null,2)+'\n');
 }
 if(require.main===module)main().catch(error=>{console.error(error);process.exitCode=1;});
-module.exports={median,compareMetrics};
+module.exports={median,compareMetrics,pairedOrder};
