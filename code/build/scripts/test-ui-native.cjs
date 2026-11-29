@@ -56,7 +56,8 @@ const {app,protocol,session,net,WebContentsView,ipcMain}=require('electron');
 const [rootArg,outArg,stageArg='all']=process.argv.slice(-3);
 const root=path.resolve(rootArg);
 const out=path.resolve(outArg);
-assert.equal(process.versions.electron,'44.4.5');
+assert.equal(process.versions.electron,require('../package-lock.json').packages['node_modules/electron'].version,
+ 'Use the exact Electron version from the tested release lockfile.');
 assert(!app.commandLine.hasSwitch('no-sandbox')&&!app.commandLine.hasSwitch('disable-setuid-sandbox')&&!process.env.ELECTRON_DISABLE_SANDBOX,'Sandbox switches must stay enabled');
 const profile=path.resolve(app.getPath('userData'));
 assert.equal(profile,process.env.DX_NATIVE_PROFILE,'Run through the Node driver only.');
