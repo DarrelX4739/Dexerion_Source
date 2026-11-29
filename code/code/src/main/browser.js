@@ -11,6 +11,7 @@ const { BRAND, releaseIdentity } = require('./branding');
 const { installSitePermissions } = require('./site-permissions');
 const pinnedTabs = require('./pinned-tabs');
 const workspaceTabs = require('./workspaces');
+const downloadRouting = require('./download-routing');
 const { pathToFileURL } = require('node:url');
 // ---------- B3: lazy main-process AI/module stack ----------
 // Boot only needs the browsing core. The AI/report/agent stack below is
@@ -567,6 +568,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       for (const st of windows.values()) if (st.accountId === id) closeSuggest(st.id);
     },
   });
+  const accountDownloadRules = new Map();
+  const choosingDownloadFolder = new Set();
   const accountCache = new Map(); // id -> { bookmarks, history, topSites, closedTabs, logins }
   const accountSessions = new Map(); // id -> session
   const accountTimers = new Map();
@@ -608,7 +611,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // every internal page in this account is an unknown scheme to Chromium,
       // which hands the URL to Windows instead of opening the page.
       installInternalProtocol(s);
-      setupDownloadHandling(s);
+      setupDownloadHandling(s, id);
       installBlockGuard(s);
       extensions.addSession(id, s).catch(() => {});
     }
@@ -3154,11 +3157,23 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return candidate;
   }
 
-  function setupDownloadHandling(targetSes) {
+  function downloadRuleFor(accountId) {
+    if (!getAccountMeta(accountId)) return null;
+    if (!accountDownloadRules.has(accountId)) {
+      accountDownloadRules.set(accountId, downloadRouting.storedRule(profile.loadAccountDownloadRule(accountId)));
+    }
+    return accountDownloadRules.get(accountId);
+  }
+  function setupDownloadHandling(targetSes, accountId = 'default') {
     const s = targetSes || ses;
     s.on('will-download', (e, item, initiatingWebContents) => {
-      const dir = resolveDownloadDir();
-      const savePath = uniqueSavePath(dir, item.getFilename());
+      const name = downloadRouting.safeDownloadName(item.getFilename());
+      const routed = downloadRouting.routedDirectory(downloadRuleFor(accountId), name);
+      // Include terminal records: a later transfer must never reuse a path
+      // an older record can still delete, even when its file was removed.
+      const reserved = routed ? S.downloads.map(row => downloadPathKey(row?.path)).filter(Boolean) : [];
+      const savePath = (routed && downloadRouting.uniqueSavePath(routed, name, reserved))
+        || uniqueSavePath(resolveDownloadDir(), item.getFilename());
       if (!savePath) {
         e.preventDefault();
         const rec = {
@@ -5733,6 +5748,45 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
 
   // settings
+  function downloadRuleWindow(e) {
+    const st = featureWindow(e, 'settings');
+    if (st.private || st.preview || !getAccountMeta(st.accountId)) throw new Error('denied');
+    return st;
+  }
+  ipcMain.handle('dex:download-rule', e => downloadRuleFor(downloadRuleWindow(e).accountId));
+  ipcMain.handle('dex:download-rule-remove', e => {
+    const { accountId } = downloadRuleWindow(e);
+    if (choosingDownloadFolder.has(accountId)) throw new Error('Finish choosing a folder first.');
+    if (!profile.saveAccountDownloadRule(accountId, null)) throw new Error('Could not remove the download rule.');
+    accountDownloadRules.set(accountId, null);
+    return null;
+  });
+  ipcMain.handle('dex:download-rule-choose', async (e, input) => {
+    const st = downloadRuleWindow(e);
+    const { accountId } = st;
+    const extension = downloadRouting.extensionRule(input);
+    if (!extension) throw new Error('Enter one file extension, such as pdf.');
+    if (choosingDownloadFolder.has(accountId)) throw new Error('A folder picker is already open.');
+    choosingDownloadFolder.add(accountId);
+    try {
+      const current = downloadRuleFor(accountId);
+      const result = await dialog.showOpenDialog(st.win, {
+        title: 'Choose a download folder for .' + extension,
+        defaultPath: (current && downloadRouting.routedDirectory(current, 'file.' + current.extension)) || app.getPath('downloads'),
+        properties: ['openDirectory'],
+      });
+      if (result.canceled || result.filePaths.length !== 1) return null;
+      if (downloadRuleWindow(e) !== st || st.accountId !== accountId) throw new Error('Settings changed while the picker was open.');
+      const folder = downloadRouting.nativeDirectory(result.filePaths[0]);
+      if (!folder) throw new Error('Choose an existing, writable folder.');
+      const rule = { extension, folder };
+      if (!profile.saveAccountDownloadRule(accountId, rule)) throw new Error('Could not save the download rule.');
+      accountDownloadRules.set(accountId, rule);
+      return rule;
+    } finally {
+      choosingDownloadFolder.delete(accountId);
+    }
+  });
   ipcMain.handle('dex:settings', (e) => { needChrome(e); return { ...S.settings, engines: SEARCH_ENGINES }; });
   ipcMain.handle('dex:release-info', e => {
     needChrome(e);
@@ -6123,6 +6177,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     listAccounts().splice(i, 1);
     if (S.defaultAccountId === id) S.defaultAccountId = 'default';
     accountCache.delete(id);
+    accountDownloadRules.delete(id);
     addressShortcuts.removeAccount(id);
     try { fs.rmSync(profile.accountDir(id), { recursive: true, force: true }); } catch {}
     try { fs.unlinkSync(path.join(profile.dir, 'avatar-' + id + '.png')); } catch {}

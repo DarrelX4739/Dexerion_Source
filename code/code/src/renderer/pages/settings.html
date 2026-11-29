@@ -163,6 +163,10 @@
 @media(max-width:760px){#keyword-fields{grid-template-columns:1fr}}
 #search-shortcuts{container-type:inline-size;margin-block-start:18px}
 @container(max-width:420px){#keyword-fields{grid-template-columns:1fr}}
+#download-rule .ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#download-rule-ext{inline-size:104px;max-inline-size:100%}
+#download-rule-current{overflow-wrap:anywhere}
+#download-rule-status[data-error]{color:var(--dx-danger)}
 </style>
 </head><body><div class="dx-page settings-workbench">
 
@@ -260,6 +264,16 @@
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Download location</b><small>Where files are saved on this device</small></div>
       <div class="ctl"><input type="text" id="dl" aria-label="Download location" style="width:290px"></div></div>
+    <div class="dx-row" id="download-rule"><div class="tx">
+      <b>File type routing</b>
+      <small>Choose a destination for one file extension in this profile. Unmatched files use the standard location.</small>
+      <small id="download-rule-current"></small>
+      <small id="download-rule-status" role="status"></small>
+    </div><form class="ctl" id="download-rule-form">
+      <input type="text" id="download-rule-ext" placeholder="e.g. pdf" aria-label="File extension" spellcheck="false" maxlength="13" required disabled>
+      <button type="submit" class="btn" id="download-rule-choose" disabled>Choose folder</button>
+      <button type="button" class="btn ghost" id="download-rule-remove" hidden>Remove rule</button>
+    </form></div>
   </div>
 </div>
 
@@ -325,6 +339,7 @@
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/color-disclosure.js"></script>
 <script src="dexerion://assets/search-keywords-page.js"></script>
+<script src="dexerion://assets/download-rule-page.js"></script>
 <script>
 const SC_TEAL='#1f6f6b';
 const ACCENT_NAMES={[SC_TEAL]:'SC Teal','#35c4ff':'Sky','#8b7bff':'Iris','#3ddc84':'Mint','#ffb020':'Amber','#ff6b9d':'Rose'};
@@ -403,6 +418,7 @@ const PRESETS=Object.keys(ACCENT_NAMES);
   addSetting('performance','memory-cap','#memcap','ram budget memory limit cap',{control:()=>document.getElementById('memcap')});
   addSetting('performance','memory-usage','#memline','ram memory current usage processes');
   addSetting('downloads','download-location','#dl','download downloads destination save folder directory file path',{control:()=>document.getElementById('dl')});
+  addSetting('downloads','download-file-type','#download-rule','download folder file extension pdf route routing rules',{control:()=>document.getElementById('download-rule-ext')});
   addSetting('default-browser','make-default','#defmake','default make preferred browser windows open links',{label:'Make Dexerion the default browser'});
   addSetting('assistant','api-key','#aikey','ai key connect credential nvidia nim provider',{label:'Provider API key'});
   addSetting('assistant','connection','#aisave','key connect remove test connection nim provider');
