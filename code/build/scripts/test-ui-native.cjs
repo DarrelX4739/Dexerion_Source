@@ -739,7 +739,7 @@ async function s101Chrome(){
  await js(rec,"document.querySelector('#omnibox').focus();true");
  await key(rec,'p',10); await until(rec,'#tab-finder[open]');
  assert.equal(await js(rec,"document.querySelector('#tab-finder-label').textContent"),'Command launcher');
- assert(await js(rec,"document.querySelectorAll('.tab-finder-item.next-command-group').length>=4"));
+ assert(await js(rec,"document.querySelectorAll('.command-group-label').length===5"));
  assert(await js(rec,"[...document.querySelectorAll('#tab-finder-results kbd')].some(k=>k.textContent.includes('Shift')||k.textContent.includes('⇧'))"));
  const enterForIme = await js(rec,`(() => {
    const input=document.querySelector('#tab-finder-query'); input.value='open downloads';

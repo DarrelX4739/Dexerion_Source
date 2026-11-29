@@ -45,3 +45,9 @@ test('default commands follow a stable intent grouping and exact results outrank
   assert.equal(findCommands('open settings')[0].id,'settings');
   assert.deepEqual(findCommands(' CLOSED   RESTORE ').map(c=>c.id),['reopen-tab','recently-closed']);
 });
+test('typed desktop chords find exact commands in text or platform notation', () => {
+  assert.deepEqual(findCommands('Control + Shift + T').map(c=>c.id), ['reopen-tab']);
+  assert.deepEqual(findCommands('⌘⇧K').map(c=>c.id), ['find-tab']);
+  assert.deepEqual(findCommands('Ctrl L').map(c=>c.id), ['focus-url']);
+  assert.deepEqual(findCommands('Ctrl Shift Delete'), []);
+});

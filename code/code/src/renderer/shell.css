@@ -2808,7 +2808,7 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 #tab-finder-results { margin:0 6px; max-height:min(328px, 48vh); overflow:auto; overscroll-behavior:contain; }
 .tab-finder-item { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 9px; min-height:40px; padding:6px 10px; border-radius:4px; cursor:pointer; }
 .tab-finder-item:is(:hover,[aria-selected="true"]) { background:var(--hover); }
-.tab-finder-item[aria-selected="true"] { box-shadow:inset 2px 0 var(--accent); }
+.tab-finder-item[aria-selected="true"] { box-shadow:inset 2px 0 color-mix(in srgb, var(--accent) 64%, var(--fg)); }
 .tab-finder-item :is(b, small) { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tab-finder-item b { font-size:12px; font-weight:600; }
 .tab-finder-item small, .tab-finder-current { color:var(--fg2); font-size:11px; }
@@ -2831,7 +2831,11 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   .tab-finder-item[aria-selected="true"] { outline:2px solid Highlight; outline-offset:-2px; box-shadow:none; }
   .tab-finder-field:focus-within { outline-color:Highlight; }
 }
-.tab-finder-item.next-command-group { border-block-start:1px solid var(--hair); }
+/* Commands need one label and chord; keep two-line titles for actual tabs. */
+#tab-finder[data-mode="commands"] #tab-finder-results { max-height:min(336px, max(80px, calc(100dvh - 143px))); }
+.command-group-label { padding:7px 10px 3px; color:var(--fg2); font-size:10px; font-weight:600; }
+.tab-finder-item.command-row:not(.filtered-command) { min-height:30px; padding-block:5px; align-items:center; }
+.tab-finder-item.command-row:not(.filtered-command) .tab-finder-current { grid-row:1; }
 #chrome-feedback {
   position:fixed; z-index:260; inset:7px 48px auto auto;
   max-width:min(310px,75vw); min-height:28px; padding:5px 9px;

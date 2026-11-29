@@ -58,9 +58,14 @@
   ];
   function findCommands(raw) {
     const query = normalize(raw), terms = query.split(/\s+/u).filter(Boolean);
+    const shortcut = /^(?:⌘|ctrl|control|cmd|command|meta)\b|^⌘/u.test(query)
+      ? query.replace(/^(?:⌘|ctrl|control|cmd|command|meta)[\s+]*/u, '')
+        .replace(/(?:shift|⇧)[\s+]*/u, 'shift+').replace(/[\s+]+$/u, '')
+      : null;
     return commands.map(([id,title,group,aliases,chord])=>{
+      if (shortcut !== null && (!shortcut || normalize(chord) !== shortcut)) return null;
       const label = normalize(title), value = [label, normalize(group), aliases].join(' ');
-      if (!terms.every(term => value.includes(term))) return null;
+      if (shortcut === null && !terms.every(term => value.includes(term))) return null;
       const score = !query ? 0 : label === query ? 5 : label.startsWith(query) ? 4
         : label.includes(query) ? 3 : normalize(group)===query ? 2 : 1;
       return { id, title, group, chord: chord || '', score };

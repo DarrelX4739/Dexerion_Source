@@ -1198,11 +1198,11 @@ const finderInput = $('#tab-finder-query');
 const finderResults = $('#tab-finder-results');
 const finderStatus = $('#tab-finder-feedback');
 let finderMode = 'tabs';
-let finderRows = [], finderIndex = -1, finderReturn = null, finderFingerprint = '';
+let finderRows = [], finderOptions = [], finderIndex = -1, finderReturn = null, finderFingerprint = '';
 function selectFinderRow(i, scroll = false) {
-  if (finderIndex >= 0) finderResults.children[finderIndex]?.setAttribute('aria-selected', 'false');
+  if (finderIndex >= 0) finderOptions[finderIndex]?.setAttribute('aria-selected', 'false');
   finderIndex = i;
-  const el = finderResults.children[i];
+  const el = finderOptions[i];
   if (!el) { finderInput.removeAttribute('aria-activedescendant'); return; }
   el.setAttribute('aria-selected', 'true');
   finderInput.setAttribute('aria-activedescendant', el.id);
@@ -1220,26 +1220,38 @@ function paintTabFinder(reset = false) {
     : DexTabFinder.findTabs(S.tabs, S.groups || [], S.active, finderInput.value);
   finderRows = matches;
   const results = document.createDocumentFragment();
+  const browseCommands = asCommands && !finderInput.value.trim();
+  finderOptions = [];
   matches.forEach((tab, i) => {
+    if (browseCommands && (i === 0 || tab.group !== matches[i-1].group)) {
+      const heading=document.createElement('div');
+      heading.className='command-group-label'; heading.textContent=tab.group;
+      heading.setAttribute('role','presentation'); heading.setAttribute('aria-hidden','true');
+      results.append(heading);
+    }
     const el = document.createElement('div');
-    el.className = 'tab-finder-item' + (asCommands && i > 0 && tab.group !== matches[i-1].group ? ' next-command-group' : '');
+    el.className = 'tab-finder-item' + (asCommands ? ' command-row' : '');
     el.id = 'tab-finder-match-' + i;
     el.dataset.index = String(i);
     el.setAttribute('role', 'option');
     el.setAttribute('aria-selected', 'false');
     const title = document.createElement('b'); title.textContent = tab.title; title.title = tab.title;
     const meta = document.createElement('small'); meta.textContent = [tab.host, tab.group].filter(Boolean).join(' · ');
-    el.append(title, meta);
-    if (asCommands && tab.chord) {
-      const chord = document.createElement('kbd');
-      chord.className = 'tab-finder-current';
-      chord.textContent = (navigator.platform.startsWith('Mac') ? '⌘ ' : 'Ctrl ') + tab.chord.replace('Shift+', '⇧ ');
-      el.append(chord);
+    el.append(title);
+    if (!browseCommands) el.append(meta);
+    if (asCommands) {
+      const chordText = tab.chord ? (navigator.platform.startsWith('Mac') ? '⌘ ' : 'Ctrl ') + tab.chord.replace('Shift+', '⇧ ') : '';
+      el.setAttribute('aria-label',[tab.title,tab.group,chordText].filter(Boolean).join(', '));
+      if (chordText) {
+        const chord=document.createElement('kbd');
+        chord.className='tab-finder-current'; chord.textContent=chordText; el.append(chord);
+      }
+      if (!browseCommands) el.classList.add('filtered-command');
     }
     if (tab.active) {
       const marker = document.createElement('span'); marker.className = 'tab-finder-current'; marker.textContent = 'Current tab'; el.append(marker);
     }
-    results.append(el);
+    results.append(el); finderOptions.push(el);
   });
   finderResults.replaceChildren(results);
   finderIndex = -1;
@@ -1256,6 +1268,7 @@ function openTabFinder(mode = 'tabs') {
   if (tabFinder.open && !switching) { closeTabFinder(); return; }
   if (!S || document.body.classList.contains('html-fs') || !$('#ais').hidden) return;
   finderMode = mode;
+  tabFinder.dataset.mode = mode;
   const commands = mode === 'commands';
   $('#tab-finder-label').textContent = commands ? 'Command launcher' : 'Find an open tab';
   $('#tab-finder-scope').textContent = commands ? 'Actions in Dexerion' : 'This window only';
