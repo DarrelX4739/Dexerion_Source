@@ -163,9 +163,11 @@ echo 'Clean install: actual Linux branded Setup launched build A.'
 # The Node inspector is bound to an ephemeral loopback port only on this
 # disposable runner and is not used in ordinary or distributed launches.
 rehearse_failed_handoff() {
-  local pid next window endpoint="" runtime_parent candidate="" last="" stable=0
+  local pid next window port endpoint="" runtime_parent candidate="" last="" stable=0
+  port=$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]
   APPIMAGE_EXTRACT_AND_RUN=1 DEXERION_INSTALLED_APPIMAGE="$image" \
-    "$image" --inspect=127.0.0.1:0 --user-data-dir="$profile" >"$root/relaunch-extract.log" 2>"$root/relaunch-browser.log" &
+    "$image" --inspect=127.0.0.1:"$port" --user-data-dir="$profile" >"$root/relaunch-extract.log" 2>"$root/relaunch-browser.log" &
   runtime_parent=$!
   wait_browser
   pid=$(browser_pid)
@@ -175,7 +177,7 @@ rehearse_failed_handoff() {
     sleep 1
   done
   [[ -n "$endpoint" ]] || { cat "$root/relaunch-browser.log"; return 1; }
-  node "$dir/linux-relaunch.cjs" "$endpoint" "$image" "$profile" "$root/relaunch-receipt"
+  node "$dir/linux-relaunch.cjs" exercise "$endpoint" "$image" "$profile" "$root/relaunch-receipt"
   # Identify a fresh process only after the original AppImage runtime exits.
   # Keep the exact X window and PID together through inspection and Settings.
   window=""
@@ -207,7 +209,9 @@ rehearse_failed_handoff() {
   test "$(wc -l < "$root/relaunch-receipt")" -eq 2
   cmp "$root/a/browser.AppImage" "$image"
   test "$(xdotool getwindowpid "$window")" = "$next"
-  inspect_launch "$next"
+  # Electron can rewrite argv[0] to Dexerion after boot; the live process
+  # remains the authority for its original executable and active flags.
+  node "$dir/linux-relaunch.cjs" verify "$port" "$image" "$profile" "$next"
   verify_update_ui a "$window"
   node "$dir/profile-fixture.cjs" verify "$profile"
   close_browser
