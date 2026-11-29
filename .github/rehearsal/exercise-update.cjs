@@ -37,7 +37,7 @@ async function signAll(dir, pairs) {
   await fsp.unlink(privateFile);
   for (const [setup, identityPath, sealed] of pairs) {
     const info = JSON.parse(await fsp.readFile(identityPath, 'utf8'));
-    assert.equal(createPublicKey(privateKey).export({type:'spki',format:'pem'}), info.publicKey);
+    assert(createPublicKey(privateKey).equals(createPublicKey(info.publicKey)), 'Fixture signer does not match the enrolled public key');
     assert.equal(path.basename(setup), FILES[platform]);
     const payload = Buffer.from(JSON.stringify({ schema:1, channel:'stable', build:info.build, source:info.source,
       version:info.version, tag:releaseTag(info.build,info.source), issuedAt:Date.now(), expiresAt:Date.now()+3600000,
@@ -49,7 +49,7 @@ async function signAll(dir, pairs) {
 async function exercise(sealed, setup, from, to, installed, profile) {
   const lower = JSON.parse(await fsp.readFile(from, 'utf8'));
   const higher = JSON.parse(await fsp.readFile(to, 'utf8'));
-  assert.equal(lower.publicKey, higher.publicKey);
+  assert(createPublicKey(lower.publicKey).equals(createPublicKey(higher.publicKey)), 'Fixture builds must share one enrolled key');
   assert(higher.build > lower.build && higher.source !== lower.source);
   assert.equal(path.basename(setup), FILES[platform]);
   const envelope = JSON.parse(await fsp.readFile(sealed, 'utf8'));
