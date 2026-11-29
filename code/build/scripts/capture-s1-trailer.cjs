@@ -55,7 +55,7 @@ const server=http.createServer((req,res)=>{
   const input=win.locator('#ai-input'), thread=win.locator('#ai-messages');
   async function ask(query,answer){await expect(input).toBeVisible();await input.pressSequentially(query,{delay:28});await sleep(250);await input.press('Enter');await expect(thread).toContainText(answer);}
   await set('Dexi',async()=>{
-   await movie('02-dexi-task',()=>ask('Add a task to review the coastline notes','Added review the coastline notes to your tasks'));
+   await movie('02-dexi-task',()=>ask('Add a task to review the coastline notes tomorrow','Added review the coastline notes to your tasks'));
    assert.equal((await rpc('dex:tasks-list'))[0].title,'review the coastline notes');await snap('02-dexi-task');
   });
   await set('Pomodoro',async()=>{

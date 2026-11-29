@@ -21,7 +21,7 @@ jobs:
           cache-dependency-path: code/build/package-lock.json
       - run: npm ci
         working-directory: code/build
-      - run: sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y openbox imagemagick ffmpeg
+      - run: sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y openbox x11-utils imagemagick ffmpeg
       - name: Record disposable desktop
         working-directory: code/build
         run: |
