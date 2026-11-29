@@ -188,6 +188,19 @@ class ProfileStore {
     secretStorage.saveLogins(safeStorage, path.join(this.accountDir(id), 'logins.json'), rows);
   }
 
+  // Dexi acknowledges a directly requested task change only after the task
+  // file is replaced. Leave unrelated chats, bookmarks and history untouched.
+  saveTasks(id, tasks) {
+    try {
+      const d = this.accountDir(id);
+      fs.mkdirSync(d, { recursive: true });
+      writeJsonAtomic(path.join(d, 'tasks.json'), tasks);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // Returns true when every account file was written, false when any write
   // failed (the reason stays in lastError). A silent empty catch here would
   // hide a full disk or a locked profile — the person quitting Dexerion would

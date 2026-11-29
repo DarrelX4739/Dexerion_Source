@@ -18,6 +18,7 @@ on:
       - 'code/build/e2e/site-permissions.spec.js'
       - 'code/build/e2e/secure-storage.spec.js'
       - 'code/build/e2e/release-about.spec.js'
+      - 'code/build/e2e/dexi-native-actions.spec.js'
       - 'code/build/scripts/test-linux-keyring.sh'
       - 'code/build/e2e/pdf-first-chat.spec.js'
       - 'code/build/e2e/app.js'
@@ -72,14 +73,14 @@ jobs:
               sleep 0.2
             done
             xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id # 0x"
-            bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js e2e/web-renderer-sandbox.spec.js e2e/site-permissions.spec.js e2e/secure-storage.spec.js e2e/release-about.spec.js
+            bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js e2e/web-renderer-sandbox.spec.js e2e/site-permissions.spec.js e2e/secure-storage.spec.js e2e/release-about.spec.js e2e/dexi-native-actions.spec.js
           '
       - name: Verify native sandboxed drafts on Windows
         if: runner.os == 'Windows'
         env:
           DEBUG: pw:browser
           DEX_PDF_SANDBOX: '1'
-        run: npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js e2e/web-renderer-sandbox.spec.js e2e/site-permissions.spec.js e2e/secure-storage.spec.js e2e/release-about.spec.js
+        run: npm run test:e2e -- e2e/draft-sleep.spec.js e2e/pdf-first-chat.spec.js e2e/web-renderer-sandbox.spec.js e2e/site-permissions.spec.js e2e/secure-storage.spec.js e2e/release-about.spec.js e2e/dexi-native-actions.spec.js
       - name: Install locked Playwright Chromium for first-party UI checks
         run: npx --no-install playwright install chromium
       - name: Verify dev-M report editing, text controls and updater consent UI

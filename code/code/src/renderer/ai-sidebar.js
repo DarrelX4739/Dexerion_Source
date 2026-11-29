@@ -2691,6 +2691,10 @@
     const keep = activeChat.messages.slice();
     while (keep.length && keep[keep.length - 1].role === 'model') keep.pop();
     if (!keep.some(m => m.role === 'user')) return;
+    if (keep.at(-1)?.model === 'dexi-local') {
+      hintNote('Local task and timer actions are not retried. Type a new command if you want to run it again.');
+      return;
+    }
     busy = true;
     send.disabled = true;
     try {
@@ -3129,6 +3133,7 @@ function sanitizeInput(text) {
     for (const s of list) {
       lines.push('- **' + s.name + '** (T' + s.tier + ') — ' + s.description);
     }
+    lines.push('', 'Local commands: “List my tasks”, “Add a task to buy groceries tomorrow”, or “Start a 25-minute Pomodoro”.');
     lines.push('', 'Tier 0 runs right away; Tier 1 asks once per chat; Tier 2 asks every time.');
     const message = { role: 'model', text: lines.join('\n'), model: 'skills' };
     activeChat = await window.dexerion.invoke('dex:ai-chat-append', { id: activeChat.id, message }).catch(() => activeChat);
@@ -3217,7 +3222,7 @@ function sanitizeInput(text) {
       savingDraft = false;
     }
     if (!saved) return;
-    if (saved.stillSelected()) await deliver(saved.pageUrl);
+    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand);
     else { busy = false; paintSendState(); paintStatus(''); }
   }
 
@@ -3253,16 +3258,21 @@ function sanitizeInput(text) {
       input.focus();
       return;
     }
+    let nativeCommand = null;
+    if (!files.length && !preset && !target && /\b(?:tasks?|pomodoro|focus timer)\b/i.test(text)) {
+      const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true }).catch(() => null);
+      if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, preview:false };
+    }
     // The setup card starts hidden, and a key seeded from Settings arrives via
     // a debounced status load. A send can therefore beat that load and see a
     // stale `hasKey=false`. Re-read the authoritative status once before
     // rejecting: a real message must never be dropped just because the badge
     // had not caught up with the key yet.
-    if (!hasKey) {
+    if (!nativeCommand && !hasKey) {
       const fresh = await window.dexerion.invoke('dex:ai-status').catch(() => null);
       if (fresh && fresh.hasKey) applyStatus(fresh, loadStatusSeq);
     }
-    if (!hasKey) {
+    if (!nativeCommand && !hasKey) {
       setup.hidden = false;
       const msg = $('#ai-key-message');
       if (msg) msg.textContent = 'Connect your ' + ((lastStatus && (lastStatus.providerLabel || lastStatus.provider)) || 'provider') + ' key first (step 1 above).';
@@ -3300,6 +3310,7 @@ function sanitizeInput(text) {
     // Build the user message. PDF text is appended so the assistant can read
     // attached PDFs; images pass through separately for vision-capable models.
     const userMessage = { role: 'user', text: composed + pdfSuffix, images, mentions };
+    if (nativeCommand) userMessage.model = 'dexi-local';
     if (target) {
       if (target.kind === 'reply') {
         userMessage.replyTo = target.id;
@@ -3316,7 +3327,7 @@ function sanitizeInput(text) {
     let pageContextText = '';
     let pageChip = null;
     let pageUrl = '';
-    if (pagePrefs.usePage) {
+    if (!nativeCommand && pagePrefs.usePage) {
       const page = await window.dexerion.invoke('dex:ai-read-page').catch(() => null);
       if (page && page.ok && page.context) {
         pageContextText = page.context.text || '';
@@ -3333,6 +3344,10 @@ function sanitizeInput(text) {
       if (!saved || saved.id !== destination.id) throw new Error('Could not save your message — try again.');
       if (!stillSelected()) throw new Error('Chat changed; the saved message was not sent to the assistant.');
       activeChat = saved;
+      if (nativeCommand) {
+        nativeCommand.chatId = saved.id;
+        nativeCommand.messageId = saved.messages.at(-1)?.id;
+      }
     } catch (error) {
       hintNote(error.message || 'Could not save your message — try again.');
       busy = false;
@@ -3356,18 +3371,18 @@ function sanitizeInput(text) {
     renderList();
     renderMessages();
     hintNote('Sent');
-    return { pageUrl, stillSelected };
+    return { pageUrl, stillSelected, nativeCommand };
   }
 
   // Sends the current tail of activeChat (plain completion or agent loop).
   // Context comes from the last user message's stored chip, so Retry sends
   // exactly what the original turn sent — no re-read.
-  async function deliver(runUrl) {
+  async function deliver(runUrl, nativeCommand) {
     const lastUser = [...activeChat.messages].reverse().find(m => m.role === 'user');
     const pageContextText = (lastUser && lastUser.context && lastUser.context.text) || '';
     // Agent mode runs the main-owned loop instead of a single chat send.
     // A retry starts a fresh run (refs are rebuilt from a new snapshot).
-    if (agentPrefs.agent) {
+    if (!nativeCommand && agentPrefs.agent) {
       await agentSubmit(pageContextText, runUrl || '');
       return;
     }
@@ -3389,7 +3404,9 @@ function sanitizeInput(text) {
     messages.scrollTop = messages.scrollHeight;
     try {
       requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
-      const result = await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText });
+      const result = nativeCommand
+        ? await window.dexerion.invoke('dex:ai-native-action', nativeCommand)
+        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText });
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };
         if (skillSteps && skillSteps.length) modelMessage.steps = skillSteps.slice();

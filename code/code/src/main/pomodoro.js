@@ -195,4 +195,50 @@ function createPomodoro({ profile, notify, onChange }) {
   return api;
 }
 
-module.exports = { createPomodoro, SOUNDS, DEFAULTS, SLEEP_IDLE_MS, shouldSleepTab };
+// Main-process-only adapter for an already authorised Dexi command. Keep the
+// existing chrome controls unchanged and do not expose profile configuration.
+function createDexiPomodoro(timer) {
+  return function dexiPomodoro(action, input = {}) {
+    const result = (ok, current, error) => {
+      const { phase, running, remainMs, endsAt } = current;
+      return { ok, state: { phase, running, remainMs, endsAt }, ...(error ? { error } : {}) };
+    };
+    const current = timer.state();
+    const reject = message => result(false, current, message);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return reject('Invalid Focus Timer options.');
+    const keys = Object.keys(input);
+    if (action === 'start' ? keys.some(k => k !== 'phase' && k !== 'minutes') : keys.length > 0) {
+      return reject('Unsupported Focus Timer options.');
+    }
+
+    switch (action) {
+      case 'status': return result(true, current);
+      case 'start': {
+        const phase = Object.hasOwn(input, 'phase') && input.phase !== undefined ? input.phase : 'work';
+        const minutes = Object.hasOwn(input, 'minutes') ? input.minutes : undefined;
+        if (phase !== 'work' && phase !== 'break') return reject('Choose work or break for the Focus Timer.');
+        const max = phase === 'work' ? 180 : 60;
+        if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > max)) {
+          return reject('Choose a whole number of minutes from 1 to ' + max + '.');
+        }
+        if (current.phase !== 'idle') {
+          return reject(current.running
+            ? 'The Focus Timer is already running. Reset it before starting over.'
+            : 'A Focus Timer phase is already queued or paused. Resume or reset it first.');
+        }
+        const opts = minutes === undefined ? undefined : { [phase + 'Ms']: minutes * 60000 };
+        return result(true, timer.start(phase, opts));
+      }
+      case 'pause': return result(true, current.running ? timer.pause() : current);
+      case 'resume': {
+        if (current.phase === 'idle') return reject('There is no Focus Timer phase to resume.');
+        return result(true, current.running ? current : timer.toggle());
+      }
+      case 'reset': return result(true, current.phase === 'idle' ? current : timer.reset());
+      case 'skip': return result(true, current.phase === 'idle' ? current : timer.skip());
+      default: return reject('Unknown Focus Timer action.');
+    }
+  };
+}
+
+module.exports = { createPomodoro, createDexiPomodoro, SOUNDS, DEFAULTS, SLEEP_IDLE_MS, shouldSleepTab };

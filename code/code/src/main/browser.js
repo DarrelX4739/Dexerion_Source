@@ -67,7 +67,7 @@ const reportIntent = lazyModule('./report-intent');
 const siteSystemPrompt = lazyFn('./site-system-prompt', 'siteSystemPrompt');
 const reportVersions = lazyModule('./report-version-spec');
 const reportSystemPrompt = lazyFn('./report-system-prompt', 'reportSystemPrompt');
-const { createPomodoro, SOUNDS, DEFAULTS, SLEEP_IDLE_MS, shouldSleepTab } = require('./pomodoro');
+const { createPomodoro, createDexiPomodoro, SOUNDS, DEFAULTS, SLEEP_IDLE_MS, shouldSleepTab } = require('./pomodoro');
 const { createProbeBudget, createSleepGuard } = require('./sleep-guard');
 const { IDLE_FLOOR_MS, orderedEligibleGroups, clampCapMB, shouldNoticeHog } = require('./memsaver');
 const { BUDGETS, activeProfile } = require('./debloat-budgets');
@@ -508,6 +508,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
     },
   });
+  const dexiPomodoro = createDexiPomodoro(pomodoro);
   let popupWindows = new Set();
   // Opening context for allow-path windows (frame name / features / opener
   // URL), keyed by the opener's webContents; read by did-create-window.
@@ -7116,6 +7117,43 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
   }
 
+  // Fresh, direct Dexi sidebar commands only. This route is not a provider
+  // tool, agent action, or part of a chat-history retry. Match the account
+  // across the side-effect-free preview and the later explicit submission.
+  const nativeShellUrl = pathToFileURL(path.join(__dirname, '../renderer/shell.html')).href;
+  const completedNativeCommands = new WeakMap();
+  ipcMain.handle('dex:ai-native-action', (e, { text, preview, accountId, chatId, messageId } = {}) => {
+    const { st, shell } = needChrome(e);
+    const frame = e.senderFrame;
+    if (!shell || !frame || frame !== e.sender.mainFrame ||
+        frame.url.split(/[?#]/,1)[0] !== nativeShellUrl || st.preview) throw Error('denied');
+    const { parseNativeIntent, runNativeIntent } = require('./dexi-native-intents');
+    const command = parseNativeIntent(text);
+    if (preview === true) return command ? { accountId:st.accountId } : null;
+    const chat = accountId === st.accountId && typeof chatId === 'string'
+      ? chatStore(st, accData(st.accountId)).find(chatId) : null;
+    const submitted = chat?.messages?.at(-1);
+    if (preview !== false || !command || !submitted || submitted.id !== messageId ||
+        submitted.role !== 'user' || submitted.model !== 'dexi-local' || submitted.text !== text ||
+        Date.now() - submitted.createdAt > 120000) {
+      return { ok:false, error:'The task or timer command was not run. Check your account and try again.' };
+    }
+    let completed = completedNativeCommands.get(st);
+    if (!completed) completedNativeCommands.set(st, completed = new Set());
+    if (completed.has(messageId)) return { ok:false, error:'That local command was already submitted.' };
+    completed.add(messageId);
+    if (completed.size > 64) completed.delete(completed.values().next().value);
+    try {
+      const reply = runNativeIntent(command, {
+        tasks:(action,input)=>dexiTasks(st.accountId,action,input),
+        pomodoro:dexiPomodoro,
+      });
+      return { ok:true, model:'dexi-local', text:reply };
+    } catch (err) {
+      return { ok:true, model:'dexi-local', text:err?.message || 'Could not run the task or timer command.' };
+    }
+  });
+
   // Streams the reply as 'dex:ai-chunk' events to the requesting renderer.
   // Memory commands ("remember …", "forget …", "what do you remember?")
   // are answered locally from per-account memory — no model call is spent —
@@ -7130,7 +7168,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       ai.cancel(st.aiRequestId);
       clearSkillAsks(st.id);
     }
-    const safeMessages = Array.isArray(messages) ? messages.slice(-80) : [];
+    const safeMessages = Array.isArray(messages) ? messages.filter(m => m?.model !== 'dexi-local').slice(-80) : [];
     if (!Array.isArray(A.memory)) A.memory = [];
     // A previous stop leaves window.__dexHalt set in this document, and every
     // page action would instantly refuse with a user-stopped error. scAI's
@@ -7183,7 +7221,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const store = chatStore(st, A);
       const chat = store.find(st.aiRequestChatId);
       const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : [];
-      const users = msgs.filter((m) => m && m.role === 'user' && String(m.text || '').trim());
+      const users = msgs.filter((m) => m && m.model !== 'dexi-local' && m.role === 'user' && String(m.text || '').trim());
       const anchor = users.find((m) => String(m.text).replace(/\s+/g, ' ').trim().length >= 20) || users[0];
       if (anchor) {
         focusSuffix = 'Conversation focus — the goal of this chat, still active unless the person changes it:\n'
@@ -8745,7 +8783,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!agentSiteAllowed(A, url)) {
       return { ok: false, reqId: clientReqId, error: 'Acting is limited to your allowed sites, and this page is not on the list. Add it in Dexerion AI → Settings → Acting on pages.' };
     }
-    const safeMessages = Array.isArray(messages) ? messages.slice(-80) : [];
+    const safeMessages = Array.isArray(messages) ? messages.filter(m => m?.model !== 'dexi-local').slice(-80) : [];
     if (!Array.isArray(A.memory)) A.memory = [];
     // A previous stop leaves window.__dexHalt set in this document, and every
     // page action would instantly refuse with a user-stopped error. scAI's
@@ -9101,6 +9139,51 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       try { st.win.webContents.send('dex:tasks-updated', list); } catch {}
     }
   }
+  function addTask(list, input) {
+    const t = tasks.makeTask(input || {});
+    list.push(t);
+    return t;
+  }
+  function toggleTask(list, id, done) {
+    const t = list.find((x) => x && x.id === String(id || ''));
+    if (!t) throw new Error('Task not found.');
+    t.done = done === undefined ? !t.done : Boolean(done);
+    t.doneAt = t.done ? Date.now() : 0;
+    return t;
+  }
+  function taskChanged(accountId) {
+    broadcastTasks(accountId);
+    armTaskHeartbeat(); // task changed: the near-due answer may have changed
+  }
+  // Directly requested Dexi actions use the existing Tasks model. This is
+  // main-only, not an IPC channel or an AI tool; use the trusted window's account.
+  function dexiTasks(accountId, action, input) {
+    if (typeof accountId !== 'string' || !getAccountMeta(accountId)) throw new Error('Unknown account.');
+    if (!['list', 'add', 'complete', 'reopen'].includes(action)) throw new Error('Unsupported task action.');
+    const A = accData(accountId);
+    if (action === 'list') return tasks.sortTasks(A.tasks);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid task details.');
+
+    // Work on a detached list. The chat should not claim a write succeeded,
+    // or update the rail, until the account's task file is replaced atomically.
+    const list = tasks.sanitizeList(A.tasks);
+    let task;
+    if (action === 'add') {
+      const { title, date, time, notes, priority } = input;
+      if (typeof title !== 'string' || typeof date !== 'string' ||
+          [time, notes, priority].some(v => v !== undefined && typeof v !== 'string')) {
+        throw new Error('Invalid task details.');
+      }
+      task = addTask(list, { title, date, time, notes, priority });
+    } else {
+      if (typeof input.id !== 'string' || !input.id) throw new Error('Task not found.');
+      task = toggleTask(list, input.id, action === 'complete');
+    }
+    if (!profile.saveTasks(accountId, list)) throw new Error('Could not save the task change.');
+    A.tasks = list;
+    taskChanged(accountId);
+    return { ...task };
+  }
   ipcMain.handle('dex:tasks-list', (e) => {
     const { st } = needChrome(e);
     return tasksPublic(st.accountId);
@@ -9108,22 +9191,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:tasks-add', (e, input) => {
     const { st, A } = Aof(e);
     const list = ensureTasks(A);
-    list.push(tasks.makeTask(input || {}));
+    addTask(list, input);
     saveAcc(st.accountId);
-    broadcastTasks(st.accountId);
-    armTaskHeartbeat(); // task changed: the near-due answer may have changed
+    taskChanged(st.accountId);
     return tasks.sortTasks(list);
   });
   ipcMain.handle('dex:tasks-toggle', (e, id, done) => {
     const { st, A } = Aof(e);
     const list = ensureTasks(A);
-    const t = list.find((x) => x && x.id === String(id || ''));
-    if (!t) throw new Error('Task not found.');
-    t.done = done === undefined ? !t.done : Boolean(done);
-    t.doneAt = t.done ? Date.now() : 0;
+    toggleTask(list, id, done);
     saveAcc(st.accountId);
-    broadcastTasks(st.accountId);
-    armTaskHeartbeat(); // task changed: the near-due answer may have changed
+    taskChanged(st.accountId);
     return tasks.sortTasks(list);
   });
   ipcMain.handle('dex:tasks-delete', (e, id) => {
