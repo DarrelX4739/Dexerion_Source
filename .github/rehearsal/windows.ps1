@@ -39,7 +39,8 @@ function Install([string]$Setup) {
 }
 $legacyUrl = 'https://github.com/DarrelX4739/Dexerion_Source/releases/download/v1.0.0/Main_Exe_Dexerion.exe'
 Write-Host "Downloading the public legacy installer into the disposable VM."
-Invoke-WebRequest -UseBasicParsing -Uri $legacyUrl -OutFile $legacy -TimeoutSec 120
+& curl.exe --fail --silent --show-error --location --max-time 120 --proto '=https' --proto-redir '=https' --output $legacy $legacyUrl
+if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the pinned public installer.' }
 if ((Get-FileHash -LiteralPath $legacy).Hash -ne 'e49c14960001060befe5cf427d7c603d35667a1e1700cb11c02e2f0ba8e49534') { throw 'Public legacy installer checksum mismatch.' }
 Write-Host "Installing the checksum-matched public v1.0.0."
 Install $legacy
@@ -55,13 +56,9 @@ Write-Host 'Manual enrollment: preserved the profile when moving from the authen
 # deliberately a fresh, single-run test identity, not publisher trust.
 Write-Host "Creating the disposable Windows signing identity."
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Dexerion Rehearsal TEST ONLY' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
-$stores = @('Root', 'TrustedPublisher')
+# Do not import a root or trust publisher certificates. These synthetic
+# packages should exercise Windows signing without gaining public trust.
 try {
-    foreach ($name in $stores) {
-        $store = [System.Security.Cryptography.X509Certificates.X509Store]::new($name, 'CurrentUser')
-        $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-        try { $store.Add($cert) } finally { $store.Close() }
-    }
     $pairs = @(@{From='a'; To='b'; Setup=$newer}, @{From='b'; To='c'; Setup=$newest})
     foreach ($pair in $pairs) {
         $setup = $pair.Setup
@@ -69,7 +66,11 @@ try {
         Write-Host "Signing final staged Windows Setup $($pair.To)."
         $null = Set-AuthenticodeSignature -LiteralPath $setup -Certificate $cert -HashAlgorithm SHA256
         $auth = Get-AuthenticodeSignature -LiteralPath $setup
-        if ($auth.Status -ne 'Valid' -or $auth.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "Test Authenticode verification failed: $($auth.Status)" }
+        if ($auth.Status -notin @('Valid','NotTrusted') -or
+            $auth.SignatureType -ne 'Authenticode' -or
+            $auth.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+            throw "Test Authenticode integrity or expected signer failed: $($auth.Status) $($auth.StatusMessage)"
+        }
         $newHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($newHash -eq $original) { throw 'The expected post-signing bytes did not change.' }
         Write-Host "Post-signing wrapper SHA-256: $newHash (disposable test identity, not production)."
@@ -109,10 +110,5 @@ try {
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Uninstall removed the installed app but not the profile.'
 } finally {
-    foreach ($name in $stores) {
-        $store = [System.Security.Cryptography.X509Certificates.X509Store]::new($name, 'CurrentUser')
-        $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-        try { $store.Remove($cert) } finally { $store.Close() }
-    }
     Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
 }
