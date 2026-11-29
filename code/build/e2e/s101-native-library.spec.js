@@ -367,3 +367,62 @@ test('Bookmark Library removes only the selected duplicate and preserves toolbar
     if(launched)try{await launched.app.close();}finally{await fs.rm(launched.profile,{recursive:true,force:true,maxRetries:5});}
   }
 });
+
+test('Recently Closed and the legacy undo command keep the full newest long URL', async () => {
+  const server=http.createServer((_request,response)=>{
+    response.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    response.end('<!doctype html><title>Closed tab fixture</title>');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const origin='http://127.0.0.1:'+server.address().port;
+  const older=origin+'/older';
+  const newest=origin+'/article#'+'section-'.repeat(1025)+'target';
+  const route='dexerion://recently-closed?long-closure-fixture';
+  let launched;
+  try {
+    launched=await launchDexerion({chromiumSandbox:true,attempts:1,matchShell:true});
+    const {app,win}=launched;
+    const shell=(ch,...args)=>win.evaluate(({ch,args})=>window.dexerion.invoke(ch,...args),{ch,args});
+    const active=async()=>{
+      const state=await shell('dex:get-state');
+      return state.tabs.find(t=>t.id===state.active);
+    };
+    const closeFixture=async url=>{
+      const tab=await shell('dex:new-tab',url,false);
+      await expect.poll(async()=>{const t=await active();return t?.id===tab&&t.url===url&&!t.loading;}).toBe(true);
+      await shell('dex:close-tab',tab);
+    };
+    await closeFixture(older);
+    await closeFixture(newest);
+    await shell('dex:new-tab',route,false);
+    const list=()=>app.evaluate(async ({webContents},url)=>{
+      const wc=webContents.getAllWebContents().find(row=>row.getURL()===url&&!row.isLoadingMainFrame());
+      return wc ? wc.executeJavaScript("window.dexerion.invoke('dex:recently-closed-list')") : null;
+    },route);
+    await expect.poll(async()=>(await list())?.slice(0,2).map(x=>x.url.length)).toEqual([newest.length,older.length]);
+    expect((await list()).slice(0,2).every((x,i)=>x.url===[newest,older][i])).toBe(true);
+    await app.evaluate(({BrowserWindow,Menu},url)=>{
+      const host=BrowserWindow.getAllWindows().find(w=>w.contentView.children.some(v=>
+        v.getVisible()&&v.webContents?.getURL()===url));
+      if(!host)throw Error('Could not resolve the exact Recently Closed window');
+      host.focus();
+      const entry=Menu.getApplicationMenu().items.find(i=>i.label==='File').submenu.items
+        .find(i=>i.accelerator==='CmdOrCtrl+Shift+T');
+      entry.click(entry,host,{triggeredByAccelerator:true});
+    },route);
+    await expect.poll(async()=>{const t=await active();return t?.url===newest&&!t.loading;}).toBe(true);
+    const routeTab=(await shell('dex:get-state')).tabs.find(row=>row.url===route);
+    await shell('dex:activate-tab',routeTab.id);
+    await expect.poll(async()=> (await list())?.map(x=>x.url)).toEqual([older]);
+  } finally {
+    try {
+      if(launched)await closeFixtureApp(launched.app,'Long closure fixture cleanup');
+    } finally {
+      const finished=new Promise(resolve=>server.close(()=>resolve()));
+      server.closeAllConnections();
+      await finished;
+      if(launched)await fs.rm(launched.profile,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+    }
+  }
+});

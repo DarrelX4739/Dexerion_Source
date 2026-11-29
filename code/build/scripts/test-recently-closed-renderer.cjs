@@ -147,13 +147,22 @@ async function run() {
     });
     await check({ width: 380, height: 490, theme:'light', dpr:1.25, rows:[
       ...records, {id:'long',title:'<img src=x onerror=window.pwned=true> '+ 'A'.repeat(300),
-        url:'https://long.example/'+ 'a'.repeat(512),closedAt:date},
+        url:'https://long.example/article#'+ 'a'.repeat(8200)+'last-fragment-token',closedAt:date},
     ]}, async page=>{
       await count(page,5);
       assert.equal(await page.locator('.recent-title img').count(),0);
       assert.equal(await page.evaluate(()=>window.pwned),undefined);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      await page.getByRole('searchbox').fill('coast');
+      const query=page.getByRole('searchbox');
+      await query.fill('last-fragment-token');
+      await count(page,1);
+      const longRow=page.locator('[data-entry-id="long"]');
+      const longURL=longRow.locator('.recent-url');
+      assert.ok((await longURL.textContent()).endsWith('last-fragment-token'));
+      assert.ok(await longURL.evaluate(el=>el.getBoundingClientRect().height<=2*parseFloat(getComputedStyle(el).lineHeight)+1));
+      assert(await action(page,'long','restore').isVisible());
+      await shot(page,'v10-long-url-narrow-light');
+      await query.fill('coast');
       await count(page,2);
       assert.equal(await page.getByRole('button',{name:'Reopen latest web tab'}).count(),0);
       assert.equal(await page.locator('#legacy-hint').isHidden(),true);

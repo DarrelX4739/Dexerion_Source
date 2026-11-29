@@ -5,6 +5,7 @@ on:
     branches: ['S1.0.1']
     paths:
       - '.github/workflows/s101-performance.yml'
+      - '.github/s101-rehearsal/candidate-checkpoint.json'
       - 'code/build/scripts/s101-native-performance.cjs'
       - 'code/build/scripts/test-s101-performance-summary.cjs'
   workflow_dispatch:

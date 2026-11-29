@@ -8,7 +8,6 @@ const { randomUUID } = require('node:crypto');
 const MAX_CLOSED_TABS = 25;
 const VISIBLE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const MAX_URL_LENGTH = 8192;
 const MAX_TITLE_LENGTH = 512;
 
 function validDate(value) {
@@ -16,8 +15,9 @@ function validDate(value) {
 }
 
 function parseClosedURL(url) {
-  if (typeof url !== 'string' || !url || url.length > MAX_URL_LENGTH ||
-      url !== url.trim() || /[\u0000-\u001f\u007f]/.test(url)) return null;
+  // S1 can navigate to URLs longer than 8 KiB. Preserve the exact URL here:
+  // this validator feeds both the profile's undo stack and the Library view.
+  if (typeof url !== 'string' || !url || url !== url.trim() || /[\u0000-\u001f\u007f]/.test(url)) return null;
   try {
     const parsed = new URL(url);
     if (['javascript:', 'data:', 'blob:'].includes(parsed.protocol)) return null;

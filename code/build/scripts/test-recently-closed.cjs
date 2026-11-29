@@ -91,3 +91,21 @@ test('V10: duplicated corrupted IDs invalidate every ambiguous reference, then s
   assert.ok(migrated.every(x => x.id !== one.id));
   assert.equal(removeClosedWebTab(migrated, one.id, now).entry, null);
 });
+
+test('keeps the exact long legacy and newly closed URL ahead of older records', () => {
+  const old = web('older');
+  const long = web('article#' + 'section-'.repeat(1025) + 'target');
+  assert.ok(long.url.length > 8192);
+  const original = normaliseClosedTabs([old, long]).entries;
+  const migrated = normaliseClosedTabs(JSON.parse(JSON.stringify(original)));
+  assert.equal(migrated.changed, false);
+  assert.deepEqual(migrated.entries.map(row => row.url), [old.url, long.url]);
+  assert.equal(recentWebTabs(migrated.entries, now)[0].url, long.url);
+  const selected = removeClosedWebTab(migrated.entries, migrated.entries[1].id, now);
+  assert.equal(selected.entry.url, long.url);
+  assert.deepEqual(selected.entries.map(row => row.url), [old.url]);
+
+  const savedAt = appendClosedTab(normaliseClosedTabs([old]).entries, long, now);
+  assert.equal(savedAt.at(-1).url, long.url);
+  assert.equal(normaliseClosedTabs(savedAt).entries.at(-1).url, long.url);
+});
