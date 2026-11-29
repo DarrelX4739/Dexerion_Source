@@ -38,11 +38,14 @@ function Install([string]$Setup) {
     Close-Browser
 }
 $legacyUrl = 'https://github.com/DarrelX4739/Dexerion_Source/releases/download/v1.0.0/Main_Exe_Dexerion.exe'
-Invoke-WebRequest -UseBasicParsing -Uri $legacyUrl -OutFile $legacy
+Write-Host "Downloading the public legacy installer into the disposable VM."
+Invoke-WebRequest -UseBasicParsing -Uri $legacyUrl -OutFile $legacy -TimeoutSec 120
 if ((Get-FileHash -LiteralPath $legacy).Hash -ne 'e49c14960001060befe5cf427d7c603d35667a1e1700cb11c02e2f0ba8e49534') { throw 'Public legacy installer checksum mismatch.' }
+Write-Host "Installing the checksum-matched public v1.0.0."
 Install $legacy
 if (!(Test-Path -LiteralPath $asar)) { throw 'Public legacy installer did not establish the disposable install.' }
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'seed', $profile)
+Write-Host "Installing enrolled rehearsal build A."
 Install $older
 Assert-Installed $a.appAsarSha256
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
@@ -50,6 +53,7 @@ Write-Host 'Manual enrollment: preserved the profile when moving from the authen
 
 # Sign the final wrapper before hashing it for the staged update. This is
 # deliberately a fresh, single-run test identity, not publisher trust.
+Write-Host "Creating the disposable Windows signing identity."
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Dexerion Rehearsal TEST ONLY' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
 $stores = @('Root', 'TrustedPublisher')
 try {
@@ -58,6 +62,7 @@ try {
         $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
         try { $store.Add($cert) } finally { $store.Close() }
     }
+    Write-Host "Signing the final staged Windows Setup."
     $null = Set-AuthenticodeSignature -LiteralPath $newer -Certificate $cert -HashAlgorithm SHA256
     $auth = Get-AuthenticodeSignature -LiteralPath $newer
     if ($auth.Status -ne 'Valid' -or $auth.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "Test Authenticode verification failed: $($auth.Status)" }

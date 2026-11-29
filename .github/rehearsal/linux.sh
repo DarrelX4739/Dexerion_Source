@@ -18,25 +18,41 @@ openbox --sm-disable > "$root/openbox.log" 2>&1 &
 wm=$!
 trap 'kill "$wm" 2>/dev/null || true' EXIT
 
-browser_pid() {
-  FIXTURE_IMAGE="$image" node - <<'NODE'
-const fs=require('node:fs');
-for(const id of fs.readdirSync('/proc').filter(n=>/^\d+$/.test(n))){
-  try {
-    const env=fs.readFileSync('/proc/'+id+'/environ','utf8').split('\0');
-    if(env.includes('HOME='+process.env.HOME) && env.includes('APPIMAGE='+process.env.FIXTURE_IMAGE) &&
-       fs.readlinkSync('/proc/'+id+'/exe').endsWith('/dexerion-bin') &&
-       !fs.readFileSync('/proc/'+id+'/cmdline','utf8').includes('--type=')){
-      console.log(id);process.exit(0);
-    }
-  }catch{}
+# Do not depend on /proc/<pid>/exe or environment being readable: some
+# Chromium configurations deliberately make that metadata inaccessible.
+# No other browser runs on this rehearsal's dedicated Xvfb display.
+browser_window() {
+  xdotool search --onlyvisible --name ' — Dexerion$' 2>/dev/null | head -1
 }
-process.exit(1);
+browser_pid() {
+  local w
+  w=$(browser_window) || return 1
+  [[ -n "$w" ]] && xdotool getwindowpid "$w"
+}
+inspect_launch() {
+  local pid
+  pid=$(browser_pid)
+  [[ "$pid" =~ ^[0-9]+$ ]]
+  PID="$pid" EXPECTED_APPIMAGE="$image" node - <<'NODE'
+const assert=require('node:assert/strict'),fs=require('node:fs'),base='/proc/'+process.env.PID;
+const args=fs.readFileSync(base+'/cmdline','utf8').split('\0').filter(Boolean);
+assert(!args.some(arg=>(arg==='--no-sandbox'||arg==='--disable-seccomp-filter-sandbox'||arg==='--disable-namespace-sandbox')),
+  'Packaged browser started with its Chromium sandbox disabled');
+assert(!args.some(arg=>arg.startsWith('--type=')), 'Expected the visible browser main process');
+try {
+  const info=fs.readFileSync(base+'/environ','utf8').split('\0');
+  const matching=info.includes('APPIMAGE='+process.env.EXPECTED_APPIMAGE);
+  console.log('Visible native browser, browser process sandbox flags intact; APPIMAGE path matches:',matching);
+  assert(matching,'Installed browser did not receive the AppImage identity required for automatic updates');
+} catch(e) {
+  if(!['EACCES','EPERM'].includes(e.code)) throw e;
+  console.log('Visible native browser, browser process sandbox flags intact; AppImage environment unreadable by this fixture.');
+}
 NODE
 }
 wait_browser() {
   for ((t=0;t<40;t++)); do
-    if browser_pid >/dev/null; then return; fi
+    if browser_pid >/dev/null; then inspect_launch; return; fi
     sleep 1
   done
   echo 'Expected actual browser relaunch from the disposable AppImage.'
@@ -50,7 +66,7 @@ wait_browser() {
     sleep 12
     if browser_pid >/dev/null; then
       echo 'Direct launch found a live matching payload process.'
-      xdotool search --onlyvisible --pid "$(browser_pid)" getwindowname %@ || true
+      inspect_launch || true
     else
       echo 'Direct launch did not match an installed browser process; visible windows:'
       xdotool search --onlyvisible --name 'Dexerion' getwindowname %@ || true
@@ -65,7 +81,7 @@ close_browser() {
   local pid
   pid=$(browser_pid)
   local windows
-  windows=$(xdotool search --onlyvisible --pid "$pid") || true
+  windows=$(browser_window) || true
   if [[ -n "$windows" ]]; then
     local last
     last=$(tail -1 <<< "$windows")
