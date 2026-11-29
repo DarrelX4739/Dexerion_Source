@@ -100,3 +100,70 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     }
   }
 });
+
+test('sidebar Pomodoro tool starts the requested work and break and applies native blocking', async()=>{
+  const {startAiMock}=require('./ai-mock');
+  const mock=await startAiMock({replyFor:body=>{
+    const output=body.messages?.findLast(m=>m.role==='tool');
+    if (output) return String(output.content).includes('skill-denied') ? 'Timer unchanged.' : 'Focus Timer request completed.';
+    if (!body.tools?.some(t=>t.function?.name==='control_pomodoro')) return 'The timer tool is missing.';
+    const text=String(body.messages?.findLast(m=>m.role==='user')?.content);
+    const args=text.includes('rain')?{action:'configure',sound:'rain',volume:25}:
+      text.includes('unblock')?{action:'unblock',sites:'facebook.com'}:
+      text.includes('block Facebook in my defaults')?{action:'block',sites:'facebook.com'}:
+      text.includes('without changing anything')?{action:'status'}:
+      {action:'start',workMin:40,breakMin:10,sites:'youtube.com,facebook.com'};
+    return {toolCalls:[{name:'control_pomodoro',args}]};
+  }});
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {app,win}=fixture;
+    const rpc=(name,...params)=>win.evaluate(([key,args])=>window.dexerion.invoke(key,...args),[name,params]);
+    await rpc('dex:ai-key-set','nvapi-e2e-pomodoro-key');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'), card=win.locator('#ai-ask'), thread=win.locator('#ai-messages');
+    const before=await rpc('dex:pomo-state');
+    async function send(text) { await input.fill(text); await input.press('Enter'); await expect(card).toBeVisible(); }
+    async function confirm(after) {
+      await win.click('#ai-ask-yes');
+      await expect.poll(async()=>after(await rpc('dex:pomo-state'))).toBe(true);
+      await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+    }
+    await send('can you start a promodoro timer for 40 minutes work 10 minute break with youtube andfacebook blocked?');
+    await expect(card).toContainText('40 min work, 10 min break');
+    await expect(card).toContainText('youtube.com, facebook.com');
+    await expect(card).toContainText('Saved defaults stay unchanged');
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+    await confirm(s=>s.phase==='work' && s.running && s.workMin===40 && s.breakMin===10 &&
+      s.blocklist.includes('youtube.com') && s.blocklist.includes('facebook.com') && s.remainMs>39*60000);
+    await expect(thread).toContainText('Focus Timer request completed.');
+    const blocked = await rpc('dex:new-tab','https://www.youtube.com/',false);
+    expect(blocked).toBeTruthy();
+    await expect.poll(()=>app.evaluate(({webContents})=>webContents.getAllWebContents().some(w=>w.getURL().startsWith('dexerion://blocked') && w.getURL().includes('youtube.com')))).toBe(true);
+    await rpc('dex:pomo-skip');
+    expect(await rpc('dex:pomo-state')).toMatchObject({phase:'break',running:false,remainMs:600000,blocking:false});
+    await rpc('dex:pomo-reset');
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+    await send('Set the Focus Timer sound to rain at 25 percent');
+    await expect(card).toContainText('Rain, volume 25%');
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('Timer unchanged.');
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+    await send('Set the Focus Timer sound to rain at 25 percent');
+    await confirm(s=>s.sound==='rain' && s.volume===25);
+    await send('Please block Facebook in my defaults for the Focus Timer');
+    await confirm(s=>s.blocklist.includes('facebook.com'));
+    await send('Please unblock Facebook in the Focus Timer');
+    await confirm(s=>!s.blocklist.includes('facebook.com'));
+    await send('Tell me the Focus Timer status without changing anything');
+    await expect(card).toContainText('configured AI provider');
+    await win.click('#ai-ask-no');
+    await expect(card).toBeHidden();
+  } finally {
+    try { if(fixture) await fixture.app.close(); } finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});

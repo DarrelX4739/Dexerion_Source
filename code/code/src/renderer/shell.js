@@ -1017,16 +1017,12 @@ window.dexerion.on('dex:pomodoro', (p) => {
 $('#rt-toggle').onclick = () => window.dexerion.invoke('dex:pomo-toggle').catch(() => {});
 $('#rt-skip').onclick = () => window.dexerion.invoke('dex:pomo-skip').catch(() => {});
 $('#rt-reset').onclick = () => window.dexerion.invoke('dex:pomo-reset').catch(() => {});
-function pomoCommitTimes() {
-  const w = Math.floor(Number($('#rt-work').value));
-  const b = Math.floor(Number($('#rt-break').value));
-  const patch = {};
-  if (Number.isFinite(w)) patch.workMin = w;
-  if (Number.isFinite(b)) patch.breakMin = b;
-  window.dexerion.invoke('dex:pomo-configure', patch).catch(() => {});
+function pomoCommitTime(key, event) {
+  const value = Math.floor(Number(event.target.value));
+  if (Number.isFinite(value)) window.dexerion.invoke('dex:pomo-configure', { [key]:value }).catch(() => {});
 }
-$('#rt-work').addEventListener('change', pomoCommitTimes);
-$('#rt-break').addEventListener('change', pomoCommitTimes);
+$('#rt-work').addEventListener('change', e => pomoCommitTime('workMin', e));
+$('#rt-break').addEventListener('change', e => pomoCommitTime('breakMin', e));
 $('#rt-sound').addEventListener('change', (e) => window.dexerion.invoke('dex:pomo-configure', { sound: e.target.value }).catch(() => {}));
 $('#rt-vol').addEventListener('change', (e) => window.dexerion.invoke('dex:pomo-configure', { volume: Math.floor(Number(e.target.value)) }).catch(() => {}));
 function pomoAddSite() {

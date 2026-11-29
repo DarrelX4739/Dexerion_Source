@@ -170,6 +170,17 @@ const SKILLS = [
 
   // ----- Tier 2: mutations, acting, spending --------------------------------
   {
+    id: 'control_pomodoro', name: 'Use Dexerion Focus Timer', tier: 2, availability: 'ready', executor: 'pomodoro',
+    description: 'Control the built-in Pomodoro focus timer. Start with optional work and break minutes, sound, volume percent and comma-separated blocked domains; start applies temporary settings and preserves saved defaults. Configure changes only the specified saved controls. Use block or unblock to add or remove specific sites from saved settings. Status, pause, resume, skip and reset take no other fields. For common sites resolve the name to its domain (YouTube = youtube.com, Facebook = facebook.com).',
+    params: {
+      action: { type:'string', enum:['status','start','pause','resume','skip','reset','configure','block','unblock'], required:true },
+      phase: { type:'string', enum:['work','break'] },
+      workMin: { type:'number' }, breakMin: { type:'number' }, volume: { type:'number' },
+      sound: { type:'string', enum:require('./pomodoro').SOUNDS },
+      sites: { type:'string', max:500 },
+    },
+  },
+  {
     id: 'manage_tasks', name: 'Use Dexerion Tasks', tier: 2, availability: 'ready', executor: 'tasks',
     description: 'Use the built-in Tasks list in the current Dexerion account: list open tasks, add one task, complete one task, or reopen one task. For add, supply the exact title and date (YYYY-MM-DD in the person\'s local calendar, including relative dates like tomorrow); optional time (HH:MM, 24-hour) and priority (low, medium, high). For complete/reopen, supply the exact title. Requires one in-sidebar approval, never a different app or typed command.',
     params: {

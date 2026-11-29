@@ -7677,6 +7677,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const taskShell = isTabReadShell(e, st);
     const taskApprovals = new Map();
     let taskAsked = false;
+    let timerApproval = null;
+    let timerAsked = false;
     const taskLive = () => {
       if (!taskShell || !lastUser?.id || st.accountId !== taskAccount || st.aiRequestId !== id || st.aiRequestChatId !== taskChat || sender.isDestroyed()) return false;
       const latest = chatStore(st, A).find(taskChat)?.messages?.at(-1);
@@ -7699,6 +7701,27 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!decision.allow || !taskLive()) return { allow:false, scope:'deny' };
       taskApprovals.set(key, command);
       return decision;
+    }
+    async function askTimerSkill(entry) {
+      if (timerAsked || !taskLive()) return {allow:false,scope:'deny'};
+      const {validatePomodoroSkill, describePomodoroSkill} = require('./dexi-pomodoro-skill');
+      const command = validatePomodoroSkill(entry.args);
+      if (!command) return {allow:false,scope:'deny'};
+      timerAsked = true;
+      const {title,detail} = describePomodoroSkill(command);
+      const decision = await askSkill(st, {...entry,why:detail}, {once:true,copy:{label:title,desc:detail}});
+      if (!decision.allow || !taskLive()) return {allow:false,scope:'deny'};
+      timerApproval = command;
+      return decision;
+    }
+    function runTimerSkill(args) {
+      const {validatePomodoroSkill, executePomodoroSkill} = require('./dexi-pomodoro-skill');
+      const approved = timerApproval;
+      timerApproval = null;
+      if (!approved || !taskLive() || JSON.stringify(approved) !== JSON.stringify(validatePomodoroSkill(args))) {
+        return {ok:false,error:'The Focus Timer approval is no longer active.'};
+      }
+      return executePomodoroSkill(approved,pomodoro,dexiPomodoro);
     }
     function runTaskSkill(args) {
       const { validateTaskSkill, runNativeIntent } = require('./dexi-native-intents');
@@ -7725,8 +7748,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           // writing the deliverable, so they carry the artifact treatment.
           artifact: Boolean(hints && hints.artifact),
         }),
-        ask: (entry) => entry.skill === 'manage_tasks' ? askTaskSkill(entry) : entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry),
-        dispatch: (entry) => entry.skill === 'manage_tasks' ? runTaskSkill(entry.args) : runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined),
+        ask: (entry) => entry.skill === 'control_pomodoro' ? askTimerSkill(entry) : entry.skill === 'manage_tasks' ? askTaskSkill(entry) : entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry),
+        dispatch: (entry) => entry.skill === 'control_pomodoro' ? runTimerSkill(entry.args) : entry.skill === 'manage_tasks' ? runTaskSkill(entry.args) : runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined),
         // A raw tool call can carry a complete artifact payload; validate it
         // with the same normalizer the fence path uses.
         normalizeArtifact: (artifact) => aiArtifacts.normalizeArtifact(artifact),
@@ -7757,7 +7780,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
           try { if (!sender.isDestroyed()) sender.send('dex:ai-skill', { reqId: id, ...ev }); } catch {}
         },
-        record: (row) => approvals.record(row.skill === 'manage_tasks' ? {...row, args:''} : row),
+        record: (row) => approvals.record(['manage_tasks','control_pomodoro'].includes(row.skill) ? {...row, args:''} : row),
       });
       const r = await loop.run(streamMessages, { onDelta: (delta, full) => { chunks.push(delta, full); } });
       // The skill-loop report path (make_report after web research) produces
@@ -7822,7 +7845,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
     const { st } = needChrome(e);
     const pending = approvals.list().find(p => p.id === String(id || ''));
-    if (pending && (['read_tabs', 'wake_tabs', 'manage_tasks'].includes(pending.skill)) &&
+    if (pending && (['read_tabs', 'wake_tabs', 'manage_tasks', 'control_pomodoro'].includes(pending.skill)) &&
         (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
     const entry = approvals.decide(String(id || ''), allow === true, scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
@@ -7832,7 +7855,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-state', (e, { chatId } = {}) => {
     const { st } = needChrome(e);
     const key = String(chatId || '');
-    const pending = approvals.list(key).filter(entry => entry.skill !== 'manage_tasks' || (entry.winId === st.id && isTabReadShell(e, st)));
+    const pending = approvals.list(key).filter(entry => !['manage_tasks','control_pomodoro'].includes(entry.skill) || (entry.winId === st.id && isTabReadShell(e, st)));
     return { pending, grants: approvals.grants(key) };
   });
   ipcMain.handle('dex:ai-skill-log', (e) => {

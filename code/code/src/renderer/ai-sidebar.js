@@ -3408,7 +3408,9 @@ function sanitizeInput(text) {
     const pageContextText = (lastUser && lastUser.context && lastUser.context.text) || '';
     // Agent mode runs the main-owned loop instead of a single chat send.
     // A retry starts a fresh run (refs are rebuilt from a new snapshot).
-    if (!nativeCommand && agentPrefs.agent && !isTabComparison(lastUser?.text)) {
+    // Named browser timer requests use the skill loop even in page-agent mode.
+    const focusTimerTopic = /\b(?:p(?:ro|o)modoro|focus timer)\b/i.test(lastUser?.text || '');
+    if (!nativeCommand && agentPrefs.agent && !focusTimerTopic && !isTabComparison(lastUser?.text)) {
       await agentSubmit(pageContextText, runUrl || '');
       return;
     }
