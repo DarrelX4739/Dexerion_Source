@@ -103,3 +103,101 @@ test('Tab Finder owns native focus and keeps the current window and tab stable',
     try { await app.close(); } finally { await fs.rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:100}); }
   }
 });
+
+for (const scale of [1.25,1.5]) {
+  test('Real Settings and chrome keep focus and geometry at '+scale+'×', async ({},testInfo) => {
+    const {app,win,profile} = await launchDexerion({chromiumSandbox:true,attempts:1,deviceScaleFactor:scale});
+    try {
+      await win.waitForURL(u=>u.protocol==='file:'&&u.pathname.endsWith('/shell.html'));
+      await expect(win.locator('.tab.active')).toBeVisible();
+      const actualScale=await win.evaluate(()=>devicePixelRatio);
+      expect(actualScale).toBeCloseTo(scale,2);
+      const route='dexerion://settings?fractional-scale='+scale;
+      await app.evaluate(({BrowserWindow})=>{
+        const shell=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/shell.html'));
+        const {x,y}=shell.getBounds();
+        shell.setBounds({x,y,width:810,height:605});
+        shell.focus();
+      });
+      const state = () => win.evaluate(() => window.dexerion.invoke('dex:get-state'));
+      const id=await win.evaluate(url=>window.dexerion.invoke('dex:new-tab',url,false),route);
+      await expect.poll(async()=>(await state()).active).toBe(id);
+      await expect.poll(()=>app.evaluate(({webContents},url)=>
+        webContents.getAllWebContents().some(w=>w.getURL()===url&&!w.isLoadingMainFrame()),route)).toBe(true);
+
+      // Native child input, not synthetic renderer events. Keep the initial
+      // search and selected controls unchanged; the result is a navigation.
+      await app.evaluate(async({webContents},url)=>{
+        const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
+        wc.focus();
+        await wc.executeJavaScript("document.getElementById('settings-query').focus()");
+        await wc.insertText('text scaling');
+      },route);
+      const probe=()=>app.evaluate(async({webContents},url)=>{
+        const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
+        return wc.executeJavaScript(`(() => {
+          const result=document.querySelector('.settings-result-link');
+          const r=result?.getBoundingClientRect();
+          const x=r&&Math.floor(r.left+r.width/2),y=r&&Math.floor(r.top+r.height/2);
+          return {x,y,hit:!!r&&result.contains(document.elementFromPoint(x,y)),
+            href:result?.getAttribute('href')||'',width:innerWidth,scale:devicePixelRatio,
+            scrollWidth:document.documentElement.scrollWidth};
+        })()`);
+      },route);
+      let result;
+      await expect.poll(async()=>(result=await probe()).href).toContain('setting=font-size');
+      expect(result.scale).toBeCloseTo(scale,2);
+      expect(result.width).toBeLessThanOrEqual(810);
+      expect(result.scrollWidth).toBeLessThanOrEqual(result.width+1);
+      expect(result.hit).toBe(true);
+      await app.evaluate(({webContents},{url,x,y})=>{
+        const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
+        wc.sendInputEvent({type:'mouseMove',x,y});
+        wc.sendInputEvent({type:'mouseDown',x,y,button:'left',clickCount:1});
+        wc.sendInputEvent({type:'mouseUp',x,y,button:'left',clickCount:1});
+      },{url:route,x:result.x,y:result.y});
+      function settingsProbe() {
+        return app.evaluate(async({webContents})=>{
+          const wc=webContents.getAllWebContents().find(w=>
+            w.getURL().startsWith('dexerion://settings?section=appearance')&&!w.isLoadingMainFrame());
+          if(!wc)return null;
+          return wc.executeJavaScript(`(() => {
+            const radio=document.querySelector('input[name="font-size"]:checked');
+            const visual=radio?.closest('label')?.getBoundingClientRect();
+            return {focused:document.activeElement===radio,value:radio?.value,
+              rowOnscreen:!!visual&&visual.top>=0&&visual.bottom<=innerHeight
+                &&visual.left>=0&&visual.right<=innerWidth};
+          })()`);
+        });
+      }
+      await expect.poll(settingsProbe).toEqual({focused:true,value:'small',rowOnscreen:true});
+      const image=await app.evaluate(async({webContents})=>{
+        const wc=webContents.getAllWebContents().find(w=>
+          w.getURL().startsWith('dexerion://settings?section=appearance'));
+        return (await wc.capturePage()).toDataURL();
+      });
+      await fs.writeFile(testInfo.outputPath('settings-native-'+scale+'.png'),Buffer.from(image.split(',')[1],'base64'));
+
+      await app.evaluate(({Menu,BrowserWindow})=>{
+        const shell=BrowserWindow.getFocusedWindow();
+        const entry=Menu.getApplicationMenu().items.find(i=>i.label==='View').submenu.items
+          .find(i=>i.accelerator==='CmdOrCtrl+Shift+K');
+        entry.click(entry,shell,{triggeredByAccelerator:true});
+      });
+      const finder=win.locator('#tab-finder');
+      await expect(finder).toBeVisible();
+      await expect(win.locator('#tab-finder-query')).toBeFocused();
+      const box=await finder.boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x+box.width).toBeLessThanOrEqual((await win.evaluate(()=>innerWidth))+1);
+      await win.screenshot({path:testInfo.outputPath('finder-native-'+scale+'.png')});
+      await win.locator('#tab-finder-query').press('Escape');
+      await expect(finder).toBeHidden();
+      await expect.poll(()=>app.evaluate(({webContents})=>
+        webContents.getFocusedWebContents()?.getURL().startsWith('dexerion://settings?section=appearance')??false)).toBe(true);
+      expect((await state()).active).toBe(id);
+    } finally {
+      try { await app.close(); } finally { await fs.rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:100}); }
+    }
+  });
+}

@@ -50,7 +50,9 @@ async function launchOnce(options, existingProfile) {
       // the shipped Adaptive GPU policy instead; it is not a user setting.
       args: ['.', '--user-data-dir=' + profile,
         ...(process.platform === 'linux' && options.checkWeakKeyring ? ['--password-store=basic'] : keyringArgs()),
-        ...(options.gpu === 'adaptive' ? [] : ['--gpu=off'])],
+        ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']),
+        ...([1.25,1.5].includes(options.deviceScaleFactor)
+          ? ['--force-device-scale-factor='+options.deviceScaleFactor] : [])],
       env,
       timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
     });
