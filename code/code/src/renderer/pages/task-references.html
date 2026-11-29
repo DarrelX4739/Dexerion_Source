@@ -14,6 +14,18 @@
 .reference-pane { border-block-start: 1px solid var(--pborder); padding-block: 19px; }
 .section-label { font-size: 1rem; font-weight: 650; color: var(--pfg); margin: 0; }
 .reference-task-select { display: grid; gap: 6px; justify-items: start; }
+.reference-task-filter { display:grid; gap:4px; margin-block:0 12px; max-inline-size:32em; }
+.reference-task-filter[hidden] { display:none; }
+.task-search-field { position:relative; }
+.reference-task-filter input { display:block; inline-size:100%; min-inline-size:0; min-block-size:34px; color:var(--pfg); padding-inline-end:38px; }
+.reference-task-filter input::-webkit-search-cancel-button { display:none; }
+.task-search-clear { position:absolute; inset-inline-end:3px; top:50%; transform:translateY(-50%); display:grid; place-items:center;
+  width:29px; height:29px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--pfg-2); cursor:pointer; }
+.task-search-clear[hidden] { display:none; }
+.task-search-clear:hover { background:var(--phover); color:var(--pfg); }
+.reference-pane :is(button,select,input):focus-visible { outline:2px solid var(--pfg); outline-offset:2px; box-shadow:none; }
+.reference-task-filter input::placeholder { color:var(--pfg-2); }
+.reference-task-filter small { color:var(--pfg-2); }
 .reference-task-select select { inline-size: 100%; max-inline-size: 32em; min-inline-size: 0; min-block-size: 36px; font: inherit; text-overflow: ellipsis; }
 .reference-task-select small, .ref-hint, #feedback { color: var(--pfg-2); font-size: .94em; }
 .reference-source, .reference-item { display: grid; align-items: center; min-inline-size: 0; gap: 10px 14px; grid-template-columns: auto minmax(0, 1fr) auto; }
@@ -42,7 +54,7 @@
 }
 @media (forced-colors: active) {
   .reference-task-select select { appearance: auto; background-image: none; padding-inline-end: 8px; }
-  .reference-pane button:focus-visible, .reference-pane select:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  .reference-pane :is(button,select,input):focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 </style>
 </head>
@@ -62,6 +74,14 @@
   </div>
 
   <section class="reference-pane" id="select-pane" aria-labelledby="select-heading" hidden>
+    <div class="reference-task-filter" id="task-filter" hidden>
+      <label class="section-label" for="task-query">Find a task</label>
+      <div class="task-search-field">
+        <input type="search" id="task-query" aria-describedby="task-count" maxlength="140" placeholder="Search task names" autocomplete="off">
+        <button type="button" id="task-query-clear" class="task-search-clear" aria-label="Clear task search" hidden><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+      <small id="task-count" role="status" aria-atomic="true"></small>
+    </div>
     <label class="reference-task-select">
       <span id="select-heading" class="section-label">Task</span>
       <select id="task" aria-labelledby="select-heading" aria-describedby="task-detail"></select>

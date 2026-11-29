@@ -153,6 +153,48 @@ async function validate(browser, prefs) {
     await page.reload();
     await page.getByText('To attach a link,', { exact: false }).waitFor();
     assert.equal(await attach.isVisible(), false);
+    assert.equal(await page.getByRole('searchbox',{name:'Find a task'}).count(),0);
+
+    // Only longer lists show a task filter; it must neither change ranking
+    // nor silently attach to the formerly selected task if a query hides it.
+    taskList.push(...Array.from({length:17},(_,i)=>task('extra'+i,'Project review '+i,2000+i)));
+    fixture.source=stage;
+    for(const suffix of ['installer','code']){
+      const result=model.attachTaskReference(taskList,fixture.index,'sharing',
+        site('Shared checklist','https://docs.example.test/'+suffix),ts);
+      assert.equal(result.ok,true);
+      fixture.index=result.referencesByTask;
+    }
+    await page.reload();
+    const query=page.getByRole('searchbox',{name:'Find a task'});
+    await query.waitFor();
+    assert.equal(await page.locator('#source-site').textContent(),'review.example.test/release');
+    await select.selectOption('sharing');
+    await page.getByRole('button',{name:'Open reference: Shared checklist · docs.example.test/installer'}).waitFor();
+    await page.getByRole('button',{name:'Open reference: Shared checklist · docs.example.test/code'}).waitFor();
+    const attachmentCount=call('dex:task-reference-attach').length;
+    await query.fill('review 14');
+    assert.deepEqual(await select.locator('option').allTextContents(),['Choose a task','Project review 14']);
+    assert.equal(await select.inputValue(),'');
+    assert.equal(await attach.getAttribute('aria-disabled'),'true');
+    await query.dispatchEvent('keydown',{key:'Escape',isComposing:true,keyCode:229,bubbles:true});
+    assert.equal(await query.inputValue(),'review 14');
+    await query.press('ArrowDown');
+    assert.equal(await select.evaluate(el=>el===document.activeElement),true);
+    await select.selectOption('extra14');
+    await query.focus();
+    await query.press('Escape');
+    assert.equal(await query.inputValue(),'');
+    assert.equal(await select.inputValue(),'extra14');
+    assert.equal(call('dex:task-reference-attach').length,attachmentCount);
+    await query.fill('No matching fixture item');
+    await page.getByText('0 of 21 tasks',{exact:true}).waitFor();
+    assert.equal(await select.isDisabled(),true);
+    await capture(page, prefs.name+'-task-filter');
+    await page.getByRole('button',{name:'Clear task search'}).click();
+    assert.equal(await query.inputValue(),'');
+    assert.equal(await query.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await select.isDisabled(),false);
     assert.deepEqual(blocked, []);
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); }

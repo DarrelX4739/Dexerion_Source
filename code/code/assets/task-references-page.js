@@ -4,6 +4,8 @@
   const get = id => document.getElementById(id);
   const $task = get('task');
   const $list = get('references');
+  const $query = get('task-query');
+  const $clear = get('task-query-clear');
   const $feedback = get('feedback');
   const $attach = get('attach');
   const $retry = get('retry');
@@ -53,6 +55,10 @@
     }
   }
 
+  function shownURL(url){
+    return url.host+(url.pathname==='/'?'':url.pathname);
+  }
+
   function render() {
     const task = selected();
     const list = task?.references || [];
@@ -60,23 +66,30 @@
     const duplicate = task && list.some(row => row.url === stagedURL?.href);
     const full = task && list.length >= maxPerTask;
     const hasOpen = rows.some(row => !row.done);
+    const blockedBySearch=Boolean($query.value.trim())&&$task.disabled&&rows.length>0;
 
     get('task-detail').textContent = task
       ? [task.done ? 'Completed' : 'Open', Number.isFinite(task.dueMs) && Math.abs(task.dueMs) <= 8.64e15 && 'Due ' + (task.hasTime ? dateTime : date).format(task.dueMs)]
         .filter(Boolean).join(' · ')
-      : hasOpen ? 'Open tasks appear in their current task-list order.' : 'There are no open tasks. Add a task in Tasks to attach a page.';
+       : blockedBySearch ? 'Try another task name.' : hasOpen ? 'Open tasks appear in their current task-list order.' : 'There are no open tasks. Add a task in Tasks to attach a page.';
     get('source').hidden = !stagedURL;
     get('source-name').textContent = stagedURL ? source.title || stagedURL.hostname : '';
-    get('source-site').textContent = stagedURL ? stagedURL.host : '';
+    get('source-site').textContent = stagedURL ? shownURL(stagedURL) : '';
     get('source-hint').textContent = !stagedURL
       ? 'To attach a link, choose “Attach page to a task…” while viewing a website.'
       : duplicate ? reasonText.duplicate : full ? reasonText.full
         : task?.done ? 'Completed tasks keep existing links, but can’t receive new ones.'
-          : !task && hasOpen ? 'Choose the task you want to attach this page to.' : '';
+          : blockedBySearch ? 'Clear the search to choose a task.'
+            : !task && hasOpen ? 'Choose the task you want to attach this page to.' : '';
     setBlocked($attach, busy || !stagedURL || !task || task.done || Boolean(duplicate || full));
 
     get('total').textContent = task ? list.length + (list.length === 1 ? ' link' : ' links') : '';
     const fragment = document.createDocumentFragment();
+    const duplicateNames=new Map();
+    for(const ref of list){
+      const label=(ref.title||infoForURL(ref.url)?.hostname||'').toLocaleLowerCase();
+      duplicateNames.set(label,(duplicateNames.get(label)||0)+1);
+    }
     for (const ref of list) {
       const url = infoForURL(ref.url);
       if (!url) continue;
@@ -98,7 +111,7 @@
       site.dir = 'ltr';
       // Keep titles recognisable while showing the actual destination host.
       // No anchor/href, favicon, preconnect or any automatic request.
-      site.textContent = url.host + (url.pathname === '/' ? '' : url.pathname);
+      site.textContent = shownURL(url);
       text.append(name, site);
       const actions = document.createElement('div');
       actions.className = 'ref-actions';
@@ -109,7 +122,8 @@
         button.textContent = verb;
         button.dataset.action = action;
         button.dataset.id = ref.id;
-        button.setAttribute('aria-label', verb + ' reference: ' + label);
+        const duplicate=(duplicateNames.get(label.toLocaleLowerCase())||0)>1;
+        button.setAttribute('aria-label', verb + ' reference: ' + label + (duplicate?' · '+shownURL(url):''));
         if (action === 'remove') button.title = 'Remove this link only';
         actions.append(button);
       }
@@ -121,24 +135,37 @@
     get('empty').textContent = task ? 'No links saved for this task.' : 'Choose a task to see its links.';
   }
 
+  const normalize = text => String(text||'').normalize('NFC').toLocaleLowerCase();
+  function listTasks(preferred){
+    const terms=normalize($query.value.trim()).split(/\s+/u).filter(Boolean);
+    const matches=rows.filter(task=>terms.every(term=>normalize(task.title).includes(term)));
+    const hasFilter=rows.length>=8||Boolean($query.value);
+    get('task-filter').hidden=!hasFilter;
+    $clear.hidden=!$query.value;
+    get('task-count').textContent=terms.length
+      ? matches.length+' of '+rows.length+' tasks'
+      : '';
+    $task.replaceChildren(new Option(matches.length?'Choose a task':rows.length?'No matching tasks':'No tasks to show',''));
+    for (const [done, label] of [[false, 'Open tasks'], [true, 'Completed tasks with links']]) {
+      const group = document.createElement('optgroup');
+      group.label = label;
+      for (const task of matches) {
+        if (Boolean(task.done) === done) group.append(new Option(task.title, task.id));
+      }
+      if (group.childElementCount) $task.append(group);
+    }
+    $task.value = preferred || '';
+    if ($task.selectedIndex < 0) $task.value = '';
+    $task.disabled = !matches.length;
+    render();
+  }
+
   function applySnapshot(snapshot, preferred, { initial = false } = {}) {
     if (!snapshot || !Array.isArray(snapshot.tasks)) throw new Error('Unavailable');
     rows = snapshot.tasks;
     source = snapshot.source || null;
     if (Number.isSafeInteger(snapshot.maxPerTask) && snapshot.maxPerTask > 0) maxPerTask = snapshot.maxPerTask;
-    $task.replaceChildren(new Option(rows.length ? 'Choose a task' : 'No tasks to show', ''));
-    for (const [done, label] of [[false, 'Open tasks'], [true, 'Completed tasks with links']]) {
-      const group = document.createElement('optgroup');
-      group.label = label;
-      for (const task of rows) {
-        if (Boolean(task.done) === done) group.append(new Option(task.title, task.id));
-      }
-      if (group.childElementCount) $task.append(group);
-    }
-    $task.value = preferred || (initial ? snapshot.initialTaskId : '') || '';
-    if ($task.selectedIndex < 0) $task.value = '';
-    $task.disabled = !rows.length;
-    render();
+    listTasks(preferred || (initial ? snapshot.initialTaskId : ''));
   }
 
   async function read(preferred, { initial = false, retry = false } = {}) {
@@ -212,6 +239,24 @@
 
   get('saved-heading').tabIndex = -1;
   $task.addEventListener('change', () => { showMessage(''); render(); });
+  function resetTaskSearch(){
+    $query.value='';
+    listTasks($task.value);
+    (get('task-filter').hidden?($task.disabled?get('saved-heading'):$task):$query).focus();
+  }
+  $query.addEventListener('input',()=>listTasks($task.value));
+  $clear.addEventListener('click',resetTaskSearch);
+  $query.addEventListener('keydown',event=>{
+    if(event.isComposing||event.keyCode===229)return;
+    if(event.key==='Escape'&&$query.value){
+      event.preventDefault();
+      event.stopPropagation();
+      resetTaskSearch();
+    } else if(event.key==='ArrowDown'&&!$task.disabled&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
+      event.preventDefault();
+      $task.focus();
+    }
+  });
   $attach.addEventListener('click', () => action('attach'));
   $retry.addEventListener('click', () => read('', { initial: true, retry: true }));
   $list.addEventListener('click', event => {
