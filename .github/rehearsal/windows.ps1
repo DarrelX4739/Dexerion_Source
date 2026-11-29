@@ -134,6 +134,22 @@ try {
     Assert-Installed $a.appAsarSha256
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Manual recovery back to known build A preserved the profile.'
+    if ($WrapperMode -eq 'manifest-only' -and $env:GITHUB_REF -eq 'refs/heads/S1') {
+        # Verify the installed A browser with a separate temporary profile.
+        # The source test disables public update checks in that profile.
+        $env:DEX_E2E_PACKAGED_EXECUTABLE = $exe
+        $env:E2E_LAUNCH_TIMEOUT_MS = '55000'
+        Push-Location -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'a/code/build')
+        try {
+            & npm run test:e2e -- e2e/onboarding.spec.js --grep 'disabling the recurring welcome page' --workers=1 --reporter=list
+            if ($LASTEXITCODE -ne 0) { throw 'Installed S1 startup preference check failed.' }
+        } finally {
+            Pop-Location
+            Remove-Item Env:\DEX_E2E_PACKAGED_EXECUTABLE,Env:\E2E_LAUNCH_TIMEOUT_MS -ErrorAction SilentlyContinue
+        }
+        Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
+        Write-Host 'Installed Windows browser opens no automatic setup, keeps Welcome optional and preserves the existing profile.'
+    }
     $uninstall = Join-Path $folder 'Uninstall Dexerion.exe'
     if (!(Test-Path -LiteralPath $uninstall)) { throw 'Expected the install-owned uninstaller.' }
     Wait-Completed (Start-Process -PassThru -FilePath $uninstall -ArgumentList '/S /currentuser') 'Disposable uninstall'

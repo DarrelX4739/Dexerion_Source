@@ -236,3 +236,55 @@ test('a local CRX with one wrapper folder loads without staging ZIP bytes inside
   assert.deepEqual(fs.readdirSync(rec.path).sort(), ['icon.txt', 'manifest.json']);
   assert.equal(fs.readFileSync(path.join(rec.path, 'manifest.json'), 'utf8'), manifest);
 });
+
+test('an explicitly selected legacy CRX uses both header field lengths and rejects a wrong wrapper', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-extension-crx2-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const zip=new (require('adm-zip'))();
+  zip.addFile('manifest.json',Buffer.from(JSON.stringify({name:'Legacy wrapper',manifest_version:3,version:'1.0'})));
+  const header=Buffer.alloc(16);
+  header.write('Cr24');
+  header.writeUInt32LE(2,4);
+  const key=Buffer.from('fixture key bytes'), signature=Buffer.from('fixture signature bytes');
+  header.writeUInt32LE(key.length,8);
+  header.writeUInt32LE(signature.length,12);
+  const input=path.join(dir,'legacy.crx');
+  fs.writeFileSync(input,Buffer.concat([header,key,signature,zip.toBuffer()]));
+  const manager=createExtensionManager({
+    profile:{dir,data:{extensions:[]},saveSoon(){}},
+    session:engine('legacy-fixture-id'),
+  });
+  assert.equal((await manager.installFromCrxOrZip(input)).name,'Legacy wrapper');
+  fs.writeFileSync(input,zip.toBuffer());
+  await assert.rejects(manager.installFromCrxOrZip(input),/not a complete CRX/);
+  assert.equal(manager.records().length,1);
+});
+
+test('concurrent local extension imports own distinct files and a failed import leaves no staging folder', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-extension-concurrency-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const AdmZip=require('adm-zip');
+  function packageFor(name, valid=true) {
+    const file=path.join(dir,name+'.zip');
+    const zip=new AdmZip();
+    if(valid)zip.addFile('manifest.json',Buffer.from(JSON.stringify({name,manifest_version:3,version:'1.0'})));
+    zip.addFile('fixture.txt',Buffer.from(name));
+    zip.writeZip(file);
+    return file;
+  }
+  const manager=createExtensionManager({
+    profile:{dir,data:{extensions:[]},saveSoon(){}},
+    session:{async loadExtension(folder){return {id:path.basename(folder)}},removeExtension(){}},
+  });
+  t.mock.method(Date,'now',()=>54321);
+  const [a,b]=await Promise.all([
+    manager.installFromCrxOrZip(packageFor('Package A')),
+    manager.installFromCrxOrZip(packageFor('Package B')),
+  ]);
+  assert.notEqual(a.path,b.path);
+  assert.equal(fs.readFileSync(path.join(a.path,'fixture.txt'),'utf8'),'Package A');
+  assert.equal(fs.readFileSync(path.join(b.path,'fixture.txt'),'utf8'),'Package B');
+  await assert.rejects(manager.installFromCrxOrZip(packageFor('Incomplete',false)),/manifest\.json/);
+  assert.equal(manager.records().length,2);
+  assert.deepEqual(fs.readdirSync(path.join(dir,'Extensions')).sort(),[a.path,b.path].map(p=>path.basename(p)).sort());
+});

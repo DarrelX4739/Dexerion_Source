@@ -16,6 +16,17 @@ test('Search suggestions stay in-window and support keyboard, pointer, and dismi
   try {
     run = await launchDexerion({ attempts: 1 });
     const { app, win } = run;
+    await app.evaluate(() => {
+      const fetchOriginal=globalThis.fetch;
+      globalThis.fetch=(input,...args)=>{
+        let url;
+        try { url=new URL(input?.url ?? input); } catch { return fetchOriginal(input,...args); }
+        if (url.origin==='https://suggestqueries.google.com') {
+          return Promise.resolve(new Response(JSON.stringify([url.searchParams.get('q'),[]])));
+        }
+        return fetchOriginal(input,...args);
+      };
+    });
     const invoke = (channel, ...args) => win.evaluate(([name, values]) => window.dexerion.invoke(name, ...values), [channel, args]);
     const activeUrl = async () => {
       const state = await invoke('dex:get-state');

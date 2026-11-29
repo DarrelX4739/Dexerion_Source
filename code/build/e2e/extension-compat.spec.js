@@ -97,3 +97,47 @@ test('MV3 manager reload, disable, repair and popup-to-worker settings round tri
     fs.rmSync(source, { recursive: true, force: true });
   }
 });
+
+test('Extensions can install a mixed-case, wrapped local CRX into the real MV3 runtime', async () => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-local-crx-native-'));
+  const file=path.join(dir,'fixture.CrX');
+  const zip=new (require('adm-zip'))();
+  zip.addFile('fixture/manifest.json',Buffer.from(JSON.stringify({
+    name:'Dex local archive fixture',version:'1.0',manifest_version:3,action:{default_title:'Synthetic fixture'},
+  })));
+  const header=Buffer.alloc(12);
+  header.write('Cr24');
+  header.writeUInt32LE(3,4);
+  fs.writeFileSync(file,Buffer.concat([header,zip.toBuffer()]));
+  let run,profile;
+  try {
+    run=await launchDexerion({attempts:2,chromiumSandbox:true});
+    profile=run.profile;
+    await run.app.evaluate(({dialog},filename)=>{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[filename]});
+    },file);
+    const invoke=(channel,...args)=>run.win.evaluate(([name,data])=>window.dexerion.invoke(name,...data),[channel,args]);
+    await invoke('dex:new-tab','dexerion://extensions',false);
+    const view=source=>run.app.evaluate(({webContents},source)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL()==='dexerion://extensions');
+      return wc?.executeJavaScript(source);
+    },source);
+    await expect.poll(()=>view("typeof document.getElementById('fromfile')?.onclick==='function'")).toBe(true);
+    await view("document.getElementById('fromfile').click()");
+    await expect.poll(()=>view("document.querySelector('.ext h3 span')?.textContent")).toBe('Dex local archive fixture');
+    const [row]=await invoke('dex:ext-list');
+    expect(row).toMatchObject({name:'Dex local archive fixture',enabled:true,unpacked:false});
+    await expect.poll(()=>run.app.evaluate(({session},id)=>Boolean(session.defaultSession.extensions.getExtension(id)),row.id)).toBe(true);
+    await run.app.close();
+    run=null;
+    run=await launchDexerion({profile,attempts:2,chromiumSandbox:true});
+    await expect.poll(()=>invoke('dex:ext-list')).toEqual([expect.objectContaining({id:row.id,enabled:true})]);
+    await expect.poll(()=>run.app.evaluate(({session},id)=>Boolean(session.defaultSession.extensions.getExtension(id)),row.id)).toBe(true);
+  } finally {
+    try { await run?.app.close(); }
+    finally {
+      if(profile)fs.rmSync(profile,{recursive:true,force:true,maxRetries:6,retryDelay:150});
+      fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:150});
+    }
+  }
+});

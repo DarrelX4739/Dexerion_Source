@@ -121,13 +121,14 @@ test('disabling the recurring welcome page from Settings survives a packaged res
   test.skip(!process.env.DEX_E2E_PACKAGED_EXECUTABLE, 'Needs a normal packaged startup, without development welcome suppression');
   const profile = profileDir();
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
-    onboardingDecision: 'finished', restoreSession: false, welcomeDaily: true,
+    restoreSession: false, welcomeDaily: true, autoUpdate: false,
   }));
   let run;
   try {
-    run = await launchDexerion({ ...options, profile });
+    run = await launchDexerion({ ...options, profile, chromiumSandbox: true });
     let browser = connect(run);
     await expect.poll(browser.activeUrl).toMatch(/^dexerion:\/\/welcome/);
+    expect(await browser.tourOpen()).toBe(false); // a fresh packaged profile never auto-opens setup
     await browser.invoke('dex:new-tab', settingsUrl, false);
     const toggle = 'document.getElementById("welcome")';
     await expect.poll(() => browser.page(settingsUrl,
@@ -138,7 +139,7 @@ test('disabling the recurring welcome page from Settings survives a packaged res
     await run.app.close();
     run = null;
 
-    run = await launchDexerion({ ...options, profile });
+    run = await launchDexerion({ ...options, profile, chromiumSandbox: true });
     browser = connect(run);
     await expect.poll(browser.activeUrl).toBe('dexerion://newtab');
     expect((await browser.state()).tabs.some(t => t.url.startsWith('dexerion://welcome'))).toBe(false);
