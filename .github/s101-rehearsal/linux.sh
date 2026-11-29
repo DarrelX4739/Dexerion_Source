@@ -127,7 +127,10 @@ exercise() {
     if ! kill -0 "$wizard" 2>/dev/null; then break; fi
     sleep 1
   done
-  ! kill -0 "$wizard" 2>/dev/null
+  if kill -0 "$wizard" 2>/dev/null; then
+    echo 'The branded installer did not exit after Finish.' >&2
+    return 1
+  fi
   wait "$wizard"
   trap "kill $wm 2>/dev/null || true" EXIT
   # Observe the branded Finish handoff, then close the first window so
@@ -138,14 +141,19 @@ exercise() {
   xdotool windowactivate --sync "$browser"
   # The X server may retire the window before key-up. Only ignore that race
   # when our targeted window is already gone; later probes must still pass.
-  if ! xdotool key Alt+F4 2>"$evidence/window-close.log"; then
-    ! xdotool getwindowname "$browser" >/dev/null 2>&1
+  if ! xdotool key Alt+F4 2>"$evidence/window-close.log" &&
+      xdotool getwindowname "$browser" >/dev/null 2>&1; then
+    echo 'Failed to send Close to the installed browser.' >&2
+    return 1
   fi
   for ((n=0;n<40;n++)); do
     if ! xdotool search --onlyvisible --name ' — Dexerion$' >/dev/null; then break; fi
     sleep 1
   done
-  ! xdotool search --onlyvisible --name ' — Dexerion$' >/dev/null
+  if xdotool search --onlyvisible --name ' — Dexerion$' >/dev/null; then
+    echo 'The installed browser window did not close for the restart check.' >&2
+    return 1
+  fi
   # The process writes the profile after its last window closes.
   sleep 4
   local expected
