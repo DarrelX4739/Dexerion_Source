@@ -5393,6 +5393,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     saveAcc(st.accountId); pushStateForAccount(st.accountId); return true;
   });
+  ipcMain.handle('dex:bookmark-library-mutate', (e, action, target) => {
+    const st = featureWindow(e, 'bookmarks');
+    const A = accData(st.accountId);
+    const result = require('./bookmark-library').mutateBookmarkEntry(A.bookmarks.roots, action, target);
+    if (!result.ok) return result;
+    A.bookmarks.roots = result.roots;
+    saveAcc(st.accountId);
+    pushStateForAccount(st.accountId);
+    return {ok:true};
+  });
   ipcMain.handle('dex:is-bookmarked', (e, url) => {
     const { A } = Aof(e);
     return Object.values(A.bookmarks.roots).flat().some(b => b.url === url);

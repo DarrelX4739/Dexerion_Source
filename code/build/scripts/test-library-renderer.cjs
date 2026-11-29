@@ -83,16 +83,16 @@ async function start(browser, root, data, opt={}) {
             if(window.deferBookmarkReads)return new Promise((resolve,reject)=>bookmarkReads.push({resolve,reject}));
             if(window.failBookmarks)throw new Error('Bookmarks read failed');
             return {ui:{theme,accent:'#1F6F6B'},bookmarks:{roots:clone(data.bookmarks)}};
-          case 'dex:bookmark-move': {
-            const [id,to]=args;
-            const from=to==='bar'?'other':'bar';
-            const i=data.bookmarks[from].findIndex(b=>b.id===id);
-            if(i>=0)data.bookmarks[to].push(...data.bookmarks[from].splice(i,1));
-            return true;
+          case 'dex:bookmark-library-mutate': {
+            const [operation, target]=args;
+            const {folder,id,url}=target;
+            const source=data.bookmarks[folder];
+            const i=source.findIndex(b=>b.id===id&&b.url===url);
+            if(i<0)return {ok:false,reason:'stale'};
+            const [b]=source.splice(i,1);
+            if(operation==='move')data.bookmarks[folder==='bar'?'other':'bar'].push(b);
+            return {ok:true};
           }
-          case 'dex:bookmark-remove':
-            for(const k of ['bar','other'])data.bookmarks[k]=data.bookmarks[k].filter(b=>b.url!==args[0]);
-            return true;
           case 'dex:history': {
             const term=args[0].toLowerCase();
             if(term.startsWith('pending'))return new Promise((resolve,reject)=>{requests[term]={resolve,reject};});
@@ -152,7 +152,7 @@ async function bookmarks(p){
   assert.deepEqual(await titles('bar'),['Field notes','Reading list','Shared notes']);
   await sort.selectOption('host');
   assert.deepEqual(await titles('bar'),['Reading list','Field notes','Shared notes']);
-  assert.ok(await p.evaluate(()=>libraryData.bookmarks.bar[0].id==='b5'&&!calls.some(c=>c[0]==='dex:bookmark-move')));
+  assert.ok(await p.evaluate(()=>libraryData.bookmarks.bar[0].id==='b5'&&!calls.some(c=>c[0]==='dex:bookmark-library-mutate')));
   await sort.selectOption('');
   assert.deepEqual(await titles('bar'),['Shared notes','Field notes','Reading list']);
   await q.fill('Shared notes');
@@ -166,6 +166,10 @@ async function bookmarks(p){
   assert.equal(await q.inputValue(),'Shared notes');
   await p.locator('#bar').waitFor({state:'hidden'});
   assert.deepEqual(await p.locator('.folder-context:visible').allTextContents(),['· Other bookmarks']);
+  await p.getByRole('button',{name:'Clear bookmark search'}).click();
+  assert.equal(await q.inputValue(),'');
+  assert.equal(await scope.inputValue(),'other');
+  await focus(p,q);
   await q.fill('https://notebook.example/field/saved');
   await p.getByText('No matching bookmarks').waitFor();
   await p.getByRole('button',{name:'Clear search and folder'}).focus();await p.keyboard.press('Enter');
@@ -174,6 +178,12 @@ async function bookmarks(p){
   await q.fill('https://notebook.example/field/saved');
   await p.getByText('1 bookmark found').waitFor();
   assert.deepEqual(await p.locator('.bookmark-address:visible').allTextContents(),['notebook.example/field/saved']);
+  await q.fill('reading WWW.COAST.example');
+  await p.getByText('1 bookmark found').waitFor();
+  await q.dispatchEvent('keydown',{key:'Escape',isComposing:true,keyCode:229,bubbles:true});
+  assert.equal(await q.inputValue(),'reading WWW.COAST.example');
+  await q.press('Escape');
+  assert.equal(await q.inputValue(),'');
   await q.fill('WWW.COAST.example');
   await p.getByText('2 bookmarks found').waitFor();
   assert.equal(await p.locator('#bar .dx-item').count(),1);
@@ -185,12 +195,14 @@ async function bookmarks(p){
   await call(p,'dex:navigate',[null,'https://www.coast.example/reading']);
   await p.locator('#bar').getByRole('button',{name:'Move to Other'}).click();
   await p.locator('#other .dx-item').waitFor();
-  await call(p,'dex:bookmark-move',['b2','other']);
+  await call(p,'dex:bookmark-library-mutate',['move',{folder:'bar',id:'b2',url:'https://www.coast.example/reading'}]);
+  await p.getByText('Bookmark moved to Other bookmarks.').waitFor();
   assert.equal(await q.inputValue(),'reading');
   await p.locator('#other').getByRole('button',{name:'Remove'}).click();
   await p.getByText('No matching bookmarks').waitFor();
   await capture(p,'bookmarks-no-results'+(p.viewportSize().width<600?'-narrow':''));
-  await call(p,'dex:bookmark-remove',['https://www.coast.example/reading']);
+  await call(p,'dex:bookmark-library-mutate',['remove',{folder:'other',id:'b2',url:'https://www.coast.example/reading'}]);
+  await p.getByText('Bookmark removed from Other bookmarks.').waitFor();
   await q.fill('');
   assert.equal(await p.locator('#bar .dx-item').count(),2);
   await p.evaluate(()=>{deferBookmarkReads=true;void load();void load();void load();});
@@ -210,6 +222,7 @@ async function bookmarks(p){
   await p.getByText('Bookmarks read failed').waitFor({state:'hidden'});
   await p.evaluate(()=>{libraryData.bookmarks={bar:[],other:[]};});
   await p.locator('#bar').getByRole('button',{name:'Move to Other'}).first().click();
+  await p.getByText('That bookmark changed.',{exact:false}).waitFor();
   await p.getByText('Nothing pinned yet').waitFor();
   await p.getByText('Nothing saved here yet').waitFor();
 }

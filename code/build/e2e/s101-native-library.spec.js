@@ -260,3 +260,42 @@ test('explicit Library recovery, session restore and task links stay inside thei
     await new Promise(resolve=>server.close(resolve));
   }
 });
+
+test('Bookmark Library removes only the selected duplicate and preserves toolbar order', async () => {
+  let launched;
+  try {
+    launched=await launchDexerion({chromiumSandbox:true,attempts:1,matchShell:true});
+    const {app,win}=launched;
+    const shell=(ch,...args)=>win.evaluate(({ch,args})=>window.dexerion.invoke(ch,...args),{ch,args});
+    const roots=async()=> (await shell('dex:get-state')).bookmarks.roots;
+    const icon='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/9t8AAAAASUVORK5CYII=';
+    const url='https://fixture.invalid/shared';
+    const add=async(title,link,pin)=>{
+      expect(await shell('dex:bookmark-add',{title,url:link,favicon:icon})).toBe(true);
+      const row=(await roots()).other.find(b=>b.title===title);
+      expect(row).toBeDefined();
+      if(pin)expect(await shell('dex:bookmark-move',row.id,'bar')).toBe(true);
+      return row.id;
+    };
+    await add('Unrelated first item','https://fixture.invalid/first',true);
+    const pinned=await add('Pinned duplicate',url,true);
+    const duplicate=await add('Other duplicate',url,false);
+    expect(duplicate).not.toBe(pinned);
+    const before=(await roots()).bar.map(b=>b.id);
+    const route='dexerion://bookmarks?exact-row-test';
+    await shell('dex:new-tab',route,false);
+    await expect.poll(()=>app.evaluate(async({webContents},url)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL()===url&&!w.isLoadingMainFrame());
+      return wc ? wc.executeJavaScript("document.querySelectorAll('#other .dx-item').length") : 0;
+    },route)).toBe(1);
+    await app.evaluate(({webContents},url)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
+      return wc.executeJavaScript("document.querySelector('#other [data-action=remove]').click()");
+    },route);
+    await expect.poll(async()=> (await roots()).other.some(row=>row.id===duplicate)).toBe(false);
+    expect((await roots()).bar.map(b=>b.id)).toEqual(before);
+    expect(await shell('dex:is-bookmarked',url)).toBe(true);
+  } finally {
+    if(launched)try{await launched.app.close();}finally{await fs.rm(launched.profile,{recursive:true,force:true,maxRetries:5});}
+  }
+});

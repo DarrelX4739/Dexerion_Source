@@ -8,6 +8,14 @@
 .library-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .library-filters .dx-search{flex:1 1 250px;margin:0}
 .library-filters input::placeholder{color:var(--pfg-2)}
+.library-filters .dx-search input{padding-inline-end:42px}
+.library-filters input::-webkit-search-cancel-button{display:none}
+.library-page :is(input,select,button):focus-visible{outline:2px solid var(--pfg);outline-offset:2px;box-shadow:none}
+.library-clear{position:absolute;inset-inline-end:3px;top:50%;transform:translateY(-50%);display:grid;place-items:center;
+ width:32px;height:32px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--pfg-2);cursor:pointer}
+.library-clear:hover{background:var(--phover);color:var(--pfg)}
+.library-clear svg{position:static;pointer-events:none;color:inherit;transform:none}
+@media(forced-colors:active){.library-page :is(input,select,button):focus-visible{outline-color:Highlight}}
 .library-filter{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--pfg-2)}
 #noResults .btn{margin-top:12px}
 .library-page .dx-item .bookmark-location{display:flex;align-items:baseline;gap:7px}
@@ -35,7 +43,8 @@
 <div class="library-filters">
  <div class="dx-search">
   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-  <input id="q" type="search" aria-label="Search bookmarks by title, domain or URL" placeholder="Search titles, domains or URLs" autocomplete="off">
+  <input id="q" type="search" aria-label="Search bookmarks by title, domain or URL" placeholder="Search titles, domains or URLs" maxlength="192" autocomplete="off">
+  <button class="library-clear" id="clear-query" type="button" aria-label="Clear bookmark search" hidden><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
  </div>
  <label class="library-filter">Folder
   <select id="scope">
@@ -53,6 +62,7 @@
  </label>
 </div>
 <p class="library-result" id="results" role="status" aria-atomic="true"></p>
+<p class="library-result" id="action-status" role="status" aria-atomic="true"></p>
 <div id="error"></div>
 <div class="dx-empty" id="noResults" hidden><b>No matching bookmarks</b><span>Try another title, domain, URL, or folder.</span><div><button type="button" class="btn" id="resetSearch">Clear search and folder</button></div></div>
 
@@ -68,7 +78,9 @@ function hueOf(h){let n=0;for(const c of h)n=(n*31+c.charCodeAt(0))%360;return n
 function hostOf(u){try{return new URL(u).hostname;}catch{return String(u||'');}}
 
 const q=document.getElementById('q');
+const clearQuery=document.getElementById('clear-query');
 const results=document.getElementById('results');
+const actionStatus=document.getElementById('action-status');
 const scope=document.getElementById('scope');
 const sort=document.getElementById('sort');
 const folders={bar:'Bookmarks bar',other:'Other bookmarks'};
@@ -119,19 +131,23 @@ function indexTitles(snapshot){
   return titles;
 }
 function render(){
+  clearQuery.hidden=!q.value;
   if(!roots)return;
   const target=document.activeElement;
   const oldRow=target.closest('.dx-item');
   const previous=oldRow?{key:oldRow.dataset.key,folder:oldRow.dataset.folder,action:target.dataset.action}:null;
-  const term=q.value.trim().toLowerCase();
+  const terms=q.value.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  const searching=terms.length>0;
   const included=scope.value?[scope.value]:Object.keys(folders);
   const total=included.reduce((n,folder)=>n+(roots[folder]||[]).length,0);
   let matches=0;
   for(const folder of Object.keys(folders)){
     const bookmarks=included.includes(folder)?(roots[folder]||[]):[];
-    const visible=term?bookmarks.filter(b=>titleOf(b).toLowerCase().includes(term)||
-      hostOf(b.url).toLowerCase().includes(term)||String(b.url||'').toLowerCase().includes(term)):bookmarks;
-    const show=included.includes(folder)&&(!term||visible.length>0||!total);
+    const visible=searching?bookmarks.filter(b=>{
+      const haystack=(titleOf(b)+' '+String(b.url||'')).toLocaleLowerCase();
+      return terms.every(term=>haystack.includes(term));
+    }):bookmarks;
+    const show=included.includes(folder)&&(!searching||visible.length>0||!total);
     matches+=visible.length;
     document.getElementById(folder+'Heading').hidden=!show;
     document.getElementById(folder).hidden=!show;
@@ -142,8 +158,8 @@ function render(){
     }):visible;
     put(folder,ordered,folder,names);
   }
-  document.getElementById('noResults').hidden=!term||!total||matches>0;
-  results.textContent=(term||scope.value)&&total?(matches===1?'1 bookmark found':matches+' bookmarks found'):'';
+  document.getElementById('noResults').hidden=!searching||!total||matches>0;
+  results.textContent=(searching||scope.value)&&total?(matches===1?'1 bookmark found':matches+' bookmarks found'):'';
   if(previous){
     const candidates=[...document.querySelectorAll('.dx-list:not([hidden]) .dx-item')].filter(row=>row.dataset.key===previous.key);
     const row=candidates.find(row=>row.dataset.folder===previous.folder)||candidates[0];
@@ -153,13 +169,23 @@ function render(){
   }
 }
 
-async function bookmarkAction(method,args){
+async function bookmarkAction(action,folder,bookmark){
   if(busy)return;
   busy=true;
+  actionStatus.textContent='';
   try{
-    const result=await window.dexerion.invoke(method,...args);
-    if(result===false)throw new Error('Bookmark could not be updated.');
+    const result=await window.dexerion.invoke('dex:bookmark-library-mutate',action,
+      {folder,id:bookmark.id,url:bookmark.url});
+    if(result?.reason==='stale'){
+      await load();
+      actionStatus.textContent='That bookmark changed. Check the updated folder before trying again.';
+      return;
+    }
+    if(result?.reason==='ambiguous')throw new Error('Identical bookmark records cannot be safely changed.');
+    if(!result?.ok)throw new Error('Bookmark could not be updated.');
     await load();
+    actionStatus.textContent=action==='remove'?'Bookmark removed from '+folders[folder]+'.'
+      : 'Bookmark moved to '+folders[folder==='bar'?'other':'bar']+'.';
   }catch(err){
     window.DexPage.fail(err,retry,error);
   }finally{busy=false;}
@@ -206,11 +232,11 @@ function put(el,list,folder,names){
 
     const mv=document.createElement('button');mv.className='btn ghost';mv.type='button';mv.dataset.action='move';
     mv.textContent=folder==='bar'?'Move to Other':'Pin to bar';
-    mv.onclick=()=>bookmarkAction('dex:bookmark-move',[b.id,folder==='bar'?'other':'bar']);
+    mv.onclick=()=>bookmarkAction('move',folder,b);
 
     const del=document.createElement('button');del.className='btn ghost';del.type='button';del.dataset.action='remove';
     del.textContent='Remove';
-    del.onclick=()=>bookmarkAction('dex:bookmark-remove',[b.url]);
+    del.onclick=()=>bookmarkAction('remove',folder,b);
 
     const acts=document.createElement('div');acts.className='actions';acts.append(mv,del);
     row.append(fav,main,acts);
@@ -218,14 +244,25 @@ function put(el,list,folder,names){
   }
   box.replaceChildren(fragment);
 }
+function clearSearch(){
+  q.value='';
+  q.focus();
+  render();
+}
 q.addEventListener('input',render);
+clearQuery.addEventListener('click',clearSearch);
+q.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&q.value&&!event.isComposing&&event.keyCode!==229){
+    event.preventDefault();
+    event.stopPropagation();
+    clearSearch();
+  }
+});
 scope.addEventListener('change',render);
 sort.addEventListener('change',render);
 document.getElementById('resetSearch').onclick=()=>{
-  q.value='';
   scope.value='';
-  q.focus();
-  render();
+  clearSearch();
 };
 load();
 </script></body></html>
