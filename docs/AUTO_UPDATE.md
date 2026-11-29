@@ -34,8 +34,14 @@ installer into the original location without erasing the profile.
    required reviewers according to release policy. Set **environment secret**
    `DEX_UPDATE_SIGNING_KEY` to the matching private PEM. Do not override the
    build public key with an environment variable of the same name.
-3. Configure and verify trusted Windows signing as described in the
-   [S1 signing gate](S1_RELEASE.md#stable-windows-signing-gate-release-operators).
+3. The default Windows policy requires
+   [trusted Windows publisher signing](WINDOWS_SIGNING.md). For an approved
+   certificate-free GitHub Setup route, set the protected environment variable
+   `DEX_WINDOWS_RELEASE_POLICY=dexerion-manifest` only after the native
+   rehearsal passes and the release operator accepts that Windows may warn
+   or block the installer. This policy does **not** change the updater's
+   Ed25519 verification, asset hash, rollback rules, consent, GitHub download
+   names or installer URLs. Leave it unset to keep the default policy.
    Review the workflow, protect changes to release code and required checks, and
    allow the publication job `contents:write` in the canonical repository. Other
    jobs have read permissions; they never receive the private key. A configured
