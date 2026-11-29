@@ -45,12 +45,20 @@ jobs:
           focused=(scripts/test-search-*cache.cjs scripts/test-chat-wire-image-budget.cjs scripts/test-provider-reasoning-cap.cjs scripts/test-provider-sse-scanning.cjs scripts/test-provider-control-channel.cjs scripts/test-files-search-offset.cjs scripts/test-lucide-shell.cjs  scripts/test-agent-deadline-lifecycle.cjs scripts/test-bookmark-membership.cjs scripts/test-scout-scoring-parity.cjs scripts/test-artifact-menu-focus.cjs scripts/test-first-chat-draft.cjs scripts/test-extension-compat.cjs scripts/test-draft-sleep.cjs)
           if (( ${#focused[@]} )); then node --test "${focused[@]}"; fi
       - name: Verify text size and stored preference in pinned Electron
+        if: runner.os == 'Windows'
         run: node scripts/test-text-size-electron.cjs
-      - name: Install Linux test-only OS keyring
+      - name: Prepare Linux test keyring, PDF diagnostics and pinned Electron sandbox
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools poppler-utils
+          node -p "require('electron')"
+          test -f node_modules/electron/dist/chrome-sandbox && test ! -L node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Verify text size with pinned Linux Electron and its sandbox enabled
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
       - name: Verify native Dexi commands and Read My Tabs on Windows
         if: runner.os == 'Windows'
         run: npm run test:e2e -- e2e/dexi-native-actions.spec.js e2e/ai-read-tabs.spec.js

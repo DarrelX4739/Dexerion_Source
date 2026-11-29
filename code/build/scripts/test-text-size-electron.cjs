@@ -103,9 +103,16 @@ async function electron(){
   for(const key of Object.keys(a))if(key!==base)assert.deepEqual(a[key],b[key],key+' is outside top-document USER origin');
  }
  async function pdfWords(wc){
-  const pdf=await wc.printToPDF({printBackground:true});const r=spawnSync('pdftotext',['-bbox','-','-'],{input:pdf,encoding:'utf8'});
-  if(r.error?.code==='ENOENT')return null;
-  if(r.error)throw r.error;assert.equal(r.status,0);return r.stdout.split('\n').filter(x=>x.includes('>DXPRINTPROFILE<')).sort();
+  const pdf=await wc.printToPDF({printBackground:true});
+  const dir=fs.mkdtempSync(path.join(pathArg,'print-'));
+  try {
+   const input=path.join(dir,'sample.pdf'),output=path.join(dir,'boxes.html');
+   fs.writeFileSync(input,pdf);
+   const r=spawnSync('pdftotext',['-bbox',input,output],{encoding:'utf8',windowsHide:true});
+   if(r.error?.code==='ENOENT')return null;
+   if(r.error)throw r.error;
+   assert.equal(r.status,0,r.stderr);return fs.readFileSync(output,'utf8').split('\n').filter(x=>x.includes('>DXPRINTPROFILE<')).sort();
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
  }
  async function close(owner,key){const wc=owner.tabs.get(key).view.webContents;owner.tabs.set(key,{view:null});const done=once(wc,'destroyed');wc.close();await done;}
  if(phase==='seed'){
