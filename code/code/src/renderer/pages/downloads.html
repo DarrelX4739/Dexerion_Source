@@ -25,11 +25,17 @@
 .dl-actions .btn{padding:7px 10px;font-size:11.5px}
 .dl-actions .btn[aria-disabled="true"]{opacity:.45;cursor:default;transform:none}
 .dl-progress[hidden],.dl-error[hidden],.dl-path:empty{display:none}
+#list.dx-list{background:transparent;border-inline:0;border-radius:0;box-shadow:none;overflow:visible}
 .dl-filters{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}
 .dl-filters .dx-search{flex:1 1 240px;margin:0}
+.dl-filters input::placeholder{color:var(--pfg-2)}
 .dl-status-filter{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--pfg-2)}
 .dl-result{margin:0 0 12px;color:var(--pfg-2);font-size:12px}
 .dl-result:empty{margin:0}
+.dl-summary{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin-bottom:10px;color:var(--pfg-2);font-size:11.5px}
+.dl-summary[hidden],.dl-summary [hidden]{display:none}
+.dl-summary p{margin:0}
+#orderHint{font-size:11px}
 .dl-action-status{margin:0 0 10px;color:var(--err);font-size:12px}
 .dl-action-status:empty{margin:0}
 .dl-title:focus-visible{outline:2px solid var(--dx-focus-ring);outline-offset:2px}
@@ -47,9 +53,9 @@
     <div>
       <div class="eyebrow">Library</div>
       <h1>Downloads</h1>
-      <p>Files this profile has saved, with live progress while transfers are active.</p>
+      <p>Find downloaded files and keep track of active transfers.</p>
     </div>
-    <button class="btn ghost" id="folder">Open download folder</button>
+    <button class="btn ghost" id="folder" title="Open the default download folder">Open download folder</button>
   </div>
 </div>
 <div class="dl-filters">
@@ -60,6 +66,8 @@
   <label class="dl-status-filter">Status
     <select id="status">
       <option value="">All statuses</option>
+      <option value="active">Active transfers</option>
+      <option value="retryable">Retryable</option>
       <option value="progress">Downloading</option>
       <option value="paused">Paused</option>
       <option value="done">Complete</option>
@@ -67,6 +75,10 @@
       <option value="interrupted">Interrupted</option>
     </select>
   </label>
+</div>
+<div class="dl-summary" id="summary" hidden>
+  <p id="totals" role="status" aria-atomic="true"></p>
+  <p id="orderHint">Interrupted and paused first</p>
 </div>
 <p class="dl-result" id="results" role="status" aria-atomic="true"></p>
 <p class="dl-action-status" id="actionStatus" role="status" aria-atomic="true"></p>
@@ -79,6 +91,9 @@ const list=document.getElementById('list');
 const q=document.getElementById('q');
 const statusFilter=document.getElementById('status');
 const results=document.getElementById('results');
+const summary=document.getElementById('summary');
+const totals=document.getElementById('totals');
+const orderHint=document.getElementById('orderHint');
 const errorHost=document.getElementById('error');
 const actionStatus=document.getElementById('actionStatus');
 const rows=new Map();
@@ -116,7 +131,21 @@ function progressValue(x){
   if(!value&&Number(x.total)>0)value=Number(x.received||0)/Number(x.total);
   return Math.max(0,Math.min(1,value));
 }
-function fileName(x){return x.fileName||x.name||'Download';}
+function fileName(x){return String(x.fileName||x.name||'Download');}
+function isRetryable(x,state){
+  return !x.active&&(state==='cancelled'||state==='interrupted')&&Boolean(x.url);
+}
+function matchesStatus(filter,x,state,retryable){
+  if(!filter)return true;
+  if(filter==='active')return Boolean(x.active);
+  if(filter==='retryable')return retryable;
+  return filter===state;
+}
+function priority(x,state){
+  if(state==='interrupted'||state==='paused')return 0;
+  if(x.active)return 1;
+  return 2;
+}
 function sourceHost(url){
   try{return new URL(url).hostname.replace(/^www\./,'');}catch{return '';}
 }
@@ -170,11 +199,17 @@ async function runAction(entry,spec,button){
   updateActions(entry);
   try{
     if(spec.slot==='delete'){
-      const ok=await window.dexerion.invoke('dex:confirm',{message:'Delete '+fileName(x)+'?'});
+      const message='Delete “'+fileName(x)+'” and remove it from Downloads? '
+        +(x.active?'This also cancels the active transfer. ':'')
+        +'If the file still exists, Dexerion will move it to the trash.';
+      const ok=await window.dexerion.invoke('dex:confirm',{message});
       if(!ok)return;
     }
     const ok=await window.dexerion.invoke(spec.channel,x.id);
-    if(ok===false)throw new Error('This download action is no longer available.');
+    if(ok===false||ok?.ok===false){
+      await load();
+      throw new Error('This download action is no longer available.');
+    }
     if(spec.slot!=='open')await load();
   }catch{
     setText(actionStatus,spec.label+' is unavailable for this download. Try again.');
@@ -201,7 +236,7 @@ function updateActions(entry){
     option('cancel','Cancel','dex:download-cancel');
   }
   if(state==='done')option('open','Open','dex:download-open');
-  if(!x.active&&(state==='interrupted'||state==='cancelled')&&x.url)option('retry','Retry','dex:download-retry');
+  if(isRetryable(x,state))option('retry','Retry','dex:download-retry');
   option('delete','Delete','dex:download-delete');
 
   const wanted=new Set(options.map(o=>o.slot));
@@ -232,9 +267,13 @@ function updateActions(entry){
   }
 }
 
+// IPC clones the complete snapshot even when only one transfer changes.
+const paintedFields=['fileName','name','url','path','state','active','canResume',
+  'percent','total','received','bytesPerSecond','error'];
 function updateRow(entry,download){
   const former=entry.download;
   entry.download=download;
+  if(former&&paintedFields.every(key=>former[key]===download[key]))return;
   const title=fileName(download);
   const state=clsFor(download.state);
   const value=progressValue(download);
@@ -246,7 +285,7 @@ function updateRow(entry,download){
   setText(entry.title,title);
   setAttr(entry.title,'title',title);
   setText(entry.transfer,transferText);
-  setText(entry.percent,known?Math.round(value*100)+'%':(state==='paused'?'Paused':download.active?'Calculating':''));
+  setText(entry.percent,known?Math.round(value*100)+'%':(state==='paused'?'Paused':download.active?'Size unknown':''));
   if(!former||former.url!==download.url||former.path!==download.path){
     const folder=String(download.path||'').replace(/[\\/][^\\/]*$/,'');
     const metadata=[sourceHost(download.url),folder].filter(Boolean).join('  ·  ');
@@ -262,6 +301,7 @@ function updateRow(entry,download){
   const width=(indeterminate?34:Math.round(value*10000)/100)+'%';
   if(entry.fill.style.width!==width)entry.fill.style.width=width;
   setAttr(entry.progress,'aria-valuenow',known?String(Math.round(value*100)):null);
+  setAttr(entry.progress,'aria-valuetext',known?null:(state==='paused'?'Paused; total size unknown':'Total size unknown'));
   setAttr(entry.progress,'aria-label',title+' progress');
   if(entry.badge.className!=='st '+state)entry.badge.className='st '+state;
   setText(entry.badge,pretty(download.state));
@@ -272,8 +312,24 @@ function render(){
   if(!downloads)return;
   const term=q.value.trim().toLowerCase();
   const status=statusFilter.value;
-  const visible=downloads.filter(x=>(!status||clsFor(x.state)===status)&&(!term||
-    fileName(x).toLowerCase().includes(term)||String(x.url||'').toLowerCase().includes(term)));
+  const buckets=[[],[],[]];
+  let active=0,retryable=0,complete=0;
+  for(const download of downloads){
+    const state=clsFor(download.state);
+    const canRetry=isRetryable(download,state);
+    if(download.active)active++;
+    if(canRetry)retryable++;
+    if(state==='done')complete++;
+    if(!matchesStatus(status,download,state,canRetry))continue;
+    if(term&&!fileName(download).toLowerCase().includes(term)&&!String(download.url||'').toLowerCase().includes(term))continue;
+    buckets[priority(download,state)].push(download);
+  }
+  const visible=buckets.flat();
+  setAttr(summary,'hidden',downloads.length?null:'');
+  setAttr(orderHint,'hidden',buckets[0].length&&visible.length>buckets[0].length?null:'');
+  // Counts belong to the whole queue, not the current filters. setText avoids
+  // live-region mutations when only byte totals or the transfer rate changes.
+  setText(totals,active+' active · '+retryable+' retryable · '+complete+' complete');
   setText(results,(term||status)&&downloads.length?(visible.length===1?'1 download found':visible.length+' downloads found'):'');
   const kept=new Set(visible.map(x=>x.id));
   for(const [id,entry] of rows){

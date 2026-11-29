@@ -150,6 +150,7 @@ function handle(name,fn){
 }
 function installIpc(){
  handle('dex:get-state',r=>r.state);
+ handle('dex:release-info',()=>({name:'Dexerion S1.0.0'}));
  handle('dex:settings',()=>({...cfg}));
  handle('dex:settings-save',(r,patch)=>{
   if(patch.fontSize!==undefined&&!['small','medium','large'].includes(patch.fontSize))throw new Error('Unsupported fixture size');
@@ -256,9 +257,9 @@ async function mouse(rec,x,y,type='mouseMove',button='none'){
  await rec.wc.debugger.sendCommand('Input.dispatchMouseEvent',{type:type==='mouseMove'?'mouseMoved':type,x,y,button,clickCount:button==='none'?0:1});
 }
 async function key(rec,key,modifiers=0){
- const codeMap={Enter:13,Tab:9,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,ArrowUp:38,ArrowDown:40,End:35,Home:36,l:76,k:75};
+ const codeMap={Enter:13,Tab:9,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,ArrowUp:38,ArrowDown:40,End:35,Home:36,l:76,k:75,p:80};
  const n=codeMap[key];
- await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:['l','k'].includes(key)?'Key'+key.toUpperCase():key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
+ await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:['l','k','p'].includes(key)?'Key'+key.toUpperCase():key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
  await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key,windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
 }
 async function hover(rec,sel){
@@ -735,6 +736,37 @@ async function s101Chrome(){
  assert.equal(await js(rec,"document.activeElement.dataset.tabId"),'t1');
  await key(rec,'Home');
  assert.equal(await js(rec,"document.activeElement.dataset.tabId"),'t0');
+ await js(rec,"document.querySelector('#omnibox').focus();true");
+ await key(rec,'p',10); await until(rec,'#tab-finder[open]');
+ assert.equal(await js(rec,"document.querySelector('#tab-finder-label').textContent"),'Command launcher');
+ assert(await js(rec,"document.querySelectorAll('.tab-finder-item.next-command-group').length>=4"));
+ assert(await js(rec,"[...document.querySelectorAll('#tab-finder-results kbd')].some(k=>k.textContent.includes('Shift')||k.textContent.includes('⇧'))"));
+ const enterForIme = await js(rec,`(() => {
+   const input=document.querySelector('#tab-finder-query'); input.value='open downloads';
+   input.dispatchEvent(new Event('input'));
+   input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,isComposing:true}));
+   return document.querySelector('#tab-finder').open;
+ })()`);
+ assert.equal(enterForIme,true);
+ assert(!calls.some(c=>c.view===rec.id&&c.name==='dex:navigate'&&c.args.includes('dexerion://downloads')));
+ await capture(rec,'s101-command-launcher');
+ await key(rec,'Enter');
+ await waitFor(()=>calls.some(c=>c.view===rec.id&&c.name==='dex:navigate'&&c.args.includes('dexerion://downloads')),'validated command did not route to existing Downloads command');
+ assert.equal(await js(rec,"document.querySelector('#tab-finder').open"),false);
+ note('Command Launcher is a distinct grouped catalogue: actual shortcut key opens it, searching and IME do not execute, keyboard accepts a local allowlisted Downloads command.');
+ const compact=await newView('shell',{size:[480,390],tabCount:96,ui:{fontSize:'large'},forcedColors:true,reducedMotion:true});
+ await js(compact,"document.querySelector('#omnibox').focus();true");
+ await key(compact,'k',10);await until(compact,'#tab-finder[open]');
+ const geometry=await js(compact,`(() => {
+  const dlg=document.querySelector('#tab-finder'), r=dlg.getBoundingClientRect(), selected=dlg.querySelector('[aria-selected="true"]');
+  return [r.left,r.top,r.right,r.bottom,innerWidth,innerHeight,getComputedStyle(selected).outlineStyle];
+ })()`);
+ assert(geometry[0]>=0&&geometry[1]>=0&&geometry[2]<=geometry[4]&&geometry[3]<=geometry[5]);
+ assert.equal(geometry[6],'solid','forced colors retain an independent selection marker');
+ await capture(compact,'s101-finder-narrow-forced-colors');
+ await key(compact,'Escape');
+ await waitFor(()=>js(compact,"document.activeElement.id==='omnibox'"),'narrow/high contrast Escape restores address focus');
+ close(compact);
  report.rendererLogs.push(...rec.errors.map(x=>['s101-chrome',...x]));
  note('S1.0.1 menu and Finder use native key input and sandboxed preload: focus opens and returns, 96 tabs cap at 80 while filtering all, filter does not activate, Enter switches existing stable ID, rail opens immediately under reduced motion, arrows cross group header.');
  close(rec);

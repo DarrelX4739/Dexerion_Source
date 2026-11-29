@@ -28,7 +28,45 @@
     matches.sort((a,b)=>b.score-a.score);
     return { matches: matches.slice(0,limit), count: matches.length };
   }
-  const api = { findTabs };
+  // This catalogue contains only explicit, non-destructive browser actions.
+  // A query is never a command, URL, JavaScript, or direct IPC channel.
+  const commands = [
+    ['new-tab','New tab','Tabs & windows','open page blank','T'],
+    ['new-window','New window','Tabs & windows','open separate window','N'],
+    ['reopen-tab','Reopen last closed tab','Tabs & windows','restore recover undo close','Shift+T'],
+    ['find-tab','Find an open tab','Tabs & windows','switch tab search title','Shift+K'],
+    ['focus-url','Focus address bar','Browse','location omnibox URL search','L'],
+    ['reload','Reload page','Browse','refresh current page','R'],
+    ['bookmark','Toggle bookmark for this page','Browse','star favorite save','D'],
+    ['bookmarks','Open Bookmarks','Library','favorites starred saved pages'],
+    ['history','Open History','Library','visited pages browsing'],
+    ['downloads','Open Downloads','Library','transfers downloaded files'],
+    ['recently-closed','Open Recently Closed','Library','restore web tab history undo'],
+    ['sessions','Open Saved Sessions','Library','save tabs project snapshot restore window'],
+    ['read-later','Open Read Later','Library','reading queue unread articles'],
+    ['save-reading','Save page to Read Later','Library','queue article remember'],
+    ['task-references','Open Task References','Library','links sources project tasks'],
+    ['attach-task-reference','Attach page to a task','Library','add page source link existing task'],
+    ['files','Open Files','Library','reports artifacts chats'],
+    ['settings','Open Settings','Browser','preferences options configure'],
+    ['about','About Dexerion','Browser','browser version update'],
+    ['shortcuts','Open Keyboard Shortcuts','Browser','help keyboard keys chords'],
+    ['extensions','Manage extensions','Browser','add-ons installed plugins'],
+    ['ai-panel','Toggle Dexerion AI sidebar','Dexi','assistant chat side panel','Shift+A'],
+    ['ai-new-chat','Start a new Dexi chat','Dexi','assistant empty conversation','Shift+O'],
+    ['ai-settings','Open Dexerion AI settings','Dexi','assistant configure provider'],
+  ];
+  function findCommands(raw) {
+    const query = normalize(raw), terms = query.split(/\s+/u).filter(Boolean);
+    return commands.map(([id,title,group,aliases,chord])=>{
+      const label = normalize(title), value = [label, normalize(group), aliases].join(' ');
+      if (!terms.every(term => value.includes(term))) return null;
+      const score = !query ? 0 : label === query ? 5 : label.startsWith(query) ? 4
+        : label.includes(query) ? 3 : normalize(group)===query ? 2 : 1;
+      return { id, title, group, chord: chord || '', score };
+    }).filter(Boolean).sort((a,b)=>b.score-a.score);
+  }
+  const api = { findTabs, findCommands };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DexTabFinder = api;
 })(globalThis);

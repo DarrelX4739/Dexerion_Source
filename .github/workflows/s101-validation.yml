@@ -47,6 +47,7 @@ jobs:
           npm test
           npm run test:text-size
           npm run test:polish
+          node --test scripts/test-saved-sessions.cjs scripts/test-recently-closed.cjs scripts/test-reading-queue.cjs scripts/test-task-references.cjs
       - name: Install Linux virtual desktop
         if: runner.os == 'Linux'
         run: |
@@ -65,24 +66,29 @@ jobs:
               sleep 0.2
             done
             xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id # 0x"
-            npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
+            npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
           '
       - name: Real Windows window, page view and keyboard focus
         if: runner.os == 'Windows'
-        run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
+        run: npm run test:e2e -- e2e/s101-native-chrome.spec.js e2e/s101-native-library.spec.js e2e/reading-queue.spec.js e2e/release-about.spec.js e2e/draft-sleep.spec.js
       - name: Install locked Chromium for offline page fixtures
         run: npx --no-install playwright install chromium
       - name: Test Library and Settings renderers
         shell: bash
         run: |
           node scripts/test-library-renderer.cjs
-          node scripts/test-settings-search-ui.cjs
+          node scripts/test-settings-search-ui.cjs --output "$RUNNER_TEMP/s101-settings"
+          node scripts/test-saved-sessions-ui.cjs --output "$RUNNER_TEMP/s101-sessions"
+          node scripts/test-shortcut-reference-ui.cjs --output "$RUNNER_TEMP/s101-shortcuts"
+          DEX_RQ_SHOTS="$RUNNER_TEMP/s101-reading" node scripts/test-reading-queue-renderer.cjs
+          DEX_RECENTLY_CLOSED_SHOTS="$RUNNER_TEMP/s101-recently-closed" node scripts/test-recently-closed-renderer.cjs
+          node scripts/test-task-references-ui.cjs --output "$RUNNER_TEMP/s101-task-references"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: s101-test-evidence-${{ matrix.os }}-${{ github.sha }}
           path: |
             code/build/test-results/
-            ${{ runner.temp }}/s101-openbox.log
+            ${{ runner.temp }}/s101-*
           if-no-files-found: ignore
           retention-days: 7

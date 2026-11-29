@@ -27,6 +27,7 @@ function buildAppMenu({ browser }) {
         { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => activeTab('reload') },
         { label: 'Hard reload', accelerator: 'CmdOrCtrl+Shift+R', click: () => activeTab('hard-reload') },
         { label: 'Screenshot / record…', accelerator: 'CmdOrCtrl+Shift+S', click: () => activeTab('snip') },
+        { label: 'Command launcher…', accelerator: 'CmdOrCtrl+Shift+P', click: () => activeTab('find-command') },
         { label: 'Find open tab…', accelerator: 'CmdOrCtrl+Shift+K', click: () => activeTab('find-tab') },
         { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => activeTab('focus-url') },
     { label: 'Dexerion AI', accelerator: 'CmdOrCtrl+Shift+A', click: () => activeTab('ai-panel') },

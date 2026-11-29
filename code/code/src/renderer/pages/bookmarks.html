@@ -1,12 +1,26 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Bookmarks — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
-#bar,#other{min-height:0}
+#bar,#other{min-height:0;background:transparent;border-inline:0;border-radius:0;box-shadow:none;overflow:visible}
 .library-page [hidden]{display:none}
 .library-result{margin:0 0 12px;color:var(--pfg-2);font-size:12px}
 .library-result:empty{margin:0}
+.library-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.library-filters .dx-search{flex:1 1 250px;margin:0}
+.library-filters input::placeholder{color:var(--pfg-2)}
+.library-filter{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--pfg-2)}
+#noResults .btn{margin-top:12px}
+.library-page .dx-item .bookmark-location{display:flex;align-items:baseline;gap:7px}
+.bookmark-location .bookmark-address{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--pfg-2)}
+.bookmark-location .folder-context{color:var(--pfg-2);flex:none}
 @media(max-width:540px){
   .library-page{padding-inline:16px}
+  .library-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .library-filters .dx-search{grid-column:1/-1}
+  .library-filter{display:grid;gap:4px}
+  .library-filter select{width:100%;font-size:12px;padding-block:8px}
+  .library-page .dx-item .bookmark-location:has(.folder-context){display:grid;gap:1px}
+  .bookmark-location:has(.folder-context) .bookmark-address{white-space:normal;overflow-wrap:anywhere}
   .library-page .dx-item{display:grid;grid-template-columns:28px minmax(0,1fr);gap:4px 10px}
   .library-page .dx-item .actions{grid-column:2;flex-wrap:wrap;opacity:1}
 }
@@ -18,13 +32,29 @@
   <p>Bookmarks in the bar appear under the toolbar. Everything else lives here until you pin it.</p>
 </div>
 
-<div class="dx-search">
+<div class="library-filters">
+ <div class="dx-search">
   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-  <input id="q" type="search" aria-label="Search bookmarks by title or domain" placeholder="Search titles or domains" autocomplete="off">
+  <input id="q" type="search" aria-label="Search bookmarks by title, domain or URL" placeholder="Search titles, domains or URLs" autocomplete="off">
+ </div>
+ <label class="library-filter">Folder
+  <select id="scope">
+   <option value="">All folders</option>
+   <option value="bar">Bookmarks bar</option>
+   <option value="other">Other bookmarks</option>
+  </select>
+ </label>
+ <label class="library-filter">Sort by
+  <select id="sort" title="Changes this view only">
+   <option value="">Bookmark order</option>
+   <option value="title">Title (A–Z)</option>
+   <option value="host">Host (A–Z)</option>
+  </select>
+ </label>
 </div>
 <p class="library-result" id="results" role="status" aria-atomic="true"></p>
 <div id="error"></div>
-<div class="dx-empty" id="noResults" hidden><b>No matching bookmarks</b><span>Try a different title or domain.</span></div>
+<div class="dx-empty" id="noResults" hidden><b>No matching bookmarks</b><span>Try another title, domain, URL, or folder.</span><div><button type="button" class="btn" id="resetSearch">Clear search and folder</button></div></div>
 
 <div class="dx-section" id="barHeading"><h2>Bookmarks bar</h2></div>
 <div class="dx-list" id="bar"></div>
@@ -39,10 +69,20 @@ function hostOf(u){try{return new URL(u).hostname;}catch{return String(u||'');}}
 
 const q=document.getElementById('q');
 const results=document.getElementById('results');
+const scope=document.getElementById('scope');
+const sort=document.getElementById('sort');
+const folders={bar:'Bookmarks bar',other:'Other bookmarks'};
+const compare=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 const error=document.getElementById('error');
 let roots=null;
+let names=new Map();
 let generation=0;
+let busy=false;
 
+function retry(){
+  q.focus();
+  load();
+}
 async function load(){
   const request=++generation;
   try{
@@ -50,35 +90,83 @@ async function load(){
     if(request!==generation)return;
     if(!s?.bookmarks?.roots)throw new Error('Bookmark data is unavailable.');
     roots=s.bookmarks.roots;
+    names=indexTitles(roots);
     error.replaceChildren();
     render();
   }catch(err){
-    if(request===generation)window.DexPage.fail(err,load,error);
+    if(request===generation)window.DexPage.fail(err,retry,error);
   }
 }
 
+function keyOf(b){
+  return JSON.stringify([b.id,b.url]);
+}
+function titleOf(b){return String(b.title||hostOf(b.url));}
+function displayAddress(b,duplicate){
+  const host=hostOf(b.url).replace(/^www\./,'');
+  if(!duplicate)return host;
+  try{const u=new URL(b.url);return host+(u.pathname==='/'?'':u.pathname)+u.search+u.hash;}
+  catch{return host;}
+}
+function indexTitles(snapshot){
+  const titles=new Map();
+  for(const folder of Object.keys(folders)){
+    for(const bookmark of snapshot[folder]||[]){
+      const title=titleOf(bookmark).toLocaleLowerCase();
+      titles.set(title,(titles.get(title)||0)+1);
+    }
+  }
+  return titles;
+}
 function render(){
   if(!roots)return;
+  const target=document.activeElement;
+  const oldRow=target.closest('.dx-item');
+  const previous=oldRow?{key:oldRow.dataset.key,folder:oldRow.dataset.folder,action:target.dataset.action}:null;
   const term=q.value.trim().toLowerCase();
-  const total=(roots.bar||[]).length+(roots.other||[]).length;
+  const included=scope.value?[scope.value]:Object.keys(folders);
+  const total=included.reduce((n,folder)=>n+(roots[folder]||[]).length,0);
   let matches=0;
-  for(const folder of ['bar','other']){
-    const bookmarks=roots[folder]||[];
-    const visible=term?bookmarks.filter(b=>String(b.title||'').toLowerCase().includes(term)||
-      hostOf(b.url).toLowerCase().includes(term)):bookmarks;
+  for(const folder of Object.keys(folders)){
+    const bookmarks=included.includes(folder)?(roots[folder]||[]):[];
+    const visible=term?bookmarks.filter(b=>titleOf(b).toLowerCase().includes(term)||
+      hostOf(b.url).toLowerCase().includes(term)||String(b.url||'').toLowerCase().includes(term)):bookmarks;
+    const show=included.includes(folder)&&(!term||visible.length>0||!total);
     matches+=visible.length;
-    const show=!term||visible.length>0||!total;
     document.getElementById(folder+'Heading').hidden=!show;
     document.getElementById(folder).hidden=!show;
-    if(show)put(folder,visible,folder);
+    if(!show)continue;
+    const ordered=sort.value?[...visible].sort((a,b)=>{
+      const primary=sort.value==='host'?compare.compare(hostOf(a.url).replace(/^www\./,''),hostOf(b.url).replace(/^www\./,'')):0;
+      return primary||compare.compare(titleOf(a),titleOf(b));
+    }):visible;
+    put(folder,ordered,folder,names);
   }
   document.getElementById('noResults').hidden=!term||!total||matches>0;
-  results.textContent=term&&total?(matches===1?'1 bookmark found':matches+' bookmarks found'):'';
+  results.textContent=(term||scope.value)&&total?(matches===1?'1 bookmark found':matches+' bookmarks found'):'';
+  if(previous){
+    const candidates=[...document.querySelectorAll('.dx-list:not([hidden]) .dx-item')].filter(row=>row.dataset.key===previous.key);
+    const row=candidates.find(row=>row.dataset.folder===previous.folder)||candidates[0];
+    const action=row&&[...row.querySelectorAll('button')].find(button=>button.dataset.action===previous.action);
+    if(action)action.focus({preventScroll:true});
+    else q.focus();
+  }
 }
 
-function put(el,list,folder){
+async function bookmarkAction(method,args){
+  if(busy)return;
+  busy=true;
+  try{
+    const result=await window.dexerion.invoke(method,...args);
+    if(result===false)throw new Error('Bookmark could not be updated.');
+    await load();
+  }catch(err){
+    window.DexPage.fail(err,retry,error);
+  }finally{busy=false;}
+}
+
+function put(el,list,folder,names){
   const box=document.getElementById(el);
-  box.innerHTML='';
   if(!list.length){
     const d=document.createElement('div');d.className='dx-empty';
     d.innerHTML='<b></b><span></span>';
@@ -86,37 +174,58 @@ function put(el,list,folder){
     d.querySelector('span').textContent=folder==='bar'
       ? 'Press ☆ in the toolbar on any page to pin it to the bar.'
       : 'Starred pages land here until you move them to the bar.';
-    box.appendChild(d);
+    box.replaceChildren(d);
     return;
   }
+  const fragment=document.createDocumentFragment();
   for(const b of list){
     const host=hostOf(b.url).replace(/^www\./,'');
+    const duplicate=(names.get(titleOf(b).toLocaleLowerCase())||0)>1;
     const row=document.createElement('div');row.className='dx-item';
+    row.dataset.key=keyOf(b);row.dataset.folder=folder;
 
     const fav=document.createElement('span');fav.className='fav';
     fav.setAttribute('aria-hidden','true');
     fav.style.setProperty('--h',hueOf(host));
     fav.textContent=(host[0]||'◆').toUpperCase();
 
-    const main=document.createElement('button');main.className='main';main.type='button';
-    const t=document.createElement('b');t.textContent=b.title||host;
-    const sm=document.createElement('small');sm.textContent=host;
+    const main=document.createElement('button');main.className='main';main.type='button';main.dataset.action='open';
+    const t=document.createElement('b');t.textContent=titleOf(b);
+    const sm=document.createElement('small');sm.className='bookmark-location';
+    const address=document.createElement('span');address.className='bookmark-address';
+    address.textContent=displayAddress(b,duplicate);
+    sm.appendChild(address);
+    if(duplicate){
+      const context=document.createElement('span');context.className='folder-context';
+      context.textContent='· '+folders[folder];
+      sm.appendChild(context);
+    }
     main.append(t,sm);
     main.onclick=()=>window.dexerion.invoke('dex:navigate',null,b.url);
     main.title='Open '+b.url;
 
-    const mv=document.createElement('button');mv.className='btn ghost';
+    const mv=document.createElement('button');mv.className='btn ghost';mv.type='button';mv.dataset.action='move';
     mv.textContent=folder==='bar'?'Move to Other':'Pin to bar';
-    mv.onclick=async()=>{await window.dexerion.invoke('dex:bookmark-move',b.id,folder==='bar'?'other':'bar');load();};
+    mv.onclick=()=>bookmarkAction('dex:bookmark-move',[b.id,folder==='bar'?'other':'bar']);
 
-    const del=document.createElement('button');del.className='btn ghost';del.textContent='Remove';
-    del.onclick=async()=>{await window.dexerion.invoke('dex:bookmark-remove',b.url);load();};
+    const del=document.createElement('button');del.className='btn ghost';del.type='button';del.dataset.action='remove';
+    del.textContent='Remove';
+    del.onclick=()=>bookmarkAction('dex:bookmark-remove',[b.url]);
 
     const acts=document.createElement('div');acts.className='actions';acts.append(mv,del);
     row.append(fav,main,acts);
-    box.appendChild(row);
+    fragment.appendChild(row);
   }
+  box.replaceChildren(fragment);
 }
 q.addEventListener('input',render);
+scope.addEventListener('change',render);
+sort.addEventListener('change',render);
+document.getElementById('resetSearch').onclick=()=>{
+  q.value='';
+  scope.value='';
+  q.focus();
+  render();
+};
 load();
 </script></body></html>

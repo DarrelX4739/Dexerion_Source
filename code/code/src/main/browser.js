@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { SEARCH_ENGINES } = require('./profile');
+const { SEARCH_ENGINES, writeJsonAtomic, readJson } = require('./profile');
 const { BRAND, releaseIdentity } = require('./branding');
 const { installSitePermissions } = require('./site-permissions');
 const { pathToFileURL } = require('node:url');
@@ -781,6 +781,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         connecting: 'connecting.html', offline: 'offline.html',
         report: 'report.html', files: 'files.html',
         artifact: 'artifact.html',
+        shortcuts: 'shortcuts.html', sessions: 'sessions.html',
+        'read-later': 'read-later.html', 'recently-closed': 'recently-closed.html',
+        'task-references': 'task-references.html',
       };
       const file = map[page] || 'newtab.html';
       return serveInternalPage(path.join(__dirname, '../renderer/pages', file));
@@ -1715,6 +1718,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         try { t.view.webContents.close(); } catch {}
       }
     } catch {}
+    if (st.taskReferenceStage?.id === tabId) st.taskReferenceStage = null;
     st.tabs.delete(tabId);
     st.order = st.order.filter(x => x !== tabId);
     sweepGroups(st); // drop groups left with no members
@@ -1737,7 +1741,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const st = windows.get(winId) || focusedState();
     if (!st) return null;
     const A = accData(st.accountId);
-    const last = A.closedTabs.pop();
+    const { entries } = require('./recently-closed').normaliseClosedTabs(A.closedTabs);
+    const last = entries.pop();
+    A.closedTabs = entries;
     saveAcc(st.accountId);
     if (last) newTab(st.id, last.url, false);
     return last || null;
@@ -2873,8 +2879,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (/^dexerion:\/\/welcome/i.test(String(entry.url))) return; // disposable daily page
     const st = windows.get(winId);
     const A = accData(st ? st.accountId : 'default');
-    A.closedTabs.push(entry);
-    if (A.closedTabs.length > 25) A.closedTabs.shift();
+    A.closedTabs = require('./recently-closed').appendClosedTab(A.closedTabs, entry);
     saveAcc(st ? st.accountId : 'default');
   }
 
@@ -3603,6 +3608,200 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:new-tab', (e, url, background) => {
     const { st } = needChrome(e); return newTab(st.id, url || 'dexerion://newtab', background);
   });
+  // Named local Library tools never receive an account selector or a raw
+  // navigation URL from their renderers. A route's top-level WebContents and
+  // active trusted tab are checked again in main before using the profile.
+  function featureWindow(e, route, allowShell = false) {
+    if (!e.senderFrame || e.senderFrame !== e.sender.mainFrame) throw new Error('denied');
+    const k = chromeSender(e);
+    if (allowShell && k.shell) return k.st;
+    if (!k.st || !k.tab || k.st.active !== k.tab || !k.internal) throw new Error('denied');
+    let u;
+    try { u = new URL(e.senderFrame.url); } catch {}
+    if (!u || u.protocol !== 'dexerion:' || u.hostname !== route || u.username || u.password || u.port ||
+        !['', '/', '/' + route + '.html'].includes(u.pathname)) throw new Error('denied');
+    return k.st;
+  }
+  function fileForAccount(st, name) {
+    // st comes only from featureWindow; filenames are implementation constants.
+    return path.join(profile.accountDir(st.accountId), name);
+  }
+  function writeLocalList(file, entries) {
+    try {
+      fs.mkdirSync(path.dirname(file), {recursive:true});
+      writeJsonAtomic(file, entries);
+      return true;
+    } catch { return false; }
+  }
+
+  const sessionsApi = () => require('./saved-sessions');
+  function getSnapshots(st) {
+    const file = fileForAccount(st, 'saved-sessions.json');
+    try {
+      const stat=fs.lstatSync(file);
+      if (!stat.isFile() || stat.size > 4 * 1024 * 1024) return null;
+      const rows = readJson(file);
+      return Array.isArray(rows) ? rows : null;
+    } catch (error) { return error?.code === 'ENOENT' ? [] : null; }
+  }
+  function handleSnapshot(channel, fn) {
+    ipcMain.handle(channel, (e, ...args) => {
+      const st = featureWindow(e, 'sessions');
+      const rows = getSnapshots(st);
+      return rows ? fn(st, rows, ...args) : {ok:false,code:'io'};
+    });
+  }
+  function writeSnapshots(st, result) {
+    if (!result.ok) return {ok:false,code:result.code};
+    return writeLocalList(fileForAccount(st, 'saved-sessions.json'), result.sessions)
+      ? {ok:true,id:result.session?.id,session:{id:result.session?.id,name:result.session?.name}}
+      : {ok:false,code:'io'};
+  }
+  handleSnapshot('dex:sessions-list', (_st,rows) => ({ok:true,sessions:sessionsApi().list(rows)}));
+  handleSnapshot('dex:sessions-detail', (_st,rows,id) => {
+    const session = sessionsApi().detail(rows,id);
+    return session ? {ok:true,session} : {ok:false,code:'not-found'};
+  });
+  handleSnapshot('dex:sessions-save', (st,rows,name) => {
+    const tabs = st.order.map(id => st.tabs.get(id));
+    const activeIndex = st.order.indexOf(st.active);
+    return writeSnapshots(st,sessionsApi().save(rows,{name,tabs,activeIndex}));
+  });
+  handleSnapshot('dex:sessions-rename', (st,rows,id,name) => writeSnapshots(st,sessionsApi().rename(rows,id,name)));
+  handleSnapshot('dex:sessions-remove', (st,rows,id) => writeSnapshots(st,sessionsApi().remove(rows,id)));
+  handleSnapshot('dex:sessions-restore', (st,rows,id) => {
+    const snapshot = sessionsApi().restore(rows,id);
+    if (!snapshot) return {ok:false,code:'not-found'};
+    try { return newWindow(null,st.accountId,snapshot) ? {ok:true} : {ok:false,code:'io'}; }
+    catch { return {ok:false,code:'io'}; }
+  });
+
+  let readingQueue;
+  function readingApi() {
+    if (!readingQueue) readingQueue = require('./reading-queue').createReadingQueue({
+      accountDir: id => profile.accountDir(id), write:writeJsonAtomic,
+    });
+    return readingQueue;
+  }
+  ipcMain.handle('dex:reading-save-active', (e) => {
+    const st = featureWindow(e, 'read-later', true);
+    if (e.sender !== st.win.webContents) throw new Error('denied');
+    const wc = st.tabs.get(st.active)?.view?.webContents;
+    if (!wc || wc.isDestroyed() || wc.isLoadingMainFrame()) return {ok:false,error:'Wait for a web page to finish opening first.'};
+    const result = readingApi().save(st.accountId,{url:wc.getURL(),title:wc.getTitle()});
+    return result.ok ? {ok:true,added:result.added} : result;
+  });
+  function handleReading(channel,fn) {
+    ipcMain.handle(channel,(e,...args) => {
+      const st = featureWindow(e,'read-later');
+      return fn(readingApi(),st,...args);
+    });
+  }
+  handleReading('dex:reading-list',(queue,st)=>queue.list(st.accountId));
+  handleReading('dex:reading-mark',(queue,st,id,finished)=>queue.mark(st.accountId,id,finished));
+  handleReading('dex:reading-remove',(queue,st,id)=>queue.remove(st.accountId,id));
+  handleReading('dex:reading-open',(queue,st,id)=>{
+    const source=queue.source(st.accountId,id);
+    if (!source.ok) return source;
+    return newTab(st.id,source.url,false) ? {ok:true} : {ok:false,error:'Could not open this saved page.'};
+  });
+
+  // Task references are a separate per-account store. They never extend
+  // the existing task schema, reorder tasks or become Dexi prompt context.
+  const taskReferenceModel = () => require('./task-references');
+  const taskReferenceFile = st => fileForAccount(st,'task-references.json');
+  function getTaskReferences(st) {
+    try {
+      const file=taskReferenceFile(st);
+      const stat=fs.lstatSync(file);
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return null;
+      const rows=readJson(file);
+      return rows && typeof rows === 'object' && !Array.isArray(rows) ? rows : null;
+    } catch(error) { return error?.code === 'ENOENT' ? {} : null; }
+  }
+  ipcMain.handle('dex:task-references-stage', (e) => {
+    const st=featureWindow(e,'task-references',true);
+    if (e.sender !== st.win.webContents) throw new Error('denied');
+    const tab=st.tabs.get(st.active);
+    const wc=tab?.view?.webContents;
+    const picked=wc && !wc.isDestroyed() && !wc.isLoadingMainFrame()
+      ? taskReferenceModel().normalizeTaskReferenceSource({url:wc.getURL(),title:wc.getTitle()})
+      : null;
+    if (!picked) return {ok:false,reason:'unavailable'};
+    const id=newTab(st.id,'dexerion://task-references',false);
+    if (!id) return {ok:false,reason:'unavailable'};
+    // Bind single staged page to this exact first-party tab. No source data
+    // goes in scheme URLs, browser history, or the account file until Attach.
+    st.taskReferenceStage={id,source:picked,until:Date.now()+10*60*1000};
+    return {ok:true};
+  });
+  function stagedTaskSource(st) {
+    const stage=st.taskReferenceStage;
+    if (!stage || stage.id !== st.active || stage.until < Date.now()) return null;
+    return stage.source;
+  }
+  function handleTaskReference(channel, fn) {
+    ipcMain.handle(channel,(e,...args)=>{
+      const st=featureWindow(e,'task-references');
+      const referenceRows=getTaskReferences(st);
+      if (referenceRows === null) return {ok:false,reason:'write-failed'};
+      const list=Array.isArray(accData(st.accountId).tasks) ? accData(st.accountId).tasks : [];
+      return fn(st,taskReferenceModel(),list,referenceRows,...args);
+    });
+  }
+  function taskReferenceState(st,model,taskRows,refs) {
+    return {ok:true,tasks:model.listTaskReferences(taskRows,refs),
+      source:stagedTaskSource(st),maxPerTask:model.MAX_TASK_REFERENCES};
+  }
+  handleTaskReference('dex:task-references-list',taskReferenceState);
+  function persistTaskReferences(st,model,taskRows,result) {
+    if (!result.ok) return {ok:false,reason:result.reason};
+    if (!writeLocalList(taskReferenceFile(st),result.referencesByTask)) return {ok:false,reason:'write-failed'};
+    return taskReferenceState(st,model,taskRows,result.referencesByTask);
+  }
+  handleTaskReference('dex:task-reference-attach',(st,model,taskRows,refs,id)=>{
+    const source=stagedTaskSource(st);
+    if (!source) return {ok:false,reason:'unavailable'};
+    return persistTaskReferences(st,model,taskRows,model.attachTaskReference(taskRows,refs,id,source));
+  });
+  handleTaskReference('dex:task-reference-remove',(st,model,taskRows,refs,taskId,refId)=>
+    persistTaskReferences(st,model,taskRows,model.removeTaskReference(taskRows,refs,taskId,refId)));
+  handleTaskReference('dex:task-reference-open',(st,model,taskRows,refs,taskId,refId)=>{
+    const ref=model.findTaskReference(taskRows,refs,taskId,refId);
+    if (!ref) return {ok:false,reason:'stale'};
+    return newTab(st.id,ref.url,false) ? {ok:true} : {ok:false,reason:'unavailable'};
+  });
+
+  function persistClosed(st, entries) {
+    if (!writeLocalList(fileForAccount(st,'closed-tabs.json'),entries)) return false;
+    accData(st.accountId).closedTabs = entries;
+    return true;
+  }
+  function handleClosed(channel, fn) {
+    ipcMain.handle(channel, (e,...args) => {
+      const st=featureWindow(e,'recently-closed');
+      const model=require('./recently-closed');
+      const {entries,changed}=model.normaliseClosedTabs(accData(st.accountId).closedTabs);
+      if (changed && !persistClosed(st,entries)) return {ok:false,reason:'write-failed'};
+      return fn(st,model,entries,...args);
+    });
+  }
+  handleClosed('dex:recently-closed-list', (_st,model,entries)=>model.recentWebTabs(entries));
+  function consumeClosed(st,model,entries,id,restore) {
+    const selected=model.removeClosedWebTab(entries,id);
+    if (!selected?.entry) return {ok:false,reason:'stale'};
+    if (restore) {
+      let opened=null;
+      try { opened=newTab(st.id,selected.entry.url,false); } catch {}
+      if (!opened) return {ok:false,reason:'open-failed'};
+    }
+    // Keep the record until an explicit restore actually opened a tab. On
+    // persistence failure it remains recoverable; do not close the new tab.
+    return persistClosed(st,selected.entries) ? {ok:true} : {ok:false,reason:'write-failed'};
+  }
+  handleClosed('dex:recently-closed-restore',(st,model,entries,id)=>consumeClosed(st,model,entries,id,true));
+  handleClosed('dex:recently-closed-remove',(st,model,entries,id)=>consumeClosed(st,model,entries,id,false));
+
   // Report viewer: the chat card (and the report page itself) open/close the
   // in-window overlay that sits on top of the current tab, beside the chat.
   ipcMain.handle('dex:report-overlay-open', (e, payload) => {

@@ -1,0 +1,222 @@
+'use strict';
+
+(() => {
+  const get = id => document.getElementById(id);
+  const $task = get('task');
+  const $list = get('references');
+  const $feedback = get('feedback');
+  const $attach = get('attach');
+  const $retry = get('retry');
+  const invoke = (...args) => window.dexerion.invoke(...args);
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const reasonText = {
+    duplicate: 'This page is already attached to the selected task.',
+    full: 'This task has reached its link limit. Remove a link before adding another.',
+    'account-full': 'This account has reached its link limit. Remove a link before adding another.',
+    unavailable: 'This page can’t be attached. Open an HTTP or HTTPS page and try again.',
+    stale: 'That task, page or link is no longer available. Choose a task or reopen the page and try again.',
+    'write-failed': 'The change couldn’t be saved. Your tasks and links weren’t changed.',
+  };
+  let rows = [];
+  let source = null;
+  let maxPerTask = 12;
+  let busy = false;
+  let requestId = 0;
+
+  get('source').querySelector('.reference-glyph').append(glyph());
+
+  function glyph() {
+    return get('link-symbol').content.cloneNode(true);
+  }
+
+  function showMessage(message) {
+    $feedback.textContent = message;
+  }
+
+  function selected() {
+    return rows.find(task => task.id === $task.value);
+  }
+
+  function setBlocked(button, blocked) {
+    if (blocked) button.setAttribute('aria-disabled', 'true');
+    else button.removeAttribute('aria-disabled');
+  }
+
+  function infoForURL(value) {
+    try {
+      const parsed = new URL(value);
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function render() {
+    const task = selected();
+    const list = task?.references || [];
+    const stagedURL = infoForURL(source?.url);
+    const duplicate = task && list.some(row => row.url === stagedURL?.href);
+    const full = task && list.length >= maxPerTask;
+    const hasOpen = rows.some(row => !row.done);
+
+    get('task-detail').textContent = task
+      ? [task.done ? 'Completed' : 'Open', Number.isFinite(task.dueMs) && Math.abs(task.dueMs) <= 8.64e15 && 'Due ' + (task.hasTime ? dateTime : date).format(task.dueMs)]
+        .filter(Boolean).join(' · ')
+      : hasOpen ? 'Open tasks appear in their current task-list order.' : 'There are no open tasks. Add a task in Tasks to attach a page.';
+    get('source').hidden = !stagedURL;
+    get('source-name').textContent = stagedURL ? source.title || stagedURL.hostname : '';
+    get('source-site').textContent = stagedURL ? stagedURL.host : '';
+    get('source-hint').textContent = !stagedURL
+      ? 'To attach a link, choose “Attach page to a task…” while viewing a website.'
+      : duplicate ? reasonText.duplicate : full ? reasonText.full
+        : task?.done ? 'Completed tasks keep existing links, but can’t receive new ones.'
+          : !task && hasOpen ? 'Choose the task you want to attach this page to.' : '';
+    setBlocked($attach, busy || !stagedURL || !task || task.done || Boolean(duplicate || full));
+
+    get('total').textContent = task ? list.length + (list.length === 1 ? ' link' : ' links') : '';
+    const fragment = document.createDocumentFragment();
+    for (const ref of list) {
+      const url = infoForURL(ref.url);
+      if (!url) continue;
+      const item = document.createElement('li');
+      item.className = 'reference-item';
+      const icon = document.createElement('span');
+      icon.className = 'reference-glyph';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.append(glyph());
+      const text = document.createElement('div');
+      text.className = 'ref-text';
+      const name = document.createElement('b');
+      name.className = 'ref-name';
+      name.dir = 'auto';
+      const label = ref.title || url.hostname;
+      name.textContent = label;
+      const site = document.createElement('span');
+      site.className = 'ref-site';
+      site.dir = 'ltr';
+      // Keep titles recognisable while showing the actual destination host.
+      // No anchor/href, favicon, preconnect or any automatic request.
+      site.textContent = url.host + (url.pathname === '/' ? '' : url.pathname);
+      text.append(name, site);
+      const actions = document.createElement('div');
+      actions.className = 'ref-actions';
+      for (const [action, verb] of [['open', 'Open'], ['remove', 'Remove']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn ghost';
+        button.textContent = verb;
+        button.dataset.action = action;
+        button.dataset.id = ref.id;
+        button.setAttribute('aria-label', verb + ' reference: ' + label);
+        if (action === 'remove') button.title = 'Remove this link only';
+        actions.append(button);
+      }
+      item.append(icon, text, actions);
+      fragment.append(item);
+    }
+    $list.replaceChildren(fragment);
+    get('empty').hidden = $list.childElementCount > 0;
+    get('empty').textContent = task ? 'No links saved for this task.' : 'Choose a task to see its links.';
+  }
+
+  function applySnapshot(snapshot, preferred, { initial = false } = {}) {
+    if (!snapshot || !Array.isArray(snapshot.tasks)) throw new Error('Unavailable');
+    rows = snapshot.tasks;
+    source = snapshot.source || null;
+    if (Number.isSafeInteger(snapshot.maxPerTask) && snapshot.maxPerTask > 0) maxPerTask = snapshot.maxPerTask;
+    $task.replaceChildren(new Option(rows.length ? 'Choose a task' : 'No tasks to show', ''));
+    for (const [done, label] of [[false, 'Open tasks'], [true, 'Completed tasks with links']]) {
+      const group = document.createElement('optgroup');
+      group.label = label;
+      for (const task of rows) {
+        if (Boolean(task.done) === done) group.append(new Option(task.title, task.id));
+      }
+      if (group.childElementCount) $task.append(group);
+    }
+    $task.value = preferred || (initial ? snapshot.initialTaskId : '') || '';
+    if ($task.selectedIndex < 0) $task.value = '';
+    $task.disabled = !rows.length;
+    render();
+  }
+
+  async function read(preferred, { initial = false, retry = false } = {}) {
+    const seq = ++requestId;
+    if (initial || retry) get('loading').hidden = false;
+    try {
+      const snapshot = await invoke('dex:task-references-list');
+      if (seq !== requestId) return false;
+      applySnapshot(snapshot, preferred, { initial });
+      get('load-error').hidden = true;
+      get('select-pane').hidden = get('saved-pane').hidden = false;
+      if (retry) ($task.disabled ? get('saved-heading') : $task).focus();
+      return true;
+    } catch {
+      if (seq === requestId && (initial || retry)) {
+        get('load-error').hidden = false;
+        if (retry) $retry.focus();
+      }
+      return false;
+    } finally {
+      if (seq === requestId) get('loading').hidden = true;
+    }
+  }
+
+  async function action(kind, refId = '') {
+    const task = selected();
+    if (busy || !task || (kind === 'attach' && $attach.hasAttribute('aria-disabled'))) return;
+    const before = task.references || [];
+    const oldIndex = before.findIndex(row => row.id === refId);
+    busy = true;
+    setBlocked($attach, true);
+    const command = 'dex:task-reference-' + kind;
+    try {
+      const result = await invoke(command, task.id, ...(refId ? [refId] : []));
+      if (!result?.ok) {
+        if (result?.reason === 'stale' || (kind === 'attach' && result?.reason === 'unavailable')) {
+          const selectedId = $task.value;
+          await read(selectedId);
+          if (document.activeElement === document.body) ($task.disabled ? get('saved-heading') : $task).focus();
+        }
+        showMessage(kind === 'open' && result?.reason === 'unavailable'
+          ? 'The saved page couldn’t open. Try again.' : reasonText[result?.reason] || 'The change couldn’t be made. Try again.');
+        return;
+      }
+      if (kind === 'open') return;
+      const preferred = $task.value;
+      const snapshot = Array.isArray(result.tasks)
+        ? (applySnapshot(result, preferred), true)
+        : await read(preferred);
+      showMessage(snapshot
+        ? kind === 'attach' ? 'Page attached.' : 'Reference removed. The task is unchanged.'
+        : 'The link was updated. Reload this page to refresh the list.');
+      // Removing an item should not dump native keyboard focus on the body.
+      // Do not steal focus if the person already moved to a different control.
+      if (snapshot && document.activeElement === document.body && preferred === task.id) {
+        const remove = [...$list.querySelectorAll('[data-action="remove"]')];
+        if (kind === 'remove' && remove.length) remove[Math.max(0, Math.min(oldIndex, remove.length - 1))].focus();
+        else if (!$task.disabled) $task.focus();
+        else get('saved-heading').focus();
+      }
+    } catch {
+      showMessage('The action couldn’t be completed. Try again.');
+    } finally {
+      busy = false;
+      const current = selected();
+      const links = current?.references || [];
+      setBlocked($attach, !source || !current || current.done || links.length >= maxPerTask ||
+        links.some(row => row.url === source.url));
+    }
+  }
+
+  get('saved-heading').tabIndex = -1;
+  $task.addEventListener('change', () => { showMessage(''); render(); });
+  $attach.addEventListener('click', () => action('attach'));
+  $retry.addEventListener('click', () => read('', { initial: true, retry: true }));
+  $list.addEventListener('click', event => {
+    const button = event.target.closest('button[data-action]');
+    if (button && $list.contains(button)) action(button.dataset.action, button.dataset.id);
+  });
+  read('', { initial: true });
+})();

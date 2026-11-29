@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read Later — Dexerion</title>
+<link rel="stylesheet" href="dexerion://assets/page-theme.css">
+<style>
+:root { --rq-scale: 1; }
+:root[data-text-size="medium"] { --rq-scale: 1.12; }
+:root[data-text-size="large"] { --rq-scale: 1.22; }
+.rq-page { max-width:824px; padding:clamp(24px,5vw,48px) clamp(16px,4vw,36px) 56px; }
+.rq-page .dx-head { margin-bottom:24px; }
+.rq-page .eyebrow { margin-bottom:6px; color:var(--pfg-2); }
+.rq-page h1 { font-size:calc(28px * var(--rq-scale)); }
+.rq-page .dx-head p, .rq-page .dx-search input {
+  font-size:calc(13.5px * var(--rq-scale));
+}
+.rq-page .dx-head p { color:var(--pfg-2); }
+.rq-page .dx-search { margin-bottom:0; }
+.rq-page .dx-search input::placeholder { color:var(--pfg-2); }
+.rq-page :is(button,input) { scroll-margin-block:8px; }
+.rq-page :is(button,input):focus-visible {
+  outline:2px solid var(--pfg); outline-offset:2px; box-shadow:none;
+}
+.rq-summary {
+  margin:10px 0 17px; min-height:1.5em;
+  color:var(--pfg-2); font-size:calc(12px * var(--rq-scale));
+  font-variant-numeric:tabular-nums;
+}
+.rq-group+.rq-group { margin-top:24px; }
+.rq-group h2 {
+  margin-bottom:6px; font-size:calc(13px * var(--rq-scale)); color:var(--pfg);
+}
+.rq-list { list-style:none; padding:0; margin:0; border-block-end:1px solid var(--pborder); }
+.rq-row {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 16px;
+  padding:4px 2px; border-block-start:1px solid var(--pborder);
+}
+.rq-source,.rq-action {
+  border:1px solid transparent; border-radius:var(--r-sm); cursor:pointer;
+  background:none; color:var(--pfg); font-size:calc(13px * var(--rq-scale));
+}
+.rq-source {
+  text-align:start; display:grid; grid-template-columns:minmax(0,1fr) auto;
+  gap:1px 8px; min-width:0; padding:7px 7px;
+}
+.rq-source :is(b,small) {
+  grid-column:1; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.rq-source b { font-weight:600; }
+.rq-source small { font-size:calc(11.5px * var(--rq-scale)); color:var(--pfg-2); }
+.rq-source svg { grid-column:2; grid-row:1 / 3; align-self:center; color:var(--pfg-2); }
+.rq-actions { display:flex; justify-content:end; flex-wrap:wrap; gap:2px 4px; }
+.rq-action {
+  min-height:32px; padding:4px 8px; color:var(--pfg-2); font-size:calc(12px * var(--rq-scale));
+}
+.rq-source:hover,.rq-action:hover { color:var(--pfg); background:var(--phover); }
+.rq-source:active,.rq-action:active { background:var(--pactive); }
+.rq-action[data-action="remove"]:hover { color:var(--err); }
+.rq-results[aria-busy="true"] [aria-disabled="true"] { cursor:progress; }
+.rq-state,.rq-error {
+  border-block-start:1px solid var(--pborder); padding:14px 2px 0;
+  color:var(--pfg-2); font-size:calc(13px * var(--rq-scale));
+}
+.rq-state h2 { font-size:calc(14px * var(--rq-scale)); color:var(--pfg); margin-bottom:4px; }
+.rq-error { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; margin-bottom:16px; }
+.rq-error p { overflow-wrap:anywhere; }
+.rq-error .btn { white-space:normal; }
+@media(max-width:540px) {
+  .rq-row { grid-template-columns:minmax(0,1fr); gap:0; padding-bottom:6px; }
+  .rq-actions { justify-content:start; }
+}
+@media(forced-colors:active) {
+  .rq-page :is(button,input):focus-visible { outline-color:Highlight; }
+  .rq-list,.rq-row,.rq-state,.rq-error { border-color:GrayText; }
+}
+</style>
+</head><body>
+<main class="dx-page rq-page">
+  <header class="dx-head">
+    <div class="eyebrow">Library</div>
+    <h1>Read Later</h1>
+    <p>Only links and titles stay on this device, in this profile.</p>
+  </header>
+  <div class="dx-search">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="queue-search" type="search" aria-label="Search saved pages" placeholder="Search by title or site" maxlength="240" autocomplete="off" spellcheck="false">
+  </div>
+  <p class="rq-summary" id="queue-status" role="status"></p>
+  <div id="queue-error" class="rq-error" hidden>
+    <p id="queue-error-message" role="alert"></p>
+    <button id="queue-retry" type="button" class="btn ghost">Try again</button>
+  </div>
+  <div class="rq-results" id="queue-results" aria-busy="true"></div>
+</main>
+<script src="dexerion://assets/page-theme.js"></script>
+<script>
+(() => {
+  'use strict';
+  const search = document.querySelector('#queue-search');
+  const status = document.querySelector('#queue-status');
+  const results = document.querySelector('#queue-results');
+  const errorBox = document.querySelector('#queue-error');
+  const errorMessage = document.querySelector('#queue-error-message');
+  const retry = document.querySelector('#queue-retry');
+  let items = null, signature = '', revision = 0, pending = false, refreshing = false;
+
+  function button(label, action, item) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.action = action;
+    b.dataset.id = item.id;
+    b.setAttribute('aria-label', label + ': ' + item.title + ' (' + item.site + ')');
+    if (pending) b.setAttribute('aria-disabled', 'true');
+    b.textContent = label;
+    return b;
+  }
+  function row(item) {
+    const li = document.createElement('li');
+    li.className = 'rq-row';
+    const source = button('Open in new tab', 'open', item);
+    source.className = 'rq-source';
+    source.title = item.url;
+    const title = document.createElement('b');
+    title.dir = 'auto';
+    title.textContent = item.title;
+    const site = document.createElement('small');
+    site.dir = 'ltr';
+    site.textContent = item.site;
+    source.replaceChildren(title, site);
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [name, value] of Object.entries({viewBox:'0 0 16 16', width:'14', height:'14', fill:'none', stroke:'currentColor', 'stroke-width':'1.4', 'aria-hidden':'true'})) svg.setAttribute(name, value);
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M4 12l8-8m-5 0h5v5');
+    svg.append(path);
+    source.append(svg);
+    const actions = document.createElement('div');
+    actions.className = 'rq-actions';
+    const mark = button(item.finished ? 'Mark unread' : 'Mark finished', 'mark', item);
+    const remove = button('Remove', 'remove', item);
+    mark.className = remove.className = 'rq-action';
+    actions.append(mark, remove);
+    li.append(source, actions);
+    return li;
+  }
+  function section(name, list) {
+    const group = document.createElement('section');
+    group.className = 'rq-group';
+    const title = document.createElement('h2');
+    title.textContent = name;
+    const ol = document.createElement('ol');
+    ol.className = 'rq-list';
+    ol.setAttribute('role', 'list');
+    for (const item of list) ol.append(row(item));
+    group.append(title, ol);
+    return group;
+  }
+  function state(title, message) {
+    const box = document.createElement('div');
+    box.className = 'rq-state';
+    const head = document.createElement('h2');
+    const body = document.createElement('p');
+    head.textContent = title;
+    body.textContent = message;
+    box.append(head, body);
+    return box;
+  }
+  function matching() {
+    const term = search.value.trim().normalize('NFC').toLocaleLowerCase();
+    return (items || []).filter(item => [item.title, item.site]
+      .some(text => text.normalize('NFC').toLocaleLowerCase().includes(term)));
+  }
+  function paint(announcement = '') {
+    if (!items) {
+      status.textContent = errorBox.hidden ? 'Loading saved pages…' : '';
+      results.replaceChildren();
+      return;
+    }
+    const filtered = matching();
+    const unread = filtered.filter(item => !item.finished);
+    const finished = filtered.filter(item => item.finished);
+    const counts = unread.length + ' unread · ' + finished.length + ' finished';
+    status.textContent = filtered.length ? (announcement ? announcement + ' ' : '') + counts : announcement;
+    if (!items.length) return results.replaceChildren(state('Nothing saved yet', 'Use “Save page to Read Later” in the browser menu while viewing a web page.'));
+    if (!filtered.length) return results.replaceChildren(state('No matching pages', 'Try another title or site, or clear the search.'));
+    const groups = [];
+    if (unread.length) groups.push(section('Unread', unread));
+    if (finished.length) groups.push(section('Finished', finished));
+    results.replaceChildren(...groups);
+  }
+  function clearError() {
+    errorBox.hidden = true;
+    errorMessage.textContent = '';
+  }
+  function showError(message, loadFailure = false) {
+    retry.textContent = loadFailure ? 'Try again' : 'Reload list';
+    errorBox.hidden = false;
+    errorMessage.textContent = message || 'Read Later could not complete this request.';
+  }
+  function focusedRow() {
+    return results.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
+  }
+  function restoreFocus(target) {
+    const candidates = Array.from(results.querySelectorAll('button[data-id]'));
+    const button = target && candidates.find(b => b.dataset.id === target.id && b.dataset.action === target.action);
+    (button || search).focus();
+  }
+  function replaceItems(next) {
+    const json = JSON.stringify(next);
+    if (signature === json) return false;
+    items = next;
+    signature = json;
+    return true;
+  }
+  async function invoke(topic, ...args) {
+    try {
+      const reply = await window.dexerion.invoke(topic, ...args);
+      if (reply?.ok) return reply;
+      return { error: typeof reply?.error === 'string' ? reply.error : undefined };
+    } catch {
+      return {};
+    }
+  }
+  async function reload(fromRetry = false) {
+    if (pending || refreshing) return;
+    const request = ++revision;
+    refreshing = true;
+    results.setAttribute('aria-busy', 'true');
+    const reply = await invoke('dex:reading-list');
+    if (request !== revision) return;
+    refreshing = false;
+    results.setAttribute('aria-busy', 'false');
+    if (!Array.isArray(reply.items)) {
+      showError(reply.error || 'Read Later could not load your saved pages.', true);
+      if (!items) paint();
+      return;
+    }
+    const target = focusedRow();
+    const focusRetry = fromRetry && retry === document.activeElement;
+    clearError();
+    if (replaceItems(reply.items)) {
+      paint();
+      if (target) restoreFocus(target);
+    }
+    if (focusRetry) search.focus();
+  }
+  search.addEventListener('input', () => paint());
+  retry.addEventListener('click', () => reload(true));
+  results.addEventListener('click', async e => {
+    const control = e.target.closest('button[data-id]');
+    if (!control || pending || !items) return;
+    const { action, id } = control.dataset;
+    const item = items.find(entry => entry.id === id);
+    if (!item) return;
+    pending = true;
+    refreshing = false;
+    ++revision; // A pending focus refresh must not replace a newer operation.
+    clearError();
+    results.setAttribute('aria-busy', 'true');
+    for (const b of results.querySelectorAll('button')) b.setAttribute('aria-disabled', 'true');
+    const order = Array.from(results.querySelectorAll('button[data-action="open"]'), b => b.dataset.id);
+    const index = order.indexOf(id);
+    let reply;
+    if (action === 'open') reply = await invoke('dex:reading-open', id);
+    else if (action === 'mark') reply = await invoke('dex:reading-mark', id, !item.finished);
+    else reply = await invoke('dex:reading-remove', id);
+    const target = focusedRow();
+    pending = false;
+    results.setAttribute('aria-busy', 'false');
+    for (const b of results.querySelectorAll('button')) b.removeAttribute('aria-disabled');
+    if (action === 'open') {
+      if (!reply.ok) showError(reply.error || 'This saved page could not be opened.');
+      return;
+    }
+    if (!Array.isArray(reply.items)) {
+      showError(reply.error || 'Read Later could not save this change.');
+      return;
+    }
+    replaceItems(reply.items);
+    paint(action === 'remove' ? 'Removed from Read Later.' : (item.finished ? 'Marked unread.' : 'Marked finished.'));
+    if (!target) return; // Do not steal focus from search or another surface.
+    const next = action === 'remove' && target.id === id ?
+      { id: order[index + 1] || order[index - 1], action: 'open' } : target;
+    restoreFocus(next);
+  });
+  window.addEventListener('focus', () => reload());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
+  paint();
+  reload();
+})();
+</script>
+</body></html>

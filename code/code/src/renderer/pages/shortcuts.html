@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyboard shortcuts · Dexerion</title>
+<link rel="stylesheet" href="dexerion://assets/page-theme.css">
+<style>
+.shortcuts-page{max-width:880px;padding-top:36px}
+.shortcuts-page .dx-head{margin-bottom:24px}
+.shortcuts-page .dx-head p{color:var(--pfg-2)}
+.sc-controls{display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:12px;align-items:end;border-bottom:1px solid var(--pborder);padding-bottom:16px;margin-bottom:16px}
+.sc-controls label{display:block;margin-bottom:6px;font-size:.94em;font-weight:600}
+.sc-controls .dx-search{margin:0}
+.sc-controls input,.sc-controls select{width:100%;height:36px;font-size:1em}
+.sc-controls input{padding-block:5px}
+.sc-controls input::placeholder{color:var(--pfg-2)}
+.sc-controls svg{color:var(--pfg-2)}
+.sc-controls select{padding:4px 30px 4px 8px;min-inline-size:12em}
+.sc-layout{display:grid;grid-template-columns:170px minmax(0,1fr);gap:24px}
+.sc-nav{border-right:1px solid var(--pborder);padding-right:12px}
+.sc-nav a,.sc-name{color:var(--pfg);text-decoration:none}
+.sc-nav a{display:block;padding:7px 8px;border-radius:var(--r-xs);color:var(--pfg-2)}
+.sc-nav a:hover,.sc-row button:hover{background:var(--phover);color:var(--pfg)}
+.sc-nav a[aria-current]{color:var(--pfg);box-shadow:inset 2px 0 var(--accent)}
+.sc-name:hover{text-decoration:underline;text-underline-offset:3px}
+.sc-results,.sc-feedback,.sc-note,.sc-unavailable,.sc-preview{font-size:.94em;color:var(--pfg-2)}
+.sc-results,.sc-feedback{margin-bottom:6px}
+.sc-preview{grid-column:1/-1}
+.sc-manual{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:12px}
+.sc-manual input{width:min(100%,200px)}
+.sc-results:empty,.sc-feedback:empty{margin:0}
+.sc-note{margin-top:4px}
+.sc-group{scroll-margin:12px}
+.sc-group + .sc-group{margin-top:24px}
+.sc-group h2{font-size:1.24em;margin-bottom:8px}
+.sc-group h2:focus-visible,.sc-name:focus-visible{outline-offset:3px}
+.sc-group ul{padding:0;margin:0;list-style:none}
+.sc-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(132px,auto) 52px;align-items:center;gap:8px;min-height:40px;padding:4px 0;border-top:1px solid var(--pborder);scroll-margin:8px}
+.sc-row:target .sc-name{text-decoration:underline;text-decoration-color:var(--dx-focus-ring);text-underline-offset:4px}
+.sc-chord{display:flex;align-items:center;gap:4px;user-select:text;min-width:0;white-space:nowrap}
+.sc-chord kbd{display:inline-grid;place-items:center;min-width:23px;min-height:23px;padding:0 5px;border:1px solid var(--pborder-2);border-radius:var(--r-xs);background:var(--pfield);color:var(--pfg);font:500 .9em var(--font-mono)}
+.sc-row button{appearance:none;border:0;border-radius:var(--r-xs);padding:4px;font:inherit;font-size:.94em;background:none;color:var(--pfg-2);min-height:30px;cursor:pointer}
+.sc-row button:active{background:var(--pactive)}
+.sc-empty{border-top:1px solid var(--pborder);padding:16px 0;color:var(--pfg-2)}
+.sc-empty b{display:block;color:var(--pfg)}
+.sc-sr{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+@media(max-width:610px){
+  .shortcuts-page{padding:20px 16px 48px}
+  .sc-layout{grid-template-columns:minmax(0,1fr);gap:16px}
+  .sc-nav{display:flex;flex-wrap:wrap;gap:4px;border-right:0;padding-right:0}
+  .sc-nav a{padding:6px 9px}
+  .sc-nav a[aria-current]{box-shadow:inset 0 -2px var(--accent)}
+}
+@media(max-width:390px){
+  .sc-controls{grid-template-columns:minmax(0,1fr)}
+  .sc-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 46px}
+  .sc-label{grid-column:1/-1}
+  .sc-chord,.sc-unavailable{grid-column:1/3}
+  .sc-row button{grid-column:3}
+}
+@media(forced-colors:active){
+  .sc-controls select{appearance:auto;background-image:none;padding-right:8px}
+  .sc-nav a[aria-current],.sc-row:target .sc-name{text-decoration:underline}
+  .sc-chord kbd{border-color:ButtonText}
+}
+</style>
+</head>
+<body>
+<main class="dx-page shortcuts-page">
+  <header class="dx-head">
+    <div class="eyebrow">Dexerion Reference</div>
+    <h1>Keyboard shortcuts</h1>
+    <p>Find the keys for a browser action, or browse by what you’re trying to do.</p>
+  </header>
+  <div class="sc-controls">
+    <div>
+      <label for="sc-query">Find a shortcut</label>
+      <div class="dx-search">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20 3.5 3.5"/></svg>
+        <input type="search" id="sc-query" placeholder="Try “reopen tab” or “Ctrl Shift T”" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div>
+      <label for="sc-platform">Show keys for</label>
+      <select id="sc-platform" aria-describedby="sc-platform-note">
+        <option value="desktop">Windows / Linux</option>
+        <option value="mac">macOS</option>
+      </select>
+      <span class="sc-sr" id="sc-platform-note">Changes this reference only. Does not change shortcut bindings.</span>
+    </div>
+    <p class="sc-preview" id="sc-preview" hidden>Previewing another platform. Your bindings have not changed.</p>
+  </div>
+  <div class="sc-layout">
+    <nav class="sc-nav" aria-label="Shortcut sections"></nav>
+    <div id="sc-content">
+      <p class="sc-results" id="sc-results" role="status" aria-atomic="true"></p>
+      <p class="sc-feedback" id="sc-feedback" role="status" aria-atomic="true"></p>
+      <label class="sc-manual" id="sc-manual" hidden>Copy this text manually <input type="text" id="sc-manual-text" readonly></label>
+      <div class="sc-empty" id="sc-empty" hidden><b>No matching shortcuts</b><p>Try an action name or the keys shown for the selected platform.</p></div>
+    </div>
+  </div>
+</main>
+<script src="dexerion://assets/page-theme.js"></script>
+<script>
+(()=>{
+  // Reference only: accelerators come from src/main/menu.js or the explicitly
+  // scoped shell aliases in src/renderer/shell.js. Nothing here dispatches one.
+  const groups=[
+    ['tabs','Tabs and windows',[
+      ['new-tab','New tab','Mod+T','open create'],
+      ['new-window','New window','Mod+N','open create'],
+      ['close-tab','Close tab','Mod+W','remove'],
+      ['reopen-tab','Reopen last closed tab','Mod+Shift+T','restore undo recover'],
+      ['find-tab','Find an open tab','Mod+Shift+K','tab finder search switch'],
+      ['next-tab','Next tab','Mod+Tab','cycle switch forward'],
+      ['prev-tab','Previous tab','Mod+Shift+Tab','cycle switch backwards'],
+      ['tab-number','Go to tab 1–8','Mod+1–8','switch jump first second third numbered'],
+      ['tab-last','Go to the last tab','Mod+9','switch jump rightmost'],
+      ['quit','Quit Dexerion','Alt+F4','exit close application',{desktopOnly:true}],
+    ]],
+    ['browsing','Browsing',[
+      ['focus-url','Focus the address bar','Mod+L','focus url omnibox address search location'],
+      ['find-command','Open Command Launcher','Mod+Shift+P','find search action commands palette'],
+      ['reload','Reload page','Mod+R','refresh'],
+      ['hard-reload','Reload without cache','Mod+Shift+R','refresh hard reload'],
+      ['bookmark','Bookmark this page','Mod+D','favorite favourite star save'],
+    ]],
+    ['assistant','Assistant',[
+      ['ai-panel','Open or close Dexerion AI','Mod+Shift+A','toggle sidebar assistant'],
+      ['ai-new-chat','Start a new AI chat','Mod+Shift+O','assistant conversation'],
+      ['ai-new-chat-chrome','Start a new AI chat (browser controls)','Mod+Shift+N','assistant conversation',{shell:true}],
+      ['ai-history','Open AI chat history','Mod+Shift+H','assistant previous conversation',{shell:true}],
+    ]],
+    ['tools','Page tools',[
+      ['snip','Screenshot or record','Mod+Shift+S','capture snip clip'],
+      ['inspector','Toggle Inspector','F12','developer tools devtools'],
+      ['inspect-element','Inspect element (toggles Inspector)','Mod+Shift+C','developer tools devtools inspector'],
+      ['shortcuts','Open this reference',null,'keyboard shortcut help',{unassigned:true}],
+    ]],
+  ];
+  const nav=document.querySelector('.sc-nav');
+  const content=document.getElementById('sc-content');
+  const q=document.getElementById('sc-query');
+  const platform=document.getElementById('sc-platform');
+  const results=document.getElementById('sc-results');
+  const empty=document.getElementById('sc-empty');
+  const feedback=document.getElementById('sc-feedback');
+  const manual=document.getElementById('sc-manual');
+  const manualText=document.getElementById('sc-manual-text');
+  const preview=document.getElementById('sc-preview');
+  const nodes=new Map();
+  const system=/mac/i.test(navigator.userAgentData?.platform||navigator.platform)?'mac':'desktop';
+  platform.value=system;
+
+  function el(tag,cls,text){
+    const node=document.createElement(tag);
+    if(cls)node.className=cls;
+    if(text)node.textContent=text;
+    return node;
+  }
+  function fragment(id){return location.href.split('#')[0]+'#'+id;}
+  const keysFor=chord=>chord?.split('+').map(key=>key==='Mod'?(platform.value==='mac'?'Command':'Ctrl'):key)||[];
+  const macGlyph={Command:'⌘',Shift:'⇧'};
+  for(const [id,label,commands] of groups){
+    const section=el('section','sc-group');
+    const heading=el('h2','',label);
+    const list=el('ul');
+    const jump=el('a','',label);
+    section.id=id;
+    section.tabIndex=-1;
+    heading.id='sc-heading-'+id;
+    heading.tabIndex=-1;
+    section.setAttribute('aria-labelledby',heading.id);
+    jump.href=fragment(id);
+    section.append(heading,list);
+    nav.append(jump);
+    content.append(section);
+    nodes.set(id,{focus:heading,section,jump});
+    for(const [key,title,chord,aliases,options={}] of commands){
+      const row=el('li','sc-row');
+      const label=el('div','sc-label');
+      const link=el('a','sc-name',title);
+      const display=el('span','sc-chord');
+      const accessible=el('span','sc-sr');
+      const unavailable=el('span','sc-unavailable');
+      const button=el('button','','Copy');
+      const keyset=el('span','sc-chord');
+      keyset.setAttribute('aria-hidden','true');
+      display.append(accessible,keyset);
+      link.href=fragment(key);
+      row.id=key;
+      row.tabIndex=-1;
+      button.type='button';
+      button.setAttribute('aria-label','Copy shortcut: '+title);
+      button.addEventListener('click',()=>copyChord(row,keysFor(chord)));
+      label.append(link);
+      if(options.shell)label.append(el('p','sc-note','When browser controls have focus.'));
+      row.append(label,display,unavailable,button);
+      list.append(row);
+      nodes.set(key,{focus:link,row,section,title,chord,aliases,options,display,keyset,accessible,unavailable,button});
+    }
+  }
+
+  let feedbackTimer;
+  let copyOrigin=null;
+  let copyRevision=0;
+  function say(message){
+    clearTimeout(feedbackTimer);
+    feedback.textContent=message;
+    if(message)feedbackTimer=setTimeout(()=>{feedback.textContent='';},5000);
+  }
+  function textChord(keys){
+    const last=keys.at(-1);
+    if(last==='1–8'){
+      const prefix=keys.slice(0,-1).join(' + ')+' + ';
+      return prefix+'1 through '+prefix+'8';
+    }
+    return keys.join(' + ');
+  }
+  async function copyChord(row,keys){
+    if(!keys.length||row.querySelector('button').hidden)return;
+    const text=textChord(keys);
+    const revision=++copyRevision;
+    copyOrigin=row.querySelector('button');
+    manual.hidden=true;
+    // Opaque first-party schemes can lack navigator.clipboard. Try the
+    // selection-based write under the same user click, without a new IPC.
+    if(navigator.clipboard?.writeText){
+      try{
+        await navigator.clipboard.writeText(text);
+        if(revision===copyRevision)say('Copied '+text+'.');
+        return;
+      }catch{}
+      if(revision!==copyRevision)return;
+    }
+    const work=el('textarea','sc-sr');
+    work.value=text;
+    work.readOnly=true;
+    work.tabIndex=-1;
+    document.body.append(work);
+    work.select();
+    let copied=false;
+    try{copied=document.execCommand('copy');}catch{}
+    if(document.activeElement===work)row.querySelector('button').focus({preventScroll:true});
+    work.remove();
+    if(copied){say('Copied '+text+'.');return;}
+    manualText.value=text;
+    manual.hidden=false;
+    manualText.select();
+    manual.scrollIntoView({block:'nearest',inline:'nearest'});
+    say('Automatic copy unavailable. Copy the selected text manually.');
+  }
+  function annotate(){
+    for(const node of nodes.values()){
+      if(!node.row)continue;
+      const keys=keysFor(node.chord);
+      const missing=node.options.desktopOnly&&platform.value==='mac';
+      node.display.hidden=!keys.length||missing;
+      node.button.hidden=node.display.hidden;
+      node.unavailable.hidden=!node.display.hidden;
+      node.unavailable.textContent=node.options.unassigned?'No shortcut assigned':missing?'Windows / Linux binding':'';
+      node.accessible.textContent=textChord(keys);
+      node.keyset.replaceChildren(...keys.map(key=>el('kbd','',platform.value==='mac'?(macGlyph[key]||key):key)));
+    }
+  }
+  const words=s=>s.toLowerCase().replaceAll('⌘',' command ').replaceAll('⇧',' shift ').match(/[\p{L}\p{N}]+/gu)||[];
+  const aliasesForKeys=keys=>keys.flatMap(key=>{
+    if(key==='Ctrl')return ['ctrl','control'];
+    if(key==='Command')return ['command','cmd'];
+    if(key==='Alt')return ['alt'];
+    if(key==='1–8')return ['1','2','3','4','5','6','7','8'];
+    return [key.toLowerCase()];
+  });
+  function filter(){
+    copyRevision++;
+    manual.hidden=true;
+    say('');
+    const terms=words(q.value);
+    const keySearch=terms.some(term=>/^(?:ctrl|control|command|cmd|shift|alt)$/.test(term))
+      && terms.every(term=>/^(?:ctrl|control|command|cmd|shift|alt|tab|[a-z0-9]|f[0-9]{1,2})$/.test(term));
+    let matchCount=0;
+    for(const node of nodes.values()){
+      if(!node.row)continue;
+      // On macOS, Alt+F4 still finds its entry, marked unavailable.
+      const keys=aliasesForKeys(keysFor(node.chord));
+      const labels=[...words(node.title+' '+node.aliases),...keys];
+      const matches=keySearch?terms.every(term=>keys.includes(term)):terms.every(term=>labels.some(word=>word.startsWith(term)));
+      node.row.hidden=!matches;
+      if(matches)matchCount++;
+    }
+    for(const node of nodes.values()){
+      if(!node.jump)continue;
+      node.section.hidden=!node.section.querySelector('.sc-row:not([hidden])');
+      node.jump.hidden=node.section.hidden;
+    }
+    nav.hidden=!matchCount;
+    results.textContent=q.value.trim()&&matchCount?matchCount+(matchCount===1?' matching shortcut':' matching shortcuts'):'';
+    empty.hidden=Boolean(matchCount);
+    if(!matchCount)results.textContent='No matching shortcuts';
+  }
+  function selectFragment(){
+    const id=location.hash.slice(1);
+    const target=nodes.get(id);
+    for(const node of nodes.values()){
+      if(!node.jump)continue;
+      if(target?.section===node.section)node.jump.setAttribute('aria-current','location');
+      else node.jump.removeAttribute('aria-current');
+    }
+    if(!target)return;
+    if(target.section.hidden||target.row?.hidden){q.value='';filter();}
+    target.focus.focus({preventScroll:true});
+    target.focus.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  function linkClick(event){
+    const link=event.target.closest('a');
+    if(!link||event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+    if(link.href===location.href){event.preventDefault();selectFragment();}
+  }
+  nav.addEventListener('click',linkClick);
+  content.addEventListener('click',linkClick);
+  window.addEventListener('hashchange',selectFragment);
+  q.addEventListener('input',filter);
+  q.addEventListener('keydown',event=>{
+    if(event.isComposing)return;
+    if(event.key==='ArrowDown'){
+      const target=content.querySelector('.sc-row:not([hidden]) a');
+      if(target){event.preventDefault();target.focus();}
+    }
+  });
+  document.querySelector('.shortcuts-page').addEventListener('keydown',event=>{
+    if(event.isComposing||event.key!=='Escape')return;
+    if(event.target===manualText){
+      event.preventDefault();event.stopPropagation();manual.hidden=true;say('');
+      copyOrigin?.focus();
+    }else if(q.value&&(event.target===q||content.contains(event.target))){
+      event.preventDefault();event.stopPropagation();q.value='';filter();q.focus();
+    }
+  });
+  function refreshPlatform(){
+    preview.hidden=platform.value===system;
+    q.placeholder=platform.value==='mac'?'Try “reopen tab” or “Command Shift T”':'Try “reopen tab” or “Ctrl Shift T”';
+    annotate();filter();
+  }
+  platform.addEventListener('change',refreshPlatform);
+  refreshPlatform();
+  if(location.hash)selectFragment();
+  // An opaque-origin tab can attach its initial fragment after the inline
+  // script, so honor it once the document has completed loading as well.
+  window.addEventListener('load',()=>requestAnimationFrame(()=>{
+    if(location.hash&&document.activeElement===document.body)selectFragment();
+  }),{once:true});
+})();
+</script>
+</body>
+</html>

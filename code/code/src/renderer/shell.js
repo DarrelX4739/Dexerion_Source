@@ -1178,7 +1178,7 @@ $('#loginbar-x').onclick = () => {
 };
 $('#scrim').onclick = () => closeMenu();
 
-document.querySelectorAll('#dmenu [data-m]').forEach(b => b.onclick = () => { const m = b.dataset.m; closeMenu(m === 'find-tab'); menuAction(m); });
+document.querySelectorAll('#dmenu [data-m]').forEach(b => b.onclick = () => { const m = b.dataset.m; closeMenu(m === 'find-tab' || m === 'find-command'); menuAction(m); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && menuOpen) { e.preventDefault(); closeMenu(true); }
 });
@@ -1197,6 +1197,7 @@ const tabFinder = $('#tab-finder');
 const finderInput = $('#tab-finder-query');
 const finderResults = $('#tab-finder-results');
 const finderStatus = $('#tab-finder-feedback');
+let finderMode = 'tabs';
 let finderRows = [], finderIndex = -1, finderReturn = null, finderFingerprint = '';
 function selectFinderRow(i, scroll = false) {
   if (finderIndex >= 0) finderResults.children[finderIndex]?.setAttribute('aria-selected', 'false');
@@ -1213,12 +1214,15 @@ function paintTabFinder(reset = false) {
   if (fingerprint === finderFingerprint && !reset) return;
   finderFingerprint = fingerprint;
   const keep = !reset && finderRows[finderIndex]?.id;
-  const { matches, count } = DexTabFinder.findTabs(S.tabs, S.groups || [], S.active, finderInput.value);
+  const asCommands = finderMode === 'commands';
+  const commands = asCommands && DexTabFinder.findCommands(finderInput.value);
+  const { matches, count } = asCommands ? { matches:commands, count:commands.length }
+    : DexTabFinder.findTabs(S.tabs, S.groups || [], S.active, finderInput.value);
   finderRows = matches;
   const results = document.createDocumentFragment();
   matches.forEach((tab, i) => {
     const el = document.createElement('div');
-    el.className = 'tab-finder-item';
+    el.className = 'tab-finder-item' + (asCommands && i > 0 && tab.group !== matches[i-1].group ? ' next-command-group' : '');
     el.id = 'tab-finder-match-' + i;
     el.dataset.index = String(i);
     el.setAttribute('role', 'option');
@@ -1226,6 +1230,12 @@ function paintTabFinder(reset = false) {
     const title = document.createElement('b'); title.textContent = tab.title; title.title = tab.title;
     const meta = document.createElement('small'); meta.textContent = [tab.host, tab.group].filter(Boolean).join(' · ');
     el.append(title, meta);
+    if (asCommands && tab.chord) {
+      const chord = document.createElement('kbd');
+      chord.className = 'tab-finder-current';
+      chord.textContent = (navigator.platform.startsWith('Mac') ? '⌘ ' : 'Ctrl ') + tab.chord.replace('Shift+', '⇧ ');
+      el.append(chord);
+    }
     if (tab.active) {
       const marker = document.createElement('span'); marker.className = 'tab-finder-current'; marker.textContent = 'Current tab'; el.append(marker);
     }
@@ -1235,19 +1245,31 @@ function paintTabFinder(reset = false) {
   finderIndex = -1;
   if (reset) finderResults.scrollTop = 0;
   selectFinderRow(count ? Math.max(0, matches.findIndex(t => t.id === keep)) : -1);
-  finderStatus.textContent = !count ? 'No matching tabs'
+  finderStatus.textContent = asCommands
+    ? (!count ? 'No matching commands' : count + (count === 1 ? ' command' : ' commands') + ' · ↑ ↓ to select · Enter to run')
+    : !count ? 'No matching tabs'
     : count > matches.length ? 'Showing ' + matches.length + ' of ' + count + ' tabs. Type to narrow results.'
       : count + (count === 1 ? ' tab' : ' tabs') + ' · ↑ ↓ to select · Enter to switch';
 }
-function openTabFinder() {
-  if (tabFinder.open) { closeTabFinder(); return; }
+function openTabFinder(mode = 'tabs') {
+  const switching = tabFinder.open && finderMode !== mode;
+  if (tabFinder.open && !switching) { closeTabFinder(); return; }
   if (!S || document.body.classList.contains('html-fs') || !$('#ais').hidden) return;
-  finderReturn = document.activeElement?.matches('button, input, textarea, [tabindex]') ? document.activeElement : $('#menu-btn');
+  finderMode = mode;
+  const commands = mode === 'commands';
+  $('#tab-finder-label').textContent = commands ? 'Command launcher' : 'Find an open tab';
+  $('#tab-finder-scope').textContent = commands ? 'Actions in Dexerion' : 'This window only';
+  finderInput.setAttribute('aria-label', commands ? 'Search commands' : 'Search open tabs');
+  finderInput.placeholder = commands ? 'Search browser actions' : 'Title, website or group';
+  $('#tab-finder-close').setAttribute('aria-label',commands ? 'Close command launcher' : 'Close tab finder');
+  finderResults.setAttribute('aria-label', commands ? 'Matching commands' : 'Matching open tabs');
+  if (!switching) finderReturn = document.activeElement?.matches('button, input, textarea, [tabindex]') ? document.activeElement : $('#menu-btn');
   finderInput.value = '';
   finderFingerprint = '';
-  tabFinder.showModal();
+  if (!switching) tabFinder.showModal();
+  else finderInput.focus({preventScroll:true});
   paintTabFinder(true);
-  window.dexerion.invoke('dex:menu-open').catch(() => {});
+  if (!switching) window.dexerion.invoke('dex:menu-open').catch(() => {});
 }
 function closeTabFinder({restore = true, resumePage = restore} = {}) {
   if (!tabFinder.open) return;
@@ -1259,9 +1281,16 @@ function closeTabFinder({restore = true, resumePage = restore} = {}) {
 }
 function pickTabFinder(i) {
   const picked = finderRows[i];
+  if (picked && finderMode === 'commands') {
+    if (picked.id === 'find-tab') { openTabFinder(); return; }
+    const samePage=['reload','bookmark','save-reading'].includes(picked.id);
+    closeTabFinder({resumePage:samePage});
+    menuAction(picked.id);
+    return;
+  }
   const tab = picked && S?.tabs.find(t => t.id === picked.id);
   if (!tab) return;
-  closeTabFinder({resumePage:false});
+  closeTabFinder({resumePage:tab.id === S.active});
   if (tab.groupId && collapsedGroups.delete(tab.groupId)) { lastTabKey = ''; render(S); }
   if (tab.id !== S.active) window.dexerion.invoke('dex:activate-tab', tab.id).catch(() => {});
 }
@@ -1299,6 +1328,7 @@ function menuAction(m) {
   closeMenu();
   if (!S) return;
   if (m === 'find-tab') return openTabFinder();
+  if (m === 'find-command') return openTabFinder('commands');
   if (tabFinder.open) closeTabFinder({restore:false});
   const act = S && S.tabs.find(t => t.id === S.active);
   const url = act && act.url;
@@ -1313,6 +1343,23 @@ function menuAction(m) {
   if (m === 'history') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://history');
   if (m === 'downloads') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://downloads');
   if (m === 'extensions') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://extensions');
+  if (['sessions','recently-closed','read-later','shortcuts','task-references'].includes(m)) {
+    const target='dexerion://' + m;
+    const opened=S.tabs.find(t=>t.url===target);
+    if (opened) window.dexerion.invoke('dex:activate-tab',opened.id).catch(()=>{});
+    else window.dexerion.invoke('dex:new-tab',target,false).catch(()=>{});
+  }
+  if (m === 'attach-task-reference') {
+    window.dexerion.invoke('dex:task-references-stage').then(result=>{
+      if (!result?.ok) showChromeFeedback('Open an eligible web page to attach it.');
+    }).catch(()=>showChromeFeedback('Could not open task references.'));
+  }
+  if (m === 'save-reading') {
+    window.dexerion.invoke('dex:reading-save-active').then(result=>{
+      showChromeFeedback(result?.ok ? (result.added ? 'Saved to Read Later' : 'Already in Read Later')
+        : (result?.error || 'Could not save this page'));
+    }).catch(()=>showChromeFeedback('Could not save this page'));
+  }
   if (m === 'settings') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://settings');
   if (m === 'about') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://settings#about');
   if (m === 'accounts') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://accounts');
@@ -1331,6 +1378,13 @@ function menuAction(m) {
     if (S.tabs[idx]) window.dexerion.invoke('dex:activate-tab', S.tabs[idx].id);
   }
 }
+let chromeFeedbackTimer;
+function showChromeFeedback(message) {
+  const notice=$('#chrome-feedback');
+  clearTimeout(chromeFeedbackTimer);
+  notice.textContent=message;
+  chromeFeedbackTimer=setTimeout(()=>{notice.textContent='';},3400);
+}
 function cycleTab(d) {
   const i = S.tabs.findIndex(t => t.id === S.active);
   const n = S.tabs[(i + d + S.tabs.length) % S.tabs.length];
@@ -1341,9 +1395,10 @@ function cycleTab(d) {
 // collapses double delivery (shell handler + app-menu accelerator).
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
-  if (!mod || !S) return;
+  if (!mod || !S || e.isComposing || e.key === 'Process') return;
   const k = e.key.toLowerCase();
-  if (k === 'k' && e.shiftKey && !e.altKey) { e.preventDefault(); menuAction('find-tab'); }
+  if (k === 'p' && e.shiftKey && !e.altKey) { e.preventDefault(); menuAction('find-command'); }
+  else if (k === 'k' && e.shiftKey && !e.altKey) { e.preventDefault(); menuAction('find-tab'); }
   else if (tabFinder.open && e.key === 'Tab') return;
   else if (k === 't' && !e.shiftKey) { e.preventDefault(); menuAction('new-tab'); }
   else if (k === 'w') { e.preventDefault(); menuAction('close-tab'); }

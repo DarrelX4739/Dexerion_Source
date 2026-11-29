@@ -2831,3 +2831,12 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   .tab-finder-item[aria-selected="true"] { outline:2px solid Highlight; outline-offset:-2px; box-shadow:none; }
   .tab-finder-field:focus-within { outline-color:Highlight; }
 }
+.tab-finder-item.next-command-group { border-block-start:1px solid var(--hair); }
+#chrome-feedback {
+  position:fixed; z-index:260; inset:7px 48px auto auto;
+  max-width:min(310px,75vw); min-height:28px; padding:5px 9px;
+  border:1px solid var(--hair2); border-radius:5px;
+  color:var(--fg); background:var(--bg2); font-size:11px;
+  line-height:16px; pointer-events:none;
+}
+#chrome-feedback:empty, body.html-fs #chrome-feedback { display:none; }

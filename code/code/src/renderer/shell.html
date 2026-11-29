@@ -431,6 +431,7 @@
 </div>
 <div id="store-banner" hidden><span>Chrome Web Store extension detected.</span><button id="store-install">Install in Dexerion</button><button id="store-dismiss" title="Dismiss"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="scrim" hidden></div>
+<output id="chrome-feedback" role="status"></output>
 <div id="inspector" hidden>
   <span class="ins-mark"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3"/><path d="m9.5 14.5 5-5M14 9.5h-3.2M14 9.5v3.2"/></svg></span>
   <span class="ins-title">Inspector</span>
@@ -447,8 +448,18 @@
     <div class="mlabel">Tabs &amp; windows</div>
     <button class="mitem" data-m="new-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="tx">New tab</span><kbd>Ctrl T</kbd></button>
     <button class="mitem" data-m="new-window"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="5" width="12" height="14" rx="2"/><path d="M9 3h10a2 2 0 0 1 2 2v10"/></svg></span><span class="tx">New window</span><kbd>Ctrl N</kbd></button>
+    <button class="mitem" data-m="find-command"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 5 6-5 6m9 0h5"/></svg></span><span class="tx">Command launcher…</span><kbd>Ctrl ⇧ P</kbd></button>
     <button class="mitem" data-m="find-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m16 16 4 4"/></svg></span><span class="tx">Find open tab…</span><kbd>Ctrl ⇧ K</kbd></button>
     <button class="mitem" data-m="reopen-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1.6 6"/><path d="M4 4v6h6"/></svg></span><span class="tx">Reopen closed tab</span><kbd>Ctrl ⇧ T</kbd></button>
+  </div>
+  <div class="mgroup">
+    <div class="mlabel">Pick up work</div>
+    <button class="mitem" data-m="sessions"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M4 10h16M8 3v4m8-4v4"/></svg></span><span class="tx">Saved sessions</span></button>
+    <button class="mitem" data-m="recently-closed"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 9a8 8 0 1 1-1 5M5 4v5h5m2-1v4l3 2"/></svg></span><span class="tx">Recently closed</span></button>
+    <button class="mitem" data-m="read-later"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h5a2 2 0 0 1 2 2v12a3 3 0 0 0-2-1H5zM19 5h-5a2 2 0 0 0-2 2v12a3 3 0 0 1 2-1h5z"/></svg></span><span class="tx">Read Later</span></button>
+    <button class="mitem" data-m="task-references"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m10 14 4-4m-7 5-1 1a3 3 0 0 0 4 4l3-3m4-8 1-1a3 3 0 0 0-4-4l-3 3"/></svg></span><span class="tx">Task references</span></button>
+    <button class="mitem" data-m="attach-task-reference"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M6 12h5m-5 5h5m5-5v7m-3.5-3.5h7"/></svg></span><span class="tx">Attach page to a task…</span></button>
+    <button class="mitem" data-m="save-reading"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 5h10v14l-5-3-5 3zM12 7v6M9 10h6"/></svg></span><span class="tx">Save page to Read Later</span></button>
   </div>
   <div class="mgroup">
     <div class="mlabel">Library</div>
@@ -457,12 +468,13 @@
     <button class="mitem" data-m="downloads"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10M8 10.5l4 4 4-4"/><path d="M5 19h14"/></svg></span><span class="tx">Downloads</span></button>
     <button class="mitem" data-m="extensions"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M10 4.5a2 2 0 1 1 4 0V6h2.5a2 2 0 1 1 0 4H16v3.5a2 2 0 1 1-4 0V13H9.5a2 2 0 1 1 0-4H10z"/></svg></span><span class="tx">Extensions</span></button>
     <button class="mitem" data-m="settings"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M21 12h-2.2M5.2 12H3M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6M18.4 18.4l-1.6-1.6M7.2 7.2 5.6 5.6"/></svg></span><span class="tx">Settings</span></button>
+    <button class="mitem" data-m="shortcuts"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h1m3 0h1m3 0h1m-8 4h8"/></svg></span><span class="tx">Keyboard shortcuts</span></button>
   </div>
   <div class="mfoot"><span class="mdot"></span><span id="menu-release">Dexerion</span><button type="button" data-m="about" class="about-link">About</button></div>
 </div>
 </div>
 <dialog id="tab-finder" aria-labelledby="tab-finder-label">
-  <header><div><h2 id="tab-finder-label">Find an open tab</h2><p>This window only</p></div><button id="tab-finder-close" type="button" aria-label="Close tab finder" title="Close (Esc)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+  <header><div><h2 id="tab-finder-label">Find an open tab</h2><p id="tab-finder-scope">This window only</p></div><button id="tab-finder-close" type="button" aria-label="Close tab finder" title="Close (Esc)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
   <label class="tab-finder-field">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m16 16 4 4"/></svg>
     <input id="tab-finder-query" autofocus role="combobox" aria-label="Search open tabs" aria-autocomplete="list" aria-expanded="true" aria-controls="tab-finder-results" placeholder="Title, website or group" maxlength="240" autocomplete="off" spellcheck="false">

@@ -1,0 +1,198 @@
+'use strict';
+
+// The shipped Sessions renderer with a real model behind a fixture-only
+// bridge. No real browser profile, window actions, downloads or network.
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {parseArgs} = require('node:util');
+const {chromium} = require('playwright');
+const model = require('../../code/src/main/saved-sessions');
+const root = path.resolve(__dirname,'../../code');
+const url = 'https://dex.test/src/renderer/pages/sessions.html';
+const args = parseArgs({options:{browser:{type:'string'}, output:{type:'string'}}}).values;
+const tab = (title,suffix) => ({title,url:'https://example.test/'+suffix});
+const demo = [
+  tab('Design review','design'), tab('Prototype notes','prototype'), tab('Release checklist','release'),
+  tab('Issue queue','issues'), tab('Documentation','guides'), tab('Accessibility checklist','a11y'),
+  tab('Shipping plan','shipping'), tab('Client handoff','handoff'),
+];
+const ts = Date.UTC(2030,0,2,12,0);
+const row = (p,name) => p.locator('.session-toggle').filter({hasText:name});
+const status = p => p.locator('#session-feedback');
+const active = p => p.evaluate(() => document.activeElement.id);
+const snap = (p,name) => args.output && p.screenshot({path:path.join(args.output,name+'.png'),animations:'disabled'});
+async function setup(b,opts){
+  const c = await b.newContext({
+    viewport:{width:opts.width,height:opts.height},deviceScaleFactor:opts.scale||1,
+    hasTouch:!!opts.touch,forcedColors:opts.forced?'active':'none',reducedMotion:'reduce',locale:'en-AU',timezoneId:'UTC'
+  });
+  const originals = [{id:102,tabs:structuredClone(demo)},{id:103,tabs:[tab('Other window','untouched')]}];
+  const store = {rows:[],windows:structuredClone(originals),calls:[],approved:false,nextError:null};
+  const blocked=[];
+  await c.route('**/*', async route => {
+    const dest = new URL(route.request().url());
+    if (dest.hostname !== 'dex.test') { blocked.push(dest.hostname); return route.abort(); }
+    const target = path.resolve(root,'.'+dest.pathname);
+    if (!target.startsWith(root+path.sep)) return route.abort();
+    let data = await fs.readFile(target).catch(()=>null);
+    if (!data) return route.fulfill({status:404,body:''});
+    const ext = path.extname(target);
+    if (ext === '.html' || ext === '.css') data = data.toString().replaceAll('dexerion://assets/','https://dex.test/assets/');
+    return route.fulfill({contentType:{'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'}[ext]||'application/octet-stream',body:data});
+  });
+  await c.exposeBinding('fixtureInvoke', async (_source,channel,...data) => {
+    store.calls.push({channel,data});
+    if (store.nextError === channel) { store.nextError=null; throw Error('fixture failure'); }
+    const [id,name] = data;
+    switch(channel){
+      case 'dex:get-state':return {ui:{theme:opts.theme,accent:'#1f6f6b',fontSize:opts.fontSize}};
+      case 'dex:sessions-list':return {ok:true,sessions:model.list(store.rows)};
+      case 'dex:sessions-detail':{
+        const session=model.detail(store.rows,id);
+        return session ? {ok:true,session} : {ok:false,code:'not-found'};
+      }
+      case 'dex:sessions-save':{
+        const r=model.save(store.rows,{name:id,tabs:store.windows[0].tabs,activeIndex:3},ts);
+        if(r.ok) store.rows=r.sessions;
+        return r.ok ? {ok:true,id:r.session.id} : r;
+      }
+      case 'dex:sessions-rename':{
+        const r=model.rename(store.rows,id,name,ts+1000);
+        if(r.ok) store.rows=r.sessions;
+        return r.ok ? {ok:true,session:{id:r.session.id,name:r.session.name}} : r;
+      }
+      case 'dex:confirm':return store.approved;
+      case 'dex:sessions-remove':{
+        const r=model.remove(store.rows,id);
+        if(r.ok) store.rows=r.sessions;
+        return r.ok ? {ok:true} : r;
+      }
+      case 'dex:sessions-restore':{
+        const requested = model.restore(store.rows,id);
+        if(!requested) return {ok:false,code:'not-found'};
+        store.windows.push({id:104,...requested});
+        return {ok:true};
+      }
+      default: return null;
+    }
+  });
+  await c.addInitScript(() => {window.dexerion={invoke:(...args)=>window.fixtureInvoke(...args),on(){}};});
+  const page=await c.newPage();
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  return {c,page,store,blocked,errors,originals};
+}
+async function validate(b,opts){
+  const {c,page:p,store,blocked,errors,originals} = await setup(b,opts);
+  const openSave=p.getByRole('button',{name:'Save this window',exact:true});
+  const saveForm=p.locator('#save-session');
+  const name=saveForm.getByRole('textbox',{name:'Session name'});
+  const error=p.getByRole('alert').first();
+  const calls=channel=>store.calls.filter(x=>x.channel===channel);
+  try {
+    store.nextError='dex:sessions-list';
+    await p.goto(url);
+    await p.getByRole('button',{name:'Retry',exact:true}).waitFor();
+    assert.equal(await p.getByText('No saved sessions yet').isVisible(),false);
+    await p.getByRole('button',{name:'Retry',exact:true}).click();
+    await p.getByText('No saved sessions yet').waitFor();
+    assert.equal(await saveForm.isVisible(),false);
+    assert.equal(calls('dex:sessions-save').length,0);
+    if (opts.touch) await openSave.tap(); else await openSave.press('Enter');
+    assert.equal(await active(p),'session-name');
+    await name.press('Escape');
+    assert.equal(await saveForm.isVisible(),false);
+    assert.equal(await active(p),'save-window');
+
+    // A user action and editable name are compulsory. The fixture returns the
+    // real model's no-web-tabs rejection, not an optimistic empty record.
+    const good=structuredClone(store.windows[0].tabs);
+    store.windows[0].tabs=[{title:'Internal',url:'dexerion://sessions'}];
+    await openSave.click();
+    await name.fill('Example window');
+    await name.press('Enter');
+    await error.waitFor();
+    assert.match(await error.innerText(),/no eligible websites/);
+    assert.equal(store.rows.length,0);
+    store.windows[0].tabs=[...good,{title:'Internal',url:'dexerion://sessions'}];
+    await name.press('Enter');
+    const item=row(p,'Example window');
+    await item.waitFor();
+    const id=store.rows[0].id;
+    assert.equal(store.rows[0].tabs.length,8);
+    store.windows[0].tabs=good;
+    assert.deepEqual(calls('dex:sessions-save').at(-1).data,['Example window']);
+    assert.equal(await item.locator('time').getAttribute('datetime'),'2030-01-02T12:00:00.000Z');
+    assert.equal(await item.locator('.session-count').textContent(),'8 tabs');
+    assert.equal(await item.getAttribute('aria-expanded'),'false');
+    assert.equal(await item.evaluate(el=>el===document.activeElement),true);
+    assert.equal(calls('dex:sessions-detail').length,0);
+
+    await item.press('Enter');
+    await p.getByRole('button',{name:'Open in new window',exact:true}).waitFor();
+    assert.equal(await item.getAttribute('aria-expanded'),'true');
+    assert.deepEqual(calls('dex:sessions-detail').at(-1).data,[id]);
+    assert.equal(await p.locator('.snapshot-tab').count(),8);
+    assert.equal(await p.locator('.snapshot-url').first().textContent(),'https://example.test/design');
+    assert.equal(await p.locator('.snapshot-url a').count(),0);
+    assert.deepEqual(store.windows,originals);
+    await snap(p,opts.name+'-inspect');
+
+    // Rename edits only shelf metadata and returns focus to the initiating
+    // control. Opening is explicit and the renderer submits no tab contents.
+    await p.getByRole('button',{name:'Rename',exact:true}).press('Enter');
+    const rename=p.getByRole('textbox',{name:'New session name'});
+    assert.equal(await rename.inputValue(),'Example window');
+    await rename.fill('Experiment');
+    await rename.press('Escape');
+    assert.equal(await rename.isVisible(),false);
+    assert.equal(calls('dex:sessions-rename').length,0);
+    await p.getByRole('button',{name:'Rename',exact:true}).click();
+    await rename.fill('Release work');
+    await snap(p,opts.name+'-rename');
+    await rename.press('Enter');
+    await row(p,'Release work').waitFor();
+    assert.equal(await status(p).innerText(),'Session renamed.');
+    assert.deepEqual(store.rows[0].tabs,demo);
+    assert.equal(store.rows[0].createdAt,ts);
+
+    const restore=p.getByRole('button',{name:'Open in new window',exact:true});
+    await restore.press('Enter');
+    await p.getByText('Session opened in a new window.').waitFor();
+    assert.deepEqual(calls('dex:sessions-restore').at(-1).data,[id]);
+    assert.deepEqual(store.windows.slice(0,2),originals);
+    assert.equal(store.windows[2].activeIndex,3);
+
+    const remove=p.getByRole('button',{name:'Remove',exact:true});
+    await remove.press('Enter');
+    await p.waitForFunction(()=>document.activeElement.textContent==='Remove');
+    assert.equal(calls('dex:sessions-remove').length,0);
+    assert.equal(store.rows.length,1);
+    assert.match(calls('dex:confirm').at(-1).data[0].message,/Release work.*stay as they are/);
+    store.approved=true;
+    await remove.press('Enter');
+    await p.getByText('Saved session removed.').waitFor();
+    assert.equal(await active(p),'save-window');
+    assert.equal(store.rows.length,0);
+    assert.equal(store.windows.length,3);
+    assert.deepEqual(store.windows.slice(0,2),originals);
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    assert.equal(await p.locator('html').getAttribute('data-theme'),opts.theme);
+    assert.deepEqual(blocked,[]);
+    assert.deepEqual(errors,[]);
+    console.log(opts.name+': V05 save/filter/count/inspect; V06 restore-request/active-index/rename/confirm-remove passed');
+  } finally { await c.close(); }
+}
+(async () => {
+  if(args.output)await fs.mkdir(args.output,{recursive:true});
+  const b = await chromium.launch({chromiumSandbox:true,...(args.browser?{executablePath:args.browser}:{})});
+  try {
+    for(const opts of [
+      {name:'desktop-dark',theme:'dark',width:1024,height:720},
+      {name:'desktop-light',theme:'light',width:900,height:620},
+      {name:'narrow-touch',theme:'dark',width:390,height:460,scale:1.25,touch:true,fontSize:'large'},
+      {name:'short-forced-colors',theme:'dark',width:360,height:300,forced:true,fontSize:'large'}
+    ])await validate(b,opts);
+  } finally { await b.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

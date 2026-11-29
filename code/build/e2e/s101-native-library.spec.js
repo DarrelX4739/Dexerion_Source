@@ -1,0 +1,134 @@
+'use strict';
+// Production BrowserWindow, production IPC and a disposable local page/profile.
+const fs = require('node:fs/promises');
+const http = require('node:http');
+const {once} = require('node:events');
+const {test,expect} = require('@playwright/test');
+const {launchDexerion} = require('./app');
+
+test('explicit Library recovery, session restore and task links stay inside their profile', async () => {
+  const hits = [];
+  const server=http.createServer((req,res)=>{
+    hits.push(req.url);
+    res.setHeader('content-type','text/html; charset=utf-8');
+    const title=req.url==='/coast'?'S1 Coast notes':'S1 Archive notes';
+    res.end('<!doctype html><title>'+title+'</title><main>'+title+'</main>');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const site='http://127.0.0.1:'+server.address().port;
+  let launched;
+  try {
+    launched=await launchDexerion({chromiumSandbox:true,attempts:1});
+    const {app,win}=launched;
+    const shell=(ch,...args)=>win.evaluate(({ch,args})=>window.dexerion.invoke(ch,...args),{ch,args});
+    const state=()=>shell('dex:get-state');
+    const page=(route,ch,...args)=>app.evaluate(async({webContents},{route,ch,args})=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL().startsWith('dexerion://'+route));
+      if (!wc) throw new Error('Missing first-party page '+route);
+      const expression='window.dexerion.invoke('+[ch,...args].map(v=>JSON.stringify(v)).join(',')+')';
+      return wc.executeJavaScript(expression);
+    },{route,ch,args});
+    const targetReady=url=>app.evaluate(({webContents},url)=>
+      webContents.getAllWebContents().some(w=>w.getURL()===url&&!w.isLoadingMainFrame()),url);
+    const open=async url=>{
+      const id=await shell('dex:new-tab',url,false);
+      await expect.poll(()=>targetReady(url)).toBe(true);
+      return id;
+    };
+    const coast=site+'/coast', archive=site+'/archive';
+    await win.waitForURL(u=>u.protocol==='file:'&&u.pathname.endsWith('/shell.html'));
+    await expect(win.locator('.tab.active')).toBeVisible();
+    const a=await open(coast), b=await open(archive);
+
+    const invalidReading=await app.evaluate(({webContents},url)=>{
+      const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
+      return wc.executeJavaScript(`window.dexerion.invoke('dex:reading-list').then(()=>false,()=>true)`);
+    },archive);
+    expect(invalidReading).toBe(true);
+
+    expect(await shell('dex:reading-save-active')).toEqual({ok:true,added:true});
+    expect(await shell('dex:reading-save-active')).toEqual({ok:true,added:false});
+    await open('dexerion://read-later');
+    const queue=await page('read-later','dex:reading-list');
+    expect(queue.ok).toBe(true);
+    expect(queue.items.map(x=>x.url)).toEqual([archive]);
+    expect((await page('read-later','dex:reading-mark',queue.items[0].id,true)).items[0].finished).toBe(true);
+
+    await open('dexerion://sessions');
+    const saved=await page('sessions','dex:sessions-save','Research window');
+    expect(saved.ok).toBe(true);
+    const detail=(await page('sessions','dex:sessions-detail',saved.id)).session;
+    expect(detail.tabs.map(t=>t.url)).toEqual([coast,archive]);
+    expect((await page('sessions','dex:sessions-rename',saved.id,'Reviewed window')).ok).toBe(true);
+    const nWins=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length);
+    const countsBefore=hits.filter(p=>p==='/archive').length;
+    const existingTabs=(await state()).tabs.length;
+    expect((await page('sessions','dex:sessions-restore',saved.id)).ok).toBe(true);
+    await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length)).toBe(nWins+1);
+    // A saved internal management page uses the first eligible link as active.
+    // Wait for the new window's initial independent state before checking lazy.
+    await expect.poll(()=>app.evaluate(async({BrowserWindow},url)=>{
+      const shells=BrowserWindow.getAllWindows().filter(w=>w.webContents.getURL().endsWith('/shell.html'));
+      const child=shells.find(w=>w.contentView.children.some(v=>v.webContents?.getURL()===url));
+      return child?.contentView.children.some(v=>v.getVisible()&&v.webContents?.getURL()===url)??false;
+    },coast)).toBe(true);
+    expect(hits.filter(p=>p==='/archive').length).toBe(countsBefore);
+    expect((await state()).tabs).toHaveLength(existingTabs);
+
+    await shell('dex:close-tab',a);
+    await shell('dex:close-tab',b);
+    await open('dexerion://recently-closed');
+    const recent=await page('recently-closed','dex:recently-closed-list');
+    const idx=recent.find(x=>x.url===coast);
+    expect(recent[0].url).toBe(archive);
+    expect((await page('recently-closed','dex:recently-closed-restore',idx.id)).ok).toBe(true);
+    await expect.poll(async()=>{ const value=await state(); return value.tabs.find(t=>t.id===value.active)?.url; }).toBe(coast);
+
+    const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+    const tasks=await shell('dex:tasks-add',{title:'Prepare coastal brief',priority:'high',date});
+    const task=tasks.find(x=>x.title==='Prepare coastal brief');
+    const tasksBefore=await shell('dex:tasks-list');
+    expect((await shell('dex:task-references-stage')).ok).toBe(true);
+    await expect.poll(()=>targetReady('dexerion://task-references')).toBe(true);
+    const refs=await page('task-references','dex:task-references-list');
+    expect(refs.source.url).toBe(coast);
+    const attached=await page('task-references','dex:task-reference-attach',task.id);
+    expect(attached.tasks.find(x=>x.id===task.id).references[0].url).toBe(coast);
+    expect((await page('task-references','dex:task-reference-attach',task.id)).reason).toBe('duplicate');
+    expect(await shell('dex:tasks-list')).toEqual(tasksBefore);
+    const entry=attached.tasks.find(x=>x.id===task.id).references[0];
+    const taskRefTab=(await state()).active;
+    expect((await page('task-references','dex:task-reference-open',task.id,entry.id)).ok).toBe(true);
+    await expect.poll(async()=>{ const value=await state(); return value.tabs.find(t=>t.id===value.active)?.url; }).toBe(coast);
+    await shell('dex:activate-tab',taskRefTab);
+    expect(await shell('dex:tasks-list')).toEqual(tasksBefore);
+
+    const other=await shell('dex:account-create',{name:'Independent fixture profile'});
+    await shell('dex:account-switch',other.id);
+    for (const [route,ch] of [['read-later','dex:reading-list'],['sessions','dex:sessions-list'],['recently-closed','dex:recently-closed-list'],['task-references','dex:task-references-list']]) {
+      const result=await app.evaluate(async({BrowserWindow,webContents},{route,ch,id})=>{
+        for (const candidate of BrowserWindow.getAllWindows()){
+          if (!candidate.webContents.getURL().endsWith('/shell.html')) continue;
+          const data=await candidate.webContents.executeJavaScript("window.dexerion.invoke('dex:get-state')");
+          if (data.account?.id!==id) continue;
+          const target='dexerion://'+route+'?isolated-test';
+          await candidate.webContents.executeJavaScript("window.dexerion.invoke('dex:new-tab',"+JSON.stringify(target)+",false)");
+          for(let i=0;i<80;i++){
+            const internal=webContents.getAllWebContents().find(w=>w.getURL()===target&&!w.isLoadingMainFrame());
+            if(internal)return internal.executeJavaScript('window.dexerion.invoke('+JSON.stringify(ch)+')');
+            await new Promise(r=>setTimeout(r,50));
+          }
+        }
+        return null;
+      },{route,ch,id:other.id});
+      expect(result).not.toBeNull();
+      expect(result.items||result.sessions||result.tasks||result).toEqual([]);
+    }
+    expect((await page('task-references','dex:task-reference-remove',task.id,entry.id)).ok).toBe(true);
+    expect(await shell('dex:tasks-list')).toEqual(tasksBefore);
+  } finally {
+    if(launched){try{await launched.app.close();}finally{await fs.rm(launched.profile,{recursive:true,force:true,maxRetries:5});}}
+    await new Promise(resolve=>server.close(resolve));
+  }
+});
