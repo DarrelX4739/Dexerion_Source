@@ -101,6 +101,8 @@ async function validate(b,opts){
     assert.equal(calls('dex:sessions-save').length,0);
     if (opts.touch) await openSave.tap(); else await openSave.press('Enter');
     assert.equal(await active(p),'session-name');
+    await name.dispatchEvent('keydown',{key:'Escape',isComposing:true,keyCode:229,bubbles:true});
+    assert.equal(await saveForm.isVisible(),true);
     await name.press('Escape');
     assert.equal(await saveForm.isVisible(),false);
     assert.equal(await active(p),'save-window');
@@ -136,8 +138,15 @@ async function validate(b,opts){
     assert.equal(await p.locator('.snapshot-tab').count(),8);
     assert.equal(await p.locator('.snapshot-url').first().textContent(),'https://example.test/design');
     assert.equal(await p.locator('.snapshot-url a').count(),0);
+    assert.equal(await p.getByText('Opens first',{exact:true}).count(),1);
+    assert.match(await p.locator('.snapshot-tab').nth(3).innerText(),/Issue queue.*Opens first/s);
+    assert.equal(await p.getByRole('button',{name:'Open in new window',exact:true}).getAttribute('aria-describedby'),'restore-info-'+id);
+    assert.equal(await p.getByText('The other tabs load when you choose them.').isVisible(),true);
     assert.deepEqual(store.windows,originals);
     await snap(p,opts.name+'-inspect');
+    const start=p.getByText('Opens first',{exact:true});
+    await start.scrollIntoViewIfNeeded();
+    await snap(p,opts.name+'-starting-tab');
 
     // Rename edits only shelf metadata and returns focus to the initiating
     // control. Opening is explicit and the renderer submits no tab contents.
@@ -177,11 +186,39 @@ async function validate(b,opts){
     assert.equal(store.rows.length,0);
     assert.equal(store.windows.length,3);
     assert.deepEqual(store.windows.slice(0,2),originals);
+
+    // A successful write and a failed read are not interchangeable. Retry
+    // must never duplicate the save or keep a deleted record interactive.
+    const nSaves=calls('dex:sessions-save').length;
+    const nRemoves=calls('dex:sessions-remove').length;
+    const retry=p.locator('#retry-list');
+    await openSave.click();
+    await name.fill('Saved despite list error');
+    store.nextError='dex:sessions-list';
+    await name.press('Enter');
+    await p.getByText('Session saved. Retry to refresh the list.',{exact:true}).waitFor();
+    assert.equal(await active(p),'retry-list');
+    await retry.press('Enter');
+    const recovered=row(p,'Saved despite list error');
+    await recovered.waitFor();
+    assert.equal(await recovered.evaluate(el=>el===document.activeElement),true);
+    assert.equal(calls('dex:sessions-save').length,nSaves+1);
+    await recovered.press('Enter');
+    await p.getByRole('button',{name:'Remove',exact:true}).waitFor();
+    store.nextError='dex:sessions-list';
+    await p.getByRole('button',{name:'Remove',exact:true}).press('Enter');
+    await p.getByText('Saved session removed. Retry to refresh the list.',{exact:true}).waitFor();
+    assert.equal(await recovered.count(),0);
+    assert.equal(await active(p),'retry-list');
+    await retry.press('Enter');
+    await p.getByText('No saved sessions yet').waitFor();
+    assert.equal(await active(p),'save-window');
+    assert.equal(calls('dex:sessions-remove').length,nRemoves+1);
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     assert.equal(await p.locator('html').getAttribute('data-theme'),opts.theme);
     assert.deepEqual(blocked,[]);
     assert.deepEqual(errors,[]);
-    console.log(opts.name+': V05 save/filter/count/inspect; V06 restore-request/active-index/rename/confirm-remove passed');
+    console.log(opts.name+': V05 save/filter/count/inspect; V06 restore/start reasoning, name/removal and post-write read failures passed');
   } finally { await c.close(); }
 }
 (async () => {

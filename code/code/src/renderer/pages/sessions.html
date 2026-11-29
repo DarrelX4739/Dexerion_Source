@@ -39,10 +39,13 @@
 .session-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 .rename-panel { margin-top: 10px; }
 .snapshot-tabs { max-block-size: 13rem; overflow: auto; padding: 0; list-style: none; margin: 0; }
+.session-detail .snapshot-context { margin: 8px 0 0; padding-block-start: 8px; border-top: 1px solid var(--pborder); }
 .snapshot-tabs:focus-visible { outline-offset: -2px; }
 .snapshot-tab { display: grid; grid-template-columns: 25px minmax(0, 1fr); gap: 9px; align-items: baseline; padding: 6px 2px; border-top: 1px solid var(--pborder); min-width: 0; }
 .snapshot-number { color: var(--pfg-2); font-family: var(--font-mono); font-size: 11px; }
 .snapshot-title { font-weight: 550; overflow-wrap: anywhere; }
+.snapshot-start { display: inline-block; margin-inline-start: 9px; color: var(--pfg-2); font-size: 11px; white-space: nowrap; }
+.snapshot-start::before { content: ''; display: inline-block; inline-size: 5px; block-size: 5px; margin-inline-end: 5px; border: 1px solid currentColor; border-radius: 50%; vertical-align: 2px; }
 .snapshot-url { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--pfg-2); overflow-wrap: anywhere; }
 .sessions .dx-empty { padding: 24px 0; text-align: start; }
 @media (max-width: 500px) {
@@ -153,6 +156,7 @@ function dateElement(timestamp) {
   }
   return el;
 }
+const composing = event => event.isComposing || event.keyCode === 229;
 function saveMode(value, returnFocus = false) {
   openSave.setAttribute('aria-expanded', String(value));
   saveForm.hidden = !value;
@@ -166,7 +170,7 @@ byId('cancel-save').addEventListener('click', () => {
   if (!state.busy) saveMode(false, true);
 });
 saveForm.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !state.busy) { event.preventDefault(); event.stopPropagation(); saveMode(false, true); }
+  if (event.key === 'Escape' && !composing(event) && !state.busy) { event.preventDefault(); event.stopPropagation(); saveMode(false, true); }
 });
 
 function mutationError(result, fallback) {
@@ -200,10 +204,10 @@ saveForm.addEventListener('submit', async event => {
   if (!result) { if (!state.busy) saveName.focus(); return; }
   saveName.value = '';
   saveMode(false);
-  await refresh();
+  const refreshed = await refresh();
   const row = state.rows.get(result.id || result.session?.id);
-  (row?.toggle || openSave).focus();
-  feedback.textContent = 'Session saved.';
+  (row?.toggle || (refreshed ? openSave : retryButton)).focus();
+  feedback.textContent = refreshed ? 'Session saved.' : 'Session saved. Retry to refresh the list.';
 });
 
 function setDetail(row, open) {
@@ -251,7 +255,7 @@ function listEntry(model) {
     else inspect(item);
   });
   row.addEventListener('keydown',event => {
-    if (event.key !== 'Escape' || state.openId !== model.id || state.busy) return;
+    if (event.key !== 'Escape' || composing(event) || state.openId !== model.id || state.busy) return;
     event.preventDefault();
     event.stopPropagation();
     closeDetail(true);
@@ -260,25 +264,32 @@ function listEntry(model) {
   return row;
 }
 
+function syncListSummary() {
+  const count=list.children.length;
+  list.hidden = !count;
+  byId('session-empty').hidden = count !== 0;
+  byId('session-total').textContent = count ? String(count) : '';
+}
+
 async function refresh() {
   const request = ++state.listRequest;
   list.setAttribute('aria-busy','true');
   clearError();
   try {
     const response = await bridge.invoke('dex:sessions-list');
-    if (request !== state.listRequest) return;
+    if (request !== state.listRequest) return false;
     if (!response?.ok || !Array.isArray(response.sessions)) {
       errorMessage(response,'Saved sessions could not be loaded.',true);
-      return;
+      return false;
     }
     closeDetail();
     state.rows.clear();
     list.replaceChildren(...response.sessions.map(listEntry));
-    list.hidden = !response.sessions.length;
-    byId('session-empty').hidden = response.sessions.length !== 0;
-    byId('session-total').textContent = response.sessions.length ? String(response.sessions.length) : '';
+    syncListSummary();
+    return true;
   } catch {
     if (request === state.listRequest) errorMessage(null,'Saved sessions could not be loaded.',true);
+    return false;
   } finally {
     if (request === state.listRequest) list.removeAttribute('aria-busy');
   }
@@ -322,7 +333,9 @@ function renderDetail(item, snapshot) {
     const title = elem('bdi','snapshot-title',tab.title);
     const url = elem('span','snapshot-url',tab.url);
     url.dir = 'ltr';
-    description.append(title,url);
+    description.append(title);
+    if (index === snapshot.activeIndex) description.append(elem('span','snapshot-start','Opens first'));
+    description.append(url);
     row.append(number,description);
     tabs.appendChild(row);
   }
@@ -348,7 +361,10 @@ function renderDetail(item, snapshot) {
   commit.type = 'submit';
   const cancel = button('Cancel');
   renameForm.append(label,commit,cancel);
-  item.detail.replaceChildren(tabs,actions,renameForm);
+  const restoreHint = elem('p','hint snapshot-context','The other tabs load when you choose them.');
+  restoreHint.id = 'restore-info-' + item.model.id;
+  restore.setAttribute('aria-describedby',restoreHint.id);
+  item.detail.replaceChildren(tabs,restoreHint,actions,renameForm);
 
   function editName(show) {
     rename.setAttribute('aria-expanded',String(show));
@@ -362,7 +378,7 @@ function renderDetail(item, snapshot) {
   rename.addEventListener('click', () => { if (!state.busy) editName(renameForm.hidden); });
   cancel.addEventListener('click', () => { if (!state.busy) editName(false); });
   renameForm.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !state.busy) { event.preventDefault(); event.stopPropagation(); editName(false); }
+    if (event.key === 'Escape' && !composing(event) && !state.busy) { event.preventDefault(); event.stopPropagation(); editName(false); }
   });
   renameForm.addEventListener('submit', async event => {
     event.preventDefault();
@@ -401,13 +417,23 @@ function renderDetail(item, snapshot) {
     const result = await runMutation(() => bridge.invoke('dex:sessions-remove', item.model.id),
       'Could not remove this session.', [restore,rename,remove]);
     if (!result) { if (!state.busy) remove.focus(); return; }
-    await refresh();
-    (state.rows.get(nextId)?.toggle || openSave).focus();
-    feedback.textContent = 'Saved session removed.';
+    // The confirmed write is authoritative even if a subsequent list read
+    // fails. Do not retain actions for the session that no longer exists.
+    closeDetail();
+    state.rows.delete(item.model.id);
+    item.row.remove();
+    syncListSummary();
+    const refreshed = await refresh();
+    (state.rows.get(nextId)?.toggle || (refreshed ? openSave : retryButton)).focus();
+    feedback.textContent = refreshed ? 'Saved session removed.' : 'Saved session removed. Retry to refresh the list.';
   });
 }
 
-retryButton.addEventListener('click', refresh);
+retryButton.addEventListener('click', async () => {
+  if (await refresh() && document.activeElement === document.body) {
+    (list.querySelector('.session-toggle') || openSave).focus();
+  }
+});
 refresh();
 </script>
 </body>
