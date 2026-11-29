@@ -2,7 +2,7 @@ name: Dexerion T performance regression checks
 on:
   push:
     branches: [dev-T]
-    paths: ['code/**', '.github/workflows/dexerion-t-performance.yml']
+    paths: ['.gitattributes', 'code/**', '.github/workflows/dexerion-t-performance.yml']
 permissions:
   contents: read
 jobs:
