@@ -74,6 +74,7 @@ const { BUDGETS, activeProfile } = require('./debloat-budgets');
 const tasks = require('./tasks');
 const { attachSyncBridge } = require('./ext-sync-bridge');
 const adaptivePower = require('./adaptive-power');
+const textSize = require('./text-size');
 
 const CHROME_TOP = 104; // tabstrip(38) + toolbar(46) + bookmarkbar(20 when shown)
 const CHROME_TOP_NO_BOOKMARKS = 84;
@@ -2823,6 +2824,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     wc.on('did-navigate-in-page', (e, url) => {
       installCredentialHelper(winId, tabId, wc, url || wc.getURL());
     });
+    textSize.bindTabDocuments(wc, () => S.settings.fontSize);
     // Accent selection: re-apply per document (the sheet lives with the loaded
     // page) and per subframe, which insertCSS cannot reach.
     wc.on('dom-ready', () => applySelectionAccent(wc));
@@ -3259,7 +3261,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       win.once('blur', () => { if (!opts.stickyFocus) done(null); });
       win.webContents.once('did-finish-load', () => {
         win.webContents.send('dex:ctx-data', {
-          id, items, variant: 'sheet',
+          id, items, variant: 'sheet', fontSize: S.settings.fontSize,
           theme: S.settings.theme || 'light',
           accent: S.settings.accent || '#35c4ff',
         });
@@ -3356,6 +3358,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       bookmarks: A.bookmarks,
       bookmarksBar: S.settings.showBookmarksBar,
       ui: {
+        fontSize: S.settings.fontSize,
         theme: S.settings.theme || 'light',
         accent: S.settings.accent || '#35c4ff',
         verticalTabs: true,
@@ -3396,7 +3399,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     for (const st of windows.values()) {
       for (const t of st.tabs.values()) {
         if (!t || !t.view) continue;
-        try { t.view.webContents.send('dex:ui-theme', { theme, accent }); } catch {}
+        try { t.view.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
+      }
+      for (const views of [reportOverlayState, siteOverlayState, snipState]) {
+        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
       }
     }
   }
@@ -3878,7 +3884,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   }
   function sugPacket(id, items) {
     return {
-      id, items, variant: 'sheet', sel: 0,
+      id, items, variant: 'sheet', sel: 0, fontSize: S.settings.fontSize,
       theme: S.settings.theme || 'light',
       accent: S.settings.accent || '#35c4ff',
     };
@@ -5279,6 +5285,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
   });
   ipcMain.handle('dex:settings-save', (e, patch) => {
     needChrome(e);
+    const previousSize = textSize.normalizeSize(S.settings.fontSize);
+    if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
+    if (patch.fontSize !== undefined) S.settings.fontSize = patch.fontSize;
     const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'theme', 'accent', 'aiModel', 'uiDensity'];
     for (const k of allowed) if (patch[k] !== undefined) S.settings[k] = patch[k];
     // Search With Dexerion AI: bounds live in ai-search.js so every read path
@@ -5301,9 +5310,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
     // disk failure, which would leave the page claiming a change that is not
     // on disk. saveNow() writes it synchronously and reports the failure.
     if (!profile.saveNow()) {
+      S.settings.fontSize = previousSize;
       throw new Error('Could not save your settings: ' + (profile.lastError || 'the profile could not be written'));
     }
     syncTheme();
+    if (previousSize !== S.settings.fontSize) void textSize.applyToTabs(windows, S.settings.fontSize);
     applySelectionAccentAll();
     for (const id of windows.keys()) { layout(id); pushState(id); }
     broadcastUiTheme();
@@ -9516,6 +9527,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai }) 
       if (!shot) console.log('[snip] no frozen frame; overlay falls back to live capture');
       try {
         view.webContents.send('dex:snip-init', {
+          fontSize: S.settings.fontSize,
           theme: S.settings.theme || 'light', accent: S.settings.accent || '#35c4ff',
           attach: Boolean(opts && opts.attach),
           shot,

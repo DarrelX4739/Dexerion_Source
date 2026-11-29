@@ -5,6 +5,7 @@ const secretStorage = require('./secret-storage');
 const fs = require('fs');
 const path = require('path');
 const adaptivePower = require('./adaptive-power');
+const { normalizeSize } = require('./text-size');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -53,6 +54,7 @@ const DEFAULT_SETTINGS = {
   clearOnExit: [],
   theme: 'dark', // dark | light (dark is the default)
   accent: '#35c4ff',
+  fontSize: 'small',
   // V51+ interface density: compact | comfortable | spacious.
   uiDensity: 'comfortable',
   verticalTabs: true, // Dexerion is vertical-tabs only (migrated on launch)
@@ -278,6 +280,7 @@ class ProfileStore {
           const raw = readJson(p);
           if (key === 'settings') {
             this.data.settings = { ...DEFAULT_SETTINGS, ...raw };
+            this.data.settings.fontSize = normalizeSize(this.data.settings.fontSize);
             // One-time migration of the old off/balanced/full GPU picker:
             // 'off' keeps its meaning (legal choice again), balanced/full map
             // to Adaptive. The write is deferred to the end of load() (after

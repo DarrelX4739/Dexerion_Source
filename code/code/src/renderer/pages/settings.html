@@ -64,6 +64,14 @@
 .themeopt.sel .tick{background:var(--accent);border-color:transparent;
   box-shadow:inset 0 0 0 3px var(--pcard)}
 
+.type-choice{display:inline-flex;min-width:0;margin:0;padding:2px;border:1px solid var(--pborder-2);border-radius:6px;background:var(--pfield)}
+.type-choice label{position:relative;cursor:pointer}
+.type-choice input{position:absolute;opacity:0;width:1px;height:1px}
+.type-choice span{display:grid;place-items:center;min-height:30px;padding:3px 11px;border-radius:3px;font-size:13px;color:var(--pfg-2);line-height:1.4}
+.type-choice label:hover span{background:var(--phover);color:var(--pfg)}
+.type-choice input:checked + span{color:var(--pfg);font-weight:650;background:var(--pbtn);box-shadow:inset 0 -2px var(--accent)}
+.type-choice input:focus-visible + span{outline:2px solid var(--pfg);outline-offset:-2px}
+@media(forced-colors:active){.type-choice input:checked + span{outline:2px solid Highlight;outline-offset:-2px}.type-choice input:focus-visible + span{outline-style:dashed}}
 /* provider status block inside the AI card */
 .statusdot{width:7px;height:7px;border-radius:50%;background:var(--pfaint);flex:none;display:inline-block}
 .statusdot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
@@ -112,6 +120,12 @@
       <button class="themeopt" data-theme-opt="dark"><div class="mock"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Dark <span class="tick"></span></span></button>
       <button class="themeopt" data-theme-opt="light"><div class="mock light"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Light <span class="tick"></span></span></button>
     </div>
+    <div class="dx-row"><div class="tx"><b id="font-size-label">Font size</b><small id="font-size-desc">Changes Dexerion and supported website reading text. Fixed site text, embedded pages and page zoom stay unchanged.</small></div>
+      <div class="ctl"><fieldset class="type-choice" aria-labelledby="font-size-label" aria-describedby="font-size-desc">
+        <label><input type="radio" name="font-size" value="small" checked><span>Small</span></label>
+        <label><input type="radio" name="font-size" value="medium"><span>Medium</span></label>
+        <label><input type="radio" name="font-size" value="large"><span>Large</span></label>
+      </fieldset></div></div>
     <div class="dx-row"><div class="tx"><b>Accent colour</b><small>Tints the active tab rail, focus rings and primary buttons</small></div>
       <div class="ctl"><div class="dx-swatches" id="swatches"></div></div></div>
     <div class="dx-row"><div class="tx"><b>Bookmarks bar</b><small>Show pinned bookmarks under the toolbar</small></div>
@@ -276,6 +290,20 @@ function buildSkins(){
   document.getElementById('welcome').checked=s.welcomeDaily!==false;
   theme=s.theme||'light';accent=s.accent||PRESETS[0];
   skin=s.skin||'dexerion';
+  const sizeControls = [...document.querySelectorAll('input[name="font-size"]')];
+  function readSize(value) {
+    for (const radio of sizeControls) radio.checked = radio.value === (value || 'small');
+  }
+  readSize(s.fontSize);
+  window.dexerion.on('dex:ui-theme', p => { if (p?.fontSize) readSize(p.fontSize); });
+  for (const radio of sizeControls) radio.onchange = async () => {
+    if (!radio.checked) return;
+    try { await window.dexerion.invoke('dex:settings-save', {fontSize:radio.value}); toast(); }
+    catch (e) {
+      readSize(document.documentElement.dataset.textSize);
+      toast(e?.message || 'Could not save font size', true);
+    }
+  };
   const box=document.getElementById('swatches');
   PRESETS.forEach(c=>{const b=document.createElement('button');b.className='dx-swatch';b.dataset.c=c;b.style.background=c;b.title=c===SC_TEAL?'SC Teal (#1F6F6B)':c;
     b.onclick=async()=>{accent=c;paintAccent();await save();};box.appendChild(b);});

@@ -10,6 +10,8 @@
    and pages at runtime; --dx-accent is only the fallback.
    ========================================================================= */
 
+@import url("text-size.css");
+
 /* ---------- type: vendored, no network ----------
    Geist (chrome + UI), Geist Mono (URLs, code, typewriter captions) and
    Newsreader (report editorial face). All SIL Open Font License; licences sit

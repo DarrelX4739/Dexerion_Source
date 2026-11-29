@@ -84,6 +84,8 @@ window.dexerion.on('dex:html-fullscreen', (on) => {
 
 function render(s) {
   // theme / accent / layout
+  const size = s.ui?.fontSize || 'small';
+  if (document.documentElement.dataset.textSize !== size) document.documentElement.dataset.textSize = size;
   document.documentElement.dataset.theme = SKIN_MODE || (s.ui && s.ui.theme) || 'dark';
   // The accent is one signal colour. Without a saved choice it comes from the
   // design token (--dx-accent), never a hardcoded hex copy of it: the token is

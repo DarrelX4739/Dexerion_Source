@@ -1,0 +1,13 @@
+/* Shared by first-party chrome, internal pages and HTML menu windows.
+   This changes the used glyph size rather than zooming the page or replacing
+   the typeface. At Small there is deliberately no matching presentation rule. */
+@media screen {
+  :root[data-text-size="medium"] { --dx-text-metric: 1.16; }
+  :root[data-text-size="large"]  { --dx-text-metric: 1.32; }
+  :root:is([data-text-size="medium"], [data-text-size="large"]),
+  :root:is([data-text-size="medium"], [data-text-size="large"]) *,
+  :root:is([data-text-size="medium"], [data-text-size="large"]) *::before,
+  :root:is([data-text-size="medium"], [data-text-size="large"]) *::after {
+    font-size-adjust: ic-height var(--dx-text-metric);
+  }
+}
