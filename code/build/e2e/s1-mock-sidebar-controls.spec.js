@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
-test('compact sidebar keeps both tools and swaps idle Focus for a stacked running clock', async ({}, info) => {
+test('compact sidebar keeps both tools and swaps idle Focus for a stacked running clock', async () => {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'dex-s1mock-sidebar-'));
   let run;
   try {
@@ -30,7 +30,6 @@ test('compact sidebar keeps both tools and swaps idle Focus for a stacked runnin
     });
     expect(reading).toEqual({ stacked: true, centered: true });
     await expect(win.getByRole('button', { name: 'Open tasks', exact: true })).toBeVisible();
-    await win.locator('#tabstrip').screenshot({ path: info.outputPath('compact-focus-running.png'), animations: 'disabled' });
     await invoke('dex:pomo-reset');
     await expect(start).toBeVisible();
     await expect(timer).toBeHidden();

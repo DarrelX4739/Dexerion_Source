@@ -327,10 +327,12 @@ async function compactTimerReading(){
    const q=id=>document.getElementById(id), rect=id=>q(id).getBoundingClientRect();
    const a=rect('rm-minutes'),b=rect('rm-seconds'),rail=rect('tabstrip');
    return {fits:a.width>0&&a.left>=rail.left&&a.right<=rail.right&&b.top>=a.bottom,
+    startHidden:getComputedStyle(q('rm-start')).display==='none',
     transportHidden:getComputedStyle(q('rm-toggle')).display==='none',
     expanded:q('rt-time').textContent,label:q('rm-time').getAttribute('aria-label')}
   })()`);
   assert(placement.fits&&placement.transportHidden);
+  assert(placement.startHidden, 'idle Start button must not render beside the running clock');
   assert.equal(placement.expanded,minutes+':'+seconds);
   assert.equal(placement.label,Number(minutes)+' minutes, '+Number(seconds)+' seconds remaining');
   if(minutes==='38')await capture(rec,'compact-focus-timer');

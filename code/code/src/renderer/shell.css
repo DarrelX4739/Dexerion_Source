@@ -575,6 +575,7 @@ body.vertical #tabstrip:not(.rail-open) #rail-mini { display:flex; flex-directio
   border-radius:50%; cursor:pointer;
   transition:filter var(--dur) var(--ease);
 }
+#rm-start[hidden] { display:none; }
 #rm-start:hover { filter:brightness(1.1); }
 #rm-start svg { display:block; }
 #rm-run { display:flex; flex-direction:column; align-items:stretch; width:100%; }
