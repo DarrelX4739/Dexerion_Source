@@ -256,9 +256,9 @@ async function mouse(rec,x,y,type='mouseMove',button='none'){
  await rec.wc.debugger.sendCommand('Input.dispatchMouseEvent',{type:type==='mouseMove'?'mouseMoved':type,x,y,button,clickCount:button==='none'?0:1});
 }
 async function key(rec,key,modifiers=0){
- const codeMap={Enter:13,Tab:9,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,End:35,Home:36,l:76};
+ const codeMap={Enter:13,Tab:9,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,ArrowUp:38,ArrowDown:40,End:35,Home:36,l:76,k:75};
  const n=codeMap[key];
- await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:key==='l'?'KeyL':key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
+ await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:['l','k'].includes(key)?'Key'+key.toUpperCase():key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
  await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key,windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
 }
 async function hover(rec,sel){
@@ -701,6 +701,44 @@ async function targeted(){
  logCase(page,'settings',{ title:await js(page,'document.querySelector("h1").textContent'),fontLoaded:await js(page,'document.fonts.check("15px Geist")')});
  close(page);
 }
+async function s101Chrome(){
+ const rec=await newView('shell',{size:[720,480],tabCount:96,reducedMotion:true});
+ await js(rec,"document.querySelector('#menu-btn').focus();true");
+ await key(rec,'Enter');
+ await until(rec,'#dmenu:not([hidden])');
+ assert.equal(await js(rec,"[document.querySelector('#menu-btn').getAttribute('aria-expanded'),document.activeElement.dataset.m].join(':')"),'true:accounts');
+ await key(rec,'End');
+ assert.equal(await js(rec,'document.activeElement.dataset.m'),'about');
+ await key(rec,'Escape');
+ assert.equal(await js(rec,"document.activeElement.id+':'+document.querySelector('#menu-btn').getAttribute('aria-expanded')"),'menu-btn:false');
+ await key(rec,'k',10);
+ await until(rec,'#tab-finder[open]');
+ assert.equal(await js(rec,"document.activeElement.id"),'tab-finder-query');
+ assert.equal(await js(rec,"document.querySelectorAll('#tab-finder-results [role=option]').length"),80);
+ await js(rec,`(() => {const input=document.querySelector('#tab-finder-query');input.value='comparative Supplement 68';input.dispatchEvent(new Event('input'));return true})()`);
+ assert.match(await js(rec,"document.querySelector('#tab-finder-results').textContent"),/Supplement 68/);
+ assert.equal(await js(rec,"document.querySelectorAll('#tab-finder-results [role=option]').length"),1);
+ assert(!calls.some(c=>c.name==='dex:activate-tab'&&c.args[0]==='t68'));
+ await capture(rec,'s101-tab-finder-filtered');
+ await key(rec,'Enter');
+ await waitFor(()=>calls.some(c=>c.name==='dex:activate-tab'&&c.args[0]==='t68'),'finder selection did not activate original tab id');
+ await waitFor(()=>js(rec,"!document.querySelector('#tab-finder').open"),'finder should close once selected');
+ await wait(370);
+ await key(rec,'k',10); await until(rec,'#tab-finder[open]');
+ await js(rec,`(() => {const input=document.querySelector('#tab-finder-query');input.value='no match expected';input.dispatchEvent(new Event('input'));return true})()`);
+ assert.equal(await js(rec,"document.querySelector('#tab-finder-feedback').textContent"),'No matching tabs');
+ await key(rec,'Escape');
+ await waitFor(()=>js(rec,"document.activeElement.id==='menu-btn'"),'Escape returns to launching control');
+ await js(rec,"document.querySelector('#tabs .gchip').focus();true");
+ assert.equal(await js(rec,"document.querySelector('#tabstrip').classList.contains('rail-open')"),true);
+ await key(rec,'ArrowDown');
+ assert.equal(await js(rec,"document.activeElement.dataset.tabId"),'t1');
+ await key(rec,'Home');
+ assert.equal(await js(rec,"document.activeElement.dataset.tabId"),'t0');
+ report.rendererLogs.push(...rec.errors.map(x=>['s101-chrome',...x]));
+ note('S1.0.1 menu and Finder use native key input and sandboxed preload: focus opens and returns, 96 tabs cap at 80 while filtering all, filter does not activate, Enter switches existing stable ID, rail opens immediately under reduced motion, arrows cross group header.');
+ close(rec);
+}
 (async()=>{
  const timeout=setTimeout(()=>{console.error('native QA timed out');app.exit(124);},90000);
  try{
@@ -709,7 +747,7 @@ async function targeted(){
   installProtocol(session.defaultSession);installIpc();
   if(stage!=='quick')await commonCaptures();
   await targeted();
-  if(!isBaseline){await addressAcceptance();await compactTimerReading();}
+  if(!isBaseline){await addressAcceptance();await compactTimerReading();await s101Chrome();}
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');
   const rendererErrors=report.rendererLogs.filter(x=>x[1]==='error'||x[1]==='renderer');

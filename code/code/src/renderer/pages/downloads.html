@@ -4,25 +4,39 @@
 .st{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-display);font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:var(--r-xs);border:1px solid var(--pborder);color:var(--muted);background:var(--pbtn);flex:none;margin-top:1px}
 .st::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
 .st.done{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);border-color:color-mix(in srgb,var(--ok) 26%,transparent)}
-.st.progress{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:color-mix(in srgb,var(--accent) 26%,transparent)}
-.st.progress::before{animation:dl-pulse 1.5s ease-in-out infinite}
+.st.progress{color:var(--pfg-2);background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:color-mix(in srgb,var(--accent) 26%,transparent)}
+.st.progress::before{background:var(--accent);animation:dl-pulse 1.5s ease-in-out infinite}
 .st.paused{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent);border-color:color-mix(in srgb,var(--warn) 28%,transparent)}
-.st.cancelled{color:var(--pfaint)}
+.st.cancelled{color:var(--pfg-2)}
 .st.interrupted{color:var(--err);background:color-mix(in srgb,var(--err) 10%,transparent);border-color:color-mix(in srgb,var(--err) 26%,transparent)}
 .dl-row{align-items:flex-start;padding:16px 18px;gap:15px}
 .dl-icon{margin-top:2px}
 .dl-body{flex:1;min-width:0}
 .dl-title{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:5px}
-.dl-meta small{color:var(--pmuted);font-family:var(--font-mono);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-meta small{color:var(--pfg-2);font-family:var(--font-mono);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl-percent{color:var(--pfg-2);font-family:var(--font-mono);font-size:11px;flex:none}
-.dl-path{display:block;color:var(--pfaint);font-family:var(--font-mono);font-size:10.5px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-path{display:block;color:var(--pfg-2);font-family:var(--font-mono);font-size:10.5px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl-error{display:block;color:var(--err);font-size:11px;margin-top:6px}
 .dl-progress{height:5px;margin-top:10px;overflow:hidden;background:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-pill)}
-.dl-progress span{display:block;width:0;height:100%;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 65%,var(--pfg)),var(--accent));border-radius:inherit;box-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent);transition:width 160ms var(--ease)}
+.dl-progress span{display:block;width:0;height:100%;background:var(--accent);border-radius:inherit;transition:width 160ms var(--ease)}
 .dl-progress.indeterminate span{width:34%;animation:dl-indeterminate 1.25s var(--ease) infinite}
 .dl-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;max-width:310px;margin-top:1px}
 .dl-actions .btn{padding:7px 10px;font-size:11.5px}
+.dl-actions .btn[aria-disabled="true"]{opacity:.45;cursor:default;transform:none}
+.dl-progress[hidden],.dl-error[hidden],.dl-path:empty{display:none}
+.dl-filters{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.dl-filters .dx-search{flex:1 1 240px;margin:0}
+.dl-status-filter{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--pfg-2)}
+.dl-result{margin:0 0 12px;color:var(--pfg-2);font-size:12px}
+.dl-result:empty{margin:0}
+.dl-action-status{margin:0 0 10px;color:var(--err);font-size:12px}
+.dl-action-status:empty{margin:0}
+.dl-title:focus-visible{outline:2px solid var(--dx-focus-ring);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){
+  .st.progress::before,.dl-progress.indeterminate span{animation:none}
+  .dl-progress span{transition:none}
+}
 @keyframes dl-pulse{50%{opacity:.35;transform:scale(.75)}}
 @keyframes dl-indeterminate{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
 @media(max-width:720px){.dl-row{flex-wrap:wrap}.dl-actions{max-width:none;width:100%;justify-content:flex-start;margin-left:43px}}
@@ -38,12 +52,40 @@
     <button class="btn ghost" id="folder">Open download folder</button>
   </div>
 </div>
+<div class="dl-filters">
+  <div class="dx-search">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" aria-label="Search downloads by file name or source" placeholder="Search file names or sources" autocomplete="off">
+  </div>
+  <label class="dl-status-filter">Status
+    <select id="status">
+      <option value="">All statuses</option>
+      <option value="progress">Downloading</option>
+      <option value="paused">Paused</option>
+      <option value="done">Complete</option>
+      <option value="cancelled">Cancelled</option>
+      <option value="interrupted">Interrupted</option>
+    </select>
+  </label>
+</div>
+<p class="dl-result" id="results" role="status" aria-atomic="true"></p>
+<p class="dl-action-status" id="actionStatus" role="status" aria-atomic="true"></p>
+<div id="error"></div>
 <div class="dx-list" id="list"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 const list=document.getElementById('list');
+const q=document.getElementById('q');
+const statusFilter=document.getElementById('status');
+const results=document.getElementById('results');
+const errorHost=document.getElementById('error');
+const actionStatus=document.getElementById('actionStatus');
+const rows=new Map();
+let downloads=null;
 let refreshTimer=null;
+let latestRequest=0;
+let rowSerial=0;
 function clsFor(state){
   const s=String(state||'').toLowerCase();
   if(s==='complete'||s==='completed')return 'done';
@@ -68,129 +110,224 @@ function bytes(n){
   return (n/1073741824).toFixed(2)+' GB';
 }
 function progressValue(x){
-  if(x.state==='completed')return 1;
+  if(clsFor(x.state)==='done')return 1;
   let value=Number(x.percent)||0;
   if(value>1)value/=100;
   if(!value&&Number(x.total)>0)value=Number(x.received||0)/Number(x.total);
   return Math.max(0,Math.min(1,value));
 }
-function actionButton(label,channel,id,danger){
-  const button=document.createElement('button');
-  button.className='btn ghost'+(danger?' danger':'');
-  button.textContent=label;
-  button.onclick=async()=>{
-    button.disabled=true;
-    try{await window.dexerion.invoke(channel,id);await load();}
-    finally{button.disabled=false;}
-  };
-  return button;
+function fileName(x){return x.fileName||x.name||'Download';}
+function sourceHost(url){
+  try{return new URL(url).hostname.replace(/^www\./,'');}catch{return '';}
 }
-function deleteButton(x){
-  const button=actionButton('Delete','dex:download-delete',x.id,true);
-  const invoke=button.onclick;
-  button.onclick=async()=>{
-    const ok=await window.dexerion.invoke('dex:confirm',{message:'Delete '+x.fileName+'?'});
-    if(ok)await invoke();
-  };
-  return button;
+function element(tag,cls){
+  const el=document.createElement(tag);
+  if(cls)el.className=cls;
+  return el;
 }
-function render(download){
-  const row=document.createElement('div');
-  row.className='dx-item dl-row';
-  const icon=document.createElement('span');
-  icon.className='fav dl-icon';
+function setText(el,text){
+  if(el.textContent!==text)el.textContent=text;
+}
+function setAttr(el,name,value){
+  if(value===null){if(el.hasAttribute(name))el.removeAttribute(name);}
+  else if(el.getAttribute(name)!==value)el.setAttribute(name,value);
+}
+
+function makeRow(){
+  const row=element('div','dx-item dl-row');
+  const icon=element('span','fav dl-icon');
+  icon.setAttribute('aria-hidden','true');
   icon.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10M8 10.5l4 4 4-4"/><path d="M5 19h14"/></svg>';
-  const body=document.createElement('div');
-  body.className='dl-body';
-  const title=document.createElement('b');
-  title.className='dl-title';
-  title.textContent=download.fileName||download.name||'Download';
-  const meta=document.createElement('div');
-  meta.className='dl-meta';
-  const transfer=document.createElement('small');
-  const received=bytes(download.received);
-  const total=Number(download.total)||0;
-  let transferText=total?received+' of '+bytes(total):received;
-  if(download.active||download.state==='paused')transferText+='  ·  '+(Number(download.bytesPerSecond||0)/1048576).toFixed(1)+' MB/s';
-  transfer.textContent=transferText;
-  const percent=document.createElement('span');
-  percent.className='dl-percent';
-  const value=progressValue(download);
-  const known=Boolean(total||value>0||download.state==='completed');
-  percent.textContent=known?Math.round(value*100)+'%':(download.state==='paused'?'Paused':'Calculating');
+  const body=element('div','dl-body');
+  const title=element('b','dl-title');
+  title.id='download-title-'+(++rowSerial);
+  title.tabIndex=-1;
+  const meta=element('div','dl-meta');
+  const transfer=element('small');
+  const percent=element('span','dl-percent');
   meta.append(transfer,percent);
-  const folder=document.createElement('small');
-  folder.className='dl-path';
-  folder.textContent=String(download.path||'').replace(/[\\/][^\\/]*$/,'');
-  body.append(title,meta,folder);
-  if(download.error){
-    const error=document.createElement('small');
-    error.className='dl-error';
-    error.textContent=download.error;
-    body.appendChild(error);
-  }
-  if(download.active||download.state==='paused'||download.state==='completed'){
-    const progress=document.createElement('div');
-    progress.className='dl-progress'+(download.active&&!known?' indeterminate':'');
-    progress.setAttribute('role','progressbar');
-    progress.setAttribute('aria-valuemin','0');
-    progress.setAttribute('aria-valuemax','100');
-    if(known)progress.setAttribute('aria-valuenow',String(Math.round(value*100)));
-    progress.setAttribute('aria-label',title.textContent+' progress');
-    const fill=document.createElement('span');
-    fill.style.width=(value*100)+'%';
-    progress.appendChild(fill);
-    body.appendChild(progress);
-  }
-  const status=document.createElement('span');
-  status.className='st '+clsFor(download.state);
-  status.textContent=pretty(download.state);
-  const actions=document.createElement('div');
-  actions.className='dl-actions';
-  if(download.active&&(download.state==='paused'||download.state==='interrupted')){
-    const resume=actionButton('Resume','dex:download-resume',download.id);
-    resume.disabled=!download.canResume;
-    actions.appendChild(resume);
-  }else if(download.active){
-    const pause=actionButton('Pause','dex:download-pause',download.id);
-    pause.disabled=!download.canResume;
-    actions.appendChild(pause);
-  }
-  if(download.active)actions.appendChild(actionButton('Cancel','dex:download-cancel',download.id));
-  if(download.state==='completed'){
-    const open=document.createElement('button');
-    open.className='btn ghost';
-    open.textContent='Open';
-    open.onclick=()=>window.dexerion.invoke('dex:download-open',download.id);
-    actions.appendChild(open);
-  }
-  if(!download.active&&(download.state==='interrupted'||download.state==='cancelled')&&download.url){
-    const retry=actionButton('Retry','dex:download-retry',download.id);
-    actions.appendChild(retry);
-  }
-  actions.appendChild(deleteButton(download));
-  row.append(icon,body,status,actions);
-  return row;
+  const source=element('small','dl-path');
+  const error=element('small','dl-error');
+  const progress=element('div','dl-progress');
+  progress.setAttribute('role','progressbar');
+  progress.setAttribute('aria-valuemin','0');
+  progress.setAttribute('aria-valuemax','100');
+  const fill=element('span');
+  progress.appendChild(fill);
+  body.append(title,meta,source,error,progress);
+  const badge=element('span','st');
+  const actions=element('div','dl-actions');
+  row.append(icon,body,badge,actions);
+  return {row,title,transfer,percent,source,error,progress,fill,badge,actions,buttons:new Map(),download:null,busy:false,actionKey:null};
 }
-async function load(){
-  // A failed load must not look like "no downloads yet": DexPage.guard shows
-  // what went wrong and offers a retry.
-  const downloads=await window.DexPage.guard(()=>window.dexerion.invoke('dex:downloads'),()=>load());
+
+async function runAction(entry,spec,button){
+  if(entry.busy||!spec.available)return;
+  const x=entry.download;
+  const hadFocus=document.activeElement===button;
+  setText(actionStatus,'');
+  entry.busy=true;
+  updateActions(entry);
+  try{
+    if(spec.slot==='delete'){
+      const ok=await window.dexerion.invoke('dex:confirm',{message:'Delete '+fileName(x)+'?'});
+      if(!ok)return;
+    }
+    const ok=await window.dexerion.invoke(spec.channel,x.id);
+    if(ok===false)throw new Error('This download action is no longer available.');
+    if(spec.slot!=='open')await load();
+  }catch{
+    setText(actionStatus,spec.label+' is unavailable for this download. Try again.');
+  }finally{
+    entry.busy=false;
+    updateActions(entry);
+    // Native confirmation can move DOM focus. Restore the same surviving
+    // action if focus was lost, but never take it from a different control.
+    if(hadFocus&&document.activeElement===document.body&&button.isConnected)button.focus({preventScroll:true});
+  }
+}
+
+function updateActions(entry){
+  const x=entry.download;
+  const state=clsFor(x.state);
+  const key=[state,!!x.active,!!x.canResume,!!x.url,entry.busy].join('|');
+  if(entry.actionKey===key)return;
+  entry.actionKey=key;
+  const options=[];
+  const option=(slot,label,channel,available=true)=>options.push({slot,label,channel,available});
+  if(x.active){
+    const resume=state==='paused'||state==='interrupted';
+    option('transfer',resume?'Resume':'Pause',resume?'dex:download-resume':'dex:download-pause',Boolean(x.canResume));
+    option('cancel','Cancel','dex:download-cancel');
+  }
+  if(state==='done')option('open','Open','dex:download-open');
+  if(!x.active&&(state==='interrupted'||state==='cancelled')&&x.url)option('retry','Retry','dex:download-retry');
+  option('delete','Delete','dex:download-delete');
+
+  const wanted=new Set(options.map(o=>o.slot));
+  for(const [slot,button] of entry.buttons){
+    if(wanted.has(slot))continue;
+    if(document.activeElement===button)entry.title.focus({preventScroll:true});
+    button.remove();
+    entry.buttons.delete(slot);
+  }
+  let cursor=entry.actions.firstChild;
+  for(const spec of options){
+    let button=entry.buttons.get(spec.slot);
+    if(!button){
+      button=element('button','btn ghost'+(spec.slot==='delete'?' danger':''));
+      button.type='button';
+      button.setAttribute('aria-describedby',entry.title.id);
+      button.addEventListener('click',()=>runAction(entry,button.action,button));
+      entry.buttons.set(spec.slot,button);
+    }
+    button.action=spec;
+    setText(button,spec.label);
+    // aria-disabled keeps an already focused transfer key in place when the
+    // native download temporarily can't pause, or during an in-flight action.
+    setAttr(button,'aria-disabled',!spec.available||entry.busy?'true':null);
+    if(button.tabIndex!==(spec.available?0:-1))button.tabIndex=spec.available?0:-1;
+    if(button===cursor)cursor=cursor.nextSibling;
+    else entry.actions.insertBefore(button,cursor);
+  }
+}
+
+function updateRow(entry,download){
+  const former=entry.download;
+  entry.download=download;
+  const title=fileName(download);
+  const state=clsFor(download.state);
+  const value=progressValue(download);
+  const total=Number(download.total)||0;
+  const known=Boolean(total||value>0||state==='done');
+  const received=bytes(download.received);
+  let transferText=total?received+' of '+bytes(total):received;
+  if(download.active||state==='paused')transferText+='  ·  '+(Number(download.bytesPerSecond||0)/1048576).toFixed(1)+' MB/s';
+  setText(entry.title,title);
+  setAttr(entry.title,'title',title);
+  setText(entry.transfer,transferText);
+  setText(entry.percent,known?Math.round(value*100)+'%':(state==='paused'?'Paused':download.active?'Calculating':''));
+  if(!former||former.url!==download.url||former.path!==download.path){
+    const folder=String(download.path||'').replace(/[\\/][^\\/]*$/,'');
+    const metadata=[sourceHost(download.url),folder].filter(Boolean).join('  ·  ');
+    setText(entry.source,metadata);
+    setAttr(entry.source,'title',metadata||null);
+  }
+  setText(entry.error,String(download.error||''));
+  setAttr(entry.error,'hidden',download.error?null:'');
+  setAttr(entry.progress,'hidden',download.active||state==='paused'||state==='done'?null:'');
+  const indeterminate=download.active&&state==='progress'&&!known;
+  const progressClass='dl-progress'+(indeterminate?' indeterminate':'');
+  if(entry.progress.className!==progressClass)entry.progress.className=progressClass;
+  const width=(indeterminate?34:Math.round(value*10000)/100)+'%';
+  if(entry.fill.style.width!==width)entry.fill.style.width=width;
+  setAttr(entry.progress,'aria-valuenow',known?String(Math.round(value*100)):null);
+  setAttr(entry.progress,'aria-label',title+' progress');
+  if(entry.badge.className!=='st '+state)entry.badge.className='st '+state;
+  setText(entry.badge,pretty(download.state));
+  updateActions(entry);
+}
+
+function render(){
   if(!downloads)return;
-  list.replaceChildren();
-  if(!downloads.length){
-    const empty=document.createElement('div');
-    empty.className='dx-empty';
-    empty.innerHTML='<b>No downloads yet</b><span>Files you save will appear here automatically, with live progress and controls.</span>';
-    list.appendChild(empty);
+  const term=q.value.trim().toLowerCase();
+  const status=statusFilter.value;
+  const visible=downloads.filter(x=>(!status||clsFor(x.state)===status)&&(!term||
+    fileName(x).toLowerCase().includes(term)||String(x.url||'').toLowerCase().includes(term)));
+  setText(results,(term||status)&&downloads.length?(visible.length===1?'1 download found':visible.length+' downloads found'):'');
+  const kept=new Set(visible.map(x=>x.id));
+  for(const [id,entry] of rows){
+    if(kept.has(id))continue;
+    if(entry.row.contains(document.activeElement))q.focus();
+    entry.row.remove();
+    rows.delete(id);
+  }
+  if(!visible.length){
+    let empty=list.querySelector('.dx-empty');
+    if(!empty){
+      empty=element('div','dx-empty');
+      empty.append(element('b'),element('span'));
+      list.appendChild(empty);
+    }
+    setText(empty.firstChild,downloads.length?'No matching downloads':'No downloads yet');
+    setText(empty.lastChild,downloads.length?'Try a different search or status.':'Files you save will appear here automatically.');
     return;
   }
-  for(const download of downloads)list.appendChild(render(download));
+  list.querySelector('.dx-empty')?.remove();
+  // In-place updates keep focus, progress animations, and existing rows alive;
+  // only inserted, removed or reordered IDs change the list structure.
+  const focus=document.activeElement;
+  let cursor=list.firstChild;
+  for(const download of visible){
+    let entry=rows.get(download.id);
+    if(!entry){entry=makeRow();rows.set(download.id,entry);}
+    updateRow(entry,download);
+    if(entry.row===cursor)cursor=cursor.nextSibling;
+    else list.insertBefore(entry.row,cursor);
+  }
+  if(document.activeElement===document.body&&list.contains(focus))focus.focus({preventScroll:true});
+}
+
+async function load(){
+  const request=++latestRequest;
+  try{
+    const snapshot=await window.dexerion.invoke('dex:downloads');
+    if(request!==latestRequest)return;
+    if(!Array.isArray(snapshot))throw new Error('Download data is unavailable.');
+    downloads=snapshot;
+    if(errorHost.firstChild)errorHost.replaceChildren();
+    render();
+  }catch(error){
+    // Keep the last good rows (and their focus) during a transient failure.
+    if(request===latestRequest)window.DexPage.fail(error,load,errorHost);
+  }
 }
 function scheduleLoad(){
   clearTimeout(refreshTimer);
   refreshTimer=setTimeout(load,50);
 }
+q.addEventListener('input',render);
+statusFilter.addEventListener('change',render);
 document.getElementById('folder').onclick=()=>window.dexerion.invoke('dex:download-folder');
 window.dexerion.on('dex:downloads-updated',scheduleLoad);
 load();

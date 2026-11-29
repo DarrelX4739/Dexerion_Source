@@ -2,6 +2,14 @@
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
 #bar,#other{min-height:0}
+.library-page [hidden]{display:none}
+.library-result{margin:0 0 12px;color:var(--pfg-2);font-size:12px}
+.library-result:empty{margin:0}
+@media(max-width:540px){
+  .library-page{padding-inline:16px}
+  .library-page .dx-item{display:grid;grid-template-columns:28px minmax(0,1fr);gap:4px 10px}
+  .library-page .dx-item .actions{grid-column:2;flex-wrap:wrap;opacity:1}
+}
 </style>
 </head><body><div class="dx-page library-page">
 <div class="dx-head">
@@ -10,24 +18,62 @@
   <p>Bookmarks in the bar appear under the toolbar. Everything else lives here until you pin it.</p>
 </div>
 
-<div class="dx-section"><h2>Bookmarks bar</h2></div>
+<div class="dx-search">
+  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  <input id="q" type="search" aria-label="Search bookmarks by title or domain" placeholder="Search titles or domains" autocomplete="off">
+</div>
+<p class="library-result" id="results" role="status" aria-atomic="true"></p>
+<div id="error"></div>
+<div class="dx-empty" id="noResults" hidden><b>No matching bookmarks</b><span>Try a different title or domain.</span></div>
+
+<div class="dx-section" id="barHeading"><h2>Bookmarks bar</h2></div>
 <div class="dx-list" id="bar"></div>
 
-<div class="dx-section"><h2>Other bookmarks</h2></div>
+<div class="dx-section" id="otherHeading"><h2>Other bookmarks</h2></div>
 <div class="dx-list" id="other"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 function hueOf(h){let n=0;for(const c of h)n=(n*31+c.charCodeAt(0))%360;return n;}
-function hostOf(u){try{return new URL(u).hostname.replace(/^www\./,'');}catch{return u||'';}}
+function hostOf(u){try{return new URL(u).hostname;}catch{return String(u||'');}}
+
+const q=document.getElementById('q');
+const results=document.getElementById('results');
+const error=document.getElementById('error');
+let roots=null;
+let generation=0;
 
 async function load(){
-  // A failed load must not look like two empty lists: DexPage.guard shows
-  // what went wrong and offers a retry.
-  const s=await window.DexPage.guard(()=>window.dexerion.invoke('dex:get-state'),()=>load());
-  if(!s)return;
-  put('bar',s.bookmarks.roots.bar,'bar');
-  put('other',s.bookmarks.roots.other,'other');
+  const request=++generation;
+  try{
+    const s=await window.dexerion.invoke('dex:get-state');
+    if(request!==generation)return;
+    if(!s?.bookmarks?.roots)throw new Error('Bookmark data is unavailable.');
+    roots=s.bookmarks.roots;
+    error.replaceChildren();
+    render();
+  }catch(err){
+    if(request===generation)window.DexPage.fail(err,load,error);
+  }
+}
+
+function render(){
+  if(!roots)return;
+  const term=q.value.trim().toLowerCase();
+  const total=(roots.bar||[]).length+(roots.other||[]).length;
+  let matches=0;
+  for(const folder of ['bar','other']){
+    const bookmarks=roots[folder]||[];
+    const visible=term?bookmarks.filter(b=>String(b.title||'').toLowerCase().includes(term)||
+      hostOf(b.url).toLowerCase().includes(term)):bookmarks;
+    matches+=visible.length;
+    const show=!term||visible.length>0||!total;
+    document.getElementById(folder+'Heading').hidden=!show;
+    document.getElementById(folder).hidden=!show;
+    if(show)put(folder,visible,folder);
+  }
+  document.getElementById('noResults').hidden=!term||!total||matches>0;
+  results.textContent=term&&total?(matches===1?'1 bookmark found':matches+' bookmarks found'):'';
 }
 
 function put(el,list,folder){
@@ -44,10 +90,11 @@ function put(el,list,folder){
     return;
   }
   for(const b of list){
-    const host=hostOf(b.url);
+    const host=hostOf(b.url).replace(/^www\./,'');
     const row=document.createElement('div');row.className='dx-item';
 
     const fav=document.createElement('span');fav.className='fav';
+    fav.setAttribute('aria-hidden','true');
     fav.style.setProperty('--h',hueOf(host));
     fav.textContent=(host[0]||'◆').toUpperCase();
 
@@ -70,5 +117,6 @@ function put(el,list,folder){
     box.appendChild(row);
   }
 }
+q.addEventListener('input',render);
 load();
 </script></body></html>

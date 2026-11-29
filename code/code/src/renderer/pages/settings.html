@@ -99,6 +99,30 @@
 .settings-workbench .dx-card-head h3:focus{outline:none}
 .settings-workbench .dx-card-head h3:focus-visible{outline:2px solid var(--pfg);outline-offset:4px}
 .settings-current{margin-inline-start:6px;color:var(--pfg);font-weight:500}
+.settings-find{position:relative;flex:0 1 280px;min-width:0}
+.settings-find>svg{position:absolute;inset-inline-start:10px;top:12px;color:var(--pfg-2);pointer-events:none}
+.settings-find input[type=search]{display:block;width:100%;min-height:38px;padding:6px 38px 6px 33px;border-radius:6px;background:var(--pfield);box-shadow:none}
+.settings-find input::-webkit-search-cancel-button{display:none}
+.settings-find-clear{position:absolute;inset-inline-end:2px;top:2px;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--pfg-2);cursor:pointer}
+.settings-find-clear[hidden]{display:none}
+.settings-find-clear:hover{background:var(--phover);color:var(--pfg)}
+.settings-find :focus-visible,.settings-result-link:focus-visible{outline:2px solid var(--pfg);outline-offset:-2px;box-shadow:none}
+.settings-find-status{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.settings-results{min-width:0;padding-block-start:12px}
+.settings-results[hidden]{display:none}
+.settings-results-head{padding-block-end:9px;border-bottom:1px solid var(--pborder-2)}
+.settings-results h2{margin:0;font:650 16px/1.4 var(--font);color:var(--pfg)}
+.settings-results p{margin:6px 0 0;color:var(--pfg-2);font-size:13px;line-height:1.5}
+.settings-result-list{margin:0;padding:0;list-style:none}
+.settings-result-list>li{border-bottom:1px solid var(--pborder)}
+.settings-result-link{display:flex;align-items:baseline;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;min-height:38px;padding:9px 5px;text-decoration:none;color:var(--pfg);font:600 13px/1.5 var(--font);overflow-wrap:anywhere}
+.settings-result-link:hover{background:var(--phover)}
+.settings-result-link small{color:var(--pfg-2);font:500 12px/1.5 var(--font)}
+.settings-workbench [data-settings-hit]:focus-within{box-shadow:inset 2px 0 var(--accent)}
+.settings-workbench [data-settings-hit]:focus-visible,
+.settings-workbench [data-settings-hit] summary:focus-visible{outline:2px solid var(--pfg);outline-offset:-2px}
+@media(max-width:600px){.settings-find{flex:1 1 100%}}
+@media(forced-colors:active){.settings-find :focus-visible,.settings-result-link:focus-visible,.settings-workbench [data-settings-hit]:focus-visible{outline-color:Highlight}}
 @media(min-width:980px){.settings-current{display:none}}
 #appearance .dx-palette{--fg:var(--pfg);--fg2:var(--pfg-2);--hover:var(--phover);--index-focus:var(--pfg);min-width:144px}
 #appearance .dx-palette>summary{padding-inline:8px;min-height:32px;border:1px solid var(--pborder);background:var(--pfield)}
@@ -112,9 +136,9 @@
  .settings-workbench>.dx-head{grid-column:1/-1}
  .settings-index{grid-column:1;grid-row:2;position:sticky;top:18px;max-height:calc(100dvh - 34px);overflow:auto;margin:0;padding-inline-end:12px;border-inline-end:1px solid var(--pborder)}
  .settings-links{grid-template-columns:1fr}
- .settings-workbench>.dx-card{grid-column:2}
+ .settings-workbench>.dx-card,.settings-workbench>.settings-results{grid-column:2;grid-row:2}
 }
-@media(max-width:979px){.settings-index{border-block-end:1px solid var(--pborder);padding-block-end:6px}}
+@media(max-width:979px){.settings-index{border-block-end:1px solid var(--pborder);padding-block-end:6px}.settings-results{margin-block-end:14px}}
 
 </style>
 </head><body><div class="dx-page settings-workbench">
@@ -123,8 +147,19 @@
   <div class="eyebrow">Dexerion</div>
   <div class="dx-head-row">
     <div><h1>Settings</h1><p>Every change applies immediately and is saved to this profile.</p></div>
+    <form class="settings-find" role="search" aria-label="Find a setting">
+      <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15.2 15.2 4.2 4.2"/></svg>
+      <input id="settings-query" type="search" aria-label="Find a setting" aria-controls="settings-results" placeholder="Find a setting…" maxlength="96" autocomplete="off" spellcheck="false">
+      <button class="settings-find-clear" id="settings-clear-query" type="button" aria-label="Clear settings search" hidden><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      <span class="settings-find-status" id="settings-find-status" role="status"></span>
+    </form>
   </div>
 </div>
+
+<section class="settings-results" id="settings-results" aria-labelledby="settings-results-heading" hidden>
+  <div class="settings-results-head"><h2 id="settings-results-heading">Search results</h2><p id="settings-no-results" hidden>No settings found. Try theme, passwords or downloads.</p></div>
+  <ul class="settings-result-list" id="settings-result-list" role="list"></ul>
+</section>
 
 <nav class="settings-index" aria-label="Settings sections"><details open><summary>Sections <span class="settings-current" id="current-section"></span></summary><div class="settings-links"><a href="?section=search-settings">Search</a><a href="?section=ai-search">AI Search</a><a href="?section=appearance">Appearance</a><a href="?section=performance">Performance</a><a href="?section=downloads">Downloads</a><a href="?section=default-browser">Default browser</a><a href="?section=assistant">Assistant</a><a href="?section=privacy">Privacy</a><a href="?section=passwords">Passwords</a><a href="?section=auto-update">Auto Update</a><a href="?section=about">About</a></div></details></nav>
 <div class="dx-card" id="search-settings">
@@ -253,38 +288,221 @@
 const SC_TEAL='#1f6f6b';
 const ACCENT_NAMES={[SC_TEAL]:'SC Teal','#35c4ff':'Sky','#8b7bff':'Iris','#3ddc84':'Mint','#ffb020':'Amber','#ff6b9d':'Rose'};
 const PRESETS=Object.keys(ACCENT_NAMES);
-const sections=document.querySelector('.settings-index details'), desktopIndex=matchMedia('(min-width:980px)');
-const sectionLinks=new Map([...sections.querySelectorAll('a')].map(link=>{
-  const target=new URL(location.href);
-  target.search=link.getAttribute('href');
-  target.hash='';
-  link.href=target.href;
-  return [target.searchParams.get('section'),link];
-}));
-sections.open=desktopIndex.matches;
-desktopIndex.addEventListener('change',e=>{sections.open=e.matches;});
-function renderSection(focus=false){
-  const url=new URL(location.href);
-  const requested=url.searchParams.get('section') || url.hash.slice(1);
-  const active=sectionLinks.has(requested)?requested:'search-settings';
-  for(const [id,link] of sectionLinks){
-    const selected=id===active;
-    document.getElementById(id).hidden=!selected;
-    if(selected)link.setAttribute('aria-current','page');
-    else link.removeAttribute('aria-current');
+// Settings navigation and discovery are local to this page. The index below
+// describes public labels, not live values, saved logins or provider data.
+(()=>{
+  const sections=document.querySelector('.settings-index details');
+  const summary=sections.querySelector('summary');
+  const desktopIndex=matchMedia('(min-width:980px)');
+  const find=document.querySelector('.settings-find');
+  const query=document.getElementById('settings-query');
+  const clearQuery=document.getElementById('settings-clear-query');
+  const results=document.getElementById('settings-results');
+  const list=document.getElementById('settings-result-list');
+  const noResults=document.getElementById('settings-no-results');
+  const status=document.getElementById('settings-find-status');
+  const currentSection=document.getElementById('current-section');
+
+  const sectionAliases={
+    'search-settings':'web address navigation omnibox',
+    'ai-search':'ai recommendations suggestions citations',
+    appearance:'themes dark light color appearance reading text visual',
+    performance:'ram speed performance sleeping tabs memory resource',
+    downloads:'save files folders downloaded',
+    'default-browser':'windows links system preferred',
+    assistant:'ai dexerion nim provider assistant',
+    privacy:'history browsing visited website data',
+    passwords:'passwords logins credentials keychain saved accounts',
+    'auto-update':'release upgrade version update updates',
+    about:'version chromium build release profile'
+  };
+  const routeHref=(section,key)=>{
+    const url=new URL(location.href);
+    url.search='';
+    url.hash='';
+    url.searchParams.set('section',section);
+    if(key)url.searchParams.set('setting',key);
+    return url.href;
+  };
+  const index=[...sections.querySelectorAll('a')].map(link=>{
+    const id=new URL(link.getAttribute('href'),location.href).searchParams.get('section');
+    const card=document.getElementById(id);
+    link.href=routeHref(id);
+    return [id,{card,link,heading:card.querySelector('.dx-card-head h3'),label:link.textContent}];
+  });
+  const sectionIndex=new Map(index);
+  const entries=index.map(([section,info])=>({
+    section,label:info.label,aliases:sectionAliases[section],context:'Section'
+  }));
+  const settingsByKey=new Map();
+  function addSetting(section,key,target,aliases,{label,control=null}={}){
+    const node=document.querySelector(target);
+    if(!node)return;
+    const row=node.closest('.dx-row')||node;
+    const title=label||row.querySelector('.tx b')?.textContent;
+    if(!title)return;
+    // Only explicitly safe inputs receive focus. Buttons, credentials and
+    // any unavailable control route to the descriptive row instead.
+    const entry={section,key,label:title,aliases,context:sectionIndex.get(section).label,row,control};
+    settingsByKey.set(key,entry);
+    entries.push(entry);
   }
-  const label=sectionLinks.get(active).textContent;
-  document.getElementById('current-section').textContent='· '+label;
-  document.title='Settings: '+label+' · Dexerion';
-  if(focus){
-    const heading=document.querySelector('#'+active+' h3');
-    heading.tabIndex=-1;
-    heading.focus({preventScroll:true});
-    scrollTo(0,0);
+  addSetting('search-settings','engine','#se','google bing duckduckgo web address bar omnibox',{control:()=>document.getElementById('se')});
+  addSetting('ai-search','suggestions','#aisuggest','autocomplete recommendations search suggestions typing',{control:()=>document.getElementById('aisuggest')});
+  addSetting('ai-search','sources','#aisources','citations reading pages sources limit',{control:()=>document.getElementById('aisources')});
+  addSetting('ai-search','adaptations','#aiadapt','queries followup rewrites different searches',{control:()=>document.getElementById('aiadapt')});
+  addSetting('appearance','theme','#appearance .themes','dark mode light switch theme background',{label:'Browser theme'});
+  addSetting('appearance','font-size','#font-size-label','font size type size bigger smaller larger text scaling readability typography',{control:()=>document.querySelector('input[name="font-size"]:checked')});
+  addSetting('appearance','accent','#picked-accent','accent color colour sc teal custom highlight palette',{control:()=>document.getElementById('picked-accent')});
+  addSetting('appearance','bookmarks','#bar','favorites favourites toolbar bookmarks show hide',{control:()=>document.getElementById('bar')});
+  addSetting('appearance','welcome','#welcome','home welcome page startup launch greeting',{control:()=>document.getElementById('welcome')});
+  addSetting('performance','memory-saver','#memsaver','ram sleep sleeping tabs memory save',{control:()=>document.getElementById('memsaver')});
+  addSetting('performance','memory-cap','#memcap','ram budget memory limit cap',{control:()=>document.getElementById('memcap')});
+  addSetting('performance','memory-usage','#memline','ram memory current usage processes');
+  addSetting('downloads','download-location','#dl','download downloads destination save folder directory file path',{control:()=>document.getElementById('dl')});
+  addSetting('default-browser','make-default','#defmake','default make preferred browser windows open links',{label:'Make Dexerion the default browser'});
+  addSetting('assistant','api-key','#aikey','ai key connect credential nvidia nim provider',{label:'Provider API key'});
+  addSetting('assistant','connection','#aisave','key connect remove test connection nim provider');
+  addSetting('assistant','model','#aimodel','ai language model custom select refresh nvidia',{control:()=>document.getElementById('aimodel')});
+  addSetting('assistant','base-url','#aibaseurl','custom api endpoint address url provider server',{control:()=>document.getElementById('aibaseurl')});
+  addSetting('assistant','assistant-memory','#aimemclear','remember forget erase memory assistant facts');
+  addSetting('privacy','history','#clear','browsing history visited clear delete erase remove data',{label:'Browsing history'});
+  addSetting('auto-update','startup-updates','#update-auto','auto automatic updates startup launch notify new version',{control:()=>document.getElementById('update-auto')});
+  addSetting('auto-update','check-updates','#update-check','updates upgrade check latest new version release',{label:'Check for updates'});
+
+  const words=text=>(text||'').toLowerCase().match(/[\p{L}\p{N}]+/gu)||[];
+  const filler=new Set('a an the to for of do i my how where is can change set find turn'.split(' '));
+  const matches=(terms,vocab)=>terms.every(term=>vocab.some(word=>word.startsWith(term)));
+  for(const entry of entries){
+    entry.titleWords=words(entry.label);
+    entry.aliasWords=words(entry.aliases);
   }
-}
-window.addEventListener('hashchange',()=>renderSection(true));
-renderSection(new URL(location.href).searchParams.has('section'));
+  function search(text){
+    const all=words(text);
+    const useful=all.filter(word=>!filler.has(word));
+    const terms=[...new Set(useful.length?useful:all)];
+    if(!terms.length)return [];
+    return entries.map(entry=>{
+      if(!matches(terms,[...entry.titleWords,...entry.aliasWords]))return null;
+      const exact=terms.join(' ')===entry.titleWords.join(' ');
+      const titleCount=terms.filter(term=>matches([term],entry.titleWords)).length;
+      return {entry,score:(exact?300:0)+titleCount*20+(entry.key?1:0)};
+    }).filter(Boolean).sort((a,b)=>b.score-a.score).map(hit=>hit.entry);
+  }
+
+  let highlighted=null;
+  function render(focus=false){
+    const url=new URL(location.href);
+    const requested=url.searchParams.get('section')||url.hash.slice(1);
+    const active=sectionIndex.has(requested)?requested:'search-settings';
+    const text=query.value.trim();
+    const searching=Boolean(text);
+    for(const [id,{card,link}] of sectionIndex){
+      card.hidden=searching||active!==id;
+      if(active===id)link.setAttribute('aria-current','page');
+      else link.removeAttribute('aria-current');
+    }
+    const {label,heading}=sectionIndex.get(active);
+    currentSection.textContent='· '+label;
+    document.title='Settings: '+label+' · Dexerion';
+    clearQuery.hidden=!query.value;
+    results.hidden=!searching;
+    const found=searching?search(text):[];
+    list.replaceChildren(...found.map(entry=>{
+      const item=document.createElement('li');
+      const link=document.createElement('a');
+      const title=document.createElement('span');
+      const context=document.createElement('small');
+      link.href=routeHref(entry.section,entry.key);
+      link.className='settings-result-link';
+      title.textContent=entry.label;
+      context.textContent=entry.context;
+      link.append(title,context);
+      item.append(link);
+      return item;
+    }));
+    noResults.hidden=found.length>0;
+    status.textContent=searching?(found.length?found.length+' matching settings':'No settings found'):'';
+    highlighted?.removeAttribute('data-settings-hit');
+    highlighted=null;
+    if(!focus||searching)return;
+    const entry=settingsByKey.get(url.searchParams.get('setting'));
+    const matched=entry?.section===active?entry:null;
+    const control=matched?.control?.();
+    const canFocus=control&&!control.matches(':disabled')&&control.getClientRects().length>0&&getComputedStyle(control).visibility==='visible';
+    const destination=canFocus?control:matched?.row||heading;
+    if(!canFocus)destination.tabIndex=-1;
+    if(matched){
+      matched.row.setAttribute('data-settings-hit','');
+      highlighted=matched.row;
+    }
+    if(!desktopIndex.matches)sections.open=false;
+    destination.focus({preventScroll:true});
+    (matched?.row||heading).scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+
+  function navigate(href){
+    // The real links still work on modified clicks or if a WebView refuses
+    // same-document history. Normal discovery does not reload settings.
+    try{if(location.href!==href)history.pushState(null,'',href);}
+    catch{return false;}
+    query.value='';
+    render(true);
+    return true;
+  }
+  for(const host of [list,sections]){
+    host.addEventListener('click',e=>{
+      const link=e.target.closest('a');
+      if(!link||e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+      if(navigate(link.href))e.preventDefault();
+    });
+  }
+  function clearFind(){
+    query.value='';
+    render();
+    query.focus({preventScroll:true});
+    query.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  find.addEventListener('submit',e=>{
+    e.preventDefault();
+    const first=list.querySelector('a');
+    if(first&&!navigate(first.href))location.assign(first.href);
+  });
+  query.addEventListener('input',()=>render());
+  clearQuery.addEventListener('click',clearFind);
+  query.addEventListener('keydown',e=>{
+    if(e.isComposing||e.key!=='ArrowDown')return;
+    const first=list.querySelector('a');
+    if(first){e.preventDefault();first.focus();}
+  });
+  for(const host of [find,results]){
+    host.addEventListener('keydown',e=>{
+      if(e.isComposing||e.key!=='Escape'||!query.value)return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearFind();
+    });
+  }
+
+  // When the single-column index closes, do not leave focus in hidden links.
+  sections.open=desktopIndex.matches;
+  function closeIndex(){
+    const focusWasInIndex=sections.contains(document.activeElement);
+    sections.open=false;
+    if(focusWasInIndex)summary.focus({preventScroll:true});
+  }
+  desktopIndex.addEventListener('change',e=>{if(e.matches)sections.open=true;else closeIndex();});
+  sections.addEventListener('keydown',e=>{
+    if(desktopIndex.matches||!sections.open||e.key!=='Escape')return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeIndex();
+  });
+  const revisit=()=>{query.value='';render(true);};
+  window.addEventListener('hashchange',revisit);
+  window.addEventListener('popstate',revisit);
+  render(new URL(location.href).searchParams.has('section')||Boolean(location.hash));
+})();
 /* Browser themes. 'dexerion' is the shipped look — no stylesheet at all — and
    each entry's caption says what the theme does to the chrome, so the choice is
    legible before it is made. The tile itself is drawn by .mock rules further up. */
