@@ -41,7 +41,7 @@ function compareMetrics(first,last,elapsedMs) {
     if (Number.isFinite(elapsed) && elapsed>=0) { cpu+=elapsed; matched++; }
   }
   const working=last.map(p=>p.memory?.workingSetSize);
-  const sameProcesses=last.length===first.length && matched===last.length;
+  const sameProcesses=last.length>0 && last.length===first.length && matched===last.length;
   const cpuSeconds=sameProcesses?cpu:null;
   return {cpuSeconds, elapsedMs, stableProcessSet:sameProcesses,
     workingSetKiB:working.length&&working.every(Number.isFinite)?working.reduce((x,y)=>x+y,0):null,
