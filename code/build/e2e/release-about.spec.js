@@ -8,7 +8,7 @@ test('installed release label agrees in the browser menu and About', async () =>
   try {
     const engine = await app.evaluate(({app}) => ({version:app.getVersion(), chromium:process.versions.chrome}));
     expect(engine.version).toMatch(/^1\.0\.(0|[1-9]\d*)$/);
-    const label = 'Dexerion ' + (engine.version === '1.0.0' ? 'S1' : 'S' + engine.version);
+    const label = 'Dexerion S' + engine.version;
     await win.waitForURL(u => u.protocol === 'file:' && u.pathname.endsWith('/shell.html'));
     await expect(win.locator('#menu-release')).toHaveText(label);
     await win.evaluate(() => window.dexerion.invoke('dex:new-tab', 'dexerion://settings#about', false));

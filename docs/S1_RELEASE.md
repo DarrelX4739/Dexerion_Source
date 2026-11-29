@@ -1,6 +1,6 @@
 # Dexerion S1 release guide
 
-Dexerion S1 is the name shown in the browser menu and **Settings → About** for
+Dexerion S1.0.0 is the name shown in the browser menu and **Settings → About** for
 version `1.0.0`. The first two maintenance versions are **Dexerion S1.0.1** and
 **Dexerion S1.0.2**. This name does not change the `Dexerion` profile folder,
 application identifiers, installer locations, or default-browser registration.
@@ -18,7 +18,7 @@ application identifiers, installer locations, or default-browser registration.
   sensitive data. Keep that backup private. Some saved credentials depend on
   your original OS keychain and may not be recoverable on another account.
 - Legacy Windows installs from the original `v1.0.0` release need a one-time
-  manual install of an authenticated, update-enabled S1 release. When an eligible
+  manual install of an authenticated, update-enabled S1.0.0 release. When an eligible
   update is offered, choose **Update now** or **Not now** in
   **Settings → Auto Update**. Closing or declining does not initiate a new install.
 - If an install fails, keep the existing profile. Manually reinstall a known-good,

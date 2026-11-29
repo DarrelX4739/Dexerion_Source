@@ -8,9 +8,8 @@ on:
 permissions:
   contents: read
 
-# Each build uses the branded Setup engine at the source revision. For a
-# multi-commit push that crosses the update feature boundary, keep using
-# the known-good pinned packaging helpers for older source revisions.
+# Package the exact push tip. Earlier commits on a long-lived release branch
+# must not queue extra releases or block a signed, already-reviewed current tip.
 # No branch build or manual dispatch may publish an update.
 env:
   INSTALLER_TOOLING_SHA: 321711f143e8e5389ed79c71ad1c30cdb7afa70f
@@ -18,7 +17,7 @@ env:
 
 jobs:
   plan:
-    name: Identify commits to build
+    name: Identify the exact commit to build
     if: github.event.deleted != true
     runs-on: ubuntu-24.04
     outputs:
@@ -27,34 +26,20 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Build each newly pushed first-parent commit
+      - name: Plan only the pinned tip
         id: matrix
         shell: bash
         env:
-          BEFORE: ${{ github.event.before }}
           TIP: ${{ github.sha }}
         run: |
           set -euo pipefail
           [[ "$TIP" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$GITHUB_REF" != refs/heads/main || -z "$BEFORE" || "$BEFORE" == 0000000000000000000000000000000000000000 ]]; then
-            commits="$TIP"
-          else
-            [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]]
-            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              git fetch --no-tags origin "$BEFORE"
-            fi
-            commits="$(git rev-list --first-parent --reverse "$TIP" --not "$BEFORE")"
-            if [[ -z "$commits" ]]; then commits="$TIP"; fi
-          fi
-          count="$(wc -l <<< "$commits")"
-          if (( count > 256 )); then
-            echo '::error::This push exceeds the 256-commit matrix limit. Push smaller batches.'
-            exit 1
-          fi
-          printf 'tip_index=%d\n' "$((count - 1))" >> "$GITHUB_OUTPUT"
-          printf 'commits=%s\n' "$(jq -cn --arg lines "$commits" '$lines|split("\n")')" >> "$GITHUB_OUTPUT"
+          [[ "$(git rev-parse HEAD)" == "$TIP" ]]
+          # Keep the existing run-number × 256 build sequence. Index 0 is
+          # newer than any index from an older workflow run, including 255.
+          printf 'tip_index=0\n' >> "$GITHUB_OUTPUT"
+          printf 'commits=%s\n' "$(jq -cn --arg tip "$TIP" '[$tip]')" >> "$GITHUB_OUTPUT"
 
   windows:
     name: Windows x64 · ${{ matrix.commit }}
@@ -297,6 +282,12 @@ jobs:
             fi
             cp -- "$dst/$name" "$RUNNER_TEMP/update-assets/$name"
           done
+      - name: Verify the previous stable release before signing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEX_ALLOW_S1_LEGACY_BOOTSTRAP: ${{ vars.DEX_ALLOW_S1_LEGACY_BOOTSTRAP }}
+        run: bash .github/updates/check-stable-predecessor.sh "$RUNNER_TEMP/expected-update-build-info.json"
       - name: Sign the complete release manifest
         id: signed
         env:
@@ -314,12 +305,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.signed.outputs.tag }}
+          DEX_ALLOW_S1_LEGACY_BOOTSTRAP: ${{ vars.DEX_ALLOW_S1_LEGACY_BOOTSTRAP }}
         run: |
           set -euo pipefail
           is_current() { [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]; }
           if ! is_current; then echo "A newer main push superseded this candidate."; exit 0; fi
           release_title="$(node -p 'require("./code/code/src/main/branding").releaseIdentity(require("./code/build/package.json").version).name')"
-          cd "$RUNNER_TEMP/update-assets"
           # Draft while uploading; never edit a published release or expose half
           # an update. Reruns can resume the same unpublished draft safely.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft >/dev/null 2>&1; then
@@ -329,5 +320,11 @@ jobs:
               --title "$release_title" --notes "Verified Windows and Linux installers from main commit $GITHUB_SHA."
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            Dexerion-Setup-Branded.exe Dexerion-Setup-Linux-x64.run dexerion-update.json
+            "$RUNNER_TEMP/update-assets/Dexerion-Setup-Branded.exe" \
+            "$RUNNER_TEMP/update-assets/Dexerion-Setup-Linux-x64.run" \
+            "$RUNNER_TEMP/update-assets/dexerion-update.json"
+          # Recheck the observable Latest just before changing public state.
+          # Any error leaves the old feed live and this candidate a draft.
+          if ! is_current; then echo "A newer main push superseded this candidate."; exit 0; fi
+          bash .github/updates/check-stable-predecessor.sh "$RUNNER_TEMP/expected-update-build-info.json"
           if is_current; then gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest; fi

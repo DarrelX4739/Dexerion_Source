@@ -47,13 +47,36 @@ installer into the original location without erasing the profile.
    notification. Manually reinstalling an unsigned branch rehearsal does not
    enroll a user. Never publish a trial release merely to test this feature.
 
+## Stable rollback protection
+
+The protected publisher checks GitHub's current **Latest** release before
+signing and again immediately before promotion. An enrolled channel must
+have its canonical Ed25519-signed manifest; the release tag and both
+published assets must match it. The new commit, numeric version and build
+sequence must advance. A previously expired but authentic manifest still
+provides a rollback floor. Missing, invalid, re-signed-with-another-key or
+older/equal versions leave the existing Latest untouched; consult the
+release run and preserve the existing signed release while investigating.
+
+The first signed S1 release is the sole exception: a release operator must
+explicitly set the protected environment variable
+`DEX_ALLOW_S1_LEGACY_BOOTSTRAP=true`. Bootstrap only admits package version
+`1.0.0` from the pinned historical release and installer digest, and only
+when release history contains no prior stable Dexerion build. Delete the
+bootstrap approval variable after enrollment. A missing or unexpected
+Latest is not a fresh install and is not allowed by this exception.
+Certificate or Ed25519 key rollover requires separately verified migration;
+do not delete release history or repoint Latest to bypass this check.
+
 ## What gets published
-A push builds and smoke-tests a Windows and Linux pair, for every newly pushed
-first-parent commit (Actions matrix limit: 256). Only the latest main tip
-is published; intermediate pushed commits remain downloadable as run artifacts.
+A push to `main` builds and smoke-tests the exact pushed commit on Windows
+and Linux. Earlier commits in the same push are not rebuilt and cannot delay
+or block the candidate. Only the current main tip can publish; `dev-T` and
+manual workflow runs build artifacts but never publish a release.
 The protected publisher waits for both OS checks, revalidates same-run source
 provenance and file hashes, and signs metadata with expiration bounded at 90 days.
-Assets in a uniquely named stable release:
+The public release title is **Dexerion S1.0.0** for package version `1.0.0`.
+Assets in the uniquely tagged stable release:
 * `Dexerion-Setup-Branded.exe`
 * `Dexerion-Setup-Linux-x64.run`
 * `dexerion-update.json` (Ed25519 envelope over exact signed bytes)
@@ -80,7 +103,7 @@ new trusted build. Never silently trust a key supplied by a download server.
 
 ## Versioned S1 progression
 
-The user-facing labels **Dexerion S1**, **Dexerion S1.0.1** and **Dexerion
+The user-facing labels **Dexerion S1.0.0**, **Dexerion S1.0.1** and **Dexerion
 S1.0.2** are derived from package versions `1.0.0`, `1.0.1` and `1.0.2`
 respectively. Keep `code/build/package.json` and its lockfile in sync. Do
 not use the display label as the package version or as an update identifier.

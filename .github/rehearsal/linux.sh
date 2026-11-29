@@ -56,7 +56,7 @@ verify_update_ui() {
   local window expected label
   window=$(browser_window)
   expected=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).build' "$root/$1/update-build-info.json")
-  label=$(node -p 'const i=JSON.parse(require("node:fs").readFileSync(process.argv[1])); "Dexerion " + (i.version==="1.0.0" ? "S1" : "S"+i.version)' "$root/$1/update-build-info.json")
+  label=$(node -p 'const i=JSON.parse(require("node:fs").readFileSync(process.argv[1])); "Dexerion S" + i.version' "$root/$1/update-build-info.json")
   # This calls the running packaged main process via real Settings, not the
   # protocol fixture. A disabled or wrong-version installation cannot pass.
   # Keep the original tab and do not click Check for updates.

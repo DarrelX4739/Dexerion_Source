@@ -16,7 +16,7 @@ npm start
 ```
 
 With a desktop display, `npm run test:smoke` opens actual browser windows
-with disposable test profiles. It checks the S1 label in Settings → About,
+with disposable test profiles. It checks the S1.0.0 label in Settings → About,
 the web sandbox and Dexi's local task and timer controls. Do not disable
 Chromium's sandbox to get a passing run.
 

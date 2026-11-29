@@ -1,7 +1,7 @@
 # Meet Dexerion S1
 
 Dexerion S1 is a Chromium-based desktop browser for Windows and Linux x64.
-Open **Settings → About** to confirm the release: **Dexerion S1** is version
+Open **Settings → About** to confirm the release: **Dexerion S1.0.0** is version
 `1.0.0`. The first maintenance versions are **S1.0.1** and **S1.0.2**.
 
 ## Organise a session and stay in it

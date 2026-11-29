@@ -13,7 +13,7 @@ const BRAND = {
 function releaseIdentity(version, chromium) {
   const numeric = typeof version === 'string' &&
     /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version) ? version : null;
-  const release = numeric === '1.0.0' ? 'S1' : numeric ? 'S' + numeric : null;
+  const release = numeric ? 'S' + numeric : null;
   return Object.freeze({
     name: release ? BRAND.name + ' ' + release : BRAND.name,
     version: numeric,
