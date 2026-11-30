@@ -71,6 +71,84 @@ const SITE_REPLY = [
   '```',
 ].join('\n');
 
+// Route one real pointer sequence through the owning Chromium surface. Check
+// both documents' hit regions and ensure that no native page view covers the
+// point before dispatching. A returned automation click is not delivery proof.
+async function trustedPreviewClick(app, win, preview, control, label) {
+  await app.evaluate(({ BrowserWindow }) => {
+    const owner = BrowserWindow.getAllWindows()[0];
+    owner.focus();
+    owner.webContents.focus();
+  });
+  await expect.poll(() => win.evaluate(() => document.hasFocus()), {
+    timeout: 4000, message: 'Native shell focus for ' + label,
+  }).toBe(true);
+  await control.scrollIntoViewIfNeeded({ timeout: 6000 });
+  const box = await control.boundingBox({ timeout: 6000 });
+  if (!box || box.width < 2 || box.height < 2) throw new Error(label + ' has no visible box');
+  const point = { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2) };
+  const outer = await preview.evaluate((frame, p) => {
+    const r = frame.getBoundingClientRect();
+    return {
+      hit: document.elementFromPoint(p.x,p.y) === frame,
+      x: p.x-r.left-frame.clientLeft, y: p.y-r.top-frame.clientTop,
+      src: frame.getAttribute('src'),
+    };
+  }, point);
+  if (!outer.hit) throw new Error('The shell covers the preview pointer for ' + label + ': ' + JSON.stringify(outer));
+  const prior = await control.evaluate((el,p) => {
+    const doc = el.ownerDocument;
+    if (!el.contains(doc.elementFromPoint(p.x,p.y))) throw new Error('The site control is outside its frame hit region.');
+    doc.__dexNativePointerProbe?.controller.abort();
+    const controller = new AbortController();
+    const probe = doc.__dexNativePointerProbe = { controller, events:[] };
+    for (const kind of ['pointerdown','pointerup','click']) {
+      doc.addEventListener(kind,event => probe.events.push({
+        kind, target:event.target.id || event.target.tagName,
+        expected:event.composedPath().includes(el), trusted:event.isTrusted,
+      }), {capture:true,signal:controller.signal});
+    }
+    return {url:doc.URL.split('#')[0],timeOrigin:doc.defaultView.performance.timeOrigin};
+  }, outer);
+  expect(prior.url).toBe(outer.src.split('#')[0]);
+  await app.evaluate(async ({ BrowserWindow }, at) => {
+    const owner = BrowserWindow.getAllWindows()[0];
+    const covered = owner.contentView.children.find(view => {
+      if (!view.getVisible() || view.webContents === owner.webContents) return false;
+      const {x,y,width,height} = view.getBounds();
+      return at.x>=x && at.x<x+width && at.y>=y && at.y<y+height;
+    });
+    if (covered) throw new Error('Another native view covers the pointer: ' + JSON.stringify(covered.getBounds()));
+    // Chromium must route through the compositor: Electron's sendInputEvent
+    // targets the outer IFRAME element without entering the cross-origin
+    // renderer. Use shell CSS coordinates and never replay a rejected click.
+    const wc = owner.webContents;
+    const attachedHere = !wc.debugger.isAttached();
+    if (attachedHere) wc.debugger.attach('1.3');
+    try {
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', {type:'mouseMoved',...at});
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', {type:'mousePressed',...at,button:'left',buttons:1,clickCount:1});
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', {type:'mouseReleased',...at,button:'left',buttons:0,clickCount:1});
+    } finally {
+      if (attachedHere && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+    }
+  }, point);
+  try {
+    // Query the document rather than the clicked element: Remove detaches its
+    // own runtime node when its delegated handler succeeds.
+    await expect.poll(() => preview.contentFrame().locator('body').evaluate((body) => {
+      const d=body.ownerDocument;
+      return {url:d.URL.split('#')[0],timeOrigin:d.defaultView.performance.timeOrigin,events:d.__dexNativePointerProbe?.events || []};
+    }), {timeout:4000,message:'Trusted pointer acknowledgement for '+label}).toEqual({
+      ...prior, events:['pointerdown','pointerup','click'].map(kind=>({
+        kind, target: expect.any(String), expected:true, trusted:true,
+      })),
+    });
+  } finally {
+    await preview.contentFrame().locator('body').evaluate(el=>el.ownerDocument.__dexNativePointerProbe?.controller.abort(),undefined,{timeout:1000}).catch(()=>{});
+  }
+}
+
 test('every generated control works, including a runtime-added delegated item', async () => {
   const mock = await startAiMock({ reply: SITE_REPLY });
   const { app, win } = await launchDexerion({ aiBase: mock.url });
@@ -82,6 +160,8 @@ test('every generated control works, including a runtime-added delegated item', 
       await window.dexerion.invoke('dex:ai-open');
     });
     await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 15000 });
+    await expect(win.locator('#ai-setup')).toBeHidden();
+    await expect(win.locator('#ai-input')).toBeEditable();
     await win.fill('#ai-input', 'build a site with every control wired');
     await win.press('#ai-input', 'Enter');
     const card = win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
@@ -96,56 +176,38 @@ test('every generated control works, including a runtime-added delegated item', 
     await expect(frame.locator('#undo')).toBeDisabled();
 
     // 1. Native button -> visible state change.
+    const click = (control,label) => trustedPreviewClick(app,win,preview,control,label);
     const toggle = frame.locator('#toggle');
-    const beforeClick = await toggle.evaluate(el => {
-      const doc = el.ownerDocument;
-      doc.__dexTestPointer = [];
-      for (const type of ['pointerdown', 'pointerup', 'click']) {
-        doc.addEventListener(type, event => {
-          doc.__dexTestPointer.push([type, event.target?.id || '', event.isTrusted]);
-        }, { capture: true, once: true });
-      }
-      return { url: doc.URL, timeOrigin: doc.defaultView.performance.timeOrigin, pressed: el.getAttribute('aria-pressed') };
-    });
-    try {
-      await toggle.click();
-      await expect(frame.locator('#status')).toHaveText('Toggle on');
-    } catch (error) {
-      const afterClick = await toggle.evaluate(el => ({
-        url: el.ownerDocument.URL, timeOrigin: el.ownerDocument.defaultView.performance.timeOrigin,
-        pressed: el.getAttribute('aria-pressed'), pointer: el.ownerDocument.__dexTestPointer,
-      }), undefined, { timeout: 1000 }).catch(() => null);
-      console.error('Generated preview toggle state:', JSON.stringify({beforeClick,afterClick,pageErrors}));
-      throw error;
-    }
-    await expect(frame.locator('#toggle')).toHaveAttribute('aria-pressed', 'true');
-    await frame.locator('#toggle').click();
+    await click(toggle,'Toggle on');
+    await expect(frame.locator('#status')).toHaveText('Toggle on');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await click(toggle,'Toggle off');
     await expect(frame.locator('#status')).toHaveText('Toggle off');
 
     // 2. A new item appears at runtime and its Remove button was NOT present
     //    when the listener was bound: the delegated document listener catches it.
-    await frame.locator('#add').click();
+    await click(frame.locator('#add'),'Add item');
     await expect(frame.locator('#status')).toHaveText('Items: 1');
     await expect(frame.locator('#ledger li')).toHaveCount(1);
     const dynamicRemove = frame.locator('#ledger li button[data-act="remove"]');
     await expect(dynamicRemove).toHaveCount(1);
-    await dynamicRemove.click();
+    await click(dynamicRemove,'Remove the runtime-added item');
     await expect(frame.locator('#status')).toHaveText('Items: 0');
     await expect(frame.locator('#ledger li')).toHaveCount(0);
 
     // 3. Add two items, then single-level undo restores the exact prior state.
-    await frame.locator('#add').click();
-    await frame.locator('#add').click();
+    await click(frame.locator('#add'),'Add item');
+    await click(frame.locator('#add'),'Add item');
     await expect(frame.locator('#status')).toHaveText('Items: 2');
     await expect(frame.locator('#undo')).toBeEnabled();
-    await frame.locator('#undo').click();
+    await click(frame.locator('#undo'),'Undo');
     await expect(frame.locator('#status')).toHaveText('Undone');
     await expect(frame.locator('#ledger li')).toHaveCount(1);
 
     // 4. Idempotence: clearing twice leaves the same empty state.
-    await frame.locator('#clear').click();
+    await click(frame.locator('#clear'),'Clear');
     await expect(frame.locator('#status')).toHaveText('Items: 0');
-    await frame.locator('#clear').click();
+    await click(frame.locator('#clear'),'Clear');
     await expect(frame.locator('#status')).toHaveText('Items: 0');
 
     // 5. Keyboard parity for a custom role=button control (Enter and Space).
@@ -156,10 +218,10 @@ test('every generated control works, including a runtime-added delegated item', 
     await expect(frame.locator('#status')).toHaveText('Custom key action');
 
     // 6. The real in-page link and the form both act; neither is a dead control.
-    await frame.locator('a[href="#ledger"]').click();
+    await click(frame.locator('a[href="#ledger"]'),'Jump to ledger');
     await expect.poll(async () => frame.locator('a[href="#ledger"]').evaluate((el) => location.hash)).toBe('#ledger');
     await frame.locator('#who').fill('Ada');
-    await frame.locator('#note-form button[type="submit"]').click();
+    await click(frame.locator('#note-form button[type="submit"]'),'Send note');
     await expect(frame.locator('#status')).toHaveText('Note from Ada');
 
     expect(pageErrors).toEqual([]);
