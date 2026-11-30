@@ -347,3 +347,25 @@ test('tab group disclosure keeps keyboard focus through redraws and removal', as
   emit('dex:state',state);
   assert.equal(doc.activeElement,$('.tab.active .tab-select'),'missing groups return focus to a useful rail control');
 });
+
+test('duplicate shortcut delivery never suppresses a repeated explicit palette command', async t => {
+  const {w,$,calls,emit} = await shell(t);
+  w.Date.now=()=>1000;
+  const openReferenceActions=()=>calls.filter(([name,url])=>name==='dex:new-tab'&&url==='dexerion://task-references').length;
+  emit('dex:menu','task-references');
+  emit('dex:menu','task-references');
+  assert.equal(openReferenceActions(),1);
+  for(let i=0;i<2;i++){
+    emit('dex:menu','command-palette');
+    assert.equal($('#command-dialog').open,true);
+    const query=$('#command-query');
+    query.value='Task references';
+    query.dispatchEvent(new w.Event('input',{bubbles:true}));
+    const option=[...$('#command-results').children].find(item=>item.textContent==='Task references');
+    assert.ok(option);
+    option.click();
+    await tick();
+    assert.equal($('#command-dialog').open,false);
+    assert.equal(openReferenceActions(),2+i);
+  }
+});

@@ -83,6 +83,18 @@ async function editTideSource({ app, win, profile, card, testInfo }) {
   await expect.poll(() => codePage('document.querySelector(".site-editor-title")?.textContent')).toBe('Tide clock');
   await expect(card.locator('textarea.dxa-code-edit')).toHaveCount(0);
   expect(await codePage('document.querySelector(".site-editor-highlight .site-token-keyword")?.textContent')).toContain('<');
+  expect(await codePage(`(() => {
+    const wrap = document.querySelector('.site-editor-wrap');
+    const input = document.querySelector('.site-editor-input');
+    const source = input.value;
+    input.setSelectionRange(5, 9);
+    const initial = [input.wrap, wrap.getAttribute('aria-pressed')];
+    wrap.click();
+    const off = [input.wrap, wrap.getAttribute('aria-pressed')];
+    wrap.click();
+    return {initial, off, selection:[input.selectionStart,input.selectionEnd], preserved:input.value===source,
+      dirty:!document.querySelector('.site-editor-save').disabled};
+  })()`)).toEqual({initial:['soft','true'],off:['off','false'],selection:[5,9],preserved:true,dirty:false});
   const captureEditor = async name => {
     if (!testInfo) return;
     const png = await app.evaluate(async ({ webContents }) => {
@@ -391,22 +403,25 @@ test('a generated site edits, exports and opens outside the chat', async () => {
       const index = chat.messages.findIndex((m) => m.artifact && m.artifact.kind === 'site');
       await window.dexerion.invoke('dex:new-tab', 'dexerion://artifact?chat=' + encodeURIComponent(id) + '&i=' + index, false);
     }, { id: chatHandle });
-    await expect.poll(async () => win.evaluate(() => document.querySelectorAll('#tabs .tab').length), { timeout: 20000 }).toBeGreaterThan(1);
-    await expect.poll(
-      () => win.evaluate(() => Array.from(document.querySelectorAll('#tabs .tab')).some((t) => /Tide clock/.test(t.textContent))),
-      { timeout: 20000 },
-    ).toBe(true);
-    // Tabs are WebContentsViews, not Playwright windows: read the page through
-    // main's webContents so the assertion is about the rendered DOM.
-    const viewer = await app.evaluate(async ({ webContents }) => {
-      const wc = webContents.getAllWebContents().find((w) => /^dexerion:\/\/artifact\?chat=/.test(w.getURL() || '') && !w.getURL().includes('overlay=1'));
-      if (!wc) return null;
-      return {
-        url: wc.getURL(),
-        dom: await wc.executeJavaScript('({ title: document.title, kind: (document.getElementById("kind") || {}).textContent, frames: document.querySelectorAll(".dxa-frame").length, src: (document.querySelector(".dxa-frame") || {}).getAttribute ? (document.querySelector(".dxa-frame").getAttribute("src") || "") : "" })'),
-      };
-    });
-    expect(viewer).toBeTruthy();
+    // A separate Code tab already has this title. Wait for this exact viewer
+    // and its rendered DOM rather than merely seeing a matching tab label.
+    let viewer;
+    await expect.poll(async () => {
+      viewer = await app.evaluate(async ({ webContents }) => {
+        const wc = webContents.getAllWebContents().find(w =>
+          /^dexerion:\/\/artifact\?chat=/.test(w.getURL() || '') && !w.getURL().includes('overlay=1'));
+        if (!wc || wc.isLoadingMainFrame()) return null;
+        return {
+          url: wc.getURL(),
+          dom: await wc.executeJavaScript(`({
+            title: document.title, kind: document.getElementById('kind')?.textContent,
+            frames: document.querySelectorAll('.dxa-frame').length,
+            src: document.querySelector('.dxa-frame')?.getAttribute('src') || '',
+          })`),
+        };
+      });
+      return Boolean(viewer?.dom?.src?.startsWith('dexsite://'));
+    }, { timeout: 20000 }).toBe(true);
     expect(viewer.url).toContain('dexerion://artifact');
     expect(viewer.dom.title).toContain('Tide clock');
     expect(viewer.dom.kind).toBe('site');

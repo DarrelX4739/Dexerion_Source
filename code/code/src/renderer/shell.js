@@ -1808,7 +1808,7 @@ function drawCommandItems(preserveSelection = false) {
     template.innerHTML = optionsMenuMarkup;
     commandActions = [...template.content.querySelectorAll('.mitem[data-m]')]
       .filter(b => !['command-palette', 'tab-search'].includes(b.dataset.m))
-      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m) }));
+      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m, { dedupe: false }) }));
   }
   const actions = commandTabsOnly ? [] : [...commandActions, {
     key:'action:workspaces', aliases:'switch workspace', title:'Workspaces', meta:'Manage saved workspaces',
@@ -1897,7 +1897,7 @@ commandDialog.addEventListener('keydown', e => {
 });
 
 let lastAct = '', lastActT = 0;
-function menuAction(m) {
+function menuAction(m, { dedupe = true } = {}) {
   // These dialogs are already idempotent while open. Do not throttle a
   // deliberate quick reopening after switching a workspace or closing one.
   if (m === 'command-palette' || m === 'tab-search') {
@@ -1906,9 +1906,9 @@ function menuAction(m) {
     return;
   }
   // Shortcuts can arrive twice (shell key handler + app-menu accelerator);
-  // collapse duplicates for actions that are not already idempotent.
+  // collapse duplicate shortcut delivery, never an explicit palette choice.
   const now = Date.now();
-  if (m === lastAct && now - lastActT < 350) return;
+  if (dedupe && m === lastAct && now - lastActT < 350) return;
   lastAct = m; lastActT = now;
   closeMenu();
   if (!S) return;

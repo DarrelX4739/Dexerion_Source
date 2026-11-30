@@ -84,14 +84,27 @@
     const meta=node('div','site-editor-meta');
     const fileLabel=node('div','site-editor-label'); fileLabel.id='site-editor-file-label';
     const langLabel=node('span','site-editor-language');
+    const wrapLines=button('Wrap lines','btn ghost site-editor-wrap');
+    wrapLines.title='Fit long lines without changing the file';
     const copy=button('Copy file');
-    meta.append(fileLabel,langLabel,copy);
+    meta.append(fileLabel,langLabel,wrapLines,copy);
     const well=node('div','site-editor-well');
     const paint=node('pre','site-editor-highlight'); paint.setAttribute('aria-hidden','true');
     const ink=node('code'); paint.append(ink);
     const input=node('textarea','site-editor-input');
     input.spellcheck=false; input.wrap='off'; input.autocomplete='off'; input.autocapitalize='off';
     input.setAttribute('aria-labelledby',fileLabel.id);
+    function setWrap(wrapped){
+      // Wrap only the view. Save, copy and version comparison all continue
+      // to use the original textarea value with no extra line breaks.
+      well.classList.toggle('is-wrapped',wrapped);
+      input.wrap=wrapped?'soft':'off';
+      wrapLines.setAttribute('aria-pressed',String(wrapped));
+      if(wrapped)input.scrollLeft=0;
+      syncScroll();
+    }
+    wrapLines.onclick=()=>setWrap(input.wrap!=='soft');
+    setWrap(true);
     well.append(paint,input); work.append(meta,well);
     layout.append(rail,work);
 

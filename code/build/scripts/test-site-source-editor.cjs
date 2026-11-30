@@ -107,6 +107,38 @@ test('renderer opens a standalone safely highlighted editor and refreshes previe
   assert.equal(get('.site-editor-status').textContent,'Saved v2.');
 });
 
+test('line wrap only changes the view, without edits, clipboard changes or loss of selection',async t=>{
+  const dom=new JSDOM('<main></main>',{url:'https://example.invalid',runScripts:'outside-only',pretendToBeVisual:true});
+  t.after(()=>dom.window.close());
+  const w=dom.window;w.eval(js);
+  const source='<p data-label="'+'x'.repeat(400)+'">Title</p>\n';
+  let calls=0, copied;
+  const bridge={invoke:async()=>{calls++;return {ok:false}}};
+  Object.defineProperty(w.navigator,'clipboard',{value:{writeText: async value=>{copied=value}}});
+  const root=w.DexSiteEditor.mount(w.document.querySelector('main'),{
+    artifact:{...artifact,files:[{path:'index.html',content:source}]},chatId:'c1',index:0,messageId:'m1',bridge,
+    renderPreview:()=>true,
+  });
+  const btn=name=>[...root.querySelectorAll('button')].find(button=>button.textContent===name);
+  const input=root.querySelector('textarea');
+  const wrap=btn('Wrap lines');
+  assert.equal(wrap.getAttribute('aria-pressed'),'true');
+  assert.equal(input.wrap,'soft');
+  input.setSelectionRange(100,110);
+  wrap.click();
+  assert.equal(wrap.getAttribute('aria-pressed'),'false');
+  assert.equal(input.wrap,'off');
+  wrap.click();
+  assert.equal(input.wrap,'soft');
+  assert.equal(input.value,source);
+  assert.deepEqual([input.selectionStart,input.selectionEnd],[100,110]);
+  btn('Copy file').click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(copied,source);
+  assert.equal(btn('Save').disabled,true);
+  assert.equal(calls,0);
+});
+
 test('failed and duplicate saves keep the unsaved source and do not repaint the preview',async t=>{
   const dom=new JSDOM('<main></main>',{url:'https://example.invalid',runScripts:'outside-only',pretendToBeVisual:true});
   t.after(()=>dom.window.close());
