@@ -54,7 +54,8 @@ test('the default rail lays out real pinned tabs as tiles only while expanded', 
     await expect(rail).toHaveClass(/rail-open/);
     await expect(tiles).toHaveCount(0);
     await expect(tabs).toHaveCSS('display', 'flex');
-    await expect(rail.locator('#sidebar-tool-dock')).toBeHidden();
+    await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(2);
+    await expect(rail.locator('#sidebar-tool-inline')).toBeHidden();
 
     const fixtures = [];
     for (let i = 1; i <= 4; i++) {

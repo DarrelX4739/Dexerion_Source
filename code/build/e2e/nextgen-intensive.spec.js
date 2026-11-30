@@ -504,6 +504,7 @@ async function areaTasks(ctx) {
   if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
   await expect(pin).toHaveAttribute('aria-pressed', 'true');
   await expect(win.locator('#tabstrip')).toHaveClass(/rail-open/);
+  await win.locator('#sidebar-tool-icons [data-tool-id="tasks"]').press('Enter');
   await expect(win.locator('#rail-tasks')).toBeVisible();
   await win.getByRole('button', { name: 'Add task', exact: true }).click();
   await expect(win.locator('#tasks-full')).toBeVisible({ timeout: 10000 });
@@ -549,8 +550,8 @@ async function areaTasks(ctx) {
 
 async function areaFocus(ctx) {
   const { win } = ctx;
-  // The previous area pins the rail open. Exercise the visible full Focus
-  // control now, not the compact-only buttons that are hidden in this mode.
+  // The previous area pins the rail open; reveal Focus from its launcher.
+  await win.locator('#sidebar-tool-icons [data-tool-id="timer"]').press('Enter');
   const toggle = win.locator('#rt-toggle');
   await expect(toggle).toBeVisible({ timeout: 10000 });
   await toggle.click();
