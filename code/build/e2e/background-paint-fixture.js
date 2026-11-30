@@ -9,7 +9,7 @@ const { launchDexerion } = require('./app');
 // distinct paint color and document title prevent a stale pre-navigation
 // frame from passing either the select-again or reload check.
 async function checkBackgroundPaint({ minimize = false } = {}) {
-  let deliver, requests = 0;
+  let deliver, requests = 0, reloadFinished = false;
   function reply(res, title, color) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end('<!doctype html><meta charset="utf-8"><title>' + title + '</title>' +
@@ -21,6 +21,7 @@ async function checkBackgroundPaint({ minimize = false } = {}) {
         deliver = () => reply(res, 'Committed in the background', '#36b254');
         return; // send no headers until the originating tab is out of view
       }
+      if (requests === 2) res.once('finish', () => { reloadFinished = true; });
       reply(res, 'Fresh response after reload', '#e6b731');
     } else if (req.url === '/other') reply(res, 'Other active tab', '#3a69cf');
     else if (req.url === '/initial') reply(res, 'Initially committed document', '#c34b42');
@@ -49,16 +50,22 @@ async function checkBackgroundPaint({ minimize = false } = {}) {
       let pixel, captureError;
       if (paint && visible) {
         const debug = wc.debugger;
-        let detach = false;
+        let detach = false, deadline;
         try {
           if (!debug.isAttached()) { debug.attach('1.3'); detach = true; }
-          const { data } = await debug.sendCommand('Page.captureScreenshot', {
-            format: 'png', clip: { x: 2, y: 2, width: 6, height: 6, scale: 1 },
-          });
+          const { data } = await Promise.race([
+            debug.sendCommand('Page.captureScreenshot', {
+              format: 'png', clip: { x: 2, y: 2, width: 6, height: 6, scale: 1 },
+            }),
+            new Promise((_, reject) => {
+              deadline = setTimeout(() => reject(new Error('CDP screenshot did not return in 2500 ms')), 2500);
+            }),
+          ]);
           pixel = [...nativeImage.createFromBuffer(Buffer.from(data, 'base64')).toBitmap().subarray(0, 4)];
         } catch (error) {
           captureError = error.message;
         } finally {
+          clearTimeout(deadline);
           if (detach && debug.isAttached()) debug.detach();
         }
       }
@@ -136,17 +143,26 @@ async function checkBackgroundPaint({ minimize = false } = {}) {
     expectFit(await snapshot('/pending'));
     expect(await snapshot('/other')).toMatchObject({ attached: false, visible: false });
 
-    let reloadSnapshot;
+    let phase = 'toolbar click', reloadMetadata, reloadSnapshot;
     try {
       await win.getByRole('button', { name: 'Reload page' }).click();
+      phase = 'fixture response';
+      await expect.poll(() => reloadFinished, { message: 'fixture completes a fresh reload response' }).toBe(true);
+      phase = 'document commit and native attachment';
+      const committed = {
+        id: original.id, title: 'Fresh response after reload', attached: true, visible: true, loading: false,
+      };
+      await expect.poll(async () => {
+        reloadMetadata = await snapshot('/pending');
+        return reloadMetadata;
+      }, { message: 'reload commits the fresh document and keeps its native view visible' }).toMatchObject(committed);
+      phase = 'native pixel capture';
       await expect.poll(async () => {
         reloadSnapshot = await snapshot('/pending', true);
         return reloadSnapshot;
-      }, { message: 'reload commits and paints an independent amber response' }).toMatchObject({
-        id: original.id, title: 'Fresh response after reload', attached: true, visible: true, loading: false, color: 'amber',
-      });
+      }, { message: 'native view paints the fresh amber document' }).toMatchObject({...committed, color: 'amber'});
     } catch (error) {
-      console.error('Background reload state:', JSON.stringify({ requests, view: reloadSnapshot }));
+      console.error('Background reload state:', JSON.stringify({ phase, requests, reloadFinished, reloadMetadata, view: reloadSnapshot }));
       throw error;
     }
     expectFit(await snapshot('/pending'));
