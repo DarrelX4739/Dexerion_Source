@@ -2,6 +2,7 @@
 <link rel="stylesheet" href="dexerion://assets/tokens.css">
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <link rel="stylesheet" href="dexerion://assets/ai-artifacts.css">
+<link rel="stylesheet" href="dexerion://assets/site-source-editor.css">
 <style>
 /* Artifact viewer: any generated artifact as a full page, not a card. Sites get
    a tall sandbox; the rest render through the same components the chat uses. */
@@ -50,7 +51,7 @@ body.dxa-site-preview .dxa-page-bar {
 }
 body.dxa-site-preview .dxa-page-bar:hover,
 body.dxa-site-preview .dxa-page-bar:focus-within { opacity: 1; }
-body.dxa-site-preview .dxa-page-bar > :not(.dxa-page-title):not(#overlayStatus):not(#sitePages):not(#btnCopyHtml):not(#btnReload):not(#btnFullscreen):not(#btnOpenTab):not(#btnCloseOverlay) { display: none !important; }
+body.dxa-site-preview .dxa-page-bar > :not(.dxa-page-title):not(#overlayStatus):not(#sitePages):not(#btnCode):not(#btnCopyHtml):not(#btnReload):not(#btnFullscreen):not(#btnOpenTab):not(#btnCloseOverlay) { display: none !important; }
 body.dxa-site-preview .dxa-page-title { flex: 0 1 auto; max-width: 220px; }
 body.dxa-site-preview .dxa-page-body { margin: 0; width: 100%; padding: 0; max-width: none; height: 100vh; height: 100dvh; }
 body.dxa-site-preview .dxa-site { position: relative; height: 100%; min-height: 0; border: 0; border-radius: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -79,6 +80,7 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
   <h1 class="dxa-page-title" id="title">Artifact</h1>
   <span class="dxa-overlay-status" id="overlayStatus" role="status" aria-live="polite" hidden></span>
   <span class="dxa-site-pages" id="sitePages" hidden></span>
+  <button class="btn ghost" id="btnCode" type="button" hidden>Open Code</button>
   <button class="btn ghost" id="btnCopyHtml" type="button" hidden>Copy HTML</button>
   <button class="btn ghost primary" id="btnDownload" type="button">Download HTML</button>
   <button class="btn ghost" id="btnZip" type="button" hidden>Project .zip</button>
@@ -92,11 +94,14 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/ai-markdown.js"></script>
 <script src="dexerion://assets/ai-artifacts.js"></script>
+<script src="dexerion://assets/site-source-editor.js"></script>
 <script>
 (async function () {
   const params = new URLSearchParams(location.search);
   const chatId = params.get('chat') || '';
-  const index = Number(params.get('i'));
+  const slot = params.get('i');
+  const index = slot && /^\d+$/.test(slot) ? Number(slot) : NaN;
+  const codeMode = params.get('view') === 'code';
   const body = document.getElementById('body');
   const titleEl = document.getElementById('title');
   const kindEl = document.getElementById('kind');
@@ -112,6 +117,24 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
   try {
     if (!window.dexerion || !window.DexArtifacts) throw new Error('The artifact renderer did not load.');
     let chat = chatId ? await window.dexerion.invoke('dex:ai-chat-open', chatId).catch(() => null) : null;
+    if (codeMode) {
+      // Editing can only target the explicitly selected site. A deleted or
+      // invalid link must never fall back to another conversation's project.
+      const message = Number.isSafeInteger(index) && index >= 0 && chat?.id === chatId ? chat.messages?.[index] : null;
+      const requested = params.get('message');
+      const site = message && (!requested || requested === message.id) ? message.artifact : null;
+      if (site?.kind !== 'site' || !window.DexSiteEditor) {
+        empty('This website is no longer available. Reopen it from its original chat.');
+        return;
+      }
+      document.title = (site.title || 'Website') + ' · Code — Dexerion';
+      document.body.classList.add('dxa-editor-page');
+      window.DexSiteEditor.mount(body, {
+        artifact: site, chatId, index, messageId: message.id, bridge: window.dexerion,
+        renderPreview: (target, artifact, onPreviewError) => window.DexArtifacts.renderBody(target, artifact, { document, onPreviewError }),
+      });
+      return;
+    }
     if (!chat) {
       // No handle (or a stale one): fall back to the newest artifact anywhere.
       const list = await window.dexerion.invoke('dex:ai-chats-list').catch(() => []);
@@ -139,6 +162,20 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
       const sitePages = document.getElementById('sitePages');
       const btnCopyHtml = document.getElementById('btnCopyHtml');
       btnCopyHtml.hidden = false;
+      const btnCode = document.getElementById('btnCode');
+      const codeUrl = window.DexArtifacts.siteEditorUrl(chat?.id, at, messages[at]?.id);
+      btnCode.hidden = !codeUrl;
+      btnCode.onclick = async () => {
+        const status = document.getElementById('overlayStatus');
+        btnCode.disabled = true;
+        try {
+          if (!await window.dexerion.invoke('dex:new-tab', codeUrl, false)) throw new Error('Could not open the editor.');
+          if (params.get('overlay') === '1') await window.dexerion.invoke('dex:site-overlay-close').catch(() => {});
+        } catch {
+          status.textContent = 'Could not open the website code editor.';
+          status.hidden = false;
+        } finally { btnCode.disabled = false; }
+      };
 
       // This surface always uses the default full-pane preview. A remembered
       // phone/tablet choice in the chat must not follow the site out here;

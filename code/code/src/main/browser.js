@@ -5983,6 +5983,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // the Code panel and keep the previous version so the edit can be undone.
   // The new source goes through the same validator as a fresh artifact, so bad
   // paths and oversized files are rejected here rather than in the preview.
+  function requireSiteCodeEditor(e, st, chat, index) {
+    if (st.preview || st.private || parityPage(e, 'artifact') !== st) throw new Error('denied');
+    const link = new URL(e.senderFrame.url);
+    if (link.searchParams.get('view') !== 'code' || link.searchParams.get('chat') !== chat.id ||
+        link.searchParams.get('i') !== String(index)) throw new Error('denied');
+  }
   ipcMain.handle('dex:ai-artifact-source-save', (e, payload) => {
     const { st, A } = Aof(e);
     const store = chatStore(st, A);
@@ -5992,6 +5998,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const at = Number(p.index);
     const message = Number.isInteger(at) ? chat.messages[at] : null;
     if (!message || !message.artifact) throw new Error('Artifact not found.');
+    if (Object.hasOwn(p, 'expectedVersion')) {
+      requireSiteCodeEditor(e, st, chat, at);
+      const result = artifactEdit.saveSiteEditorChange({
+        chat, list: store.list, index: at, payload: p,
+        restore: false,
+        writeChats: aiUiPrefs(A).saveChats === false ? null : list => profile.saveAccountChats(st.accountId, list),
+      });
+      if (result.ok) store.notify();
+      return result;
+    }
     const edit = artifactEdit.applySourceEdit(message.artifact, p);
     if (!edit.ok) return edit;
     message.artifact = edit.artifact;
@@ -6034,6 +6050,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const at = Number(p.index);
     const message = Number.isInteger(at) ? chat.messages[at] : null;
     if (!message || !message.artifact) throw new Error('Artifact not found.');
+    if (Object.hasOwn(p, 'expectedVersion')) {
+      requireSiteCodeEditor(e, st, chat, at);
+      const result = artifactEdit.saveSiteEditorChange({
+        chat, list: store.list, index: at, payload: p,
+        restore: true,
+        writeChats: aiUiPrefs(A).saveChats === false ? null : list => profile.saveAccountChats(st.accountId, list),
+      });
+      if (result.ok) store.notify();
+      return result;
+    }
     const undo = artifactEdit.restoreVersion(message.artifact, p.at);
     if (!undo.ok) return undo;
     message.artifact = undo.artifact;

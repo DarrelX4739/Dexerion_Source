@@ -324,7 +324,8 @@ test('ordinary sidebar chat rolls a die or flips a coin only after confirmation'
     await offer(roll, 'use_dice_and_coin');
     await win.click('#ai-ask-yes');
     await idle();
-    await expect(thread).toContainText(/d20 roll: (?:20|1[0-9]|[1-9])\b/);
+    await expect(thread).toContainText('d20 roll:');
+    await expect(thread.locator('strong').filter({ hasText: /^(?:20|1[0-9]|[1-9])$/ })).toHaveCount(1);
     await offer(flip, 'use_dice_and_coin');
     await expect(card).toContainText('Flip a coin once');
     await win.click('#ai-ask-yes');

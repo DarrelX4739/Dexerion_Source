@@ -386,6 +386,20 @@ class ProfileStore {
     }
   }
 
+  // Explicit project saves acknowledge only after the chat document was
+  // atomically replaced. Keep unrelated account files out of the operation.
+  saveAccountChats(id, chats) {
+    if (this._unreadableAccountFiles.get(id)?.has('chats') || !Array.isArray(chats)) return false;
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, ACCOUNT_FILES.chats), chats);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // Returns true when every account file was written, false when any write
   // failed (the reason stays in lastError). Navigation changes only its
   // two stores; full account mutations and the quit checkpoint are unchanged.

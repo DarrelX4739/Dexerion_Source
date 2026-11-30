@@ -1,7 +1,7 @@
 'use strict';
 // End-to-end proof for the artifact pipeline: a multi-file site arrives from the
-// model, renders as a card with a sandboxed preview, is edited in place from the
-// Code panel (and the edit survives on disk), exports as a project zip, and
+// model, renders in a card with a sandboxed preview, gets edited in its own
+// Code workspace (and the edit survives on disk), exports as a project zip, and
 // opens in the artifact viewer page. Runs against the local NIM mock.
 
 const fs = require('fs');
@@ -54,7 +54,7 @@ const SITE_REPLY = [
   '```',
 ].join('\n');
 
-test('a generated site edits, exports and opens outside the chat', async () => {
+test('a generated site edits, exports and opens outside the chat', async ({}, testInfo) => {
   const mock = await startAiMock({ reply: SITE_REPLY });
   const { app, win, profile } = await launchDexerion({ aiBase: mock.url });
   const zipPath = path.join(os.tmpdir(), 'dex-e2e-project-' + process.pid + '.zip');
@@ -211,40 +211,48 @@ test('a generated site edits, exports and opens outside the chat', async () => {
     await consoleBtn.click();
     await expect(card.locator('.dxa-console')).toContainText('boom-tide');
 
-    // 4. Live edit: change the heading in the Code panel and save. Code lives in
-    //    the card's ⋯ menu (the primary pair stays visible on one line). The
-    //    menu closes on a real thread scroll; between two separate Playwright
-    //    clicks the actionability scroll can trip that listener and hide the
-    //    item. Trigger both clicks in one task so the second lands first — the
-    //    same proven fix used by nextgen-intensive.spec.js for the Design item.
-    await card.evaluate((el) => {
-      const more = el.querySelector('button[aria-label="More actions"]');
-      if (!more) throw new Error('More actions button missing');
-      more.click();
-      const code = Array.from(el.querySelectorAll('.dxa-menu .dxa-menu-item'))
-        .find((b) => b.textContent.trim() === 'Code');
-      if (!code) throw new Error('Code menu item missing');
-      code.click();
+    // 4. Open Code from diagnostics. It must open a dedicated, highlighted
+    // workspace; no textarea may appear in the chat card.
+    await card.getByRole('button', { name: 'Open Code', exact: true }).click();
+    const codePage = script => app.evaluate(({ webContents }, source) => {
+      const wc = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://artifact?view=code&'));
+      return wc?.executeJavaScript(source) ?? null;
+    }, script);
+    await expect.poll(() => codePage('document.querySelector(".site-editor-title")?.textContent')).toBe('Tide clock');
+    await expect(card.locator('textarea.dxa-code-edit')).toHaveCount(0);
+    expect(await codePage('document.querySelector(".site-editor-highlight .site-token-keyword")?.textContent')).toContain('<');
+    const captureEditor = async name => {
+      const png = await app.evaluate(async ({ webContents }) => {
+        const editor = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://artifact?view=code&'));
+        return (await editor.capturePage()).toPNG().toString('base64');
+      });
+      const file = testInfo.outputPath(name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, Buffer.from(png, 'base64'));
+    };
+    await captureEditor('appearance-website-source-code.png');
+    const previewRuntime = () => app.evaluate(async ({ webContents }) => {
+      const wc = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://artifact?view=code&'));
+      if (!wc) return null;
+      const src = await wc.executeJavaScript('document.querySelector("#website-preview iframe")?.src || ""');
+      const subframe = wc.mainFrame.frames.find(frame => frame.url === src && src.startsWith('dexsite://'));
+      return subframe ? subframe.executeJavaScript(`({
+        title: document.querySelector('[data-testid="head"]')?.textContent || '',
+        bridge: typeof window.dexerion,
+      })`).catch(() => null) : null;
     });
-    const editor = card.locator('.dxa-code-edit');
-    await expect(editor).toBeVisible();
-    const srcBeforeEdit = await frame.getAttribute('src');
-    await editor.fill('<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1 data-testid="head">High tide</h1><p id="now"></p><script src="app.js"></script></body></html>');
-    await card.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(card.locator('.dxa-versions-label')).toContainText('1 earlier', { timeout: 15000 });
-
-    // The save re-registers the edited files under a new host and the frame
-    // navigates to it (the old host id no longer matches the content). This
-    // step races a fresh host registration + navigation + script execution,
-    // and on this machine that has been measured past 15 s under load (a
-    // 52 s run became 1.3 m in the same session) — hence the 30 s budget,
-    // matching the other slow-machine waits.
-    await expect.poll(async () => frame.getAttribute('src'), { timeout: 30000 }).not.toBe(srcBeforeEdit);
-    // …and the page genuinely re-ran on the served origin. 45s: this one step
-    // has failed once in seven runs at 30s on a loaded machine (the reload
-    // races host registration + navigation + script execution), while the
-    // app-side work measured is well under a second.
-    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('High tide', { timeout: 45000 });
+    const replacement = '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1 data-testid="head">High tide</h1><p id="now"></p><script src="app.js"></script></body></html>';
+    await codePage(`(() => {
+      const editor=document.querySelector('.site-editor-input');
+      editor.value=${JSON.stringify(replacement)};
+      editor.dispatchEvent(new Event('input', {bubbles:true}));
+      document.querySelector('.site-editor-mode button:nth-child(2)').click();
+    })()`);
+    await expect.poll(previewRuntime, {timeout:30000}).toEqual({title:'Low tide',bridge:'undefined'});
+    await codePage('document.querySelector(".site-editor-save").click()');
+    await expect.poll(() => codePage('document.querySelector(".site-editor-status")?.textContent'), {timeout:15000}).toMatch(/^Saved v2/);
+    await expect.poll(previewRuntime, {timeout:45000}).toEqual({title:'High tide',bridge:'undefined'});
+    await captureEditor('appearance-website-saved-preview.png');
 
     // 5. The edit is on disk, not just on screen.
     const onDisk = await win.evaluate(async () => {
@@ -326,7 +334,7 @@ test('a generated site edits, exports and opens outside the chat', async () => {
     // Tabs are WebContentsViews, not Playwright windows: read the page through
     // main's webContents so the assertion is about the rendered DOM.
     const viewer = await app.evaluate(async ({ webContents }) => {
-      const wc = webContents.getAllWebContents().find((w) => /dexerion:\/\/artifact/.test(w.getURL() || ''));
+      const wc = webContents.getAllWebContents().find((w) => /^dexerion:\/\/artifact\?chat=/.test(w.getURL() || '') && !w.getURL().includes('overlay=1'));
       if (!wc) return null;
       return {
         url: wc.getURL(),
@@ -394,6 +402,11 @@ test('a generated site edits, exports and opens outside the chat', async () => {
     // 10. Preview editing (V12): with edit mode on, clicking the heading in
     //     the frame opens the inline editor; Update rewrites index.html
     //     through the validated save path and the served page re-renders.
+    // This older chat card keeps its running preview until we reopen the
+    // conversation. Reopening must pick up the durable source-editor save.
+    await win.locator('#ai-history').click();
+    await win.locator('#ai-chat-list .ai-chat-row').first().click();
+    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('High tide', { timeout: 30000 });
     await card.getByRole('button', { name: 'Edit text in the preview' }).click();
     await innerFrame.locator('[data-testid="head"]').click();
     await expect(card.locator('.dxa-editbar')).toBeVisible({ timeout: 10000 });

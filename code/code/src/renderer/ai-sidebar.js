@@ -791,6 +791,7 @@
         // lives so a save can write back to the stored chat.
         chatId: activeChat && activeChat.id,
         index: extra.index,
+        messageId: extra.id,
         // Quiz answers / known flashcards: restored from the stored message and
         // written back (debounced) so a reload keeps the person's place.
         state: extra.artifactState,

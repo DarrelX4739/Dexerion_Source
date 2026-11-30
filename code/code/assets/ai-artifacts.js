@@ -391,6 +391,20 @@
     return out;
   }
 
+  function siteEditorUrl(chatId, index, messageId) {
+    if (typeof chatId !== 'string' || !chatId || !Number.isSafeInteger(index) || index < 0) return '';
+    return 'dexerion://artifact?view=code&chat=' + encodeURIComponent(chatId) + '&i=' + index + (messageId ? '&message=' + encodeURIComponent(messageId) : '');
+  }
+  function openSiteEditor(opts) {
+    const url = siteEditorUrl(opts?.chatId, opts?.index, opts?.messageId);
+    const bridge = GLOBAL && GLOBAL.dexerion;
+    if (!url || !bridge || typeof bridge.invoke !== 'function') return false;
+    Promise.resolve(bridge.invoke('dex:new-tab', url, false))
+      .then(id => { if (!id) throw new Error('Tab was not opened'); })
+      .catch(() => toast(opts, 'Could not open the website code editor.'));
+    return true;
+  }
+
   // Code panel: one tab per source file. Website artifacts are editable in
   // place — Save writes through the validator and keeps the previous version,
   // so the card can be edited, reverted and restored without a model round
@@ -2402,7 +2416,8 @@
     // was built with — so Restart silently reloaded the pre-edit page and the
     // person thought their save had failed. Read through the getter the card
     // provides; fall back to the parameter for the standalone artifact viewer.
-    const liveArtifact = () => (opts && typeof opts.getArtifact === 'function' ? opts.getArtifact() : null) || artifact;
+    let previous = artifact;
+    const liveArtifact = () => (opts && typeof opts.getArtifact === 'function' ? opts.getArtifact() : null) || previous;
     const wrap = node(doc, 'div', 'dxa-site');
     if (artifact.description) wrap.appendChild(markdown(doc, artifact.description, opts));
     const bar = node(doc, 'div', 'dxa-sitebar');
@@ -2569,6 +2584,7 @@
       const bridge = GLOBAL && GLOBAL.dexerion;
       if (!arr(source.files).length || !bridge || typeof bridge.invoke !== 'function') return false;
       const seq = ++serveSeq;
+      opts?.onPreviewError?.('');
       Promise.resolve(bridge.invoke('dex:ai-site-serve', { artifact: source })).then((res) => {
         if (seq !== serveSeq) return;   // a newer serve superseded this one
         if (!res || !res.ok || !res.id) throw new Error((res && res.error) || 'Could not serve the site');
@@ -2600,9 +2616,12 @@
         if (siteInfo) {
           // A reload failure keeps the running preview — but it must SAY so,
           // or the person believes the save is live in the preview (V20).
-          showIssue('warn', 'Reload failed — the preview still shows the previous version. Press Restart to try again.', []);
+          const note = 'Reload failed. The preview still shows the previous version. Select Reload to try again.';
+          opts?.onPreviewError?.(note);
+          showIssue('warn', note, []);
           return;
         }
+        opts?.onPreviewError?.('Could not start the interactive preview. Showing the offline document instead.');
         frame.srcdoc = safeSiteHtml(source.html, { files: arr(source.files) });
       });
       return true;
@@ -2610,6 +2629,7 @@
     // The Code panel's save calls this: re-serve the edited files and reload.
     wrap.__dxaReload = (next) => {
       if (!next) return;
+      previous = next;
       if (!serveAndLoad(next)) frame.srcdoc = safeSiteHtml(next.html, { files: arr(next.files) });
     };
     // Which page is on screen — the card's Download HTML exports this one.
@@ -2659,6 +2679,7 @@
     };
     bar.appendChild(exitBtn);
     restart.onclick = () => {
+      if (opts?.onPreviewError && serveAndLoad(liveArtifact())) return;
       if (siteInfo) {
         restart.textContent = 'Reloading…';
         restart.disabled = true;
@@ -2714,16 +2735,8 @@
     const openCodeBtn = node(doc, 'button', 'dxa-issue-btn', 'Open Code');
     openCodeBtn.type = 'button';
     openCodeBtn.title = 'Open the source behind this preview';
-    openCodeBtn.onclick = () => {
-      const code = wrap.parentElement && wrap.parentElement.querySelector('.dxa-code');
-      if (!code) {
-        const btn = wrap.parentElement && wrap.parentElement.querySelector('.dxa-actions .dxa-btn');
-        const all = wrap.parentElement ? Array.from(wrap.parentElement.querySelectorAll('.dxa-actions button')) : [];
-        const codeBtn = all.find((b) => b.textContent.trim() === 'Code');
-        if (codeBtn) codeBtn.click();
-        else if (btn) btn.click();
-      }
-    };
+    openCodeBtn.onclick = () => { openSiteEditor(opts); };
+    openCodeBtn.hidden = !siteEditorUrl(opts?.chatId, opts?.index, opts?.messageId);
     const fixBtn = node(doc, 'button', 'dxa-issue-btn dxa-issue-fix', 'Fix with AI');
     fixBtn.type = 'button';
     fixBtn.title = 'Ask the model to repair these issues';
@@ -3188,7 +3201,11 @@
     };
     // Code stays a real button (it is the editing affordance people reach for),
     // but it sits in the menu row so the primary pair never moves.
-    menuItem('Code', 'See and edit the source behind this card', () => sourcesBtn.click());
+    if (artifact.kind === 'site' && siteEditorUrl(options.chatId, options.index)) {
+      menuItem('Open Code', 'Open this website’s source editor', () => openSiteEditor(options));
+    } else {
+      menuItem('Code', 'See the source behind this card', () => sourcesBtn.click());
+    }
     // Undo for direct edits: restore the newest snapshot. It appears only when
     // a snapshot exists — a fresh report has nothing to undo.
     let undoEditBtn = null;
@@ -3572,6 +3589,7 @@
     tocActiveIndex,
     artifactUrl,
     sources,
+    siteEditorUrl,
     progress,
     REPORT_THEMES,
     REPORT_PAPERS,

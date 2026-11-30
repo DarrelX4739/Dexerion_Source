@@ -30,6 +30,18 @@ function pushHistory(history, artifact, note) {
   return { list, kept: true };
 }
 
+// Editor links can go stale if a message is removed, shifted, or saved
+// elsewhere. The editor opts in to these checks; older in-place actions
+// retain their original IPC contract.
+function matchSourceRevision(message, payload) {
+  const current = message?.artifact;
+  return current?.kind === 'site'
+    && typeof payload.expectedMessageId === 'string'
+    && payload.expectedMessageId === (message.id || '')
+    && payload.expectedVersion === (Number(current.version) || 1)
+    && payload.expectedUpdatedAt === (Number(current.updatedAt) || 0);
+}
+
 // Applies an edit to a site artifact. Returns { ok, artifact, warnings } or
 // { ok: false, error }.
 function applySourceEdit(current, payload) {
@@ -65,6 +77,17 @@ function applySourceEdit(current, payload) {
       return { ok: false, error: 'None of those files could be used — paths must be relative and end in html, css, js, json, svg, txt or xml.' };
     }
     return { ok: false, error: checked.error || 'The edit was rejected.' };
+  }
+
+  if ('expectedVersion' in p && files) {
+    // Do not acknowledge if validation silently discarded/truncated a file.
+    // Import normalizes surrounding whitespace; preserve that convention.
+    const submitted = (f) => String(f?.content ?? '').replace(/\r\n/g, '\n').trim();
+    const stored = checked.artifact.files || [];
+    if (stored.length !== files.length || files.some((file, i) =>
+      stored[i]?.path !== file.path || stored[i]?.content !== submitted(file))) {
+      return { ok: false, error: 'One or more project files could not be saved as entered. Check file names, contents and size limits.' };
+    }
   }
 
   const snapshot = pushHistory(current.history, current, p.note || 'edited in Code');
@@ -202,4 +225,27 @@ function restoreVersion(current, at) {
   };
 }
 
-module.exports = { applySourceEdit, applyReportEdit, restoreVersion, pushHistory, MAX_HISTORY };
+// Persist a whole new chat snapshot before changing runtime state; a failed
+// write or stale editor must not bump the version or affect later saves.
+function saveSiteEditorChange({ chat, list, index, payload, restore, writeChats }) {
+  const message = chat.messages[index];
+  if (!matchSourceRevision(message, payload))
+    return { ok: false, error: 'This website changed in another view. Copy your draft, then reopen Code to edit the latest version.' };
+  const edit = restore ? restoreVersion(message.artifact, payload.at) : applySourceEdit(message.artifact, payload);
+  if (!edit.ok) return edit;
+  const now = Date.now();
+  const nextMessage = { ...message, artifact: edit.artifact, editedAt: now };
+  if (writeChats) {
+    const nextMessages = chat.messages.slice();
+    nextMessages[index] = nextMessage;
+    const snapshot = list.map(item => item === chat ? { ...item, messages: nextMessages, updatedAt: now } : item);
+    let saved = false;
+    try { saved = writeChats(snapshot) === true; } catch { /* No durable commit. */ }
+    if (!saved) return { ok: false, error: 'Could not write this project to disk. Your draft is still open; try saving again.' };
+  }
+  chat.messages[index] = nextMessage;
+  chat.updatedAt = now;
+  return { ...edit, durable: Boolean(writeChats), version: edit.artifact.version, versions: edit.artifact.history.length };
+}
+
+module.exports = { applySourceEdit, matchSourceRevision, saveSiteEditorChange, applyReportEdit, restoreVersion, pushHistory, MAX_HISTORY };
