@@ -8,7 +8,7 @@ const { toolDefinitions } = require('../../code/src/main/ai-skills');
 
 test('browser tools are real registry functions and require exact, actionable parameters', () => {
   for (const name of ['make_report', 'manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings',
-    'use_browser_calculator', 'convert_browser_units']) {
+    'use_browser_calculator', 'convert_browser_units', 'open_browser_page']) {
     assert.ok(toolDefinitions().some(tool => tool.type === 'function' && tool.function.name === name));
   }
   assert.equal(tools.describe('manage_tasks', { action: 'add', title: 'Call Mum', date: '2026-02-30' }), null);
@@ -18,6 +18,24 @@ test('browser tools are real registry functions and require exact, actionable pa
   const timer = tools.describe('control_pomodoro', { action: 'start', workMin: 40, breakMin: 10, sound: 'rain', volume: 25, sites: 'youtube.com,facebook.com' });
   assert.match(timer.detail, /40 min work, 10 min break, Rain, volume 25%/);
   assert.match(timer.detail, /youtube\.com, facebook\.com/);
+});
+
+test('built-in page navigation is a closed set and never accepts provider URLs or arbitrary arguments', () => {
+  const name = 'open_browser_page';
+  const entry = toolDefinitions().find(x => x.function.name === name).function;
+  assert.ok(tools.isLocalTool(name));
+  assert.deepEqual(entry.parameters.properties.page.enum, [
+    'history', 'bookmarks', 'downloads', 'extensions', 'reading', 'sessions', 'recently-closed', 'privacy',
+  ]);
+  for (const page of entry.parameters.properties.page.enum) {
+    assert.deepEqual(tools.describe(name, { page }).command, { page });
+    assert.equal(tools.browserPageFor(page).url, 'dexerion://' + page);
+  }
+  for (const page of ['file:///tmp/example', 'https://example.com', 'constructor', 'history?token=secret', 'history#clear', 'accounts']) {
+    assert.equal(tools.describe(name, { page }), null);
+    assert.equal(tools.browserPageFor(page), null);
+  }
+  assert.equal(tools.describe(name, { page: 'history', action: 'delete' }), null);
 });
 
 test('built-in numeric utilities use the sidebar calculation functions without evaluating expressions', () => {

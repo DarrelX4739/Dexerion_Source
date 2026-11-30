@@ -36,6 +36,11 @@ const SKILLS = [
 
   // ----- Tier 1: reads beyond the page, creation, and memory ----------------
   {
+    id: 'open_browser_page', name: 'Open a Dexerion page', tier: 1, availability: 'ready', executor: 'browser_page',
+    description: 'Open an existing built-in page: History (history), Bookmarks (bookmarks), Downloads (downloads), Extensions (extensions), Reading List (reading), Saved Sessions (sessions), Recently Closed (recently-closed), or Privacy (privacy). Opens only; does not read the contents or change anything. Use read_history to search actual browsing history.',
+    params: { page: { type: 'string', enum: require('./dexi-sidebar-tools').browserPageIds, required: true } },
+  },
+  {
     id: 'use_browser_calculator', name: 'Use Dexerion Calculator', tier: 1, availability: 'ready', executor: 'calculator',
     description: 'Run the built-in Calculator locally for one arithmetic operation with two numbers. Do not send a formula, expression, or code.',
     params: {

@@ -12,6 +12,7 @@ Use this checklist against an exact `alpha` commit. A clean unit run or an insta
 | History | Search for a specific page. Confirm the visible one-time approval and local, account-scoped results. No browsing history is sent to the provider; query strings or fragments from stored URLs are not included in results. |
 | Settings | Ask to open browser Settings, read the current theme, and change Light/Dark mode. Denial leaves every setting intact. An approved theme change updates both the open window and internal pages without changing unrelated preferences. |
 | Calculator and Unit converter | Use natural language for a two-number calculation and a temperature conversion. Dexi displays the exact operation before running it. The visible result uses the same calculation and formatting as the manual sidebar tools; the result does not go back to the provider. |
+| Built-in pages | Ask Dexi to open Reading List or another supported browser page. Refusing does not change tabs; approving opens the named page without replacing another tab, reading contents or changing any setting. |
 | Boundaries | Browser data tools run only from a fresh, direct standard sidebar message. Never reuse a prior confirmation, use private-window data, or provide a generic settings mutation. Offline keyboard shortcuts are a separate optional path. |
 
 Run the focused tests with `cd code/build && npm run test:skills`. The Windows and Linux desktop integration jobs also exercise real Electron using a local provider fixture. Those runs are separate from live-provider quality checks.

@@ -8758,6 +8758,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       case 'use_browser_calculator':
       case 'convert_browser_units':
         return sidebarTools.runUtility(name, command);
+      case 'open_browser_page': {
+        const page = sidebarTools.browserPageFor(command.page);
+        if (!page || !newTab(st.id, page.url, false)) return { ok: false, error: 'Could not open that browser page.' };
+        return result('Opened Dexerion ' + page.label + '.', 'Opened ' + page.label);
+      }
       case 'manage_tasks': {
         const { runNativeIntent } = require('./dexi-native-intents');
         return result(runNativeIntent(command, { tasks: (action, input) => dexiTasks(st.accountId, action, input) }), 'Used Dexerion Tasks');

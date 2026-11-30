@@ -229,6 +229,33 @@ test('ordinary sidebar chat calls the real Calculator and Unit converter', async
   });
 });
 
+test('Dexi opens built-in browser pages after exact approval, without reading their contents', async () => {
+  const query = 'Could you bring up my reading list?';
+  await withSidebar(body => currentUserText(body).includes(query)
+    ? toolReply('open_browser_page', { page: 'reading' }) : 'Standing by.',
+  async ({ app, win, rpc, offer, idle, card, thread, mock }) => {
+    const initial = (await rpc('dex:get-state')).tabs.map(t => t.id);
+    expect(initial.length).toBeGreaterThan(0);
+    await offer(query, 'open_browser_page');
+    await expect(card).toContainText('Open Reading List?');
+    await win.click('#ai-ask-no');
+    await idle();
+    expect((await rpc('dex:get-state')).tabs.map(t => t.id)).toEqual(initial);
+    await offer(query, 'open_browser_page');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText('Opened Dexerion Reading List.');
+    const state = await rpc('dex:get-state');
+    expect(state.tabs.find(t => t.id === state.active)?.url).toBe('dexerion://reading');
+    expect(state.tabs.map(t => t.id)).toEqual(expect.arrayContaining(initial));
+    await expect.poll(() => app.evaluate(({ webContents }) => {
+      const page = webContents.getAllWebContents().find(wc => wc.getURL() === 'dexerion://reading');
+      return page?.executeJavaScript('document.querySelector("h1")?.textContent') ?? null;
+    })).toBe('Reading list');
+    expect(JSON.stringify(mock.requests)).not.toContain('Opened Dexerion Reading List.');
+  });
+});
+
 test('a structured make_report call still opens a report artifact', async () => {
   await withSidebar(body => {
     const latest = currentUserText(body);

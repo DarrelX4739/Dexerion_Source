@@ -5,7 +5,18 @@ const { validatePomodoroSkill, describePomodoroSkill } = require('./dexi-pomodor
 
 const { calculate, convert, numberText } = require('../renderer/sidebar-tools');
 const UTILITY_TOOLS = new Set(['use_browser_calculator', 'convert_browser_units']);
-const LOCAL_TOOLS = new Set(['manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings', ...UTILITY_TOOLS]);
+const browserPages = Object.freeze({
+  history: 'History',
+  bookmarks: 'Bookmarks',
+  downloads: 'Downloads',
+  extensions: 'Extensions',
+  reading: 'Reading List',
+  sessions: 'Saved Sessions',
+  'recently-closed': 'Recently Closed',
+  privacy: 'Privacy',
+});
+const browserPageIds = Object.freeze(Object.keys(browserPages));
+const LOCAL_TOOLS = new Set(['manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings', 'open_browser_page', ...UTILITY_TOOLS]);
 const arithmetic = { add: ['+', '+'], subtract: ['-', '−'], multiply: ['*', '×'], divide: ['/', '÷'] };
 const MAX_REQUEST_AGE = 120_000;
 const isLocalTool = name => LOCAL_TOOLS.has(name);
@@ -35,6 +46,16 @@ function describe(name, args) {
     return { command, title: calculator ? 'Use Dexerion Calculator?' : 'Use Dexerion Unit converter?',
       detail: calculator ? `Calculate ${command.left} ${arithmetic[command.operation][1]} ${command.right} on this device.`
         : `Convert ${command.amount} ${command.from} to ${command.to} on this device.` };
+  }
+  if (name === 'open_browser_page') {
+    const page = exactKeys(args, ['page']) && browserPageFor(args.page);
+    if (!page) return null;
+    const { label } = page;
+    return {
+      command: { page: args.page },
+      title: 'Open ' + label + '?',
+      detail: 'Open Dexerion’s ' + label + ' page in a tab. No page contents are sent to the AI provider.',
+    };
   }
   if (name === 'manage_tasks') {
     const command = validateTaskSkill(args);
@@ -78,6 +99,11 @@ function describe(name, args) {
     }
   }
   return null;
+}
+
+function browserPageFor(page) {
+  if (typeof page !== 'string' || !Object.hasOwn(browserPages, page)) return null;
+  return { label: browserPages[page], url: 'dexerion://' + page };
 }
 
 function utilityArguments(name, args) {
@@ -154,4 +180,4 @@ function historyMatches(history, { query, after, before }) {
   return hits;
 }
 
-module.exports = { freshMessage, isLocalTool, describe, historyMatches, runUtility };
+module.exports = { freshMessage, isLocalTool, describe, historyMatches, runUtility, browserPageFor, browserPageIds };
