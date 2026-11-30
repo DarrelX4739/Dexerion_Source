@@ -73,8 +73,8 @@ function summarize(samples, metric) {
 }
 function gradeCurrent(evidence,sha) {
   const c=evidence?.config, p=evidence?.provenance;
-  assert(/^[a-f0-9]{40}$/.test(sha||'')&&p?.checkoutSha===sha,'exact dev-V checkout SHA required');
-  assert(p.ref==='refs/heads/dev-V'&&p.nativePlatform==='win32'&&
+  assert(/^[a-f0-9]{40}$/.test(sha||'')&&p?.checkoutSha===sha,'exact candidate checkout SHA required');
+  assert(['refs/heads/dev-V','refs/heads/beta'].includes(p.ref)&&p.nativePlatform==='win32'&&
     /^[a-f0-9]{64}$/.test(p.appAsarSha256)&&/^[a-f0-9]{64}$/.test(p.dexerionExeSha256),'locked packaged Windows provenance required');
   assert(c?.currentCpuRam===true&&c.nativeLaunch===true&&c.packagedApp===true&&c.exploratoryLauncherControl===false&&
     c.skipPower===true&&c.skipGpu===true&&c.titleControl===null&&c.profileMode===profile&&c.bgTabs===8&&
