@@ -263,16 +263,26 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     await win.evaluate(() => window.dexerion.invoke('dex:report-overlay-close')).catch(() => {});
     await expect.poll(async () => (await overlay()).urls.length, { timeout: 10000 }).toBe(0);
 
-    // 9b. Direct report editing (V14): edit a paragraph in the card; Enter
-    //     saves through the store (history grows); Undo edit restores it.
+    const inReport = (code) => app.evaluate(async ({ webContents }, js) => {
+      const wc = webContents.getAllWebContents().find((w) => /^dexerion:\/\/report/.test(w.getURL() || ''));
+      return wc && !wc.isDestroyed() ? wc.executeJavaScript(js) : null;
+    }, code);
+    // 9b. Edit opens the formatted native report beside the chat. Verify
+    // the real typed paragraph, atomic save, persisted history and card undo.
     await card.getByRole('button', { name: 'Edit report text directly' }).click();
-    const para = card.locator('.dxa-report [data-block-index="1"]');
-    await expect(para).toHaveAttribute('contenteditable', 'plaintext-only');
-    await para.click();
-    await para.fill('The Moon dominates the tide. Edited.');
-    await para.press('Enter');
-    await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText(
-      'The Moon dominates the tide. Edited.', { timeout: 15000 });
+    await expect.poll(() => inReport(`document.querySelector('[data-report-edit="blocks:1:text:rich"]')?.contentEditable`))
+      .toBe('true');
+    expect(await inReport(`(() => {
+      const paragraph = document.querySelector('[data-report-edit="blocks:1:text:rich"]');
+      paragraph.focus();
+      const selection = getSelection(), range = document.createRange();
+      range.selectNodeContents(paragraph);
+      selection.removeAllRanges(); selection.addRange(range);
+      return document.execCommand('insertText', false, 'The Moon dominates the tide. Edited.');
+    })()`)).toBe(true);
+    await expect.poll(() => inReport(`document.querySelector('[data-report-edit="blocks:1:text:rich"]').textContent`))
+      .toContain('The Moon dominates the tide. Edited.');
+    await inReport(`document.getElementById('saveReportEdit').click(); true`);
     const storedReport = () => win.evaluate(async () => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');
       for (const row of list) {
@@ -282,31 +292,34 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
           return {
             text: (message.artifact.blocks.find((b) => b.type === 'paragraph') || {}).text || '',
             history: (message.artifact.history || []).length,
+            chatId: chat.id,
           };
         }
       }
       return null;
     });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide. Edited.');
-    expect((await storedReport()).history).toBe(1);
-    // Undo edit: the newest snapshot comes back through the shared restore.
+    const edited = await storedReport();
+    expect(edited.history).toBe(1);
+    await expect.poll(() => inReport(`document.getElementById('reportEditTools').hidden`)).toBe(true);
+    await win.evaluate(() => window.dexerion.invoke('dex:report-overlay-close'));
+    await expect.poll(async () => (await overlay()).urls.length).toBe(0);
+    // Reopen through the actual history UI to verify the report text survives
+    // leaving the overlay. Card Undo restores the shared persisted snapshot.
+    await win.getByRole('button', { name: 'Open chat history', exact: true }).click();
+    await win.locator('#ai-chat-list .ai-chat-row[data-id=' + JSON.stringify(edited.chatId) + '] .chat-main').click();
+    await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText('The Moon dominates the tide. Edited.');
     await card.getByRole('button', { name: 'More actions' }).click();
     await card.getByRole('menuitem', { name: 'Undo edit', exact: true }).click();
     await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText(
       'The Moon dominates the tide.', { timeout: 15000 });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide.');
-    await card.getByRole('button', { name: 'Finish editing the report' }).click();
 
     // 9c. Annotations (V15): select a passage in the report overlay, add a
     //     note; the CSS Custom Highlight API paints it (asserted through the
     //     real registry) and the anchor persists on the stored artifact.
     await card.getByRole('button', { name: 'Open', exact: true }).click();
     await expect.poll(async () => (await overlay()).urls.length, { timeout: 20000 }).toBe(1);
-    const inReport = (code) => app.evaluate(async ({ webContents }, js) => {
-      const wc = webContents.getAllWebContents().find((w) => /^dexerion:\/\/report/.test(w.getURL() || ''));
-      if (!wc) return null;
-      return wc.executeJavaScript(js);
-    }, code);
     await expect.poll(async () => inReport(`Boolean(document.querySelector('.dxa-report [data-block-index="1"]'))`), { timeout: 20000 }).toBe(true);
     const composerState = await inReport(`(function(){
       const block = document.querySelector('.dxa-report [data-block-index="1"]');
