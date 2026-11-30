@@ -216,25 +216,36 @@ launch_installed() {
     "$image" "$@" >"$root/notice-browser.log" 2>&1 &
   wait_browser
 }
+setup_return() {
+  local window=$1 owner=$2
+  # Do not send a global Return after Setup has closed and the browser has
+  # taken focus: it can acknowledge What's New before the test observes it.
+  [[ "$(xdotool getwindowpid "$window" 2>/dev/null)" == "$owner" &&
+     "$(xdotool getwindowname "$window" 2>/dev/null)" == 'Dexerion Setup' ]] || return 1
+  timeout 5s xdotool windowactivate --sync "$window" || return 1
+  [[ "$(xdotool getactivewindow)" == "$window" &&
+     "$(xdotool getwindowpid "$window" 2>/dev/null)" == "$owner" ]] || return 1
+  xdotool key --clearmodifiers Return
+}
 manual_install() {
-  local setup=$1 expected=$2 window
+  local setup=$1 expected=$2 window owner
   "$setup" > "$root/manual-setup.log" 2>&1 & local setup_pid=$!
   if ! window=$(timeout 90s xdotool search --sync --onlyvisible --name '^Dexerion Setup$' | head -1); then
     cat "$root/manual-setup.log"; kill "$setup_pid" 2>/dev/null || true; return 1
   fi
-  xdotool windowactivate --sync "$window"
+  owner=$(xdotool getwindowpid "$window")
+  [[ "$owner" =~ ^[0-9]+$ ]]
   # Focus is intentionally on the primary button at Welcome, Options, and Ready.
   sleep 1
-  xdotool key --clearmodifiers Return; sleep 1
-  xdotool key --clearmodifiers Return; sleep 1
-  xdotool key --clearmodifiers Return
+  setup_return "$window" "$owner"; sleep 1
+  setup_return "$window" "$owner"
   for ((t=0;t<120;t++)); do
     if [[ -f "$image" ]] && cmp -s "$expected" "$image"; then break; fi
     sleep 1
   done
   if ! cmp "$expected" "$image"; then cat "$root/manual-setup.log"; kill "$setup_pid" 2>/dev/null || true; return 1; fi
   sleep 2
-  xdotool key --clearmodifiers Return
+  setup_return "$window" "$owner"
   wait "$setup_pid"
   echo 'Manual Setup wrote the exact installed AppImage and closed; checking the actual browser handoff.'
   wait_browser
