@@ -174,7 +174,14 @@ function installIpc(){
  handle('dex:default-status',()=>({supported:false}));
  handle('dex:ai-status',r=>({provider:'nim',hasKey:r.hasDemoReport,models:[],allModels:r.hasDemoReport?['fixture-only']:[],providers:[],model:r.hasDemoReport?'fixture-only':''}));
  handle('dex:report-overlay-open',()=>true);
- handle('dex:ai-chat-open',(_r,id)=>id==='qa-report-chat'?syntheticChat():null);
+ handle('dex:ai-chat-open',(r,id)=>id==='qa-report-chat'?syntheticChat():(id===r.helpChat?.id?r.helpChat:null));
+ handle('dex:ai-skills',()=>({skills:[{id:'search_web',name:'Web search',tier:2,description:'Look up current information.'}]}));
+ handle('dex:ai-chat-create',r=>(r.helpChat={id:'qa-help-chat',title:'New chat',updatedAt:Date.now(),messages:[]}));
+ handle('dex:ai-chat-append',(r,{id,message})=>{
+  if(r.helpChat?.id!==id) return null;
+  r.helpChat.messages.push({...message,id:'qa-help-'+r.helpChat.messages.length,createdAt:Date.now()});
+  return r.helpChat;
+ });
  handle('dex:ai-artifact-look',(_r,req)=>({ok:true,artifact:{...syntheticChat().messages[1].artifact,...req.look}}));
  handle('dex:logins',()=>[]);
  handle('dex:history',(_r,needle='')=>[
@@ -191,7 +198,7 @@ function installIpc(){
  for(const n of ['dex:tab-drop','dex:group-add','dex:download-open','dex:download-folder','dex:download-pause','dex:download-cancel','dex:contact','dex:history-delete','dex:bookmark-move'])handle(n,()=>true);
  handle('dex:memory',()=>({usedMB:367,limitMB:1536,tabs:18}));
  handle('dex:ext-icon',()=>null);
- handle('dex:ai-chats-list',r=>r.hasDemoReport?[{...syntheticChat(),messages:undefined}]:[]);
+ handle('dex:ai-chats-list',r=>[...(r.hasDemoReport?[{...syntheticChat(),messages:undefined}]:[]),...(r.helpChat?[{...r.helpChat,messages:undefined}]:[])]);
  handle('dex:ai-memory-list',()=>[]);
  handle('dex:ai-ui-get',()=>({showUsage:true,aiLayout:'a',width:480}));
  for(const name of ['dex:ai-models-refresh','dex:ai-prewarm','dex:ai-page-get','dex:ai-site-get','dex:ai-agent-get','dex:ai-caps-get','dex:ai-difficulty-get','dex:ai-take-pending'])handle(name,()=>null);
@@ -660,7 +667,21 @@ async function targeted(){
   await click(rec, '#ai-suggest button:last-child');
   assert.equal(await js(rec,`document.querySelector('#ai-input').value`),'Star this page');
   assert(!calls.slice(untilClick).some(c=>c.name==='dex:ai-native-action' || c.name==='dex:ai-send'),'a starter fills, but does not submit');
-  note('Without a provider, the real Dexi composer explains which local tools work and keeps Connect reachable.');
+  await js(rec,`document.querySelector('#ai-input').value='/help';true`);
+  await key(rec,'Enter');
+  await waitFor(()=>js(rec,`document.querySelector('#ai-messages').textContent.includes('Dexi asks you to confirm before clearing it.')`),'first-use local help');
+  assert.match(await js(rec,`document.querySelector('#ai-messages').textContent`),/40 min work 10 min break block YouTube play Drizzlo/);
+  assert.match(await js(rec,`document.querySelector('#ai-messages').textContent`),/Change my browser settings to light mode/);
+  assert.match(await js(rec,`document.querySelector('#ai-messages').textContent`),/AI skills \(provider required\).*Web search/s);
+  assert(!calls.slice(untilClick).some(c=>['dex:ai-native-action','dex:ai-send'].includes(c.name)),'help is a local reference, not an executable suggestion or model call');
+  await waitFor(()=>js(rec,`(() => {
+    const j=document.querySelector('#ai-scroll-bottom'), c=document.querySelector('#ai-key-save'), m=document.querySelector('#ai-messages');
+    const b=j.getBoundingClientRect(), rc=c.getBoundingClientRect();
+    return !j.hidden && b.bottom<=m.getBoundingClientRect().bottom &&
+      c.contains(document.elementFromPoint(rc.right-4,rc.y+rc.height/2));
+  })()`),'jump to bottom stays in thread; provider Connect remains fully clickable');
+  await capture(rec,'assistant-local-help');
+  note('The no-key composer can open local help as its first message; examples are not executed.');  note('Without a provider, the real Dexi composer explains which local tools work and keeps Connect reachable.');
  }
  logCase(rec,'assistant-no-key',{});close(rec);
 

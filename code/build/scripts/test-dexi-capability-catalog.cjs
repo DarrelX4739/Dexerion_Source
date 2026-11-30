@@ -13,7 +13,7 @@ test('every skill offered in ordinary chat has a dispatcher; dedicated local act
   const routed = [...dispatcher.matchAll(/case '([a-z_]+)':/g)].map(match => match[1]).sort();
   const catalog = [...prompts.SYSTEM_PROMPT.matchAll(/^- ([a-z_]+) \(T\d\)/gm)].map(match => match[1]).sort();
   const schema = skills.toolDefinitions().map(tool => tool.function.name)
-    .filter(id => !['manage_tasks','control_pomodoro'].includes(id)).sort();
+    .filter(id => !require('../../code/src/main/dexi-natural-request').isNativeTool(id)).sort();
   assert.deepEqual(catalog,routed);
   assert.deepEqual(schema,routed);
   assert.match(prompts.SYSTEM_PROMPT,/Your name is Dexi\./);

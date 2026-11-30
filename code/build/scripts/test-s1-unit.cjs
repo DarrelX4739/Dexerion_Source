@@ -14,7 +14,7 @@ const groups = [
   'artifact-menu-focus.cjs newtab-tasks-live.cjs extension-compat.cjs lucide-shell.cjs zip-runtime.cjs',
   'browser-parity.js browser-parity-pages.js first-no-document.js appearance.js onboarding.js preference-transactions.cjs',
   'workspaces.js tab-selection.js split-view.js reader-appearance.js json-view.js search-keywords.js',
-  'bookmark-membership.cjs dexi-direct-sidebar.cjs dexi-history-action.cjs dexi-capability-catalog.cjs bookmark-favicon-cap.cjs bookmark-icon-queue.cjs bookmark-transfer.cjs sidebar-bookmark-store.cjs recently-closed.cjs saved-sessions.cjs s1-library-integration.cjs library-page-dom.cjs task-references.cjs task-reference-ipc.cjs',
+  'bookmark-membership.cjs dexi-direct-sidebar.cjs dexi-history-action.cjs dexi-extension-actions.cjs dexi-bookmark-tools.cjs dexi-settings-actions.cjs dexi-browser-tools.cjs dexi-capability-catalog.cjs bookmark-favicon-cap.cjs bookmark-icon-queue.cjs bookmark-transfer.cjs sidebar-bookmark-store.cjs recently-closed.cjs saved-sessions.cjs s1-library-integration.cjs library-page-dom.cjs task-references.cjs task-reference-ipc.cjs',
   'command-search.cjs history-race.cjs settings-finder.cjs download-delete-order.cjs download-filters.cjs',
   'downloads-progress-reuse.cjs download-routing.js t-rail-reuse.cjs t-bookmarks-bar-reuse.cjs sidebar-tools.js s1-shell-dom.cjs',
 ];

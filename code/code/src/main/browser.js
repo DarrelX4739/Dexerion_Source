@@ -8769,36 +8769,73 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       e.senderFrame?.url.split(/[?#]/, 1)[0] === nativeShellUrl;
   }
   const naturalNative = require('./dexi-natural-request');
+  const structuredBrowser = require('./dexi-browser-tools');
   const directSidebarActions = require('./dexi-direct-sidebar');
   const directBookmark = require('./dexi-named-bookmark');
+  const openDexiInternal = (st,url)=>{
+    const target=new URL(url);
+    const saved=[...st.tabs.values()].find(tab=>{
+      const wc=tab.view?.webContents;
+      if (!workspaceTabs.belongs(st,tab)||!wc||wc.isDestroyed()||wc.isLoadingMainFrame()) return false;
+      try {
+        const here=new URL(wc.getURL());
+        return here.protocol===target.protocol && here.host===target.host && here.search===target.search && here.hash===target.hash;
+      } catch { return false; }
+    });
+    if (saved) { activateTab(st.id,saved.id); return true; }
+    return Boolean(newTab(st.id,url,false));
+  };
+  const dexiExtensionDeps={
+    records:()=>extensions.records(),
+    open:st=>openDexiInternal(st,'dexerion://extensions'),
+  };
+  const dexiSettingsDeps={
+    get settings(){return S.settings;},
+    openSettings:openDexiInternal,
+    saveSettingsPatch:patch=>profile.saveSettingsPatch(patch),
+    publishAppearance:()=>publishDexiTheme(),
+    publishFontSize:size=>{
+      void textSize.applyToTabs(windows,size);
+      broadcastUiTheme();
+      for (const id of windows.keys()) pushState(id);
+    },
+  };
+  function dexiCurrentPage(st) {
+    const tab=st.tabs.get(st.active);
+    if (!tab || !workspaceTabs.belongs(st,tab) || !st.order.includes(tab.id) || tab.sleeping || tab.lazy || tab.failure) return null;
+    const wc=tab.view?.webContents;
+    if (!wc || wc.isDestroyed() || wc.isLoadingMainFrame()) return null;
+    const url=wc.getURL();
+    if (!parity.webUrl(url) || siteAiOff(accData(st.accountId),url)) return null;
+    return {tab,wc,url,epoch:tabReadDocumentEpoch.get(wc)||0};
+  }
+  const starDexiPage=(st,{tab,url})=>{
+    const data=accData(st.accountId);
+    if (findPageBookmark(data.bookmarks,url)) return false;
+    addPageBookmark(st,data,{url,title:tab.title,favicon:tab.favicon},S.settings.showBookmarksBar?'bar':'other');
+    return true;
+  };
   const directHistory = require('./dexi-history-action');
   const directFocus = require('./dexi-focus-session');
   const directSidebar = directSidebarActions.createDirectSidebar({
     hasAccount:id=>Boolean(getAccountMeta(id)), belongs:(st,tab)=>workspaceTabs.belongs(st,tab),
     siteOff:(st,url)=>siteAiOff(accData(st.accountId),url), epoch:wc=>tabReadDocumentEpoch.get(wc) || 0,
     webUrl:url=>parity.webUrl(url),
-    star:(st,{tab,url})=>{
-      const data=accData(st.accountId);
-      if (findPageBookmark(data.bookmarks,url)) return false;
-      addPageBookmark(st,data,{url,title:tab.title,favicon:tab.favicon},S.settings.showBookmarksBar?'bar':'other');
-      return true;
-    },
+    star:starDexiPage,
+    extensions:dexiExtensionDeps,
+    settings:dexiSettingsDeps,
+    recent:st=>starredShortcuts(accData(st.accountId).bookmarks),
+    hasStar:(st,url)=>Boolean(findPageBookmark(accData(st.accountId).bookmarks,url)),
+    openStar:(st,url)=>Boolean(newTab(st.id,url,false)),
     named:(st,name)=>directBookmark.named(accData(st.accountId).bookmarks,name),
+    readBookmarks:st=>accData(st.accountId).bookmarks,
     unstar:(st,snapshot)=>{
       const data=accData(st.accountId);
       if (!directBookmark.stillMatches(data.bookmarks,snapshot)) return false;
       removePageBookmark(st,data,snapshot.url);
       return true;
     },
-    open:st=>{
-      const saved=[...st.tabs.values()].find(tab=>{
-        const wc=tab.view?.webContents;
-        return workspaceTabs.belongs(st,tab) && wc && !wc.isDestroyed() && !wc.isLoadingMainFrame() &&
-          /^dexerion:\/\/bookmarks\/?$/.test(wc.getURL());
-      });
-      if (saved) { activateTab(st.id,saved.id); return true; }
-      return Boolean(newTab(st.id,'dexerion://bookmarks',false));
-    },
+    open:st=>openDexiInternal(st,'dexerion://bookmarks'),
     get theme() { return {settings:S.settings,saveSettingsPatch:patch=>profile.saveSettingsPatch(patch),publishTheme:publishDexiTheme}; },
   });
   const nativeTaskBatch = require('./dexi-task-batch');
@@ -8813,11 +8850,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const directAction = directSidebarActions.parse(text);
     const clearHistory = directHistory.parseHistoryClear(text);
     const focusSession = directFocus.parse(text);
-    if (preview === true && directAction) return directSidebar.preview(st,e.senderFrame,text,directAction);
     if (preview === true) {
+      const requested=naturalNative.topics(text);
+      const allowProposal=requested.length>0 && !st.private && Boolean(ai.status().hasKey);
+      const preferBrowserTool=allowProposal && requested.some(name=>structuredBrowser.names.includes(name));
+      if (directAction && !preferBrowserTool) return directSidebar.preview(st,e.senderFrame,text,directAction);
       if (batch || clearHistory || focusSession) return {accountId:st.accountId};
       if (command && command.action !== 'help') return {accountId:st.accountId};
-      if (!naturalNative.topics(text).length || !ai.status().hasKey) return command ? {accountId:st.accountId} : null;
+      if (!requested.length || !allowProposal) return command ? {accountId:st.accountId} : null;
       const pending = { ticket:crypto.randomUUID(), accountId:st.accountId, frame:e.senderFrame, text, at:Date.now() };
       nativePreviews.set(st,pending);
       return {accountId:st.accountId,ticket:pending.ticket};
@@ -8831,10 +8871,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       return !e.sender.isDestroyed() && e.sender.mainFrame === frame && frame.url.split(/[?#]/,1)[0] === nativeShellUrl &&
         naturalNative.directMessage(message) && message.id === messageId && message.text === text;
     };
-    if (directAction && preview === false) return directSidebar.submit(st,frame,text,directAction,{ticket,reqId,accountId,fresh,message:submitted});
     const pending = nativePreviews.get(st);
     const proposed = pending && pending.ticket === ticket && pending.frame === frame && pending.text === text &&
       pending.accountId === accountId && submitted()?.createdAt >= pending.at && Date.now()-pending.at < 120000 && typeof reqId === 'string' && reqId.length <= 100 && !!reqId;
+    if (directAction && !proposed && preview === false) return directSidebar.submit(st,frame,text,directAction,{ticket,reqId,accountId,fresh,message:submitted});
     if (preview !== false || (!command && !proposed && !batch && !clearHistory && !focusSession) || !fresh() ||
         ((batch || clearHistory) && (typeof reqId !== 'string' || !reqId || reqId.length > 100))) {
       return { ok:false, error:'The local command was not run. Check your account and try again.' };
@@ -8864,29 +8904,31 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     st.aiRequestId = reqId;
     st.aiRequestChatId = chatId;
     const live = () => !controller.signal.aborted && st.aiRequestId === reqId && st.aiRequestChatId === chatId && fresh();
+    const regularLive=()=>live() && !st.private && !st.preview && Boolean(getAccountMeta(accountId));
+    const clearRequestedHistory=()=>{
+      const result=profile.clearAccountHistory(accountId,accData(accountId));
+      if (!result.ok && !result.partial) return result;
+      // Refresh only already loaded History views in this account.
+      // Never wake or navigate an ordinary or private tab.
+      for (const w of windows.values()) {
+        if (w.accountId !== accountId || w.private || w.preview) continue;
+        try { w.win.webContents.send('dex:history-updated'); } catch {}
+        for (const tab of w.tabs.values()) {
+          if (!/^dexerion:\/\/history\/?(?:[?#]|$)/.test(tab.url) || tab.sleeping || tab.lazy) continue;
+          const wc = tab.view?.webContents;
+          try { if (wc && !wc.isDestroyed() && /^dexerion:\/\/history\/?(?:[?#]|$)/.test(wc.getURL())) wc.reload(); }
+          catch {}
+        }
+      }
+      return result;
+    };
     try {
       if (clearHistory) {
         return await directHistory.runHistoryClear({
-          live:()=>live() && !st.private && !st.preview && Boolean(getAccountMeta(accountId)),
+          live:regularLive,
           confirm:async copy=>(await askSkill(st,{skill:'clear_history',args:{},why:'',tier:3},
             {once:true,reqId,copy})).allow,
-          clear:()=>{
-            const result=profile.clearAccountHistory(accountId,accData(accountId));
-            if (!result.ok && !result.partial) return result;
-            // Refresh only already loaded History views in this account.
-            // Never wake or navigate an ordinary or private tab.
-            for (const w of windows.values()) {
-              if (w.accountId !== accountId || w.private || w.preview) continue;
-              try { w.win.webContents.send('dex:history-updated'); } catch {}
-              for (const tab of w.tabs.values()) {
-                if (tab.url !== 'dexerion://history' || tab.sleeping || tab.lazy) continue;
-                const wc = tab.view?.webContents;
-                try { if (wc && !wc.isDestroyed() && wc.getURL() === 'dexerion://history') wc.reload(); }
-                catch {}
-              }
-            }
-            return result;
-          },
+          clear:clearRequestedHistory,
         });
       }
       if (batch) {
@@ -8897,12 +8939,56 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         });
         return {ok:true,model:'dexi-local',...result};
       }
+      if (st.private || !getAccountMeta(accountId)) return {ok:false,error:'Use Dexi browser tools in a regular profile window.'};
+      const before=naturalNative.topics(text).some(name=>name==='manage_bookmarks'||name==='manage_browser_tabs') ? dexiCurrentPage(st) : null;
+      const current=()=>{
+        const now=dexiCurrentPage(st);
+        return before && now && now.tab===before.tab && now.wc===before.wc &&
+          now.url===before.url && now.epoch===before.epoch ? now:null;
+      };
       const result = await naturalNative.handleNaturalRequest({
-        text,live,tasks,timer:pomodoro,basic:dexiPomodoro,
+        text,live:regularLive,tasks,timer:pomodoro,basic:dexiPomodoro,
+        browser:{
+          st,live:regularLive,clearHistory:clearRequestedHistory,open:url=>openDexiInternal(st,url),settings:dexiSettingsDeps,extensions:dexiExtensionDeps,
+          tabs:{current,newBlank:()=>Boolean(newTab(st.id,'dexerion://newtab',false)),
+            apply:(action,target)=>{
+              const id=target.tab.id;
+              if (action==='duplicate_current') {
+                const count=st.tabs.size;
+                duplicateTab(st.id,id);
+                return st.tabs.size===count+1?{ok:true,text:'Duplicated the current tab.'}:{ok:false,error:'Could not duplicate the tab.'};
+              }
+              const pinned=action==='pin_current';
+              const state=pinned?'pinned':'unpinned';
+              if (Boolean(target.tab.pinned)===pinned) return {ok:true,text:'This tab is already '+state+'.'};
+              return setTabPinned(st,id,pinned)?{ok:true,text:'The current tab is '+state+'.'}:{ok:false,error:'Could not change the tab pin.'};
+            }},
+          bookmarks:{current,read:()=>accData(accountId).bookmarks,
+            recent:()=>starredShortcuts(accData(accountId).bookmarks),
+            has:url=>Boolean(findPageBookmark(accData(accountId).bookmarks,url)),
+            star:target=>starDexiPage(st,target),
+            remove:target=>{
+              const data=accData(accountId);
+              if (!directBookmark.stillMatches(data.bookmarks,target)) return false;
+              removePageBookmark(st,data,target.url);
+              return true;
+            },
+            open:url=>Boolean(newTab(st.id,url,false)),
+            library:()=>openDexiInternal(st,'dexerion://bookmarks'),
+            siteOff:url=>siteAiOff(accData(accountId),url)},
+        },
+        onBrowserTool:(name,kind,ok)=>{
+          if (!regularLive()) return;
+          const label=skills.skillOf(name)?.name||'Browser action';
+          try { st.win.webContents.send('dex:ai-skill',{
+            reqId,type:kind==='run'?'skill-run':'skill-result',skill:name,label,
+            ...(kind==='result'?{ok,summary:ok?'Done locally':'Browser action did not complete'}:{}),
+          }); } catch {}
+        },
         resolve:(typed,names)=>ai.proposeNative(naturalNative.toolRequest(typed,names,skills.toolDefinitions()),controller.signal),
-        confirm:async ({name,command:approved,title,detail})=>{
-          const result = await askSkill(st,{skill:name,args:{action:approved.action},why:detail,tier:2},
-            {once:true,reqId,copy:{label:title,desc:detail,what:title,why:''}});
+        confirm:async ({name,command:approved,title,detail,yes,no})=>{
+          const result = await askSkill(st,{skill:name,args:{action:approved.action},why:'',tier:2},
+            {once:true,reqId,copy:{label:title,desc:detail,what:title,why:'',...(yes?{yes}:{}),...(no?{no}:{})}});
           return result.allow;
         },
       });
@@ -8910,7 +8996,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     } catch (err) {
       if (!live()) return {ok:true,cancelled:true};
       if (clearHistory) return {ok:false,error:'Could not clear browsing history.'};
-      return {ok:false,error:'Dexi could not complete this request. Check your tasks or timer before retrying. '+(err?.message || '')};
+      return {ok:false,error:'Dexi could not complete this browser request. Check the browser before retrying.'};
     } finally {
       if (st.nativeAbort === controller) { st.nativeAbort = null; }
       if (st.aiRequestId === reqId) { st.aiRequestId = null; st.aiRequestChatId = null; }
@@ -9252,9 +9338,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
     const { st } = needChrome(e);
     const pending = approvals.list().find(p => p.id === String(id || ''));
-    if (pending && (['read_tabs', 'wake_tabs', 'manage_tasks', 'control_pomodoro', 'clear_history'].includes(pending.skill)) &&
+    if (pending && (['read_tabs', 'wake_tabs', 'clear_history'].includes(pending.skill) || naturalNative.isNativeTool(pending.skill)) &&
         (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
-    const entry = approvals.decide(String(id || ''), allow === true, pending?.skill !== 'clear_history' && scope === 'always' ? 'always' : 'once');
+    const entry = approvals.decide(String(id || ''), allow === true, pending?.skill !== 'clear_history' && !naturalNative.isNativeTool(pending?.skill) && scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
     settleSkillAsk(entry.id, entry);
     return { ok: true, decision: entry };
@@ -9262,7 +9348,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-state', (e, { chatId } = {}) => {
     const { st } = needChrome(e);
     const key = String(chatId || '');
-    const pending = approvals.list(key).filter(entry => !['manage_tasks','control_pomodoro','clear_history'].includes(entry.skill) || (entry.winId === st.id && isTabReadShell(e, st)));
+    const pending = approvals.list(key).filter(entry => !(entry.skill==='clear_history'||naturalNative.isNativeTool(entry.skill)) || (entry.winId === st.id && isTabReadShell(e, st)));
     return { pending, grants: approvals.grants(key) };
   });
   ipcMain.handle('dex:ai-skill-log', (e) => {

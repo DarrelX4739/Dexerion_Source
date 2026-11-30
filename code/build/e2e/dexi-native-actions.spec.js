@@ -20,6 +20,9 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
       await expect(thread).toContainText(reply);
       await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
     }
+    await ask('/help','Local commands (no provider needed)');
+    await expect(thread).toContainText('Dexi asks you to confirm before clearing it.');
+    expect(await rpc('dex:tasks-list')).toHaveLength(0);
     await ask('Add a task to pack my bag due 2030-01-01 at 09:30 with high priority','Added pack my bag to your tasks for 2030-01-01 at 09:30.');
     let tasks=await rpc('dex:tasks-list');
     expect(tasks).toHaveLength(1);

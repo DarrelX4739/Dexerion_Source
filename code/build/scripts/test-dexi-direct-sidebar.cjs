@@ -92,7 +92,7 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
     addPageBookmark:(_st,d,bm,folder)=>{assert.equal(folder,'other');d.bookmarks.roots.other.push({...bm});writes.push(bm.url);},
     profile:{saveAccountBookmarks:(account,b)=>{assert.equal(account,'one');writes.push(b.roots.other[0].url);return true;}},
     pushStateForAccount:()=>{},newTab:(_wid,u)=>{opens.push(u);return 'library';},
-    crypto:require('node:crypto'),AbortController,Date,
+    crypto:require('node:crypto'),AbortController,Date,URL,ai:{status:()=>({hasKey:false})},
   };
   vm.runInNewContext(source.slice(lo,hi),env);
   async function submit(text,id='m',extra={}) {

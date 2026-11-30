@@ -17,6 +17,7 @@ const TIERS = [0, 1, 2];
 // registered so ids never collide later but are invisible to the model until
 // their executor ships.
 const SKILLS = [
+  ...require('./dexi-browser-tools').specs,
   // ----- Tier 0: current-page reads and plain answers -----------------------
   {
     id: 'read_page', name: 'Read the page', tier: 0, availability: 'ready', executor: 'page',

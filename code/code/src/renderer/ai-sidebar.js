@@ -443,8 +443,8 @@
       return;
     }
     const nearBottom = messages.scrollTop >= messages.scrollHeight - messages.clientHeight - 40;
-    bottom.hidden = nearBottom;
-    top.hidden = messages.scrollTop <= 40;
+    bottom.hidden = nearBottom || messages.clientHeight < 48;
+    top.hidden = messages.scrollTop <= 40 || messages.clientHeight < 92;
   }
 
   function visibleChats() {
@@ -1419,25 +1419,18 @@
     if (strip) strip.hidden = !agentPrefs.agent;
   }
 
-  // The scroll floats are pinned to the viewport, and the composer grows with
-  // the draft, attachments and the run bar. Measuring it keeps the buttons above
-  // the composer instead of on top of it (geometry from measurement, never a
-  // guessed offset).
-  function measureComposer() {
-    const sidebar = document.getElementById('ai-sidebar');
-    const composer = sidebar && sidebar.querySelector('.ai-composer-wrap');
-    if (!sidebar || !composer) return;
-    const height = Math.round(composer.getBoundingClientRect().height) || 96;
-    sidebar.style.setProperty('--ai-float-bottom', (height + 10) + 'px');
+  // Keep scroll controls inside the thread viewport, even when the optional
+  // provider setup card, draft or attachments take space below it.
+  function measureScrollFloats() {
+    const viewport = messages.getBoundingClientRect();
+    if (!viewport.height) return;
+    const offset = panel.getBoundingClientRect().bottom - viewport.bottom;
+    panel.style.setProperty('--ai-float-bottom', (Math.max(0, Math.ceil(offset)) + 10) + 'px');
+    updateScrollFloats();
   }
 
-  if (typeof ResizeObserver === 'function') {
-    const wrap = document.querySelector('.ai-composer-wrap');
-    if (wrap) new ResizeObserver(measureComposer).observe(wrap);
-  }
-  if (typeof window !== 'undefined' && window.addEventListener) {
-    window.addEventListener('resize', measureComposer);
-  }
+  if (typeof ResizeObserver === 'function') new ResizeObserver(measureScrollFloats).observe(messages);
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', measureScrollFloats);
 
   function paintRunbar(label, count, clock) {
     const bar = document.getElementById('ai-runbar');
@@ -2274,7 +2267,7 @@
     if (keywarn) {
       keywarn.hidden = configured;
       const kwt = $('#ai-keywarn-text');
-      if (kwt && !configured) kwt.textContent = 'Tasks, Focus Timer, bookmarks and appearance work without a key. Connect a provider for chat and research.';
+      if (kwt && !configured) kwt.textContent = 'Tasks, Focus Timer, bookmarks and appearance work without a key. Type /help for examples. Connect a provider for chat and research.';
     }
     if (setup) setup.hidden = ready;
     const stepKey = $('#ai-step-key'), stepModel = $('#ai-step-model');
@@ -3147,22 +3140,40 @@ function sanitizeInput(text) {
     await openPop(match[2], match[3]);
   }
 
-  // "/help" answers locally from the same registry the model sees.
+  // /help is a local reference, including the very first send with no key.
   async function showSkillHelp() {
-    const list = await loadSkillList(true);
     if (!activeChat) {
-      hintNote('Start a chat first, then /help lists every skill.');
-      return;
+      const opened = await createChat();
+      if (!opened || opened.epoch !== navEpoch || opened.id !== activeChat?.id) {
+        if (!activeChat) hintNote('Could not open local help. Try again.');
+        return;
+      }
     }
-    const lines = ['**Skills** — ask in your own words, and these are the abilities behind the answers:', ''];
-    for (const s of list) {
-      lines.push('- **' + s.name + '** (T' + s.tier + ') — ' + s.description);
+    const destination = activeChat.id;
+    const epoch = navEpoch;
+    const lines = [
+      '**Local commands** (no provider needed)', '',
+      '- **Tasks:** “List my tasks” or “Add a task to buy groceries tomorrow at 15:30”.',
+      '- **Focus:** “Start my timer for 40 min work 10 min break block YouTube play Drizzlo”.',
+      '- **Bookmarks:** “Star this page”, “Show my bookmarks”, or “Remove the Google Drive starred tab”.',
+      '- **Appearance:** “Change my browser settings to light mode”.',
+      '- **Browsing history:** “Clear my browsing history”. Dexi asks you to confirm before clearing it.',
+    ];
+    if (!hasKey) lines.push('', 'Connect a provider for general chat and research.');
+    const list = await loadSkillList(true);
+    if (list.length) {
+      lines.push('', '**AI skills** (provider required)', '');
+      for (const s of list) lines.push('- **' + s.name + '** (T' + s.tier + ') — ' + s.description);
+      lines.push('', 'Tier 0 runs right away; Tier 1 asks once per chat; Tier 2 asks every time.');
     }
-    lines.push('', 'Local commands: “List my tasks”, “Add a task to buy groceries tomorrow”, or “Start a 25-minute Pomodoro”.');
-    lines.push('', 'Tier 0 runs right away; Tier 1 asks once per chat; Tier 2 asks every time.');
-    const message = { role: 'model', text: lines.join('\n'), model: 'skills' };
-    activeChat = await window.dexerion.invoke('dex:ai-chat-append', { id: activeChat.id, message }).catch(() => activeChat);
+    if (epoch !== navEpoch || activeChat?.id !== destination) return;
+    const message = { role:'model', text:lines.join('\n'), model:'dexi-local' };
+    const updated = await window.dexerion.invoke('dex:ai-chat-append', { id:destination, message }).catch(() => null);
+    if (epoch !== navEpoch || activeChat?.id !== destination) return;
+    if (!updated) { hintNote('Could not show local help. Try again.'); return; }
+    activeChat = updated;
     renderMessages();
+    messages.lastElementChild?.scrollIntoView({block:'start'});
   }
 
   // ---------- typed intents (the rail's replacement) ------------------------
@@ -3651,7 +3662,7 @@ function sanitizeInput(text) {
         if (always) always.hidden = payload.tier !== 1;
         setAskButtons(payload.yes || 'Allow once', payload.no || 'Don\u2019t');
         box.hidden = false;
-        document.getElementById(payload.skill === 'clear_history' ? 'ai-ask-no' : 'ai-ask-yes')?.focus();
+        document.getElementById(['clear_history','manage_browsing_history'].includes(payload.skill) ? 'ai-ask-no' : 'ai-ask-yes')?.focus();
       }
       hintNote('Waiting for your OK\u2026');
     } else if (payload.type === 'skill-ask-expired') {

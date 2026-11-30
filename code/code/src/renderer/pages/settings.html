@@ -86,6 +86,9 @@
 .dx-note code{font-family:var(--font-mono);font-size:11.5px;background:var(--pfield);
   border:1px solid var(--pborder);border-radius:var(--r-xs);padding:1px 5px}
 
+/* A cold deep link is resolved while asynchronous settings rows and fonts
+   settle. Leave space so a shifted section heading stays on screen. */
+.dx-page > .dx-card:target { scroll-margin-block-start: 64px; }
 #sidebar { scroll-margin-block-start: 14px; }
 #sidebar input[type=number] { width:90px; }
 #sidebar-save-status { min-height:1em; color:var(--pmuted); font-size:12px; }
@@ -125,7 +128,7 @@
   </form>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="search">
   <div class="dx-card-head"><h3>Search</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Default search engine</b><small>Used by the address bar and the new-tab search field</small></div>
@@ -195,7 +198,7 @@
   </div>
 </section>
 
-<div class="dx-card appearance-card">
+<div class="dx-card appearance-card" id="appearance">
   <div class="dx-card-head"><h3>Appearance</h3><p>Choose Light or Dark mode and a highlight colour for the browser.</p></div>
   <div class="dx-card-body">
     <div class="themes" role="group" aria-label="Colour mode">
@@ -223,7 +226,7 @@
   </div>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="performance">
   <div class="dx-card-head"><h3>Performance</h3><p>Memory Saver keeps Dexerion inside a memory budget by putting background tabs to sleep. A slept tab reloads when you click it.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Memory Saver</b><small>Sleep background tabs while the browser is over its memory budget</small></div>
@@ -236,7 +239,7 @@
   </div>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="downloads">
   <div class="dx-card-head"><h3>Downloads</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Download location</b><small>Where files are saved on this device</small></div>
@@ -254,7 +257,7 @@
   </div>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="default-browser">
   <div class="dx-card-head"><h3>Default browser</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><span class="dx-status"><span class="statusdot" id="defdot"></span></span><b id="defstate">Checking…</b><small id="defsub">Dexerion registers itself with Windows so you can pick it in Settings.</small></div>
@@ -279,7 +282,7 @@
   </div>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="privacy">
   <div class="dx-card-head"><h3>Privacy</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Browsing history</b><small>Clear all visited pages and top sites for this profile</small></div>
@@ -333,6 +336,28 @@ const SKINS=[
 let theme='dark', accent=DEFAULT_ACCENT;
 let appearanceRequest=0;
 let skin='dexerion';
+const openedFromDexi=new URLSearchParams(location.search).get('source')==='dexi';
+// The browser can jump to the fragment before shorter async placeholder rows
+// and font metrics settle. Re-align only while opening, and relinquish scroll
+// control as soon as the person interacts.
+if(openedFromDexi&&location.hash){
+  const card=document.getElementById(location.hash.slice(1));
+  if(card?.matches('.dx-page > .dx-card')){
+    const controller=new AbortController();
+    const find=()=>{
+      const heading=card.querySelector('h3')?.getBoundingClientRect();
+      if(heading&&(heading.top<0||heading.bottom>innerHeight))card.scrollIntoView({block:'start',behavior:'instant'});
+    };
+    const layout=new ResizeObserver(find);
+    const stop=()=>{layout.disconnect();controller.abort();};
+    for(const name of ['pointerdown','wheel','touchstart','keydown','hashchange'])
+      window.addEventListener(name,stop,{capture:true,passive:true,signal:controller.signal});
+    layout.observe(document.querySelector('.dx-page'));
+    layout.observe(card);
+    requestAnimationFrame(find);
+    setTimeout(stop,1000);
+  }
+}
 function toast(msg,err){
   const t=document.getElementById('saved');
   t.textContent=msg||'Saved';
@@ -677,7 +702,9 @@ initDownloadRule();
     aimodel.innerHTML='';
     if(!all.length){
       aimodel.disabled=true;
-      document.getElementById('aimodelsub').textContent=st.hasKey?'No models loaded yet — loading…':'Loads from NVIDIA when you connect';
+      document.getElementById('aimodelsub').textContent=st.hasKey
+        ? (openedFromDexi ? 'No models loaded yet. Select Refresh models.' : 'No models loaded yet — loading…')
+        : 'Loads from NVIDIA when you connect';
       return;
     }
     aimodel.disabled=false;
@@ -799,7 +826,9 @@ initDownloadRule();
   // stored key alone leaves the picker empty — reload it automatically.
   window.dexerion.invoke('dex:ai-status').then(async st=>{
     fillAi(st);
-    if(st&&st.hasKey&&!st.modelsLoaded){
+    // A local Dexi Settings command is navigation, not approval to contact
+    // the model provider. The visible Refresh models button still works.
+    if(st&&st.hasKey&&!st.modelsLoaded&&!openedFromDexi){
       const r=await window.dexerion.invoke('dex:ai-models-refresh').catch(e=>({ok:false,error:e.message}));
       if(r&&r.ok)fillAi(r);
       else document.getElementById('aimodelsub').textContent='Could not load models: '+(r.error||'unknown error');

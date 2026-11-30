@@ -24,6 +24,10 @@ button.main:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <script>
 const list=document.getElementById('list');
 const q=document.getElementById('q');
+// Internal history links can seed the existing local filter. Never interpret
+// the search text as markup, a destination or a browser setting.
+const initialQuery=new URLSearchParams(location.search).get('q');
+if (initialQuery && initialQuery.length<=100) q.value=initialQuery;
 const localDate=new Intl.DateTimeFormat(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 let latestRequest=0;
 function hueOf(h){let n=0;for(const c of h)n=(n*31+c.charCodeAt(0))%360;return n;}
