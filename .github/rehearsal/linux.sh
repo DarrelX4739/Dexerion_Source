@@ -132,7 +132,20 @@ close_browser() {
   return 1
 }
 notice_window() {
-  xdotool search --all --onlyvisible --pid "$1" --name '^What.s New$' 2>/dev/null | head -1
+  local pid=$1 parent=$2 window props relation native_pid
+  # Xdotool's one-byte wildcard does not reliably match the typographic
+  # apostrophe. Match the exact UTF-8 title, then independently verify owner.
+  while IFS= read -r window; do
+    [[ "$(xdotool getwindowname "$window" 2>/dev/null)" == 'What’s New' ]] || continue
+    props=$(xprop -id "$window" _NET_WM_PID WM_TRANSIENT_FOR 2>/dev/null) || continue
+    relation=$(sed -n 's/^WM_TRANSIENT_FOR.*# 0x\([0-9a-fA-F]*\).*$/\1/p' <<< "$props")
+    native_pid=$(sed -n 's/^_NET_WM_PID.* = \([0-9]*\).*$/\1/p' <<< "$props")
+    if [[ "$native_pid" == "$pid" ]] || [[ "$relation" =~ ^[0-9a-fA-F]+$ && "$((16#$relation))" == "$parent" ]]; then
+      printf '%s\n' "$window"
+      return
+    fi
+  done < <(xdotool search --onlyvisible --name 'New$' 2>/dev/null || true)
+  return 1
 }
 notice_disk_version() {
   node -e '
@@ -145,21 +158,31 @@ notice_build_version() {
   node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).version' "$root/$1/update-build-info.json"
 }
 verify_release_notice() {
-  local expected=$1 mode=$2 dirpath=${3:-$profile} pid dialog t
-  pid=$(browser_pid)
+  local expected=$1 mode=$2 dirpath=${3:-$profile} pid parent dialog t
+  parent=$(browser_window)
+  pid=$(xdotool getwindowpid "$parent")
+  # If opening in the background initially, focus the actual browser first.
+  # A dialog that already exists retains focus and is not obscured.
+  if ! notice_window "$pid" "$parent" >/dev/null; then
+    xdotool windowactivate --sync "$parent"
+  fi
   if [[ "$mode" == show ]]; then
     for ((t=0;t<30;t++)); do
-      dialog=$(notice_window "$pid") || true
+      dialog=$(notice_window "$pid" "$parent") || true
       if [[ -n "$dialog" ]]; then break; fi
       sleep 0.5
     done
-    [[ -n "$dialog" ]] || { echo "Missing native What's New for $expected"; return 1; }
+    if [[ -z "$dialog" ]]; then
+      echo "Missing native What's New for $expected; expected browser PID=$pid and display window=$parent, saved S$(notice_disk_version "$dirpath")."
+      xdotool search --onlyvisible --name '.*' getwindowname %@ || true
+      return 1
+    fi
     [[ "$(notice_disk_version "$dirpath")" != "$expected" ]]
     # Real OS keyboard input dismisses the owned native dialog. Escape is
     # the native cancelId, the same harmless action as Got it.
     xdotool windowactivate --sync "$dialog" key --clearmodifiers Escape
     for ((t=0;t<20;t++)); do
-      if ! notice_window "$pid" >/dev/null && [[ "$(notice_disk_version "$dirpath")" == "$expected" ]]; then
+      if ! notice_window "$pid" "$parent" >/dev/null && [[ "$(notice_disk_version "$dirpath")" == "$expected" ]]; then
         echo "Dismissed native What's New for S$expected; version persisted."
         return
       fi
@@ -168,7 +191,7 @@ verify_release_notice() {
     echo "Native What's New did not close or persist S$expected."; return 1
   fi
   for ((t=0;t<10;t++)); do
-    if notice_window "$pid" >/dev/null; then
+    if notice_window "$pid" "$parent" >/dev/null; then
       echo "Unexpected native What's New during $mode."; return 1
     fi
     sleep 0.3

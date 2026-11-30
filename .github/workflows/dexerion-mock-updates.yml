@@ -175,7 +175,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth openbox xdotool xclip
+          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth openbox xdotool xclip x11-utils
           unshare --user --map-root-user --pid --fork true
       - name: Build enrolled Linux versions with a single disposable update key
         shell: bash
