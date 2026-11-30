@@ -326,3 +326,140 @@ test('ordinary autosave continues without replacing an unreadable settings store
   assert.equal(profile.saveSettingsPatch({showBookmarksBar:true}),true);
   assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).opaque,'recovered');
 });
+
+test('navigation saves 2 rather than 10 account files and leaves unrelated bytes intact', t => {
+  const { profile, accountDir } = fixture(t);
+  const account = profile.loadAccountData('default');
+  account.bookmarks = bookmarks;
+  account.history = [page];
+  account.topSites = { 'example.test': 1 };
+  const rename = fs.renameSync;
+  const writes = [];
+  t.mock.method(fs, 'renameSync', (a, b) => {
+    writes.push(path.basename(b));
+    return rename(a, b);
+  });
+  assert.equal(profile.saveAccountData('default', account), true);
+  assert.equal(writes.length, 10);
+
+  const tasks = path.join(accountDir, 'tasks.json');
+  const exactBefore = ' [ ]\n';
+  fs.writeFileSync(tasks, exactBefore);
+  writes.length = 0;
+  account.history.unshift({ title: 'Second visit', url: 'https://example.test/second' });
+  account.topSites['example.test']++;
+  assert.equal(profile.saveAccountData('default', account, { navigationOnly: true }), true);
+  assert.deepEqual(writes.sort(), ['history.json', 'topsites.json']);
+  assert.equal(fs.readFileSync(tasks, 'utf8'), exactBefore);
+  const readBack = profile.loadAccountData('default');
+  assert.deepEqual(readBack.history, account.history);
+  assert.deepEqual(readBack.topSites, account.topSites);
+  assert.deepEqual(readBack.bookmarks, bookmarks);
+});
+
+test('navigation preserves original bytes of unreadable history while writing usable top sites', t => {
+  const { profile, accountDir } = fixture(t);
+  fs.mkdirSync(accountDir, { recursive: true });
+  const corrupt = '{partial-json';
+  const bad = path.join(accountDir, 'history.json');
+  fs.writeFileSync(bad, corrupt);
+  const account = profile.loadAccountData('default');
+  account.history.push(page);
+  account.topSites = { 'example.test': 1 };
+  assert.equal(profile.saveAccountData('default', account, { navigationOnly: true }), false);
+  assert.match(profile.lastError, /Could not read history\.json/);
+  assert.equal(fs.readFileSync(bad, 'utf8'), corrupt);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(accountDir, 'topsites.json'))), account.topSites);
+});
+
+function schedulerFixture(profile, cached) {
+  const source = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
+  const start = source.indexOf('  function saveAcc(');
+  const end = source.indexOf('  const cleanUaString', start);
+  assert(start >= 0 && end > start);
+  const timers = new Map(), scheduled = new Map();
+  let sequence = 0;
+  const api = new Function('accountTimers', 'accountCache', 'profile', 'setTimeout', 'clearTimeout',
+    source.slice(start, end) + '\nreturn { saveAcc, flushAccounts };')(timers, cached, profile,
+  (fn, ms) => { assert.equal(ms, 400); scheduled.set(++sequence, fn); return sequence; },
+  id => scheduled.delete(id));
+  const runTimers = () => {
+    for (const fn of scheduled.values()) fn();
+    scheduled.clear();
+    assert.equal(timers.size, 0);
+  };
+  return { ...api, runTimers, scheduled };
+}
+
+test('account save debounce unions narrow scopes and preserves full writes in either order', () => {
+  const calls = [];
+  const { saveAcc: save, runTimers, scheduled } = schedulerFixture({
+    saveAccountData: (id, _data, opts) => calls.push([id, opts?.navigationOnly ? 'navigation' : 'full']),
+    saveAccountBookmarks: (id) => calls.push([id, 'bookmarks']),
+  }, new Map([['one', {}], ['two', {}]]));
+
+  save('one', 'navigation');
+  save('one', 'bookmarks');
+  save('one', 'navigation');
+  save('two', 'bookmarks');
+  assert.equal(scheduled.size, 2);
+  runTimers();
+  assert.deepEqual(calls.splice(0), [['one', 'navigation'], ['one', 'bookmarks'], ['two', 'bookmarks']]);
+
+  save('one');
+  save('one', 'navigation');
+  save('one', 'bookmarks');
+  save('two', 'bookmarks');
+  save('two', 'navigation');
+  save('two');
+  runTimers();
+  assert.deepEqual(calls.splice(0), [['one', 'full'], ['two', 'full']]);
+});
+
+test('debounced icons write only bookmarks and a pre-timer synchronous flush saves latest data', t => {
+  const { profile, accountDir } = fixture(t);
+  const data = profile.loadAccountData('default');
+  data.bookmarks.roots.bar.push({ ...bookmark });
+  assert.equal(profile.saveAccountData('default', data), true);
+  const history = path.join(accountDir, 'history.json');
+  const exactHistory = ' [ ]\n';
+  fs.writeFileSync(history, exactHistory);
+  const rename = fs.renameSync, destinations = [];
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    destinations.push(path.basename(to));
+    return rename(from, to);
+  });
+  const { saveAcc, runTimers, flushAccounts } = schedulerFixture(profile, new Map([['default', data]]));
+  data.bookmarks.roots.bar[0].favicon = 'data:image/png;base64,AA==';
+  saveAcc('default', 'bookmarks');
+  runTimers();
+  assert.deepEqual(destinations, ['bookmarks.json']);
+  assert.equal(fs.readFileSync(history, 'utf8'), exactHistory);
+  assert.deepEqual(profile.loadAccountData('default').bookmarks, data.bookmarks);
+
+  destinations.length = 0;
+  data.bookmarks.roots.bar[0].favicon = 'data:image/png;base64,AQ==';
+  saveAcc('default', 'bookmarks');
+  data.history.push(page);
+  saveAcc('default', 'navigation');
+  flushAccounts();
+  assert.equal(destinations.length, 10);
+  const readBack = profile.loadAccountData('default');
+  assert.deepEqual(readBack.bookmarks, data.bookmarks);
+  assert.deepEqual(readBack.history, [page]);
+});
+
+test('unreadable bookmarks are not replaced by a scheduled icon save', t => {
+  const { profile, accountDir } = fixture(t);
+  const data = profile.loadAccountData('default');
+  assert.equal(profile.saveAccountData('default', data), true);
+  const file = path.join(accountDir, 'bookmarks.json');
+  const damaged = '{"roots":{';
+  fs.writeFileSync(file, damaged);
+  const reloaded = profile.loadAccountData('default');
+  reloaded.bookmarks.roots.bar.push({ ...bookmark, favicon: 'data:image/png;base64,AA==' });
+  const { saveAcc, runTimers } = schedulerFixture(profile, new Map([['default', reloaded]]));
+  saveAcc('default', 'bookmarks');
+  runTimers();
+  assert.equal(fs.readFileSync(file, 'utf8'), damaged);
+});

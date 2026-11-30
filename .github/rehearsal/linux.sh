@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "${GITHUB_ACTIONS:-}" == true && ( "${GITHUB_REF:-}" == refs/heads/mock || "${GITHUB_REF:-}" == refs/heads/S1 || "${GITHUB_REF:-}" == refs/heads/s1-github-update-rehearsal ) && -n "${DISPLAY:-}" ]]
+dir=$(cd -- "$(dirname -- "$0")" && pwd)
+node "$dir/hosted-ref.cjs"
+[[ -n "${DISPLAY:-}" ]]
 root=$(realpath "$1")
 [[ "$root" == "$RUNNER_TEMP/"* ]]
-dir=$(cd -- "$(dirname -- "$0")" && pwd)
 export HOME="$root/home" XDG_CACHE_HOME="$root/cache"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="$root/runtime"
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"

@@ -35,3 +35,9 @@ Base `cfe8aca4edd3f8e2a2c7548357c40bca4a2d79e1` restored the prior browser prese
 The native page begins at the rail width reported by the shell. Keep the group editor inside that rail with 8px side insets, wrap the nine colours in two rows, and keep it anchored when the list moves. Opening group options temporarily expands the rail without changing the saved preference. Preserve Enter to save and Escape to cancel. On the default 30px tab, the page-side mark is 2×12px and follows the saved accent. Row fill and title weight retain selection in grayscale, and forced colors use the system Highlight.
 
 The sidebar shows a white person outline on the current accent disk for the user and the approved Dexi face for the assistant. Reply previews use the same artwork. In AI Search, the header and answer use the face, including while the answer is being prepared. The full-body idle pose fits the existing 54px hero mark. The composer keeps its existing face. All artwork is static.
+
+## Beta: immediate content on New Tab
+
+Keep the page's entrance and tile hover affordances, but do not stagger individual bookmark or task rows by their position in the library. These are usable controls, not decoration. A person who scrolls straight to a late item, tabs into it, or keeps it focused through a bookmark refresh must be able to see it immediately. This also applies when reduced motion is selected.
+
+On intermediate-width New Tab pages, keep the clock and quote in the scrolling column. On wide pages their fixed corner rail reserves clear space before the bookmarks. A scroll into a long library must not leave the quote drawn over a card; keep existing quote visibility settings on narrow pages.

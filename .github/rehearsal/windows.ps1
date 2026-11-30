@@ -4,7 +4,8 @@ param(
     [ValidateSet('untrusted-authenticode','manifest-only')][string]$WrapperMode = 'untrusted-authenticode'
 )
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -notin @('refs/heads/mock','refs/heads/S1', 'refs/heads/s1-github-update-rehearsal')) { throw 'Use hosted mock or S1 rehearsal only.' }
+& node (Join-Path $PSScriptRoot 'hosted-ref.cjs')
+if ($LASTEXITCODE -ne 0) { throw 'Not a hosted update rehearsal.' }
 $folder = Join-Path $Root 'Windows fixture install\Dexerion'
 $exe = Join-Path $folder 'Dexerion.exe'
 $asar = Join-Path $folder 'resources\app.asar'
@@ -134,7 +135,7 @@ try {
     Assert-Installed $a.appAsarSha256
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Manual recovery back to known build A preserved the profile.'
-    if ($WrapperMode -eq 'manifest-only' -and $env:GITHUB_REF -eq 'refs/heads/S1') {
+    if ($WrapperMode -eq 'manifest-only' -and $env:GITHUB_REF -cin @('refs/heads/S1', 'refs/heads/beta')) {
         # Verify the installed A browser with a separate temporary profile.
         # The source test disables public update checks in that profile.
         $env:DEX_E2E_PACKAGED_EXECUTABLE = $exe

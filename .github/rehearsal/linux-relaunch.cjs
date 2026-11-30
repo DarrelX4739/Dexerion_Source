@@ -5,8 +5,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 assert.equal(process.platform, 'linux');
-assert.equal(process.env.GITHUB_ACTIONS, 'true');
-assert(['refs/heads/mock', 'refs/heads/S1', 'refs/heads/s1-github-update-rehearsal'].includes(process.env.GITHUB_REF));
+require('./hosted-ref.cjs').requireHostedRehearsal();
 const [, , mode, target, image, profile, proof] = process.argv;
 assert(['exercise', 'verify'].includes(mode));
 for (const file of [image, profile, ...(mode === 'exercise' ? [proof] : [])]) {

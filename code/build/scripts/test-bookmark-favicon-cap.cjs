@@ -69,3 +69,44 @@ test('preserves inline and non-HTTP handling and tolerates fetch failure', async
   assert.equal(await read('https://bookmarks.test/icon.png'), '');
   assert.equal(calls, 1);
 });
+
+test('completed icons invalidate only live, normal New Tabs of the owning account, without sending payloads', () => {
+  const start = source.indexOf('  function notifyNewTabBookmarkIcons(');
+  const end = source.indexOf('  function publishBookmarks(', start);
+  assert(start >= 0 && end > start);
+  const seen = [], url = 'dexerion://newtab';
+  const tab = (label, current = url, destroyed = false) => ({ url, view: { webContents: {
+    getURL: () => current, isDestroyed: () => destroyed, send: (...args) => seen.push([label, ...args]),
+  } } });
+  const win = (accountId, entries, opts = {}) => ({ accountId, ...opts,
+    win: { isDestroyed: () => false }, tabs: new Map(entries.map((entry, i) => [i, entry])),
+  });
+  const windows = new Map([
+    [1, win('a', [tab('valid'), tab('navigated', 'https://example.test'), tab('gone', url, true)])],
+    [2, win('a', [tab('private')], { private: true })],
+    [3, win('a', [tab('preview')], { preview: true })],
+    [4, win('b', [tab('other-account')])],
+  ]);
+  const notify = runInNewContext(source.slice(start, end) + '\nnotifyNewTabBookmarkIcons', { windows });
+  notify('a');
+  assert.deepEqual(seen, [['valid', 'dex:bookmark-icons-changed']]);
+});
+
+test('reading newly completed icons does not restart backfill', () => {
+  const start = source.indexOf("  ipcMain.handle('dex:bookmark-favicons',");
+  const end = source.indexOf('\n  });', start);
+  assert(start >= 0 && end > start);
+  const a = 'https://fixture.test/with', b = 'https://fixture.test/without';
+  const icon = 'data:image/png;base64,QQ==';
+  const calls = [];
+  let handler;
+  runInNewContext(source.slice(start, end + 6), {
+    ipcMain: { handle: (_name, callback) => { handler = callback; } },
+    Aof: () => ({ st: { accountId: 'a' }, A: { bookmarks: { roots: { other: [{ url: a, favicon: icon }, { url: b }] } } } }),
+    resolveBookmarkFavicon: (...args) => calls.push(args),
+  });
+  assert.equal(handler({}, false)[a], icon);
+  assert.deepEqual(calls, []);
+  assert.equal(handler({})[a], icon);
+  assert.deepEqual(calls, [['a', b, '']]);
+});

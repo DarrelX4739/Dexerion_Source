@@ -18,10 +18,10 @@ const {spawnSync}=require('node:child_process');
 function runDriver(){
  const {values} = parseArgs({options:{
   electron:{type:'string'},source:{type:'string'},output:{type:'string'},
-  ref:{type:'string'},baseline:{type:'boolean'},quick:{type:'boolean'},
+  ref:{type:'string'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
  }});
  if(!values.output)throw new Error('Required --output <directory>; optional --source <cloned app code directory>, --electron <binary>, --ref <commit>, --baseline, --quick');
- if(values.baseline&&values.quick)throw new Error('Choose one of --baseline or --quick.');
+ if([values.baseline,values.quick,values.newtab,values.icons].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab or --icons.');
  const electron=values.electron||process.env.DEX_UI_TEST_ELECTRON||require('electron');
  assert.equal(typeof electron,'string','Use --electron with the pinned binary path.');
  const source=path.resolve(values.source||path.join(__dirname,'../../code'));
@@ -33,7 +33,7 @@ function runDriver(){
  const marker=crypto.randomBytes(24).toString('hex');
  const markerFile=path.join(profile,'.fixture-marker');
  fs.writeFileSync(markerFile,marker,{mode:0o600,flag:'wx'});
- const stage=values.baseline?'baseline':values.quick?'quick':'all';
+ const stage=values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
  try{
   const p=spawnSync(electron,[
    '--headless','--disable-gpu',
@@ -187,7 +187,7 @@ function installIpc(){
  handle('dex:ai-ui-get',()=>({showUsage:true,aiLayout:'a',width:480}));
  for(const name of ['dex:ai-models-refresh','dex:ai-prewarm','dex:ai-page-get','dex:ai-site-get','dex:ai-agent-get','dex:ai-caps-get','dex:ai-difficulty-get','dex:ai-take-pending'])handle(name,()=>null);
  handle('dex:ai-history',()=>[]);
- handle('dex:bookmark-favicons',()=>({}));
+ handle('dex:bookmark-favicons',r=>r.testBookmarkIcons||{});
  handle('dex:suggest',()=>[]);
  handle('dex:chrome-h',(r,n)=>{r.chromeH=n;return true;});
  handle('dex:rail-w',(r,n)=>{r.railW=n;return true;});
@@ -217,6 +217,10 @@ async function newView(url,opt={}){
  const wc=view.webContents;
  const rec={id:++seq.count,wc,view,width,height,state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),errors:[]};
  Object.assign(rec.state.ui,cfg.fontSize?{fontSize:cfg.fontSize}:{},opt.ui||{});
+ if(opt.launcherItems){
+  rec.state.bookmarks.roots.bar=Array.from({length:opt.launcherItems},(_,i)=>({id:'bm'+i,title:'Reference '+(i+1),url:'https://reference-'+(i+1)+'.example/'}));
+  rec.tasks=Array.from({length:opt.launcherItems},(_,i)=>({...rec.tasks[i%rec.tasks.length],id:'task'+i}));
+ }
  if(opt.tabCount>18){rec.state.tabs=makeTabs(opt.tabCount);rec.state.groups=groups.map(x=>({...x}));}
  if(opt.extensions)rec.state.extensions=Array.from({length:opt.extensions},(_,i)=>({id:'e'+i,name:['Reader','Citations','Notes','Archive','Translate','Capture'][i],enabled:true,version:'1'}));
  views.set(wc.id,rec);
@@ -473,6 +477,104 @@ async function palette(rec,description,pointer='left'){
  report.cases.push({name:description,rects});
  return hoverCap;
 }
+async function bookmarkIconAcceptance(){
+  const delayed=await newView('newtab',{size:[1000,650],launcherItems:120});
+  await until(delayed,'#starred .tile:nth-child(96)');
+  const lateUrl='https://reference-96.example/';
+  const before=await js(delayed,`(() => {
+   const row=document.querySelector('#starred .tile:nth-child(96)');
+   row.scrollIntoView({block:'center',behavior:'instant'});row.focus({preventScroll:true});row.dataset.iconProbe='yes';
+   return {scroll:document.scrollingElement.scrollTop,initiallyLetter:!row.querySelector('.fav img')};
+  })()`);
+  assert(before.initiallyLetter&&before.scroll>0);
+  await wait(4300); // after the old one-time four-second icon lookup
+  delayed.testBookmarkIcons={[lateUrl]:'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='};
+  delayed.wc.send('dex:bookmark-icons-changed');
+  await waitFor(()=>js(delayed,`!!document.querySelector('[data-icon-probe] .fav img')`),'A late favicon did not upgrade its existing tile',3000);
+  const after=await js(delayed,`({scroll:document.scrollingElement.scrollTop,focused:document.activeElement.dataset.iconProbe==='yes'})`);
+  assert.deepEqual(after,{scroll:before.scroll,focused:true});
+  close(delayed);
+  note('A favicon arriving after 4.3s updates the original tile without reload, focus loss or scrolling.');
+}
+async function newtabAcceptance(){
+ const nt=await newView('newtab'); await until(nt,'#starred .tile'); await until(nt,'#tasks-nt .tk-todo');
+ await wait(600);
+ const counts=await js(nt,`(() => {const b=document.querySelector('#tasks-nt').getBoundingClientRect();const items=[...document.querySelectorAll('#tasks-nt .tk-todo')];const fit=items.filter(e=>e.getBoundingClientRect().bottom<=b.bottom+.1);return {fit:fit.length,tiles:document.querySelectorAll('#starred .tile').length,tasks:items.length,quote:document.querySelector('#quote').textContent}})()`);
+ assert.equal(counts.fit,3);assert.equal(counts.tiles,6);assert.equal(counts.tasks,8);assert(counts.quote.length>10);
+ await capture(nt,'newtab-og');logCase(nt,'newtab-og',counts);
+ note('Original New Tab renders the daily quote, all six synthetic Starred entries and exactly the three top tasks above fold, with eight retained.');
+ close(nt);
+
+ if(!isBaseline){
+  // An arbitrarily large list cannot keep a scrolled- or tabbed-to item
+  // transparent until its ordinal animation delay expires. Test live repaint
+  // as well as initial paint, including the reduced-motion configuration.
+  for(const reducedMotion of [false,true]){
+   const count=120, launcher=await newView('newtab',{size:[1000,650],launcherItems:count,reducedMotion});
+   await until(launcher,`#tasks-nt .tk-todo:nth-child(${count})`);
+   await until(launcher,`#starred .tile:nth-child(${count})`);
+   const probe=`(() => {const row=document.querySelector('#starred .tile:nth-child(96)');
+    const task=document.querySelector('#tasks-nt .tk-todo:nth-child(96)');
+    return {focused:document.activeElement===row,bookmark:getComputedStyle(row).opacity,
+      task:getComputedStyle(task).opacity,delayed:[row,task].some(el=>el.getAnimations().some(a=>a.effect.getTiming().delay>0))};
+   })()`;
+   await js(launcher,`document.querySelector('#starred .tile:nth-child(96)').focus();true`);
+   const expected={focused:true,bookmark:'1',task:'1',delayed:false};
+   assert.deepEqual(await js(launcher,probe),expected);
+   await js(launcher,`document.activeElement.dataset.beforeRepaint='yes';true`);
+   launcher.wc.send('dex:bookmarks-changed');
+   await waitFor(()=>js(launcher,`!document.querySelector('[data-before-repaint]')`),'Starred repaint did not complete');
+   assert.deepEqual(await js(launcher,probe),expected);
+   await js(launcher,`document.querySelector('[data-task-id="task95"] .tk-box').focus();true`);
+   launcher.tasks=[...launcher.tasks,{...launcher.tasks[0],id:'live-task',title:'Added from the sidebar'}];
+   launcher.wc.send('dex:tasks-changed');
+   await until(launcher,'[data-task-id="live-task"]');
+   assert.equal(await js(launcher,`document.activeElement.closest('.tk-todo')?.dataset.taskId`),'task95');
+   await js(launcher,`document.querySelector('#starred .tile:nth-child(96)').focus();true`);
+   for(const width of [901,1000,1100,1101,1200,1340]){
+    await launcher.wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:650,deviceScaleFactor:1,mobile:false});
+    const layout=await js(launcher,`(async()=>{
+      document.activeElement.scrollIntoView({block:'center',behavior:'instant'});
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      const d=document.querySelector('.daylight').getBoundingClientRect(),g=document.querySelector('#starred').getBoundingClientRect();
+      return {overlap:d.right>g.left&&d.left<g.right&&d.bottom>g.top&&d.top<g.bottom,
+        quote:document.querySelector('.quote').getBoundingClientRect().height>0};
+    })()`);
+    assert.deepEqual(layout,{overlap:false,quote:true},'Clock/quote intersects bookmarks or disappears at '+width+'px');
+   }
+   close(launcher);
+  }
+  note('Large New Tab lists paint focused bookmark and task rows without per-item delays; focus stays visible on live refresh with and without reduced motion.');
+  const small=cfg.fontSize;
+  cfg.fontSize='large';
+  const narrow=await newView('newtab',{size:[480,680]});
+  cfg.fontSize=small;
+  await until(narrow,'#tasks-nt .tk-todo');
+  await js(narrow,"document.fonts.ready.then(()=>true)");
+  await wait(400);
+  const fit=await js(narrow,`(() => {const b=document.querySelector('#tasks-nt').getBoundingClientRect();
+    return {fit:[...document.querySelectorAll('#tasks-nt .tk-todo')].filter(e=>e.getBoundingClientRect().bottom<=b.bottom+.1).length,
+    size:document.documentElement.dataset.textSize, viewport:document.documentElement.clientWidth, scroll:document.documentElement.scrollWidth,
+    clock:document.querySelector('#clock').textContent,quoteCSS:getComputedStyle(document.querySelector('#quote')).display}})()`);
+  assert.equal(fit.size,'large');assert.equal(fit.fit,3);assert.equal(fit.viewport,fit.scroll);
+  const size=width=>narrow.wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:narrow.height,deviceScaleFactor:1,mobile:false});
+  for(const w of [360,590,480]){
+   await size(w);
+   await wait(120);
+   const taskFit=await js(narrow,`(() => {const box=document.querySelector('#tasks-nt');const {bottom}=box.getBoundingClientRect();const rows=[...box.children];return {fits:rows.filter(e=>e.getBoundingClientRect().bottom<=bottom+.1).map(e=>e.querySelector('b').textContent),count:rows.length,scrollWidth:document.documentElement.scrollWidth,clientWidth:document.documentElement.clientWidth};})()`);
+   assert.equal(taskFit.count,8);
+   assert.deepEqual(taskFit.fits,['Draft a complete field observation record','Field task 2','Field task 3']);
+   assert.equal(taskFit.scrollWidth,taskFit.clientWidth);
+  }
+  await capture(narrow,'newtab-narrow-large');
+  await js(narrow,"document.querySelector('#tasks-panel').scrollIntoView({block:'end'});true");
+  await capture(narrow,'newtab-narrow-large-tasks');
+  logCase(narrow,'newtab-narrow-large',fit);
+  note('Narrow Launcher at Large keeps the same ranked first 3/8 tasks visible and no x overflow when resizing 480→360→590→480.');
+  close(narrow);
+  await bookmarkIconAcceptance();
+ }
+}
 async function targeted(){
  const rec=await newView('shell');
  await expanded(rec);
@@ -559,43 +661,7 @@ async function targeted(){
  assert.equal(await js(welcome,'document.querySelector(".mark img").naturalWidth>0'),true);
  await capture(welcome,'welcome-first'); logCase(welcome,'welcome-first',{title:await js(welcome,'document.querySelector("h1").textContent')});close(welcome);
 
- const nt=await newView('newtab'); await until(nt,'#starred .tile'); await until(nt,'#tasks-nt .tk-todo');
- await wait(600);
- const counts=await js(nt,`(() => {const b=document.querySelector('#tasks-nt').getBoundingClientRect();const items=[...document.querySelectorAll('#tasks-nt .tk-todo')];const fit=items.filter(e=>e.getBoundingClientRect().bottom<=b.bottom+.1);return {fit:fit.length,tiles:document.querySelectorAll('#starred .tile').length,tasks:items.length,quote:document.querySelector('#quote').textContent}})()`);
- assert.equal(counts.fit,3);assert.equal(counts.tiles,6);assert.equal(counts.tasks,8);assert(counts.quote.length>10);
- await capture(nt,'newtab-og');logCase(nt,'newtab-og',counts);
- note('Original New Tab renders the daily quote, all six synthetic Starred entries and exactly the three top tasks above fold, with eight retained.');
- close(nt);
-
- if(!isBaseline){
-  const small=cfg.fontSize;
-  cfg.fontSize='large';
-  const narrow=await newView('newtab',{size:[480,680]});
-  cfg.fontSize=small;
-  await until(narrow,'#tasks-nt .tk-todo');
-  await js(narrow,"document.fonts.ready.then(()=>true)");
-  await wait(400);
-  const fit=await js(narrow,`(() => {const b=document.querySelector('#tasks-nt').getBoundingClientRect();
-    return {fit:[...document.querySelectorAll('#tasks-nt .tk-todo')].filter(e=>e.getBoundingClientRect().bottom<=b.bottom+.1).length,
-    size:document.documentElement.dataset.textSize, viewport:document.documentElement.clientWidth, scroll:document.documentElement.scrollWidth,
-    clock:document.querySelector('#clock').textContent,quoteCSS:getComputedStyle(document.querySelector('#quote')).display}})()`);
-  assert.equal(fit.size,'large');assert.equal(fit.fit,3);assert.equal(fit.viewport,fit.scroll);
-  const size=width=>narrow.wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:narrow.height,deviceScaleFactor:1,mobile:false});
-  for(const w of [360,590,480]){
-   await size(w);
-   await wait(120);
-   const taskFit=await js(narrow,`(() => {const box=document.querySelector('#tasks-nt');const {bottom}=box.getBoundingClientRect();const rows=[...box.children];return {fits:rows.filter(e=>e.getBoundingClientRect().bottom<=bottom+.1).map(e=>e.querySelector('b').textContent),count:rows.length,scrollWidth:document.documentElement.scrollWidth,clientWidth:document.documentElement.clientWidth};})()`);
-   assert.equal(taskFit.count,8);
-   assert.deepEqual(taskFit.fits,['Draft a complete field observation record','Field task 2','Field task 3']);
-   assert.equal(taskFit.scrollWidth,taskFit.clientWidth);
-  }
-  await capture(narrow,'newtab-narrow-large');
-  await js(narrow,"document.querySelector('#tasks-panel').scrollIntoView({block:'end'});true");
-  await capture(narrow,'newtab-narrow-large-tasks');
-  logCase(narrow,'newtab-narrow-large',fit);
-  note('Narrow Launcher at Large keeps the same ranked first 3/8 tasks visible and no x overflow when resizing 480→360→590→480.');
-  close(narrow);
- }
+ await newtabAcceptance();
  for(const name of ['bookmarks','history','downloads']){
    const library=await newView(name);
    await until(library,'.dx-item');
@@ -707,9 +773,13 @@ async function targeted(){
   report.filesBefore=fingerprint();
   await app.whenReady();fs.mkdirSync(out,{recursive:true});
   installProtocol(session.defaultSession);installIpc();
-  if(stage!=='quick')await commonCaptures();
-  await targeted();
-  if(!isBaseline){await addressAcceptance();await compactTimerReading();}
+  if(stage==='icons')await bookmarkIconAcceptance();
+  else if(stage==='newtab')await newtabAcceptance();
+  else{
+   if(stage!=='quick')await commonCaptures();
+   await targeted();
+   if(!isBaseline){await addressAcceptance();await compactTimerReading();}
+  }
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');
   const rendererErrors=report.rendererLogs.filter(x=>x[1]==='error'||x[1]==='renderer');

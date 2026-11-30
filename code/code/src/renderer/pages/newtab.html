@@ -61,8 +61,7 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
 .tile{display:flex;align-items:center;gap:12px;padding:11px 13px;cursor:pointer;text-align:left;
   border-radius:var(--r-md);background:var(--pcard);border:1px solid var(--pborder);
   box-shadow:var(--sh-1),inset 0 1px 0 var(--phl);min-width:0;
-  transition:transform var(--dur) var(--ease),border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease);
-  animation:dx-rise .34s var(--ease) both}
+  transition:transform var(--dur) var(--ease),border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
 .tile:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 45%,transparent);
   box-shadow:0 12px 28px -16px var(--accent)}
 /* letter avatar — deterministic hue from the hostname; the real favicon
@@ -103,8 +102,7 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
 #tasks-nt{display:flex;flex-direction:column;gap:9px;width:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
 .tk-todo{display:flex;align-items:center;gap:12px;padding:11px 13px;text-align:left;
   border-radius:var(--r-md);background:var(--pcard);border:1px solid var(--pborder);
-  box-shadow:var(--sh-1),inset 0 1px 0 var(--phl);min-width:0;
-  animation:dx-rise .34s var(--ease) both}
+  box-shadow:var(--sh-1),inset 0 1px 0 var(--phl);min-width:0}
 .tk-todo .tk-box{flex:none;width:18px;height:18px;padding:0;display:grid;place-items:center;
   color:transparent;background:var(--pfield);border:1px solid var(--pborder-2);
   border-radius:5px;font-size:11px;cursor:pointer}
@@ -423,7 +421,9 @@ body{background:transparent}
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
 
 /* ---------- the day, in the corner ---------- */
-.daylight{position:fixed;top:30px;left:32px;z-index:1;width:min(300px,26vw);
+.daylight{position:fixed;top:30px;left:32px;z-index:1;
+  /* Reserve 20px between the fixed reading rail and the centered 620px column. */
+  width:min(300px,calc(50% - 310px - 32px - 20px));
   animation:dx-rise .5s .08s var(--ease) both}
 .daylight .clock{font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.1;
   color:var(--pfg);font-variant-numeric:tabular-nums}
@@ -436,10 +436,17 @@ body{background:transparent}
 .daylight .quote:empty,.daylight .author:empty{display:none}
 body.ai .daylight{display:none}
 
-/* Narrow windows: the corner is not a corner any more, so the block joins the
-   column above the wordmark and keeps only what fits. */
-@media (max-width:900px){
+/* Before that rail gets too narrow to read, join the scrolling launch column
+   (as the Tasks panel does). Keep the current narrow-screen quote preferences. */
+@media (max-width:1100px){
   .daylight{position:static;width:min(620px,92vw);margin:0 auto;text-align:center}
+}
+@media (min-width:901px) and (max-width:1100px){
+  .daylight{margin-bottom:24px}
+  .daylight .quote{margin:8px auto 0;padding-top:0;border:0;max-width:52ch}
+  .daylight .author{margin-top:3px}
+}
+@media (max-width:900px){
   .daylight .quote,.daylight .author{display:none}
 }
 </style>
@@ -515,7 +522,7 @@ body.ai .daylight{display:none}
 <div id="starred"></div>
 
 <div id="tasks-panel">
-<div class="sect" id="tasks-sect"><h2>Tasks</h2><span class="ln"></span><span class="n" id="tasks-n"></span></div>
+<div class="sect" id="tasks-sect"><h2 tabindex="-1">Tasks</h2><span class="ln"></span><span class="n" id="tasks-n"></span></div>
 <div id="tasks-nt"></div>
 </div>
 
@@ -552,6 +559,25 @@ function paintFav(favEl,dataUrl){
 (()=>{
   const s=document.getElementById('starred');
   let epoch=0,iconTimer;
+  // A late icon changes only its avatar. It must not rebuild the cards,
+  // move focus or queue a second round of network fetches.
+  async function fillIcons(current,fetchMissing){
+    try{
+      const icons=await window.dexerion.invoke('dex:bookmark-favicons',fetchMissing)||{};
+      if(epoch!==current)return;
+      for(const tile of s.querySelectorAll('.tile')){
+        const fav=tile.querySelector('.fav');
+        if(fav&&!fav.querySelector('img'))paintFav(fav,icons[tile.dataset.url]);
+      }
+    }catch{}
+  }
+  function queueIconRefresh(){
+    if(iconTimer)return;
+    iconTimer=setTimeout(()=>{
+      iconTimer=null;
+      if(s.querySelector('.tile'))void fillIcons(epoch,false);
+    },120);
+  }
   async function paintStarred(){
   const current=++epoch;
   const st=await window.dexerion.invoke('dex:get-state').catch(()=>null);
@@ -570,10 +596,11 @@ function paintFav(favEl,dataUrl){
   // reported, inlined as a data URL by main (the internal-page CSP only lets
   // dexerion:/data: images through, so a remote icon URL would never paint).
   // Asking also nudges main to fetch icons for bookmarks that predate this.
-  shown.forEach(({root,b},i)=>{
+  // List rows are navigable immediately, including after a live repaint.
+  shown.forEach(({root,b})=>{
     const host=hostOf(b.url);
     const d=document.createElement('div');
-    d.className='tile';d.style.animationDelay=(i*38)+'ms';
+    d.className='tile';
     d.title=b.url;
     d.dataset.url=b.url;
     d.dataset.bookmarkKey=JSON.stringify([root,b.id,b.url,b.tabFolderId??null]);
@@ -620,23 +647,10 @@ function paintFav(favEl,dataUrl){
     const tile=[...s.querySelectorAll('.tile')].find(d=>d.dataset.bookmarkKey===activeKey);
     (removeFocus?tile?.querySelector('.x'):tile)?.focus({preventScroll:true});
   }
-  // Read icon results without delaying the grid; an obsolete response can
-  // neither replace current bookmarks nor paint on a different account.
-  const fillIcons=async()=>{
-    try{
-      const later=await window.dexerion.invoke('dex:bookmark-favicons')||{};
-      if(epoch!==current)return;
-      for(const tile of s.querySelectorAll('.tile')){
-        const fav=tile.querySelector('.fav');
-        if(fav&&!fav.querySelector('img'))paintFav(fav,later[tile.dataset.url]);
-      }
-    }catch{}
-  };
-  clearTimeout(iconTimer);
-  void fillIcons();
-  iconTimer=setTimeout(fillIcons,4000);
+  void fillIcons(current,true);
   }
   window.dexerion.on('dex:bookmarks-changed',paintStarred);
+  window.dexerion.on('dex:bookmark-icons-changed',queueIconRefresh);
   void paintStarred();
 })();
 
@@ -645,22 +659,34 @@ function paintFav(favEl,dataUrl){
   const box=document.getElementById('tasks-nt');
   if(!box)return;
   const nEl=document.getElementById('tasks-n');
+  const heading=document.querySelector('#tasks-sect h2');
+  let revision=0, hasTasks=false;
   function dueText(t){
     const d=new Date(t.dueMs);
     const day=d.toLocaleDateString(undefined,{month:'short',day:'numeric'});
     return t.hasTime?day+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}):day;
   }
   function paint(list){
+    const oldRows=[...box.querySelectorAll('.tk-todo')];
+    const focus=document.activeElement;
+    const inList=box.contains(focus);
+    const oldIndex=inList?oldRows.indexOf(focus.closest('.tk-todo')):-1;
+    const focusedId=oldRows[oldIndex]?.dataset.taskId;
+    const focusedControl=focus?.classList.contains('tk-exp')?'.tk-exp':'.tk-box';
+    const expanded=new Set(oldRows.filter(row=>row.classList.contains('expanded')).map(row=>row.dataset.taskId));
+    const scroll=box.scrollTop;
     box.innerHTML='';
     const open=(Array.isArray(list)?list:[]).filter(t=>t&&!t.done);
     if(nEl)nEl.textContent=open.length?String(open.length):'';
     if(!open.length){
       box.innerHTML='<div class="empty"><b>No open tasks</b><br>Add one from the tasks panel in the tab rail.</div>';
+      box.style.maxHeight='';
+      if(inList)heading?.focus({preventScroll:true});
       return;
     }
-    open.forEach((t,i)=>{
+    open.forEach(t=>{
       const d=document.createElement('div');
-      d.className='tk-todo';d.style.animationDelay=(i*38)+'ms';d.title=t.notes||t.title;
+      d.className='tk-todo';d.title=t.notes||t.title;d.dataset.taskId=t.id;
       const c=document.createElement('button');
       c.className='tk-box';c.type='button';c.title='Mark done';
       c.setAttribute('aria-label','Mark done: '+t.title);
@@ -683,14 +709,15 @@ function paintFav(favEl,dataUrl){
       // and the due line stays put, so when it is due never scrolls away.
       if(notes){
         const ex=document.createElement('button');
-        ex.className='tk-exp';ex.type='button';ex.setAttribute('aria-expanded','false');
-        ex.title='Show full description';ex.setAttribute('aria-label','Show full description');
-        ex.onclick=()=>{
-          const on=d.classList.toggle('expanded');
+        ex.className='tk-exp';ex.type='button';
+        const setExpanded=on=>{
+          d.classList.toggle('expanded',on);
           ex.setAttribute('aria-expanded',on?'true':'false');
           ex.title=on?'Collapse description':'Show full description';
           ex.setAttribute('aria-label',ex.title);
         };
+        setExpanded(expanded.has(t.id));
+        ex.onclick=()=>setExpanded(!d.classList.contains('expanded'));
         d.appendChild(ex);
       }
       const dot=document.createElement('span');
@@ -709,11 +736,26 @@ function paintFav(favEl,dataUrl){
     }else{
       box.style.maxHeight='';
     }
+    box.scrollTop=scroll;
+    if(inList){
+      const rows=[...box.children];
+      const same=rows.find(row=>row.dataset.taskId===focusedId);
+      const fallback=rows[Math.max(0,Math.min(oldIndex,rows.length-1))]?.querySelector('.tk-box');
+      (same?.querySelector(focusedControl)||same?.querySelector('.tk-box')||fallback)?.focus({preventScroll:Boolean(same)});
+    }
   }
   async function load(){
-    try{paint(await window.dexerion.invoke('dex:tasks-list'));}
-    catch{box.innerHTML='<div class="empty"><b>Tasks unavailable</b></div>';}
+    const request=++revision;
+    try{
+      const list=await window.dexerion.invoke('dex:tasks-list');
+      if(request!==revision)return;
+      paint(list);
+      hasTasks=true;
+    }catch{
+      if(request===revision&&!hasTasks)box.innerHTML='<div class="empty"><b>Tasks unavailable</b></div>';
+    }
   }
+  window.dexerion.on('dex:tasks-changed',load);
   load();
 })();
 

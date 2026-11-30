@@ -641,12 +641,25 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!accountPopupBlocks.has(id)) accountPopupBlocks.set(id, popupBlockList(profile.loadAccountPopupBlocks(id)));
     return accountPopupBlocks.get(id);
   }
-  function saveAcc(id) {
-    clearTimeout(accountTimers.get(id));
-    accountTimers.set(id, setTimeout(() => {
-      const d = accountCache.get(id);
-      if (d) profile.saveAccountData(id, d);
-    }, 400));
+  function saveAcc(id, scope = 'full') {
+    const pending = accountTimers.get(id);
+    if (pending) clearTimeout(pending.timer);
+    // A full save covers narrower mutations; otherwise keep both dirty
+    // scopes without touching the remaining account stores.
+    const scopes = pending?.scopes || new Set();
+    scopes.add(scope);
+    const timer = setTimeout(() => {
+      accountTimers.delete(id);
+      const data = accountCache.get(id);
+      if (!data) return;
+      if (scopes.has('full')) {
+        profile.saveAccountData(id, data);
+        return;
+      }
+      if (scopes.has('navigation')) profile.saveAccountData(id, data, { navigationOnly: true });
+      if (scopes.has('bookmarks')) profile.saveAccountBookmarks(id, data.bookmarks);
+    }, 400);
+    accountTimers.set(id, { timer, scopes });
   }
   function flushAccounts() {
     let failed = 0;
@@ -3369,7 +3382,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const A = accData(st ? st.accountId : 'default');
     A.history.unshift({ url: entry.url, title: entry.title || entry.url, at: Date.now() });
     if (A.history.length > 5000) A.history.length = 5000;
-    saveAcc(st ? st.accountId : 'default');
+    saveAcc(st ? st.accountId : 'default', 'navigation');
     for (const w of windows.values()) w.win.webContents.send('dex:history-updated');
   }
   function trackTopSite(winId, url) {
@@ -3379,7 +3392,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const st = windows.get(winId);
       const A = accData(st ? st.accountId : 'default');
       A.topSites[host] = (A.topSites[host] || 0) + 1;
-      saveAcc(st ? st.accountId : 'default');
+      saveAcc(st ? st.accountId : 'default', 'navigation');
     } catch {}
   }
   function pushClosed(winId, entry) {
@@ -6259,8 +6272,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // there, so the icon is fetched here and inlined. Resolution is strictly
   // best-effort: offline, hotlink-blocked or oversized icons just leave the
   // record without a favicon and the grid keeps its letter avatar.
+  const queueBookmarkIcon = require('./bookmark-icon-queue').createBookmarkIconQueue();
   const FAVICON_MAX_BYTES = 256 * 1024;
-  const faviconFetching = new Set(); // accountId|url currently in flight
   const faviconNoIcon = new Set();   // resolved empty this session; don't refetch
 
   function faviconDataUrl(u) {
@@ -6310,24 +6323,46 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Resolve a bookmark's icon out of band: the star click stays instant and
   // the icon lands on the record (and re-broadcasts) once fetched. A bookmark
   // whose page reported no icon falls back to the origin's /favicon.ico.
-  async function resolveBookmarkFavicon(accountId, pageUrl, hint, force) {
-    const key = accountId + '|' + pageUrl;
-    if (faviconFetching.has(key) || (!force && faviconNoIcon.has(key))) return;
-    faviconFetching.add(key);
-    try {
-      let dataUrl = await faviconDataUrl(hint);
-      if (!dataUrl) {
-        try { dataUrl = await faviconDataUrl(new URL(pageUrl).origin + '/favicon.ico'); } catch {}
+  function resolveBookmarkFavicon(accountId, pageUrl, hint, force) {
+    const key = JSON.stringify([accountId, pageUrl]);
+    if (!force && faviconNoIcon.has(key)) return;
+    queueBookmarkIcon(key, async () => {
+      if (!getAccountMeta(accountId)) return;
+      // Backfill can wait behind other requests; a bookmark removed in the
+      // meantime is no longer a reason to contact its origin.
+      const stillNeedsIcon = () => Object.values(accData(accountId).bookmarks.roots)
+        .some(rows => rows?.some(b => b?.url === pageUrl && !b.favicon));
+      if (!stillNeedsIcon()) return;
+      try {
+        let dataUrl = await faviconDataUrl(hint);
+        // Account/bookmark lifetimes can also change between the two fetches.
+        if (!dataUrl && getAccountMeta(accountId) && stillNeedsIcon()) {
+          try { dataUrl = await faviconDataUrl(new URL(pageUrl).origin + '/favicon.ico'); } catch {}
+        }
+        if (!dataUrl) { faviconNoIcon.add(key); return; }
+        if (!getAccountMeta(accountId)) return;
+        const data = accData(accountId);
+        if (patchBookmarkFavicon(data, pageUrl, dataUrl)) {
+          saveAcc(accountId, 'bookmarks');
+          pushStateForAccount(accountId);
+          notifyNewTabBookmarkIcons(accountId);
+        }
+      } catch {
+        faviconNoIcon.add(key);
       }
-      if (!dataUrl) { faviconNoIcon.add(key); return; }
-      const data = accData(accountId);
-      if (patchBookmarkFavicon(data, pageUrl, dataUrl)) {
-        saveAcc(accountId); pushStateForAccount(accountId);
+    }, force);
+  }
+
+  function notifyNewTabBookmarkIcons(accountId) {
+    for (const st of windows.values()) {
+      if (st.accountId !== accountId || st.private || st.preview || st.win.isDestroyed()) continue;
+      for (const tab of st.tabs.values()) {
+        if (!/^dexerion:\/\/newtab(?:[/?#]|$)/i.test(tab.url)) continue;
+        const wc = tab.view?.webContents;
+        if (!wc || wc.isDestroyed() || !/^dexerion:\/\/newtab(?:[/?#]|$)/i.test(wc.getURL())) continue;
+        // Invalidate the account-local read. Do not send icon data or URLs.
+        try { wc.send('dex:bookmark-icons-changed'); } catch {}
       }
-    } catch {
-      faviconNoIcon.add(key);
-    } finally {
-      faviconFetching.delete(key);
     }
   }
 
@@ -6440,13 +6475,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Records without an icon get a one-shot background fetch (origin
   // /favicon.ico) so bookmarks that predate the grid's icons upgrade on
   // their own; the result is saved onto the record exactly as above.
-  ipcMain.handle('dex:bookmark-favicons', (e) => {
+  ipcMain.handle('dex:bookmark-favicons', (e, fetchMissing = true) => {
     const { st, A } = Aof(e);
     const out = {};
     for (const b of Object.values(A.bookmarks.roots).flat()) {
       if (!b || !b.url) continue;
       if (b.favicon) out[b.url] = String(b.favicon);
-      else if (!b.tabFolderId && /^https?:\/\//i.test(b.url)) resolveBookmarkFavicon(st.accountId, b.url, '');
+      else if (fetchMissing === true && !b.tabFolderId && /^https?:\/\//i.test(b.url)) resolveBookmarkFavicon(st.accountId, b.url, '');
     }
     return out;
   });
@@ -7025,6 +7060,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const [wid, row] of pendingRows) if (row.accountId === id) pendingRows.delete(wid);
     for (const [key, row] of deferredRestoreRows) if (row.accountId === id) deferredRestoreRows.delete(key);
     S.tabs.windows = S.tabs.windows.filter(row => row?.accountId !== id);
+    const pending = accountTimers.get(id);
+    if (pending) clearTimeout(pending.timer);
+    accountTimers.delete(id);
     accountCache.delete(id);
     accountPopupBlocks.delete(id);
     accountKeywords.delete(id);
@@ -10932,6 +10970,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const st of windows.values()) {
       if (st.accountId !== accountId || st.win.isDestroyed()) continue;
       try { st.win.webContents.send('dex:tasks-updated', list); } catch {}
+      // Normal New Tabs refresh through their existing account-scoped read.
+      // Send no task data to child views, especially across a navigation race.
+      if (st.private || st.preview) continue;
+      for (const tab of st.tabs.values()) {
+        if (!/^dexerion:\/\/newtab(?:[/?#]|$)/i.test(tab.url)) continue;
+        const wc = tab.view?.webContents;
+        if (!wc || wc.isDestroyed() || !/^dexerion:\/\/newtab(?:[/?#]|$)/i.test(wc.getURL())) continue;
+        try { wc.send('dex:tasks-changed'); } catch {}
+      }
     }
   }
   function addTask(list, input) {

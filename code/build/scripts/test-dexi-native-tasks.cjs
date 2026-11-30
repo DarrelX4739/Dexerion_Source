@@ -25,7 +25,7 @@ function fixture(t) {
   const acc = new Map(['personal','work'].map(id => [id, profile.blankAccountData()]));
   const calls = [], ipc = new Map();
   const windows = new Map(['personal','work'].map(accountId => [accountId, {
-    accountId, win:{ isDestroyed:() => false,
+    accountId, tabs:new Map(), win:{ isDestroyed:() => false,
       webContents:{ send:(channel, list) => calls.push({accountId, channel, list}) } },
   }]));
   const scope = vm.compileFunction(taskSource + '\nreturn dexiTasks;', [

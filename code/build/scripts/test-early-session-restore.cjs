@@ -196,8 +196,10 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   const windows = new Map([[1,{accountId:'retired',win:{close(){pendingRows.set(1,data.tabs.windows[0]);}}}]]);
   const retireKey=Symbol(), keepKey=Symbol();
   const deferredRestoreRows=new Map([[retireKey,data.tabs.windows[0]],[keepKey,data.tabs.windows[1]]]);
+  const accountTimers = new Map([['retired', {timer:11}], ['default', {timer:12}]]);
+  const cancelled = [];
   let remove, saved;
-  const context = vm.createContext({ ipcMain:{handle(_event,cb){remove=cb;}}, needChrome(){}, listAccounts:()=>accounts,
+  const context = vm.createContext({ accountTimers, clearTimeout: timer => cancelled.push(timer), ipcMain:{handle(_event,cb){remove=cb;}}, needChrome(){}, listAccounts:()=>accounts,
     windows, pendingRows, deferredRestoreRows, S:data, readerPages:new Map(), accountCache:new Map(), accountPopupBlocks:new Map(),
     accountKeywords:new Map(), accountReaderAppearance:new Map(), accountDownloadRules:new Map(), accountSessions:new Map(),
     fs:{rmSync(){},unlinkSync(){}}, path, profile:{dir:directory, accountDir:()=>directory, requireAccountRegistry(){},
@@ -208,6 +210,8 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   assert.deepEqual(saved.tabs.windows, [{accountId:'default',tabs:[{url:'https://kept.example/'}]}]);
   assert.deepEqual([...pendingRows.keys()], [2]);
   assert.deepEqual([...deferredRestoreRows.keys()], [keepKey]);
+  assert.deepEqual(cancelled, [11]);
+  assert.deepEqual([...accountTimers.keys()], ['default']);
   assert.equal(saved.defaultAccountId, 'default');
   assert.deepEqual(restore(saved.tabs.windows), [['default',saved.tabs.windows[0].tabs,true]]);
 });

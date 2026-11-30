@@ -387,22 +387,24 @@ class ProfileStore {
   }
 
   // Returns true when every account file was written, false when any write
-  // failed (the reason stays in lastError). A silent empty catch here would
-  // hide a full disk or a locked profile — the person quitting Dexerion would
-  // never know their bookmarks, chats or history did not make it to disk.
-  saveAccountData(id, data) {
+  // failed (the reason stays in lastError). Navigation changes only its
+  // two stores; full account mutations and the quit checkpoint are unchanged.
+  saveAccountData(id, data, { navigationOnly = false } = {}) {
     try {
       const d = this.accountDir(id);
       fs.mkdirSync(d, { recursive: true });
       const unreadable = this._unreadableAccountFiles.get(id);
-      for (const [key, name] of Object.entries(ACCOUNT_FILES)) {
-        if (unreadable?.has(key)) continue;
+      const keys = navigationOnly ? ['history', 'topSites'] : Object.keys(ACCOUNT_FILES);
+      const skipped = [];
+      for (const key of keys) {
+        const name = ACCOUNT_FILES[key];
+        if (unreadable?.has(key)) { skipped.push(name); continue; }
         writeJsonAtomic(path.join(d, name), data[key] ?? this.blankAccountData()[key]);
       }
-      this.lastError = unreadable
-        ? 'Could not read ' + [...unreadable].map(key => ACCOUNT_FILES[key]).join(', ') + '; original data kept'
+      this.lastError = skipped.length
+        ? 'Could not read ' + skipped.join(', ') + '; original data kept'
         : '';
-      return !unreadable;
+      return !skipped.length;
     } catch (e) {
       this.lastError = String((e && e.message) || e);
       console.warn('[dexerion] account save failed', id, this.lastError);
