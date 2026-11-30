@@ -333,6 +333,9 @@ test('live tab remains rendered while the options menu is open, and after tab sw
     };
     const paintsGreen = () => color(url, 'green');
     const paintsRed = () => color(otherUrl, 'red');
+    // The same chrome button is "Stop loading" while the active page is
+    // loading. A composited frame can arrive before that state clears.
+    const reload = win.getByRole('button', { name: 'Reload page', exact: true });
     await expect.poll(paintsGreen).toBe(true);
     const before = await snapshot(url);
     expect(before).toMatchObject({ attached: true, visible: true });
@@ -369,7 +372,7 @@ test('live tab remains rendered while the options menu is open, and after tab sw
     await expect.poll(paintsRed).toBe(true);
     expect((await snapshot(url)).attached).toBe(false);
     const previousVisits = visits.get('/second-paint');
-    await win.locator('[data-nav=reload]').click();
+    await reload.click();
     await expect.poll(() => visits.get('/second-paint')).toBeGreaterThan(previousVisits);
     await expect.poll(paintsRed).toBe(true);
     // Exercise the existing idle-sleep path, which destroys the background
@@ -384,6 +387,8 @@ test('live tab remains rendered while the options menu is open, and after tab sw
 
     // Reproduce a native view left hidden out of band, independently of the
     // menu operation. A regular refresh must repair the View before load.
+    await expect(reload).toBeVisible();
+    const visitsBeforeRepair = visits.get('/article');
     await app.evaluate(({ BrowserWindow }, target) => {
       const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
       const page = owner.contentView.children.find(view => view.webContents?.getURL() === target);
@@ -391,7 +396,9 @@ test('live tab remains rendered while the options menu is open, and after tab sw
       page.setVisible(false);
     }, url);
     expect((await snapshot(url)).attached).toBe(false);
-    await win.locator('[data-nav=reload]').click();
+    await reload.click();
+    await expect.poll(() => visits.get('/article')).toBeGreaterThan(visitsBeforeRepair);
+    await expect.poll(() => snapshot(url)).toMatchObject({ attached: true, visible: true });
     await expect.poll(paintsGreen).toBe(true);
 
     // The command palette, unlike the menu, is deliberately modal. Its
