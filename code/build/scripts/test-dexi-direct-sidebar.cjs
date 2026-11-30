@@ -111,3 +111,32 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
   const child={...event,senderFrame:{url:frame.url}};
   await assert.rejects(handler(child,{text:'star this page',preview:true}),/denied/);
 });
+
+test('the shipped sidebar asks trusted main about plain local commands without requiring task or timer keywords', async () => {
+  const { readFileSync } = require('node:fs');
+  const path = require('node:path');
+  const source = readFileSync(path.resolve(__dirname,'../../code/src/renderer/ai-sidebar.js'),'utf8');
+  const begin = source.indexOf('    let nativeCommand = null;');
+  const end = source.indexOf('    // The setup card starts hidden',begin);
+  assert(begin > 0 && end > begin);
+  const AsyncFunction = (async function(){}).constructor;
+  const probe = new AsyncFunction('window','text','files','preset','target','isTabComparison',
+    source.slice(begin,end) + '\nreturn nativeCommand;');
+  const calls=[];
+  const fixture={dexerion:{invoke:async (...params)=>{calls.push(params);return {accountId:'one',ticket:'fixture'};}}};
+  for(const text of ['Star this page','Switch to light mode','Add them in Dexerion']) {
+    assert.deepEqual(await probe(fixture,text,[],null,null,()=>false),{text,accountId:'one',ticket:'fixture',preview:false});
+  }
+  for (const context of [
+    ['Star this page',[{}],null,null,()=>false],
+    ['Star this page',[],{},null,()=>false],
+    ['Star this page',[],null,{},()=>false],
+    ['Compare my open tabs',[],null,null,()=>true],
+    ['x'.repeat(701),[],null,null,()=>false],
+  ]) assert.equal(await probe(fixture,...context),null);
+  assert.deepEqual(calls.map(([channel,{text,preview}])=>[channel,text,preview]),[
+    ['dex:ai-native-action','Star this page',true],
+    ['dex:ai-native-action','Switch to light mode',true],
+    ['dex:ai-native-action','Add them in Dexerion',true],
+  ]);
+});

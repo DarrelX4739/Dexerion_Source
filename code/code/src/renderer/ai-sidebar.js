@@ -3284,7 +3284,7 @@ function sanitizeInput(text) {
       return;
     }
     let nativeCommand = null;
-    if (!files.length && !preset && !target && /\b(?:tasks?|pomodoro|focus timer)\b/i.test(text)) {
+    if (!files.length && !preset && !target && text.length <= 700 && !isTabComparison(text)) {
       const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true }).catch(() => null);
       if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, ticket:preview.ticket, preview:false };
     }

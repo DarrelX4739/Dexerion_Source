@@ -43,6 +43,7 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     expect(batchRows).toHaveLength(2);
     expect(batchRows.map(t=>[t.title,t.priority,new Date(t.dueMs).getHours(),new Date(t.dueMs).getMinutes()]))
       .toEqual([['pack for museum trip','high',19,0],['going to the museum trip info session','high',12,30]]);
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
     await ask('add them in dexerion','no recent unsubmitted task list');
     expect(await rpc('dex:tasks-list')).toHaveLength(3);
 
