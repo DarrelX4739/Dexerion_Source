@@ -1,7 +1,0 @@
-{
-  "name": "dexerion-setup",
-  "productName": "Dexerion Setup",
-  "version": "1.0.0",
-  "private": true,
-  "main": "main.cjs"
-}
