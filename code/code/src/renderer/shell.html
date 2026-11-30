@@ -362,7 +362,11 @@
       <button type="button" class="ai-runbar-stop" id="ai-runbar-stop">Stop <kbd>Esc</kbd></button>
     </div>
     <div class="ai-ask" id="ai-ask" hidden role="alertdialog" aria-labelledby="ai-ask-what">
-      <div class="ai-ask-head"><i data-lucide="alert-triangle"></i><span>Dexerion AI is asking permission</span></div>
+      <div class="ai-ask-head">
+        <span class="ai-ask-warning-mark" aria-hidden="true"><i data-lucide="alert-triangle"></i></span>
+        <svg class="ai-ask-native-mark" aria-hidden="true" width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5 16 5v4.5c0 4.1-2.5 6.6-6 8-3.5-1.4-6-3.9-6-8V5z"/><path d="m7.5 9.7 1.7 1.7 3.4-3.4"/></svg>
+        <span id="ai-ask-kind">Dexerion AI is asking permission</span>
+      </div>
       <p class="ai-ask-what" id="ai-ask-what"></p>
       <p class="ai-ask-why" id="ai-ask-why"></p>
       <p class="ai-ask-desc" id="ai-ask-desc"></p>

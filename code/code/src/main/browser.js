@@ -9149,7 +9149,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           allowLocalProposal = false;
           const decision = await askSkill(st, { skill: entry.skill, args: {}, why: '', tier: 2 }, {
             once: true, reqId: id,
-            copy: { what: detail.title, desc: detail.detail, why: '', yes: 'Run once', no: 'Cancel' },
+            copy: { presentation: 'browser-action', what: detail.title, desc: detail.detail, why: '', yes: 'Run once', no: 'Cancel' },
           });
           if (!decision.allow || !sidebarToolLive()) return deny;
           localProposal = { skill: entry.skill, command: detail.command };

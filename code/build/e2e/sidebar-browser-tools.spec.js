@@ -263,20 +263,36 @@ test('ordinary sidebar chat calls the real Calculator and Unit converter', async
   });
 });
 
-test('Dexi opens built-in browser pages after exact approval, without reading their contents', async () => {
+test('Dexi opens built-in browser pages after exact approval, without reading their contents', async ({}, testInfo) => {
   const query = 'Could you bring up my reading list?';
   await withSidebar(body => currentUserText(body).includes(query)
     ? toolReply('open_browser_page', { page: 'reading' }) : 'Standing by.',
   async ({ app, win, rpc, offer, idle, card, thread, mock }) => {
     const initial = (await rpc('dex:get-state')).tabs.map(t => t.id);
     expect(initial.length).toBeGreaterThan(0);
+    await rpc('dex:settings-save', { theme: 'dark' });
+    await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark');
     await offer(query, 'open_browser_page');
     await expect(card).toContainText('Open Reading List?');
-    await win.click('#ai-ask-no');
+    await expect(card).toHaveAttribute('aria-describedby', 'ai-ask-desc');
+    await expect(card).toHaveAttribute('data-presentation', 'browser-action');
+    const cancel = win.locator('#ai-ask-no');
+    const runOnce = win.locator('#ai-ask-yes');
+    await expect(cancel).toBeFocused();
+    await card.screenshot({ path:testInfo.outputPath('appearance-browser-action-dark.png'), animations:'disabled' });
+    await win.keyboard.press('Escape');
     await idle();
+    await expect(win.locator('#ai-input')).toBeFocused();
     expect((await rpc('dex:get-state')).tabs.map(t => t.id)).toEqual(initial);
+
+    await rpc('dex:settings-save', { theme: 'light' });
+    await expect(win.locator('html')).toHaveAttribute('data-theme', 'light');
     await offer(query, 'open_browser_page');
-    await win.click('#ai-ask-yes');
+    await expect(cancel).toBeFocused();
+    await card.screenshot({ path:testInfo.outputPath('appearance-browser-action-light.png'), animations:'disabled' });
+    await win.keyboard.press('Tab');
+    await expect(runOnce).toBeFocused();
+    await win.keyboard.press('Enter');
     await idle();
     await expect(thread).toContainText('Opened Dexerion Reading List.');
     const state = await rpc('dex:get-state');

@@ -1545,7 +1545,22 @@
   let uiAsk = null; // { run } — a local confirmation (clear/delete) in the card
   function closeAsk() {
     const box = document.getElementById('ai-ask');
-    if (box) box.hidden = true;
+    if (!box) return;
+    const restore = box.dataset.presentation === 'browser-action' && box.contains(document.activeElement);
+    box.hidden = true;
+    askPresentation(box, false);
+    if (restore && input) input.focus({ preventScroll:true });
+  }
+  function askPresentation(box, native) {
+    if (native) {
+      box.dataset.presentation = 'browser-action';
+      box.setAttribute('aria-describedby', 'ai-ask-desc');
+    } else {
+      delete box.dataset.presentation;
+      box.removeAttribute('aria-describedby');
+    }
+    const kind = document.getElementById('ai-ask-kind');
+    if (kind) kind.textContent = native ? 'Browser action' : 'Dexerion AI is asking permission';
   }
   function setAskButtons(yesText, noText) {
     const yes = document.getElementById('ai-ask-yes');
@@ -3621,13 +3636,15 @@ function sanitizeInput(text) {
       return;
     }
     if (payload.type === 'skill-ask') {
+      const native = payload.presentation === 'browser-action';
       skillAsk = { id: payload.id, tier: payload.tier, tabRead: ['read_tabs', 'wake_tabs'].includes(payload.skill) };
       paintStatus('Waiting for you\u2026');
       const box = document.getElementById('ai-ask');
       if (box) {
+        askPresentation(box, native);
         document.getElementById('ai-ask-what').textContent = payload.what || ('Run \u201c' + (payload.label || payload.skill) + '\u201d?');
         const query = payload.args && payload.args.query ? ' ("' + payload.args.query + '")' : '';
-        document.getElementById('ai-ask-why').textContent = skillAsk.tabRead ? (payload.why || '') : (payload.why ? payload.why + query + ' ' : '') + 'Dexerion AI asks before skills like this.';
+        document.getElementById('ai-ask-why').textContent = native ? '' : skillAsk.tabRead ? (payload.why || '') : (payload.why ? payload.why + query + ' ' : '') + 'Dexerion AI asks before skills like this.';
         const desc = document.getElementById('ai-ask-desc');
         if (desc) desc.textContent = payload.desc ? payload.desc : '';
         const field = document.getElementById('ai-ask-text');
@@ -3636,8 +3653,7 @@ function sanitizeInput(text) {
         if (always) always.hidden = payload.tier !== 1;
         setAskButtons(payload.yes || 'Allow once', payload.no || 'Don\u2019t');
         box.hidden = false;
-        const yes = document.getElementById('ai-ask-yes');
-        if (yes) yes.focus();
+        document.getElementById(native ? 'ai-ask-no' : 'ai-ask-yes')?.focus();
       }
       hintNote('Waiting for your OK\u2026');
     } else if (payload.type === 'skill-ask-expired') {
@@ -3812,6 +3828,12 @@ function sanitizeInput(text) {
   on('ai-ask-yes', 'click', () => answerAskStatic(true));
   on('ai-ask-no', 'click', () => answerAskStatic(false));
   on('ai-ask-always', 'click', () => answerAskStatic(true, 'always'));
+  on('ai-ask', 'keydown', event => {
+    if (event.key !== 'Escape' || event.currentTarget.dataset.presentation !== 'browser-action') return;
+    event.preventDefault();
+    event.stopPropagation();
+    answerAskStatic(false);
+  });
   on('ai-settings-close', 'click', () => hideAllSheets(true));
   on('ai-setup-open', 'click', () => {
     hideAllSheets(true);
