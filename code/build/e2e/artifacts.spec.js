@@ -556,14 +556,48 @@ test('narrow windows can switch between native Code and Dexi without resizing or
     const v = win.contentView.children.find(x=>/overlay=1.*edit=1/.test(x.webContents?.getURL() || ''));
     return { window:win.getContentSize(), dock:v?.getVisible() ? v.getBounds() : null };
   },w);
-  const showChat = () => app.evaluate(async ({ BrowserWindow, webContents }) => {
-    const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
-    if (!wc) throw new Error('Expected a native Code surface.');
-    BrowserWindow.getAllWindows()[0]?.focus();
+  const showChat = () => app.evaluate(async ({ BrowserWindow }) => {
+    const owner = BrowserWindow.getAllWindows()[0];
+    const surface = owner.contentView.children.find(view =>
+      view.getVisible() && /^dexerion:\/\/artifact\/?\?.*overlay=1.*edit=1/.test(view.webContents?.getURL() || ''));
+    const wc = surface?.webContents;
+    if (!wc) throw new Error('Expected a visible native Code surface.');
+    const url = wc.getURL(), delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    owner.focus();
     wc.focus();
-    await wc.executeJavaScript("document.getElementById('show-chat').focus();");
-    wc.sendInputEvent({type:'keyDown',keyCode:'Enter'});
-    wc.sendInputEvent({type:'keyUp',keyCode:'Enter'});
+    const focused = await wc.executeJavaScript(`(() => {
+      const button = document.getElementById('show-chat');
+      if (!button || button.disabled || button.hidden) throw new Error('Show Dexi is not actionable');
+      button.focus();
+      window.__compactInput = { enter: false, click: false };
+      button.addEventListener('keydown', event => {
+        if (event.isTrusted && event.key === 'Enter') window.__compactInput.enter = true;
+      }, {once:true});
+      button.addEventListener('click', event => {
+        if (event.isTrusted && event.detail === 0) window.__compactInput.click = true;
+      }, {once:true, capture:true});
+      return document.activeElement === button;
+    })()`);
+    if (!focused) throw new Error('Show Dexi did not receive keyboard focus.');
+    const attachedHere = !wc.debugger.isAttached();
+    if (attachedHere) wc.debugger.attach('1.3');
+    try {
+      const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+      // Electron keyDown/keyUp alone does not carry the translated carriage
+      // return on Windows. Chromium uses it to activate a native button.
+      await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: '\r', unmodifiedText: '\r' });
+      await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+      let input;
+      for (let i=0; i<20; ++i) {
+        if (wc.isDestroyed() || wc.getURL() !== url) throw new Error('Code document was replaced during navigation.');
+        input = await wc.executeJavaScript('window.__compactInput');
+        if (input?.enter && input?.click) return;
+        await delay(25);
+      }
+      throw new Error('Trusted Return did not activate Show Dexi: ' + JSON.stringify(input));
+    } finally {
+      if (attachedHere && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+    }
   });
   try {
     await win.evaluate(async () => {
