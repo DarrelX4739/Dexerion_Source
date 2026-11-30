@@ -77,3 +77,42 @@ test('natural provider tool calls can open filtered local History and set appear
     }
   }
 });
+
+test('Dexi switches to a named workspace after confirmation and does not send workspace inventory to the provider',async()=>{
+  const label='Project Rainforest';
+  const secret='Private Unrelated Workspace';
+  const direct='Could you take me to the Project Rainforest workspace?';
+  const mock=await startAiMock({replyFor:body=>{
+    const last=body.messages?.findLast(m=>m.role==='user')?.content;
+    if(last===direct && body.tools?.some(t=>t.function?.name==='manage_browser_workspaces'))
+      return {toolCalls:[{name:'manage_browser_workspaces',args:{action:'switch',name:label}}]};
+    return 'No workspace action requested.';
+  }});
+  let fx;
+  try {
+    fx=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {win}=fx;
+    const rpc=(name,...a)=>win.evaluate(([k,a])=>window.dexerion.invoke(k,...a),[name,a]);
+    await win.waitForURL(u=>u.protocol==='file:'&&u.pathname.endsWith('/shell.html'));
+    const dest=await rpc('dex:workspace-create',label);
+    expect(dest.id).toBeTruthy();
+    expect((await rpc('dex:workspace-create',secret)).id).toBeTruthy();
+    expect(await rpc('dex:workspace-switch','main')).toBe(true);
+    await rpc('dex:ai-key-set','nvapi-e2e-workspace-key');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'),card=win.locator('#ai-ask'),thread=win.locator('#ai-messages');
+    await input.fill(direct);await input.press('Enter');
+    await expect(card).toContainText('Switch to “'+label+'”?');
+    await expect(win.locator('#ai-ask-always')).toBeHidden();
+    expect((await rpc('dex:get-state')).activeWorkspace).toBe('main');
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Switched to “'+label+'”.');
+    expect((await rpc('dex:get-state')).activeWorkspace).toBe(dest.id);
+    expect(JSON.stringify(mock.requests)).not.toContain(secret);
+  } finally {
+    try {if(fx)await fx.app.close();} finally {
+      if(fx)await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});

@@ -1,6 +1,7 @@
 'use strict';
 
 const library = require('./dexi-browser-library');
+const workspaceTool=require('./dexi-workspace-tool');
 const ext = require('./dexi-extension-actions');
 const bookmark=require('./dexi-bookmark-actions');
 const settings=require('./dexi-settings-actions');
@@ -16,6 +17,7 @@ const spec=(params)=>Object.fromEntries(Object.entries(params.properties).map(([
   {type:value.type,enum:value.enum,max:value.maxLength,required:params.required.includes(key)}]));
 const specs=[
   library.definition,
+  workspaceTool.definition,
   {id:tabsName,name:'Use browser tabs',tier:2,availability:'ready',executor:'native_browser',
     description:'Open a blank new tab, duplicate the current web tab, or pin/unpin the current web tab. The target is always the current tab and is rechecked before execution. Never supply an ID or URL; use other listed tools for named pages or reading tab contents.',
     params:{action:{type:'string',enum:['new_blank','duplicate_current','pin_current','unpin_current'],required:true}}},
@@ -66,7 +68,7 @@ function safeLiteral(text,needle) {
   return false;
 }
 function topics(text) {
-  return [library.topic(text)&&library.id,
+  return [library.topic(text)&&library.id, workspaceTool.topic(text)&&workspaceTool.ID,
     (/\btabs?\b/i.test(text)&&Object.values(tabsActionCues).some(cue=>cue.test(text)))&&tabsName,
     historyClearTopic.test(text)&&historyEvery.test(text)&&browsingHistory.test(text)&&historyName, extensionTopic.test(text)&&
     (extensionOpen.test(text)||extensionList.test(text))&&ext.extensionSkill.id,
@@ -75,6 +77,7 @@ function topics(text) {
 }
 function prepare(name,text,args,deps) {
   if (/\b(?:and then|after that|then (?:set|open|change|star)|without changing|do not)\b/i.test(text)) return null;
+  if (name===workspaceTool.ID && deps.workspaces) return workspaceTool.prepare(text,args,deps.workspaces,safeLiteral);
   if (name===tabsName && deps.tabs) {
     if (!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length!==1||
         !Object.hasOwn(args,'action')||!Object.hasOwn(tabsActionCues,args.action)||

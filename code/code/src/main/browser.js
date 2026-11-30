@@ -8950,6 +8950,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         text,live:regularLive,tasks,timer:pomodoro,basic:dexiPomodoro,
         browser:{
           st,live:regularLive,clearHistory:clearRequestedHistory,open:url=>openDexiInternal(st,url),settings:dexiSettingsDeps,extensions:dexiExtensionDeps,
+          workspaces:{inspect:()=>({rows:[...st.workspaces.values()],active:st.activeWorkspace}),select:id=>selectWorkspace(st,id)},
           tabs:{current,newBlank:()=>Boolean(newTab(st.id,'dexerion://newtab',false)),
             apply:(action,target)=>{
               const id=target.tab.id;

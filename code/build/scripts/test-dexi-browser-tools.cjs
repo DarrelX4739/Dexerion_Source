@@ -116,3 +116,30 @@ test('provider tab changes apply only to the still-current visible page; pin exp
   assert.equal(writes,1);
   assert.equal(tools.prepare('manage_browser_tabs','Please pin this tab',{action:'pin_current',tabId:'another'},{}),null);
 });
+
+test('workspace tools stay in this window, keep names local and never guess a switch target',async()=>{
+  const research={id:'known',name:'Research'};
+  let rows=[{id:'main',name:'Main'},research,{id:'escaped',name:'<x> `not markup`'}], current='main', writes=[];
+  const workspaces={inspect:()=>({rows:[...rows],active:current}),select:id=>{writes.push(id);current=id;return true;}};
+  const name='manage_browser_workspaces', text='Could you take me to the Research workspace?';
+  const allowed=natural.topics(text);
+  assert.ok(allowed.includes(name));
+  assert.equal(tools.prepare(name,text,{action:'switch',name:'Main'},{workspaces}),null);
+  assert.equal(tools.prepare(name,'Could you move my tab to the Research workspace?',{action:'switch',name:'Research'},{workspaces}),null);
+  assert.equal(tools.prepare(name,text,{action:'switch',name:'Research',id:'known'},{workspaces}),null);
+  const plan=tools.prepare(name,text,{action:'switch',name:'Research'},{workspaces});
+  assert.match(plan.detail,/split view.*open or wake/);
+  rows[1]={...research};
+  assert.match(plan.run().error,/changed/);
+  assert.deepEqual(writes,[]);
+  const call={name,input:{action:'switch',name:'Research'}};
+  const attempt=allow=>natural.handleNaturalRequest({text,live:()=>true,browser:{workspaces},confirm:async()=>allow,
+    resolve:async(typed,names)=>{assert.equal(typed,text);assert.deepEqual(names,[name]);return {toolCalls:[call]};}});
+  assert.equal((await attempt(false)).text,'No browser action was taken.');
+  assert.deepEqual(writes,[]);
+  assert.match((await attempt(true)).text,/Switched.*Research/);
+  assert.deepEqual(writes,['known']);
+  const list=tools.prepare(name,'Could you show me my workspaces?',{action:'list'},{workspaces});
+  assert.match(list.run().text,/Research` \(current\)/);
+  assert.doesNotMatch(list.run().text,/<x>|known|escaped/);
+});
