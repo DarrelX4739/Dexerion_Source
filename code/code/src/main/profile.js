@@ -241,6 +241,17 @@ class ProfileStore {
     }
   }
 
+  // A Dexi bookmark command writes just its own store before reporting success.
+  saveAccountBookmarks(id, bookmarks) {
+    if (this._unreadableAccountFiles.get(id)?.has('bookmarks')) return false;
+    try {
+      const d = this.accountDir(id);
+      fs.mkdirSync(d, { recursive:true });
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.bookmarks), bookmarks);
+      return true;
+    } catch { return false; }
+  }
+
   // Returns true when every account file was written, false when any write
   // failed (the reason stays in lastError). A silent empty catch here would
   // hide a full disk or a locked profile — the person quitting Dexerion would
@@ -324,6 +335,28 @@ class ProfileStore {
       try { this.saveNow(); } catch {}
     }
     this.ensureAccounts();
+  }
+
+  // The sidebar may save one appearance choice, never a generic settings
+  // patch. Read the current file so unrelated on-disk changes survive, and
+  // leave both memory and disk alone on malformed/unreadable input.
+  saveThemePreference(theme) {
+    if (theme !== 'light' && theme !== 'dark') return false;
+    const file = this._path('settings');
+    let current;
+    try {
+      current = readJson(file);
+      if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
+    } catch (error) {
+      if (error.code !== 'ENOENT' || !isMissingFile(file)) return false;
+      current = {};
+    }
+    try {
+      fs.mkdirSync(this.dir, { recursive:true });
+      writeJsonAtomic(file, { ...current, theme });
+      this.data.settings.theme = theme;
+      return true;
+    } catch { return false; }
   }
 
   // Write the profile to disk NOW and report whether it worked.

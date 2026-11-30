@@ -3388,22 +3388,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function broadcast(ch, ...args) {
     for (const st of windows.values()) st.win.webContents.send(ch, ...args);
   }
-  // The theme and the accent are chrome-wide, so every renderer that paints
-  // them has to hear about a change - not just the shell. The shell gets the
-  // full state through pushState(), but the internal pages live in tab views
-  // and were never told: switching the theme in Settings repainted Settings
-  // and left every other open page on the old one. This sends the two values
-  // the pages actually use.
+  // Share the committed palette immediately; tab layout is a separate update.
   function broadcastUiTheme() {
-    const theme = S.settings.theme || 'dark';
-    const accent = S.settings.accent || '#1f6f6b';
+    const theme = S.settings.theme || 'dark', accent = S.settings.accent || '#1f6f6b';
+    const appearance = { theme, accent, fontSize: S.settings.fontSize };
     for (const st of windows.values()) {
+      try { st.win.webContents.send('dex:ui-theme', appearance); } catch {}
       for (const t of st.tabs.values()) {
         if (!t || !t.view) continue;
-        try { t.view.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
+        try { t.view.webContents.send('dex:ui-theme', appearance); } catch {}
       }
       for (const views of [reportOverlayState, siteOverlayState, snipState]) {
-        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', { theme, accent, fontSize: S.settings.fontSize }); } catch {}
+        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', appearance); } catch {}
       }
     }
   }
@@ -5332,6 +5328,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     setTimeout(() => { try { openInspector(winId, tabId); } catch {} }, 60);
     return true;
   });
+  // Notify the existing browser chrome and live surfaces only after the
+  // narrow theme preference was persisted by the trusted direct sidebar.
+  function publishDexiTheme() {
+    syncTheme();
+    applySelectionAccentAll();
+    broadcastUiTheme();
+    for (const id of windows.keys()) { layout(id); pushState(id); }
+  }
   ipcMain.handle('dex:settings-save', (e, patch) => {
     needChrome(e);
     const previousSize = textSize.normalizeSize(S.settings.fontSize);
@@ -5365,8 +5369,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     syncTheme();
     if (previousSize !== S.settings.fontSize) void textSize.applyToTabs(windows, S.settings.fontSize);
     applySelectionAccentAll();
-    for (const id of windows.keys()) { layout(id); pushState(id); }
     broadcastUiTheme();
+    for (const id of windows.keys()) { layout(id); pushState(id); }
     return S.settings;
   });
   // ---------- Focus Timer (Pomodoro) ----------
@@ -7098,20 +7102,46 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       e.senderFrame?.url.split(/[?#]/, 1)[0] === nativeShellUrl;
   }
   const completedNativeCommands = new WeakMap();
-  ipcMain.handle('dex:ai-native-action', (e, { text, preview, accountId, chatId, messageId } = {}) => {
+  const nativeTaskBatch = require('./dexi-task-batch');
+  const directSidebarActions = require('./dexi-direct-sidebar');
+  const directBookmarkStore = require('./dexi-bookmark-store');
+  const directSidebar = directSidebarActions.createDirectSidebar({
+    hasAccount:id=>Boolean(getAccountMeta(id)), belongs:(st,tab)=>st.tabs.get(tab.id)===tab,
+    siteOff:(st,url)=>siteAiOff(accData(st.accountId),url), epoch:wc=>tabReadDocumentEpoch.get(wc) || 0,
+    webUrl:directBookmarkStore.webUrl,
+    star:(st,target)=>directBookmarkStore.star(st.accountId,accData(st.accountId),target,profile,pushStateForAccount),
+    open:st=>{
+      const existing=[...st.tabs.values()].find(tab=>tab.url==='dexerion://bookmarks');
+      if (existing) { activateTab(st.id,existing.id); return true; }
+      return Boolean(newTab(st.id,'dexerion://bookmarks',false));
+    },
+    get theme() { return {settings:S.settings,saveSettingsPatch:patch=>profile.saveThemePreference(patch.theme),publishTheme:publishDexiTheme}; },
+  });
+
+  ipcMain.handle('dex:ai-native-action', async (e, { text, preview, accountId, chatId, messageId, ticket, reqId } = {}) => {
     const { st, shell } = needChrome(e);
     const frame = e.senderFrame;
     if (!shell || !frame || frame !== e.sender.mainFrame ||
         frame.url.split(/[?#]/,1)[0] !== nativeShellUrl || st.preview) throw Error('denied');
     const { parseNativeIntent, runNativeIntent } = require('./dexi-native-intents');
-    const command = parseNativeIntent(text);
-    if (preview === true) return command ? { accountId:st.accountId } : null;
-    const chat = accountId === st.accountId && typeof chatId === 'string'
-      ? chatStore(st, accData(st.accountId)).find(chatId) : null;
-    const submitted = chat?.messages?.at(-1);
-    if (preview !== false || !command || !submitted || submitted.id !== messageId ||
-        submitted.role !== 'user' || submitted.model !== 'dexi-local' || submitted.text !== text ||
-        Date.now() - submitted.createdAt > 120000) {
+    const batch = nativeTaskBatch.parseBatch(text);
+    const command = batch ? null : parseNativeIntent(text);
+    const directAction = directSidebarActions.parse(text);
+    if (preview === true && directAction) return directSidebar.preview(st,frame,text,directAction);
+    if (preview === true) return command || batch ? { accountId:st.accountId } : null;
+    const chatMessages = () => !e.sender.isDestroyed() && accountId === st.accountId && typeof chatId === 'string'
+      ? chatStore(st, accData(st.accountId)).find(chatId)?.messages : null;
+    const submitted = () => chatMessages()?.at(-1);
+    const fresh = () => {
+      const message = submitted();
+      const age = Date.now()-message?.createdAt;
+      return !e.sender.isDestroyed() && e.sender.mainFrame === frame && frame.url.split(/[?#]/,1)[0] === nativeShellUrl &&
+        nativeTaskBatch.isPlainTyped(message) && message.id === messageId && message.model === 'dexi-local' && message.text === text &&
+        Number.isFinite(age) && age >= 0 && age <= 120000;
+    };
+    if (directAction && preview === false) return directSidebar.submit(st,frame,text,directAction,{ticket,reqId,accountId,fresh,message:submitted});
+    if (preview !== false || (!command && !batch) || !fresh() ||
+        (batch && (typeof reqId !== 'string' || !reqId || reqId.length > 100))) {
       return { ok:false, error:'The task or timer command was not run. Check your account and try again.' };
     }
     let completed = completedNativeCommands.get(st);
@@ -7119,6 +7149,24 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (completed.has(messageId)) return { ok:false, error:'That local command was already submitted.' };
     completed.add(messageId);
     if (completed.size > 64) completed.delete(completed.values().next().value);
+    if (batch) {
+      if (st.aiRequestId && st.aiRequestId !== reqId) { ai.cancel(st.aiRequestId); clearSkillAsks(st.id); }
+      st.aiRequestId = reqId;
+      st.aiRequestChatId = chatId;
+      const live = () => st.aiRequestId === reqId && st.aiRequestChatId === chatId && fresh();
+      try {
+        const result = await nativeTaskBatch.executeBatch({
+          batch, messages:chatMessages, live, tasks:(action,input)=>dexiTasks(accountId,action,input),
+          confirm:async (title,detail) => (await askSkill(st,{skill:'manage_tasks',args:{action:'add-many'},why:'',tier:2},
+            {once:true,reqId,copy:{label:title,desc:detail,what:title,why:''}})).allow,
+        });
+        return {ok:true,model:'dexi-local',...result};
+      } catch (err) {
+        return {ok:false,error:err?.message || 'Could not save the tasks.'};
+      } finally {
+        if (st.aiRequestId === reqId) { st.aiRequestId = null; st.aiRequestChatId = null; }
+      }
+    }
     try {
       const reply = runNativeIntent(command, {
         tasks:(action,input)=>dexiTasks(st.accountId,action,input),
@@ -7442,7 +7490,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const { st } = Aof(e);
     const id = String(reqId || '');
     ai.cancel(id);
-    if (st.aiRequestId === id) st.tabReadToken = null;
+    if (st.aiRequestId === id) { st.tabReadToken = null; st.aiRequestId = null; st.aiRequestChatId = null; }
     if (st.tabInspection === id) st.tabInspection = null;
     // A stop also ends any consent card this window is waiting on — and any
     // skill-run search riding under this request id.
@@ -7464,7 +7512,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
     const { st } = needChrome(e);
     const pending = approvals.list().find(p => p.id === String(id || ''));
-    if (pending && (pending.skill === 'read_tabs' || pending.skill === 'wake_tabs') &&
+    if (pending && ['read_tabs', 'wake_tabs', 'manage_tasks'].includes(pending.skill) &&
         (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
     const entry = approvals.decide(String(id || ''), allow === true, scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
@@ -9277,7 +9325,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // main-only, not an IPC channel or an AI tool; use the trusted window's account.
   function dexiTasks(accountId, action, input) {
     if (typeof accountId !== 'string' || !getAccountMeta(accountId)) throw new Error('Unknown account.');
-    if (!['list', 'add', 'complete', 'reopen'].includes(action)) throw new Error('Unsupported task action.');
+    if (!['list', 'add', 'add-many', 'complete', 'reopen'].includes(action)) throw new Error('Unsupported task action.');
     const A = accData(accountId);
     if (action === 'list') return tasks.sortTasks(A.tasks);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid task details.');
@@ -9286,13 +9334,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // or update the rail, until the account's task file is replaced atomically.
     const list = tasks.sanitizeList(A.tasks);
     let task;
-    if (action === 'add') {
-      const { title, date, time, notes, priority } = input;
+    const addOne = details => {
+      const { title, date, time, notes, priority } = details || {};
       if (typeof title !== 'string' || typeof date !== 'string' ||
           [time, notes, priority].some(v => v !== undefined && typeof v !== 'string')) {
         throw new Error('Invalid task details.');
       }
-      task = addTask(list, { title, date, time, notes, priority });
+      return addTask(list, { title, date, time, notes, priority });
+    };
+    if (action === 'add') task = addOne(input);
+    else if (action === 'add-many') {
+      if (!Array.isArray(input.items) || input.items.length < 2 || input.items.length > nativeTaskBatch.MAX_TASKS)
+        throw new Error('Invalid task batch.');
+      task = input.items.map(addOne);
     } else {
       if (typeof input.id !== 'string' || !input.id) throw new Error('Task not found.');
       task = toggleTask(list, input.id, action === 'complete');
@@ -9300,7 +9354,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!profile.saveTasks(accountId, list)) throw new Error('Could not save the task change.');
     A.tasks = list;
     taskChanged(accountId);
-    return { ...task };
+    return Array.isArray(task) ? task.map(row => ({ ...row })) : { ...task };
   }
   ipcMain.handle('dex:tasks-list', (e) => {
     const { st } = needChrome(e);

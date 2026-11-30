@@ -63,8 +63,9 @@ function setIcon(el, name) {
 }
 
 async function refresh() {
-  S = await window.dexerion.invoke('dex:get-state');
-  if (S) render(S);
+  const before = S;
+  const latest = await window.dexerion.invoke('dex:get-state');
+  if (latest && S === before) { S = latest; render(S); }
 }
 
 window.dexerion.on('dex:state', (s) => { S = s; render(s); });
@@ -87,15 +88,7 @@ window.dexerion.on('dex:html-fullscreen', (on) => {
 
 function render(s) {
   // theme / accent / layout
-  const size = s.ui?.fontSize || 'small';
-  if (document.documentElement.dataset.textSize !== size) document.documentElement.dataset.textSize = size;
-  document.documentElement.dataset.theme = SKIN_MODE || (s.ui && s.ui.theme) || 'dark';
-  // The accent is one signal colour. Without a saved choice it comes from the
-  // design token (--dx-accent), never a hardcoded hex copy of it: the token is
-  // the single source for the palette.
-  const savedAccent = (s.ui && s.ui.accent) || '';
-  const tokenAccent = getComputedStyle(document.documentElement).getPropertyValue('--dx-accent').trim();
-  document.documentElement.style.setProperty('--accent', savedAccent || tokenAccent || '#1f6f6b');
+  window.DexShellAppearance.applySnapshot(s.ui);
   document.body.classList.add('vertical');
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');

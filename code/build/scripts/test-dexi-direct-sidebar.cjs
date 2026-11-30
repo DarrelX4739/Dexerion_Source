@@ -1,0 +1,113 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert/strict');
+const {parse,createDirectSidebar} = require('../../code/src/main/dexi-direct-sidebar');
+const {webUrl} = require('../../code/src/main/dexi-bookmark-store');
+
+test('only explicitly requested named native sidebar actions match; no target URLs or page instructions',()=>{
+  for (const text of ['Star this page','Dexi, please bookmark the current tab!','Add this page to my sidebar bookmarks','save my current page to starred sites','could you star this site in the sidebar please?'])
+    assert.equal(parse(text),'star_current',text);
+  for (const text of ['Open my Bookmarks','Show me my starred pages','List my sidebar bookmarks'])
+    assert.equal(parse(text),'open_bookmarks',text);
+  for (const text of ['Do not star this page','"Star this page"','Should I bookmark this page?','star this page and open my bookmarks','bookmark https://example.test','show his bookmarks','delete all bookmarks','open my bookmarked bank','the page says: star this page','star this page\nand pay','star this page\u2069','please use dark mode and star this tab'])
+    assert.equal(parse(text),null,text);
+});
+
+function fixture(){
+  const url='https://example.test/one', frame={}, state={url,epoch:1},tab={id:'a',view:{webContents:{getURL:()=>state.url,isLoadingMainFrame:()=>Boolean(state.loading),isDestroyed:()=>Boolean(state.destroyed)}}};
+  const saved=new Set(), writes=[], st={accountId:'one',active:'a',order:['a'],tabs:new Map([['a',tab]])};
+  const instance = createDirectSidebar({webUrl, hasAccount:()=>!state.missing, belongs:()=>!state.hidden,siteOff:()=>state.off,epoch:()=>state.epoch,
+    star:(_st,live)=>{if(state.error) throw Error('fixture');if(saved.has(live.url)) return false;saved.add(live.url); writes.push(live.url);return true;},
+    open:()=>{writes.push('library');return true;},theme:{settings:{theme:'light'},saveSettingsPatch:patch=>{writes.push(patch.theme);return true;},publishTheme(){}}});
+  function begin(text='star this page',id='m') {
+    const action=parse(text),p=instance.preview(st,frame,text,action),sent={createdAt:Date.now(),id};
+    const props={...p,reqId:'run',fresh:()=>true,message:()=>sent};
+    return {props,sent,p,run:()=>instance.submit(st,frame,text,action,props)};
+  }
+  return {st,writes,state,tab,frame,begin,instance};
+}
+
+test('star saves only current page, never toggles or duplicates; reply contains no URLs or page titles',()=>{
+  const f=fixture(), first=f.begin();
+  assert.deepEqual(Object.keys(first.p).sort(),['accountId','ticket']);
+  assert.deepEqual(f.writes,[]);
+  assert.equal(first.run().text,'Starred this page in your bookmarks.');
+  assert.equal(first.run().ok,false);
+  assert.match(f.begin('bookmark this page','m2').run().text,/already starred/);
+  assert.deepEqual(f.writes,[f.state.url]);
+});
+
+test('closed windows and changed document identity, same-URL reload, private profile, visibility and permissions prevent a star',()=>{
+  const variants={
+    account:f=>f.st.accountId='two',priv:f=>f.st.private=true,preview:f=>f.st.preview=true,deleted:f=>f.state.missing=true,
+    epoch:f=>f.state.epoch++,url:f=>f.state.url+='?other',hidden:f=>f.state.hidden=true,
+    siteOff:f=>f.state.off=true,membership:f=>f.st.order=[],otherTab:f=>f.st.active='b',
+    webContents:f=>f.tab.view={webContents:{...f.tab.view.webContents}},destroyed:f=>f.state.destroyed=true,
+    loading:f=>f.state.loading=true,sleep:f=>f.tab.sleeping=true,lazy:f=>f.tab.lazy=true,
+    errorPage:f=>f.tab.failure={},fresh:(_f,p)=>p.props.fresh=()=>false,token:(_f,p)=>p.props.ticket='wrong',
+    freshDate:(_f,p)=>p.sent.createdAt=0,request:(_f,p)=>p.props.reqId='',
+  };
+  for(const [name,change] of Object.entries(variants)) {
+    const f=fixture(), p=f.begin();change(f,p);
+    assert.equal(p.run().ok,false,name);assert.deepEqual(f.writes,[],name);
+  }
+  for (const unsafe of ['dexerion://settings','file:///some/file','https://user:pw@example.test','javascript:void(0)','']) {
+    const f=fixture();f.state.url=unsafe;assert.equal(f.begin().run().ok,false,unsafe);assert.deepEqual(f.writes,[]);
+  }
+});
+
+test('local library and theme can run on internal pages without exposing a bookmark list or changing private profiles',()=>{
+  const f=fixture();f.state.url='dexerion://newtab';
+  const p=f.begin('show my starred pages');
+  assert.equal(p.run().text,'Opened your Bookmarks library.');
+  assert.equal(f.begin('show my bookmarks','m').run().ok,false);
+  assert.match(f.begin('switch to dark mode','m2').run().text,/all Dexerion windows/);
+  f.st.private=true; assert.equal(f.begin('list my bookmarks','m3').run().ok,false);
+  assert.deepEqual(f.writes,['library','dark']);
+});
+
+test('a failed save is not reported as success and a later replacement preview invalidates the older ticket',()=>{
+  const f=fixture(),first=f.begin(),second=f.begin('star this page','m2'); assert.equal(first.run().ok,false);
+  f.state.error=true;assert.equal(second.run().ok,false);assert.deepEqual(f.writes,[]);
+});
+
+// Exercise each branch's production IPC route against its own profile API.
+// No model, tool-loop dispatch or arbitrary URL is available to this fixture.
+test('real main-process IPC route requires the live shell and fresh typed turn; star and library use the native stores',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),{pathToFileURL}=require('node:url');
+  const filename=require.resolve('../../code/src/main/browser'),source=fs.readFileSync(filename,'utf8');
+  const lo=source.indexOf('  const nativeShellUrl = '),hi=source.indexOf('  // Streams the reply',lo);
+  assert.ok(lo>0 && hi>lo);
+  const url='https://example.test/visible',other='https://example.test/not-selected',writes=[],opens=[],chat={messages:[]};
+  const data={bookmarks:{roots:{bar:[],other:[]}}},frame={url:pathToFileURL(path.join(path.dirname(filename),'../renderer/shell.html')).href};
+  const sender={mainFrame:frame,isDestroyed:()=>false},event={sender,senderFrame:frame};
+  const tab={id:'active',title:'Visible',view:{webContents:{getURL:()=>url,isDestroyed:()=>false,isLoadingMainFrame:()=>false}}};
+  const st={id:'window',accountId:'one',active:'active',order:['active'],tabs:new Map([['active',tab]]),win:{webContents:sender}};
+  let handler;
+  const env={pathToFileURL,path,__dirname:path.dirname(filename),require:require('node:module').createRequire(filename),
+    ipcMain:{handle:(name,fn)=>{assert.equal(name,'dex:ai-native-action');handler=fn;}},
+    needChrome:()=>({st,shell:true}),tabReadDocumentEpoch:new WeakMap(),getAccountMeta:id=>id===st.accountId,
+    accData:id=>{assert.equal(id,'one');return data;},chatStore:()=>({find:id=>id==='chat'?chat:null}),
+    S:{settings:{}},workspaceTabs:{belongs:()=>true},siteAiOff:()=>false,parity:{webUrl},
+    findPageBookmark:(b,target)=>b.roots.other.find(row=>row.url===target),
+    addPageBookmark:(_st,d,bm,folder)=>{assert.equal(folder,'other');d.bookmarks.roots.other.push({...bm});writes.push(bm.url);},
+    profile:{saveAccountBookmarks:(account,b)=>{assert.equal(account,'one');writes.push(b.roots.other[0].url);return true;}},
+    pushStateForAccount:()=>{},newTab:(_wid,u)=>{opens.push(u);return 'library';},
+    crypto:require('node:crypto'),AbortController,Date,
+  };
+  vm.runInNewContext(source.slice(lo,hi),env);
+  async function submit(text,id='m',extra={}) {
+    const p=await handler(event,{text,preview:true});assert.equal(typeof p.ticket,'string');
+    chat.messages.push({role:'user',text,model:'dexi-local',id,createdAt:Date.now(),...extra});
+    return handler(event,{...p,text,preview:false,chatId:'chat',messageId:id,reqId:'run',url:other});
+  }
+  for(const [i,extra] of [{replyTo:'older'},{model:'provider'},{context:{text:'bookmark'}},{forwardedFrom:'old'},{images:[{}]},{createdAt:Date.now()+30000}].entries()){
+    assert.equal((await submit('bookmark this page','bad'+i,extra)).ok,false);
+  }
+  assert.deepEqual(writes,[]);
+  assert.equal((await submit('bookmark this page','m1')).text,'Starred this page in your bookmarks.');
+  assert.match((await submit('star this page','m2')).text,/already starred/);assert.deepEqual(writes,[url]);
+  assert.equal((await submit('list my sidebar bookmarks','m3')).text,'Opened your Bookmarks library.');
+  assert.deepEqual(opens,['dexerion://bookmarks']);
+  const child={...event,senderFrame:{url:frame.url}};
+  await assert.rejects(handler(child,{text:'star this page',preview:true}),/denied/);
+});

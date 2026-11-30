@@ -263,8 +263,14 @@ function createSkillLoop(deps) {
         used.push({ skill: skill.id, ok: false, decision: decisionName, via });
         record({ skill: skill.id, decision: decisionName, ok: false, ms: now() - started, args: preview(proposal.args) });
         emit({ type: 'skill-denied', skill: skill.id, label: skill.name, decision: decisionName });
+        // Expiring a consent card prevents dispatch, but is not a choice the
+        // person made. Give both tool transports the same reason the UI shows.
+        const reason = decisionName === 'timeout'
+          ? 'The approval request expired without a response. The skill did not run.'
+          : 'Approval was not granted. The skill did not run.';
         appendOutcome(chat, reply, proposal, via, callId,
-          '<skill-denied skill="' + skill.id + '">The person declined this skill. Continue without it and say what was not done.</skill-denied>');
+          '<skill-denied skill="' + skill.id + '" decision="' + decisionName + '">' + reason +
+          ' Continue without it and say what was not done.</skill-denied>');
         continue;
       }
 

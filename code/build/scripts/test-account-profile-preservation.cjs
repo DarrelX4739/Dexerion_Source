@@ -121,3 +121,37 @@ test('direct Dexi writes also preserve a task file that could not be read', t =>
   assert.equal(profile.saveTasks('default', [{ id: 'new' }]), true);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [{ id: 'new' }]);
 });
+
+test('a sidebar theme change preserves unrelated disk settings and rejects corrupt or invalid input', t => {
+  const {profile}=fixture(t);
+  fs.mkdirSync(profile.dir,{recursive:true});
+  const file=profile._path('settings');
+  fs.writeFileSync(file,JSON.stringify({theme:'dark',accent:'#fff',custom:{a:1}}));
+  assert.equal(profile.saveThemePreference('light'),true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{theme:'light',accent:'#fff',custom:{a:1}});
+  assert.equal(profile.data.settings.theme,'light');
+  fs.writeFileSync(file,'{bad');
+  assert.equal(profile.saveThemePreference('dark'),false);
+  assert.equal(profile.saveThemePreference('invalid'),false);
+  assert.equal(fs.readFileSync(file,'utf8'),'{bad');
+  assert.equal(profile.data.settings.theme,'light');
+});
+
+test('Dexi stars only the bookmark store, preserves folder placement and fails closed on unreadable data', t=>{
+  const {star}=require('../../code/src/main/dexi-bookmark-store');
+  const {profile,accountDir}=fixture(t);fs.mkdirSync(accountDir,{recursive:true});
+  const file=path.join(accountDir,'bookmarks.json'),misc=path.join(accountDir,'history.json');
+  const before='[{"fixture":"untouched"}]';fs.writeFileSync(misc,before);
+  fs.writeFileSync(file,JSON.stringify({roots:{bar:[bookmark],other:[]}}));
+  const A=profile.loadAccountData('default'),notifications=[];
+  const add=(A,url)=>star('default',A,{tab:{title:'Page'},url},profile,id=>notifications.push(id));
+  assert.equal(add(A,bookmark.url),false);
+  assert.equal(add(A,'https://example.test/new'),true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)),A.bookmarks);
+  assert.deepEqual(A.bookmarks.roots.bar,[bookmark]);assert.equal(fs.readFileSync(misc,'utf8'),before);
+  fs.writeFileSync(file,'{broken');
+  const broken=profile.loadAccountData('default'),memory=broken.bookmarks;
+  assert.throws(()=>add(broken,'https://example.test/again'),/Could not save/);
+  assert.equal(broken.bookmarks,memory);assert.equal(fs.readFileSync(file,'utf8'),'{broken');
+  assert.deepEqual(notifications,['default']);
+});

@@ -303,13 +303,13 @@ function toast(msg,err){
   t.classList.toggle('err',!!err);
   t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),err?4200:1700);
 }
-async function collect(){return{searchEngine:document.getElementById('se').value,showBookmarksBar:document.getElementById('bar').checked,theme,accent,skin,downloadDir:document.getElementById('dl').value,aiSearchSuggest:document.getElementById('aisuggest').checked,aiSearchSources:Number(document.getElementById('aisources').value),aiSearchAdaptations:Number(document.getElementById('aiadapt').value)};}
-async function save(){
+async function collect(){return{searchEngine:document.getElementById('se').value,showBookmarksBar:document.getElementById('bar').checked,downloadDir:document.getElementById('dl').value,aiSearchSuggest:document.getElementById('aisuggest').checked,aiSearchSources:Number(document.getElementById('aisources').value),aiSearchAdaptations:Number(document.getElementById('aiadapt').value)};}
+async function save(patch){
   // The page shows "Saved" only when the change is on disk. If the write
   // failed, say so instead - an optimistic "Saved" on a full disk is a
   // change that silently disappears on the next launch.
   try{
-    await window.dexerion.invoke('dex:settings-save',await collect());
+    await window.dexerion.invoke('dex:settings-save',patch || await collect());
     toast('Saved');
   }catch(e){
     toast((e&&e.message)||'Could not save your settings',true);
@@ -349,7 +349,7 @@ function buildSkins(){
       +'<span class="lbl"><span class="ltx"><b></b><small></small></span><span class="tick"></span></span>';
     b.querySelector('b').textContent=name;
     b.querySelector('small').textContent=desc;
-    b.onclick=async()=>{skin=id;paintSkin();await save();};
+    b.onclick=async()=>{skin=id;paintSkin();await save({skin});};
     box.appendChild(b);
   });
 }
@@ -411,7 +411,9 @@ function buildSkins(){
     for (const radio of sizeControls) radio.checked = radio.value === (value || 'small');
   }
   readSize(s.fontSize);
-  window.dexerion.on('dex:ui-theme', p => { if (p?.fontSize) readSize(p.fontSize); });
+  window.dexerion.on('dex:ui-theme', p => { if (p?.fontSize) readSize(p.fontSize);
+    if (p?.theme === 'light' || p?.theme === 'dark') { theme=p.theme;paintTheme(); }
+    if (/^#[0-9a-f]{6}$/i.test(p?.accent || '')) { accent=p.accent;paintAccent(); } });
   for (const radio of sizeControls) radio.onchange = async () => {
     if (!radio.checked) return;
     try { await window.dexerion.invoke('dex:settings-save', {fontSize:radio.value}); toast(); }
@@ -422,17 +424,17 @@ function buildSkins(){
   };
   const box=document.getElementById('swatches');
   PRESETS.forEach(c=>{const b=document.createElement('button');b.className='dx-swatch';b.dataset.c=c;b.style.background=c;b.title=ACCENT_NAMES[c]+' ('+c.toUpperCase()+')';b.setAttribute('aria-label',b.title);
-    b.onclick=async()=>{accent=c;paintAccent();await save();};box.appendChild(b);});
+    b.onclick=async()=>{accent=c;paintAccent();await save({accent});};box.appendChild(b);});
   const custom=document.createElement('input');custom.type='color';custom.id='customAccent';custom.title='Custom colour';custom.setAttribute('aria-label','Choose a custom accent colour');
   custom.oninput=async()=>{accent=custom.value;paintAccent();};
-  custom.onchange=save;box.appendChild(custom);
-  document.querySelectorAll('[data-theme-opt]').forEach(o=>o.onclick=async()=>{theme=o.dataset.themeOpt;paintTheme();await save();});
-  document.getElementById('se').onchange=save;
-  document.getElementById('bar').onchange=save;
-  document.getElementById('dl').onchange=save;
-  document.getElementById('aisuggest').onchange=save;
-  document.getElementById('aisources').onchange=save;
-  document.getElementById('aiadapt').onchange=save;
+  custom.onchange=()=>save({accent:custom.value});box.appendChild(custom);
+  document.querySelectorAll('[data-theme-opt]').forEach(o=>o.onclick=async()=>{theme=o.dataset.themeOpt;paintTheme();await save({theme});});
+  document.getElementById('se').onchange=()=>save();
+  document.getElementById('bar').onchange=()=>save();
+  document.getElementById('dl').onchange=()=>save();
+  document.getElementById('aisuggest').onchange=()=>save();
+  document.getElementById('aisources').onchange=()=>save();
+  document.getElementById('aiadapt').onchange=()=>save();
   // These three save on their own (a patch, not the whole page), so they
   // report the failure the same way save() does.
   const savePatch=async(patch)=>{

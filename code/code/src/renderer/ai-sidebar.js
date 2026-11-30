@@ -3286,7 +3286,7 @@ function sanitizeInput(text) {
     let nativeCommand = null;
     if (!files.length && !preset && !target && /\b(?:tasks?|pomodoro|focus timer)\b/i.test(text)) {
       const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true }).catch(() => null);
-      if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, preview:false };
+      if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, ticket:preview.ticket, preview:false };
     }
     // The setup card starts hidden, and a key seeded from Settings arrives via
     // a debounced status load. A send can therefore beat that load and see a
@@ -3430,7 +3430,7 @@ function sanitizeInput(text) {
     try {
       requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
       const result = nativeCommand
-        ? await window.dexerion.invoke('dex:ai-native-action', nativeCommand)
+        ? await window.dexerion.invoke('dex:ai-native-action', {...nativeCommand,reqId:requestId})
         : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText });
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };

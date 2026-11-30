@@ -7,7 +7,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "npm run verify && node --test scripts/test-release-brand.cjs scripts/test-updater.cjs scripts/test-early-session-restore.cjs scripts/test-site-permissions.cjs scripts/test-secret-storage.cjs scripts/test-account-profile-preservation.cjs scripts/test-dexi-native-intents.cjs scripts/test-dexi-native-tasks.cjs scripts/test-dexi-pomodoro.cjs",
+    "test": "npm run verify && node --test scripts/test-release-brand.cjs scripts/test-updater.cjs scripts/test-early-session-restore.cjs scripts/test-site-permissions.cjs scripts/test-secret-storage.cjs scripts/test-account-profile-preservation.cjs scripts/test-dexi-direct-sidebar.cjs scripts/test-dexi-capability-catalog.cjs scripts/test-dexi-native-intents.cjs scripts/test-dexi-native-tasks.cjs scripts/test-dexi-pomodoro.cjs",
     "test:smoke": "playwright test e2e/release-about.spec.js e2e/web-renderer-sandbox.spec.js e2e/dexi-native-actions.spec.js",
     "test:ai": "node scripts/test-ai.js",
     "test:agent": "node scripts/test-agent.js",
