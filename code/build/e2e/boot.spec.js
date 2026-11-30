@@ -80,34 +80,68 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     await win.keyboard.press('Control+Shift+A');
     await expect(win.locator('#ai-sidebar')).toBeVisible();
     await expect(win.locator('#ai-resize')).toHaveCount(1);
-    const appliedWidth = await win.evaluate(() =>
-      getComputedStyle(document.querySelector('#ai-sidebar')).getPropertyValue('--ai-w').trim());
-    expect(appliedWidth).toBe('600px');
-    // The rendered panel must match the reserved width (a stale 480px rule
-    // once left the panel pinned while main reserved the dragged width).
-    const geometry = await win.evaluate(() => {
-      const rect = document.querySelector('#ai-sidebar').getBoundingClientRect();
-      return { left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), inner: window.innerWidth };
+    // Exercise a known narrow-ish content size on either desktop. The saved
+    // 600px preference is retained even while the rendered width is capped.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html')).setContentSize(1024, 640);
     });
-    expect(geometry.width).toBe(600);
-    expect(Math.abs(geometry.right - geometry.inner)).toBeLessThanOrEqual(2);
-    expect(Math.abs(geometry.left - (geometry.inner - 600))).toBeLessThanOrEqual(2);
-
-    // A real drag: the rendered width and the persisted width move together.
-    const handleBox = await win.locator('#ai-resize').boundingBox();
-    await win.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 160);
-    await win.mouse.down();
-    await win.mouse.move(handleBox.x + handleBox.width / 2 - 80, handleBox.y + 160, { steps: 8 });
-    await win.mouse.up();
-    await win.waitForTimeout(400);
-    const afterDrag = await win.evaluate(async () => {
-      const rect = document.querySelector('#ai-sidebar').getBoundingClientRect();
+    await expect.poll(() => win.evaluate(() => window.innerWidth)).toBe(1024);
+    const panelState = () => win.evaluate(async () => {
+      const panel = document.querySelector('#ai-sidebar');
+      const rect = panel.getBoundingClientRect();
       const prefs = await window.dexerion.invoke('dex:ai-ui-get');
-      return { width: Math.round(rect.width), right: Math.round(rect.right), prefs: prefs.width, inner: window.innerWidth };
+      return {
+        left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), inner: window.innerWidth,
+        prefs: prefs.width, preferredCss: getComputedStyle(panel).getPropertyValue('--ai-w').trim(),
+      };
     });
-    expect(afterDrag.width).toBeGreaterThan(600);
-    expect(Math.abs(afterDrag.width - afterDrag.prefs)).toBeLessThanOrEqual(1);
-    expect(Math.abs(afterDrag.right - afterDrag.inner)).toBeLessThanOrEqual(2);
+    await expect.poll(async () => (await panelState()).preferredCss).toBe('600px');
+    const geometry = await panelState();
+    expect(geometry.prefs).toBe(600);
+    // A 1024px Windows desktop keeps the page readable by displaying 52vw
+    // even while the larger preference is retained. A stale 480px selector
+    // or a shifted/overflowing panel still fails this geometry check.
+    expect(geometry.width).toBe(532); // 1024px × 52%, rounded by main
+    async function expectNativeInset(panelLeft) {
+      const url = await win.evaluate(async () => {
+        const state = await window.dexerion.invoke('dex:get-state');
+        return state.tabs.find(tab => tab.id === state.active)?.url;
+      });
+      expect(url).toBeTruthy();
+      await expect.poll(() => app.evaluate(({ BrowserWindow }, target) => {
+        const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
+        const page = owner?.contentView.children.find(view => view.webContents?.getURL() === target && view.getBounds().width > 0);
+        const bounds = page?.getBounds();
+        return bounds ? bounds.x + bounds.width : null;
+      }, url)).toBe(panelLeft);
+    }
+    await expectNativeInset(geometry.left);
+    expect(Math.abs(geometry.right - geometry.inner)).toBeLessThanOrEqual(2);
+    expect(Math.abs(geometry.left - (geometry.inner - geometry.width))).toBeLessThanOrEqual(2);
+
+    // Start below the responsive cap rather than dragging a capped panel to
+    // a width the physical test screen cannot show. Both a real shrink and
+    // a real grow must persist and agree with the displayed geometry.
+    async function drag(delta, initialWidth) {
+      const handleBox = await win.locator('#ai-resize').boundingBox();
+      const x = handleBox.x + handleBox.width / 2, y = handleBox.y + 100;
+      await win.mouse.move(x, y);
+      await win.mouse.down();
+      await win.mouse.move(x + delta, y, { steps: 8 });
+      await win.mouse.up();
+      await expect.poll(async () => {
+        const state = await panelState();
+        return state.prefs === state.width && state.width !== initialWidth && state.preferredCss === state.prefs + 'px';
+      }).toBe(true);
+      const state = await panelState();
+      expect(Math.abs(state.right - state.inner)).toBeLessThanOrEqual(2);
+      return state.width;
+    }
+    const smaller = await drag(100, geometry.width);
+    expect(smaller).toBeLessThan(geometry.width - 70);
+    const larger = await drag(-60, smaller);
+    expect(larger).toBeGreaterThan(smaller + 40);
+    await expectNativeInset((await panelState()).left);
     // The one-click Summarise button is gone; the same job is now a sentence.
     const posts = () => mock.requests.filter((r) => r.url.includes('/chat/completions')).length;
     const before = posts();

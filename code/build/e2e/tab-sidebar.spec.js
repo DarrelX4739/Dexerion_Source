@@ -10,7 +10,9 @@ test('tab sidebar pins, saves settings, and cancels hover and collapse reliably'
   const pin = win.locator('#rail-pin');
   const settings = sidebarSettings(run);
   const leave = () => rail.dispatchEvent('pointerleave', { pointerType: 'mouse' });
-  const enter = () => rail.dispatchEvent('pointerenter', { pointerType: 'mouse' });
+  // The controller listens for bubbling pointerover so it can distinguish
+  // compact tool controls from the tab rail itself on real input.
+  const enter = () => rail.locator('#tabs').dispatchEvent('pointerover', { pointerType: 'mouse', bubbles: true });
   try {
     await expect(rail).toHaveClass(/rail-collapsed/);
     await pin.click();
@@ -19,10 +21,20 @@ test('tab sidebar pins, saves settings, and cancels hover and collapse reliably'
     await settings.open();
     await settings.set('Sidebar mode', 'compact');
     await settings.set('Expanded width (px)', 240);
-    await expect(win.locator('#sidebar-tool-dock')).toBeVisible();
-    await expect(win.getByRole('button', {name:'Open Tasks',exact:true})).toBeVisible();
-    await expect(win.locator('#rail-tasks')).toBeHidden();
+    const taskIcon = win.getByRole('button', { name: 'Open Tasks', exact: true });
+    // Inline is the current default: show the compact button inside the live
+    // tool, not in the icon-only dock, and do not expose the full task form.
+    await expect(rail.locator('#sidebar-tool-inline #rail-tasks')).toBeVisible();
+    await expect(rail.locator('#sidebar-tool-dock')).toBeHidden();
+    await expect(taskIcon).toBeVisible();
+    await expect(rail.locator('#tasks-body')).toBeHidden();
     await settings.close();
+    await taskIcon.click();
+    const tasks = rail.getByRole('dialog', { name: 'Tasks' });
+    await expect(tasks.locator('#tasks-body')).toBeVisible();
+    await win.keyboard.press('Escape');
+    await expect(tasks).toBeHidden();
+    await expect(taskIcon).toBeFocused();
     await expect(rail).toHaveClass(/rail-collapsed/);
     await enter();
     await expect(rail).toHaveClass(/rail-collapsed/);
@@ -76,7 +88,8 @@ test('tab sidebar pins, saves settings, and cancels hover and collapse reliably'
       win.off('pageerror', remember);
       win.off('console', rememberConsole);
     }
-    await expect(win.locator('#rail-tasks')).toBeHidden();
+    await expect(rail.locator('#sidebar-tool-inline #rail-tasks')).toBeVisible();
+    await expect(rail.locator('#tasks-body')).toBeHidden();
     await omnibox.hover();
     await omnibox.focus();
     await expect(omnibox).toBeFocused();
@@ -112,15 +125,28 @@ test('optional auto-expand animation runs only without reduced motion', async ()
     await settings.close();
     await win.emulateMedia({ reducedMotion: 'no-preference' });
     await moveOut();
-    const getAnimation = () => rail.evaluate(el => {
-      el.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
-      return el.getAnimations().some(animation => animation.effect.getKeyframes().some(frame => frame.clipPath));
-    });
-    expect(await getAnimation()).toBe(true);
+    const enterAndSampleAnimation = async () => {
+      // Sample the transition synchronously, in the actual trusted pointer
+      // event, rather than waiting a Playwright roundtrip for a 140ms reveal.
+      await rail.evaluate(el => {
+        delete el.dataset.testReveal;
+        el.addEventListener('pointerover', event => {
+          if (!event.isTrusted || !event.target.closest('#tabs')) return;
+          el.dataset.testReveal = String(el.getAnimations().some(animation =>
+            animation.effect.getKeyframes().some(frame => frame.clipPath)));
+        }, { once: true });
+      });
+      const tabs = await rail.locator('#tabs').boundingBox();
+      await win.mouse.move(tabs.x + 9, tabs.y + 5);
+    };
+    await enterAndSampleAnimation();
+    await expect(rail).toHaveAttribute('data-test-reveal', 'true');
     await expect(rail).toHaveClass(/rail-open/);
     await moveOut();
     await win.emulateMedia({ reducedMotion: 'reduce' });
-    expect(await getAnimation()).toBe(false);
+    await expect.poll(() => win.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
+    await enterAndSampleAnimation();
+    await expect(rail).toHaveAttribute('data-test-reveal', 'false');
     await expect(rail).toHaveClass(/rail-open/);
   } finally {
     await run.app.close();
