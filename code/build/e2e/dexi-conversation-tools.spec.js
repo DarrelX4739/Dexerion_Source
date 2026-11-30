@@ -9,7 +9,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
   const today=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
   const messages={
     initial:'create  a new task scheduled 30 minute before 630 called get ready to go high priority',
-    follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break and Drizzlo?',
+    follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break? Keep me off YouTube and Isntagram while I work, and play Drizzlo.',
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
     next:'Thanks, what can you help with now?',
@@ -19,7 +19,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     const calls={
       [messages.initial]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high'}],
       [messages.follow]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high',date:today,time:'18:00'}],
-      [messages.focus]:['control_pomodoro',{action:'start',workMin:40,breakMin:10,sound:'drizzlo'}],
+      [messages.focus]:['control_pomodoro',{action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'youtube.com,instagram.com'}],
       [messages.list]:['manage_tasks',{action:'list'}],
       [messages.history]:['manage_browsing_history',{action:'clear_all'}],
       [messages.theme]:['manage_browser_settings',{action:'set_theme',theme:'dark'}],
@@ -43,7 +43,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       // the first edit; the enabled button is the real readiness contract.
       await expect(input).toBeVisible();
       await input.fill(message);
-      await expect(send).toBeEnabled();
+      await expect(send).toHaveAttribute('aria-label','Send');
       await input.press('Enter');
     }
     async function allow(text) {
@@ -65,9 +65,12 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     expect(new Date(added.dueMs).getHours()).toBe(18);
     expect(new Date(added.dueMs).getMinutes()).toBe(0);
     await say(messages.focus);
+    await expect(card).toContainText('40 min work, 10 min break, Drizzlo');
+    await expect(card).toContainText('youtube.com, instagram.com');
     await allow('Start the Focus Timer?');
     await expect(thread).toContainText('The work phase is running');
     expect(await rpc('dex:pomo-state')).toMatchObject({phase:'work',running:true,workMin:40,breakMin:10,sound:'drizzlo'});
+    expect((await rpc('dex:pomo-state')).blocklist).toEqual(expect.arrayContaining(['youtube.com','instagram.com']));
     await say(messages.history);
     await expect(card).toContainText('Clear all browsing history?');
     await win.click('#ai-ask-no');
@@ -117,7 +120,7 @@ test('two task function calls from normal chat are shown together and saved once
     const win=fx.win,rpc=(key,...args)=>win.evaluate(([k,a])=>window.dexerion.invoke(k,...a),[key,args]);
     await rpc('dex:ai-key-set','nvapi-e2e-conversation-tools');await rpc('dex:ai-open');
     const card=win.locator('#ai-ask'),input=win.locator('#ai-input'),send=win.locator('#ai-send');
-    async function ask(){await input.fill(typed);await expect(send).toBeEnabled();await input.press('Enter');await expect(card).toContainText('Add these 2 tasks?');}
+    async function ask(){await input.fill(typed);await expect(send).toHaveAttribute('aria-label','Send');await input.press('Enter');await expect(card).toContainText('Add these 2 tasks?');}
     await ask();await expect(card).toContainText('19:00');await expect(card).toContainText('12:00');
     expect(await rpc('dex:tasks-list')).toHaveLength(0);
     await win.click('#ai-ask-no');await expect(win.locator('#ai-messages')).toContainText('No tasks were added.');

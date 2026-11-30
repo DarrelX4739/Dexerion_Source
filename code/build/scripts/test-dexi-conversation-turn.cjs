@@ -255,3 +255,52 @@ test('task dates respect local calendar weekdays and day offsets; words inside t
   assert.match((await call('Put RSVP in my list tomorrow at 7:30','RSVP','2032-05-02',{time:'19:30'})).text,/AM or PM/);
   assert.match((await call('Put RSVP in my list tomorrow at 07:30','RSVP','2032-05-02',{time:'07:30'})).text,/Added/);
 });
+
+test('model-driven compound focus keeps the requested phases, sites and sound, never borrowed or swapped settings',async t=>{
+  const f=fixture();t.after(()=>f.timer.reset());
+  const text='can you start my timer for 40 min work 10 min break block facebook isntagram and youtube play drizzlo or gidelo';
+  const input={action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'facebook.com,instagram.com,youtube.com'};
+  const propose=(typed,fields)=>f.make(f.user(typed)).localTool(response('control_pomodoro',fields));
+  for (const [msg,fields] of [
+    [text,{...input,workMin:10,breakMin:40}],
+    [text,{...input,phase:'break'}],
+    [text,{...input,sound:'rain'}],
+    [text,{...input,sites:'facebook.com,youtube.com'}],
+    [text,{...input,volume:50}],
+    [text,{...input,sound:undefined}],
+    ['Focus for twenty-five minutes',{action:'start',workMin:20}],
+    ['Start a timer and block example.com',{action:'start',sites:'x.com'}],
+    ['Block https://example.com/path/facebook.com in my timer',{action:'block',sites:'facebook.com'}],
+    ['Start a timer, block rain.com',{action:'start',sites:'rain.com',sound:'rain'}],
+    ['Focus for ten minutes and play Rain at 25% volume',{action:'start',workMin:10,sound:'rain',volume:52}],
+    ['Please block YouTube or Reddit on the focus timer',{action:'block',sites:'youtube.com,reddit.com'}],
+    ['Please block Gmail and unknownsite on the focus timer',{action:'block',sites:'gmail.com'}],
+  ]) {
+    const r=await propose(msg,fields);assert.match(r.text,/couldn’t match/i,msg);assert.equal(f.timer.state().phase,'idle');
+  }
+  assert.equal(f.cards.length,0);
+  f.allow(false);const no=await propose(text,input);assert.equal(no.text,'Timer unchanged.');assert.equal(f.timer.state().phase,'idle');
+  f.allow(true);const yes=await propose(text,input);assert.match(yes.text,/work phase is running/);
+  assert.match(f.cards.at(-1).detail,/40 min work, 10 min break, Drizzlo/);
+  assert.deepEqual(f.timer.state().blocklist,['facebook.com','instagram.com','youtube.com']);
+  assert.equal(f.timer.state().workMin,40);assert.equal(f.timer.state().breakMin,10);
+  assert.equal(f.timer.state().sound,'drizzlo');assert.deepEqual(f.events.at(-1),['control_pomodoro','skill-result',true]);
+});
+
+test('ordinary timer paraphrases use native calls with equivalent grounded units and exact website boundaries',()=>{
+  const {decision}=require('../../code/src/main/dexi-natural-request');
+  for (const [text,input] of [
+    ['I have half an hour to concentrate',{action:'start',workMin:30}],
+    ['A work block for 40 minutes sounds good',{action:'start',workMin:40}],
+    ['Could I get a 40 minute focus session with a ten minute break? Keep me off YouTube and Isntagram while I work, and play Drizzlo.',
+      {action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'youtube.com,instagram.com'}],
+    ['Could I get a 40 minute focus session with a ten minute break and Drizzlo?',{action:'start',workMin:40,breakMin:10,sound:'drizzlo'}],
+    ['Work for forty-five minutes with a fifteen-minute break',{action:'start',workMin:45,breakMin:15}],
+    ['Time for a 25/5 Pomodoro',{action:'start',workMin:25,breakMin:5}],
+    ['Could we get a 10 min rest before a 30 min work session?',{action:'start',phase:'break',breakMin:10,workMin:30}],
+    ['can you start a promodoro timer for 40 minutes work 10 minute break with youtube andfacebook blocked?',{action:'start',workMin:40,breakMin:10,sites:'youtube.com,facebook.com'}],
+    ['Turn the Focus Timer sound to rain at twenty-five percent',{action:'configure',sound:'rain',volume:25}],
+    ['Please block https://www.example.org/downloads in my work timer',{action:'block',sites:'example.org'}],
+    ['Please block Bloomberg in my timer',{action:'block',sites:'bloomberg.com'}],
+  ]) assert.ok(decision(text,response('control_pomodoro',input),new Date(at),{conversational:true}).command,text);
+});
