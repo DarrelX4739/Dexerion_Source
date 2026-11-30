@@ -90,9 +90,18 @@ function historyMatches(history, { query, after, before }) {
     try { url = new URL(row?.url); } catch { continue; }
     if (!['http:', 'https:'].includes(url.protocol)) continue;
     // History results are local, but still omit credentials, query strings and fragments.
+    const rawTitle = String(row?.title || '').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
+    // Chromium's fallback title for an untitled page can be the URL without
+    // its scheme. Do not treat that fallback as a user-visible page title.
+    let isUrlTitle = rawTitle === row?.url || /^[a-z][a-z0-9+.-]*:\/\//i.test(rawTitle);
+    if (!isUrlTitle && rawTitle && !/\s/.test(rawTitle)) {
+      try {
+        const titleUrl = new URL(url.protocol + '//' + rawTitle);
+        isUrlTitle = titleUrl.host === url.host && titleUrl.pathname === url.pathname;
+      } catch {}
+    }
     url.username = ''; url.password = ''; url.search = ''; url.hash = '';
-    const rawTitle = String(row?.title || '');
-    const label = (rawTitle === row?.url || /^[a-z][a-z0-9+.-]*:\/\//i.test(rawTitle) ? url.hostname : rawTitle).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').trim().slice(0, 180);
+    const label = isUrlTitle ? url.hostname : rawTitle.slice(0, 180);
     if (!(label + ' ' + url.href).toLowerCase().includes(needle)) continue;
     hits.push({ title: label || url.hostname, host: url.hostname, href: url.href });
     if (hits.length === 10) break;

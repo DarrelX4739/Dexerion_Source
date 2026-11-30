@@ -775,8 +775,9 @@ html[data-theme] .dx-page:has(> #about):has(#swatches) #aimodel-custom {
 
 /* Keep the launch controls readable immediately. Preserve the established
    sky/phase treatment and the assistant page's motion, without staggering
-   the primary wordmark, clock and search controls on every dark New Tab. */
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) > :is(.daylight, .mark, .cmd, .acts),
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .mark .sub {
+   the primary wordmark, clock and search controls or replaying their
+   entrance when the saved theme changes. */
+html[data-theme]:not([data-skin]) body:not(.ai):has(> #sky > .phase) > :is(.daylight, .mark, .cmd, .acts),
+html[data-theme]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .mark .sub {
   animation: none;
 }

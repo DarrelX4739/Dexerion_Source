@@ -40,11 +40,14 @@ test('history uses local inclusive days, caps results, and excludes URL credenti
     { url: 'file:///tmp/example', title: 'example', at },
     { url: 'https://example.test/too-late', at: new Date(2026, 11, 2).getTime() },
     { url, title: url, at },
+    { url: 'http://127.0.0.1:35189/example?key=secret#private', title: '127.0.0.1:35189/example?key=secret#private', at },
     ...Array.from({ length: 14 }, () => ({ url: 'https://example.test/ok', title: 'Example', at })),
   ];
   const hits = tools.historyMatches(history, proposal.command);
   assert.equal(hits.length, 10);
   assert.deepEqual(hits[0], { title: 'example.test', host: 'example.test', href: 'https://example.test/foo' });
+  assert.deepEqual(hits[1], { title: '127.0.0.1', host: '127.0.0.1', href: 'http://127.0.0.1:35189/example' });
+  assert.equal(hits[2].title, 'Example');
   assert.doesNotMatch(JSON.stringify(hits), /token|secret|private|too-late|file:/);
 });
 
