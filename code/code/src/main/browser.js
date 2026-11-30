@@ -4426,10 +4426,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           throw new Error('Could not save the sidebar tools. Try again or skip setup.');
         }
       }
-      const previous = { onboardingDecision: S.settings.onboardingDecision, ...appearancePatch(S.settings) };
-      Object.assign(S.settings, patch.appearance, { onboardingDecision: patch.decision });
-      if (!profile.saveNow()) {
-        Object.assign(S.settings, previous);
+      const previous = appearancePatch(S.settings);
+      if (!profile.saveSettingsPatch({ ...patch.appearance, onboardingDecision: patch.decision })) {
         if (oldTools) {
           const rollback = Object.fromEntries(keys.map(id => [id, oldTools[id] || 'off']));
           await st.win.webContents.executeJavaScript('window.DexSidebarToolSettings?.apply(' + JSON.stringify(tourToolPatch(rollback)) + ')').catch(() => {});
@@ -4508,6 +4506,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid privacy settings.');
       const prev = S.settings;
       const media = autoplay.autoplayPatch(patch);
+      const change = { ...media };
       const next = { ...prev, ...media };
       if (Object.keys(media).length) {
         const allowed = new Set(Array.isArray(next.autoplayAllowedHosts) ? next.autoplayAllowedHosts : []);
@@ -4515,19 +4514,22 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           throw new Error('Remove any host listed in both autoplay exception lists.');
         }
       }
-      if (['off', 'standard', 'strict'].includes(patch.trackingMode)) next.trackingMode = patch.trackingMode;
-      if (typeof patch.httpsOnly === 'boolean') next.httpsOnly = patch.httpsOnly;
+      if (['off', 'standard', 'strict'].includes(patch.trackingMode)) change.trackingMode = patch.trackingMode;
+      if (typeof patch.httpsOnly === 'boolean') change.httpsOnly = patch.httpsOnly;
       for (const key of ['trackingExceptions', 'httpsExceptions']) {
         if (!Array.isArray(patch[key])) continue;
         const hosts = patch[key].slice(0, 200).map(parity.normalizeHost);
         if (hosts.some(host => !host)) throw new Error('Enter host names only, one per line (for example, example.com).');
-        next[key] = [...new Set(hosts)];
+        change[key] = [...new Set(hosts)];
       }
-      S.settings = next;
       const changedMedia = Object.keys(media).length > 0;
       try {
-        if (changedMedia) syncAutoplayPolicy();
-        if (!profile.saveNow()) throw new Error('Could not save privacy settings.');
+        if (changedMedia) {
+          S.settings = { ...prev, ...change };
+          try { syncAutoplayPolicy(); }
+          finally { S.settings = prev; }
+        }
+        if (!profile.saveSettingsPatch(change)) throw new Error('Could not save privacy settings.');
       } catch (err) {
         S.settings = prev;
         if (changedMedia) {
@@ -6265,15 +6267,32 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const src = String(u || '');
     if (/^data:image\//i.test(src)) return Promise.resolve(src);
     if (!/^https?:\/\//i.test(src)) return Promise.resolve('');
-    return net.fetch(src, { signal: AbortSignal.timeout(8000) }).then((res) => {
-      if (!res.ok) return '';
+    return net.fetch(src, { signal: AbortSignal.timeout(8000) }).then(async (res) => {
       const type = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-      if (!/^image\//i.test(type)) return '';
-      return res.arrayBuffer().then((ab) => {
-        const buf = Buffer.from(ab);
-        if (!buf.length || buf.length > FAVICON_MAX_BYTES) return '';
-        return 'data:' + type + ';base64,' + buf.toString('base64');
-      });
+      const declaredLength = Number(res.headers.get('content-length'));
+      if (!res.ok || !/^image\//i.test(type) || declaredLength > FAVICON_MAX_BYTES) {
+        await res.body?.cancel().catch(() => {});
+        return '';
+      }
+      if (!res.body) return '';
+      const reader = res.body.getReader();
+      const chunks = [];
+      let length = 0;
+      let finished = false;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) { finished = true; break; }
+          length += value.byteLength;
+          if (length > FAVICON_MAX_BYTES) return '';
+          chunks.push(Buffer.from(value));
+        }
+        if (!length) return '';
+        return 'data:' + type + ';base64,' + Buffer.concat(chunks, length).toString('base64');
+      } finally {
+        if (!finished) await reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
     }).catch(() => '');
   }
 
@@ -6639,12 +6658,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:update-preference', (e, enabled) => {
     requireUpdateSettings(e);
     if (typeof enabled !== 'boolean') throw Error('Invalid update preference');
-    const old = S.settings.autoUpdate;
-    S.settings.autoUpdate = enabled;
-    if (!profile.saveNow()) {
-      S.settings.autoUpdate = old;
-      throw Error('Could not save your update preference.');
-    }
+    if (!profile.saveSettingsPatch({ autoUpdate: enabled })) throw Error('Could not save your update preference.');
     return enabled;
   });
 

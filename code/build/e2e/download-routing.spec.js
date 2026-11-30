@@ -16,8 +16,10 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
   const elsewhere = path.join(root, 'Not approved');
   for (const folder of [profile, normal, routed, elsewhere]) fs.mkdirSync(folder);
   const approved = fs.realpathSync.native(routed);
+  // Exercise the persisted download rule, not multi-window session replay.
+  // Restore has its own real multi-launch suites; relaunch only the default shell here.
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
-    downloadDir: normal, onboardingDecision: 'finished', restoreSession: true, welcomeDaily: false,
+    downloadDir: normal, onboardingDecision: 'finished', restoreSession: false, welcomeDaily: false,
   }));
   fs.writeFileSync(path.join(routed, 'submitted.PDF'), 'already present');
   const held = new Set();
@@ -89,7 +91,7 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
     return rows;
   }
   try {
-    run = await launchDexerion({ attempts: 1, profile });
+    run = await launchDexerion({ attempts: 2, profile });
     const win = await accountWindow('default');
     await showSettings(win);
     expect(await setting('document.querySelector("#download-rule-current").textContent')).toBe('No file type rule set.');
@@ -159,7 +161,7 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
 
     await run.app.close();
     run = null;
-    run = await launchDexerion({ attempts: 1, profile });
+    run = await launchDexerion({ attempts: 2, profile });
     const restarted = await accountWindow('default');
     await showSettings(restarted);
     expect(await setting('window.dexerion.invoke("dex:download-rule")')).toEqual({ extension: 'pdf', folder: approved });

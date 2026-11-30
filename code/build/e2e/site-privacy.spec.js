@@ -6,6 +6,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
 const { clickOption } = require('./options-menu-fixture');
+const { trustedViewInput } = require('./trusted-view-input');
 
 async function serve() {
   const server = http.createServer((req, res) => {
@@ -38,36 +39,25 @@ test('site pop-up settings only block separate windows from one origin and profi
   const opener = (origin, target, label) => origin + '/opener?' + new URLSearchParams({ target, label });
   const target = one.origin + '/destination';
   const primary = opener(one.origin, target, 'default');
-  const otherPort = opener(two.origin, target, 'other-port');
-  const otherAccount = opener(one.origin, target, 'other-account');
+  const portTarget = target + '?from=other-port';
+  const otherPort = opener(two.origin, portTarget, 'other-port');
+  const accountTarget = target + '?from=other-account';
+  const otherAccount = opener(one.origin, accountTarget, 'other-account');
   const privateOpener = opener(one.origin, target, 'private');
   const sitePrivacy = 'dexerion://privacy?popupOrigin=' + encodeURIComponent(one.origin);
-  function page(url, script, selector = null) {
-    return run.app.evaluate(async ({ BrowserWindow }, [address, js, query]) => {
+  function page(url, script) {
+    return run.app.evaluate(async ({ BrowserWindow }, [address, js]) => {
       const windows = BrowserWindow.getAllWindows();
       const owner = windows.find(w => w.contentView.children.some(v => v.webContents &&
         !v.webContents.isDestroyed() && v.webContents.getURL() === address && v.getVisible()));
       const wc = owner?.contentView.children.find(v => v.webContents && !v.webContents.isDestroyed() &&
         v.webContents.getURL() === address && v.getVisible())?.webContents;
       if (!wc) return null;
-      if (!query) return wc.executeJavaScript(js);
-      owner.focus();
-      wc.focus();
-      const point = await wc.executeJavaScript(`(() => {
-        const el = document.querySelector(${JSON.stringify(query)});
-        if (!el) return null;
-        el.scrollIntoView({block:'nearest'});
-        const b = el.getBoundingClientRect();
-        return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };
-      })()`);
-      if (!point) return false;
-      wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
-      wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
-      return true;
-    }, [url, script, selector]);
+      return wc.executeJavaScript(js);
+    }, [url, script]);
   }
   const ready = url => expect.poll(() => page(url, 'document.readyState')).toBe('complete');
-  const click = async (url, sel) => { expect(await page(url, null, sel)).toBe(true); };
+  const click = (url, selector) => run.app.evaluate(trustedViewInput, { url, click: selector });
   const state = win => invoke(win, 'dex:get-state');
   async function navigate(win, url) {
     await expect.poll(async () => Boolean((await state(win)).active)).toBe(true);
@@ -76,14 +66,14 @@ test('site pop-up settings only block separate windows from one origin and profi
     await ready(url);
     return id;
   }
-  const popupCount = () => run.app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().filter(w =>
-    !w.webContents.isDestroyed() && w.webContents.getURL() === url).length, target);
-  async function closePopup() {
+  const popupCount = (destination = target) => run.app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().filter(w =>
+    !w.webContents.isDestroyed() && w.webContents.getURL() === url).length, destination);
+  async function closePopup(destination = target) {
     await run.app.evaluate(({ BrowserWindow }, url) => {
       const popup = BrowserWindow.getAllWindows().find(w => !w.webContents.isDestroyed() && w.webContents.getURL() === url);
       if (popup) popup.close();
-    }, target);
-    await expect.poll(popupCount).toBe(0);
+    }, destination);
+    await expect.poll(() => popupCount(destination)).toBe(0);
   }
   async function newestShell(ending, other) {
     let found;
@@ -152,8 +142,8 @@ test('site pop-up settings only block separate windows from one origin and profi
     // still work: the destination is not the site that made the open.
     await navigate(win, otherPort);
     await click(otherPort, '#popup');
-    await expect.poll(popupCount).toBe(1);
-    await closePopup();
+    await expect.poll(() => popupCount(portTarget)).toBe(1);
+    await closePopup(portTarget);
 
     const account = await invoke(win, 'dex:account-create', { name: 'Separate popup fixture' });
     await invoke(win, 'dex:account-switch', account.id);
@@ -163,8 +153,8 @@ test('site pop-up settings only block separate windows from one origin and profi
     await expect.poll(() => page(separatePrivacy, 'document.querySelector("#popup-empty").hidden')).toBe(false);
     await navigate(separate, otherAccount);
     await click(otherAccount, '#popup');
-    await expect.poll(popupCount).toBe(1);
-    await closePopup();
+    await expect.poll(() => popupCount(accountTarget)).toBe(1);
+    await closePopup(accountTarget);
     await separate.close();
 
     await invoke(win, 'dex:new-private-window');
