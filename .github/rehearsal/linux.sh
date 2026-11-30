@@ -117,18 +117,30 @@ wait_browser() {
   return 1
 }
 close_browser() {
-  local pid
-  pid=$(browser_pid)
-  local windows
-  windows=$(browser_window) || true
-  if [[ -n "$windows" ]]; then
-    local last
-    last=$(tail -1 <<< "$windows")
-    xdotool windowactivate --sync "$last" key Alt+F4
-    for ((t=0;t<20;t++)); do if ! browser_pid >/dev/null; then return; fi; sleep 1; done
-  fi
-  kill -TERM "$pid"
-  for ((t=0;t<20;t++)); do if ! browser_pid >/dev/null; then return; fi; sleep 1; done
+  local pid='' window='' next='' t
+  # Openbox can replace or drop an X11 window between search, PID lookup
+  # and activation while Chromium is shutting down. Re-resolve on BadWindow
+  # rather than failing the whole install/update rehearsal at that race.
+  for ((t=0;t<12;t++)); do
+    window=$(browser_window) || window=''
+    if [[ -z "$window" ]]; then
+      sleep 0.25
+      if ! browser_window >/dev/null; then return 0; fi
+      continue
+    fi
+    next=$(xdotool getwindowpid "$window" 2>/dev/null) || continue
+    [[ "$next" =~ ^[0-9]+$ ]] || continue
+    pid=$next
+    if timeout 3s xdotool windowactivate --sync "$window" key --clearmodifiers Alt+F4 2>/dev/null; then break; fi
+    sleep 0.25
+  done
+  for ((t=0;t<20;t++)); do if ! browser_window >/dev/null; then return 0; fi; sleep 1; done
+  # Fallback is limited to the current browser on the dedicated test display.
+  # Do not signal a stale PID obtained before X11 changed its active window.
+  next=$(browser_pid 2>/dev/null) || return 1
+  [[ -n "$pid" && "$next" == "$pid" ]] || return 1
+  kill -TERM "$pid" || return 1
+  for ((t=0;t<20;t++)); do if ! browser_window >/dev/null; then return 0; fi; sleep 1; done
   return 1
 }
 notice_window() {
