@@ -306,7 +306,12 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
       document:{ready:'complete',heading:'Low tide'},
     });
     const originalWorkspaceSource=(await editorPreview(app)).requested;
-    const editedHtml = '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1 data-testid="head">High tide</h1><p id="now"></p><script src="app.js"></script></body></html>';
+    // Change the heading without breaking the fixture script's existing DOM
+    // contract. Removing the Save/Load controls makes the preview correctly
+    // surface a site error even when it rendered the exact saved revision.
+    const originalHtml = await editorEval(app,"document.querySelector('textarea:not([hidden])')?.value");
+    expect(originalHtml).toContain('<h1 data-testid="head">Low tide</h1>');
+    const editedHtml = originalHtml.replace('<h1 data-testid="head">Low tide</h1>', '<h1 data-testid="head">High tide</h1>');
     await editSource(app,editedHtml);
     await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toBe('Unsaved changes');
     await editorEval(app,"document.getElementById('close').click(); true");
