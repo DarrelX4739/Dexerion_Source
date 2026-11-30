@@ -94,7 +94,7 @@ function createDirectSidebar(deps) {
       if (action === bookmarks.CURRENT) return done(deps.hasStar(st,live.url)?'This page is already starred.':'This page is not starred.');
       if (action === bookmarks.LIST) return done(bookmarks.describeRecentBookmarks(deps.recent(st)));
       if (action === 'no_task') return done('No task was added.');
-      if (action === 'reading_list_save_help') return done('Dexi can open the Reading List, but can’t add articles to it yet. Nothing was saved.');
+      if (action === 'reading_list_save_help') return done('Dexi can save the current web article to Reading List when an AI provider is connected. You can also use Save to Reading List in the browser menu. Nothing was saved.');
       if (action === 'workspace_create_help') return done('I can list or switch your workspaces. To make a new one, use the workspace menu in the sidebar. Nothing was created.');
       if (action === 'star_current') return done(deps.star(st,live) ? 'Starred this page in your bookmarks.' : 'This page is already starred in your bookmarks.');
       if (action === 'open_bookmarks') return deps.open(st) ? done('Opened your Bookmarks library.') : failed('Could not open your Bookmarks library.');

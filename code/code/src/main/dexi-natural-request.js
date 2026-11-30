@@ -5,6 +5,7 @@
 // proposal, never authority to change anything.
 const browserTools = require('./dexi-browser-tools');
 const { explicitArtifact, workspaceCreation, readingListSave } = require('./dexi-route-intents');
+const readingTool=require('./dexi-reading-tool');
 const { validateTaskSkill, runNativeIntent } = require('./dexi-native-intents');
 const { validatePomodoroSkill, describePomodoroSkill, executePomodoroSkill } = require('./dexi-pomodoro-skill');
 
@@ -17,7 +18,7 @@ const intent = /\b(?:add|creat(?:e|ing)|mak(?:e|ing)|put|jot|remember to|remind 
 const notAnAction = /(?:^[\s"'“‘`>]|[\r\n\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:if|suppose|pretend|hypothetical(?:ly)?|example|example of|simulate|forwarded|summari[sz]e|explain|translate|write (?:a|an|some)|how (?:do i|would|does|can i)|what (?:is|are) (?:an?|the best)|what if|why|instead of|don['’]t|do not|never|from (?:the|this|my) (?:page|tab|file|chat|website))\b)/i;
 function topics(text) {
   if (typeof text !== 'string' || !text.trim() || text.length > 700 || notAnAction.test(text.trim())) return [];
-  if (explicitArtifact(text) || workspaceCreation(text) || readingListSave(text)) return [];
+  if (explicitArtifact(text) || workspaceCreation(text) || (readingListSave(text) && !readingTool.topic(text))) return [];
   const existing=intent.test(text) ? [taskTopic.test(text) && TASK,timerTopic.test(text) && TIMER].filter(Boolean):[];
   return [...existing,...browserTools.topics(text)];
 }

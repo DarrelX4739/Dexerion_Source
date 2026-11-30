@@ -4257,6 +4257,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }), tabId: st.active };
   });
 
+  function saveReadingPage(st, wc) {
+    if (st.private || st.preview || !getAccountMeta(st.accountId)) throw new Error('denied');
+    if (wc.isLoadingMainFrame()) return {ok:false,error:'Wait for the web page to finish opening.'};
+    const data = accData(st.accountId);
+    if (!profile.canReadReadingList(st.accountId)) throw new Error('Could not read your reading list. It was not changed.');
+    const prev = data.readingList;
+    const next = parity.changeReadingList(prev, 'add', wc.getURL(), wc.getTitle());
+    if (!next) return {ok:false,error:'Choose a web page without sign-in tokens or access keys, and make sure your reading list is not full.'};
+    if (next !== prev) {
+      if (!profile.saveReadingList(st.accountId, next)) throw new Error('Could not save the reading list.');
+      data.readingList = next;
+    }
+    return {ok:true,message:next === prev ? 'Already in your reading list' : 'Saved to reading list'};
+  }
   ipcMain.handle('dex:browser-command', async (e, action) => {
     const st = parityShell(e);
     if (action === 'bookmark-all-tabs') return bookmarkAllTabs(st);
@@ -4268,20 +4282,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const wc = st.tabs.get(st.active)?.view?.webContents;
     if (!wc || wc.isDestroyed()) return { ok: false, error: 'No active page.' };
     if (action === 'reader') return openReader(st, wc);
-    if (action === 'save-reading') {
-      if (st.private || st.preview || !getAccountMeta(st.accountId)) throw new Error('denied');
-      if (wc.isLoadingMainFrame()) return {ok:false,error:'Wait for the web page to finish opening.'};
-      const data = accData(st.accountId);
-      if (!profile.canReadReadingList(st.accountId)) throw new Error('Could not read your reading list. It was not changed.');
-      const prev = data.readingList;
-      const next = parity.changeReadingList(prev, 'add', wc.getURL(), wc.getTitle());
-      if (!next) return { ok: false, error: 'Choose a web page without sign-in tokens or access keys, and make sure your reading list is not full.' };
-      if (next !== prev) {
-        if (!profile.saveReadingList(st.accountId, next)) throw new Error('Could not save the reading list.');
-        data.readingList = next;
-      }
-      return { ok: true, message: next === prev ? 'Already in your reading list' : 'Saved to reading list' };
-    }
+    if (action === 'save-reading') return saveReadingPage(st,wc);
     if (action === 'json-view') {
       const tabId = st.active;
       if (st.preview || st.private || st.htmlFullscreen) return { ok: false, error: 'JSON view is unavailable in this window.' };
@@ -8840,6 +8841,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   const nativeTaskBatch = require('./dexi-task-batch');
   const saveSessionToolId = require('./dexi-session-tool').ID;
+  const saveReadingToolId = require('./dexi-reading-tool').ID;
   const nativePreviews = new WeakMap();
   const completedNativeCommands = new WeakMap();
   ipcMain.handle('dex:ai-native-action', async (e, { text, preview, accountId, chatId, messageId, ticket, reqId } = {}) => {
@@ -8942,7 +8944,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
       if (st.private || !getAccountMeta(accountId)) return {ok:false,error:'Use Dexi browser tools in a regular profile window.'};
       const topics=naturalNative.topics(text);
-      const before=topics.some(name=>name==='manage_bookmarks'||name==='manage_browser_tabs') ? dexiCurrentPage(st) : null;
+      const before=topics.some(name=>name==='manage_bookmarks'||name==='manage_browser_tabs'||name===saveReadingToolId) ? dexiCurrentPage(st) : null;
       const savedWorkspace=topics.includes(saveSessionToolId) ? libraryPages.captureWorkspace(st) : null;
       const current=()=>{
         const now=dexiCurrentPage(st);
@@ -8955,6 +8957,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           st,live:regularLive,clearHistory:clearRequestedHistory,open:url=>openDexiInternal(st,url),settings:dexiSettingsDeps,extensions:dexiExtensionDeps,
           workspaces:{inspect:()=>({rows:[...st.workspaces.values()],active:st.activeWorkspace}),select:id=>selectWorkspace(st,id)},
           sessions:savedWorkspace ? {capture:()=>savedWorkspace,save:(approval,name)=>libraryPages.saveWorkspace(st,approval,name)} : null,
+          reading:{current,save:target=>{
+            const result=saveReadingPage(st,target.wc);
+            return result.ok ? {ok:true,text:result.message+'.'} : result;
+          }},
           tabs:{current,newBlank:()=>Boolean(newTab(st.id,'dexerion://newtab',false)),
             apply:(action,target)=>{
               const id=target.tab.id;

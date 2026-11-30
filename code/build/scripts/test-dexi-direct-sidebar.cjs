@@ -111,7 +111,7 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
   for (const hasKey of [false,true]) {
     env.ai.status=()=>({hasKey});
     assert.equal(await handler(event,{text:'Make me a website that can show bookmarks',preview:true}),null);
-    assert.match((await submit('Add this article to my reading list','read-'+hasKey)).text,/Nothing was saved/);
+    assert.match((await submit('Could you save this to the reading list?','read-'+hasKey)).text,/Nothing was saved/);
     assert.match((await submit('Make a study workspace for me','workspace-'+hasKey)).text,/Nothing was created/);
   }
   assert.deepEqual(writes,[url]);

@@ -216,6 +216,31 @@ test('Reading List opener is never an authorization to add or remove a reading i
   assert.equal(library.prepare('Can you show my reading list?',{section:'reading_list'}).url,'dexerion://reading');
 });
 
+test('native Reading List save accepts only a fresh committed current page and no model arguments',async()=>{
+  const text='Could you stash this article in my Reading List?';
+  const ID='save_to_reading_list';
+  const original={tab:{},wc:{},url:'https://article.example/private',epoch:1};
+  let current=original,writes=0;
+  const reading={current:()=>current,save:()=>{writes++;return {ok:true,text:'Saved to reading list.'};}};
+  const browser={reading};
+  assert.deepEqual(natural.topics(text),[ID]);
+  const wire=natural.toolRequest(text,[ID],skills.toolDefinitions());
+  assert.deepEqual(wire.tools.map(t=>t.function.name),[ID,'clarify_native']);
+  assert.doesNotMatch(JSON.stringify(wire),/article\.example|private/);
+  assert.equal(tools.prepare(ID,text,{url:original.url},browser),null);
+  assert.equal(tools.prepare(ID,'Save this page and open downloads',{},browser),null);
+  const propose=confirm=>natural.handleNaturalRequest({text,live:()=>true,browser,confirm,
+    resolve:async()=>({toolCalls:[{name:ID,input:{}}]})});
+  assert.match((await propose(async()=>false)).text,/No browser action/);
+  assert.match((await propose(async()=>{current={...original,epoch:2};return true;})).text,/changed/);
+  current={...original,url:original.url+'?access_token=fixture'};
+  assert.match(tools.prepare(ID,text,{},browser).text,/It was not saved/);
+  assert.equal(writes,0);
+  current=original;
+  assert.equal((await propose(async()=>true)).text,'Saved to reading list.');
+  assert.equal(writes,1);
+});
+
 test('making a browser workspace cannot fall through to report or generic page generation',()=>{
   const direct=require('../../code/src/main/dexi-direct-sidebar');
   const {detectSiteIntent}=require('../../code/src/main/site-intent');

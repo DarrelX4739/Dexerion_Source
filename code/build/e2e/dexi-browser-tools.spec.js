@@ -178,7 +178,7 @@ test('Dexi saves a named session from ordinary language without waking or disclo
 
 test('the Dexi sidebar keeps explicit site, Reading List and workspace requests on the correct route',async()=>{
   const site='Make me a website that can show bookmarks';
-  const reading='Add this article to my reading list';
+  const reading='Could you save this to the reading list?';
   const workspace='Make a study workspace for me';
   const title='Bookmark Display Fixture';
   const fixtureSite={kind:'site',title,description:'An example display with no saved bookmarks.',
@@ -227,6 +227,52 @@ test('the Dexi sidebar keeps explicit site, Reading List and workspace requests 
     try {if(fx)await fx.app.close();} finally {
       if(fx)await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});
       await mock.close();
+    }
+  }
+});
+
+test('Dexi saves only the requested active article to Reading List after confirmation',async()=>{
+  const typed='Could you stash this article in my Reading List?';
+  const skill='save_to_reading_list';
+  const server=http.createServer((_req,res)=>{res.setHeader('content-type','text/html');res.end('<title>Private reading fixture</title><article>Sample article</article>');});
+  const mock=await startAiMock({replyFor:body=>
+    body.messages?.at(-1)?.content===typed && body.tools?.some(t=>t.function?.name===skill)
+      ? {toolCalls:[{name:skill,args:{}}]}:'Unexpected assistant route.'});
+  let fx;
+  try {
+    await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+    fx=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {app,win,profile}=fx;
+    const url='http://127.0.0.1:'+server.address().port+'/current-article';
+    const pathToList=path.join(profile,'Accounts','default','readingList.json');
+    const rpc=(name,...a)=>win.evaluate(([k,a])=>window.dexerion.invoke(k,...a),[name,a]);
+    await rpc('dex:new-tab',url,false);
+    await expect.poll(()=>app.evaluate(({webContents},u)=>webContents.getAllWebContents()
+      .some(w=>w.getURL()===u && w.getTitle()==='Private reading fixture' && !w.isLoadingMainFrame()),url)).toBe(true);
+    await rpc('dex:ai-key-set','nvapi-e2e-reading-key');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'),card=win.locator('#ai-ask'),thread=win.locator('#ai-messages');
+    const send=async()=>{await input.fill(typed);await input.press('Enter');await expect(card).toContainText('Save the current page to Reading List?');};
+    const saved=async()=>{try{return JSON.parse(await fs.readFile(pathToList,'utf8'));}catch(error){if(error.code==='ENOENT')return [];throw error;}};
+    await send();
+    await expect(win.locator('#ai-ask-always')).toBeHidden();
+    expect(await saved()).toEqual([]);
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No browser action was taken.');
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+    expect(await saved()).toEqual([]);
+    await send();
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Saved to reading list.');
+    expect(await saved()).toMatchObject([{url,title:'Private reading fixture',read:false}]);
+    const wire=JSON.stringify(mock.requests);
+    expect(wire).not.toContain(url);
+    expect(wire).not.toContain('Private reading fixture');
+  } finally {
+    try {if(fx)await fx.app.close();} finally {
+      if(fx)await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+      if(server.listening)await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
     }
   }
 });
