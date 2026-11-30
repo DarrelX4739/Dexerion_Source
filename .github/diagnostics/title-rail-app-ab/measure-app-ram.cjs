@@ -189,12 +189,13 @@ async function main() {
   });
   const evidence = { provenance, anchor, trials: [], fatal: null, config: {
     sameSource: true, sameHost: true, dynamicVsDynamic: true, distinctLoopbackTabs: 9, trials: TRIALS,
-    settleMs: SETTLE_MS, sampleMs: SAMPLE_MS, animatedSha256: digest(html.animated), staticSha256: digest(html.static),
+    settleMs: SETTLE_MS, sampleMs: SAMPLE_MS, samplerWarmupSnapshots: 2, animatedSha256: digest(html.animated), staticSha256: digest(html.static),
   }, limitations: [
     'Exploratory app-vs-app only. Both exact unpacked packages come from one Windows Beta checkout, with one reviewed renderer-file difference. No Edge/GPU/power/20% claim.',
     'Same nine dynamic-title canvas fixtures under one on-runner host and one primed disposable profile cloned per arm. Not a population estimate or an idle/other workload result.',
     'Win32 WorkingSetPrivate samples are private resident bytes, not total working set or commit. The traced shell is a subset of its tree. Two endpoint snapshots cannot track processes born and gone within the interval.',
     'Native process setup and exact shell attribution are verified before a common settle and after sample B; no in-window browser tracing or polling.',
+    'Warm the Windows private resident sampler on the unmeasured seed session to avoid penalizing the first arm with provider initialization. No warmup reading contributes to scores.',
   ] };
   try {
     const running = once(server, 'listening');
@@ -213,8 +214,19 @@ async function main() {
     fs.writeFileSync(path.join(preseed, 'settings.json'), JSON.stringify({ whatsNewSeenVersion: provenance.version }), { flag: 'wx' });
     const seed = await openApp(byArm.baseline, { chromium, urls: priming, seedDir: preseed, prime: true });
     temps.add(seed.profileDir);
-    await sleep(4000);
-    assert((await seed.close(true)).kept, 'common synthetic profile did not close cleanly');
+    try {
+      await sleep(4000);
+      evidence.samplerWarmup = [];
+      for (let i = 0; i < evidence.config.samplerWarmupSnapshots; i++) {
+        const start = Date.now(), snapshot = readOwnedSnapshot(seed);
+        assert(snapshot.rows.some(row => Number.isSafeInteger(row.privateWsBytes) && row.privateWsBytes > 0),
+          'private resident counter not available on this runner');
+        evidence.samplerWarmup.push({ elapsedMs: Date.now() - start });
+        await sleep(500);
+      }
+    } finally {
+      assert((await seed.close(true)).kept, 'common synthetic profile did not close cleanly');
+    }
 
     for (let i = 1; i <= TRIALS; i++) {
       const pair = { trial: i, arms: [] };
