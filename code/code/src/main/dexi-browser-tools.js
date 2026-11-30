@@ -79,7 +79,7 @@ function topics(text) {
     bookmarksTopic.test(text)&&(opens.test(text)||reads.test(text)||/\b(?:star|unstar|remove|delete)\b|\bbookmark (?:this|the)\b/i.test(text))&&bookmarksName,
     settingsTopic.test(text)&&(opens.test(text)||reads.test(text)||writes.test(text))&&settingsName].filter(Boolean);
 }
-function prepare(name,text,args,deps) {
+function prepare(name,text,args,deps,{conversational=false}={}) {
   if (/\b(?:and then|after that|then (?:set|open|change|star)|without changing|do not)\b/i.test(text)) return null;
   if (name===workspaceTool.ID && deps.workspaces) return workspaceTool.prepare(text,args,deps.workspaces,safeLiteral);
   if (name===sessionTool.ID && deps.sessions) return sessionTool.prepare(text,args,deps.sessions);
@@ -120,19 +120,25 @@ function prepare(name,text,args,deps) {
   }
   if (name===bookmarksName && deps.bookmarks) {
     const command=bookmark.validateBookmarkInput(args);
-    if (!command || !bookmarksTopic.test(text)) return null;
+    if (!command) return null;
+    // In regular chat the model can propose a read-only local view in the
+    // person's own words. Writes and named URL targets still require their
+    // independent intent, target and consent checks.
+    const semanticRead=conversational && ['list','show_library','status_current'].includes(command.action) &&
+      !/\b(?:delete|wipe|erase|remove|unstar|clear|close)\b/i.test(text);
+    if (!semanticRead && !bookmarksTopic.test(text)) return null;
     const action=command.action;
     const originalStar=/\b(?:star|save|bookmark|add)\b/i.test(text);
     const targetsCurrent=/\b(?:this|the current|my current|the active) (?:page|tab|site)\b/i.test(text);
     const asksStatus=/\b(?:already|whether|did i|is this|check|status)\b/i.test(text);
-    if (action==='list' && !reads.test(text)) return null;
-    if (action==='show_library' && !opens.test(text)) return null;
+    if (action==='list' && !semanticRead && !reads.test(text)) return null;
+    if (action==='show_library' && !semanticRead && !opens.test(text)) return null;
     if (action==='open_saved' && (!opens.test(text)&& !/\b(?:visit|take me to)\b/i.test(text) ||
         !safeLiteral(text,command.name))) return null;
     if (action==='remove_saved' && (!/\b(?:unstar|remove|delete)\b/i.test(text)||
         !safeLiteral(text,command.name)||/\b(?:all|everything|every)\b/i.test(text))) return null;
     if (action==='star_current' && (!originalStar || !targetsCurrent || asksStatus || /\b(?:unstar|remove|delete)\b/i.test(text))) return null;
-    if (action==='status_current' && (!targetsCurrent || !asksStatus)) return null;
+    if (action==='status_current' && !semanticRead && (!targetsCurrent || !asksStatus)) return null;
     const plan=bookmark.prepareBookmarkTool(command,deps.bookmarks);
     if (!plan) return null;
     if (plan.text) return {text:plan.text};
@@ -140,9 +146,15 @@ function prepare(name,text,args,deps) {
   }
   if (name===settingsName && deps.settings) {
     const action=settings.settingsAction(args);
-    if (!action || !settingsTopic.test(text) || /\b(?:disable|delete|downgrade|ignore|bypass)\b/i.test(text)) return null;
-    if (args.action==='status' && (!reads.test(text)||!/appearance|accent|theme|(?:text|font) size|light mode|dark mode/i.test(text))) return null;
-    if (args.action==='open' && (!opens.test(text) || !sectionCues[args.section||'general']?.test(text))) return null;
+    const semanticView=conversational && (args?.action==='status'||args?.action==='open');
+    if (!action || (!semanticView && !settingsTopic.test(text)) || /\b(?:disable|delete|downgrade|ignore|bypass)\b/i.test(text)) return null;
+    if (args.action==='status' && !semanticView && (!reads.test(text)||!/appearance|accent|theme|(?:text|font) size|light mode|dark mode/i.test(text))) return null;
+    if (args.action==='open') {
+      const section=args.section||'general';
+      if (!semanticView && (!opens.test(text) || !sectionCues[section]?.test(text))) return null;
+      const explicit=Object.keys(sectionCues).filter(s=>s!=='general' && sectionCues[s].test(text));
+      if (semanticView && explicit.length && !explicit.includes(section)) return null;
+    }
     if (args.action==='set_theme') {
       const requested=new Set((text.toLowerCase().match(/\b(?:light|dark)\b/g)||[]));
       if (!writes.test(text)||requested.size!==1||!requested.has(args.theme)||!/\b(?:theme|light mode|dark mode|appearance)\b/i.test(text)) return null;
@@ -154,16 +166,16 @@ function prepare(name,text,args,deps) {
       run:()=>settings.runSettings(deps.st,action,deps.settings)};
   }
   if (name===library.id) {
-    const cmd=library.prepare(text,args);
+    const cmd=library.prepare(text,args,{conversational});
     return cmd&&{...cmd,run:()=>library.execute(cmd,deps.open)};
   }
   if (name===ext.extensionSkill.id) {
     if (!args || typeof args!=='object' || Array.isArray(args) || Object.keys(args).length!==1 ||
-        !Object.hasOwn(args,'action') || !extensionTopic.test(text) ||
+        !Object.hasOwn(args,'action') || (!conversational && !extensionTopic.test(text)) ||
         /\b(?:install|uninstall|remove|delete|enable|disable|permissions?|toggle|add|download)\b/i.test(text)) return null;
     const action=args.action;
-    if (action==='open' && !extensionOpen.test(text)) return null;
-    if (action==='list' && (!extensionList.test(text) || /\b(?:manager|settings|page|open)\b/i.test(text))) return null;
+    if (action==='open' && !conversational && !extensionOpen.test(text)) return null;
+    if (action==='list' && ((!conversational && !extensionList.test(text)) || /\b(?:manager|settings|page|open)\b/i.test(text))) return null;
     if (action!=='open'&&action!=='list') return null;
     return {action,title:action==='open'?'Open the Extensions manager?':'Show installed extensions here?',
       detail:action==='open'?'Opens the built-in manager; no extension is changed.':

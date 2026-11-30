@@ -128,3 +128,17 @@ test('real NIM, OpenAI and Gemini wire adapters round-trip a bookmark function p
     assert.equal(result.toolCalls[0].name,'manage_bookmarks');assert.deepEqual(validateBookmarkInput(result.toolCalls[0].input),toolInput);
   }
 });
+
+test('bookmark tool traces report a verified failure rather than a completed mutation when native targeting or persistence fails',()=>{
+  const f=fixture();
+  f.deps.library=()=>false;
+  assert.deepEqual(f.execute(f.prepare({action:'show_library'})),{ok:false,text:'Could not open your Bookmarks library.'});
+  f.deps.star=()=>false;
+  assert.deepEqual(f.execute(f.prepare({action:'star_current'})),{ok:false,text:'Could not save this bookmark.'});
+  f.deps.open=()=>false;
+  assert.equal(f.execute(f.prepare({action:'open_saved',name:'Study Notes'})).ok,false);
+  const status=f.prepare({action:'status_current'}); f.style.current.epoch+=1;
+  assert.equal(f.execute(status).ok,false);
+  f.deps.remove=()=>false;
+  assert.equal(f.execute(f.prepare({action:'remove_saved',name:'Study Notes'})).ok,false);
+});

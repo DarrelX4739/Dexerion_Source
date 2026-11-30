@@ -256,3 +256,22 @@ test('making a browser workspace cannot fall through to report or generic page g
   assert.equal(detectSiteIntent([{role:'user',text:'Add a workspace section to this website'}],{kind:'site'}).skill,'revise_artifact');
   assert.equal(detectReportIntent([{role:'user',text:'Prepare a study of how we use workspaces'}]).skill,'make_report');
 });
+
+test('semantic local navigation allows model-selected safe destination without template, but never contradicts an explicit destination or accepts URLs',()=>{
+  const opts={conversational:true},seen=[],deps={open:url=>{seen.push(url);return true;},bookmarks:{recent:()=>({rows:[]})},settings:{}};
+  const words='Where did the things I grabbed from the web go?';
+  assert.equal(tools.prepare('open_browser_library',words,{section:'downloads'},deps),null);
+  const p=tools.prepare('open_browser_library',words,{section:'downloads'},deps,opts);
+  assert.equal(p.title,'Open Downloads?');assert.equal(seen.length,0);
+  assert.equal(p.run().ok,true);assert.deepEqual(seen,['dexerion://downloads']);
+  for (const [s,a] of [
+    ['Open my downloads',{section:'history'}],['Open my history and downloads',{section:'history'}],
+    [words,{section:'https://example.test'}],[words,{section:'downloads',url:'https://example.test'}],
+    ['Clear all my browsing history',{section:'history'}],
+    [words,{section:'history',query:'missing-user-literal'}],
+  ]) assert.equal(tools.prepare('open_browser_library',s,a,deps,opts),null);
+  assert.equal(tools.prepare('manage_browser_settings','Take me to performance settings',{action:'open',section:'updates'},deps,opts),null);
+  assert.equal(tools.prepare('manage_browser_settings','make it mine',{action:'set_theme',theme:'dark'},deps,opts),null);
+  assert.ok(tools.prepare('manage_bookmarks','Which ones did I keep?',{action:'list'},deps,opts));
+  assert.equal(tools.prepare('manage_bookmarks','Which ones did I keep?',{action:'remove_saved',name:'example'},deps,opts),null);
+});

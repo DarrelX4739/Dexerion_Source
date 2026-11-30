@@ -88,7 +88,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tas
           if (proposal.clarification) clarification.set(owner,{account,chat,messageId,text,at,question:proposal.text});
           if (proposal.text) return {text:proposal.text};
         } else {
-          proposal=prepareBrowser(name,text,input,browser);
+          proposal=prepareBrowser(name,text,input,browser,{conversational:true});
           if (!proposal) return {text:'I couldn’t match that to one supported browser action. Nothing changed.'};
           if (proposal.text) return {text:proposal.text};
         }

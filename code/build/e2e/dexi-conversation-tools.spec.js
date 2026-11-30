@@ -11,7 +11,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     initial:'create  a new task scheduled 30 minute before 630 called get ready to go high priority',
     follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break and Drizzlo?',
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
-    theme:'The browser is too bright. Could we use dark mode?', library:'Take me to my downloads, would you?',
+    theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
     next:'Thanks, what can you help with now?',
   };
   const mock=await startAiMock({replyFor(body){

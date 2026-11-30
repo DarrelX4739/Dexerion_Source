@@ -21,14 +21,16 @@ function topic(text) {
   return opening.test(text) && Object.entries(pages).some(([section,page])=>page.cue.test(text) &&
     (section!=='reading_list' || !readingListMutation(text)));
 }
-function prepare(text,args) {
+function prepare(text,args,{conversational=false}={}) {
   if (!args || typeof args!=='object' || Array.isArray(args) ||
       Object.keys(args).some(key=>!['section','query'].includes(key)) ||
-      typeof args.section!=='string' || !Object.hasOwn(pages,args.section) || !pages[args.section].cue.test(text) || !opening.test(text)) return null;
+      typeof args.section!=='string' || !Object.hasOwn(pages,args.section)) return null;
   if (args.section==='reading_list' && readingListMutation(text)) return null;
   // Require exactly one relevant destination. "Show history and downloads"
   // is not permission to pick an arbitrary page.
-  if (Object.values(pages).filter(p=>p.cue.test(text)).length!==1) return null;
+  const named=Object.entries(pages).filter(([,page])=>page.cue.test(text));
+  if (named.length>1 || (named.length===1 && named[0][0]!==args.section) ||
+      (!conversational && (!named.length || !opening.test(text)))) return null;
   if (/\b(?:clear|delete|wipe|erase|remove|cancel|switch accounts?|sign (?:in|out)|open the file|resume a download)\b/i.test(text)) return null;
   const {host,title}=pages[args.section];
   let url='dexerion://'+host;

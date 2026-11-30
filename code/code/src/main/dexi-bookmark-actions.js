@@ -30,17 +30,21 @@ function parseBookmarkAction(text) {
 function isNamedOpen(action) { return typeof action==='string' && action.startsWith(OPEN); }
 function namedTarget(bookmarks,action) { return isNamedOpen(action) ? named(bookmarks,action.slice(OPEN.length)) : null; }
 
-function openSavedBookmark(bookmarks,snap,live,open,siteOff) {
+function openSavedResult(bookmarks,snap,live,open,siteOff) {
   if (snap?.status === 'ambiguous' || live?.status === 'ambiguous')
-    return 'More than one starred page matches. Ask using the exact bookmark title, or choose it in Bookmarks.';
+    return {ok:false,text:'More than one starred page matches. Ask using the exact bookmark title, or choose it in Bookmarks.'};
   if (snap?.status === 'missing' && live?.status === 'missing')
-    return 'I couldn’t find a starred page with that title or website.';
+    return {ok:false,text:'I couldn’t find a starred page with that title or website.'};
   if (snap?.status !== 'found' || live?.status !== 'found' || snap.url !== live.url || !stillMatches(bookmarks,snap))
-    return 'Your bookmarks changed. Please ask again. No page was opened.';
+    return {ok:false,text:'Your bookmarks changed. Please ask again. No page was opened.'};
   const url=webUrl(live.url);
-  if (!url || siteOff(url.href)) return 'That bookmark can’t be opened by Dexi. You can still choose it in Bookmarks.';
-  if (!open(url.href)) return 'Could not open the matching bookmark.';
-  return 'Opened the matching starred page.';
+  if (!url || siteOff(url.href)) return {ok:false,text:'That bookmark can’t be opened by Dexi. You can still choose it in Bookmarks.'};
+  if (!open(url.href)) return {ok:false,text:'Could not open the matching bookmark.'};
+  return {ok:true,text:'Opened the matching starred page.'};
+}
+
+function openSavedBookmark(bookmarks,snap,live,open,siteOff) {
+  return openSavedResult(bookmarks,snap,live,open,siteOff).text;
 }
 
 // Bookmark titles can originally come from a web page. Keep them on-device,
@@ -151,15 +155,15 @@ function executeBookmarkTool(plan,deps) {
   try {
     switch (command.action) {
       case 'list': return done(describeRecentBookmarks(deps.recent()));
-      case 'show_library': return done(deps.library() ? 'Opened your Bookmarks library.' : 'Could not open your Bookmarks library.');
+      case 'show_library': return deps.library() ? done('Opened your Bookmarks library.') : {ok:false,text:'Could not open your Bookmarks library.'};
       case 'open_saved': {
         const bookmarks=deps.read(), live=named(bookmarks,command.name);
-        return done(openSavedBookmark(bookmarks,plan.target,live,deps.open,deps.siteOff));
+        return openSavedResult(bookmarks,plan.target,live,deps.open,deps.siteOff);
       }
       case 'remove_saved': {
         const current=deps.read(), live=named(current,command.name);
         if (live.status!=='found'||live.url!==plan.target?.url||!stillMatches(current,plan.target)||
-            !deps.remove(plan.target)) return done('Your bookmarks changed. Nothing was removed.');
+            !deps.remove(plan.target)) return {ok:false,text:'Your bookmarks changed. Nothing was removed.'};
         return done('Removed the matching star from your Dexerion bookmarks.');
       }
       case 'status_current':
@@ -168,9 +172,10 @@ function executeBookmarkTool(plan,deps) {
         const url=webUrl(live?.url);
         if (!snap || !url || snap.tab!==live.tab || snap.wc!==live.wc || snap.url!==live.url ||
             snap.epoch!==live.epoch || deps.siteOff(url.href))
-          return done('The current page changed. Please ask again. No bookmark was changed.');
+          return {ok:false,text:'The current page changed. Please ask again. No bookmark was changed.'};
         if (command.action==='status_current') return done(deps.has(live.url) ? 'This page is already starred.' : 'This page is not starred.');
-        return done(deps.star(live) ? 'Starred this page in your bookmarks.' : 'This page is already starred in your bookmarks.');
+        if (deps.has(live.url)) return done('This page is already starred in your bookmarks.');
+        return deps.star(live) ? done('Starred this page in your bookmarks.') : {ok:false,text:'Could not save this bookmark.'};
       }
     }
   } catch { return {ok:false,text:'Dexi could not finish the bookmark action.'}; }
