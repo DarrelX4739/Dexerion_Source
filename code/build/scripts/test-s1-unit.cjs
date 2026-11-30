@@ -9,7 +9,7 @@ const env = { ...process.env, NODE_PATH: [path.join(build, 'node_modules'), proc
 const groups = [
   'account-profile-preservation.cjs early-session-restore.cjs site-permissions.cjs secret-storage.cjs credential-vault.js credential-fields.js credential-navigation.js sandbox-preload.cjs private-policy.js',
   'release-brand.cjs updater.cjs updater-settings-dom.cjs',
-  'ai-read-tabs.cjs ai-agent-tab-scope.cjs ai-active-page-binding.cjs dexi-native-intents.cjs dexi-native-tasks.cjs dexi-sidebar-tools.cjs dexi-sidebar-tool-adapters.cjs dexi-pomodoro.cjs pomo-render.cjs ai-pdf-attachment.cjs first-chat-draft.cjs',
+  'ai-read-tabs.cjs ai-agent-tab-scope.cjs ai-active-page-binding.cjs dexi-native-intents.cjs dexi-native-tasks.cjs dexi-sidebar-tools.cjs dexi-sidebar-tool-adapters.cjs dexi-stopwatch.cjs dexi-pomodoro.cjs pomo-render.cjs ai-pdf-attachment.cjs first-chat-draft.cjs',
   'draft-sleep.cjs adaptive-power.js memory-sweep-fastpath.cjs resource-startup.cjs snip-preview-retention.cjs text-size.cjs',
   'artifact-menu-focus.cjs newtab-tasks-live.cjs extension-compat.cjs lucide-shell.cjs zip-runtime.cjs',
   'browser-parity.js browser-parity-pages.js first-no-document.js appearance.js internal-page-theme.cjs onboarding.js preference-transactions.cjs',

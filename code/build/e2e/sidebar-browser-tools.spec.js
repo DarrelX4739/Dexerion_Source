@@ -29,6 +29,8 @@ const HISTORY = 'Could you find the alpha-audit page I visited earlier?';
 const OPEN_SETTINGS = 'Could you bring up the browser preferences?';
 const CHECK_THEME = 'Is Dexerion using a light or dark appearance right now?';
 const APPEARANCE = 'Could you give Dexerion a light appearance?';
+const STOPWATCH_PAUSE = 'Pause the stopwatch timer in this window.';
+const STOPWATCH_RESUME = 'Keep timing with the stopwatch from where I left off.';
 
 function tomorrow() {
   const date = new Date();
@@ -405,6 +407,59 @@ test('a structured make_report call still opens a report artifact', async () => 
     expect(await rpc('dex:ai-skill-log')).toEqual(expect.arrayContaining([
       expect.objectContaining({ skill: 'make_report', ok: true }),
     ]));
+  });
+});
+
+test('the native Stopwatch tool and the sidebar widget control the same clock', async () => {
+  await withSidebar(body => {
+    const latest = currentUserText(body);
+    if (latest.includes(STOPWATCH_PAUSE)) return toolReply('manage_stopwatch', { action: 'pause' });
+    if (latest.includes(STOPWATCH_RESUME)) return toolReply('manage_stopwatch', { action: 'start' });
+    return 'Standing by.';
+  }, async ({ win, rpc, offer, idle, card, thread }) => {
+    const focusBefore = await rpc('dex:pomo-state');
+    await expect.poll(() => win.evaluate(() => window.DexSidebarToolSettings?.apply({ stopwatch: 'popup' }))).toBe(true);
+    const icon = win.getByRole('button', { name: 'Open Stopwatch', exact: true });
+    const panel = win.getByRole('dialog', { name: 'Stopwatch', exact: true });
+    const display = panel.getByLabel('Elapsed time');
+    const open = async () => { await icon.click(); await expect(panel).toBeVisible(); };
+    const close = async () => {
+      await panel.getByRole('button', { name: 'Close sidebar tool' }).click();
+      await expect(panel).toBeHidden();
+    };
+
+    await open();
+    await panel.getByRole('button', { name: 'Start', exact: true }).click();
+    await expect(display).not.toHaveText('00:00:00');
+    await close();
+    await offer(STOPWATCH_PAUSE, 'manage_stopwatch');
+    await expect(card).toContainText('Pause the Stopwatch?');
+    await win.click('#ai-ask-no');
+    await idle();
+    await open();
+    await expect(panel.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+    await close();
+
+    await offer(STOPWATCH_PAUSE, 'manage_stopwatch');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText('The Stopwatch is stopped at');
+    await open();
+    await expect(panel.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+    await expect(display).not.toHaveText('00:00:00');
+    const paused = await display.textContent();
+    await close();
+
+    await offer(STOPWATCH_RESUME, 'manage_stopwatch');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText('The Stopwatch is running at');
+    await open();
+    await expect(panel.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+    await expect(display).not.toHaveText(paused);
+    await panel.getByRole('button', { name: 'Reset', exact: true }).click();
+    await expect(display).toHaveText('00:00:00');
+    expect(await rpc('dex:pomo-state')).toEqual(focusBefore);
   });
 });
 

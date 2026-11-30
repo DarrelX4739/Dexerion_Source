@@ -65,6 +65,35 @@
   }
   const numberText = n => Number.isFinite(n) ? String(Number(n.toPrecision(12))) : '—';
 
+  function stopwatchTime(elapsedMs) {
+    const seconds = Math.floor(elapsedMs / 1000);
+    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(value => String(value).padStart(2, '0')).join(':');
+  }
+
+  function createStopwatch(now) {
+    let startedAt = null, elapsedMs = 0;
+    const state = () => ({
+      running: startedAt !== null,
+      elapsedMs: Math.floor(elapsedMs + (startedAt === null ? 0 : now() - startedAt)),
+    });
+    function run(action) {
+      switch (action) {
+        case 'status': break;
+        case 'start':
+          if (startedAt === null) startedAt = now();
+          break;
+        case 'pause':
+          if (startedAt !== null) { elapsedMs += now() - startedAt; startedAt = null; }
+          break;
+        case 'reset': startedAt = null; elapsedMs = 0; break;
+        default: return null;
+      }
+      return state();
+    }
+    return Object.freeze({ state, run });
+  }
+
   function mount(doc, win, rail, legacyHooks = {}) {
     const find = id => doc.getElementById(id);
     const tabstrip = find('tabstrip');
@@ -72,6 +101,15 @@
     const popup = find('sidebar-tool-popup'), popupBody = find('sidebar-tool-popup-body');
     const stash = find('sidebar-tool-stash'), closeButton = find('sidebar-tool-close');
     const records = new Map();
+    // This is the only stopwatch for the shell. Ticks paint it but do not
+    // advance its clock, so hiding the panel does not stop elapsed time.
+    const stopwatch = createStopwatch(() => win.performance.now());
+    let repaintStopwatch;
+    function runStopwatch(action) {
+      const state = stopwatch.run(action);
+      if (state && action !== 'status') repaintStopwatch?.(state);
+      return state;
+    }
     let prefs, active = null, expanded = rail.isExpanded();
     const miniTasks = find('tm-open'), miniClock = find('rm-open');
     const inlineNative = id => (id === 'timer' || id === 'tasks') && prefs[id] === 'inline';
@@ -149,27 +187,23 @@
       body.addEventListener('change', update); changeKind();
     }
     function stopwatchBody(body) {
-      let started = null, elapsed = 0, ticker = null, visible = false;
+      let ticker = null, visible = false;
       const display = output(body, 'Elapsed time');
-      const view = () => {
-        const total = Math.floor((elapsed + (started == null ? 0 : win.performance.now() - started)) / 1000);
-        display.textContent = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
-          .map(n => String(n).padStart(2, '0')).join(':');
-      };
-      function update() {
-        if (ticker != null) { win.clearInterval(ticker); ticker = null; }
-        view();
-        if (visible && started != null && !doc.hidden) ticker = win.setInterval(view, 250);
-      }
+      const view = (state = stopwatch.state()) => { display.textContent = stopwatchTime(state.elapsedMs); };
       const actions = make('div'); actions.className = 'sidebar-tool-actions'; body.append(actions);
-      const toggle = button(actions, 'Start', () => {
-        if (started == null) started = win.performance.now();
-        else { elapsed += win.performance.now() - started; started = null; }
-        toggle.textContent = started == null ? 'Start' : 'Pause'; update();
-      });
-      button(actions, 'Reset', () => { started = null; elapsed = 0; toggle.textContent = 'Start'; update(); });
-      view();
-      return show => { visible = show; update(); };
+      const toggle = button(actions, 'Start', () => runStopwatch(stopwatch.state().running ? 'pause' : 'start'));
+      button(actions, 'Reset', () => runStopwatch('reset'));
+      repaintStopwatch = (state = stopwatch.state()) => {
+        if (ticker !== null) { win.clearInterval(ticker); ticker = null; }
+        toggle.textContent = state.running ? 'Pause' : 'Start';
+        view(state);
+        if (visible && state.running && !doc.hidden) ticker = win.setInterval(view, 250);
+      };
+      repaintStopwatch();
+      return show => {
+        visible = show;
+        repaintStopwatch();
+      };
     }
     function worldClockBody(body) {
       const zone = selection(body, 'Time zone', Object.entries(worldClockCities));
@@ -385,10 +419,11 @@
       read: () => ({ ...prefs }),
       readEffective: () => Object.fromEntries(catalog.map(({ id }) => [id, prefs[id] || 'off'])),
       apply: save,
+      runStopwatch,
     });
   }
 
-  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, numberText, diceSides, randomOutcome, worldClockCities, worldClockFormatter, mount };
+  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, numberText, diceSides, randomOutcome, worldClockCities, worldClockFormatter, createStopwatch, stopwatchTime, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DexSidebarTools = api;
 })(globalThis);

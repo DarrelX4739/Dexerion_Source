@@ -207,6 +207,13 @@ const SKILLS = [
 
   // ----- Tier 2: mutations, acting, spending --------------------------------
   {
+    id: 'manage_stopwatch', name: 'Use Dexerion Stopwatch', tier: 2, availability: 'ready', executor: 'stopwatch',
+    description: 'Check, start or resume, pause, or reset the built-in Stopwatch for elapsed time in the current window. Use pause to stop counting without clearing the time; use reset only when explicitly asked to clear it. This is not the Pomodoro Focus Timer. Requires one in-sidebar approval.',
+    params: {
+      action: { type: 'string', enum: require('./dexi-stopwatch-tool').actions, required: true },
+    },
+  },
+  {
     id: 'manage_browser_settings', name: 'Use Dexerion Settings', tier: 2, availability: 'ready', executor: 'settings',
     description: 'Open the browser Settings tab, check the current browser theme, or set Light or Dark mode, after one approval. Never use this for site preferences, security, permissions, credentials, or another profile.',
     params: {

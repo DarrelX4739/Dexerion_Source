@@ -9180,6 +9180,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           const approved = localProposal;
           localProposal = null;
           if (!sidebarToolLive() || approved?.skill !== entry.skill) return { ok: false, error: 'The browser action was not run.' };
+          if (approved.skill === 'manage_stopwatch') {
+            return require('./dexi-stopwatch-tool').run(e, st, approved.command, { isShell: isTabReadShell, live: sidebarToolLive });
+          }
           return runLocalSidebarTool(st, A, entry.skill, approved.command);
         },
         // A raw tool call can carry a complete artifact payload; validate it

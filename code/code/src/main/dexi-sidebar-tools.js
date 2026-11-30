@@ -2,6 +2,7 @@
 
 const { validateTaskSkill } = require('./dexi-native-intents');
 const { validatePomodoroSkill, describePomodoroSkill } = require('./dexi-pomodoro-skill');
+const stopwatchTool = require('./dexi-stopwatch-tool');
 
 const { calculate, convert, numberText, textCounts, diceSides, randomOutcome, worldClockCities, worldClockFormatter } = require('../renderer/sidebar-tools');
 const worldClockZones = Object.freeze(Object.keys(worldClockCities));
@@ -17,7 +18,7 @@ const browserPages = Object.freeze({
   privacy: 'Privacy',
 });
 const browserPageIds = Object.freeze(Object.keys(browserPages));
-const LOCAL_TOOLS = new Set(['count_browser_text', 'manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings', 'open_browser_page', ...UTILITY_TOOLS]);
+const LOCAL_TOOLS = new Set(['count_browser_text', 'manage_tasks', 'control_pomodoro', 'manage_stopwatch', 'read_history', 'manage_browser_settings', 'open_browser_page', ...UTILITY_TOOLS]);
 const arithmetic = { add: ['+', '+'], subtract: ['-', '−'], multiply: ['*', '×'], divide: ['/', '÷'] };
 const MAX_REQUEST_AGE = 120_000;
 const isLocalTool = name => LOCAL_TOOLS.has(name);
@@ -56,6 +57,7 @@ function literalForTextCount(message) {
 }
 
 function describe(name, args, currentText) {
+  if (name === 'manage_stopwatch') return stopwatchTool.describe(args);
   if (name === 'count_browser_text') {
     if (!exactKeys(args, [])) return null;
     const text = literalForTextCount(currentText);
