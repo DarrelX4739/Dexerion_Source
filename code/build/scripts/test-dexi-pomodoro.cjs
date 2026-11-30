@@ -217,3 +217,55 @@ test('explicit rail edits are honoured without writing other transient values in
   const settings=timer.reset();
   assert.deepEqual([settings.workMin,settings.breakMin,settings.sound,settings.blocklist],[45,7,'rain',['baseline.test','new.test']]);
 });
+
+test('Focus sends one update per visible second and transitions at the deadline', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 50_000 });
+  const notices = [];
+  const updates = [];
+  const timer = createPomodoro({
+    profile: { data: { settings: { pomoBreakMin: 7, pomoBlocklist: ['example.test'] } } },
+    notify: (title) => notices.push(title),
+    onChange: (kind, state) => updates.push([kind, state.remainMs]),
+  });
+
+  timer.start('work', { workMs: 2500 });
+  assert.deepEqual(updates, [['event', 3000]]);
+  t.mock.timers.tick(499);
+  assert.deepEqual(updates, [['event', 3000]]);
+  t.mock.timers.tick(1);
+  t.mock.timers.tick(999);
+  assert.deepEqual(updates, [['event', 3000], ['tick', 2000]]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(updates, [['event', 3000], ['tick', 2000], ['tick', 1000]]);
+  assert.equal(timer.blocks('https://example.test/'), true);
+  t.mock.timers.tick(1000);
+  assert.equal(timer.state().phase, 'break');
+  assert.equal(timer.state().remainMs, 7 * 60_000);
+  assert.equal(timer.blocks('https://example.test/'), false);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(notices, ['Work done']);
+  assert.deepEqual(updates.at(-1), ['event', 7 * 60_000]);
+});
+
+test('Focus cancels old ticks on pause and skips missed ticks after a late wake', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 500 });
+  const notices = [];
+  const updates = [];
+  const timer = createPomodoro({
+    profile: { data: { settings: {} } },
+    notify: (title) => notices.push(title),
+    onChange: (kind, state) => updates.push([kind, state.remainMs]),
+  });
+  timer.start('work', { workMs: 4500 });
+  t.mock.timers.tick(150);
+  timer.pause();
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(updates, [['event', 5000], ['event', 5000]]);
+  assert.deepEqual(notices, []);
+  timer.toggle();
+  t.mock.timers.setTime(Date.now() + 90_000);
+  t.mock.timers.tick(1);
+  assert.deepEqual(notices, ['Work done']);
+  assert.equal(updates.some(([kind]) => kind === 'tick'), false);
+  assert.equal(timer.state().running, false);
+});

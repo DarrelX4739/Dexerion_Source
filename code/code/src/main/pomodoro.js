@@ -1,5 +1,5 @@
 // Focus Timer (Pomodoro) engine — no Electron except the injected notify().
-// Work/break state machine with a 500ms tick, persisted settings, and a
+// Work/break state machine with display-aligned ticks, persisted settings, and a
 // per-tab-session blocklist enforced by the browser's request guard while a
 // work phase is active (running or paused — pausing the clock doesn't pause
 // the commitment).
@@ -72,18 +72,37 @@ function createPomodoro({ profile, notify, onChange }) {
     };
   }
 
-  function stopTick() { if (state.timer) { clearInterval(state.timer); state.timer = null; } }
+  function stopTick() {
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+  }
+
+  function armTick() {
+    // Public state is rounded up to seconds. Wake at the next visible change,
+    // not twice per second. Align to the absolute deadline rather than the
+    // previous callback so a busy host or system suspend cannot add drift.
+    const remaining = state.endsAt - Date.now();
+    const nextChange = remaining > 0 ? (remaining % MIN_MS || MIN_MS) : 1;
+    state.timer = setTimeout(tick, nextChange);
+    state.timer.unref?.();
+  }
+
   function startTick() {
     stopTick();
-    state.timer = setInterval(tick, 500);
-    if (state.timer.unref) state.timer.unref();
+    armTick();
   }
 
   function tick() {
+    state.timer = null;
     if (!state.running) return;
     state.remainMs = state.endsAt - Date.now();
-    if (state.remainMs > 0) { emit('tick'); return; }
-    stopTick();
+    if (state.remainMs > 0) {
+      armTick();
+      emit('tick');
+      return;
+    }
     state.running = false;
     if (state.phase === 'work') {
       state.phase = 'break';
