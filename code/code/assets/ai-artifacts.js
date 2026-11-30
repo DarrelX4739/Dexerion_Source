@@ -3199,7 +3199,9 @@
     let undoEditBtn = null;
     if (canEditReport) {
       undoEditBtn = menuItem('Undo edit', 'Restore the report text from before the last edit', () => undoLastEdit());
-      undoEditBtn.hidden = true;
+      // A reopened card already has its saved history. It need not be
+      // edited again for its first undo affordance to become available.
+      undoEditBtn.hidden = !arr(artifact.history).length;
     }
     // A multi-file site also exports its real project, not just the preview.
     if (artifact.kind === 'site' && arr(artifact.files).length) {
