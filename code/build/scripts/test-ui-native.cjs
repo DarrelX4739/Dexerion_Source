@@ -813,7 +813,10 @@ async function targeted(){
  await until(preview,'.dxa-menu:not([hidden]) [title="Look controls, versions and revisions"]');
  await click(preview,'.dxa-menu [title="Look controls, versions and revisions"]');
  await until(preview,'#ai-report-sheet:not([hidden]) .ai-paper-dot');
- await waitFor(()=>js(preview,`getComputedStyle(document.querySelector('#ai-report-sheet')).opacity==='1'`),'report sheet should finish opening');
+ await waitFor(()=>js(preview,`(() => {
+  const sheet=document.querySelector('#ai-report-sheet');
+  return sheet.getAnimations().every(a=>a.playState==='finished'||a.playState==='idle');
+ })()`),'report sheet should finish opening');
  await capture(preview,'report-sidebar');
  if(!isBaseline){
   const reportHeadingContrast=()=>js(preview,`(() => {
