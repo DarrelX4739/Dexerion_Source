@@ -495,16 +495,22 @@ async function areaSettings(ctx) {
 
 async function areaTasks(ctx) {
   const { win, round } = ctx;
-  // The vertical rail stows its panels on mouse-out, which makes a sequence of
-  // Playwright clicks race the rail's own timers. Pin the rail mode for the
-  // duration of this area, then drive the real controls.
-  await win.evaluate(() => {
-    document.querySelector('#tabstrip').classList.add('show-tasks');
-    document.querySelector('#tk-add-toggle').click();
-  });
+  // Pin the real rail rather than adding a stale CSS class: current Sidebar
+  // Tools controls own both panel eligibility and visibility independently.
+  const pin = win.locator('#rail-pin');
+  await expect(pin).toBeVisible();
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await expect(win.locator('#tabstrip')).toHaveClass(/rail-open/);
+  await expect(win.locator('#rail-tasks')).toBeVisible();
+  await win.getByRole('button', { name: 'Add task', exact: true }).click();
   await expect(win.locator('#tasks-full')).toBeVisible({ timeout: 10000 });
   const title = 'Intensive task R' + String(round).padStart(2, '0');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = await win.evaluate(() => {
+    const now = new Date();
+    return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'),
+      String(now.getDate()).padStart(2, '0')].join('-');
+  });
   await win.fill('#tk-title', title);
   await win.fill('#tk-date', today);
   await win.click('#tk-add');
@@ -541,10 +547,11 @@ async function areaTasks(ctx) {
 
 async function areaFocus(ctx) {
   const { win } = ctx;
-  // The compact timer starts directly; the live reading opens the same full controls.
-  await win.locator('#rm-start').click();
-  await win.locator('#rm-open').click();
-  await expect(win.locator('#rt-toggle')).toBeVisible({ timeout: 10000 });
+  // The previous area pins the rail open. Exercise the visible full Focus
+  // control now, not the compact-only buttons that are hidden in this mode.
+  const toggle = win.locator('#rt-toggle');
+  await expect(toggle).toBeVisible({ timeout: 10000 });
+  await toggle.click();
   await expect.poll(async () => win.evaluate(async () => {
     const state = await window.dexerion.invoke('dex:get-state');
     return Boolean(state.pomodoro && state.pomodoro.running);
@@ -979,25 +986,27 @@ async function areaFullscreen(ctx) {
 
 async function areaAccessibility(ctx) {
   const { win } = ctx;
-  const before = await win.evaluate(() => ({
-    lang: document.documentElement.lang,
-    overflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2,
-    rings: document.querySelectorAll('.dx-focus-ring').length,
-    labelled: Array.from(document.querySelectorAll('#toolbar button')).filter((b) =>
-      b.getAttribute('aria-label') || b.title || (b.textContent || '').trim()).length,
-    toolbarButtons: document.querySelectorAll('#toolbar button').length,
-    logRole: document.querySelector('#ai-messages').getAttribute('role'),
-    separatorRole: document.querySelector('#ai-resize').getAttribute('role'),
-    statusRole: document.querySelector('#lock').getAttribute('role'),
-    buttonTargets: Array.from(document.querySelectorAll('#toolbar button')).filter((b) => {
-      const r = b.getBoundingClientRect(); return r.width >= 24 && r.height >= 24;
-    }).length,
-    contrast: (() => {
-      const el = document.querySelector('#menu-btn');
-      const s = getComputedStyle(el);
-      return s.color !== s.backgroundColor;
-    })(),
-  }));
+  const before = await win.evaluate(() => {
+    // Hidden contextual controls are not pointer targets. Check every actual
+    // toolbar target (including dynamically populated buttons) individually.
+    const buttons = [...document.querySelectorAll('#toolbar button')].filter(button =>
+      button.getClientRects().length && getComputedStyle(button).visibility === 'visible');
+    const menu = getComputedStyle(document.querySelector('#menu-btn'));
+    return {
+      lang: document.documentElement.lang,
+      overflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2,
+      rings: document.querySelectorAll('.dx-focus-ring').length,
+      labelled: buttons.filter(b => b.getAttribute('aria-label') || b.title || (b.textContent || '').trim()).length,
+      toolbarButtons: buttons.length,
+      logRole: document.querySelector('#ai-messages').getAttribute('role'),
+      separatorRole: document.querySelector('#ai-resize').getAttribute('role'),
+      statusRole: document.querySelector('#lock').getAttribute('role'),
+      buttonTargets: buttons.filter(b => {
+        const r = b.getBoundingClientRect(); return r.width >= 24 && r.height >= 24;
+      }).length,
+      contrast: menu.color !== menu.backgroundColor,
+    };
+  });
   await win.keyboard.press('Control+Shift+A');
   await expect(win.locator('#ai-sidebar')).toBeHidden({ timeout: 10000 });
   const hidden = await win.evaluate(() => document.querySelector('#ai-sidebar').hidden);
