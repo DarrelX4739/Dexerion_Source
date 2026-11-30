@@ -9,8 +9,20 @@ const { launchDexerion } = require('./app');
 
 const ADD = 'Could you pencil in alpha inbox review for tomorrow at 7 am, high priority?';
 const DENY = 'Could you pencil in alpha declined item for tomorrow, high priority?';
+const LIST_TASKS = 'What is still on my to-do list?';
+const COMPLETE_TASK = 'Mark alpha inbox review as done, please.';
+const REOPEN_TASK = 'Put alpha inbox review back on my list.';
 const TIMER = 'Could you give me 40 minutes of concentrated work and a 10-minute breather, with YouTube and Facebook blocked?';
 const AUDIO = 'Set the Focus Timer sound to rain at 25 percent.';
+const TIMER_CONTROLS = [
+  ['Hold the countdown for a minute.', 'pause'],
+  ['How much time is left in focus?', 'status'],
+  ['Unpause that countdown now.', 'resume'],
+  ['Move straight to my break.', 'skip'],
+  ['Clear the current work and break session.', 'reset'],
+  ['Add news.example to my saved distraction list.', 'block'],
+  ['Remove news.example from my saved distraction list.', 'unblock'],
+];
 const REPORT = 'Please write a report about the alpha release checklist.';
 const REPORT_TITLE = 'Alpha release checklist';
 const HISTORY = 'Could you find the alpha-audit page I visited earlier?';
@@ -93,8 +105,11 @@ test('sidebar chat proposes native task changes through a streaming model tool',
     const latest = currentUserText(body);
     if (latest.includes(ADD)) return toolReply('manage_tasks', { action: 'add', title: 'alpha inbox review', date: due, time: '07:00', priority: 'high' });
     if (latest.includes(DENY)) return toolReply('manage_tasks', { action: 'add', title: 'alpha declined item', date: due, priority: 'high' });
+    if (latest.includes(LIST_TASKS)) return toolReply('manage_tasks', { action: 'list' });
+    if (latest.includes(COMPLETE_TASK)) return toolReply('manage_tasks', { action: 'complete', title: 'alpha inbox review' });
+    if (latest.includes(REOPEN_TASK)) return toolReply('manage_tasks', { action: 'reopen', title: 'alpha inbox review' });
     return 'Standing by.';
-  }, async ({ win, rpc, offer, idle, card, thread }) => {
+  }, async ({ win, rpc, offer, idle, card, thread, mock }) => {
     expect(await rpc('dex:tasks-list')).toEqual([]);
     await offer(ADD, 'manage_tasks');
     await expect(card).toContainText('alpha inbox review');
@@ -116,6 +131,24 @@ test('sidebar chat proposes native task changes through a streaming model tool',
     await win.click('#ai-ask-no');
     await idle();
     expect(await rpc('dex:tasks-list')).toEqual(saved);
+
+    for (const [phrase, receipt, done] of [
+      [LIST_TASKS, /Your open tasks:.*alpha inbox review/s, false],
+      [COMPLETE_TASK, /Completed alpha inbox review/i, true],
+      [REOPEN_TASK, /Reopened alpha inbox review/i, false],
+    ]) {
+      await offer(phrase, 'manage_tasks');
+      await expect(card).toContainText(/only tasks in this account/i);
+      await win.click('#ai-ask-yes');
+      await idle();
+      await expect(thread).toContainText(receipt);
+      const rows = await rpc('dex:tasks-list');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        id: saved[0].id, title: saved[0].title, dueMs: saved[0].dueMs, priority: saved[0].priority, done,
+      });
+    }
+    expect(JSON.stringify(mock.requests)).not.toContain('Your open tasks:');
   });
 });
 
@@ -124,6 +157,10 @@ test('sidebar chat uses the native focus clock, blocking, and audio controls', a
     const latest = currentUserText(body);
     if (latest.includes(TIMER)) return toolReply('control_pomodoro', { action: 'start', phase: 'work', workMin: 40, breakMin: 10, sites: 'youtube.com,facebook.com' });
     if (latest.includes(AUDIO)) return toolReply('control_pomodoro', { action: 'configure', sound: 'rain', volume: 25 });
+    const control = TIMER_CONTROLS.find(([phrase]) => latest.includes(phrase));
+    if (control) return toolReply('control_pomodoro', {
+      action: control[1], ...(['block', 'unblock'].includes(control[1]) ? { sites: 'news.example' } : {}),
+    });
     return 'Standing by.';
   }, async ({ win, rpc, offer, idle, card, thread }) => {
     const before = await rpc('dex:pomo-state');
@@ -141,8 +178,21 @@ test('sidebar chat uses the native focus clock, blocking, and audio controls', a
     const remaining = started.remainMs;
     expect(remaining).toBeGreaterThan(39 * 60000);
     await expect.poll(async () => (await rpc('dex:pomo-state')).remainMs, { timeout: 6000 }).toBeLessThan(remaining);
-    await rpc('dex:pomo-reset');
-    expect(await rpc('dex:pomo-state')).toEqual(before);
+    const act = async (i) => {
+      await offer(TIMER_CONTROLS[i][0], 'control_pomodoro');
+      await win.click('#ai-ask-yes');
+      await idle();
+      return rpc('dex:pomo-state');
+    };
+    const paused = await act(0);
+    expect(paused).toMatchObject({ phase: 'work', running: false });
+    expect(await act(1)).toEqual(paused);
+    await expect(thread).toContainText(/work phase is paused.*Work-phase blocklist:.*youtube\.com/s);
+    expect(await act(2)).toMatchObject({ phase: 'work', running: true });
+    expect(await act(3)).toMatchObject({ phase: 'break', running: false, remainMs: 600000, blocking: false });
+    expect(await act(4)).toEqual(before);
+    expect((await act(5)).blocklist).toContain('news.example');
+    expect(await act(6)).toEqual(before);
 
     await offer(AUDIO, 'control_pomodoro');
     await expect(card).toContainText(/rain, volume 25%/i);

@@ -82,7 +82,10 @@
     <button id="tm-open" title="Tasks" aria-label="Open Tasks" aria-haspopup="dialog" aria-controls="sidebar-tool-popup" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 5 1 1 2-2M3.5 11l1 1 2-2M3.5 17l1 1 2-2"/></svg><span id="tm-count" hidden aria-hidden="true"></span></button>
   </div>
   <div id="tasks-body">
-    <div class="tk-head"><span class="tk-title">Tasks</span><span id="tk-count"></span><button id="tk-add-toggle" title="Add task" aria-label="Add task">＋</button><button id="tk-expand" title="Show all tasks" aria-label="Show all tasks">⋯</button></div>
+    <div class="tk-head"><span class="tk-title">Tasks</span><span id="tk-count"></span>
+      <button id="tk-add-toggle" type="button" title="Add task" aria-label="Add task"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 5v10M5 10h10"/></svg></button>
+      <button id="tk-expand" type="button" title="Show all tasks" aria-label="Show all tasks"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><circle cx="5" cy="10" r="1.2"/><circle cx="10" cy="10" r="1.2"/><circle cx="15" cy="10" r="1.2"/></svg></button>
+    </div>
     <div class="tk-err" id="tk-err" role="alert" hidden></div>
     <div id="tk-peek"></div>
     <div id="tasks-full" hidden>

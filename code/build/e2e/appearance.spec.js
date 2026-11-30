@@ -27,6 +27,12 @@ test('Settings changes the actual rail and address palette and preserves custom 
   async function checkChrome(theme, layout) {
     await run.win.evaluate(mode => window.DexSidebarRailSettings.apply({railMode:mode}), layout);
     await expect(run.win.locator('#tabstrip')).toHaveClass(new RegExp(layout === 'expanded' ? 'rail-open' : 'rail-collapsed'));
+    if (layout === 'expanded') {
+      const addTask = run.win.getByRole('button', { name: 'Add task', exact: true });
+      const allTasks = run.win.getByRole('button', { name: 'Show all tasks', exact: true });
+      await expect(addTask.locator('svg[aria-hidden=true]')).toBeVisible();
+      await expect(allTasks.locator('svg[aria-hidden=true]')).toBeVisible();
+    }
     await expect.poll(() => run.win.evaluate(light => {
       // Chromium may report color(srgb ...) for a mixed color. Let its
       // canvas resolve CSS colors to sRGB, then test luminance and contrast.
