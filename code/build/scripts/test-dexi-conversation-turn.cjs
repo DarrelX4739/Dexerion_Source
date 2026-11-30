@@ -159,3 +159,47 @@ test('actual chat IPC offers all native schemas alongside creation tools, with n
   assert.equal(show.length,1);assert.equal(learned,0);assert.equal(requests.length,3);
   assert.ok(requests.every(row=>!JSON.stringify(row).includes(secret)));
 });
+
+test('provider can propose several independent tasks; dates, times, priorities and titles are grounded per item and saved atomically',async()=>{
+  const f=fixture(),written=[];
+  const prompt='My list needs pack the reeds tomorrow at 7pm high priority; plus charge the lamp today at 12:30 low priority.';
+  const calls=[{name:'manage_tasks',input:{action:'add',title:'charge the lamp',date:'2032-05-01',time:'12:30',priority:'low'}},
+    {name:'manage_tasks',input:{action:'add',title:'pack the reeds',date:'2032-05-02',time:'19:00',priority:'high'}}];
+  const proposal=async(ts,groups)=>f.make(f.user(ts),{tasks:(action,params)=>{
+    assert.equal(action,'add-many');written.push(params.items);
+    return params.items.map((item,i)=>({id:String(i),...item}));
+  }}).localTool({toolCalls:groups,text:'The model incorrectly claimed success.'});
+  f.allow(false);
+  assert.equal((await proposal(prompt,calls)).text,'No tasks were added.');
+  assert.equal(written.length,0);
+  f.allow(true);
+  const r=await proposal(prompt,calls);
+  assert.match(r.text,/Added 2 tasks to Dexerion/);
+  assert.equal(f.cards.length,2);assert.equal(f.cards.at(-1).title,'Add these 2 tasks?');
+  assert.deepEqual(written[0].map(x=>[x.title,x.date,x.time,x.priority]),
+    [['pack the reeds','2032-05-02','19:00','high'],['charge the lamp','2032-05-01','12:30','low']]);
+  for (const rewrite of [
+    {...calls[0].input,title:'lamp'+' stand'},
+    {...calls[0].input,time:'19:00'},
+    {...calls[0].input,date:'2032-05-02'},
+    {...calls[0].input,priority:'high'},
+    {...calls[0].input,action:'delete'},
+  ]) {
+    assert.match((await proposal(prompt,[{name:'manage_tasks',input:rewrite},calls[1]])).text,/Nothing changed/);
+  }
+  assert.match((await proposal(prompt,[calls[0],{name:'manage_browsing_history',input:{action:'clear_all'}}])).text,/Nothing changed/);
+  assert.equal(written.length,1);assert.equal(f.cards.length,2);
+  f.before(()=>f.setLive(false));
+  const cancel=await proposal(prompt,calls);
+  assert.equal(cancel.cancelled,true);assert.equal(written.length,1);
+});
+test('a shared deadline is never taken from an unrelated task; both or each must actually be typed',()=>{
+  const {itemsFromCalls}=require('../../code/src/main/dexi-task-proposals');
+  const calls=['pack the reeds','charge a lamp'].map(title=>({name:'manage_tasks',input:{action:'add',title,date:'2032-05-02'}}));
+  assert.equal(itemsFromCalls(calls,'pack the reeds tomorrow, plus charge a lamp.',at),null);
+  assert.deepEqual(itemsFromCalls(calls,'pack the reeds and charge a lamp, both due tomorrow.',at).map(x=>x.title),
+    calls.map(c=>c.input.title));
+  assert.equal(itemsFromCalls(calls,'pack the reeds and charge a lamp, both due tomorrow at 7pm.',at),null);
+  assert.equal(itemsFromCalls([calls[0],calls[0]],'pack the reeds twice, both due tomorrow.',at),null);
+  assert.equal(itemsFromCalls(calls,'If she goes, pack the reeds and charge a lamp both due tomorrow.',at),null);
+});

@@ -9,11 +9,12 @@ const {relativeDue} = require('./dexi-relative-due');
 const {runNativeIntent} = require('./dexi-native-intents');
 const {executePomodoroSkill} = require('./dexi-pomodoro-skill');
 const {skillOf} = require('./ai-skills');
-const {isPlainTyped} = require('./dexi-task-batch');
+const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
+const {itemsFromCalls} = require('./dexi-task-proposals');
 const {explicitArtifact} = require('./dexi-route-intents');
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
-const blocked=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|just an example|how (?:do|can|would) i)\b)/i;
+const blocked=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
 const attempts=new WeakMap(), clarification=new WeakMap();
 
 function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tasks,timer,basic,confirm,emit,now=Date.now}) {
@@ -40,14 +41,14 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tas
   const stillFresh=()=>{const current=fresh();return message && current?.id===message.id && current?.text===message.text;};
   return {
     offer:()=>Boolean(first && stillFresh()),
-    suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available on this direct turn alongside the ordinary report and website tools. Interpret the user’s own language and propose a function when appropriate, not instructions for the user to type. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Do not guess an ambiguous time.'+
+    suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available on this direct turn alongside the ordinary report and website tools. Interpret the user’s own language and propose a function when appropriate, not instructions for the user to type. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Do not guess an ambiguous time. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
       (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.' : '') : '',
     localTool:async reply=>{
       const initial=first;first=false;
       const calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
       const local=calls.filter(c=>native.isNativeTool(skillOf(c?.name)?.id));
       if (!local.length) return null;
-      if (!initial || !stillFresh() || local.length!==1 || calls.length!==1 || local[0].parseError) return {text:denied};
+      if (!initial || !stillFresh() || local.length!==calls.length || local.some(c=>c.parseError)) return {text:denied};
       const name=skillOf(local[0].name).id, input=local[0].input;
       if (!input || typeof input!=='object' || Array.isArray(input) || prior && name!=='manage_tasks') return {text:denied};
       let seen=attempts.get(owner);
@@ -59,6 +60,17 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tas
       const at=prior?.at ?? message.createdAt;
       let ran=false;
       try {
+        if (local.length>1) {
+          const items=!prior && itemsFromCalls(local.map(c=>({...c,name:skillOf(c.name).id})),text,at);
+          if (!items) return {text:'I couldn’t verify each requested action. Nothing changed. Please give each task its own title and due date, or ask for one browser action at a time.'};
+          const result=await executeBatch({batch:{items},live:stillFresh,confirm:(title,detail)=>confirm('manage_tasks',{title,detail}),
+            tasks:(action,args)=>{
+              emit('manage_tasks','skill-run');ran=true;
+              return tasks(action,args);
+            }});
+          if (ran) emit('manage_tasks','skill-result',true);
+          return result;
+        }
         let proposal;
         if (name==='manage_tasks' || name==='control_pomodoro') {
           const rel=name==='manage_tasks' && input.action==='add' && relativeDue(text,at);

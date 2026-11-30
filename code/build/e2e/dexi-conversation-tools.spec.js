@@ -101,3 +101,36 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     }
   }
 });
+
+test('two task function calls from normal chat are shown together and saved once in the native Tasks list',async()=>{
+  const typed='There are two things for my list: polish the trumpet tomorrow at 7pm high priority; also check the bus timetable today at noon low priority.';
+  const day=add=>{const d=new Date();d.setDate(d.getDate()+add);return [d.getFullYear(),d.getMonth()+1,d.getDate()].map((x,i)=>String(x).padStart(i?2:4,'0')).join('-');};
+  const calls=[{name:'manage_tasks',args:{action:'add',title:'polish the trumpet',date:day(1),time:'19:00',priority:'high'}},
+    {name:'manage_tasks',args:{action:'add',title:'check the bus timetable',date:day(0),time:'12:00',priority:'low'}}];
+  const mock=await startAiMock({replyFor(body){
+    return body.messages?.findLast(m=>m.role==='user')?.content===typed && body.tools?.some(t=>t.function.name==='make_site')
+      ? {toolCalls:calls} : 'No tasks requested.';
+  }});
+  let fx;
+  try {
+    fx=await launchDexerion({aiBase:mock.url,chromiumSandbox:true});
+    const win=fx.win,rpc=(key,...args)=>win.evaluate(([k,a])=>window.dexerion.invoke(k,...a),[key,args]);
+    await rpc('dex:ai-key-set','nvapi-e2e-conversation-tools');await rpc('dex:ai-open');
+    const card=win.locator('#ai-ask'),input=win.locator('#ai-input'),send=win.locator('#ai-send');
+    async function ask(){await input.fill(typed);await expect(send).toBeEnabled();await input.press('Enter');await expect(card).toContainText('Add these 2 tasks?');}
+    await ask();await expect(card).toContainText('19:00');await expect(card).toContainText('12:00');
+    expect(await rpc('dex:tasks-list')).toHaveLength(0);
+    await win.click('#ai-ask-no');await expect(win.locator('#ai-messages')).toContainText('No tasks were added.');
+    await ask();await win.click('#ai-ask-yes');
+    await expect(win.locator('#ai-messages')).toContainText('Added 2 tasks to Dexerion');
+    const saved=await rpc('dex:tasks-list');
+    expect(saved.map(x=>[x.title,new Date(x.dueMs).getHours(),x.priority])).toEqual([
+      ['check the bus timetable',12,'low'],['polish the trumpet',19,'high']]);
+    expect(mock.requests.filter(r=>r.body.messages?.findLast(m=>m.role==='user')?.content===typed)).toHaveLength(2);
+  } finally {
+    try {if(fx) await fx.app.close();} finally {
+      if(fx) await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});

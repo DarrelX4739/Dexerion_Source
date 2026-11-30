@@ -9029,7 +9029,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // In the ordinary composer, a connected provider gets the native schemas
       // alongside Reports and Sites. Offline and explicitly local requests
       // retain the existing exact controls. Never send a list of local records.
-      if (conversation === true && !st.private && ai.status().hasKey && !batch?.items && !batch?.followup) return null;
+      if (conversation === true && !st.private && ai.status().hasKey && !batch?.followup) return null;
       const requested=naturalNative.topics(text);
       const allowProposal=requested.length>0 && !st.private && Boolean(ai.status().hasKey);
       const preferBrowserTool=allowProposal && requested.some(name=>structuredBrowser.names.includes(name));
