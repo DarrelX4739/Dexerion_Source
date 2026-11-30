@@ -23,13 +23,25 @@ trap 'kill "$wm" 2>/dev/null || true' EXIT
 # Do not depend on /proc/<pid>/exe or environment being readable: some
 # Chromium configurations deliberately make that metadata inaccessible.
 # No other browser runs on this rehearsal's dedicated Xvfb display.
-browser_window() {
-  xdotool search --onlyvisible --name ' — Dexerion$' 2>/dev/null | head -1
+visible_window() {
+  local w pid
+  # XQueryTree can race a disappearing window. Do not select an XID unless
+  # it still belongs to a live process; avoid a pipefail/SIGPIPE from head.
+  while IFS= read -r w; do
+    [[ "$w" =~ ^[1-9][0-9]*$ ]] || continue
+    pid=$(xdotool getwindowpid "$w" 2>/dev/null) || continue
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+      printf '%s\n' "$w"
+      return
+    fi
+  done < <(xdotool search --onlyvisible --name "$1" 2>/dev/null || true)
+  return 1
 }
+browser_window() { visible_window ' — Dexerion$'; }
 browser_pid() {
   local w
   w=$(browser_window) || return 1
-  [[ -n "$w" ]] && xdotool getwindowpid "$w"
+  xdotool getwindowpid "$w" 2>/dev/null
 }
 inspect_launch() {
   local pid=${1:-}
@@ -54,38 +66,83 @@ if (actual) assert.equal(fs.realpathSync(actual), fs.realpathSync(process.env.EX
 console.log('Visible native browser launched without a Chromium sandbox bypass; Linux exposed APPIMAGE:', Boolean(actual));
 NODE
 }
+read_clipboard() {
+  timeout 2s xclip -selection clipboard -out 2>/dev/null
+}
+open_update_settings() {
+  local target='dexerion://settings#auto-update' address
+  timeout 2s xdotool windowactivate --sync "$1" key --clearmodifiers ctrl+l || return 1
+  sleep 0.2
+  xdotool type --clearmodifiers --delay 10 "$target" || return 1
+  # Never submit a partial local URL into the default search engine.
+  printf '' | xclip -selection clipboard -in || return 1
+  xdotool key --clearmodifiers ctrl+a ctrl+c || return 1
+  sleep 0.2
+  address=$(read_clipboard) || return 1
+  [[ "$address" == "$target" ]] || return 1
+  xdotool key --clearmodifiers Return
+}
 verify_update_ui() {
-  local window expected label
+  local window pid current expected label title geometry width height copied observation='no current browser window'
   window=${2:-}
-  [[ -n "$window" ]] || window=$(browser_window)
+  [[ -n "$window" ]] || window=$(browser_window) || return 1
+  pid=$(xdotool getwindowpid "$window" 2>/dev/null) || return 1
   expected=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).build' "$root/$1/update-build-info.json")
   label=$(node -p 'const i=JSON.parse(require("node:fs").readFileSync(process.argv[1])); "Dexerion S" + i.version' "$root/$1/update-build-info.json")
   # This calls the running packaged main process via real Settings, not the
   # protocol fixture. A disabled or wrong-version installation cannot pass.
   # Keep the original tab and do not click Check for updates.
-  xdotool windowactivate --sync "$window" key --clearmodifiers ctrl+t
-  sleep 1
-  xdotool key --clearmodifiers ctrl+l
-  xdotool type --clearmodifiers 'dexerion://settings?section=auto-update'
-  xdotool key Return
+  timeout 2s xdotool windowactivate --sync "$window" key --clearmodifiers ctrl+t || return 1
   for ((t=0;t<20;t++)); do
     sleep 1
+    current=$(xdotool getwindowpid "$window" 2>/dev/null) || continue
+    if [[ "$current" != "$pid" ]]; then
+      echo "The browser window changed process while verifying $label."
+      return 1
+    fi
+    title=$(xdotool getwindowname "$window" 2>/dev/null) || continue
+    if [[ ! "$title" =~ ^Settings(\ —\ Dexerion)+$ ]]; then
+      observation='Settings did not become the active tab'
+      if [[ "$title" =~ ^New\ Tab(\ —\ Dexerion)+$ ]]; then
+        observation='new tab ready; Settings navigation not observed'
+        # Retry the same tab if the first native key sequence lost focus.
+        if ((t % 4 == 0)); then
+          open_update_settings "$window" || observation='local Settings address could not be confirmed'
+        fi
+      fi
+      continue
+    fi
+    geometry=$(xdotool getwindowgeometry --shell "$window" 2>/dev/null) || continue
+    width=$(sed -nE 's/^WIDTH=([0-9]+)$/\1/p' <<< "$geometry")
+    height=$(sed -nE 's/^HEIGHT=([0-9]+)$/\1/p' <<< "$geometry")
+    [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]] && ((width > 320 && height > 300)) || continue
+    # Focus a non-interactive page gutter, not a Settings input or toggle.
     printf '' | xclip -selection clipboard -in
-    xdotool mousemove --window "$window" 650 250 click 1 key --clearmodifiers ctrl+a ctrl+c
+    xdotool mousemove --window "$window" "$((width - 24))" "$((height / 2))" \
+      click --clearmodifiers 1 key --clearmodifiers ctrl+a ctrl+c 2>/dev/null || continue
     sleep 0.2
-    local copied
-    copied=$(timeout 2s xclip -selection clipboard -out 2>/dev/null) || true
+    copied=$(read_clipboard) || continue
+    observation='Settings active; no enrollment status copied'
     if grep -Fq "Installed: $label (build $expected)" <<< "$copied"; then
+      [[ "$(xdotool getwindowpid "$window" 2>/dev/null)" == "$pid" ]] || continue
+      xdotool key --clearmodifiers Escape ctrl+w || return 1
       echo "Real packaged Auto Update reports Installed: $label (build $expected)."
-      xdotool key --clearmodifiers Escape ctrl+w
       return
     fi
     if grep -Fq 'Automatic updates aren’t available for this build.' <<< "$copied"; then
       echo 'Real packaged Auto Update reports that this installed build is ineligible.'
       return 1
     fi
+    if grep -Fq 'Update settings are unavailable.' <<< "$copied"; then
+      echo 'Real packaged Auto Update could not load its Settings state.'
+      return 1
+    fi
+    if grep -Eq 'Installed: Dexerion S[0-9.]+ \(build [0-9]+\)' <<< "$copied"; then
+      echo "Real packaged Auto Update reports a different installed version or build than $label (build $expected)."
+      return 1
+    fi
   done
-  echo "Could not verify updater enrollment for $label in real Settings."
+  echo "Could not verify updater enrollment for $label in real Settings: $observation."
   return 1
 }
 
@@ -132,12 +189,21 @@ close_browser() {
   return 1
 }
 manual_install() {
-  local setup=$1 expected=$2 window
+  local setup=$1 expected=$2 window deadline
   "$setup" > "$root/manual-setup.log" 2>&1 & local setup_pid=$!
-  if ! window=$(timeout 90s xdotool search --sync --onlyvisible --name '^Dexerion Setup$' | head -1); then
-    cat "$root/manual-setup.log"; kill "$setup_pid" 2>/dev/null || true; return 1
-  fi
-  xdotool windowactivate --sync "$window"
+  deadline=$((SECONDS + 90))
+  # Retry window discovery within the original budget if XQueryTree sees a
+  # transient window disappear while Openbox hands over focus.
+  until window=$(visible_window '^Dexerion Setup$') &&
+        timeout 2s xdotool windowactivate --sync "$window" 2>/dev/null; do
+    if ((SECONDS >= deadline)) || ! kill -0 "$setup_pid" 2>/dev/null; then
+      cat "$root/manual-setup.log"
+      echo 'Could not find and focus the actual Dexerion Setup window.'
+      kill "$setup_pid" 2>/dev/null || true
+      return 1
+    fi
+    sleep 1
+  done
   # Focus is intentionally on the primary button at Welcome, Options, and Ready.
   sleep 1
   xdotool key --clearmodifiers Return; sleep 1
