@@ -10,6 +10,7 @@
 // ever touched.
 
 const { test, expect } = require('@playwright/test');
+const fs = require('node:fs/promises');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
 const { clickOption, optionsEval } = require('./options-menu-fixture');
@@ -1081,8 +1082,11 @@ for (let round = 1; round <= ROUNDS; round += 1) {
       console.log('INTENSIVE E2E ROUND ' + pad(r, 2) + ': ' + total + '/' + SCENARIOS_PER_ROUND + ' PASS');
       expect(TOTAL_SCENARIOS).toBe(20000);
     } finally {
-      await app.close().catch(() => {});
-      await mock.close();
+      try { await app.close(); } finally {
+        try { await mock.close(); } finally {
+          await fs.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        }
+      }
     }
   });
 }
