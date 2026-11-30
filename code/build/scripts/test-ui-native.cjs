@@ -813,8 +813,18 @@ async function targeted(){
  await until(preview,'.dxa-menu:not([hidden]) [title="Look controls, versions and revisions"]');
  await click(preview,'.dxa-menu [title="Look controls, versions and revisions"]');
  await until(preview,'#ai-report-sheet:not([hidden]) .ai-paper-dot');
+ await waitFor(()=>js(preview,`getComputedStyle(document.querySelector('#ai-report-sheet')).opacity==='1'`),'report sheet should finish opening');
  await capture(preview,'report-sidebar');
  if(!isBaseline){
+  const reportHeadingContrast=()=>js(preview,`(() => {
+   const report=document.querySelector('#ai-report-body .dxa-report'), heading=report.querySelector('.dxa-h');
+   const luminance=color=>color.match(/[\\d.]+/g).slice(0,3).map(Number).map(v=>v/255)
+    .map(c=>c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4)
+    .reduce((a,c,i)=>a+c*[0.2126,0.7152,0.0722][i],0);
+   const colors=[luminance(getComputedStyle(report).backgroundColor),luminance(getComputedStyle(heading).color)];
+   return (Math.max(...colors)+0.05)/(Math.min(...colors)+0.05);
+  })()`);
+  assert(await reportHeadingContrast()>=4.5,'document headings must remain readable on paper in dark chrome');
   assert.equal(await js(preview,`document.querySelector('#ai-report-papers').getAttribute('role')`),'group');
   assert.equal(await js(preview,`document.querySelector('#ai-report-papers button[data-paper=paper]').getAttribute('aria-pressed')`),'true');
   await waitFor(()=>js(preview,`document.querySelector('#ai-report-papers button').getBoundingClientRect().width>=24`),'report paper swatches still concealed');
@@ -823,7 +833,9 @@ async function targeted(){
   await key(preview,'Enter');
   await waitFor(()=>calls.some(c=>c.name==='dex:ai-artifact-look'&&c.args[0]?.look?.paper==='blue'),'paper selection did not call existing report look IPC');
   assert.equal(await js(preview,`Array.from(document.querySelectorAll('#ai-report-papers [aria-pressed=true]'),button=>button.dataset.paper).join(',')`),'blue');
+  assert(await reportHeadingContrast()>=4.5,'changing the paper must retain readable document headings');
   note('Report sidebar opens actual existing artifact Design menu; keyboard Blue updates its accessible pressed state and sends unchanged report-look IPC.');
+  note('Computed heading-to-paper contrast is at least 4.5:1 on the original and Blue papers, regardless of dark browser chrome.');
   await click(preview,'#ai-report-back');
   await until(preview,'.dxa-report-edit-btn');
   await click(preview,'.dxa-report-edit-btn');
