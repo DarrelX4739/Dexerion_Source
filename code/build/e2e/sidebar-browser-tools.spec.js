@@ -263,6 +263,26 @@ test('ordinary sidebar chat calls the real Calculator and Unit converter', async
   });
 });
 
+test('ordinary sidebar chat checks the local World clock and allows cancel', async () => {
+  const question = 'What time is it right now in Sydney?';
+  const receipt = /Sydney:.*[0-9]+:[0-9]{2}/;
+  await withSidebar(body => currentUserText(body).includes(question)
+    ? toolReply('read_world_clock', { zone: 'Australia/Sydney' }) : 'Standing by.',
+  async ({ win, offer, idle, card, thread, mock }) => {
+    await offer(question, 'read_world_clock');
+    await expect(card).toContainText('using this device’s clock');
+    await win.click('#ai-ask-no');
+    await idle();
+    await expect(thread).not.toContainText(receipt);
+    await offer(question, 'read_world_clock');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText(receipt);
+    expect(mock.requests.filter(({ body }) => body.stream)).toHaveLength(2);
+    expect(JSON.stringify(mock.requests)).not.toMatch(receipt);
+  });
+});
+
 test('Dexi opens built-in browser pages after exact approval, without reading their contents', async ({}, testInfo) => {
   const query = 'Could you bring up my reading list?';
   await withSidebar(body => currentUserText(body).includes(query)

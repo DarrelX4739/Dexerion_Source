@@ -57,6 +57,29 @@ test('built-in numeric utilities use the sidebar calculation functions without e
   assert.equal(tools.runUtility(units, { kind: 'Length', amount: 1e308, from: 'km', to: 'cm' }).ok, false);
 });
 
+test('World clock uses the exact widget cities and clock formatter across DST and date rollover', () => {
+  const name = 'read_world_clock';
+  const { worldClockFormatter } = require('../../code/src/renderer/sidebar-tools');
+  const schema = toolDefinitions().find(x => x.function.name === name).function.parameters;
+  assert.ok(tools.isLocalTool(name));
+  assert.equal(schema.properties.zone.enum.length, 8);
+  assert.match(tools.describe(name, { zone: 'Australia/Sydney' }).detail, /Sydney/);
+  for (const at of ['2026-01-01T22:30Z', '2026-07-01T22:30Z']) {
+    const instant = new Date(at);
+    assert.equal(tools.runUtility(name, { zone: 'Australia/Sydney' }, instant).result,
+      'Sydney: **' + worldClockFormatter('Australia/Sydney').format(instant) + '**');
+  }
+  const date = new Date('2026-01-01T22:30Z');
+  const day = zone => worldClockFormatter(zone, 'en-AU').formatToParts(date).find(p => p.type === 'weekday').value;
+  assert.equal(day('Australia/Sydney'), 'Fri');
+  assert.equal(day('America/Los_Angeles'), 'Thu');
+  for (const args of [{ zone: 'EST' }, { zone: 'constructor' }, { zone: 'Asia/Paris' },
+    { zone: 'UTC', command: 'launch' }, {}, { zone: 0 }]) {
+    assert.equal(tools.describe(name, args), null);
+    assert.equal(tools.runUtility(name, args).ok, false);
+  }
+});
+
 test('local eligibility rejects stale, synthetic, embedded or forwarded chat text', () => {
   const now = Date.now();
   const message = { role: 'user', text: 'Please do this', createdAt: now - 1 };

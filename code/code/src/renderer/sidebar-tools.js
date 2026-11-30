@@ -13,6 +13,15 @@
     ['text', 'Text tools', 'M3 5h18M12 5v14m-4 0h8'],
     ['nowPlaying', 'Now Playing', 'M3 12h2m2-4v8m4-12v16m4-12v8m4-6v4m2-2h1'],
   ].map(([id, title, iconPath]) => Object.freeze({ id, title, iconPath })));
+  const worldClockCities = Object.freeze({
+    UTC: 'UTC', 'Australia/Sydney': 'Sydney', 'Europe/London': 'London',
+    'Asia/Tokyo': 'Tokyo', 'Asia/Kolkata': 'Kolkata', 'America/New_York': 'New York',
+    'America/Los_Angeles': 'Los Angeles', 'Pacific/Auckland': 'Auckland',
+  });
+  function worldClockFormatter(zone, locale) {
+    if (typeof zone !== 'string' || !Object.hasOwn(worldClockCities, zone)) return null;
+    return new Intl.DateTimeFormat(locale, { timeZone: zone, weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  }
   const storeKey = 'dexerion.sidebarTools.v1';
   const notesKey = 'dexerion.sidebarTools.notes.v1';
   const unitTypes = {
@@ -157,18 +166,12 @@
       return show => { visible = show; update(); };
     }
     function worldClockBody(body) {
-      const zone = selection(body, 'Time zone', [
-        ['UTC', 'UTC'], ['Australia/Sydney', 'Sydney'], ['Europe/London', 'London'],
-        ['Asia/Tokyo', 'Tokyo'], ['Asia/Kolkata', 'Kolkata'], ['America/New_York', 'New York'],
-        ['America/Los_Angeles', 'Los Angeles'], ['Pacific/Auckland', 'Auckland'],
-      ]);
+      const zone = selection(body, 'Time zone', Object.entries(worldClockCities));
       const display = output(body, 'Local time');
       let ticker = null, formatter;
       function view() { display.textContent = formatter.format(new Date()); }
       function bind() {
-        formatter = new Intl.DateTimeFormat(undefined, {
-          timeZone: zone.value, weekday: 'short', hour: 'numeric', minute: '2-digit',
-        });
+        formatter = worldClockFormatter(zone.value);
         view();
       }
       zone.addEventListener('change', bind); bind();
@@ -379,7 +382,7 @@
     });
   }
 
-  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, numberText, mount };
+  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, numberText, worldClockCities, worldClockFormatter, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DexSidebarTools = api;
 })(globalThis);

@@ -58,6 +58,11 @@ const SKILLS = [
     },
   },
   {
+    id: 'read_world_clock', name: 'Check Dexerion World clock', tier: 1, availability: 'ready', executor: 'world_clock',
+    description: 'Read the current time with the built-in World clock for UTC, Sydney, London, Tokyo, Kolkata, New York, Los Angeles, or Auckland. Ask which supported city if the requested zone is ambiguous; never guess a different city.',
+    params: { zone: { type: 'string', enum: require('./dexi-sidebar-tools').worldClockZones, required: true } },
+  },
+  {
     id: 'search_web', name: 'Web search', tier: 1, availability: 'ready', executor: 'search',
     description: 'Search the live web, read the sources, and answer with citations.',
     params: {

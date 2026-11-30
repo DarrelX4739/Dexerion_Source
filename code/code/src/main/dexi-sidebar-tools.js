@@ -3,8 +3,9 @@
 const { validateTaskSkill } = require('./dexi-native-intents');
 const { validatePomodoroSkill, describePomodoroSkill } = require('./dexi-pomodoro-skill');
 
-const { calculate, convert, numberText } = require('../renderer/sidebar-tools');
-const UTILITY_TOOLS = new Set(['use_browser_calculator', 'convert_browser_units']);
+const { calculate, convert, numberText, worldClockCities, worldClockFormatter } = require('../renderer/sidebar-tools');
+const worldClockZones = Object.freeze(Object.keys(worldClockCities));
+const UTILITY_TOOLS = new Set(['use_browser_calculator', 'convert_browser_units', 'read_world_clock']);
 const browserPages = Object.freeze({
   history: 'History',
   bookmarks: 'Bookmarks',
@@ -42,6 +43,8 @@ function describe(name, args) {
   if (UTILITY_TOOLS.has(name)) {
     const command = utilityArguments(name, args);
     if (!command) return null;
+    if (name === 'read_world_clock') return { command, title: 'Check the World clock?',
+      detail: 'Show the current time in ' + worldClockCities[command.zone] + ' using this device’s clock.' };
     const calculator = name === 'use_browser_calculator';
     return { command, title: calculator ? 'Use Dexerion Calculator?' : 'Use Dexerion Unit converter?',
       detail: calculator ? `Calculate ${command.left} ${arithmetic[command.operation][1]} ${command.right} on this device.`
@@ -107,6 +110,10 @@ function browserPageFor(page) {
 }
 
 function utilityArguments(name, args) {
+  if (name === 'read_world_clock') {
+    return exactKeys(args, ['zone']) && typeof args.zone === 'string' && Object.hasOwn(worldClockCities, args.zone)
+      ? { zone: args.zone } : null;
+  }
   if (name === 'use_browser_calculator') {
     if (!exactKeys(args, ['operation', 'left', 'right']) || !Number.isFinite(args.left) ||
         !Number.isFinite(args.right) || typeof args.operation !== 'string' || !Object.hasOwn(arithmetic, args.operation)) return null;
@@ -122,9 +129,14 @@ function utilityArguments(name, args) {
   return null;
 }
 
-function runUtility(name, args) {
+function runUtility(name, args, now = new Date()) {
   const command = utilityArguments(name, args);
   if (!command) return { ok: false, error: 'That utility request is not supported.' };
+  if (name === 'read_world_clock') {
+    const { zone } = command;
+    return { ok: true, result: `${worldClockCities[zone]}: **${worldClockFormatter(zone).format(now)}**`,
+      summary: 'Used Dexerion World clock' };
+  }
   if (name === 'use_browser_calculator') {
     const { left, operation, right } = command;
     if (operation === 'divide' && right === 0) return { ok: false, error: 'Cannot divide by zero.' };
@@ -180,4 +192,4 @@ function historyMatches(history, { query, after, before }) {
   return hits;
 }
 
-module.exports = { freshMessage, isLocalTool, describe, historyMatches, runUtility, browserPageFor, browserPageIds };
+module.exports = { freshMessage, isLocalTool, describe, historyMatches, runUtility, browserPageFor, browserPageIds, worldClockZones };

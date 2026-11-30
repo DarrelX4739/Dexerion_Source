@@ -8757,6 +8757,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     switch (name) {
       case 'use_browser_calculator':
       case 'convert_browser_units':
+      case 'read_world_clock':
         return sidebarTools.runUtility(name, command);
       case 'open_browser_page': {
         const page = sidebarTools.browserPageFor(command.page);
