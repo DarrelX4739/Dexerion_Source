@@ -909,6 +909,9 @@
         return blockId && query ? { blockId, source, query } : null;
       }).filter(Boolean);
     } else if (raw.kind === 'site') {
+      // An ordinary chat repaint must retain the revision token; guessing v1
+      // would reject even legitimate inline edits after opening a saved chat.
+      out.version = Number.isSafeInteger(raw.version) && raw.version > 0 ? raw.version : 1;
       out.description = str(raw.description, 4000);
       out.html = str(raw.html, MAX_HTML);
       // Multi-file sites keep their manifest (path + content) so the preview

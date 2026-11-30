@@ -17,6 +17,8 @@ test('source saves are atomic, versioned and preserve manual source including ou
   assert.equal(save(r.artifact,{baseVersion:1,files}).ok,false);
   const {applySourceEdit} = require(path.join(folder,'src/main/ai-artifact-edit'));
   assert.equal(applySourceEdit(r.artifact,{baseVersion:1,files}).ok,false,'a stale chat-card edit cannot replace a newer workspace save');
+  const renderer = require(path.join(folder,'assets/ai-artifacts'));
+  assert.equal(renderer.sanitize(r.artifact).version,2,'opening the saved conversation must retain its current source version');
   assert.equal(current.files[1].content,'body { color: teal; }');
 });
 test('editor rejects the whole draft rather than silently omitting unsafe, blank, duplicate, overly long or excess files',() => {
