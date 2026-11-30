@@ -20,6 +20,7 @@ const AREAS_PER_ROUND = 20;
 const CHECKS_PER_AREA = 50;
 const SCENARIOS_PER_ROUND = AREAS_PER_ROUND * CHECKS_PER_AREA; // 1000
 const TOTAL_SCENARIOS = ROUNDS * SCENARIOS_PER_ROUND; // 20000
+const AREA_TIMEOUT = 60_000;
 
 // The brief lists 19 named buckets but mandates 20 areas x 50 = 1000. The
 // compound "fullscreen/preview controls" bucket is therefore split into
@@ -1057,23 +1058,28 @@ for (let round = 1; round <= ROUNDS; round += 1) {
       if (/report artifact/i.test(ask)) return reportReply(r);
       return chatReply(r);
     };
-    const { app, win, profile } = await launchDexerion({ aiBase: mock.url });
+    let launched;
     const pageErrors = [];
-    win.on('pageerror', (err) => pageErrors.push(String(err && err.message || err)));
     let total = 0;
     try {
-      await installCheckBridge(win, r);
-      const seeded = await win.evaluate(async (key) => ({
-        key: await window.dexerion.invoke('dex:ai-key-set', key),
-        status: await window.dexerion.invoke('dex:ai-status'),
-        state: await window.dexerion.invoke('dex:get-state'),
-      }), 'nvapi-e2e-intensive-r' + pad(r, 2));
+      launched = await test.step(roundCode + ' launch Electron', () => launchDexerion({ aiBase: mock.url }));
+      const { app, win, profile } = launched;
+      win.on('pageerror', (err) => pageErrors.push(String(err && err.message || err)));
+      const seeded = await test.step(roundCode + ' prepare disposable profile', async () => {
+        await installCheckBridge(win, r);
+        return win.evaluate(async (key) => ({
+          key: await window.dexerion.invoke('dex:ai-key-set', key),
+          status: await window.dexerion.invoke('dex:ai-status'),
+          state: await window.dexerion.invoke('dex:get-state'),
+        }), 'nvapi-e2e-intensive-r' + pad(r, 2));
+      }, { timeout: AREA_TIMEOUT });
       expect(seeded.key.hasKey).toBe(true);
       expect(seeded.status.hasKey).toBe(true);
 
       const ctx = { round: r, roundCode, app, win, mock, profile, seeded };
       for (let i = 0; i < AREAS_PER_ROUND; i += 1) {
-        total += await runArea(ctx, AREA_CODES[i], AREA_FNS[i]);
+        const code = AREA_CODES[i];
+        total += await test.step(roundCode + '-' + code, () => runArea(ctx, code, AREA_FNS[i]), { timeout: AREA_TIMEOUT });
       }
       if (total !== SCENARIOS_PER_ROUND) {
         throw new Error(roundCode + ': expected ' + SCENARIOS_PER_ROUND + ' scenarios, got ' + total);
@@ -1082,11 +1088,13 @@ for (let round = 1; round <= ROUNDS; round += 1) {
       console.log('INTENSIVE E2E ROUND ' + pad(r, 2) + ': ' + total + '/' + SCENARIOS_PER_ROUND + ' PASS');
       expect(TOTAL_SCENARIOS).toBe(20000);
     } finally {
-      try { await app.close(); } finally {
-        try { await mock.close(); } finally {
-          await fs.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await test.step(roundCode + ' clean up disposable app and mock', async () => {
+        try { await launched?.app.close(); } finally {
+          try { await mock.close(); } finally {
+            if (launched) await fs.rm(launched.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+          }
         }
-      }
+      }, { timeout: 30_000 });
     }
   });
 }
