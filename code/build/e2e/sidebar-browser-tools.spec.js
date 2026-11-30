@@ -278,6 +278,8 @@ test('Dexi opens built-in browser pages after exact approval, without reading th
     await expect(card).toHaveAttribute('data-presentation', 'browser-action');
     const cancel = win.locator('#ai-ask-no');
     const runOnce = win.locator('#ai-ask-yes');
+    const answer = win.locator('#ai-ask-text');
+    await expect(answer).toBeHidden();
     await expect(cancel).toBeFocused();
     await card.screenshot({ path:testInfo.outputPath('appearance-browser-action-dark.png'), animations:'disabled' });
     await win.keyboard.press('Escape');
@@ -289,6 +291,7 @@ test('Dexi opens built-in browser pages after exact approval, without reading th
     await expect(win.locator('html')).toHaveAttribute('data-theme', 'light');
     await offer(query, 'open_browser_page');
     await expect(cancel).toBeFocused();
+    await expect(answer).toBeHidden();
     await card.screenshot({ path:testInfo.outputPath('appearance-browser-action-light.png'), animations:'disabled' });
     await win.keyboard.press('Tab');
     await expect(runOnce).toBeFocused();
