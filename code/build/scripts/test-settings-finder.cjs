@@ -21,3 +21,25 @@ test('search filters the real sections without mutating values or turning hidden
   assert.equal(search.value,'');assert.equal(d.querySelectorAll('[data-settings-filtered]').length,0);
   assert.equal(hidden.hidden,true);
 });
+
+test('every category links to an existing Beta card; legacy URLs and nested anchors survive filtering', t => {
+  const dom = new JSDOM(html,{url:'https://dexerion.example/settings?section=search-settings',runScripts:'outside-only'});
+  t.after(()=>dom.window.close());
+  const w=dom.window,d=w.document,scrolled=[];
+  w.HTMLElement.prototype.scrollIntoView=function(){scrolled.push(this.id);};
+  w.eval(src);
+  const links=[...d.querySelectorAll('.settings-links a')],cards=[...d.querySelectorAll('.settings-cards > .dx-card')];
+  assert.deepEqual(links.map(a=>a.hash.slice(1)),cards.map(c=>c.id));
+  assert.equal(d.querySelector('.settings-links a[aria-current]').hash,'#search');
+  assert.equal(scrolled.at(-1),'search');
+  const query=d.getElementById('settings-query');
+  query.value='memory saver';query.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(links.filter(a=>!a.hidden).map(a=>a.hash),['#performance']);
+  w.location.hash='#search-shortcuts';w.dispatchEvent(new w.Event('hashchange'));
+  assert.equal(query.value,'');
+  assert.equal(scrolled.at(-1),'search-shortcuts');
+  assert.equal(d.querySelector('.settings-links a[aria-current]').hash,'#search');
+  w.location.hash='#assistant';w.dispatchEvent(new w.Event('hashchange'));
+  assert.equal(d.querySelector('.settings-links a[aria-current]').hash,'#assistant');
+  assert.equal(d.querySelector('#assistant h3').textContent,'Dexerion Assistant');
+});

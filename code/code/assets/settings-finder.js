@@ -5,7 +5,33 @@
   const field = doc.getElementById('settings-query');
   const status = doc.getElementById('settings-search-status');
   const clearButton = doc.getElementById('settings-search-clear');
-  const cards = [...doc.querySelectorAll('.dx-page > .dx-card')];
+  const cards = [...doc.querySelectorAll('.settings-cards > .dx-card')];
+  const nav = doc.querySelector('.settings-index');
+  const sections = nav.querySelector('details');
+  // Chromium resolves relative fragments differently on a nonstandard scheme:
+  // a second click on dexerion://settings#appearance can append a second '#'.
+  // Build real absolute hrefs once so modified clicks and Copy Link also work.
+  const links = new Map();
+  for (const anchor of doc.querySelectorAll('a[href^="#"]')) {
+    const id = anchor.getAttribute('href').slice(1);
+    const target = new URL(location.href);
+    target.hash = id;
+    anchor.href = target.href;
+    if (nav.contains(anchor)) links.set(id, anchor);
+  }
+  const desktop = window.matchMedia?.('(min-width:980px)');
+  if (desktop) {
+    sections.open = desktop.matches;
+    desktop.addEventListener('change', e => { sections.open = e.matches; });
+  }
+  const categoryFor = fragment => {
+    // S-Release used ?section=search-settings and Beta already has narrower
+    // anchors such as #search-shortcuts. Resolve both to their owning card.
+    const target = doc.getElementById(fragment === 'search-settings' ? 'search' : fragment);
+    const card = target?.closest('.settings-cards > .dx-card');
+    return card && links.has(card.id) ? card : null;
+  };
+  const locationCategory = () => categoryFor(location.hash.slice(1) || new URL(location.href).searchParams.get('section') || 'search');
   const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase().trim();
   // Index labels and help copy, not form values, passwords or dynamic rows.
   const index = cards.map(card => ({ card, labels: normalize([
@@ -15,11 +41,20 @@
   function draw() {
     const terms = normalize(field.value).split(/\s+/u).filter(Boolean);
     let count = 0;
+    const current = locationCategory();
     for (const { card, labels } of index) {
       const matches = terms.every(term => labels.includes(term));
       card.toggleAttribute('data-settings-filtered', !matches);
-      if (matches && !card.hidden) count++;
+      const visible = matches && !card.hidden;
+      const link = links.get(card.id);
+      if (link) {
+        link.hidden = !visible;
+        if (visible && card === current) link.setAttribute('aria-current','location');
+        else link.removeAttribute('aria-current');
+      }
+      if (visible) count++;
     }
+    nav.hidden = count === 0;
     clearButton.hidden = !field.value;
     status.textContent = !terms.length ? '' : count
       ? count + (count === 1 ? ' matching section' : ' matching sections')
@@ -35,5 +70,36 @@
     draw();
   });
   clearButton.addEventListener('click', () => { field.value = ''; draw(); field.focus(); });
+  // Plain local anchors preserve history and the current search query. Move
+  // keyboard focus to the heading (also when the same link is reactivated).
+  nav.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href]');
+    if (!link || link.hidden) return;
+    const heading = categoryFor(link.hash.slice(1))?.querySelector('.dx-card-head h3');
+    if (!heading) return;
+    if (desktop && !desktop.matches) sections.open = false;
+    // Chromium's native fragment traversal runs after click and otherwise
+    // clears focus back to body. Restore only the explicitly chosen heading.
+    requestAnimationFrame(() => {
+      if (location.hash !== link.hash) return;
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll:true });
+    });
+  });
+  window.addEventListener('hashchange', () => {
+    const card = locationCategory();
+    // A deep link from another control, or browser Back, must still work if a
+    // previous search hid the destination. Selecting a matching link keeps it.
+    const refilter = card && field.value && card.hasAttribute('data-settings-filtered');
+    if (refilter) field.value = '';
+    draw();
+    if (refilter) (doc.getElementById(location.hash.slice(1)) || card).scrollIntoView({ block:'start' });
+  });
   draw();
+  // Old S-Release deep links lack a browser-native fragment. No new history
+  // entry or reload is needed to restore their original destinations.
+  if (!location.hash && new URL(location.href).searchParams.has('section')) {
+    locationCategory()?.scrollIntoView({ block:'start' });
+  }
 })(document);

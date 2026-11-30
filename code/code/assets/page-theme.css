@@ -693,15 +693,15 @@ html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) #tas
 
 /* Settings only: a quiet list of sections. Keep every existing label,
    control and section in place; allow dense control groups to wrap. */
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) {
+html[data-theme="dark"] .dx-page.settings-workbench {
   padding-inline: clamp(16px, 4vw, 32px);
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) > .dx-head {
+html[data-theme="dark"] .dx-page.settings-workbench > .dx-head {
   padding-block-end: 18px;
   margin-block-end: 22px;
   border-block-end: 1px solid var(--pborder);
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) > .dx-card {
+html[data-theme="dark"] .settings-workbench .settings-cards > .dx-card {
   background: transparent;
   border: 0;
   border-radius: 0;
@@ -709,37 +709,37 @@ html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) > .dx-card {
   overflow: visible;
   margin-block-end: 24px;
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) > .dx-card + .dx-card {
+html[data-theme="dark"] .settings-workbench .settings-cards > .dx-card + .dx-card {
   border-block-start: 1px solid var(--pborder);
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) .dx-card-head {
+html[data-theme="dark"] .dx-page.settings-workbench .dx-card-head {
   padding: 18px 0 0;
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) .dx-card-head h3 {
+html[data-theme="dark"] .dx-page.settings-workbench .dx-card-head h3 {
   color: var(--pfg);
   font-size: 16px;
   letter-spacing: -0.01em;
   text-transform: none;
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) .dx-card-body {
+html[data-theme="dark"] .dx-page.settings-workbench .dx-card-body {
   padding: 6px 0 0;
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) .dx-row .ctl {
+html[data-theme="dark"] .dx-page.settings-workbench .dx-row .ctl {
   flex: 0 1 auto;
   flex-wrap: wrap;
   min-inline-size: 0;
   max-inline-size: 62%;
   justify-content: flex-end;
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) .dx-row .ctl > :is(input, select) {
+html[data-theme="dark"] .dx-page.settings-workbench .dx-row .ctl > :is(input, select) {
   min-inline-size: 0 !important;
   max-inline-size: 100%;
 }
-html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) #aimodel-custom {
+html[data-theme="dark"] .dx-page.settings-workbench #aimodel-custom {
   margin-inline-start: 0 !important;
 }
 @media (max-width: 560px) {
-  html[data-theme="dark"] .dx-page:has(> #about):has(#swatches) .dx-row .ctl {
+  html[data-theme="dark"] .dx-page.settings-workbench .dx-row .ctl {
     max-inline-size: 100%;
     justify-content: flex-start;
   }

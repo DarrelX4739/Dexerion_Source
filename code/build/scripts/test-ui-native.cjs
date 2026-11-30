@@ -7,6 +7,7 @@
 //   Add --source <app code folder> --ref <SHA> when comparing Git archives.
 //   Add --appearance for the focused no-reload dark/light chrome regression.
 //   Add --rail for the focused keyboard and sticky rail regression.
+//   Add --sections for the wide/compact Settings category navigation regression.
 //   Add --baseline only for the original no-design/no-type-picker capture.
 const fs=require('node:fs');
 const path=require('node:path');
@@ -20,10 +21,10 @@ const {spawnSync}=require('node:child_process');
 function runDriver(){
  const {values} = parseArgs({options:{
   electron:{type:'string'},source:{type:'string'},output:{type:'string'},
-  ref:{type:'string'},rail:{type:'boolean'},appearance:{type:'boolean'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
+  ref:{type:'string'},sections:{type:'boolean'},rail:{type:'boolean'},appearance:{type:'boolean'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
  }});
  if(!values.output)throw new Error('Required --output <directory>; optional --source <cloned app code directory>, --electron <binary>, --ref <commit>, --baseline, --quick');
- if([values.baseline,values.quick,values.newtab,values.icons,values.appearance,values.rail].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab, --icons, --appearance or --rail.');
+ if([values.baseline,values.quick,values.newtab,values.icons,values.appearance,values.rail,values.sections].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab, --icons, --appearance, --rail or --sections.');
  const electron=values.electron||process.env.DEX_UI_TEST_ELECTRON||require('electron');
  assert.equal(typeof electron,'string','Use --electron with the pinned binary path.');
  const source=path.resolve(values.source||path.join(__dirname,'../../code'));
@@ -35,7 +36,7 @@ function runDriver(){
  const marker=crypto.randomBytes(24).toString('hex');
  const markerFile=path.join(profile,'.fixture-marker');
  fs.writeFileSync(markerFile,marker,{mode:0o600,flag:'wx'});
- const stage=values.rail?'rail':values.appearance?'appearance':values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
+ const stage=values.sections?'sections':values.rail?'rail':values.appearance?'appearance':values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
  try{
   const p=spawnSync(electron,[
    '--headless','--disable-gpu',
@@ -614,6 +615,34 @@ async function newtabAcceptance(){
   await bookmarkIconAcceptance();
  }
 }
+async function settingsCategoryAcceptance(page) {
+ const nav='.settings-index';
+ await until(page,nav+' details[open]');
+ const columns = await js(page,`(() => {
+   const n=document.querySelector('.settings-index').getBoundingClientRect();
+   const c=document.querySelector('.settings-cards').getBoundingClientRect();
+   const first=getComputedStyle(document.querySelector('.settings-cards .dx-card'));
+   return {leftColumn:n.right<=c.left,aligned:Math.abs(n.top-c.top)<2,flat:first.boxShadow==='none'};
+ })()`);
+ assert(columns.leftColumn && columns.aligned && columns.flat, 'desktop Settings retains the flat, two-column S-Release presentation');
+ await capture(page,'settings-category-index');
+ await js(page,"document.querySelector('.settings-index [href$=\"#appearance\"]').focus();true");
+ await key(page,'Enter');
+ await waitFor(()=>js(page,"location.hash==='#appearance' && document.activeElement===document.querySelector('#appearance h3')"),'section navigation reaches the focused Appearance heading');
+ // Follow a second section after the native page already has a fragment.
+ await click(page,nav+' [href$="#performance"]');
+ await waitFor(()=>js(page,"location.hash==='#performance' && document.activeElement===document.querySelector('#performance h3')"),'second section replaces the fragment without reloading');
+ const narrow=await newView('settings',{size:[480,600]});
+ assert(await js(narrow,"!document.querySelector('.settings-index details').open"),'narrow Settings starts with compact disclosure');
+ await click(narrow,nav+' summary');
+ await until(narrow,nav+' details[open]');
+ await click(narrow,nav+' [href$="#assistant"]');
+ await waitFor(()=>js(narrow,"location.hash==='#assistant' && !document.querySelector('.settings-index details').open && document.activeElement===document.querySelector('#assistant h3')"),'narrow choice reaches real Assistant settings and closes disclosure');
+ await capture(narrow,'settings-narrow-section');
+ logCase(narrow,'settings-narrow-section',{category:'assistant',width:480});
+ close(narrow);
+ note('Settings opens the wide category column and compact disclosure; keyboard and pointer choices jump and focus their actual headings.');
+}
 async function targeted(){
  const rec=await newView('shell');
  await expanded(rec);
@@ -733,6 +762,7 @@ async function targeted(){
  const page=await newView('settings');
  await until(page,'.dx-card');
  await capture(page,'settings-entry');
+ if (!isBaseline) await settingsCategoryAcceptance(page);
  const appSel=isBaseline?'.dx-card:has(#swatches)':'.appearance-card';
  await until(page,appSel);
  await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView({block:'start'});true`);
@@ -827,6 +857,7 @@ async function targeted(){
   installProtocol(session.defaultSession);installIpc();
   const railFocus=()=>require('./check-sticky-rail-focus.cjs')({assert,newView,js,key,publish,waitFor,capture,logCase,note,close,expanded});
   if(stage==='rail')await railFocus();
+  else if(stage==='sections'){const page=await newView('settings'); await settingsCategoryAcceptance(page); close(page);}
   else if(stage==='appearance')await require('./check-live-appearance.cjs')({assert,newView,js,click,waitFor,wait,capture,logCase,note,close,expanded,mouse});
   else if(stage==='icons')await bookmarkIconAcceptance();
   else if(stage==='newtab')await newtabAcceptance();

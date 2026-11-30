@@ -54,3 +54,10 @@ above the tab list. The initial expanded width is 204px as in S-Release;
 existing saved widths take priority. Beta retains its second address row
 where necessary to keep long origins and enlarged text clear of native window
 caption controls. Alternate skins use their own address-field presentation.
+
+On a Settings surface of at least 980px, use the S-Release section index
+beside the controls. Smaller pages keep a single column and a closed Sections
+disclosure. Links jump within the existing page, preserve back navigation and
+focus the heading. The Beta settings finder filters both the cards and the
+index; it does not replace controls, hide other sections permanently or
+require a reload. Keep old S-Release section links and Beta fragment links.

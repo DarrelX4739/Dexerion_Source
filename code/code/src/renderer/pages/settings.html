@@ -88,7 +88,7 @@
 
 /* A cold deep link is resolved while asynchronous settings rows and fonts
    settle. Leave space so a shifted section heading stays on screen. */
-.dx-page > .dx-card:target { scroll-margin-block-start: 64px; }
+.settings-cards > .dx-card:target { scroll-margin-block-start: 64px; }
 #sidebar { scroll-margin-block-start: 14px; }
 #sidebar input[type=number] { width:90px; }
 #sidebar-save-status { min-height:1em; color:var(--pmuted); font-size:12px; }
@@ -113,8 +113,35 @@
 #settings-query{min-width:min(240px,100%);max-width:100%}
 #settings-search-status{display:block;flex-basis:100%;color:var(--pfg-2);font-size:12px}
 #settings-search-status:empty{display:none}
+
+/* The S-Release index earns its own column only on a wide Settings page.
+   The cards stay in document order, so search, anchors, Ctrl+F and keyboard
+   navigation can still reach every Beta control without changing panels. */
+.settings-cards { min-width:0; }
+.settings-index { min-width:0; margin-bottom:14px; color:var(--pfg-2); }
+.settings-index summary { width:fit-content; padding:7px 4px; font:600 12px/1.35 var(--font); cursor:pointer; }
+.settings-links { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:1px; }
+.settings-links a {
+  display:flex; align-items:center; min-height:30px; padding:4px 7px;
+  color:var(--pfg-2); font-size:12px; border-radius:4px; text-decoration:none; overflow-wrap:anywhere;
+}
+.settings-links a[hidden], .settings-index[hidden] { display:none; }
+.settings-links a:hover, .settings-links a:focus-visible { color:var(--pfg); background:var(--phover); }
+.settings-links a[aria-current="location"] { color:var(--pfg); font-weight:650; box-shadow:inset 2px 0 var(--accent); }
+.settings-index :is(a,summary):focus-visible, .settings-cards h3:focus-visible { outline:2px solid var(--pfg); outline-offset:-2px; }
+@media (forced-colors:active) { .settings-links a[aria-current] { border-inline-start:2px solid Highlight; } }
+@media (min-width:980px) {
+  .settings-workbench { max-width:1100px; }
+  .settings-layout {
+    display:grid; align-items:start; grid-template-columns:minmax(132px,170px) minmax(0,1fr);
+    column-gap:clamp(24px,4vw,52px);
+  }
+  .settings-index { position:sticky; top:18px; max-height:calc(100dvh - 36px); overflow:auto; margin:0; padding-inline-end:12px; border-inline-end:1px solid var(--pborder); }
+  .settings-links { grid-template-columns:1fr; }
+  .settings-cards { grid-column:2; }
+}
 </style>
-</head><body><div class="dx-page">
+</head><body><div class="dx-page settings-workbench">
 
 <div class="dx-head">
   <div class="eyebrow">Dexerion</div>
@@ -128,6 +155,27 @@
   </form>
 </div>
 
+<div class="settings-layout">
+<nav class="settings-index" aria-label="Settings sections">
+  <details open><summary>Sections</summary>
+    <div class="settings-links">
+      <a href="#search">Search</a>
+      <a href="#ai-search">AI Search</a>
+      <a href="#startup">Startup and setup</a>
+      <a href="#sidebar">Sidebar</a>
+      <a href="#appearance">Appearance</a>
+      <a href="#performance">Performance</a>
+      <a href="#downloads">Downloads</a>
+      <a href="#default-browser">Default browser</a>
+      <a href="#assistant">Assistant</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#passwords">Passwords</a>
+      <a href="#auto-update">Auto Update</a>
+      <a href="#about">About</a>
+    </div>
+  </details>
+</nav>
+<main class="settings-cards">
 <div class="dx-card" id="search">
   <div class="dx-card-head"><h3>Search</h3></div>
   <div class="dx-card-body">
@@ -152,7 +200,7 @@
   </div>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="ai-search">
   <div class="dx-card-head"><h3>Dexerion AI Search</h3><p>Search With Dexerion AI writes its own searches, reads the pages and answers with citations.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Recommendations while typing</b><small>Google autocomplete in the Search With Dexerion AI bar. Off by default.</small></div>
@@ -180,7 +228,7 @@
 </div>
 
 <section class="dx-card" id="sidebar" aria-labelledby="sidebar-title">
-  <div class="dx-card-head"><h3 id="sidebar-title" tabindex="-1">Sidebar</h3><p>Set how the tab sidebar opens and choose the tools you want. No tools are enabled by default.</p></div>
+  <div class="dx-card-head"><h3 id="sidebar-title" tabindex="-1">Sidebar</h3><p>Set how the tab sidebar opens and choose its tools. Focus timer and Tasks appear inline by default.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Sidebar mode</b><small>Auto-expand on hover, keep it expanded, or use the compact rail.</small></div>
       <div class="ctl"><select id="sidebar-mode" data-sidebar="railMode" aria-label="Sidebar mode" disabled><option value="auto">Auto-expand</option><option value="expanded">Always expanded</option><option value="compact">Compact</option></select></div></div>
@@ -266,7 +314,7 @@
   </div>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="assistant">
   <div class="dx-card-head"><h3>Dexerion Assistant</h3><p>Powered by NVIDIA NIM. Connect once with a free key, pick a model, and it remembers things across chats for this account.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b><span class="statusdot" id="aistat-dot"></span> <span id="aistate">Checking…</span></b><small id="aisub">Get a key in ~1 minute:<br>1. Open build.nvidia.com and sign in (free).<br>2. Generate an API key starting with <code>nvapi-</code>.<br>3. Paste it on the right, then Save &amp; test.</small></div>
@@ -290,7 +338,7 @@
   </div>
 </div>
 
-<div class="dx-card">
+<div class="dx-card" id="passwords">
   <div class="dx-card-head"><h3>Passwords</h3><p>Saved for this account only, encrypted on this device. Dexerion offers to save whenever you sign in to a website.</p></div>
   <div class="dx-card-body" id="logins"></div>
 </div>
@@ -314,6 +362,8 @@
   </div>
 </div>
 
+</main>
+</div>
 </div>
 <div id="saved" class="dx-toast" role="status" aria-live="polite"></div>
 <script src="dexerion://assets/page-theme.js"></script>
@@ -342,7 +392,7 @@ const openedFromDexi=new URLSearchParams(location.search).get('source')==='dexi'
 // control as soon as the person interacts.
 if(openedFromDexi&&location.hash){
   const card=document.getElementById(location.hash.slice(1));
-  if(card?.matches('.dx-page > .dx-card')){
+  if(card?.matches('.settings-cards > .dx-card')){
     const controller=new AbortController();
     const find=()=>{
       const heading=card.querySelector('h3')?.getBoundingClientRect();
