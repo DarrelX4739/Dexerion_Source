@@ -114,3 +114,10 @@ jobs:
           node scripts/test-updater-ui.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:task-references:ui
+      - name: Verify media, JSON, Files and generated sites on Linux Beta
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/beta'
+        run: |
+          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/autoplay.spec.js e2e/json-view.spec.js e2e/files-search-offset.spec.js e2e/site-runtime-controls.spec.js e2e/site-offline-assets.spec.js --output=test-results-beta-supplement --workers=1 --reporter=list,github'
+      - name: Verify media, JSON, Files and generated sites on Windows Beta
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/beta'
+        run: npm run test:e2e -- e2e/autoplay.spec.js e2e/json-view.spec.js e2e/files-search-offset.spec.js e2e/site-runtime-controls.spec.js e2e/site-offline-assets.spec.js --output=test-results-beta-supplement --workers=1 --reporter=list,github
