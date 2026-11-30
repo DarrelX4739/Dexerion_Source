@@ -89,20 +89,24 @@ test('a generated site edits, exports and opens outside the chat', async ({}, te
     const innerFrame = win.frameLocator('#ai-messages .dxa-card[data-kind="site"] iframe.dxa-frame:not([style*="visibility: hidden"])');
     await expect(innerFrame.locator('#now')).toHaveText('Next high tide in 2h', { timeout: 15000 });
 
-    // 3b. Multi-page: the chrome lists both pages, and a real in-page link
-    //     navigates the frame through the virtual host (not srcdoc routing).
+    // 3b. Activate the real relative anchor, not a URL set by the test.
+    // Electron's CDP pointer hit can land on the iframe element instead of
+    // its cross-origin child. Trusted Enter exercises the native anchor
+    // interaction without depending on that synthetic pointer delivery.
     await expect(card.locator('.dxa-page-btn')).toHaveCount(2);
-    await innerFrame.locator('#go-about').click();
-    // 30s: the in-frame navigation races a fresh host page load; under a full
-    // parallel suite run on a loaded machine this step stalled past 15s once
-    // (the spec passes alone in ~50s, and the whole run took 8m vs the usual
-    // 4m). Same slow-machine budget as the post-save step below.
+    const aboutLink = innerFrame.locator('#go-about');
+    await aboutLink.focus();
+    await expect(aboutLink).toBeFocused();
+    await aboutLink.press('Enter');
     await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('About the tides', { timeout: 30000 });
     // The chrome follows an in-frame navigation (main's frame-navigation
     // bridge): the active page button and the page label both catch up.
     await expect(card.locator('.dxa-page-btn[title="about.html"]')).toHaveClass(/on/, { timeout: 15000 });
     await expect(card.locator('.dxa-site-page')).toHaveText('about.html');
-    await innerFrame.locator('#back-home').click();
+    const homeLink = innerFrame.locator('#back-home');
+    await homeLink.focus();
+    await expect(homeLink).toBeFocused();
+    await homeLink.press('Enter');
     await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('Low tide', { timeout: 30000 });
     await expect(card.locator('.dxa-page-btn[title="index.html"]')).toHaveClass(/on/, { timeout: 15000 });
     await expect(card.locator('.dxa-site-page')).toHaveText('index.html');
@@ -113,9 +117,9 @@ test('a generated site edits, exports and opens outside the chat', async ({}, te
     // 3c. Storage and fetch of the site's own files work on the served origin:
     //     localStorage persists per artifact host, data.json comes from the
     //     file set — both impossible under the old single-document sandbox.
-    await innerFrame.locator('#save').click();
+    await innerFrame.locator('#save').press('Enter');
     await expect(innerFrame.locator('#now')).toHaveText('saved:yes', { timeout: 10000 });
-    await innerFrame.locator('#load').click();
+    await innerFrame.locator('#load').press('Enter');
     await expect(innerFrame.locator('#now')).toHaveText('json:42', { timeout: 10000 });
 
     // 3c2. Interactions work from the keyboard too: focus the real button and
@@ -406,6 +410,8 @@ test('a generated site edits, exports and opens outside the chat', async ({}, te
     // conversation. Reopening must pick up the durable source-editor save.
     await win.locator('#ai-history').click();
     await win.locator('#ai-chat-list .ai-chat-row').first().click();
+    await expect(win.locator('#ai-chat-sheet')).toBeHidden();
+    await expect(win.locator('#ai-input')).toBeFocused();
     await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('High tide', { timeout: 30000 });
     await card.getByRole('button', { name: 'Edit text in the preview' }).click();
     await innerFrame.locator('[data-testid="head"]').click();

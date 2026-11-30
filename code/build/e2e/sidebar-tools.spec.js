@@ -159,7 +159,7 @@ test('the local tool catalog opens from compact mode', async () => {
   }
 });
 
-test('tab transport pauses real audio, ignores muted previews, and hands off to a second tab', async ({}, testInfo) => {
+test('tab transport pauses real audio and hands off without reacting to muted previews', async ({}, testInfo) => {
   const http = require('node:http');
   const rate = 16000;
   const tone = Buffer.alloc(44 + rate * 2);
@@ -179,7 +179,7 @@ test('tab transport pauses real audio, ignores muted previews, and hands off to 
   await new Promise(resolve => inner.listen(0,'127.0.0.1',resolve));
   const innerUrl = 'http://127.0.0.1:' + inner.address().port + '/embedded';
   const outer = http.createServer((req,res)=>{
-    if (req.url === '/second') {
+    if (req.url === '/embedded-tab') {
       res.writeHead(200,{'Content-Type':'text/html'});
       res.end('<!doctype html><title>Embedded audio</title><iframe src="' + innerUrl + '"></iframe>');
       return;
@@ -201,7 +201,7 @@ test('tab transport pauses real audio, ignores muted previews, and hands off to 
       const source=command==='play' ? 'document.querySelector("audio")?.play().then(()=>true)' :
         '(()=>{const a=document.querySelector("audio");return a&&{paused:a.paused,muted:a.muted,time:a.currentTime};})()';
       return frame.executeJavaScript(source, command==='play').catch(()=>null);
-    },[base+route,route==='/second' ? innerUrl : '',command]);
+    },[base+route,route==='/embedded-tab' ? innerUrl : '',command]);
     const tab = id => win.locator('.tab[data-tab-id="' + id + '"]');
     const button = id => tab(id).locator('.tab-media-btn');
     const a = await invoke('dex:new-tab',base+'/first',false);
@@ -225,7 +225,7 @@ test('tab transport pauses real audio, ignores muted previews, and hands off to 
     const b = await invoke('dex:new-tab',base+'/second',false);
     await expect.poll(()=>media('/second')).toMatchObject({paused:true,muted:false});
     expect(await media('/second','play')).toBe(true);
-    await expect(button(b)).toHaveAccessibleName('Pause audio in Embedded audio');
+    await expect(button(b)).toHaveAccessibleName('Pause audio in Media');
     await expect.poll(()=>media('/first')).toMatchObject({paused:true,muted:false});
     expect((await invoke('dex:get-state')).active).toBe(b);
     await tab(b).screenshot({path:testInfo.outputPath('appearance-tab-playback.png'),animations:'disabled'});
@@ -233,6 +233,17 @@ test('tab transport pauses real audio, ignores muted previews, and hands off to 
     await expect.poll(()=>media('/second')).toMatchObject({paused:true,muted:false});
     expect((await media('/first')).paused).toBe(true);
     expect((await invoke('dex:get-state')).active).toBe(b);
+
+    // Chromium also signals embedded audio. It must still pause the previous
+    // supported top-level player, without requiring Node in untrusted frames.
+    await button(b).click();
+    await expect.poll(()=>media('/second')).toMatchObject({paused:false,muted:false});
+    const embedded = await invoke('dex:new-tab',base+'/embedded-tab',false);
+    await expect.poll(()=>media('/embedded-tab')).toMatchObject({paused:true,muted:false});
+    expect(await media('/embedded-tab','play')).toBe(true);
+    await expect(button(embedded)).toHaveAccessibleName('Pause audio in Embedded audio');
+    await expect.poll(()=>media('/second')).toMatchObject({paused:true,muted:false});
+    expect((await media('/first')).paused).toBe(true);
     await expect(win.getByRole('button',{name:'Open Now Playing'})).toHaveCount(0);
   } finally {
     try { if(run) await run.app.close(); }

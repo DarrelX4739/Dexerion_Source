@@ -496,8 +496,13 @@
       };
       actions.append(rename, del);
       row.append(main, actions);
-      row.onclick = () => openChat(chat.id);
-      row.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openChat(chat.id); } };
+      const selectChat = () => openChat(chat.id, { fromHistory: true });
+      row.onclick = selectChat;
+      row.onkeydown = event => {
+        if (event.target !== row || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        selectChat();
+      };
       list.appendChild(row);
     }
   }
@@ -2539,7 +2544,7 @@
     renderList();
   }
 
-  async function openChat(id) {
+  async function openChat(id, { fromHistory = false } = {}) {
     if (busy) return;
     stopTabInspection();
     const my = ++navEpoch;
@@ -2548,7 +2553,10 @@
     activeChat = chat;
     renderList();
     renderMessages();
-    input.focus();
+    // Once History hands off to the conversation, only close that sheet.
+    // A failed/stale open or a different sheet should not steal focus.
+    if (fromHistory && activeSheet() === $('#ai-chat-sheet')) hideAllSheets();
+    if (!fromHistory || !activeSheet()) input.focus();
   }
 
   async function createChat({ preserveDraft = false } = {}) {

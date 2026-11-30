@@ -496,7 +496,7 @@ function tabMediaButton(tab) {
     event.stopPropagation();
     try {
       if (!await window.dexerion.invoke('dex:tab-playback-toggle', tab.id))
-        commandStatus(playing ? 'This tab’s audio could not be paused.' : 'This tab’s audio could not be resumed.');
+        commandStatus(playing ? 'Use the player on the page to pause this audio.' : 'Use the player on the page to resume this audio.');
     } catch { commandStatus('Could not change playback in this tab.'); }
   });
   return button;
@@ -1898,8 +1898,15 @@ commandDialog.addEventListener('keydown', e => {
 
 let lastAct = '', lastActT = 0;
 function menuAction(m) {
+  // These dialogs are already idempotent while open. Do not throttle a
+  // deliberate quick reopening after switching a workspace or closing one.
+  if (m === 'command-palette' || m === 'tab-search') {
+    closeMenu();
+    if (S) openCommands(m === 'tab-search');
+    return;
+  }
   // Shortcuts can arrive twice (shell key handler + app-menu accelerator);
-  // collapse duplicates so one press never opens two tabs etc.
+  // collapse duplicates for actions that are not already idempotent.
   const now = Date.now();
   if (m === lastAct && now - lastActT < 350) return;
   lastAct = m; lastActT = now;
@@ -1919,7 +1926,6 @@ function menuAction(m) {
     }).catch(() => commandStatus('Could not open task references.'));
   }
   if (m === 'find-page') openPageFind();
-  if (m === 'command-palette' || m === 'tab-search') openCommands(m === 'tab-search');
   if (m === 'privacy' || m === 'reading') {
     let origin = '';
     if (m === 'privacy') {

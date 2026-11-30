@@ -73,6 +73,10 @@ Windows signatures. For this route:
   known limits. Test extensions you rely on before switching.
 - Dexerion's font setting adjusts browser controls but cannot guarantee that all
   website text, images, PDFs, or extension surfaces follow it.
+- Tab playback controls apply to regular browser tabs playing supported HTML
+  audio or video. A newly audible regular tab pauses supported media in the
+  previous tab; no older tab resumes automatically. Private windows are not covered. Embedded players, Web Audio and custom
+  media engines may require their own playback controls.
 - AI settings are optional. When you use AI, the configured provider receives
   the request and any page, file, image, or other context you supply for that
   action. The provider's terms and privacy policy apply. Do not include sensitive
