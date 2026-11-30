@@ -1,7 +1,7 @@
 name: Dexerion Linux live-tab comparison
 on:
   push:
-    branches: [dev-V]
+    branches: [dev-V, beta]
     paths:
       - '.github/workflows/dexerion-linux-browser-benchmark.yml'
       - 'code/build/scripts/benchmark-linux-live-tabs.py'
@@ -10,11 +10,11 @@ permissions:
   contents: read
 jobs:
   compare:
-    if: github.ref == 'refs/heads/dev-V'
+    if: github.ref == 'refs/heads/dev-V' || github.ref == 'refs/heads/beta'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      DEX_BENCHMARK_SOURCE: 4757c540f676fdfc016514f4cfbfd0dcc1bafefe
+      DEX_BENCHMARK_SOURCE: ${{ github.ref == 'refs/heads/beta' && github.sha || '4757c540f676fdfc016514f4cfbfd0dcc1bafefe' }}
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 4757c540f676fdfc016514f4cfbfd0dcc1bafefe
+          ref: ${{ github.ref == 'refs/heads/beta' && github.sha || '4757c540f676fdfc016514f4cfbfd0dcc1bafefe' }}
           path: benchmark-product
           persist-credentials: false
       - uses: actions/setup-node@v4
