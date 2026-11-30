@@ -6,7 +6,11 @@ body.vertical #tabstrip {
   will-change:auto;
 }
 body.vertical #tabstrip.rail-collapsed { width:48px; min-width:48px; padding-inline:4px; }
-body.vertical #tabstrip #tabs { flex:1 1 0; min-height:0; overflow:auto; scrollbar-width:thin; }
+body.vertical #tabstrip #tabs {
+  flex:1 1 0; min-height:0; overflow:auto; scrollbar-width:thin;
+  /* Reveal keyboard focus above the sticky 28px New Tab, with room for its ring. */
+  scroll-padding-block-end:32px;
+}
 body.vertical #tabstrip.rail-collapsed #tabs { overflow-x:hidden; overflow-y:auto; align-items:center; scrollbar-width:none; }
 body.vertical #tabstrip.rail-open .tab .t,
 body.vertical #tabstrip.rail-open .gchip :is(.gnm,.gct,.gstate) { transition:none; opacity:1; }
@@ -223,6 +227,7 @@ body.vertical #tabstrip.rail-open #rail-pins {
 /* On shorter windows preserve six usable pinned targets; a sticky New Tab
    button would otherwise sit on top of the second row. */
 @media (max-height:500px) {
+  body.vertical #tabstrip.rail-open #tabs:has(#rail-pins:not([hidden])) { scroll-padding-block-end:0; }
   body.vertical #tabstrip.rail-open #tabs:has(#rail-pins:not([hidden])) > #newtab-btn { position:static; }
 }
 body.vertical #tabstrip.rail-collapsed #rail-pins { display:contents; }

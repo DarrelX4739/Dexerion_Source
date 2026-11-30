@@ -4,7 +4,7 @@
 // an instruction from quoted text, a URL, a question or a compound request.
 function parseTheme(text) {
   if (typeof text !== 'string' || text.length > 100 || /[\r\n]/.test(text)) return null;
-  const match = /^(?:(?:switch|change|set) (?:(?:(?:the |my )?(?:browser|dexerion|theme|appearance)(?: theme)?) )?to |(?:use|enable|activate|turn on) |set (?:the |my )?(?:browser |dexerion )?theme )(light|dark)(?: (?:mode|theme))?$/i.exec(text.trim());
+  const match = /^(?:(?:switch|change|set) (?:(?:(?:the |my )?(?:browser|dexerion|theme|appearance)(?: theme| settings)?) )?to |(?:use|enable|activate|turn on) |set (?:the |my )?(?:browser |dexerion )?theme )(light|dark)(?: (?:mode|theme))?$/i.exec(text.trim());
   return match ? match[1].toLowerCase() + '_theme' : null;
 }
 

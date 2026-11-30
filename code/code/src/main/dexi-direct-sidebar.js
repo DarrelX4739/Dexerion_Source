@@ -11,10 +11,17 @@ const done = text => ({ok:true, model:'dexi-local', text});
 function parse(text) {
   if (typeof text !== 'string' || text.length > 220 ||
       /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text)) return null;
-  const t = text.trim().replace(/^(?:(?:(?:can|could|would) you|please|dexi,?)\s+){1,3}/i,'')
+  const t = text.trim().replace(/^(?:ok(?:ay)?|alright)[, ]+\s*/i,'').replace(/^(?:(?:(?:can|could|would) you|please|dexi,?)\s+){1,3}/i,'')
     .replace(/(?:,?\s+please)?[.!?]?$/i,'').toLowerCase().trim();
   if (/^(?:(?:star|bookmark) (?:this|the current|my current|the active) (?:page|tab|site)(?: (?:in|on) (?:the|my) sidebar)?|(?:add|save) (?:this|the current|my current|the active) (?:page|tab|site) to (?:my |the )?(?:sidebar (?:bookmarks|stars)|bookmarks|starred (?:pages|sites)))$/.test(t)) return 'star_current';
   if (/^(?:open|show|list|view)(?: me)? (?:my |the )?(?:sidebar bookmarks|bookmarks(?: library)?|starred (?:pages|sites))$/.test(t)) return 'open_bookmarks';
+  const remove=/^(?:(?:help me )?unstar (?:the |my )?(.+?)(?: (?:bookmark|(?:starred )?(?:tab|page|site)))?|(?:help me )?remove (?:the |my )?(.+?)(?: (?:bookmark|starred (?:tab|page|site))))$/.exec(t);
+  const name=(remove?.[1] || remove?.[2] || '').trim();
+  if (name && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,79}$/u.test(name) &&
+      !/\b(?:and|then|while|also)\b/.test(name) && !/^(?:all|everything|this|current|active|all bookmarks)$/.test(name))
+    return 'unstar:' + name;
+  if (/^(?:(?:do not|don['’]?t|never) (?:add|make|create)(?: me)? (?:a |any |a new |new )?tasks?)(?:$| (?:for|to|called|named|due) .+)$/.test(t))
+    return 'no_task';
   return parseTheme(t);
 }
 
@@ -23,6 +30,7 @@ function createDirectSidebar(deps) {
   const regular = st => !st.private && !st.preview && deps.hasAccount(st.accountId);
   function target(st, action) {
     if (!regular(st)) return null;
+    if (action.startsWith('unstar:')) return deps.named(st,action.slice(7));
     if (action !== 'star_current') return {};
     const tab = st.tabs.get(st.active);
     if (!tab || !deps.belongs(st,tab) || !st.order.includes(tab.id) || tab.sleeping || tab.lazy || tab.failure) return null;
@@ -54,9 +62,23 @@ function createDirectSidebar(deps) {
     if (used.has(sent.id) || used.size>=256) return failed('That local request cannot be run again.');
     used.set(sent.id, now);
     const snap=pending.target, live=target(st,action);
+    if (action.startsWith('unstar:')) {
+      if (snap?.status === 'ambiguous' || live?.status === 'ambiguous')
+        return done('More than one starred page matches. Ask using the exact bookmark title, or choose it in Bookmarks. Nothing was removed.');
+      if (snap?.status === 'missing' && live?.status === 'missing')
+        return done('I couldn’t find a starred page with that title or website. Nothing was removed.');
+      if (snap?.status !== 'found' || live?.status !== 'found' || snap.url !== live.url)
+        return failed('Your starred pages changed. Please ask again. Nothing was removed.');
+      try {
+        return deps.unstar(st,snap)
+          ? done('Removed the matching star from your Dexerion bookmarks.')
+          : failed('Your starred pages changed. Please ask again. Nothing was removed.');
+      } catch { return failed('Could not save the change to your bookmarks.'); }
+    }
     if (!snap || !live || snap.tab!==live.tab || snap.wc!==live.wc || snap.url!==live.url || snap.epoch!==live.epoch)
       return failed('Open the web page you want to star, wait for it to finish loading, and ask again. No bookmark was changed.');
     try {
+      if (action === 'no_task') return done('No task was added.');
       if (action === 'star_current') return done(deps.star(st,live) ? 'Starred this page in your bookmarks.' : 'This page is already starred in your bookmarks.');
       if (action === 'open_bookmarks') return deps.open(st) ? done('Opened your Bookmarks library.') : failed('Could not open your Bookmarks library.');
       if (action === 'light_theme' || action === 'dark_theme') return applyTheme(st,action,deps.theme);

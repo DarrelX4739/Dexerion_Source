@@ -8770,6 +8770,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
   const naturalNative = require('./dexi-natural-request');
   const directSidebarActions = require('./dexi-direct-sidebar');
+  const directBookmark = require('./dexi-named-bookmark');
+  const directHistory = require('./dexi-history-action');
+  const directFocus = require('./dexi-focus-session');
   const directSidebar = directSidebarActions.createDirectSidebar({
     hasAccount:id=>Boolean(getAccountMeta(id)), belongs:(st,tab)=>workspaceTabs.belongs(st,tab),
     siteOff:(st,url)=>siteAiOff(accData(st.accountId),url), epoch:wc=>tabReadDocumentEpoch.get(wc) || 0,
@@ -8778,6 +8781,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const data=accData(st.accountId);
       if (findPageBookmark(data.bookmarks,url)) return false;
       addPageBookmark(st,data,{url,title:tab.title,favicon:tab.favicon},S.settings.showBookmarksBar?'bar':'other');
+      return true;
+    },
+    named:(st,name)=>directBookmark.named(accData(st.accountId).bookmarks,name),
+    unstar:(st,snapshot)=>{
+      const data=accData(st.accountId);
+      if (!directBookmark.stillMatches(data.bookmarks,snapshot)) return false;
+      removePageBookmark(st,data,snapshot.url);
       return true;
     },
     open:st=>{
@@ -8801,9 +8811,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const batch = nativeTaskBatch.parseBatch(text);
     const command = batch ? null : parseNativeIntent(text);
     const directAction = directSidebarActions.parse(text);
+    const clearHistory = directHistory.parseHistoryClear(text);
+    const focusSession = directFocus.parse(text);
     if (preview === true && directAction) return directSidebar.preview(st,e.senderFrame,text,directAction);
     if (preview === true) {
-      if (batch) return {accountId:st.accountId};
+      if (batch || clearHistory || focusSession) return {accountId:st.accountId};
       if (command && command.action !== 'help') return {accountId:st.accountId};
       if (!naturalNative.topics(text).length || !ai.status().hasKey) return command ? {accountId:st.accountId} : null;
       const pending = { ticket:crypto.randomUUID(), accountId:st.accountId, frame:e.senderFrame, text, at:Date.now() };
@@ -8823,9 +8835,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const pending = nativePreviews.get(st);
     const proposed = pending && pending.ticket === ticket && pending.frame === frame && pending.text === text &&
       pending.accountId === accountId && submitted()?.createdAt >= pending.at && Date.now()-pending.at < 120000 && typeof reqId === 'string' && reqId.length <= 100 && !!reqId;
-    if (preview !== false || (!command && !proposed && !batch) || !fresh() ||
-        (batch && (typeof reqId !== 'string' || !reqId || reqId.length > 100))) {
-      return { ok:false, error:'The task or timer command was not run. Check your account and try again.' };
+    if (preview !== false || (!command && !proposed && !batch && !clearHistory && !focusSession) || !fresh() ||
+        ((batch || clearHistory) && (typeof reqId !== 'string' || !reqId || reqId.length > 100))) {
+      return { ok:false, error:'The local command was not run. Check your account and try again.' };
     }
     if (proposed) nativePreviews.delete(st);
     let completed = completedNativeCommands.get(st);
@@ -8836,7 +8848,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (completed.size >= 256) return {ok:false,error:'Too many recent native commands. Try again in two minutes.'};
     completed.set(messageId,now);
     const tasks = (action,input)=>dexiTasks(accountId,action,input);
-    if (command && !proposed) {
+    if (focusSession) {
+      if (st.private || !getAccountMeta(accountId)) return {ok:false,error:'Start a Focus session from a regular profile window.'};
+      try { return {ok:true,model:'dexi-local',text:directFocus.execute(focusSession,pomodoro)}; }
+      catch { return {ok:false,error:'Could not start the Focus session.'}; }
+    }
+    if (command && !proposed && !clearHistory) {
       try { return {ok:true, model:'dexi-local', text:runNativeIntent(command,{tasks,pomodoro:dexiPomodoro})}; }
       catch (err) { return {ok:false,error:err?.message || 'Could not run the task or timer command.'}; }
     }
@@ -8848,6 +8865,30 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     st.aiRequestChatId = chatId;
     const live = () => !controller.signal.aborted && st.aiRequestId === reqId && st.aiRequestChatId === chatId && fresh();
     try {
+      if (clearHistory) {
+        return await directHistory.runHistoryClear({
+          live:()=>live() && !st.private && !st.preview && Boolean(getAccountMeta(accountId)),
+          confirm:async copy=>(await askSkill(st,{skill:'clear_history',args:{},why:'',tier:3},
+            {once:true,reqId,copy})).allow,
+          clear:()=>{
+            const result=profile.clearAccountHistory(accountId,accData(accountId));
+            if (!result.ok && !result.partial) return result;
+            // Refresh only already loaded History views in this account.
+            // Never wake or navigate an ordinary or private tab.
+            for (const w of windows.values()) {
+              if (w.accountId !== accountId || w.private || w.preview) continue;
+              try { w.win.webContents.send('dex:history-updated'); } catch {}
+              for (const tab of w.tabs.values()) {
+                if (tab.url !== 'dexerion://history' || tab.sleeping || tab.lazy) continue;
+                const wc = tab.view?.webContents;
+                try { if (wc && !wc.isDestroyed() && wc.getURL() === 'dexerion://history') wc.reload(); }
+                catch {}
+              }
+            }
+            return result;
+          },
+        });
+      }
       if (batch) {
         const result = await nativeTaskBatch.executeBatch({
           batch, messages:chatMessages, live, tasks,
@@ -8868,6 +8909,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       return {ok:true,model:'dexi-local',...result};
     } catch (err) {
       if (!live()) return {ok:true,cancelled:true};
+      if (clearHistory) return {ok:false,error:'Could not clear browsing history.'};
       return {ok:false,error:'Dexi could not complete this request. Check your tasks or timer before retrying. '+(err?.message || '')};
     } finally {
       if (st.nativeAbort === controller) { st.nativeAbort = null; }
@@ -9210,9 +9252,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
     const { st } = needChrome(e);
     const pending = approvals.list().find(p => p.id === String(id || ''));
-    if (pending && (['read_tabs', 'wake_tabs', 'manage_tasks', 'control_pomodoro'].includes(pending.skill)) &&
+    if (pending && (['read_tabs', 'wake_tabs', 'manage_tasks', 'control_pomodoro', 'clear_history'].includes(pending.skill)) &&
         (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
-    const entry = approvals.decide(String(id || ''), allow === true, scope === 'always' ? 'always' : 'once');
+    const entry = approvals.decide(String(id || ''), allow === true, pending?.skill !== 'clear_history' && scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
     settleSkillAsk(entry.id, entry);
     return { ok: true, decision: entry };
@@ -9220,7 +9262,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-state', (e, { chatId } = {}) => {
     const { st } = needChrome(e);
     const key = String(chatId || '');
-    const pending = approvals.list(key).filter(entry => !['manage_tasks','control_pomodoro'].includes(entry.skill) || (entry.winId === st.id && isTabReadShell(e, st)));
+    const pending = approvals.list(key).filter(entry => !['manage_tasks','control_pomodoro','clear_history'].includes(entry.skill) || (entry.winId === st.id && isTabReadShell(e, st)));
     return { pending, grants: approvals.grants(key) };
   });
   ipcMain.handle('dex:ai-skill-log', (e) => {

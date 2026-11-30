@@ -6,6 +6,7 @@
 //   node test-ui-native.cjs --output <out> [--electron <pinned binary>]
 //   Add --source <app code folder> --ref <SHA> when comparing Git archives.
 //   Add --appearance for the focused no-reload dark/light chrome regression.
+//   Add --rail for the focused keyboard and sticky rail regression.
 //   Add --baseline only for the original no-design/no-type-picker capture.
 const fs=require('node:fs');
 const path=require('node:path');
@@ -19,10 +20,10 @@ const {spawnSync}=require('node:child_process');
 function runDriver(){
  const {values} = parseArgs({options:{
   electron:{type:'string'},source:{type:'string'},output:{type:'string'},
-  ref:{type:'string'},appearance:{type:'boolean'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
+  ref:{type:'string'},rail:{type:'boolean'},appearance:{type:'boolean'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
  }});
  if(!values.output)throw new Error('Required --output <directory>; optional --source <cloned app code directory>, --electron <binary>, --ref <commit>, --baseline, --quick');
- if([values.baseline,values.quick,values.newtab,values.icons,values.appearance].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab, --icons or --appearance.');
+ if([values.baseline,values.quick,values.newtab,values.icons,values.appearance,values.rail].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab, --icons, --appearance or --rail.');
  const electron=values.electron||process.env.DEX_UI_TEST_ELECTRON||require('electron');
  assert.equal(typeof electron,'string','Use --electron with the pinned binary path.');
  const source=path.resolve(values.source||path.join(__dirname,'../../code'));
@@ -34,7 +35,7 @@ function runDriver(){
  const marker=crypto.randomBytes(24).toString('hex');
  const markerFile=path.join(profile,'.fixture-marker');
  fs.writeFileSync(markerFile,marker,{mode:0o600,flag:'wx'});
- const stage=values.appearance?'appearance':values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
+ const stage=values.rail?'rail':values.appearance?'appearance':values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
  try{
   const p=spawnSync(electron,[
    '--headless','--disable-gpu',
@@ -70,7 +71,7 @@ assert(fs.existsSync(path.join(root,'preload.js')),'Point --source to app code, 
 const captureOn=process.env.DX_NATIVE_CAPTURE!=='0';
 const testFiles=[
  'preload.js','assets/page-theme.css','assets/page-theme.js','assets/text-size.css','assets/color-disclosure.js','assets/color-disclosure.css',
- 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/shell-appearance.js','src/renderer/shell.js',
+ 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/tab-rail.css','src/renderer/shell-appearance.js','src/renderer/shell.js',
  'src/renderer/ai-sidebar.js','assets/ai-artifacts.css','assets/ai-artifacts.js','src/renderer/pages/settings.html','src/renderer/pages/newtab.html','src/renderer/pages/welcome.html','src/renderer/pages/bookmarks.html','src/renderer/pages/downloads.html','src/renderer/pages/history.html'
  ];
 const fingerprint = () => Object.fromEntries(testFiles.map(f=>[f,fs.existsSync(path.join(root,f))?crypto.createHash('sha256').update(fs.readFileSync(path.join(root,f))).digest('hex'):null]));
@@ -803,13 +804,15 @@ async function targeted(){
   report.filesBefore=fingerprint();
   await app.whenReady();fs.mkdirSync(out,{recursive:true});
   installProtocol(session.defaultSession);installIpc();
-  if(stage==='appearance')await require('./check-live-appearance.cjs')({assert,newView,js,click,waitFor,wait,capture,logCase,note,close,expanded,mouse});
+  const railFocus=()=>require('./check-sticky-rail-focus.cjs')({assert,newView,js,key,publish,waitFor,capture,logCase,note,close,expanded});
+  if(stage==='rail')await railFocus();
+  else if(stage==='appearance')await require('./check-live-appearance.cjs')({assert,newView,js,click,waitFor,wait,capture,logCase,note,close,expanded,mouse});
   else if(stage==='icons')await bookmarkIconAcceptance();
   else if(stage==='newtab')await newtabAcceptance();
   else{
    if(stage!=='quick')await commonCaptures();
    await targeted();
-   if(!isBaseline){await addressAcceptance();await compactTimerReading();}
+   if(!isBaseline){await addressAcceptance();await compactTimerReading();await railFocus();}
   }
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');

@@ -282,6 +282,28 @@ class ProfileStore {
     } catch { return false; }
   }
 
+  // Same scope as Settings > Clear history, but acknowledge a Dexi request
+  // only after writing those two files. Do not flush unrelated account data.
+  // A later batched save must not resurrect an individually completed write.
+  clearAccountHistory(id, data) {
+    const unreadable = this._unreadableAccountFiles.get(id);
+    if (unreadable?.has('history') || unreadable?.has('topSites') ||
+        !Array.isArray(data?.history) || !data.topSites || typeof data.topSites !== 'object' || Array.isArray(data.topSites)) return {ok:false};
+    const d = this.accountDir(id);
+    let clearedVisits = false;
+    try {
+      fs.mkdirSync(d, {recursive:true});
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.history), []);
+      data.history = [];
+      clearedVisits = true;
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.topSites), {});
+      data.topSites = {};
+      return {ok:true};
+    } catch {
+      return {ok:false, partial:clearedVisits};
+    }
+  }
+
   saveAccountBookmarks(id, bookmarks) {
     if (this._unreadableAccountFiles.get(id)?.has('bookmarks')) return false;
     try {
