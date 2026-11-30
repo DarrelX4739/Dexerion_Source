@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 & node (Join-Path $PSScriptRoot 'hosted-ref.cjs')
 if ($LASTEXITCODE -ne 0) { throw 'Expected a hosted, non-publishing update rehearsal branch.' }
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 $desktop = [System.Windows.Automation.AutomationElement]::RootElement
 $children = [System.Windows.Automation.TreeScope]::Children
 $descendants = [System.Windows.Automation.TreeScope]::Descendants
@@ -23,45 +23,46 @@ $dialogTitle = New-Object System.Windows.Automation.PropertyCondition -ArgumentL
 $versionLabel = New-Object System.Windows.Automation.PropertyCondition -ArgumentList @(
     [System.Windows.Automation.AutomationElement]::NameProperty, "$title in Dexerion S$ExpectedVersion"
 )
-$accept = New-Object System.Windows.Automation.PropertyCondition -ArgumentList @(
-    [System.Windows.Automation.AutomationElement]::NameProperty, 'Got it'
-)
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class DexerionNoticeNative {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 }
 '@
+$foundDialog = $false
+$foundVersion = $false
 $limit = if ($Mode -eq 'show') { 60 } else { 15 }
 for ($attempt = 0; $attempt -lt $limit; $attempt++) {
     foreach ($top in $desktop.FindAll($children, $id)) {
         $dialog = if ($top.Current.Name -ceq $title) { $top } else { $top.FindFirst($descendants, $dialogTitle) }
         if ($null -eq $dialog -or $dialog.Current.IsOffscreen) { continue }
+        $foundDialog = $true
         if ($Mode -eq 'absent') { throw "An already-seen native release dialog reopened for $ExpectedVersion." }
         if ($null -eq $dialog.FindFirst($descendants, $versionLabel)) { continue }
-        $button = $dialog.FindAll($descendants, $accept) | Where-Object {
-            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
-                $_.Current.IsEnabled -and !$_.Current.IsOffscreen
-        } | Select-Object -First 1
-        if ($null -eq $button -or !$button.Current.IsEnabled -or $button.Current.IsOffscreen) { continue }
-        $pattern = $null
-        if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-            $pattern.Invoke()
-        } else {
-            # Native Win32 buttons do not always publish InvokePattern.
-            # BM_CLICK is sent only to the exact owned, visible button.
-            $handle = [IntPtr]$button.Current.NativeWindowHandle
-            [uint32]$ownerId = 0
-            if ($handle -eq [IntPtr]::Zero -or
-                [DexerionNoticeNative]::GetWindowThreadProcessId($handle, [ref]$ownerId) -eq 0 -or
-                $ownerId -ne $BrowserId) { continue }
-            if (![DexerionNoticeNative]::PostMessage($handle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) { continue }
+        $foundVersion = $true
+        $handle = [IntPtr]$dialog.Current.NativeWindowHandle
+        if ($handle -ne [IntPtr]::Zero) {
+            [void][DexerionNoticeNative]::SetForegroundWindow($handle)
         }
-        Write-Host "Used the installed browser's native Got it control for S$ExpectedVersion."
+        $front = [DexerionNoticeNative]::GetForegroundWindow()
+        [uint32]$ownerId = 0
+        if ($front -eq [IntPtr]::Zero -or
+            [DexerionNoticeNative]::GetWindowThreadProcessId($front, [ref]$ownerId) -eq 0 -or
+            $ownerId -ne $BrowserId) { continue }
+        $frontElement = [System.Windows.Automation.AutomationElement]::FromHandle($front)
+        if ($frontElement.Current.Name -cne $title -or
+            $null -eq $frontElement.FindFirst($descendants, $versionLabel)) { continue }
+        # Match the supported OS keyboard action used by Linux. Its cancelId
+        # is the acknowledgement button, without depending on UIA Invoke.
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        Write-Host "Sent Escape to the installed browser's exact native What's New dialog for S$ExpectedVersion."
         exit 0
     }
     Start-Sleep -Milliseconds 300
 }
-if ($Mode -eq 'show') { throw "Could not locate the installed browser's native release dialog and Got it for S$ExpectedVersion." }
+if ($Mode -eq 'show') {
+    throw "Native release notice for S$ExpectedVersion could not be dismissed (dialog=$foundDialog, version=$foundVersion, exact foreground required)."
+}
