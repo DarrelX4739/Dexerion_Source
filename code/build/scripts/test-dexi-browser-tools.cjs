@@ -143,3 +143,91 @@ test('workspace tools stay in this window, keep names local and never guess a sw
   assert.match(list.run().text,/Research` \(current\)/);
   assert.doesNotMatch(list.run().text,/<x>|known|escaped/);
 });
+
+test('Dexi proposes only an explicitly named new saved session and executes it once only with active consent',async()=>{
+  const name='save_workspace_session', typed='Evening work';
+  const text='Could you keep a copy of my current workspace as “Evening work”?';
+  const grants={ok:true,tabs:[{url:'https://private.example/page'}]};
+  let writes=0,live=true;
+  const sessions={capture:()=>grants,save:(approval,n)=>{assert.equal(approval,grants);assert.equal(n,typed);writes++;return {ok:true};}};
+  const browser={sessions};
+  assert.deepEqual(natural.topics(text),[name]);
+  const wire=natural.toolRequest(text,[name],skills.toolDefinitions());
+  assert.deepEqual(wire.tools.map(t=>t.function.name),[name,'clarify_native']);
+  assert.deepEqual(wire.messages,[{role:'user',content:text}]);
+  assert.doesNotMatch(JSON.stringify(wire),/private.example/);
+  assert.equal(tools.prepare(name,text,{name:'Other work'},browser),null);
+  assert.equal(tools.prepare(name,text,{name:typed,accountId:'a'},browser),null);
+  assert.equal(tools.prepare(name,'Save my workspace named Evening work',{name:typed},browser),null);
+  assert.equal(tools.prepare(name,'Save my workspace as Evening work and open History',{name:'Evening work and open History'},browser),null);
+  assert.ok(tools.prepare(name,'Please capture this workspace as a session called Evening work',{name:typed},browser));
+  const run=confirm=>natural.handleNaturalRequest({text,live:()=>live,resolve:async()=>({toolCalls:[{name,input:{name:typed}}]}),browser,
+    confirm:async proposal=>{
+      assert.equal(proposal.command.action,'save');
+      assert.match(proposal.detail,/Save 1 eligible web tab/);
+      assert.doesNotMatch(proposal.detail,/private.example/);
+      return confirm();
+    }});
+  assert.equal((await run(()=>false)).text,'No browser action was taken.');
+  assert.equal((await run(()=>{live=false;return true;})).cancelled,true);
+  assert.equal(writes,0);
+  live=true;
+  assert.match((await run(()=>true)).text,/Saved “Evening work”/);
+  assert.equal(writes,1);
+});
+
+test('explicit site/report requests do not offer native browsing actions',()=>{
+  const direct=require('../../code/src/main/dexi-direct-sidebar');
+  const {detectSiteIntent}=require('../../code/src/main/site-intent');
+  const {detectReportIntent}=require('../../code/src/main/report-intent');
+  for (const [text,expected] of [
+    ['Make me a website that can show bookmarks','make_site'],
+    ['Please build a simple web app for my browsing history','make_site'],
+    ['I want you to build a site to show my saved sessions','make_site'],
+    ['Could you design a responsive website that tells me which extensions are installed?','make_site'],
+    ['Create a report to show my bookmarked pages','make_report'],
+    ['Write a report about my bookmarked website','make_report'],
+    ['Could you prepare a brief report listing my open tasks?','make_report'],
+  ]) {
+    assert.deepEqual(natural.topics(text),[],text);
+    assert.equal(direct.parse(text),null,text);
+    const messages=[{role:'user',text}];
+    assert.equal((detectSiteIntent(messages)||detectReportIntent(messages))?.skill,expected,text);
+  }
+  for (const [text,skill] of [
+    ['Show me my bookmarked website','manage_bookmarks'],
+    ['Show me the privacy report','open_browser_library'],
+    ['Open my Reading List','open_browser_library'],
+    ['Take me to the study workspace','manage_browser_workspaces'],
+  ]) assert.ok(natural.topics(text).includes(skill),text);
+});
+
+test('Reading List opener is never an authorization to add or remove a reading item',()=>{
+  const direct=require('../../code/src/main/dexi-direct-sidebar');
+  for (const text of ['Add this article to my reading list','Could you save this to the reading list?',
+    'Please put this page on my reading list.']) {
+    assert.equal(direct.parse(text),'reading_list_save_help',text);
+    assert.equal(library.topic(text),false,text);
+    assert.equal(library.prepare(text,{section:'reading_list'}),null,text);
+    assert.ok(!natural.topics(text).includes('open_browser_library'),text);
+  }
+  assert.equal(library.prepare('Remove this article from my reading list',{section:'reading_list'}),null);
+  assert.equal(direct.parse('Don’t add this article to my reading list'),null);
+  assert.equal(library.prepare('Can you show my reading list?',{section:'reading_list'}).url,'dexerion://reading');
+});
+
+test('making a browser workspace cannot fall through to report or generic page generation',()=>{
+  const direct=require('../../code/src/main/dexi-direct-sidebar');
+  const {detectSiteIntent}=require('../../code/src/main/site-intent');
+  const {detectReportIntent}=require('../../code/src/main/report-intent');
+  for (const text of ['Make a study workspace for me','Create a browser workspace called Overview',
+    'Could you set up a workspace named Test Pages?']) {
+    const messages=[{role:'user',text}];
+    assert.equal(direct.parse(text),'workspace_create_help',text);
+    assert.equal(detectReportIntent(messages),null,text);
+    assert.equal(detectSiteIntent(messages),null,text);
+  }
+  assert.equal(direct.parse('Create a workspace in this website'),null);
+  assert.equal(detectSiteIntent([{role:'user',text:'Add a workspace section to this website'}],{kind:'site'}).skill,'revise_artifact');
+  assert.equal(detectReportIntent([{role:'user',text:'Prepare a study of how we use workspaces'}]).skill,'make_report');
+});

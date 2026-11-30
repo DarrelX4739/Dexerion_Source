@@ -1,5 +1,7 @@
 'use strict';
 
+const { readingListMutation } = require('./dexi-route-intents');
+
 const pages = Object.freeze({
   history:{host:'history',title:'Browsing History',cue:/\b(?:browsing|browser|web|visit(?:ed)?) (?:history|activity)\b|\b(?:my|the) history\b/i},
   downloads:{host:'downloads',title:'Downloads',cue:/\bdownloads?(?: (?:list|manager|page))?\b/i},
@@ -16,12 +18,14 @@ const definition={id,name:'Open a browser library',tier:2,availability:'ready',e
   params:{section:{type:'string',enum:Object.keys(pages),required:true},query:{type:'string',max:100}}};
 const opening=/\b(?:open|show|look (?:at|through)|bring up|pull up|find|see|go (?:in|into|to)|take me (?:in|into|to)|where (?:is|are)|view|browse|check|pull|search|list|navigate)\b/i;
 function topic(text) {
-  return opening.test(text) && Object.values(pages).some(p=>p.cue.test(text));
+  return opening.test(text) && Object.entries(pages).some(([section,page])=>page.cue.test(text) &&
+    (section!=='reading_list' || !readingListMutation(text)));
 }
 function prepare(text,args) {
   if (!args || typeof args!=='object' || Array.isArray(args) ||
       Object.keys(args).some(key=>!['section','query'].includes(key)) ||
       typeof args.section!=='string' || !Object.hasOwn(pages,args.section) || !pages[args.section].cue.test(text) || !opening.test(text)) return null;
+  if (args.section==='reading_list' && readingListMutation(text)) return null;
   // Require exactly one relevant destination. "Show history and downloads"
   // is not permission to pick an arbitrary page.
   if (Object.values(pages).filter(p=>p.cue.test(text)).length!==1) return null;

@@ -4327,7 +4327,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return { ok: false, error: 'Unknown browser command.' };
   });
 
-  require('./library-pages').registerLibraryPages({
+  const libraryPages=require('./library-pages').registerLibraryPages({
     ipcMain, chromeSender, getAccountMeta, profile, accData, writeJsonAtomic, workspaceTabs, newWindow, newTab,
   });
 
@@ -8839,6 +8839,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     get theme() { return {settings:S.settings,saveSettingsPatch:patch=>profile.saveSettingsPatch(patch),publishTheme:publishDexiTheme}; },
   });
   const nativeTaskBatch = require('./dexi-task-batch');
+  const saveSessionToolId = require('./dexi-session-tool').ID;
   const nativePreviews = new WeakMap();
   const completedNativeCommands = new WeakMap();
   ipcMain.handle('dex:ai-native-action', async (e, { text, preview, accountId, chatId, messageId, ticket, reqId } = {}) => {
@@ -8940,7 +8941,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         return {ok:true,model:'dexi-local',...result};
       }
       if (st.private || !getAccountMeta(accountId)) return {ok:false,error:'Use Dexi browser tools in a regular profile window.'};
-      const before=naturalNative.topics(text).some(name=>name==='manage_bookmarks'||name==='manage_browser_tabs') ? dexiCurrentPage(st) : null;
+      const topics=naturalNative.topics(text);
+      const before=topics.some(name=>name==='manage_bookmarks'||name==='manage_browser_tabs') ? dexiCurrentPage(st) : null;
+      const savedWorkspace=topics.includes(saveSessionToolId) ? libraryPages.captureWorkspace(st) : null;
       const current=()=>{
         const now=dexiCurrentPage(st);
         return before && now && now.tab===before.tab && now.wc===before.wc &&
@@ -8951,6 +8954,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         browser:{
           st,live:regularLive,clearHistory:clearRequestedHistory,open:url=>openDexiInternal(st,url),settings:dexiSettingsDeps,extensions:dexiExtensionDeps,
           workspaces:{inspect:()=>({rows:[...st.workspaces.values()],active:st.activeWorkspace}),select:id=>selectWorkspace(st,id)},
+          sessions:savedWorkspace ? {capture:()=>savedWorkspace,save:(approval,name)=>libraryPages.saveWorkspace(st,approval,name)} : null,
           tabs:{current,newBlank:()=>Boolean(newTab(st.id,'dexerion://newtab',false)),
             apply:(action,target)=>{
               const id=target.tab.id;

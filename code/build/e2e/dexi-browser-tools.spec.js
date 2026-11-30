@@ -2,6 +2,8 @@
 const {test,expect}=require('@playwright/test');
 const fs=require('node:fs/promises');
 const http=require('node:http');
+const os=require('node:os');
+const path=require('node:path');
 const {launchDexerion}=require('./app');
 const {startAiMock}=require('./ai-mock');
 
@@ -109,6 +111,118 @@ test('Dexi switches to a named workspace after confirmation and does not send wo
     await expect(thread).toContainText('Switched to “'+label+'”.');
     expect((await rpc('dex:get-state')).activeWorkspace).toBe(dest.id);
     expect(JSON.stringify(mock.requests)).not.toContain(secret);
+  } finally {
+    try {if(fx)await fx.app.close();} finally {
+      if(fx)await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});
+
+test('Dexi saves a named session from ordinary language without waking or disclosing workspace tabs',async()=>{
+  const typed='Could you keep a copy of my current workspace as “Evening work”?';
+  const label='Evening work', name='save_workspace_session';
+  const mock=await startAiMock({replyFor:body=>{
+    if (body.messages?.at(-1)?.content===typed && body.tools?.some(t=>t.function?.name===name))
+      return {toolCalls:[{name,args:{name:label}}]};
+    return 'No session action requested.';
+  }});
+  const profile=await fs.mkdtemp(path.join(os.tmpdir(),'dexerion-dexi-session-'));
+  const shown='http://127.0.0.1:9/visible-private-fixture';
+  const hidden='http://127.0.0.1:9/separate-workspace-fixture';
+  const secret='http://127.0.0.1:9/excluded?access_token=sample-only';
+  const other='142f0361-5f83-486d-b225-c7de88611967';
+  let fx;
+  try {
+    await fs.writeFile(path.join(profile,'settings.json'),JSON.stringify({
+      onboardingDecision:'finished',restoreSession:true,welcomeDaily:false,
+    }));
+    await fs.writeFile(path.join(profile,'tabs.json'),JSON.stringify({windows:[{
+      activeIndex:3,activeWorkspace:'main',accountId:'default',workspaces:[{id:'main',name:'Main'},{id:other,name:'Other'}],
+      tabs:[{url:shown,workspaceId:'main'},{url:hidden,workspaceId:other},
+        {url:secret,workspaceId:'main'},{url:'dexerion://newtab',workspaceId:'main'}],
+    }]}));
+    fx=await launchDexerion({aiBase:mock.url,profile,chromiumSandbox:true,attempts:1});
+    const {app,win}=fx;
+    const rpc=(name,...a)=>win.evaluate(([k,a])=>window.dexerion.invoke(k,...a),[name,a]);
+    const file=path.join(profile,'Accounts','default','saved-sessions.json');
+    const input=win.locator('#ai-input'),card=win.locator('#ai-ask'),thread=win.locator('#ai-messages');
+    await rpc('dex:ai-key-set','nvapi-e2e-saved-session-key');
+    await rpc('dex:ai-open');
+    async function send(){await input.fill(typed);await input.press('Enter');await expect(card).toContainText('Save session “'+label+'”?');}
+    await send();
+    await expect(card).toContainText('Save 1 eligible web tab');
+    await expect(win.locator('#ai-ask-always')).toBeHidden();
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No browser action was taken.');
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+    await expect(fs.stat(file)).rejects.toMatchObject({code:'ENOENT'});
+    await send();
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Saved “'+label+'” to Saved Sessions.');
+    const saved=JSON.parse(await fs.readFile(file,'utf8'));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({name:label,tabCount:1,tabs:[{url:shown}]});
+    expect(await app.evaluate(({webContents},url)=>webContents.getAllWebContents().some(w=>w.getURL()===url),hidden)).toBe(false);
+    const wire=JSON.stringify(mock.requests);
+    expect(wire).not.toContain(shown);
+    expect(wire).not.toContain(hidden);
+    expect(wire).not.toContain(secret);
+  } finally {
+    try {if(fx)await fx.app.close();} finally {
+      await fs.rm(profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});
+
+test('the Dexi sidebar keeps explicit site, Reading List and workspace requests on the correct route',async()=>{
+  const site='Make me a website that can show bookmarks';
+  const reading='Add this article to my reading list';
+  const workspace='Make a study workspace for me';
+  const title='Bookmark Display Fixture';
+  const fixtureSite={kind:'site',title,description:'An example display with no saved bookmarks.',
+    files:[{path:'index.html',content:'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>'+title+'</title></head><body><main><h1>Bookmarks</h1><p>No private records are included.</p></main></body></html>'}]};
+  const mock=await startAiMock({replyFor:body=>{
+    const prompt=body.messages?.findLast(m=>m.role==='user')?.content;
+    if(prompt!==site) return 'This request took the wrong path.';
+    if(body.tools?.some(t=>t.function?.name==='manage_bookmarks')) {
+      return {toolCalls:[{name:'manage_bookmarks',args:{action:'list'}}]};
+    }
+    return 'Here is the sample site.\n\n```dex-artifact\n'+JSON.stringify(fixtureSite)+'\n```';
+  }});
+  let fx;
+  try {
+    fx=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {app,win}=fx;
+    const rpc=(name,...args)=>win.evaluate(([name,args])=>window.dexerion.invoke(name,...args),[name,args]);
+    await rpc('dex:ai-key-set','nvapi-e2e-dexi-route-key');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'),thread=win.locator('#ai-messages'),card=win.locator('#ai-ask');
+    async function send(text){await input.fill(text);await input.press('Enter');}
+    async function ready(){await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');}
+    await send(site);
+    await expect(thread.locator('.dxa-card[data-kind="site"]').first()).toContainText(title);
+    await expect(card).toBeHidden();
+    await ready();
+    await send(reading);
+    await expect(thread).toContainText('Nothing was saved.');
+    await expect(card).toBeHidden();
+    await ready();
+    await send(workspace);
+    await expect(thread).toContainText('use the workspace menu in the sidebar. Nothing was created.');
+    await expect(card).toBeHidden();
+    await ready();
+    await expect(thread.locator('.dxa-card[data-kind="report"]')).toHaveCount(0);
+    const localPageOpened=await app.evaluate(({webContents})=>webContents.getAllWebContents()
+      .some(w=>/^dexerion:\/\/(?:reading|bookmarks)(?:[/?#]|$)/.test(w.getURL())));
+    expect(localPageOpened).toBe(false);
+    const requests=mock.requests.map(({body})=>body);
+    expect(requests.some(body=>body.messages?.some(m=>m.role==='user'&&m.content===site))).toBe(true);
+    for(const body of requests) {
+      expect(body.tools?.some(tool=>tool.function?.name==='manage_bookmarks')).not.toBe(true);
+      expect(body.messages?.some(m=>m.role==='user'&&[reading,workspace].includes(m.content))).not.toBe(true);
+    }
   } finally {
     try {if(fx)await fx.app.close();} finally {
       if(fx)await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});

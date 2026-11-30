@@ -4,6 +4,7 @@ const ext=require('./dexi-extension-actions');
 const settings=require('./dexi-settings-actions');
 const bookmarks=require('./dexi-bookmark-actions');
 const { parseTheme, applyTheme } = require('./dexi-theme-actions');
+const { explicitArtifact, workspaceCreation, readingListSave } = require('./dexi-route-intents');
 
 const TTL = 120000;
 const failed = error => ({ok:false, error});
@@ -14,6 +15,9 @@ const done = text => ({ok:true, model:'dexi-local', text});
 function parse(text) {
   if (typeof text !== 'string' || text.length > 220 ||
       /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text)) return null;
+  if (explicitArtifact(text)) return null;
+  if (workspaceCreation(text)) return 'workspace_create_help';
+  if (readingListSave(text)) return 'reading_list_save_help';
   const t = text.trim().replace(/^(?:ok(?:ay)?|alright)[, ]+\s*/i,'').replace(/^(?:(?:(?:can|could|would) you|please|dexi,?)\s+){1,3}/i,'')
     .replace(/(?:,?\s+please)?[.!?]?$/i,'').toLowerCase().trim();
   if (/^(?:(?:star|bookmark) (?:this|the current|my current|the active) (?:page|tab|site)(?: (?:in|on) (?:the|my) sidebar)?|(?:add|save) (?:this|the current|my current|the active) (?:page|tab|site) to (?:my |the )?(?:sidebar (?:bookmarks|stars)|bookmarks|starred (?:pages|sites)))$/.test(t)) return 'star_current';
@@ -90,6 +94,8 @@ function createDirectSidebar(deps) {
       if (action === bookmarks.CURRENT) return done(deps.hasStar(st,live.url)?'This page is already starred.':'This page is not starred.');
       if (action === bookmarks.LIST) return done(bookmarks.describeRecentBookmarks(deps.recent(st)));
       if (action === 'no_task') return done('No task was added.');
+      if (action === 'reading_list_save_help') return done('Dexi can open the Reading List, but can’t add articles to it yet. Nothing was saved.');
+      if (action === 'workspace_create_help') return done('I can list or switch your workspaces. To make a new one, use the workspace menu in the sidebar. Nothing was created.');
       if (action === 'star_current') return done(deps.star(st,live) ? 'Starred this page in your bookmarks.' : 'This page is already starred in your bookmarks.');
       if (action === 'open_bookmarks') return deps.open(st) ? done('Opened your Bookmarks library.') : failed('Could not open your Bookmarks library.');
       if (action === 'light_theme' || action === 'dark_theme') return applyTheme(st,action,deps.theme);

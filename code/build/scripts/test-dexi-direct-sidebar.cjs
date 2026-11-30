@@ -108,6 +108,14 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
   assert.match((await submit('star this page','m2')).text,/already starred/);assert.deepEqual(writes,[url]);
   assert.equal((await submit('list my sidebar bookmarks','m3')).text,'Opened your Bookmarks library.');
   assert.deepEqual(opens,['dexerion://bookmarks']);
+  for (const hasKey of [false,true]) {
+    env.ai.status=()=>({hasKey});
+    assert.equal(await handler(event,{text:'Make me a website that can show bookmarks',preview:true}),null);
+    assert.match((await submit('Add this article to my reading list','read-'+hasKey)).text,/Nothing was saved/);
+    assert.match((await submit('Make a study workspace for me','workspace-'+hasKey)).text,/Nothing was created/);
+  }
+  assert.deepEqual(writes,[url]);
+  assert.deepEqual(opens,['dexerion://bookmarks']);
   const child={...event,senderFrame:{url:frame.url}};
   await assert.rejects(handler(child,{text:'star this page',preview:true}),/denied/);
 });

@@ -7,6 +7,8 @@
 // edits, and ordinary questions are left to the normal AI path.
 'use strict';
 
+const { explicitArtifact, workspaceCreation } = require('./dexi-route-intents');
+
 const REPORT_NOUN = /\b(report|brief|document|write[\s-]?up|analysis|overview|study)\b/i;
 const CREATE_VERB = /\b(write|make|create|build|produce|generate|draft|prepare|compose|put together|give me)\b/i;
 const SITE_NOUN = /\b(website|webpage|web app|site|html|landing page|interactive page)\b/i;
@@ -24,8 +26,8 @@ function ownText(messages) {
 
 function detectReportIntent(messages, currentArtifact) {
   const text = ownText(messages);
-  if (!text || text.length > 4000) return null;
-  if (SITE_NOUN.test(text)) return null;
+  if (!text || text.length > 4000 || workspaceCreation(text)) return null;
+  if (SITE_NOUN.test(text) && explicitArtifact(text)!=='report') return null;
   if (!CREATE_VERB.test(text) || !REPORT_NOUN.test(text)) return null;
   // A follow-up to an existing artifact is a revision, not a second report.
   if (currentArtifact && REVISION.test(text) && !NEW_REQUEST.test(text)) return null;
