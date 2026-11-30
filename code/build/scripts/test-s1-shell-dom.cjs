@@ -337,3 +337,34 @@ test('tab group disclosure keeps keyboard focus through redraws and removal', as
   emit('dex:state',state);
   assert.equal(doc.activeElement,$('.tab.active .tab-select'),'missing groups return focus to a useful rail control');
 });
+
+test('assistant resizing completes if pointer capture is unavailable and cleans up on blur', async t => {
+  const {w,$,calls} = await shell(t);
+  const grip = $('#ai-resize'), conversation = $('#ai-messages');
+  const drag = (target,type,{pointerId=7,clientX=512,buttons=1,button=0}={}) => {
+    target.dispatchEvent(new w.PointerEvent(type,{pointerId,pointerType:'mouse',clientX,buttons,button,bubbles:true}));
+  };
+  grip.setPointerCapture = () => { throw new Error('window cannot capture'); };
+  grip.releasePointerCapture = () => {};
+  drag(grip,'pointerdown');
+  assert(grip.classList.contains('dragging'));
+  drag(conversation,'pointermove',{pointerId:99,clientX:300});
+  assert.equal(grip.getAttribute('aria-valuenow'),null);
+  drag(conversation,'pointermove',{clientX:564});
+  assert.equal(grip.getAttribute('aria-valuenow'),'460');
+  drag(conversation,'pointerup',{buttons:0,clientX:564});
+  assert(!grip.classList.contains('dragging'));
+  assert.deepEqual([calls.at(-1)[0],calls.at(-1)[1].width],['dex:ai-ui-set',460]);
+  const writes = calls.filter(([name])=>name==='dex:ai-ui-set').length;
+  drag(conversation,'pointermove',{clientX:300});
+  drag(conversation,'pointerup',{buttons:0});
+  assert.equal(calls.filter(([name])=>name==='dex:ai-ui-set').length,writes);
+  drag(grip,'pointerdown');
+  drag(conversation,'pointermove',{clientX:600});
+  w.dispatchEvent(new w.Event('blur'));
+  assert(!grip.classList.contains('dragging'));
+  assert.deepEqual([calls.at(-1)[0],calls.at(-1)[1].width],['dex:ai-ui-set',424]);
+  drag(grip,'pointerdown');
+  drag(conversation,'pointermove',{buttons:0});
+  assert(!grip.classList.contains('dragging'));
+});

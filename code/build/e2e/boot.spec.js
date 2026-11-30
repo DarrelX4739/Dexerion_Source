@@ -95,13 +95,14 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
         prefs: prefs.width, preferredCss: getComputedStyle(panel).getPropertyValue('--ai-w').trim(),
       };
     });
-    await expect.poll(async () => (await panelState()).preferredCss).toBe('600px');
+    await expect.poll(async () => {
+      const { preferredCss, prefs, width } = await panelState();
+      return { preferredCss, prefs, width };
+    }).toEqual({ preferredCss: '600px', prefs: 600, width: 532 });
     const geometry = await panelState();
-    expect(geometry.prefs).toBe(600);
     // A 1024px Windows desktop keeps the page readable by displaying 52vw
     // even while the larger preference is retained. A stale 480px selector
     // or a shifted/overflowing panel still fails this geometry check.
-    expect(geometry.width).toBe(532); // 1024px × 52%, rounded by main
     async function expectNativeInset(panelLeft) {
       const url = await win.evaluate(async () => {
         const state = await window.dexerion.invoke('dex:get-state');
@@ -124,7 +125,8 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     // a real grow must persist and agree with the displayed geometry.
     async function drag(delta, initialWidth) {
       const handleBox = await win.locator('#ai-resize').boundingBox();
-      const x = handleBox.x + handleBox.width / 2, y = handleBox.y + 100;
+      // The right half of the grip is inside the assistant z-order.
+      const x = handleBox.x + handleBox.width - 2, y = handleBox.y + 100;
       await win.mouse.move(x, y);
       await win.mouse.down();
       await win.mouse.move(x + delta, y, { steps: 8 });

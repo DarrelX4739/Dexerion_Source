@@ -4419,7 +4419,8 @@ function sanitizeInput(text) {
     const handle = $('#ai-resize');
     if (!handle || handle.dataset.wired) return;
     handle.dataset.wired = '1';
-    let dragging = false;
+    let pointerId = null;
+    let listenerScope = null;
     let timer = 0;
     const send = (px) => window.dexerion.invoke('dex:ai-ui-set', { width: px }).catch(() => {});
     const commit = (px, immediate) => {
@@ -4430,22 +4431,39 @@ function sanitizeInput(text) {
       return next;
     };
     const fromPointer = (clientX) => clampAiWidth(window.innerWidth - clientX);
-    handle.addEventListener('pointerdown', (event) => {
-      dragging = true;
-      handle.classList.add('dragging');
-      try { handle.setPointerCapture(event.pointerId); } catch {}
-      event.preventDefault();
-    });
-    handle.addEventListener('pointermove', (event) => { if (dragging) commit(fromPointer(event.clientX), false); });
-    const stop = (event) => {
-      if (!dragging) return;
-      dragging = false;
+    const stop = () => {
+      if (pointerId === null) return;
+      const capturedId = pointerId;
+      pointerId = null;
+      listenerScope.abort();
+      listenerScope = null;
       handle.classList.remove('dragging');
-      try { handle.releasePointerCapture(event.pointerId); } catch {}
+      try { handle.releasePointerCapture(capturedId); } catch {}
       commit(currentAiWidth(), true);
     };
-    handle.addEventListener('pointerup', stop);
-    handle.addEventListener('pointercancel', stop);
+    const finishPointer = (event) => { if (event.pointerId === pointerId) stop(); };
+    const movePointer = (event) => {
+      if (event.pointerId !== pointerId) return;
+      // Release may land in the native page child view, not this renderer.
+      // Do not resume a stale drag if the mouse comes back with no button down.
+      if (event.pointerType === 'mouse' && event.buttons === 0) { stop(); return; }
+      commit(fromPointer(event.clientX), false);
+    };
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || pointerId !== null) return;
+      pointerId = event.pointerId;
+      handle.classList.add('dragging');
+      try { handle.setPointerCapture(pointerId); } catch {}
+      // Native capture can fail or leave events targeted at chat content.
+      // Listen on this renderer only for the lifetime of the gesture.
+      listenerScope = new AbortController();
+      const options = { capture:true, signal:listenerScope.signal };
+      window.addEventListener('pointermove', movePointer, options);
+      window.addEventListener('pointerup', finishPointer, options);
+      window.addEventListener('pointercancel', finishPointer, options);
+      window.addEventListener('blur', stop, { signal:listenerScope.signal });
+      event.preventDefault();
+    });
     handle.addEventListener('keydown', (event) => {
       const step = event.shiftKey ? 40 : 16;
       if (event.key === 'ArrowLeft') { event.preventDefault(); commit(currentAiWidth() + step, true); }
