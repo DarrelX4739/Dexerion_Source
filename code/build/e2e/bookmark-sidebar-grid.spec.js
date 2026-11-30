@@ -101,6 +101,11 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     await shortcuts.last().press('Enter');
     await expect.poll(async () => { const s=await state();return s.tabs.find(t=>t.id===s.active)?.url; }).toBe(url);
     await expect.poll(()=>visits.length).toBeGreaterThan(prior);
+    const active = (await state()).active;
+    await expect(pinGrid.locator('[data-bookmark-url="' + url + '"]')).toHaveAttribute('aria-current','page');
+    await expect(win.locator('.tab[data-tab-id="' + active + '"]')).toHaveCount(0);
+    await pinGrid.locator('[data-bookmark-url="' + url + '"]').press('Enter');
+    expect((await state()).tabs.filter(tab => tab.railBookmarkUrl === url)).toHaveLength(1);
     await expect(realRows).toHaveCount(1);
 
     await invoke('dex:activate-tab',pinned);

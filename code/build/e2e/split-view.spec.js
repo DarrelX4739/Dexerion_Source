@@ -198,7 +198,7 @@ test('native split reuses two page views and keeps both painted underneath the b
     const priorWidth = (await panels()).pages['/right'].bounds.width;
     await fitWindow(true);
     await expect.poll(async () => (await panels()).pages['/right'].bounds.width).toBeLessThan(priorWidth);
-    await run.win.locator('#rail-pin').click();
+    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     await expect.poll(async () => (await panels()).pages['/left'].bounds.x).toBeGreaterThan(100);
     await expectBounds(await run.win.locator('#tabstrip').evaluate(el => Math.round(el.getBoundingClientRect().width)));
 

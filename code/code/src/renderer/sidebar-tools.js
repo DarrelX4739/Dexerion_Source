@@ -316,7 +316,7 @@
         const miniTimer = find('rm-run')?.hidden ? find('rm-start') : miniClock;
         const mini = inline && !expanded ? (id === 'tasks' ? miniTasks : miniTimer) : null;
         const full = inline ? find(id === 'tasks' ? 'tk-add-toggle' : 'rt-toggle') : null;
-        (mini || icons.querySelector('[data-tool-id="' + id + '"]') || full || find('rail-settings-btn') || find('rail-pin'))?.focus();
+        (mini || icons.querySelector('[data-tool-id="' + id + '"]') || full || tabstrip)?.focus();
       }
     }
     function render() {

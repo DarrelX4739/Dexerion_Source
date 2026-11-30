@@ -3,20 +3,19 @@ const { launchDexerion } = require('./app');
 const { sidebarSettings } = require('./sidebar-settings');
 const fs = require('node:fs');
 
-test('tab sidebar pins, saves settings, and cancels hover and collapse reliably', async () => {
+test('tab sidebar saves settings and cancels hover and collapse reliably', async () => {
   const run = await launchDexerion({ attempts: 1 });
   const { win } = run;
   const rail = win.locator('#tabstrip');
-  const pin = win.locator('#rail-pin');
   const settings = sidebarSettings(run);
   const leave = () => rail.dispatchEvent('pointerleave', { pointerType: 'mouse' });
   const enter = () => rail.dispatchEvent('pointerenter', { pointerType: 'mouse' });
   try {
     await expect(rail).toHaveClass(/rail-collapsed/);
-    await pin.click();
-    await expect(pin).toHaveAttribute('aria-pressed', 'true');
-    await expect(rail).toHaveClass(/rail-open/);
+    await expect(win.locator('#rail-pin, #rail-settings-btn')).toHaveCount(0);
     await settings.open();
+    await settings.set('Sidebar mode', 'expanded');
+    await expect(rail).toHaveClass(/rail-open/);
     await settings.set('Sidebar mode', 'compact');
     await settings.set('Expanded width (px)', 240);
     await expect(win.locator('#sidebar-tool-dock')).toBeVisible();
@@ -152,6 +151,8 @@ test('group options stay inside the rail and leave Compact preference unchanged'
     const name = options.getByRole('textbox', { name: 'Group name' });
     const errors = [];
     win.on('pageerror', error => errors.push(String(error.message || error)));
+    await rail.click({position:{x:9,y:180}});
+    await expect(chip).toBeVisible();
     await chip.click({ button: 'right' });
     try {
       await expect(rail).toHaveClass(/rail-open/);
@@ -167,13 +168,14 @@ test('group options stay inside the rail and leave Compact preference unchanged'
     await name.fill('Discard this edit');
     await name.press('Escape');
     await expect(options).toBeHidden();
-    await expect(rail).toHaveClass(/rail-collapsed/);
     await expect(chip).not.toContainText('Discard this edit');
+    if (!await chip.isVisible()) await rail.click({position:{x:9,y:180}});
     await chip.press('Shift+F10');
     await name.fill('Research');
     await name.press('Enter');
     await expect(chip).toContainText('Research');
     await expect(options).toBeHidden();
+    await win.locator('#omnibox').focus();
     await expect(rail).toHaveClass(/rail-collapsed/);
     expect(await win.evaluate(() => window.DexSidebarRailSettings.read().railMode)).toBe('compact');
   } finally {

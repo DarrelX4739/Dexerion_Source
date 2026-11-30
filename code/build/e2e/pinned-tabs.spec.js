@@ -23,7 +23,7 @@ test('pins stay first through drag, keyboard use and a lazy session restart', as
     run = await launchDexerion({ attempts: 1 });
     profile = run.profile;
     await expect.poll(activeExists).toBe(true);
-    await run.win.locator('#rail-pin').click();
+    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     const favoriteId = await invoke('dex:new-tab', favorite, false);
     await expect(row(favoriteId).locator('.tab-select')).toHaveAccessibleName('Favorite');
     await row(favoriteId).getByRole('button', { name: 'Pin tab', exact: true }).click();
@@ -68,8 +68,7 @@ test('pins stay first through drag, keyboard use and a lazy session restart', as
     await expect.poll(() => hits).toBeGreaterThan(0);
     await expect.poll(activeUrl).toBe(favorite);
 
-    const railPin = run.win.locator('#rail-pin');
-    if (await railPin.getAttribute('aria-pressed') !== 'true') await railPin.click();
+    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     await row(restored.id).getByRole('button', { name: 'Unpin tab' }).click();
     await expect(row(restored.id)).not.toHaveClass(/\bpinned\b/);
     await expect(row(restored.id).locator('.x')).toHaveCount(1);

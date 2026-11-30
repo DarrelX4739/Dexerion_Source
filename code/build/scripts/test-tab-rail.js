@@ -80,6 +80,21 @@ it('respects compact, expanded and explicit dismissal', () => {
   assert.deepEqual(changes, [true, false, true]);
 });
 
+it('Compact keeps mouse hover off but can be revealed and dismissed by keyboard', () => {
+  const { rail, advance, changes } = setup();
+  rail.setPreferences({ railMode:'compact' });
+  rail.pointerOver(true);
+  advance(2000);
+  assert.deepEqual(changes, []);
+  rail.keyboardFocus(true);
+  rail.dismiss();
+  assert.deepEqual(changes, [true, false]);
+  rail.keyboardFocus(false);
+  rail.pointerOver(false);
+  rail.keyboardFocus(true);
+  assert.deepEqual(changes, [true, false, true]);
+});
+
 it('validates preference patches and supports intentional zero delays', () => {
   const base = preferences({ railMode: 'compact' });
   const result = preferences({ railMode: 'bad', railWidth: 2000, railHoverDelay: 0, railCloseDelay: -1, railShowTasks: 'true' }, base);

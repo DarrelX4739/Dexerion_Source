@@ -10,20 +10,7 @@
 <link rel="stylesheet" href="../../assets/ai-artifacts.css">
 </head>
 <body>
-<div id="tabstrip" class="rail-collapsed" aria-label="Tab sidebar">
-  <div id="rail-head">
-    <span id="rail-label">Tabs</span>
-    <button type="button" id="rail-settings-btn" aria-label="Tab sidebar settings" title="Open Sidebar in Settings">
-      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>
-    </button>
-    <button type="button" id="rail-pin" aria-label="Keep tab sidebar expanded" aria-pressed="false" title="Keep tab sidebar expanded">
-      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 5v14m4-9 2 2-2 2"/></svg>
-    </button>
-  </div>
-  <button id="workspace-btn" type="button" aria-label="Workspaces" aria-haspopup="dialog" title="Workspaces">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-9 0v10"/></svg>
-    <span id="workspace-name">Main</span>
-  </button>
+<div id="tabstrip" class="rail-collapsed" role="region" aria-label="Tab sidebar" tabindex="0">
   <div id="tab-bulk" aria-label="Selected tab actions" hidden>
     <span id="tab-bulk-status" role="status" aria-live="polite"></span>
     <span id="tab-bulk-count" aria-hidden="true"><span></span><span></span></span>

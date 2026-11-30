@@ -28,8 +28,6 @@ async function chromeGeometry(win) {
       safe: { left: overlay.left, right: overlay.right, top: overlay.top, height: overlay.height },
       toolbar: rect('#toolbar'),
       rail: rect('#tabstrip'),
-      railSettings: rect('#rail-settings-btn'),
-      workspace: rect('#workspace-btn'),
       controls: rect('#toolbar-controls'),
       menu: rect('#menu-btn'),
       drag: rect('#window-drag-handle'),
@@ -118,7 +116,7 @@ test('native caption controls leave room for the address and page at wide and co
     await win.locator('#omnibox').click();
     await expect(menu).toHaveAttribute('aria-expanded', 'false');
     await expect(win.locator('#omnibox')).toBeFocused();
-    await expect(win.locator('#rail-settings-btn')).toBeVisible();
+    await expect(win.locator('#rail-settings-btn, #rail-pin, #workspace-btn')).toHaveCount(0);
 
     // Actual Windows/Linux runner bounds above, plus a left-caption layout
     // exercise for desktops where neither runner actually has the left edge.
@@ -130,8 +128,6 @@ test('native caption controls leave room for the address and page at wide and co
     });
     const left = await chromeGeometry(win);
     expect(left.controls.left).toBeGreaterThanOrEqual(125);
-    expect(left.railSettings.top).toBeGreaterThanOrEqual(left.safe.height);
-    expect(left.workspace.top).toBeGreaterThanOrEqual(left.safe.height);
     expect(left.toolbar.top).toBe(0);
     await win.evaluate(() => {
       const root = document.documentElement;

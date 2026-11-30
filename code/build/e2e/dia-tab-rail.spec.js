@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const { launchDexerion } = require('./app');
 
-test('the default rail lays out real pinned tabs as tiles only while expanded', async () => {
+test('the default rail lays out real pinned tabs as tiles only while expanded', async ({}, testInfo) => {
   const fixture = http.createServer((req, res) => {
     const title = /^\/pinned-[1-4]$/.test(req.url) ? req.url.slice(1) : 'ordinary';
     res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
@@ -116,13 +116,19 @@ test('the default rail lays out real pinned tabs as tiles only while expanded', 
     await setRail('compact');
     await expect(rail).toHaveClass(/rail-collapsed/);
     await expect(tabs).toHaveCSS('display', 'flex');
-    const { tiles: compact } = await renderedLayout(ordinaryId);
-    expect(new Set(compact.map(row => row.x)).size).toBe(1);
-    expect(new Set(compact.map(row => row.y)).size).toBe(4);
-    await expect(rail.getByRole('button', { name: 'Workspaces' })).toBeVisible();
+    await expect(tiles.first()).toBeHidden();
+    await expect(rail.locator('.tab[data-tab-id="' + ordinaryId + '"]')).toBeHidden();
+    await expect(rail.locator('#newtab-btn')).toBeHidden();
+    await expect(rail.locator('#rail-settings-btn, #rail-pin, #workspace-btn')).toHaveCount(0);
+    await rail.screenshot({ path:testInfo.outputPath('appearance-rail-collapsed.png'), animations:'disabled' });
+    await expect(rail.getByRole('button', { name: 'Workspaces' })).toHaveCount(0);
 
     await setRail('expanded');
     await expect(tiles).toHaveCount(4);
+    await rail.screenshot({ path:testInfo.outputPath('appearance-rail-expanded-dark.png'), animations:'disabled' });
+    await invoke('dex:settings-save', { theme:'light' });
+    await expect(win.locator('html')).toHaveAttribute('data-theme','light');
+    await rail.screenshot({ path:testInfo.outputPath('appearance-rail-expanded-light.png'), animations:'disabled' });
     await first.locator('.tab-pin-btn').press('Enter');
     await expect(tiles).toHaveCount(3);
     await expect(rail.locator('#sidebar-tool-dock')).toBeHidden();

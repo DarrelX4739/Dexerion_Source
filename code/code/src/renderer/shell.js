@@ -160,9 +160,6 @@ function render(s) {
   // theme / accent / layout
   window.DexShellAppearance.apply(s.ui);
   document.body.classList.add('vertical');
-  const activeWorkspace = s.workspaces?.find(w => w.id === s.activeWorkspace);
-  $('#workspace-name').textContent = activeWorkspace?.name || 'Main';
-  $('#workspace-btn').title = 'Workspaces: ' + (activeWorkspace?.name || 'Main');
   const exitSplit = $('#split-exit');
   exitSplit.hidden = !s.split;
   if (s.split) {
@@ -174,8 +171,12 @@ function render(s) {
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
   reconcileTabSelection(s);
-  updateTabRail(s);
-  updateStarredShortcuts(s);
+  const visibleBookmarks = new Set(s.starredShortcuts?.rows.map(row => row.url));
+  for (const tab of s.tabs) if (tab.pinned) visibleBookmarks.delete(tab.url);
+  const hiddenTabs = s.tabs.filter(tab => !tab.pinned && !tab.groupId && visibleBookmarks.has(tab.railBookmarkUrl));
+  const hiddenIds = new Set(hiddenTabs.map(tab => tab.id));
+  updateTabRail(hiddenIds.size ? { ...s, tabs: s.tabs.filter(tab => !hiddenIds.has(tab.id)) } : s);
+  updateStarredShortcuts(s, hiddenTabs);
   updateTabFailure(s.tabFailure, s.navigationWaiting);
   updateChromeRest(s);
   updateTimer(s);
@@ -480,24 +481,26 @@ function buildTabs(s) {
   if (geditFor) positionGroupEditor();
 }
 
-let lastStarredRows = [], lastStarredMore = false;
-function updateStarredShortcuts(s) {
+let lastStarredRows = [], lastStarredMore = false, lastActiveStar = null;
+function updateStarredShortcuts(s, bookmarkTabs) {
+  const activeStar = bookmarkTabs.find(tab => tab.id === s.active)?.railBookmarkUrl || null;
   const pinned = new Set(s.tabs.filter(t => t.pinned).map(t => t.url));
   const shortcuts = s.starredShortcuts;
   const rows = (shortcuts?.rows || []).filter(row => !pinned.has(row.url));
   const more = Boolean(shortcuts?.more);
   railPins.hidden = !pinned.size && !rows.length && !more;
-  if (lastStarredMore === more && lastStarredRows.length === rows.length && rows.every((row, i) => {
+  if (lastActiveStar === activeStar && lastStarredMore === more && lastStarredRows.length === rows.length && rows.every((row, i) => {
     const previous = lastStarredRows[i];
     return row.url === previous.url && row.title === previous.title && row.favicon === previous.favicon;
   })) return;
-  lastStarredRows = rows; lastStarredMore = more;
+  lastStarredRows = rows; lastStarredMore = more; lastActiveStar = activeStar;
   const focused = railStars.contains(document.activeElement) ? document.activeElement.dataset.bookmarkUrl : undefined;
   const buttons = rows.map(row => {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'starred-shortcut'; button.dataset.bookmarkUrl = row.url;
     const title = row.title || row.url;
     button.title = title; button.setAttribute('aria-label', 'Open starred bookmark: ' + title);
+    if (activeStar === row.url) button.setAttribute('aria-current', 'page');
     const icon = document.createElement('span'); icon.className = 'starred-shortcut-icon'; icon.setAttribute('aria-hidden','true');
     if (row.favicon && /^data:image\//i.test(row.favicon)) {
       const image = document.createElement('img'); image.src = row.favicon; image.alt = ''; icon.append(image);
@@ -509,12 +512,17 @@ function updateStarredShortcuts(s) {
       } else icon.innerHTML = ICONS.star;
     }
     button.append(icon);
-    button.onclick = () => {
-      const existing = S?.tabs.find(tab => tab.url === row.url);
-      const run = existing ? window.dexerion.invoke('dex:activate-tab',existing.id)
-        : window.dexerion.invoke('dex:new-tab',row.url,false);
-      run.catch(() => commandStatus('Could not open this bookmark.'));
-    };
+    button.addEventListener('click', async () => {
+      try {
+        if (!await window.dexerion.invoke('dex:open-rail-bookmark', row.url)) commandStatus('Could not open this bookmark.');
+      } catch { commandStatus('Could not open this bookmark.'); }
+    });
+    button.addEventListener('contextmenu', event => {
+      const tab = S?.tabs.find(item => !item.pinned && !item.groupId && item.railBookmarkUrl === row.url);
+      if (!tab) return;
+      event.preventDefault();
+      window.dexerion.invoke('dex:tab-menu', tab.id).catch(() => {});
+    });
     return button;
   });
   if (more) {
@@ -1701,14 +1709,14 @@ function workspaceGoBack() {
     $('#workspace-remove-open').focus();
   } else showWorkspacePicker(managedWorkspace?.id, true);
 }
-$('#workspace-btn').onclick = () => {
+function openWorkspaceDialog() {
   if (!S || commandDialog.open || workspaceDialog.open) return;
   managedWorkspace = null;
   workspaceInput.value = '';
   workspaceDialog.showModal();
   showWorkspacePicker();
   window.dexerion.invoke('dex:command-palette-visible', true).catch(() => {});
-};
+}
 $('#workspace-close').onclick = () => { if (!workspaceBusy) workspaceDialog.close(); };
 workspaceDialog.addEventListener('cancel', e => {
   if (workspaceBusy || workspaceMode !== 'picker') {
@@ -1719,7 +1727,7 @@ workspaceDialog.addEventListener('cancel', e => {
 workspaceDialog.addEventListener('close', () => {
   if (!workspaceDialog.open && !commandDialog.open) {
     window.dexerion.invoke('dex:command-palette-visible', false).catch(() => {});
-    $('#workspace-btn').focus();
+    $('#omnibox').focus({ preventScroll: true });
   }
 });
 workspaceForm.addEventListener('submit', e => {
@@ -1767,7 +1775,10 @@ function drawCommandItems(preserveSelection = false) {
       .filter(b => !['command-palette', 'tab-search'].includes(b.dataset.m))
       .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m) }));
   }
-  const actions = commandTabsOnly ? [] : commandActions;
+  const actions = commandTabsOnly ? [] : [...commandActions, {
+    key:'action:workspaces', aliases:'switch workspace', title:'Workspaces', meta:'Manage saved workspaces',
+    action:openWorkspaceDialog,
+  }];
   const tabs = commandTabs.map(t => ({ key: 'tab:' + t.winId + ':' + t.id,
     domain: (() => { try { return new URL(t.url).hostname.replace(/^www\./i, ''); } catch { return ''; } })(),
     title: t.title || t.url || 'New tab', meta: (t.winId !== S?.winId ? 'Other window · ' : '') + (t.workspaceName ? t.workspaceName + ' · ' : '') + (t.url || ''), action: () => window.dexerion.invoke('dex:focus-search-tab', t.winId, t.id) }));

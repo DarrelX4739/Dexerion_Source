@@ -90,15 +90,13 @@ test('installed version and disposable default profile survive the expected life
         await tour('document.querySelector("#tour-skip").click()');
         await expect.poll(hasTour).toBe(false);
       }
-      await win.getByRole('button', { name: 'Workspaces', exact: true }).click();
-      const picker = win.getByRole('dialog', { name: 'Workspaces' });
+      const picker = await require('./workspace-picker').openWorkspacePicker(win);
       await expect(picker).toBeVisible();
       await picker.getByRole('textbox', { name: 'New workspace' }).fill(workspace);
       await picker.getByRole('button', { name: 'Create', exact: true }).click();
       await expect(picker).toBeHidden();
     }
     if (stage !== 'preview') {
-      await expect(win.locator('#workspace-btn')).toHaveAttribute('title', 'Workspaces: ' + workspace);
       const s = await state();
       expect(s.workspaces.find(w => w.id === s.activeWorkspace)?.name).toBe(workspace);
     }

@@ -44,7 +44,7 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     for (const title of titles) await expect(selectButton(title)).toHaveAccessibleDescription('Selected for tab actions.');
   }
   async function workspace(name) {
-    await selectButton('Workspaces').click();
+    await require('./workspace-picker').openWorkspacePicker(run.win);
     await run.win.getByRole('dialog', { name: 'Workspaces' }).getByRole('button', { name, exact: true }).click();
     await expect(run.win.getByRole('dialog', { name: 'Workspaces' })).toBeHidden();
   }
@@ -57,7 +57,7 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     run = await launchDexerion({ attempts: 1, profile });
     await expect.poll(active).toBe(base + '/a');
     await expect.poll(nativePages).toEqual([base + '/a']);
-    await run.win.locator('#rail-pin').click();
+    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     const group = run.win.getByRole('button', { name: /Grouped/ }).filter({ has: run.win.locator('.gnm') });
     await group.click();
     await expect(selectButton('Hidden group one')).toHaveCount(0);
@@ -79,7 +79,7 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     await selectButton('Keep').click({ modifiers: ['Shift'] });
     await assertChosen(['Alpha', 'Beta', 'Keep']);
     // Tab can reach the inline actions from a regular keyboard traversal.
-    await selectButton('Workspaces').focus();
+    await run.win.locator('#tabstrip').focus();
     await run.win.keyboard.press('Tab');
     await expect(actions().getByRole('button', { name: 'Bookmark selected tabs' })).toBeFocused();
     await run.win.keyboard.press('Space');

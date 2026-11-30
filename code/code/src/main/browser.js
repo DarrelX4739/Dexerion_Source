@@ -1230,6 +1230,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const restored = list.map((url, i) => newTab(id, url, true, {
         lazy: !opts.preview, restoring: true, title: savedTabs?.[i]?.title,
         pinned: savedTabs?.[i]?.pinned === true,
+        railBookmarkUrl: savedTabs?.[i]?.railBookmarkUrl,
         workspaceId: state.workspaces.has(savedTabs?.[i]?.workspaceId)
           ? savedTabs[i].workspaceId : (savedTabs ? workspaceTabs.DEFAULT_ID : state.activeWorkspace),
       }));
@@ -1677,6 +1678,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     st.tabs.set(tabId, {
       id: tabId, view, url: target, title: typeof opts.title === 'string' && opts.title ? opts.title : (lazy ? target : 'New Tab'),
       loading: !lazy, groupId: null, pinned: Boolean(opts.pinned), workspaceId,
+      railBookmarkUrl: parity.webUrl(opts.railBookmarkUrl) ? opts.railBookmarkUrl : null,
       lazy, pendingUrl: lazy ? target : null, sleeping: false, lastActive: Date.now(),
     });
     st.order.push(tabId);
@@ -3888,7 +3890,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         const wc = t.view && t.view.webContents;
         let canBack = false, canForward = false;
         try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
-        return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping) };
+        return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping), railBookmarkUrl: t.railBookmarkUrl || null };
       }),
       groups: [...st.groups.values()].filter(group => groupIds.has(group.id)),
       bookmarks: A.bookmarks,
@@ -3976,7 +3978,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       workspaces: [...st.workspaces.values()].map(({ id, name, lastTab }) => ({ id, name, activeIndex: keep.indexOf(lastTab) })),
       tabs: keep.map(id => {
         const t = st.tabs.get(id);
-        return { url: restorableTabUrl(t.url, st.accountId), title: t.title, groupId: t.groupId || null, workspaceId: t.workspaceId, ...(t.pinned ? { pinned: true } : {}) };
+        return { url: restorableTabUrl(t.url, st.accountId), title: t.title, groupId: t.groupId || null, workspaceId: t.workspaceId,
+          ...(t.pinned ? { pinned: true } : {}), ...(t.railBookmarkUrl ? { railBookmarkUrl: t.railBookmarkUrl } : {}) };
       }),
       groups: [...st.groups.values()],
     };
@@ -4557,6 +4560,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:new-tab', (e, url, background) => {
     const { st, shell } = needChrome(e);
     return newTab(st.id, url || 'dexerion://newtab', background, { explicitAddress: shell && e.senderFrame === e.sender.mainFrame });
+  });
+  ipcMain.handle('dex:open-rail-bookmark', (e, url) => {
+    const st = parityShell(e);
+    if (st.preview || typeof url !== 'string' || !starredShortcuts(accData(st.accountId).bookmarks).rows.some(row => row.url === url)) return null;
+    const visible = workspaceTabs.visibleIds(st).map(id => st.tabs.get(id));
+    const tab = visible.find(item => !item.pinned && item.railBookmarkUrl === url)
+      || visible.find(item => item.url === url);
+    if (tab) {
+      if (!tab.pinned && !tab.groupId) tab.railBookmarkUrl = url;
+      activateTab(st.id, tab.id);
+      return tab.id;
+    }
+    return newTab(st.id, url, false, { explicitAddress: true, railBookmarkUrl: url });
   });
   // Report viewer: the chat card (and the report page itself) open/close the
   // in-window overlay that sits on top of the current tab, beside the chat.
