@@ -54,6 +54,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_REF" == refs/heads/beta ]]; then
+            test "$(git -C baseline rev-parse HEAD)" = 7da7a775c7d618dfc6bd5ba8793943c91f8499de
+          fi
           node --test candidate/code/build/scripts/test-resource-startup.cjs
           if [[ "$DEX_RESOURCE_STARTUP_PHASES" == "1" ]]; then
             node candidate/code/build/scripts/instrument-resource-startup.cjs baseline candidate
