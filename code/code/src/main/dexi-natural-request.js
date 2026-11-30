@@ -101,20 +101,23 @@ function clearSingleTimerDuration(text) {
   if (Boolean(work) === Boolean(rest)) return null;
   return { phase:work?'work':'break', minutes:Number((work||rest)[1]||(work||rest)[2]) };
 }
-function decision(text, response, now=new Date()) {
+function decision(text, response, now=new Date(), options={}) {
   const calls = response?.toolCalls;
   if (!Array.isArray(calls) || !calls.length) return {text:'Dexi couldn’t turn that into a browser action. Nothing changed. Try asking in your own words for one specific browser action.'};
   if (calls.length !== 1 || calls[0]?.parseError) return {text:clarifications.single};
   const {name,input} = calls[0];
   if (name === 'clarify_native') return {text:Object.hasOwn(clarifications,input?.reason) ? clarifications[input.reason] : clarifications.ambiguous};
-  if (!topics(text).includes(name) || !input || typeof input !== 'object' || Array.isArray(input)) return {text:clarifications.ambiguous};
+  if ((!options.conversational && !topics(text).includes(name)) || !input || typeof input !== 'object' || Array.isArray(input)) return {text:clarifications.ambiguous};
   const cues = name === TASK ? taskCues : timerCues;
-  if (!Object.hasOwn(cues,input.action) || !cues[input.action].test(text) ||
+  if (!Object.hasOwn(cues,input.action) || (!options.conversational && !cues[input.action].test(text)) ||
       (readOnly.test(text) && !['list','status'].includes(input.action))) return {text:clarifications.ambiguous};
   if (/\b(?:and then|after that|or (?:instead|maybe)|then (?:start|add|create|complete|pause|reset|reopen))\b/i.test(text)) return {text:clarifications.single};
   if (name === TASK) {
-    if (input.action === 'add' && (!input.date || !sniffDate.test(text) || !groundedTaskDate(text,input.date,now))) return {text:clarifications.date};
-    if (input.time && !/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|noon|midnight|at (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b/i.test(text)) return {text:clarifications.ambiguous};
+    if (input.action === 'add' && !options.relative) {
+      if (!input.date || !sniffDate.test(text)) return options.conversational ? {clarification:true,text:'What day should this task be due? Nothing has been added yet.'} : {text:clarifications.date};
+      if (!groundedTaskDate(text,input.date,now)) return {text:'I couldn’t verify the requested due date. Nothing has been added.'};
+    }
+    if (input.time && !options.relative && !/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|noon|midnight|at (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b/i.test(text)) return {text:clarifications.ambiguous};
     if (input.priority && !/\b(?:priorit(?:y|ise|ize)|urgent|important|low|medium|high)\b/i.test(text)) return {text:clarifications.ambiguous};
     const command = validateTaskSkill(input);
     if (!command || (command.input.title && !text.toLowerCase().includes(command.input.title.toLowerCase()))) return {text:clarifications.title};
@@ -126,6 +129,8 @@ function decision(text, response, now=new Date()) {
   }
   const command = validatePomodoroSkill(input);
   if (!command) return {text:clarifications.timer};
+  if (options.conversational && !['start','status'].includes(command.action) && !cues[command.action].test(text))
+    return {text:clarifications.timer};
   if (command.action === 'start') {
     const explicit = clearSingleTimerDuration(text);
     if (explicit && (explicit.phase !== command.phase ||

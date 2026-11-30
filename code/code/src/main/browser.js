@@ -8945,9 +8945,70 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   const nativeTaskBatch = require('./dexi-task-batch');
   const saveSessionToolId = require('./dexi-session-tool').ID;
   const saveReadingToolId = require('./dexi-reading-tool').ID;
+  function clearDexiHistory(accountId) {
+    const result=profile.clearAccountHistory(accountId,accData(accountId));
+    if (!result.ok && !result.partial) return result;
+    // Refresh only already loaded History views in this account.
+    // Never wake or navigate an ordinary or private tab.
+    for (const w of windows.values()) {
+      if (w.accountId !== accountId || w.private || w.preview) continue;
+      try { w.win.webContents.send('dex:history-updated'); } catch {}
+      for (const tab of w.tabs.values()) {
+        if (!/^dexerion:\/\/history\/?(?:[?#]|$)/.test(tab.url) || tab.sleeping || tab.lazy) continue;
+        const wc = tab.view?.webContents;
+        try { if (wc && !wc.isDestroyed() && /^dexerion:\/\/history\/?(?:[?#]|$)/.test(wc.getURL())) wc.reload(); }
+        catch {}
+      }
+    }
+    return result;
+  }
+  function makeDexiBrowserDeps(st,accountId,regularLive,topics) {
+    const before=topics.some(name=>name==='manage_bookmarks'||name==='manage_browser_tabs'||name===saveReadingToolId) ? dexiCurrentPage(st) : null;
+    const savedWorkspace=topics.includes(saveSessionToolId) ? libraryPages.captureWorkspace(st) : null;
+    const current=()=>{
+      const now=dexiCurrentPage(st);
+      return before && now && now.tab===before.tab && now.wc===before.wc &&
+        now.url===before.url && now.epoch===before.epoch ? now:null;
+    };
+    return {
+      st,live:regularLive,clearHistory:()=>clearDexiHistory(accountId),open:url=>openDexiInternal(st,url),settings:dexiSettingsDeps,extensions:dexiExtensionDeps,
+      workspaces:{inspect:()=>({rows:[...st.workspaces.values()],active:st.activeWorkspace}),select:id=>selectWorkspace(st,id)},
+      sessions:savedWorkspace ? {capture:()=>savedWorkspace,save:(approval,name)=>libraryPages.saveWorkspace(st,approval,name)} : null,
+      reading:{current,save:target=>{
+        const result=saveReadingPage(st,target.wc);
+        return result.ok ? {ok:true,text:result.message+'.'} : result;
+      }},
+      tabs:{current,newBlank:()=>Boolean(newTab(st.id,'dexerion://newtab',false)),
+        apply:(action,target)=>{
+          const id=target.tab.id;
+          if (action==='duplicate_current') {
+            const count=st.tabs.size;
+            duplicateTab(st.id,id);
+            return st.tabs.size===count+1?{ok:true,text:'Duplicated the current tab.'}:{ok:false,error:'Could not duplicate the tab.'};
+          }
+          const pinned=action==='pin_current';
+          const state=pinned?'pinned':'unpinned';
+          if (Boolean(target.tab.pinned)===pinned) return {ok:true,text:'This tab is already '+state+'.'};
+          return setTabPinned(st,id,pinned)?{ok:true,text:'The current tab is '+state+'.'}:{ok:false,error:'Could not change the tab pin.'};
+        }},
+      bookmarks:{current,read:()=>accData(accountId).bookmarks,
+        recent:()=>starredShortcuts(accData(accountId).bookmarks),
+        has:url=>Boolean(findPageBookmark(accData(accountId).bookmarks,url)),
+        star:target=>starDexiPage(st,target),
+        remove:target=>{
+          const data=accData(accountId);
+          if (!directBookmark.stillMatches(data.bookmarks,target)) return false;
+          removePageBookmark(st,data,target.url);
+          return true;
+        },
+        open:url=>Boolean(newTab(st.id,url,false)),
+        library:()=>openDexiInternal(st,'dexerion://bookmarks'),
+        siteOff:url=>siteAiOff(accData(accountId),url)},
+    };
+  }
   const nativePreviews = new WeakMap();
   const completedNativeCommands = new WeakMap();
-  ipcMain.handle('dex:ai-native-action', async (e, { text, preview, accountId, chatId, messageId, ticket, reqId } = {}) => {
+  ipcMain.handle('dex:ai-native-action', async (e, { text, preview, accountId, chatId, messageId, ticket, reqId, conversation } = {}) => {
     const { st, shell } = needChrome(e);
     if (!shell || !isTabReadShell(e,st)) throw Error('denied');
     const { parseNativeIntent, runNativeIntent } = require('./dexi-native-intents');
@@ -8957,6 +9018,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const clearHistory = directHistory.parseHistoryClear(text);
     const focusSession = directFocus.parse(text);
     if (preview === true) {
+      // In the ordinary composer, a connected provider gets the native schemas
+      // alongside Reports and Sites. Offline and explicitly local requests
+      // retain the existing exact controls. Never send a list of local records.
+      if (conversation === true && !st.private && ai.status().hasKey && !batch?.items && !batch?.followup) return null;
       const requested=naturalNative.topics(text);
       const allowProposal=requested.length>0 && !st.private && Boolean(ai.status().hasKey);
       const preferBrowserTool=allowProposal && requested.some(name=>structuredBrowser.names.includes(name));
@@ -9011,30 +9076,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     st.aiRequestChatId = chatId;
     const live = () => !controller.signal.aborted && st.aiRequestId === reqId && st.aiRequestChatId === chatId && fresh();
     const regularLive=()=>live() && !st.private && !st.preview && Boolean(getAccountMeta(accountId));
-    const clearRequestedHistory=()=>{
-      const result=profile.clearAccountHistory(accountId,accData(accountId));
-      if (!result.ok && !result.partial) return result;
-      // Refresh only already loaded History views in this account.
-      // Never wake or navigate an ordinary or private tab.
-      for (const w of windows.values()) {
-        if (w.accountId !== accountId || w.private || w.preview) continue;
-        try { w.win.webContents.send('dex:history-updated'); } catch {}
-        for (const tab of w.tabs.values()) {
-          if (!/^dexerion:\/\/history\/?(?:[?#]|$)/.test(tab.url) || tab.sleeping || tab.lazy) continue;
-          const wc = tab.view?.webContents;
-          try { if (wc && !wc.isDestroyed() && /^dexerion:\/\/history\/?(?:[?#]|$)/.test(wc.getURL())) wc.reload(); }
-          catch {}
-        }
-      }
-      return result;
-    };
     try {
       if (clearHistory) {
         return await directHistory.runHistoryClear({
           live:regularLive,
           confirm:async copy=>(await askSkill(st,{skill:'clear_history',args:{},why:'',tier:3},
             {once:true,reqId,copy})).allow,
-          clear:clearRequestedHistory,
+          clear:()=>clearDexiHistory(accountId),
         });
       }
       if (batch) {
@@ -9046,51 +9094,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         return {ok:true,model:'dexi-local',...result};
       }
       if (st.private || !getAccountMeta(accountId)) return {ok:false,error:'Use Dexi browser tools in a regular profile window.'};
-      const topics=naturalNative.topics(text);
-      const before=topics.some(name=>name==='manage_bookmarks'||name==='manage_browser_tabs'||name===saveReadingToolId) ? dexiCurrentPage(st) : null;
-      const savedWorkspace=topics.includes(saveSessionToolId) ? libraryPages.captureWorkspace(st) : null;
-      const current=()=>{
-        const now=dexiCurrentPage(st);
-        return before && now && now.tab===before.tab && now.wc===before.wc &&
-          now.url===before.url && now.epoch===before.epoch ? now:null;
-      };
       const result = await naturalNative.handleNaturalRequest({
         text,live:regularLive,tasks,timer:pomodoro,basic:dexiPomodoro,
-        browser:{
-          st,live:regularLive,clearHistory:clearRequestedHistory,open:url=>openDexiInternal(st,url),settings:dexiSettingsDeps,extensions:dexiExtensionDeps,
-          workspaces:{inspect:()=>({rows:[...st.workspaces.values()],active:st.activeWorkspace}),select:id=>selectWorkspace(st,id)},
-          sessions:savedWorkspace ? {capture:()=>savedWorkspace,save:(approval,name)=>libraryPages.saveWorkspace(st,approval,name)} : null,
-          reading:{current,save:target=>{
-            const result=saveReadingPage(st,target.wc);
-            return result.ok ? {ok:true,text:result.message+'.'} : result;
-          }},
-          tabs:{current,newBlank:()=>Boolean(newTab(st.id,'dexerion://newtab',false)),
-            apply:(action,target)=>{
-              const id=target.tab.id;
-              if (action==='duplicate_current') {
-                const count=st.tabs.size;
-                duplicateTab(st.id,id);
-                return st.tabs.size===count+1?{ok:true,text:'Duplicated the current tab.'}:{ok:false,error:'Could not duplicate the tab.'};
-              }
-              const pinned=action==='pin_current';
-              const state=pinned?'pinned':'unpinned';
-              if (Boolean(target.tab.pinned)===pinned) return {ok:true,text:'This tab is already '+state+'.'};
-              return setTabPinned(st,id,pinned)?{ok:true,text:'The current tab is '+state+'.'}:{ok:false,error:'Could not change the tab pin.'};
-            }},
-          bookmarks:{current,read:()=>accData(accountId).bookmarks,
-            recent:()=>starredShortcuts(accData(accountId).bookmarks),
-            has:url=>Boolean(findPageBookmark(accData(accountId).bookmarks,url)),
-            star:target=>starDexiPage(st,target),
-            remove:target=>{
-              const data=accData(accountId);
-              if (!directBookmark.stillMatches(data.bookmarks,target)) return false;
-              removePageBookmark(st,data,target.url);
-              return true;
-            },
-            open:url=>Boolean(newTab(st.id,url,false)),
-            library:()=>openDexiInternal(st,'dexerion://bookmarks'),
-            siteOff:url=>siteAiOff(accData(accountId),url)},
-        },
+        browser:makeDexiBrowserDeps(st,accountId,regularLive,naturalNative.topics(text)),
         onBrowserTool:(name,kind,ok)=>{
           if (!regularLive()) return;
           const label=skills.skillOf(name)?.name||'Browser action';
@@ -9121,7 +9127,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Memory commands ("remember …", "forget …", "what do you remember?")
   // are answered locally from per-account memory — no model call is spent —
   // and every other send carries the account's memory into the system prompt.
-  ipcMain.handle('dex:ai-send', async (e, { reqId, messages, chatId, pageContext } = {}) => {
+  ipcMain.handle('dex:ai-send', async (e, { reqId, messages, chatId, pageContext, messageId, allowNative } = {}) => {
     const { st, A } = Aof(e);
     const id = String(reqId || Date.now());
     const sender = e.sender;
@@ -9222,6 +9228,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       return decision;
     };
     const tabRead = () => ({ id, live: tabReadLive, picks: approvedTabs || [] });
+    const accountAtSend=st.accountId, frameAtSend=e.senderFrame, workspaceAtSend=st.activeWorkspace;
+    const nativeLive=()=>tabReadLive() && !st.private && !st.preview && isTabReadShell(e,st) &&
+      frameAtSend===sender.mainFrame && st.accountId===accountAtSend && st.activeWorkspace===workspaceAtSend && Boolean(getAccountMeta(accountAtSend));
+    const direct=allowNative===true && !pageContext && lastUser?.id===messageId && nativeLive();
+    const rows=()=>chatStore(st,accData(accountAtSend)).find(String(chatId || ''))?.messages || [];
+    // Snapshot the active document at *send*, not at approval. Take no page
+    // text, and don't enumerate the profile on an unrelated chat turn.
+    const targetTools=['manage_bookmarks','manage_browser_tabs',saveReadingToolId];
+    if (direct && require('./dexi-session-tool').topic(lastUser.text)) targetTools.push(saveSessionToolId);
+    const nativeTurn=require('./dexi-conversation-turn').createTurn({
+      owner:st,account:accountAtSend,chat:chatId,messageId,
+      allowed:direct && rows().at(-1)?.text===lastUser.text && !siteIntent.detectSiteIntent(safeMessages,null) && !reportIntent.detectReportIntent(safeMessages,null),
+      turns:rows,live:nativeLive,browser:direct ? makeDexiBrowserDeps(st,accountAtSend,nativeLive,targetTools) : null,
+      tasks:(action,input)=>dexiTasks(accountAtSend,action,input),timer:pomodoro,basic:dexiPomodoro,
+      confirm:async(name,proposal)=>(await askSkill(st,{skill:name,args:{},why:'',tier:2},
+        {once:true,reqId:id,copy:{label:proposal.title,what:proposal.title,desc:proposal.detail,why:'',
+          ...(proposal.yes?{yes:proposal.yes}:{}),...(proposal.no?{no:proposal.no}:{})}})).allow,
+      emit:(name,type,ok)=>{try {sender.send('dex:ai-skill',{reqId:id,type,skill:name,label:skills.skillOf(name)?.name||'Browser action',
+        ...(type==='skill-result'?{ok,summary:ok?'Done locally':'Browser action did not complete'}:{})});} catch {}},
+    });
     // Read-only comparison never grants Agent mode, and the model cannot
     // narrow, broaden or skip the actual tab read for this explicit request.
     if (lastUser && consentTabs.COMPARE.test(lastUser.text.trim()) && isTabReadShell(e, st)) {
@@ -9347,15 +9373,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // executors run, results ride back, and the final reply streams on.
       const shownCreationRuns = new Set();
       const loop = aiSkillLoop.createSkillLoop({
-        turn: (chatMsgs, paint, hints) => ai.stream(id, chatMsgs, paint || (() => {}), {
-          memory: A.memory,
-          systemSuffix: focusSuffix,
-          tools: hints && hints.final ? undefined : skills.toolDefinitions().filter(t=>!naturalNative.isNativeTool(t.function.name)),
-          difficulty: difficultyOf(A),
-          // A report skill ran in this message: the turns that follow are
-          // writing the deliverable, so they carry the artifact treatment.
-          artifact: Boolean(hints && hints.artifact),
-        }),
+        localTool:nativeTurn.localTool,
+        turn: (chatMsgs, paint, hints) => {
+          const offerNative=nativeTurn.offer();
+          return ai.stream(id, chatMsgs, paint || (() => {}), {
+            memory: A.memory,
+            systemSuffix:[focusSuffix,offerNative && nativeTurn.suffix].filter(Boolean).join('\n'),
+            tools: hints && hints.final ? undefined : skills.toolDefinitions().filter(t=>!naturalNative.isNativeTool(t.function.name) || offerNative),
+            difficulty: difficultyOf(A),
+            // A report skill ran in this message: the turns that follow are
+            // writing the deliverable, so they carry the artifact treatment.
+            artifact: Boolean(hints && hints.artifact),
+          });
+        },
         ask: (entry) => naturalNative.isNativeTool(entry.skill) ? {allow:false,scope:'deny'} : entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry),
         dispatch: (entry) => naturalNative.isNativeTool(entry.skill) ? {ok:false,error:'Use a fresh direct sidebar request.'} : runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined),
         // A raw tool call can carry a complete artifact payload; validate it
@@ -9403,7 +9433,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
         } catch { /* never fail a report because an optional image fetch failed */ }
       }
-      if (r.ok && !r.cancelled && r.text) {
+      if (r.ok && !r.cancelled && !r.localOnly && r.text) {
         // Automatic memory: learn from this exchange in the background —
         // the reply is already on its way, this never blocks it.
         const accountId = st.accountId;

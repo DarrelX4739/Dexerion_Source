@@ -128,7 +128,7 @@ test('the shipped sidebar asks trusted main about plain local commands without r
   const end = source.indexOf('    // The setup card starts hidden',begin);
   assert(begin > 0 && end > begin);
   const AsyncFunction = (async function(){}).constructor;
-  const probe = new AsyncFunction('window','text','files','preset','target','isTabComparison',
+  const probe = new AsyncFunction('window','text','files','preset','target','isTabComparison','agentPrefs = {}','pagePrefs = {}',
     source.slice(begin,end) + '\nreturn nativeCommand;');
   const calls=[];
   const fixture={dexerion:{invoke:async (...params)=>{calls.push(params);return {accountId:'one',ticket:'fixture'};}}};

@@ -1,0 +1,161 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createTurn}=require('../../code/src/main/dexi-conversation-turn');
+const {createSkillLoop}=require('../../code/src/main/ai-skill-loop');
+const {relativeDue}=require('../../code/src/main/dexi-relative-due');
+const {createPomodoro, createDexiPomodoro}=require('../../code/src/main/pomodoro');
+
+const at=new Date(2032,4,1,20).getTime();
+const response=(name,input,extra={})=>({toolCalls:[{name,input}],text:'Unverified model prose',...extra});
+function fixture() {
+  let fresh=true,permit=true,beforeConfirm=()=>{};
+  const rows=[], tasks=[], cards=[],events=[];
+  const timer=createPomodoro({profile:{data:{settings:{}},saveSoon(){}},onChange(){}});
+  const owner={};
+  const make=(message,props={})=>createTurn({owner,account:'one',chat:'A',messageId:message.id,
+    turns:()=>rows,live:()=>fresh,allowed:true,now:()=>at,
+    basic:createDexiPomodoro(timer),timer,browser:{},
+    confirm:async(name,proposal)=>{cards.push({name,...proposal});beforeConfirm();return permit;},
+    emit:(...args)=>events.push(args),
+    tasks:(action,input)=>{
+      if (action==='list') return tasks;
+      if (action==='add') { const row={...input,id:Math.random().toString(36),done:false};tasks.push(row);return row; }
+      if (action==='complete') { const row=tasks.find(t=>t.id===input.id);row.done=true;return row; }
+      throw Error('unexpected '+action);
+    },...props});
+  const user=(text,extra={})=>{const row={id:'m'+rows.length,role:'user',text,createdAt:at,...extra};rows.push(row);return row;};
+  return {rows,tasks,cards,events,make,user,timer,setLive:v=>{fresh=v;},allow:v=>{permit=v;},before:f=>{beforeConfirm=f;}};
+}
+test('ordinary skill loop lets the model call Tasks without a keyword and keeps the result terminal/local', async()=>{
+  const f=fixture();
+  f.tasks.push({id:'t',title:'private fixture',done:false});
+  const u=f.user('What is still on my plate?');
+  const turn=f.make(u);
+  let requests=0;
+  const loop=createSkillLoop({turn:async()=>{assert.equal(turn.offer(),true);requests++;return response('manage_tasks',{action:'list'});},
+    localTool:turn.localTool,dispatch:()=>assert.fail('private results must not reach the standard dispatcher')});
+  const result=await loop.run([u]);
+  assert.equal(requests,1);
+  assert.equal(f.cards[0].title,'Show your open tasks?');
+  assert.deepEqual(f.events,[['manage_tasks','skill-run'],['manage_tasks','skill-result',true]]);
+  assert.equal(result.localOnly,true);assert.equal(result.last.model,'dexi-local');
+  assert.match(result.text,/private fixture/);
+  assert.doesNotMatch(result.text,/Unverified/);assert.equal(turn.offer(),false);
+});
+test('relative task clarification is bound to the immediately preceding local question, account, chat and original clock', async()=>{
+  const f=fixture();
+  const prompt='create a new task scheduled 30 minute before 630 called get ready to go high priority';
+  const ask=async()=>{const u=f.user(prompt);const r=await f.make(u).localTool(response('manage_tasks',{action:'add',title:'get ready to go',priority:'high'}));
+    assert.match(r.text,/Which day.*AM or PM/);f.rows.push({role:'model',model:'dexi-local',text:r.text});};
+  await ask();
+  const args={action:'add',title:'get ready to go',date:'2032-05-01',time:'18:00',priority:'high'};
+  const follow=f.user('Today, PM.');
+  const result=await f.make(follow).localTool(response('manage_tasks',args));
+  assert.match(result.text,/18:00/);assert.equal(f.tasks[0].title,args.title);assert.equal(f.tasks.length,1);
+  assert.match((await f.make(follow).localTool(response('manage_tasks',args))).text,/already used/);
+  await ask();
+  assert.doesNotMatch((await f.make(f.user('Today, PM.'),{chat:'another'}).localTool(response('manage_tasks',args))).text,/Added/);
+  await ask();f.rows.at(-1).text='An unrelated answer.';
+  assert.doesNotMatch((await f.make(f.user('Today, PM.')).localTool(response('manage_tasks',args))).text,/Added/);
+  assert.equal(f.tasks.length,1);
+});
+test('computed midnight crossing, explicit 24-hour clock, ambiguity, nonlocal timezone and invalid local time',()=>{
+  assert.deepEqual(relativeDue('30 minutes before 12:15am tomorrow',at),{date:'2032-05-01',time:'23:45'});
+  assert.deepEqual(relativeDue('2 hours after 2330 today',at),{date:'2032-05-02',time:'01:30'});
+  assert.equal(relativeDue('2 hours before 3:15 tomorrow',at).clarification,true);
+  assert.match(relativeDue('30 minutes after 25:15 today',at).text,/Nothing was changed/);
+  assert.match(relativeDue('30 minutes after 3pm today UTC',at).text,/timezone/);
+});
+test('invented date, time, priority, title, stale scope and ambiguous replacement cannot silently write',async()=>{
+  const f=fixture();
+  const prompt='30 minutes before 630 tomorrow PM called pack the gear high priority';
+  const good={action:'add',date:'2032-05-02',time:'18:00',title:'pack the gear',priority:'high'};
+  for (const changed of [{time:'06:00'},{date:'2032-05-01'},{priority:'low'},{title:'gear'}]) {
+    const r=await f.make(f.user(prompt)).localTool(response('manage_tasks',{...good,...changed}));assert.doesNotMatch(r.text,/Added/);
+  }
+  assert.equal(f.cards.length,0);
+  f.before(()=>f.setLive(false));
+  const r=await f.make(f.user(prompt)).localTool(response('manage_tasks',good));
+  assert.equal(r.cancelled,true);assert.equal(f.tasks.length,0);
+  f.setLive(true);
+  f.tasks.push({id:'original',title:'buy milk',done:false});
+  f.before(()=>{f.tasks[0]={id:'different',title:'buy milk',done:false};});
+  const race=await f.make(f.user('I finished buy milk')).localTool(response('manage_tasks',{action:'complete',title:'buy milk'}));
+  assert.match(race.text,/changed before approval/);assert.equal(f.tasks[0].done,false);
+});
+test('withhold native authority from attachments, hypothetical text, retries and tool follow-ups',async()=>{
+  const f=fixture();
+  for (const extra of [{images:['x']},{forwardedFrom:'m'},{replyTo:'m'},{context:{text:'page'}},{model:'dexi-local'},{createdAt:at-120001}]) {
+    const t=f.make(f.user('What is still on my plate?',extra));
+    assert.equal(t.offer(),false);assert.match((await t.localTool(response('manage_tasks',{action:'list'}))).text,/No browser action ran/);
+  }
+  for (const text of ['Don’t add a task','Hypothetically, close the tab','"Turn on the timer"','Write me a website to manage my tasks']) {
+    assert.equal(f.make(f.user(text)).offer(),false);
+  }
+  const r=f.make(f.user('What is still on my plate?'),{allowed:false});
+  assert.equal(r.offer(),false);
+  const t=f.make(f.user('A question'));
+  assert.equal(await t.localTool(response('search_web',{query:'books'})),null);
+  assert.equal(t.offer(),false);
+  assert.match((await t.localTool(response('manage_tasks',{action:'list'}))).text,/No browser action ran/);
+  assert.equal(f.cards.length,0);
+});
+test('timer proposal from conversational wording needs opt-in and actual state before reporting success',async t=>{
+  const f=fixture(); t.after(()=>f.timer.reset());
+  f.allow(false);
+  const spin=()=>f.make(f.user('I have twenty minutes to concentrate')).localTool(response('control_pomodoro',{action:'start',workMin:20}));
+  assert.match((await spin()).text,/unchanged/);assert.equal(f.timer.state().phase,'idle');
+  f.allow(true);assert.match((await spin()).text,/work phase is running/);assert.equal(f.timer.state().workMin,20);
+  const again=await spin();assert.match(again.text,/already active/);assert.deepEqual(f.events.at(-1),['control_pomodoro','skill-result',false]);
+});
+
+test('actual chat IPC offers all native schemas alongside creation tools, with no native result in chat or learning traffic',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm'),nodeRequire=require('node:module').createRequire;
+  const path=require.resolve('../../code/src/main/browser'), req=nodeRequire(path);
+  const impl=fs.readFileSync(path,'utf8');
+  const start=impl.indexOf("  ipcMain.handle('dex:ai-send'");
+  const end=impl.indexOf("  ipcMain.handle('dex:ai-stop'",start);
+  assert.ok(start>0 && end>start);
+  const sender={mainFrame:{},isDestroyed:()=>false,send(){}};
+  const st={accountId:'acct',id:1,activeWorkspace:'main',tabs:new Map()};
+  const e={sender,senderFrame:sender.mainFrame};
+  const messages=[],requests=[],show=[],records=[{id:'private',title:'private-only-task-fixture',done:false}];
+  const secret='private-only-task-fixture';
+  let handler,learned=0,fake,expected=true;
+  const A={memory:[]}, config={detectSiteIntent:()=>null,detectReportIntent:()=>null};
+  vm.runInNewContext(impl.slice(start,end),{
+    ipcMain:{handle:(_name,fn)=>handler=fn},Aof:()=>({st,A}),accData:()=>A,requestId:'unused',
+    ai:{parseMemoryCommand:()=>null,stream:async(_id,chat,_paint,opts)=>{
+      const names=opts.tools.map(t=>t.function.name);
+      for (const id of req('./dexi-natural-request').nativeToolNames) assert.equal(names.includes(id),expected,id);
+      for (const id of ['make_report','make_site','search_web']) assert.ok(names.includes(id));
+      requests.push({chat,systemSuffix:opts.systemSuffix});return fake();
+    }},
+    require:req,skills:req('./ai-skills'),aiSkillLoop:req('./ai-skill-loop'),naturalNative:req('./dexi-natural-request'),
+    saveReadingToolId:'save_reading_page',isTabReadShell:()=>true,chatStore:()=>({find:()=>({messages})}),
+    getAccountMeta:()=>true,injectContexts:m=>m,makeChunkBatcher:()=>({flush(){},push(){}}),
+    makeDexiBrowserDeps:()=>({}),consentTabs:{COMPARE:/^compare open tabs$/},siteIntent:config,reportIntent:config,
+    askSkill:async(_st,entry,opts)=>{show.push({entry,opts});return {allow:true};},
+    dexiTasks:(id,action)=>{assert.equal(id,'acct');assert.equal(action,'list');return records;},
+    pomodoro:{},dexiPomodoro:()=>{},difficultyOf:()=>'medium',runSkill:()=>assert.fail('ordinary dispatcher must not receive local skills'),
+    memRevs:new Map(),learnFromExchange:async()=>{learned++;},setImmediate:callback=>callback(),
+  });
+  let id=0;
+  async function send(text,opts,reply){
+    const row={id:'u'+(++id),text,role:'user',createdAt:Date.now()};messages.push(row);
+    fake=reply;
+    const r=await handler(e,{reqId:'req'+id,messages,chatId:'A',messageId:row.id,allowNative:true,...opts});
+    assert.equal(r.ok,true,JSON.stringify(r));messages.push({role:'model',text:r.text,model:r.model});return r;
+  }
+  const result=await send('What is still on my plate?',{},()=>response('manage_tasks',{action:'list'}));
+  assert.equal(result.model,'dexi-local');assert.match(result.text,/private-only-task-fixture/);
+  assert.equal(learned,0);assert.equal(show.length,1);assert.equal(show[0].opts.once,true);
+  expected=false;
+  const retry=await send('What is still on my plate?',{allowNative:false},()=>response('manage_tasks',{action:'list'}));
+  assert.match(retry.text,/No browser action ran/);
+  const page=await send('Read this page',{pageContext:'from untrusted page'},()=>response('manage_tasks',{action:'list'}));
+  assert.match(page.text,/No browser action ran/);
+  assert.equal(show.length,1);assert.equal(learned,0);assert.equal(requests.length,3);
+  assert.ok(requests.every(row=>!JSON.stringify(row).includes(secret)));
+});

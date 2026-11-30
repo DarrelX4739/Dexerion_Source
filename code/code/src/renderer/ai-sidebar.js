@@ -3265,7 +3265,7 @@ function sanitizeInput(text) {
       savingDraft = false;
     }
     if (!saved) return;
-    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand);
+    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand, saved.allowNative);
     else { busy = false; paintSendState(); paintStatus(''); }
   }
 
@@ -3306,8 +3306,8 @@ function sanitizeInput(text) {
       return;
     }
     let nativeCommand = null;
-    if (!files.length && !preset && !target && text.length <= 700 && !isTabComparison(text)) {
-      const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true }).catch(() => null);
+    if (!files.length && !preset && !target && !agentPrefs.agent && !pagePrefs.usePage && text.length <= 700 && !isTabComparison(text)) {
+      const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true, conversation:true }).catch(() => null);
       if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, ticket:preview.ticket, preview:false };
     }
     // The setup card starts hidden, and a key seeded from Settings arrives via
@@ -3418,14 +3418,14 @@ function sanitizeInput(text) {
     renderList();
     renderMessages();
     hintNote('Sent');
-    return { pageUrl, stillSelected, nativeCommand };
+    return { pageUrl, stillSelected, nativeCommand, allowNative: !files.length && !target && !preset && !pageChip && !agentPrefs.agent && !pagePrefs.usePage };
   }
 
   // Sends the current tail of activeChat (plain completion or agent loop).
   // Context comes from the last user message's stored chip, so Retry sends
   // exactly what the original turn sent — no re-read.
-  async function deliver(runUrl, nativeCommand) {
-    const nativeDestination = nativeCommand ? {epoch:navEpoch,id:activeChat.id} : null;
+  async function deliver(runUrl, nativeCommand, allowNative = false) {
+    const nativeDestination = nativeCommand || allowNative ? {epoch:navEpoch,id:activeChat.id} : null;
     const lastUser = [...activeChat.messages].reverse().find(m => m.role === 'user');
     const pageContextText = (lastUser && lastUser.context && lastUser.context.text) || '';
     // Agent mode runs the main-owned loop instead of a single chat send.
@@ -3454,7 +3454,7 @@ function sanitizeInput(text) {
       requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
       const result = nativeCommand
         ? await window.dexerion.invoke('dex:ai-native-action', {...nativeCommand,reqId:requestId})
-        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText });
+        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText, messageId:lastUser?.id, allowNative });
       if (nativeDestination && (nativeDestination.epoch !== navEpoch || nativeDestination.id !== activeChat?.id)) return;
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };

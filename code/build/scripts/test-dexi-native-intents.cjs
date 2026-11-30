@@ -36,9 +36,9 @@ test('provider persona teaches the Tasks skill and retains optional local comman
   assert.match(prompt,/mark a task complete or reopen it/);
   assert.match(prompt,/pause, resume, skip or reset it/);
   assert.match(prompt,/no slash command is required/);
-  assert.match(prompt,/dedicated proposal and confirmation/);
+  assert.match(prompt,/ordinary Dexi chat can propose native tools directly/);
   assert.match(prompt,/Do not claim to have viewed or changed native data/);
-  assert.match(prompt,/say it did not run/);
+  assert.match(prompt,/If it did not run, say so/);
 });
 
 test('direct Pomodoro commands choose a single action and never edit settings',()=>{

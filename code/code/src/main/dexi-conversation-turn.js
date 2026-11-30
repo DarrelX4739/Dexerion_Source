@@ -1,0 +1,112 @@
+'use strict';
+
+// A model's first actual tool call, not words appearing in its answer, may
+// propose a native action. Proposals are never authority; every target is
+// scoped locally and approval is bound to this direct message in this window.
+const native = require('./dexi-natural-request');
+const {prepare:prepareBrowser} = require('./dexi-browser-tools');
+const {relativeDue} = require('./dexi-relative-due');
+const {runNativeIntent} = require('./dexi-native-intents');
+const {executePomodoroSkill} = require('./dexi-pomodoro-skill');
+const {skillOf} = require('./ai-skills');
+const {isPlainTyped} = require('./dexi-task-batch');
+const {explicitArtifact} = require('./dexi-route-intents');
+
+const denied='No browser action ran. Ask for the action directly in this chat.';
+const blocked=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|just an example|how (?:do|can|would) i)\b)/i;
+const attempts=new WeakMap(), clarification=new WeakMap();
+
+function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tasks,timer,basic,confirm,emit,now=Date.now}) {
+  const fresh=()=>{
+    if (!allowed || !live()) return null;
+    const m=turns().at(-1);
+    const age=now()-m?.createdAt;
+    return isPlainTyped(m) && m.model!=='dexi-local' && m.id===messageId &&
+      typeof m.text==='string' && m.text.length<=1400 && m.text.trim() && !blocked.test(m.text) && !explicitArtifact(m.text) &&
+      age>=0 && age<=120000 ? m : null;
+  };
+  const message=fresh();
+  let prior=null;
+  if (message) {
+    const pending=clarification.get(owner);
+    clarification.delete(owner);
+    if (pending && pending.account===account && pending.chat===chat && now()-pending.at<=300000) {
+      const rows=turns(), question=rows.at(-2);
+      if (rows.at(-3)?.id===pending.messageId && question?.role==='model' && question.model==='dexi-local' &&
+          question.text===pending.question) prior=pending;
+    }
+  }
+  let first=true;
+  const stillFresh=()=>{const current=fresh();return message && current?.id===message.id && current?.text===message.text;};
+  return {
+    offer:()=>Boolean(first && stillFresh()),
+    suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available on this direct turn alongside the ordinary report and website tools. Interpret the user’s own language and propose a function when appropriate, not instructions for the user to type. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Do not guess an ambiguous time.'+
+      (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.' : '') : '',
+    localTool:async reply=>{
+      const initial=first;first=false;
+      const calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
+      const local=calls.filter(c=>native.isNativeTool(skillOf(c?.name)?.id));
+      if (!local.length) return null;
+      if (!initial || !stillFresh() || local.length!==1 || calls.length!==1 || local[0].parseError) return {text:denied};
+      const name=skillOf(local[0].name).id, input=local[0].input;
+      if (!input || typeof input!=='object' || Array.isArray(input) || prior && name!=='manage_tasks') return {text:denied};
+      let seen=attempts.get(owner);
+      if (!seen) attempts.set(owner,seen=new Map());
+      for (const [key,when] of seen) if (now()-when>=120000) seen.delete(key);
+      if (seen.has(messageId) || seen.size>=256) return {text:'That request was already used. Send a new message to try again.'};
+      seen.set(messageId,now());
+      const text=prior ? prior.text+' '+message.text : message.text;
+      const at=prior?.at ?? message.createdAt;
+      let ran=false;
+      try {
+        let proposal;
+        if (name==='manage_tasks' || name==='control_pomodoro') {
+          const rel=name==='manage_tasks' && input.action==='add' && relativeDue(text,at);
+          if (rel?.text) proposal=rel;
+          else if (rel && (rel.time!==input.time || rel.date!==input.date)) proposal={text:'I couldn’t verify the proposed date and time against your request. Nothing has been added.'};
+          else proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel});
+          // A computed deadline is not authority to substitute a different
+          // task or turn an explicit high priority into an invented one.
+          if (name==='manage_tasks' && input.action==='add' && proposal.command) {
+            const literal = /\b(?:called|named)\s+(.+?)(?:\s+(?:(?:with\s+)?(?:high|medium|low)\s+priority|due\b|for (?:today|tomorrow)\b)|[.!?]?$)/i.exec(prior?.text || message.text);
+            const priorities = [...text.matchAll(/\b(high|medium|low)[ -]+priority\b/gi)].map(m=>m[1].toLowerCase());
+            if ((rel && literal && literal[1].trim().replace(/^["“']|["”']$/g,'').toLowerCase()!==input.title.toLowerCase()) ||
+                priorities.some(p=>p!==input.priority)) return {text:'I couldn’t verify the proposed task title or priority. Nothing has been added.'};
+          }
+          if (proposal.clarification) clarification.set(owner,{account,chat,messageId,text,at,question:proposal.text});
+          if (proposal.text) return {text:proposal.text};
+        } else {
+          proposal=prepareBrowser(name,text,input,browser);
+          if (!proposal) return {text:'I couldn’t match that to one supported browser action. Nothing changed.'};
+          if (proposal.text) return {text:proposal.text};
+        }
+        const cmd=proposal.command;
+        const isTask=name==='manage_tasks';
+        const match=()=>tasks('list').filter(t=>t.title.trim().toLowerCase()===cmd.input.title.toLowerCase());
+        const target=isTask && ['complete','reopen'].includes(cmd.action) ? match() : null;
+        if (target && target.length!==1) return {text:'I couldn’t identify one task with that title. Nothing changed.'};
+        const ok=await confirm(name,proposal);
+        if (!stillFresh()) return {cancelled:true};
+        if (!ok) return {text:isTask?'No task was changed or shared.':name==='control_pomodoro'?'Timer unchanged.':'No browser action was taken.'};
+        if (target) {
+          const same=match();
+          if (same.length!==1 || same[0].id!==target[0].id || same[0].done!==target[0].done) return {text:'That task changed before approval. Nothing was changed.'};
+        }
+        emit(name,'skill-run'); ran=true;
+        let result;
+        if (isTask) result={ok:true,text:runNativeIntent(cmd,{tasks})};
+        else if (name==='control_pomodoro') {
+          const r=executePomodoroSkill(cmd,timer,basic);
+          result={ok:r.ok,text:r.result||r.error};
+        } else result=await proposal.run();
+        emit(name,'skill-result',result.ok===true);
+        return {text:result.text || result.error || 'Could not verify the local browser action.'};
+      } catch {
+        if (ran) emit(name,'skill-result',false);
+        return {text:'Dexerion couldn’t verify the browser action. Check its current state before retrying.'};
+      }
+    },
+  };
+}
+
+module.exports={createTurn};

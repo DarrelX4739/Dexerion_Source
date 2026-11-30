@@ -12,7 +12,7 @@ const settingsName='manage_browser_settings';
 const tabsName='manage_browser_tabs';
 const history=require('./dexi-history-action');
 const historyName='manage_browsing_history';
-const historyClearTopic=/\b(?:wipe|clear|erase|remove|delete)\b/i;
+const historyClearTopic=/\b(?:wip(?:e|ed|ing)|clear(?:ed|ing)?|eras(?:e|ed|ing)|remov(?:e|ed|ing)|delet(?:e|ed|ing))\b/i;
 const historyEvery=/\b(?:all|everything|entire|every)\b/i;
 const browsingHistory=/\b(?:browsing|browser|web) history\b|\b(?:my|the) history\b|\b(?:sites?|pages?|places?) i(?: have|'ve)? visited\b/i;
 const spec=(params)=>Object.fromEntries(Object.entries(params.properties).map(([key,value])=>[key,

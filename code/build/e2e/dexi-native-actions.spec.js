@@ -125,7 +125,7 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     await expect(card).toContainText('Show your open tasks?');
     const listRequest=mock.requests.find(({body})=>body.messages?.at(-1)?.content==='Could you pull up my checklist?').body;
     expect(listRequest.messages[0].content).toContain('The built-in Tasks skill is manage_tasks');
-    expect(listRequest.tools.map(tool=>tool.function.name)).toEqual(['manage_tasks','clarify_native']);
+    expect(listRequest.tools.map(tool=>tool.function.name)).toEqual(expect.arrayContaining(['manage_tasks','control_pomodoro','make_report','make_site']));
     await win.click('#ai-ask-yes');
     await expect(thread).toContainText('Your open tasks:');
     expect(await rpc('dex:tasks-list')).toEqual(created);
@@ -200,8 +200,8 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     await send('I’d like to focus for 20 minutes');
     await expect(card).toContainText('20 min work');
     const startRequest=mock.requests.find(({body})=>body.messages?.at(-1)?.content==='I’d like to focus for 20 minutes').body;
-    expect(startRequest.messages[0].content).toContain('The built-in Pomodoro (Focus Timer) skill is control_pomodoro');
-    expect(startRequest.tools.map(tool=>tool.function.name)).toEqual(['control_pomodoro','clarify_native']);
+    expect(startRequest.messages[0].content).toContain('built-in Pomodoro (Focus Timer) skill is control_pomodoro');
+    expect(startRequest.tools.map(tool=>tool.function.name)).toEqual(expect.arrayContaining(['manage_tasks','control_pomodoro','make_report','make_site']));
     await confirm(s=>s.phase==='work' && s.running && s.workMin===20);
   } finally {
     try { if(fixture) await fixture.app.close(); } finally {
