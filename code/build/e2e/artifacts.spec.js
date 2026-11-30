@@ -554,7 +554,7 @@ test('narrow windows can switch between native Code and Dexi without resizing or
     const win=BrowserWindow.getAllWindows()[0];
     if (width) win.setContentSize(width,680);
     const v = win.contentView.children.find(x=>/overlay=1.*edit=1/.test(x.webContents?.getURL() || ''));
-    return { window:win.getContentSize(), dock:v?.getVisible() ? v.getBounds() : null };
+    return { window:win.getContentSize(), dock:v?.getVisible() ? v.getBounds() : null, editorId:v?.webContents.id || null };
   },w);
   const showChat = () => app.evaluate(async ({ BrowserWindow }) => {
     const owner = BrowserWindow.getAllWindows()[0];
@@ -649,13 +649,25 @@ test('narrow windows can switch between native Code and Dexi without resizing or
     expect(g.window[0]).toBeGreaterThan(1100);
     expect(g.dock?.width).toBeGreaterThanOrEqual(360);
     expect(g.dock.x+g.dock.width).toBeLessThanOrEqual(chatBox.x+3);
+    expect(g.editorId).not.toBeNull();
     await editorEval(app,"document.getElementById('close').click(); true");
-    await expect.poll(()=>editorEval(app,'true')).toBeNull();
+    // Don't evaluate JavaScript on a closing renderer. It can accept the
+    // request just before teardown and never return an evaluation reply.
+    // Verify both native detachment and disposal of the exact original view.
+    await expect.poll(() => app.evaluate(({ BrowserWindow, webContents }, id) => {
+      const wc = webContents.fromId(id);
+      const attached = BrowserWindow.getAllWindows().some(w =>
+        w.contentView.children.some(view => view.webContents?.id === id));
+      return { attached, alive: Boolean(wc && !wc.isDestroyed()) };
+    }, g.editorId)).toEqual({ attached:false, alive:false });
     await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',false);
     await expect(back).toBeHidden();
     expect((await geometry()).window[0]).toBe(g.window[0]);
     await card.getByRole('button',{name:'Open Code',exact:true}).click();
     await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(draft);
+    const reopened = await geometry();
+    expect(reopened.editorId).not.toBeNull();
+    expect(reopened.editorId).not.toBe(g.editorId);
   } finally {
     await app.close(); await mock.close();
   }
