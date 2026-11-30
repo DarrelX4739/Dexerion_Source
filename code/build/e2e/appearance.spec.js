@@ -56,6 +56,20 @@ test('Settings changes the actual rail and address palette and preserves custom 
         'appearance-' + theme + '-' + layout + '-' + part + '.png'), animations:'disabled', caret:'hide'});
     }
   }
+  async function checkAssistant(theme) {
+    const panel = run.win.getByRole('complementary', { name: 'Dexerion AI' });
+    await run.win.locator('#ai-btn').click();
+    await expect(panel).toBeVisible();
+    const prompt = panel.getByRole('textbox', { name: 'Ask Dexi' });
+    await expect(prompt).toBeVisible();
+    await expect(prompt).toHaveCSS('color-scheme', theme);
+    await expect(panel.locator('.ai-taskbar')).toHaveCSS('color-scheme', theme);
+    await panel.screenshot({ path: testInfo.outputPath('appearance-' + theme + '-dexi.png'),
+      animations: 'disabled', caret: 'hide' });
+    await run.win.locator('#ai-btn').click();
+    await expect(panel).toBeHidden();
+  }
+
   try {
     run = await launchDexerion({ attempts: 1 });
     profile = run.profile;
@@ -69,6 +83,7 @@ test('Settings changes the actual rail and address palette and preserves custom 
     await expectReady();
     for (const id of seedIds) await invoke('dex:close-tab', id);
     await checkChrome('dark', 'expanded');
+    await checkAssistant('dark');
     await checkChrome('dark', 'compact');
 
     await atSettings('document.querySelector("[data-theme-opt=light]").click()');
@@ -79,6 +94,7 @@ test('Settings changes the actual rail and address palette and preserves custom 
 
     await checkChrome('light', 'compact');
     await checkChrome('light', 'expanded');
+    await checkAssistant('light');
     const rose = `document.querySelector('[data-c="#ff6b9d"]')`;
     await atSettings(rose + '.click()');
     await expect.poll(shellAccent).toBe('#ff6b9d');
