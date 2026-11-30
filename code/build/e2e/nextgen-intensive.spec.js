@@ -715,15 +715,19 @@ async function areaScreenshots(ctx) {
   });
   // snip-dismiss scopes by the overlay's own webContents, so it must be sent
   // from the overlay, not from the shell bridge.
-  await app.evaluate(async ({ webContents }) => {
+  const accepted = await app.evaluate(async ({ webContents }) => {
     const wc = webContents.getAllWebContents().find((w) => /snip\.html/.test(w.getURL() || ''));
-    if (wc && !wc.isDestroyed()) {
-      // Fire-and-forget: awaiting the invoke promise inside executeJavaScript
-      // can hang because the overlay closes its own world mid-call.
-      try { await wc.executeJavaScript("void window.dexerion.invoke('dex:snip-dismiss'); true"); } catch {}
-    }
-    return true;
+    if (!wc || wc.isDestroyed()) return false;
+    // Acknowledge the fixture command before the renderer destroys itself.
+    // Have the verified overlay run its actual Close button action next.
+    return wc.mainFrame.executeJavaScript(`(() => {
+      const close = document.getElementById('close');
+      if (!close || close.disabled) return false;
+      setTimeout(() => close.click(), 100);
+      return true;
+    })()`);
   });
+  expect(accepted).toBe(true);
   await expect.poll(async () => win.evaluate(() => document.querySelector('#snip-btn').classList.contains('live')),
     { timeout: 15000 }).toBe(false);
   await win.evaluate((arg) => {
