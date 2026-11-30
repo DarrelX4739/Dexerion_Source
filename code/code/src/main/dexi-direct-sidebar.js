@@ -1,0 +1,69 @@
+'use strict';
+const { randomUUID } = require('node:crypto');
+const { parseTheme, applyTheme } = require('./dexi-theme-actions');
+
+const TTL = 120000;
+const failed = error => ({ok:false, error});
+const done = text => ({ok:true, model:'dexi-local', text});
+
+// Closed set of local composer actions. No URLs, titles, account identifiers,
+// preference names or bookmark records are accepted from a page or a model.
+function parse(text) {
+  if (typeof text !== 'string' || text.length > 220 ||
+      /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text)) return null;
+  const t = text.trim().replace(/^(?:(?:(?:can|could|would) you|please|dexi,?)\s+){1,3}/i,'')
+    .replace(/(?:,?\s+please)?[.!?]?$/i,'').toLowerCase().trim();
+  if (/^(?:(?:star|bookmark) (?:this|the current|my current|the active) (?:page|tab|site)(?: (?:in|on) (?:the|my) sidebar)?|(?:add|save) (?:this|the current|my current|the active) (?:page|tab|site) to (?:my |the )?(?:sidebar (?:bookmarks|stars)|bookmarks|starred (?:pages|sites)))$/.test(t)) return 'star_current';
+  if (/^(?:open|show|list|view)(?: me)? (?:my |the )?(?:sidebar bookmarks|bookmarks(?: library)?|starred (?:pages|sites))$/.test(t)) return 'open_bookmarks';
+  return parseTheme(t);
+}
+
+function createDirectSidebar(deps) {
+  const previews = new WeakMap(), completed = new WeakMap();
+  const regular = st => !st.private && !st.preview && deps.hasAccount(st.accountId);
+  function target(st, action) {
+    if (!regular(st)) return null;
+    if (action !== 'star_current') return {};
+    const tab = st.tabs.get(st.active);
+    if (!tab || !deps.belongs(st,tab) || !st.order.includes(tab.id) || tab.sleeping || tab.lazy || tab.failure) return null;
+    const wc = tab.view?.webContents;
+    if (!wc || wc.isDestroyed() || wc.isLoadingMainFrame()) return null;
+    const url = wc.getURL();
+    if (!deps.webUrl(url) || deps.siteOff(st,url)) return null;
+    return {tab,wc,url,epoch:deps.epoch(wc)};
+  }
+  function preview(st,frame,text,action) {
+    const pending = {frame, text, action, accountId:st.accountId, target:target(st,action), at:Date.now(), ticket:randomUUID()};
+    previews.set(st,pending);
+    return {accountId:st.accountId,ticket:pending.ticket};
+  }
+  function submit(st,frame,text,action,{ticket,reqId,accountId,fresh,message}) {
+    const pending = previews.get(st), now = Date.now();
+    if (!pending || pending.ticket !== ticket || pending.frame !== frame || pending.accountId !== accountId ||
+        st.accountId !== accountId || pending.text !== text || pending.action !== action || typeof reqId !== 'string' ||
+        !reqId || reqId.length > 100 || now-pending.at < 0 || now-pending.at >= TTL)
+      return failed('That sidebar request expired. Please ask again.');
+    previews.delete(st);
+    if (!regular(st)) return failed('This action is available only in a regular profile window.');
+    if (!fresh()) return failed('Please ask again directly in this sidebar.');
+    const sent = message();
+    if (typeof sent?.id !== 'string' || !sent.id || sent.createdAt < pending.at) return failed('Please make a fresh sidebar request.');
+    let used = completed.get(st);
+    if (!used) completed.set(st,used=new Map());
+    for (const [id,at] of used) if (now-at>=TTL) used.delete(id);
+    if (used.has(sent.id) || used.size>=256) return failed('That local request cannot be run again.');
+    used.set(sent.id, now);
+    const snap=pending.target, live=target(st,action);
+    if (!snap || !live || snap.tab!==live.tab || snap.wc!==live.wc || snap.url!==live.url || snap.epoch!==live.epoch)
+      return failed('Open the web page you want to star, wait for it to finish loading, and ask again. No bookmark was changed.');
+    try {
+      if (action === 'star_current') return done(deps.star(st,live) ? 'Starred this page in your bookmarks.' : 'This page is already starred in your bookmarks.');
+      if (action === 'open_bookmarks') return deps.open(st) ? done('Opened your Bookmarks library.') : failed('Could not open your Bookmarks library.');
+      if (action === 'light_theme' || action === 'dark_theme') return applyTheme(st,action,deps.theme);
+    } catch { return failed('Dexi could not complete that local browser action.'); }
+    return failed('That sidebar action is not supported.');
+  }
+  return {preview,submit};
+}
+
+module.exports={parse,createDirectSidebar};

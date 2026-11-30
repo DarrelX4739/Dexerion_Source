@@ -129,7 +129,7 @@ const SKILLS = [
   // ----- Tier 1: assistant surfaces -----------------------------------------
   {
     id: 'open_settings', name: 'Open assistant settings', tier: 1, availability: 'ready', executor: 'surface',
-    description: 'Open the assistant settings page in a tab.',
+    description: 'Open Dexerion browser settings in a tab. Opening settings does not itself change a preference.',
     params: {},
   },
   {
@@ -192,7 +192,7 @@ const SKILLS = [
     },
   },
   {
-    id: 'translate_page', name: 'Translate the page', tier: 2, availability: 'ready', executor: 'translate',
+    id: 'translate_page', name: 'Translate the page', tier: 2, availability: 'planned', executor: 'translate',
     description: 'Translate the current page in place (restorable).',
     params: { language: { type: 'string', max: 40, required: true } },
   },
@@ -212,7 +212,7 @@ const SKILLS = [
     params: { scope: { type: 'string', enum: ['finished', 'duplicates', 'all-unpinned'] } },
   },
   {
-    id: 'agent', name: 'Act on the page', tier: 2, availability: 'ready', executor: 'agent',
+    id: 'agent', name: 'Act on the page', tier: 2, availability: 'planned', executor: 'agent',
     description: 'Operate the current page one approved step at a time.',
     params: { goal: { type: 'string', max: 600, required: true } },
   },
@@ -253,7 +253,7 @@ const SKILL_RULES = [
   'After a denial, continue without the skill and say what was not done.',
   'After a result, use it as evidence; cite [N] only from provided sources.',
   'Never claim a skill ran unless a result arrived.',
-  'Worked examples: "compare my open tabs" -> propose read_tabs, then answer from the results; "what did I read about X" -> propose read_history; "refer to the tab X" or "check the tab X" -> propose read_tabs for that tab; "turn this into a report" -> propose make_report; "summarise this page" -> propose summarise_page; "change this page" or "act on the page" -> propose agent; "turn on agent mode" or "turn on the lightning button" -> propose enable_agent; "look at what is on screen" -> propose use_vision; "open example.com" -> propose open_website; "edit the document we just made" -> propose edit_document. When the person names a tab, a page, their history or their files, propose the matching skill instead of saying you cannot see it — every skill still asks for approval first.',
+  'Worked examples: "compare my open tabs" -> propose read_tabs, then answer from the results; "what did I read about X" -> propose read_history; "refer to the tab X" or "check the tab X" -> propose read_tabs for that tab; "turn this into a report" -> propose make_report; "summarise this page" -> propose summarise_page; "translate this page" -> use read_page and translate the text in your reply, not in place; "act on the page" or "turn on agent mode" -> propose enable_agent and explain that the next request in sidebar Agent mode can act; "look at what is on screen" -> propose use_vision; "open example.com" -> propose open_website; "edit the document we just made" -> propose edit_document. When the person names a tab, a page, their history or their files, propose the matching skill instead of saying you cannot see it — respect its approval tier. For settings changes use a matching listed skill; if none exists, offer to open settings rather than claiming you changed it.',
 ].join('\n');
 
 const byId = new Map(SKILLS.map((skill) => [skill.id, skill]));

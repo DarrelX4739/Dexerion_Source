@@ -1703,7 +1703,7 @@
     liveBubble.parentElement.append(planSlot, stepsEl);
     const thinking = document.createElement('span');
     thinking.className = 'ai-thinking';
-    thinking.setAttribute('aria-label', 'Dexerion Assistant is thinking');
+    thinking.setAttribute('aria-label', 'Dexi is thinking');
     thinking.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
     liveBubble.appendChild(thinking);
     messages.scrollTop = messages.scrollHeight;
@@ -2258,12 +2258,11 @@
     const configured = Boolean(status.hasKey);
     const catalogue = Array.isArray(status.allModels) && status.allModels.length > 0;
     const ready = configured && catalogue;
-    const providerName = status.providerLabel || status.provider || 'AI provider';
 
     const badge = $('#ai-status-badge');
     if (badge) {
       let text, tone;
-      if (!configured) { text = 'Key not set'; tone = 'error'; }
+      if (!configured) { text = 'Local tools ready'; tone = 'ready'; }
       else if (!catalogue) { text = 'Key set · models loading'; tone = 'warn'; }
       else if (!status.warm) { text = 'Key set · catalogue ready'; tone = 'ready'; }
       else { text = 'Key set · AI ready'; tone = 'ready'; }
@@ -2275,7 +2274,7 @@
     if (keywarn) {
       keywarn.hidden = configured;
       const kwt = $('#ai-keywarn-text');
-      if (kwt && !configured) kwt.textContent = 'No ' + providerName + ' API key — Dexerion AI is idle until you add one.';
+      if (kwt && !configured) kwt.textContent = 'Tasks, Focus Timer, bookmarks and appearance work without a key. Connect a provider for chat and research.';
     }
     if (setup) setup.hidden = ready;
     const stepKey = $('#ai-step-key'), stepModel = $('#ai-step-model');
@@ -2436,13 +2435,19 @@
     }
     throw lastErr;
   }
+  function setProviderConfigured(value) {
+    const configured = Boolean(value);
+    if (configured === hasKey) return;
+    hasKey = configured;
+    renderSuggestions();
+  }
   function applyStatus(status, seq) {
     if (seq != null && seq !== loadStatusSeq) return;
     lastStatus = status;
     paintProvider(status);
     paintModelSelect(status);
     loadDifficulty(seq);
-    hasKey = Boolean(status.hasKey);
+    setProviderConfigured(status.hasKey);
     if (hasKey && !status.warm) window.dexerion.invoke('dex:ai-prewarm').catch(() => {});
   }
   async function loadStatus(seq) {
@@ -2702,7 +2707,7 @@
     while (keep.length && keep[keep.length - 1].role === 'model') keep.pop();
     if (!keep.some(m => m.role === 'user')) return;
     if (keep.at(-1)?.model === 'dexi-local') {
-      hintNote('Local task and timer actions are not retried. Type a new command if you want to run it again.');
+      hintNote('Local browser actions are not retried. Type a new command if you want to run it again.');
       return;
     }
     busy = true;
@@ -2749,6 +2754,18 @@
       box.appendChild(b);
       return b;
     };
+    if (!hasKey) {
+      for (const label of ['List my tasks', 'Check my Focus Timer', 'Show my bookmarks', 'Star this page']) {
+        mk(label, () => {
+          if (busy || input.value.trim()) return;
+          input.value = label;
+          input.style.height = 'auto';
+          input.focus();
+          input.setSelectionRange(label.length, label.length);
+        });
+      }
+      return;
+    }
     mk('Summarise this page', async () => {
       if (busy) return;
       if (!pagePrefs.usePage) await togglePage(true);
@@ -3287,7 +3304,7 @@ function sanitizeInput(text) {
     if (!nativeCommand && !hasKey) {
       setup.hidden = false;
       const msg = $('#ai-key-message');
-      if (msg) msg.textContent = 'Connect your ' + ((lastStatus && (lastStatus.providerLabel || lastStatus.provider)) || 'provider') + ' key first (step 1 above).';
+      if (msg) msg.textContent = 'Connect an AI provider for this request. You can still try “List my tasks” or “Start a 25-minute Focus Timer” without a key.';
       return;
     }
     if (startEpoch !== navEpoch || destination.id !== activeChat?.id) return;
@@ -3411,7 +3428,7 @@ function sanitizeInput(text) {
     liveBubble.after(liveStepsEl);
     const thinking = document.createElement('span');
     thinking.className = 'ai-thinking';
-    thinking.setAttribute('aria-label', 'Dexerion Assistant is thinking');
+    thinking.setAttribute('aria-label', 'Dexi is thinking');
     thinking.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
     liveBubble.appendChild(thinking);
     messages.scrollTop = messages.scrollHeight;
@@ -3869,7 +3886,7 @@ function sanitizeInput(text) {
       return;
     }
     lastStatus = st;
-    hasKey = Boolean(st.hasKey);
+    setProviderConfigured(st.hasKey);
     await loadStatusDebounced();
   });
   on('ai-key', 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); connectKey(); } });

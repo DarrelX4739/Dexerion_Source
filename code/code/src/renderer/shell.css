@@ -2718,3 +2718,32 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
     height: 33px;
   }
 }
+
+/* Group membership is a leading seam; the active tab keeps its accent on
+   the page edge. In the expanded rail, indent the contents, not the row or
+   button bounds, so the index remains legible without shrinking hit targets. */
+:root:not([data-skin]) body.vertical #tabstrip #tabs > .tab.grouped::before {
+  display: block;
+  inset-block: 5px;
+  inset-inline: 2px auto;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--gc) 65%, var(--fg));
+  pointer-events: none;
+}
+:root[data-theme="light"]:not([data-skin]) body.vertical #tabstrip #tabs > .tab.grouped::before {
+  background: color-mix(in srgb, var(--gc) 55%, var(--fg));
+}
+:root:not([data-skin]) body.vertical #tabstrip.rail-open #tabs > .tab.grouped::before {
+  inset-inline-start: 7px;
+}
+:root:not([data-skin]) body.vertical #tabstrip.rail-open #tabs > .tab.grouped > .tab-select {
+  padding-inline-start: 9px;
+}
+:root:not([data-skin]) body.vertical #tabstrip:is(.rail-open,.rail-collapsed) #tabs > .tab.active::after {
+  inset-inline: auto -1px;
+}
+@media (forced-colors: active) {
+  :root:not([data-skin]) body.vertical #tabstrip:is(.rail-open,.rail-collapsed) #tabs > .tab.grouped::before { background: CanvasText; }
+  :root:not([data-skin]) body.vertical #tabstrip:is(.rail-open,.rail-collapsed) #tabs > .tab.active::after { background: Highlight; }
+}

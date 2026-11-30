@@ -5,6 +5,7 @@
 // requests or production profile. Usage:
 //   node test-ui-native.cjs --output <out> [--electron <pinned binary>]
 //   Add --source <app code folder> --ref <SHA> when comparing Git archives.
+//   Add --appearance for the focused no-reload dark/light chrome regression.
 //   Add --baseline only for the original no-design/no-type-picker capture.
 const fs=require('node:fs');
 const path=require('node:path');
@@ -18,10 +19,10 @@ const {spawnSync}=require('node:child_process');
 function runDriver(){
  const {values} = parseArgs({options:{
   electron:{type:'string'},source:{type:'string'},output:{type:'string'},
-  ref:{type:'string'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
+  ref:{type:'string'},appearance:{type:'boolean'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
  }});
  if(!values.output)throw new Error('Required --output <directory>; optional --source <cloned app code directory>, --electron <binary>, --ref <commit>, --baseline, --quick');
- if([values.baseline,values.quick,values.newtab,values.icons].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab or --icons.');
+ if([values.baseline,values.quick,values.newtab,values.icons,values.appearance].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab, --icons or --appearance.');
  const electron=values.electron||process.env.DEX_UI_TEST_ELECTRON||require('electron');
  assert.equal(typeof electron,'string','Use --electron with the pinned binary path.');
  const source=path.resolve(values.source||path.join(__dirname,'../../code'));
@@ -33,7 +34,7 @@ function runDriver(){
  const marker=crypto.randomBytes(24).toString('hex');
  const markerFile=path.join(profile,'.fixture-marker');
  fs.writeFileSync(markerFile,marker,{mode:0o600,flag:'wx'});
- const stage=values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
+ const stage=values.appearance?'appearance':values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
  try{
   const p=spawnSync(electron,[
    '--headless','--disable-gpu',
@@ -69,7 +70,7 @@ assert(fs.existsSync(path.join(root,'preload.js')),'Point --source to app code, 
 const captureOn=process.env.DX_NATIVE_CAPTURE!=='0';
 const testFiles=[
  'preload.js','assets/page-theme.css','assets/page-theme.js','assets/text-size.css','assets/color-disclosure.js','assets/color-disclosure.css',
- 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/shell.js',
+ 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/shell-appearance.js','src/renderer/shell.js',
  'src/renderer/ai-sidebar.js','assets/ai-artifacts.css','assets/ai-artifacts.js','src/renderer/pages/settings.html','src/renderer/pages/newtab.html','src/renderer/pages/welcome.html','src/renderer/pages/bookmarks.html','src/renderer/pages/downloads.html','src/renderer/pages/history.html'
  ];
 const fingerprint = () => Object.fromEntries(testFiles.map(f=>[f,fs.existsSync(path.join(root,f))?crypto.createHash('sha256').update(fs.readFileSync(path.join(root,f))).digest('hex'):null]));
@@ -650,7 +651,15 @@ async function targeted(){
  if(!isBaseline){
   const connect=await js(rec,`(() => {const el=document.querySelector('#ai-key-save'),br=el.getBoundingClientRect();return document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)===el})()`);
   assert(connect,'jump-to-bottom does not intercept Connect');
-  note('Unconfigured assistant using the real renderer: Connect remains unhindered after panel opens.');
+  assert.equal(await js(rec,`document.querySelector('#ai-input').getAttribute('aria-label')`),'Ask Dexi');
+  assert.match(await js(rec,`document.querySelector('#ai-keywarn-text').textContent`),/bookmarks and appearance work without a key/);
+  assert.deepEqual(await js(rec,`[...document.querySelectorAll('#ai-suggest button')].map(b=>b.textContent)`),
+   ['List my tasks','Check my Focus Timer','Show my bookmarks','Star this page']);
+  const untilClick=calls.length;
+  await click(rec, '#ai-suggest button:last-child');
+  assert.equal(await js(rec,`document.querySelector('#ai-input').value`),'Star this page');
+  assert(!calls.slice(untilClick).some(c=>c.name==='dex:ai-native-action' || c.name==='dex:ai-send'),'a starter fills, but does not submit');
+  note('Without a provider, the real Dexi composer explains which local tools work and keeps Connect reachable.');
  }
  logCase(rec,'assistant-no-key',{});close(rec);
 
@@ -794,7 +803,8 @@ async function targeted(){
   report.filesBefore=fingerprint();
   await app.whenReady();fs.mkdirSync(out,{recursive:true});
   installProtocol(session.defaultSession);installIpc();
-  if(stage==='icons')await bookmarkIconAcceptance();
+  if(stage==='appearance')await require('./check-live-appearance.cjs')({assert,newView,js,click,waitFor,wait,capture,logCase,note,close,expanded,mouse});
+  else if(stage==='icons')await bookmarkIconAcceptance();
   else if(stage==='newtab')await newtabAcceptance();
   else{
    if(stage!=='quick')await commonCaptures();

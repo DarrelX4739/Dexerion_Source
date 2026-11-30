@@ -32,7 +32,7 @@ const PROPOSALS = [
   { marker: 'drop the dog from your notes', skill: 'forget', args: { query: 'my dog' }, why: 'you asked me to drop it' },
   { marker: 'my cat is Mimi', skill: 'remember', args: { fact: 'my cat is Mimi' }, why: '' },
   { marker: 'my bird is Kiki', skill: 'remember', args: { fact: 'my bird is Kiki' }, why: '' },
-  { marker: 'act on the page for me', skill: 'agent', args: { goal: 'click the thing' }, why: 'you asked me to act' },
+  { marker: 'close my duplicate tabs', skill: 'close_tabs', args: { scope: 'duplicates' }, why: 'you asked to close duplicates' },
   { marker: 'build me a report', skill: 'make_report', args: { preset: 'brief' }, why: 'you asked for one' },
   { marker: 'export it as markdown', skill: 'export_report', args: { format: 'md' }, why: 'you asked for the file' },
   { marker: 'fresh conversation for me', skill: 'new_chat', args: {}, why: 'you asked for a clean slate' },
@@ -121,12 +121,12 @@ test('skills propose, ask, run, deny, and remember consent', async () => {
     await expect(win.locator('#ai-ask')).toBeHidden();
 
     // 4. Tier 2 asks again every single time: two sends, two cards.
-    await send('Please act on the page for me');
+    await send('Please close my duplicate tabs');
     await win.waitForSelector('#ai-ask:not([hidden])', { timeout: 30000 });
-    await expect(win.locator('#ai-ask-what')).toContainText('Act on the page');
+    await expect(win.locator('#ai-ask-what')).toContainText('Close finished tabs');
     await win.click('#ai-ask-no');
     await idle();
-    await send('Please act on the page for me again');
+    await send('Please close my duplicate tabs again');
     await win.waitForSelector('#ai-ask:not([hidden])', { timeout: 30000 });
     await win.click('#ai-ask-no');
     await idle();
@@ -177,7 +177,7 @@ test('skills propose, ask, run, deny, and remember consent', async () => {
     expect(log.some((r) => r.skill === 'remember' && r.decision === 'once' && r.ok === true)).toBe(true);
     expect(log.some((r) => r.skill === 'remember' && r.decision === 'always' && r.ok === true)).toBe(true);
     expect(log.some((r) => r.skill === 'forget' && r.decision === 'deny' && r.ok === false)).toBe(true);
-    expect(log.filter((r) => r.skill === 'agent' && r.decision === 'deny').length).toBe(2);
+    expect(log.filter((r) => r.skill === 'close_tabs' && r.decision === 'deny').length).toBe(2);
     expect(log.some((r) => r.skill === 'new_chat' && r.decision === 'once' && r.ok === true)).toBe(true);
   } finally {
     await app.close().catch(() => {});

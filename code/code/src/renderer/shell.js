@@ -158,7 +158,7 @@ window.dexerion.on('dex:html-fullscreen', (on) => {
 
 function render(s) {
   // theme / accent / layout
-  window.DexShellAppearance.apply(s.ui);
+  window.DexShellAppearance.applySnapshot(s.ui);
   document.body.classList.add('vertical');
   const activeWorkspace = s.workspaces?.find(w => w.id === s.activeWorkspace);
   $('#workspace-name').textContent = activeWorkspace?.name || 'Main';

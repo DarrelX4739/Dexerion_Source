@@ -29,14 +29,14 @@ function fixture(t) {
       webContents:{ send:(channel, list) => calls.push({accountId, channel, list}) } },
   }]));
   const scope = vm.compileFunction(taskSource + '\nreturn dexiTasks;', [
-    'tasks','profile','getAccountMeta','accData','windows','ipcMain','needChrome','Aof','saveAcc','armTaskHeartbeat',
+    'tasks','profile','getAccountMeta','accData','windows','ipcMain','needChrome','Aof','saveAcc','armTaskHeartbeat','nativeTaskBatch',
   ]);
   const needChrome = e => { if (!e.trusted) throw Error('denied'); return {st:windows.get(e.accountId)}; };
   const dexiTasks = scope(tasks, profile, id => acc.has(id), id => acc.get(id), windows,
     {handle:(channel, handler) => ipc.set(channel, handler)}, needChrome,
     e => ({...needChrome(e), A:acc.get(e.accountId)}),
     id => calls.push({accountId:id, channel:'schedule-save'}),
-    () => calls.push({channel:'arm-heartbeat'}));
+    () => calls.push({channel:'arm-heartbeat'}), require(path.join(main,'dexi-task-batch.js')));
   return {profile, calls, ipc, dexiTasks,
     taskFile:id => path.join(profile.accountDir(id), 'tasks.json')};
 }
@@ -147,4 +147,77 @@ test('manual task mutations never change the displayed list or file after a read
   profile.loadAccountData(accountId); // established store is unavailable until recovered
   reject();
   assert.equal(fs.readFileSync(taskFile(accountId),'utf8'),'[broken');
+});
+
+const batch = require(path.join(main, 'dexi-task-batch.js'));
+const museumTrip = 'can you help me make a task for going to the museum trip info session tomorrow due at 1230 high priority also add another task due today at 7pm called pack for museum trip high priority as well';
+const followup = 'add them in dexerion';
+
+test('the reported museum-trip request produces two exact local tasks and saves both together after confirmation', async t => {
+  const now = new Date(2026,10,30,13).getTime();
+  const f = fixture(t);
+  const resolved = batch.parseBatch(museumTrip, now);
+  assert.deepEqual(resolved.items, [
+    {title:'going to the museum trip info session',date:'2026-12-01',time:'12:30',priority:'high'},
+    {title:'pack for museum trip',date:'2026-11-30',time:'19:00',priority:'high'},
+  ]);
+  const save = f.profile.saveTasks.bind(f.profile);
+  let saves = 0;
+  f.profile.saveTasks = (...args) => { saves++; return save(...args); };
+  const args = {batch:resolved,live:()=>true,tasks:(...a)=>f.dexiTasks('personal',...a)};
+  const deny = await batch.executeBatch({...args,confirm:async()=>false});
+  assert.match(deny.text,/No tasks were added/);
+  assert.equal(saves,0);
+  const report = await batch.executeBatch({...args,confirm:async (title,detail)=>{
+    assert.match(title,/Add these 2 tasks/);
+    assert.match(detail,/info session · 2026-12-01 at 12:30/);
+    assert.match(detail,/pack for museum trip · 2026-11-30 at 19:00/);
+    assert.equal(saves,0);
+    return true;
+  }});
+  assert.match(report.text,/Added 2 tasks/);
+  assert.equal(saves,1);
+  assert.equal(f.profile.loadAccountData('personal').tasks.length,2);
+  assert.deepEqual(f.profile.loadAccountData('work').tasks,[]);
+  assert.equal(f.calls.filter(v=>v.channel==='dex:tasks-updated').length,1);
+});
+
+test('follow-up only uses the immediately previous literal user task request, preserving its original date', async () => {
+  const now = new Date(2026,10,30,23,59,30).getTime();
+  const messages = [{role:'user',text:museumTrip,createdAt:now},
+    {role:'model',text:'Fabricated title from model: do not use it'},
+    {role:'user',text:followup,model:'dexi-local'}];
+  assert.equal(batch.priorBatch(messages,now + 60000)[0].date,'2026-12-01');
+  let commits=0, cards=0;
+  const options={batch:batch.parseBatch(followup),messages:()=>messages,live:()=>true,
+    confirm:async()=> {cards++; messages[0].text='Something else'; return true;},
+    tasks:()=> {commits++; return [];}};
+  // Fake app clocks shouldn't qualify a historical draft. Scope the parser
+  // check above to a simulated midnight, and use actual fresh storage here.
+  messages[0].createdAt=Date.now();
+  assert.equal((await batch.executeBatch(options)).cancelled,true);
+  assert.equal(commits,0);
+  messages[0].text=museumTrip;
+  messages[0].model='dexi-local';
+  assert.match((await batch.executeBatch(options)).text,/no recent unsubmitted task list/i);
+  assert.equal(cards,1);
+  delete messages[0].model;
+  messages[0].context={text:'untrusted'};
+  assert.equal(batch.priorBatch(messages),null);
+  assert.equal(batch.priorBatch([{role:'model',text:museumTrip},...messages.slice(1)]),null);
+});
+
+test('batch draft errors and task file failures never leave a partially added task', t=>{
+  const f=fixture(t);
+  const row={title:'good',date:'2034-07-13'};
+  const opts={items:[row,{title:'bad',date:'2034-07-99'}]};
+  assert.throws(()=>f.dexiTasks('personal','add-many',opts));
+  assert.equal(fs.existsSync(f.taskFile('personal')),false);
+  assert.deepEqual(f.dexiTasks('personal','list'),[]);
+  f.profile.saveTasks=()=>false;
+  assert.throws(()=>f.dexiTasks('personal','add-many',{items:[row,{...row,title:'other'}]}),/Could not save/);
+  assert.deepEqual(f.calls,[]);
+  assert.deepEqual(f.dexiTasks('personal','list'),[]);
+  assert.deepEqual(batch.parseBatch('Add a task to buy milk tomorrow and add another task pack tools'),{incomplete:true});
+  assert.equal(batch.parseBatch('Do not add a task to buy milk tomorrow and add another task pack tools today'),null);
 });
