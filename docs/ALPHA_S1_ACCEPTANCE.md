@@ -15,6 +15,8 @@ Use this checklist against an exact `alpha` commit. A clean unit run or an insta
 | Built-in pages | Ask Dexi to open Reading List or another supported browser page. Refusing does not change tabs; approving opens the named page without replacing another tab, reading contents or changing any setting. |
 | Boundaries | Browser data tools run only from a fresh, direct standard sidebar message. Never reuse a prior confirmation, use private-window data, or provide a generic settings mutation. Offline keyboard shortcuts are a separate optional path. |
 
+For an unmistakably direct Tasks or Focus Timer request, simulate a provider that answers without the required function call. Dexi should make at most one narrowly scoped request to recover that proposal, without passing local state back, and use the same one-time approval and actual browser result. If the provider still cannot prepare a valid action, Dexi must say that no action happened.
+
 Run the focused tests with `cd code/build && npm run test:skills`. The Windows and Linux desktop integration jobs also exercise real Electron using a local provider fixture. Those runs are separate from live-provider quality checks.
 
 ## Release evidence

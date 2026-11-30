@@ -143,4 +143,30 @@ async function handleNaturalRequest({text,resolve,live,confirm,tasks,timer,basic
   const outcome = executePomodoroSkill(proposal.command,timer,basic);
   return {text:outcome.ok ? outcome.result : outcome.error};
 }
-module.exports={topics,isNativeTool,directMessage,toolRequest,decision,handleNaturalRequest};
+
+// Recover only an unmistakably direct first-turn Tasks or Timer request.
+// A tool from another feature is never replaced, and a recovered proposal
+// still travels through the standard sidebar skill loop and one-time consent.
+async function recoverStructuredTool({text,reply,resolve,live,toolDefinitions,validProposal,hasTextProposal}) {
+  const names = topics(text);
+  if (names.length !== 1 || !live() || reply?.cancelled || reply?.artifact || hasTextProposal(reply?.text)) return null;
+  const [name] = names;
+  const calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
+  if (calls.some(call => call?.name !== name || validProposal(call))) return null;
+  try {
+    const proposed = await resolve(toolRequest(text,names,toolDefinitions));
+    if (!live()) return { cancelled: true };
+    if (!Array.isArray(proposed?.toolCalls) || !proposed.toolCalls.length) {
+      return { model:'dexi-local', text:'I couldn’t prepare a browser action. No changes were made.' };
+    }
+    const checked = decision(text,proposed);
+    if (checked.name === name && checked.command && validProposal(proposed.toolCalls[0])) {
+      return { ...reply, text: '', artifact: null, toolCalls: [proposed.toolCalls[0]] };
+    }
+    return { model:'dexi-local', text: checked.text || 'No browser action was run.' };
+  } catch {
+    return live() ? { model:'dexi-local', text:'I couldn’t reach the AI provider to prepare the browser action. Nothing was changed.' }
+      : { cancelled: true };
+  }
+}
+module.exports={topics,isNativeTool,directMessage,toolRequest,decision,handleNaturalRequest,recoverStructuredTool};

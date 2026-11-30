@@ -206,6 +206,40 @@ test('sidebar chat uses the native focus clock, blocking, and audio controls', a
   });
 });
 
+test('Dexi recovers a missed Tasks or Timer proposal without reporting invented success', async () => {
+  const task = 'Could you make a new task called order my keyboard, high priority, due tomorrow at 7 am?';
+  const timer = 'Could you start the Focus Timer with 40 minutes of work and a 10-minute break?';
+  await withSidebar(body => {
+    const latest = currentUserText(body);
+    if (body.stream && (latest.includes(task) || latest.includes(timer))) return 'I already took care of it.';
+    if (latest === task) return toolReply('manage_tasks', { action:'add', title:'order my keyboard', date:tomorrow(), time:'07:00', priority:'high' });
+    if (latest === timer) return toolReply('control_pomodoro', { action:'start', phase:'work', workMin:40, breakMin:10 });
+    return 'Standing by.';
+  }, async ({ win, rpc, offer, idle, card, thread, mock }) => {
+    await offer(task, 'manage_tasks');
+    await expect(card).toContainText('order my keyboard');
+    await expect(thread).not.toContainText('I already took care of it.');
+    expect(await rpc('dex:tasks-list')).toEqual([]);
+    await win.click('#ai-ask-yes');
+    await idle();
+    const [created] = await rpc('dex:tasks-list');
+    expect(created).toMatchObject({ title:'order my keyboard', priority:'high', hasTime:true });
+    expect(new Date(created.dueMs).getHours()).toBe(7);
+
+    await offer(timer, 'control_pomodoro');
+    await expect(card).toContainText('40 min work, 10 min break');
+    await expect(thread).not.toContainText('I already took care of it.');
+    expect((await rpc('dex:pomo-state')).phase).toBe('idle');
+    await win.click('#ai-ask-yes');
+    await idle();
+    expect(await rpc('dex:pomo-state')).toMatchObject({ phase:'work', running:true, workMin:40, breakMin:10 });
+    const onlyDirect = mock.requests.filter(({ body }) => !body.stream && [task,timer].includes(currentUserText(body)));
+    expect(onlyDirect).toHaveLength(2);
+    expect(onlyDirect.map(({body}) => body.messages.filter(m => m.role === 'user').map(textContent))).toEqual([[task],[timer]]);
+    await expect(thread).not.toContainText('I already took care of it.');
+  });
+});
+
 test('ordinary sidebar chat calls the real Calculator and Unit converter', async () => {
   const requests = [
     { question: 'What do 12.5 packs at 8 dollars each cost?', tool: 'use_browser_calculator',

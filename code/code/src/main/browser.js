@@ -9105,10 +9105,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const dateHint = [localDay.getFullYear(), String(localDay.getMonth() + 1).padStart(2, '0'),
         String(localDay.getDate()).padStart(2, '0')].join('-');
       const loop = aiSkillLoop.createSkillLoop({
-        turn: (chatMsgs, paint, hints) => {
+        turn: async (chatMsgs, paint, hints) => {
           allowLocalProposal = firstTurn && sidebarToolLive();
           firstTurn = false;
-          return ai.stream(id, chatMsgs, paint || (() => {}), {
+          const own = allowLocalProposal ? receipt.message.text : '';
+          const recover = own && naturalNative.topics(own).length === 1 &&
+            !reportIntent.detectReportIntent([{ role:'user', text:own }], null);
+          const out = await ai.stream(id, chatMsgs, recover ? (() => {}) : paint || (() => {}), {
             memory: A.memory,
             systemSuffix: focusSuffix + (allowLocalProposal ? '\nThe local calendar date is ' + dateHint + '.' : ''),
             tools: hints && hints.final ? undefined : skills.toolDefinitions().filter(t =>
@@ -9116,6 +9119,25 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
             difficulty: difficultyOf(A),
             artifact: Boolean(hints && hints.artifact),
           });
+          if (!recover) return out;
+          if (!sidebarToolLive()) return { cancelled: true };
+          const controller = new AbortController();
+          st.nativeAbort = controller;
+          try {
+            const recovered = await naturalNative.recoverStructuredTool({
+              text: own, reply: out, toolDefinitions: skills.toolDefinitions(),
+              resolve: request => ai.proposeNative(request, controller.signal),
+              live: () => !controller.signal.aborted && sidebarToolLive(),
+              validProposal: call => {
+                const proposal = skills.proposalFromToolCall(call);
+                return proposal && sidebarTools.describe(proposal.skill, proposal.args);
+              },
+              hasTextProposal: text => skills.parseProposals(String(text || '')).some(entry => !sidebarTools.isLocalTool(entry.proposal?.skill) && entry.proposal),
+            });
+            return recovered || out;
+          } finally {
+            if (st.nativeAbort === controller) st.nativeAbort = null;
+          }
         },
         staysLocal: sidebarTools.isLocalTool,
         ask: async (entry) => {

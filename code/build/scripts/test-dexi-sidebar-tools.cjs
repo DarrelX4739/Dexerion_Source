@@ -4,7 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const tools = require('../../code/src/main/dexi-sidebar-tools');
 const { createSkillLoop } = require('../../code/src/main/ai-skill-loop');
-const { toolDefinitions } = require('../../code/src/main/ai-skills');
+const aiSkills = require('../../code/src/main/ai-skills');
+const { toolDefinitions } = aiSkills;
 
 test('browser tools are real registry functions and require exact, actionable parameters', () => {
   for (const name of ['make_report', 'manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings',
@@ -130,7 +131,8 @@ for (const allow of [true, false]) {
 
 // Exercise the actual main IPC handler (not a copy of its policy), with an
 // in-memory shell and provider. Native Electron behavior is a separate E2E gate.
-function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, allow = true, whileApproving } = {}) {
+function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, allow = true, whileApproving,
+  messageText = 'Could you see what I have left to do?', streamReply, resolveTool } = {}) {
   const fs = require('node:fs');
   const path = require('node:path');
   const vm = require('node:vm');
@@ -138,12 +140,12 @@ function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, all
   const runLocal = src.slice(src.indexOf('  function runLocalSidebarTool('), src.indexOf('  const nativePreviews'));
   const handler = src.slice(src.indexOf("  ipcMain.handle('dex:ai-send'"), src.indexOf("  ipcMain.handle('dex:ai-stop'"));
   const A = { history: [], memory: [] };
-  const message = { id: 'message1', text: 'Could you see what I have left to do?', role: 'user', createdAt: Date.now() };
+  const message = { id: 'message1', text: messageText, role: 'user', createdAt: Date.now() };
   const receipt = new WeakMap();
   const sender = { isDestroyed: () => false, send() {} };
   const shell = { sender, senderFrame: { url: 'file:///shell.html' } };
   const st = { id: 1, accountId: 'ada', tabs: new Map() };
-  const events = { reads: 0, asks: 0, provider: [], logs: [], opened: [], settingsWrites: 0 };
+  const events = { reads: 0, asks: 0, provider: [], recovery: [], logs: [], opened: [], settingsWrites: 0 };
   const settings = { theme: 'dark', otherPreference: true };
   const box = {
     require: require('node:module').createRequire(path.join(__dirname, '../../code/src/main/browser.js')),
@@ -154,8 +156,9 @@ function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, all
       parseMemoryCommand: () => null, cancel() {},
       stream: async (id, msgs, _paint, options) => {
         events.provider.push({ id, msgs, tools: options.tools?.map(t => t.function.name) || [] });
-        return { model: 'fake-provider', text: '', toolCalls: [{ id: 'call1', name: tool, input }] };
+        return streamReply || { model: 'fake-provider', text: '', toolCalls: [{ id: 'call1', name: tool, input }] };
       },
+      proposeNative: async (request, signal) => { events.recovery.push(request); return resolveTool?.(request, signal, box); },
     },
     injectContexts: messages => messages,
     makeChunkBatcher: () => ({ push() {}, flush() {} }),
@@ -180,7 +183,8 @@ function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, all
     sidebarTools: tools,
     consentTabs: { COMPARE: /never match/ },
     siteIntent: { detectSiteIntent: () => null }, reportIntent: { detectReportIntent: () => null },
-    aiSkillLoop: { createSkillLoop }, skills: { toolDefinitions },
+    aiSkillLoop: { createSkillLoop }, skills: aiSkills, AbortController,
+    naturalNative: require('../../code/src/main/dexi-natural-request'),
     approvals: { record: row => events.logs.push(row) },
     lastMessage: message,
   };
@@ -191,6 +195,49 @@ function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, all
   });
   return { events, send, st, box, shell, message, settings };
 }
+
+test('main retries a missed native proposal once and returns a truthful local result', async () => {
+  const messageText = 'Could you show my open tasks?';
+  const proposal = { toolCalls: [{ id: 'recover1', name:'manage_tasks', input:{ action:'list' } }] };
+  const setup = { messageText, streamReply: { text:'I cannot use your task app.' }, resolveTool: () => proposal };
+  const h = sidebarHarness(setup);
+  const result = await h.send();
+  assert.equal(result.model, 'dexi-local');
+  assert.match(result.text, /private task/);
+  assert.deepEqual(h.events.recovery[0].messages, [{ role:'user', content:messageText }]);
+  assert.deepEqual(h.events.recovery[0].tools.map(t => t.function.name), ['manage_tasks', 'clarify_native']);
+  assert.equal(h.events.provider.length, 1);
+  assert.equal(h.events.recovery.length, 1);
+  assert.equal(h.events.asks, 1);
+  assert.equal(h.events.reads, 1);
+  assert.doesNotMatch(JSON.stringify(h.events), /private task/);
+
+  const denied = sidebarHarness({ ...setup, allow:false });
+  assert.equal((await denied.send()).text, 'The browser action was not run.');
+  assert.equal(denied.events.reads, 0);
+  const stale = sidebarHarness({ ...setup, resolveTool: (_request, _signal, box) => {
+    box.lastMessage = { id:'replacement' };
+    return proposal;
+  }});
+  assert.equal((await stale.send()).cancelled, true);
+  assert.equal(stale.events.asks, 0);
+  assert.equal(stale.events.reads, 0);
+});
+
+test('failed recovery and an ambiguous task never use the store', async () => {
+  const messageText = 'Could you add a task for me tomorrow?';
+  const streamReply = { text:'I already added it.' };
+  const unclear = sidebarHarness({ messageText, streamReply, resolveTool: () => ({
+    toolCalls: [{ name:'clarify_native', input:{ reason:'title' } }],
+  }) });
+  assert.match((await unclear.send()).text, /What is the task title/);
+  assert.equal(unclear.events.asks, 0);
+  assert.equal(unclear.events.reads, 0);
+  const timeout = sidebarHarness({ messageText, streamReply, resolveTool: () => { throw Error('Provider unavailable'); } });
+  assert.match((await timeout.send()).text, /Nothing was changed/);
+  assert.equal(timeout.events.asks, 0);
+  assert.equal(timeout.events.reads, 0);
+});
 
 test('main regular-send path advertises tools only for a fresh authenticated input and never replays a receipt', async () => {
   const harness = sidebarHarness();
