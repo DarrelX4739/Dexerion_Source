@@ -791,9 +791,23 @@ async function targeted(){
  await waitFor(()=>js(preview,'!document.querySelector("#ai-sidebar").hidden'),'open assistant before report');
  await click(preview,'#ai-history');
  await until(preview,'#ai-chat-sheet:not([hidden]) .ai-chat-row');
- await click(preview,'#ai-chat-sheet .ai-chat-row');
+ if(isBaseline){
+  await click(preview,'#ai-chat-sheet .ai-chat-row');
+  await click(preview,'#ai-chats-close');
+ }else{
+  // Use trusted keyboard input. The row must not intercept Enter from its
+  // nested Rename button, and Escape should leave the history sheet open.
+  await js(preview,`document.querySelector('#ai-chat-sheet [aria-label="Rename chat"]').focus();true`);
+  await key(preview,'Enter');
+  await until(preview,'#ai-chat-sheet:not([hidden]) input.ai-rename-input');
+  await key(preview,'Escape');
+  await until(preview,'#ai-chat-sheet:not([hidden]) .ai-chat-row .chat-main b');
+  await js(preview,`document.querySelector('#ai-chat-sheet .ai-chat-row').focus();true`);
+  await key(preview,'Enter');
+  await waitFor(()=>js(preview,`document.querySelector('#ai-chat-sheet').hidden && document.activeElement.id==='ai-input'`),'saved chat history should dismiss and focus the composer');
+  note('With keyboard controls, Rename stays inside History, while opening the saved conversation dismisses the sheet and focuses the composer.');
+ }
  await until(preview,'.dxa-more-btn');
- await click(preview,'#ai-chats-close');
  await js(preview,`document.querySelector('.dxa-more-btn').scrollIntoView({block:'center'});true`);
  await click(preview,'.dxa-more-btn');
  await until(preview,'.dxa-menu:not([hidden]) [title="Look controls, versions and revisions"]');

@@ -496,8 +496,13 @@
       };
       actions.append(rename, del);
       row.append(main, actions);
-      row.onclick = () => openChat(chat.id);
-      row.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openChat(chat.id); } };
+      row.onclick = () => openChat(chat.id, { fromHistory: true });
+      row.onkeydown = event => {
+        // Nested controls own Enter and Space (including the rename field).
+        if (event.target !== row || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        openChat(chat.id, { fromHistory: true });
+      };
       list.appendChild(row);
     }
   }
@@ -2528,16 +2533,23 @@
     renderList();
   }
 
-  async function openChat(id) {
+  async function openChat(id, { fromHistory = false } = {}) {
     if (busy) return;
     stopTabInspection();
     const my = ++navEpoch;
     const chat = await window.dexerion.invoke('dex:ai-chat-open', id).catch(() => null);
-    if (!chat || my !== navEpoch) return;
+    if (my !== navEpoch) return;
+    if (!chat) {
+      if (fromHistory && activeSheet()?.id === 'ai-chat-sheet') hintNote('Could not open that chat. Try again.');
+      return;
+    }
     activeChat = chat;
     renderList();
     renderMessages();
-    input.focus();
+    // Selecting a saved chat should reveal that thread, not leave the modal
+    // over it. If the user opened a different sheet while it loaded, keep it.
+    if (fromHistory && activeSheet()?.id === 'ai-chat-sheet') hideAllSheets();
+    if (!activeSheet()) input.focus();
   }
 
   async function createChat({ preserveDraft = false } = {}) {

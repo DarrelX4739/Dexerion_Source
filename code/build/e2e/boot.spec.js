@@ -308,6 +308,8 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     // leaving the overlay. Card Undo restores the shared persisted snapshot.
     await win.getByRole('button', { name: 'Open chat history', exact: true }).click();
     await win.locator('#ai-chat-list .ai-chat-row[data-id=' + JSON.stringify(edited.chatId) + '] .chat-main').click();
+    await expect(win.locator('#ai-chat-sheet')).toBeHidden();
+    await expect(win.locator('#ai-input')).toBeFocused();
     await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText('The Moon dominates the tide. Edited.');
     await card.getByRole('button', { name: 'More actions' }).click();
     await card.getByRole('menuitem', { name: 'Undo edit', exact: true }).click();
