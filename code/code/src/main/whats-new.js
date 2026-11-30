@@ -7,6 +7,7 @@ const { releaseIdentity } = require('./branding');
 const HIGHLIGHTS = Object.freeze({
   '1.0.0': Object.freeze([
     'Ask Dexi to add dated tasks or run a Focus Timer session in plain language.',
+    'Open Code on a Dexi website to edit its files and preview the saved changes beside the chat.',
     'Save the current article to your Reading List or take a snapshot of a named workspace from Dexi.',
     'Switch between light and dark appearance across the sidebar and address bar.',
   ]),
