@@ -41,3 +41,16 @@ The sidebar shows a white person outline on the current accent disk for the user
 Keep the page's entrance and tile hover affordances, but do not stagger individual bookmark or task rows by their position in the library. These are usable controls, not decoration. A person who scrolls straight to a late item, tabs into it, or keeps it focused through a bookmark refresh must be able to see it immediately. This also applies when reduced motion is selected.
 
 On intermediate-width New Tab pages, keep the clock and quote in the scrolling column. On wide pages their fixed corner rail reserves clear space before the bookmarks. A scroll into a long library must not leave the quote drawn over a card; keep existing quote visibility settings on narrow pages.
+
+## Beta: use S-Release as the shell baseline
+
+Use the neutral rail and flat toolbar from S-Release `c6f5918`. The connection
+indicator and URL belong inside one recessed field; keyboard focus rings the
+whole field. Normal tabs start at the top of the rail, and the selected row
+uses a neutral fill and a page-edge accent. The saved pin grid and inline
+Focus/Tasks remain in place. Keep the workspace, sidebar settings and pin
+controls accessible together below the tools, instead of reserving two rows
+above the tab list. The initial expanded width is 204px as in S-Release;
+existing saved widths take priority. Beta retains its second address row
+where necessary to keep long origins and enlarged text clear of native window
+caption controls. Alternate skins use their own address-field presentation.

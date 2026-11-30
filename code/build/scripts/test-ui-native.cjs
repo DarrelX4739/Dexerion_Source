@@ -399,7 +399,7 @@ const addressGeom=`(() => {
  const glyphWidth=marker.getBoundingClientRect().width;
  marker.remove();
  const viewportWidth=document.documentElement.clientWidth;
- const compactAddress=getComputedStyle(input.parentElement).position==='absolute';
+ const compactAddress=getComputedStyle(input.closest('.location-field') || input.parentElement).position==='absolute';
  const clip=compactAddress||getComputedStyle(controls).overflowX==='visible'?toolbar:controls;
  const cl=clip.getBoundingClientRect().left+clip.clientLeft;
  const visible=Math.min(ir.right,cl+clip.clientWidth,viewportWidth)-Math.max(ir.left,cl,0);

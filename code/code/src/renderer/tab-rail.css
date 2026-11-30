@@ -1,7 +1,7 @@
 /* Keep native page viewport resizing discrete. The rail does not animate widths. */
 body.vertical #tabstrip {
-  width:min(var(--tab-rail-width,220px),44vw);
-  min-width:min(var(--tab-rail-width,220px),44vw);
+  width:min(var(--tab-rail-width,204px),44vw);
+  min-width:min(var(--tab-rail-width,204px),44vw);
   transition:none;
   will-change:auto;
 }
@@ -15,11 +15,9 @@ body.vertical #tabstrip.rail-collapsed #tabs { overflow-x:hidden; overflow-y:aut
 body.vertical #tabstrip.rail-open .tab .t,
 body.vertical #tabstrip.rail-open .gchip :is(.gnm,.gct,.gstate) { transition:none; opacity:1; }
 #rail-head { display:flex; flex:0 0 auto; align-items:center; min-height:38px; gap:4px; padding:0 3px 5px; }
-#rail-label { flex:1; font-size:11px; font-weight:650; color:var(--fg2); }
 #rail-head button { display:grid; place-items:center; width:29px; height:29px; padding:0; color:var(--fg2); background:transparent; border:1px solid transparent; }
 #rail-head button:hover, #rail-head button[aria-pressed="true"], #rail-head button[aria-expanded="true"] { color:var(--fg); background:var(--hover); border-color:var(--hair); }
 body.vertical #tabstrip.rail-collapsed #rail-head { justify-content:center; padding-inline:0; }
-body.vertical #tabstrip.rail-collapsed #rail-label { display:none; }
 body.vertical #tabstrip #rail-timer, body.vertical #tabstrip #rail-tasks {
   flex:0 1 auto; max-height:min(29vh,230px); margin-top:4px; border-top-color:var(--hair);
 }
@@ -48,14 +46,14 @@ body.vertical #tabstrip.rail-collapsed .tab.pinned::before {
 }
 
 /* Keep the same large, keyboard-accessible workspace target in compact mode. */
-#workspace-btn {
-  display:flex; flex:none; align-items:center; gap:8px; justify-content:flex-start;
-  min-width:0; width:100%; height:29px; padding:0 8px; margin-bottom:3px;
+#rail-head #workspace-btn {
+  display:flex; align-items:center; gap:8px; justify-content:flex-start;
+  min-width:0; width:auto; flex:1 1 0; height:29px; padding:0 8px;
   color:var(--fg2); background:var(--field); text-align:left;
 }
 #workspace-btn svg { flex:none; color:var(--accent); }
 #workspace-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-body.vertical #tabstrip.rail-collapsed #workspace-btn { padding:0; justify-content:center; }
+body.vertical #tabstrip.rail-collapsed #workspace-btn { flex:none; width:29px; padding:0; justify-content:center; }
 body.vertical #tabstrip.rail-collapsed #workspace-name { display:none; }
 
 #workspace-dialog {
@@ -109,40 +107,26 @@ body.vertical .tab[data-multi-selected] {
   border-color:var(--accent); background:color-mix(in srgb,var(--accent) 17%,var(--bg2));
 }
 
-/* Default Dexerion rail: a light tint of the saved accent, not a new theme.
-   Keep native viewport geometry and hover/compact policy in tab-rail.js. */
+/* S-Release’s tab-first, neutral index. The optional pin shelf and workspace
+   controls retain their semantics. User-saved rail widths still win. */
 :root:not([data-skin]) body.vertical #tabstrip {
-  --dx-rail-surface:color-mix(in srgb,var(--bg2) 92%,var(--accent));
-  --dx-rail-hover:color-mix(in srgb,var(--fg) 7%,var(--dx-rail-surface));
-  --dx-rail-tile:color-mix(in srgb,var(--fg) 5%,var(--dx-rail-surface));
-  --dx-rail-selected:color-mix(in srgb,var(--fg) 12%,var(--dx-rail-surface));
-  --dx-rail-edge:color-mix(in srgb,var(--fg) 15%,transparent);
-  --dx-rail-focus:color-mix(in srgb,var(--fg) 76%,var(--accent));
+  --dx-rail-surface:var(--bg2);
+  --dx-rail-hover:var(--hover);
+  --dx-rail-tile:var(--field);
+  --dx-rail-selected:var(--index-selected);
+  --dx-rail-edge:var(--hair);
+  --dx-rail-focus:var(--index-focus);
+  padding-inline:0;
   background:var(--dx-rail-surface);
-  border-inline-end-color:var(--dx-rail-edge);
+  border-inline-end:1px solid var(--dx-rail-edge);
 }
-:root[data-theme="light"]:not([data-skin]) body.vertical #tabstrip {
-  --dx-rail-selected:var(--bg2);
+:root:not([data-skin]) body.vertical #tabstrip #rail-head {
+  min-height:32px; gap:2px; padding:2px 5px 0;
+  border-top:1px solid var(--hair);
 }
-:root:not([data-skin]) body.vertical #tabstrip.rail-open #rail-head {
-  min-height:31px;
-  padding:0 1px;
-}
-:root:not([data-skin]) #tabstrip #rail-label {
-  color:var(--fg2);
-  padding-inline-start:7px;
-}
-:root:not([data-skin]) #tabstrip #rail-head button {
-  border-radius:8px;
-}
+:root:not([data-skin]) #tabstrip #rail-head button { border-radius:4px; }
 :root:not([data-skin]) #tabstrip #workspace-btn {
-  min-height:33px;
-  margin-block:2px 9px;
-  border-color:transparent;
-  border-radius:9px;
-  color:var(--fg);
-  background:transparent;
-  font-size:12px;
+  color:var(--fg2); background:transparent; font-size:12px;
 }
 :root:not([data-skin]) #tabstrip :is(#workspace-btn,#rail-head button):hover {
   border-color:transparent;
@@ -150,16 +134,16 @@ body.vertical .tab[data-multi-selected] {
 }
 :root:not([data-skin]) #tabstrip #workspace-btn svg { color:var(--fg2); }
 
-:root:not([data-skin]) body.vertical #tabstrip #tabs { gap:3px; }
+:root:not([data-skin]) body.vertical #tabstrip #tabs { gap:2px; }
 :root:not([data-skin]) body.vertical #tabstrip #tabs > :is(.tab,.gchip) {
   min-width:0;
-  border-radius:9px;
+  border-radius:0;
   color:var(--fg2);
   animation:none;
 }
 :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab {
   height:32px;
-  padding-inline:8px 5px;
+  padding-inline:14px 5px;
   gap:3px;
 }
 :root:not([data-skin]) body.vertical #tabstrip.rail-collapsed :is(#tabs,#rail-pins) > .tab { padding:0; }
@@ -173,10 +157,10 @@ body.vertical .tab[data-multi-selected] {
   color:var(--fg);
 }
 :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab.active {
-  border-color:var(--dx-rail-edge);
+  border-color:transparent;
   background:var(--dx-rail-selected);
   color:var(--fg);
-  font-weight:650;
+  font-weight:600;
 }
 :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab.active::after {
   inset-inline-start:-1px;
@@ -198,11 +182,12 @@ body.vertical .tab[data-multi-selected] {
 :root:not([data-skin]) body.vertical #tabstrip.rail-open #tabs > #newtab-btn {
   display:flex;
   justify-content:flex-start;
-  padding-inline:8px;
+  padding-inline:17px;
   color:var(--fg2);
   background:var(--dx-rail-surface);
   border-color:transparent;
-  border-radius:9px;
+  border-radius:0;
+  box-shadow:inset 0 1px var(--hair2);
   z-index:2;
 }
 :root:not([data-skin]) body.vertical #tabstrip.rail-collapsed #tabs > #newtab-btn { background:var(--dx-rail-surface); }

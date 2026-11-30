@@ -1,7 +1,7 @@
 'use strict';
 
 (function expose(root) {
-  const defaults = Object.freeze({ railMode: 'auto', railWidth: 220, railHoverDelay: 280, railCloseDelay: 380, railAnimate: false });
+  const defaults = Object.freeze({ railMode: 'auto', railWidth: 204, railHoverDelay: 280, railCloseDelay: 380, railAnimate: false });
   function preferences(input = {}, base = defaults) {
     const result = { ...defaults };
     for (const [key, min, max] of [['railWidth', 176, 300], ['railHoverDelay', 0, 900], ['railCloseDelay', 0, 1500]]) {

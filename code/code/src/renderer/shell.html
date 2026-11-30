@@ -11,19 +11,6 @@
 </head>
 <body>
 <div id="tabstrip" class="rail-collapsed" aria-label="Tab sidebar">
-  <div id="rail-head">
-    <span id="rail-label">Tabs</span>
-    <button type="button" id="rail-settings-btn" aria-label="Tab sidebar settings" title="Open Sidebar in Settings">
-      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>
-    </button>
-    <button type="button" id="rail-pin" aria-label="Keep tab sidebar expanded" aria-pressed="false" title="Keep tab sidebar expanded">
-      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 5v14m4-9 2 2-2 2"/></svg>
-    </button>
-  </div>
-  <button id="workspace-btn" type="button" aria-label="Workspaces" aria-haspopup="dialog" title="Workspaces">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-9 0v10"/></svg>
-    <span id="workspace-name">Main</span>
-  </button>
   <div id="tab-bulk" aria-label="Selected tab actions" hidden>
     <span id="tab-bulk-status" role="status" aria-live="polite"></span>
     <span id="tab-bulk-count" aria-hidden="true"><span></span><span></span></span>
@@ -49,6 +36,18 @@
       <header><strong id="sidebar-tool-popup-title"></strong><button type="button" id="sidebar-tool-close" aria-label="Close sidebar tool">×</button></header>
       <div id="sidebar-tool-popup-body"></div>
     </section>
+  </div>
+  <div id="rail-head" role="group" aria-label="Sidebar controls">
+    <button id="workspace-btn" type="button" aria-label="Workspaces" aria-haspopup="dialog" title="Workspaces">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-9 0v10"/></svg>
+      <span id="workspace-name">Main</span>
+    </button>
+    <button type="button" id="rail-settings-btn" aria-label="Tab sidebar settings" title="Open Sidebar in Settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>
+    </button>
+    <button type="button" id="rail-pin" aria-label="Keep tab sidebar expanded" aria-pressed="false" title="Keep tab sidebar expanded">
+      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 5v14m4-9 2 2-2 2"/></svg>
+    </button>
   </div>
   <div id="sidebar-tool-stash" hidden>
 <div id="rail-timer" aria-label="Focus timer" hidden>
@@ -107,10 +106,12 @@
     <button data-nav="back" aria-label="Go back" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
     <button data-nav="forward" aria-label="Go forward" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
     <button data-nav="reload" aria-label="Reload page" aria-haspopup="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1.6 6"/><path d="M20 4v7h-7"/></svg></button>
-    <div id="lock" aria-label="Connection status" role="status" aria-live="polite"></div>
-    <div id="omni-wrap">
-      <input id="omnibox" spellcheck="false" autocomplete="off" placeholder="Search Dexerion or type a URL" aria-label="Search Dexerion or type a URL" class="dx-focus-ring">
-      <div id="address-suggestions" class="suggestions-a11y" hidden></div>
+    <div class="location-field">
+      <div id="lock" aria-label="Connection status" role="status" aria-live="polite"></div>
+      <div id="omni-wrap">
+        <input id="omnibox" spellcheck="false" autocomplete="off" placeholder="Search Dexerion or type a URL" aria-label="Search Dexerion or type a URL" class="dx-focus-ring">
+        <div id="address-suggestions" class="suggestions-a11y" hidden></div>
+      </div>
     </div>
     <button id="bookmark-btn" title="Bookmark this page" aria-label="Bookmark this page" aria-pressed="false" class="dx-focus-ring"></button>
     <div id="extbar"></div>

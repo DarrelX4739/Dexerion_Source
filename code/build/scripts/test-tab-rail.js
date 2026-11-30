@@ -2,6 +2,11 @@ const { it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createRailController, preferences, defaults } = require('../../code/src/renderer/tab-rail');
 
+it('starts at the S-Release width but keeps a saved Beta width', () => {
+  assert.equal(preferences({}).railWidth, 204);
+  assert.equal(preferences({ railWidth: 220 }).railWidth, 220);
+});
+
 function setup() {
   const changes = [];
   let now = 0, nextId = 0;

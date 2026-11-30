@@ -108,6 +108,11 @@ test('the integrated shell boots, keeps sidebar task keyboard focus and dispatch
 
 test('bookmarks, workspace, split focus, window captions and compact tool dismissal retain their routes', async t => {
   const {w,doc,$,state,calls,emit,overlay} = await shell(t, 'compact');
+  // Preserve the S-Release hierarchy: tabs first; Beta-only controls remain
+  // keyboard-reachable in logical order, without duplicate tool instances.
+  assert.ok($('#tabs').compareDocumentPosition($('#rail-head')) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal($('#workspace-btn').closest('[role="group"]').getAttribute('aria-label'),'Sidebar controls');
+  assert.equal($('#omnibox').closest('.location-field'), $('#lock').parentElement);
   const link = $('#bookmarkbar a'), folder = $('#bookmarkbar .bookmarkbar-folder');
   assert.equal(link.getAttribute('role'),'link');
   assert.equal(link.tabIndex,0);

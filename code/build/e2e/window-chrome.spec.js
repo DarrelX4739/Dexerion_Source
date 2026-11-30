@@ -34,6 +34,8 @@ async function chromeGeometry(win) {
       menu: rect('#menu-btn'),
       drag: rect('#window-drag-handle'),
       address: rect('#omnibox'),
+      locationField: rect('.location-field'),
+      lock: rect('#lock'),
       dragStyle: getComputedStyle(drag).webkitAppRegion,
       controlsStyle: getComputedStyle(controls).webkitAppRegion,
       chrome: Number.parseInt(body.style.getPropertyValue('--chrome-h'), 10),
@@ -52,6 +54,17 @@ function expectCaptionLayout(geometry, addressMode) {
     expect(control.left).toBeGreaterThanOrEqual(geometry.safe.left - 1);
     expect(control.right).toBeLessThanOrEqual(geometry.safe.right + 1);
   }
+  // Identity and editable URL share the S-Release field on both rows; neither
+  // can be hidden under a window caption, a scrolled command or its neighbour.
+  const { locationField: field, address, lock } = geometry;
+  for (const part of [lock, address]) {
+    expect(part.height).toBeGreaterThan(0);
+    expect(part.left).toBeGreaterThanOrEqual(field.left - 1);
+    expect(part.right).toBeLessThanOrEqual(field.right + 1);
+    expect(part.top).toBeGreaterThanOrEqual(field.top - 1);
+    expect(part.bottom).toBeLessThanOrEqual(field.bottom + 1);
+  }
+  expect(lock.right).toBeLessThanOrEqual(address.left + 1);
   if (addressMode === 'inline') {
     const addressCenter = geometry.address.top + geometry.address.height / 2;
     const captionCenter = geometry.safe.top + geometry.safe.height / 2;
