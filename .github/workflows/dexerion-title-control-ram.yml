@@ -1,0 +1,56 @@
+name: Beta Windows title-control private resident diagnostic
+on:
+  push:
+    branches: [beta]
+    paths:
+      - '.github/workflows/dexerion-title-control-ram.yml'
+      - '.github/diagnostics/title-ram/**'
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    if: github.ref == 'refs/heads/beta'
+    runs-on: windows-latest
+    timeout-minutes: 32
+    env:
+      MEASURE_TITLE_CONTROL: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    defaults:
+      run:
+        working-directory: code/build
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: code/build/package-lock.json
+      - name: Install locked tooling and test measurement guards
+        run: |
+          npm ci --no-fund --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test ../../.github/diagnostics/title-ram/test-title-control-ram.cjs scripts/test-measure-native-browser.cjs scripts/test-measure-sample-guard.cjs scripts/test-site-memory-diagnostic.cjs
+          exit $LASTEXITCODE
+      - name: Package the exact Beta source without installing or publishing
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'title-control-build'
+          node node_modules/electron-builder/cli.js --win --dir --x64 --config electron-builder.json "--config.directories.output=$out" --publish never
+          exit $LASTEXITCODE
+      - name: Run matched fixed and changing titles on the same Windows VM
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP 'title-control-build/win-unpacked/Dexerion.exe'
+          $result = Join-Path $env:RUNNER_TEMP 'title-control-private-resident.json'
+          node ../../.github/diagnostics/title-ram/measure-title-control-ram.cjs $app $result
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: beta-windows-title-control-ram
+          path: ${{ runner.temp }}/title-control-private-resident.json
+          if-no-files-found: ignore
+          retention-days: 7
