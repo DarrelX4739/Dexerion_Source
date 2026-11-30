@@ -16,7 +16,10 @@ const cases = [
   ['control_pomodoro', { action: 'start', workMin: 40, breakMin: 10, sound: 'rain', volume: 25, sites: 'youtube.com,facebook.com' }],
   ['read_history', { query: 'example' }],
   ['manage_browser_settings', { action: 'set_theme', theme: 'light' }],
+  ['use_browser_calculator', { operation: 'multiply', left: 12.5, right: 8 }],
+  ['convert_browser_units', { kind: 'Temperature', amount: 72, from: '°F', to: '°C' }],
 ];
+const numeric = new Set(['use_browser_calculator', 'convert_browser_units']);
 
 function sse(frames, done = false) {
   return new Response(frames.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join('')
@@ -67,7 +70,7 @@ for (const provider of ['nim', 'openai', 'gemini']) {
         ask: async entry => {
           approvals++;
           assert.equal(entry.via, 'tool');
-          assert.equal(entry.tier, 2);
+          assert.equal(entry.tier, numeric.has(name) ? 1 : 2);
           assert.deepEqual(entry.args, args);
           assert.equal(dispatches, 0);
           confirmed = local.describe(entry.skill, entry.args);
@@ -78,6 +81,7 @@ for (const provider of ['nim', 'openai', 'gemini']) {
           assert.equal(entry.skill, name);
           dispatches++;
           const command = confirmed.command;
+          if (numeric.has(name)) return local.runUtility(name, command);
           if (name === 'manage_tasks') {
             return { ok: true, result: runNativeIntent(command, {
               tasks(action, input) {
@@ -122,6 +126,8 @@ for (const provider of ['nim', 'openai', 'gemini']) {
         }
         if (name === 'read_history') assert.equal(reply.text, 'Example local-only fixture');
         if (name === 'manage_browser_settings') assert.equal(theme, 'light');
+        if (name === 'use_browser_calculator') assert.equal(reply.text, '12.5 × 8 = **100**');
+        if (name === 'convert_browser_units') assert.equal(reply.text, '72 °F = **22.2222222222 °C**');
       } finally {
         timer.reset();
       }

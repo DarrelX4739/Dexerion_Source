@@ -36,6 +36,23 @@ const SKILLS = [
 
   // ----- Tier 1: reads beyond the page, creation, and memory ----------------
   {
+    id: 'use_browser_calculator', name: 'Use Dexerion Calculator', tier: 1, availability: 'ready', executor: 'calculator',
+    description: 'Run the built-in Calculator locally for one arithmetic operation with two numbers. Do not send a formula, expression, or code.',
+    params: {
+      operation: { type: 'string', enum: ['add', 'subtract', 'multiply', 'divide'], required: true },
+      left: { type: 'number', required: true }, right: { type: 'number', required: true },
+    },
+  },
+  {
+    id: 'convert_browser_units', name: 'Use Dexerion Unit converter', tier: 1, availability: 'ready', executor: 'units',
+    description: 'Convert an amount with the built-in Unit converter. Exact unit codes: Length m, km, cm, mi, yd, ft, in; Mass kg, g, lb, oz; Temperature °C, °F, K.',
+    params: {
+      amount: { type: 'number', required: true },
+      kind: { type: 'string', enum: ['Length', 'Mass', 'Temperature'], required: true },
+      from: { type: 'string', max: 3, required: true }, to: { type: 'string', max: 3, required: true },
+    },
+  },
+  {
     id: 'search_web', name: 'Web search', tier: 1, availability: 'ready', executor: 'search',
     description: 'Search the live web, read the sources, and answer with citations.',
     params: {

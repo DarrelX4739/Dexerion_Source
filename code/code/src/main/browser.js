@@ -8755,6 +8755,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function runLocalSidebarTool(st, A, name, command) {
     const result = (text, summary) => ({ ok: true, result: text, summary });
     switch (name) {
+      case 'use_browser_calculator':
+      case 'convert_browser_units':
+        return sidebarTools.runUtility(name, command);
       case 'manage_tasks': {
         const { runNativeIntent } = require('./dexi-native-intents');
         return result(runNativeIntent(command, { tasks: (action, input) => dexiTasks(st.accountId, action, input) }), 'Used Dexerion Tasks');

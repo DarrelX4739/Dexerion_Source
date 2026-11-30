@@ -48,6 +48,7 @@
     return { words: value.trim().split(/\s+/u).filter(Boolean).length,
       characters: Array.from(value).length, lines: value ? value.split(/\r\n|[\r\n]/u).length : 0 };
   }
+  const numberText = n => Number.isFinite(n) ? String(Number(n.toPrecision(12))) : '—';
 
   function mount(doc, win, rail, legacyHooks = {}) {
     const find = id => doc.getElementById(id);
@@ -97,7 +98,6 @@
       const o = make('output'); o.setAttribute('aria-label', label); parent.append(o);
       return o;
     }
-    const numberText = n => Number.isFinite(n) ? String(Number(n.toPrecision(12))) : '—';
     function notesBody(body) {
       const t = field(body, 'Local notes', make('textarea'));
       t.rows = 5; t.maxLength = 20000; t.placeholder = 'Write a note…';
@@ -379,7 +379,7 @@
     });
   }
 
-  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, mount };
+  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, numberText, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DexSidebarTools = api;
 })(globalThis);

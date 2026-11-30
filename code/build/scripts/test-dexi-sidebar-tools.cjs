@@ -7,7 +7,8 @@ const { createSkillLoop } = require('../../code/src/main/ai-skill-loop');
 const { toolDefinitions } = require('../../code/src/main/ai-skills');
 
 test('browser tools are real registry functions and require exact, actionable parameters', () => {
-  for (const name of ['make_report', 'manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings']) {
+  for (const name of ['make_report', 'manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings',
+    'use_browser_calculator', 'convert_browser_units']) {
     assert.ok(toolDefinitions().some(tool => tool.type === 'function' && tool.function.name === name));
   }
   assert.equal(tools.describe('manage_tasks', { action: 'add', title: 'Call Mum', date: '2026-02-30' }), null);
@@ -17,6 +18,24 @@ test('browser tools are real registry functions and require exact, actionable pa
   const timer = tools.describe('control_pomodoro', { action: 'start', workMin: 40, breakMin: 10, sound: 'rain', volume: 25, sites: 'youtube.com,facebook.com' });
   assert.match(timer.detail, /40 min work, 10 min break, Rain, volume 25%/);
   assert.match(timer.detail, /youtube\.com, facebook\.com/);
+});
+
+test('built-in numeric utilities use the sidebar calculation functions without evaluating expressions', () => {
+  const calculator = 'use_browser_calculator', units = 'convert_browser_units';
+  assert.ok(tools.isLocalTool(calculator) && tools.isLocalTool(units));
+  const multiply = { operation: 'multiply', left: -12.5, right: 8 };
+  assert.match(tools.describe(calculator, multiply).detail, /-12.5 × 8/);
+  assert.equal(tools.runUtility(calculator, multiply).result, '-12.5 × 8 = **-100**');
+  assert.equal(tools.describe(calculator, { ...multiply, expression: '12 * 8' }), null);
+  assert.equal(tools.describe(calculator, { ...multiply, operation: '__proto__' }), null);
+  assert.equal(tools.describe(calculator, { ...multiply, left: '12' }), null);
+  assert.equal(tools.runUtility(calculator, { operation: 'divide', left: 1, right: 0 }).error, 'Cannot divide by zero.');
+  assert.equal(tools.runUtility(calculator, { operation: 'multiply', left: 1e308, right: 100 }).ok, false);
+  const temperature = { kind: 'Temperature', amount: 72, from: '°F', to: '°C' };
+  assert.equal(tools.runUtility(units, temperature).result, '72 °F = **22.2222222222 °C**');
+  assert.equal(tools.describe(units, { ...temperature, to: 'kg' }), null);
+  assert.equal(tools.describe(units, { kind: 'constructor', amount: 1, from: 'length', to: 'name' }), null);
+  assert.equal(tools.runUtility(units, { kind: 'Length', amount: 1e308, from: 'km', to: 'cm' }).ok, false);
 });
 
 test('local eligibility rejects stale, synthetic, embedded or forwarded chat text', () => {

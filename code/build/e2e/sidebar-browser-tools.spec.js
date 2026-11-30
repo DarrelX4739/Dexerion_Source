@@ -206,6 +206,29 @@ test('sidebar chat uses the native focus clock, blocking, and audio controls', a
   });
 });
 
+test('ordinary sidebar chat calls the real Calculator and Unit converter', async () => {
+  const requests = [
+    { question: 'What do 12.5 packs at 8 dollars each cost?', tool: 'use_browser_calculator',
+      args: { operation: 'multiply', left: 12.5, right: 8 }, detail: '12.5 × 8', receipt: '12.5 × 8 = 100' },
+    { question: 'The recipe says 72 Fahrenheit; what is that in Celsius?', tool: 'convert_browser_units',
+      args: { kind: 'Temperature', amount: 72, from: '°F', to: '°C' }, detail: '72 °F to °C', receipt: '72 °F = 22.2222222222 °C' },
+  ];
+  await withSidebar(body => {
+    const request = requests.find(item => currentUserText(body).includes(item.question));
+    return request ? toolReply(request.tool, request.args) : 'Standing by.';
+  }, async ({ win, offer, idle, card, thread, mock }) => {
+    for (const { question, tool, detail, receipt } of requests) {
+      await offer(question, tool);
+      await expect(card).toContainText(detail);
+      await expect(thread).not.toContainText(receipt);
+      await win.click('#ai-ask-yes');
+      await idle();
+      await expect(thread).toContainText(receipt);
+    }
+    expect(JSON.stringify(mock.requests)).not.toContain('22.2222222222');
+  });
+});
+
 test('a structured make_report call still opens a report artifact', async () => {
   await withSidebar(body => {
     const latest = currentUserText(body);

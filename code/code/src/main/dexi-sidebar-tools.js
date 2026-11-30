@@ -3,7 +3,10 @@
 const { validateTaskSkill } = require('./dexi-native-intents');
 const { validatePomodoroSkill, describePomodoroSkill } = require('./dexi-pomodoro-skill');
 
-const LOCAL_TOOLS = new Set(['manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings']);
+const { calculate, convert, numberText } = require('../renderer/sidebar-tools');
+const UTILITY_TOOLS = new Set(['use_browser_calculator', 'convert_browser_units']);
+const LOCAL_TOOLS = new Set(['manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings', ...UTILITY_TOOLS]);
+const arithmetic = { add: ['+', '+'], subtract: ['-', '−'], multiply: ['*', '×'], divide: ['/', '÷'] };
 const MAX_REQUEST_AGE = 120_000;
 const isLocalTool = name => LOCAL_TOOLS.has(name);
 const exactKeys = (args, keys) => args && typeof args === 'object' && !Array.isArray(args)
@@ -25,6 +28,14 @@ function calendarDay(input) {
 }
 
 function describe(name, args) {
+  if (UTILITY_TOOLS.has(name)) {
+    const command = utilityArguments(name, args);
+    if (!command) return null;
+    const calculator = name === 'use_browser_calculator';
+    return { command, title: calculator ? 'Use Dexerion Calculator?' : 'Use Dexerion Unit converter?',
+      detail: calculator ? `Calculate ${command.left} ${arithmetic[command.operation][1]} ${command.right} on this device.`
+        : `Convert ${command.amount} ${command.from} to ${command.to} on this device.` };
+  }
   if (name === 'manage_tasks') {
     const command = validateTaskSkill(args);
     if (!command) return null;
@@ -69,6 +80,40 @@ function describe(name, args) {
   return null;
 }
 
+function utilityArguments(name, args) {
+  if (name === 'use_browser_calculator') {
+    if (!exactKeys(args, ['operation', 'left', 'right']) || !Number.isFinite(args.left) ||
+        !Number.isFinite(args.right) || typeof args.operation !== 'string' || !Object.hasOwn(arithmetic, args.operation)) return null;
+    return { operation: args.operation, left: args.left, right: args.right };
+  }
+  if (name === 'convert_browser_units') {
+    if (!exactKeys(args, ['amount', 'kind', 'from', 'to']) || !Number.isFinite(args.amount) ||
+        !['Length', 'Mass', 'Temperature'].includes(args.kind) ||
+        typeof args.from !== 'string' || typeof args.to !== 'string' ||
+        convert(0, args.kind, args.from, args.to) === null) return null;
+    return { amount: args.amount, kind: args.kind, from: args.from, to: args.to };
+  }
+  return null;
+}
+
+function runUtility(name, args) {
+  const command = utilityArguments(name, args);
+  if (!command) return { ok: false, error: 'That utility request is not supported.' };
+  if (name === 'use_browser_calculator') {
+    const { left, operation, right } = command;
+    if (operation === 'divide' && right === 0) return { ok: false, error: 'Cannot divide by zero.' };
+    const [op, symbol] = arithmetic[operation];
+    const value = calculate(left, right, op);
+    if (value === null) return { ok: false, error: 'The calculation is outside the supported numeric range.' };
+    return { ok: true, result: `${left} ${symbol} ${right} = **${numberText(value)}**`, summary: 'Used Dexerion Calculator' };
+  }
+  const { amount, kind, from, to } = command;
+  const value = convert(amount, kind, from, to);
+  return Number.isFinite(value)
+    ? { ok: true, result: `${amount} ${from} = **${numberText(value)} ${to}**`, summary: 'Used Dexerion Unit converter' }
+    : { ok: false, error: 'The conversion is outside the supported numeric range.' };
+}
+
 function historyMatches(history, { query, after, before }) {
   function localMidnight(day) {
     if (!day) return null;
@@ -109,4 +154,4 @@ function historyMatches(history, { query, after, before }) {
   return hits;
 }
 
-module.exports = { freshMessage, isLocalTool, describe, historyMatches };
+module.exports = { freshMessage, isLocalTool, describe, historyMatches, runUtility };
