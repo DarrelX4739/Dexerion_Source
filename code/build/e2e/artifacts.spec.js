@@ -95,6 +95,18 @@ async function editTideSource({ app, win, profile, card, testInfo }) {
     return {initial, off, selection:[input.selectionStart,input.selectionEnd], preserved:input.value===source,
       dirty:!document.querySelector('.site-editor-save').disabled};
   })()`)).toEqual({initial:['soft','true'],off:['off','false'],selection:[5,9],preserved:true,dirty:false});
+  expect(await codePage(`(() => {
+    const root = document.documentElement;
+    const was = root.getAttribute('data-text-size');
+    root.dataset.textSize = 'large';
+    try {
+      const input = getComputedStyle(document.querySelector('.site-editor-input')).fontSizeAdjust;
+      const ink = getComputedStyle(document.querySelector('.site-editor-highlight code')).fontSizeAdjust;
+      return {input, ink};
+    } finally {
+      if (was === null) root.removeAttribute('data-text-size'); else root.dataset.textSize = was;
+    }
+  })()`)).toEqual({input:'ic-height 1.32',ink:'ic-height 1.32'});
   const captureEditor = async name => {
     if (!testInfo) return;
     const png = await app.evaluate(async ({ webContents }) => {

@@ -65,6 +65,13 @@ body.dxa-editor-page > .dxa-page-body { width: 100%; max-width: none; padding: 0
 .site-editor .site-editor-well.is-wrapped :is(.site-editor-input, .site-editor-highlight) {
   white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; scrollbar-gutter: stable;
 }
+:root:is([data-text-size="medium"], [data-text-size="large"]) .site-editor {
+  --site-code-metric: ic-height var(--dx-text-metric);
+}
+/* Keep the painted source and actual caret on identical font metrics. The
+   font shorthand above would otherwise reset just the textarea adjustment. */
+.site-editor .site-editor-input, .site-editor .site-editor-highlight,
+.site-editor .site-editor-highlight code { font-size-adjust: var(--site-code-metric, none); }
 .site-editor .site-editor-input:focus { box-shadow: inset 0 0 0 1px var(--dx-focus-ring); }
 .site-editor .site-editor-input::selection { color: transparent; background: color-mix(in srgb,var(--accent) 32%,transparent); }
 .site-editor-footer { border-top: 1px solid var(--pborder); border-bottom: 0; min-height: 49px; padding-block: 7px; }
