@@ -151,6 +151,11 @@ function createSkillLoop(deps) {
           pendingCreation = null;
         }
         if (reply && reply.cancelled) return { ok: true, cancelled: true, text: '', skills: used, last: reply };
+        if (config.localTool) {
+          const result = await config.localTool(reply);
+          if (result) return {ok:true, cancelled:Boolean(result.cancelled), text:result.text || '',
+            skills:used, last:{model:'dexi-local'}, localOnly:true};
+        }
         raw = String(reply && reply.text || '');
         visible = skills.visibleText(raw);
 

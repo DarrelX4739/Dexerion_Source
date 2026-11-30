@@ -1,0 +1,100 @@
+'use strict';
+const {test,expect}=require('@playwright/test');
+const fs=require('node:fs/promises');
+const {launchDexerion}=require('./app');
+const {startAiMock}=require('./ai-mock');
+
+test('Dexi chooses native tools during a normal chat and clarifies a relative task time',async()=>{
+  const date=new Date();
+  const today=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+  const messages={
+    initial:'create  a new task scheduled 30 minute before 630 called get ready to go high priority',
+    follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break and Drizzlo?',
+    list:'Could you pull up my checklist?', history:'I want my entire browsing history wiped.',
+    theme:'The browser is too bright. Could we use dark mode?', library:'Take me to my downloads, would you?',
+    next:'Thanks, what can you help with now?',
+  };
+  const mock=await startAiMock({replyFor(body){
+    const input=body.messages?.findLast(x=>x.role==='user')?.content || '';
+    const calls={
+      [messages.initial]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high'}],
+      [messages.follow]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high',date:today,time:'18:00'}],
+      [messages.focus]:['control_pomodoro',{action:'start',workMin:40,breakMin:10,sound:'drizzlo'}],
+      [messages.list]:['manage_tasks',{action:'list'}],
+      [messages.history]:['clear_browser_history',{}],
+      [messages.theme]:['set_browser_theme',{theme:'dark'}],
+      [messages.library]:['open_browser_library',{page:'downloads'}],
+    };
+    const row=calls[input];
+    if (!row) return 'I can help in Dexerion.';
+    return body.tools?.some(t=>t.function?.name===row[0]) ? {toolCalls:[{name:row[0],args:row[1]}]} : 'Tool schema absent';
+  }});
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true});
+    const {win}=fixture;
+    const rpc=(name,...args)=>win.evaluate(([key,values])=>window.dexerion.invoke(key,...values),[name,args]);
+    await rpc('dex:ai-key-set','nvapi-e2e-conversation-tools');
+    await rpc('dex:tasks-add',{title:'private-list-only-fixture',date:today,priority:'low'});
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'), thread=win.locator('#ai-messages'), card=win.locator('#ai-ask'), send=win.locator('#ai-send');
+    async function say(message) {
+      await expect(send).toHaveAttribute('aria-label','Send');
+      await input.fill(message);
+      await input.press('Enter');
+    }
+    async function allow(text) {
+      await expect(card).toBeVisible();
+      await expect(card).toContainText(text);
+      await expect(win.locator('#ai-ask-always')).toBeHidden();
+      await win.click('#ai-ask-yes');
+    }
+    await say(messages.initial);
+    await expect(thread).toContainText('Which day should it be due, and is the time AM or PM?');
+    await expect(card).toBeHidden();
+    expect((await rpc('dex:tasks-list')).map(x=>x.title)).toEqual(['private-list-only-fixture']);
+    await say(messages.follow);
+    await expect(card).toContainText('18:00, high priority');
+    await allow('Add task: get ready to go?');
+    await expect(thread).toContainText('Added get ready to go to your tasks');
+    const added=(await rpc('dex:tasks-list')).find(x=>x.title==='get ready to go');
+    expect(added.priority).toBe('high');
+    expect(new Date(added.dueMs).getHours()).toBe(18);
+    expect(new Date(added.dueMs).getMinutes()).toBe(0);
+    await say(messages.focus);
+    await allow('Start the Focus Timer?');
+    await expect(thread).toContainText('Started a 40-minute work timer with a 10-minute break');
+    expect(await rpc('dex:pomo-state')).toMatchObject({phase:'work',running:true,workMin:40,breakMin:10,sound:'drizzlo'});
+    await say(messages.history);
+    await expect(card).toContainText('Clear all browsing history?');
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No browser action ran.');
+    await say(messages.theme);
+    await allow('Switch Dexerion to dark mode?');
+    await expect(thread).toContainText(/Dexerion is already in dark mode|Switched all Dexerion windows to dark mode/);
+    await say(messages.list);
+    await allow('Show your open tasks?');
+    await expect(thread).toContainText('private-list-only-fixture');
+    await say(messages.next);
+    await expect(thread).toContainText('I can help in Dexerion.');
+    await say(messages.library);
+    await allow('Open downloads?');
+    await expect(thread).toContainText('Opened downloads in Dexerion.');
+    const ordinary=mock.requests.filter(({body})=>body.tools?.some(x=>x.function?.name==='manage_tasks'));
+    expect(ordinary.length).toBeGreaterThanOrEqual(7);
+    expect(ordinary[0].body.messages[0].content).toContain('Current date: '+today);
+    expect(ordinary[0].body.messages[0].content).toMatch(/Current local time: \d{2}:\d{2}/);
+    for (const {body} of ordinary) {
+      expect(body.tools.some(x=>x.function?.name==='make_report')).toBe(true);
+      expect(body.tools.some(x=>x.function?.name==='make_site')).toBe(true);
+      expect(JSON.stringify(body.messages)).not.toContain('private-list-only-fixture');
+      expect(body.messages.some(x=>x.role==='tool')).toBe(false);
+    }
+  } finally {
+    try {if(fixture) await fixture.app.close();}
+    finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});

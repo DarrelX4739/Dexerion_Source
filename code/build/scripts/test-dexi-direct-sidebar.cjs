@@ -85,6 +85,7 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
   let handler;
   const env={pathToFileURL,path,__dirname:path.dirname(filename),require:require('node:module').createRequire(filename),
     ipcMain:{handle:(name,fn)=>{assert.equal(name,'dex:ai-native-action');handler=fn;}},
+    ai:{status:()=>({hasKey:false})},
     needChrome:()=>({st,shell:true}),tabReadDocumentEpoch:new WeakMap(),getAccountMeta:id=>id===st.accountId,
     accData:id=>{assert.equal(id,'one');return data;},chatStore:()=>({find:id=>id==='chat'?chat:null}),
     S:{settings:{}},workspaceTabs:{belongs:()=>true},siteAiOff:()=>false,parity:{webUrl},

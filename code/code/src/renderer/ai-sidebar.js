@@ -2714,8 +2714,8 @@
     const keep = activeChat.messages.slice();
     while (keep.length && keep[keep.length - 1].role === 'model') keep.pop();
     if (!keep.some(m => m.role === 'user')) return;
-    if (keep.at(-1)?.model === 'dexi-local') {
-      hintNote('Local task and timer actions are not retried. Type a new command if you want to run it again.');
+    if (keep.at(-1)?.model === 'dexi-local' || activeChat.messages.at(-1)?.model === 'dexi-local') {
+      hintNote('Browser actions are not retried. Ask again in your own words for a new action.');
       return;
     }
     busy = true;
@@ -3243,7 +3243,7 @@ function sanitizeInput(text) {
       savingDraft = false;
     }
     if (!saved) return;
-    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand);
+    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand, saved.allowNative);
     else { busy = false; paintSendState(); paintStatus(''); }
   }
 
@@ -3396,13 +3396,13 @@ function sanitizeInput(text) {
     renderList();
     renderMessages();
     hintNote('Sent');
-    return { pageUrl, stillSelected, nativeCommand };
+    return { pageUrl, stillSelected, nativeCommand, allowNative: !files.length && !target && !preset && !pageChip };
   }
 
   // Sends the current tail of activeChat (plain completion or agent loop).
   // Context comes from the last user message's stored chip, so Retry sends
   // exactly what the original turn sent — no re-read.
-  async function deliver(runUrl, nativeCommand) {
+  async function deliver(runUrl, nativeCommand, allowNative = false) {
     const lastUser = [...activeChat.messages].reverse().find(m => m.role === 'user');
     const pageContextText = (lastUser && lastUser.context && lastUser.context.text) || '';
     // Agent mode runs the main-owned loop instead of a single chat send.
@@ -3431,7 +3431,7 @@ function sanitizeInput(text) {
       requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
       const result = nativeCommand
         ? await window.dexerion.invoke('dex:ai-native-action', {...nativeCommand,reqId:requestId})
-        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText });
+        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText, messageId: lastUser?.id, allowNative });
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };
         if (skillSteps && skillSteps.length) modelMessage.steps = skillSteps.slice();

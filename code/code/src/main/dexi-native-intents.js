@@ -94,4 +94,20 @@ function runNativeIntent(command, { tasks, pomodoro }) {
   const changed=tasks(action,{id:matches[0].id});
   return (action==='complete'?'Completed ':'Reopened ')+'**'+display(changed.title)+'**.';
 }
-module.exports = { parseNativeIntent, runNativeIntent };
+function validateTaskSkill(params) {
+  if (!params || typeof params !== 'object' || Array.isArray(params) ||
+      Object.keys(params).some(k => !['action','title','date','time','priority'].includes(k))) return null;
+  const { action, title, date, time, priority } = params;
+  const hasDetails = date !== undefined || time !== undefined || priority !== undefined;
+  if (action === 'list' && title === undefined && !hasDetails) return { kind:'tasks', action, input:{} };
+  const name = typeof title === 'string' && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(title) ? title.trim() : '';
+  if (!name || name.length > 200) return null;
+  if (['complete','reopen'].includes(action) && !hasDetails) return { kind:'tasks', action, input:{title:name} };
+  if (action !== 'add' || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      (time !== undefined && (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) ||
+      (priority !== undefined && !['low','medium','high'].includes(priority))) return null;
+  const day = new Date(date + 'T00:00:00Z');
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0,10) !== date) return null;
+  return { kind:'tasks', action, input:{title:name,date,...(time ? {time} : {}),...(priority ? {priority} : {})} };
+}
+module.exports = { parseNativeIntent, runNativeIntent, validateTaskSkill };

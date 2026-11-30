@@ -219,6 +219,7 @@ const SKILLS = [
     description: 'Delete the current conversation permanently.',
     params: {},
   },
+  ...require('./dexi-conversation-tools').catalog,
 ];
 
 const SKILL_RULES = [
