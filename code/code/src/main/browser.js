@@ -2493,6 +2493,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!failedUrl || !String(failedUrl).startsWith('dexerion://artifact')) return;
       const rec = siteOverlayState.get(st.id);
       if (!rec || rec.view !== view) return;
+      if (editing) {
+        // A failed top-level load has not yet read a draft. Close the inert
+        // surface so the user can retry from chat; never navigate the privileged
+        // editor to an error document with a different origin.
+        closeSiteOverlay(st);
+        if (!st.win.webContents.isDestroyed()) st.win.webContents.send('dex:site-editor-open-failed');
+        return;
+      }
       // Show an error page inside the overlay instead of silently closing it.
       // The "Try again" button re-attempts the original URL stored in state.
       const retryUrl = String(rec.url || 'dexerion://artifact?overlay=1');

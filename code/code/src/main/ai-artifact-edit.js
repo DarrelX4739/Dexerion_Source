@@ -36,6 +36,7 @@ function applySourceEdit(current, payload) {
   const p = payload || {};
   if (!current || typeof current !== 'object') return { ok: false, error: 'There is no artifact to edit.' };
   if (current.kind !== 'site') return { ok: false, error: 'Only website artifacts can be edited here yet.' };
+  if (p.baseVersion !== undefined && p.baseVersion !== (Number(current.version) || 1)) return { ok: false, error: 'This website changed in another view. Reopen the saved source before editing.' };
   let files = Array.isArray(p.files) ? p.files : null;
   const html = typeof p.html === 'string' ? p.html : null;
   if (!files && html === null) return { ok: false, error: 'Nothing to save.' };

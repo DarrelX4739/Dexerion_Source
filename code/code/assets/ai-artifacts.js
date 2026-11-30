@@ -551,7 +551,7 @@
           .filter((f) => f.name !== 'artifact.json')
           .map((f) => ({ path: f.name, content: drafts.has(f.name) ? drafts.get(f.name) : f.content }));
         Promise.resolve(bridge.invoke('dex:ai-artifact-source-save', {
-          chatId: options.chatId, index: options.index, files: payloadFiles, note: 'edited in Code',
+          chatId: options.chatId, index: options.index, files: payloadFiles, baseVersion: Number(artifact.version) || 1, note: 'edited in Code',
         })).then((res) => {
           saving = false;
           if (!res || !res.ok) { toast(options, (res && res.error) || 'Save failed.'); return; }
@@ -2833,7 +2833,7 @@
       const bridge = GLOBAL && GLOBAL.dexerion;
       if (!bridge || typeof bridge.invoke !== 'function') { hideEditBar(); return; }
       Promise.resolve(bridge.invoke('dex:ai-artifact-source-save', {
-        chatId: opts.chatId, index: opts.index, files: nextFiles, note: 'edited text in the preview',
+        chatId: opts.chatId, index: opts.index, files: nextFiles, baseVersion: Number(liveArtifact().version) || 1, note: 'edited text in the preview',
       })).then((res) => {
         if (res && res.ok && res.artifact) {
           if (typeof opts.setArtifact === 'function') opts.setArtifact(res.artifact);

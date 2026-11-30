@@ -248,6 +248,16 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     await openFromMenu();
     await expect.poll(()=>editorEval(app,"!document.querySelector('#workspace')?.hidden && !!document.querySelector('textarea')")).toBe(true);
     await expect(card.locator('.dxa-code-edit')).toHaveCount(0);
+    const dock = await app.evaluate(({ BrowserWindow }) => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        const v = w.contentView.children.find(x => x.getVisible() && /overlay=1.*edit=1/.test(x.webContents?.getURL() || ''));
+        if (v) return v.getBounds();
+      }
+      return null;
+    });
+    const chatBox = await win.locator('#ai-sidebar').boundingBox();
+    expect(dock?.width).toBeGreaterThan(100);
+    expect(dock.x + dock.width).toBeLessThanOrEqual(chatBox.x + 3);
     await win.fill('#ai-input','Chat remains available beside Code');
     await expect(win.locator('#ai-input')).toHaveValue('Chat remains available beside Code');
     await win.fill('#ai-input','');
