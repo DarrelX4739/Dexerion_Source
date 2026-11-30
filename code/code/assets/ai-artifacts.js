@@ -2533,7 +2533,9 @@
     // rebinds `frame`, so every closure that touches the live preview
     // (console capture, edit mode, restart, width presets) follows. The first
     // serve navigates in place: there is nothing on screen to flash.
+    let staged = null;
     const stageFrame = (src, sandboxAttr) => {
+      staged?.remove();
       const next = doc.createElement('iframe');
       next.className = frame.className;
       next.title = frame.title;
@@ -2546,18 +2548,24 @@
       next.style.height = '100%';
       next.style.visibility = 'hidden';
       const old = frame;
+      staged = next;
       frameBox.appendChild(next);
-      let swapped = false;
       const swap = () => {
-        if (swapped) return;
-        swapped = true;
+        if (staged !== next) return;
+        staged = null;
         try {
+          // A preset can change while the new page is still loading.
+          for (const preset of ['dxa-frame-phone', 'dxa-frame-tablet']) {
+            next.classList.toggle(preset, old.classList.contains(preset));
+          }
           next.style.position = '';
           next.style.inset = '';
           next.style.width = '';
           next.style.height = '';
           next.style.visibility = '';
-          frameBox.replaceChild(next, old);
+          // The ready frame is already a sibling. Moving it with
+          // replaceChild would destroy and reload its browsing context.
+          old.remove();
           frame = next;
         } catch { /* keep the old frame on any swap failure */ }
       };
@@ -2566,7 +2574,8 @@
       // back to navigating the live frame in place — never leave a dead
       // preview hidden behind a twin.
       setTimeout(() => {
-        if (swapped || frame === next) return;
+        if (staged !== next) return;
+        staged = null;
         try { next.remove(); } catch {}
         try { old.src = src; } catch {}
       }, 12000);

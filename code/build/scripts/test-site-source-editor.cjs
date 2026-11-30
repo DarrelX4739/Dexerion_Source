@@ -75,6 +75,52 @@ test('Open Code URL selects the exact message from the intended chat',()=>{
   for(const i of [-1,NaN,1.4,Infinity])assert.equal(siteEditorUrl('c1',i,'m1'),'');
 });
 
+test('a delayed preview swap keeps the newest viewport and its loaded frame',async t=>{
+  const dom=new JSDOM('<main></main>',{url:'https://example.invalid',runScripts:'outside-only',pretendToBeVisual:true});
+  t.after(()=>dom.window.close());
+  const w=dom.window,doc=w.document;
+  let id=0;
+  w.dexerion={invoke:async name=>{
+    assert.equal(name,'dex:ai-site-serve');
+    return {ok:true,id:String(++id),entry:'index.html',pages:['index.html']};
+  }};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../code/assets/ai-artifacts.js'),'utf8'));
+  const site=w.DexArtifacts.renderBody(doc.querySelector('main'),artifact,{chatId:'c1'});
+  await new Promise(resolve=>setImmediate(resolve));
+  site.__dxaReload({...artifact,version:2});
+  await new Promise(resolve=>setImmediate(resolve));
+  const frames=[...site.querySelectorAll('iframe.dxa-frame')];
+  assert.equal(frames.length,2);
+  const [old,next]=frames, loadedContext=next.contentWindow;
+  const buttons=site.querySelectorAll('.dxa-width-btn');
+  buttons[0].click();
+  buttons[1].click();
+  assert.equal(next.style.visibility,'hidden');
+  assert.equal(old.classList.contains('dxa-frame-tablet'),true);
+  next.dispatchEvent(new w.Event('load'));
+  assert.equal(site.querySelectorAll('iframe.dxa-frame').length,1);
+  assert.equal(site.querySelector('iframe.dxa-frame'),next);
+  assert.equal(next.contentWindow,loadedContext);
+  assert.equal(next.style.visibility,'');
+  assert.equal(buttons[1].getAttribute('aria-pressed'),'true');
+  assert.equal(next.classList.contains('dxa-frame-phone'),false);
+  assert.equal(next.classList.contains('dxa-frame-tablet'),true);
+
+  site.__dxaReload({...artifact,version:3});
+  await new Promise(resolve=>setImmediate(resolve));
+  const superseded = site.querySelectorAll('iframe.dxa-frame')[1];
+  assert.ok(superseded);
+  site.__dxaReload({...artifact,version:4});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(superseded.isConnected,false);
+  superseded.dispatchEvent(new w.Event('load'));
+  assert.equal(site.querySelector('iframe.dxa-frame'),next);
+  const final = site.querySelectorAll('iframe.dxa-frame')[1];
+  final.dispatchEvent(new w.Event('load'));
+  assert.deepEqual([...site.querySelectorAll('iframe.dxa-frame')],[final]);
+  assert.equal(final.classList.contains('dxa-frame-tablet'),true);
+});
+
 test('renderer opens a standalone safely highlighted editor and refreshes preview only after confirmed save',async t=>{
   const dom=new JSDOM('<main></main>',{url:'https://example.invalid',runScripts:'outside-only',pretendToBeVisual:true});
   t.after(()=>dom.window.close());
