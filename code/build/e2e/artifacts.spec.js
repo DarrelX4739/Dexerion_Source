@@ -331,8 +331,11 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     await expect.poll(() => editorPreview(app), {message:'Editor requested the durably saved source'}).toMatchObject({
       requested:expectedWorkspaceSource, paintedRegion:true, selectedPage:'index.html', error:'',
     });
-    const servedSource = await app.evaluate(async ({net},url) => {
-      const response=await net.fetch(url);
+    const servedSource = await app.evaluate(async ({BrowserWindow},url) => {
+      const editor=BrowserWindow.getAllWindows().flatMap(w=>w.contentView.children).find(v=>
+        v.getVisible() && /overlay=1.*edit=1/.test(v.webContents?.getURL() || ''));
+      if (!editor) throw new Error('No live editor session for the persisted source');
+      const response=await editor.webContents.session.fetch(url);
       return {status:response.status, html:await response.text()};
     },expectedWorkspaceSource);
     expect(servedSource.status).toBe(200);
