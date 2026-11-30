@@ -11,6 +11,7 @@ const { test, expect } = require('@playwright/test');
 const AdMZip = require('adm-zip');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
+const { trustedPreviewClick } = require('./trusted-preview-input');
 
 const SITE_REPLY = [
   'Here is your tide clock.',
@@ -105,13 +106,15 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     await expect(card.locator('.dxa-files')).toHaveText('5 files');
 
     // 3. The served page actually runs: the model's script wrote to the DOM.
-    const innerFrame = win.frameLocator('#ai-messages .dxa-card[data-kind="site"] iframe.dxa-frame:not([style*="visibility: hidden"])');
+    const livePreview = card.locator('iframe.dxa-frame:not([style*="visibility: hidden"])');
+    const innerFrame = livePreview.contentFrame();
+    const clickPreview = (control, label, navigation) => trustedPreviewClick(app, win, livePreview, control, label, navigation);
     await expect(innerFrame.locator('#now')).toHaveText('Next high tide in 2h', { timeout: 15000 });
 
     // 3b. Multi-page: the chrome lists both pages, and a real in-page link
     //     navigates the frame through the virtual host (not srcdoc routing).
     await expect(card.locator('.dxa-page-btn')).toHaveCount(2);
-    await innerFrame.locator('#go-about').click();
+    await clickPreview(innerFrame.locator('#go-about'), 'About the tides', {from:'/index.html',to:'/about.html'});
     // 30s: the in-frame navigation races a fresh host page load; under a full
     // parallel suite run on a loaded machine this step stalled past 15s once
     // (the spec passes alone in ~50s, and the whole run took 8m vs the usual
@@ -121,7 +124,7 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     // bridge): the active page button and the page label both catch up.
     await expect(card.locator('.dxa-page-btn[title="about.html"]')).toHaveClass(/on/, { timeout: 15000 });
     await expect(card.locator('.dxa-site-page')).toHaveText('about.html');
-    await innerFrame.locator('#back-home').click();
+    await clickPreview(innerFrame.locator('#back-home'), 'Return to the tide clock', {from:'/about.html',to:'/index.html'});
     await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('Low tide', { timeout: 30000 });
     await expect(card.locator('.dxa-page-btn[title="index.html"]')).toHaveClass(/on/, { timeout: 15000 });
     await expect(card.locator('.dxa-site-page')).toHaveText('index.html');
@@ -132,9 +135,9 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     // 3c. Storage and fetch of the site's own files work on the served origin:
     //     localStorage persists per artifact host, data.json comes from the
     //     file set — both impossible under the old single-document sandbox.
-    await innerFrame.locator('#save').click();
+    await clickPreview(innerFrame.locator('#save'), 'Save site state');
     await expect(innerFrame.locator('#now')).toHaveText('saved:yes', { timeout: 10000 });
-    await innerFrame.locator('#load').click();
+    await clickPreview(innerFrame.locator('#load'), 'Load local site data');
     await expect(innerFrame.locator('#now')).toHaveText('json:42', { timeout: 10000 });
 
     // 3c2. Interactions work from the keyboard too: focus the real button and
@@ -454,7 +457,7 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     //     the frame opens the inline editor; Update rewrites index.html
     //     through the validated save path and the served page re-renders.
     await card.getByRole('button', { name: 'Edit text in the preview' }).click();
-    await innerFrame.locator('[data-testid="head"]').click();
+    await clickPreview(innerFrame.locator('[data-testid="head"]'), 'Pick generated text in Edit mode');
     await expect(card.locator('.dxa-editbar')).toBeVisible({ timeout: 10000 });
     await expect(card.locator('.dxa-editbar-input')).toHaveValue('High tide');
     await card.locator('.dxa-editbar-input').fill('Big tide');
