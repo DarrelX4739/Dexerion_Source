@@ -1,0 +1,632 @@
+[
+  {
+    "path": "BROWSER-PARITY.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "588fd6355783493a27c44207087de440c3ded86b",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "BROWSER-PARITY.md",
+    "size": 8638
+  },
+  {
+    "path": "code/code/docs/website-report/V31_V50_EVIDENCE.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "9c9c20bd338c4763bb0301f426efafa477ab1040",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/code/docs/website-report/V31_V50_EVIDENCE.md",
+    "size": 15129
+  },
+  {
+    "path": "code/code/docs/website-report/V51_V180_EVIDENCE.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "889bacff8c76dc19e4a1b41755a98c5afd262ff4",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/code/docs/website-report/V51_V180_EVIDENCE.md",
+    "size": 33488
+  },
+  {
+    "path": "code/docs/optimisation/CLOUD-BASELINE.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "fae1e482c8ea81d950f5761dad59c8123c25d2ae",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": "code/docs/optimisation/CLOUD-BASELINE.md",
+    "size": 3811
+  },
+  {
+    "path": "code/docs/optimisation/NATIVE-SPIKE-VERSIONS.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "854f64f7a9e5017c20654fc6057fb5bde04e0740",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": "code/docs/optimisation/VERSIONS.md",
+    "size": 23745
+  },
+  {
+    "path": "code/docs/optimisation/PLAN.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "4fc630a9d4d54bfc49368cf88c1cb005de239e26",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/PLAN.md",
+    "size": 19156
+  },
+  {
+    "path": "code/docs/optimisation/RESEARCH.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "9ffd345cf58afff13791c3fc21dd33f86bd190f8",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/RESEARCH.md",
+    "size": 128059
+  },
+  {
+    "path": "code/docs/optimisation/RESOURCE-BENCHMARK.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "2c169bec983f61683c6dd2de6f8af942b3fb67c5",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/RESOURCE-BENCHMARK.md",
+    "size": 15866
+  },
+  {
+    "path": "code/docs/optimisation/TEST-REPORT-1.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "55624f22f852ccfd469901121ff8fa93a43e2e34",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/TEST-REPORT-1.md",
+    "size": 29938
+  },
+  {
+    "path": "code/docs/optimisation/TEST-REPORT-2.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "b0ab96c8022bb9d6bad2595897f997e2558a21ee",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/TEST-REPORT-2.md",
+    "size": 25948
+  },
+  {
+    "path": "code/docs/optimisation/TEST-REPORT-3.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "a8b0546be34b28a7c0fc6cd3b1df9ec605ccf9d5",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/TEST-REPORT-3.md",
+    "size": 13028
+  },
+  {
+    "path": "code/docs/optimisation/TEST-REPORT-4.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "f1a763435613bb8b68765d5a022dc2ccf8a20516",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/TEST-REPORT-4.md",
+    "size": 5762
+  },
+  {
+    "path": "code/docs/optimisation/TESTER-BRIEF.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "fa26d7a96e255cad0d707ddeb70aecff42d9946f",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/TESTER-BRIEF.md",
+    "size": 3892
+  },
+  {
+    "path": "code/docs/optimisation/VERSIONS.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "12792959885a8dab6704a7d2e9d5aad0f775a13a",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/docs/optimisation/VERSIONS.md",
+    "size": 7472
+  },
+  {
+    "path": "code/docs/optimisation/WINDOWS-CLOUD-BASELINE.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "ce44e9e07d2cf3340737794227d02d7d26d0faec",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": "code/docs/optimisation/WINDOWS-CLOUD-BASELINE.md",
+    "size": 9209
+  },
+  {
+    "path": "docs/AUTO_UPDATE.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "35dc4e050dbe2fc30e9bfb9a67f39fb61270f590",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/AUTO_UPDATE.md",
+    "size": 12150
+  },
+  {
+    "path": "docs/research/browser-ui-evidence.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "418fe274182f3ef143402bed7c74b6d2e37cf872",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/browser-ui-evidence.tsv",
+    "size": 122478
+  },
+  {
+    "path": "docs/research/s1-overnight/S1_FEATURE_DECISIONS.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "5e56012022d5b2788f96ec31b7f0bd4d20accf22",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/s1-overnight/S1_FEATURE_DECISIONS.md",
+    "size": 14400
+  },
+  {
+    "path": "docs/research/s1-overnight/S1_SOURCE_CATALOGUE.csv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "b8aec7cbb22dcaae5a018a84d599077bee2fcae7",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/s1-overnight/S1_SOURCE_CATALOGUE.csv",
+    "size": 79885
+  },
+  {
+    "path": "docs/research/s1-overnight/S1_SOURCE_CATALOGUE.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "893df22e9ac9c124d7939ac916d9646290e74157",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/s1-overnight/S1_SOURCE_CATALOGUE.md",
+    "size": 73917
+  },
+  {
+    "path": "docs/research/s101/function-sources.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "3f736acc91124f430ddc026a8bd87daf9d17b6ed",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/function-sources.tsv",
+    "size": 25231
+  },
+  {
+    "path": "docs/research/s101/major-recovery-research.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "c8d8b71dc10c32fce2907e91230764a06df8fef2",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/major-recovery-research.md",
+    "size": 18580
+  },
+  {
+    "path": "docs/research/s101/major-recovery-sources.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "c5be9a27942ab47f00cf507b239f03a1edbabd6a",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/major-recovery-sources.tsv",
+    "size": 21179
+  },
+  {
+    "path": "docs/research/s101/README.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "8a34b14b596d7c3ca94619997e7f1b11b2d7c278",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/README.md",
+    "size": 6367
+  },
+  {
+    "path": "docs/research/s101/reviewed-ui.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "25a43889466dc6b861e13fdb8bc3fb08463236cc",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/reviewed-ui.tsv",
+    "size": 17276
+  },
+  {
+    "path": "docs/research/s101/screened-brave-01.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "37deb67a6998b242dc3556a48dbc6efaba5e0d4a",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-brave-01.tsv",
+    "size": 35155
+  },
+  {
+    "path": "docs/research/s101/screened-brave-02.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "70028aa1b420c3ece25171739659ea350c977d29",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-brave-02.tsv",
+    "size": 33944
+  },
+  {
+    "path": "docs/research/s101/screened-brave-03.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "e56f857d8ab1380ca431bfddb60cde5b48a21c4d",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-brave-03.tsv",
+    "size": 36536
+  },
+  {
+    "path": "docs/research/s101/screened-brave-04.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "638495ffdb85d9ad00b628a174fe0deab99bb705",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-brave-04.tsv",
+    "size": 1431
+  },
+  {
+    "path": "docs/research/s101/screened-floorp-01.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "5a73ef0a244e162e7d0475e6e45a9fef3de0fd86",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-floorp-01.tsv",
+    "size": 33367
+  },
+  {
+    "path": "docs/research/s101/screened-min-01.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "7cdc00d35548525d20edbe05cb2c5bba9091243e",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-min-01.tsv",
+    "size": 3280
+  },
+  {
+    "path": "docs/research/s101/screened-qutebrowser-01.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "510ab71253ba4213c895f1f4c0fd51a2953aa856",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-qutebrowser-01.tsv",
+    "size": 23813
+  },
+  {
+    "path": "docs/research/s101/screened-zen-desktop-01.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "f05a30529dcf33db17d3baf8eb5011bb5b851767",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-zen-desktop-01.tsv",
+    "size": 36565
+  },
+  {
+    "path": "docs/research/s101/screened-zen-desktop-02.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "314c372fb8a1b6fc1f91e02455b9614ce238fd1d",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-zen-desktop-02.tsv",
+    "size": 35867
+  },
+  {
+    "path": "docs/research/s101/screened-zen-desktop-03.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "90af07439c63fb8d852befd31fe9d5b8c339c0ed",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/screened-zen-desktop-03.tsv",
+    "size": 30515
+  },
+  {
+    "path": "docs/research/s101/search-method.tsv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "29edd8818727f9275aab610104f86fea97cdac02",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/research/s101/search-method.tsv",
+    "size": 693
+  },
+  {
+    "path": "docs/research/visuals/Dexerion-Desktop-Before-After.png",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "317189fe5808ba1617754ba45e05c31e4f4b2891",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/visuals/Dexerion-Desktop-Before-After.png",
+    "size": 180846
+  },
+  {
+    "path": "docs/research/visuals/Dexerion-Narrow-Address-Type-Comparison.png",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "dfa864e79ce0c0c2bca3494d2f3fa3a38c5a87a7",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/visuals/Dexerion-Narrow-Address-Type-Comparison.png",
+    "size": 332656
+  },
+  {
+    "path": "docs/research/visuals/Dexerion-New-Tab-Before-After.png",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "add1422d2e3cddf92a38812786a918ddbd2fb53d",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/visuals/Dexerion-New-Tab-Before-After.png",
+    "size": 648534
+  },
+  {
+    "path": "docs/research/visuals/Dexerion-Settings-Before-After.png",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "ca916eeb600096875c800e73692818f6c4e69f77",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/visuals/Dexerion-Settings-Before-After.png",
+    "size": 147277
+  },
+  {
+    "path": "docs/research/visuals/Dexerion-Short-Window-Before-After.png",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "46871362d1055901a19905dfc7b8b2d7af23c74c",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/research/visuals/Dexerion-Short-Window-Before-After.png",
+    "size": 279654
+  },
+  {
+    "path": "docs/S1_0_1_VERSION_EVIDENCE.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "e0c8e218b3594684e32defe308cebc64a76baf5f",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "docs/S1_0_1_VERSION_EVIDENCE.md",
+    "size": 12019
+  },
+  {
+    "path": "docs/S1_RELEASE.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "26b62e83304497162a22d122b379dbcb6f569f46",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/S1_RELEASE.md",
+    "size": 5170
+  },
+  {
+    "path": "docs/UI_VALIDATION.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "e0c7de69ef5367f6872c77436e6147fdda58cbfd",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/UI_VALIDATION.md",
+    "size": 16726
+  },
+  {
+    "path": "docs/WINDOWS_SIGNING.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "b86feacf4add7a40d0b3db69fec838b92c22a980",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "docs/WINDOWS_SIGNING.md",
+    "size": 5680
+  },
+  {
+    "path": "experiments/cef-shell/FOOTPRINT.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "1ba744ecba7a28fec0929abe2b6efb080b3c493f",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": "experiments/cef-shell/FOOTPRINT.md",
+    "size": 2621
+  },
+  {
+    "path": "experiments/cef-shell/PARITY.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "ce95afecc7121bc996f965dc9864507eb333b7a8",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": "experiments/cef-shell/PARITY.md",
+    "size": 3863
+  },
+  {
+    "path": "experiments/cef-shell/README.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "c84764e1cfe884c629d17544b4541a6a2356f054",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": "experiments/cef-shell/README.md",
+    "size": 2240
+  },
+  {
+    "path": "experiments/native-core/boundary/REPORT.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "2cde63ad511b1f5a429df0d6c0358b6932536eaf",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": "experiments/native-core/boundary/REPORT.md",
+    "size": 6338
+  },
+  {
+    "path": "experiments/native-core/README.md",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "22eb0c7c8c36a8c908bd8eb195dd806294c3b7a7",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": "experiments/native-core/README.md",
+    "size": 9116
+  },
+  {
+    "path": "reference-harnesses/benchmark-linux-live-tabs.py",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "056d982d7268f7b023b33576f1d357173ea4e76a",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/build/scripts/benchmark-linux-live-tabs.py",
+    "size": 14980
+  },
+  {
+    "path": "reference-harnesses/power-benchmark.js",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "51a88d178f0c106779456a92bb0424d9e60221bd",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": "code/build/scripts/power-benchmark.js",
+    "size": 10711
+  },
+  {
+    "path": "reference-harnesses/s101-native-performance.cjs",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "6413596e28225978d439c37c2f1482ce2203fe21",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": "code/build/scripts/s101-native-performance.cjs",
+    "size": 8070
+  },
+  {
+    "path": "reference-harnesses/workflows/dexerion-chat-performance.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "d79cc9a0992f32aee7c95218f96393789c27e1b2",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": ".github/workflows/dexerion-chat-performance.yml",
+    "size": 1438
+  },
+  {
+    "path": "reference-harnesses/workflows/dexerion-cpp-spike.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "25924dec7f98af5e13639abc6b4a66d24d2364e0",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": ".github/workflows/dexerion-cpp-spike.yml",
+    "size": 9457
+  },
+  {
+    "path": "reference-harnesses/workflows/dexerion-download-performance.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "b448f2daaa069d6c8fa312f675bc753da12193dd",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": ".github/workflows/dexerion-download-performance.yml",
+    "size": 1421
+  },
+  {
+    "path": "reference-harnesses/workflows/dexerion-edge-cloud.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "5df09cabaf02132bb7eac600c728c0f0f70bf502",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": ".github/workflows/dexerion-edge-cloud.yml",
+    "size": 6955
+  },
+  {
+    "path": "reference-harnesses/workflows/dexerion-linux-browser-benchmark.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "2b8c8b3b19d3a6d8f6dc8ece89070a586e50d53f",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": ".github/workflows/dexerion-linux-browser-benchmark.yml",
+    "size": 3147
+  },
+  {
+    "path": "reference-harnesses/workflows/dexerion-runtime-profile.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "c9fa64c7b117400a1ae3eaf372193657496ea469",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": ".github/workflows/dexerion-runtime-profile.yml",
+    "size": 2430
+  },
+  {
+    "path": "reference-harnesses/workflows/dexerion-windows-optimisation.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "388b3624720b3d091dbb588c0e905851bb51893c",
+    "source_branch": "cpp-native-spike",
+    "source_commit": "7b8402f63fb0a7ed11f7042b5535ec179bd9051b",
+    "source_path": ".github/workflows/dexerion-windows-optimisation.yml",
+    "size": 1796
+  },
+  {
+    "path": "reference-harnesses/workflows/resource-benchmark.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "0fcdfd33142fdd5a66228803c6a5065da8161177",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": ".github/workflows/resource-benchmark.yml",
+    "size": 2726
+  },
+  {
+    "path": "reference-harnesses/workflows/s101-performance.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "0f91ee3ddb39deba05428d7bb173077284e4295d",
+    "source_branch": "S1.0.1",
+    "source_commit": "8ca6eae15078898ae3dd2d933907b58be7d6eb05",
+    "source_path": ".github/workflows/s101-performance.yml",
+    "size": 3187
+  },
+  {
+    "path": "reference-harnesses/workflows/windows-registration-benchmark.yml.txt",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "c7d7b6d5dda023e0bf41c00ed3c8915c1c43c2e3",
+    "source_branch": "S1",
+    "source_commit": "003240c8d8930ebf676e0a2e9a4f13029a2ba71a",
+    "source_path": ".github/workflows/windows-registration-benchmark.yml",
+    "size": 2719
+  }
+]

@@ -1,0 +1,176 @@
+url	product	stage	topics	first_query	title_excerpt	screened_body_chars
+https://github.com/brave/brave-browser/issues/1097	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Shields button pops up when search engine option is shown on omnibox	982
+https://github.com/brave/brave-browser/issues/51183	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Allow creating a new Leo WebUI tab with a query directly from the omnibox	251
+https://github.com/brave/brave-browser/issues/51719	Brave	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	omnibox	Context menu from omnibox is not shown from mouse right click	913
+https://github.com/brave/brave-browser/issues/48002	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	`See the brave difference` CTA sometimes is still displayed when quickly tapping on the `omnibox`	1400
+https://github.com/brave/brave-browser/issues/48932	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	`PiP` icon disappearing/reappearing when URL bar/omnibox hiding when scrolling	1551
+https://github.com/brave/brave-browser/issues/50095	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Question: How to enable omnibox 'Share this page' button	392
+https://github.com/brave/brave-browser/issues/49459	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Crash Report from typing in Omnibox in Linux	824
+https://github.com/brave/brave-browser/issues/48806	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	omnibox	scanning QR code sometimes searches for the URL via `search.brave.com` rather than loading the URL within omnibox	1466
+https://github.com/brave/brave-browser/issues/46710	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	omnibox	incorrect color/theme being used for `Favorites` & the `omnibox` dropdown	1359
+https://github.com/brave/brave-browser/issues/48629	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[CR 140] URL/omnibox expands/collapses when typing while using `Wayland`	1726
+https://github.com/brave/brave-browser/issues/48682	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	the `PiP` window sometimes closes/disappears when opened/initiated via URL bar/omnibox	1628
+https://github.com/brave/brave-browser/issues/44689	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Clicking Omnibox Causes Empty Suggestions Query	957
+https://github.com/brave/brave-browser/issues/44518	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Backspace in address bar (omnibox) currently broken in nightly	1200
+https://github.com/brave/brave-browser/issues/42683	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Omnibox matching for quick commands could use some fine tuning	1657
+https://github.com/brave/brave-browser/issues/44535	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[Omnibox]: Default matches on the URL of a bookmark can't be edited	337
+https://github.com/brave/brave-browser/issues/42148	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Brave Shields icons in omnibox slightly shifted left	1184
+https://github.com/brave/brave-browser/issues/42844	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	AI Chat omnibox entry should open full page	325
+https://github.com/brave/brave-browser/issues/34781	Brave	body retrieved and machine-triaged	keyboard/focus	omnibox	Add Command Palette to Omnibox when pressing Ctrl + Space	580
+https://github.com/brave/brave-browser/issues/41055	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	omnibox	`omnibox` highlight too bright when using darker profile themes	1686
+https://github.com/brave/brave-browser/issues/39373	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Omnibox flickers when clicking download toolbar button	608
+https://github.com/brave/brave-browser/issues/38524	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[Cr126] Omnibox overlaps on the first Brave launch	994
+https://github.com/brave/brave-browser/issues/36890	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Autofill address ignore omnibox	1114
+https://github.com/brave/brave-browser/issues/36912	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[Commander]: Add quick commands to normal omnibox searches	482
+https://github.com/brave/brave-browser/issues/37531	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	omnibox search promotion buttons/model being cut off - follow up to #36748	1806
+https://github.com/brave/brave-browser/issues/36001	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Omnibox Command Palette missing	717
+https://github.com/brave/brave-browser/issues/13838	Brave	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	omnibox	crash when dragging text from page/omnibox onto tabstrip	906
+https://github.com/brave/brave-browser/issues/35985	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Place Brave Leo omnibox suggestion before favorite tiles	133
+https://github.com/brave/brave-browser/issues/51968	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	True bottom toolbar	905
+https://github.com/brave/brave-browser/issues/59644	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	toolbar	"Enable ""find in page"" as a toolbar shortcut"	512
+https://github.com/brave/brave-browser/issues/51147	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Keep address bar and toolbar visible always	804
+https://github.com/brave/brave-browser/issues/59385	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Add element-based selection to toolbar screenshot tool	700
+https://github.com/brave/brave-browser/issues/61617	Brave	report individually analyzed	pointer/geometry; rail/pinned tabs; commands/toolbar	toolbar	"Enabling ""Use vertical tabs"" on macOS prevents the top toolbar from auto-hiding or revealing on hover when ""Always"	1114
+https://github.com/brave/brave-browser/issues/56507	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	QuickView toolbar items dynamic sizing should be tiered like standard toolbars	454
+https://github.com/brave/brave-browser/issues/48925	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Toolbar/download history	339
+https://github.com/brave/brave-browser/issues/57460	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Ability to add separators (lines) in bookmarks toolbar	663
+https://github.com/brave/brave-browser/issues/61769	Brave	report individually analyzed	pointer/geometry; commands/toolbar	toolbar	[Feature Request] Auto-hide toolbar (address bar) in windowed mode, reveal on top-edge hover	1241
+https://github.com/brave/brave-browser/issues/55784	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	[Bug] Toolbar rearrange - not possible	1133
+https://github.com/brave/brave-browser/issues/59195	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	[FocusMode] Toolbar hidden when enabling while bubble is open	911
+https://github.com/brave/brave-browser/issues/57718	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	toolbar	Allow users to customize the browser toolbar/header color	2261
+https://github.com/brave/brave-browser/issues/61864	Brave	report individually analyzed	keyboard/focus; pointer/geometry; rail/pinned tabs; commands/toolbar	toolbar	[Focus Mode] Hovering the screen's top edge does not show the tab strip/toolbar (Wayland + compositor gaps)	6500
+https://github.com/brave/brave-browser/issues/50565	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Bottom toolbar enhancements	238
+https://github.com/brave/brave-browser/issues/42479	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	"""Hide Toolbar"" option similar to Safari"	467
+https://github.com/brave/brave-browser/issues/60119	Brave	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs; commands/toolbar	toolbar	[Feature Request] Auto-hide / slide-down tab bar and toolbar on top edge mouse hover in Fullscreen (F11)	1496
+https://github.com/brave/brave-browser/issues/58347	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	"""Copy Link"" from toolbar doesn't copy ""brave://"" links correctly"	1495
+https://github.com/brave/brave-browser/issues/60938	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Reader mode toolbar always draws rounded top corners and no bottom separator when web view rounded corners are	1581
+https://github.com/brave/brave-browser/issues/59702	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	toolbar	[Crash report] User seeing browser crash when selecting toolbar icons or using certain keyboard shortcuts	6500
+https://github.com/brave/brave-browser/issues/54308	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Show download speed in download toolbar	186
+https://github.com/brave/brave-browser/issues/46859	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	"""Toggle fullscreen toolbar"" does nothing"	1128
+https://github.com/brave/brave-browser/issues/48416	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Can`t hide the toolbar	1123
+https://github.com/brave/brave-browser/issues/46995	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	toolbar	Browsing History on Toolbar / Sidebar	144
+https://github.com/brave/brave-browser/issues/41415	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Bookmark toolbar excessive padding/spacing	605
+https://github.com/brave/brave-browser/issues/12052	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Bookmark toolbar button location unintuitive	748
+https://github.com/brave/brave-browser/issues/54366	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Search tabs toolbar dropdown button causing crash	830
+https://github.com/brave/brave-browser/issues/45179	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Leo toolbar icon opens with context attached	418
+https://github.com/brave/brave-browser/issues/55209	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Avoid toolbar padding update from FrameView's Layout()	463
+https://github.com/brave/brave-browser/issues/47675	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Bring back auto hide toolbar in full screen.	1239
+https://github.com/brave/brave-browser/issues/30758	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	[Leo Icons]: Update Toolbar Permission Icons	192
+https://github.com/brave/brave-browser/issues/19960	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	[Suggestion] New toolbar for better usability!?	206
+https://github.com/brave/brave-browser/issues/17819	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	An option to always show toolbar	212
+https://github.com/brave/brave-browser/issues/54711	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	toolbar	Full screen toolbar popup during tab switch with keyboard	878
+https://github.com/brave/brave-browser/issues/50975	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	toolbar	The `split view` button visibility isn't removed from the toolbar when customize toolbar is reset to default	1211
+https://github.com/brave/brave-browser/issues/45743	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Suggestion to Improve the Bookmarks Toolbar Behavior	689
+https://github.com/brave/brave-browser/issues/48744	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Brave toolbar icons should be draggable and allowed to rearrange placement	1230
+https://github.com/brave/brave-browser/issues/41836	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Line below the bottom toolbar is shown	621
+https://github.com/brave/brave-browser/issues/19265	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Fullscreen toolbar moves window down on Mac	1293
+https://github.com/brave/brave-browser/issues/51016	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Bottom Toolbar not usable on high resolution tablets	1053
+https://github.com/brave/brave-browser/issues/47945	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Downloads icon does not appear in the toolbar	1064
+https://github.com/brave/brave-browser/issues/29407	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Glitchy toolbar at the top in mac os	1341
+https://github.com/brave/brave-browser/issues/47009	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	In the `Toolbar` page, show Brave specific toggle buttons	206
+https://github.com/brave/brave-browser/issues/57617	Brave	body retrieved and machine-triaged	sizing/overflow; commands/toolbar	toolbar	Address/Toolbar does not hide on scroll when accessibility app or feature is enabled	1658
+https://github.com/brave/brave-browser/issues/51735	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	toolbar	Toolbar shortcut add custom actions to run js scriptlets	1397
+https://github.com/brave/brave-browser/issues/51369	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Improve `QSE` toolbar positioning on regular and foldable devices	1563
+https://github.com/brave/brave-browser/issues/56130	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	toolbar	Several issues in fullscreen with “Always show toolbar in full screen” disabled	2295
+https://github.com/brave/brave-browser/issues/58614	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Second+ window loses toolbar/address bar/bookmarks bar after minimize/restore (regression in 1.94.117, Linux/X11 NVIDIA Optimus)	4761
+https://github.com/brave/brave-browser/issues/45960	Brave	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	toolbar	Brave crashing when i click ☰ in the toolbar	2041
+https://github.com/brave/brave-browser/issues/49031	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Search button in toolbar should open Find in Page	1048
+https://github.com/brave/brave-browser/issues/52273	Brave	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	toolbar	Search bar and toolbar UI elements visually overlap / merge on desktop	1860
+https://github.com/brave/brave-browser/issues/57621	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Toolbar can get stuck in collapsed/minibar mode by changing orientation while editing a field	805
+https://github.com/brave/brave-browser/issues/39490	Brave	body retrieved and machine-triaged	rail/pinned tabs	toolbar	Extensions are not pinned properly in the toolbar anymore.	1018
+https://github.com/brave/brave-browser/issues/38822	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	toolbar	Homepage settings section disappears when bottom toolbar is disabled	699
+https://github.com/brave/brave-browser/issues/56603	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Profile avatar icon not rendering in toolbar on Linux/Wayland (Skottie unknown property nodes)	2501
+https://github.com/brave/brave-browser/issues/50680	Brave	body retrieved and machine-triaged	pointer/geometry; sizing/overflow; commands/toolbar	toolbar	UI Layout Bug: Toolbar icons overlap at narrow window widths	1279
+https://github.com/brave/brave-browser/issues/55789	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Please make a toolbar icon for emailing the current page link such as in firefox.	478
+https://github.com/brave/brave-browser/issues/12721	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Offer a way to disable extensions toolbar menu #12579 [repost]	377
+https://github.com/brave/brave-browser/issues/55408	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Ul Glitch: Bottom toolbar overlapping/misalignment on OPPO Find X9 Pro (ColorOS 16)	2068
+https://github.com/brave/brave-browser/issues/50855	Brave	body retrieved and machine-triaged	pointer/geometry; sizing/overflow; commands/toolbar	toolbar	Toolbar icons overlap one another when window is narrow (Windows only)	978
+https://github.com/brave/brave-browser/issues/48295	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Toolbar icon misalignment when system language is Arabic (RTL layout issue)	1145
+https://github.com/brave/brave-browser/issues/54014	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	toolbar	1px transparent rendering gap between toolbar and viewport when Bookmarks Bar is hidden	1476
+https://github.com/brave/brave-browser/issues/34412	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	NTP bottom right toolbar not clickable when peeking card floats up	182
+https://github.com/brave/brave-browser/issues/12943	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Add option to show/hide media control icon in the toolbar	517
+https://github.com/brave/brave-browser/issues/54525	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	"""Toolbar customization"" and ""Customize appearance"" should show the new design that reading list and other panels use"	537
+https://github.com/brave/brave-browser/issues/49836	Brave	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	toolbar	Title: Enhancement: Align Tab Grid Search Bar Position with Bottom Toolbar Setting	1584
+https://github.com/brave/brave-browser/issues/49039	Brave	body retrieved and machine-triaged	commands/toolbar	toolbar	Contrast can be improved for divider elements in bookmarks bar and toolbar	1258
+https://github.com/brave/brave-browser/issues/60480	Brave	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	address bar	Implement address bar position customization	265
+https://github.com/brave/brave-browser/issues/60088	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	User report: unable to disable autocomplete in address bar	1912
+https://github.com/brave/brave-browser/issues/49775	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	"Place address bar right above keyboard when address bar is set to ""bottom"""	1188
+https://github.com/brave/brave-browser/issues/61906	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Show page title and domain instead of full URL in the address bar	1439
+https://github.com/brave/brave-browser/issues/33741	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Address bar improvements	1911
+https://github.com/brave/brave-browser/issues/7965	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Feature request: Setting to hide address bar	835
+https://github.com/brave/brave-browser/issues/55680	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	address bar	Pinned tabs with bottom address bar = UI bug	1615
+https://github.com/brave/brave-browser/issues/58886	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	"""Manage search engines"" shown when long-pressing on focused address bar"	717
+https://github.com/brave/brave-browser/issues/47106	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Rounded bottom address bar	1153
+https://github.com/brave/brave-browser/issues/59894	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	[Follow-up to #58058] Expanded `Shields` UI still overlaps `Bottom address bar`	1173
+https://github.com/brave/brave-browser/issues/54726	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	address bar	[Fedora Linux] Transparent 1px gap below address bar when Bookmarks Bar is hidden on KDE Plasma 6	4642
+https://github.com/brave/brave-browser/issues/41953	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Bug in address bar when searching	1494
+https://github.com/brave/brave-browser/issues/60251	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	Tapping address bar shows shortcuts in a single, scrollable horizontal row instead of a grid layout	874
+https://github.com/brave/brave-browser/issues/51397	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Cant access Address bar in Full Screen	845
+https://github.com/brave/brave-browser/issues/60218	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	Add a feature to hide website shortcuts in the address bar and hide the QR code scanner	694
+https://github.com/brave/brave-browser/issues/39554	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Possible address bar issue	719
+https://github.com/brave/brave-browser/issues/38784	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Address bar appearance bug	1048
+https://github.com/brave/brave-browser/issues/47959	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	[BUG] address bar shows address of other tab	1776
+https://github.com/brave/brave-browser/issues/8572	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	"disable ""search from the address bar"""	220
+https://github.com/brave/brave-browser/issues/41805	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Tapping in the address bar clears the URL and makes it harder to edit an address	1311
+https://github.com/brave/brave-browser/issues/56885	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Address bar in new tab doesn't allow paste	1170
+https://github.com/brave/brave-browser/issues/56714	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	Option to auto-focus the centered search bar on New Tab page instead of the address bar	665
+https://github.com/brave/brave-browser/issues/11607	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	[Desktop] Text in Address Bar too Small	966
+https://github.com/brave/brave-browser/issues/58334	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	address bar	ADD AUTO HIDE + CENTER ADDRESS BAR AND OPEN WEB INSIDE LEFT SIDEBAR	741
+https://github.com/brave/brave-browser/issues/47964	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Address bar 1 pixel heigh smaller	725
+https://github.com/brave/brave-browser/issues/57729	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Brave Browser freezing sometimes when copy pasting something to the address bar	1256
+https://github.com/brave/brave-browser/issues/56016	Brave	body retrieved and machine-triaged	sizing/overflow	address bar	Don't hide address/navegation/tool bar on scroll.	174
+https://github.com/brave/brave-browser/issues/54587	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	address bar	Loading bar jumps to middle of page when bottom address bar is enabled	910
+https://github.com/brave/brave-browser/issues/27073	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Put clean link in address bar	552
+https://github.com/brave/brave-browser/issues/18053	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Scan QR Codes from Address Bar	561
+https://github.com/brave/brave-browser/issues/34446	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Can I move the bookmarks bar above the address bar?	972
+https://github.com/brave/brave-browser/issues/62183	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Settings icon on address bar has disappeared; Typing on address bar show Scribd favicon	1137
+https://github.com/brave/brave-browser/issues/56821	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	[Follow-up to #49271] URL address bar is misaligned on tablet	975
+https://github.com/brave/brave-browser/issues/51738	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	address bar	Tab bar buttons and address bar are unresponsive when app is fullscreen	856
+https://github.com/brave/brave-browser/issues/55588	Brave	body retrieved and machine-triaged	sizing/overflow; commands/toolbar	address bar	Auto-hide address bar on scroll for vertical image readers (Manhwas/Webtoons)	1490
+https://github.com/brave/brave-browser/issues/47923	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Brave crashes when entering Umlauts in address bar	1067
+https://github.com/brave/brave-browser/issues/54743	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	address bar uses stale query state after tab switch when input is modified or replaced	1346
+https://github.com/brave/brave-browser/issues/13703	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Focused Address Bar Shows Incorrect Search Engine Icon	820
+https://github.com/brave/brave-browser/issues/19569	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	address bar	macOS 11 - Incorrect address bar text selection color	1805
+https://github.com/brave/brave-browser/issues/14999	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	No padding on RTL text in address bar	1242
+https://github.com/brave/brave-browser/issues/51752	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	Bug: Address bar loses focus / flickers when clicking suggestions	1494
+https://github.com/brave/brave-browser/issues/51653	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	The address bar should display characters without URL encoding.	904
+https://github.com/brave/brave-browser/issues/53949	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	"Request: please revert ""move address bar to top / bottom"" behaviour"	1340
+https://github.com/brave/brave-browser/issues/40788	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Allow users to remove profile icon from address bar	148
+https://github.com/brave/brave-browser/issues/28632	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	"""@bookmarks bar"" is not a Valid Address Bar Shortcut as it's Two Words"	1629
+https://github.com/brave/brave-browser/issues/55798	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Invert three dot menu list order when bottom address bar is enabled	939
+https://github.com/brave/brave-browser/issues/46370	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Option to disable the address bar border blue line	241
+https://github.com/brave/brave-browser/issues/44379	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Brave search set as default address bar search broken.	1223
+https://github.com/brave/brave-browser/issues/58376	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	ADD OPTIONS FOR AUTO-HIDING THE ADDRESS BAR + NEW TAB POP-UP + CTRL+TAB LIKE ZEN BROWSER	1003
+https://github.com/brave/brave-browser/issues/47594	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	[Seems major?] Sometimes the title bar and address bar go completely dead for mouse clicks	1630
+https://github.com/brave/brave-browser/issues/53440	Brave	body retrieved and machine-triaged	theme/state	address bar	"When address bar is set to ""bottom"" top bar and nav control colors do not match theme"	915
+https://github.com/brave/brave-browser/issues/49714	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	address bar	[BUG] Colored line above the address bar matching background color	956
+https://github.com/brave/brave-browser/issues/54557	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Address bar searches original term instead of overwritten term after switching tabs	1160
+https://github.com/brave/brave-browser/issues/42906	Brave	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	address bar	Mouse cursor disappears when hovered over the URL Address bar.	1495
+https://github.com/brave/brave-browser/issues/31801	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Feature Request - Search engine selector in address bar like Firefox	492
+https://github.com/brave/brave-browser/issues/29149	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Address Bar Moving to Previous/Forward Pages With Arrow Keys	1572
+https://github.com/brave/brave-browser/issues/37093	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	"Crashing when ""^ Control + C"" is added to Copy shortcuts then copying from address bar"	630
+https://github.com/brave/brave-browser/issues/48810	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Improve BraveToolbarView's layout logic for handling wide address bar option	275
+https://github.com/brave/brave-browser/issues/46495	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	"Add ""new tab"" button on address bar next to tab switcher"	398
+https://github.com/brave/brave-browser/issues/43484	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	A black border appearing around keyboard while clicking on address bar	665
+https://github.com/brave/brave-browser/issues/34944	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	Search with address bar, search last entry instead when hit enter	1029
+https://github.com/brave/brave-browser/issues/21756	Brave	body retrieved and machine-triaged	keyboard/focus; grouping/reordering; commands/toolbar	address bar	`New tab in group` opens with focus outside the address bar	1241
+https://github.com/brave/brave-browser/issues/25526	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Address bar returns `about:blank` when a browser proxy is enabled	1352
+https://github.com/brave/brave-browser/issues/57037	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	address bar	Address bar: browser crashes (SIGTRAP) when a search-engine shortcut is inserted before an existing non-URL query	6316
+https://github.com/brave/brave-browser/issues/50473	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Script blocked icon not showing in address bar when scripts are blocked	1273
+https://github.com/brave/brave-browser/issues/28933	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Search autocomplete in address bar for certain search engines doesn’t work	1593
+https://github.com/brave/brave-browser/issues/48964	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	"Translation popup cannot be dismissed by swiping when address bar is at bottom"""	1003
+https://github.com/brave/brave-browser/issues/52256	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Add site in new tab page should suggest URL like the address bar	321
+https://github.com/brave/brave-browser/issues/34352	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Private window address bar does not respect private window search engine setting	1214
+https://github.com/brave/brave-browser/issues/32452	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	feature request: show site specific volume controls in address bar music controller	833
+https://github.com/brave/brave-browser/issues/28489	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	"Add ""Share Link To Email"" Option in Brave Address Bar Share Menu"	2167
+https://github.com/brave/brave-browser/issues/19424	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Show site-specific autoplay setting in the website tab address bar menu	2048
+https://github.com/brave/brave-browser/issues/43896	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	address bar	Typing in address bar locks up when Brave is used with Citrix workspace	1641
+https://github.com/brave/brave-browser/issues/40036	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	A few minor issues with the address bar since the last few updates	1555
+https://github.com/brave/brave-browser/issues/36914	Brave	body retrieved and machine-triaged	commands/toolbar	address bar	Address bar shows Google Shopping icon instead of Google, after opening Shopping section.	722
+https://github.com/brave/brave-browser/issues/61717	Brave	body retrieved and machine-triaged	keyboard/focus; rail/pinned tabs	focus mode	[Focus Mode] Sidebar rendering issue	1036
+https://github.com/brave/brave-browser/issues/61867	Brave	body retrieved and machine-triaged	keyboard/focus; pointer/geometry	focus mode	[Focus Mode] Hide omnibar immediately when cursor leaves	547
+https://github.com/brave/brave-browser/issues/61694	Brave	body retrieved and machine-triaged	keyboard/focus	focus mode	Focus mode window loses rounded corners after resizing	895
+https://github.com/brave/brave-browser/issues/61918	Brave	body retrieved and machine-triaged	keyboard/focus	focus mode	[Focus Mode] Quick commands start appearing from outside of window	716
+https://github.com/brave/brave-browser/issues/62073	Brave	body retrieved and machine-triaged	theme/state	focus mode	[Focus Mode] Do not show omnibar when active tab has changed	206
+https://github.com/brave/brave-browser/issues/58440	Brave	body retrieved and machine-triaged	keyboard/focus	focus mode	[Focus mode] Focus mode should work in all domains, not just https ones.	1559
+https://github.com/brave/brave-browser/issues/59152	Brave	body retrieved and machine-triaged	keyboard/focus; pointer/geometry	focus mode	Outline hover incorrectly positioned in Focus Mode	934

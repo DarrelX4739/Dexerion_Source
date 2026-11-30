@@ -1,0 +1,83 @@
+name: Dexerion S1.0.1 paired performance observation
+
+on:
+  push:
+    branches: ['S1.0.1']
+    paths:
+      - '.github/workflows/s101-performance.yml'
+      - '.github/s101-rehearsal/candidate-checkpoint.json'
+      - 'code/build/scripts/s101-native-performance.cjs'
+      - 'code/build/scripts/test-s101-performance-summary.cjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/S1.0.1'
+    name: Matched desktop workload on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: candidate
+          persist-credentials: false
+      - name: Checkout pinned comparison without writing to S1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: baseline
+          ref: 2f28f88dd7c63db868aae31d6512b13b4ec26f45
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: candidate/code/build/package-lock.json
+      - name: Install one locked Electron and dependency set
+        working-directory: candidate/code/build
+        run: |
+          npm ci --include=dev
+          node node_modules/electron/install.js
+          node --test scripts/test-s101-performance-summary.cjs
+      - name: Install Linux virtual desktop
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox x11-utils
+      - name: Sample exact paired workloads
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: candidate/code/build
+        run: |
+          xvfb-run -a -s '-screen 0 1280x900x24' bash -eu -c '
+            openbox >"$RUNNER_TEMP/s101-perf-openbox.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            for ((i=0; i<25; ++i)); do
+              if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id # 0x"; then break; fi
+              sleep 0.2
+            done
+            xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id # 0x"
+            node scripts/s101-native-performance.cjs "../../../baseline" "$RUNNER_TEMP/s101-perf-pairs.json"
+          '
+      - name: Sample exact paired workloads
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: candidate/code/build
+        run: node scripts/s101-native-performance.cjs "../../../baseline" "$env:RUNNER_TEMP/s101-perf-pairs.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: s101-paired-observations-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/s101-perf-pairs.json
+            ${{ runner.temp }}/s101-perf-openbox.log
+          if-no-files-found: ignore
+          retention-days: 7

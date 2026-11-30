@@ -1,0 +1,153 @@
+url	product	stage	topics	first_query	title_excerpt	screened_body_chars
+https://github.com/zen-browser/desktop/issues/13463	Zen Desktop	body retrieved and machine-triaged	theme/state; rail/pinned tabs	workspace	Workspace color theme affecting more things after update	1450
+https://github.com/zen-browser/desktop/issues/10217	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs	workspace	"Swipe workspaces gesture freezes on ""Mute Tab"" icon hover"	1087
+https://github.com/zen-browser/desktop/issues/14110	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	workspace	[Space Routing Settings] The browser freezes when I look up a domain on google.com that is routed to	1128
+https://github.com/zen-browser/desktop/issues/7608	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	workspace	missing workspace emojis	873
+https://github.com/zen-browser/desktop/issues/12218	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	workspace	When opening Zen after closing multiple windows, only one window has workspaces	1733
+https://github.com/zen-browser/desktop/issues/10730	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	workspace	Nested folders go back to root of workspace when opening Zen.	1845
+https://github.com/zen-browser/desktop/issues/11465	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	workspace	Session restoration mixing workspaces	1389
+https://github.com/zen-browser/desktop/issues/13705	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	workspace	A visual glitch when moving a private window to new workspace to be in full screen.	1340
+https://github.com/zen-browser/desktop/issues/13171	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	workspace	new tabs are added to workspace instead of below new tab button	1117
+https://github.com/zen-browser/desktop/issues/13356	Zen Desktop	body retrieved and machine-triaged	keyboard/focus; rail/pinned tabs	workspace	Feature suggestion: Configurable keyboard shortcut to create a new workspace	1009
+https://github.com/zen-browser/desktop/issues/13358	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	workspace	Feature request: Show recently deleted workspaces in history for restoration	2641
+https://github.com/zen-browser/desktop/issues/5258	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	workspace	Scrolling to switch workspaces not working	621
+https://github.com/zen-browser/desktop/issues/15488	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	[L10n][TR] Accesskey collisions in bookmark and tab context menus	1891
+https://github.com/zen-browser/desktop/issues/16837	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Duplicate separator in context menu in Private Window	965
+https://github.com/zen-browser/desktop/issues/15017	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; theme/state	context menu	Linux: Right-click → Copy does not copy selected text when widget.gtk.native-context-menus is enabled	3383
+https://github.com/zen-browser/desktop/issues/12929	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Context menu appears at the top of the screen instead of near cursor (Zorin OS)	2014
+https://github.com/zen-browser/desktop/issues/13599	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Linux/cachyOS right click context menu on web pages and top bar will not remain open consistently	1425
+https://github.com/zen-browser/desktop/issues/16670	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	context menu	"Pinned tab ""-"" (unload) button resets the tab to its pinned URL, while context-menu ""Unload tab"" keeps the"	2436
+https://github.com/zen-browser/desktop/issues/15550	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	"The ""Add new container"" context menu button isn't working"	1008
+https://github.com/zen-browser/desktop/issues/15031	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Duplicate separator in tab context menu	1534
+https://github.com/zen-browser/desktop/issues/15073	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Double separator in right click context menu.	1184
+https://github.com/zen-browser/desktop/issues/15507	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Address bar context menu commands non-functional on Windows (Copy, Cut, Delete, Select All all misfire)	1789
+https://github.com/zen-browser/desktop/issues/7649	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	context menu	Context Menu Colors Incorrectly Follow Application Theme	1405
+https://github.com/zen-browser/desktop/issues/15437	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Right-click context-menu actions Copy, Cut, and Paste do not work properly in the URL bar (Windows version)	2037
+https://github.com/zen-browser/desktop/issues/14734	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	"Tab context menu is missing ""Move to No container"" option"	1489
+https://github.com/zen-browser/desktop/issues/12566	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Splitting by Dragging and Context Menu	1171
+https://github.com/zen-browser/desktop/issues/12219	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Move to Space in Tab Context Menu not available	983
+https://github.com/zen-browser/desktop/issues/10542	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Bookmark menu shows up in wrong place, and its entries' context menu has weird layout problem	1257
+https://github.com/zen-browser/desktop/issues/12035	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	The extension items in the context menu multiplying with every right click	1483
+https://github.com/zen-browser/desktop/issues/11077	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Zen sometimes hangs when a context menu or overlay is triggered	1976
+https://github.com/zen-browser/desktop/issues/13364	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	context menu	"""split out tab"" in context menu behaves weird"	1198
+https://github.com/zen-browser/desktop/issues/13114	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	"""Slots filled"" label clutters the tab context menu"	1852
+https://github.com/zen-browser/desktop/issues/12782	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	macOS: Context Menu Items Cut Off at Bottom	1236
+https://github.com/zen-browser/desktop/issues/11689	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Some styles appear to be displaying abnormally (context menu, Library)	1143
+https://github.com/zen-browser/desktop/issues/13390	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Splitting out a single tab from an established spit-view via context menu ends up non-functional	1654
+https://github.com/zen-browser/desktop/issues/12192	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Context menu extensions multiply	1185
+https://github.com/zen-browser/desktop/issues/6987	Zen Desktop	body retrieved and machine-triaged	keyboard/focus; pointer/geometry; commands/toolbar	context menu	Right-Click (on a tab) Context Menu: Keyboard Shortcuts Require Enter to Activate The Shortcut	1419
+https://github.com/zen-browser/desktop/issues/12960	Zen Desktop	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	context menu	Unable to add to essentials via context menu or through drag and drop	1235
+https://github.com/zen-browser/desktop/issues/10254	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	context menu	Split tabs context menu does not show when selecting already split tabs	1311
+https://github.com/zen-browser/desktop/issues/12989	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Unsplit tab in context menu act on activated tab but not on tab right-clicked	1399
+https://github.com/zen-browser/desktop/issues/13030	Zen Desktop	body retrieved and machine-triaged	theme/state; rail/pinned tabs; commands/toolbar	context menu	"When split-view tab is selected, context menu from non-split tab shows option ""unsplit tabs"""	2276
+https://github.com/zen-browser/desktop/issues/12821	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs; commands/toolbar	context menu	Zen right click on sidebar does not select the right click context menu options but the tabs instead	1073
+https://github.com/zen-browser/desktop/issues/8772	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	"Context Menu Lacks ""Open in Private Window"" Option"	2359
+https://github.com/zen-browser/desktop/issues/11686	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	context menu	"Context menu on tabs says ""workspace"" instead of ""space"""	860
+https://github.com/zen-browser/desktop/issues/9963	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Prevent tab unload context menu entry missing on tabs	1200
+https://github.com/zen-browser/desktop/issues/10745	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Blank Context Menu	870
+https://github.com/zen-browser/desktop/issues/9533	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Context menu for spaces is not native in MacOS	1271
+https://github.com/zen-browser/desktop/issues/9820	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	The context menu to delete history from the URL bar suggestions needs two clicks to open	1135
+https://github.com/zen-browser/desktop/issues/10028	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	context menu	Folder context menu don't work when the sidebar is collapsed	1550
+https://github.com/zen-browser/desktop/issues/9360	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	bug: inconsistent corner radius in context menu (right-click menu)	1269
+https://github.com/zen-browser/desktop/issues/9418	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	context menu	Transparent popups and context menu with non-hex theme colours	1700
+https://github.com/zen-browser/desktop/issues/9130	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Multiple context menu options no longer appear in tab context menu	1211
+https://github.com/zen-browser/desktop/issues/9125	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Extension items in context menu and tab menu are duplicated every time new tab is opened or switched	1344
+https://github.com/zen-browser/desktop/issues/3479	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Useless menu bar toggle in context menu	599
+https://github.com/zen-browser/desktop/issues/7539	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	context menu	Inconsistent Tab Unload When Disabled (Context Menu Item Missing)	2491
+https://github.com/zen-browser/desktop/issues/8812	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	context menu	Can't drag multiple tabs at once and change in context menu of selected tabs	1398
+https://github.com/zen-browser/desktop/issues/8713	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Profile switcher missing in context menu	1222
+https://github.com/zen-browser/desktop/issues/9028	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	context menu	Context Menu: Change tab(s) to workspace not working	1128
+https://github.com/zen-browser/desktop/issues/9008	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	context menu	Change to different workspace for a tab in the context menu not displaying workspaces list at launch	1255
+https://github.com/zen-browser/desktop/issues/7135	Zen Desktop	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	context menu	Problem with Context Menu and Pop-ups: Can Only Close with Escape	1704
+https://github.com/zen-browser/desktop/issues/8765	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	context menu	`Copy Clean Link`, `Paste and Go` missing from URL bar context menu after compact mode enabled or layout	3326
+https://github.com/zen-browser/desktop/issues/5564	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Context menu renders cropped	628
+https://github.com/zen-browser/desktop/issues/7452	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	misclick caused by tab context menu	785
+https://github.com/zen-browser/desktop/issues/6371	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	misclick caused by tab context menu	663
+https://github.com/zen-browser/desktop/issues/5715	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Right-click context menu Fully white | Not visible / usable	828
+https://github.com/zen-browser/desktop/issues/467	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Context menu in dark mode does not work well	614
+https://github.com/zen-browser/desktop/issues/5212	Zen Desktop	body retrieved and machine-triaged	keyboard/focus; pointer/geometry; commands/toolbar	context menu	Right-Click Context Menu: Keyboard Shortcuts Require Enter to Activate	1268
+https://github.com/zen-browser/desktop/issues/7046	Zen Desktop	body retrieved and machine-triaged	theme/state	context menu	Text contrast in context menus is inadequate in default Light theme	909
+https://github.com/zen-browser/desktop/issues/4546	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	macOS: 'All Desktops' option in dock icon context menu not functioning	1678
+https://github.com/zen-browser/desktop/issues/4807	Zen Desktop	body retrieved and machine-triaged	sizing/overflow; commands/toolbar	context menu	Context menu is clipping through window border	891
+https://github.com/zen-browser/desktop/issues/6027	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	New Tab popup does not allow right click context menu (for pasting etc)	833
+https://github.com/zen-browser/desktop/issues/5049	Zen Desktop	body retrieved and machine-triaged	theme/state	context menu	Icons in context menus don't use --panel-color anymore while text still does	778
+https://github.com/zen-browser/desktop/issues/4471	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	context menu	Can't click out of submenus or right-click context menu.	566
+https://github.com/zen-browser/desktop/issues/3706	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	context menu	Moving tab to another workspace causes context menu stuck	1012
+https://github.com/zen-browser/desktop/issues/1064	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Context menu translation languages to expand in future?	942
+https://github.com/zen-browser/desktop/issues/1910	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	[BUG] Context Menu Exceeds Display Area When Right-Clicking Links or Web Pages	872
+https://github.com/zen-browser/desktop/issues/1259	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	context menu	Please add Move to Window in a tab's context menu	953
+https://github.com/zen-browser/desktop/issues/15891	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks and resident tabs	1470
+https://github.com/zen-browser/desktop/issues/16473	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	bookmarks	multiple bookmarks look like they are active and thus highlighted	1088
+https://github.com/zen-browser/desktop/issues/12611	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Mac Bookmarks Bar	1237
+https://github.com/zen-browser/desktop/issues/15881	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Side Bar 'Show More Bookmarks' Arrow Displays Outside the Side Bar	1410
+https://github.com/zen-browser/desktop/issues/10667	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Bookmarks bar partially obscured by sidebar	1180
+https://github.com/zen-browser/desktop/issues/13928	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Inconsistent behaviour when pasting bookmarks from Firefox	1444
+https://github.com/zen-browser/desktop/issues/12818	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	iCloud Bookmarks Sync not working correctly	490
+https://github.com/zen-browser/desktop/issues/12967	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	A problem when I search for Bookmarks using Keywords	1049
+https://github.com/zen-browser/desktop/issues/9616	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	bookmarks	Bookmarks not selecting when moving cursor to top of the screen	1218
+https://github.com/zen-browser/desktop/issues/14735	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Google Calendar and Gmail favicons reset to default Google G logo in pinned sidebar bookmarks	1322
+https://github.com/zen-browser/desktop/issues/11626	Zen Desktop	body retrieved and machine-triaged	sizing/overflow; rail/pinned tabs; commands/toolbar	bookmarks	Split tab divider can't be moved to resize with bookmarks sidebar open	1265
+https://github.com/zen-browser/desktop/issues/13501	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	MacOS, duplicated Bookmarks Bug	1764
+https://github.com/zen-browser/desktop/issues/14770	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	"Broken input field in ""Library"" (Bookmarks)"	1150
+https://github.com/zen-browser/desktop/issues/11962	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Only sidebar layout -- Always show bookmarks tool bar + window buttons	1512
+https://github.com/zen-browser/desktop/issues/9540	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks bar is showing duplicate bookmarks	1162
+https://github.com/zen-browser/desktop/issues/12478	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	bookmarks keep vanishing	877
+https://github.com/zen-browser/desktop/issues/12415	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Persistent Favicon Inconsistency/Tint on GitHub Bookmarks	1812
+https://github.com/zen-browser/desktop/issues/11491	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Accessing bookmarks in full screen mode on MacOS is awkward	1285
+https://github.com/zen-browser/desktop/issues/12069	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks no longer synchronize	1062
+https://github.com/zen-browser/desktop/issues/9715	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Moving bookmarks in the bookmark bar is not reliable	1838
+https://github.com/zen-browser/desktop/issues/13278	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks bar stops auto-hiding	1904
+https://github.com/zen-browser/desktop/issues/11832	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Multiple duplicated Bookmarks	1105
+https://github.com/zen-browser/desktop/issues/10866	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks Bar Folders is incorrectly redundantly displayed	1166
+https://github.com/zen-browser/desktop/issues/12570	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks on clear background	1118
+https://github.com/zen-browser/desktop/issues/12843	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	YOUTUBE ICON LOOKS AS NOTION ICON ON BOOKMARKS	996
+https://github.com/zen-browser/desktop/issues/12602	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	bookmarks	Bookmarks folder has a transparent background (unreadable)	1270
+https://github.com/zen-browser/desktop/issues/8163	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	When in fullscreen(F11) bookmarks bar disappear	759
+https://github.com/zen-browser/desktop/issues/12442	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks not shown on site pages	1113
+https://github.com/zen-browser/desktop/issues/12569	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	bookmarks	Bookmarks bar menus are now transparent, introduced in 1.19b	1148
+https://github.com/zen-browser/desktop/issues/11244	Zen Desktop	body retrieved and machine-triaged	keyboard/focus; rail/pinned tabs; commands/toolbar	bookmarks	Cmd+Shift+B on sidebar-only mode flashes bookmarks bar	1088
+https://github.com/zen-browser/desktop/issues/12100	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Continue where you let off for bookmarks	964
+https://github.com/zen-browser/desktop/issues/9080	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Bookmarks' assigment to a workspace gets messed up from time to time	1877
+https://github.com/zen-browser/desktop/issues/11976	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Searching with # is not searching bookmarks by tag or title	1117
+https://github.com/zen-browser/desktop/issues/9813	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks, URL Bar, and Tabs Invisible Text After Update	1665
+https://github.com/zen-browser/desktop/issues/12133	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Broken Firefox Sync: Bookmarks no longer syncing between Zen Desktop and Firefox Mobile after recent update	2010
+https://github.com/zen-browser/desktop/issues/11119	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Unable to close hisory/ download/ bookmarks/ tags window without closing the whole application. [Linux]	1519
+https://github.com/zen-browser/desktop/issues/11529	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Floading Bookmarks Bar Issue	1072
+https://github.com/zen-browser/desktop/issues/10320	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Can not import bookmarks from FF	1174
+https://github.com/zen-browser/desktop/issues/11551	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks in a folder open in reverse order	1053
+https://github.com/zen-browser/desktop/issues/11650	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs	bookmarks	Workspace is synchronized, but bookmarks within the Workspace are not synchronized as well.	1176
+https://github.com/zen-browser/desktop/issues/11597	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	bookmarks	Bookmarks Side-Panel Font is white on white background when using Windows 11 Dark Theme	2741
+https://github.com/zen-browser/desktop/issues/9732	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Workspace bookmarks are showing across different workspaces	1382
+https://github.com/zen-browser/desktop/issues/6828	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	"Bookmarks Toolbar ""Always show"" does not work"	858
+https://github.com/zen-browser/desktop/issues/10852	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks Toolbar is completely blank (flatpak install)	1612
+https://github.com/zen-browser/desktop/issues/10665	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	The bookmarks bar disappears in full screen mode	1084
+https://github.com/zen-browser/desktop/issues/9333	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	The background and the font of Bookmarks field are white	1710
+https://github.com/zen-browser/desktop/issues/10272	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Newest Update — weird Bookmarks behavior	1616
+https://github.com/zen-browser/desktop/issues/11026	Zen Desktop	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	bookmarks	The new unified panel has significantly affected the dragging link behavior (For example, drag and drop to save	1534
+https://github.com/zen-browser/desktop/issues/11108	Zen Desktop	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	bookmarks	On mac bookmarks menu is not appaering then hover coursor on the top edge like it works on	1141
+https://github.com/zen-browser/desktop/issues/10247	Zen Desktop	body retrieved and machine-triaged	theme/state; commands/toolbar	bookmarks	White/Transparent search bar and bookmarks	1295
+https://github.com/zen-browser/desktop/issues/10612	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	bookmarks toolbar failed to collapse automatically in single toolbar mode + compact mode	1235
+https://github.com/zen-browser/desktop/issues/10369	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Compact mode tabs overlay stays fixed on top of bookmarks bar	1243
+https://github.com/zen-browser/desktop/issues/9419	Zen Desktop	body retrieved and machine-triaged	keyboard/focus; rail/pinned tabs; commands/toolbar	bookmarks	Sidebar for bookmarks not opening with assigned shortcut	1119
+https://github.com/zen-browser/desktop/issues/5817	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Upon zen browser update 2/23/25 18.b ALL workspaces lost, each workspace I now create has same bookmarks	1119
+https://github.com/zen-browser/desktop/issues/7102	Zen Desktop	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	bookmarks	Bookmarks Menu Toolbar Keyboard Shortcut Opens Library, not List	1076
+https://github.com/zen-browser/desktop/issues/9364	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	When a workspace is renamed, the bookmarks associated with it propagate to all workspaces.	1262
+https://github.com/zen-browser/desktop/issues/8453	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Favicon Issue on grok.com Bookmarks	1202
+https://github.com/zen-browser/desktop/issues/174	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	bookmarks sidebar not resizable	461
+https://github.com/zen-browser/desktop/issues/74	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	"Pressing ""Bookmarks"" twice in the bottom left doesn't close the bookmarks tab"	149
+https://github.com/zen-browser/desktop/issues/8690	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Zen browser doesn't check for duplicate bookmarks when importing them from other accounts	1748
+https://github.com/zen-browser/desktop/issues/8755	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Top bar overflowing into bookmarks	1078
+https://github.com/zen-browser/desktop/issues/5818	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	New blank page thing is buggy with bookmarks	568
+https://github.com/zen-browser/desktop/issues/8995	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks show duplicates when browsing in private mode	958
+https://github.com/zen-browser/desktop/issues/7042	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks in Toolbar disappearing when entering fullscreen	1019
+https://github.com/zen-browser/desktop/issues/8804	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	When in full screeen the bookmarks toolbar vanishes	1155
+https://github.com/zen-browser/desktop/issues/3168	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Essentials, bookmarks, and Firfox Sync profile are present in Incognito (Private) Mode	1028
+https://github.com/zen-browser/desktop/issues/7344	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks not showing in full-screen mode.	724
+https://github.com/zen-browser/desktop/issues/7303	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Bookmarks won't open when current container tab is not the default container of the workspace	2202
+https://github.com/zen-browser/desktop/issues/8234	Zen Desktop	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	bookmarks	Top bar auto-hide glitch when interacting with sidebar & bookmarks	669
+https://github.com/zen-browser/desktop/issues/7271	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks don't open in new tab when using new tab	841
+https://github.com/zen-browser/desktop/issues/4131	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks Separator Issue	635
+https://github.com/zen-browser/desktop/issues/502	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Cant Import Bookmarks and Passwords in Arch Linux	821
+https://github.com/zen-browser/desktop/issues/5673	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	open tab from bookmarks	554
+https://github.com/zen-browser/desktop/issues/4128	Zen Desktop	body retrieved and machine-triaged	commands/toolbar	bookmarks	Bookmarks FOUC Type Issue	773
+https://github.com/zen-browser/desktop/issues/7809	Zen Desktop	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	bookmarks	Show Bookmarks Toolbar shortcut not wroking in Single Toolbar Layout	905

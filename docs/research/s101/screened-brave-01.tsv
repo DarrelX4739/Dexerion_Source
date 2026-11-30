@@ -1,0 +1,176 @@
+url	product	stage	topics	first_query	title_excerpt	screened_body_chars
+https://github.com/brave/brave-browser/issues/62268	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Toolbar overlaps vertical tabs	892
+https://github.com/brave/brave-browser/issues/60123	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Native vertical tabs switching options	224
+https://github.com/brave/brave-browser/issues/57794	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	[Vertical tabs] Vertical tabs automatically expanding without hovering	2313
+https://github.com/brave/brave-browser/issues/59364	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Cannot disable vertical tabs	846
+https://github.com/brave/brave-browser/issues/62269	Brave	body retrieved and machine-triaged	theme/state; rail/pinned tabs; commands/toolbar	vertical tabs	"[Vertical tabs] Address bar is not vertically centered in the toolbar when ""Show title bar"" is disabled on"	3376
+https://github.com/brave/brave-browser/issues/61802	Brave	report individually analyzed	rail/pinned tabs	vertical tabs	Allow hovering with dragged text to reveal collapsed vertical tabs	939
+https://github.com/brave/brave-browser/issues/60317	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	"[Vertical Tabs] Add ""Never"" and longer delay options to (brave-vertical-tab-expand-delay) flag"	1860
+https://github.com/brave/brave-browser/issues/61624	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Browser UI layout becomes misaligned when vertical tabs are enabled (Windows)	1118
+https://github.com/brave/brave-browser/issues/60912	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Close button disappears after unpinning a tab in vertical tabs mode	1120
+https://github.com/brave/brave-browser/issues/61639	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	All Brave WIndow Close when using quick commands `Toggle vertical tabs expanded`	901
+https://github.com/brave/brave-browser/issues/59356	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs	vertical tabs	Vertical tabs dragging is impossible on Linux Gnome	1231
+https://github.com/brave/brave-browser/issues/58933	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Unable to use Chromium's native vertical tabs	756
+https://github.com/brave/brave-browser/issues/58532	Brave	body retrieved and machine-triaged	keyboard/focus; rail/pinned tabs	vertical tabs	VS Code-style keyboard shortcuts for moving tabs (including Vertical Tabs support)	1304
+https://github.com/brave/brave-browser/issues/59425	Brave	report individually analyzed	rail/pinned tabs	vertical tabs	"[Vertical Tabs] Decouple pinned tab layout from ""Hide completely when collapsed"""	1639
+https://github.com/brave/brave-browser/issues/61972	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Brave crashes when a split-view tab is detached and reattached to Tree Tabs in the vertical tab bar.	1431
+https://github.com/brave/brave-browser/issues/59249	Brave	body retrieved and machine-triaged	theme/state; rail/pinned tabs	vertical tabs	[Vertical tabs] Open links in browser attach to active tree tab	835
+https://github.com/brave/brave-browser/issues/58990	Brave	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs	vertical tabs	Vertical tabs open on hover issue on Brave Origin (MacOs 27)	1231
+https://github.com/brave/brave-browser/issues/54360	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Linux: Vertical Tabs pane collapses while rearranging tabs	1359
+https://github.com/brave/brave-browser/issues/61971	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Main window tabs becomes invisible when a pinned tab is torn from the vertical tab bar in a	1158
+https://github.com/brave/brave-browser/issues/59391	Brave	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs; commands/toolbar	vertical tabs	[Vertical tabs] Panel doesn't expand on hover after hovering on the toolbar	1169
+https://github.com/brave/brave-browser/issues/52078	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical Tabs Scrollbar not showing	765
+https://github.com/brave/brave-browser/issues/58873	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	User seeing Beta build crash when opening second profile w/vertical tabs	1204
+https://github.com/brave/brave-browser/issues/56804	Brave	body retrieved and machine-triaged	sizing/overflow; rail/pinned tabs	vertical tabs	Vertical Tabs: Allow configuring the height of each tab	424
+https://github.com/brave/brave-browser/issues/54280	Brave	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs	vertical tabs	Vertical Tabs auto expand on hover over corner	449
+https://github.com/brave/brave-browser/issues/57792	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Brave crash when clicking on a website with many tabs open (possibly Vertical Tabs issue)	1787
+https://github.com/brave/brave-browser/issues/56350	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Scrollbar of vertical tabs area appear on top of fullscreen video	1837
+https://github.com/brave/brave-browser/issues/55474	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical tabs remain expanded after exiting fullscreen YouTube video	1554
+https://github.com/brave/brave-browser/issues/43259	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Pinned Tabs Cause Unexpected Shifting in Vertical Tabs	1773
+https://github.com/brave/brave-browser/issues/47603	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	[Vertical Tabs] Not auto hiding correctly with mouseover	941
+https://github.com/brave/brave-browser/issues/32932	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Can’t reattach tab when using always collapsed vertical tabs	945
+https://github.com/brave/brave-browser/issues/49373	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	[Meta] Vertical tabs v2 - address bar integrated to tab bar	154
+https://github.com/brave/brave-browser/issues/30816	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	UX: Closing vertical tabs could be improved	1070
+https://github.com/brave/brave-browser/issues/56185	Brave	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs	vertical tabs	Feature Request: Double-click option to close vertical tabs instead of middle click	1003
+https://github.com/brave/brave-browser/issues/56547	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical Tabs: Adopt Modern Overlay Scrollbar Similar to Chrome	2129
+https://github.com/brave/brave-browser/issues/54411	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	[Vertical tabs] Favicons for inactive tabs become smaller when the Inactive tab appearance setting is on and the	1325
+https://github.com/brave/brave-browser/issues/48437	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Immersive Experience with Vertical Tabs Mode	346
+https://github.com/brave/brave-browser/issues/43526	Brave	body retrieved and machine-triaged	theme/state; rail/pinned tabs	vertical tabs	Changing theme causes a vertical line next to vertical tabs	916
+https://github.com/brave/brave-browser/issues/59872	Brave	report individually analyzed	keyboard/focus; rail/pinned tabs; commands/toolbar	vertical tabs	Vertical tabs Focus Mode: combine toolbar and tab panel into one L-shaped unit that reveals and hides together	1581
+https://github.com/brave/brave-browser/issues/52630	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Pinned tabs make vertical tab bar wobble	1030
+https://github.com/brave/brave-browser/issues/55893	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical Tabs Top Offset Misaligned With Web Content Area	982
+https://github.com/brave/brave-browser/issues/32756	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical tabs panel border rendering issue	3380
+https://github.com/brave/brave-browser/issues/57955	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Support expand/collapse of collapsed vertical tabs via touch (outside tab items)	1218
+https://github.com/brave/brave-browser/issues/40266	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Difficult to move tabs between windows with collapsing vertical tabs enabled	2599
+https://github.com/brave/brave-browser/issues/55790	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical Tabs Sidebar does not support custom background images	1814
+https://github.com/brave/brave-browser/issues/42931	Brave	body retrieved and machine-triaged	sizing/overflow	vertical tabs	when using vertical tabs, scroll to display newly opened tabs	860
+https://github.com/brave/brave-browser/issues/26304	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical Tabs: Prevent tabs from shifting in the opposite direction when closing tabs	1138
+https://github.com/brave/brave-browser/issues/46480	Brave	body retrieved and machine-triaged	sizing/overflow; rail/pinned tabs	vertical tabs	Fix vertical tabs scroll bar appearance and behavior	1434
+https://github.com/brave/brave-browser/issues/58349	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Improve tree-style vertical tabs UI when collapsed (left expand arrow & tab count badge)	1469
+https://github.com/brave/brave-browser/issues/52834	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Window controls misaligned when Vertical Tabs are enabled	882
+https://github.com/brave/brave-browser/issues/33604	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical Tabs: tab highlights when selecting multiple tabs are too subtle	1049
+https://github.com/brave/brave-browser/issues/32217	Brave	body retrieved and machine-triaged	sizing/overflow; rail/pinned tabs	vertical tabs	vertical tabs display lacks of scroll button	1196
+https://github.com/brave/brave-browser/issues/53972	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Expanded vertical tabs trigger Google's unusual traffic check	1244
+https://github.com/brave/brave-browser/issues/58446	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs; commands/toolbar	vertical tabs	[Vertical tabs] Dragging links onto empty tab bar space doesn't open a new tab	2208
+https://github.com/brave/brave-browser/issues/46918	Brave	body retrieved and machine-triaged	pointer/geometry	vertical tabs	Vertical tabs: Spamming middle-click to close tabs closes random tabs far above the cursor	776
+https://github.com/brave/brave-browser/issues/45978	Brave	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs	vertical tabs	"Vertical tabs with ""open on hover"" setting reset on tab hover"	864
+https://github.com/brave/brave-browser/issues/57064	Brave	body retrieved and machine-triaged	pointer/geometry; rail/pinned tabs	vertical tabs	[Vertical tabs] Hover-expanded panel gets stuck open when cursor crosses to a second monitor (mouse-exit never delivered)	2556
+https://github.com/brave/brave-browser/issues/55200	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Weird placement of windows control button when on vertical tabs	828
+https://github.com/brave/brave-browser/issues/56147	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	vertical tabs	Allow hiding the menu bar by default when using vertical tabs	1083
+https://github.com/brave/brave-browser/issues/54462	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	[Crash Report] Enabling Vertical Tabs in Nightly Immediately Crashes Browser	6500
+https://github.com/brave/brave-browser/issues/36194	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	TTS not working with Vertical Tabs on Mac	1038
+https://github.com/brave/brave-browser/issues/52611	Brave	body retrieved and machine-triaged	theme/state; rail/pinned tabs	vertical tabs	Vertical Tabs – Active tab jumps to top when selected	1010
+https://github.com/brave/brave-browser/issues/44900	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Screen FREEZES while using vertical tabs with touch.	1808
+https://github.com/brave/brave-browser/issues/36985	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Poor visibility of vertical tabs with standard colors	1201
+https://github.com/brave/brave-browser/issues/50666	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Add option to not collapse vertical tabs upon exiting fullscreen mode	369
+https://github.com/brave/brave-browser/issues/45049	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Unexpected overlay box with vertical tab bar, pinned tabs and no unpinned tabs	1335
+https://github.com/brave/brave-browser/issues/56139	Brave	body retrieved and machine-triaged	sizing/overflow; rail/pinned tabs	vertical tabs	feature request: implement scroll control for vertical tabs; general UX keybind ideas.	574
+https://github.com/brave/brave-browser/issues/30754	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	vertical tabs	Vertical Tabs: Put the New Tab button below Expand Tabs and Order Tabs by Newest to Oldest	369
+https://github.com/brave/brave-browser/issues/46419	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical tabs w/RTL language cause tabs to jump to the top of strip	856
+https://github.com/brave/brave-browser/issues/45544	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	vertical tabs	Immersive fullscreen toolbar flag breaks vertical tabs on macOS	1710
+https://github.com/brave/brave-browser/issues/44730	Brave	body retrieved and machine-triaged	rail/pinned tabs; commands/toolbar	vertical tabs	Toolbar is divided when using vertical tabs on linux	661
+https://github.com/brave/brave-browser/issues/31318	Brave	body retrieved and machine-triaged	rail/pinned tabs	vertical tabs	Vertical tabs toggle Highlighted effect on mouseover expanded state.	644
+https://github.com/brave/brave-browser/issues/62006	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs	tab groups	Tab bar design in support of tab groups	341
+https://github.com/brave/brave-browser/issues/59406	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	`Show synced tab groups` toggle remains enabled when `Enable tab groups` is turned off	1681
+https://github.com/brave/brave-browser/issues/59838	Brave	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	tab groups	"Add closed tab groups to ""Add tab to group"" in the tab context menu"	999
+https://github.com/brave/brave-browser/issues/60419	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Tabs in tab groups are navigated back to a stale URL after session restore (YouTube navigations undone)	2585
+https://github.com/brave/brave-browser/issues/57650	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Tab Groups randomly open and take tabs	3953
+https://github.com/brave/brave-browser/issues/48449	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Clearing browsing data does not clear closed/saved tab groups	2577
+https://github.com/brave/brave-browser/issues/59051	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Unable to add tabs to closed groups without opening them	1399
+https://github.com/brave/brave-browser/issues/45676	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Stop saving tab groups automatically	2479
+https://github.com/brave/brave-browser/issues/53773	Brave	body retrieved and machine-triaged	pointer/geometry; grouping/reordering	tab groups	Tab icons get misaligned on leaving hover in tab groups	693
+https://github.com/brave/brave-browser/issues/47448	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs	tab groups	Groups and pinned tabs disappeared	856
+https://github.com/brave/brave-browser/issues/47239	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Groups without tabs remain undeleted	1110
+https://github.com/brave/brave-browser/issues/41949	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Tab groups won't close	767
+https://github.com/brave/brave-browser/issues/38754	Brave	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	tab groups	Tabs with local files open in saved tab groups become new tab after reopening brave	1225
+https://github.com/brave/brave-browser/issues/27382	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	tabs become detached from `tab groups` when restarting brave	292
+https://github.com/brave/brave-browser/issues/32161	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Exclude groups when selecting 'Close other tabs`	1233
+https://github.com/brave/brave-browser/issues/16437	Brave	body retrieved and machine-triaged	grouping/reordering; theme/state	tab groups	enable grid layout with tab groups disabled	1157
+https://github.com/brave/brave-browser/issues/30392	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Unable to move a tab in between tab groups when expanded	1429
+https://github.com/brave/brave-browser/issues/45146	Brave	body retrieved and machine-triaged	keyboard/focus; grouping/reordering	tab groups	Tab groups are lost when reverting focus group	1106
+https://github.com/brave/brave-browser/issues/40517	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Add ability to switch among different groups of tabs in the tab bar	714
+https://github.com/brave/brave-browser/issues/35203	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Update vertical tabs groups names to match horizontal style	808
+https://github.com/brave/brave-browser/issues/27289	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Feature request: Option to send tab groups between devices	447
+https://github.com/brave/brave-browser/issues/42528	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Local files saved in tab groups do not reopen correctly	1031
+https://github.com/brave/brave-browser/issues/38744	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Collapsed saved tab groups expand after exiting and reopening browser	1057
+https://github.com/brave/brave-browser/issues/36848	Brave	body retrieved and machine-triaged	pointer/geometry; grouping/reordering	tab groups	Tab groups not moved to target window moved via `Bring all tabs to this window`	1580
+https://github.com/brave/brave-browser/issues/42584	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Tab groups can't be moved between windows on Linux/i3	1292
+https://github.com/brave/brave-browser/issues/40582	Brave	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	tab groups	Delay for hiding bookmarks bar when enabling `Save Group` for tab groups	990
+https://github.com/brave/brave-browser/issues/45717	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	"Tab groups are not deleted when exiting the app with ""Clear data on exit"" enabled"	1236
+https://github.com/brave/brave-browser/issues/39717	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Moving groups to another window activates autoplay from all tabs within it	1792
+https://github.com/brave/brave-browser/issues/61784	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Vertical Tab Groups restore backwards on Browser Restore	1479
+https://github.com/brave/brave-browser/issues/44014	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	When deleting `Sync Chain` (or a device from sync chain), `Tab groups` (opened and non-opened) created after device	1913
+https://github.com/brave/brave-browser/issues/59738	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	[CR156] Brave crashes when navigating to `Move to inactive section` option in `Tabs and tab groups` preferences	6500
+https://github.com/brave/brave-browser/issues/51086	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	move `Only open links in current tab group` from `Appearance` --> `Tabs and tab groups`	1137
+https://github.com/brave/brave-browser/issues/58523	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	[Tab Groups] Leftover of tab switcher panes background	803
+https://github.com/brave/brave-browser/issues/60001	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Nightly 1.100.4 (macOS): browser crashes ~1s after launch with existing Brave Sync state in profile; recovery loses tab	4633
+https://github.com/brave/brave-browser/issues/55368	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	"Move ""Only open links in current tab group"" setting to Tabs and tab groups page"	848
+https://github.com/brave/brave-browser/issues/58010	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs	tab groups	[Vertical Tabs] Tabs inside groups have an incorrect right margin/empty space on the right side	933
+https://github.com/brave/brave-browser/issues/58231	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Singular tabs in standard tabs have a momentary locking or freezing when moving between other tabs, but tab	1221
+https://github.com/brave/brave-browser/issues/57837	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	[Tab Groups] Make drag and drop and tab group bar changes apply immediately	751
+https://github.com/brave/brave-browser/issues/25506	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Tab Groups Save not working	728
+https://github.com/brave/brave-browser/issues/37300	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs	tab groups	In Vertical Tabs is almost impossible to arrange/move ungrouped tabs when there are groups.	1250
+https://github.com/brave/brave-browser/issues/43090	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	"Tab groups do not work as intended, they ""break"" or ""shuffle"" the tabs within them or combine them"	2499
+https://github.com/brave/brave-browser/issues/42921	Brave	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	tab groups	`Automatically pin new tab groups created on any device to the bookmarks` setting does not work	1307
+https://github.com/brave/brave-browser/issues/52338	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs	tab groups	[CR145] Dragging a tab or tab group to the bottom of the vertical tab bar forces them back	1449
+https://github.com/brave/brave-browser/issues/50898	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Drag and drop of tabbed groups should remain collapsed	967
+https://github.com/brave/brave-browser/issues/51295	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Ability to Pin or Persist Tab Groups Across Restarts	1046
+https://github.com/brave/brave-browser/issues/44547	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	`tab groups` automatically being opened when moving	1651
+https://github.com/brave/brave-browser/issues/16045	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	"Disabling “Enable Tab Groups"" Option Bugged/Broken"	2247
+https://github.com/brave/brave-browser/issues/41278	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Can't move vertical tabs into groups when targeted group only contains a single tab	1215
+https://github.com/brave/brave-browser/issues/22925	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	News - cards not peaking when NTP has tab groups	1153
+https://github.com/brave/brave-browser/issues/47238	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs	tab groups	Inability to move vertical tabs into groups in certain conditions and to place tabs below a group	2294
+https://github.com/brave/brave-browser/issues/7142	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	"[Desktop] Suggestion: Restyle and implement inherited ""tab groups"" feature"	1354
+https://github.com/brave/brave-browser/issues/46757	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Ability to create groups for tabs	987
+https://github.com/brave/brave-browser/issues/47734	Brave	body retrieved and machine-triaged	grouping/reordering; theme/state; commands/toolbar	tab groups	[Cr139] `Tab groups` menu has an older dark grey color compared to a new lighter grey color	1287
+https://github.com/brave/brave-browser/issues/45032	Brave	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	tab groups	Update colors for `Address bar` setting and empty state for Tab groups images	810
+https://github.com/brave/brave-browser/issues/43792	Brave	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	tab groups	Update icons for Tab Groups menu	639
+https://github.com/brave/brave-browser/issues/29259	Brave	body retrieved and machine-triaged	grouping/reordering; theme/state	tab groups	UI: selected groups in tab bar stick with the group title	597
+https://github.com/brave/brave-browser/issues/44264	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Update `Automatically open tab groups from other devices` from ON to OFF by default	1944
+https://github.com/brave/brave-browser/issues/21248	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Tab groups are reset after app upgrade	1216
+https://github.com/brave/brave-browser/issues/42535	Brave	body retrieved and machine-triaged	grouping/reordering; commands/toolbar	tab groups	[CR132] Update the Tab groups icon (looks like four squares) in the bookmarks bar	886
+https://github.com/brave/brave-browser/issues/35869	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Enabled tab-groups-save by default	864
+https://github.com/brave/brave-browser/issues/29938	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Creating tab groups with `tab-groups-save ` flag in incognito ends in crash	812
+https://github.com/brave/brave-browser/issues/39298	Brave	body retrieved and machine-triaged	grouping/reordering; rail/pinned tabs	tab groups	Crash when closing multiple tabs and groups in vertical tabs	778
+https://github.com/brave/brave-browser/issues/31431	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Detaching Tab groups with `tab-groups-save` flag in incognito ends in crash	635
+https://github.com/brave/brave-browser/issues/34041	Brave	body retrieved and machine-triaged	grouping/reordering; theme/state	tab groups	Update background color for tab groups	824
+https://github.com/brave/brave-browser/issues/35202	Brave	body retrieved and machine-triaged	grouping/reordering	tab groups	Update saved groups style to match current groups in tab bar	1285
+https://github.com/brave/brave-browser/issues/60394	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Omnibox Calculation Results Not Showing (Brave 1.98.63)	1161
+https://github.com/brave/brave-browser/issues/55952	Brave	body retrieved and machine-triaged	theme/state; commands/toolbar	omnibox	Omnibox color is bugged.	1901
+https://github.com/brave/brave-browser/issues/61621	Brave	report individually analyzed	keyboard/focus; pointer/geometry; commands/toolbar	omnibox	Address bar (omnibox) gains focus on any click anywhere on the page, including internal pages	2359
+https://github.com/brave/brave-browser/issues/58351	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Allow disabling switch to tab bullshit in omnibox	611
+https://github.com/brave/brave-browser/issues/13678	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Disable Omnibox search	670
+https://github.com/brave/brave-browser/issues/58163	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Omnibox/Address bar ignores text appended after switching tabs	1537
+https://github.com/brave/brave-browser/issues/58901	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Keybind to accept omnibox autocomplete one URL path segment at a time	1236
+https://github.com/brave/brave-browser/issues/58090	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	#omnibox-ui-hide-steady-state-url-scheme-and-subdomains missing	1508
+https://github.com/brave/brave-browser/issues/55401	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Increase the number of suggestion/autocompelete in the omnibox	492
+https://github.com/brave/brave-browser/issues/55521	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	omnibox	Omnibox executes full previous search on Enter instead of searching typed text	2280
+https://github.com/brave/brave-browser/issues/2951	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	omnibox suggestions should be present for brave:// scheme	311
+https://github.com/brave/brave-browser/issues/54079	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[CR147] Omnibox searches are upgraded based on previous typed URLs	754
+https://github.com/brave/brave-browser/issues/50543	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	scrolling through a website sometimes renders the `omnibox` incorrectly	1379
+https://github.com/brave/brave-browser/issues/51685	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Feature to wrap text in the omnibox / address bar so that the full URL can display	299
+https://github.com/brave/brave-browser/issues/48505	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Vietnamese characters duplicated in omnibox (đ → dđ, ê → eê)	1204
+https://github.com/brave/brave-browser/issues/38793	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Commands in omnibox only show if Brave Search is default	745
+https://github.com/brave/brave-browser/issues/16420	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[hackerone] [suggestion] remove history autocomplete in omnibox for tor tabs	546
+https://github.com/brave/brave-browser/issues/51015	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	`Bottom Toolbar V2 - Enabled Forced Bottom For Focused Omnibox` is buggy	1196
+https://github.com/brave/brave-browser/issues/52651	Brave	body retrieved and machine-triaged	sizing/overflow; commands/toolbar	omnibox	Omnibox Extension Icon Moves Into Address Bar at ~33% Window Width (macOS)	1508
+https://github.com/brave/brave-browser/issues/29590	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Brave cannot find older history entries when searching using the Omnibox	1262
+https://github.com/brave/brave-browser/issues/13869	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	'chrome/common/search/omnibox.mojom-shared-internal.h' file not found	367
+https://github.com/brave/brave-browser/issues/11052	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[Desktop] Omnibox API is not working on Private Sessions (Private Window and Tor...)	1629
+https://github.com/brave/brave-browser/issues/43204	Brave	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	omnibox	Disable icon's hover effect in omnibox if it doesn't have interaction	720
+https://github.com/brave/brave-browser/issues/11687	Brave	body retrieved and machine-triaged	keyboard/focus; commands/toolbar	omnibox	[Desktop] MacOS right command key closes bookmarks bar folders when omnibox is in focus	1494
+https://github.com/brave/brave-browser/issues/41463	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Search history from previous SE shows at the top in omnibox for a search query	1293
+https://github.com/brave/brave-browser/issues/48708	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[Omnibox]: Bookmarks with the same fragment URL are merged into the same result (prefering longer matches).	254
+https://github.com/brave/brave-browser/issues/59201	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Upstream history semantic search crash on omnibox	317
+https://github.com/brave/brave-browser/issues/59172	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Crash - Semantic history search in Omnibox	511
+https://github.com/brave/brave-browser/issues/59386	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	"When omnibox is uneditable, ""Command"" Accelerator should not work"	120
+https://github.com/brave/brave-browser/issues/58869	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Display instant calculator results in the omnibox dropdown	912
+https://github.com/brave/brave-browser/issues/52260	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Display instant calculator results in the omnibox dropdown	1180
+https://github.com/brave/brave-browser/issues/57355	Brave	body retrieved and machine-triaged	keyboard/focus; pointer/geometry; commands/toolbar	omnibox	[CR151] When omnibox is focused and on-screen keyboard is opened, NTT reporting infobar incorrectly repositions itself to overlap	1768
+https://github.com/brave/brave-browser/issues/51384	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	[AI browsing] `Take over task` modal might hide omnibox and URL	936
+https://github.com/brave/brave-browser/issues/48679	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	sometimes the `PiP` icon doesn't appear within the URL bar/omnibox	1618
+https://github.com/brave/brave-browser/issues/54025	Brave	body retrieved and machine-triaged	pointer/geometry; commands/toolbar	omnibox	Various UI elements flicker when accessed from omnibox/URL bar	1450
+https://github.com/brave/brave-browser/issues/12640	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Omnibox security icons are inconsistent	2991
+https://github.com/brave/brave-browser/issues/54656	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	typing brave://settings in the omnibox opens Leo instead of the settings page.	885
+https://github.com/brave/brave-browser/issues/53739	Brave	body retrieved and machine-triaged	sizing/overflow; commands/toolbar	omnibox	omnibox should prioritize origin when a reduced window size is used	313
+https://github.com/brave/brave-browser/issues/15955	Brave	body retrieved and machine-triaged	commands/toolbar	omnibox	Crash when clicking and dragging a hyperlink to the omnibox	983

@@ -1,0 +1,21 @@
+url	product	stage	topics	first_query	title_excerpt	screened_body_chars
+https://github.com/minbrowser/min/issues/2097	Min	report individually analyzed	keyboard/focus	keyboard	Cannot unset keyboard shortcuts	482
+https://github.com/minbrowser/min/issues/717	Min	report individually analyzed	keyboard/focus	keyboard	Disallow duplicate keyboard shortcuts	371
+https://github.com/minbrowser/min/issues/623	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	Feature request: enable more keyboard shorcuts	426
+https://github.com/minbrowser/min/issues/2705	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	Autocomplete isn't compatible with on-screen keyboard in Ubuntu Touch	234
+https://github.com/minbrowser/min/issues/2069	Min	report individually analyzed	keyboard/focus	keyboard	Closing Tab With Keyboard Shortcut Causes JS Exception	1109
+https://github.com/minbrowser/min/issues/263	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	Need an option to disable all keyboard shortcuts	558
+https://github.com/minbrowser/min/issues/1805	Min	report individually analyzed	keyboard/focus	keyboard	shortcuts don't work if keyboard language is switched	286
+https://github.com/minbrowser/min/issues/582	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	Password or text input field collision with keyboard shortcut	165
+https://github.com/minbrowser/min/issues/675	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	Shortcuts don't work in non-English keyboard layouts	201
+https://github.com/minbrowser/min/issues/1330	Min	report individually analyzed	keyboard/focus	keyboard	fullscreen doesnot exit when switching tabs by keyboard shortcut	701
+https://github.com/minbrowser/min/issues/2284	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	update wiki keyboard shortcuts section	208
+https://github.com/minbrowser/min/issues/1277	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	Hotkeys does not work in national keyboard layouts	521
+https://github.com/minbrowser/min/issues/600	Min	report individually analyzed	keyboard/focus	keyboard	Keyboard shortcut for switching tabs	521
+https://github.com/minbrowser/min/issues/149	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	Change the keyboard shortcuts	589
+https://github.com/minbrowser/min/issues/1007	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	How to disable Cmd+D keyboard shortcut?	202
+https://github.com/minbrowser/min/issues/512	Min	body retrieved and machine-triaged	keyboard/focus	keyboard	Keyboard Shortcuts	1166
+https://github.com/minbrowser/min/issues/449	Min	report individually analyzed	keyboard/focus	keyboard	Keyboard shortcuts option is hidden.	360
+https://github.com/minbrowser/min/issues/328	Min	report individually analyzed	keyboard/focus	keyboard	Keyboard shortcut to navigate back cmd+ <- should check if in textbox form	185
+https://github.com/minbrowser/min/issues/1015	Min	body retrieved and machine-triaged	commands/toolbar	search bar	Custom Search Cannot be Searche Within the Address Bar	505
+https://github.com/minbrowser/min/issues/753	Min	body retrieved and machine-triaged	commands/toolbar	search bar	"Request: context menu with ""cut, paste, etc"" not show when right click on search bar."	270
