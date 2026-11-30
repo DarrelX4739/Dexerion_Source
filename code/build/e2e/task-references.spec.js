@@ -49,7 +49,10 @@ test('attach active website using command search, reopen after restart, remove w
     await page("document.querySelector('#references [data-action=open]').click()");
     await expect.poll(()=>shell('dex:get-state').then(s=>s.tabs.find(t=>t.id===s.active)?.url)).toBe(url);
     await command('Task references');
-    await page("document.querySelector('#references [data-action=remove]').click()");
+    await expect.poll(()=>shell('dex:get-state').then(s=>s.tabs.find(t=>t.id===s.active)?.url)).toBe(PAGE);
+    await select();
+    await expect.poll(()=>page("document.querySelector('#references [data-action=remove]')?.textContent")).toBe('Remove');
+    expect(await page("document.querySelector('#references [data-action=remove]').click(); true")).toBe(true);
     await expect.poll(()=>JSON.parse(fs.readFileSync(file))).toEqual({});
     expect(await shell('dex:tasks-list')).toEqual(original);
   } finally {
