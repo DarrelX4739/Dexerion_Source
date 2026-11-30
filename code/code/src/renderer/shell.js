@@ -482,7 +482,8 @@ function buildTabs(s) {
 
 let lastStarredRows = [], lastStarredMore = false;
 function updateStarredShortcuts(s) {
-  const pinned = new Set(s.tabs.filter(t => t.pinned).map(t => t.url));
+  const pinned = new Set(s.tabs.filter(t => t.pinned)
+    .flatMap(t => t.sidebarBookmarkUrl ? [t.url,t.sidebarBookmarkUrl] : [t.url]));
   const shortcuts = s.starredShortcuts;
   const rows = (shortcuts?.rows || []).filter(row => !pinned.has(row.url));
   const more = Boolean(shortcuts?.more);
@@ -510,10 +511,9 @@ function updateStarredShortcuts(s) {
     }
     button.append(icon);
     button.onclick = () => {
-      const existing = S?.tabs.find(tab => tab.url === row.url);
-      const run = existing ? window.dexerion.invoke('dex:activate-tab',existing.id)
-        : window.dexerion.invoke('dex:new-tab',row.url,false);
-      run.catch(() => commandStatus('Could not open this bookmark.'));
+      window.dexerion.invoke('dex:activate-sidebar-bookmark', row.url).then(id => {
+        if (!id) commandStatus('Could not open this bookmark.');
+      }).catch(() => commandStatus('Could not open this bookmark.'));
     };
     return button;
   });
@@ -526,7 +526,7 @@ function updateStarredShortcuts(s) {
   railStars.replaceChildren(...buttons);
   if (focused !== undefined) {
     const shortcut = buttons.find(button => button.dataset.bookmarkUrl === focused);
-    const opened = s.tabs.find(tab => tab.pinned && tab.url === focused);
+    const opened = s.tabs.find(tab => tab.pinned && (tab.url === focused || tab.sidebarBookmarkUrl === focused));
     const real = opened && [...railPins.querySelectorAll('.tab')].find(row => row.dataset.tabId === opened.id);
     (shortcut || real?.querySelector('.tab-select') || buttons[0] || $('#newtab-btn'))?.focus({preventScroll:true});
   }

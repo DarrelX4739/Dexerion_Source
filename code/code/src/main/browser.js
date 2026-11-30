@@ -1230,6 +1230,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const restored = list.map((url, i) => newTab(id, url, true, {
         lazy: !opts.preview, restoring: true, title: savedTabs?.[i]?.title,
         pinned: savedTabs?.[i]?.pinned === true,
+        sidebarBookmarkUrl: savedTabs?.[i]?.sidebarBookmarkUrl,
         workspaceId: state.workspaces.has(savedTabs?.[i]?.workspaceId)
           ? savedTabs[i].workspaceId : (savedTabs ? workspaceTabs.DEFAULT_ID : state.activeWorkspace),
       }));
@@ -1678,8 +1679,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       id: tabId, view, url: target, title: typeof opts.title === 'string' && opts.title ? opts.title : (lazy ? target : 'New Tab'),
       loading: !lazy, groupId: null, pinned: Boolean(opts.pinned), workspaceId,
       lazy, pendingUrl: lazy ? target : null, sleeping: false, lastActive: Date.now(),
+      ...(opts.pinned && parity.webUrl(opts.sidebarBookmarkUrl) ? { sidebarBookmarkUrl:opts.sidebarBookmarkUrl } : {}),
     });
     st.order.push(tabId);
+    if (opts.pinned && !opts.restoring) st.order = pinnedTabs.pinPrefix(st.order, st.tabs);
     if (view) {
       view.setVisible(false);
       if (opts.explicitAddress) loadExplicitTabAddress(st, st.tabs.get(tabId), target);
@@ -3978,7 +3981,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         const wc = t.view && t.view.webContents;
         let canBack = false, canForward = false;
         try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
-        return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping) };
+        return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping),
+          ...(t.pinned && t.sidebarBookmarkUrl ? { sidebarBookmarkUrl:t.sidebarBookmarkUrl } : {}) };
       }),
       groups: [...st.groups.values()].filter(group => groupIds.has(group.id)),
       bookmarks: A.bookmarks,
@@ -4066,7 +4070,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       workspaces: [...st.workspaces.values()].map(({ id, name, lastTab }) => ({ id, name, activeIndex: keep.indexOf(lastTab) })),
       tabs: keep.map(id => {
         const t = st.tabs.get(id);
-        return { url: restorableTabUrl(t.url, st.accountId), title: t.title, groupId: t.groupId || null, workspaceId: t.workspaceId, ...(t.pinned ? { pinned: true } : {}) };
+        return { url: restorableTabUrl(t.url, st.accountId), title: t.title, groupId: t.groupId || null, workspaceId: t.workspaceId, ...(t.pinned ? { pinned: true } : {}),
+          ...(t.pinned && t.sidebarBookmarkUrl ? { sidebarBookmarkUrl:t.sidebarBookmarkUrl } : {}) };
       }),
       groups: [...st.groups.values()],
     };
@@ -4966,7 +4971,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
     }
     if (!pinnedTabs.setPinned(st, id, pinned)) return false;
-    if (!pinned) tab.workspaceId = st.activeWorkspace;
+    if (!pinned) { tab.workspaceId = st.activeWorkspace; delete tab.sidebarBookmarkUrl; }
     sweepGroups(st);
     if (saved) publishBookmarks(st.accountId);
     else pushState(st.id);
@@ -4974,6 +4979,25 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return true;
   }
   ipcMain.handle('dex:tab-pin', (e, id, pinned) => setTabPinned(parityShell(e), id, pinned));
+  ipcMain.handle('dex:activate-sidebar-bookmark', (e, url) => {
+    const st = parityShell(e);
+    if (st.private || st.preview || !getAccountMeta(st.accountId) || !parity.webUrl(url)) return null;
+    const bookmark = findPageBookmark(accData(st.accountId).bookmarks, url);
+    if (!bookmark) return null;
+    // Keep grouped tabs where the user put them; reuse an existing pin or an
+    // ungrouped tab in this workspace before opening directly into the grid.
+    const matching = st.order.map(id => st.tabs.get(id)).filter(tab =>
+      workspaceTabs.belongs(st, tab) && ((tab.pendingUrl || tab.url) === url ||
+        (tab.pinned && tab.sidebarBookmarkUrl === url)));
+    const existingPin = matching.find(tab => tab.pinned);
+    const existing = existingPin || matching.find(tab => !tab.groupId && setTabPinned(st, tab.id, true));
+    if (existing) {
+      if (!existingPin) existing.sidebarBookmarkUrl = url;
+      activateTab(st.id, existing.id);
+      return existing.id;
+    }
+    return newTab(st.id, url, false, { pinned:true, explicitAddress:true, sidebarBookmarkUrl:url });
+  });
   ipcMain.handle('dex:tab-menu', (e, id) => {
     const st = parityShell(e);
     const tab = st.tabs.get(id);

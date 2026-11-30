@@ -101,7 +101,32 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     await shortcuts.last().press('Enter');
     await expect.poll(async () => { const s=await state();return s.tabs.find(t=>t.id===s.active)?.url; }).toBe(url);
     await expect.poll(()=>visits.length).toBeGreaterThan(prior);
-    await expect(realRows).toHaveCount(1);
+    const activated = (await state()).active;
+    const tile = realRows.filter({has:win.locator('[aria-current="page"]')});
+    await expect(tile).toHaveAttribute('data-tab-id',activated);
+    await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+url+'"]')).toHaveCount(0);
+    await expect(win.locator('#tabs > .tab[data-tab-id="'+activated+'"]')).toHaveCount(0);
+    await expect(realRows).toHaveCount(2);
+    const indicator = await tile.evaluate(el => {
+      const line = getComputedStyle(el,'::after');
+      return {width:line.width, right:line.insetInlineEnd, fill:line.backgroundColor};
+    });
+    expect(indicator).toEqual({width:'2px',right:'0px',fill:'rgb(31, 111, 107)'});
+    const both = (await state()).tabs.length;
+    await tile.locator('.tab-select').press('Enter');
+    expect((await state()).tabs.length).toBe(both);
+    expect((await state()).active).toBe(activated);
+    await invoke('dex:navigate',activated,base + '/inside-pin');
+    await expect.poll(async () => (await state()).tabs.find(t=>t.id===activated)?.url).toBe(base + '/inside-pin');
+    await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+url+'"]')).toHaveCount(0);
+    const plain = await open(2);
+    const beforeReuse = (await state()).tabs.length;
+    await pinGrid.locator('.starred-shortcut[data-bookmark-url="'+webUrl(2)+'"]').press('Enter');
+    await expect.poll(async () => (await state()).tabs.find(t=>t.id===plain)?.pinned).toBe(true);
+    await expect(win.locator('#tabs > .tab[data-tab-id="'+plain+'"]')).toHaveCount(0);
+    expect((await state()).tabs.length).toBe(beforeReuse);
+    await invoke('dex:close-tab',activated);
+    await invoke('dex:close-tab',plain);
 
     await invoke('dex:activate-tab',pinned);
     await realRows.locator('.tab-pin-btn').press('Enter');

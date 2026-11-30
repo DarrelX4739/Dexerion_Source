@@ -212,9 +212,9 @@ test('pinned rows and bookmarks share the rail without duplicate URLs or unsolic
   emit('dex:state',state);
   assert.equal(doc.activeElement,saved,'a title update does not redraw or unfocus bookmarks');
   saved.click();
-  assert.deepEqual(calls.at(-1),['dex:new-tab','https://saved.example/',false]);
+  assert.deepEqual(calls.at(-1),['dex:activate-sidebar-bookmark','https://saved.example/']);
   $('.starred-shortcut[data-bookmark-url="https://beta.example/"]').click();
-  assert.deepEqual(calls.at(-1),['dex:activate-tab','two']);
+  assert.deepEqual(calls.at(-1),['dex:activate-sidebar-bookmark','https://beta.example/']);
   state.tabs[0].pinned=false;
   emit('dex:state',state);
   assert.equal(doc.querySelectorAll('#rail-pins .tab.pinned').length,0);
