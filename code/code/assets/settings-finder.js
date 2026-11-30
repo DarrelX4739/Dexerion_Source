@@ -38,31 +38,35 @@
     ...[...card.querySelectorAll('.dx-card-head h3,.dx-card-head p,.dx-row .tx > b,.dx-row .tx > small,legend,h4')].map(el => el.textContent),
     ...[...card.querySelectorAll('input[aria-label],select[aria-label],button[aria-label]')].map(el => el.getAttribute('aria-label')),
   ].join(' ')) }));
-  function draw() {
+  function draw(requested = locationCategory()) {
     const terms = normalize(field.value).split(/\s+/u).filter(Boolean);
-    let count = 0;
-    const current = locationCategory();
-    for (const { card, labels } of index) {
-      const matches = terms.every(term => labels.includes(term));
-      card.toggleAttribute('data-settings-filtered', !matches);
-      const visible = matches && !card.hidden;
+    const matching = index.filter(({ card, labels }) =>
+      !card.hidden && terms.every(term => labels.includes(term))).map(({ card }) => card);
+    const current = matching.includes(requested) ? requested : matching[0];
+    for (const { card } of index) {
+      card.toggleAttribute('data-settings-inactive', card !== current);
       const link = links.get(card.id);
-      if (link) {
-        link.hidden = !visible;
-        if (visible && card === current) link.setAttribute('aria-current','location');
-        else link.removeAttribute('aria-current');
-      }
-      if (visible) count++;
+      if (!link) continue;
+      link.hidden = !matching.includes(card);
+      if (card === current) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     }
+    const count = matching.length;
     nav.hidden = count === 0;
     clearButton.hidden = !field.value;
     status.textContent = !terms.length ? '' : count
       ? count + (count === 1 ? ' matching section' : ' matching sections')
       : 'No settings match. Try a different search.';
+    return current;
+  }
+  function position(fragment, card) {
+    const target = doc.getElementById(fragment);
+    if (card && target && target !== card && card.contains(target)) target.scrollIntoView({ block:'start' });
+    else window.scrollTo({ top:0, behavior:'instant' });
   }
   form.addEventListener('submit', event => event.preventDefault());
   field.addEventListener('input', event => { if (!event.isComposing) draw(); });
-  field.addEventListener('compositionend', draw);
+  field.addEventListener('compositionend', () => draw());
   field.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.isComposing || !field.value) return;
     event.preventDefault();
@@ -76,30 +80,31 @@
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest('a[href]');
     if (!link || link.hidden) return;
-    const heading = categoryFor(link.hash.slice(1))?.querySelector('.dx-card-head h3');
+    const fragment = link.hash.slice(1);
+    const card = categoryFor(fragment);
+    const heading = card?.querySelector('.dx-card-head h3');
     if (!heading) return;
+    draw(card);
     if (desktop && !desktop.matches) sections.open = false;
     // Chromium's native fragment traversal runs after click and otherwise
     // clears focus back to body. Restore only the explicitly chosen heading.
     requestAnimationFrame(() => {
       if (location.hash !== link.hash) return;
+      position(fragment, card);
       heading.tabIndex = -1;
       heading.focus({ preventScroll:true });
     });
   });
   window.addEventListener('hashchange', () => {
     const card = locationCategory();
-    // A deep link from another control, or browser Back, must still work if a
-    // previous search hid the destination. Selecting a matching link keeps it.
-    const refilter = card && field.value && card.hasAttribute('data-settings-filtered');
-    if (refilter) field.value = '';
-    draw();
-    if (refilter) (doc.getElementById(location.hash.slice(1)) || card).scrollIntoView({ block:'start' });
+    // External deep links and Back still open a section hidden by a search.
+    if (card && field.value && links.get(card.id)?.hidden) field.value = '';
+    position(location.hash.slice(1), draw(card));
   });
-  draw();
-  // Old S-Release deep links lack a browser-native fragment. No new history
-  // entry or reload is needed to restore their original destinations.
-  if (!location.hash && new URL(location.href).searchParams.has('section')) {
-    locationCategory()?.scrollIntoView({ block:'start' });
+  const initial = draw();
+  const fragment = location.hash.slice(1);
+  if (fragment) position(fragment, initial);
+  if (fragment === 'sidebar' && initial?.id === 'sidebar') {
+    initial.querySelector('h3')?.focus({ preventScroll:true });
   }
 })(document);

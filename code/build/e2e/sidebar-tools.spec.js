@@ -3,6 +3,7 @@ const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
 const { sidebarSettings } = require('./sidebar-settings');
 const fs = require('node:fs');
+const inlineButton = (win,id) => win.locator('#sidebar-tool-icons [data-tool-id="' + id + '"]');
 
 test('Tasks and Focus timer are in the sidebar by default and tools persist', async () => {
   const run = await launchDexerion({ attempts: 1 });
@@ -19,10 +20,11 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await settings.set('Calculator placement', 'popup');
     await settings.set('Sidebar mode', 'expanded');
     await settings.close();
+    await expect(win.locator('#sidebar-tool-inline')).toBeHidden();
+    await inlineButton(win,'timer').press('Enter');
     await expect(win.locator('#rail-timer')).toBeVisible();
-    await expect(win.locator('#rail-tasks')).toBeVisible();
+    await expect(win.locator('#rail-tasks')).toBeHidden();
     await expect(win.locator('#rt-time')).toHaveText(/\d{2}:\d{2}/);
-    await expect(win.getByRole('button', {name:'Add task'}).first()).toBeVisible();
     await win.getByLabel('Timer settings').click();
     await win.locator('#rt-sound').selectOption('off');
     await win.getByLabel('Timer settings').click();
@@ -30,6 +32,7 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await expect(win.locator('#rt-phase')).toHaveText('Work');
     await win.locator('#rt-reset').click();
     await expect(win.locator('#rt-phase')).toHaveText('Ready');
+    await inlineButton(win,'tasks').press('Enter');
     await win.locator('#tk-add-toggle').click();
     await win.locator('#tk-title').fill('Sidebar fixture task');
     await win.locator('#tk-date').fill('2035-01-17');
@@ -42,6 +45,7 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await expect(win.locator('.tab[data-tab-id="' + bg + '"]')).toHaveCount(1);
     await expect(complete).toBeFocused();
     await win.evaluate(id => window.dexerion.invoke('dex:close-tab', id), bg);
+    await inlineButton(win,'notes').press('Enter');
     await win.getByLabel('Local notes').fill('A persistent local note');
     await win.getByRole('button', { name: 'Save note' }).click();
     await expect(win.getByLabel('Notes status')).toHaveText('Note saved.');
@@ -70,6 +74,7 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await win.reload({ waitUntil: 'load' });
     try {
       await expect(win.locator('#tabstrip')).toHaveClass(/rail-open/);
+      await inlineButton(win,'notes').press('Enter');
       await expect(win.getByLabel('Local notes')).toHaveValue('A persistent local note');
     } catch (error) {
       const restored = await win.evaluate(() => ({
@@ -227,6 +232,7 @@ test('Now Playing uses native audio for the current window only while its tool i
     await settings.open();
     await settings.set('Now Playing placement', 'inline');
     await settings.close();
+    await inlineButton(win,'nowPlaying').press('Enter');
     const panel = win.locator('#sidebar-tool-inline').getByRole('region', { name: 'Now Playing' });
     await expect(panel).toContainText('Audio fixture');
     await nativeAudio('/play', 'pause');
@@ -289,7 +295,9 @@ test('compact and expanded sidebar share the real S1-mock timer and Tasks state'
     await settings.open();
     await settings.set('Sidebar mode','expanded');
     await settings.close();
+    await inlineButton(win,'timer').press('Enter');
     await expect(win.locator('#sidebar-tool-inline #rt-phase')).toHaveText('Work · paused');
+    await inlineButton(win,'tasks').press('Enter');
     await expect(win.locator('#sidebar-tool-inline #tk-title')).toHaveValue('Draft across sidebar modes');
     await win.locator('#tk-date').fill('2030-01-27');
     await win.locator('#tk-add').click();
@@ -298,15 +306,58 @@ test('compact and expanded sidebar share the real S1-mock timer and Tasks state'
 
     await run.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()
       .find(w => w.webContents.getURL().includes('shell.html')).setSize(700,430));
-    await expect.poll(() => win.locator('#sidebar-tool-inline').evaluate(inline => {
-      inline.scrollTop=0;
-      return ['#rt-toggle','#tk-add-toggle'].every(sel => {
-        const action = inline.querySelector(sel), r = action.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && action.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
-      });
-    })).toBe(true);
+    for (const [id,action] of [['timer','#rt-toggle'],['tasks','#tk-add-toggle']]) {
+      await inlineButton(win,id).press('Enter');
+      await expect.poll(() => win.locator(action).evaluate(button => {
+        button.scrollIntoView({ block:'nearest' });
+        const r = button.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      })).toBe(true);
+    }
   } finally {
     try { await run.app.close(); }
     finally { fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }
+  }
+});
+
+test('expanded Inline launchers reveal one real panel and collapse after leaving it', async ({}, testInfo) => {
+  const run = await launchDexerion({ attempts:1 });
+  const {win} = run;
+  try {
+    await expect.poll(() => win.evaluate(() => !!window.DexSidebarToolSettings)).toBe(true);
+    await win.evaluate(() => {
+      window.DexSidebarRailSettings.apply({railMode:'expanded'});
+      window.DexSidebarToolSettings.apply(Object.fromEntries(window.DexSidebarTools.catalog.map(({id}) => [id,'inline'])));
+    });
+    const rail = win.locator('#tabstrip'), area = rail.locator('#sidebar-tool-inline');
+    const notes = inlineButton(win,'notes'), calc = inlineButton(win,'calculator');
+    await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(10);
+    await expect(notes).toHaveCSS('border-top-left-radius','50%');
+    await expect(inlineButton(win,'tasks')).toHaveCSS('width','32px');
+    await expect(area).toBeHidden();
+    await rail.screenshot({path:testInfo.outputPath('sidebar-inline-icons.png'),animations:'disabled'});
+    await notes.hover();
+    const panel = area.getByRole('region',{name:'Quick notes'});
+    await expect(panel).toBeVisible();
+    await panel.getByLabel('Local notes').hover();
+    await win.waitForTimeout(1100);
+    await expect(panel).toBeVisible();
+    await rail.screenshot({path:testInfo.outputPath('sidebar-inline-hover.png'),animations:'disabled'});
+    await win.locator('#omnibox').hover();
+    await win.waitForTimeout(350);
+    await expect(panel).toBeVisible();
+    await expect(panel).toBeHidden({timeout:2200});
+    await calc.press('Enter');
+    const calculator = area.getByRole('region',{name:'Calculator'});
+    await expect(calculator).toBeFocused();
+    await calculator.getByLabel('First number').fill('7');
+    await calculator.getByLabel('Second number').fill('4');
+    await expect(calculator.getByLabel('Calculator result')).toHaveText('11');
+    await win.keyboard.press('Escape');
+    await expect(area).toBeHidden();
+    await expect(calc).toBeFocused();
+  } finally {
+    await run.app.close();
+    fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
   }
 });

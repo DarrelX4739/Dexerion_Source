@@ -139,3 +139,34 @@ test('Settings changes the actual rail and address palette and preserves custom 
     finally { if (profile) fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
   }
 });
+
+test('Settings sections open individually and keep deep links and browser Back', async () => {
+  const run = await launchDexerion({ attempts:1 });
+  const {win,app} = run;
+  const inSettings = source => app.evaluate(({webContents},source) => {
+    const page = webContents.getAllWebContents().find(wc => wc.getURL().startsWith('dexerion://settings'));
+    return page?.executeJavaScript(source) ?? null;
+  }, source);
+  const visible = () => inSettings(`[...document.querySelectorAll('.settings-cards > .dx-card')]
+    .filter(card=>getComputedStyle(card).display!=='none').map(card=>card.id)`);
+  const visit = fragment => inSettings(`document.querySelector('.settings-links a[href$="${fragment}"]').click()`);
+  try {
+    await win.evaluate(() => window.dexerion.invoke('dex:new-tab','dexerion://settings#search-shortcuts',false));
+    await expect.poll(visible).toEqual(['search']);
+    await expect.poll(() => inSettings('location.hash')).toBe('#search-shortcuts');
+    const started = await inSettings('performance.timeOrigin');
+    await visit('#about');
+    await expect.poll(visible).toEqual(['about']);
+    await expect.poll(() => inSettings("document.activeElement.textContent")).toBe('About');
+    await visit('#search');
+    await expect.poll(visible).toEqual(['search']);
+    await expect.poll(() => inSettings('scrollY')).toBe(0);
+    await inSettings('history.back()');
+    await expect.poll(visible).toEqual(['about']);
+    await expect.poll(() => inSettings('performance.timeOrigin')).toBe(started);
+    await expect.poll(() => inSettings('document.querySelector("[aria-current=page]").textContent')).toBe('About');
+  } finally {
+    await app.close();
+    fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+  }
+});

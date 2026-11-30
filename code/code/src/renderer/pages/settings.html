@@ -86,10 +86,6 @@
 .dx-note code{font-family:var(--font-mono);font-size:11.5px;background:var(--pfield);
   border:1px solid var(--pborder);border-radius:var(--r-xs);padding:1px 5px}
 
-/* A cold deep link is resolved while asynchronous settings rows and fonts
-   settle. Leave space so a shifted section heading stays on screen. */
-.settings-cards > .dx-card:target { scroll-margin-block-start: 64px; }
-#sidebar { scroll-margin-block-start: 14px; }
 #sidebar input[type=number] { width:90px; }
 #sidebar-save-status { min-height:1em; color:var(--pmuted); font-size:12px; }
 #sidebar-save-status[data-error], #download-rule-status[data-error] { color:var(--dx-danger); }
@@ -108,15 +104,13 @@
 #keyword-status {min-height:1em}
 @media(max-width:660px){#keyword-fields{grid-template-columns:1fr}}
 @media (max-width:520px){.themes{grid-template-columns:1fr}}
-.dx-card[data-settings-filtered]{display:none!important}
+.dx-card[data-settings-inactive]{display:none!important}
 #settings-find{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
 #settings-query{min-width:min(240px,100%);max-width:100%}
 #settings-search-status{display:block;flex-basis:100%;color:var(--pfg-2);font-size:12px}
 #settings-search-status:empty{display:none}
 
-/* The S-Release index earns its own column only on a wide Settings page.
-   The cards stay in document order, so search, anchors, Ctrl+F and keyboard
-   navigation can still reach every Beta control without changing panels. */
+/* Keep the S-Release navigation column and present one section at a time. */
 .settings-cards { min-width:0; }
 .settings-index { min-width:0; margin-bottom:14px; color:var(--pfg-2); }
 .settings-index summary { width:fit-content; padding:7px 4px; font:600 12px/1.35 var(--font); cursor:pointer; }
@@ -127,7 +121,7 @@
 }
 .settings-links a[hidden], .settings-index[hidden] { display:none; }
 .settings-links a:hover, .settings-links a:focus-visible { color:var(--pfg); background:var(--phover); }
-.settings-links a[aria-current="location"] { color:var(--pfg); font-weight:650; box-shadow:inset 2px 0 var(--accent); }
+.settings-links a[aria-current="page"] { color:var(--pfg); font-weight:650; box-shadow:inset 2px 0 var(--accent); }
 .settings-index :is(a,summary):focus-visible, .settings-cards h3:focus-visible { outline:2px solid var(--pfg); outline-offset:-2px; }
 @media (forced-colors:active) { .settings-links a[aria-current] { border-inline-start:2px solid Highlight; } }
 @media (min-width:980px) {
@@ -240,7 +234,7 @@
       <div class="ctl"><input type="number" id="sidebar-close-delay" data-sidebar="railCloseDelay" min="0" max="1500" aria-label="Close delay (ms)" disabled></div></div>
     <div class="dx-row"><div class="tx"><b>Animate auto-expand</b><small>Use a short reveal when the sidebar opens or closes. Respects your reduced-motion setting.</small></div>
       <div class="ctl"><label class="dx-sw"><input type="checkbox" id="sidebar-animate" data-sidebar="railAnimate" aria-label="Animate auto-expand" disabled><i></i></label></div></div>
-    <div class="dx-row"><div class="tx"><b>Sidebar tools</b><small>Inline tools fill a panel in the open rail. Icon / popup tools open only when selected.</small></div></div>
+    <div class="dx-row"><div class="tx"><b>Sidebar tools</b><small>In the expanded sidebar, hover or click an Inline tool to open it. It closes one second after you leave it. Icon / popup tools open when selected.</small></div></div>
     <div id="sidebar-tool-rows" aria-label="Sidebar tools"></div>
     <p id="sidebar-save-status" role="status"></p>
   </div>
@@ -387,27 +381,6 @@ let theme='dark', accent=DEFAULT_ACCENT;
 let appearanceRequest=0;
 let skin='dexerion';
 const openedFromDexi=new URLSearchParams(location.search).get('source')==='dexi';
-// The browser can jump to the fragment before shorter async placeholder rows
-// and font metrics settle. Re-align only while opening, and relinquish scroll
-// control as soon as the person interacts.
-if(openedFromDexi&&location.hash){
-  const card=document.getElementById(location.hash.slice(1));
-  if(card?.matches('.settings-cards > .dx-card')){
-    const controller=new AbortController();
-    const find=()=>{
-      const heading=card.querySelector('h3')?.getBoundingClientRect();
-      if(heading&&(heading.top<0||heading.bottom>innerHeight))card.scrollIntoView({block:'start',behavior:'instant'});
-    };
-    const layout=new ResizeObserver(find);
-    const stop=()=>{layout.disconnect();controller.abort();};
-    for(const name of ['pointerdown','wheel','touchstart','keydown','hashchange'])
-      window.addEventListener(name,stop,{capture:true,passive:true,signal:controller.signal});
-    layout.observe(document.querySelector('.dx-page'));
-    layout.observe(card);
-    requestAnimationFrame(find);
-    setTimeout(stop,1000);
-  }
-}
 function toast(msg,err){
   const t=document.getElementById('saved');
   t.textContent=msg||'Saved';

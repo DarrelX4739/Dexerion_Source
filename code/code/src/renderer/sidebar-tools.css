@@ -16,6 +16,20 @@ body.vertical #tabstrip.rail-collapsed #rail-settings-btn { display:grid; }
 #sidebar-tool-icons button:hover, #sidebar-tool-icons button[aria-expanded="true"], #sidebar-tool-close:hover {
   color:var(--fg); background:var(--hover); border-color:var(--accent);
 }
+/* Inline launchers use the same circular chrome as compact Tasks. */
+#sidebar-tool-icons button[data-placement="inline"] {
+  width:32px; height:32px; flex:none; border-radius:50%;
+  color:var(--fg2); border-color:var(--hair2);
+}
+#sidebar-tool-icons button[data-placement="inline"]:is(:hover,[aria-expanded="true"]) {
+  color:var(--fg); border-color:color-mix(in srgb,var(--accent) 45%,var(--hair2));
+}
+#sidebar-tool-icons button[data-placement="inline"][data-tool-id="timer"] {
+  color:var(--accent-ink); background:var(--accent); border-color:transparent;
+}
+#sidebar-tool-icons button[data-placement="inline"][data-tool-id="timer"]:hover { filter:brightness(1.1); }
+body.vertical #tabstrip.rail-collapsed #sidebar-tool-icons button[data-placement="inline"] { margin-inline:auto; }
+#sidebar-tool-icons button[data-placement="inline"]:focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
 #sidebar-tool-popup {
   position:absolute; z-index:30; bottom:calc(100% + 4px); inset-inline:0;
   max-height:min(62vh,550px); overflow:auto; border-radius:var(--r-md);

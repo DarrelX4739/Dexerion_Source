@@ -75,8 +75,10 @@ test('the integrated shell boots, keeps sidebar task keyboard focus and dispatch
   assert.equal(doc.documentElement.dataset.textSize, 'medium');
   assert.equal(doc.querySelectorAll('.tab').length, 2);
   assert.deepEqual({...w.DexSidebarToolSettings.read()}, {tasks:'inline',timer:'inline'});
-  assert.equal($('#rail-tasks').hidden,false);
-  assert.equal($('#rail-timer').hidden,false);
+  assert.equal($('#rail-tasks').hidden,true);
+  assert.equal($('#rail-timer').hidden,true);
+  $('[data-tool-id="tasks"]').click();
+  await tick();
   const first = $('#tk-peek .tk-box');
   first.focus();
   assert.equal(doc.activeElement,first);
@@ -98,6 +100,8 @@ test('the integrated shell boots, keeps sidebar task keyboard focus and dispatch
   emit('dex:state',state);
   assert.equal(doc.activeElement,$('#tk-title'));
   assert.equal($('#tk-title').value,'My draft');
+  $('[data-tool-id="timer"]').click();
+  await tick();
   assert.equal($('#rt-toggle').getAttribute('aria-label'),'Start focus timer');
   $('#rt-toggle').click();
   assert.deepEqual(calls.at(-1), ['dex:pomo-toggle']);
@@ -158,6 +162,7 @@ test('sidebar task submission is single-flight; errors and intervening edits pre
   w.dexerion.invoke = (channel, ...args) => channel === 'dex:tasks-add'
     ? new Promise((resolve,reject) => requests.push({input:args[0],resolve,reject}))
     : original(channel,...args);
+  $('[data-tool-id="tasks"]').click();
   $('#tk-add-toggle').click();
   $('#tk-title').value = 'First draft';
   $('#tk-date').value = '2031-02-02';
@@ -272,7 +277,10 @@ test('compact focus timer starts directly and its clock opens the same running t
   assert.equal($('#tk-title').value,'Keep this draft');
   esc();
   w.DexSidebarRailSettings.apply({railMode:'expanded'});
+  assert.equal($('#sidebar-tool-inline').hidden,true);
+  $('[data-tool-id="timer"]').click();
   assert.equal($('#sidebar-tool-inline #rt-toggle'),full);
+  $('[data-tool-id="tasks"]').click();
   assert.equal($('#sidebar-tool-inline #tk-title').value,'Keep this draft');
 });
 
@@ -369,4 +377,44 @@ test('assistant resizing completes if pointer capture is unavailable and cleans 
   drag(grip,'pointerdown');
   drag(conversation,'pointermove',{buttons:0});
   assert(!grip.classList.contains('dragging'));
+});
+
+test('all Inline launchers stay compact until used, with one cancelable one-second close', async t => {
+  const {w,doc,$} = await shell(t);
+  w.DexSidebarToolSettings.apply(Object.fromEntries(w.DexSidebarTools.catalog.map(({ id }) => [id,'inline'])));
+  const inline = $('#sidebar-tool-inline');
+  const launchers = [...doc.querySelectorAll('#sidebar-tool-icons button')];
+  assert.equal(launchers.length, w.DexSidebarTools.catalog.length);
+  assert(launchers.every(b => b.dataset.placement === 'inline' && b.getAttribute('aria-expanded') === 'false'));
+  assert(inline.hidden);
+  const event = (el,type) => el.dispatchEvent(new w.PointerEvent(type, { pointerType:'mouse' }));
+  const notes = $('[data-tool-id="notes"]');
+  const wait = ms => new Promise(resolve => w.setTimeout(resolve,ms));
+  event(notes,'pointerenter');
+  assert.equal(notes.getAttribute('aria-expanded'),'true');
+  event(notes,'pointerleave');
+  await wait(300);
+  assert(!inline.hidden,'a brief pointer transit does not close the tool');
+  event(inline,'pointerenter');
+  await wait(1050);
+  assert(!inline.hidden,'the pointer can stay inside the panel');
+  event(inline,'pointerleave');
+  await wait(1050);
+  assert(inline.hidden);
+  assert.equal(notes.getAttribute('aria-expanded'),'false');
+  notes.click();
+  const field = inline.querySelector('textarea');
+  field.focus();
+  field.value = 'Keep this draft';
+  await wait(1050);
+  assert(!inline.hidden,'an active text edit is not interrupted');
+  doc.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert(inline.hidden);
+  assert.equal(doc.activeElement, notes);
+  notes.click();
+  assert.equal(inline.querySelector('textarea'),field);
+  assert.equal(field.value,'Keep this draft');
+  $('[data-tool-id="calculator"]').click();
+  assert.deepEqual([...inline.children].map(el => el.dataset.sidebarTool), ['calculator']);
+  assert($('#sidebar-tool-popup').hidden);
 });

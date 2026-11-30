@@ -69,9 +69,5 @@
     save({ rail: { [input.dataset.sidebar]: value } });
   };
   window.addEventListener('focus', () => { if (ready) saving.then(() => read()); });
-  if (location.hash === '#sidebar') {
-    root.scrollIntoView({ block: 'start' });
-    root.querySelector('h3').focus({ preventScroll: true });
-  }
   read(6);
 })();

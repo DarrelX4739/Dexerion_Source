@@ -14,6 +14,7 @@
     ['nowPlaying', 'Now Playing', 'M3 12h2m2-4v8m4-12v16m4-12v8m4-6v4m2-2h1'],
   ].map(([id, title, iconPath]) => Object.freeze({ id, title, iconPath })));
   const storeKey = 'dexerion.sidebarTools.v1';
+  const inlineCloseDelay = 1000;
   const notesKey = 'dexerion.sidebarTools.notes.v1';
   const unitTypes = {
     Length: { m: 1, km: 1000, cm: .01, mi: 1609.344, yd: .9144, ft: .3048, in: .0254 },
@@ -57,9 +58,39 @@
     const stash = find('sidebar-tool-stash'), closeButton = find('sidebar-tool-close');
     const records = new Map();
     let prefs, active = null, expanded = rail.isExpanded();
+    let revealed = null, hoveredLauncher = null, pointerInInline = false, closeTimer = null;
     const miniTasks = find('tm-open'), miniClock = find('rm-open');
     const inlineNative = id => (id === 'timer' || id === 'tasks') && prefs[id] === 'inline';
-    const openFromRail = item => prefs[item.id] === 'inline' && (expanded || inlineNative(item.id));
+    const openFromRail = item => prefs[item.id] === 'inline' &&
+      (expanded ? revealed === item.id : inlineNative(item.id));
+    const preservesFocus = () => {
+      const focused = doc.activeElement;
+      return inline.contains(focused) && focused.matches(':focus-visible,input,textarea,select');
+    };
+    function cancelInlineClose() {
+      if (closeTimer !== null) { win.clearTimeout(closeTimer); closeTimer = null; }
+    }
+    function resetReveal() {
+      cancelInlineClose();
+      revealed = null;
+      pointerInInline = false;
+    }
+    function scheduleInlineClose() {
+      cancelInlineClose();
+      if (!revealed || pointerInInline || hoveredLauncher === revealed || preservesFocus()) return;
+      closeTimer = win.setTimeout(() => {
+        closeTimer = null;
+        resetReveal();
+        render();
+      }, inlineCloseDelay);
+    }
+    function reveal(id, focus = false) {
+      if (!expanded || prefs[id] !== 'inline') return;
+      if (active) dismiss(false);
+      if (revealed !== id) { revealed = id; render(); }
+      if (focus) records.get(id).wrapper.focus();
+      scheduleInlineClose();
+    }
     function make(name, text) {
       const e = doc.createElement(name);
       if (text != null) e.textContent = text;
@@ -259,6 +290,7 @@
       if (records.has(item.id)) return records.get(item.id);
       const wrapper = make('section'); wrapper.className = 'sidebar-tool-panel'; wrapper.hidden = true;
       wrapper.setAttribute('aria-label', item.title);
+      wrapper.tabIndex = -1;
       wrapper.dataset.sidebarTool = item.id;
       const title = make('h3', item.title);
       const existing = find(item.id === 'timer' ? 'rail-timer' : item.id === 'tasks' ? 'rail-tasks' : '');
@@ -292,6 +324,7 @@
     }
     function open(id) {
       if (active === id) { dismiss(); return; }
+      resetReveal();
       active = id;
       rail.setToolPopup(true);
       render();
@@ -311,12 +344,13 @@
       }
     }
     function render() {
-      const iconIds = catalog.filter(item => prefs[item.id] && (!inlineNative(item.id) &&
-        (prefs[item.id] === 'popup' || !expanded || active === item.id))).map(item => item.id);
+      if (revealed && (!expanded || prefs[revealed] !== 'inline')) resetReveal();
+      const iconIds = catalog.filter(item => prefs[item.id] && (expanded || !inlineNative(item.id))).map(item => item.id);
       if (active && !prefs[active]) { dismiss(false); return; }
       const iconKey = iconIds.join('|');
       if (icons.dataset.items !== iconKey) {
         icons.dataset.items = iconKey;
+        hoveredLauncher = null;
         icons.replaceChildren(...iconIds.map(id => {
           const item = catalog.find(row => row.id === id), b = make('button');
           const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -326,12 +360,31 @@
           path.setAttribute('d', item.iconPath); svg.append(path); b.append(svg);
           b.type = 'button'; b.dataset.toolId = id; b.title = item.title;
           b.setAttribute('aria-label', 'Open ' + item.title);
-          b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', 'sidebar-tool-popup');
-          b.onclick = () => open(id);
+          b.addEventListener('pointerenter', e => {
+            if (e.pointerType === 'touch') return;
+            hoveredLauncher = id;
+            if (!active && !preservesFocus()) reveal(id);
+            scheduleInlineClose();
+          });
+          b.addEventListener('pointerleave', () => {
+            if (hoveredLauncher === id) hoveredLauncher = null;
+            scheduleInlineClose();
+          });
+          b.onclick = e => {
+            if (expanded && prefs[id] === 'inline') reveal(id, e.detail === 0);
+            else open(id);
+          };
           return b;
         }));
       }
-      for (const b of icons.children) b.setAttribute('aria-expanded', String(b.dataset.toolId === active));
+      for (const b of icons.children) {
+        const id = b.dataset.toolId, inlinePlacement = prefs[id] === 'inline';
+        b.dataset.placement = prefs[id];
+        b.setAttribute('aria-expanded', String(id === active || id === revealed));
+        if (expanded && inlinePlacement) b.removeAttribute('aria-haspopup');
+        else b.setAttribute('aria-haspopup', 'dialog');
+        b.setAttribute('aria-controls', expanded && inlinePlacement ? 'sidebar-tool-inline' : 'sidebar-tool-popup');
+      }
       for (const item of catalog) {
         const inPopup = item.id === active;
         const inRail = openFromRail(item) && !inPopup;
@@ -360,13 +413,30 @@
     closeButton.onclick = () => dismiss();
     if (miniClock) miniClock.onclick = () => { if (inlineNative('timer')) open('timer'); };
     if (miniTasks) miniTasks.onclick = () => { if (inlineNative('tasks')) open('tasks'); };
+    inline.addEventListener('pointerenter', e => {
+      if (e.pointerType !== 'touch' && revealed) { pointerInInline = true; cancelInlineClose(); }
+    });
+    inline.addEventListener('pointerleave', () => { pointerInInline = false; scheduleInlineClose(); });
+    inline.addEventListener('focusin', scheduleInlineClose);
+    inline.addEventListener('focusout', () => win.queueMicrotask(scheduleInlineClose));
     tabstrip.addEventListener('dexerion:rail-layout', e => { expanded = e.detail.expanded; render(); });
     doc.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || !active) return;
-      e.preventDefault(); dismiss();
+      if (e.key !== 'Escape' || !(active || revealed)) return;
+      e.preventDefault();
+      if (active) { dismiss(); return; }
+      const launcher = icons.querySelector('[data-tool-id="' + revealed + '"]');
+      const restore = inline.contains(doc.activeElement);
+      resetReveal();
+      render();
+      if (restore) launcher?.focus();
     }, true);
     doc.addEventListener('pointerdown', e => { if (active && !dock.contains(e.target) && !miniTasks?.contains(e.target) && !miniClock?.contains(e.target)) dismiss(false); });
-    win.addEventListener('blur', () => dismiss(false));
+    win.addEventListener('blur', () => {
+      hoveredLauncher = null;
+      resetReveal();
+      if (active) dismiss(false);
+      else render();
+    });
     doc.addEventListener('visibilitychange', () => {
       for (const [id, state] of records) if (builders[id]) state.changed?.(state.visible);
     });
