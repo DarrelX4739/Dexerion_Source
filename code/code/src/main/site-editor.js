@@ -30,6 +30,22 @@ function save(current, payload) {
   }
   return result;
 }
+// A failed explicit write must not leak into a later account autosave, a
+// revision prompt, or another view. Restore even the presence of each field.
+function commitArtifact(chat, message, artifact, persist) {
+  const hadEditedAt = Object.hasOwn(message, 'editedAt');
+  const hadUpdatedAt = Object.hasOwn(chat, 'updatedAt');
+  const before = { artifact: message.artifact, editedAt: message.editedAt, updatedAt: chat.updatedAt };
+  message.artifact = artifact;
+  message.editedAt = chat.updatedAt = Date.now();
+  try { if (persist()) return true; } catch {}
+  message.artifact = before.artifact;
+  if (hadEditedAt) message.editedAt = before.editedAt;
+  else delete message.editedAt;
+  if (hadUpdatedAt) chat.updatedAt = before.updatedAt;
+  else delete chat.updatedAt;
+  return false;
+}
 // Compact mode is local to Code; other overlays keep their normal docking.
 function presentation({ width, dock, aiOpen, chatSelected }) {
   const compact = dock.width < 360;
@@ -42,4 +58,4 @@ function presentation({ width, dock, aiOpen, chatSelected }) {
     bounds: compact ? { ...dock, x: 0, width } : dock,
   };
 }
-module.exports = { validateFiles, save, presentation };
+module.exports = { validateFiles, save, commitArtifact, presentation };

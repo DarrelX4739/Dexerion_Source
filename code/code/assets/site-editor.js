@@ -4,7 +4,7 @@
   const $ = id => document.getElementById(id), bridge = window.dexerion;
   const file = $('file'), code = $('code'), hi = $('highlight'), gutter = $('gutter');
   let saved, baseVersion, files = [], active = 0, busy = false, dirty = false, ticket = 0, previewInfo = null;
-  let animation = 0, confirmAction = '', lastStatus = '';
+  let animation = 0, confirmAction = '', lastStatus = '', sessionOnly = false;
   const dataFiles = art => art.files?.length ? art.files : [{ path: 'index.html', content: art.html || '' }];
   const capture = () => files.map(f => ({ path: f.path, content: f.area ? f.area.value : f.content }));
   const notify = (text, error = false) => {
@@ -12,7 +12,7 @@
     $('status').classList.toggle('error', error);
   };
   function state() {
-    $('state').textContent = dirty ? 'Unsaved changes' : 'Saved · v' + baseVersion;
+    $('state').textContent = dirty ? 'Unsaved changes' : (sessionOnly ? 'Session only · v' : 'Saved · v') + baseVersion;
     $('save').disabled = !!busy || !dirty;
     $('code').querySelectorAll('textarea').forEach(area => { area.readOnly = busy; });
   }
@@ -105,6 +105,7 @@
   }
   function apply(result) {
     saved = result.artifact; baseVersion = Number(saved.version) || 1; dirty = false;
+    sessionOnly = result.sessionOnly === true;
     versions(); state(); serve();
   }
   function confirm(key,text) {
@@ -150,7 +151,9 @@
     try {
       const result = await bridge.invoke('dex:site-editor-save',{baseVersion,files:capture()});
       if (!result?.ok) throw new Error(result?.error || 'No changes were saved.');
-      apply(result); notify(result.warnings?.length ? 'Saved. ' + result.warnings[0] : 'All files saved.');
+      apply(result);
+      const message = result.sessionOnly ? 'Saved for this session only.' : 'All files saved.';
+      notify(message + (result.warnings?.length ? ' ' + result.warnings[0] : ''));
     } catch (e) { notify(e.message || 'Save failed. Your draft is still open.',true); }
     finally { busy = false; state(); }
   }
@@ -206,7 +209,8 @@
     try {
       const result=await bridge.invoke('dex:site-editor-restore',{baseVersion,at:Number($('versions').value)});
       if (!result?.ok) throw new Error(result?.error || 'Restore failed.');
-      loadFiles(dataFiles(result.artifact)); apply(result); $('actions').open=false; notify('Earlier version restored.');
+      loadFiles(dataFiles(result.artifact)); apply(result); $('actions').open=false;
+      notify(result.sessionOnly ? 'Earlier version restored for this session only.' : 'Earlier version restored.');
     } catch(e) { notify(e.message,true); } finally { busy=false; state(); }
   };
   $('versions').onchange = () => { confirmAction=''; };
@@ -219,6 +223,7 @@
     try {
       const result=await bridge.invoke('dex:site-editor-load'); saved=result.artifact;
       showChatControl(result.canSwitch);
+      sessionOnly = result.sessionOnly === true;
       baseVersion = result.draft?.baseVersion || Number(saved.version) || 1;
       $('title').textContent=saved.title || 'Untitled website'; document.title = $('title').textContent + ' · Website code';
       $('workspace').hidden=false; loadFiles(result.draft?.files || dataFiles(saved),result.draft?.active);

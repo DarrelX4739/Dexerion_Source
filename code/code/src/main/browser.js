@@ -4690,8 +4690,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return { st, rec, store, chat, message: rec.editorOwner, drafts: siteEditorDrafts.get(st) };
   }
   ipcMain.handle('dex:site-editor-load', (e) => {
-    const { st, rec, message, drafts } = editorTarget(e);
-    return { artifact: message.artifact, draft: drafts.get(message) || null, canSwitch: editorPresentation(st, rec).canSwitch };
+    const { st, rec, store, message, drafts } = editorTarget(e);
+    return { artifact: message.artifact, draft: drafts.get(message) || null, canSwitch: editorPresentation(st, rec).canSwitch, sessionOnly: store.sessionOnly === true };
   });
   ipcMain.handle('dex:site-editor-show-chat', (e) => {
     const { st, rec } = editorTarget(e);
@@ -4717,12 +4717,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   function finishSiteEdit({ st, rec, store, chat, message, drafts }, result) {
     if (!result.ok) return result;
-    message.artifact = result.artifact;
-    message.editedAt = chat.updatedAt = Date.now();
-    store.persist(); store.notify(); drafts.delete(message);
+    const { commitArtifact } = require('./site-editor');
+    if (!commitArtifact(chat, message, result.artifact, store.persistSiteEdit))
+      return { ok: false, error: 'The changes could not be written to disk. Your draft is unchanged and you can try again.' };
+    drafts.delete(message);
+    store.notify();
     // Update just this card, not the entire conversation or a streaming reply.
-    st.win.webContents.send('dex:site-editor-saved', { chatId: rec.chatId, index: rec.index, messageId: message.id, artifact: message.artifact });
-    return result;
+    try { st.win.webContents.send('dex:site-editor-saved', { chatId: rec.chatId, index: rec.index, messageId: message.id, artifact: message.artifact }); } catch {}
+    return { ...result, sessionOnly: store.sessionOnly === true };
   }
   ipcMain.handle('dex:site-editor-restore', (e, payload) => {
     const target = editorTarget(e);
@@ -5645,6 +5647,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         list: A.chats,
         find: (id) => chatFor(A, String(id || '')),
         persist: () => saveAcc(st.accountId),
+        persistSiteEdit: () => profile.saveAccountChats(st.accountId, A.chats),
         notify: () => broadcastChats(st.accountId),
       };
     }
@@ -5669,6 +5672,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         return chat;
       },
       persist: () => {},
+      persistSiteEdit: () => true,
+      sessionOnly: true,
       notify: () => broadcastChats(st.accountId),
     };
   }

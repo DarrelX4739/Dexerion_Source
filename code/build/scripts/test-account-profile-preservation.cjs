@@ -122,6 +122,53 @@ test('direct Dexi writes also preserve a task file that could not be read', t =>
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), [{ id: 'new' }]);
 });
 
+test('explicit website saves only replace a readable chats file after a successful flush', t => {
+  const { profile, accountDir } = fixture(t);
+  fs.mkdirSync(accountDir, { recursive: true });
+  const chats = path.join(accountDir, 'chats.json');
+  const history = path.join(accountDir,'history.json');
+  const original = '[{"id":"first","messages":[]}]  ';
+  fs.writeFileSync(chats, original);
+  fs.writeFileSync(history,'[{"title":"leave me alone"}]\n');
+  const account = profile.loadAccountData('default');
+  account.chats[0].messages.push({artifact:{kind:'site',title:'Exact source',files:[{path:'index.html',content:'  <main>saved</main>\n'}]}});
+  const flush = t.mock.method(fs, 'fsyncSync', () => { throw Object.assign(new Error('disk flush failed'),{code:'EIO'}); });
+  assert.equal(profile.saveAccountChats('default',account.chats),false);
+  flush.mock.restore();
+  assert.equal(fs.readFileSync(chats,'utf8'),original);
+  assert.ok(!fs.readdirSync(accountDir).some(name=>name.startsWith('chats.json.explicit-')));
+  const realRename=fs.renameSync;
+  const rename=t.mock.method(fs,'renameSync',(from,to)=>{
+    if (to === chats) throw Object.assign(new Error('replace denied'),{code:'EACCES'});
+    return realRename(from,to);
+  });
+  assert.equal(profile.saveAccountChats('default',account.chats),false);
+  rename.mock.restore();
+  assert.equal(fs.readFileSync(chats,'utf8'),original);
+  assert.ok(!fs.readdirSync(accountDir).some(name=>name.startsWith('chats.json.explicit-')));
+  assert.equal(profile.saveAccountChats('default',account.chats),true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(chats,'utf8')),account.chats);
+  assert.equal(fs.readFileSync(history,'utf8'),'[{"title":"leave me alone"}]\n');
+});
+
+test('a corrupted chats file is preserved even if a Code save started with a previously sound cached account', t => {
+  const {profile,accountDir}=fixture(t);
+  fs.mkdirSync(accountDir,{recursive:true});
+  const file=path.join(accountDir,'chats.json'), original='[{"id":"old"}]';
+  fs.writeFileSync(file,original);
+  const account=profile.loadAccountData('default');
+  for (const raw of ['{"id":"wrong top-level shape"}', '[null]', '[{"id":"truncated"}']) {
+    fs.writeFileSync(file,raw);
+    assert.equal(profile.saveAccountChats('default',account.chats),false);
+    assert.equal(profile.saveAccountData('default',account),false);
+    assert.equal(fs.readFileSync(file,'utf8'),raw);
+    assert.deepEqual(profile.loadAccountData('default').chats,[]);
+    fs.writeFileSync(file,original);
+    assert.deepEqual(profile.loadAccountData('default').chats,[{id:'old'}]);
+  }
+  assert.equal(profile.saveAccountChats('default',account.chats),true);
+});
+
 const namedAccount = { id: 'work', name: 'Work' };
 const registry = JSON.stringify({ accounts: [namedAccount], defaultAccountId: namedAccount.id }) + '\n';
 const namedWindow = { accountId: namedAccount.id, tabs: [page], activeIndex: 0 };

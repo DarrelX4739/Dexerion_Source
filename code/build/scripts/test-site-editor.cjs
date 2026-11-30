@@ -29,6 +29,25 @@ test('editor rejects the whole draft rather than silently omitting unsafe, blank
   assert.equal(validateFiles([{path:'empty.js',content:''}],true),'');
   assert.equal(save(current,{baseVersion:1,files:[{path:'only.json',content:'{}'}]}).ok,false);
 });
+test('an explicit profile commit leaves the previous artifact and exact metadata on failure', () => {
+  const { commitArtifact } = require(path.join(folder,'src/main/site-editor'));
+  const initial=base(), next=save(initial,{baseVersion:1,files:initial.files}).artifact;
+  const message={artifact:initial}, chat={updatedAt:123,messages:[message]};
+  const rejected = commitArtifact(chat,message,next,()=>{
+    assert.equal(message.artifact,next,'the disk writer serializes the proposed complete chat');
+    return false;
+  });
+  assert.equal(rejected,false);
+  assert.equal(message.artifact,initial);
+  assert.equal(Object.hasOwn(message,'editedAt'),false);
+  assert.equal(chat.updatedAt,123);
+  message.editedAt=456;
+  assert.equal(commitArtifact(chat,message,next,()=>{throw new Error('temporary failure');}),false);
+  assert.equal(message.editedAt,456);
+  assert.equal(commitArtifact(chat,message,next,()=>true),true);
+  assert.equal(message.artifact,next);
+  assert.equal(message.editedAt,chat.updatedAt);
+});
 test('Code only: give narrow side-by-side layouts the full viewport and restore docking when room returns', () => {
   const { presentation } = require(path.join(folder,'src/main/site-editor'));
   const dock = (x,width) => ({x,y:62,width,height:456});
@@ -53,10 +72,13 @@ async function mount(t, state) {
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.invalid/'});
   t.after(()=>dom.window.close()); const w=dom.window, d=w.document;
   w.dexerion={invoke:async (ch,p) => {
-    if (ch==='dex:site-editor-load') return {artifact:state.art,draft:state.draft,canSwitch:state.canSwitch};
+    if (ch==='dex:site-editor-load') return {artifact:state.art,draft:state.draft,canSwitch:state.canSwitch,sessionOnly:state.sessionOnly};
     if (ch==='dex:site-editor-show-chat') {state.switched = true; return true;}
     if (ch==='dex:site-editor-close') { state.draft=p; return {ok:true}; }
-    if (ch==='dex:site-editor-save') { const r=save(state.art,p); if(r.ok) {state.art=r.artifact;state.draft=null;} return r; }
+    if (ch==='dex:site-editor-save') {
+      if (state.diskFailed) return {ok:false,error:'The changes could not be written to disk. Your draft is unchanged.'};
+      const r=save(state.art,p); if(r.ok) {state.art=r.artifact;state.draft=null;} return {...r, sessionOnly:state.sessionOnly};
+    }
     if (ch==='dex:ai-site-serve') {state.serves.push(p.artifact.files); return {ok:true,id:'1234abcd',entry:'index.html',pages:['index.html']};}
     throw new Error('Unexpected '+ch);
   }};
@@ -87,4 +109,17 @@ test('real editor DOM: drafts survive file switching + close/reopen, save update
   f.d.dispatchEvent(new f.w.KeyboardEvent('keydown',{ctrlKey:true,key:'s',bubbles:true,cancelable:true}));await f.flush();
   assert.equal(state.art.version,2);assert.equal(state.serves.at(-1)[0].content,html);assert.equal(state.art.files[1].content,'body { color: red; }');
   input(f,'another draft');state.art={...state.art,version:3};f.sel('save').click();await f.flush();assert.match(f.sel('status').textContent,/changed elsewhere/);assert.equal(f.sel('state').textContent,'Unsaved changes');
+});
+
+test('editor keeps a draft after a write failure and labels successful session-only changes honestly',async(t)=>{
+  const state={art:base(),draft:null,serves:[],diskFailed:true,sessionOnly:true};
+  const f=await mount(t,state), a=f.d.querySelector('textarea:not([hidden])');
+  a.value='<!doctype html><title>Retried</title><main>Draft remains</main>'; a.dispatchEvent(new f.w.Event('input'));
+  f.sel('save').click(); await f.flush();
+  assert.match(f.sel('status').textContent,/could not be written to disk/); assert.match(a.value,/Draft remains/);
+  assert.equal(f.sel('state').textContent,'Unsaved changes'); assert.equal(state.serves.length,1);
+  state.diskFailed=false; f.sel('save').click(); await f.flush();
+  assert.equal(f.sel('status').textContent,'Saved for this session only.');
+  assert.equal(f.sel('state').textContent,'Session only · v2');
+  assert.equal(state.serves.length,2);
 });

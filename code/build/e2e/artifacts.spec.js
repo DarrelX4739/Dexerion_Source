@@ -661,6 +661,89 @@ test('narrow windows can switch between native Code and Dexi without resizing or
   }
 });
 
+test('Code Save and Restore report failed disk writes and preserve the draft until retry', async () => {
+  const mock = await startAiMock({ reply:SITE_REPLY });
+  const { app, win, profile } = await launchDexerion({aiBase:mock.url});
+  const chatsFile = path.join(profile, 'Accounts', 'default', 'chats.json');
+  const disk = () => fs.readFileSync(chatsFile, 'utf8');
+  const diskArtifact = () => JSON.parse(disk()).flatMap(c=>c.messages).find(m=>m.artifact?.kind==='site')?.artifact;
+  const status = () => editorEval(app, "document.getElementById('status').textContent");
+  const state = () => editorEval(app, "document.getElementById('state').textContent");
+  const clickSave = () => editorEval(app, "document.getElementById('save').click(); true");
+  const clickRestore = () => editorEval(app, "(() => { const a=document.getElementById('actions');a.open=true; const b=document.getElementById('restore'); b.click(); b.click(); return true; })()");
+  const failChatRename = (enabled) => app.evaluate(({app}, data) => {
+    const fs = process.getBuiltinModule('fs'), path = process.getBuiltinModule('path');
+    const target = path.join(app.getPath('userData'), 'Accounts', 'default', 'chats.json');
+    if (target !== data.file) throw new Error('Not the disposable profile.');
+    const key = '__testExplicitCodeRename';
+    const before = globalThis[key];
+    if (before) { fs.renameSync=before.rename; delete globalThis[key]; }
+    if (!data.enabled) return before?.attempts || 0;
+    const probe = globalThis[key] = { rename:fs.renameSync, attempts:0 };
+    fs.renameSync = (from,to) => {
+      // Scoped to the unique temp written only by an explicit Code action, in
+      // this disposable profile. Normal history/chat autosaves are unmodified.
+      if (to === target && typeof from === 'string' && from.startsWith(target+'.explicit-')) {
+        probe.attempts++;
+        throw Object.assign(new Error('Test-only chat replace denied'),{code:'EACCES'});
+      }
+      return probe.rename(from,to);
+    };
+    return 0;
+  }, {enabled,file:chatsFile});
+  try {
+    await win.evaluate(async () => {
+      await window.dexerion.invoke('dex:ai-key-set','nvapi-e2e-durable-editor');
+      await window.dexerion.invoke('dex:ai-open');
+    });
+    await expect(win.locator('#ai-setup')).toBeHidden({timeout:20000});
+    await expect(win.locator('#ai-input')).toBeEditable({timeout:20000});
+    await win.fill('#ai-input','build me a tide clock site');
+    await win.press('#ai-input','Enter');
+    const card=win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toContain('Low tide');
+    await expect.poll(()=>{try{return diskArtifact()?.files[0]?.content;}catch{return '';}}).toContain('Low tide');
+    const bytesBeforeSave=disk(), originalSource=diskArtifact().files[0].content;
+    const edited=originalSource.replace('Low tide','Successfully retried').concat('\n  ');
+    await editSource(app,edited);
+    await expect.poll(state).toBe('Unsaved changes');
+    await failChatRename(true);
+    await clickSave();
+    await expect.poll(status).toContain('could not be written to disk');
+    expect(await state()).toBe('Unsaved changes');
+    expect(await editorEval(app,"document.querySelector('textarea:not([hidden])').value")).toBe(edited);
+    // Check the original file and the same in-memory record returned to other
+    // features; a debounced save must never replay a rejected edit later.
+    expect(disk()).toBe(bytesBeforeSave);
+    const current = await win.evaluate(async () => {
+      const rows=await window.dexerion.invoke('dex:ai-chats-list');
+      const chat=await window.dexerion.invoke('dex:ai-chat-open',rows[0].id);
+      return chat.messages.find(m=>m.artifact?.kind==='site').artifact.files[0].content;
+    });
+    expect(current).toBe(originalSource);
+    expect(await failChatRename(false)).toBe(1);
+    await clickSave();
+    await expect.poll(status).toContain('All files saved.');
+    expect(diskArtifact().files[0].content).toBe(edited);
+    expect(diskArtifact().version).toBe(2);
+    const savedBytes=disk();
+    await failChatRename(true);
+    await clickRestore();
+    await expect.poll(status).toContain('could not be written to disk');
+    expect(await state()).toBe('Saved · v2');
+    expect(disk()).toBe(savedBytes);
+    expect(await failChatRename(false)).toBe(1);
+    await clickRestore();
+    await expect.poll(status).toBe('Earlier version restored.');
+    expect(diskArtifact().files[0].content).toBe(originalSource);
+    expect(diskArtifact().version).toBe(3);
+  } finally {
+    try { await failChatRename(false); } catch {}
+    await app.close(); await mock.close();
+  }
+});
+
 // The chat store is JSON on disk; a marker there is the honest proof that a save
 // was persisted rather than only rendered.
 function findOnDisk(dir, marker) {
