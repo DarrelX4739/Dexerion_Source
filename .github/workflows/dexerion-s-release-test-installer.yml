@@ -30,12 +30,12 @@ jobs:
       - name: Install locked dependencies
         working-directory: code/build
         run: npm ci --include=dev
-      - name: Verify native Dexi task and bookmark actions
+      - name: Verify native Dexi actions through the sidebar
         working-directory: code/build
         run: |
-          node --test scripts/test-dexi-native-tasks.cjs scripts/test-dexi-direct-sidebar.cjs scripts/test-dexi-capability-catalog.cjs
+          node --test scripts/test-dexi-native-tasks.cjs scripts/test-dexi-direct-sidebar.cjs scripts/test-dexi-capability-catalog.cjs scripts/test-dexi-history-action.cjs scripts/test-dexi-pomodoro.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run test:e2e -- e2e/dexi-native-actions.spec.js e2e/dexi-bookmarks.spec.js e2e/dexi-theme.spec.js --workers=1
+          npm run test:e2e -- e2e/dexi-native-actions.spec.js e2e/dexi-bookmarks.spec.js e2e/dexi-theme.spec.js e2e/dexi-history.spec.js e2e/dexi-focus-session.spec.js --workers=1
       - name: Build branded test Setup from this exact commit
         shell: pwsh
         run: |

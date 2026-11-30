@@ -26,6 +26,13 @@ test('typed sidebar requests star only the current tab, keep existing stars and 
     expect(await rpc('dex:is-bookmarked',url)).toBe(true);
     await ask('Add this page to my bookmarks','This page is already starred');
     expect(await rpc('dex:is-bookmarked',url)).toBe(true);
+    const drive='https://drive.google.com/drive/u/0/my-drive';
+    await rpc('dex:bookmark-add',{url:drive,title:'My Drive',favicon:'data:image/png;base64,AA=='});
+    expect(await rpc('dex:is-bookmarked',drive)).toBe(true);
+    await ask('could you help me remove the google drive starred tab?','Removed the matching star from your Dexerion bookmarks.');
+    expect(await rpc('dex:is-bookmarked',drive)).toBe(false);
+    expect(await rpc('dex:is-bookmarked',url)).toBe(true);
+    await expect.poll(()=>app.evaluate(({webContents},url)=>webContents.getAllWebContents().some(w=>w.getURL()===url),url)).toBe(true);
     await ask('Show me my starred pages','Opened your Bookmarks library.');
     await expect.poll(()=>app.evaluate(({webContents})=>webContents.getAllWebContents().some(w=>w.getURL().startsWith('dexerion://bookmarks')))).toBe(true);
   } finally {

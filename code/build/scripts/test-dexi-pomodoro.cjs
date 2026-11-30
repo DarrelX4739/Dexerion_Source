@@ -83,3 +83,65 @@ test('rejects invalid duration and unsupported commands/settings, without mutati
   assert.equal(timer.state().phase, 'idle');
   assert.equal(changes.length, 0);
 });
+
+const focus = require('../../code/src/main/dexi-focus-session');
+const reported = 'can you start my timer for 40 min work 10 min break block facebook isntagram and youtube play drizzlo or gidelo';
+
+test('reported session configures the native clock, work-only blocklist and built-in sound without touching defaults', t => {
+  const {timer,dexi,changes}=fixture(t);
+  assert.deepEqual(focus.parse(reported), {workMin:40,breakMin:10,blocklist:['facebook.com','instagram.com','youtube.com'],sound:'drizzlo'});
+  const reply = focus.execute(focus.parse(reported),timer);
+  assert.match(reply,/40-minute work timer with a 10-minute break/);
+  assert.match(reply,/Sound: Drizzlo/);
+  assert.equal(changes.length,1);
+  const start = timer.state();
+  assert.equal(start.phase,'work');
+  assert.equal(start.remainMs,40*60000);
+  assert.equal(start.sound,'drizzlo');
+  for(const site of ['m.facebook.com','www.instagram.com','youtube.com','example.test']) assert.equal(timer.blocks('https://'+site),true);
+  assert.equal(timer.blocks('https://notyoutube.com'),false);
+  assert.equal(timer.blocks('https://youtube.com.unrelated.test'),false);
+  assert.match(focus.execute(focus.parse(reported),timer),/already active/);
+  dexi('pause');
+  assert.match(focus.execute(focus.parse(reported),timer),/already active/);
+  assert.equal(timer.skip().remainMs,10*60000);
+  assert.equal(timer.blocks('https://m.facebook.com'),false);
+  assert.equal(timer.toggle().phase,'break');
+  const next=timer.skip();
+  assert.deepEqual([next.workMin,next.breakMin,next.sound,next.remainMs,next.blocklist],[37,8,'off',37*60000,['example.test']]);
+});
+
+test('one-off sound and site options are closed, atomic, and never execute quoted or negative instructions',t=>{
+  const {timer,changes}=fixture(t);
+  for (const invalid of [
+    'say '+reported, "don't "+reported, 'if i say '+reported, '“'+reported+'”', 'dont start a 40-minute work / 10-minute break timer',
+    'start a 40-minute work / 10-minute break timer\nplay drizzlo',
+  ]) assert.equal(focus.parse(invalid),null);
+  for(const [work,brk,options] of [
+    [181,10,''],[0,10,''],[40,61,''],[40,0,''],[40,10,'block youtube and unknown'],[40,10,'block and youtube and not instagram'],
+    [40,10,'play drizzlo and clear history'],[40,10,'play drizzlo or unlisted'],[40,10,'block *.com'],
+    [40,10,'play drizzlo play white'],[40,10,'play drizzlo, and'],[40,10,'block youtube login@example.org'],
+  ]){
+    const intent=focus.parse('start my timer for '+work+' min work '+brk+' min break '+options);
+    assert.equal(typeof intent.error,'string',options);
+    assert.match(focus.execute(intent,timer),/No timer was started/);
+  }
+  assert.equal(changes.length,0);
+  assert.deepEqual(focus.parse('Start a Pomodoro for 40 minutes of work, followed by a 10-minute break, blocking youtube and playing Drizzlo'),{workMin:40,breakMin:10,sound:'drizzlo',blocklist:['youtube.com']});
+  assert.deepEqual(focus.parse('Please start a 40-minute work / 10-minute break focus timer play gidelo then block youtube.com, Instagram and facebook'),{workMin:40,breakMin:10,sound:'glidelo',blocklist:['youtube.com','instagram.com','facebook.com']});
+});
+
+test('explicit rail edits are honoured without writing other transient values into settings', t=>{
+  const profile = {data:{settings:{pomoBreakMin:7,pomoBlocklist:['baseline.test']}}};
+  const timer = createPomodoro({profile});
+  t.after(()=>timer.reset());
+  focus.execute(focus.parse(reported),timer);
+  timer.configure({workMin:45,breakMin:10});
+  assert.equal(profile.data.settings.pomoWorkMin,45);
+  assert.equal(profile.data.settings.pomoBreakMin,7);
+  assert.deepEqual(timer.addBlock('new.test').sort(),['baseline.test','facebook.com','instagram.com','new.test','youtube.com']);
+  assert.deepEqual(timer.removeBlock('facebook.com').sort(),['baseline.test','instagram.com','new.test','youtube.com']);
+  timer.configure({sound:'rain'});
+  const settings=timer.reset();
+  assert.deepEqual([settings.workMin,settings.breakMin,settings.sound,settings.blocklist],[45,7,'rain',['baseline.test','new.test']]);
+});

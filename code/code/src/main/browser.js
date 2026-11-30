@@ -7103,6 +7103,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
   const completedNativeCommands = new WeakMap();
   const nativeTaskBatch = require('./dexi-task-batch');
+  const directHistory = require('./dexi-history-action');
+  const directFocus = require('./dexi-focus-session');
   const directSidebarActions = require('./dexi-direct-sidebar');
   const directBookmarkStore = require('./dexi-bookmark-store');
   const directSidebar = directSidebarActions.createDirectSidebar({
@@ -7110,6 +7112,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     siteOff:(st,url)=>siteAiOff(accData(st.accountId),url), epoch:wc=>tabReadDocumentEpoch.get(wc) || 0,
     webUrl:directBookmarkStore.webUrl,
     star:(st,target)=>directBookmarkStore.star(st.accountId,accData(st.accountId),target,profile,pushStateForAccount),
+    named:(st,name)=>directBookmarkStore.named(accData(st.accountId),name),
+    unstar:(st,target)=>directBookmarkStore.unstar(st.accountId,accData(st.accountId),target,profile,pushStateForAccount),
     open:st=>{
       const existing=[...st.tabs.values()].find(tab=>tab.url==='dexerion://bookmarks');
       if (existing) { activateTab(st.id,existing.id); return true; }
@@ -7127,8 +7131,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const batch = nativeTaskBatch.parseBatch(text);
     const command = batch ? null : parseNativeIntent(text);
     const directAction = directSidebarActions.parse(text);
+    const clearHistory = directHistory.parseHistoryClear(text);
+    const focusSession = directFocus.parse(text);
     if (preview === true && directAction) return directSidebar.preview(st,frame,text,directAction);
-    if (preview === true) return command || batch ? { accountId:st.accountId } : null;
+    if (preview === true) return command || batch || clearHistory || focusSession ? { accountId:st.accountId } : null;
     const chatMessages = () => !e.sender.isDestroyed() && accountId === st.accountId && typeof chatId === 'string'
       ? chatStore(st, accData(st.accountId)).find(chatId)?.messages : null;
     const submitted = () => chatMessages()?.at(-1);
@@ -7140,8 +7146,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         Number.isFinite(age) && age >= 0 && age <= 120000;
     };
     if (directAction && preview === false) return directSidebar.submit(st,frame,text,directAction,{ticket,reqId,accountId,fresh,message:submitted});
-    if (preview !== false || (!command && !batch) || !fresh() ||
-        (batch && (typeof reqId !== 'string' || !reqId || reqId.length > 100))) {
+    if (preview !== false || (!command && !batch && !clearHistory && !focusSession) || !fresh() ||
+        ((batch || clearHistory) && (typeof reqId !== 'string' || !reqId || reqId.length > 100))) {
       return { ok:false, error:'The task or timer command was not run. Check your account and try again.' };
     }
     let completed = completedNativeCommands.get(st);
@@ -7149,12 +7155,36 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (completed.has(messageId)) return { ok:false, error:'That local command was already submitted.' };
     completed.add(messageId);
     if (completed.size > 64) completed.delete(completed.values().next().value);
-    if (batch) {
+    if (batch || clearHistory) {
       if (st.aiRequestId && st.aiRequestId !== reqId) { ai.cancel(st.aiRequestId); clearSkillAsks(st.id); }
       st.aiRequestId = reqId;
       st.aiRequestChatId = chatId;
       const live = () => st.aiRequestId === reqId && st.aiRequestChatId === chatId && fresh();
       try {
+        if (clearHistory) {
+          return await directHistory.runHistoryClear({
+            live:()=>live() && !st.private && !st.preview && Boolean(getAccountMeta(accountId)),
+            confirm:async copy=>(await askSkill(st,{skill:'clear_history',args:{},why:'',tier:3},
+              {once:true,reqId,copy})).allow,
+            clear:()=>{
+              const result=profile.clearAccountHistory(accountId,accData(accountId));
+              if (!result.ok && !result.partial) return result;
+              // Refresh only already loaded History views in this account.
+              // Never wake or navigate an ordinary or private tab.
+              for (const w of windows.values()) {
+                if (w.accountId !== accountId || w.private || w.preview) continue;
+                try { w.win.webContents.send('dex:history-updated'); } catch {}
+                for (const tab of w.tabs.values()) {
+                  if (tab.url !== 'dexerion://history' || tab.sleeping || tab.lazy) continue;
+                  const wc = tab.view?.webContents;
+                  try { if (wc && !wc.isDestroyed() && wc.getURL() === 'dexerion://history') wc.reload(); }
+                  catch {}
+                }
+              }
+              return result;
+            },
+          });
+        }
         const result = await nativeTaskBatch.executeBatch({
           batch, messages:chatMessages, live, tasks:(action,input)=>dexiTasks(accountId,action,input),
           confirm:async (title,detail) => (await askSkill(st,{skill:'manage_tasks',args:{action:'add-many'},why:'',tier:2},
@@ -7162,12 +7192,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         });
         return {ok:true,model:'dexi-local',...result};
       } catch (err) {
-        return {ok:false,error:err?.message || 'Could not save the tasks.'};
+        return {ok:false,error:err?.message || (clearHistory ? 'Could not clear browsing history.' : 'Could not save the tasks.')};
       } finally {
         if (st.aiRequestId === reqId) { st.aiRequestId = null; st.aiRequestChatId = null; }
       }
     }
     try {
+      if (focusSession) {
+        if (st.private || !getAccountMeta(accountId)) return {ok:false,error:'Start a Focus session from a regular profile window.'};
+        return {ok:true,model:'dexi-local',text:directFocus.execute(focusSession,pomodoro)};
+      }
       const reply = runNativeIntent(command, {
         tasks:(action,input)=>dexiTasks(st.accountId,action,input),
         pomodoro:dexiPomodoro,
@@ -7512,9 +7546,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
     const { st } = needChrome(e);
     const pending = approvals.list().find(p => p.id === String(id || ''));
-    if (pending && ['read_tabs', 'wake_tabs', 'manage_tasks'].includes(pending.skill) &&
+    if (pending && ['read_tabs', 'wake_tabs', 'manage_tasks', 'clear_history'].includes(pending.skill) &&
         (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
-    const entry = approvals.decide(String(id || ''), allow === true, scope === 'always' ? 'always' : 'once');
+    const entry = approvals.decide(String(id || ''), allow === true, pending?.skill !== 'clear_history' && scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
     settleSkillAsk(entry.id, entry);
     return { ok: true, decision: entry };

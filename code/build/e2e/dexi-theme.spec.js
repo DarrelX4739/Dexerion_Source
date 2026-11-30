@@ -21,7 +21,7 @@ test('Dexi composer changes saved appearance and live chrome in both directions 
     const input=win.locator('#ai-input');
     const start=await win.evaluate(()=>performance.timeOrigin);
     for (const mode of ['light','dark']) {
-      await input.fill('switch to '+mode+' mode');
+      await input.fill(mode==='light'?'can you change my browser settings to light mode':'switch to dark mode');
       await input.press('Enter');
       await expect(win.locator('#ai-messages')).toContainText('Switched all Dexerion windows to '+mode+' mode.');
       await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');

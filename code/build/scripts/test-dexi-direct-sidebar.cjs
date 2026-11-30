@@ -140,3 +140,37 @@ test('the shipped sidebar asks trusted main about plain local commands without r
     ['dex:ai-native-action','Add them in Dexerion',true],
   ]);
 });
+
+test('exact reported requests use keyless named bookmark, theme and no-op rather than general skills',()=>{
+  assert.equal(parse('could you help me remove the google drive starred tab?'),'unstar:google drive');
+  assert.equal(parse('can you change my browser settings to light mode'),'light_theme');
+  assert.equal(parse('ok can you please dont make a new task for sunning hte clothes due 7 pm'),'no_task');
+  for (const unsafe of ['remove all bookmarks','do not unstar Google Drive','"unstar Google Drive"','remove the Dropbox bookmark and the Google Drive starred tab','unstar https://drive.google.com/']) assert.equal(parse(unsafe),null,unsafe);
+  const f=fixture();
+  assert.equal(f.begin('ok can you please dont make a new task for sunning hte clothes due 7 pm').run().text,'No task was added.');
+  assert.deepEqual(f.writes,[]);
+});
+
+test('named unstar matches a unique saved bookmark, not an open tab or a host suffix; save must pass first',()=>{
+  const store=require('../../code/src/main/dexi-bookmark-store');
+  const drive={title:'My Drive',url:'https://drive.google.com/drive/my-drive'};
+  const distractor={title:'Drive lookalike',url:'https://drive.google.com.example.test/'};
+  const second={title:'Shared with me',url:'https://drive.google.com/drive/shared-with-me'};
+  const data={bookmarks:{roots:{bar:[distractor],other:[drive,second]}},tasks:[1]},changed=[];
+  assert.equal(store.named(data,'Google Drive').status,'ambiguous');
+  const snap=store.named(data,'My Drive');
+  assert.equal(snap.url,drive.url);
+  const before=data.bookmarks, publish=id=>changed.push(id);
+  assert.throws(()=>store.unstar('p1',data,snap,{saveAccountBookmarks:()=>false},publish),/save/);
+  assert.equal(data.bookmarks,before);
+  data.bookmarks.roots.other[0]={...drive};
+  assert.equal(store.unstar('p1',data,snap,{saveAccountBookmarks:()=>assert.fail()},publish),false);
+  const current=store.named(data,'My Drive');
+  assert.equal(store.unstar('p1',data,current,{saveAccountBookmarks:(id,bm)=>{
+    assert.equal(id,'p1');assert.deepEqual(bm.roots,{bar:[distractor],other:[second]});return true;
+  }},publish),true);
+  assert.deepEqual(changed,['p1']);
+  assert.deepEqual(data.tasks,[1]);
+  assert.equal(store.named(data,'Google Drive').url,second.url);
+  assert.equal(store.named(data,'oogle drive').status,'missing');
+});

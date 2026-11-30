@@ -3655,8 +3655,7 @@ function sanitizeInput(text) {
         if (always) always.hidden = payload.tier !== 1;
         setAskButtons(payload.yes || 'Allow once', payload.no || 'Don\u2019t');
         box.hidden = false;
-        const yes = document.getElementById('ai-ask-yes');
-        if (yes) yes.focus();
+        document.getElementById(payload.skill === 'clear_history' ? 'ai-ask-no' : 'ai-ask-yes')?.focus();
       }
       hintNote('Waiting for your OK\u2026');
     } else if (payload.type === 'skill-ask-expired') {
