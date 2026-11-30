@@ -39,6 +39,7 @@ jobs:
         working-directory: benchmark-product/code/build
         run: |
           test "$(git rev-parse HEAD)" = "$DEX_BENCHMARK_SOURCE"
+          if [[ "$GITHUB_REF" == refs/heads/beta ]]; then test "$DEX_BENCHMARK_SOURCE" = "$GITHUB_SHA"; fi
           npm ci --include=dev
           node -p "require('electron')"
           electron="$(node -p "require('electron')")"

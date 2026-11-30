@@ -43,7 +43,8 @@ jobs:
           cache-dependency-path: |
             code/build/package-lock.json
             .s1-profile-baseline/code/build/package-lock.json
-      - run: npm ci --no-fund --no-audit
+      - id: candidate_install
+        run: npm ci --no-fund --no-audit
       - name: Install the distinct baseline lockfile and materialize Electron
         working-directory: .s1-profile-baseline/code/build
         shell: bash
@@ -103,7 +104,9 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: beta-e2e-results.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- --workers=1 --reporter=list,github,json'
-          xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
+      - name: Verify Beta text sizing on Linux separately
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/beta' }}
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
       - name: Verify all source Electron E2E specs on Windows Beta
         if: runner.os == 'Windows' && github.ref == 'refs/heads/beta'
         env:
@@ -112,7 +115,9 @@ jobs:
         run: |
           npm run test:e2e -- --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/test-text-size-electron.cjs
+      - name: Verify Beta text sizing on Windows separately
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/beta' }}
+        run: node scripts/test-text-size-electron.cjs
       - name: Keep Beta desktop test results and synthetic appearance evidence
         if: always() && github.ref == 'refs/heads/beta'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -132,7 +137,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Verify the report editor and updater with real Chromium
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' }}
         run: |
           npx playwright install chromium
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
