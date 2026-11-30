@@ -10,7 +10,7 @@ const {runNativeIntent} = require('./dexi-native-intents');
 const {executePomodoroSkill} = require('./dexi-pomodoro-skill');
 const {skillOf} = require('./ai-skills');
 const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
-const {itemsFromCalls} = require('./dexi-task-proposals');
+const {itemsFromCalls,typedClock} = require('./dexi-task-proposals');
 const {explicitArtifact} = require('./dexi-route-intents');
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
@@ -74,9 +74,14 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tas
         let proposal;
         if (name==='manage_tasks' || name==='control_pomodoro') {
           const rel=name==='manage_tasks' && input.action==='add' && relativeDue(text,at);
+          const cut=typeof input.title==='string'?text.toLowerCase().indexOf(input.title.toLowerCase()):-1;
+          const outsideTitle=cut<0?text:text.slice(0,cut)+' '+text.slice(cut+input.title.length);
+          const clock=name==='manage_tasks' && input.action==='add' && !rel ? typedClock(outsideTitle) : '';
           if (rel?.text) proposal=rel;
           else if (rel && (rel.time!==input.time || rel.date!==input.date)) proposal={text:'I couldn’t verify the proposed date and time against your request. Nothing has been added.'};
-          else proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel});
+          else if (clock===null) proposal={text:'What local time should I use for that task? Include AM or PM, or use 24-hour time. Nothing has been added yet.',clarification:true};
+          else if (clock && input.time!==clock) proposal={text:'The proposed time didn’t match the time you gave. Nothing has been added.'};
+          else proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel,fieldsText:outsideTitle});
           // A computed deadline is not authority to substitute a different
           // task or turn an explicit high priority into an invented one.
           if (name==='manage_tasks' && input.action==='add' && proposal.command) {

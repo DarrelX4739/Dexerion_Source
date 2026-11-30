@@ -203,3 +203,30 @@ test('a shared deadline is never taken from an unrelated task; both or each must
   assert.equal(itemsFromCalls([calls[0],calls[0]],'pack the reeds twice, both due tomorrow.',at),null);
   assert.equal(itemsFromCalls(calls,'If she goes, pack the reeds and charge a lamp both due tomorrow.',at),null);
 });
+
+test('a standard ambiguous time asks for AM/PM and preserves the task, while a mismatched explicit clock never writes',async()=>{
+  const f=fixture();
+  const prompt='Put clean the case on my list for tomorrow at 7';
+  const args={action:'add',title:'clean the case',date:'2032-05-02',time:'07:00'};
+  const initial=await f.make(f.user(prompt)).localTool(response('manage_tasks',args));
+  assert.match(initial.text,/AM or PM/);assert.equal(f.cards.length,0);
+  f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+  const done=await f.make(f.user('PM.')).localTool(response('manage_tasks',{...args,time:'19:00'}));
+  assert.match(done.text,/19:00/);assert.equal(f.tasks.length,1);
+  const bad=await f.make(f.user('Put clean the case on my list for tomorrow at 3pm')).localTool(response('manage_tasks',args));
+  assert.match(bad.text,/time didn’t match/);assert.equal(f.tasks.length,1);
+  const titleTime=await f.make(f.user('Put take the 7:30 train on my list for tomorrow')).localTool(response('manage_tasks',
+    {action:'add',title:'take the 7:30 train',date:args.date}));
+  assert.match(titleTime.text,/Added/);assert.equal(f.tasks.at(-1).time,undefined);
+});
+
+test('task dates respect local calendar weekdays and day offsets; words inside the title never authorize a due time',async()=>{
+  const f=fixture();
+  const call=(text,title,date,extra={})=>f.make(f.user(text)).localTool(response('manage_tasks',{action:'add',title,date,...extra}));
+  assert.match((await call('Put RSVP in my list in three days','RSVP','2032-05-04')).text,/Added/);
+  assert.doesNotMatch((await call('Put RSVP in my list in three days','RSVP','2032-05-03')).text,/Added/);
+  assert.doesNotMatch((await call('Put RSVP in my list next Tuesday','RSVP','2032-05-05')).text,/Added/);
+  assert.doesNotMatch((await call('Put take the 7:30 train on my list for tomorrow','take the 7:30 train','2032-05-02',{time:'07:30'})).text,/Added/);
+  assert.match((await call('Put RSVP in my list tomorrow at 7:30','RSVP','2032-05-02',{time:'19:30'})).text,/AM or PM/);
+  assert.match((await call('Put RSVP in my list tomorrow at 07:30','RSVP','2032-05-02',{time:'07:30'})).text,/Added/);
+});

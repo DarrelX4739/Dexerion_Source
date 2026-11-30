@@ -68,6 +68,14 @@ function groundedTaskDate(text, output, now) {
     d.setDate(d.getDate()+({tomorrow:1,yesterday:-1}[term.toLowerCase()] || 0));
     days.add(localDay(d));
   }
+  for (const match of text.matchAll(/\bin (\d{1,3}|one|two|three|four|five|six|seven) (days?|weeks?)\b/ig)) {
+    const count={one:1,two:2,three:3,four:4,five:5,six:6,seven:7}[match[1].toLowerCase()] ?? Number(match[1]);
+    const d=new Date(now);d.setDate(d.getDate()+count*(match[2].toLowerCase().startsWith('week')?7:1));
+    days.add(localDay(d));
+  }
+  const weekdays=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+  const named=[...text.matchAll(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/ig)];
+  if (named.some(m=>weekdays[new Date(output+'T12:00:00').getDay()]!==m[1].toLowerCase())) return false;
   return !days.size || (days.size === 1 && days.has(output));
 }
 function toolRequest(text, names, toolDefinitions, now=new Date()) {
@@ -113,11 +121,12 @@ function decision(text, response, now=new Date(), options={}) {
       (readOnly.test(text) && !['list','status'].includes(input.action))) return {text:clarifications.ambiguous};
   if (/\b(?:and then|after that|or (?:instead|maybe)|then (?:start|add|create|complete|pause|reset|reopen))\b/i.test(text)) return {text:clarifications.single};
   if (name === TASK) {
+    const fields=options.fieldsText ?? text;
     if (input.action === 'add' && !options.relative) {
-      if (!input.date || !sniffDate.test(text)) return options.conversational ? {clarification:true,text:'What day should this task be due? Nothing has been added yet.'} : {text:clarifications.date};
-      if (!groundedTaskDate(text,input.date,now)) return {text:'I couldn’t verify the requested due date. Nothing has been added.'};
+      if (!input.date || !sniffDate.test(fields)) return options.conversational ? {clarification:true,text:'What day should this task be due? Nothing has been added yet.'} : {text:clarifications.date};
+      if (!groundedTaskDate(fields,input.date,now)) return {text:'I couldn’t verify the requested due date. Nothing has been added.'};
     }
-    if (input.time && !options.relative && !/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|noon|midnight|at (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b/i.test(text)) return {text:clarifications.ambiguous};
+    if (input.time && !options.relative && !/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|noon|midnight|at (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b/i.test(fields)) return {text:clarifications.ambiguous};
     if (input.priority && !/\b(?:priorit(?:y|ise|ize)|urgent|important|low|medium|high)\b/i.test(text)) return {text:clarifications.ambiguous};
     const command = validateTaskSkill(input);
     if (!command || (command.input.title && !text.toLowerCase().includes(command.input.title.toLowerCase()))) return {text:clarifications.title};
