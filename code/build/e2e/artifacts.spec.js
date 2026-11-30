@@ -149,6 +149,30 @@ async function editTideSource({ app, win, profile, card, testInfo }) {
   })()`);
   const runningTideScript = {scriptText:'Next high tide in 2h',bridge:'undefined'};
   await expect.poll(previewRuntime, {timeout:30000}).toEqual({title:'Low tide',...runningTideScript});
+  const devices = await codePage(`(async () => {
+    const preview = document.querySelector('#website-preview');
+    const desktop = preview.querySelector('.dxa-width-btn:last-child');
+    const phone = preview.querySelector('.dxa-width-btn:first-child');
+    const tablet = preview.querySelector('.dxa-width-btn:nth-child(2)');
+    const frame = preview.querySelector('.dxa-frame');
+    const note = preview.querySelector('.dxa-site-note');
+    const host = frame.parentElement.getBoundingClientRect();
+    const size = async button => {
+      button.click();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = frame.getBoundingClientRect();
+      return { width: box.width, inset: box.left - host.left };
+    };
+    return { available: host.width, phone: await size(phone), tablet: await size(tablet),
+      desktop: await size(desktop), noticeFits: note.scrollWidth <= note.clientWidth };
+  })()`);
+  expect(devices.available).toBeGreaterThan(390);
+  for (const [mode, width] of Object.entries({phone:390, tablet:768, desktop:devices.available})) {
+    const expected = Math.min(width, devices.available);
+    expect(devices[mode].width).toBeCloseTo(expected, 0);
+    expect(devices[mode].inset).toBeCloseTo((devices.available - expected) / 2, 0);
+  }
+  expect(devices.noticeFits).toBe(true);
   await codePage('document.querySelector(".site-editor-save").click()');
   await expect.poll(() => codePage('document.querySelector(".site-editor-status")?.textContent'), {timeout:15000}).toMatch(/^Saved v2/);
   await expect.poll(previewRuntime, {timeout:45000}).toEqual({title:'High tide',...runningTideScript});
