@@ -136,10 +136,19 @@ async function checkBackgroundPaint({ minimize = false } = {}) {
     expectFit(await snapshot('/pending'));
     expect(await snapshot('/other')).toMatchObject({ attached: false, visible: false });
 
-    await win.getByRole('button', { name: 'Reload page' }).click();
-    await expect.poll(() => snapshot('/pending', true), { message: 'reload commits and paints an independent amber response' }).toMatchObject({
-      id: original.id, title: 'Fresh response after reload', attached: true, visible: true, loading: false, color: 'amber',
-    });
+    let reloadSnapshot;
+    try {
+      await win.getByRole('button', { name: 'Reload page' }).click();
+      await expect.poll(async () => {
+        reloadSnapshot = await snapshot('/pending', true);
+        return reloadSnapshot;
+      }, { message: 'reload commits and paints an independent amber response' }).toMatchObject({
+        id: original.id, title: 'Fresh response after reload', attached: true, visible: true, loading: false, color: 'amber',
+      });
+    } catch (error) {
+      console.error('Background reload state:', JSON.stringify({ requests, view: reloadSnapshot }));
+      throw error;
+    }
     expectFit(await snapshot('/pending'));
     expect(requests).toBe(2);
   } finally {

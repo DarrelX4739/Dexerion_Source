@@ -391,8 +391,27 @@ test('live tab remains rendered while the options menu is open, and after tab sw
       page.setVisible(false);
     }, url);
     expect((await snapshot(url)).attached).toBe(false);
-    await win.locator('[data-nav=reload]').click();
-    await expect.poll(paintsGreen).toBe(true);
+    const visitsBeforeRepair = visits.get('/article');
+    const reload = win.locator('[data-nav=reload]');
+    const modeBeforeRepair = await reload.getAttribute('data-mode');
+    await reload.click();
+    let repairSnapshot;
+    try {
+      await expect.poll(async () => {
+        repairSnapshot = await snapshot(url, true);
+        const { pixel } = repairSnapshot;
+        const painted = pixel?.length === 4 && pixel[3] >= 250 &&
+          pixel[1] > 150 && Math.max(pixel[0], pixel[2]) < 130;
+        return { requested: visits.get('/article') > visitsBeforeRepair, attached: repairSnapshot.attached,
+          visible: repairSnapshot.visible, painted };
+      }, { message: 'toolbar reload requests the page, reattaches its view and paints green' })
+        .toEqual({ requested: true, attached: true, visible: true, painted: true });
+    } catch (error) {
+      console.error('Detached reload state:', JSON.stringify({
+        modeBeforeRepair, visitsBeforeRepair, visits: visits.get('/article'), view: repairSnapshot,
+      }));
+      throw error;
+    }
 
     // The command palette, unlike the menu, is deliberately modal. Its
     // Escape-then-restore sequence must reattach the current browser view.
