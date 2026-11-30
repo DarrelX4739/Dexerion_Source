@@ -82,7 +82,8 @@ body.vertical #tabstrip.rail-collapsed #workspace-name { display:none; }
 
 #tab-bulk {
   flex:none; display:flex; align-items:center; justify-content:space-between;
-  gap:2px; padding:2px; border-radius:var(--r); background:var(--field);
+  gap:2px; margin-inline:4px; padding:2px; border-radius:var(--r); background:var(--field);
+  -webkit-app-region:no-drag;
   border:1px solid var(--hair);
 }
 #tab-bulk[hidden], #tab-bulk-move[hidden], #tab-bulk-confirm[hidden] { display:none; }

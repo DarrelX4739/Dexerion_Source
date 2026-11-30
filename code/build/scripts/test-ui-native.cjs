@@ -203,6 +203,7 @@ function installIpc(){
  handle('dex:ai-chats-list',r=>[...(r.hasDemoReport?[{...syntheticChat(),messages:undefined}]:[]),...(r.helpChat?[{...r.helpChat,messages:undefined}]:[])]);
  handle('dex:ai-memory-list',()=>[]);
  handle('dex:ai-ui-get',r=>({showUsage:true,aiLayout:'a',width:r.aiWidth??480}));
+ handle('dex:tabs-bulk',()=>({ok:true}));
  handle('dex:ai-ui-set',(r,patch)=>{r.aiWidth=patch.width;return true;});
  for(const name of ['dex:ai-models-refresh','dex:ai-prewarm','dex:ai-page-get','dex:ai-site-get','dex:ai-agent-get','dex:ai-caps-get','dex:ai-difficulty-get','dex:ai-take-pending'])handle(name,()=>null);
  handle('dex:ai-history',()=>[]);
@@ -279,9 +280,9 @@ async function mouse(rec,x,y,type='mouseMove',button='none'){
  await rec.wc.debugger.sendCommand('Input.dispatchMouseEvent',{type:type==='mouseMove'?'mouseMoved':type,x,y,button,clickCount:button==='none'?0:1});
 }
 async function key(rec,key,modifiers=0){
- const codeMap={Enter:13,Tab:9,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,End:35,Home:36,l:76};
+ const codeMap={Enter:13,Tab:9,' ':32,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,End:35,Home:36,l:76};
  const n=codeMap[key];
- await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:key==='l'?'KeyL':key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
+ await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:key==='l'?'KeyL':key===' '?'Space':key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
  await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key,windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
 }
 async function hover(rec,sel){
@@ -617,6 +618,45 @@ async function newtabAcceptance(){
   await bookmarkIconAcceptance();
  }
 }
+async function bulkKeyboardAcceptance() {
+ const rec=await newView('shell',{size:[600,390]});
+ rec.state.activeWorkspace='main';
+ rec.state.workspaces=[{id:'main',name:'Main'},{id:'research',name:'Research'}];
+ publish(rec);
+ await js(rec,"window.DexSidebarRailSettings.apply({railMode:'expanded'});true");
+ await until(rec,'#tabstrip.rail-open');
+ await js(rec,"document.querySelector('[data-tab-id=t0] .tab-select').focus();true");
+ await key(rec,' ',2);
+ await until(rec,'#tab-bulk:not([hidden])');
+ const focus=id=>waitFor(()=>js(rec,`document.activeElement?.id===${JSON.stringify(id)}`),'Tab focus '+id);
+ await js(rec,"document.querySelector('#rail-settings-btn').focus();true");
+ for(const id of ['rail-pin','workspace-btn','tab-bulk-save','tab-bulk-destination','tab-bulk-clear']) {
+  await key(rec,'Tab');
+  await focus(id);
+ }
+ for(const id of ['tab-bulk-destination','tab-bulk-save','workspace-btn']) {
+  await key(rec,'Tab',8);
+  await focus(id);
+ }
+ // Controls should follow their displayed order and remain in the usable
+ // rail, even in a short window with the default Focus and Tasks visible.
+ const bounds=await js(rec,`(() => {
+   const box=id=>document.getElementById(id).getBoundingClientRect().toJSON();
+   return {tabs:box('tabs'),footer:box('rail-head'),bulk:box('tab-bulk'),rail:box('tabstrip')};
+ })()`);
+ assert(bounds.tabs.height>0 && bounds.tabs.bottom<=bounds.footer.top && bounds.footer.bottom<=bounds.bulk.top &&
+   bounds.bulk.bottom<=bounds.rail.bottom, 'the visible vertical order matches keyboard order');
+ await key(rec,'Tab');
+ await focus('tab-bulk-save');
+ await capture(rec,'tab-bulk-keyboard');
+ await key(rec,'Enter');
+ await waitFor(()=>js(rec,"document.getElementById('tab-bulk').hidden"),'keyboard bookmark completes');
+ assert(calls.some(c=>c.name==='dex:tabs-bulk' && c.args[0]==='bookmark' && c.args[2]?.join(',')==='t0'));
+ logCase(rec,'tab-bulk-keyboard',{bounds});
+ note('Keyboard reaches the pin, workspace and all available bulk actions in both directions; Enter invokes the selected tab bookmark route.');
+ close(rec);
+}
+
 // A WebContentsView's offscreen input can deliver real pointer events to
 // chat content instead of the grip. Verify that fallback plus the responsive
 // cap without inventing a second copy of the renderer or privileged handlers.
@@ -888,7 +928,7 @@ async function targeted(){
   await app.whenReady();fs.mkdirSync(out,{recursive:true});
   installProtocol(session.defaultSession);installIpc();
   const railFocus=()=>require('./check-sticky-rail-focus.cjs')({assert,newView,js,key,publish,waitFor,capture,logCase,note,close,expanded});
-  if(stage==='rail')await railFocus();
+  if(stage==='rail'){await railFocus();await bulkKeyboardAcceptance();}
   else if(stage==='resize')await assistantResizeAcceptance();
   else if(stage==='sections'){const page=await newView('settings'); await settingsCategoryAcceptance(page); close(page);}
   else if(stage==='appearance')await require('./check-live-appearance.cjs')({assert,newView,js,click,waitFor,wait,capture,logCase,note,close,expanded,mouse});
@@ -897,7 +937,7 @@ async function targeted(){
   else{
    if(stage!=='quick')await commonCaptures();
    await targeted();
-   if(!isBaseline){await addressAcceptance();await compactTimerReading();await railFocus();await assistantResizeAcceptance();}
+   if(!isBaseline){await addressAcceptance();await compactTimerReading();await railFocus();await bulkKeyboardAcceptance();await assistantResizeAcceptance();}
   }
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');

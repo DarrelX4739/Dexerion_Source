@@ -112,6 +112,8 @@ test('bookmarks, workspace, split focus, window captions and compact tool dismis
   // keyboard-reachable in logical order, without duplicate tool instances.
   assert.ok($('#tabs').compareDocumentPosition($('#rail-head')) & w.Node.DOCUMENT_POSITION_FOLLOWING);
   assert.equal($('#workspace-btn').closest('[role="group"]').getAttribute('aria-label'),'Sidebar controls');
+  assert.equal($('#rail-head').lastElementChild,$('#workspace-btn'));
+  assert.equal($('#rail-head').nextElementSibling,$('#tab-bulk'));
   assert.equal($('#omnibox').closest('.location-field'), $('#lock').parentElement);
   const link = $('#bookmarkbar a'), folder = $('#bookmarkbar .bookmarkbar-folder');
   assert.equal(link.getAttribute('role'),'link');
