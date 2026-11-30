@@ -2499,6 +2499,7 @@
     };
     const navigatePage = (page) => {
       if (!siteInfo || !page) return;
+      cancelStage();
       currentPage = page;
       previewPrefsSet(chatKey, { page });
       frame.src = 'dexsite://' + siteInfo.id + '/' + page + '?v=' + Date.now();
@@ -2521,10 +2522,19 @@
     // rebinds `frame`, so every closure that touches the live preview
     // (console capture, edit mode, restart, width presets) follows. The first
     // serve navigates in place: there is nothing on screen to flash.
+    let staging = null;
+    const cancelStage = () => {
+      if (!staging) return;
+      clearTimeout(staging.timer);
+      staging.next.remove();
+      staging = null;
+    };
     const stageFrame = (src, sandboxAttr) => {
+      cancelStage();
       const next = doc.createElement('iframe');
-      next.className = frame.className;
-      next.title = frame.title;
+      const old = frame;
+      next.className = old.className;
+      next.title = old.title;
       if (sandboxAttr) next.setAttribute('sandbox', sandboxAttr);
       next.setAttribute('allow', '');
       next.setAttribute('referrerpolicy', 'no-referrer');
@@ -2533,33 +2543,31 @@
       next.style.width = '100%';
       next.style.height = '100%';
       next.style.visibility = 'hidden';
-      const old = frame;
-      frameBox.appendChild(next);
-      let swapped = false;
-      const swap = () => {
-        if (swapped) return;
-        swapped = true;
-        try {
-          next.style.position = '';
-          next.style.inset = '';
-          next.style.width = '';
-          next.style.height = '';
-          next.style.visibility = '';
-          frameBox.replaceChild(next, old);
-          frame = next;
-        } catch { /* keep the old frame on any swap failure */ }
-      };
-      next.addEventListener('load', swap, { once: true });
-      // If the staged page never loads (host gone, navigation refused), fall
-      // back to navigating the live frame in place — never leave a dead
-      // preview hidden behind a twin.
-      setTimeout(() => {
-        if (swapped || frame === next) return;
-        try { next.remove(); } catch {}
-        try { old.src = src; } catch {}
+      const state = { next, timer: null };
+      staging = state;
+      next.addEventListener('load', () => {
+        if (staging !== state) return;
+        clearTimeout(state.timer);
+        staging = null;
+        // Moving an already mounted iframe with replaceChild destroys its
+        // browsing context in Chromium. Switch visibility in place instead.
+        next.className = old.className;
+        frame = next;
+        old.remove();
+        next.removeAttribute('style');
+      }, { once: true });
+      next.addEventListener('error', () => { if (frame === next) onPreviewError(); });
+      // A superseded timeout must not navigate an even newer live preview.
+      state.timer = setTimeout(() => {
+        if (staging !== state) return;
+        cancelStage();
+        if (frame === old) old.src = src;
       }, 12000);
+      // Set src before attachment so staging never promotes an initial blank
+      // document. Subsequent in-frame loads still re-arm preview edit mode.
       next.src = src;
-      return next;
+      next.addEventListener('load', () => { if (frame === next) onPreviewLoad(); });
+      frameBox.appendChild(next);
     };
     // Serve the file set from its virtual host. Returns false when serving is
     // not possible (no bridge, or no files), so the caller keeps the flattened
@@ -2570,8 +2578,9 @@
     const serveAndLoad = (next) => {
       const source = next || liveArtifact();
       const bridge = GLOBAL && GLOBAL.dexerion;
-      if (!arr(source.files).length || !bridge || typeof bridge.invoke !== 'function') return false;
+      cancelStage();
       const seq = ++serveSeq;
+      if (!arr(source.files).length || !bridge || typeof bridge.invoke !== 'function') return false;
       Promise.resolve(bridge.invoke('dex:ai-site-serve', { artifact: source })).then((res) => {
         if (seq !== serveSeq) return;   // a newer serve superseded this one
         if (!res || !res.ok || !res.id) throw new Error((res && res.error) || 'Could not serve the site');
@@ -2600,6 +2609,7 @@
         paintPages(info, target);
         paintPageLabel(target);
       }).catch(() => {
+        if (seq !== serveSeq) return;
         if (siteInfo) {
           // A reload failure keeps the running preview — but it must SAY so,
           // or the person believes the save is live in the preview (V20).
@@ -2962,8 +2972,8 @@
       } catch { /* a malformed message is ignored */ }
     };
     if (HOST && typeof HOST.addEventListener === 'function') HOST.addEventListener('message', onMessage);
-    frame.addEventListener('error', () => { previewFailed = true; showIssue('error', 'This preview could not be loaded — open Code to inspect the page.'); });
-    frame.addEventListener('load', () => {
+    const onPreviewError = () => { previewFailed = true; showIssue('error', 'This preview could not be loaded — open Code to inspect the page.'); };
+    const onPreviewLoad = () => {
       // Edit mode lives inside the frame; a (re)load starts it off, so the
       // flag is re-sent to whatever document just loaded.
       if (editMode && frame.contentWindow) {
@@ -2974,7 +2984,9 @@
       if (!frame.srcdoc) return;
       if (previewFailed) return;
       if (!String(liveArtifact().html || '').trim()) showIssue('error', 'This page has no HTML to render.');
-    });
+    };
+    frame.addEventListener('error', () => onPreviewError());
+    frame.addEventListener('load', () => onPreviewLoad());
     const bridge = GLOBAL && GLOBAL.dexerion;
     if (bridge && typeof bridge.invoke === 'function') {
       Promise.resolve(bridge.invoke('dex:ai-artifact-diagnose', { artifact: liveArtifact() })).then((res) => {

@@ -529,18 +529,31 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     await expect(card.locator('.dxa-editbar-input')).toHaveValue('High tide');
     await card.locator('.dxa-editbar-input').fill('Big tide');
     await card.locator('.dxa-editbar-save').click();
-    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('Big tide', { timeout: 45000 });
-    const previewEditOnDisk = await win.evaluate(async () => {
+    await expect(card.locator('.dxa-editbar')).toBeHidden({ timeout: 10000 });
+    const savedInline = () => win.evaluate(async () => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');
       const chat = await window.dexerion.invoke('dex:ai-chat-open', list[0].id);
-      const message = chat.messages.find((m) => m.artifact && m.artifact.kind === 'site');
-      return {
-        edited: message.artifact.files.find((f) => f.path === 'index.html').content.includes('Big tide'),
-        history: (message.artifact.history || []).length,
-      };
+      return chat.messages.find((m) => m.artifact && m.artifact.kind === 'site').artifact;
     });
-    expect(previewEditOnDisk.edited).toBe(true);
-    expect(previewEditOnDisk.history).toBe(2);
+    // Separate the saved revision from navigation evidence: an input/control
+    // failure should not be mistaken for stale or non-committing preview HTML.
+    await expect.poll(async () => {
+      const saved = await savedInline();
+      return {
+        edited: saved.files.find((f) => f.path === 'index.html').content.includes('Big tide'),
+        history: (saved.history || []).length,
+      };
+    }, { timeout: 10000 }).toEqual({ edited: true, history: 2 });
+    const inlineHost = registerSiteArtifact(new Map(), (await savedInline())).id;
+    expect(inlineHost).toBe('site-37970720'); // Previously interpreted as IPv4 by Chromium.
+    await expect(livePreview).toHaveAttribute('src', new RegExp('^dexsite://' + inlineHost + '/index[.]html[?]'),
+      { timeout: 15000 });
+    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('Big tide', { timeout: 15000 });
+    // The new document must inherit Edit mode without asking people to
+    // toggle it off and on for every edit.
+    await clickPreview(innerFrame.locator('[data-testid="head"]'), 'Pick text in the committed revision');
+    await expect(card.locator('.dxa-editbar-input')).toHaveValue('Big tide');
+    await card.locator('.dxa-editbar-cancel').click();
   } finally {
     await app.close();
     await mock.close();

@@ -8,6 +8,23 @@ const folder = path.join(__dirname,'../../code');
 const {save,validateFiles} = require(path.join(folder,'src/main/site-editor'));
 const {artifactRevisionPrompt} = require(path.join(folder,'src/main/ai-artifacts'));
 const base = () => ({kind:'site',title:'A website',files:[{path:'index.html',content:'<!doctype html><title>One</title><main>Saved</main>'},{path:'styles.css',content:'body { color: teal; }'}]});
+test('numeric-only preview hashes keep a stable DNS-shaped origin without renaming older hosts', () => {
+  const { registerSiteArtifact, resolveSiteRequest } = require(path.join(folder, 'src/main/ai-site-host'));
+  const registry = new Map();
+  const filesFor = title => [
+    { path: 'index.html', content: '<!doctype html><h1>' + title + '</h1><button id="probe">Apply</button><script src="index.js"></script>' },
+    { path: 'index.js', content: 'document.getElementById("probe").onclick=()=>document.body.dataset.applied=1;' },
+  ];
+  const before = registerSiteArtifact(registry, { files: filesFor('First title') });
+  assert.equal(before.id, '780419d8', 'a working existing origin retains its preview storage');
+  const edited = registerSiteArtifact(registry, { files: filesFor('Newest title') });
+  assert.equal(edited.id, 'site-06085700', 'Chromium must not parse an all-digit hash as IPv4');
+  assert.equal(registerSiteArtifact(registry, { files: filesFor('Newest title') }).id, edited.id);
+  const { hostname, pathname } = new URL(edited.url);
+  const served = resolveSiteRequest(registry, hostname, pathname);
+  assert.equal(served.status, 200);
+  assert.match(served.body, /Newest title/);
+});
 test('source saves are atomic, versioned and preserve manual source including outer whitespace', () => {
   const current=base(), files=current.files.map(f=>({...f}));
   files[1].content='\n  body { color: red; }\n';
