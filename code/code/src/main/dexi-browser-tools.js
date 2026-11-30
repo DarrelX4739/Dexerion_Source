@@ -60,6 +60,9 @@ const tabsActionCues={
   pin_current:/\b(?:pin|be pinned|make .* pinned)\b/i,
   unpin_current:/\b(?:unpin|remove .* from (?:my |the )?pinned tabs)\b/i,
 };
+// "Duplicate this tab" creates a copy; "remove my duplicate tabs" asks
+// another tool to close copies. Never admit that as a direct tab mutation.
+const cleanupTabText=/\b(?:close|shut|dedup\w*)\b|\b(?:remove|tidy|clean)\b.*\b(?:duplicat\w*|copies|repeats?)\b/i;
 const tabSubject=/\b(?:this|current|active|the|my) (?:web |browser )?tab\b/i;
 function safeLiteral(text,needle) {
   if (typeof needle!=='string' || !needle) return false;
@@ -73,7 +76,7 @@ function safeLiteral(text,needle) {
 }
 function topics(text) {
   return [library.topic(text)&&library.id, workspaceTool.topic(text)&&workspaceTool.ID, sessionTool.topic(text)&&sessionTool.ID, readingTool.topic(text)&&readingTool.ID,
-    (/\btabs?\b/i.test(text)&&Object.values(tabsActionCues).some(cue=>cue.test(text)))&&tabsName,
+    (/\btabs?\b/i.test(text)&&!cleanupTabText.test(text)&&Object.values(tabsActionCues).some(cue=>cue.test(text)))&&tabsName,
     historyClearTopic.test(text)&&historyEvery.test(text)&&browsingHistory.test(text)&&historyName, extensionTopic.test(text)&&
     (extensionOpen.test(text)||extensionList.test(text))&&ext.extensionSkill.id,
     bookmarksTopic.test(text)&&(opens.test(text)||reads.test(text)||/\b(?:star|unstar|remove|delete)\b|\bbookmark (?:this|the)\b/i.test(text))&&bookmarksName,
@@ -87,7 +90,7 @@ function prepare(name,text,args,deps,{conversational=false}={}) {
   if (name===tabsName && deps.tabs) {
     if (!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length!==1||
         !Object.hasOwn(args,'action')||!Object.hasOwn(tabsActionCues,args.action)||
-        !tabsActionCues[args.action].test(text)||/\b(?:close|all tabs|other tabs|multiple tabs)\b/i.test(text)) return null;
+        !tabsActionCues[args.action].test(text)||cleanupTabText.test(text)||/\b(?:all tabs|other tabs|multiple tabs)\b/i.test(text)) return null;
     const action=args.action;
     if (action==='new_blank') {
       if (!/\b(?:get|open|want|need|start|create|new|blank|empty)\b/i.test(text)||

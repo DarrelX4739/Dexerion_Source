@@ -209,7 +209,7 @@ const SKILLS = [
   },
   {
     id: 'close_tabs', name: 'Close finished tabs', tier: 2, availability: 'ready', executor: 'tabs',
-    description: 'Close tabs that look finished with (always confirmed first).',
+    description: 'Close up to ten eligible background web tabs in the current workspace: duplicate URLs, sleeping (finished), or unpinned tabs. Ask before every close. Active, pinned, busy and unsaved tabs are kept.',
     params: { scope: { type: 'string', enum: ['finished', 'duplicates', 'all-unpinned'] } },
   },
   {

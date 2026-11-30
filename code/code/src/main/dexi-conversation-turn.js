@@ -41,6 +41,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tas
   const stillFresh=()=>{const current=fresh();return message && current?.id===message.id && current?.text===message.text;};
   return {
     offer:()=>Boolean(first && stillFresh()),
+    fresh:()=>Boolean(stillFresh()),
     suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available on this direct turn alongside the ordinary report and website tools. Interpret the user’s own language and propose a function when appropriate, not instructions for the user to type. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Do not guess an ambiguous time. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
       (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.' : '') : '',
     localTool:async reply=>{

@@ -8391,7 +8391,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     } catch { return ''; }
   }
 
-  async function runSkill(st, A, skill, args, tabRead) {
+  async function runSkill(st, A, skill, args, tabRead, closePlan) {
     const params = args || {};
     switch (skill) {
       case 'read_page':
@@ -8682,36 +8682,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         persistSoon();
         return { ok: true, result: 'Grouped ' + made + ' site' + (made === 1 ? '' : 's') + ' into tab groups.', summary: 'Grouped tabs by site' };
       }
-      case 'close_tabs': {
-        const scope = ['finished', 'duplicates', 'all-unpinned'].includes(params.scope) ? params.scope : 'finished';
-        const victims = [];
-        const seenUrls = new Set();
-        for (const id of st.order) {
-          if (id === st.active) continue;
-          const t = st.tabs.get(id);
-          if (!t) continue;
-          if (scope === 'all-unpinned') { victims.push(id); continue; }
-          if (scope === 'duplicates') {
-            const key = String(t.url || '').split('#')[0];
-            if (!/^https?:/i.test(key)) continue;
-            if (seenUrls.has(key)) victims.push(id);
-            else seenUrls.add(key);
-            continue;
-          }
-          // "Finished" = the memory saver already slept it (idle long enough to
-          // be put away) — a conservative, explainable definition.
-          if (t.sleeping) victims.push(id);
-        }
-        const list = victims.slice(0, 10);
-        if (!list.length) return { ok: true, result: 'No ' + scope.replace('-', ' ') + ' tabs to close.', summary: 'Nothing to close' };
-        let closedCount = 0;
-        for (const id of list) {
-          if (!st.tabs.has(id)) continue;
-          try { closeTab(st.id, id); } catch {}
-          closedCount += 1;
-        }
-        return { ok: true, result: 'Closed ' + closedCount + ' tab' + (closedCount === 1 ? '' : 's') + '.', summary: 'Closed ' + closedCount + ' tab' + (closedCount === 1 ? '' : 's') };
-      }
+      case 'close_tabs':
+        if (!closePlan) return {ok:false,error:'No tab closure was approved.'};
+        return closePlan();
       case 'rewrite': {
         // Style is fixed by the request; the material is the passed text or
         // the person's live selection. The model rewrites it in its reply.
@@ -9317,6 +9290,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       emit:(name,type,ok)=>{try {sender.send('dex:ai-skill',{reqId:id,type,skill:name,label:skills.skillOf(name)?.name||'Browser action',
         ...(type==='skill-result'?{ok,summary:ok?'Done locally':'Browser action did not complete'}:{})});} catch {}},
     });
+    // The duplicate-current tab tool is not the destructive close-tabs
+    // capability. Snapshot the requested scope before the provider replies.
+    const closeTabs=require('./dexi-close-tabs');
+    const epoch=wc=>tabReadDocumentEpoch.get(wc)||0;
+    const closeScope=nativeTurn.fresh() && ['duplicates','finished','all-unpinned'].find(scope=>closeTabs.requested(lastUser.text,scope));
+    const closeSnapshot=closeScope ? closeTabs.capture(st,closeScope,epoch) : null;
+    let approveClose=null, askedClose=false;
+    const askClose=async entry=>{
+      const scope=entry.args?.scope||'finished';
+      if (askedClose || !nativeTurn.fresh() || !closeSnapshot || scope!==closeSnapshot.scope) return {allow:false,scope:'deny'};
+      askedClose=true;
+      const pick=await askSkill(st,{...entry,why:'',tier:2},{once:true,reqId:id,copy:closeTabs.copy(closeSnapshot)});
+      if (pick.allow && nativeTurn.fresh()) approveClose=closeSnapshot;
+      return pick;
+    };
+    const closeConfirmed=scope=>()=>{
+      const plan=approveClose;approveClose=null;
+      return closeTabs.execute(plan,st,{scope:scope||'finished',live:nativeTurn.fresh,epoch,
+        guard:(wc,eligible,drop)=>sleepGuard.discardIfSafe(wc,eligible,drop),close:tabId=>closeTab(st.id,tabId)});
+    };
     // Read-only comparison never grants Agent mode, and the model cannot
     // narrow, broaden or skip the actual tab read for this explicit request.
     if (lastUser && consentTabs.COMPARE.test(lastUser.text.trim()) && isTabReadShell(e, st)) {
@@ -9455,8 +9448,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
             artifact: Boolean(hints && hints.artifact),
           });
         },
-        ask: (entry) => naturalNative.isNativeTool(entry.skill) ? {allow:false,scope:'deny'} : entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry),
-        dispatch: (entry) => naturalNative.isNativeTool(entry.skill) ? {ok:false,error:'Use a fresh direct sidebar request.'} : runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined),
+        ask: (entry) => naturalNative.isNativeTool(entry.skill) ? {allow:false,scope:'deny'} : entry.skill === 'read_tabs' ? askTabRead(entry) : entry.skill==='close_tabs' ? askClose(entry) : askSkill(st, entry),
+        dispatch: (entry) => naturalNative.isNativeTool(entry.skill) ? {ok:false,error:'Use a fresh direct sidebar request.'} : runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined,entry.skill==='close_tabs' ? closeConfirmed(entry.args?.scope) : undefined),
         // A raw tool call can carry a complete artifact payload; validate it
         // with the same normalizer the fence path uses.
         normalizeArtifact: (artifact) => aiArtifacts.normalizeArtifact(artifact),
@@ -9553,9 +9546,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
     const { st } = needChrome(e);
     const pending = approvals.list().find(p => p.id === String(id || ''));
-    if (pending && (['read_tabs', 'wake_tabs', 'clear_history'].includes(pending.skill) || naturalNative.isNativeTool(pending.skill)) &&
+    if (pending && (['read_tabs', 'wake_tabs', 'clear_history','close_tabs'].includes(pending.skill) || naturalNative.isNativeTool(pending.skill)) &&
         (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
-    const entry = approvals.decide(String(id || ''), allow === true, pending?.skill !== 'clear_history' && !naturalNative.isNativeTool(pending?.skill) && scope === 'always' ? 'always' : 'once');
+    const entry = approvals.decide(String(id || ''), allow === true, !['clear_history','close_tabs'].includes(pending?.skill) && !naturalNative.isNativeTool(pending?.skill) && scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
     settleSkillAsk(entry.id, entry);
     return { ok: true, decision: entry };
@@ -9563,7 +9556,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-state', (e, { chatId } = {}) => {
     const { st } = needChrome(e);
     const key = String(chatId || '');
-    const pending = approvals.list(key).filter(entry => !(entry.skill==='clear_history'||naturalNative.isNativeTool(entry.skill)) || (entry.winId === st.id && isTabReadShell(e, st)));
+    const pending = approvals.list(key).filter(entry => !(['clear_history','close_tabs'].includes(entry.skill)||naturalNative.isNativeTool(entry.skill)) || (entry.winId === st.id && isTabReadShell(e, st)));
     return { pending, grants: approvals.grants(key) };
   });
   ipcMain.handle('dex:ai-skill-log', (e) => {

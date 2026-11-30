@@ -72,7 +72,7 @@ test('skills propose, ask, run, deny, and remember consent', async () => {
     }
     return 'Understood.';
   };
-  const { app, win } = await launchDexerion({ aiBase: mock.url });
+  const { app, win } = await launchDexerion({ aiBase: mock.url, chromiumSandbox: true });
   try {
     await win.evaluate(async () => {
       await window.dexerion.invoke('dex:ai-key-set', 'nvapi-e2e-skills-key');
@@ -80,10 +80,10 @@ test('skills propose, ask, run, deny, and remember consent', async () => {
     await win.evaluate(() => window.dexerion.invoke('dex:ai-open'));
     await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 15000 });
 
-    const idle = () => win.waitForFunction(() => {
-      const b = document.querySelector('#ai-send');
-      return b && !b.disabled;
-    }, { timeout: 60000 });
+    // Send is intentionally enabled even during a stream: its action changes
+    // to Stop. Wait on the actual composer state, not the button's disabled bit.
+    const idle = () => expect(win.locator('#ai-send')).toHaveAttribute('aria-label', 'Send', { timeout: 60000 });
+    const rpc = (key, ...args) => win.evaluate(([name,params]) => window.dexerion.invoke(name,...params),[key,args]);
     const send = async (text) => {
       await win.fill('#ai-input', text);
       await win.press('#ai-input', 'Enter');
@@ -120,16 +120,24 @@ test('skills propose, ask, run, deny, and remember consent', async () => {
     expect((await memory()).some((f) => f.text === 'my bird is Kiki')).toBe(true);
     await expect(win.locator('#ai-ask')).toBeHidden();
 
-    // 4. Tier 2 asks again every single time: two sends, two cards.
-    await send('Please close my duplicate tabs');
-    await win.waitForSelector('#ai-ask:not([hidden])', { timeout: 30000 });
-    await expect(win.locator('#ai-ask-what')).toContainText('Close finished tabs');
-    await win.click('#ai-ask-no');
-    await idle();
-    await send('Please close my duplicate tabs again');
-    await win.waitForSelector('#ai-ask:not([hidden])', { timeout: 30000 });
-    await win.click('#ai-ask-no');
-    await idle();
+    // Tier 2 never carries permission across sends. Both denials leave the
+    // actual duplicates intact; only the third, affirmative click closes one.
+    const url = new URL('/article',mock.url).href;
+    const first = await rpc('dex:new-tab',url,true);
+    const second = await rpc('dex:new-tab',url,true);
+    const existing = async () => (await rpc('dex:get-state')).tabs
+      .filter(t=>[first,second].includes(t.id) && !t.loading && t.url===url).map(t=>t.id);
+    await expect.poll(existing).toEqual([first,second]);
+    for (const [i,answer] of ['no','no','yes'].entries()) {
+      await send('Please close my duplicate tabs'+(i?' again':''));
+      await expect(win.locator('#ai-ask-what')).toHaveText('Close 1 duplicate tab?', { timeout:30000 });
+      await expect(win.locator('#ai-ask')).toBeVisible();
+      await expect(win.locator('#ai-ask-always')).toBeHidden();
+      expect(await existing()).toEqual([first,second]);
+      await win.click('#ai-ask-'+answer);
+      await idle();
+      await expect.poll(existing).toEqual(answer==='yes'?[first]:[first,second]);
+    }
 
     // 5. make_report arms the request; the model's next reply carries the
     //    dex-artifact block, which the artifact pipeline stores (and strips
@@ -178,6 +186,7 @@ test('skills propose, ask, run, deny, and remember consent', async () => {
     expect(log.some((r) => r.skill === 'remember' && r.decision === 'always' && r.ok === true)).toBe(true);
     expect(log.some((r) => r.skill === 'forget' && r.decision === 'deny' && r.ok === false)).toBe(true);
     expect(log.filter((r) => r.skill === 'close_tabs' && r.decision === 'deny').length).toBe(2);
+    expect(log.filter((r) => r.skill === 'close_tabs' && r.decision === 'once' && r.ok === true).length).toBe(1);
     expect(log.some((r) => r.skill === 'new_chat' && r.decision === 'once' && r.ok === true)).toBe(true);
   } finally {
     await app.close().catch(() => {});

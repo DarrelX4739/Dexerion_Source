@@ -118,11 +118,12 @@ test('actual chat IPC offers all native schemas alongside creation tools, with n
   const end=impl.indexOf("  ipcMain.handle('dex:ai-stop'",start);
   assert.ok(start>0 && end>start);
   const sender={mainFrame:{},isDestroyed:()=>false,send(){}};
-  const st={accountId:'acct',id:1,activeWorkspace:'main',tabs:new Map()};
+  const st={accountId:'acct',id:1,activeWorkspace:'main',tabs:new Map(),order:[]};
   const e={sender,senderFrame:sender.mainFrame};
   const messages=[],requests=[],show=[],records=[{id:'private',title:'private-only-task-fixture',done:false}];
   const secret='private-only-task-fixture';
-  let handler,learned=0,fake,expected=true;
+  let handler,learned=0,fake,expected=true,permit=true;
+  const audit=[];
   const A={memory:[]}, config={detectSiteIntent:()=>null,detectReportIntent:()=>null};
   vm.runInNewContext(impl.slice(start,end),{
     ipcMain:{handle:(_name,fn)=>handler=fn},Aof:()=>({st,A}),accData:()=>A,requestId:'unused',
@@ -130,13 +131,14 @@ test('actual chat IPC offers all native schemas alongside creation tools, with n
       const names=opts.tools.map(t=>t.function.name);
       for (const id of req('./dexi-natural-request').nativeToolNames) assert.equal(names.includes(id),expected,id);
       for (const id of ['make_report','make_site','search_web']) assert.ok(names.includes(id));
-      requests.push({chat,systemSuffix:opts.systemSuffix});return fake();
+      requests.push({chat,systemSuffix:opts.systemSuffix});return fake(chat);
     }},
     require:req,skills:req('./ai-skills'),aiSkillLoop:req('./ai-skill-loop'),naturalNative:req('./dexi-natural-request'),
     saveReadingToolId:'save_reading_page',isTabReadShell:()=>true,chatStore:()=>({find:()=>({messages})}),
     getAccountMeta:()=>true,injectContexts:m=>m,makeChunkBatcher:()=>({flush(){},push(){}}),
     makeDexiBrowserDeps:()=>({}),consentTabs:{COMPARE:/^compare open tabs$/},siteIntent:config,reportIntent:config,
-    askSkill:async(_st,entry,opts)=>{show.push({entry,opts});return {allow:true};},
+    askSkill:async(_st,entry,opts)=>{show.push({entry,opts});return {allow:permit,scope:permit?'once':'deny'};},
+    tabReadDocumentEpoch:new WeakMap(),approvals:{record:row=>audit.push(row)},
     dexiTasks:(id,action)=>{assert.equal(id,'acct');assert.equal(action,'list');return records;},
     pomodoro:{},dexiPomodoro:()=>{},difficultyOf:()=>'medium',runSkill:()=>assert.fail('ordinary dispatcher must not receive local skills'),
     memRevs:new Map(),learnFromExchange:async()=>{learned++;},setImmediate:callback=>callback(),
@@ -158,6 +160,29 @@ test('actual chat IPC offers all native schemas alongside creation tools, with n
   assert.match(page.text,/No browser action ran/);
   assert.equal(show.length,1);assert.equal(learned,0);assert.equal(requests.length,3);
   assert.ok(requests.every(row=>!JSON.stringify(row).includes(secret)));
+  // Exercise the original failing Windows interaction through the same chat
+  // handler, fence parser and approval callback; deny twice in independent
+  // sends, with two real-looking lazy tabs that must not be woken or closed.
+  for(const id of ['one','two']) {
+    st.tabs.set(id,{id,url:'https://example.test/scoped#anchor',workspaceId:'main',lazy:true});
+    st.order.push(id);
+  }
+  permit=false;
+  for(const text of ['Please close my duplicate tabs','Please close my duplicate tabs again']) {
+    expected=true;
+    const r=await send(text,{},chat=>{
+      expected=false;
+      return chat.at(-1).text.startsWith('<skill-denied') ? {text:'Understood.'} :
+        {text:'```dex-skill\n{"skill":"close_tabs","args":{"scope":"duplicates"}}\n```'};
+    });
+    assert.equal(r.text,'Understood.');
+    assert.equal(show.at(-1).opts.copy.what,'Close 1 duplicate tab?');
+    assert.equal(show.at(-1).entry.tier,2);assert.equal(show.at(-1).opts.once,true);
+    assert.equal(audit.at(-1).decision,'deny');assert.equal(audit.at(-1).skill,'close_tabs');assert.equal(st.tabs.size,2);
+  }
+  assert.equal(show.length,3);assert.equal(audit.length,2);
+  assert.ok(requests.every(row=>!JSON.stringify(row).includes('scoped#anchor')));
+
 });
 
 test('provider can propose several independent tasks; dates, times, priorities and titles are grounded per item and saved atomically',async()=>{
