@@ -39,8 +39,11 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     await rpc('dex:ai-open');
     const input=win.locator('#ai-input'), thread=win.locator('#ai-messages'), card=win.locator('#ai-ask'), send=win.locator('#ai-send');
     async function say(message) {
-      await expect(send).toHaveAttribute('aria-label','Send');
+      // The S-Release composer does not assign its dynamic label until
+      // the first edit; the enabled button is the real readiness contract.
+      await expect(input).toBeVisible();
       await input.fill(message);
+      await expect(send).toBeEnabled();
       await input.press('Enter');
     }
     async function allow(text) {
