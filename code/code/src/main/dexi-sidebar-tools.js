@@ -1,0 +1,103 @@
+'use strict';
+
+const { validateTaskSkill } = require('./dexi-native-intents');
+const { validatePomodoroSkill, describePomodoroSkill } = require('./dexi-pomodoro-skill');
+
+const LOCAL_TOOLS = new Set(['manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings']);
+const MAX_REQUEST_AGE = 120_000;
+const isLocalTool = name => LOCAL_TOOLS.has(name);
+const exactKeys = (args, keys) => args && typeof args === 'object' && !Array.isArray(args)
+  && Object.keys(args).every(key => keys.includes(key));
+
+function freshMessage(message, now = Date.now()) {
+  const age = now - message?.createdAt;
+  return message?.role === 'user' && message.model !== 'dexi-local' &&
+    typeof message.text === 'string' && !!message.text.trim() &&
+    Number.isFinite(age) && age >= 0 && age <= MAX_REQUEST_AGE &&
+    !message.context && !message.images?.length && !message.replyTo && !message.forwardedFrom &&
+    !message.artifact && !message.search;
+}
+
+function calendarDay(input) {
+  if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input)) return null;
+  const at = Date.parse(input + 'T00:00:00Z');
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === input ? input : null;
+}
+
+function describe(name, args) {
+  if (name === 'manage_tasks') {
+    const command = validateTaskSkill(args);
+    if (!command) return null;
+    const { action, input } = command;
+    const title = action === 'list' ? 'Show your open tasks?'
+      : ({ add: 'Add', complete: 'Complete', reopen: 'Reopen' }[action] + ' task: ' + input.title + '?');
+    const due = action !== 'add' ? '' : 'Due ' + input.date + (input.time ? ' at ' + input.time : '')
+      + (input.priority ? ', ' + input.priority + ' priority' : '') + '. ';
+    return { command, title, detail: due + 'Only tasks in this account are used. Task data stays in Dexerion.' };
+  }
+  if (name === 'control_pomodoro') {
+    const command = validatePomodoroSkill(args);
+    return command ? { command, ...describePomodoroSkill(command) } : null;
+  }
+  if (name === 'read_history') {
+    if (!exactKeys(args, ['query', 'after', 'before']) || typeof args.query !== 'string') return null;
+    const query = args.query.trim();
+    if (!query || query.length > 300 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(query)) return null;
+    const after = args.after === undefined ? null : calendarDay(args.after);
+    const before = args.before === undefined ? null : calendarDay(args.before);
+    if ((args.after !== undefined && !after) || (args.before !== undefined && !before) ||
+        (after && before && after > before)) return null;
+    const dates = [after && 'from ' + after, before && 'through ' + before].filter(Boolean).join(' ');
+    return { command: { query, after, before }, title: 'Search your browsing history?',
+      detail: 'Find “' + query + '”' + (dates ? ' ' + dates : '') + '. Up to 10 results from this account appear here, without sharing history with the AI provider.' };
+  }
+  if (name === 'manage_browser_settings') {
+    if (!exactKeys(args, ['action', 'theme'])) return null;
+    if (args.action === 'open' && args.theme === undefined) {
+      return { command: { action: 'open' }, title: 'Open Dexerion settings?',
+        detail: 'Open browser Settings in a tab. No settings are changed.' };
+    }
+    if (args.action === 'get_theme' && args.theme === undefined) {
+      return { command: { action: 'get_theme' }, title: 'Check the browser’s appearance?',
+        detail: 'Show the current Light or Dark mode in this chat. No other settings are read.' };
+    }
+    if (args.action === 'set_theme' && ['light', 'dark'].includes(args.theme)) {
+      return { command: { action: 'set_theme', theme: args.theme }, title: 'Switch Dexerion to ' + args.theme + ' mode?',
+        detail: 'Save the appearance for Dexerion’s windows. This does not change website preferences.' };
+    }
+  }
+  return null;
+}
+
+function historyMatches(history, { query, after, before }) {
+  function localMidnight(day) {
+    if (!day) return null;
+    const [year, month, date] = day.split('-').map(Number);
+    const midnight = new Date(0);
+    midnight.setFullYear(year, month - 1, date);
+    midnight.setHours(0, 0, 0, 0);
+    return midnight;
+  }
+  const from = localMidnight(after);
+  const end = localMidnight(before);
+  if (end) end.setDate(end.getDate() + 1);
+  const needle = query.toLowerCase();
+  const hits = [];
+  for (const row of Array.isArray(history) ? history : []) {
+    const at = Number(row?.at);
+    if ((from || end) && (!Number.isFinite(at) || (from && at < +from) || (end && at >= +end))) continue;
+    let url;
+    try { url = new URL(row?.url); } catch { continue; }
+    if (!['http:', 'https:'].includes(url.protocol)) continue;
+    // History results are local, but still omit credentials, query strings and fragments.
+    url.username = ''; url.password = ''; url.search = ''; url.hash = '';
+    const rawTitle = String(row?.title || '');
+    const label = (rawTitle === row?.url || /^[a-z][a-z0-9+.-]*:\/\//i.test(rawTitle) ? url.hostname : rawTitle).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').trim().slice(0, 180);
+    if (!(label + ' ' + url.href).toLowerCase().includes(needle)) continue;
+    hits.push({ title: label || url.hostname, host: url.hostname, href: url.href });
+    if (hits.length === 10) break;
+  }
+  return hits;
+}
+
+module.exports = { freshMessage, isLocalTool, describe, historyMatches };

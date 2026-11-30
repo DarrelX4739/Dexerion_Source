@@ -135,7 +135,7 @@ try {
     Assert-Installed $a.appAsarSha256
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Manual recovery back to known build A preserved the profile.'
-    if ($WrapperMode -eq 'manifest-only' -and $env:GITHUB_REF -cin @('refs/heads/S1', 'refs/heads/beta')) {
+    if ($WrapperMode -eq 'manifest-only' -and $env:GITHUB_REF -cin @('refs/heads/S1', 'refs/heads/beta', 'refs/heads/alpha')) {
         # Verify the installed A browser with a separate temporary profile.
         # The source test disables public update checks in that profile.
         $env:DEX_E2E_PACKAGED_EXECUTABLE = $exe

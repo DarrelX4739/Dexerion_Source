@@ -59,9 +59,7 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
   const date=new Date(); date.setDate(date.getDate()+1);
   const tomorrow=[date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
   const mock=await startAiMock({replyFor:body=>{
-    const output=body.messages?.findLast(m=>m.role==='tool');
-    if (output) return String(output.content).includes('skill-denied') ? 'No task was changed.' : 'The requested task was added.';
-    if (!body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
+    if (!body.stream || !body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
     const tail=body.messages?.findLast(m=>m.role==='user');
     const title=String(tail?.content).includes('decline-me')?'decline-me':'test';
     return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,date:tomorrow,priority:'high'}}]};
@@ -91,7 +89,7 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     await send('Please put a high priority reminder named decline-me on my task list for tomorrow');
     await expect(card).toContainText('Add task: decline-me?');
     await win.click('#ai-ask-no');
-    await expect(thread).toContainText('No task was changed or shared.');
+    await expect(thread).toContainText('The browser action was not run.');
     expect(await rpc('dex:tasks-list')).toEqual(created);
   } finally {
     try { if(fixture) await fixture.app.close(); } finally {
@@ -104,9 +102,7 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
 test('sidebar Pomodoro tool starts the requested work and break and applies native blocking', async()=>{
   const {startAiMock}=require('./ai-mock');
   const mock=await startAiMock({replyFor:body=>{
-    const output=body.messages?.findLast(m=>m.role==='tool');
-    if (output) return String(output.content).includes('skill-denied') ? 'Timer unchanged.' : 'Focus Timer request completed.';
-    if (!body.tools?.some(t=>t.function?.name==='control_pomodoro')) return 'The timer tool is missing.';
+    if (!body.stream || !body.tools?.some(t=>t.function?.name==='control_pomodoro')) return 'The timer tool is missing.';
     const text=String(body.messages?.findLast(m=>m.role==='user')?.content);
     const args=text.includes('rain')?{action:'configure',sound:'rain',volume:25}:
       text.includes('unblock')?{action:'unblock',sites:'facebook.com'}:
@@ -148,7 +144,7 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     await send('Set the Focus Timer sound to rain at 25 percent');
     await expect(card).toContainText('Rain, volume 25%');
     await win.click('#ai-ask-no');
-    await expect(thread).toContainText('Timer unchanged.');
+    await expect(thread).toContainText('The browser action was not run.');
     expect(await rpc('dex:pomo-state')).toEqual(before);
     await send('Set the Focus Timer sound to rain at 25 percent');
     await confirm(s=>s.sound==='rain' && s.volume===25);

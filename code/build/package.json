@@ -12,7 +12,7 @@
     "test:ai": "node scripts/test-ai.js",
     "test:agent": "node scripts/test-agent.js",
     "test:context": "node scripts/test-context.js",
-    "test:skills": "node scripts/test-skills.js",
+    "test:skills": "node --test scripts/test-dexi-sidebar-tools.cjs scripts/test-dexi-sidebar-tool-adapters.cjs scripts/test-dexi-native-intents.cjs",
     "test:scout": "node scripts/test-scout.js",
     "test:search": "node scripts/test-search.js",
     "test:export": "node scripts/test-export.js",

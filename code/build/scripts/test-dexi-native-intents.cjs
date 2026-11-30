@@ -32,7 +32,9 @@ test('provider persona teaches the Tasks skill and retains optional local comman
   const prompt = require('../../code/src/main/ai-prompts').SYSTEM_PROMPT;
   assert.match(prompt,/List my tasks/);
   assert.doesNotMatch(prompt,/- manage_tasks \(T/);
-  assert.match(prompt,/dedicated one-turn proposal/);
+  assert.doesNotMatch(prompt,/- (control_pomodoro|read_history|manage_browser_settings) \(T/);
+  assert.match(prompt,/matching native function is supplied/);
+  assert.match(prompt,/Do not ask them to repeat a template/);
   assert.match(prompt,/Do not claim to have viewed or changed native data/);
 });
 

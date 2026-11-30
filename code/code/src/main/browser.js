@@ -5756,6 +5756,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       chat.title = next.text.replace(/\s+/g, ' ').trim().slice(0, 48) || 'Image chat';
     }
     chat.messages.push(next);
+    if (next.role === 'user' && !st.private && isTabReadShell(e, st)) {
+      freshSidebarSends.set(st, { accountId: st.accountId, chatId: chat.id, message: next, frame: e.senderFrame });
+    }
     chat.updatedAt = Date.now();
     // Memory hygiene: image bytes (base64, MBs each) accumulate across long
     // chats. Keep them only on the most recent messages — older ones keep
@@ -6750,8 +6753,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     setTimeout(() => { try { openInspector(winId, tabId); } catch {} }, 60);
     return true;
   });
-  ipcMain.handle('dex:settings-save', (e, patch) => {
-    needChrome(e);
+  function saveBrowserSettings(patch) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid settings.');
     if (patch.restoreSession !== undefined && typeof patch.restoreSession !== 'boolean') throw new Error('Invalid session restore preference.');
     if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
@@ -6779,6 +6781,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (previousRestoreSession !== S.settings.restoreSession) announceSessionRestore(S.settings.restoreSession);
     for (const id of windows.keys()) { layout(id); pushState(id); }
     return S.settings;
+  }
+  ipcMain.handle('dex:settings-save', (e, patch) => {
+    needChrome(e);
+    return saveBrowserSettings(patch);
   });
   // ---------- Focus Timer (Pomodoro) ----------
   ipcMain.handle('dex:pomo-state', (e) => {
@@ -8314,25 +8320,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           if (tabId) { try { closeTab(st.id, tabId); } catch {} }
         }
       }
-      case 'read_history': {
-        const query = String(params.query || '').trim().toLowerCase();
-        if (!query) return { ok: false, error: 'A search query is required.' };
-        const afterMs = params.after ? (Date.parse(String(params.after)) || 0) : 0;
-        const beforeMs = params.before ? (Date.parse(String(params.before)) || Infinity) : Infinity;
-        const list = Array.isArray(A.history) ? A.history : [];
-        const hits = [];
-        for (const h of list) {
-          if (!h || !h.url) continue;
-          const at = Number(h.at) || 0;
-          if (at && (at < afterMs || at > beforeMs)) continue;
-          if (!((String(h.title || '') + ' ' + h.url).toLowerCase().includes(query))) continue;
-          hits.push(h);
-          if (hits.length >= 10) break;
-        }
-        if (!hits.length) return { ok: false, error: 'Nothing in the history matches "' + params.query + '".' };
-        const lines = hits.map((h) => '- ' + (h.title || h.url) + ' — ' + h.url + (h.at ? ' (' + new Date(h.at).toISOString().slice(0, 10) + ')' : ''));
-        return { ok: true, result: 'History matches:\n' + lines.join('\n'), summary: 'Found ' + hits.length + ' history match' + (hits.length === 1 ? '' : 'es') };
-      }
       case 'read_pdf': {
         // PDF reading: the active tab or an attached file. PDF.js is vendored
         // (assets/pdf/pdf.min.mjs + worker). Text extraction runs in the tab
@@ -8366,7 +8353,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           if (String(chat.title || '').toLowerCase().includes(query)) snippet = 'title match';
           if (!snippet) {
             for (const m of chat.messages || []) {
-              if (m && String(m.text || '').toLowerCase().includes(query)) { snippet = String(m.text).slice(0, 300); break; }
+              if (m && m.model !== 'dexi-local' && String(m.text || '').toLowerCase().includes(query)) { snippet = String(m.text).slice(0, 300); break; }
             }
           }
           if (!snippet) continue;
@@ -8761,6 +8748,40 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       e.senderFrame?.url.split(/[?#]/, 1)[0] === nativeShellUrl;
   }
   const naturalNative = require('./dexi-natural-request');
+  const sidebarTools = require('./dexi-sidebar-tools');
+  const freshSidebarSends = new WeakMap();
+  const activeSidebarSends = new WeakMap();
+
+  function runLocalSidebarTool(st, A, name, command) {
+    const result = (text, summary) => ({ ok: true, result: text, summary });
+    switch (name) {
+      case 'manage_tasks': {
+        const { runNativeIntent } = require('./dexi-native-intents');
+        return result(runNativeIntent(command, { tasks: (action, input) => dexiTasks(st.accountId, action, input) }), 'Used Dexerion Tasks');
+      }
+      case 'control_pomodoro': {
+        const { executePomodoroSkill } = require('./dexi-pomodoro-skill');
+        return executePomodoroSkill(command, pomodoro, dexiPomodoro);
+      }
+      case 'manage_browser_settings': {
+        if (command.action === 'open') {
+          newTab(st.id, 'dexerion://settings', false);
+          return result('Opened browser Settings.', 'Opened Settings');
+        }
+        const updated = command.action === 'set_theme' ? saveBrowserSettings({ theme: command.theme }) : S.settings;
+        const label = updated.theme === 'light' ? 'Light' : 'Dark';
+        return result('Dexerion is in **' + label + ' mode**.', 'Checked browser appearance');
+      }
+      case 'read_history': {
+        const hits = sidebarTools.historyMatches(A.history, command);
+        const escape = value => String(value).replace(/[\\`*_{}\[\]<>~|]/g, '\\$&');
+        const lines = hits.map(row => '- ' + escape(row.title) + ' (' + row.host + ')');
+        return result(lines.length ? 'Browsing history matches (kept in Dexerion):\n' + lines.join('\n') : 'No matching browsing history in this account.',
+          'Searched browsing history locally');
+      }
+      default: return { ok: false, error: 'This browser action is unavailable.' };
+    }
+  }
   const nativePreviews = new WeakMap();
   const completedNativeCommands = new WeakMap();
   ipcMain.handle('dex:ai-native-action', async (e, { text, preview, accountId, chatId, messageId, ticket, reqId } = {}) => {
@@ -8833,7 +8854,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Memory commands ("remember …", "forget …", "what do you remember?")
   // are answered locally from per-account memory — no model call is spent —
   // and every other send carries the account's memory into the system prompt.
-  ipcMain.handle('dex:ai-send', async (e, { reqId, messages, chatId, pageContext } = {}) => {
+  ipcMain.handle('dex:ai-send', async (e, { reqId, messages, chatId, pageContext, freshMessageId } = {}) => {
     const { st, A } = Aof(e);
     const id = String(reqId || Date.now());
     const sender = e.sender;
@@ -8846,6 +8867,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     st.tabReadToken = null;
     const safeMessages = Array.isArray(messages) ? messages.filter(m => m?.model !== 'dexi-local').slice(-80) : [];
+    const receipt = freshSidebarSends.get(st);
+    const claimed = !st.private && isTabReadShell(e, st) && !pageContext && receipt &&
+      receipt.frame === e.senderFrame && receipt.accountId === st.accountId && receipt.chatId === chatId &&
+      receipt.message.id === freshMessageId && sidebarTools.freshMessage(receipt.message) &&
+      safeMessages.at(-1)?.id === freshMessageId && safeMessages.at(-1)?.text === receipt.message.text;
+    if (claimed) freshSidebarSends.delete(st);
+    const sidebarSend = { id };
+    activeSidebarSends.set(st, sidebarSend);
+    const sidebarToolLive = () => claimed && activeSidebarSends.get(st) === sidebarSend && !sender.isDestroyed() && st.aiRequestId === id &&
+      st.aiRequestChatId === chatId && st.accountId === receipt.accountId && isTabReadShell(e, st) &&
+      sidebarTools.freshMessage(receipt.message) &&
+      chatStore(st, A).find(chatId)?.messages?.at(-1)?.id === receipt.message.id;
     if (!Array.isArray(A.memory)) A.memory = [];
     // A previous stop leaves window.__dexHalt set in this document, and every
     // page action would instantly refuse with a user-stopped error. scAI's
@@ -9057,18 +9090,48 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // The skill loop wraps the stream: proposals become consent cards,
       // executors run, results ride back, and the final reply streams on.
       const shownCreationRuns = new Set();
+      let localProposal = null;
+      let firstTurn = true;
+      let allowLocalProposal = false;
+      const localDay = new Date();
+      const dateHint = [localDay.getFullYear(), String(localDay.getMonth() + 1).padStart(2, '0'),
+        String(localDay.getDate()).padStart(2, '0')].join('-');
       const loop = aiSkillLoop.createSkillLoop({
-        turn: (chatMsgs, paint, hints) => ai.stream(id, chatMsgs, paint || (() => {}), {
-          memory: A.memory,
-          systemSuffix: focusSuffix,
-          tools: hints && hints.final ? undefined : skills.toolDefinitions().filter(t=>!naturalNative.isNativeTool(t.function.name)),
-          difficulty: difficultyOf(A),
-          // A report skill ran in this message: the turns that follow are
-          // writing the deliverable, so they carry the artifact treatment.
-          artifact: Boolean(hints && hints.artifact),
-        }),
-        ask: (entry) => naturalNative.isNativeTool(entry.skill) ? {allow:false,scope:'deny'} : entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry),
-        dispatch: (entry) => naturalNative.isNativeTool(entry.skill) ? {ok:false,error:'Use a fresh direct sidebar request.'} : runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined),
+        turn: (chatMsgs, paint, hints) => {
+          allowLocalProposal = firstTurn && sidebarToolLive();
+          firstTurn = false;
+          return ai.stream(id, chatMsgs, paint || (() => {}), {
+            memory: A.memory,
+            systemSuffix: focusSuffix + (allowLocalProposal ? '\nThe local calendar date is ' + dateHint + '.' : ''),
+            tools: hints && hints.final ? undefined : skills.toolDefinitions().filter(t =>
+              allowLocalProposal || !sidebarTools.isLocalTool(t.function.name)),
+            difficulty: difficultyOf(A),
+            artifact: Boolean(hints && hints.artifact),
+          });
+        },
+        staysLocal: sidebarTools.isLocalTool,
+        ask: async (entry) => {
+          if (!sidebarTools.isLocalTool(entry.skill)) return entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry);
+          const deny = { allow: false, scope: 'deny' };
+          if (!allowLocalProposal || entry.via !== 'tool' || !sidebarToolLive()) return deny;
+          const detail = sidebarTools.describe(entry.skill, entry.args);
+          if (!detail) return deny;
+          allowLocalProposal = false;
+          const decision = await askSkill(st, { skill: entry.skill, args: {}, why: '', tier: 2 }, {
+            once: true, reqId: id,
+            copy: { what: detail.title, desc: detail.detail, why: '', yes: 'Run once', no: 'Cancel' },
+          });
+          if (!decision.allow || !sidebarToolLive()) return deny;
+          localProposal = { skill: entry.skill, command: detail.command };
+          return { allow: true, scope: 'once' };
+        },
+        dispatch: (entry) => {
+          if (!sidebarTools.isLocalTool(entry.skill)) return runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined);
+          const approved = localProposal;
+          localProposal = null;
+          if (!sidebarToolLive() || approved?.skill !== entry.skill) return { ok: false, error: 'The browser action was not run.' };
+          return runLocalSidebarTool(st, A, entry.skill, approved.command);
+        },
         // A raw tool call can carry a complete artifact payload; validate it
         // with the same normalizer the fence path uses.
         normalizeArtifact: (artifact) => aiArtifacts.normalizeArtifact(artifact),
@@ -9099,7 +9162,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
           try { if (!sender.isDestroyed()) sender.send('dex:ai-skill', { reqId: id, ...ev }); } catch {}
         },
-        record: (row) => approvals.record(['manage_tasks','control_pomodoro'].includes(row.skill) ? {...row, args:''} : row),
+        record: (row) => approvals.record(row),
       });
       const r = await loop.run(streamMessages, { onDelta: (delta, full) => { chunks.push(delta, full); } });
       // The skill-loop report path (make_report after web research) produces
@@ -9113,7 +9176,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
         } catch { /* never fail a report because an optional image fetch failed */ }
       }
-      if (r.ok && !r.cancelled && r.text) {
+      if (r.ok && !r.cancelled && r.text && r.last?.model !== 'dexi-local') {
         // Automatic memory: learn from this exchange in the background —
         // the reply is already on its way, this never blocks it.
         const accountId = st.accountId;
@@ -9142,6 +9205,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const { st } = Aof(e);
     const id = String(reqId || '');
     ai.cancel(id);
+    if (activeSidebarSends.get(st)?.id === id) activeSidebarSends.delete(st);
     if (st.aiRequestId === id) { st.tabReadToken = null; st.nativeAbort?.abort(); }
     if (st.tabInspection === id) st.tabInspection = null;
     // A stop also ends any consent card this window is waiting on — and any
@@ -9164,7 +9228,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-decide', (e, { id, allow, scope } = {}) => {
     const { st } = needChrome(e);
     const pending = approvals.list().find(p => p.id === String(id || ''));
-    if (pending && (['read_tabs', 'wake_tabs', 'manage_tasks', 'control_pomodoro'].includes(pending.skill)) &&
+    if (pending && (['read_tabs', 'wake_tabs'].includes(pending.skill) || sidebarTools.isLocalTool(pending.skill)) &&
         (pending.winId !== st.id || !isTabReadShell(e, st))) return { ok: false, error: 'That request does not belong to this window.' };
     const entry = approvals.decide(String(id || ''), allow === true, scope === 'always' ? 'always' : 'once');
     if (!entry) return { ok: false, error: 'That request already ended.' };
@@ -9174,7 +9238,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-skill-state', (e, { chatId } = {}) => {
     const { st } = needChrome(e);
     const key = String(chatId || '');
-    const pending = approvals.list(key).filter(entry => !['manage_tasks','control_pomodoro'].includes(entry.skill) || (entry.winId === st.id && isTabReadShell(e, st)));
+    const pending = approvals.list(key).filter(entry => !sidebarTools.isLocalTool(entry.skill) || (entry.winId === st.id && isTabReadShell(e, st)));
     return { pending, grants: approvals.grants(key) };
   });
   ipcMain.handle('dex:ai-skill-log', (e) => {

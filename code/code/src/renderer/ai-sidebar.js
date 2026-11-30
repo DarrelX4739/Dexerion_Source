@@ -3161,7 +3161,7 @@ function sanitizeInput(text) {
       [/^(?:show|open|see)(?: my)? missions?$/, showMissionsSheet],
       [/^(?:show|open|see)(?: my)? skill ?log$/, showSkillLogSheet],
       [/^(?:show|open|see)(?: my)? (?:projects?|research)$/, showProjectsSheet],
-      [/^(?:open|show)(?: assistant)? settings$/, showSettingsSheet],
+      [/^(?:open|show) assistant settings$/, showSettingsSheet],
       [/^(?:open|show)(?: my)? files$/, () => { window.dexerion.invoke('dex:new-tab', 'dexerion://files', false).catch(() => {}); }],
       [/^(?:new chat|start a new chat)$/, createChat],
       [/^(?:stop using|forget|don't use|dont use) (?:this|the|my) page$/, () => togglePage(false)],
@@ -3230,7 +3230,7 @@ function sanitizeInput(text) {
       savingDraft = false;
     }
     if (!saved) return;
-    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand);
+    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand, saved.freshMessageId);
     else { busy = false; paintSendState(); paintStatus(''); }
   }
 
@@ -3271,18 +3271,19 @@ function sanitizeInput(text) {
       return;
     }
     let nativeCommand = null;
-    if (!files.length && !preset && !target && text.length <= 700 && !isTabComparison(text)) {
+    if (!hasKey) {
+      const latest = await window.dexerion.invoke('dex:ai-status').catch(() => null);
+      if (latest?.hasKey) applyStatus(latest, loadStatusSeq);
+    }
+    // With a provider, regular chat chooses native functions. Keep offline typed shortcuts.
+    if (!hasKey && !files.length && !preset && !target && text.length <= 700 && !isTabComparison(text)) {
       const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true }).catch(() => null);
       if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, ticket:preview.ticket, preview:false };
     }
-    // The setup card starts hidden, and a key seeded from Settings arrives via
-    // a debounced status load. A send can therefore beat that load and see a
-    // stale `hasKey=false`. Re-read the authoritative status once before
-    // rejecting: a real message must never be dropped just because the badge
-    // had not caught up with the key yet.
-    if (!nativeCommand && !hasKey) {
-      const fresh = await window.dexerion.invoke('dex:ai-status').catch(() => null);
-      if (fresh && fresh.hasKey) applyStatus(fresh, loadStatusSeq);
+    if (!nativeCommand && !hasKey && !files.length && /^(?:open|show) (?:browser )?settings[.!?]*$/i.test(text.trim())) {
+      await window.dexerion.invoke('dex:new-tab', 'dexerion://settings', false);
+      if (input.value === raw) { input.value = ''; input.style.height = 'auto'; }
+      return;
     }
     if (!nativeCommand && !hasKey) {
       setup.hidden = false;
@@ -3383,13 +3384,14 @@ function sanitizeInput(text) {
     renderList();
     renderMessages();
     hintNote('Sent');
-    return { pageUrl, stillSelected, nativeCommand };
+    return { pageUrl, stillSelected, nativeCommand,
+      freshMessageId: !files.length && !preset && !target ? activeChat.messages.at(-1)?.id : undefined };
   }
 
   // Sends the current tail of activeChat (plain completion or agent loop).
   // Context comes from the last user message's stored chip, so Retry sends
   // exactly what the original turn sent — no re-read.
-  async function deliver(runUrl, nativeCommand) {
+  async function deliver(runUrl, nativeCommand, freshMessageId) {
     const nativeDestination = nativeCommand ? {epoch:navEpoch,id:activeChat.id} : null;
     const lastUser = [...activeChat.messages].reverse().find(m => m.role === 'user');
     const pageContextText = (lastUser && lastUser.context && lastUser.context.text) || '';
@@ -3419,7 +3421,7 @@ function sanitizeInput(text) {
       requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
       const result = nativeCommand
         ? await window.dexerion.invoke('dex:ai-native-action', {...nativeCommand,reqId:requestId})
-        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText });
+        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText, freshMessageId });
       if (nativeDestination && (nativeDestination.epoch !== navEpoch || nativeDestination.id !== activeChat?.id)) return;
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };

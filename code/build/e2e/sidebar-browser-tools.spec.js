@@ -1,0 +1,228 @@
+'use strict';
+
+// A real Electron sidebar against the local provider mock. Distinguish the
+// streaming chat tool path from the legacy non-streaming command classifier.
+const fs = require('node:fs/promises');
+const { test, expect } = require('@playwright/test');
+const { startAiMock } = require('./ai-mock');
+const { launchDexerion } = require('./app');
+
+const ADD = 'Could you pencil in alpha inbox review for tomorrow at 7 am, high priority?';
+const DENY = 'Could you pencil in alpha declined item for tomorrow, high priority?';
+const TIMER = 'Could you give me 40 minutes of concentrated work and a 10-minute breather, with YouTube and Facebook blocked?';
+const AUDIO = 'Set the Focus Timer sound to rain at 25 percent.';
+const REPORT = 'Please write a report about the alpha release checklist.';
+const REPORT_TITLE = 'Alpha release checklist';
+const HISTORY = 'Could you find the alpha-audit page I visited earlier?';
+const APPEARANCE = 'Could you give Dexerion a light appearance?';
+
+function tomorrow() {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+function textContent(message) {
+  if (typeof message?.content === 'string') return message.content;
+  return Array.isArray(message?.content)
+    ? message.content.filter(part => part.type === 'text').map(part => part.text).join('\n')
+    : '';
+}
+
+function currentUserText(body) {
+  return textContent(body.messages?.findLast(message => message.role === 'user'));
+}
+
+function toolReply(name, args) {
+  return { toolCalls: [{ name, args }] };
+}
+
+async function withSidebar(replyFor, exercise) {
+  const mock = await startAiMock({ replyFor });
+  let fixture;
+  try {
+    fixture = await launchDexerion({ aiBase: mock.url, chromiumSandbox: true, attempts: 1,
+      args: process.env.DEX_E2E_HEADLESS === '1'
+        ? ['--headless', '--disable-gpu', ...(process.platform === 'linux' ? ['--ozone-platform=headless'] : [])]
+        : [] });
+    const { win } = fixture;
+    const rpc = (channel, ...args) =>
+      win.evaluate(([name, params]) => window.dexerion.invoke(name, ...params), [channel, args]);
+    await rpc('dex:ai-key-set', 'nvapi-e2e-browser-tools-key');
+    expect((await rpc('dex:ai-status')).hasKey).toBe(true);
+    await rpc('dex:ai-open');
+    await expect(win.locator('#ai-sidebar')).toBeVisible();
+    const input = win.locator('#ai-input');
+    const card = win.locator('#ai-ask');
+    const thread = win.locator('#ai-messages');
+    const idle = () => expect(win.locator('#ai-send')).toHaveAttribute('aria-label', 'Send');
+    const send = async (phrase) => {
+      await idle();
+      await input.fill(phrase);
+      await input.press('Enter');
+    };
+    const wire = (phrase) => {
+      const request = mock.requests.find(({ body }) => body.stream && currentUserText(body).includes(phrase));
+      expect(request, 'request was sent through the streaming provider chat path').toBeTruthy();
+      return request.body;
+    };
+    const offer = async (phrase, expectedName) => {
+      await send(phrase);
+      await expect(card).toBeVisible({ timeout: 30000 });
+      const names = wire(phrase).tools?.map(tool => tool.function?.name);
+      expect(names).toEqual(expect.arrayContaining([expectedName, 'make_report']));
+      await expect(win.locator('#ai-ask-always')).toBeHidden();
+    };
+    await exercise({ ...fixture, mock, rpc, send, wire, offer, idle, card, thread });
+  } finally {
+    try {
+      if (fixture) await fixture.app.close();
+    } finally {
+      if (fixture) await fs.rm(fixture.profile, { recursive: true, force: true, maxRetries: 5 });
+      await mock.close();
+    }
+  }
+}
+
+test('sidebar chat proposes native task changes through a streaming model tool', async () => {
+  const due = tomorrow();
+  await withSidebar(body => {
+    const latest = currentUserText(body);
+    if (latest.includes(ADD)) return toolReply('manage_tasks', { action: 'add', title: 'alpha inbox review', date: due, time: '07:00', priority: 'high' });
+    if (latest.includes(DENY)) return toolReply('manage_tasks', { action: 'add', title: 'alpha declined item', date: due, priority: 'high' });
+    return 'Standing by.';
+  }, async ({ win, rpc, offer, idle, card, thread }) => {
+    expect(await rpc('dex:tasks-list')).toEqual([]);
+    await offer(ADD, 'manage_tasks');
+    await expect(card).toContainText('alpha inbox review');
+    await expect(card).toContainText(due);
+    await expect(card).toContainText('07:00');
+    await expect(card).toContainText(/high priority/i);
+    expect(await rpc('dex:tasks-list')).toEqual([]);
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText(/added.*alpha inbox review/i);
+    const saved = await rpc('dex:tasks-list');
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ title: 'alpha inbox review', priority: 'high', hasTime: true, done: false });
+    expect(new Date(saved[0].dueMs).getHours()).toBe(7);
+    expect(new Date(saved[0].dueMs).getMinutes()).toBe(0);
+
+    await offer(DENY, 'manage_tasks');
+    await expect(card).toContainText('alpha declined item');
+    await win.click('#ai-ask-no');
+    await idle();
+    expect(await rpc('dex:tasks-list')).toEqual(saved);
+  });
+});
+
+test('sidebar chat uses the native focus clock, blocking, and audio controls', async () => {
+  await withSidebar(body => {
+    const latest = currentUserText(body);
+    if (latest.includes(TIMER)) return toolReply('control_pomodoro', { action: 'start', phase: 'work', workMin: 40, breakMin: 10, sites: 'youtube.com,facebook.com' });
+    if (latest.includes(AUDIO)) return toolReply('control_pomodoro', { action: 'configure', sound: 'rain', volume: 25 });
+    return 'Standing by.';
+  }, async ({ win, rpc, offer, idle, card, thread }) => {
+    const before = await rpc('dex:pomo-state');
+    await offer(TIMER, 'control_pomodoro');
+    await expect(card).toContainText(/40 min work, 10 min break/i);
+    await expect(card).toContainText('youtube.com');
+    await expect(card).toContainText('facebook.com');
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText(/work phase is running/i);
+    const started = await rpc('dex:pomo-state');
+    expect(started).toMatchObject({ phase: 'work', running: true, workMin: 40, breakMin: 10, blocking: true });
+    expect(started.blocklist).toEqual(expect.arrayContaining(['youtube.com', 'facebook.com']));
+    const remaining = started.remainMs;
+    expect(remaining).toBeGreaterThan(39 * 60000);
+    await expect.poll(async () => (await rpc('dex:pomo-state')).remainMs, { timeout: 6000 }).toBeLessThan(remaining);
+    await rpc('dex:pomo-reset');
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+
+    await offer(AUDIO, 'control_pomodoro');
+    await expect(card).toContainText(/rain, volume 25%/i);
+    await win.click('#ai-ask-no');
+    await idle();
+    expect(await rpc('dex:pomo-state')).toEqual(before);
+    await offer(AUDIO, 'control_pomodoro');
+    await win.click('#ai-ask-yes');
+    await idle();
+    expect(await rpc('dex:pomo-state')).toMatchObject({ sound: 'rain', volume: 25, phase: 'idle' });
+  });
+});
+
+test('a structured make_report call still opens a report artifact', async () => {
+  await withSidebar(body => {
+    const latest = currentUserText(body);
+    if (latest.includes('<skill-result skill="make_report"')) {
+      return 'Your checklist is ready.\n\n```dex-artifact\n' + JSON.stringify({
+        kind: 'report', title: REPORT_TITLE, theme: 'clean',
+        blocks: [{ type: 'paragraph', text: 'Verify both installers before publishing.' }],
+      }) + '\n```';
+    }
+    if (latest.includes(REPORT)) return toolReply('make_report', { preset: 'standard', theme: 'clean' });
+    return 'Standing by.';
+  }, async ({ win, send, wire, idle, card, thread, rpc }) => {
+    await send(REPORT);
+    await expect(card).toBeVisible({ timeout: 30000 });
+    expect(wire(REPORT).tools?.some(tool => tool.function?.name === 'make_report')).toBe(true);
+    await expect(card).toContainText(/make a report/i);
+    await win.click('#ai-ask-yes');
+    await idle();
+    const artifact = thread.locator('.dxa-card[data-kind="report"]');
+    await expect(artifact).toBeVisible();
+    await expect(artifact).toContainText(REPORT_TITLE);
+    const chats = await rpc('dex:ai-chats-list');
+    const chat = await rpc('dex:ai-chat-open', chats[0].id);
+    expect(chat.messages.at(-1).artifact).toMatchObject({ kind: 'report', title: REPORT_TITLE });
+    expect(await rpc('dex:ai-skill-log')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ skill: 'make_report', ok: true }),
+    ]));
+  });
+});
+
+test('history results stay in Dexerion and appearance needs one exact approval', async () => {
+  await withSidebar(body => {
+    const latest = currentUserText(body);
+    if (latest.includes(HISTORY)) return toolReply('read_history', { query: 'alpha-audit' });
+    if (latest.includes(APPEARANCE)) return toolReply('manage_browser_settings', { action: 'set_theme', theme: 'light' });
+    return 'Standing by.';
+  }, async ({ win, rpc, offer, idle, card, thread, mock }) => {
+    const url = mock.url.replace(/\/v1$/, '') + '/article/alpha-audit?key=local-history-query-proof#local-history-fragment-proof';
+    const tab = await rpc('dex:new-tab', url, false);
+    expect(tab).toBeTruthy();
+    await expect.poll(async () => (await rpc('dex:history', 'alpha-audit')).some(row => row.url.includes('local-history-query-proof'))).toBe(true);
+
+    await offer(HISTORY, 'read_history');
+    await expect(card).toContainText(/search your browsing history/i);
+    await expect(card).toContainText(/alpha-audit/i);
+    await win.click('#ai-ask-no');
+    await idle();
+    await expect(thread).not.toContainText('Browsing history matches');
+
+    await offer(HISTORY, 'read_history');
+    await win.click('#ai-ask-yes');
+    await idle();
+    // Chromium may record the committed URL before the page title is ready.
+    await expect(thread).toContainText(/Browsing history matches.*127\.0\.0\.1/s);
+    await expect(thread).not.toContainText(/local-history-(query|fragment)-proof/);
+    const links = await thread.locator('a').evaluateAll(nodes => nodes.map(node => node.href));
+    expect(links.some(link => /local-history-(query|fragment)-proof/.test(link))).toBe(false);
+    expect(JSON.stringify(mock.requests)).not.toMatch(/Browsing history matches|Example Domain|local-history-(query|fragment)-proof/);
+
+    await rpc('dex:settings-save', { theme: 'dark' });
+    await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const initial = await rpc('dex:settings');
+    await offer(APPEARANCE, 'manage_browser_settings');
+    await expect(card).toContainText(/switch dexerion to light mode/i);
+    expect((await rpc('dex:settings')).theme).toBe('dark');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(win.locator('html')).toHaveAttribute('data-theme', 'light');
+    expect(await rpc('dex:settings')).toMatchObject({ ...initial, theme: 'light' });
+    expect(JSON.stringify(mock.requests)).not.toMatch(/Browsing history matches|Example Domain|local-history-(query|fragment)-proof/);
+  });
+});

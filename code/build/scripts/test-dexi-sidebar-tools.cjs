@@ -1,0 +1,192 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const tools = require('../../code/src/main/dexi-sidebar-tools');
+const { createSkillLoop } = require('../../code/src/main/ai-skill-loop');
+const { toolDefinitions } = require('../../code/src/main/ai-skills');
+
+test('browser tools are real registry functions and require exact, actionable parameters', () => {
+  for (const name of ['make_report', 'manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings']) {
+    assert.ok(toolDefinitions().some(tool => tool.type === 'function' && tool.function.name === name));
+  }
+  assert.equal(tools.describe('manage_tasks', { action: 'add', title: 'Call Mum', date: '2026-02-30' }), null);
+  const task = tools.describe('manage_tasks', { action: 'add', title: 'Call Mum', date: '2026-12-01', time: '07:00', priority: 'high' });
+  assert.match(task.detail, /2026-12-01 at 07:00, high priority/);
+  assert.equal(tools.describe('control_pomodoro', { action: 'start', workMin: 400 }), null);
+  const timer = tools.describe('control_pomodoro', { action: 'start', workMin: 40, breakMin: 10, sound: 'rain', volume: 25, sites: 'youtube.com,facebook.com' });
+  assert.match(timer.detail, /40 min work, 10 min break, Rain, volume 25%/);
+  assert.match(timer.detail, /youtube\.com, facebook\.com/);
+});
+
+test('local eligibility rejects stale, synthetic, embedded or forwarded chat text', () => {
+  const now = Date.now();
+  const message = { role: 'user', text: 'Please do this', createdAt: now - 1 };
+  assert.equal(tools.freshMessage(message, now), true);
+  for (const patch of [{ createdAt: now - 120001 }, { createdAt: now + 1 }, { role: 'model' }, { model: 'dexi-local' },
+    { context: {} }, { replyTo: 'm' }, { forwardedFrom: 'm' }, { search: {} }, { artifact: {} }, { images: [{}] }]) {
+    assert.equal(tools.freshMessage({ ...message, ...patch }, now), false, JSON.stringify(patch));
+  }
+});
+
+test('history uses local inclusive days, caps results, and excludes URL credentials and private URL data', () => {
+  const proposal = tools.describe('read_history', { query: 'example', after: '2026-12-01', before: '2026-12-01' });
+  assert.ok(proposal);
+  assert.equal(tools.describe('read_history', { query: 'example', after: '2026-02-30' }), null);
+  assert.equal(tools.describe('read_history', { query: 'example', after: '2026-12-02', before: '2026-12-01' }), null);
+  const at = new Date(2026, 11, 1, 23, 59).getTime();
+  const url = 'https://user:pass@example.test/foo?token=secret#private';
+  const history = [
+    { url: 'file:///tmp/example', title: 'example', at },
+    { url: 'https://example.test/too-late', at: new Date(2026, 11, 2).getTime() },
+    { url, title: url, at },
+    ...Array.from({ length: 14 }, () => ({ url: 'https://example.test/ok', title: 'Example', at })),
+  ];
+  const hits = tools.historyMatches(history, proposal.command);
+  assert.equal(hits.length, 10);
+  assert.deepEqual(hits[0], { title: 'example.test', host: 'example.test', href: 'https://example.test/foo' });
+  assert.doesNotMatch(JSON.stringify(hits), /token|secret|private|too-late|file:/);
+});
+
+test('settings scope is deliberately limited to open, get theme and exact light/dark changes', () => {
+  assert.deepEqual(tools.describe('manage_browser_settings', { action: 'set_theme', theme: 'light' }).command, { action: 'set_theme', theme: 'light' });
+  for (const input of [{ action: 'set_theme', theme: 'system' }, { action: 'set_theme' },
+    { action: 'get_theme', theme: 'dark' }, { action: 'open', path: 'file:///somewhere' },
+    { action: 'set_theme', theme: 'dark', permission: 'allow' }, { action: 'get_token' }]) {
+    assert.equal(tools.describe('manage_browser_settings', input), null);
+  }
+});
+
+for (const allow of [true, false]) {
+  test('one local structured proposal has no provider follow-up or private log data (approval=' + allow + ')', async () => {
+    let turns = 0, asked = 0, dispatches = 0;
+    const observed = [];
+    const audit = [];
+    const loop = createSkillLoop({
+      turn: async () => {
+        turns++;
+        return { text: '', toolCalls: [{ id: 'tool1', name: 'read_history', input: { query: 'private search' } }] };
+      },
+      staysLocal: tools.isLocalTool,
+      ask: async entry => {
+        asked++;
+        assert.equal(entry.via, 'tool');
+        assert.equal(entry.args.query, 'private search');
+        return { allow, scope: allow ? 'once' : 'deny' };
+      },
+      dispatch: async () => { dispatches++; return { ok: true, result: 'local data', summary: 'History checked' }; },
+      emit: event => observed.push(event),
+      record: row => audit.push(row),
+    });
+    const result = await loop.run([{ role: 'user', text: 'Find what I read' }]);
+    assert.equal(result.last.model, 'dexi-local');
+    assert.equal(result.text, allow ? 'local data' : 'The browser action was not run.');
+    assert.equal(turns, 1);
+    assert.equal(asked, 1);
+    assert.equal(dispatches, Number(allow));
+    assert.doesNotMatch(JSON.stringify([observed, audit]), /private search|local data/);
+  });
+}
+
+// Exercise the actual main IPC handler (not a copy of its policy), with an
+// in-memory shell and provider. Native Electron behavior is a separate E2E gate.
+function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, allow = true, whileApproving } = {}) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../../code/src/main/browser.js'), 'utf8');
+  const runLocal = src.slice(src.indexOf('  function runLocalSidebarTool('), src.indexOf('  const nativePreviews'));
+  const handler = src.slice(src.indexOf("  ipcMain.handle('dex:ai-send'"), src.indexOf("  ipcMain.handle('dex:ai-stop'"));
+  const A = { history: [], memory: [] };
+  const message = { id: 'message1', text: 'Could you see what I have left to do?', role: 'user', createdAt: Date.now() };
+  const receipt = new WeakMap();
+  const sender = { isDestroyed: () => false, send() {} };
+  const shell = { sender, senderFrame: { url: 'file:///shell.html' } };
+  const st = { id: 1, accountId: 'ada', tabs: new Map() };
+  const events = { reads: 0, asks: 0, provider: [], logs: [] };
+  const box = {
+    require: require('node:module').createRequire(path.join(__dirname, '../../code/src/main/browser.js')),
+    ipcMain: { handle(channel, fn) { assert.equal(channel, 'dex:ai-send'); box.send = fn; } },
+    isTabReadShell: e => e.sender === sender && e.senderFrame === shell.senderFrame,
+    Aof: () => ({ st, A }), freshSidebarSends: receipt, activeSidebarSends: new WeakMap(),
+    ai: {
+      parseMemoryCommand: () => null, cancel() {},
+      stream: async (id, msgs, _paint, options) => {
+        events.provider.push({ id, msgs, tools: options.tools?.map(t => t.function.name) || [] });
+        return { model: 'fake-provider', text: '', toolCalls: [{ id: 'call1', name: tool, input }] };
+      },
+    },
+    injectContexts: messages => messages,
+    makeChunkBatcher: () => ({ push() {}, flush() {} }),
+    chatStore: () => ({ find: () => ({ messages: [box.lastMessage] }) }),
+    clearSkillAsks() {}, askSkill: async (_st, entry, card) => {
+      events.asks++;
+      assert.equal(entry.tier, 2);
+      assert.equal(card.once, true);
+      assert.equal(Object.keys(entry.args).length, 0);
+      whileApproving?.(box);
+      return { allow };
+    },
+    dexiTasks: (accountId) => {
+      assert.equal(accountId, 'ada');
+      events.reads++;
+      return [{ title: 'private task', done: false }];
+    },
+    difficultyOf: () => 'medium', memRevs: new Map(), setImmediate() { throw Error('Local action must not enter memory learning'); },
+    sidebarTools: tools,
+    consentTabs: { COMPARE: /never match/ },
+    siteIntent: { detectSiteIntent: () => null }, reportIntent: { detectReportIntent: () => null },
+    aiSkillLoop: { createSkillLoop }, skills: { toolDefinitions },
+    approvals: { record: row => events.logs.push(row) },
+    lastMessage: message,
+  };
+  vm.runInNewContext(runLocal + handler, box);
+  receipt.set(st, { accountId: st.accountId, chatId: 'chat1', message, frame: shell.senderFrame });
+  const send = (overrides = {}, event = shell) => box.send(event, {
+    reqId: 'r1', chatId: 'chat1', messages: [message], freshMessageId: message.id, ...overrides,
+  });
+  return { events, send, st, box, shell, message };
+}
+
+test('main regular-send path advertises tools only for a fresh authenticated input and never replays a receipt', async () => {
+  const harness = sidebarHarness();
+  const expected = await harness.send();
+  assert.equal(expected.model, 'dexi-local');
+  assert.match(expected.text, /private task/);
+  assert.equal(harness.events.reads, 1);
+  assert.equal(harness.events.asks, 1);
+  assert.ok(harness.events.provider[0].tools.includes('manage_tasks'));
+  assert.equal(harness.events.provider.length, 1);
+  assert.doesNotMatch(JSON.stringify(harness.events), /private task/);
+
+  assert.match((await harness.send({ reqId: 'r2' })).text, /not run/i);
+  assert.equal(harness.events.asks, 1);
+  assert.equal(harness.events.reads, 1);
+  assert.ok(!harness.events.provider[1].tools.includes('manage_tasks'));
+});
+
+test('main regular-send blocks wrong window, private profile, page context, or a substituted tail', async () => {
+  const cases = [
+    h => h.send({}, { ...h.shell, senderFrame: {} }),
+    h => { h.st.private = true; return h.send(); },
+    h => h.send({ pageContext: 'content of active page' }),
+    h => h.send({ messages: [{ ...h.message, text: 'not what was submitted' }] }),
+  ];
+  for (const run of cases) {
+    const h = sidebarHarness();
+    assert.match((await run(h)).text, /not run/i);
+    assert.equal(h.events.asks, 0);
+    assert.equal(h.events.reads, 0);
+    assert.ok(!h.events.provider[0].tools.includes('manage_tasks'));
+  }
+});
+
+test('main regular-send cancels a stale or refused action immediately before dispatch', async () => {
+  for (const options of [{ allow: false }, { whileApproving: box => { box.lastMessage = { id: 'message2' }; } },
+    { whileApproving: box => { box.activeSidebarSends = new WeakMap(); } }]) {
+    const h = sidebarHarness(options);
+    assert.match((await h.send()).text, /not run/i);
+    assert.equal(h.events.asks, 1);
+    assert.equal(h.events.reads, 0);
+  }
+});

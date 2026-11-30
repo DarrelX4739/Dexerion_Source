@@ -7,13 +7,14 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { requireHostedRehearsal } = require('./hosted-ref.cjs');
 
-const hosted = { CI: 'true', GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/heads/beta' };
-test('only the four exact non-publishing hosted branch refs can run the rehearsal', () => {
-  for (const branch of ['mock', 'S1', 'beta', 's1-github-update-rehearsal']) {
+const hosted = { CI: 'true', GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/heads/alpha' };
+test('only the exact non-publishing hosted branch refs can run the rehearsal', () => {
+  for (const branch of ['mock', 'S1', 'beta', 'alpha', 's1-github-update-rehearsal']) {
     assert.doesNotThrow(() => requireHostedRehearsal({ ...hosted, GITHUB_REF: 'refs/heads/' + branch }));
   }
   for (const ref of ['refs/heads/main', 'refs/heads/S-Release', 'refs/heads/beta-preview',
-    'refs/heads/Beta', 'refs/tags/beta', 'refs/pull/22/merge', '', undefined]) {
+    'refs/heads/Beta', 'refs/tags/beta', 'refs/heads/Alpha', 'refs/heads/alpha-preview',
+    'refs/tags/alpha', 'refs/pull/22/merge', '', undefined]) {
     assert.throws(() => requireHostedRehearsal({ ...hosted, GITHUB_REF: ref }), /hosted/);
   }
   for (const env of [{ CI: 'false' }, { CI: undefined }, { GITHUB_ACTIONS: undefined }]) {
@@ -21,7 +22,7 @@ test('only the four exact non-publishing hosted branch refs can run the rehearsa
   }
 });
 
-test('beta rehearsal entrypoints create a disposable enrollment and preserve a synthetic profile; main creates neither', t => {
+test('alpha rehearsal entrypoints create a disposable enrollment and preserve a synthetic profile; main creates neither', t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-rehearsal-gate-'));
   t.after(() => fs.rmSync(temp, { force: true, recursive: true }));
   const keys = path.join(temp, 'fixture-keys');

@@ -78,8 +78,9 @@
   --dx-border-strong: #cfcfcf;
   --dx-text: #111111;
   --dx-text-muted: #555555;
-  --dx-text-faint: #8a8a8a;
-  --dx-text-ghost: #a6a6a6;
+  /* These tokens carry small labels and placeholders, not just decoration. */
+  --dx-text-faint: #646464;
+  --dx-text-ghost: #696969;
 
   --dx-accent: #1f6f6b; /* SC Teal until the saved accent is applied. */
   --dx-accent-hover: oklch(0.58 0.105 200);
@@ -151,8 +152,8 @@
   --dx-border-strong: #404040;
   --dx-text: #f2f2f2;
   --dx-text-muted: #b5b5b5;
-  --dx-text-faint: #888888;
-  --dx-text-ghost: #6f6f6f;
+  --dx-text-faint: #999999;
+  --dx-text-ghost: #919191;
 
   --dx-accent-hover: oklch(0.78 0.105 200);
   --dx-accent-soft: oklch(0.72 0.105 200 / 0.16);
