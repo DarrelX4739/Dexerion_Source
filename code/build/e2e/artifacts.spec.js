@@ -54,6 +54,9 @@ const SITE_REPLY = [
   }),
   '```',
 ].join('\n');
+// Keep intentional errors in the legacy diagnostics test, not in the
+// clean Save/Preview example. The exact same site controls run in both.
+const CLEAN_SITE_REPLY = SITE_REPLY.replace('console.error(\\"boom-tide\\");', '');
 
 async function openTideCard(win) {
   await win.evaluate(async () => {
@@ -131,20 +134,24 @@ async function editTideSource({ app, win, profile, card, testInfo }) {
     const subframe = wc.mainFrame.frames.find(frame => frame.url === src && src.startsWith('dexsite://'));
     return subframe ? subframe.executeJavaScript(`({
       title: document.querySelector('[data-testid="head"]')?.textContent || '',
+      scriptText: document.getElementById('now')?.textContent || '',
       bridge: typeof window.dexerion,
     })`).catch(() => null) : null;
   });
-  const replacement = '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1 data-testid="head">High tide</h1><p id="now"></p><script src="app.js"></script></body></html>';
+  const original = await codePage('document.querySelector(".site-editor-input").value');
+  expect(original).toContain('>Low tide</h1>');
+  const replacement = original.replace('>Low tide</h1>', '>High tide</h1>');
   await codePage(`(() => {
     const editor=document.querySelector('.site-editor-input');
     editor.value=${JSON.stringify(replacement)};
     editor.dispatchEvent(new Event('input', {bubbles:true}));
     document.querySelector('.site-editor-mode button:nth-child(2)').click();
   })()`);
-  await expect.poll(previewRuntime, {timeout:30000}).toEqual({title:'Low tide',bridge:'undefined'});
+  const runningTideScript = {scriptText:'Next high tide in 2h',bridge:'undefined'};
+  await expect.poll(previewRuntime, {timeout:30000}).toEqual({title:'Low tide',...runningTideScript});
   await codePage('document.querySelector(".site-editor-save").click()');
   await expect.poll(() => codePage('document.querySelector(".site-editor-status")?.textContent'), {timeout:15000}).toMatch(/^Saved v2/);
-  await expect.poll(previewRuntime, {timeout:45000}).toEqual({title:'High tide',bridge:'undefined'});
+  await expect.poll(previewRuntime, {timeout:45000}).toEqual({title:'High tide',...runningTideScript});
   await captureEditor('appearance-website-saved-preview.png');
 
   // Require real durable storage, not only in-memory state.
@@ -153,10 +160,10 @@ async function editTideSource({ app, win, profile, card, testInfo }) {
     const chat = await window.dexerion.invoke('dex:ai-chat-open', list[0].id);
     const message = chat.messages.find((m) => m.artifact && m.artifact.kind === 'site');
     const index = message.artifact.files.find((f) => f.path === 'index.html');
-    return { version: message.artifact.version, heading: index.content.includes('High tide'), history: (message.artifact.history || []).length };
+    return { version: message.artifact.version, source: index.content, history: (message.artifact.history || []).length };
   });
   expect(onDisk.version).toBe(2);
-  expect(onDisk.heading).toBe(true);
+  expect(onDisk.source).toBe(replacement);
   expect(onDisk.history).toBe(1);
   // Validate the persistent profile separately from the IPC response.
   await expect.poll(() => findOnDisk(profile, 'High tide'), { timeout: 10000 }).toBe(true);
@@ -201,7 +208,8 @@ async function activateTidePreview(app, page, selector, { href = null, blocked =
 }
 
 test('Open Code saves a generated site and refreshes its isolated Preview', async ({}, testInfo) => {
-  const mock = await startAiMock({ reply: SITE_REPLY });
+  expect(CLEAN_SITE_REPLY).not.toContain('boom-tide');
+  const mock = await startAiMock({ reply: CLEAN_SITE_REPLY });
   let run;
   try {
     run = await launchDexerion({ aiBase: mock.url });
