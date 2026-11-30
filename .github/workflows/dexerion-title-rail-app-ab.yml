@@ -1,0 +1,69 @@
+name: Beta Windows dynamic title rail app A/B
+
+on:
+  push:
+    branches: [beta]
+    paths:
+      - '.github/workflows/dexerion-title-rail-app-ab.yml'
+      - '.github/diagnostics/title-rail-app-ab/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dynamic-title-ab:
+    if: github.ref == 'refs/heads/beta'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: code/build/package-lock.json
+      - name: Materialize two exact event-SHA worktrees
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'dex-title-rail-ab'
+          node .github/diagnostics/title-rail-app-ab/packaged-pair.cjs $root
+          exit $LASTEXITCODE
+      - name: Package both isolated sources without installing or publishing
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'dex-title-rail-ab'
+          foreach ($arm in @('baseline', 'candidate')) {
+            Push-Location (Join-Path $root "$arm/code/build")
+            try {
+              npm ci --no-fund --no-audit
+              if ($LASTEXITCODE -ne 0) { throw "Locked install failed for $arm" }
+              $out = Join-Path $root "dist-$arm"
+              node node_modules/electron-builder/cli.js --win --dir --x64 --config electron-builder.json "--config.directories.output=$out" --publish never
+              if ($LASTEXITCODE -ne 0) { throw "Unpacked build failed for $arm" }
+            } finally { Pop-Location }
+          }
+      - name: Check provenance, workload, and paired private resident guards
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'dex-title-rail-ab'
+          $env:NODE_PATH = Join-Path $root 'baseline/code/build/node_modules'
+          node --test .github/diagnostics/title-rail-app-ab/test-app-ram.cjs .github/diagnostics/title-ram/test-title-control-ram.cjs code/build/scripts/test-measure-sample-guard.cjs code/build/scripts/test-measure-native-browser.cjs code/build/scripts/test-site-memory-diagnostic.cjs
+          exit $LASTEXITCODE
+      - name: Measure the same dynamic titles on both apps, on one Windows VM
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'dex-title-rail-ab'
+          $out = Join-Path $env:RUNNER_TEMP 'title-rail-app-private-resident.json'
+          node .github/diagnostics/title-rail-app-ab/measure-app-ram.cjs $root $out
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: beta-windows-title-rail-app-ab
+          path: ${{ runner.temp }}/title-rail-app-private-resident.json
+          if-no-files-found: ignore
+          retention-days: 7
