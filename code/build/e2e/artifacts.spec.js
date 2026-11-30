@@ -12,6 +12,8 @@ const AdMZip = require('adm-zip');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
 const { trustedPreviewClick } = require('./trusted-preview-input');
+const { normalizeArtifact } = require('../../code/src/main/ai-artifacts');
+const { registerSiteArtifact } = require('../../code/src/main/ai-site-host');
 
 const SITE_REPLY = [
   'Here is your tide clock.',
@@ -72,6 +74,39 @@ async function editSource(app, content) {
     await wc.executeJavaScript("(() => {const input = document.querySelector('textarea:not([hidden])'); input.focus(); input.select();})()");
     await wc.insertText(text);
   },content);
+}
+
+// Bind the visible editor iframe's requested source to its exact committed
+// WebFrameMain. A different or retiring dexsite child is not preview evidence.
+async function editorPreview(app) {
+  return app.evaluate(async ({ BrowserWindow }) => {
+    const view = BrowserWindow.getAllWindows().flatMap(w=>w.contentView.children).find(v =>
+      v.getVisible() && v.webContents && !v.webContents.isDestroyed() && /overlay=1.*edit=1/.test(v.webContents.getURL()));
+    if (!view) return null;
+    const wc=view.webContents;
+    function read(target, code) {
+      let timer;
+      return Promise.race([
+        target.executeJavaScript(code).catch(()=>null),
+        new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1200);}),
+      ]).finally(()=>clearTimeout(timer));
+    }
+    const ui=await read(wc,`(() => {
+      const iframe=document.querySelector('#viewport iframe'), status=document.getElementById('preview-status');
+      const box=iframe?.getBoundingClientRect();
+      return { requested:iframe?.getAttribute('src') || null,
+        paintedRegion:Boolean(box && box.width>0 && box.height>0 && !iframe.hidden && getComputedStyle(iframe).visibility==='visible'),
+        selectedPage:document.getElementById('pages').value,
+        error:status && !status.hidden ? status.textContent : '',
+      };
+    })()`);
+    if (!ui || wc.isDestroyed()) return null;
+    const frames=wc.mainFrame.frames, committedUrls=frames.map(frame=>frame.url);
+    const exact=ui.requested && frames.find(frame=>frame.url===ui.requested);
+    const document=exact ? await read(exact,`({url:location.href, ready:document.readyState,
+      heading:document.querySelector('h1')?.textContent || ''})`) : null;
+    return { ...ui, committedUrls, document };
+  });
 }
 
 test('a generated site edits, exports and opens outside the chat', async ({},testInfo) => {
@@ -265,6 +300,12 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     await expect(win.locator('#ai-input')).toHaveValue('Chat remains available beside Code');
     await win.fill('#ai-input','');
     const srcBeforeEdit = await frame.getAttribute('src');
+    await expect.poll(() => editorPreview(app), {message:'Original generated workspace preview'}).toMatchObject({
+      requested:expect.stringMatching(/^dexsite:\/\/[0-9a-f]{8}\/index\.html$/),
+      paintedRegion:true, selectedPage:'index.html', error:'',
+      document:{ready:'complete',heading:'Low tide'},
+    });
+    const originalWorkspaceSource=(await editorPreview(app)).requested;
     const editedHtml = '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1 data-testid="head">High tide</h1><p id="now"></p><script src="app.js"></script></body></html>';
     await editSource(app,editedHtml);
     await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toBe('Unsaved changes');
@@ -275,14 +316,32 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(editedHtml);
     await editorEval(app,"document.getElementById('save').click(); true");
     await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toContain('Saved · v2');
-    const workspaceSource = await editorEval(app,"document.querySelector('#viewport iframe')?.getAttribute('src')");
-    await expect.poll(async () => app.evaluate(async ({webContents}) => {
-      const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
-      const frame=wc?.mainFrame.frames.find(f=>f.url.startsWith('dexsite:'));
-      if (!frame) return null;
-      try { return await frame.executeJavaScript('document.querySelector("h1")?.textContent'); } catch { return null; }
-    })).toBe('High tide');
-    expect(workspaceSource).toMatch(/^dexsite:/);
+    const chatsPath = path.join(profile, 'Accounts', 'default', 'chats.json');
+    const durable = JSON.parse(fs.readFileSync(chatsPath,'utf8')).flatMap(chat=>chat.messages)
+      .find(message=>message.artifact?.kind==='site')?.artifact;
+    expect(durable?.version).toBe(2);
+    expect(durable.files.find(file=>file.path==='index.html').content).toBe(editedHtml);
+    const normalized = normalizeArtifact({kind:'site',title:durable.title,files:durable.files});
+    expect(normalized.ok).toBe(true);
+    const expectedWorkspaceSource = registerSiteArtifact(new Map(), normalized.artifact).url;
+    expect(expectedWorkspaceSource).not.toBe(originalWorkspaceSource);
+    // Three independent positive stages. If Windows shows old content again,
+    // the failing assertion exposes whether it was registration, routing or
+    // rendering. Do not just sample the first matching scheme in the session.
+    await expect.poll(() => editorPreview(app), {message:'Editor requested the durably saved source'}).toMatchObject({
+      requested:expectedWorkspaceSource, paintedRegion:true, selectedPage:'index.html', error:'',
+    });
+    const servedSource = await app.evaluate(async ({net},url) => {
+      const response=await net.fetch(url);
+      return {status:response.status, html:await response.text()};
+    },expectedWorkspaceSource);
+    expect(servedSource.status).toBe(200);
+    expect(servedSource.html).toContain('High tide');
+    expect(servedSource.html).not.toContain('Low tide');
+    await expect.poll(() => editorPreview(app), {message:'Visible editor iframe committed and rendered the saved page'}).toMatchObject({
+      requested:expectedWorkspaceSource, paintedRegion:true, error:'',
+      document:{url:expectedWorkspaceSource,ready:'complete',heading:'High tide'},
+    });
     expect(await editorEval(app,"document.querySelector('#highlight .tok-tag') !== null")).toBe(true);
     const png = await app.evaluate(async ({webContents})=>{
       const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));

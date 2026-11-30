@@ -79,7 +79,11 @@ async function mount(t, state) {
       if (state.diskFailed) return {ok:false,error:'The changes could not be written to disk. Your draft is unchanged.'};
       const r=save(state.art,p); if(r.ok) {state.art=r.artifact;state.draft=null;} return {...r, sessionOnly:state.sessionOnly};
     }
-    if (ch==='dex:ai-site-serve') {state.serves.push(p.artifact.files); return {ok:true,id:'1234abcd',entry:'index.html',pages:['index.html']};}
+    if (ch==='dex:ai-site-serve') {
+      state.serves.push(p.artifact.files);
+      const result=id=>({ok:true,id,entry:'index.html',pages:['index.html']});
+      return state.serveReply ? state.serveReply(state.serves.length,result) : result('1234abcd');
+    }
     throw new Error('Unexpected '+ch);
   }};
   w.eval(script); await new Promise(r=>setTimeout(r,25));
@@ -122,4 +126,22 @@ test('editor keeps a draft after a write failure and labels successful session-o
   assert.equal(f.sel('status').textContent,'Saved for this session only.');
   assert.equal(f.sel('state').textContent,'Session only · v2');
   assert.equal(state.serves.length,2);
+});
+
+
+test('a late opening preview registration cannot replace an already saved website version',async(t)=>{
+  let completeOld;
+  const state={art:base(),draft:null,serves:[],serveReply:(call,result)=>
+    call===1 ? new Promise(resolve=>{completeOld=()=>resolve(result('1234abcd'));}) : result('5678defa'),
+  };
+  const f=await mount(t,state), a=f.d.querySelector('textarea:not([hidden])');
+  assert.equal(f.d.querySelector('#viewport iframe'),null,'opening registration is still pending');
+  a.value='<!doctype html><title>New page</title><main>Newest saved source</main>';
+  a.dispatchEvent(new f.w.Event('input')); f.sel('save').click(); await f.flush();
+  const frame=f.d.querySelector('#viewport iframe');
+  assert.equal(f.sel('state').textContent,'Saved · v2');
+  assert.equal(frame.src,'dexsite://5678defa/index.html');
+  completeOld(); await f.flush();
+  assert.equal(f.d.querySelector('#viewport iframe'),frame);
+  assert.equal(frame.src,'dexsite://5678defa/index.html');
 });
