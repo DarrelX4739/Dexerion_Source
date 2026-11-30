@@ -8,6 +8,7 @@
 'use strict';
 
 const skills = require('./ai-skills');
+const { deviceClockLine } = require('./local-clock');
 
 // The person brings their own NVIDIA NIM key, so there is nothing to hide
 // about the provider — the interface chooses by effort (Low/Medium/High/Max),
@@ -54,12 +55,9 @@ const SYSTEM_PROMPT = [IDENTITY, GROUNDING, REPORTS, NATIVE_CAPABILITIES, skills
 // carries the person's clock plus the rule that time-sensitive answers are
 // searched, never guessed.
 function currentDateLine(now) {
-  const d = (now instanceof Date && !Number.isNaN(now.getTime())) ? now : new Date();
-  let stamp = d.toISOString().slice(0, 10);
-  try { stamp = d.toLocaleDateString('en-CA'); } catch { /* keep the ISO slice */ }
   return [
-    'Current date: ' + stamp + ' (from the person\'s computer — trust it over your training data).',
-    'Your training data ends well before this date. Never answer time-sensitive questions from memory: if the answer depends on when it is asked — news, prices, product releases, models and specifications, "latest"/"current"/"new" anything, availability, or any date after your cutoff — propose the search_web skill first and answer from what it returns, saying plainly when a fact could not be verified.',
+    deviceClockLine(now),
+    'Your training data ends well before this date. Never answer time-sensitive external facts from memory: if the answer depends on when it is asked — news, prices, product releases, models and specifications, "latest"/"current"/"new" anything, availability, or any date after your cutoff — propose the search_web skill first and answer from what it returns, saying plainly when a fact could not be verified.',
   ].join(' ');
 }
 

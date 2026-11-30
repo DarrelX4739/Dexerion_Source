@@ -109,7 +109,7 @@ test('natural Tasks and timer proposals accept paraphrases and send only the typ
     const wire = natural.toolRequest(phrase,[name],skills.toolDefinitions(),day);
     assert.deepEqual(wire.messages,[{role:'user',content:phrase}]);
     assert.deepEqual(wire.tools.map(t=>t.function.name),[name,'clarify_native']);
-    assert.match(wire.system,/2026-12-31 \(Thursday\)/);
+    assert.match(wire.system,/Current date: 2026-12-31\. Current local time: 22:00 \(Thursday, UTC[+-]/);
     assert.match(wire.system,/No slash command is required/);
     assert.ok(wire.system.includes(name));
     assert.ok(!wire.system.includes(name==='manage_tasks'?'control_pomodoro':'manage_tasks'));

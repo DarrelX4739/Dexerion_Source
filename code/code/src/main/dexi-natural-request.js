@@ -4,6 +4,7 @@
 // resolver sees just the person's current instruction; its response is a
 // proposal, never authority to change anything.
 const browserTools = require('./dexi-browser-tools');
+const {deviceClockLine} = require('./local-clock');
 const { explicitArtifact, workspaceCreation, readingListSave } = require('./dexi-route-intents');
 const readingTool=require('./dexi-reading-tool');
 const { validateTaskSkill, runNativeIntent } = require('./dexi-native-intents');
@@ -70,14 +71,12 @@ function groundedTaskDate(text, output, now) {
   return !days.size || (days.size === 1 && days.has(output));
 }
 function toolRequest(text, names, toolDefinitions, now=new Date()) {
-  const day = localDay(now);
   const capabilityHints = [
     names.includes(TASK) && 'The built-in Tasks skill is manage_tasks: call it to list, add, complete or reopen a task. “Pull up my checklist” asks to list; it is not a request to write.',
     names.includes(TIMER) && 'The built-in Pomodoro (Focus Timer) skill is control_pomodoro. Use it for a work or break timer, status, pause, resume, skip, reset or supported settings. “I’d like to focus for 20 minutes” asks to start a temporary work session.',
   ].filter(Boolean).join(' ');
   return {
-    system: 'Interpret ONLY the current direct request. Today in the browser is '+day+' ('+
-      ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][now.getDay()]+'). '+
+    system: 'Interpret ONLY the current direct request. '+deviceClockLine(now)+' '+
       'Propose exactly one supplied native function using its schema, including for ordinary phrasing. No slash command is required. Never execute anything or claim success. '+
       (capabilityHints ? capabilityHints+' ' : '')+
       'Copy the task title verbatim. Use only requested settings, times, priorities and sites. Do not invent a due date. '+

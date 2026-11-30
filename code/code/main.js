@@ -61,6 +61,7 @@ const { DexPermissions } = require('./src/main/permissions');
 const { BRAND } = require('./src/main/branding');
 const adaptivePower = require('./src/main/adaptive-power');
 const { createUpdater } = require('./src/main/updater');
+const { createReleaseNotice, scheduleReleaseStartup } = require('./src/main/whats-new');
 function updaterBuildInfo() {
   if (!app.isPackaged) return null;
   try { return require('./update-build-info.json'); } catch { return null; }
@@ -338,6 +339,14 @@ async function startup() {
   // restoreSessionOrNewTab (tabs exist only after the shell loads, so calling
   // it directly here would race the freshly planted newtab). A link/file
   // launch skips it — that destination was explicitly asked for.
+  const whatsNew = app.isPackaged
+    ? createReleaseNotice({
+      version: app.getVersion(),
+      readSeen: () => profile.data.settings.whatsNewSeenVersion,
+      saveSeen: version => profile.saveSettingsPatch({ whatsNewSeenVersion: version }),
+      show: (win, notice) => dialog.showMessageBox(win, notice),
+    })
+    : null;
   browser.restoreSessionOrNewTab({
     noWelcome: () => startupLinks.length > 0 || didOpenStartupLinks,
     onReady: () => {
@@ -346,11 +355,11 @@ async function startup() {
       routeExternalLinks(startupLinks.splice(0));
     },
     onFirstReady(win) {
-      if (!updater.status().supported) return;
-      // Do not race cold session restore or steal focus on a minimized launch.
-      const check = () => { if (!win.isDestroyed()) void updater.checkAndOffer(win); };
-      if (win.isMinimized() || !win.isVisible()) win.once('focus', check);
-      else setImmediate(check);
+      scheduleReleaseStartup(win, {
+        notice: whatsNew,
+        hasLaunchTarget: () => didOpenStartupLinks,
+        check: updater.status().supported ? parent => void updater.checkAndOffer(parent) : null,
+      });
     },
   });
   // Boot memory report: one summed figure across every Dexerion process.

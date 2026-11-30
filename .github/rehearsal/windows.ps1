@@ -41,9 +41,44 @@ function Close-Browser {
 function Assert-Installed([string]$Expected) {
     if (!(Test-Path -LiteralPath $asar) -or (Get-FileHash -LiteralPath $asar).Hash -ne $Expected) { throw 'Installed app does not match the recorded ASAR.' }
 }
-function Install([string]$Setup) {
+function Notice-Disk-Version {
+    $file = Join-Path $profile 'settings.json'
+    if (!(Test-Path -LiteralPath $file)) { return '' }
+    $data = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
+    return [string]$data.whatsNewSeenVersion
+}
+function Notice-Build-Version([string]$Slot) {
+    return (Get-Content -Raw -LiteralPath (Join-Path $Root "$Slot/update-build-info.json") | ConvertFrom-Json).version
+}
+function Wait-Browser([bool]$NeedRestoredTitle) {
+    $suffix = [string][char]0x2014 + ' Dexerion'
+    for ($n=0; $n -lt 30; $n++) {
+        $apps = @(Browser-Processes)
+        if ($apps.Count -eq 1 -and (!$NeedRestoredTitle -or $apps[0].MainWindowTitle.EndsWith($suffix))) { return $apps[0] }
+        Start-Sleep -Seconds 1
+    }
+    throw 'No unique installed native browser window for the release notice check.'
+}
+function Verify-Notice([string]$Version, [string]$Mode) {
+    $browser = Wait-Browser ($Mode -eq 'absent')
+    if ($Mode -eq 'show' -and (Notice-Disk-Version) -eq $Version) { throw 'Release notice was recorded before acknowledgement.' }
+    & powershell.exe -NoProfile -NonInteractive -File (Join-Path $scriptDir 'release-notice-windows.ps1') -BrowserId $browser.Id -ExpectedVersion $Version -Mode $Mode
+    if ($LASTEXITCODE -ne 0) { throw "Native release notice check $Mode failed." }
+    for ($n=0; $n -lt 20; $n++) {
+        if ((Notice-Disk-Version) -eq $Version) { return }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "Release notice check did not preserve S$Version on disk."
+}
+function Install([string]$Setup, [string]$NoticeVersion = '', [string]$NoticeMode = 'show') {
     $p = Start-Process -PassThru -FilePath $Setup -ArgumentList "/S /currentuser /D=$folder"
     Wait-Completed $p 'Silent current-user Setup'
+    if ($NoticeVersion) {
+        # Silent Setup can finish without foregrounding the browser. A second
+        # invocation simply focuses the same isolated instance if already up.
+        Start-Process -FilePath $exe
+        Verify-Notice $NoticeVersion $NoticeMode
+    }
     Close-Browser
 }
 $legacyUrl = 'https://github.com/DarrelX4739/Dexerion_Source/releases/download/v1.0.0/Main_Exe_Dexerion.exe'
@@ -56,7 +91,7 @@ Install $legacy
 if (!(Test-Path -LiteralPath $asar)) { throw 'Public legacy installer did not establish the disposable install.' }
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'seed', $profile)
 Write-Host "Installing enrolled rehearsal build A."
-Install $older
+Install $older (Notice-Build-Version 'a')
 Assert-Installed $a.appAsarSha256
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
 Write-Host 'Manual enrollment: preserved the profile when moving from the checksum-matched public legacy installer to build A.'
@@ -125,13 +160,17 @@ try {
             Start-Sleep -Seconds 1
         }
         if (!$done) { throw "Build $to did not relaunch with the verified installed ASAR." }
+        Verify-Notice (Notice-Build-Version $to) 'show'
         Start-Sleep -Seconds 2
         Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
         Close-Browser
         Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
         Write-Host "Staged Windows update $from to $to relaunched the exact replacement and preserved the profile."
     }
-    Install $older
+    Start-Process -FilePath $exe
+    Verify-Notice (Notice-Build-Version 'c') 'absent'
+    Close-Browser
+    Install $older (Notice-Build-Version 'c') 'absent'
     Assert-Installed $a.appAsarSha256
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Manual recovery back to known build A preserved the profile.'

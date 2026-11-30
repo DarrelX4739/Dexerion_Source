@@ -131,6 +131,56 @@ close_browser() {
   for ((t=0;t<20;t++)); do if ! browser_pid >/dev/null; then return; fi; sleep 1; done
   return 1
 }
+notice_window() {
+  xdotool search --all --onlyvisible --pid "$1" --name '^What.s New$' 2>/dev/null | head -1
+}
+notice_disk_version() {
+  node -e '
+    const fs=require("node:fs");
+    try { process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).whatsNewSeenVersion || ""); }
+    catch (e) { if (e.code !== "ENOENT") throw e; }
+  ' "$1/settings.json"
+}
+notice_build_version() {
+  node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).version' "$root/$1/update-build-info.json"
+}
+verify_release_notice() {
+  local expected=$1 mode=$2 dirpath=${3:-$profile} pid dialog t
+  pid=$(browser_pid)
+  if [[ "$mode" == show ]]; then
+    for ((t=0;t<30;t++)); do
+      dialog=$(notice_window "$pid") || true
+      if [[ -n "$dialog" ]]; then break; fi
+      sleep 0.5
+    done
+    [[ -n "$dialog" ]] || { echo "Missing native What's New for $expected"; return 1; }
+    [[ "$(notice_disk_version "$dirpath")" != "$expected" ]]
+    # Real OS keyboard input dismisses the owned native dialog. Escape is
+    # the native cancelId, the same harmless action as Got it.
+    xdotool windowactivate --sync "$dialog" key --clearmodifiers Escape
+    for ((t=0;t<20;t++)); do
+      if ! notice_window "$pid" >/dev/null && [[ "$(notice_disk_version "$dirpath")" == "$expected" ]]; then
+        echo "Dismissed native What's New for S$expected; version persisted."
+        return
+      fi
+      sleep 0.25
+    done
+    echo "Native What's New did not close or persist S$expected."; return 1
+  fi
+  for ((t=0;t<10;t++)); do
+    if notice_window "$pid" >/dev/null; then
+      echo "Unexpected native What's New during $mode."; return 1
+    fi
+    sleep 0.3
+  done
+  [[ "$(notice_disk_version "$dirpath")" == "$expected" ]]
+  echo "No repeated native What's New during $mode; retained '$expected'."
+}
+launch_installed() {
+  APPIMAGE_EXTRACT_AND_RUN=1 DEXERION_INSTALLED_APPIMAGE="$image" \
+    "$image" "$@" >"$root/notice-browser.log" 2>&1 &
+  wait_browser
+}
 manual_install() {
   local setup=$1 expected=$2 window
   "$setup" > "$root/manual-setup.log" 2>&1 & local setup_pid=$!
@@ -155,6 +205,7 @@ manual_install() {
   wait_browser
 }
 manual_install "$a" "$root/a/browser.AppImage"
+verify_release_notice "$(notice_build_version a)" show
 verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
@@ -229,6 +280,7 @@ apply_update() {
     "$root/$from/update-build-info.json" "$root/$to/update-build-info.json" "$image" "$root/controller-profile"
   wait_browser
   cmp "$root/$to/browser.AppImage" "$image"
+  verify_release_notice "$(notice_build_version "$to")" show
   verify_update_ui "$to"
   node "$dir/profile-fixture.cjs" verify "$profile"
   close_browser
@@ -236,11 +288,27 @@ apply_update() {
 }
 apply_update a b "$b"
 apply_update b c "$c"
+launch_installed
+verify_release_notice "$(notice_build_version c)" same-version-restart
+close_browser
 manual_install "$a" "$root/a/browser.AppImage"
+verify_release_notice "$(notice_build_version c)" recovery-downgrade
 verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
 echo 'Recovery: reinstalling the known build A preserved the profile.'
+link_profile="$root/notice-link-profile"
+mkdir "$link_profile"
+printf '%s\n' '{"autoUpdate":false,"welcomeDaily":true}' > "$link_profile/settings.json"
+printf '%s\n' '<title>Release notice deep link fixture</title><p>Local synthetic content</p>' > "$root/notice-link.html"
+launch_installed "--user-data-dir=$link_profile" "$root/notice-link.html"
+for ((t=0;t<20;t++)); do
+  if xdotool search --all --onlyvisible --pid "$(browser_pid)" --name '^Release notice deep link fixture — Dexerion$' >/dev/null; then break; fi
+  sleep 0.3
+done
+((t < 20)) || { echo "Packaged browser did not keep the explicit local destination in front."; exit 1; }
+verify_release_notice '' deep-link "$link_profile"
+close_browser
 grep -qx 'Dexerion package installer v1' "$folder/.dexerion-setup"
 desktop="$XDG_DATA_HOME/applications/com.dexerion.browser.desktop"
 grep -qx 'X-Dexerion-Setup=1' "$desktop"
