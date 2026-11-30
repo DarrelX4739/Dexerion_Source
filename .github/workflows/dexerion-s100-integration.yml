@@ -19,7 +19,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: ${{ github.ref == 'refs/heads/beta' && 85 || 35 }}
     defaults:
       run:
         working-directory: code/build
@@ -71,14 +71,14 @@ jobs:
           sudo chown root:root "$helper"
           sudo chmod 4755 "$helper"
       - name: Verify native shell, documents and Dexi on Linux
-        if: runner.os == 'Linux'
+        if: github.ref != 'refs/heads/beta' && runner.os == 'Linux'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/bookmark-sidebar-grid.spec.js e2e/dia-tab-rail.spec.js e2e/appearance.spec.js e2e/onboarding.spec.js e2e/session-restore-setting.spec.js e2e/large-session-restore.spec.js e2e/search-keywords.spec.js e2e/download-routing.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/dexi-bookmarks.spec.js e2e/dexi-theme.spec.js e2e/dexi-focus-session.spec.js e2e/dexi-history.spec.js e2e/dexi-bookmark-tools.spec.js e2e/dexi-extensions.spec.js e2e/dexi-browser-tools.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js e2e/s1-populated-profile.spec.js e2e/reader-appearance.spec.js e2e/web-renderer-sandbox.spec.js --workers=1 --reporter=list,github'
           xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
       - name: Verify native shell, documents and Dexi on Windows
-        if: runner.os == 'Windows'
+        if: github.ref != 'refs/heads/beta' && runner.os == 'Windows'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
@@ -86,16 +86,43 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-text-size-electron.cjs
       - name: Audit navigation, tab actions, permissions and keychain on Linux
-        if: runner.os == 'Linux'
+        if: github.ref != 'refs/heads/beta' && runner.os == 'Linux'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/browser-parity.spec.js e2e/pinned-tabs.spec.js e2e/tab-selection.spec.js e2e/tab-recovery.spec.js e2e/sidebar-menu.spec.js e2e/search-suggestions.spec.js e2e/secure-storage.spec.js e2e/site-permissions.spec.js e2e/site-privacy.spec.js --output=test-results-extended --workers=1 --reporter=list,github'
       - name: Audit navigation, tab actions, permissions and keychain on Windows
-        if: runner.os == 'Windows'
+        if: github.ref != 'refs/heads/beta' && runner.os == 'Windows'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: npm run test:e2e -- e2e/browser-parity.spec.js e2e/pinned-tabs.spec.js e2e/tab-selection.spec.js e2e/tab-recovery.spec.js e2e/sidebar-menu.spec.js e2e/search-suggestions.spec.js e2e/secure-storage.spec.js e2e/site-permissions.spec.js e2e/site-privacy.spec.js --output=test-results-extended --workers=1 --reporter=list,github
+      - name: Verify all source Electron E2E specs on Linux Beta
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/beta'
+        env:
+          DEX_E2E_DESKTOP_PIXELS: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: beta-e2e-results.json
+        run: |
+          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- --workers=1 --reporter=list,github,json'
+          xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
+      - name: Verify all source Electron E2E specs on Windows Beta
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/beta'
+        env:
+          DEX_E2E_DESKTOP_PIXELS: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: beta-e2e-results.json
+        run: |
+          npm run test:e2e -- --workers=1 --reporter=list,github,json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-text-size-electron.cjs
+      - name: Keep Beta desktop test results and synthetic appearance evidence
+        if: always() && github.ref == 'refs/heads/beta'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dexerion-beta-e2e-${{ matrix.os }}-${{ github.run_attempt }}
+          path: |
+            code/build/beta-e2e-results.json
+            code/build/test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Keep synthetic desktop appearance screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -114,10 +141,3 @@ jobs:
           node scripts/test-updater-ui.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:task-references:ui
-      - name: Verify media, JSON, Files and generated sites on Linux Beta
-        if: runner.os == 'Linux' && github.ref == 'refs/heads/beta'
-        run: |
-          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/autoplay.spec.js e2e/json-view.spec.js e2e/files-search-offset.spec.js e2e/site-runtime-controls.spec.js e2e/site-offline-assets.spec.js --output=test-results-beta-supplement --workers=1 --reporter=list,github'
-      - name: Verify media, JSON, Files and generated sites on Windows Beta
-        if: runner.os == 'Windows' && github.ref == 'refs/heads/beta'
-        run: npm run test:e2e -- e2e/autoplay.spec.js e2e/json-view.spec.js e2e/files-search-offset.spec.js e2e/site-runtime-controls.spec.js e2e/site-offline-assets.spec.js --output=test-results-beta-supplement --workers=1 --reporter=list,github
