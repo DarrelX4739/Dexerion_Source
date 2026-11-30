@@ -95,8 +95,8 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
     crypto:require('node:crypto'),AbortController,Date,URL,ai:{status:()=>({hasKey:false})},
   };
   vm.runInNewContext(source.slice(lo,hi),env);
-  async function submit(text,id='m',extra={}) {
-    const p=await handler(event,{text,preview:true});assert.equal(typeof p.ticket,'string');
+  async function submit(text,id='m',extra={},conversation=false) {
+    const p=await handler(event,{text,preview:true,conversation});assert.equal(typeof p.ticket,'string');
     chat.messages.push({role:'user',text,model:'dexi-local',id,createdAt:Date.now(),...extra});
     return handler(event,{...p,text,preview:false,chatId:'chat',messageId:id,reqId:'run',url:other});
   }
@@ -114,6 +114,14 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
     assert.match((await submit('Could you save this to the reading list?','read-'+hasKey)).text,/Nothing was saved/);
     assert.match((await submit('Make a study workspace for me','workspace-'+hasKey)).text,/Nothing was created/);
   }
+  // The real composer sends conversation:true, unlike explicitly local IPC.
+  // With a provider connected, only unsupported/ambiguous requests stay
+  // local. A definite save is still the model-selectable native skill.
+  env.ai.status=()=>({hasKey:true});
+  assert.match((await submit('Could you save this to the reading list?','ambiguous',{},true)).text,/Nothing was saved/);
+  assert.match((await submit('Make a study workspace for me','unsupported',{},true)).text,/Nothing was created/);
+  assert.equal(await handler(event,{text:'Could you stash this article in my Reading List?',preview:true,conversation:true}),null);
+  assert.equal(await handler(event,{text:'Add a Reading List section to this website',preview:true,conversation:true}),null);
   assert.deepEqual(writes,[url]);
   assert.deepEqual(opens,['dexerion://bookmarks']);
   const child={...event,senderFrame:{url:frame.url}};

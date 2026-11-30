@@ -32,8 +32,9 @@ function workspaceCreation(text) {
   return workspaceHead.test(request) && !siteTarget.test(request);
 }
 
-function readingListMutation(text) { return readingWrite.test(head(text)); }
+function targetsArtifact(text) { return siteTarget.test(head(text)); }
+function readingListMutation(text) { return readingWrite.test(head(text)) && !targetsArtifact(text); }
 
-function readingListSave(text) { return readingSave.test(head(text)); }
+function readingListSave(text) { return readingSave.test(head(text)) && !targetsArtifact(text); }
 
-module.exports={explicitArtifact,workspaceCreation,readingListMutation,readingListSave};
+module.exports={explicitArtifact,workspaceCreation,readingListMutation,readingListSave,targetsArtifact};

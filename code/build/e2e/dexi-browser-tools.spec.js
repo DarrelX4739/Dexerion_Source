@@ -180,11 +180,15 @@ test('the Dexi sidebar keeps explicit site, Reading List and workspace requests 
   const site='Make me a website that can show bookmarks';
   const reading='Could you save this to the reading list?';
   const workspace='Make a study workspace for me';
+  const explicitSave='Could you stash this article in my Reading List?';
   const title='Bookmark Display Fixture';
   const fixtureSite={kind:'site',title,description:'An example display with no saved bookmarks.',
     files:[{path:'index.html',content:'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>'+title+'</title></head><body><main><h1>Bookmarks</h1><p>No private records are included.</p></main></body></html>'}]};
   const mock=await startAiMock({replyFor:body=>{
     const prompt=body.messages?.findLast(m=>m.role==='user')?.content;
+    if(prompt===explicitSave && body.tools?.some(t=>t.function?.name==='save_to_reading_list')) {
+      return {toolCalls:[{name:'save_to_reading_list',args:{}}]};
+    }
     if(prompt!==site) return 'This request took the wrong path.';
     if(body.tools?.some(t=>t.function?.name==='manage_bookmarks')) {
       return {toolCalls:[{name:'manage_bookmarks',args:{action:'list'}}]};
@@ -217,10 +221,23 @@ test('the Dexi sidebar keeps explicit site, Reading List and workspace requests 
     const localPageOpened=await app.evaluate(({webContents})=>webContents.getAllWebContents()
       .some(w=>/^dexerion:\/\/(?:reading|bookmarks)(?:[/?#]|$)/.test(w.getURL())));
     expect(localPageOpened).toBe(false);
+    // The ambiguous follow-up stayed local. A later unambiguous save still
+    // calls the actual native provider tool, despite the earlier site card.
+    const url=new URL('/article?local-reading-fixture',mock.url).href;
+    const tab=await rpc('dex:new-tab',url,false);
+    await expect.poll(async()=>(await rpc('dex:get-state')).tabs.find(t=>t.id===tab)?.loading).toBe(false);
+    await send(explicitSave);
+    await expect(card).toContainText('Save the current page to Reading List?');
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No browser action was taken.');
+    await ready();
     const requests=mock.requests.map(({body})=>body);
     expect(requests.some(body=>body.messages?.some(m=>m.role==='user'&&m.content===site))).toBe(true);
+    expect(requests.some(body=>body.messages?.at(-1)?.content===explicitSave &&
+      body.tools?.some(t=>t.function?.name==='save_to_reading_list'))).toBe(true);
+    expect(JSON.stringify(requests)).not.toContain('local-reading-fixture');
     for(const body of requests) {
-      expect(body.tools?.some(tool=>tool.function?.name==='manage_bookmarks')).not.toBe(true);
+      if(body.messages?.at(-1)?.content===site) expect(body.tools?.some(tool=>tool.function?.name==='manage_bookmarks')).not.toBe(true);
       expect(body.messages?.some(m=>m.role==='user'&&[reading,workspace].includes(m.content))).not.toBe(true);
     }
   } finally {

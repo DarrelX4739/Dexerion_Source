@@ -275,3 +275,19 @@ test('semantic local navigation allows model-selected safe destination without t
   assert.ok(tools.prepare('manage_bookmarks','Which ones did I keep?',{action:'list'},deps,opts));
   assert.equal(tools.prepare('manage_bookmarks','Which ones did I keep?',{action:'remove_saved',name:'example'},deps,opts),null);
 });
+
+test('a previously created website does not capture a new native action, but an edit explicitly targeting the website stays an edit',()=>{
+  const {detectSiteIntent}=require('../../code/src/main/site-intent');
+  const {parse}=require('../../code/src/main/dexi-direct-sidebar');
+  const artifact={kind:'site',title:'My earlier website'};
+  const route=text=>detectSiteIntent([{role:'user',text:'Make me a website that can show bookmarks'},
+    {role:'model',text:'Here it is',artifact},{role:'user',text}],artifact);
+  for(const text of ['Could you save this to the reading list?','Save the current article to my reading list',
+    'Make a study workspace for me','Please show my bookmarks','Please change my browser settings to light mode',
+    'Add a task to pack my bag tomorrow','Please start a 25-minute Focus Timer']) assert.equal(route(text),null,text);
+  for(const text of ['Add a Reading List section to this website','Add a workspace to this web app',
+    'Add a task list to the site','Make it darker','Fix the quality issues the website checker found']) {
+    assert.equal(route(text)?.skill,'revise_artifact',text);
+    assert.equal(parse(text),null,text);
+  }
+});

@@ -9063,7 +9063,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // In the ordinary composer, a connected provider gets the native schemas
       // alongside Reports and Sites. Offline and explicitly local requests
       // retain the existing exact controls. Never send a list of local records.
-      if (conversation === true && !st.private && ai.status().hasKey && !batch?.followup) return null;
+      if (conversation === true && !st.private && ai.status().hasKey && !batch?.followup) {
+        // An ambiguous reference to a saved article and an unsupported
+        // workspace creation are guidance, not instructions to edit the last
+        // site or expose browser data. Keep these two *non-mutating* replies
+        // local. A supported current-article request still goes to the model.
+        if (directAction==='workspace_create_help' ||
+            (directAction==='reading_list_save_help' && !require('./dexi-reading-tool').topic(text)))
+          return directSidebar.preview(st,e.senderFrame,text,directAction);
+        return null;
+      }
       const requested=naturalNative.topics(text);
       const allowProposal=requested.length>0 && !st.private && Boolean(ai.status().hasKey);
       const preferBrowserTool=allowProposal && requested.some(name=>structuredBrowser.names.includes(name));
