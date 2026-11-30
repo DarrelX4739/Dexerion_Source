@@ -90,6 +90,7 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     if (output) return String(output.content).includes('skill-denied') ? 'No task was changed.' : 'The requested task was added.';
     if (!body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
     const tail=body.messages?.findLast(m=>m.role==='user');
+    if (String(tail?.content).includes('pull up my checklist')) return {toolCalls:[{name:'manage_tasks',args:{action:'list'}}]};
     const title=String(tail?.content).includes('decline-me')?'decline-me':'test';
     return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,date:tomorrow,priority:'high'}}]};
   }});
@@ -120,6 +121,14 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     await win.click('#ai-ask-no');
     await expect(thread).toContainText('No task was changed or shared.');
     expect(await rpc('dex:tasks-list')).toEqual(created);
+    await send('Could you pull up my checklist?');
+    await expect(card).toContainText('Show your open tasks?');
+    const listRequest=mock.requests.find(({body})=>body.messages?.at(-1)?.content==='Could you pull up my checklist?').body;
+    expect(listRequest.messages[0].content).toContain('The built-in Tasks skill is manage_tasks');
+    expect(listRequest.tools.map(tool=>tool.function.name)).toEqual(['manage_tasks','clarify_native']);
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Your open tasks:');
+    expect(await rpc('dex:tasks-list')).toEqual(created);
   } finally {
     try { if(fixture) await fixture.app.close(); } finally {
       if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
@@ -135,7 +144,8 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     if (output) return String(output.content).includes('skill-denied') ? 'Timer unchanged.' : 'Focus Timer request completed.';
     if (!body.tools?.some(t=>t.function?.name==='control_pomodoro')) return 'The timer tool is missing.';
     const text=String(body.messages?.findLast(m=>m.role==='user')?.content);
-    const args=text.includes('rain')?{action:'configure',sound:'rain',volume:25}:
+    const args=text.includes('focus for 20 minutes')?{action:'start',workMin:20}:
+      text.includes('rain')?{action:'configure',sound:'rain',volume:25}:
       text.includes('unblock')?{action:'unblock',sites:'facebook.com'}:
       text.includes('block Facebook in my defaults')?{action:'block',sites:'facebook.com'}:
       text.includes('without changing anything')?{action:'status'}:
@@ -187,6 +197,12 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     await expect(card).toContainText('No timer data is sent');
     await win.click('#ai-ask-no');
     await expect(card).toBeHidden();
+    await send('I’d like to focus for 20 minutes');
+    await expect(card).toContainText('20 min work');
+    const startRequest=mock.requests.find(({body})=>body.messages?.at(-1)?.content==='I’d like to focus for 20 minutes').body;
+    expect(startRequest.messages[0].content).toContain('The built-in Pomodoro (Focus Timer) skill is control_pomodoro');
+    expect(startRequest.tools.map(tool=>tool.function.name)).toEqual(['control_pomodoro','clarify_native']);
+    await confirm(s=>s.phase==='work' && s.running && s.workMin===20);
   } finally {
     try { if(fixture) await fixture.app.close(); } finally {
       if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});

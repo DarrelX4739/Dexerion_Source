@@ -12,7 +12,7 @@ const nativeToolNames = [TASK,TIMER,...browserTools.names];
 const isNativeTool = name => nativeToolNames.includes(name);
 const taskTopic = /\b(?:tasks?|to[ -]?dos?|remind(?:er| me)|my list|checklist)\b/i;
 const timerTopic = /\b(?:p(?:ro|o)modoro|focus(?:ed)?(?: session| block| timer)?|timer|work sprint|study sprint|work session|study session)\b/i;
-const intent = /\b(?:add|creat(?:e|ing)|mak(?:e|ing)|put|jot|remember to|remind me|pencil|schedul(?:e|ing)|need|want|could i get|give me|i have to|tick|check|mark|finish(?:ed)?|done|complete(?:d)?|reopen|undo|cross|bring back|list|show|what(?:'s|’s| is| are| do)?|which|how (?:much|long)|any|left|start|set|give|let['’]?s|help me|pause|take|resume|continue|hold|suspend|unpause|restart|begin|launch|stop|cancel|reset|skip|break|block|unblock|change|switch|tell me|turn|kick off|spin up)\b/i;
+const intent = /\b(?:add|creat(?:e|ing)|mak(?:e|ing)|put|jot|remember to|remind me|pencil|schedul(?:e|ing)|need|want|could i get|give me|i have to|i(?:['’]d| would) like to focus for|tick|check|mark|finish(?:ed)?|done|complete(?:d)?|reopen|undo|cross|bring back|list|show|pull up|what(?:'s|’s| is| are| do)?|which|how (?:much|long)|any|left|start|set|give|let['’]?s|help me|pause|take|resume|continue|hold|suspend|unpause|restart|begin|launch|stop|cancel|reset|skip|break|block|unblock|change|switch|tell me|turn|kick off|spin up)\b/i;
 const notAnAction = /(?:^[\s"'“‘`>]|[\r\n\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:if|suppose|pretend|hypothetical(?:ly)?|example|example of|simulate|forwarded|summari[sz]e|explain|translate|write (?:a|an|some)|how (?:do i|would|does|can i)|what (?:is|are) (?:an?|the best)|what if|why|instead of|don['’]t|do not|never|from (?:the|this|my) (?:page|tab|file|chat|website))\b)/i;
 function topics(text) {
   if (typeof text !== 'string' || !text.trim() || text.length > 700 || notAnAction.test(text.trim())) return [];
@@ -30,7 +30,7 @@ function directMessage(message, now=Date.now()) {
 // parameters; the provider still interprets ordinary language and the person
 // sees the exact normalized action before any write.
 const taskCues = {
-  list:/\b(?:list|show|what|which|check|left|any|outstanding|pending|read|see)\b/i,
+  list:/\b(?:list|show|pull up|what|which|check|left|any|outstanding|pending|read|see)\b/i,
   add:/\b(?:add|create|make|put|jot|remind|reminder|pencil|schedule|new|set|note|write down|need to|have to)\b/i,
   complete:/\b(?:complete(?:d)?|done|finished|cross|check off|tick|mark off)\b/i,
   reopen:/\b(?:reopen|undo|not done|unfinished|bring back|open again|incomplete)\b/i,
@@ -43,7 +43,7 @@ const timerCues = {
   configure:/\b(?:defaults?|settings?|set|switch|change|turn|use)\b/i,
   block:/\b(?:block|disallow|keep .{1,45} out)\b/i, unblock:/\b(?:unblock|allow|remove)\b/i,
 };
-const readOnly = /\b(?:what(?:[’']s| is| are| do)|which|how (?:much|long)|show me|list my|without changing|just check|status only)\b/i;
+const readOnly = /\b(?:what(?:[’']s| is| are| do)|which|how (?:much|long)|show me|list my|pull up my|without changing|just check|status only)\b/i;
 const clarifications = {
   title: 'What is the task title? Please include it in your request.',
   date: 'When is the task due? Please send the title and due date together.',
@@ -68,10 +68,15 @@ function groundedTaskDate(text, output, now) {
 }
 function toolRequest(text, names, toolDefinitions, now=new Date()) {
   const day = localDay(now);
+  const capabilityHints = [
+    names.includes(TASK) && 'The built-in Tasks skill is manage_tasks: call it to list, add, complete or reopen a task. “Pull up my checklist” asks to list; it is not a request to write.',
+    names.includes(TIMER) && 'The built-in Pomodoro (Focus Timer) skill is control_pomodoro. Use it for a work or break timer, status, pause, resume, skip, reset or supported settings. “I’d like to focus for 20 minutes” asks to start a temporary work session.',
+  ].filter(Boolean).join(' ');
   return {
     system: 'Interpret ONLY the current direct request. Today in the browser is '+day+' ('+
       ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][now.getDay()]+'). '+
-      'Propose exactly one supplied native function using its schema. Never execute anything or claim success. '+
+      'Propose exactly one supplied native function using its schema, including for ordinary phrasing. No slash command is required. Never execute anything or claim success. '+
+      (capabilityHints ? capabilityHints+' ' : '')+
       'Copy the task title verbatim. Use only requested settings, times, priorities and sites. Do not invent a due date. '+
       'Multiple actions, unclear date/title, ambiguous references, hypothetical or quoted instructions: use clarify_native, never guess. '+
       'A request for a temporary focus session uses start; persistent defaults require an explicit request. Return no prose.',
@@ -96,7 +101,7 @@ function clearSingleTimerDuration(text) {
 }
 function decision(text, response, now=new Date()) {
   const calls = response?.toolCalls;
-  if (!Array.isArray(calls) || !calls.length) return {text:'No native action was taken. Try a direct command such as “List my tasks” or “Start a 25-minute Pomodoro”.'};
+  if (!Array.isArray(calls) || !calls.length) return {text:'Dexi couldn’t turn that into a browser action. Nothing changed. Try asking in your own words for one specific browser action.'};
   if (calls.length !== 1 || calls[0]?.parseError) return {text:clarifications.single};
   const {name,input} = calls[0];
   if (name === 'clarify_native') return {text:Object.hasOwn(clarifications,input?.reason) ? clarifications[input.reason] : clarifications.ambiguous};

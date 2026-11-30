@@ -32,8 +32,13 @@ test('provider persona teaches the Tasks skill and retains optional local comman
   const prompt = require('../../code/src/main/ai-prompts').SYSTEM_PROMPT;
   assert.match(prompt,/List my tasks/);
   assert.doesNotMatch(prompt,/- manage_tasks \(T/);
+  assert.doesNotMatch(prompt,/- control_pomodoro \(T/);
+  assert.match(prompt,/mark a task complete or reopen it/);
+  assert.match(prompt,/pause, resume, skip or reset it/);
+  assert.match(prompt,/no slash command is required/);
   assert.match(prompt,/dedicated proposal and confirmation/);
   assert.match(prompt,/Do not claim to have viewed or changed native data/);
+  assert.match(prompt,/say it did not run/);
 });
 
 test('direct Pomodoro commands choose a single action and never edit settings',()=>{
@@ -92,7 +97,9 @@ test('natural Tasks and timer proposals accept paraphrases and send only the typ
     [request,'manage_tasks',add],
     ['I finished buy oranges, could you mark it off my checklist?','manage_tasks',{action:'complete',title:'buy oranges'}],
     ['Which to-dos are still outstanding?','manage_tasks',{action:'list'}],
+    ['Could you pull up my checklist?','manage_tasks',{action:'list'}],
     ['Can we kick off a work sprint for half an hour?','control_pomodoro',{action:'start',workMin:30}],
+    ['I’d like to focus for 20 minutes','control_pomodoro',{action:'start',workMin:20}],
     ['Put my focus session on hold','control_pomodoro',{action:'pause'}],
     ['How much longer on my study timer?','control_pomodoro',{action:'status'}],
     ['Change my Pomodoro sound to rain at 25% volume','control_pomodoro',{action:'configure',sound:'rain',volume:25}],
@@ -103,6 +110,9 @@ test('natural Tasks and timer proposals accept paraphrases and send only the typ
     assert.deepEqual(wire.messages,[{role:'user',content:phrase}]);
     assert.deepEqual(wire.tools.map(t=>t.function.name),[name,'clarify_native']);
     assert.match(wire.system,/2026-12-31 \(Thursday\)/);
+    assert.match(wire.system,/No slash command is required/);
+    assert.ok(wire.system.includes(name));
+    assert.ok(!wire.system.includes(name==='manage_tasks'?'control_pomodoro':'manage_tasks'));
     const d = natural.decision(phrase,one(name,input),day);
     assert.equal(d.command?.action,input.action,phrase+' '+JSON.stringify(d));
   }
@@ -110,7 +120,8 @@ test('natural Tasks and timer proposals accept paraphrases and send only the typ
 
 test('untrusted chat, prose, ambiguity, wrong actions and ungrounded arguments cannot become native writes',()=>{
   for (const text of ['How do I start a focus timer?', 'Summarize this page and start the timer', 'Do not start a timer',
-    'Forwarded: start my timer', '“Start a timer”', 'Start my timer\nthen turn it off', 'What is a Pomodoro?', 'Explain tool calling']) {
+    'Forwarded: start my timer', '“Start a timer”', 'Start my timer\nthen turn it off', 'What is a Pomodoro?', 'Explain tool calling',
+    'I’d like to focus on improving my essay', 'Could you pull up my checklist from this file?']) {
     assert.deepEqual(natural.topics(text),[],text);
   }
   for (const [text,name,input] of [
@@ -118,6 +129,8 @@ test('untrusted chat, prose, ambiguity, wrong actions and ungrounded arguments c
     [request,'manage_tasks',{...add,title:'Pay rent'}], [request,'manage_tasks',{...add,date:'2027-03-01'}],
     ['Please add buy oranges to my to-do list','manage_tasks',add],
     ['List my tasks','manage_tasks',{action:'complete',title:'tasks'}],
+    ['Could you pull up my checklist?','manage_tasks',{action:'complete',title:'checklist'}],
+    ['I’d like to focus for 20 minutes','control_pomodoro',{action:'start',workMin:30}],
     ['Give me my focus timer status without changing anything','control_pomodoro',{action:'reset'}],
     ['Start a work timer','control_pomodoro',{action:'start',sites:'unmentioned.example'}],
     ['Start a work timer','control_pomodoro',{action:'start',sound:'rain'}],
