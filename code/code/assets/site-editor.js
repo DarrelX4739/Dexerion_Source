@@ -170,6 +170,15 @@
       } else notify(e.message,true);
     }
   }
+  function showChatControl(canSwitch) {
+    $('show-chat').hidden = canSwitch !== true;
+  }
+  bridge?.on?.('dex:site-editor-switch-visible', showChatControl);
+  $('show-chat').onclick = async () => {
+    if (busy) return;
+    try { await bridge.invoke('dex:site-editor-show-chat'); }
+    catch { notify('Could not show Dexi. Your source draft is still open.', true); }
+  };
   $('close').onclick = close; $('save').onclick = save; file.onchange = e => select(Number(e.target.value),true);
   $('refresh').onclick = () => serve(); $('pages').onchange = e => navigate(e.target.value);
   $('copy').onclick = async () => { try { await navigator.clipboard.writeText(files[active].area.value); notify('File copied.'); } catch { notify('Copy unavailable. Select the source and use Ctrl/Cmd+C.',true); } };
@@ -209,6 +218,7 @@
   (async () => {
     try {
       const result=await bridge.invoke('dex:site-editor-load'); saved=result.artifact;
+      showChatControl(result.canSwitch);
       baseVersion = result.draft?.baseVersion || Number(saved.version) || 1;
       $('title').textContent=saved.title || 'Untitled website'; document.title = $('title').textContent + ' · Website code';
       $('workspace').hidden=false; loadFiles(result.draft?.files || dataFiles(saved),result.draft?.active);

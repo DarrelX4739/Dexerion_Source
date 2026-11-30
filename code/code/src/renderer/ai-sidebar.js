@@ -3537,6 +3537,24 @@ function sanitizeInput(text) {
   });
   window.dexerion.on('dex:ai-history-open', showChatsSheet);
   window.dexerion.on('dex:ai-close', () => setPanel(false));
+  // Only shown while chat is in the foreground of a narrow code workspace.
+  // Keep the existing Dexi panel mounted so its conversation and drafts live.
+  const backToCode = document.createElement('button');
+  backToCode.type = 'button';
+  backToCode.id = 'ai-site-return-code';
+  backToCode.className = 'ai-taskbar-new';
+  backToCode.textContent = 'Back to Code';
+  backToCode.hidden = true;
+  taskbarTitle?.after(backToCode);
+  backToCode.onclick = () => {
+    window.dexerion.invoke('dex:site-editor-show-code').catch(() => hintNote('Could not return to Code.'));
+  };
+  window.dexerion.on('dex:site-editor-presentation', ({ chatVisible, coversChat }) => {
+    const wasCovered = panel.inert;
+    panel.inert = coversChat === true;
+    backToCode.hidden = chatVisible !== true;
+    if (wasCovered && !coversChat && !panel.hidden) input.focus();
+  });
   window.dexerion.on('dex:site-editor-open-failed', () => hintNote('Code could not be opened. Your saved website is unchanged.'));
   window.dexerion.on('dex:site-editor-saved', update => {
     if (!activeChat || update?.chatId !== activeChat.id) return;

@@ -29,12 +29,32 @@ test('editor rejects the whole draft rather than silently omitting unsafe, blank
   assert.equal(validateFiles([{path:'empty.js',content:''}],true),'');
   assert.equal(save(current,{baseVersion:1,files:[{path:'only.json',content:'{}'}]}).ok,false);
 });
+test('Code only: give narrow side-by-side layouts the full viewport and restore docking when room returns', () => {
+  const { presentation } = require(path.join(folder,'src/main/site-editor'));
+  const dock = (x,width) => ({x,y:62,width,height:456});
+  for (const width of [480,600]) {
+    for (const rail of [46,208]) {
+      const rect = dock(rail,Math.max(0,width-rail-480));
+      const covered = presentation({width,dock:rect,aiOpen:true});
+      assert.deepEqual(covered,{canSwitch:true,chatVisible:false,coversChat:true,bounds:dock(0,width)});
+      const chat = presentation({width,dock:rect,aiOpen:true,chatSelected:true});
+      assert.equal(chat.chatVisible,true); assert.equal(chat.coversChat,false);
+    }
+  }
+  const wide = dock(208,592);
+  assert.deepEqual(presentation({width:1280,dock:wide,aiOpen:true,chatSelected:true}), {canSwitch:false,chatVisible:false,coversChat:false,bounds:wide});
+  const closed = presentation({width:480,dock:dock(208,272),aiOpen:false,chatSelected:true});
+  assert.deepEqual(closed,{canSwitch:false,chatVisible:false,coversChat:false,bounds:dock(0,480)});
+  const usable = dock(100,360);
+  assert.equal(presentation({width:900,dock:usable,aiOpen:true}).bounds, usable);
+});
 const html=readFileSync(path.join(folder,'src/renderer/pages/site-editor.html'),'utf8'), script=readFileSync(path.join(folder,'assets/site-editor.js'),'utf8');
 async function mount(t, state) {
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.invalid/'});
   t.after(()=>dom.window.close()); const w=dom.window, d=w.document;
   w.dexerion={invoke:async (ch,p) => {
-    if (ch==='dex:site-editor-load') return {artifact:state.art,draft:state.draft};
+    if (ch==='dex:site-editor-load') return {artifact:state.art,draft:state.draft,canSwitch:state.canSwitch};
+    if (ch==='dex:site-editor-show-chat') {state.switched = true; return true;}
     if (ch==='dex:site-editor-close') { state.draft=p; return {ok:true}; }
     if (ch==='dex:site-editor-save') { const r=save(state.art,p); if(r.ok) {state.art=r.artifact;state.draft=null;} return r; }
     if (ch==='dex:ai-site-serve') {state.serves.push(p.artifact.files); return {ok:true,id:'1234abcd',entry:'index.html',pages:['index.html']};}
@@ -44,13 +64,16 @@ async function mount(t, state) {
   return {w,d,sel:id=>d.getElementById(id),flush:()=>new Promise(r=>setTimeout(r,25))};
 }
 test('real editor DOM: drafts survive file switching + close/reopen, save updates preview, conflicting save does not hide the draft',async(t)=>{
-  const state={art:base(),draft:null,serves:[]};
+  const state={art:base(),draft:null,serves:[],canSwitch:true};
   let f=await mount(t,state);
   const pick=(f,i)=>{f.sel('file').value=String(i);f.sel('file').dispatchEvent(new f.w.Event('change'));};
   const input=(f,s)=>{const a=f.d.querySelector('textarea:not([hidden])');a.value=s;a.dispatchEvent(new f.w.Event('input'));};
   const html='<!doctype html><title>Edited</title><main>Safe literal &lt;b&gt;</main>';
   input(f,html);pick(f,1);input(f,'body { color: red; }');pick(f,0);
   assert.equal(f.d.querySelector('textarea:not([hidden])').value,html); assert.equal(f.sel('state').textContent,'Unsaved changes');
+  assert.equal(f.sel('show-chat').hidden,false);
+  f.sel('show-chat').click(); await f.flush();
+  assert.equal(state.switched,true); assert.equal(f.d.querySelector('textarea:not([hidden])').value,html);
   await f.flush(); assert.ok(f.sel('highlight').querySelector('.tok-tag')); assert.ok(!f.sel('highlight').querySelector('main'));
   const textrun = f.sel('highlight').firstChild;
   const scroller = f.d.querySelector('textarea:not([hidden])');

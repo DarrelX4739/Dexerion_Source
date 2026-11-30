@@ -30,4 +30,16 @@ function save(current, payload) {
   }
   return result;
 }
-module.exports = { validateFiles, save };
+// Compact mode is local to Code; other overlays keep their normal docking.
+function presentation({ width, dock, aiOpen, chatSelected }) {
+  const compact = dock.width < 360;
+  const canSwitch = compact && aiOpen;
+  const chatVisible = canSwitch && chatSelected === true;
+  return {
+    canSwitch,
+    chatVisible,
+    coversChat: canSwitch && !chatVisible,
+    bounds: compact ? { ...dock, x: 0, width } : dock,
+  };
+}
+module.exports = { validateFiles, save, presentation };

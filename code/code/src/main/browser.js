@@ -2194,8 +2194,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const sv = siteOverlayState.get(winId);
       if (sv && sv.view && !sv.view.webContents.isDestroyed()) {
         try {
-          st.win.contentView.addChildView(sv.view);
-          sv.view.setBounds(overlayViewBounds(st, sv));
+          if (sv.editorOwner) layoutSiteEditor(st, sv);
+          else {
+            st.win.contentView.addChildView(sv.view);
+            sv.view.setBounds(overlayViewBounds(st, sv));
+          }
         } catch {}
       }
       repositionSuggest(st);
@@ -2215,6 +2218,33 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       width: Math.max(0, b.width - rail - (st.aiOpen ? aiSidebarWidth(st, b.width) : 0)),
       height: Math.max(0, b.height - top),
     };
+  }
+
+  function editorPresentation(st, rec) {
+    return require('./site-editor').presentation({
+      width: st.win.getContentBounds().width,
+      dock: reportOverlayBounds(st),
+      aiOpen: st.aiOpen,
+      chatSelected: rec.chatSelected,
+    });
+  }
+
+  function layoutSiteEditor(st, rec) {
+    const next = editorPresentation(st, rec);
+    const { canSwitch, chatVisible, coversChat, bounds } = next;
+    if (!canSwitch) rec.chatSelected = false;
+    const visible = !chatVisible && st.win.isVisible() && !st.win.isMinimized();
+    if (visible) {
+      rec.view.setBounds(bounds);
+      attachView(st.id, rec.view);
+    } else detachView(st.id, rec.view);
+    if (!rec.presentation || rec.presentation.canSwitch !== canSwitch || rec.presentation.chatVisible !== chatVisible) {
+      rec.presentation = next;
+      try { st.win.webContents.send('dex:site-editor-presentation', { chatVisible, coversChat }); } catch {}
+      // The initial page receives the flag with its first load response. A
+      // view being attached, resized, or closing may not have a frame yet.
+      try { rec.view.webContents.send('dex:site-editor-switch-visible', canSwitch); } catch {}
+    }
   }
 
   // Fullscreen preview: the overlay takes every pixel of the window's content
@@ -2445,6 +2475,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (cur?.editorOwner && cur.view && !cur.view.webContents.isDestroyed()) {
       // An unrelated click in chat must not navigate an unsaved editor away.
       if (editing && cur.editorOwner === owner && cur.accountId === st.accountId) {
+        cur.chatSelected = false;
+        layoutSiteEditor(st, cur);
         cur.view.webContents.focus();
         return true;
       }
@@ -2487,7 +2519,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // fresh load, a reload, and the reuse path above).
     view.webContents.on('did-finish-load', () => {
       const cur = siteOverlayState.get(st.id);
-      if (cur && cur.view === view) broadcastOverlayFullscreen(st, cur);
+      if (!cur || cur.view !== view) return;
+      if (cur.editorOwner && editorPresentation(st, cur).coversChat && view.getVisible()) view.webContents.focus();
+      else broadcastOverlayFullscreen(st, cur);
     });
     view.webContents.on('did-fail-load', (ev, code, desc, failedUrl) => {
       if (!failedUrl || !String(failedUrl).startsWith('dexerion://artifact')) return;
@@ -2508,8 +2542,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       view.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(errHtml)).catch(() => {});
     });
     try {
-      st.win.contentView.addChildView(view);
-      view.setBounds(overlayViewBounds(st, siteOverlayState.get(st.id)));
+      if (editing) layoutSiteEditor(st, siteOverlayState.get(st.id));
+      else {
+        st.win.contentView.addChildView(view);
+        view.setBounds(overlayViewBounds(st, siteOverlayState.get(st.id)));
+      }
       view.webContents.loadURL(url).catch(() => {});
     } catch {
       closeSiteOverlay(st);
@@ -2536,6 +2573,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     siteOverlayState.delete(st.id);
     try { st.win.contentView.removeChildView(rec.view); } catch {}
     try { rec.view.webContents.close(); } catch {}
+    if (rec.editorOwner && !st.win.webContents.isDestroyed()) {
+      try {
+        st.win.webContents.send('dex:site-editor-presentation', { chatVisible: false, coversChat: false });
+        if (rec.presentation?.coversChat) st.win.webContents.focus();
+      } catch {}
+    }
     return true;
   }
 
@@ -4647,8 +4690,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return { st, rec, store, chat, message: rec.editorOwner, drafts: siteEditorDrafts.get(st) };
   }
   ipcMain.handle('dex:site-editor-load', (e) => {
-    const { message, drafts } = editorTarget(e);
-    return { artifact: message.artifact, draft: drafts.get(message) || null };
+    const { st, rec, message, drafts } = editorTarget(e);
+    return { artifact: message.artifact, draft: drafts.get(message) || null, canSwitch: editorPresentation(st, rec).canSwitch };
+  });
+  ipcMain.handle('dex:site-editor-show-chat', (e) => {
+    const { st, rec } = editorTarget(e);
+    if (!editorPresentation(st, rec).canSwitch) return false;
+    rec.chatSelected = true;
+    layoutSiteEditor(st, rec);
+    st.win.webContents.focus();
+    return true;
+  });
+  ipcMain.handle('dex:site-editor-show-code', (e) => {
+    const { st, shell } = needChrome(e);
+    const rec = siteOverlayState.get(st.id);
+    if (!shell || e.senderFrame !== e.sender.mainFrame || !rec?.editorOwner || rec.view.webContents.isDestroyed() ||
+        rec.accountId !== st.accountId || !editorPresentation(st, rec).chatVisible) return false;
+    rec.chatSelected = false;
+    layoutSiteEditor(st, rec);
+    rec.view.webContents.focus();
+    return true;
   });
   ipcMain.handle('dex:site-editor-save', (e, payload) => {
     const target = editorTarget(e);
@@ -4708,7 +4769,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const kind = String((payload && payload.kind) || '');
     const rec = kind === 'site' ? siteOverlayState.get(st.id)
       : kind === 'report' ? reportOverlayState.get(st.id) : null;
-    if (!rec || !rec.view || rec.view.webContents.isDestroyed()) {
+    if (!rec || rec.editorOwner || !rec.view || rec.view.webContents.isDestroyed()) {
       return { ok: false, error: 'No preview is open.' };
     }
     const next = payload && typeof payload.fullscreen === 'boolean'

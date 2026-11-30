@@ -547,6 +547,86 @@ test('fix with AI returns a repaired site', async () => {
   }
 });
 
+test('narrow windows can switch between native Code and Dexi without resizing or losing a draft', async ({}, testInfo) => {
+  const mock = await startAiMock({reply:SITE_REPLY});
+  const { app, win } = await launchDexerion({aiBase:mock.url});
+  const geometry = (w) => app.evaluate(({ BrowserWindow }, width) => {
+    const win=BrowserWindow.getAllWindows()[0];
+    if (width) win.setContentSize(width,680);
+    const v = win.contentView.children.find(x=>/overlay=1.*edit=1/.test(x.webContents?.getURL() || ''));
+    return { window:win.getContentSize(), dock:v?.getVisible() ? v.getBounds() : null };
+  },w);
+  const showChat = () => app.evaluate(async ({ BrowserWindow, webContents }) => {
+    const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
+    if (!wc) throw new Error('Expected a native Code surface.');
+    BrowserWindow.getAllWindows()[0]?.focus();
+    wc.focus();
+    await wc.executeJavaScript("document.getElementById('show-chat').focus();");
+    wc.sendInputEvent({type:'keyDown',keyCode:'Enter'});
+    wc.sendInputEvent({type:'keyUp',keyCode:'Enter'});
+  });
+  try {
+    await win.evaluate(async () => {
+      await window.dexerion.invoke('dex:ai-key-set','nvapi-e2e-small-editor');
+      await window.dexerion.invoke('dex:ai-open');
+    });
+    await expect(win.locator('#ai-setup')).toBeHidden({timeout:20000});
+    await expect(win.locator('#ai-input')).toBeEnabled({timeout:20000});
+    await win.fill('#ai-input','build me a tide clock site');
+    await win.press('#ai-input','Enter');
+    const card=win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
+    await geometry(550);
+    await expect.poll(async()=> (await geometry()).window[0]).toBeLessThan(601);
+    const narrowed = (await geometry()).window[0];
+    expect(narrowed).toBeGreaterThanOrEqual(480);
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toContain('Low tide');
+    await expect.poll(async()=> (await geometry()).dock?.width).toBe(narrowed);
+    expect((await geometry()).window[0]).toBe(narrowed);
+    await expect.poll(()=>editorEval(app,"!document.getElementById('show-chat').hidden")).toBe(true);
+    await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',true);
+    const draft='<!doctype html>\n<title>Draft stays open</title><main>Draft only</main>';
+    await editSource(app,draft);
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(draft);
+    const png = await app.evaluate(async ({webContents})=>{
+      const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
+      return (await wc.capturePage()).toPNG().toString('base64');
+    });
+    const screenshot=testInfo.outputPath('website-code-compact.png');
+    fs.mkdirSync(path.dirname(screenshot),{recursive:true}); fs.writeFileSync(screenshot,Buffer.from(png,'base64'));
+    await showChat();
+    await expect.poll(async()=> (await geometry()).dock).toBe(null);
+    await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',false);
+    await expect(win.locator('#ai-input')).toBeFocused();
+    const back=win.getByRole('button',{name:'Back to Code',exact:true});
+    await expect(back).toBeVisible();
+    await back.press('Enter');
+    await expect.poll(async()=> (await geometry()).dock?.width).toBe(narrowed);
+    expect((await geometry()).window[0]).toBe(narrowed);
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(draft);
+    await expect(back).toBeHidden();
+    // Resizing while Dexi is selected reveals both panes, not a hidden editor.
+    await showChat();
+    await expect(back).toBeVisible();
+    await geometry(1280);
+    await expect(back).toBeHidden();
+    await expect.poll(()=>editorEval(app,"document.getElementById('show-chat').hidden")).toBe(true);
+    const g=await geometry(), chatBox=await win.locator('#ai-sidebar').boundingBox();
+    expect(g.window[0]).toBeGreaterThan(1100);
+    expect(g.dock?.width).toBeGreaterThanOrEqual(360);
+    expect(g.dock.x+g.dock.width).toBeLessThanOrEqual(chatBox.x+3);
+    await editorEval(app,"document.getElementById('close').click(); true");
+    await expect.poll(()=>editorEval(app,'true')).toBeNull();
+    await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',false);
+    await expect(back).toBeHidden();
+    expect((await geometry()).window[0]).toBe(g.window[0]);
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(draft);
+  } finally {
+    await app.close(); await mock.close();
+  }
+});
+
 // The chat store is JSON on disk; a marker there is the honest proof that a save
 // was persisted rather than only rendered.
 function findOnDisk(dir, marker) {
