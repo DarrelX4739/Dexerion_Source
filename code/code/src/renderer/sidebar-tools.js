@@ -53,6 +53,12 @@
     const c = from === '°F' ? (value - 32) * 5 / 9 : from === 'K' ? value - 273.15 : value;
     return to === '°F' ? c * 9 / 5 + 32 : to === 'K' ? c + 273.15 : c;
   }
+  const diceSides = Object.freeze([4, 6, 8, 10, 12, 20]);
+  function randomOutcome(action, sides, random = Math.random) {
+    if (action === 'flip' && sides === undefined) return random() < .5 ? 'Heads' : 'Tails';
+    if (action === 'roll' && diceSides.includes(sides)) return 1 + Math.floor(random() * sides);
+    return null;
+  }
   function textCounts(value) {
     return { words: value.trim().split(/\s+/u).filter(Boolean).length,
       characters: Array.from(value).length, lines: value ? value.split(/\r\n|[\r\n]/u).length : 0 };
@@ -182,11 +188,11 @@
     }
     function randomBody(body) {
       const display = output(body, 'Roll or flip result'); display.textContent = '—';
-      const die = selection(body, 'Die sides', ['4', '6', '8', '10', '12', '20']);
+      const die = selection(body, 'Die sides', diceSides.map(String));
       die.value = '6';
       const actions = make('div'); actions.className = 'sidebar-tool-actions'; body.append(actions);
-      button(actions, 'Roll die', () => { display.textContent = String(1 + Math.floor(Math.random() * Number(die.value))); });
-      button(actions, 'Flip coin', () => { display.textContent = Math.random() < .5 ? 'Heads' : 'Tails'; });
+      button(actions, 'Roll die', () => { display.textContent = String(randomOutcome('roll', Number(die.value))); });
+      button(actions, 'Flip coin', () => { display.textContent = randomOutcome('flip'); });
     }
     function textBody(body) {
       const t = field(body, 'Text to inspect', make('textarea')); t.rows = 4; t.maxLength = 20000;
@@ -382,7 +388,7 @@
     });
   }
 
-  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, numberText, worldClockCities, worldClockFormatter, mount };
+  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, numberText, diceSides, randomOutcome, worldClockCities, worldClockFormatter, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DexSidebarTools = api;
 })(globalThis);

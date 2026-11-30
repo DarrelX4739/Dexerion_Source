@@ -8758,6 +8758,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       case 'use_browser_calculator':
       case 'convert_browser_units':
       case 'read_world_clock':
+      case 'use_dice_and_coin':
         return sidebarTools.runUtility(name, command);
       case 'count_browser_text':
         return sidebarTools.runTextCount(command);

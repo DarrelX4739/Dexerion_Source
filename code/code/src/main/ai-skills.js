@@ -68,6 +68,11 @@ const SKILLS = [
     params: {},
   },
   {
+    id: 'use_dice_and_coin', name: 'Use Dexerion Dice and coin', tier: 1, availability: 'ready', executor: 'dice_coin',
+    description: 'Flip a coin once or roll one d4, d6, d8, d10, d12, or d20 using the built-in Dice and coin. Default to d6 for an unspecified die. The local result is final; never guess a result.',
+    params: { action: { type: 'string', enum: ['flip', 'roll'], required: true }, sides: { type: 'number' } },
+  },
+  {
     id: 'search_web', name: 'Web search', tier: 1, availability: 'ready', executor: 'search',
     description: 'Search the live web, read the sources, and answer with citations.',
     params: {

@@ -308,6 +308,30 @@ test('Dexi Text tools count the exact literal and do not accept model-supplied t
   });
 });
 
+test('ordinary sidebar chat rolls a die or flips a coin only after confirmation', async () => {
+  const roll = 'Could you roll a 20-sided die?';
+  const flip = 'Could you flip a coin for me?';
+  await withSidebar(body => currentUserText(body).includes(roll)
+    ? toolReply('use_dice_and_coin', { action:'roll', sides:20 })
+    : toolReply('use_dice_and_coin', { action:'flip' }), async ({ win, offer, idle, card, thread, mock }) => {
+    await offer(roll, 'use_dice_and_coin');
+    await expect(card).toContainText('Roll a 20-sided die once');
+    await win.click('#ai-ask-no');
+    await idle();
+    await expect(thread).not.toContainText('d20 roll:');
+    await offer(roll, 'use_dice_and_coin');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText(/d20 roll: (?:20|1[0-9]|[1-9])\b/);
+    await offer(flip, 'use_dice_and_coin');
+    await expect(card).toContainText('Flip a coin once');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText(/Coin flip: (?:Heads|Tails)/);
+    expect(JSON.stringify(mock.requests)).not.toMatch(/d20 roll:|Coin flip:/);
+  });
+});
+
 test('Dexi opens built-in browser pages after exact approval, without reading their contents', async ({}, testInfo) => {
   const query = 'Could you bring up my reading list?';
   await withSidebar(body => currentUserText(body).includes(query)

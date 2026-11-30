@@ -3,9 +3,9 @@
 const { validateTaskSkill } = require('./dexi-native-intents');
 const { validatePomodoroSkill, describePomodoroSkill } = require('./dexi-pomodoro-skill');
 
-const { calculate, convert, numberText, textCounts, worldClockCities, worldClockFormatter } = require('../renderer/sidebar-tools');
+const { calculate, convert, numberText, textCounts, diceSides, randomOutcome, worldClockCities, worldClockFormatter } = require('../renderer/sidebar-tools');
 const worldClockZones = Object.freeze(Object.keys(worldClockCities));
-const UTILITY_TOOLS = new Set(['use_browser_calculator', 'convert_browser_units', 'read_world_clock']);
+const UTILITY_TOOLS = new Set(['use_browser_calculator', 'convert_browser_units', 'read_world_clock', 'use_dice_and_coin']);
 const browserPages = Object.freeze({
   history: 'History',
   bookmarks: 'Bookmarks',
@@ -66,6 +66,9 @@ function describe(name, args, currentText) {
   if (UTILITY_TOOLS.has(name)) {
     const command = utilityArguments(name, args);
     if (!command) return null;
+    if (name === 'use_dice_and_coin') return { command, title: 'Use Dexerion Dice and coin?',
+      detail: command.action === 'flip' ? 'Flip a coin once on this device.'
+        : 'Roll a ' + command.sides + '-sided die once on this device.' };
     if (name === 'read_world_clock') return { command, title: 'Check the World clock?',
       detail: 'Show the current time in ' + worldClockCities[command.zone] + ' using this device’s clock.' };
     const calculator = name === 'use_browser_calculator';
@@ -133,6 +136,14 @@ function browserPageFor(page) {
 }
 
 function utilityArguments(name, args) {
+  if (name === 'use_dice_and_coin') {
+    if (!exactKeys(args, ['action', 'sides'])) return null;
+    if (args.action === 'flip' && args.sides === undefined) return { action: 'flip' };
+    if (args.action === 'roll' && (args.sides === undefined || diceSides.includes(args.sides))) {
+      return { action: 'roll', sides: args.sides ?? 6 };
+    }
+    return null;
+  }
   if (name === 'read_world_clock') {
     return exactKeys(args, ['zone']) && typeof args.zone === 'string' && Object.hasOwn(worldClockCities, args.zone)
       ? { zone: args.zone } : null;
@@ -155,6 +166,11 @@ function utilityArguments(name, args) {
 function runUtility(name, args, now = new Date()) {
   const command = utilityArguments(name, args);
   if (!command) return { ok: false, error: 'That utility request is not supported.' };
+  if (name === 'use_dice_and_coin') {
+    const outcome = randomOutcome(command.action, command.sides);
+    const result = command.action === 'flip' ? `Coin flip: **${outcome}**` : `d${command.sides} roll: **${outcome}**`;
+    return { ok: true, result, summary: 'Used Dexerion Dice and coin' };
+  }
   if (name === 'read_world_clock') {
     const { zone } = command;
     return { ok: true, result: `${worldClockCities[zone]}: **${worldClockFormatter(zone).format(now)}**`,

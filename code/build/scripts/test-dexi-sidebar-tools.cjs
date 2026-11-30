@@ -96,6 +96,23 @@ test('Text tools count the current literal without accepting a model transcripti
   assert.equal(tools.describe(skill, {}, 'How many lines?\n```\nx\n```\n```\ny\n```'), null);
 });
 
+test('Dice and coin share widget choices and report only one local result', () => {
+  const skill = 'use_dice_and_coin';
+  const { diceSides, randomOutcome } = require('../../code/src/renderer/sidebar-tools');
+  assert.ok(tools.isLocalTool(skill));
+  for (const sides of diceSides) {
+    assert.equal(randomOutcome('roll', sides, () => 0), 1);
+    assert.equal(randomOutcome('roll', sides, () => .9999), sides);
+    assert.match(tools.runUtility(skill, { action:'roll', sides }).result, new RegExp('^d' + sides + ' roll:'));
+  }
+  assert.equal(randomOutcome('flip', undefined, () => .4999), 'Heads');
+  assert.equal(randomOutcome('flip', undefined, () => .5), 'Tails');
+  assert.match(tools.runUtility(skill, { action:'flip' }).result, /Coin flip: \*\*(Heads|Tails)\*\*/);
+  assert.deepEqual(tools.describe(skill, { action:'roll' }).command, { action:'roll', sides:6 });
+  for (const args of [{ action:'roll', sides:7 }, { action:'roll', sides:null }, { action:'flip', sides:6 },
+    { action:'flip', result:'Heads' }, { action:'roll', sides:20, count:2 }]) assert.equal(tools.describe(skill, args), null);
+});
+
 test('local eligibility rejects stale, synthetic, embedded or forwarded chat text', () => {
   const now = Date.now();
   const message = { role: 'user', text: 'Please do this', createdAt: now - 1 };
