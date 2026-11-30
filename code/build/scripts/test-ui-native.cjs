@@ -161,6 +161,13 @@ function installIpc(){
   }
   return {...cfg};
  });
+ handle('dex:sidebar-settings',()=>({
+  rail:{railMode:'auto',railWidth:220,railHoverDelay:150,railCloseDelay:250,railAnimate:true},
+  tools:{},catalog:[{id:'timer',title:'Focus timer'},{id:'tasks',title:'Tasks'}],
+ }));
+ handle('dex:search-keywords',()=>[]);
+ handle('dex:download-rule',()=>null);
+ handle('dex:release-info',()=>({name:'Dexerion S1',version:'0.0.0-fixture',chromium:process.versions.chrome}));
  handle('dex:update-status',()=>({supported:true,build:'0.0.0-fixture'}));
  handle('dex:default-status',()=>({supported:false}));
  handle('dex:ai-status',r=>({provider:'nim',hasKey:r.hasDemoReport,models:[],allModels:r.hasDemoReport?['fixture-only']:[],providers:[],model:r.hasDemoReport?'fixture-only':''}));
@@ -306,16 +313,19 @@ const geom=`(() => {
 })()`;
 
 async function compactTimerReading(){
- const rec=await newView('shell',{size:[480,390],ui:{textSize:'large'}});
+ const rec=await newView('shell',{size:[480,390],ui:{fontSize:'large'}});
+ await waitFor(()=>js(rec,`document.documentElement.dataset.textSize==='large'`),'compact timer fixture did not adopt Large text');
  await mouse(rec,470,380);
  const marker=await js(rec,`(() => {
-  const style=getComputedStyle(document.querySelector('.tab.active'),'::after');
+  const active=document.querySelector('.tab.active');
+  const style=getComputedStyle(active,'::after');
   const c=document.createElement('canvas').getContext('2d');
   c.fillStyle=style.backgroundColor;c.fillRect(0,0,1,1);
-  return [style.width,style.height,...c.getImageData(0,0,1,1).data.slice(0,3)];
+  return {width:parseFloat(style.width),height:parseFloat(style.height),row:active.offsetHeight,rgb:[...c.getImageData(0,0,1,1).data.slice(0,3)]};
  })()`);
- assert.deepEqual(marker.slice(0,2),['2px','12px']);
- assert(marker[3]>marker[2]+25&&Math.abs(marker[3]-marker[4])<15,'compact active marker must be teal, not focus white');
+ assert(marker.width===2&&marker.height>=12&&marker.height<=marker.row-4,'compact marker is a short 2px line');
+ const [r,g,b]=marker.rgb;
+ assert(g>r+25&&Math.abs(g-b)<15,'compact active marker must be teal, not focus white');
  const readings=[['38','53',2333000],['01','00',60000],['00','59',59000],['180','00',10800000],['00','00',0]];
  for(const [minutes,seconds,remainMs] of readings){
   Object.assign(rec.state.pomodoro,{phase:'work',running:true,remainMs});
@@ -364,6 +374,7 @@ async function commonCaptures(){
 // an empty font shorthand with the active font-size-adjust at Medium/Large.
 const addressGeom=`(() => {
  const input=document.querySelector('#omnibox'), toolbar=document.querySelector('#toolbar');
+ const controls=document.querySelector('#toolbar-controls');
  const timer=document.querySelector('#rail-timer'), details=timer.querySelector('.timer-options');
  const summary=details.querySelector('summary');
  const ir=input.getBoundingClientRect(), tr=toolbar.getBoundingClientRect(), rt=timer.getBoundingClientRect();
@@ -378,20 +389,21 @@ const addressGeom=`(() => {
  document.body.append(marker);
  const glyphWidth=marker.getBoundingClientRect().width;
  marker.remove();
- const scrollerWidth=toolbar.clientWidth;
  const viewportWidth=document.documentElement.clientWidth;
- const visible=Math.min(ir.right,tr.left+toolbar.clientLeft+scrollerWidth,viewportWidth)-
-               Math.max(ir.left,tr.left+toolbar.clientLeft,0);
+ const compactAddress=getComputedStyle(input.parentElement).position==='absolute';
+ const clip=compactAddress||getComputedStyle(controls).overflowX==='visible'?toolbar:controls;
+ const cl=clip.getBoundingClientRect().left+clip.clientLeft;
+ const visible=Math.min(ir.right,cl+clip.clientWidth,viewportWidth)-Math.max(ir.left,cl,0);
  const edges=['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth'].reduce((n,k)=>n+(parseFloat(cs[k])||0),0);
  const scrollport={top:rt.top+timer.clientTop,bottom:rt.top+timer.clientTop+timer.clientHeight,left:rt.left+timer.clientLeft,right:rt.left+timer.clientLeft+timer.clientWidth};
  const arrow=getComputedStyle(summary,'::after');
  const menu=document.querySelector('#menu-btn').getBoundingClientRect();
  return {
   value:input.value,origin,glyphWidth,visibleTextWidth:Math.max(0,visible-edges),fontSizeAdjust:cs.fontSizeAdjust,
-  inputScroll:input.scrollLeft,toolbarScroll:toolbar.scrollLeft,
+  inputScroll:input.scrollLeft,controlsScroll:controls.scrollLeft,
   timer:{summary:s.toJSON(),scrollport,detailsOpen:details.open,contained:s.left>=scrollport.left-.6&&s.right<=scrollport.right+.6&&s.top>=scrollport.top-.6&&s.bottom<=scrollport.bottom+.6,indicatorShown:arrow.display!=='none'},
   railOpen:document.querySelector('#tabstrip').classList.contains('rail-open'),size:document.documentElement.dataset.textSize,
-  toolbarScrollable:toolbar.scrollWidth>scrollerWidth,menuReachable:menu.left>=tr.left-1&&menu.right<=Math.min(tr.right,viewportWidth)+1,
+  compactAddress,menuReachable:menu.left>=tr.left-1&&menu.right<=Math.min(tr.right,viewportWidth)+1,
   menuBounds:menu.toJSON(),toolbarBounds:tr.toJSON(),viewportWidth,
   focused:document.activeElement?.id
  };
@@ -402,7 +414,7 @@ async function addressAcceptance(){
   for(const size of ['small','medium','large']){
    // Restore the natural leading end between cases. Menu and address focus are
    // then exercised only through the app's actual keyboard events.
-   await js(rec,"document.activeElement?.blur();document.querySelector('#toolbar').scrollLeft=0;true");
+   await js(rec,"document.activeElement?.blur();document.querySelector('#toolbar-controls').scrollLeft=0;true");
    await mouse(rec,Math.min(width-1,460),210);
    rec.state.ui.fontSize=size;
    publish(rec);
@@ -412,7 +424,7 @@ async function addressAcceptance(){
    const leading=await js(rec,addressGeom);
    assert.equal(leading.origin,'https://fieldnotes.example');
    assert.equal(leading.value,'https://fieldnotes.example/tidal-pools','unabridged editable value');
-   assert(leading.railOpen&&leading.toolbarScrollable,'expanded rail and original horizontal overflow');
+   assert(leading.railOpen,'the address remains readable while the rail is expanded');
    assert(leading.inputScroll<1&&leading.visibleTextWidth+.25>=leading.glyphWidth, prefix+' paints origin: '+JSON.stringify(leading));
    assert(leading.timer.contained&&!leading.timer.detailsOpen, prefix+' closed timer control remains inside its scrollport: '+JSON.stringify(leading.timer));
    await capture(rec,prefix);
@@ -422,7 +434,15 @@ async function addressAcceptance(){
    let steps=0;
    for(;steps<16;steps++){
     await key(rec,'Tab');
-    if(await js(rec,"document.activeElement?.id==='menu-btn'"))break;
+    const focus=await js(rec,`(() => {
+      const button=document.activeElement, strip=document.querySelector('#toolbar-controls');
+      if(!strip.contains(button)||!button.matches('button'))return {id:button?.id,visible:true};
+      const r=button.getBoundingClientRect(),s=strip.getBoundingClientRect();
+      return {id:button.id||button.getAttribute('aria-label')||button.title,
+        visible:r.width>0&&r.left>=s.left-.6&&r.right<=s.left+strip.clientWidth+.6};
+    })()`);
+    assert(focus.visible,prefix+' obscured keyboard control: '+focus.id);
+    if(focus.id==='menu-btn')break;
    }
    assert(steps<16,prefix+' keyboard reaches last toolbar action');
    // Chrome can scroll as focus changes while the rail animation is active.
@@ -434,7 +454,7 @@ async function addressAcceptance(){
     menuEnd=await js(rec,addressGeom);
    }
    report.cases.push({name:prefix+'-intermediate',viewport:[width,390],keyboardTabCount:steps+1,leading,menuEnd});
-   assert(menuEnd.menuReachable&&menuEnd.toolbarScroll>0,prefix+' last action is visibly within chrome: '+JSON.stringify(menuEnd));
+   assert(menuEnd.menuReachable,prefix+' last action is visibly within chrome: '+JSON.stringify(menuEnd));
    if(size==='large')await capture(rec,prefix+'-keyboard-menu-end');
    await wait(370); // product intentionally deduplicates the same shortcut for 350 ms
    await key(rec,'l',2);
@@ -456,26 +476,31 @@ async function addressAcceptance(){
 }
 const groupGeom=`(() => {
  const q=x=>document.querySelector(x),r=x=>q(x)?.getBoundingClientRect().toJSON();
- return {rail:r('#tabstrip'),dialog:r('#gedit'),summary:r('#gedit summary'),
+ return {rail:r('#tabstrip'),dialog:r('#gedit'),name:r('#gedit input'),
           swatches:[...document.querySelectorAll('#gedit .gswb')].map(e=>({label:e.title,...e.getBoundingClientRect().toJSON()}))};
 })()`;
-async function palette(rec,description,pointer='left'){
- const summary='#gedit summary';
- const hoverCap=await js(rec,"matchMedia('(any-hover:hover)').matches");
- if(pointer==='key'){
-  await js(rec,`document.querySelector('#gedit summary').focus();true`);
-  await key(rec,'Enter');
- }else if(hoverCap)await hover(rec,summary);else await click(rec,summary);
- await until(rec,'#gedit details[open]');
- await waitFor(()=>js(rec,`[...document.querySelectorAll('#gedit .gswb')].every(e=>e.getBoundingClientRect().height>=24)`),'opened palette did not lay out visible/swappable controls');
+async function palette(rec,description){
+ await waitFor(()=>js(rec,`document.querySelectorAll('#gedit .gswb').length===9 &&
+   [...document.querySelectorAll('#gedit .gswb')].every(e=>e.getBoundingClientRect().height>=20)`),'all nine direct swatches must lay out');
  const rects=await js(rec,groupGeom);
- const {dialog,rail,summary:s,swatches}=rects;
- assert(swatches.length>=9);
+ const {dialog,rail,name,swatches}=rects;
  assert(dialog.top>=rail.top-1&&dialog.bottom<=rail.bottom+1&&dialog.right<=rail.right,'popup stays in rail');
- assert(swatches.every(r=>r.top>=s.bottom-.5&&r.right<=dialog.right+.5&&r.bottom<=dialog.bottom+.5),'all swatch boxes reachable within open dialog');
+ assert(swatches.every(r=>r.top>=name.bottom-.5&&r.left>=dialog.left&&r.right<=dialog.right+.5&&r.bottom<=dialog.bottom+.5),'all swatches reachable within dialog');
  await capture(rec,description);
  report.cases.push({name:description,rects});
- return hoverCap;
+}
+async function dismissGroupWithEscape(rec){
+  await js(rec,`document.querySelector('#gedit .gswb').focus();true`);
+  await key(rec,'Escape');
+  await waitFor(()=>js(rec,'!document.querySelector("#gedit")'),'Escape did not close group editor');
+  assert.equal(await js(rec,'document.activeElement?.dataset.groupId'),'coast','restore focus to opening group');
+}
+async function choosePurpleWithKeyboard(rec){
+  await js(rec,`document.querySelector('#gedit .gswb[title="purple"]').focus();true`);
+  await key(rec,'Enter');
+  await waitFor(()=>js(rec,'!document.querySelector("#gedit")'),'Enter did not close group editor');
+  await waitFor(()=>js(rec,`Boolean(document.querySelector('.gchip[style*="#8b7bff"]'))`),'Purple color not visible');
+  assert.equal(await js(rec,'document.activeElement?.dataset.groupId'),'coast','save restores focus to opening group');
 }
 async function bookmarkIconAcceptance(){
   const delayed=await newView('newtab',{size:[1000,650],launcherItems:120});
@@ -533,14 +558,19 @@ async function newtabAcceptance(){
    await js(launcher,`document.querySelector('#starred .tile:nth-child(96)').focus();true`);
    for(const width of [901,1000,1100,1101,1200,1340]){
     await launcher.wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:650,deviceScaleFactor:1,mobile:false});
+    // CDP may return before the offscreen renderer receives the new size.
+    await waitFor(()=>js(launcher,`innerWidth===${width}`),'New Tab did not receive '+width+'px viewport');
     const layout=await js(launcher,`(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(resolve));
       document.activeElement.scrollIntoView({block:'center',behavior:'instant'});
       await new Promise(resolve=>requestAnimationFrame(resolve));
-      const d=document.querySelector('.daylight').getBoundingClientRect(),g=document.querySelector('#starred').getBoundingClientRect();
+      const daylight=document.querySelector('.daylight');
+      const d=daylight.getBoundingClientRect(),g=document.querySelector('#starred').getBoundingClientRect();
       return {overlap:d.right>g.left&&d.left<g.right&&d.bottom>g.top&&d.top<g.bottom,
-        quote:document.querySelector('.quote').getBoundingClientRect().height>0};
+        quote:document.querySelector('.quote').getBoundingClientRect().height>0,
+        position:getComputedStyle(daylight).position, day:[d.left,d.top,d.right,d.bottom], grid:[g.left,g.top,g.right,g.bottom]};
     })()`);
-    assert.deepEqual(layout,{overlap:false,quote:true},'Clock/quote intersects bookmarks or disappears at '+width+'px');
+    assert(!layout.overlap&&layout.quote,'Clock/quote intersects bookmarks or disappears at '+width+'px: '+JSON.stringify(layout));
    }
    close(launcher);
   }
@@ -583,13 +613,12 @@ async function targeted(){
  await wait(140);
  await capture(rec,'group-editor');
  if(!isBaseline){
-  const reportedHover=await palette(rec,'group-editor-colours');
-  await js(rec,"document.querySelector('#gedit summary').focus();true");
-  await key(rec,'Escape');
-  await waitFor(()=>js(rec,'!document.querySelector("#gedit details")?.open'),'Escape did not close open palette');
-  await key(rec,'Escape');
-  await waitFor(()=>js(rec,'!document.querySelector("#gedit")'),'Escape did not close group editor');
-  assert.equal(await js(rec,`document.activeElement?.dataset.groupId`),'coast','restore focus to opening group');
+  await palette(rec,'group-editor-colours');
+  await dismissGroupWithEscape(rec);
+  await key(rec,'F10',8);await until(rec,'#gedit');
+  const groupInvocations=calls.length;
+  await choosePurpleWithKeyboard(rec);
+  assert(calls.slice(groupInvocations).some(c=>c.name==='dex:group-set'&&c.args[0]==='coast'&&c.args[1]?.color==='purple'));
   // A trusted injected drag event checks the app renderer dispatches the
   // exact existing move command; synthetic main does not emulate grouping rules.
   const target=await js(rec,`(() => {const r=document.querySelector('.tab.active').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
@@ -597,7 +626,7 @@ async function targeted(){
   for(const type of ['dragEnter','dragOver','drop'])await rec.wc.debugger.sendCommand('Input.dispatchDragEvent',{...drag,type});
   assert(calls.some(c=>c.name==='dex:tab-drop'&&c.args[0]==='t0'&&c.args[1]==='t1'&&c.args[2]==='center'),'group drop invokes unchanged route');
   note('Trusted CDP center drop dispatches the existing tab-drop command; group data mutation belongs to application main.');
-  note('Group editor opens on right-click; palette via '+(reportedHover?'hover':'click (offscreen reports no hover capability)')+', and two-stage Escape works; popup stays inside rail.');
+  note('Group options open via right-click or Shift+F10, all nine colors fit inside the rail, and Escape or keyboard selection returns focus to the group.');
   const timerBefore=await js(rec,geom);
   await click(rec,'#rt-toggle');
   await waitFor(()=>js(rec,`document.querySelector('#rt-toggle').dataset.running==='true'`),'timer did not run');
@@ -673,13 +702,12 @@ async function targeted(){
  const page=await newView('settings');
  await until(page,'.dx-card');
  await capture(page,'settings-entry');
- const appSel=isBaseline?'.dx-card:has(#swatches)':'#appearance';
- if(isBaseline)await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView();true`);
- else {
-  await click(page,'.settings-links a[href$="?section=appearance"]');
-  await waitFor(()=>page.wc.getURL().includes('?section=appearance'),'Settings did not navigate to Appearance');
-  await until(page,'#appearance:not([hidden])');
-  assert.equal(await js(page,"[...document.querySelectorAll('.settings-workbench>.dx-card:not([hidden])')].map(card=>card.id).join()"),'appearance');
+ const appSel=isBaseline?'.dx-card:has(#swatches)':'.appearance-card';
+ await until(page,appSel);
+ await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView({block:'start'});true`);
+ if(!isBaseline){
+  await until(page,'.appearance-card .themeopt:not(:disabled)');
+  assert.equal(await js(page,"document.querySelector('.appearance-card h3').textContent"),'Appearance');
  }
  await wait(140);
  await capture(page,'settings-appearance-small');
@@ -693,6 +721,7 @@ async function targeted(){
   await js(peer,`document.querySelector('.gchip').focus();true`);
   await key(peer,'F10',8);await until(peer,'#gedit');
   assert.equal(await js(shell,`document.querySelector('#gedit')===null`),true);
+  await waitFor(()=>js(peer,`document.activeElement===document.querySelector('#gedit input')`),'peer group editor did not receive focus');
   await key(peer,'Escape');
   await waitFor(()=>js(peer,`!document.querySelector('#gedit')`),'group editor in peer should close independently');
   await mouse(peer,480,200);
@@ -717,11 +746,8 @@ async function targeted(){
   await js(shell,"document.querySelector('#toolbar').scrollLeft=0;document.querySelector('#tabs').scrollTop=0;true");
   await expanded(shell);
   await click(shell,'.gchip','right');await until(shell,'#gedit');
-  await palette(shell,'group-editor-colours-narrow-small','key');
-  await js(shell,"document.querySelector('#gedit summary').focus();true");
-  await key(shell,'Escape');await until(shell,'#gedit details:not([open])');
-  await key(shell,'Escape');await waitFor(()=>js(shell,'!document.querySelector("#gedit")'),'second Escape closes Small editor');
-  assert.equal(await js(shell,'document.activeElement?.dataset.groupId'),'coast');
+  await palette(shell,'group-editor-colours-narrow-small');
+  await dismissGroupWithEscape(shell);
   note('96 tabs, three groups and six extensions in a short shell: actual list scrolls, New Tab stays sticky, last toolbar action is focus-reachable, and Escape restores group focus at Small.');
   const large='label:has(input[name="font-size"][value="large"])';
   await js(page,`document.querySelector(${JSON.stringify(large)}).scrollIntoView({block:'center'});true`);
@@ -729,7 +755,7 @@ async function targeted(){
   await waitFor(()=>js(shell,'document.documentElement.dataset.textSize==="large"'),'Shell does not receive large via preload');
   await waitFor(()=>js(page,'document.documentElement.dataset.textSize==="large"'),'Settings does not receive large via preload');
   assert.equal(calls.some(c=>c.name==='dex:settings-save'&&c.args[0]?.fontSize==='large'),true);
-  await js(page,`document.querySelector('#appearance').scrollIntoView();true`);
+  await js(page,`document.querySelector('.appearance-card').scrollIntoView();true`);
   await capture(page,'settings-appearance-large');
   await js(shell,"document.querySelector('#toolbar').scrollLeft=0;document.querySelector('#tabs').scrollTop=0;true");
   await expanded(shell);
@@ -743,18 +769,13 @@ async function targeted(){
   assert(g.visibleTransportSvg.length===3&&g.visibleTransportSvg.every(r=>r.w>=12&&r.h>=12),
     'three visible 12px+ transport icons in Large short viewport: '+JSON.stringify(g.visibleTransportSvg));
   await click(shell,'.gchip','right'); await until(shell,'#gedit');
-  await palette(shell,'group-editor-colours-narrow-large','key');
-  await js(shell,"document.querySelector('#gedit summary').focus();true");
-  await key(shell,'Escape');await until(shell,'#gedit details:not([open])');
-  await key(shell,'Escape');await waitFor(()=>js(shell,'!document.querySelector("#gedit")'),'second Escape closes Large editor');
-  assert.equal(await js(shell,'document.activeElement?.dataset.groupId'),'coast');
+  await palette(shell,'group-editor-colours-narrow-large');
+  await dismissGroupWithEscape(shell);
   await key(shell,'F10',8);await until(shell,'#gedit');
-  await palette(shell,'group-editor-colours-narrow-large-focused','key');
-  await js(shell,`document.querySelector('#gedit .gswb[title="purple"]').focus();true`);
-  await key(shell,'Enter');
-  await waitFor(()=>calls.some(c=>c.name==='dex:group-set'&&c.args[0]==='coast'&&c.args[1]?.color==='purple'),'Group colour keyboard choice did not hit existing IPC');
-  await until(shell,'.gchip[style*="#8b7bff"]');
-  await waitFor(()=>js(shell,'!document.querySelector("#gedit")'),'group editor did not close after palette selection');
+  await palette(shell,'group-editor-colours-narrow-large-focused');
+  const groupInvocations=calls.length;
+  await choosePurpleWithKeyboard(shell);
+  assert(calls.slice(groupInvocations).some(c=>c.name==='dex:group-set'&&c.args[0]==='coast'&&c.args[1]?.color==='purple'));
   note('Short Large palette restores focus on Escape and chooses Purple via native key events, retains all nine swatches and sends the original group IPC; transport icons remain >=12px.');
   await js(page,`document.querySelector("input[name='font-size'][value='large']").focus();true`);
   await key(page,'ArrowLeft');

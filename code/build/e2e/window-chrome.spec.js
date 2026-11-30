@@ -13,7 +13,7 @@ async function withWindow(fn, args = []) {
   }
 }
 
-async function inlineGeometry(win) {
+async function chromeGeometry(win) {
   return win.evaluate(() => {
     const overlay = navigator.windowControlsOverlay.getTitlebarAreaRect();
     const rect = selector => {
@@ -41,7 +41,7 @@ async function inlineGeometry(win) {
   });
 }
 
-function expectInline(geometry) {
+function expectCaptionLayout(geometry, addressMode) {
   expect(geometry.safe.height).toBeGreaterThan(0);
   expect(geometry.safe.right - geometry.safe.left).toBeLessThan(geometry.viewportWidth);
   expect(geometry.toolbar.top).toBe(0);
@@ -52,30 +52,56 @@ function expectInline(geometry) {
     expect(control.left).toBeGreaterThanOrEqual(geometry.safe.left - 1);
     expect(control.right).toBeLessThanOrEqual(geometry.safe.right + 1);
   }
-  const addressCenter = geometry.address.top + geometry.address.height / 2;
-  const captionCenter = geometry.safe.top + geometry.safe.height / 2;
-  expect(Math.abs(addressCenter - captionCenter)).toBeLessThanOrEqual(3);
+  if (addressMode === 'inline') {
+    const addressCenter = geometry.address.top + geometry.address.height / 2;
+    const captionCenter = geometry.safe.top + geometry.safe.height / 2;
+    expect(Math.abs(addressCenter - captionCenter)).toBeLessThanOrEqual(3);
+  } else {
+    // Only the command strip and its Menu/drag area share the native row.
+    // The omnibox must clear both the caption hit area and the command strip.
+    expect(geometry.address.top).toBeGreaterThanOrEqual(geometry.safe.top + geometry.safe.height - 1);
+    expect(geometry.address.top).toBeGreaterThanOrEqual(geometry.controls.bottom - 1);
+    expect(geometry.address.bottom).toBeLessThanOrEqual(geometry.toolbar.bottom);
+    expect(geometry.address.right).toBeLessThanOrEqual(geometry.toolbar.right);
+    expect(geometry.address.left).toBeGreaterThanOrEqual(geometry.rail.right - 1);
+    expect(geometry.address.right - geometry.address.left).toBeGreaterThan(150);
+  }
+  expect(geometry.chrome).toBeGreaterThanOrEqual(Math.floor(geometry.toolbar.bottom));
   expect(geometry.dragStyle).toBe('drag');
   expect(geometry.controlsStyle).toBe('no-drag');
 }
 
-test('native caption controls share the address row without overlapping browser controls', async () => {
+async function expectPageBelowChrome(app, win) {
+  await expect.poll(async () => {
+    const { chrome } = await chromeGeometry(win);
+    return app.evaluate(({ BrowserWindow }, top) => {
+      const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
+      const page = owner?.contentView.children.find(view => view.webContents?.getURL() === 'dexerion://newtab');
+      const bounds = page?.getBounds();
+      return Boolean(bounds && bounds.height > 0 && bounds.y === top &&
+        bounds.y + bounds.height === owner.getContentBounds().height);
+    }, chrome);
+  }).toBe(true);
+}
+
+test('native caption controls leave room for the address and page at wide and compact sizes', async () => {
   test.skip(!['win32', 'linux'].includes(process.platform), 'Native overlay is enabled on Windows and Linux.');
   await withWindow(async ({ app, win }) => {
     const root = win.locator('html');
     const drag = win.locator('#window-drag-handle');
     await expect(win.locator('#window-titlebar')).toHaveCount(0);
     await expect(drag).toBeVisible();
-    await expect(async () => expectInline(await inlineGeometry(win))).toPass({ timeout: 6000 });
-    const geometry = await inlineGeometry(win);
-    await expect.poll(() => app.evaluate(({ BrowserWindow }, chrome) =>
-      BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'))
-        ?.contentView.children.some(view => view.getBounds().y === chrome && view.getBounds().height > 0),
-    geometry.chrome)).toBe(true);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html')).setContentSize(1040, 650);
+    });
+    await expect.poll(() => win.evaluate(() => innerWidth)).toBe(1040);
+    await win.evaluate(() => window.dexerion.invoke('dex:new-tab', 'dexerion://newtab', false));
+    await expect(async () => expectCaptionLayout(await chromeGeometry(win), 'inline')).toPass({ timeout: 6000 });
+    await expectPageBelowChrome(app, win);
 
     await win.evaluate(() => window.dexerion.invoke('dex:settings-save', { theme: 'light', accent: '#28516a' }));
     await expect(root).toHaveAttribute('data-theme', 'light');
-    await expect(async () => expectInline(await inlineGeometry(win))).toPass({ timeout: 6000 });
+    await expect(async () => expectCaptionLayout(await chromeGeometry(win), 'inline')).toPass({ timeout: 6000 });
 
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html')).setContentSize(610, 450);
@@ -84,7 +110,8 @@ test('native caption controls share the address row without overlapping browser 
     // A viewport resize is delivered before the native caption safe rect on
     // some Linux window managers. Wait for the whole invariant, without
     // accepting an unreserved overlay or changing the product behavior.
-    await expect(async () => expectInline(await inlineGeometry(win))).toPass({ timeout: 6000 });
+    await expect(async () => expectCaptionLayout(await chromeGeometry(win), 'compact')).toPass({ timeout: 6000 });
+    await expectPageBelowChrome(app, win);
     const menu = win.getByRole('button', { name: 'Open menu' });
     await menu.click();
     await expect(menu).toHaveAttribute('aria-expanded', 'true');
@@ -101,7 +128,7 @@ test('native caption controls share the address row without overlapping browser 
       root.style.setProperty('--window-caption-x', '125px');
       root.style.setProperty('--window-caption-width', 'calc(100vw - 125px)');
     });
-    const left = await inlineGeometry(win);
+    const left = await chromeGeometry(win);
     expect(left.controls.left).toBeGreaterThanOrEqual(125);
     expect(left.railSettings.top).toBeGreaterThanOrEqual(left.safe.height);
     expect(left.workspace.top).toBeGreaterThanOrEqual(left.safe.height);
@@ -119,7 +146,8 @@ test('native caption controls share the address row without overlapping browser 
     await expect.poll(async () => (await win.locator('#toolbar').boundingBox()).y).toBe(0);
     await fullscreen();
     await expect(drag).toBeVisible();
-    await expect(async () => expectInline(await inlineGeometry(win))).toPass({ timeout: 6000 });
+    await expect(async () => expectCaptionLayout(await chromeGeometry(win), 'compact')).toPass({ timeout: 6000 });
+    await expectPageBelowChrome(app, win);
   });
 });
 

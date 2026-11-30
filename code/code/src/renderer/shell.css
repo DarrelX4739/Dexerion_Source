@@ -2680,3 +2680,41 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   padding-left:max(var(--toolbar-inset), calc(var(--window-caption-x) - var(--rail-w, 48px) + 4px));
   padding-right:max(var(--toolbar-inset), calc(var(--window-caption-right) + 4px));
 }
+
+/* Keep the current site readable when extensions or a wide rail compete for
+   toolbar space. The visible suggestions are a separate native view; only
+   their accessible mirror lives inside the command strip. */
+:root:not([data-skin]) body.vertical:not(.html-fs) #toolbar-controls {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+:root:not([data-skin]) body.vertical #toolbar-controls #omni-wrap {
+  min-width: 15rem;
+}
+
+@media (max-width: 900px) {
+  /* The controls keep their order, menu and native caption on the top row.
+     Below that reserved area the lock and URL can use the full page width,
+     even while the rail is expanded. reportChrome measures both rows. */
+  :root:not([data-skin]) body.vertical:not(.html-fs) #toolbar {
+    --address-row-height: 39px;
+    position: relative;
+    height: calc(max(44px, var(--window-caption-height)) + var(--address-row-height));
+    padding-bottom: var(--address-row-height);
+  }
+  :root:not([data-skin]) body.vertical #toolbar-controls #omni-wrap {
+    position: absolute;
+    inset-inline: calc(var(--toolbar-inset) + 24px) var(--toolbar-inset);
+    bottom: 4px;
+    min-width: 0;
+    margin: 0;
+  }
+  :root:not([data-skin]) body.vertical #toolbar-controls #lock {
+    position: absolute;
+    inset-inline-start: var(--toolbar-inset);
+    bottom: 4px;
+    width: 22px;
+    height: 33px;
+  }
+}

@@ -8,6 +8,7 @@ const { JSDOM } = require('jsdom');
 
 const main = fs.readFileSync(path.resolve(__dirname, '../../code/src/main/browser.js'), 'utf8');
 const html = fs.readFileSync(path.resolve(__dirname, '../../code/src/renderer/pages/newtab.html'), 'utf8');
+const tasks = require('../../code/src/main/tasks.js');
 function section(src, start, end) {
   const a = src.indexOf(start), b = src.indexOf(end, a + start.length);
   assert(a >= 0 && b > a);
@@ -37,7 +38,7 @@ test('task changes send a data-free signal to current normal New Tabs in the cor
 });
 
 test('an open New Tab refreshes tasks, preserves expansion/focus, and ignores stale results', async t => {
-  const dom = new JSDOM('<section id="tasks-sect"><h2 tabindex="-1">Tasks</h2><span id="tasks-n"></span></section><div id="tasks-nt"></div>',
+  const dom = new JSDOM(section(html, '<div id="tasks-panel">', '<script src="dexerion://assets/page-theme.js">'),
     { runScripts: 'outside-only' });
   t.after(() => dom.window.close());
   const { window: w } = dom;
@@ -84,4 +85,55 @@ test('an open New Tab refreshes tasks, preserves expansion/focus, and ignores st
   await empty;
   assert.match(w.document.querySelector('#tasks-nt').textContent, /No open tasks/);
   assert.equal(w.document.activeElement, w.document.querySelector('#tasks-sect h2'));
+});
+
+
+test('New Tab reports failed task completion and keeps the task and keyboard focus available for retry', async t => {
+  const dom = new JSDOM(section(html, '<div id="tasks-panel">', '<script src="dexerion://assets/page-theme.js">'),
+    { runScripts: 'outside-only' });
+  t.after(() => dom.window.close());
+  const { window: w } = dom;
+  const d = w.document;
+  const st = { accountId: 'primary' };
+  const A = { tasks: [tasks.makeTask({ title: 'Pack the kit', date: '2035-01-17', notes: 'Torch and batteries' })] };
+  const handlers = new Map(), events = new Map(), writes = [];
+  let writable = false;
+  runInNewContext(
+    section(main, '  function toggleTask(', '  function taskChanged(')
+    + section(main, "  ipcMain.handle('dex:tasks-list'", "  ipcMain.handle('dex:tasks-delete'"), {
+      ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+      needChrome: () => ({ st }), Aof: () => ({ st, A }), tasks,
+      tasksPublic: () => tasks.sortTasks(A.tasks),
+      taskChanged: () => events.get('dex:tasks-changed')(),
+      profile: { saveTasks: (account, list) => { writes.push([account, list[0].done]); return writable; } },
+    });
+  w.dexerion = {
+    on: (name, fn) => events.set(name, fn),
+    invoke: async (name, ...args) => handlers.get(name)({}, ...args),
+  };
+  w.eval(section(html, '(async function tasksNt(){', '/* ================= Dexerion AI'));
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  await settle();
+  const completion = d.querySelector('.tk-box');
+  const feedback = d.querySelector('#tasks-panel [role="alert"]');
+  assert.ok(completion);
+  assert.equal(feedback.textContent, '');
+  completion.focus();
+  completion.click();
+  completion.click();
+  await settle();
+  assert.deepEqual(writes, [['primary', true]], 'repeated click while pending must not make a second write');
+  assert.equal(A.tasks[0].done, false, 'a rejected write must not complete the task');
+  assert.equal(d.querySelector('.tk-box'), completion, 'a failed write must not replace the row');
+  assert.equal(d.activeElement, completion, 'the focused button stays available for retry');
+  assert.match(feedback.textContent, /Could not mark this task done/);
+
+  writable = true;
+  completion.click();
+  await settle();
+  assert.deepEqual(writes, [['primary', true], ['primary', true]]);
+  assert.equal(A.tasks[0].done, true);
+  assert.equal(feedback.textContent, '');
+  assert.match(d.querySelector('#tasks-nt').textContent, /No open tasks/);
+  assert.equal(d.activeElement, d.querySelector('#tasks-sect h2'));
 });

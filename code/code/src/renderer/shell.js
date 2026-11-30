@@ -766,7 +766,8 @@ function openGroupEditor(g) {
     b.onclick = async () => {
       const patch = namePatch(); patch.color = name;
       await window.dexerion.invoke('dex:group-set', g.id, patch);
-      closeGroupEditor();
+      // An earlier choice may finish after another editor has replaced this one.
+      if (p.isConnected) closeGroupEditor(p.contains(document.activeElement));
     };
     sw.appendChild(b);
   }
@@ -1335,6 +1336,9 @@ if (!addressSuggestions) {
 $('#tab-retry').onclick = () => window.dexerion.invoke('dex:nav', S?.active, 'reload').catch(() => {});
 $('#tab-stop-loading').onclick = () => window.dexerion.invoke('dex:nav', S?.active, 'stop').catch(() => {});
 window.addEventListener('resize', () => { if (!$('#tab-failure').hidden) reportChrome(); });
+// Crossing the compact address-row breakpoint changes native page bounds even
+// when no tab event or failure banner triggers another shell layout report.
+window.matchMedia('(max-width: 900px)').addEventListener('change', reportChrome);
 document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => {
   const mode = b.dataset.mode;
   if (b.dataset.nav === 'reload' && mode === 'stop') return window.dexerion.invoke('dex:nav', S.active, 'stop');
@@ -2308,7 +2312,14 @@ async function initializeSidebar() {
 }
 initializeSidebar().catch(error => console.warn('[dexerion]', error.message));
 
-$('#toolbar-controls').addEventListener('scroll', () => addressSuggestions?.updateAnchor(), { passive: true });
+const toolbarControls = $('#toolbar-controls');
+toolbarControls.addEventListener('focusin', ({ target }) => {
+  // Chromium can leave a partly visible focused button under the pinned Menu.
+  // Scroll only this strip; do not pan the shell or move the address row.
+  if (target.matches('button:focus-visible') && toolbarControls.scrollWidth > toolbarControls.clientWidth)
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant', container: 'nearest' });
+});
+toolbarControls.addEventListener('scroll', () => addressSuggestions?.updateAnchor(), { passive: true });
 windowOverlay?.addEventListener('geometrychange', updateWindowOverlay);
 window.dexerion.onRendererEvent('dex:window-fullscreen', on => {
   windowFullscreen = Boolean(on);

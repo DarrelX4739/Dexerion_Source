@@ -158,7 +158,7 @@ it('omnibox protects a draft only while editing the active tab', async () => {
   };
 
   try {
-    window.matchMedia = () => ({matches:false});
+    window.matchMedia = () => ({matches:false, addEventListener() {}});
     window.eval(fs.readFileSync(path.join(renderer, 'shell-appearance.js'), 'utf8'));
     window.eval(fs.readFileSync(path.join(renderer, 'shell.js'), 'utf8'));
     await flush();
