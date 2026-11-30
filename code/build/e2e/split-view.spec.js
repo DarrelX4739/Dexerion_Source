@@ -155,10 +155,20 @@ test('native split reuses two page views and keeps both painted underneath the b
     }
   }
   async function expectBounds(expectedRail) {
-    const snapshot = await panels();
+    const chromeBottom = () => run.win.locator('#toolbar').evaluate(el => Math.floor(el.getBoundingClientRect().bottom));
+    let snapshot, bottom;
+    // Rail width can arrive over native IPC before the toolbar's vertical
+    // geometry. Wait for both dimensions rather than snapshotting only the
+    // horizontal transition; still require real panes below the same toolbar.
+    await expect.poll(async () => {
+      bottom = await chromeBottom();
+      snapshot = await panels();
+      const left = snapshot.pages['/left']?.bounds, right = snapshot.pages['/right']?.bounds;
+      return { rail: left?.x, below: Boolean(left && right && left.y >= bottom && right.y >= bottom) };
+    }, { message: 'native split panes match the settled rail and toolbar' }).toEqual({ rail: expectedRail, below: true });
     const left = snapshot.pages['/left'].bounds, right = snapshot.pages['/right'].bounds;
     expect(left.x).toBe(expectedRail);
-    expect(left.y).toBeGreaterThanOrEqual(await run.win.locator('#toolbar').evaluate(el => Math.floor(el.getBoundingClientRect().bottom)));
+    expect(left.y).toBeGreaterThanOrEqual(bottom);
     expect(right.x).toBe(left.x + left.width + 6);
     expect(right.y).toBe(left.y);
     expect(right.height).toBe(left.height);
