@@ -315,7 +315,8 @@ test('Settings can read effective placements separately without changing saved p
   assert.deepEqual({...tools.read()},{timer:'inline',tasks:'inline'});
   assert.equal(tools.readEffective().timer,'inline');
   assert.equal(tools.readEffective().notes,'off');
-  assert.equal(Object.keys(tools.readEffective()).length,10);
+  assert.equal(Object.keys(tools.readEffective()).length,9);
+  assert.equal(Object.hasOwn(tools.readEffective(),'nowPlaying'),false);
   tools.apply({timer:'off',tasks:'popup'});
   assert.deepEqual({...tools.read()},{tasks:'popup'});
   assert.equal(tools.readEffective().timer,'off');

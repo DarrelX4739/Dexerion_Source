@@ -113,6 +113,7 @@ test('the default rail lays out real pinned tabs as tiles only while expanded', 
       win.setContentSize(550, 360);
     });
     await expect(tabs).toHaveCSS('overflow-y', 'auto');
+    await win.locator('#omnibox').focus();
     await setRail('compact');
     await expect(rail).toHaveClass(/rail-collapsed/);
     await expect(tabs).toHaveCSS('display', 'flex');

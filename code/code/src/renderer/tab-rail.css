@@ -23,6 +23,21 @@ body.vertical #tabstrip.rail-collapsed #rail-timer, body.vertical #tabstrip.rail
   border:0; background:none; color:inherit; text-align:start; font:inherit;
   padding:2px 0; cursor:pointer; border-radius:var(--r-xs);
 }
+.tab-media-btn {
+  display:grid; place-items:center; flex:none; inline-size:24px; block-size:24px;
+  padding:0; border:1px solid transparent; border-radius:var(--r-xs);
+  background:transparent; color:var(--fg2); cursor:pointer;
+}
+.tab-media-btn:hover { background:var(--hover); color:var(--fg); }
+.tab-media-btn:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.starred-media-tile { position:relative; display:grid; min-width:0; min-height:0; }
+.starred-media-tile .starred-shortcut { inline-size:100%; block-size:100%; }
+#rail-pins :is(.tab.pinned,.starred-media-tile) .tab-media-btn {
+  position:absolute; inset-inline-start:1px; inset-block-start:1px; z-index:2;
+  inline-size:19px; block-size:19px; background:var(--dx-rail-tile,var(--field));
+}
+#rail-pins :is(.tab.pinned,.starred-media-tile) .tab-media-btn:hover { background:var(--hover); }
+
 .tab .tab-pin-btn {
   display:grid; place-items:center; flex:none; padding:2px; border:0;
   border-radius:var(--r-xs); background:none; color:var(--fg2);

@@ -159,7 +159,7 @@ test('the local tool catalog opens from compact mode', async () => {
   }
 });
 
-test('Now Playing uses native audio for the current window only while its tool is visible', async () => {
+test('tab transport pauses real audio, ignores muted previews, and hands off to a second tab', async ({}, testInfo) => {
   const http = require('node:http');
   const rate = 16000;
   const tone = Buffer.alloc(44 + rate * 2);
@@ -169,78 +169,78 @@ test('Now Playing uses native audio for the current window only while its tool i
   tone.writeUInt16LE(2, 32); tone.writeUInt16LE(16, 34); tone.write('data', 36);
   tone.writeUInt32LE(tone.length - 44, 40);
   for (let i = 0; i < rate; i++) tone.writeInt16LE(Math.round(Math.sin(i * Math.PI * 880 / rate) * 7000), 44 + i * 2);
-  const fixture = http.createServer((req, res) => {
-    if (req.url === '/tone.wav') { res.writeHead(200, { 'Content-Type': 'audio/wav' }); res.end(tone); return; }
-    const quiet = req.url === '/quiet';
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end('<!doctype html><title>' + (quiet ? 'Muted fixture' : 'Audio fixture') +
-      '</title><audio preload="auto" loop ' + (quiet ? 'muted ' : '') + 'src="/tone.wav"></audio>');
+  const player = (req,res) => {
+    if (req.url === '/tone.wav') { res.writeHead(200, {'Content-Type':'audio/wav'}); res.end(tone); return; }
+    res.writeHead(200, {'Content-Type':'text/html'});
+    res.end('<!doctype html><title>Media</title><audio preload="auto" loop ' +
+      (req.url === '/muted' ? 'muted ' : '') + 'src="/tone.wav"></audio>');
+  };
+  const inner = http.createServer(player);
+  await new Promise(resolve => inner.listen(0,'127.0.0.1',resolve));
+  const innerUrl = 'http://127.0.0.1:' + inner.address().port + '/embedded';
+  const outer = http.createServer((req,res)=>{
+    if (req.url === '/second') {
+      res.writeHead(200,{'Content-Type':'text/html'});
+      res.end('<!doctype html><title>Embedded audio</title><iframe src="' + innerUrl + '"></iframe>');
+      return;
+    }
+    player(req,res);
   });
-  await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
-  const origin = 'http://127.0.0.1:' + fixture.address().port;
+  await new Promise(resolve => outer.listen(0,'127.0.0.1',resolve));
+  const base = 'http://127.0.0.1:' + outer.address().port;
   let run;
   try {
-    run = await launchDexerion({ attempts: 1 });
-    const { app, win } = run;
-    const settings = sidebarSettings(run);
-    const invoke = (ch, ...args) => win.evaluate(([name, values]) => window.dexerion.invoke(name, ...values), [ch, args]);
-    const nativeAudio = (path, command) => app.evaluate(({ webContents }, [url, command]) => {
-      const wc = webContents.getAllWebContents().find(item => item.getURL() === url);
-      if (!wc) return null;
-      if (command === 'play') return wc.executeJavaScript('document.querySelector("audio").play().then(() => true)', true);
-      if (command === 'pause') return wc.executeJavaScript('document.querySelector("audio").pause()');
-      return { audible: wc.isCurrentlyAudible(), muted: wc.isAudioMuted(), listeners: wc.listenerCount('audio-state-changed') };
-    }, [origin + path, command]);
-    await settings.open();
-    expect(await settings.get('Now Playing placement')).toBe('off');
-    await settings.set('Sidebar mode', 'expanded');
-    await settings.set('Now Playing placement', 'popup');
-    await settings.close();
-    const icon = win.getByRole('button', { name: 'Open Now Playing', exact: true });
-    const dialog = win.getByRole('dialog', { name: 'Now Playing' });
-    await expect(icon).toBeVisible();
+    run = await launchDexerion({ attempts:1 });
+    const {app,win} = run;
+    await win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
+    const invoke = (name,...args) => win.evaluate(([name,args])=>window.dexerion.invoke(name,...args),[name,args]);
+    const media = (route, command) => app.evaluate(({webContents},[url,innerUrl,command])=>{
+      const wc=webContents.getAllWebContents().find(item=>item.getURL()===url);
+      const frame=innerUrl ? wc?.mainFrame.frames.find(frame=>frame.url===innerUrl) : wc?.mainFrame;
+      if (!frame) return null;
+      const source=command==='play' ? 'document.querySelector("audio")?.play().then(()=>true)' :
+        '(()=>{const a=document.querySelector("audio");return a&&{paused:a.paused,muted:a.muted,time:a.currentTime};})()';
+      return frame.executeJavaScript(source, command==='play').catch(()=>null);
+    },[base+route,route==='/second' ? innerUrl : '',command]);
+    const tab = id => win.locator('.tab[data-tab-id="' + id + '"]');
+    const button = id => tab(id).locator('.tab-media-btn');
+    const a = await invoke('dex:new-tab',base+'/first',false);
+    await expect.poll(()=>media('/first')).toMatchObject({paused:true,muted:false});
+    expect(await media('/first','play')).toBe(true);
+    await expect(button(a)).toHaveAccessibleName('Pause audio in Media');
+    await button(a).press('Enter');
+    await expect.poll(()=>media('/first')).toMatchObject({paused:true,muted:false});
+    await expect(button(a)).toHaveAccessibleName('Resume audio in Media');
+    const still = await media('/first');
+    expect((await media('/first')).time).toBe(still.time);
+    await button(a).click();
+    await expect.poll(()=>media('/first')).toMatchObject({paused:false,muted:false});
+    const silent = await invoke('dex:new-tab',base+'/muted',false);
+    await expect.poll(()=>media('/muted')).toMatchObject({paused:true,muted:true});
+    expect(await media('/muted','play')).toBe(true);
+    await expect.poll(()=>media('/muted')).toMatchObject({paused:false,muted:true});
+    await expect(button(silent)).toHaveCount(0);
+    await expect.poll(()=>media('/first')).toMatchObject({paused:false,muted:false});
 
-    const audio = await invoke('dex:new-tab', origin + '/play', false);
-    await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 0 });
-    expect(await nativeAudio('/play', 'play')).toBe(true);
-    await expect.poll(() => nativeAudio('/play')).toMatchObject({ audible: true, listeners: 0 });
-    await invoke('dex:new-tab', origin + '/quiet', false);
-    await expect.poll(() => nativeAudio('/quiet')).not.toBeNull();
-    expect(await nativeAudio('/quiet', 'play')).toBe(true);
-    await invoke('dex:new-tab', 'about:blank', false);
-
-    await icon.click();
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Audio fixture');
-    await expect(dialog).not.toContainText('Muted fixture');
-    await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 1 });
-    await dialog.getByRole('button', { name: 'Mute Audio fixture' }).click();
-    await expect.poll(() => nativeAudio('/play')).toMatchObject({ muted: true });
-    await expect(dialog).toContainText('Muted');
-    await dialog.getByRole('button', { name: 'Unmute Audio fixture' }).click();
-    await expect.poll(() => nativeAudio('/play')).toMatchObject({ audible: true, muted: false });
-    await dialog.getByRole('button', { name: 'Switch to Audio fixture' }).click();
-    await expect.poll(async () => (await invoke('dex:get-state')).active).toBe(audio);
-    await expect(dialog).toBeHidden();
-    await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 0 });
-
-    await settings.open();
-    await settings.set('Now Playing placement', 'inline');
-    await settings.close();
-    const panel = win.locator('#sidebar-tool-inline').getByRole('region', { name: 'Now Playing' });
-    await expect(panel).toContainText('Audio fixture');
-    await nativeAudio('/play', 'pause');
-    await expect(panel.getByRole('status')).toHaveText('No tabs are playing audio in this window.');
-    await settings.open();
-    await settings.set('Now Playing placement', 'off');
-    await settings.close();
-    await expect(panel).toBeHidden();
-    await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 0 });
+    const b = await invoke('dex:new-tab',base+'/second',false);
+    await expect.poll(()=>media('/second')).toMatchObject({paused:true,muted:false});
+    expect(await media('/second','play')).toBe(true);
+    await expect(button(b)).toHaveAccessibleName('Pause audio in Embedded audio');
+    await expect.poll(()=>media('/first')).toMatchObject({paused:true,muted:false});
+    expect((await invoke('dex:get-state')).active).toBe(b);
+    await tab(b).screenshot({path:testInfo.outputPath('appearance-tab-playback.png'),animations:'disabled'});
+    await button(b).press('Enter');
+    await expect.poll(()=>media('/second')).toMatchObject({paused:true,muted:false});
+    expect((await media('/first')).paused).toBe(true);
+    expect((await invoke('dex:get-state')).active).toBe(b);
+    await expect(win.getByRole('button',{name:'Open Now Playing'})).toHaveCount(0);
   } finally {
-    try { if (run) await run.app.close(); }
+    try { if(run) await run.app.close(); }
     finally {
-      if (run) fs.rmSync(run.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-      await new Promise(resolve => fixture.close(resolve));
+      if(run) fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+      for(const server of [inner,outer]) {
+        server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
+      }
     }
   }
 });

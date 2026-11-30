@@ -97,14 +97,3 @@ body.vertical #tabstrip.rail-collapsed #sidebar-tool-inline .sidebar-tool-panel 
 .rt-btns button { display:grid; place-items:center; min-width:0; }
 #rail-timer .transport-pause, #rail-timer [data-running="true"] .transport-play { display:none; }
 #rail-timer [data-running="true"] .transport-pause { display:block; }
-
-.sidebar-media-status { color:var(--fg2); }
-.sidebar-media-list { display:grid; gap:5px; list-style:none; margin:0; padding:0; }
-.sidebar-media-list:empty { display:none; }
-.sidebar-media-list li {
-  display:grid; gap:4px; min-width:0; padding:6px;
-  border:1px solid var(--hair); border-radius:var(--r-xs); background:var(--bg);
-}
-.sidebar-media-list strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.sidebar-media-list span { color:var(--fg2); font-size:10px; }
-.sidebar-media-list button:disabled { opacity:.5; cursor:default; }

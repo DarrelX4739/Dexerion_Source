@@ -34,6 +34,7 @@ async function checkBackgroundPaint({ minimize = false } = {}) {
     // forcing software mode as the general Playwright launcher does.
     run = await launchDexerion({ attempts: 1, gpu: 'adaptive' });
     const { app, win } = run;
+    await win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     const invoke = (channel, ...args) => win.evaluate(([name, data]) => window.dexerion.invoke(name, ...data), [channel, args]);
     const active = async () => (await invoke('dex:get-state')).active;
     const select = async id => {

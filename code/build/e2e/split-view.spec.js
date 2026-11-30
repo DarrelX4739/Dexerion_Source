@@ -162,6 +162,7 @@ test('native split reuses two page views and keeps both painted underneath the b
   try {
     run = await launchDexerion({ attempts: 1, profile, gpu: 'adaptive' });
     await fitWindow();
+    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     await expect.poll(async () => (await panels()).pages['/left']).toMatchObject({ attached: true, visible: true, loading: false });
     const left = await pageTab('/left'), right = await pageTab('/right'), cold = await pageTab('/cold');
     await menuSplit(cold.id, false);
@@ -180,7 +181,11 @@ test('native split reuses two page views and keeps both painted underneath the b
       '/right': { id: original.pages['/right'].id, attached: true, visible: true },
     });
     expect((await panels()).nativePageIds).toEqual(original.nativePageIds);
+    await run.win.locator('#omnibox').focus();
+    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'compact'}));
+    await expect(run.win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
     const rail = await run.win.locator('#tabstrip').evaluate(el => Math.round(el.getBoundingClientRect().width));
+    await expect.poll(async () => (await panels()).pages['/left'].bounds.x).toBe(rail);
     await expectBounds(rail);
     await expectPaint('/left', [195, 75, 66]);
     await expectPaint('/right', [54, 178, 84]);
