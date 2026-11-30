@@ -20,7 +20,7 @@ test('a saved mode switch keeps the narrow New Tab quote and Settings controls i
       await expect.poll(() => page(url, 'document.readyState')).toBe('complete');
       await run.app.evaluate(async ({ webContents }, url) => {
         const wc = webContents.getAllWebContents().find(item => item.getURL() === url);
-        wc.debugger.attach('1.3');
+        if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
         await wc.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name:'prefers-reduced-motion', value:'reduce' }] });
         await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
           width: 480, height: 720, deviceScaleFactor: 1, mobile: false,
@@ -53,9 +53,11 @@ test('a saved mode switch keeps the narrow New Tab quote and Settings controls i
       return { controls, quote:launch.quote, author:launch.author };
     }
     await expect.poll(() => page(settings, 'document.querySelector("[data-theme-opt=light]")?.disabled')).toBe(false);
+    const documentStarts = await Promise.all([settings, newtab].map(url => page(url, 'performance.timeOrigin')));
     const dark = await check('dark');
     expect(await check('light')).toEqual(dark);
     expect(await check('dark')).toEqual(dark);
+    expect(await Promise.all([settings, newtab].map(url => page(url, 'performance.timeOrigin')))).toEqual(documentStarts);
   } finally {
     const profile = run?.profile;
     try { if (run) await run.app.close(); }

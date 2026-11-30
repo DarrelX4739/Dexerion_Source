@@ -14,6 +14,8 @@ const AUDIO = 'Set the Focus Timer sound to rain at 25 percent.';
 const REPORT = 'Please write a report about the alpha release checklist.';
 const REPORT_TITLE = 'Alpha release checklist';
 const HISTORY = 'Could you find the alpha-audit page I visited earlier?';
+const OPEN_SETTINGS = 'Could you bring up the browser preferences?';
+const CHECK_THEME = 'Is Dexerion using a light or dark appearance right now?';
 const APPEARANCE = 'Could you give Dexerion a light appearance?';
 
 function tomorrow() {
@@ -184,13 +186,15 @@ test('a structured make_report call still opens a report artifact', async () => 
   });
 });
 
-test('history results stay in Dexerion and appearance needs one exact approval', async () => {
+test('history results stay in Dexerion and settings use exact one-time approvals', async () => {
   await withSidebar(body => {
     const latest = currentUserText(body);
     if (latest.includes(HISTORY)) return toolReply('read_history', { query: 'alpha-audit' });
+    if (latest.includes(OPEN_SETTINGS)) return toolReply('manage_browser_settings', { action: 'open' });
+    if (latest.includes(CHECK_THEME)) return toolReply('manage_browser_settings', { action: 'get_theme' });
     if (latest.includes(APPEARANCE)) return toolReply('manage_browser_settings', { action: 'set_theme', theme: 'light' });
     return 'Standing by.';
-  }, async ({ win, rpc, offer, idle, card, thread, mock }) => {
+  }, async ({ app, win, rpc, offer, idle, card, thread, mock }) => {
     const url = mock.url.replace(/\/v1$/, '') + '/article/alpha-audit?key=local-history-query-proof#local-history-fragment-proof';
     const tab = await rpc('dex:new-tab', url, false);
     expect(tab).toBeTruthy();
@@ -216,13 +220,47 @@ test('history results stay in Dexerion and appearance needs one exact approval',
     await rpc('dex:settings-save', { theme: 'dark' });
     await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark');
     const initial = await rpc('dex:settings');
+
+    await offer(OPEN_SETTINGS, 'manage_browser_settings');
+    await expect(card).toContainText(/open dexerion settings/i);
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText('Opened browser Settings.');
+    const settingsUrl = 'dexerion://settings';
+    await expect.poll(async () => {
+      const state = await rpc('dex:get-state');
+      return state.tabs.find(item => item.id === state.active)?.url;
+    }).toBe(settingsUrl);
+    const settingsTheme = () => app.evaluate(({ webContents }, url) => {
+      const page = webContents.getAllWebContents().find(wc => wc.getURL() === url);
+      return page?.executeJavaScript('document.documentElement.dataset.theme') ?? null;
+    }, settingsUrl);
+    await expect.poll(settingsTheme).toBe('dark');
+
+    await offer(CHECK_THEME, 'manage_browser_settings');
+    await expect(card).toContainText(/check the browser.s appearance/i);
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText('Dexerion is in Dark mode.');
+    expect(await rpc('dex:settings')).toEqual(initial);
+
+    await offer(APPEARANCE, 'manage_browser_settings');
+    await expect(card).toContainText(/switch dexerion to light mode/i);
+    await win.click('#ai-ask-no');
+    await idle();
+    await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect.poll(settingsTheme).toBe('dark');
+    expect(await rpc('dex:settings')).toEqual(initial);
+
     await offer(APPEARANCE, 'manage_browser_settings');
     await expect(card).toContainText(/switch dexerion to light mode/i);
     expect((await rpc('dex:settings')).theme).toBe('dark');
     await win.click('#ai-ask-yes');
     await idle();
     await expect(win.locator('html')).toHaveAttribute('data-theme', 'light');
-    expect(await rpc('dex:settings')).toMatchObject({ ...initial, theme: 'light' });
+    await expect.poll(settingsTheme).toBe('light');
+    expect(await rpc('dex:settings')).toEqual({ ...initial, theme: 'light' });
+    expect(JSON.stringify(mock.requests)).not.toMatch(/Dexerion is in Dark mode/);
     expect(JSON.stringify(mock.requests)).not.toMatch(/Browsing history matches|Example Domain|local-history-(query|fragment)-proof/);
   });
 });

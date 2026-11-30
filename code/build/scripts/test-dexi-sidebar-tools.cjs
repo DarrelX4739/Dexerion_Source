@@ -103,7 +103,8 @@ function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, all
   const sender = { isDestroyed: () => false, send() {} };
   const shell = { sender, senderFrame: { url: 'file:///shell.html' } };
   const st = { id: 1, accountId: 'ada', tabs: new Map() };
-  const events = { reads: 0, asks: 0, provider: [], logs: [] };
+  const events = { reads: 0, asks: 0, provider: [], logs: [], opened: [], settingsWrites: 0 };
+  const settings = { theme: 'dark', otherPreference: true };
   const box = {
     require: require('node:module').createRequire(path.join(__dirname, '../../code/src/main/browser.js')),
     ipcMain: { handle(channel, fn) { assert.equal(channel, 'dex:ai-send'); box.send = fn; } },
@@ -133,6 +134,9 @@ function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, all
       return [{ title: 'private task', done: false }];
     },
     difficultyOf: () => 'medium', memRevs: new Map(), setImmediate() { throw Error('Local action must not enter memory learning'); },
+    S: { settings },
+    saveBrowserSettings: patch => { events.settingsWrites++; return Object.assign(settings, patch); },
+    newTab: (window, url, background) => { events.opened.push({ window, url, background }); },
     sidebarTools: tools,
     consentTabs: { COMPARE: /never match/ },
     siteIntent: { detectSiteIntent: () => null }, reportIntent: { detectReportIntent: () => null },
@@ -145,7 +149,7 @@ function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, all
   const send = (overrides = {}, event = shell) => box.send(event, {
     reqId: 'r1', chatId: 'chat1', messages: [message], freshMessageId: message.id, ...overrides,
   });
-  return { events, send, st, box, shell, message };
+  return { events, send, st, box, shell, message, settings };
 }
 
 test('main regular-send path advertises tools only for a fresh authenticated input and never replays a receipt', async () => {
@@ -189,4 +193,32 @@ test('main regular-send cancels a stale or refused action immediately before dis
     assert.equal(h.events.asks, 1);
     assert.equal(h.events.reads, 0);
   }
+});
+
+
+test('Settings tools open or read without writes, and only change the theme after approval', async () => {
+  const baseline = { theme: 'dark', otherPreference: true };
+  const build = (input, allow = true) => sidebarHarness({ tool: 'manage_browser_settings', input, allow });
+  const open = build({ action: 'open' });
+  assert.match((await open.send()).text, /Opened browser Settings/);
+  assert.deepEqual(open.events.opened, [{ window: 1, url: 'dexerion://settings', background: false }]);
+  assert.equal(open.events.settingsWrites, 0);
+
+  const get = build({ action: 'get_theme' });
+  assert.match((await get.send()).text, /Dark mode/);
+  assert.deepEqual(get.settings, baseline);
+  assert.equal(get.events.settingsWrites, 0);
+  assert.equal(get.events.provider.length, 1);
+  assert.doesNotMatch(JSON.stringify(get.events.provider), /Dexerion is in/);
+
+  const set = { action: 'set_theme', theme: 'light' };
+  const refused = build(set, false);
+  assert.match((await refused.send()).text, /not run/);
+  assert.deepEqual(refused.settings, baseline);
+  assert.equal(refused.events.settingsWrites, 0);
+
+  const accepted = build(set);
+  assert.match((await accepted.send()).text, /Light mode/);
+  assert.deepEqual(accepted.settings, { ...baseline, theme: 'light' });
+  assert.equal(accepted.events.settingsWrites, 1);
 });
