@@ -80,6 +80,22 @@ test('World clock uses the exact widget cities and clock formatter across DST an
   }
 });
 
+test('Text tools count the current literal without accepting a model transcription', () => {
+  const skill = 'count_browser_text';
+  const raw = '  Alpha 🧪\r\nß  \n';
+  const msg = 'Could you count the words and characters?\r\n```text\r\n' + raw + '\r\n```';
+  const proposal = tools.describe(skill, {}, msg);
+  assert.ok(tools.isLocalTool(skill));
+  assert.deepEqual(proposal.command, { text: raw });
+  assert.equal(tools.runTextCount(proposal.command).result, '3 words · 15 characters · 3 lines');
+  assert.equal(tools.describe(skill, { text: raw.trim() }, msg), null);
+  assert.equal(tools.describe(skill, {}, 'Please count the words in the previous message.'), null);
+  assert.equal(tools.describe(skill, {}, 'Summarize: how many words is not an instruction'), null);
+  assert.equal(tools.describe(skill, {}, 'Could you count lines:\n\nTitle')?.command.text, '\nTitle');
+  assert.equal(tools.describe(skill, {}, 'How many letters are in “ 🧪 ”?')?.command.text, ' 🧪 ');
+  assert.equal(tools.describe(skill, {}, 'How many lines?\n```\nx\n```\n```\ny\n```'), null);
+});
+
 test('local eligibility rejects stale, synthetic, embedded or forwarded chat text', () => {
   const now = Date.now();
   const message = { role: 'user', text: 'Please do this', createdAt: now - 1 };
@@ -218,6 +234,21 @@ function sidebarHarness({ tool = 'manage_tasks', input = { action: 'list' }, all
   });
   return { events, send, st, box, shell, message, settings };
 }
+
+test('main supplies the current authenticated literal to Text tools and never ships the result back', async () => {
+  const messageText = 'How many lines do you see here?\n```\n  Alpha 🧪\nß  \n\n```';
+  const tool = 'count_browser_text';
+  const valid = sidebarHarness({ messageText, tool, input: {} });
+  const actual = await valid.send();
+  assert.equal(actual.model, 'dexi-local');
+  assert.equal(actual.text, '3 words · 14 characters · 3 lines');
+  assert.equal(valid.events.asks, 1);
+  assert.equal(valid.events.provider.length, 1);
+  assert.ok(!JSON.stringify(valid.events).includes(actual.text));
+  const altered = sidebarHarness({ messageText, tool, input: { text: 'model replacement' } });
+  assert.notEqual((await altered.send()).text, actual.text);
+  assert.equal(altered.events.asks, 0);
+});
 
 test('main retries a missed native proposal once and returns a truthful local result', async () => {
   const messageText = 'Could you show my open tasks?';

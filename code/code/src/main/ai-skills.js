@@ -63,6 +63,11 @@ const SKILLS = [
     params: { zone: { type: 'string', enum: require('./dexi-sidebar-tools').worldClockZones, required: true } },
   },
   {
+    id: 'count_browser_text', name: 'Count text with Dexerion', tier: 1, availability: 'ready', executor: 'text_count',
+    description: 'Count words, characters, and lines via the built-in Text tools for exact text provided in this message. No tool arguments. The app reads the supplied quote, fenced text, or text after the request’s colon. If there is no clear literal, ask for the text; do not guess or substitute a page or attachment.',
+    params: {},
+  },
+  {
     id: 'search_web', name: 'Web search', tier: 1, availability: 'ready', executor: 'search',
     description: 'Search the live web, read the sources, and answer with citations.',
     params: {

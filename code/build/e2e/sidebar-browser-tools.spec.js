@@ -283,6 +283,31 @@ test('ordinary sidebar chat checks the local World clock and allows cancel', asy
   });
 });
 
+test('Dexi Text tools count the exact literal and do not accept model-supplied text', async () => {
+  const query = 'How many words and lines are in this text?';
+  const sample = '\n```text\n  Alpha 🧪\nß  \n\n```';
+  const exact = query + sample;
+  const altered = 'Please count the characters in this text.' + sample;
+  const receipt = '3 words · 14 characters · 3 lines';
+  await withSidebar(body => {
+    const latest = currentUserText(body);
+    if (latest.includes(query)) return toolReply('count_browser_text', {});
+    if (latest.includes(altered)) return toolReply('count_browser_text', { text:'model replacement' });
+    return 'Standing by.';
+  }, async ({ win, send, offer, idle, card, thread, mock }) => {
+    await send(altered);
+    await idle();
+    await expect(card).toBeHidden();
+    await expect(thread).not.toContainText(receipt);
+    await offer(exact, 'count_browser_text');
+    await expect(card).toContainText('Count your text?');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText(receipt);
+    expect(JSON.stringify(mock.requests)).not.toContain(receipt);
+  });
+});
+
 test('Dexi opens built-in browser pages after exact approval, without reading their contents', async ({}, testInfo) => {
   const query = 'Could you bring up my reading list?';
   await withSidebar(body => currentUserText(body).includes(query)

@@ -3,7 +3,7 @@
 const { validateTaskSkill } = require('./dexi-native-intents');
 const { validatePomodoroSkill, describePomodoroSkill } = require('./dexi-pomodoro-skill');
 
-const { calculate, convert, numberText, worldClockCities, worldClockFormatter } = require('../renderer/sidebar-tools');
+const { calculate, convert, numberText, textCounts, worldClockCities, worldClockFormatter } = require('../renderer/sidebar-tools');
 const worldClockZones = Object.freeze(Object.keys(worldClockCities));
 const UTILITY_TOOLS = new Set(['use_browser_calculator', 'convert_browser_units', 'read_world_clock']);
 const browserPages = Object.freeze({
@@ -17,7 +17,7 @@ const browserPages = Object.freeze({
   privacy: 'Privacy',
 });
 const browserPageIds = Object.freeze(Object.keys(browserPages));
-const LOCAL_TOOLS = new Set(['manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings', 'open_browser_page', ...UTILITY_TOOLS]);
+const LOCAL_TOOLS = new Set(['count_browser_text', 'manage_tasks', 'control_pomodoro', 'read_history', 'manage_browser_settings', 'open_browser_page', ...UTILITY_TOOLS]);
 const arithmetic = { add: ['+', '+'], subtract: ['-', '−'], multiply: ['*', '×'], divide: ['/', '÷'] };
 const MAX_REQUEST_AGE = 120_000;
 const isLocalTool = name => LOCAL_TOOLS.has(name);
@@ -39,7 +39,30 @@ function calendarDay(input) {
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === input ? input : null;
 }
 
-function describe(name, args) {
+// Read from the trusted current message, not from a model's transcription.
+function literalForTextCount(message) {
+  if (typeof message !== 'string' || message.length > 21000) return null;
+  const fence = /^(.*?)\r?\n```(?:text|plaintext)?[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$/iu.exec(message);
+  const quote = /^(.*?)(?:“([^”]*)”|"([^"\r\n]*)")[.!?]?[ \t]*$/u.exec(message);
+  const split = /^([^:\r\n]{1,280}):(?:\r?\n| )([\s\S]+)$/u.exec(message);
+  if (!fence && quote && /["“”]/u.test(quote[1])) return null;
+  const literal = fence || quote || split;
+  if (!literal || !/\b(?:count(?:ing)?|how many|number of)\b/i.test(literal[1]) ||
+      !/\b(?:words?|characters?|lines?|text|letters?)\b/i.test(literal[1])) return null;
+  const body = literal[2] ?? literal[3];
+  if (!body || body.length > 20000 || (!fence && /```/.test(body)) ||
+      (fence && /(?:^|[\r\n])```/u.test(body))) return null;
+  return body;
+}
+
+function describe(name, args, currentText) {
+  if (name === 'count_browser_text') {
+    if (!exactKeys(args, [])) return null;
+    const text = literalForTextCount(currentText);
+    if (text === null) return null;
+    return { command: { text }, title: 'Count your text?',
+      detail: 'Count words, characters, and lines in the text you supplied. Text tools uses exactly what’s in this message.' };
+  }
   if (UTILITY_TOOLS.has(name)) {
     const command = utilityArguments(name, args);
     if (!command) return null;
@@ -152,6 +175,13 @@ function runUtility(name, args, now = new Date()) {
     : { ok: false, error: 'The conversion is outside the supported numeric range.' };
 }
 
+function runTextCount(command) {
+  const { words, characters, lines } = textCounts(command.text);
+  const count = (n, label) => n + ' ' + label + (n === 1 ? '' : 's');
+  return { ok: true, result: [count(words, 'word'), count(characters, 'character'), count(lines, 'line')].join(' · '),
+    summary: 'Used Dexerion Text tools' };
+}
+
 function historyMatches(history, { query, after, before }) {
   function localMidnight(day) {
     if (!day) return null;
@@ -192,4 +222,4 @@ function historyMatches(history, { query, after, before }) {
   return hits;
 }
 
-module.exports = { freshMessage, isLocalTool, describe, historyMatches, runUtility, browserPageFor, browserPageIds, worldClockZones };
+module.exports = { freshMessage, isLocalTool, describe, historyMatches, runUtility, runTextCount, browserPageFor, browserPageIds, worldClockZones };

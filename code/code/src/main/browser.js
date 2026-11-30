@@ -8759,6 +8759,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       case 'convert_browser_units':
       case 'read_world_clock':
         return sidebarTools.runUtility(name, command);
+      case 'count_browser_text':
+        return sidebarTools.runTextCount(command);
       case 'open_browser_page': {
         const page = sidebarTools.browserPageFor(command.page);
         if (!page || !newTab(st.id, page.url, false)) return { ok: false, error: 'Could not open that browser page.' };
@@ -9145,7 +9147,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           if (!sidebarTools.isLocalTool(entry.skill)) return entry.skill === 'read_tabs' ? askTabRead(entry) : askSkill(st, entry);
           const deny = { allow: false, scope: 'deny' };
           if (!allowLocalProposal || entry.via !== 'tool' || !sidebarToolLive()) return deny;
-          const detail = sidebarTools.describe(entry.skill, entry.args);
+          const detail = sidebarTools.describe(entry.skill, entry.args, receipt.message.text);
           if (!detail) return deny;
           allowLocalProposal = false;
           const decision = await askSkill(st, { skill: entry.skill, args: {}, why: '', tier: 2 }, {
