@@ -2342,6 +2342,7 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 
 /* Task-bar icon buttons (quiet, Dia-like header) */
 .ai-taskbar-new { display:inline-flex; align-items:center; justify-content:center; padding:5px 8px; }
+#ai-site-return-code[hidden] { display:none; }
 .ai-taskbar-new svg { width:14px; height:14px; display:block; }
 
 /* Composer: attach + model picker on the left, hint + send on the right. */

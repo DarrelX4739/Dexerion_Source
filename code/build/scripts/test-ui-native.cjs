@@ -754,6 +754,20 @@ async function targeted(){
  }else await key(rec,'Escape');
  await click(rec,'#ai-btn');
  await waitFor(()=>js(rec,'!document.querySelector("#ai-sidebar").hidden'),'AI fixture toggle');
+ if(!isBaseline){
+  const returnControl = '#ai-site-return-code';
+  await until(rec,returnControl+'[hidden]');
+  const inspectReturn = `(() => {
+    const button = document.querySelector('#ai-site-return-code');
+    return { hidden: button.hidden, displayed: button.getClientRects().length > 0 };
+  })()`;
+  assert.deepEqual(await js(rec,inspectReturn),{hidden:true,displayed:false});
+  rec.wc.send('dex:site-editor-presentation',{chatVisible:true,coversChat:false});
+  await waitFor(async()=> (await js(rec,inspectReturn)).displayed,'compact editor return affordance should appear');
+  rec.wc.send('dex:site-editor-presentation',{chatVisible:false,coversChat:false});
+  await waitFor(async()=> !(await js(rec,inspectReturn)).displayed,'widening should remove the return affordance from layout');
+  note('Back to Code is rendered only during the compact chat stage and cannot remain visible on wider windows.');
+ }
  await js(rec,`(() => {const f=document.getElementById('qa-page-canvas'),p=document.querySelector('#ai-sidebar');f.style.width='calc(100% - var(--rail-w,48px) - '+p.offsetWidth+'px)';return true})()`);
  await wait(250);
  await capture(rec,'assistant-no-key');
