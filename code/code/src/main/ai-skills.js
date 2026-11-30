@@ -207,6 +207,14 @@ const SKILLS = [
 
   // ----- Tier 2: mutations, acting, spending --------------------------------
   {
+    id: 'manage_quick_notes', name: 'Use Dexerion Quick Notes', tier: 2, availability: 'ready', executor: 'notes',
+    description: 'Read the saved Quick Notes scratchpad in the current Dexerion account, or append the requested note text without changing anything already saved. Use this for the browser Quick Notes, not Tasks, assistant memory, or reports. Each call needs in-sidebar approval; results stay on this device. Never replace or clear the note.',
+    params: {
+      action: { type: 'string', enum: require('./quick-notes-ipc').NOTE_ACTIONS, required: true },
+      text: { type: 'string', max: require('./quick-notes-ipc').APPEND_LIMIT },
+    },
+  },
+  {
     id: 'manage_stopwatch', name: 'Use Dexerion Stopwatch', tier: 2, availability: 'ready', executor: 'stopwatch',
     description: 'Check, start or resume, pause, or reset the built-in Stopwatch for elapsed time in the current window. Use pause to stop counting without clearing the time; use reset only when explicitly asked to clear it. This is not the Pomodoro Focus Timer. Requires one in-sidebar approval.',
     params: {

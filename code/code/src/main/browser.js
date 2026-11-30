@@ -8788,6 +8788,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return !st.preview && e.sender === st.win.webContents && e.senderFrame === e.sender.mainFrame &&
       e.senderFrame?.url.split(/[?#]/, 1)[0] === nativeShellUrl;
   }
+  const quickNotes = require('./quick-notes-ipc').registerQuickNotes({
+    ipcMain, profile, needChrome, isShell: isTabReadShell, getAccountMeta, windows,
+  });
   const naturalNative = require('./dexi-natural-request');
   const sidebarTools = require('./dexi-sidebar-tools');
   const freshSidebarSends = new WeakMap();
@@ -9208,6 +9211,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           if (approved.skill === 'manage_stopwatch') {
             return require('./dexi-stopwatch-tool').run(e, st, approved.command, { isShell: isTabReadShell, live: sidebarToolLive });
           }
+          if (approved.skill === 'manage_quick_notes') return quickNotes.run(e, st, approved.command, sidebarToolLive);
           return runLocalSidebarTool(st, A, entry.skill, approved.command);
         },
         // A raw tool call can carry a complete artifact payload; validate it

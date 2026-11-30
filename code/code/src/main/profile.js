@@ -6,6 +6,7 @@ const path = require('path');
 const adaptivePower = require('./adaptive-power');
 const { DEFAULT_THEME, DEFAULT_ACCENT, appearancePatch } = require('./appearance');
 const { normalizeSize } = require('./text-size');
+const { NOTES_FILE, NOTE_LIMIT, validSavedNote } = require('./quick-notes');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -342,6 +343,32 @@ class ProfileStore {
       writeJsonAtomic(path.join(dir, 'reader-appearance.json'), prefs);
       return true;
     } catch { return false; }
+  }
+
+  loadAccountQuickNote(id) {
+    const file = path.join(this.accountDir(id), NOTES_FILE);
+    if (isMissingFile(file)) return null;
+    const stat = fs.lstatSync(file);
+    // A broken or denied store must not be mistaken for an empty note.
+    // JSON escaping can represent a UTF-16 code unit as six ASCII bytes.
+    if (!stat.isFile() || stat.size > NOTE_LIMIT * 6 + 1024) throw new Error('Could not read stored Quick Notes.');
+    const note = readJson(file);
+    if (!validSavedNote(note)) throw new Error('Could not read stored Quick Notes.');
+    return note;
+  }
+
+  saveAccountQuickNote(id, note) {
+    if (!validSavedNote(note)) return false;
+    const dir = this.accountDir(id);
+    const file = path.join(dir, NOTES_FILE);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(file, note);
+      return true;
+    } catch {
+      try { fs.rmSync(file + '.tmp', { force: true }); } catch {}
+      return false;
+    }
   }
 
   loadAccountDownloadRule(id) {

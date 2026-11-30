@@ -31,6 +31,8 @@ const CHECK_THEME = 'Is Dexerion using a light or dark appearance right now?';
 const APPEARANCE = 'Could you give Dexerion a light appearance?';
 const STOPWATCH_PAUSE = 'Pause the stopwatch timer in this window.';
 const STOPWATCH_RESUME = 'Keep timing with the stopwatch from where I left off.';
+const APPEND_QUICK_NOTE = 'Could you add “Pick up batteries” to my Quick Notes?';
+const READ_QUICK_NOTE = 'What is saved in my Quick Notes scratchpad?';
 
 function tomorrow() {
   const date = new Date();
@@ -461,6 +463,65 @@ test('the native Stopwatch tool and the sidebar widget control the same clock', 
     await panel.getByRole('button', { name: 'Reset', exact: true }).click();
     await expect(display).toHaveText('00:00:00');
     expect(await rpc('dex:pomo-state')).toEqual(focusBefore);
+  });
+});
+
+test('Quick Notes appends and reads the actual scratchpad without overwriting a draft or sharing stored notes', async () => {
+  const original = 'alpha older-note fixture marker';
+  const draft = 'unsaved widget draft fixture marker';
+  const addition = 'Pick up batteries';
+  await withSidebar(body => {
+    const latest = currentUserText(body);
+    if (latest.includes(APPEND_QUICK_NOTE)) return toolReply('manage_quick_notes', { action: 'append', text: addition });
+    if (latest.includes(READ_QUICK_NOTE)) return toolReply('manage_quick_notes', { action: 'read' });
+    return 'Standing by.';
+  }, async ({ win, rpc, offer, send, idle, card, thread, mock }) => {
+    await win.evaluate(text => localStorage.setItem('dexerion.sidebarTools.notes.v1', text), original);
+    await expect.poll(() => win.evaluate(() => window.DexSidebarToolSettings?.apply({ notes: 'popup' }))).toBe(true);
+    const icon = win.getByRole('button', { name: 'Open Quick notes', exact: true });
+    const panel = win.getByRole('dialog', { name: 'Quick notes', exact: true });
+    const editor = panel.getByLabel('Local notes', { exact: true });
+    const open = async () => { await icon.click(); await expect(panel).toBeVisible(); };
+    const close = async () => {
+      await panel.getByRole('button', { name: 'Close sidebar tool' }).click();
+      await expect(panel).toBeHidden();
+    };
+    await open();
+    await expect(editor).toHaveValue(original);
+    await editor.fill(draft);
+    await close();
+
+    await offer(APPEND_QUICK_NOTE, 'manage_quick_notes');
+    await expect(card).toContainText(addition);
+    await expect(card).not.toContainText(original);
+    await win.click('#ai-ask-no');
+    await idle();
+    expect((await rpc('dex:quick-notes', { action: 'read' })).note.text).toBe(original);
+
+    await offer(APPEND_QUICK_NOTE, 'manage_quick_notes');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread).toContainText('Added to this account’s Quick Notes.');
+    expect((await rpc('dex:quick-notes', { action: 'read' })).note.text).toBe(original + '\n' + addition);
+
+    await open();
+    await expect(panel.getByLabel('Notes status')).toContainText('Your draft is still here.');
+    await expect(editor).toHaveValue(draft);
+    await expect(panel.getByRole('button', { name: 'Save note', exact: true })).toBeDisabled();
+    await panel.getByRole('button', { name: 'Discard draft and load saved note', exact: true }).click();
+    await expect(editor).toHaveValue(original + '\n' + addition);
+    await close();
+
+    await offer(READ_QUICK_NOTE, 'manage_quick_notes');
+    await expect(card).toContainText('not sent to the AI provider');
+    await win.click('#ai-ask-yes');
+    await idle();
+    await expect(thread.locator('code')).toHaveText(original + '\n' + addition);
+    await send('Thanks for checking those local notes.');
+    await idle();
+    await expect(thread).toContainText('Standing by.');
+    expect(JSON.stringify(mock.requests)).not.toContain(original);
+    expect(JSON.stringify(mock.requests)).not.toContain(draft);
   });
 });
 

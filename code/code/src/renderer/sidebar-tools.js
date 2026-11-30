@@ -22,7 +22,6 @@
     return new Intl.DateTimeFormat(locale, { timeZone: zone, weekday: 'short', hour: 'numeric', minute: '2-digit' });
   }
   const storeKey = 'dexerion.sidebarTools.v1';
-  const notesKey = 'dexerion.sidebarTools.notes.v1';
   const unitTypes = {
     Length: { m: 1, km: 1000, cm: .01, mi: 1609.344, yd: .9144, ft: .3048, in: .0254 },
     Mass: { kg: 1, g: .001, lb: .45359237, oz: .028349523125 },
@@ -153,15 +152,82 @@
     function notesBody(body) {
       const t = field(body, 'Local notes', make('textarea'));
       t.rows = 5; t.maxLength = 20000; t.placeholder = 'Write a note…';
-      let saved = '';
-      try { saved = win.localStorage.getItem(notesKey) || ''; } catch {}
-      t.value = saved;
+      const bridge = win.dexerion;
       const feedback = output(body, 'Notes status');
-      feedback.textContent = 'Stored on this browser profile.';
-      button(body, 'Save note', () => {
-        try { win.localStorage.setItem(notesKey, t.value); feedback.textContent = 'Note saved.'; }
-        catch { feedback.textContent = 'Could not save the note.'; }
+      feedback.setAttribute('aria-live', 'polite');
+      feedback.textContent = 'Loading this account’s Quick Notes…';
+      let saved = null, newer = null, saving = false, visible = false, refreshId = 0, announcedRevision = -1;
+      const knownRevision = () => newer?.revision ?? saved?.revision ?? -1;
+      const updateControls = () => {
+        t.disabled = !saved || saving;
+        saveButton.disabled = !saved || Boolean(newer) || saving;
+        reloadButton.hidden = !newer;
+        reloadButton.disabled = saving;
+      };
+      const adopt = (note, status) => {
+        saved = note;
+        newer = null;
+        t.value = note.text;
+        feedback.textContent = status || 'Stored on this device for this account.';
+        updateControls();
+      };
+      const receive = (note, status) => {
+        if (typeof note?.text !== 'string' || !Number.isSafeInteger(note.revision) ||
+            note.revision < (newer?.revision ?? saved?.revision ?? 0)) return;
+        if (!saved || t.value === saved.text || t.value === note.text) {
+          adopt(note, status);
+        } else if (note.revision > saved.revision) {
+          newer = note;
+          feedback.textContent = 'The saved note changed. Your draft is still here. Copy it before loading the saved note.';
+          updateControls();
+        }
+      };
+      async function refresh() {
+        const id = ++refreshId;
+        try {
+          const result = await bridge.invoke('dex:quick-notes', { action: 'read' });
+          if (id !== refreshId) return;
+          if (result?.ok) receive(result.note);
+          else throw new Error('not available');
+        } catch {
+          if (id === refreshId && !newer) feedback.textContent = 'Could not load Quick Notes.';
+        }
+      }
+      const saveButton = button(body, 'Save note', async () => {
+        if (!saved || newer || saving) return;
+        saving = true;
+        updateControls();
+        try {
+          const result = await bridge.invoke('dex:quick-notes', { action: 'save', text: t.value, revision: saved.revision });
+          if (result?.ok) receive(result.note, 'Note saved.');
+          else if (result?.code === 'conflict') receive(result.note);
+          else feedback.textContent = 'Could not save the note. Your draft is still here.';
+        } catch {
+          feedback.textContent = 'Could not save the note. Your draft is still here.';
+        } finally {
+          saving = false;
+          updateControls();
+          if (visible && announcedRevision > knownRevision()) void refresh();
+        }
       });
+      const reloadButton = button(body, 'Discard draft and load saved note', () => {
+        if (newer && !saving) adopt(newer, 'Loaded the saved note.');
+      });
+      t.addEventListener('input', () => {
+        if (newer && t.value === newer.text) adopt(newer);
+      });
+      bridge?.on?.('dex:quick-note-changed', revision => {
+        if (!Number.isSafeInteger(revision)) return;
+        announcedRevision = Math.max(announcedRevision, revision);
+        // The main process may notify us before our own save acknowledgment.
+        // Keep its feedback unless a genuinely newer revision then lands.
+        if (visible && !saving && announcedRevision > knownRevision()) void refresh();
+      });
+      updateControls();
+      return show => {
+        if (show && !visible) void refresh();
+        visible = show;
+      };
     }
     function calculatorBody(body) {
       const a = numeric(body, 'First number', '0');
