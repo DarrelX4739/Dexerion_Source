@@ -898,7 +898,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         inspector: 'inspector-fallback.html',
         connecting: 'connecting.html', offline: 'offline.html',
         report: 'report.html', files: 'files.html',
-        artifact: 'artifact.html', privacy: 'privacy.html', reading: 'reading.html',
+        artifact: u.searchParams.get('edit') === '1' ? 'site-editor.html' : 'artifact.html', privacy: 'privacy.html', reading: 'reading.html',
         sessions: 'sessions.html', 'recently-closed': 'recently-closed.html',
       };
       const file = map[page] || 'newtab.html';
@@ -2425,7 +2425,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // tab. Same overlay machinery as the report viewer, same *page area* (the
   // bounds function is shared), and the same one-per-window rule: opening a
   // second site replaces the first.
-  function openSiteOverlay(st, chatId, index) {
+  function openSiteOverlay(st, chatId, index, editing = false) {
+    const openedChat = editing && chatStore(st, accData(st.accountId)).find(chatId);
+    const owner = openedChat?.messages?.[index];
+    if (editing && (!owner || owner.artifact?.kind !== 'site')) return false;
     // Same rule as the report viewer: video fullscreen hands the window over
     // first, so the Focus preview always opens with the chrome in place.
     if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
@@ -2433,28 +2436,53 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (chatId) query.push('chat=' + encodeURIComponent(chatId));
     if (Number.isInteger(index) && index >= 0) query.push('i=' + String(index));
     query.push('overlay=1');
+    if (editing) query.push('edit=1');
     const url = 'dexerion://artifact?' + query.join('&');
     const cur = siteOverlayState.get(st.id);
     if (cur && cur.view && cur.view.webContents.isDestroyed()) {
       exitOverlayFullscreen(st, cur); // restore window before a fresh overlay
     }
-    if (cur && cur.view && !cur.view.webContents.isDestroyed()) {
+    if (cur?.editorOwner && cur.view && !cur.view.webContents.isDestroyed()) {
+      // An unrelated click in chat must not navigate an unsaved editor away.
+      if (editing && cur.editorOwner === owner && cur.accountId === st.accountId) {
+        cur.view.webContents.focus();
+        return true;
+      }
+      return false;
+    }
+    if (cur && cur.view && !cur.view.webContents.isDestroyed() && !editing) {
       try {
         st.win.contentView.addChildView(cur.view);
         cur.view.setBounds(overlayViewBounds(st, cur));
-        cur.url = url;
+        Object.assign(cur, { url, chatId, index });
         cur.view.webContents.loadURL(url).catch(() => {});
       } catch {}
       return true;
     }
+    if (cur) closeSiteOverlay(st);
     const view = new WebContentsView({
       webPreferences: {
+        ...(editing ? { session: sesFor(st.accountId) } : {}),
         preload: path.join(__dirname, '../../preload.js'),
         contextIsolation: true, nodeIntegration: false, sandbox: true,
       },
     });
     try { view.setBackgroundColor((S.settings.theme || 'dark') === 'light' ? '#f6f6f4' : '#171614'); } catch {}
-    siteOverlayState.set(st.id, { view, url, chatId, index, fullscreen: false });
+    siteOverlayState.set(st.id, { view, url, chatId, index, fullscreen: false, editorOwner: owner || null, openedLength: openedChat?.messages?.length || 0, accountId: st.accountId });
+    if (editing) {
+      // Only the host app navigates the top-level editor. Website navigation
+      // is confined to the generated site's sandboxed child frame.
+      view.webContents.on('will-frame-navigate', (event) => {
+        if (event.isMainFrame) { event.preventDefault(); return; }
+        const host = siteOverlayState.get(st.id)?.editorPreviewHost;
+        try {
+          const dest = new URL(event.url);
+          if (!host || dest.protocol !== 'dexsite:' || dest.host !== host) event.preventDefault();
+        } catch { event.preventDefault(); }
+      });
+      view.webContents.on('will-attach-webview', (event) => event.preventDefault());
+      view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    }
     // Replay fullscreen state once the overlay document is ready (covers a
     // fresh load, a reload, and the reuse path above).
     view.webContents.on('did-finish-load', () => {
@@ -2480,6 +2508,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       return false;
     }
     return true;
+  }
+
+  // An open code workspace identifies the website a follow-up refers to,
+  // even when another card was created earlier in this conversation. Once a
+  // new artifact answer arrives, normal latest-answer semantics take over.
+  function selectedEditorMessage(st, chat) {
+    const rec = siteOverlayState.get(st.id);
+    if (!rec?.editorOwner || !chat || rec.chatId !== chat.id || rec.accountId !== st.accountId ||
+        chat.messages[rec.index] !== rec.editorOwner) return null;
+    for (let i = rec.openedLength; i < chat.messages.length; ++i) if (chat.messages[i]?.artifact) return null;
+    return rec.editorOwner;
   }
 
   function closeSiteOverlay(st) {
@@ -4158,7 +4197,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const [wid, rec] of siteOverlayState) {
       if (rec.view && !rec.view.webContents.isDestroyed() && rec.view.webContents === wc) {
         const st = windows.get(wid);
-        if (st) return { st, shell: false, internal: true, tab: null, siteOverlay: true };
+        // A generated iframe is not chrome, even when its WebContents belongs to
+        // an internal editor/preview. Only the top-level application document is.
+        const internal = e.senderFrame === wc.mainFrame && /^dexerion:\/\/artifact\/?\?/.test(wc.getURL());
+        if (st) return { st, shell: false, internal, tab: null, siteOverlay: true };
       }
     }
     // The inspector's own fallback panel is Dexerion UI (not Chromium's DevTools
@@ -4580,10 +4622,67 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const { st } = needChrome(e);
     const chatId = String((payload && payload.chatId) || '');
     const raw = Number(payload && payload.index);
-    return openSiteOverlay(st, chatId, Number.isInteger(raw) ? raw : -1);
+    return openSiteOverlay(st, chatId, Number.isInteger(raw) ? raw : -1, payload?.edit === true);
+  });
+  // Drafts disappear with the window or original chat message. They never
+  // enter chat history, model context, generated-site storage, or the profile.
+  const siteEditorDrafts = new WeakMap();
+  function editorTarget(e) {
+    const { st, siteOverlay } = needChrome(e);
+    const rec = siteOverlayState.get(st.id);
+    if (!siteOverlay || !rec?.editorOwner || rec.accountId !== st.accountId ||
+        !e.senderFrame || e.senderFrame !== e.sender.mainFrame || e.senderFrame.url.replace('dexerion://artifact/?', 'dexerion://artifact?') !== rec.url) throw new Error('Editor is no longer available.');
+    const store = chatStore(st, accData(st.accountId));
+    const chat = store.find(rec.chatId);
+    if (!chat || chat.messages[rec.index] !== rec.editorOwner || rec.editorOwner.artifact?.kind !== 'site') throw new Error('This website is no longer part of the conversation.');
+    if (!siteEditorDrafts.has(st)) siteEditorDrafts.set(st, new WeakMap());
+    return { st, rec, store, chat, message: rec.editorOwner, drafts: siteEditorDrafts.get(st) };
+  }
+  ipcMain.handle('dex:site-editor-load', (e) => {
+    const { message, drafts } = editorTarget(e);
+    return { artifact: message.artifact, draft: drafts.get(message) || null };
+  });
+  ipcMain.handle('dex:site-editor-save', (e, payload) => {
+    const target = editorTarget(e);
+    return finishSiteEdit(target, require('./site-editor').save(target.message.artifact, payload));
+  });
+  function finishSiteEdit({ st, rec, store, chat, message, drafts }, result) {
+    if (!result.ok) return result;
+    message.artifact = result.artifact;
+    message.editedAt = chat.updatedAt = Date.now();
+    store.persist(); store.notify(); drafts.delete(message);
+    // Update just this card, not the entire conversation or a streaming reply.
+    st.win.webContents.send('dex:site-editor-saved', { chatId: rec.chatId, index: rec.index, messageId: message.id, artifact: message.artifact });
+    return result;
+  }
+  ipcMain.handle('dex:site-editor-restore', (e, payload) => {
+    const target = editorTarget(e);
+    if (!Number.isFinite(payload?.at) || (Number(target.message.artifact.version) || 1) !== payload.baseVersion)
+      return { ok: false, error: 'This website changed. Reload the saved files first.' };
+    return finishSiteEdit(target, artifactEdit.restoreVersion(target.message.artifact, payload.at));
+  });
+  // If the backing chat disappeared while opening the workspace, the close
+  // button must still work, without returning anything from another chat.
+  ipcMain.handle('dex:site-editor-dismiss', (e) => {
+    const { st, siteOverlay } = needChrome(e);
+    const rec = siteOverlayState.get(st.id);
+    if (!siteOverlay || !rec?.editorOwner || rec.view.webContents !== e.sender) return false;
+    return closeSiteOverlay(st);
+  });
+  ipcMain.handle('dex:site-editor-close', (e, draft) => {
+    const { st, message, drafts } = editorTarget(e);
+    if (draft) {
+      const error = require('./site-editor').validateFiles(draft.files, true);
+      if (error || !Number.isSafeInteger(draft.baseVersion) || draft.baseVersion < 1) return { ok: false, error: error || 'Invalid draft version.' };
+      drafts.set(message, { files: draft.files.map(({ path, content }) => ({ path, content })), baseVersion: draft.baseVersion, active: Number(draft.active) || 0 });
+    } else drafts.delete(message);
+    // Reply before destroying the invoking document.
+    setImmediate(() => { if (siteOverlayState.get(st.id)?.view.webContents === e.sender) closeSiteOverlay(st); });
+    return { ok: true };
   });
   ipcMain.handle('dex:site-overlay-close', (e) => {
     const { st } = needChrome(e);
+    if (siteOverlayState.get(st.id)?.editorOwner) return false;
     return closeSiteOverlay(st);
   });
   // Restore a previously opened site preview overlay from saved state
@@ -4592,7 +4691,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const { st } = needChrome(e);
     const rec = siteOverlayState.get(st.id);
     if (!rec) return { ok: false, error: 'No saved preview to restore.' };
-    return openSiteOverlay(st, rec.chatId || '', rec.index || -1);
+    return openSiteOverlay(st, rec.chatId || '', Number.isInteger(rec.index) ? rec.index : -1, !!rec.editorOwner);
   });
   // Fullscreen for previews: the overlay covers the whole window (and the
   // window maximizes), then restores the old window bounds on the way out.
@@ -6131,6 +6230,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (prevId && prevId !== info.id) aiSiteHost.setSiteRegistryPin(siteRegistry, prevId, false);
     aiSiteHost.setSiteRegistryPin(siteRegistry, info.id, true);
     siteActiveHostByWin.set(st.id, info.id);
+    const overlay = siteOverlayState.get(st.id);
+    if (overlay?.editorOwner && e.sender === overlay.view.webContents) overlay.editorPreviewHost = info.id;
     return { ok: true, ...info, warnings: checked.warnings || [] };
   });
 
@@ -8679,7 +8780,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
           return null;
         };
-        let found = scan(store.find(st.aiRequestChatId));
+        const active = store.find(st.aiRequestChatId);
+        const selected = selectedEditorMessage(st, active);
+        let found = selected ? { artifact: selected.artifact, index: active.messages.indexOf(selected) } : scan(active);
         if (!found) {
           for (const chat of store.list) {
             found = scan(chat);
@@ -9151,7 +9254,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const store = chatStore(st, A);
       const chat = store.find(st.aiRequestChatId);
       const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : [];
-      for (let i = msgs.length - 1; i >= 0; i--) {
+      currentArtifact = selectedEditorMessage(st, chat)?.artifact || null;
+      for (let i = msgs.length - 1; !currentArtifact && i >= 0; i--) {
         if (msgs[i] && msgs[i].artifact) { currentArtifact = msgs[i].artifact; break; }
       }
       siteRoute = siteIntent.detectSiteIntent(safeMessages, currentArtifact);
@@ -9266,7 +9370,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
             const store = chatStore(st, A);
             const chat = store.find(st.aiRequestChatId);
             const messages = (chat && Array.isArray(chat.messages)) ? chat.messages : [];
-            for (let i = messages.length - 1; i >= 0; i--) {
+            currentArtifact = selectedEditorMessage(st, chat)?.artifact || null;
+            for (let i = messages.length - 1; !currentArtifact && i >= 0; i--) {
               if (messages[i] && messages[i].artifact) { currentArtifact = messages[i].artifact; break; }
             }
           } catch {}

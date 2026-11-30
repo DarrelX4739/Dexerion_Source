@@ -54,7 +54,26 @@ const SITE_REPLY = [
   '```',
 ].join('\n');
 
-test('a generated site edits, exports and opens outside the chat', async () => {
+// The docked workspace is a native child WebContentsView, not a DOM child
+// of the sidebar. Scope every operation to that actual top-level document.
+function editorEval(app, source) {
+  return app.evaluate(async ({ webContents }, js) => {
+    const wc=webContents.getAllWebContents().find(w=>!w.isDestroyed() && /^dexerion:\/\/artifact\?.*overlay=1.*edit=1/.test(w.getURL()));
+    if (!wc) return null;
+    return wc.executeJavaScript(js);
+  },source);
+}
+async function editSource(app, content) {
+  return app.evaluate(async ({ webContents }, text) => {
+    const wc=webContents.getAllWebContents().find(w=>!w.isDestroyed() && /^dexerion:\/\/artifact\?.*overlay=1.*edit=1/.test(w.getURL()));
+    if (!wc) throw new Error('Missing editor');
+    wc.focus();
+    await wc.executeJavaScript("(() => {const input = document.querySelector('textarea:not([hidden])'); input.focus(); input.select();})()");
+    await wc.insertText(text);
+  },content);
+}
+
+test('a generated site edits, exports and opens outside the chat', async ({},testInfo) => {
   const mock = await startAiMock({ reply: SITE_REPLY });
   const { app, win, profile } = await launchDexerion({ aiBase: mock.url });
   const zipPath = path.join(os.tmpdir(), 'dex-e2e-project-' + process.pid + '.zip');
@@ -217,7 +236,7 @@ test('a generated site edits, exports and opens outside the chat', async () => {
     //    clicks the actionability scroll can trip that listener and hide the
     //    item. Trigger both clicks in one task so the second lands first — the
     //    same proven fix used by nextgen-intensive.spec.js for the Design item.
-    await card.evaluate((el) => {
+    const openFromMenu = () => card.evaluate((el) => {
       const more = el.querySelector('button[aria-label="More actions"]');
       if (!more) throw new Error('More actions button missing');
       more.click();
@@ -226,12 +245,42 @@ test('a generated site edits, exports and opens outside the chat', async () => {
       if (!code) throw new Error('Code menu item missing');
       code.click();
     });
-    const editor = card.locator('.dxa-code-edit');
-    await expect(editor).toBeVisible();
+    await openFromMenu();
+    await expect.poll(()=>editorEval(app,"!document.querySelector('#workspace')?.hidden && !!document.querySelector('textarea')")).toBe(true);
+    await expect(card.locator('.dxa-code-edit')).toHaveCount(0);
+    await win.fill('#ai-input','Chat remains available beside Code');
+    await expect(win.locator('#ai-input')).toHaveValue('Chat remains available beside Code');
+    await win.fill('#ai-input','');
     const srcBeforeEdit = await frame.getAttribute('src');
-    await editor.fill('<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1 data-testid="head">High tide</h1><p id="now"></p><script src="app.js"></script></body></html>');
-    await card.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(card.locator('.dxa-versions-label')).toContainText('1 earlier', { timeout: 15000 });
+    const editedHtml = '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1 data-testid="head">High tide</h1><p id="now"></p><script src="app.js"></script></body></html>';
+    await editSource(app,editedHtml);
+    await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toBe('Unsaved changes');
+    await editorEval(app,"document.getElementById('close').click(); true");
+    await expect.poll(async () => (await overlayState()).count).toBe(0);
+    // The other entry point, in the health strip, reopens the same draft.
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(editedHtml);
+    await editorEval(app,"document.getElementById('save').click(); true");
+    await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toContain('Saved · v2');
+    const workspaceSource = await editorEval(app,"document.querySelector('#viewport iframe')?.getAttribute('src')");
+    await expect.poll(async () => app.evaluate(async ({webContents}) => {
+      const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
+      const frame=wc?.mainFrame.frames.find(f=>f.url.startsWith('dexsite:'));
+      if (!frame) return null;
+      try { return await frame.executeJavaScript('document.querySelector("h1")?.textContent'); } catch { return null; }
+    })).toBe('High tide');
+    expect(workspaceSource).toMatch(/^dexsite:/);
+    expect(await editorEval(app,"document.querySelector('#highlight .tok-tag') !== null")).toBe(true);
+    const png = await app.evaluate(async ({webContents})=>{
+      const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
+      return (await wc.capturePage()).toPNG().toString('base64');
+    });
+    expect(Buffer.from(png,'base64').length).toBeGreaterThan(1000);
+    const screenshot=testInfo.outputPath('website-code-workspace.png');
+    fs.mkdirSync(path.dirname(screenshot),{recursive:true});
+    fs.writeFileSync(screenshot,Buffer.from(png,'base64'));
+    await editorEval(app,"document.getElementById('close').click(); true");
+    await expect.poll(async () => (await overlayState()).count).toBe(0);
 
     // The save re-registers the edited files under a new host and the frame
     // navigates to it (the old host id no longer matches the content). This
@@ -454,8 +503,15 @@ test('fix with AI returns a repaired site', async () => {
     const before = await chatState();
     expect(before.sites).toBe(1);
 
+    // A manual code save is the source of truth for Dexi's next revision.
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toContain('Low tide');
+    const original = await editorEval(app,"document.querySelector('textarea:not([hidden])').value");
+    await editSource(app,original.replace('Low tide','Manual tide marker'));
+    await editorEval(app,"document.getElementById('save').click(); true");
+    await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toContain('Saved · v2');
     await card.locator('.dxa-issue-fix').click();
-    await expect.poll(async () => (await chatState()).messages, { timeout: 45000 }).toBeGreaterThan(before.messages);
+    await expect.poll(async () => (await chatState()).sites, { timeout: 45000 }).toBeGreaterThan(before.sites);
     const after = await chatState();
     expect(after.sites).toBeGreaterThanOrEqual(2);
     expect(after.lastUser).toContain('Fix the quality issues the website checker found');
@@ -472,7 +528,7 @@ test('fix with AI returns a repaired site', async () => {
       .find((wire) => wire.includes('REVISION CONTRACT'));
     expect(revisionWire, 'the site writer never received a revision prompt').toBeTruthy();
     expect(revisionWire).toContain('Tide clock');
-    expect(revisionWire).toContain('Low tide');
+    expect(revisionWire).toContain('Manual tide marker');
     expect(revisionWire).toContain('Fix the quality issues the website checker found');
     expect(revisionWire).toContain('SITE REVISION MODE');
   } finally {

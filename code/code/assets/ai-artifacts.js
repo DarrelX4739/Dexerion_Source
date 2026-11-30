@@ -2715,6 +2715,7 @@
     openCodeBtn.type = 'button';
     openCodeBtn.title = 'Open the source behind this preview';
     openCodeBtn.onclick = () => {
+      if (typeof opts?.onOpenCode === 'function') { opts.onOpenCode(); return; }
       const code = wrap.parentElement && wrap.parentElement.querySelector('.dxa-code');
       if (!code) {
         const btn = wrap.parentElement && wrap.parentElement.querySelector('.dxa-actions .dxa-btn');
@@ -3158,6 +3159,7 @@
     sourcesBtn.type = 'button';
     sourcesBtn.setAttribute('aria-expanded', 'false');
     sourcesBtn.onclick = () => {
+      if (artifact.kind === 'site' && typeof options.onOpenCode === 'function') { options.onOpenCode(); return; }
       const open = card.querySelector('.dxa-code');
       if (open) {
         open.remove();
@@ -3370,6 +3372,14 @@
     let body = buildBody(artifact);
     card.appendChild(body);
     card.appendChild(issueHost);
+    if (artifact.kind === 'site') card.__dxaSavedSite = (next) => {
+      if (!next || next.kind !== 'site') return;
+      artifact = next;
+      if (typeof options.onArtifactSaved === 'function') options.onArtifactSaved(next);
+      body.__dxaReload(next);
+      const chip = card.querySelector('.dxa-files');
+      if (chip) chip.textContent = fileCountLabel(arr(next.files).length);
+    };
 
     // Chat previews cap the report body (see ai-artifacts.css): when the
     // document overflows the cap, fade the cut. The check waits one frame so

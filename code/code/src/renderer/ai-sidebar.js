@@ -815,12 +815,19 @@
           window.dexerion.invoke('dex:new-tab', url, false).catch(() => hintNote('Could not open the artifact.'));
         },
 
+        onOpenCode: () => {
+          if (!activeChat?.id || !Number.isInteger(extra.index)) { hintNote('Wait for this website to finish saving, then open Code.'); return; }
+          window.dexerion.invoke('dex:site-overlay-open', { chatId: activeChat.id, index: extra.index, edit: true })
+            .then(open => { if (!open) hintNote('Close the current code workspace before opening another website.'); })
+            .catch(() => hintNote('The code workspace could not be opened.'));
+        },
         onRegenerate: () => regenerateArtifact(extra.index),
         // Focus preview: the dedicated interactive surface beside the chat.
         onFocusOverlay: () => {
           const chatId = activeChat && activeChat.id;
           if (!chatId || !Number.isInteger(extra.index)) return;
           window.dexerion.invoke('dex:site-overlay-open', { chatId, index: extra.index })
+            .then(open => { if (!open) hintNote('Close the code workspace to open a preview.'); })
             .catch(() => hintNote('Could not open the preview.'));
         },
         // The preview's health strip hands the validator's concrete issues
@@ -3530,6 +3537,15 @@ function sanitizeInput(text) {
   });
   window.dexerion.on('dex:ai-history-open', showChatsSheet);
   window.dexerion.on('dex:ai-close', () => setPanel(false));
+  window.dexerion.on('dex:site-editor-open-failed', () => hintNote('Code could not be opened. Your saved website is unchanged.'));
+  window.dexerion.on('dex:site-editor-saved', update => {
+    if (!activeChat || update?.chatId !== activeChat.id) return;
+    const item = activeChat.messages[update.index];
+    if (!item || item.id !== update.messageId || update.artifact?.kind !== 'site') return;
+    item.artifact = update.artifact;
+    const row = messages.querySelector('[data-msg-id="' + CSS.escape(update.messageId) + '"]');
+    row?.querySelector('.dxa-card')?.__dxaSavedSite?.(update.artifact);
+  });
   window.dexerion.on('dex:ai-chats-updated', nextAccount => {
     if (nextAccount === accountId && !busy) refreshChatList();
   });

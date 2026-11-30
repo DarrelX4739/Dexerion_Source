@@ -11,7 +11,7 @@ const groups = [
   'release-brand.cjs local-clock.cjs whats-new.cjs updater.cjs updater-settings-dom.cjs',
   'ai-read-tabs.cjs ai-agent-tab-scope.cjs ai-active-page-binding.cjs dexi-native-intents.cjs dexi-native-tasks.cjs dexi-pomodoro.cjs pomo-render.cjs ai-pdf-attachment.cjs first-chat-draft.cjs',
   'draft-sleep.cjs adaptive-power.js memory-sweep-fastpath.cjs resource-startup.cjs snip-preview-retention.cjs text-size.cjs',
-  'artifact-menu-focus.cjs newtab-tasks-live.cjs extension-compat.cjs lucide-shell.cjs zip-runtime.cjs',
+  'artifact-menu-focus.cjs site-editor.cjs newtab-tasks-live.cjs extension-compat.cjs lucide-shell.cjs zip-runtime.cjs',
   'browser-parity.js browser-parity-pages.js first-no-document.js appearance.js onboarding.js preference-transactions.cjs',
   'workspaces.js tab-selection.js split-view.js reader-appearance.js json-view.js search-keywords.js',
   'bookmark-membership.cjs dexi-direct-sidebar.cjs dexi-history-action.cjs dexi-extension-actions.cjs dexi-bookmark-tools.cjs dexi-settings-actions.cjs dexi-browser-tools.cjs dexi-capability-catalog.cjs bookmark-favicon-cap.cjs bookmark-icon-queue.cjs bookmark-transfer.cjs sidebar-bookmark-store.cjs recently-closed.cjs saved-sessions.cjs s1-library-integration.cjs library-page-dom.cjs task-references.cjs task-reference-ipc.cjs',

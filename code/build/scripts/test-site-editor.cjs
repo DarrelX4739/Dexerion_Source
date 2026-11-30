@@ -1,0 +1,58 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const {JSDOM} = require('jsdom');
+const folder = path.join(__dirname,'../../code');
+const {save,validateFiles} = require(path.join(folder,'src/main/site-editor'));
+const {artifactRevisionPrompt} = require(path.join(folder,'src/main/ai-artifacts'));
+const base = () => ({kind:'site',title:'A website',files:[{path:'index.html',content:'<!doctype html><title>One</title><main>Saved</main>'},{path:'styles.css',content:'body { color: teal; }'}]});
+test('source saves are atomic, versioned and preserve manual source including outer whitespace', () => {
+  const current=base(), files=current.files.map(f=>({...f}));
+  files[1].content='\n  body { color: red; }\n';
+  const r=save(current,{baseVersion:1,files});
+  assert.equal(r.ok,true); assert.equal(r.artifact.version,2); assert.deepEqual(r.artifact.files,files); assert.equal(r.artifact.history.length,1);
+  assert.match(artifactRevisionPrompt(r.artifact,'Make it smaller'),/body \{ color: red; \}/);
+  assert.equal(save(r.artifact,{baseVersion:1,files}).ok,false);
+  assert.equal(current.files[1].content,'body { color: teal; }');
+});
+test('editor rejects the whole draft rather than silently omitting unsafe, blank, duplicate, overly long or excess files',() => {
+  const current=base(); for(const row of [{path:'bad.exe',content:'abc'}, {path:'../bad.js',content:'abc'},{path:'index.html',content:'again'},{path:'foo.css',content:' '},{path:'foo.css',content:'a'.repeat(120001)}]) {
+    assert.equal(save(current,{baseVersion:1,files:[...current.files,row]}).ok,false);
+  }
+  assert.notEqual(validateFiles(Array.from({length:25},(_,i)=>({path:i+'.txt',content:'x'})),true),'');
+  assert.equal(validateFiles([{path:'empty.js',content:''}],true),'');
+  assert.equal(save(current,{baseVersion:1,files:[{path:'only.json',content:'{}'}]}).ok,false);
+});
+const html=readFileSync(path.join(folder,'src/renderer/pages/site-editor.html'),'utf8'), script=readFileSync(path.join(folder,'assets/site-editor.js'),'utf8');
+async function mount(t, state) {
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.invalid/'});
+  t.after(()=>dom.window.close()); const w=dom.window, d=w.document;
+  w.dexerion={invoke:async (ch,p) => {
+    if (ch==='dex:site-editor-load') return {artifact:state.art,draft:state.draft};
+    if (ch==='dex:site-editor-close') { state.draft=p; return {ok:true}; }
+    if (ch==='dex:site-editor-save') { const r=save(state.art,p); if(r.ok) {state.art=r.artifact;state.draft=null;} return r; }
+    if (ch==='dex:ai-site-serve') {state.serves.push(p.artifact.files); return {ok:true,id:'1234abcd',entry:'index.html',pages:['index.html']};}
+    throw new Error('Unexpected '+ch);
+  }};
+  w.eval(script); await new Promise(r=>setTimeout(r,25));
+  return {w,d,sel:id=>d.getElementById(id),flush:()=>new Promise(r=>setTimeout(r,25))};
+}
+test('real editor DOM: drafts survive file switching + close/reopen, save updates preview, conflicting save does not hide the draft',async(t)=>{
+  const state={art:base(),draft:null,serves:[]};
+  let f=await mount(t,state);
+  const pick=(f,i)=>{f.sel('file').value=String(i);f.sel('file').dispatchEvent(new f.w.Event('change'));};
+  const input=(f,s)=>{const a=f.d.querySelector('textarea:not([hidden])');a.value=s;a.dispatchEvent(new f.w.Event('input'));};
+  const html='<!doctype html><title>Edited</title><main>Safe literal &lt;b&gt;</main>';
+  input(f,html);pick(f,1);input(f,'body { color: red; }');pick(f,0);
+  assert.equal(f.d.querySelector('textarea:not([hidden])').value,html); assert.equal(f.sel('state').textContent,'Unsaved changes');
+  await f.flush(); assert.ok(f.sel('highlight').querySelector('.tok-tag')); assert.ok(!f.sel('highlight').querySelector('main'));
+  assert.equal(state.serves.length,1,'keystrokes do not continually register iframe hosts');
+  f.sel('close').click();await f.flush(); f=await mount(t,state);
+  assert.equal(f.d.querySelector('textarea:not([hidden])').value,html);
+  assert.equal(f.d.querySelector('iframe').sandbox?.contains?.('allow-top-navigation') || false,false);
+  f.d.dispatchEvent(new f.w.KeyboardEvent('keydown',{ctrlKey:true,key:'s',bubbles:true,cancelable:true}));await f.flush();
+  assert.equal(state.art.version,2);assert.equal(state.serves.at(-1)[0].content,html);assert.equal(state.art.files[1].content,'body { color: red; }');
+  input(f,'another draft');state.art={...state.art,version:3};f.sel('save').click();await f.flush();assert.match(f.sel('status').textContent,/changed elsewhere/);assert.equal(f.sel('state').textContent,'Unsaved changes');
+});
