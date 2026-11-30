@@ -115,14 +115,23 @@
   function showPreviewError(message) { $('preview-status').hidden = !message; $('preview-status').textContent = message; }
   function navigate(path) {
     if (!previewInfo || !previewInfo.pages.includes(path)) return;
-    let frame = $('viewport').querySelector('iframe');
-    if (!frame) {
-      frame = document.createElement('iframe'); frame.title = 'Saved website preview';
-      frame.referrerPolicy = 'no-referrer'; frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms'); frame.setAttribute('allow','');
-      frame.addEventListener('error',() => showPreviewError('Preview unavailable. Your source is unchanged.'));
-      $('viewport').append(frame);
+    const viewport = $('viewport');
+    const src = 'dexsite://' + previewInfo.id + '/' + path.split('/').map(encodeURIComponent).join('/');
+    let frame = viewport.querySelector('iframe');
+    if (frame && new URL(frame.src).hostname === previewInfo.id) {
+      frame.src = src;
+      return;
     }
-    frame.src = 'dexsite://' + previewInfo.id + '/' + path.split('/').map(encodeURIComponent).join('/');
+    // A new revision has a different isolated origin. On Windows, Chromium
+    // sometimes leaves the old remote frame attached during same-element
+    // cross-origin navigation. Start the new document in a fresh frame.
+    frame = document.createElement('iframe'); frame.title = 'Saved website preview';
+    frame.referrerPolicy = 'no-referrer'; frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms'); frame.setAttribute('allow','');
+    frame.addEventListener('error', () => {
+      if (frame.parentElement === viewport) showPreviewError('Preview unavailable. Your source is unchanged.');
+    });
+    frame.src = src;
+    viewport.replaceChildren(frame);
   }
   async function serve() {
     const id = ++ticket, oldPage = $('pages').value;
@@ -131,7 +140,7 @@
       // arbitrary URL, file:// fallback, network, preload, or parent scripts.
       const result = await bridge.invoke('dex:ai-site-serve',{artifact:{kind:'site',title:saved.title,files:dataFiles(saved)}});
       if (id !== ticket) return;
-      if (!result?.ok || !/^[a-f0-9]{8}$/i.test(result.id) || !Array.isArray(result.pages) || !result.pages.includes(result.entry)) throw new Error();
+      if (!result?.ok || !/^(?:(?=[a-f0-9]*[a-f])[a-f0-9]{8}|site-[0-9]{8})$/.test(result.id) || !Array.isArray(result.pages) || !result.pages.includes(result.entry)) throw new Error();
       previewInfo = result; const select = $('pages');
       select.replaceChildren(...result.pages.map(p => option(p,p))); select.hidden = result.pages.length < 2;
       select.value = result.pages.includes(oldPage) ? oldPage : result.entry;

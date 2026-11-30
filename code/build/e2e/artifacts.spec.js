@@ -348,6 +348,7 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     expect(servedSource.html).not.toContain('Low tide');
     await expect.poll(() => editorPreview(app), {message:'Visible editor iframe committed and rendered the saved page'}).toMatchObject({
       requested:expectedWorkspaceSource, paintedRegion:true, error:'',
+      committedUrls:expect.arrayContaining([expectedWorkspaceSource]),
       document:{url:expectedWorkspaceSource,ready:'complete',heading:'High tide'},
     });
     expect(await editorEval(app,"document.querySelector('#highlight .tok-tag') !== null")).toBe(true);
@@ -554,6 +555,13 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     await clickPreview(innerFrame.locator('[data-testid="head"]'), 'Pick text in the committed revision');
     await expect(card.locator('.dxa-editbar-input')).toHaveValue('Big tide');
     await card.locator('.dxa-editbar-cancel').click();
+    // The separate Code workspace must accept the same canonical host.
+    await card.getByRole('button', { name: 'Open Code', exact: true }).click();
+    const inlineUrl = 'dexsite://' + inlineHost + '/index.html';
+    await expect.poll(() => editorPreview(app), { message: 'Code loads the exact numeric-derived revision' })
+      .toMatchObject({ requested:inlineUrl, error:'', paintedRegion:true,
+        committedUrls:expect.arrayContaining([inlineUrl]),
+        document:{url:inlineUrl,ready:'complete',heading:'Big tide'} });
   } finally {
     await app.close();
     await mock.close();

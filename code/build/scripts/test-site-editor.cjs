@@ -162,3 +162,26 @@ test('a late opening preview registration cannot replace an already saved websit
   assert.equal(f.d.querySelector('#viewport iframe'),frame);
   assert.equal(frame.src,'dexsite://5678defa/index.html');
 });
+
+test('a saved revision replaces the old remote frame and accepts decimal-prefixed preview hosts', async (t) => {
+  const state = { art:base(), draft:null, serves:[], serveReply:(i, reply) => reply(i === 1 ? '1234abcd' : 'site-37970720') };
+  const f = await mount(t, state);
+  const first = f.d.querySelector('#viewport iframe');
+  assert.equal(first.src, 'dexsite://1234abcd/index.html');
+  const a = f.d.querySelector('textarea:not([hidden])');
+  a.value = '<!doctype html><main>Updated preview</main>';
+  a.dispatchEvent(new f.w.Event('input'));
+  f.sel('save').click();
+  await f.flush();
+  const latest = f.d.querySelector('#viewport iframe');
+  assert.notEqual(latest, first, 'load a new origin in a fresh browsing context');
+  assert.equal(first.isConnected, false);
+  assert.equal(latest.src, 'dexsite://site-37970720/index.html');
+  assert.equal(latest.getAttribute('sandbox'), 'allow-scripts allow-same-origin allow-forms');
+  assert.equal(f.sel('preview-status').hidden, true);
+  first.dispatchEvent(new f.w.Event('error'));
+  assert.equal(f.sel('preview-status').hidden, true, 'an old host cannot report failure on the replacement');
+  f.sel('refresh').click();
+  await f.flush();
+  assert.equal(f.d.querySelector('#viewport iframe'), latest, 'reload within the same origin retains the frame');
+});
