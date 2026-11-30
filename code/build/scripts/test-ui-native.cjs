@@ -8,6 +8,7 @@
 //   Add --appearance for the focused no-reload dark/light chrome regression.
 //   Add --rail for the focused keyboard and sticky rail regression.
 //   Add --sections for the wide/compact Settings category navigation regression.
+//   Add --resize for the trusted offscreen Dexi resize regression.
 //   Add --baseline only for the original no-design/no-type-picker capture.
 const fs=require('node:fs');
 const path=require('node:path');
@@ -21,10 +22,10 @@ const {spawnSync}=require('node:child_process');
 function runDriver(){
  const {values} = parseArgs({options:{
   electron:{type:'string'},source:{type:'string'},output:{type:'string'},
-  ref:{type:'string'},sections:{type:'boolean'},rail:{type:'boolean'},appearance:{type:'boolean'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
+  ref:{type:'string'},sections:{type:'boolean'},resize:{type:'boolean'},rail:{type:'boolean'},appearance:{type:'boolean'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
  }});
  if(!values.output)throw new Error('Required --output <directory>; optional --source <cloned app code directory>, --electron <binary>, --ref <commit>, --baseline, --quick');
- if([values.baseline,values.quick,values.newtab,values.icons,values.appearance,values.rail,values.sections].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab, --icons, --appearance, --rail or --sections.');
+ if([values.baseline,values.quick,values.newtab,values.icons,values.appearance,values.rail,values.sections,values.resize].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab, --icons, --appearance, --rail, --sections or --resize.');
  const electron=values.electron||process.env.DEX_UI_TEST_ELECTRON||require('electron');
  assert.equal(typeof electron,'string','Use --electron with the pinned binary path.');
  const source=path.resolve(values.source||path.join(__dirname,'../../code'));
@@ -36,7 +37,7 @@ function runDriver(){
  const marker=crypto.randomBytes(24).toString('hex');
  const markerFile=path.join(profile,'.fixture-marker');
  fs.writeFileSync(markerFile,marker,{mode:0o600,flag:'wx'});
- const stage=values.sections?'sections':values.rail?'rail':values.appearance?'appearance':values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
+ const stage=values.resize?'resize':values.sections?'sections':values.rail?'rail':values.appearance?'appearance':values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
  try{
   const p=spawnSync(electron,[
    '--headless','--disable-gpu',
@@ -201,7 +202,8 @@ function installIpc(){
  handle('dex:ext-icon',()=>null);
  handle('dex:ai-chats-list',r=>[...(r.hasDemoReport?[{...syntheticChat(),messages:undefined}]:[]),...(r.helpChat?[{...r.helpChat,messages:undefined}]:[])]);
  handle('dex:ai-memory-list',()=>[]);
- handle('dex:ai-ui-get',()=>({showUsage:true,aiLayout:'a',width:480}));
+ handle('dex:ai-ui-get',r=>({showUsage:true,aiLayout:'a',width:r.aiWidth??480}));
+ handle('dex:ai-ui-set',(r,patch)=>{r.aiWidth=patch.width;return true;});
  for(const name of ['dex:ai-models-refresh','dex:ai-prewarm','dex:ai-page-get','dex:ai-site-get','dex:ai-agent-get','dex:ai-caps-get','dex:ai-difficulty-get','dex:ai-take-pending'])handle(name,()=>null);
  handle('dex:ai-history',()=>[]);
  handle('dex:bookmark-favicons',r=>r.testBookmarkIcons||{});
@@ -232,7 +234,7 @@ async function newView(url,opt={}){
  const [width,height]=opt.size||[1200,800];
  const view=new WebContentsView({webPreferences:{session:session.defaultSession,sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true,backgroundThrottling:false,preload:path.join(root,'preload.js')}});
  const wc=view.webContents;
- const rec={id:++seq.count,wc,view,width,height,state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),errors:[]};
+ const rec={id:++seq.count,wc,view,width,height,state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),aiWidth:opt.aiWidth,errors:[]};
  Object.assign(rec.state.ui,cfg.fontSize?{fontSize:cfg.fontSize}:{},opt.ui||{});
  if(opt.launcherItems){
   rec.state.bookmarks.roots.bar=Array.from({length:opt.launcherItems},(_,i)=>({id:'bm'+i,title:'Reference '+(i+1),url:'https://reference-'+(i+1)+'.example/'}));
@@ -615,6 +617,36 @@ async function newtabAcceptance(){
   await bookmarkIconAcceptance();
  }
 }
+// A WebContentsView's offscreen input can deliver real pointer events to
+// chat content instead of the grip. Verify that fallback plus the responsive
+// cap without inventing a second copy of the renderer or privileged handlers.
+async function assistantResizeAcceptance() {
+ const rec = await newView('shell',{size:[1024,640],aiWidth:600});
+ await click(rec,'#ai-btn');
+ await until(rec,'#ai-sidebar:not([hidden])');
+ const width = () => js(rec,"Math.round(document.querySelector('#ai-sidebar').getBoundingClientRect().width)");
+ await waitFor(async()=>await width()===532,'600px preference is capped at 532px at a 1024px viewport');
+ async function drag(delta) {
+  const p=await js(rec,"document.querySelector('#ai-resize').getBoundingClientRect().toJSON()");
+  const x=p.right-2,y=p.top+100;
+  const pointer=(type,px,buttons)=>rec.wc.debugger.sendCommand('Input.dispatchMouseEvent',
+   {type,x:px,y,buttons,...(type==='mouseMoved'?{}:{button:'left',clickCount:1})});
+  const initial = await width();
+  await pointer('mouseMoved',x,0);
+  await pointer('mousePressed',x,1);
+  for(let step=1;step<=8;step++) await pointer('mouseMoved',x+delta*step/8,1);
+  await pointer('mouseReleased',x+delta,0);
+  await waitFor(async()=>rec.aiWidth===await width() && Math.abs(rec.aiWidth-initial)>40 &&
+    await js(rec,"!document.querySelector('#ai-resize').classList.contains('dragging')"),'resize releases and emits the settled rendered width');
+  return await width();
+ }
+ const small=await drag(100), large=await drag(-60);
+ assert(small<462 && large>small+40, 'native shrink and grow both change the painted width');
+ await capture(rec,'assistant-resize');
+ logCase(rec,'assistant-resize',{preferred:600,capped:532,small,large});
+ note('Trusted resize shrinks and grows Dexi from its capped width, sends matching widths over the real preload, and clears the drag.');
+ close(rec);
+}
 async function settingsCategoryAcceptance(page) {
  const nav='.settings-index';
  await until(page,nav+' details[open]');
@@ -857,6 +889,7 @@ async function targeted(){
   installProtocol(session.defaultSession);installIpc();
   const railFocus=()=>require('./check-sticky-rail-focus.cjs')({assert,newView,js,key,publish,waitFor,capture,logCase,note,close,expanded});
   if(stage==='rail')await railFocus();
+  else if(stage==='resize')await assistantResizeAcceptance();
   else if(stage==='sections'){const page=await newView('settings'); await settingsCategoryAcceptance(page); close(page);}
   else if(stage==='appearance')await require('./check-live-appearance.cjs')({assert,newView,js,click,waitFor,wait,capture,logCase,note,close,expanded,mouse});
   else if(stage==='icons')await bookmarkIconAcceptance();
@@ -864,7 +897,7 @@ async function targeted(){
   else{
    if(stage!=='quick')await commonCaptures();
    await targeted();
-   if(!isBaseline){await addressAcceptance();await compactTimerReading();await railFocus();}
+   if(!isBaseline){await addressAcceptance();await compactTimerReading();await railFocus();await assistantResizeAcceptance();}
   }
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');
