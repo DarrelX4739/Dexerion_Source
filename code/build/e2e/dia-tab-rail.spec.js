@@ -126,7 +126,8 @@ test('the default rail lays out real pinned tabs as tiles only while expanded', 
     await expect(tiles).toHaveCount(4);
     await first.locator('.tab-pin-btn').press('Enter');
     await expect(tiles).toHaveCount(3);
-    await expect(rail.locator('#sidebar-tool-dock')).toBeHidden();
+    await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(2);
+    await expect(rail.locator('#sidebar-tool-inline')).toBeHidden();
 
     const companionId = await invoke('dex:new-tab', base + '/group-companion', true);
     expect(await invoke('dex:tab-drop', companionId, ordinaryId, 'center')).toBe(true);

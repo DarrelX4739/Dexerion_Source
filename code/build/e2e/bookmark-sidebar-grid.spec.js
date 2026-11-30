@@ -96,9 +96,10 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()
       .find(w => w.webContents.getURL().includes('shell.html')).setSize(1000,770));
 
-    const url = await shortcuts.last().getAttribute('data-bookmark-url');
+    // Keep the later reuse case independent of the bookmark sort order.
+    const url = webUrl(7);
     const prior = visits.length;
-    await shortcuts.last().press('Enter');
+    await pinGrid.locator('.starred-shortcut[data-bookmark-url="' + url + '"]').press('Enter');
     await expect.poll(async () => { const s=await state();return s.tabs.find(t=>t.id===s.active)?.url; }).toBe(url);
     await expect.poll(()=>visits.length).toBeGreaterThan(prior);
     const activated = (await state()).active;
