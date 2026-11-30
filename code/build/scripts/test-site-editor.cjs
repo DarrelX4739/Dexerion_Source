@@ -50,6 +50,11 @@ test('real editor DOM: drafts survive file switching + close/reopen, save update
   input(f,html);pick(f,1);input(f,'body { color: red; }');pick(f,0);
   assert.equal(f.d.querySelector('textarea:not([hidden])').value,html); assert.equal(f.sel('state').textContent,'Unsaved changes');
   await f.flush(); assert.ok(f.sel('highlight').querySelector('.tok-tag')); assert.ok(!f.sel('highlight').querySelector('main'));
+  const textrun = f.sel('highlight').firstChild;
+  const scroller = f.d.querySelector('textarea:not([hidden])');
+  scroller.scrollLeft = 15; scroller.dispatchEvent(new f.w.Event('scroll')); await f.flush();
+  assert.equal(f.sel('highlight').firstChild,textrun,'horizontal scrolling reuses the painted token tree');
+  assert.match(textrun.style.transform,/-15px/);
   assert.equal(state.serves.length,1,'keystrokes do not continually register iframe hosts');
   f.sel('close').click();await f.flush(); f=await mount(t,state);
   assert.equal(f.d.querySelector('textarea:not([hidden])').value,html);

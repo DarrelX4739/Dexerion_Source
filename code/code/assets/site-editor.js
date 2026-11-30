@@ -41,6 +41,7 @@
     }
     frag.append(line.slice(last));
   }
+  let painted = null;
   function paint() {
     animation = 0;
     const f = files[active], a = f?.area;
@@ -48,11 +49,18 @@
     const lines = f.lines || (f.lines = a.value.split('\n'));
     const start = Math.min(lines.length - 1, Math.max(0, Math.floor(a.scrollTop / 20) - 1));
     const end = Math.min(lines.length, start + Math.ceil(code.clientHeight / 20) + 4);
-    const ext = f.path.split('.').pop().toLowerCase(), out = document.createDocumentFragment(), nums = [];
-    for (let i = start; i < end; ++i) { highlight(lines[i],ext,out); out.append('\n'); nums.push(i+1); }
-    // Both displays clip to a stationary viewport; only their inner spans move.
-    const txt = document.createElement('span'); txt.style.transform = 'translate(' + (-a.scrollLeft) + 'px,' + (start*20-a.scrollTop) + 'px)'; txt.append(out); hi.replaceChildren(txt);
-    const num = document.createElement('span'); num.style.transform = 'translateY(' + (start*20-a.scrollTop) + 'px)'; num.textContent = nums.join('\n'); gutter.replaceChildren(num);
+    // Horizontal scroll or a fractional row need only move the existing
+    // viewport. Re-tokenize only when source or visible line range changes.
+    if (!painted || painted.lines !== lines || painted.start !== start || painted.end !== end) {
+      const ext = f.path.split('.').pop().toLowerCase(), out = document.createDocumentFragment(), nums = [];
+      for (let i = start; i < end; ++i) { highlight(lines[i],ext,out); out.append('\n'); nums.push(i+1); }
+      const txt = document.createElement('span'), num = document.createElement('span');
+      txt.append(out); hi.replaceChildren(txt); num.textContent = nums.join('\n'); gutter.replaceChildren(num);
+      painted = { lines, start, end, txt, num };
+    }
+    const dy = (start*20-a.scrollTop) + 'px';
+    painted.txt.style.transform = 'translate(' + (-a.scrollLeft) + 'px,' + dy + ')';
+    painted.num.style.transform = 'translateY(' + dy + ')';
   }
   function later() { if (!animation) animation = requestAnimationFrame(paint); }
   function insert(a, text) {
