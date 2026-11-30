@@ -55,29 +55,7 @@ const clarifications = {
   single: 'Which one task or timer action should I do first?',
   ambiguous: 'I’m not sure what you want to change. Please describe one task or timer action with its details.',
 };
-const sniffDate = /\b(?:today|tomorrow|tonight|yesterday|next (?:week|month|year)|in (?:\d+|one|two|three|four|five|six|seven) (?:days?|weeks?|months?)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?)\b/i;
-function localDay(now) {
-  return [now.getFullYear(), String(now.getMonth()+1).padStart(2,'0'), String(now.getDate()).padStart(2,'0')].join('-');
-}
-function groundedTaskDate(text, output, now) {
-  const absolute = text.match(/\b\d{4}-\d{2}-\d{2}\b/g) || [];
-  const relative = text.match(/\b(?:today|tonight|tomorrow|yesterday)\b/ig) || [];
-  const days = new Set(absolute);
-  for (const term of relative) {
-    const d = new Date(now);
-    d.setDate(d.getDate()+({tomorrow:1,yesterday:-1}[term.toLowerCase()] || 0));
-    days.add(localDay(d));
-  }
-  for (const match of text.matchAll(/\bin (\d{1,3}|one|two|three|four|five|six|seven) (days?|weeks?)\b/ig)) {
-    const count={one:1,two:2,three:3,four:4,five:5,six:6,seven:7}[match[1].toLowerCase()] ?? Number(match[1]);
-    const d=new Date(now);d.setDate(d.getDate()+count*(match[2].toLowerCase().startsWith('week')?7:1));
-    days.add(localDay(d));
-  }
-  const weekdays=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
-  const named=[...text.matchAll(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/ig)];
-  if (named.some(m=>weekdays[new Date(output+'T12:00:00').getDay()]!==m[1].toLowerCase())) return false;
-  return !days.size || (days.size === 1 && days.has(output));
-}
+const {readDate}=require('./dexi-calendar-date');
 function toolRequest(text, names, toolDefinitions, now=new Date()) {
   const capabilityHints = [
     names.includes(TASK) && 'The built-in Tasks skill is manage_tasks: call it to list, add, complete or reopen a task. “Pull up my checklist” asks to list; it is not a request to write.',
@@ -109,13 +87,20 @@ function decision(text, response, now=new Date(), options={}) {
   if (/\b(?:and then|after that|or (?:instead|maybe)|then (?:start|add|create|complete|pause|reset|reopen))\b/i.test(text)) return {text:clarifications.single};
   if (name === TASK) {
     const fields=options.fieldsText ?? text;
+    let candidate=input;
     if (input.action === 'add' && !options.relative) {
-      if (!input.date || !sniffDate.test(fields)) return options.conversational ? {clarification:true,text:'What day should this task be due? Nothing has been added yet.'} : {text:clarifications.date};
-      if (!groundedTaskDate(fields,input.date,now)) return {text:'I couldn’t verify the requested due date. Nothing has been added.'};
+      const date=readDate(options.dateFields ?? fields,now);
+      if (!date) return options.conversational ? {clarification:true,field:'date',text:'What day should this task be due? If the date is ambiguous, use a month name or YYYY-MM-DD. Nothing has been added yet.'} : {text:clarifications.date};
+      if (input.date!==undefined && date!==input.date) return {text:'I couldn’t verify the requested due date. Nothing has been added.'};
+      if (input.date===undefined) candidate={...input,date};
     }
     if (input.time && !options.relative && !/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|noon|midnight|at (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b/i.test(fields)) return {text:clarifications.ambiguous};
     if (input.priority && !/\b(?:priorit(?:y|ise|ize)|urgent|important|low|medium|high)\b/i.test(text)) return {text:clarifications.ambiguous};
-    const command = validateTaskSkill(input);
+    if(candidate.action==='add' && candidate.time) {
+      try { require('./tasks').dueMsFromParts(candidate.date,candidate.time); }
+      catch { return {text:'That date and time is not valid on your device. Nothing was added.'}; }
+    }
+    const command = validateTaskSkill(candidate);
     if (!command || (command.input.title && !text.toLowerCase().includes(command.input.title.toLowerCase()))) return {text:clarifications.title};
     const {action,input:p} = command;
     const title = action === 'list' ? 'Show your open tasks?' : ({add:'Add',complete:'Complete',reopen:'Reopen'}[action]+' task: '+p.title+'?');

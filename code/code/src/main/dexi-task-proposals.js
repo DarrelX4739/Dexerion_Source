@@ -6,17 +6,10 @@
 const { validateTaskSkill }=require('./dexi-native-intents');
 const { MAX_TASKS }=require('./dexi-task-batch');
 const { relativeDue }=require('./dexi-relative-due');
-const LITERAL_DATE=/\b(?:today|tonight|tomorrow|yesterday|\d{4}-\d{2}-\d{2})\b/ig;
+const {readDate}=require('./dexi-calendar-date');
 const COMMON_DATE=/\b(?:both|all(?: (?:of )?(?:them|these|those|my tasks))?|each)(?:\s+(?:are|due|for|by|on|on the|need to be done))*\s+(today|tonight|tomorrow|yesterday|\d{4}-\d{2}-\d{2})\b/i;
 const PUNCT=/[;\n]|\b(?:and|plus|also)\b|,/ig;
 
-function calendarDay(token,at) {
-  if (/^\d/.test(token)) return token;
-  const date=new Date(at);
-  const offset={tomorrow:1,yesterday:-1}[token.toLowerCase()]||0;
-  date.setDate(date.getDate()+offset);
-  return [date.getFullYear(),date.getMonth()+1,date.getDate()].map((n,i)=>String(n).padStart(i?2:4,'0')).join('-');
-}
 function typedSpan(text,title) {
   const escaped=title.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const word='[\\p{L}\\p{N}_]';
@@ -78,9 +71,8 @@ function itemsFromCalls(calls,text,at) {
     if (rel) {
       if (!rel.date || rel.date!==item.date || rel.time!==item.time) return null;
     } else {
-      const dates=new Set([...clause.matchAll(LITERAL_DATE)].map(m=>calendarDay(m[0],at)));
-      if (!dates.size && common) dates.add(calendarDay(common,at));
-      if (dates.size!==1 || !dates.has(item.date)) return null;
+      const date=readDate(clause+(common?' '+common:''),at);
+      if (!date || date!==item.date) return null;
       if (typedClock(clause)!==(item.time||'')) return null;
     }
     const priorities=new Set([...clause.matchAll(/\b(high|medium|low)[ -]+priority\b/gi)].map(m=>m[1].toLowerCase()));

@@ -74,15 +74,17 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tas
         }
         let proposal;
         if (name==='manage_tasks' || name==='control_pomodoro') {
-          const rel=name==='manage_tasks' && input.action==='add' && relativeDue(text,at);
           const cut=typeof input.title==='string'?text.toLowerCase().indexOf(input.title.toLowerCase()):-1;
           const outsideTitle=cut<0?text:text.slice(0,cut)+' '+text.slice(cut+input.title.length);
+          const rel=name==='manage_tasks' && input.action==='add' && relativeDue(outsideTitle,at);
           const clock=name==='manage_tasks' && input.action==='add' && !rel ? typedClock(outsideTitle) : '';
-          if (rel?.text) proposal=rel;
+          if (name==='manage_tasks' && input.action==='add' && !rel && /\b(?:UTC|GMT|AEST|AEDT|PST|PDT|CST|CDT|EST|EDT)\b|\b[A-Z][a-z]+\/[A-Z][A-Za-z_]+\b/.test(outsideTitle))
+            proposal={text:'Tasks use this device’s timezone. Please restate the due date and time in local time. Nothing was added.'};
+          else if (rel?.text) proposal=rel;
           else if (rel && (rel.time!==input.time || rel.date!==input.date)) proposal={text:'I couldn’t verify the proposed date and time against your request. Nothing has been added.'};
           else if (clock===null) proposal={text:'What local time should I use for that task? Include AM or PM, or use 24-hour time. Nothing has been added yet.',clarification:true};
           else if (clock && input.time!==clock) proposal={text:'The proposed time didn’t match the time you gave. Nothing has been added.'};
-          else proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel,fieldsText:outsideTitle});
+          else proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel,fieldsText:outsideTitle,dateFields:prior?.field==='date'?message.text:outsideTitle});
           // A computed deadline is not authority to substitute a different
           // task or turn an explicit high priority into an invented one.
           if (name==='manage_tasks' && input.action==='add' && proposal.command) {
@@ -91,7 +93,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,tas
             if ((rel && literal && literal[1].trim().replace(/^["“']|["”']$/g,'').toLowerCase()!==input.title.toLowerCase()) ||
                 priorities.some(p=>p!==input.priority)) return {text:'I couldn’t verify the proposed task title or priority. Nothing has been added.'};
           }
-          if (proposal.clarification) clarification.set(owner,{account,chat,messageId,text,at,question:proposal.text});
+          if (proposal.clarification) clarification.set(owner,{account,chat,messageId,text,at,question:proposal.text,field:proposal.field});
           if (proposal.text) return {text:proposal.text};
         } else {
           proposal=prepareBrowser(name,text,input,browser,{conversational:true});

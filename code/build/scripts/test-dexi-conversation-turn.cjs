@@ -304,3 +304,55 @@ test('ordinary timer paraphrases use native calls with equivalent grounded units
     ['Please block Bloomberg in my timer',{action:'block',sites:'bloomberg.com'}],
   ]) assert.ok(decision(text,response('control_pomodoro',input),new Date(at),{conversational:true}).command,text);
 });
+
+test('local calendar pins named dates, leap days, weekday offsets and conflicting descriptions, including multi-task and relative deadlines',()=>{
+  const {readDate}=require('../../code/src/main/dexi-calendar-date');
+  const {itemsFromCalls}=require('../../code/src/main/dexi-task-proposals');
+  for(const [text,day] of [
+    ['on Tuesday','2032-05-04'],['next Tuesday','2032-05-04'],['last Monday','2032-04-26'],
+    ['Friday next week','2032-05-07'],['on the 1st of December','2032-12-01'],['December 1, 2033','2033-12-01'],
+    ['15/06/2032','2032-06-15'],['06/15/2032','2032-06-15'],['3/4',null],['31 February',null],
+    ['Tuesday, May 5th',null],['May 5, 2032 (Wednesday)','2032-05-05'],['Saturday','2032-05-01'],
+    ['in 1 month','2032-06-01'],['next week',null],['3/4/2032, to be precise 2032-04-03','2032-04-03'],
+    ['next February 29','2036-02-29'],['03/04/2032 and 13/05/2032',null],
+  ]) assert.equal(readDate(text,at),day,text);
+  const boundary=new Date(2032,0,31,23,59);
+  assert.equal(readDate('in one month',boundary),'2032-02-29');
+  assert.equal(readDate('tomorrow',boundary),'2032-02-01');
+  assert.equal(readDate('today',boundary),'2032-01-31');
+  assert.deepEqual(relativeDue('30 minutes before 6:30 pm on next Tuesday',at),{date:'2032-05-04',time:'18:00'});
+  const list=[{name:'manage_tasks',input:{action:'add',title:'pack reeds',date:'2032-05-04'}},
+    {name:'manage_tasks',input:{action:'add',title:'charge radio',date:'2032-05-27'}}];
+  assert.deepEqual(itemsFromCalls(list,'pack reeds on Tuesday; charge radio on 27 May.',at),list.map(({input:{title,date}})=>({title,date})));
+  assert.equal(itemsFromCalls([{...list[0],input:{...list[0].input,date:'2032-05-11'}},list[1]],'pack reeds on Tuesday; charge radio on 27 May.',at),null);
+});
+test('ambiguous written dates ask once; a direct date clarification runs the original task with its verified time',async()=>{
+  const f=fixture(),text='Put pack reeds on my list for 3/4 at noon';
+  const input={action:'add',title:'pack reeds',date:'2033-04-03',time:'12:00'};
+  const initial=await f.make(f.user(text)).localTool(response('manage_tasks',input));
+  assert.match(initial.text,/What day/);assert.equal(f.cards.length,0);
+  f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+  const done=await f.make(f.user('3 April 2033.')).localTool(response('manage_tasks',input));
+  assert.match(done.text,/2033-04-03 at 12:00/);assert.equal(f.tasks.length,1);
+  for(const [msg,date] of [['Put RSVP on my list next Tuesday','2032-06-01'],['Put RSVP on my list for December 1','2032-11-11']]) {
+    assert.match((await f.make(f.user(msg)).localTool(response('manage_tasks',{action:'add',title:'RSVP',date}))).text,/couldn’t verify/);
+  }
+  // A clock/day inside an explicitly named task does not become its deadline.
+  const title='leave 30 minutes before 6 tomorrow';
+  const metadata=await f.make(f.user('Add a task called '+title)).localTool(response('manage_tasks',{action:'add',title,date:'2032-05-02',time:'05:30'}));
+  assert.match(metadata.text,/What day/);assert.equal(f.tasks.length,1);
+  const zone=await f.make(f.user('Add RSVP to my list for tomorrow at noon EST')).localTool(response('manage_tasks',
+    {action:'add',title:'RSVP',date:'2032-05-02',time:'12:00'}));
+  assert.match(zone.text,/device’s timezone/);assert.equal(f.tasks.length,1);
+});
+
+test('a task never silently moves across a missing spring-forward wall clock',()=>{
+  const {spawnSync}=require('node:child_process');
+  const modulePath=require.resolve('../../code/src/main/tasks');
+  const child=spawnSync(process.execPath,['-e',
+    "const assert=require('node:assert/strict'),{dueMsFromParts:due}=require(process.argv[1]);"+
+    "assert.throws(()=>due('2024-10-06','02:30'),/local time does not exist/);"+
+    "assert.equal(new Date(due('2024-10-06','03:30').dueMs).getHours(),3);",modulePath],
+    {encoding:'utf8',env:{...process.env,TZ:'Australia/Sydney'}});
+  assert.equal(child.status,0,child.stderr);
+});

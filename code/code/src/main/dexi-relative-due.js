@@ -6,16 +6,7 @@ const addMayNeedDate = 'I can add this in Dexerion Tasks. What date should it be
 const invalid = 'I couldn’t match that to a safe browser action. Nothing was changed.';
 const formatDate = date => [date.getFullYear(),date.getMonth()+1,date.getDate()].map((v,i)=>String(v).padStart(i ? 2 : 4,'0')).join('-');
 const formatTime = date => [date.getHours(),date.getMinutes()].map(v=>String(v).padStart(2,'0')).join(':');
-function explicitAnchor(text, now) {
-  const tokens = text.match(/\b(?:today|tomorrow|tonight|yesterday|\d{4}-\d{2}-\d{2})\b/gi) || [];
-  const days = new Set(tokens.map(token=>{
-    if (/^\d/.test(token)) return token;
-    const d = new Date(now);
-    d.setDate(d.getDate() + (token.toLowerCase()==='tomorrow' ? 1 : token.toLowerCase()==='yesterday' ? -1 : 0));
-    return formatDate(d);
-  }));
-  return days.size===1 ? days.values().next().value : null;
-}
+const {readDate}=require('./dexi-calendar-date');
 // Ground computed offsets against the words actually supplied, not a clock or
 // due date the provider invented. This does not select the tool.
 function relativeDue(text, now) {
@@ -32,7 +23,7 @@ function relativeDue(text, now) {
   const qualifier = text.slice(m.index+m[0].length);
   const spokenPeriod = /\b(?:evening|afternoon|tonight)\b/i.test(qualifier) ? 'p' : /\bmorning\b/i.test(qualifier) ? 'a' : '';
   const period = (m[5] || followPeriod || spokenPeriod).toLowerCase();
-  const anchor = explicitAnchor(text,now);
+  const anchor = readDate(text,now);
   if (hour > 23 || min > 59 || (period && (hour<1 || hour>12))) return {text:invalid};
   const isAmbiguous = !period && hour>=1 && hour<=12 && !/^0\d{3}$/.test(digits);
   if ((!anchor || isAmbiguous)) return {text:!anchor && isAmbiguous ? promptForMissing :

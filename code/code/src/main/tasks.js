@@ -38,6 +38,9 @@ function dueMsFromParts(dateStr, timeStr) {
   if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== day) {
     throw new Error('That due date does not exist.');
   }
+  // JS silently advances a wall time in a spring-forward gap. Never save
+  // 03:30 and tell the user their task is due at the nonexistent 02:30.
+  if (dt.getHours() !== hh || dt.getMinutes() !== mm) throw new Error('That local time does not exist on this date.');
   return { dueMs: dt.getTime(), hasTime };
 }
 

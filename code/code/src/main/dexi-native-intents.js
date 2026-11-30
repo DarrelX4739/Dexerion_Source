@@ -80,7 +80,7 @@ function runNativeIntent(command, { tasks, pomodoro }) {
   if (action === 'capabilities') return 'Dexi can use your built-in Tasks and Pomodoro timer right here, without an AI provider key.\n\n'+
     '- **Tasks:** Try “List my tasks”, “Add a task to buy groceries tomorrow”, “Complete task buy groceries”, or “Reopen task buy groceries”.\n'+
     '- **Pomodoro:** Try “Start a 25-minute Pomodoro”, “Check my Pomodoro”, or “Pause my Pomodoro”.\n\n'+
-    'These examples run locally. With your AI provider connected, you can use your own words, like “Pencil in buy oranges on my to-do list for tomorrow” or “Kick off a half-hour work sprint”. Only that request goes to your provider. Dexi shows the proposed action before using your account’s tasks or the shared timer.';
+    'These examples run locally. With your AI provider connected, you can use your own words, like “Pencil in buy oranges on my to-do list for tomorrow” or “Kick off a half-hour work sprint”. Normal connected chat includes its conversation context; native task lists and timer results stay on your device. Dexi shows the proposed action before using your account’s tasks or the shared timer.';
   if (action === 'help') return 'A task needs a title and due date. Try “Add a task to buy groceries tomorrow at 15:30”.';
   if (action === 'add') {
     const created=tasks('add',input);
