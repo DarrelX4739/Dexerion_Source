@@ -86,15 +86,38 @@ test('every generated control works, including a runtime-added delegated item', 
     await win.press('#ai-input', 'Enter');
     const card = win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
     await expect(card).toBeVisible({ timeout: 30000 });
-    const frame = win.frameLocator('#ai-messages .dxa-card[data-kind="site"] iframe.dxa-frame:not([style*="visibility: hidden"])');
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label', 'Send');
+    const preview = card.locator('iframe.dxa-frame:not([style*="visibility: hidden"])');
+    await expect(preview).toHaveAttribute('src', /^dexsite:\/\//);
+    const frame = preview.contentFrame();
 
     // The fixture's own self-check rendered: one state object, one status line.
     await expect(frame.locator('#status')).toHaveText('Items: 0', { timeout: 15000 });
     await expect(frame.locator('#undo')).toBeDisabled();
 
     // 1. Native button -> visible state change.
-    await frame.locator('#toggle').click();
-    await expect(frame.locator('#status')).toHaveText('Toggle on');
+    const toggle = frame.locator('#toggle');
+    const beforeClick = await toggle.evaluate(el => {
+      const doc = el.ownerDocument;
+      doc.__dexTestPointer = [];
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        doc.addEventListener(type, event => {
+          doc.__dexTestPointer.push([type, event.target?.id || '', event.isTrusted]);
+        }, { capture: true, once: true });
+      }
+      return { url: doc.URL, timeOrigin: doc.defaultView.performance.timeOrigin, pressed: el.getAttribute('aria-pressed') };
+    });
+    try {
+      await toggle.click();
+      await expect(frame.locator('#status')).toHaveText('Toggle on');
+    } catch (error) {
+      const afterClick = await toggle.evaluate(el => ({
+        url: el.ownerDocument.URL, timeOrigin: el.ownerDocument.defaultView.performance.timeOrigin,
+        pressed: el.getAttribute('aria-pressed'), pointer: el.ownerDocument.__dexTestPointer,
+      }), undefined, { timeout: 1000 }).catch(() => null);
+      console.error('Generated preview toggle state:', JSON.stringify({beforeClick,afterClick,pageErrors}));
+      throw error;
+    }
     await expect(frame.locator('#toggle')).toHaveAttribute('aria-pressed', 'true');
     await frame.locator('#toggle').click();
     await expect(frame.locator('#status')).toHaveText('Toggle off');
