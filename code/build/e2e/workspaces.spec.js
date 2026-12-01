@@ -72,6 +72,7 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
     await api().getByRole('textbox', { name: 'New workspace' }).fill('Projects');
     await api().getByRole('button', { name: 'Create', exact: true }).click();
     await expect(api()).toBeHidden();
+    await expect.poll(active).toBe(base+'/pin');
     await expect(row(pinned)).toHaveClass(/\bpinned\b/);
     await expect(row(main)).toHaveCount(0);
     await expect(row(moved)).toHaveCount(0);
@@ -127,13 +128,15 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
     expect((await state()).tabs.map(t => [t.url, t.pinned])).toEqual([
       [base + '/pin', true], [base + '/work', false], [base + '/move', false],
     ]);
-    await expect(run.win.getByRole('button', { name: 'Pinned fixture (pinned)' })).toBeVisible();
+    const pinButton=run.win.getByRole('button',{name:'Pinned fixture (pinned)'});
+    await expect(pinButton).toHaveCount(0);
 
     // Closing the last ordinary tab stays in Projects, first on the shared
     // pin, then on a local blank tab once there are no visible tabs left.
     const project = await state();
     for (const other of project.tabs.filter(t => !t.pinned)) await invoke('dex:close-tab', other.id);
     await expect.poll(active).toBe(base + '/pin');
+    await expect(pinButton).toBeVisible();
     const pin = (await state()).active;
     await invoke('dex:tab-pin', pin, false);
     await invoke('dex:close-tab', pin);

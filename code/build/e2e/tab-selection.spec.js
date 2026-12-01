@@ -62,8 +62,9 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     await group.click();
     await expect(selectButton('Hidden group one')).toHaveCount(0);
 
-    // The pinned prefix is visible, but neither Ctrl nor range can select it.
-    await selectButton('Pinned (pinned)').click({ modifiers: ['Control'] });
+    // An inactive pin still belongs to the window but has no selectable rail row.
+    await expect(selectButton('Pinned (pinned)')).toHaveCount(0);
+    expect((await state()).tabs.find(t=>t.url===base+'/pin')?.pinned).toBe(true);
     await assertChosen([]);
     await selectButton('Alpha').click({ modifiers: ['Control'] });
     await selectButton('Beta').press('Control+Space');
@@ -130,6 +131,14 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     await expect(actions()).toBeHidden();
     expect(hits).toEqual(['/keep']);
     expect((await state()).bookmarks.roots.other.map(b => b.url)).toEqual(['/a', '/b', '/keep'].map(route => base + route));
+
+    // When the pin is explicitly shown, its modifier-click is still not a
+    // bulk selection. Do this after the lazy-restore assertions above.
+    const pinned=(await state()).tabs.find(t=>t.url===base+'/pin');
+    await invoke('dex:activate-tab',pinned.id);
+    await selectButton('Pinned (pinned)').click({modifiers:['Control']});
+    await assertChosen([]);
+    await expect(actions()).toBeHidden();
   } finally {
     try { if (run) await run.app.close(); }
     finally {
