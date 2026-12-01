@@ -129,6 +129,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || (github.ref == 'refs/heads/alpha' && steps.windows_beta_e2e.outcome == 'success')) }}
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
+          DEX_E2E_PREVIEW_MATCHED: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-preview-repeat/preview-results.json
         run: |
           npm run test:e2e -- e2e/site-runtime-controls.spec.js --output=test-results-preview-repeat --workers=1 --repeat-each=2 --reporter=list,github,json

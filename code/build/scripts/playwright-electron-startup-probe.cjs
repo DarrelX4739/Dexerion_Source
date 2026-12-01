@@ -18,10 +18,71 @@ const points = [
 ];
 const marker = staticName => 'process.stderr.write(' + JSON.stringify('[startup-boundary] ' + staticName + '\n') + ');';
 
+// page ID is an ordinal scoped to one Chromium connection. No original
+// target IDs, paths, hosts, query strings or URL text leave the probe.
+function initialPageCategory(value) {
+  const url = typeof value === 'string' ? value : null;
+  if (url === null) return 'unknown';
+  if (url === '' || url === ':' || /^about:blank(?:[?#]|$)/i.test(url)) return 'blank';
+  if (/^file:\/\//i.test(url)) return /(?:^|\/)shell\.html(?:[?#]|$)/i.test(url) ? 'shell' : 'local-file';
+  const internal = /^dexerion:\/\/([^/?#]+)/i.exec(url)?.[1]?.toLowerCase();
+  if (internal) {
+    if (['newtab', 'new-tab', 'bookmarks', 'settings', 'welcome'].includes(internal)) {
+      return internal === 'newtab' ? 'new-tab' : internal;
+    }
+    return 'internal';
+  }
+  if (/^dexsite:/i.test(url)) return 'preview';
+  if (/^chrome-extension:/i.test(url)) return 'extension';
+  if (/^devtools:/i.test(url)) return 'devtools';
+  if (/^https?:/i.test(url)) return 'web';
+  return 'other';
+}
+
+function pageDetail(state, crPage, phase, url) {
+  try {
+    const owner = crPage._browserContext._browser;
+    if (owner.options.name !== 'electron') return;
+    let run = state.get(owner);
+    if (!run) {
+      run = { ids:new WeakMap(), next:0, count:0 };
+      state.set(owner, run);
+    }
+    if (run.count >= 100) return;
+    let id = run.ids.get(crPage);
+    if (!id) { id = ++run.next; run.ids.set(crPage, id); }
+    if (url === undefined) {
+      try { url = crPage._page.mainFrame().url(); } catch { /* frame does not yet exist */ }
+    }
+    run.count++;
+    process.stderr.write('[startup-page] ' + id + ' ' + phase + ' ' + initialPageCategory(url) + '\n');
+  } catch { /* diagnostics must not throw into startup */ }
+}
+
+const initialWait = 'await Promise.all([...this._crPages.values()].map((crPage) => crPage._page.waitForInitializedOrError()));';
+const pageCreated = 'this._crPages.set(targetInfo.targetId, crPage);';
+const pageDetached = 'const crPage = this._crPages.get(targetId);\n        if (crPage) {\n          this._crPages.delete(targetId);';
+const frameCommit = 'this._page.frameManager.frameCommittedNewDocumentNavigation(framePayload.id, framePayload.url + (framePayload.urlFragment || ""), framePayload.name || "", framePayload.loaderId, initial);';
+const waitNav = 'promises2.push(this._firstNonInitialNavigationCommittedPromise);';
+
 function instrument(source) {
-  if (!points.every(([anchor]) => source.indexOf(anchor) >= 0 && source.indexOf(anchor) === source.lastIndexOf(anchor))) return null;
+  const anchors = [...points.map(([anchor]) => anchor), initialWait, pageCreated, pageDetached, frameCommit, waitNav];
+  if (!anchors.every(anchor => source.indexOf(anchor) >= 0 && source.indexOf(anchor) === source.lastIndexOf(anchor))) return null;
   for (const [anchor, begin, end] of points) source = source.replace(anchor, marker(begin) + anchor + marker(end));
-  return source;
+  source = source
+    .replace(pageCreated, pageCreated + '__dexStartupPage(crPage,"created",targetInfo.url);')
+    .replace(pageDetached, pageDetached + '__dexStartupPage(crPage,"detached");')
+    .replace(frameCommit, frameCommit + 'if(this._isMainFrame()&&!framePayload.parentId)__dexStartupPage(this._crPage,initial?"initial-frame":"committed-frame",framePayload.url);')
+    .replace(waitNav, 'if(this._isMainFrame())void Promise.all(promises2).then(()=>__dexStartupPage(this._crPage,"commands-ready"),()=>__dexStartupPage(this._crPage,"commands-error"));' + waitNav)
+    .replace(initialWait, `await Promise.all([...this._crPages.values()].map(crPage => {
+      const idle = crPage._page.waitForInitializedOrError();
+      __dexStartupPage(crPage,'waiting');
+      void idle.then(value => __dexStartupPage(crPage,value instanceof Error?'resolved-error':'ready'),
+        () => __dexStartupPage(crPage,'rejected'));
+      return idle;
+    }));`);
+  return source + '\n' + initialPageCategory.toString() + '\n' + pageDetail.toString() +
+    '\nconst __dexStartupPageState=new WeakMap();function __dexStartupPage(...args) {pageDetail(__dexStartupPageState,...args);}\n';
 }
 
 function install() {
@@ -50,4 +111,4 @@ function install() {
 }
 
 if (process.env.DEX_E2E_STARTUP_DETAIL === '1') install();
-module.exports = { instrument };
+module.exports = { instrument, initialPageCategory };
