@@ -118,13 +118,13 @@ jobs:
         run: |
           npm run test:e2e -- --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Isolate Windows fresh and same-profile startup after an E2E failure
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows_beta_e2e.outcome == 'failure' }}
+      - name: Repeat Windows bookmark and search startup for qualification
+        if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || (github.ref == 'refs/heads/alpha' && steps.windows_beta_e2e.outcome == 'success')) }}
         env:
           DEX_E2E_STARTUP_TRACE: '1'
-          DEBUG: 'pw:browser'
+          DEBUG: 'pw:browser,pw:api'
         run: |
-          npm run test:e2e -- e2e/search-keywords.spec.js --workers=1 --repeat-each=2 --reporter=list,github
+          npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/search-keywords.spec.js --grep "nested bookmark folders|explicit address shortcuts" --workers=1 --repeat-each=2 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha') }}
