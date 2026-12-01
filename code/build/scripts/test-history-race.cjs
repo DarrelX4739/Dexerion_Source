@@ -80,3 +80,36 @@ test('pointer deletion does not start keyboard focus restoration', async t=>{
   f.requests.at(-1).resolve([entry('second')]);await drain();
   assert.equal(f.document.activeElement,f.document.body);
 });
+
+test('pre-existing History status emits one message per committed empty transition', async t=>{
+  const f=fixture();t.after(f.close);
+  const status=f.document.getElementById('search-status');
+  assert.equal(status.getAttribute('role'),'status');
+  assert.equal(status.getAttribute('aria-atomic'),'true');
+  assert.equal(status.textContent,'');
+  const mutations=[];
+  const observer=new f.document.defaultView.MutationObserver(()=>mutations.push(status.textContent));
+  observer.observe(status,{childList:true});
+  t.after(()=>observer.disconnect());
+  f.requests[0].resolve([]);await drain();
+  assert.equal(status.textContent,'','ordinary empty history is not filtered feedback');
+  f.q.focus();
+  f.search('stale');const stale=f.requests.at(-1);
+  f.search('nothing');f.requests.at(-1).resolve([]);await drain();
+  assert.equal(status.textContent,'No matches');
+  stale.resolve([entry('stale')]);await drain();
+  f.search('still nothing');f.requests.at(-1).resolve([]);await drain();
+  assert.deepEqual(mutations,['No matches']);
+  const count=f.requests.length;
+  const win=f.document.defaultView;
+  f.q.value='music';
+  f.q.dispatchEvent(new win.InputEvent('input',{isComposing:true}));
+  assert.equal(f.requests.length,count);
+  f.q.dispatchEvent(new win.CompositionEvent('compositionend'));
+  f.q.dispatchEvent(new win.InputEvent('input'));
+  assert.equal(f.requests.length,count+1,'one query on composition commit');
+  f.requests.at(-1).resolve([entry('music')]);await drain();
+  f.search('none again');f.requests.at(-1).resolve([]);await drain();
+  assert.deepEqual(mutations,['No matches','','No matches']);
+  assert.equal(f.document.activeElement,f.q);
+});

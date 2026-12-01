@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
+const { readSearchStatusAX } = require('./search-status-ax');
 const { captureKeyboardState, keyboardPixelProbe } = require('./capture-keyboard-state');
 
 for (const theme of ['dark', 'light']) {
@@ -79,6 +80,16 @@ for (const theme of ['dark', 'light']) {
           info.annotations.push({ type: 'appearance-unverified', description: 'No matched History pair: the before frame could not be verified.' });
         }
       }
+      await read(`(() => {
+        const q=document.getElementById('q');
+        q.value='no matches fixture';
+        q.dispatchEvent(new Event('input'));
+      })()`);
+      await expect.poll(() => read(`document.querySelector('.dx-empty b')?.textContent`)).toBe('No matches');
+      await expect.poll(() => readSearchStatusAX(run, url)).toEqual({
+        live: 'polite', atomic: true, text: 'No matches',
+      });
+      await expect.poll(() => read(`document.activeElement.id`)).toBe('q');
     } finally {
       try { if (run) await run.app.close(); }
       finally { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }

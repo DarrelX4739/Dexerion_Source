@@ -5,6 +5,8 @@
 .history-day{color:var(--pfg-2);font-size:13px;margin:18px 0 5px}
 button.main{font:inherit;color:inherit;text-align:left;background:none;border:0;padding:0;cursor:pointer}
 button.main:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+/* Available to assistive technology without changing the visible layout. */
+.search-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
 </head><body><div class="dx-page">
 <div class="dx-head">
@@ -18,16 +20,22 @@ button.main:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
   <input id="q" type="search" aria-label="Search history" placeholder="Search history" autocomplete="off">
 </div>
 
+<div class="search-status" id="search-status" role="status" aria-atomic="true"></div>
 <div class="dx-list" id="list"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 const list=document.getElementById('list');
+const searchStatus=document.getElementById('search-status');
+function announceSearchStatus(message){
+  if(searchStatus.textContent!==message)searchStatus.textContent=message;
+}
 const q=document.getElementById('q');
 // Internal history links can seed the existing local filter. Never interpret
 // the search text as markup, a destination or a browser setting.
 const initialQuery=new URLSearchParams(location.search).get('q');
 if (initialQuery && initialQuery.length<=100) q.value=initialQuery;
+let committedQuery=q.value.trim();
 const localDate=new Intl.DateTimeFormat(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 let latestRequest=0;
 function hueOf(h){let n=0;for(const c of h)n=(n*31+c.charCodeAt(0))%360;return n;}
@@ -43,7 +51,7 @@ function empty(title,sub){
 
 async function load(restoreFocus){
   const request=++latestRequest;
-  const term=q.value.trim();
+  const term=committedQuery;
   let entries;
   try{
     entries=await window.dexerion.invoke('dex:history',term,300);
@@ -51,9 +59,10 @@ async function load(restoreFocus){
     if(!Array.isArray(entries))throw new Error('History data is unavailable.');
   }catch(error){
     // Both a result and an error from a previous query can arrive late.
-    if(request===latestRequest)window.DexPage.fail(error,load,list);
+    if(request===latestRequest){announceSearchStatus('');window.DexPage.fail(error,load,list);}
     return;
   }
+  announceSearchStatus(term&&!entries.length?'No matches':'');
   const focus=typeof restoreFocus==='function' ? restoreFocus() : null;
   if(!entries.length){
     empty(term?'No matches':'No history yet',term?'Try a different page title or address.':'Pages you visit will show up here.');
@@ -130,6 +139,14 @@ async function load(restoreFocus){
     target.focus();
   }
 }
-q.addEventListener('input',load);
+function commitSearch(e){
+  if(e.isComposing)return;
+  const term=q.value.trim();
+  if(term===committedQuery)return;
+  committedQuery=term;
+  load();
+}
+q.addEventListener('input',commitSearch);
+q.addEventListener('compositionend',commitSearch);
 load();
 </script></body></html>

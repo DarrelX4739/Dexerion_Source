@@ -30,6 +30,8 @@
 @keyframes dl-pulse{50%{opacity:.35;transform:scale(.75)}}
 @keyframes dl-indeterminate{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
 @media(max-width:720px){.dl-row{flex-wrap:wrap}.dl-actions{max-width:none;width:100%;justify-content:flex-start;margin-left:43px}}
+/* Available to assistive technology without changing the visible layout. */
+.search-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
 </head><body><div class="dx-page">
 <div class="dx-head">
@@ -49,16 +51,22 @@
     <option value="retryable">Can retry</option><option value="cancelled">Cancelled</option>
   </select></label>
 </div>
+<div class="search-status" id="search-status" role="status" aria-atomic="true"></div>
 <div class="dx-list" id="list"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 const list=document.getElementById('list');
-const actionChannels=new WeakMap();
+const searchStatus=document.getElementById('search-status');
+function announceSearchStatus(message){
+  if(searchStatus.textContent!==message)searchStatus.textContent=message;
+}
+const actionChannels=new WeakMap(), pendingTransferActions=new Set();
 let refreshTimer=null;
 let paintedDownloads=[], allDownloads=[], latestRequest=0;
 const downloadQuery=document.getElementById('download-query');
 const statusFilter=document.getElementById('download-filter');
+let committedQuery=downloadQuery.value;
 const normalizeSearch=x=>String(x||'').normalize('NFKC').toLowerCase().trim();
 function matchesDownloadStatus(download,status){
   if(!status)return true;
@@ -68,7 +76,7 @@ function matchesDownloadStatus(download,status){
   return download.state===status;
 }
 function filteredDownloads(preserveFocus=false){
-  const terms=normalizeSearch(downloadQuery.value).split(/\s+/u).filter(Boolean), status=statusFilter.value;
+  const terms=normalizeSearch(committedQuery).split(/\s+/u).filter(Boolean), status=statusFilter.value;
   const visible=allDownloads.filter(d=>{
     if(!matchesDownloadStatus(d,status))return false;
     if(!terms.length)return true;
@@ -81,7 +89,9 @@ function filteredDownloads(preserveFocus=false){
   const focused=preserveFocus===true&&document.hasFocus()?document.activeElement:null;
   const channel=actionChannels.get(focused);
   const previous=channel?paintedDownloads.find(({row})=>row.contains(focused)):null;
-  paintDownloads(visible,Boolean(terms.length||status));
+  const filtered=Boolean(terms.length||status);
+  paintDownloads(visible,filtered);
+  announceSearchStatus(filtered&&!visible.length?'No downloads match':'');
   if(previous&&!focused.isConnected&&document.hasFocus()&&document.activeElement===document.body){
     const current=paintedDownloads.find(({download})=>download.id===previous.download.id);
     const buttons=current?[...current.row.querySelectorAll('.dl-actions button:not(:disabled)')]:[];
@@ -128,7 +138,27 @@ function actionButton(label,channel,id,danger){
   button.className='btn ghost'+(danger?' danger':'');
   button.textContent=label;
   actionChannels.set(button,channel);
+  const transfer=channel==='dex:download-pause'||channel==='dex:download-resume';
+  if(transfer&&pendingTransferActions.has(id))button.setAttribute('aria-disabled','true');
   button.onclick=async()=>{
+    if(transfer){
+      if(button.disabled||pendingTransferActions.has(id))return;
+      // Native disabled moves focus to BODY before the resulting repaint.
+      // Keep the control focused but reject repeat activation during the IPC.
+      pendingTransferActions.add(id);
+      button.setAttribute('aria-disabled','true');
+      try{await window.dexerion.invoke(channel,id);await load();}
+      finally{
+        pendingTransferActions.delete(id);
+        button.removeAttribute('aria-disabled');
+        const current=paintedDownloads.find(r=>r.download.id===id)?.row;
+        for(const control of current?.querySelectorAll('.dl-actions button')||[]){
+          const action=actionChannels.get(control);
+          if(action==='dex:download-pause'||action==='dex:download-resume')control.removeAttribute('aria-disabled');
+        }
+      }
+      return;
+    }
     button.disabled=true;
     try{await window.dexerion.invoke(channel,id);await load();}
     finally{button.disabled=false;}
@@ -203,7 +233,7 @@ function render(download){
     actions.appendChild(resume);
   }else if(download.active){
     const pause=actionButton('Pause','dex:download-pause',download.id);
-    pause.disabled=!download.canResume;
+    pause.disabled=download.state!=='progressing';
     actions.appendChild(pause);
   }
   if(download.active)actions.appendChild(actionButton('Cancel','dex:download-cancel',download.id));
@@ -273,7 +303,7 @@ async function load(){
     allDownloads=downloads;
     filteredDownloads(true);
   }catch(error){
-    if(request===latestRequest)window.DexPage.fail(error,load,list);
+    if(request===latestRequest){announceSearchStatus('');window.DexPage.fail(error,load,list);}
   }
 }
 function scheduleLoad(){
@@ -281,8 +311,13 @@ function scheduleLoad(){
   refreshTimer=setTimeout(load,50);
 }
 document.getElementById('folder').onclick=()=>window.dexerion.invoke('dex:download-folder');
-downloadQuery.addEventListener('input',e=>{if(!e.isComposing)filteredDownloads();});
-downloadQuery.addEventListener('compositionend',filteredDownloads);
+function commitSearch(e){
+  if(e.isComposing || downloadQuery.value===committedQuery)return;
+  committedQuery=downloadQuery.value;
+  filteredDownloads();
+}
+downloadQuery.addEventListener('input',commitSearch);
+downloadQuery.addEventListener('compositionend',commitSearch);
 statusFilter.addEventListener('change',filteredDownloads);
 window.dexerion.on('dex:downloads-updated',scheduleLoad);
 load();

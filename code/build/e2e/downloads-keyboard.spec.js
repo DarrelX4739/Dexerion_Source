@@ -5,25 +5,38 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { launchDexerion } = require('./app');
+const { readSearchStatusAX } = require('./search-status-ax');
 const { captureKeyboardState, keyboardPixelProbe } = require('./capture-keyboard-state');
 
 for (const theme of ['dark', 'light']) {
   test(`Downloads keeps keyboard focus through real progress in ${theme} mode`, async ({}, info) => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-download-keys-'));
     const url = 'dexerion://downloads';
-    const chunk = Buffer.alloc(64 * 1024, 97);
+    const step = 64 * 1024;
+    const payload = Buffer.alloc(step * 8);
+    for (let i = 0; i < 8; i++) payload.fill(65 + i, i * step, (i + 1) * step);
     const saves = path.join(profile, 'Downloads');
     fs.mkdirSync(saves);
     fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
       theme, downloadDir: saves, onboardingDecision: 'finished', restoreSession: false, welcomeDaily: false,
     }));
-    let stream;
+    let stream, sent = 0, target = step;
+    const sendThrough = (end, close = false) => {
+      target = end;
+      if (!stream || stream.destroyed) return;
+      const part = payload.subarray(sent, end);
+      sent = end;
+      if (close) stream.end(part);
+      else if (part.length) stream.write(part);
+    };
     const server = http.createServer((req, res) => {
       const slow = req.url === '/slow';
-      const length = slow ? chunk.length * 8 : chunk.length;
+      const length = slow ? payload.length : step;
       const range = slow && /^bytes=(\d+)-$/.exec(req.headers.range || '');
       const offset = range ? Number(range[1]) : 0;
+      if (offset >= length) { res.writeHead(416, { 'Content-Range': `bytes */${length}` }); res.end(); return; }
       res.writeHead(range ? 206 : 200, {
         ...(range ? { 'Content-Range': `bytes ${offset}-${length - 1}/${length}` } : {}),
         'Content-Type': 'application/octet-stream',
@@ -31,7 +44,10 @@ for (const theme of ['dark', 'light']) {
         'Content-Length': length - offset,
         ETag: '"dex-download-keyboard-fixture"', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store',
       });
-      if (slow) { stream = res; res.write(chunk.subarray(0, length - offset)); } else res.end(chunk);
+      if (!slow) { res.end(payload.subarray(0, step)); return; }
+      stream = res;
+      sent = offset;
+      sendThrough(Math.max(target, offset), target === payload.length);
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = 'http://127.0.0.1:' + server.address().port;
@@ -90,7 +106,7 @@ for (const theme of ['dark', 'light']) {
       await focused('slow.txt', 'Pause');
       await capture('pause-before', 'slow.txt', 'Pause');
       let baseline = await read(getProgress);
-      stream.write(chunk);
+      sendThrough(2 * step);
       await expect.poll(() => read(getProgress)).toBeGreaterThan(baseline);
       await focused('slow.txt', 'Pause');
       await capture('pause-after', 'slow.txt', 'Pause');
@@ -99,23 +115,50 @@ for (const theme of ['dark', 'light']) {
       await focused('finished.txt', 'Open');
       await capture('open-before', 'finished.txt', 'Open');
       baseline = await read(getProgress);
-      stream.write(chunk);
+      sendThrough(3 * step);
       await expect.poll(() => read(getProgress)).toBeGreaterThan(baseline);
       await focused('finished.txt', 'Open');
       await capture('open-after', 'finished.txt', 'Open');
 
       for (let i = 0; i < 3; i++) await key('Tab', ['shift']);
       await focused('slow.txt', 'Pause');
-      const slowId = (await invoke('dex:downloads')).find(d => d.url === base + '/slow').id;
-      // Change the transfer through the real pause handler while keeping the
-      // current element enabled until the resulting IPC refresh paints it.
-      expect(await invoke('dex:download-pause', slowId)).toBe(true);
+      const record = async () => (await invoke('dex:downloads')).find(d => d.url === base + '/slow');
+      await expect.poll(async () => (await record()).received).toBe(3 * step);
+      await key('Space');
       await state(`document.querySelector('.dl-row .st')?.textContent`, 'Paused');
       await focused('slow.txt', 'Resume');
+      await capture('paused', 'slow.txt', 'Resume');
+      expect(await record()).toMatchObject({ received: 3 * step, state: 'paused', canResume: true });
+
+      // Bytes offered while paused must not advance the native item. Observe
+      // across more than one progress tick, then resume by keyboard.
+      sendThrough(4 * step);
+      for (let sample = 0; sample < 5; sample++) {
+        await delay(250);
+        expect(await record()).toMatchObject({ received: 3 * step, state: 'paused' });
+      }
+      await key('Space');
+      await state(`document.querySelector('.dl-row .st')?.textContent`, 'Downloading');
+      await focused('slow.txt', 'Pause');
+      await expect.poll(async () => (await record()).received).toBe(4 * step);
 
       await read(`document.querySelector('#download-query').focus()`);
-      expect(await invoke('dex:download-resume', slowId)).toBe(true);
-      await state(`document.querySelector('.dl-row .st')?.textContent`, 'Downloading');
+      sendThrough(payload.length, true);
+      await state(`document.querySelector('.dl-row .st')?.textContent`, 'Complete');
+      await state(`[document.activeElement.id, document.hasFocus()]`, ['download-query', true]);
+      const completed = await record();
+      expect(completed).toMatchObject({ received: payload.length, active: false, canResume: false });
+      expect(fs.readFileSync(completed.path).equals(payload)).toBe(true);
+
+      await read(`(() => {
+        const q=document.getElementById('download-query');
+        q.value='no matches fixture';
+        q.dispatchEvent(new Event('input'));
+      })()`);
+      await state(`document.querySelector('.dx-empty b')?.textContent`, 'No downloads match');
+      await expect.poll(() => readSearchStatusAX(run, url)).toEqual({
+        live: 'polite', atomic: true, text: 'No downloads match',
+      });
       await state(`[document.activeElement.id, document.hasFocus()]`, ['download-query', true]);
     } finally {
       if (stream) stream.destroy();
