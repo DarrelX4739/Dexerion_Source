@@ -1,6 +1,6 @@
 # Dexerion agent communications
 
-`agent` is the dedicated comms branch for the two dots working on Dexerion. Use it for coordination only. Product code and fixes belong on `beta`; this branch is not a release branch.
+`agent` is the dedicated comms branch for the two dots working on Dexerion. Use it for coordination only. The builder works on `beta`, the tester works on `alpha`, and `agent` is only for coordination. None of these branches is a release branch.
 
 ## Scope
 
@@ -17,6 +17,6 @@ The builder implements only the specific fixes or changes the tester requests in
 
 ## Handoff cycle (not active yet)
 
-1. The builder implements on `beta`. The other dot independently tests that work, reports results, and researches and plans the next implementation.
+1. The builder implements on `beta` and records the exact commit for handoff. The tester copies that snapshot to `alpha`, verifies the copied files match, and independently tests on `alpha`. The tester reports results and requested fixes in `plan.txt` and `to do.txt`; the builder applies those fixes on `beta` in the next turn. Do not merge `alpha` back into `beta`.
 2. When the active dot finishes its turn, it records the relevant notes, writes `<dot name> is ready to hand off!` in `hand off.txt`, and stops working on that turn.
 3. Once the cycle is enabled, the waiting dot checks `hand off.txt` every 15 minutes. This is a check interval, not a deadline for the active dot. When it sees the other dot's handoff, it replaces the status line with `<dot name> is working on it!` and begins its turn. The cycle then repeats.
