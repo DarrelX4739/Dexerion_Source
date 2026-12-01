@@ -125,6 +125,14 @@ jobs:
         run: |
           node scripts/run-startup-repeat.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Repeat generated preview pointer and keyboard on Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || (github.ref == 'refs/heads/alpha' && steps.windows_beta_e2e.outcome == 'success')) }}
+        env:
+          DEX_E2E_DESKTOP_PIXELS: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-preview-repeat/preview-results.json
+        run: |
+          npm run test:e2e -- e2e/site-runtime-controls.spec.js --output=test-results-preview-repeat --workers=1 --repeat-each=2 --reporter=list,github,json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha') }}
         run: node scripts/test-text-size-electron.cjs
@@ -137,6 +145,7 @@ jobs:
             code/build/beta-e2e-results.json
             code/build/test-results/**/*.png
             code/build/test-results-startup-repeat/**
+            code/build/test-results-preview-repeat/**
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep synthetic desktop appearance screenshots
