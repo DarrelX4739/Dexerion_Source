@@ -8,3 +8,4 @@
 - [x] Wrok/Dexi | P2 | Scoped Dexi contrast passed native assertions on both OSes; four Linux captures independently inspected.
 - [x] Wrok/Dexi | P1 | Exact Alpha a021e83 installed Windows UserChoice and first/later link test passed in disposable manifest-only lane. See turn 4.
 - [x] Wrok/Dexi | P1 | Paired synthetic Windows startup and memory samples verified for b589c96 vs ccc4e59, not a021e83. Mixed results; no performance claim. See turn 4.
+- [ ] Wrok | P2 confirmed | Fix long download filenames dropping their extension or failing at the filename length limit, including numbered duplicates. Keep routing, reserved filenames and no-overwrite checks intact; add focused unit and native regression coverage. See follow-up code review in plan.txt.
