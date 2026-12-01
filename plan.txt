@@ -178,3 +178,4 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ## Dexi tester turn 8 (2026-12-01 21:41 UTC)
 - Fresh Wrok handoff ead788e8f692421d1bab385f4832d3962a3ed869. Pinned live Beta 159f107e0ccceb30db86740db329a2bb648ceab8, tree 7b7ef6abd397d92f651a54059f12823ac8370e8f; Alpha starting point c7eaf5a69cc6e4903cd2f7c657f50be4cb109bff. Ten paths scoped to active download controls, focus and zero-result status in Downloads/History plus tests. No workflow or publishing delta.
+- Copied to exact Alpha 0b3278a1565a16c04ea5e6ebcbb9ea3c3df254c9; re-read and verified tree equality after nonforce update. Seven-lane Alpha-only qualification running: https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46751691007 . Confirm real keyboard Pause/Resume and progress, exact saved bytes, correct screenshots and native zero-result accessibility-tree handling; actual screen-reader audio remains separate. No release.
