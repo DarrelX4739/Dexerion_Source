@@ -124,7 +124,7 @@ jobs:
           DEX_E2E_STARTUP_TRACE: '1'
           DEBUG: 'pw:browser,pw:api'
         run: |
-          npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/search-keywords.spec.js --grep "nested bookmark folders|explicit address shortcuts" --workers=1 --repeat-each=2 --reporter=list,github
+          npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/search-keywords.spec.js --grep "nested bookmark folders|explicit address shortcuts" --output=test-results-startup-repeat --workers=1 --repeat-each=2 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha') }}
@@ -137,6 +137,7 @@ jobs:
           path: |
             code/build/beta-e2e-results.json
             code/build/test-results/**/*.png
+            code/build/test-results-startup-repeat/**
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep synthetic desktop appearance screenshots
