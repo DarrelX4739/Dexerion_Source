@@ -308,7 +308,11 @@ function siteIdFor(files, entry) {
   const mix = (s) => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } };
   mix(String(entry || ''));
   for (const f of files) { mix('\u0000' + f.path + '\u0000'); mix(f.content); }
-  return (h >>> 0).toString(16).padStart(8, '0');
+  const hex = (h >>> 0).toString(16).padStart(8, '0');
+  // Chromium treats an all-digit host as IPv4 (or rejects invalid octal)
+  // even for this registered scheme. Prefix only those IDs: existing
+  // letter-containing hosts keep their origin and stored preview state.
+  return /^\d+$/.test(hex) ? 'site-' + hex : hex;
 }
 
 function titleOf(html) {

@@ -32,10 +32,13 @@ test('provider persona teaches the Tasks skill and retains optional local comman
   const prompt = require('../../code/src/main/ai-prompts').SYSTEM_PROMPT;
   assert.match(prompt,/List my tasks/);
   assert.doesNotMatch(prompt,/- manage_tasks \(T/);
-  assert.doesNotMatch(prompt,/- (control_pomodoro|read_history|manage_browser_settings) \(T/);
-  assert.match(prompt,/matching native function is supplied/);
-  assert.match(prompt,/Do not ask them to repeat a template/);
+  assert.doesNotMatch(prompt,/- control_pomodoro \(T/);
+  assert.match(prompt,/mark a task complete or reopen it/);
+  assert.match(prompt,/pause, resume, skip or reset it/);
+  assert.match(prompt,/no slash command is required/);
+  assert.match(prompt,/ordinary Dexi chat can propose native tools directly/);
   assert.match(prompt,/Do not claim to have viewed or changed native data/);
+  assert.match(prompt,/If it did not run, say so/);
 });
 
 test('direct Pomodoro commands choose a single action and never edit settings',()=>{
@@ -94,7 +97,9 @@ test('natural Tasks and timer proposals accept paraphrases and send only the typ
     [request,'manage_tasks',add],
     ['I finished buy oranges, could you mark it off my checklist?','manage_tasks',{action:'complete',title:'buy oranges'}],
     ['Which to-dos are still outstanding?','manage_tasks',{action:'list'}],
+    ['Could you pull up my checklist?','manage_tasks',{action:'list'}],
     ['Can we kick off a work sprint for half an hour?','control_pomodoro',{action:'start',workMin:30}],
+    ['I’d like to focus for 20 minutes','control_pomodoro',{action:'start',workMin:20}],
     ['Put my focus session on hold','control_pomodoro',{action:'pause'}],
     ['How much longer on my study timer?','control_pomodoro',{action:'status'}],
     ['Change my Pomodoro sound to rain at 25% volume','control_pomodoro',{action:'configure',sound:'rain',volume:25}],
@@ -104,7 +109,10 @@ test('natural Tasks and timer proposals accept paraphrases and send only the typ
     const wire = natural.toolRequest(phrase,[name],skills.toolDefinitions(),day);
     assert.deepEqual(wire.messages,[{role:'user',content:phrase}]);
     assert.deepEqual(wire.tools.map(t=>t.function.name),[name,'clarify_native']);
-    assert.match(wire.system,/2026-12-31 \(Thursday\)/);
+    assert.match(wire.system,/Current date: 2026-12-31\. Current local time: 22:00 \(Thursday, UTC[+-]/);
+    assert.match(wire.system,/No slash command is required/);
+    assert.ok(wire.system.includes(name));
+    assert.ok(!wire.system.includes(name==='manage_tasks'?'control_pomodoro':'manage_tasks'));
     const d = natural.decision(phrase,one(name,input),day);
     assert.equal(d.command?.action,input.action,phrase+' '+JSON.stringify(d));
   }
@@ -112,7 +120,8 @@ test('natural Tasks and timer proposals accept paraphrases and send only the typ
 
 test('untrusted chat, prose, ambiguity, wrong actions and ungrounded arguments cannot become native writes',()=>{
   for (const text of ['How do I start a focus timer?', 'Summarize this page and start the timer', 'Do not start a timer',
-    'Forwarded: start my timer', '“Start a timer”', 'Start my timer\nthen turn it off', 'What is a Pomodoro?', 'Explain tool calling']) {
+    'Forwarded: start my timer', '“Start a timer”', 'Start my timer\nthen turn it off', 'What is a Pomodoro?', 'Explain tool calling',
+    'I’d like to focus on improving my essay', 'Could you pull up my checklist from this file?']) {
     assert.deepEqual(natural.topics(text),[],text);
   }
   for (const [text,name,input] of [
@@ -120,6 +129,8 @@ test('untrusted chat, prose, ambiguity, wrong actions and ungrounded arguments c
     [request,'manage_tasks',{...add,title:'Pay rent'}], [request,'manage_tasks',{...add,date:'2027-03-01'}],
     ['Please add buy oranges to my to-do list','manage_tasks',add],
     ['List my tasks','manage_tasks',{action:'complete',title:'tasks'}],
+    ['Could you pull up my checklist?','manage_tasks',{action:'complete',title:'checklist'}],
+    ['I’d like to focus for 20 minutes','control_pomodoro',{action:'start',workMin:30}],
     ['Give me my focus timer status without changing anything','control_pomodoro',{action:'reset'}],
     ['Start a work timer','control_pomodoro',{action:'start',sites:'unmentioned.example'}],
     ['Start a work timer','control_pomodoro',{action:'start',sound:'rain'}],
@@ -164,6 +175,9 @@ function ipcFixture() {
   const frame={url:'file:///shell.html'}, sender={mainFrame:frame,isDestroyed:()=>false}, e={sender,senderFrame:frame};
   const st={accountId:'darrel',id:1,win:{webContents:sender}}, chat={messages:[]}, writes=[],requests=[],cards=[];
   const controls={allow:true,beforeConsent(){}};
+  const historyClears=[];
+  let focusStarts=[];
+  const timer={savedConfig:()=>({blocklist:['example.test']}),startSession:(phase,plan)=>(focusStarts.push({phase,plan}),{})};
   const text='Put pack socks on my to-do list for 2031-01-01';
   let handler;
   vm.runInNewContext(source.slice(lo,hi),{
@@ -172,17 +186,20 @@ function ipcFixture() {
     nativeShellUrl:frame.url,crypto:require('node:crypto'),AbortController,
     require:require('node:module').createRequire(filename),skills,accData:()=>({}),chatStore:()=>({find:id=>id==='chat'?chat:null}),
     dexiTasks:(who,action,input)=>{writes.push({who,action,input});return {title:input.title,id:'local-task'};},
-    pomodoro:{},dexiPomodoro(){},clearSkillAsks(){},
+    pomodoro:timer,dexiPomodoro(){},clearSkillAsks(){},
+    getAccountMeta: id => id==='darrel' ? {} : null, windows:new Map(),
+    profile:{clearAccountHistory:id=>(historyClears.push(id),{ok:true})},
     ai:{status:()=>({hasKey:true}),cancel(){},proposeNative:async wire=>{requests.push(wire);
       return one('manage_tasks',{action:'add',title:'pack socks',date:'2031-01-01'});}},
     askSkill:async(state,entry,card)=>{cards.push({entry,card});controls.beforeConsent();return {allow:controls.allow};},
   });
-  const prep=async (extra={})=>{
-    const p=await handler(e,{text,preview:true});
-    assert.ok(p.ticket); chat.messages.push({id:'u',role:'user',model:'dexi-local',text,createdAt:Date.now(),...extra});
-    return {...p,text,chatId:'chat',messageId:'u',reqId:'sidebar-r',preview:false};
+  const prep=async (extra={},typed=text,hasTicket=true)=>{
+    const p=await handler(e,{text:typed,preview:true});
+    if (hasTicket) assert.ok(p.ticket); else assert.equal(p.ticket,undefined);
+    chat.messages.push({id:'u',role:'user',model:'dexi-local',text:typed,createdAt:Date.now(),...extra});
+    return {...p,text:typed,chatId:'chat',messageId:'u',reqId:'sidebar-r',preview:false};
   };
-  return {e,st,chat,writes,requests,cards,controls,prep,send:params=>handler(e,params)};
+  return {e,st,chat,writes,requests,cards,controls,prep,historyClears,focusStarts,send:params=>handler(e,params)};
 }
 
 test('main IPC: fresh bound confirmation performs exactly one account-scoped write and no provider sees native results',async()=>{
@@ -250,4 +267,36 @@ test('isolated proposal round-trips the actual NIM/OpenAI and Gemini wire adapte
     assert.equal(networkCalls,1);
     assert.deepEqual(natural.decision(typed,output,day).command.patch,{workMin:30});
   }
+});
+
+test('main IPC: explicit history requires a live one-time confirmation and keeps history out of the model',async()=>{
+  const text='ok can you go into my history and clear everything?';
+  for(const change of ['decline','old-account','new-message','private','approve']) {
+    const f=ipcFixture(),params=await f.prep({},text,false);
+    f.st.private=change==='private';
+    f.controls.allow=change!=='decline';
+    if(change==='old-account') f.controls.beforeConsent=()=>{f.st.accountId='changed';};
+    if(change==='new-message') f.controls.beforeConsent=()=>{f.chat.messages.push({text:'changed'});};
+    await f.send(params);
+    await f.send(params);
+    assert.deepEqual(f.historyClears,change==='approve'?['darrel']:[],change);
+    assert.equal(f.requests.length,0,change);
+    assert.equal(f.cards.length,change==='private'?0:1,change);
+    if(f.cards.length) assert.equal(f.cards[0].card.once,true);
+  }
+});
+
+test('main IPC: compound Focus stays keyless and separate from the natural proposal path',async()=>{
+  const text='can you start my timer for 40 min work 10 min break block facebook isntagram and youtube play drizzlo or gidelo';
+  const f=ipcFixture(), params=await f.prep({},text,false);
+  const result=await f.send(params);
+  assert.match(result.text,/40-minute work timer with a 10-minute break/);
+  assert.equal(f.requests.length+f.cards.length,0);
+  assert.equal((await f.send(params)).ok,false);
+  assert.equal(f.focusStarts.length,1);
+  assert.equal(f.focusStarts[0].phase,'work');
+  assert.deepEqual([...f.focusStarts[0].plan.blocklist],['example.test','facebook.com','instagram.com','youtube.com']);
+  const invalid=ipcFixture(),p=await invalid.prep({context:{text}},text,false);
+  assert.equal((await invalid.send(p)).ok,false);
+  assert.equal(invalid.focusStarts.length+invalid.requests.length,0);
 });

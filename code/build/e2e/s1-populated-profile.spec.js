@@ -51,6 +51,14 @@ async function waitForShell(app, timeout) {
 
 
 const S1='5f00a8a1052d8c63f063a9b160a8bcf7d04d6bfa';
+const S_RELEASE='c6f5918960fa9021b061d008cd3140c5dfea457e';
+const predecessor=process.env.DEX_E2E_PROFILE_PREDECESSOR||'s1';
+const baselines={
+  s1:{label:'S1',head:S1,checkout:process.env.DEX_S1_PROFILE_BASELINE},
+  's-release':{label:'S-Release',head:S_RELEASE,checkout:process.env.DEX_S_RELEASE_PROFILE_BASELINE},
+};
+const selected=Object.hasOwn(baselines,predecessor)?baselines[predecessor]:null;
+if(!selected)throw new Error('Unknown profile migration predecessor');
 const LATEST=path.resolve(__dirname,'..');
 const POMODORO={workMin:43,breakMin:8,volume:22};
 const SETTINGS={fontSize:'medium',theme:'light',accent:'#1f6f6b',restoreSession:true,welcomeDaily:false};
@@ -135,13 +143,13 @@ async function captureTaskFold({app,win},phase,testInfo){
   return result.order;
 }
 
-test('exact S1 profile keeps website state, grouped tabs, bookmarks, task fold and preferences on upgrade',async({},testInfo)=>{
-  const source=process.env.DEX_S1_PROFILE_BASELINE;
-  if (process.env.CI) expect(source,'Exact S1 profile fixture requires its read-only baseline checkout').toBeTruthy();
-  test.skip(!source,'Requires the exact S1 baseline checkout and its own npm ci');
+test('exact '+selected.label+' profile keeps website state, grouped tabs, bookmarks, task fold and preferences on upgrade',async({},testInfo)=>{
+  const source=selected.checkout;
+  if (process.env.CI) expect(source,'Exact '+selected.label+' fixture requires its read-only baseline checkout').toBeTruthy();
+  test.skip(!source,'Requires the exact '+selected.label+' baseline checkout and its own npm ci');
   const baselineRoot=path.resolve(source);
   const baseline=path.join(baselineRoot,'code','build');
-  expect(execFileSync('git',['-C',baselineRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim()).toBe(S1);
+  expect(execFileSync('git',['-C',baselineRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim()).toBe(selected.head);
   expect(execFileSync('git',['-C',baselineRoot,'status','--porcelain'],{encoding:'utf8'}).trim()).toBe('');
   expect(baseline).not.toBe(LATEST);
   for (const build of [baseline,LATEST]) {
@@ -185,15 +193,15 @@ test('exact S1 profile keeps website state, grouped tabs, bookmarks, task fold a
     for(const task of tasks)await invoke(old.win,'dex:tasks-add',task);
     const taskState=await invoke(old.win,'dex:tasks-list');
     expect(taskState).toHaveLength(5);
-    const baselineOrder=await captureTaskFold(old,'s1',testInfo);
+    const baselineOrder=await captureTaskFold(old,predecessor,testInfo);
     const sourceState=await getState(old.win);
     const tabOrder=sourceState.tabs.filter(t=>[first,second].includes(t.url)).map(t=>t.url);
     expect(tabOrder).toHaveLength(2);
     await invoke(old.win,'dex:activate-tab',b);
     await expect.poll(async()=>(await getState(old.win)).active).toBe(b);
-    await closeFixtureApp(old.app,'Exact S1 before compatibility launch');
+    await closeFixtureApp(old.app,'Exact '+selected.label+' before compatibility launch');
     opened=null;
-    console.log('[profile-compat] exact S1 created and flushed the isolated profile');
+    console.log('[profile-compat] exact '+selected.label+' created and flushed the isolated profile');
 
     opened=await launch(LATEST,profile);
     const next=opened;

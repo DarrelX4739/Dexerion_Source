@@ -1,0 +1,42 @@
+'use strict';
+
+// Used after the provider selects Tasks, not to recognise commands or choose
+// a tool. Return a local wall clock, "" for no clock, or null for ambiguity.
+const CLOCK = String.raw`(?:(?<hour>\d{1,2})(?:\s*:\s*|\s+)(?<min>\d{2})|(?<packed>\d{3,4})|(?<bare>\d{1,2}))(?:\s*(?<period>[ap])\.?m\.?)?(?![\w:/-])`;
+const source = String.raw`\b(?:(?:at|by|before|after)\s+)${CLOCK}|\b(?<named>noon|midnight)\b|\b(?=\d{1,2}\s*:|\d{1,4}(?:\s+\d{2})?\s*[ap]\.?m\b)${CLOCK.replaceAll('(?<','(?<loose')}`;
+function clockParts(text) {
+  const tokens=[];
+  for (const m of text.matchAll(new RegExp(source,'gi'))) {
+    const g=m.groups;
+    if (g.named) {
+      tokens.push({hour:g.named.toLowerCase()==='noon'?12:0, minute:0, period:'', twentyFour:true});
+      continue;
+    }
+    const packed=g.packed ?? g.loosepacked;
+    const hour=g.hour ?? g.loosehour ?? g.bare ?? g.loosebare ?? packed?.slice(0,-2);
+    const minute=Number(g.min ?? g.loosemin ?? packed?.slice(-2) ?? 0);
+    const period=(g.period ?? g.looseperiod ?? '').toLowerCase();
+    const twentyFour=/^0\d$/.test(hour) || (m[0].includes(':') && hour.length===2 && !period);
+    tokens.push({hour:Number(hour),minute,period,twentyFour});
+  }
+  return tokens;
+}
+const hints = text => new Set([...text.matchAll(/\b(a\.?m|p\.?m|morning|afternoon|evening|tonight)\b/ig)]
+  .map(m=>/^(a\.?m|morning)$/i.test(m[0])?'a':'p'));
+function resolveClock({hour,minute,period,twentyFour}, qualifiers) {
+  if (qualifiers.size>1 || (period && qualifiers.size===1 && !qualifiers.has(period))) return null;
+  if (!period && hour>=1 && hour<=12 && (!twentyFour || qualifiers.size)) {
+    if (qualifiers.size!==1) return null;
+    period=[...qualifiers][0];
+  }
+  if (minute>59 || hour>23 || (period && (hour<1 || hour>12)) ||
+      (!period && qualifiers.size && !qualifiers.has(hour<12?'a':'p'))) return null;
+  if (period) hour=hour%12+(period==='p'?12:0);
+  return String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0');
+}
+function typedClock(text) {
+  const clocks=clockParts(text);
+  if (clocks.length!==1) return clocks.length ? null : '';
+  return resolveClock(clocks[0],hints(text));
+}
+module.exports={typedClock};

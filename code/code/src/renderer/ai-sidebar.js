@@ -443,8 +443,8 @@
       return;
     }
     const nearBottom = messages.scrollTop >= messages.scrollHeight - messages.clientHeight - 40;
-    bottom.hidden = nearBottom;
-    top.hidden = messages.scrollTop <= 40;
+    bottom.hidden = nearBottom || messages.clientHeight < 48;
+    top.hidden = messages.scrollTop <= 40 || messages.clientHeight < 92;
   }
 
   function visibleChats() {
@@ -496,12 +496,12 @@
       };
       actions.append(rename, del);
       row.append(main, actions);
-      const selectChat = () => openChat(chat.id, { fromHistory: true });
-      row.onclick = selectChat;
+      row.onclick = () => openChat(chat.id, { fromHistory: true });
       row.onkeydown = event => {
-        if (event.target !== row || !['Enter', ' '].includes(event.key)) return;
+        // Nested controls own Enter and Space (including the rename field).
+        if (event.target !== row || (event.key !== 'Enter' && event.key !== ' ')) return;
         event.preventDefault();
-        selectChat();
+        openChat(chat.id, { fromHistory: true });
       };
       list.appendChild(row);
     }
@@ -796,7 +796,6 @@
         // lives so a save can write back to the stored chat.
         chatId: activeChat && activeChat.id,
         index: extra.index,
-        messageId: extra.id,
         // Quiz answers / known flashcards: restored from the stored message and
         // written back (debounced) so a reload keeps the person's place.
         state: extra.artifactState,
@@ -821,12 +820,19 @@
           window.dexerion.invoke('dex:new-tab', url, false).catch(() => hintNote('Could not open the artifact.'));
         },
 
+        onOpenCode: () => {
+          if (!activeChat?.id || !Number.isInteger(extra.index)) { hintNote('Wait for this website to finish saving, then open Code.'); return; }
+          window.dexerion.invoke('dex:site-overlay-open', { chatId: activeChat.id, index: extra.index, edit: true })
+            .then(open => { if (!open) hintNote('Close the current code workspace before opening another website.'); })
+            .catch(() => hintNote('The code workspace could not be opened.'));
+        },
         onRegenerate: () => regenerateArtifact(extra.index),
         // Focus preview: the dedicated interactive surface beside the chat.
         onFocusOverlay: () => {
           const chatId = activeChat && activeChat.id;
           if (!chatId || !Number.isInteger(extra.index)) return;
           window.dexerion.invoke('dex:site-overlay-open', { chatId, index: extra.index })
+            .then(open => { if (!open) hintNote('Close the code workspace to open a preview.'); })
             .catch(() => hintNote('Could not open the preview.'));
         },
         // The preview's health strip hands the validator's concrete issues
@@ -1425,25 +1431,18 @@
     if (strip) strip.hidden = !agentPrefs.agent;
   }
 
-  // The scroll floats are pinned to the viewport, and the composer grows with
-  // the draft, attachments and the run bar. Measuring it keeps the buttons above
-  // the composer instead of on top of it (geometry from measurement, never a
-  // guessed offset).
-  function measureComposer() {
-    const sidebar = document.getElementById('ai-sidebar');
-    const composer = sidebar && sidebar.querySelector('.ai-composer-wrap');
-    if (!sidebar || !composer) return;
-    const height = Math.round(composer.getBoundingClientRect().height) || 96;
-    sidebar.style.setProperty('--ai-float-bottom', (height + 10) + 'px');
+  // Keep scroll controls inside the thread viewport, even when the optional
+  // provider setup card, draft or attachments take space below it.
+  function measureScrollFloats() {
+    const viewport = messages.getBoundingClientRect();
+    if (!viewport.height) return;
+    const offset = panel.getBoundingClientRect().bottom - viewport.bottom;
+    panel.style.setProperty('--ai-float-bottom', (Math.max(0, Math.ceil(offset)) + 10) + 'px');
+    updateScrollFloats();
   }
 
-  if (typeof ResizeObserver === 'function') {
-    const wrap = document.querySelector('.ai-composer-wrap');
-    if (wrap) new ResizeObserver(measureComposer).observe(wrap);
-  }
-  if (typeof window !== 'undefined' && window.addEventListener) {
-    window.addEventListener('resize', measureComposer);
-  }
+  if (typeof ResizeObserver === 'function') new ResizeObserver(measureScrollFloats).observe(messages);
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', measureScrollFloats);
 
   function paintRunbar(label, count, clock) {
     const bar = document.getElementById('ai-runbar');
@@ -1551,22 +1550,7 @@
   let uiAsk = null; // { run } — a local confirmation (clear/delete) in the card
   function closeAsk() {
     const box = document.getElementById('ai-ask');
-    if (!box) return;
-    const restore = box.dataset.presentation === 'browser-action' && box.contains(document.activeElement);
-    box.hidden = true;
-    askPresentation(box, false);
-    if (restore && input) input.focus({ preventScroll:true });
-  }
-  function askPresentation(box, native) {
-    if (native) {
-      box.dataset.presentation = 'browser-action';
-      box.setAttribute('aria-describedby', 'ai-ask-desc');
-    } else {
-      delete box.dataset.presentation;
-      box.removeAttribute('aria-describedby');
-    }
-    const kind = document.getElementById('ai-ask-kind');
-    if (kind) kind.textContent = native ? 'Browser action' : 'Dexerion AI is asking permission';
+    if (box) box.hidden = true;
   }
   function setAskButtons(yesText, noText) {
     const yes = document.getElementById('ai-ask-yes');
@@ -1724,7 +1708,7 @@
     liveBubble.parentElement.append(planSlot, stepsEl);
     const thinking = document.createElement('span');
     thinking.className = 'ai-thinking';
-    thinking.setAttribute('aria-label', 'Dexerion Assistant is thinking');
+    thinking.setAttribute('aria-label', 'Dexi is thinking');
     thinking.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
     liveBubble.appendChild(thinking);
     messages.scrollTop = messages.scrollHeight;
@@ -2279,12 +2263,11 @@
     const configured = Boolean(status.hasKey);
     const catalogue = Array.isArray(status.allModels) && status.allModels.length > 0;
     const ready = configured && catalogue;
-    const providerName = status.providerLabel || status.provider || 'AI provider';
 
     const badge = $('#ai-status-badge');
     if (badge) {
       let text, tone;
-      if (!configured) { text = 'Key not set'; tone = 'error'; }
+      if (!configured) { text = 'Local tools ready'; tone = 'ready'; }
       else if (!catalogue) { text = 'Key set · models loading'; tone = 'warn'; }
       else if (!status.warm) { text = 'Key set · catalogue ready'; tone = 'ready'; }
       else { text = 'Key set · AI ready'; tone = 'ready'; }
@@ -2296,7 +2279,7 @@
     if (keywarn) {
       keywarn.hidden = configured;
       const kwt = $('#ai-keywarn-text');
-      if (kwt && !configured) kwt.textContent = 'No ' + providerName + ' API key — Dexerion AI is idle until you add one.';
+      if (kwt && !configured) kwt.textContent = 'Tasks, Focus Timer, bookmarks and appearance work without a key. Type /help for examples. Connect a provider for chat and research.';
     }
     if (setup) setup.hidden = ready;
     const stepKey = $('#ai-step-key'), stepModel = $('#ai-step-model');
@@ -2457,13 +2440,19 @@
     }
     throw lastErr;
   }
+  function setProviderConfigured(value) {
+    const configured = Boolean(value);
+    if (configured === hasKey) return;
+    hasKey = configured;
+    renderSuggestions();
+  }
   function applyStatus(status, seq) {
     if (seq != null && seq !== loadStatusSeq) return;
     lastStatus = status;
     paintProvider(status);
     paintModelSelect(status);
     loadDifficulty(seq);
-    hasKey = Boolean(status.hasKey);
+    setProviderConfigured(status.hasKey);
     if (hasKey && !status.warm) window.dexerion.invoke('dex:ai-prewarm').catch(() => {});
   }
   async function loadStatus(seq) {
@@ -2549,14 +2538,18 @@
     stopTabInspection();
     const my = ++navEpoch;
     const chat = await window.dexerion.invoke('dex:ai-chat-open', id).catch(() => null);
-    if (!chat || my !== navEpoch) return;
+    if (my !== navEpoch) return;
+    if (!chat) {
+      if (fromHistory && activeSheet()?.id === 'ai-chat-sheet') hintNote('Could not open that chat. Try again.');
+      return;
+    }
     activeChat = chat;
     renderList();
     renderMessages();
-    // Once History hands off to the conversation, only close that sheet.
-    // A failed/stale open or a different sheet should not steal focus.
-    if (fromHistory && activeSheet() === $('#ai-chat-sheet')) hideAllSheets();
-    if (!fromHistory || !activeSheet()) input.focus();
+    // Selecting a saved chat should reveal that thread, not leave the modal
+    // over it. If the user opened a different sheet while it loaded, keep it.
+    if (fromHistory && activeSheet()?.id === 'ai-chat-sheet') hideAllSheets();
+    if (!activeSheet()) input.focus();
   }
 
   async function createChat({ preserveDraft = false } = {}) {
@@ -2726,7 +2719,7 @@
     while (keep.length && keep[keep.length - 1].role === 'model') keep.pop();
     if (!keep.some(m => m.role === 'user')) return;
     if (keep.at(-1)?.model === 'dexi-local') {
-      hintNote('Local task and timer actions are not retried. Type a new command if you want to run it again.');
+      hintNote('Local browser actions are not retried. Type a new command if you want to run it again.');
       return;
     }
     busy = true;
@@ -2773,6 +2766,18 @@
       box.appendChild(b);
       return b;
     };
+    if (!hasKey) {
+      for (const label of ['List my tasks', 'Check my Focus Timer', 'Show my bookmarks', 'Star this page']) {
+        mk(label, () => {
+          if (busy || input.value.trim()) return;
+          input.value = label;
+          input.style.height = 'auto';
+          input.focus();
+          input.setSelectionRange(label.length, label.length);
+        });
+      }
+      return;
+    }
     mk('Summarise this page', async () => {
       if (busy) return;
       if (!pagePrefs.usePage) await togglePage(true);
@@ -3154,22 +3159,40 @@ function sanitizeInput(text) {
     await openPop(match[2], match[3]);
   }
 
-  // "/help" answers locally from the same registry the model sees.
+  // /help is a local reference, including the very first send with no key.
   async function showSkillHelp() {
-    const list = await loadSkillList(true);
     if (!activeChat) {
-      hintNote('Start a chat first, then /help lists every skill.');
-      return;
+      const opened = await createChat();
+      if (!opened || opened.epoch !== navEpoch || opened.id !== activeChat?.id) {
+        if (!activeChat) hintNote('Could not open local help. Try again.');
+        return;
+      }
     }
-    const lines = ['**Skills** — ask in your own words, and these are the abilities behind the answers:', ''];
-    for (const s of list) {
-      lines.push('- **' + s.name + '** (T' + s.tier + ') — ' + s.description);
+    const destination = activeChat.id;
+    const epoch = navEpoch;
+    const lines = [
+      '**Local commands** (no provider needed)', '',
+      '- **Tasks:** “List my tasks” or “Add a task to buy groceries tomorrow at 15:30”.',
+      '- **Focus:** “Start my timer for 40 min work 10 min break block YouTube play Drizzlo”.',
+      '- **Bookmarks:** “Star this page”, “Show my bookmarks”, or “Remove the Google Drive starred tab”.',
+      '- **Appearance:** “Change my browser settings to light mode”.',
+      '- **Browsing history:** “Clear my browsing history”. Dexi asks you to confirm before clearing it.',
+    ];
+    if (!hasKey) lines.push('', 'Connect a provider for general chat and research.');
+    const list = await loadSkillList(true);
+    if (list.length) {
+      lines.push('', '**AI skills** (provider required)', '');
+      for (const s of list) lines.push('- **' + s.name + '** (T' + s.tier + ') — ' + s.description);
+      lines.push('', 'Tier 0 runs right away; Tier 1 asks once per chat; Tier 2 asks every time.');
     }
-    lines.push('', 'Local commands: “List my tasks”, “Add a task to buy groceries tomorrow”, or “Start a 25-minute Pomodoro”.');
-    lines.push('', 'Tier 0 runs right away; Tier 1 asks once per chat; Tier 2 asks every time.');
-    const message = { role: 'model', text: lines.join('\n'), model: 'skills' };
-    activeChat = await window.dexerion.invoke('dex:ai-chat-append', { id: activeChat.id, message }).catch(() => activeChat);
+    if (epoch !== navEpoch || activeChat?.id !== destination) return;
+    const message = { role:'model', text:lines.join('\n'), model:'dexi-local' };
+    const updated = await window.dexerion.invoke('dex:ai-chat-append', { id:destination, message }).catch(() => null);
+    if (epoch !== navEpoch || activeChat?.id !== destination) return;
+    if (!updated) { hintNote('Could not show local help. Try again.'); return; }
+    activeChat = updated;
     renderMessages();
+    messages.lastElementChild?.scrollIntoView({block:'start'});
   }
 
   // ---------- typed intents (the rail's replacement) ------------------------
@@ -3185,7 +3208,7 @@ function sanitizeInput(text) {
       [/^(?:show|open|see)(?: my)? missions?$/, showMissionsSheet],
       [/^(?:show|open|see)(?: my)? skill ?log$/, showSkillLogSheet],
       [/^(?:show|open|see)(?: my)? (?:projects?|research)$/, showProjectsSheet],
-      [/^(?:open|show) assistant settings$/, showSettingsSheet],
+      [/^(?:open|show)(?: assistant)? settings$/, showSettingsSheet],
       [/^(?:open|show)(?: my)? files$/, () => { window.dexerion.invoke('dex:new-tab', 'dexerion://files', false).catch(() => {}); }],
       [/^(?:new chat|start a new chat)$/, createChat],
       [/^(?:stop using|forget|don't use|dont use) (?:this|the|my) page$/, () => togglePage(false)],
@@ -3254,7 +3277,7 @@ function sanitizeInput(text) {
       savingDraft = false;
     }
     if (!saved) return;
-    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand, saved.freshMessageId);
+    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand, saved.allowNative);
     else { busy = false; paintSendState(); paintStatus(''); }
   }
 
@@ -3295,24 +3318,23 @@ function sanitizeInput(text) {
       return;
     }
     let nativeCommand = null;
-    if (!hasKey) {
-      const latest = await window.dexerion.invoke('dex:ai-status').catch(() => null);
-      if (latest?.hasKey) applyStatus(latest, loadStatusSeq);
-    }
-    // With a provider, regular chat chooses native functions. Keep offline typed shortcuts.
-    if (!hasKey && !files.length && !preset && !target && text.length <= 700 && !isTabComparison(text)) {
-      const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true }).catch(() => null);
+    if (!files.length && !preset && !target && !agentPrefs.agent && !pagePrefs.usePage && text.length <= 700 && !isTabComparison(text)) {
+      const preview = await window.dexerion.invoke('dex:ai-native-action', { text, preview:true, conversation:true }).catch(() => null);
       if (preview?.accountId) nativeCommand = { text, accountId:preview.accountId, ticket:preview.ticket, preview:false };
     }
-    if (!nativeCommand && !hasKey && !files.length && /^(?:open|show) (?:browser )?settings[.!?]*$/i.test(text.trim())) {
-      await window.dexerion.invoke('dex:new-tab', 'dexerion://settings', false);
-      if (input.value === raw) { input.value = ''; input.style.height = 'auto'; }
-      return;
+    // The setup card starts hidden, and a key seeded from Settings arrives via
+    // a debounced status load. A send can therefore beat that load and see a
+    // stale `hasKey=false`. Re-read the authoritative status once before
+    // rejecting: a real message must never be dropped just because the badge
+    // had not caught up with the key yet.
+    if (!nativeCommand && !hasKey) {
+      const fresh = await window.dexerion.invoke('dex:ai-status').catch(() => null);
+      if (fresh && fresh.hasKey) applyStatus(fresh, loadStatusSeq);
     }
     if (!nativeCommand && !hasKey) {
       setup.hidden = false;
       const msg = $('#ai-key-message');
-      if (msg) msg.textContent = 'Connect your ' + ((lastStatus && (lastStatus.providerLabel || lastStatus.provider)) || 'provider') + ' key first (step 1 above).';
+      if (msg) msg.textContent = 'Connect an AI provider for this request. You can still try “List my tasks” or “Start a 25-minute Focus Timer” without a key.';
       return;
     }
     if (startEpoch !== navEpoch || destination.id !== activeChat?.id) return;
@@ -3408,15 +3430,14 @@ function sanitizeInput(text) {
     renderList();
     renderMessages();
     hintNote('Sent');
-    return { pageUrl, stillSelected, nativeCommand,
-      freshMessageId: !files.length && !preset && !target ? activeChat.messages.at(-1)?.id : undefined };
+    return { pageUrl, stillSelected, nativeCommand, allowNative: !files.length && !target && !preset && !pageChip && !agentPrefs.agent && !pagePrefs.usePage };
   }
 
   // Sends the current tail of activeChat (plain completion or agent loop).
   // Context comes from the last user message's stored chip, so Retry sends
   // exactly what the original turn sent — no re-read.
-  async function deliver(runUrl, nativeCommand, freshMessageId) {
-    const nativeDestination = nativeCommand ? {epoch:navEpoch,id:activeChat.id} : null;
+  async function deliver(runUrl, nativeCommand, allowNative = false) {
+    const nativeDestination = nativeCommand || allowNative ? {epoch:navEpoch,id:activeChat.id} : null;
     const lastUser = [...activeChat.messages].reverse().find(m => m.role === 'user');
     const pageContextText = (lastUser && lastUser.context && lastUser.context.text) || '';
     // Agent mode runs the main-owned loop instead of a single chat send.
@@ -3437,7 +3458,7 @@ function sanitizeInput(text) {
     liveBubble.after(liveStepsEl);
     const thinking = document.createElement('span');
     thinking.className = 'ai-thinking';
-    thinking.setAttribute('aria-label', 'Dexerion Assistant is thinking');
+    thinking.setAttribute('aria-label', 'Dexi is thinking');
     thinking.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
     liveBubble.appendChild(thinking);
     messages.scrollTop = messages.scrollHeight;
@@ -3445,7 +3466,7 @@ function sanitizeInput(text) {
       requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
       const result = nativeCommand
         ? await window.dexerion.invoke('dex:ai-native-action', {...nativeCommand,reqId:requestId})
-        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText, freshMessageId });
+        : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText, messageId:lastUser?.id, allowNative });
       if (nativeDestination && (nativeDestination.epoch !== navEpoch || nativeDestination.id !== activeChat?.id)) return;
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };
@@ -3528,6 +3549,33 @@ function sanitizeInput(text) {
   });
   window.dexerion.on('dex:ai-history-open', showChatsSheet);
   window.dexerion.on('dex:ai-close', () => setPanel(false));
+  // Only shown while chat is in the foreground of a narrow code workspace.
+  // Keep the existing Dexi panel mounted so its conversation and drafts live.
+  const backToCode = document.createElement('button');
+  backToCode.type = 'button';
+  backToCode.id = 'ai-site-return-code';
+  backToCode.className = 'ai-taskbar-new';
+  backToCode.textContent = 'Back to Code';
+  backToCode.hidden = true;
+  taskbarTitle?.after(backToCode);
+  backToCode.onclick = () => {
+    window.dexerion.invoke('dex:site-editor-show-code').catch(() => hintNote('Could not return to Code.'));
+  };
+  window.dexerion.on('dex:site-editor-presentation', ({ chatVisible, coversChat }) => {
+    const wasCovered = panel.inert;
+    panel.inert = coversChat === true;
+    backToCode.hidden = chatVisible !== true;
+    if (wasCovered && !coversChat && !panel.hidden) input.focus();
+  });
+  window.dexerion.on('dex:site-editor-open-failed', () => hintNote('Code could not be opened. Your saved website is unchanged.'));
+  window.dexerion.on('dex:site-editor-saved', update => {
+    if (!activeChat || update?.chatId !== activeChat.id) return;
+    const item = activeChat.messages[update.index];
+    if (!item || item.id !== update.messageId || update.artifact?.kind !== 'site') return;
+    item.artifact = update.artifact;
+    const row = messages.querySelector('[data-msg-id="' + CSS.escape(update.messageId) + '"]');
+    row?.querySelector('.dxa-card')?.__dxaSavedSite?.(update.artifact);
+  });
   window.dexerion.on('dex:ai-chats-updated', nextAccount => {
     if (nextAccount === accountId && !busy) refreshChatList();
   });
@@ -3645,15 +3693,13 @@ function sanitizeInput(text) {
       return;
     }
     if (payload.type === 'skill-ask') {
-      const native = payload.presentation === 'browser-action';
       skillAsk = { id: payload.id, tier: payload.tier, tabRead: ['read_tabs', 'wake_tabs'].includes(payload.skill) };
       paintStatus('Waiting for you\u2026');
       const box = document.getElementById('ai-ask');
       if (box) {
-        askPresentation(box, native);
         document.getElementById('ai-ask-what').textContent = payload.what || ('Run \u201c' + (payload.label || payload.skill) + '\u201d?');
         const query = payload.args && payload.args.query ? ' ("' + payload.args.query + '")' : '';
-        document.getElementById('ai-ask-why').textContent = native ? '' : skillAsk.tabRead ? (payload.why || '') : (payload.why ? payload.why + query + ' ' : '') + 'Dexerion AI asks before skills like this.';
+        document.getElementById('ai-ask-why').textContent = skillAsk.tabRead ? (payload.why || '') : (payload.why ? payload.why + query + ' ' : '') + 'Dexerion AI asks before skills like this.';
         const desc = document.getElementById('ai-ask-desc');
         if (desc) desc.textContent = payload.desc ? payload.desc : '';
         const field = document.getElementById('ai-ask-text');
@@ -3662,7 +3708,7 @@ function sanitizeInput(text) {
         if (always) always.hidden = payload.tier !== 1;
         setAskButtons(payload.yes || 'Allow once', payload.no || 'Don\u2019t');
         box.hidden = false;
-        document.getElementById(native ? 'ai-ask-no' : 'ai-ask-yes')?.focus();
+        document.getElementById(['clear_history','manage_browsing_history'].includes(payload.skill) ? 'ai-ask-no' : 'ai-ask-yes')?.focus();
       }
       hintNote('Waiting for your OK\u2026');
     } else if (payload.type === 'skill-ask-expired') {
@@ -3746,6 +3792,10 @@ function sanitizeInput(text) {
   };
   on('ai-new', 'click', createChat);
   on('ai-history', 'click', showChatsSheet);
+  on('ai-sidebar-close', 'click', () => {
+    closePanel();
+    $('#ai-btn')?.focus({ preventScroll: true });
+  });
   on('ai-agent-toggle', 'click', () => toggleCap('agent'));
   on('ai-vision-toggle', 'click', () => toggleCap('vision'));
 
@@ -3837,12 +3887,6 @@ function sanitizeInput(text) {
   on('ai-ask-yes', 'click', () => answerAskStatic(true));
   on('ai-ask-no', 'click', () => answerAskStatic(false));
   on('ai-ask-always', 'click', () => answerAskStatic(true, 'always'));
-  on('ai-ask', 'keydown', event => {
-    if (event.key !== 'Escape' || event.currentTarget.dataset.presentation !== 'browser-action') return;
-    event.preventDefault();
-    event.stopPropagation();
-    answerAskStatic(false);
-  });
   on('ai-settings-close', 'click', () => hideAllSheets(true));
   on('ai-setup-open', 'click', () => {
     hideAllSheets(true);
@@ -3902,7 +3946,7 @@ function sanitizeInput(text) {
       return;
     }
     lastStatus = st;
-    hasKey = Boolean(st.hasKey);
+    setProviderConfigured(st.hasKey);
     await loadStatusDebounced();
   });
   on('ai-key', 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); connectKey(); } });
@@ -4391,7 +4435,8 @@ function sanitizeInput(text) {
     const handle = $('#ai-resize');
     if (!handle || handle.dataset.wired) return;
     handle.dataset.wired = '1';
-    let dragging = false;
+    let pointerId = null;
+    let listenerScope = null;
     let timer = 0;
     const send = (px) => window.dexerion.invoke('dex:ai-ui-set', { width: px }).catch(() => {});
     const commit = (px, immediate) => {
@@ -4402,22 +4447,39 @@ function sanitizeInput(text) {
       return next;
     };
     const fromPointer = (clientX) => clampAiWidth(window.innerWidth - clientX);
-    handle.addEventListener('pointerdown', (event) => {
-      dragging = true;
-      handle.classList.add('dragging');
-      try { handle.setPointerCapture(event.pointerId); } catch {}
-      event.preventDefault();
-    });
-    handle.addEventListener('pointermove', (event) => { if (dragging) commit(fromPointer(event.clientX), false); });
-    const stop = (event) => {
-      if (!dragging) return;
-      dragging = false;
+    const stop = () => {
+      if (pointerId === null) return;
+      const capturedId = pointerId;
+      pointerId = null;
+      listenerScope.abort();
+      listenerScope = null;
       handle.classList.remove('dragging');
-      try { handle.releasePointerCapture(event.pointerId); } catch {}
+      try { handle.releasePointerCapture(capturedId); } catch {}
       commit(currentAiWidth(), true);
     };
-    handle.addEventListener('pointerup', stop);
-    handle.addEventListener('pointercancel', stop);
+    const finishPointer = (event) => { if (event.pointerId === pointerId) stop(); };
+    const movePointer = (event) => {
+      if (event.pointerId !== pointerId) return;
+      // Release may land in the native page child view, not this renderer.
+      // Do not resume a stale drag if the mouse comes back with no button down.
+      if (event.pointerType === 'mouse' && event.buttons === 0) { stop(); return; }
+      commit(fromPointer(event.clientX), false);
+    };
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || pointerId !== null) return;
+      pointerId = event.pointerId;
+      handle.classList.add('dragging');
+      try { handle.setPointerCapture(pointerId); } catch {}
+      // Native capture can fail or leave events targeted at chat content.
+      // Listen on this renderer only for the lifetime of the gesture.
+      listenerScope = new AbortController();
+      const options = { capture:true, signal:listenerScope.signal };
+      window.addEventListener('pointermove', movePointer, options);
+      window.addEventListener('pointerup', finishPointer, options);
+      window.addEventListener('pointercancel', finishPointer, options);
+      window.addEventListener('blur', stop, { signal:listenerScope.signal });
+      event.preventDefault();
+    });
     handle.addEventListener('keydown', (event) => {
       const step = event.shiftKey ? 40 : 16;
       if (event.key === 'ArrowLeft') { event.preventDefault(); commit(currentAiWidth() + step, true); }

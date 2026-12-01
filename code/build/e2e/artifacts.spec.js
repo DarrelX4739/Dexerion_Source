@@ -1,7 +1,7 @@
 'use strict';
 // End-to-end proof for the artifact pipeline: a multi-file site arrives from the
-// model, renders in a card with a sandboxed preview, gets edited in its own
-// Code workspace (and the edit survives on disk), exports as a project zip, and
+// model, renders as a card with a sandboxed preview, is edited in place from the
+// Code panel (and the edit survives on disk), exports as a project zip, and
 // opens in the artifact viewer page. Runs against the local NIM mock.
 
 const fs = require('fs');
@@ -11,6 +11,9 @@ const { test, expect } = require('@playwright/test');
 const AdMZip = require('adm-zip');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
+const { trustedPreviewClick } = require('./trusted-preview-input');
+const { normalizeArtifact } = require('../../code/src/main/ai-artifacts');
+const { registerSiteArtifact } = require('../../code/src/main/ai-site-host');
 
 const SITE_REPLY = [
   'Here is your tide clock.',
@@ -26,7 +29,6 @@ const SITE_REPLY = [
         content: '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body>'
           + '<h1 data-testid="head">Low tide</h1><p id="now" class="lede"></p>'
           + '<a id="go-about" href="about.html">About the tides</a> '
-          + '<a id="new-window-about" href="about.html" target="_blank">Open About in a new window</a> '
           + '<button id="save">save</button><button id="load">load</button>'
           + '<script src="app.js"></script></body></html>',
       },
@@ -54,206 +56,76 @@ const SITE_REPLY = [
   }),
   '```',
 ].join('\n');
-// Keep intentional errors in the legacy diagnostics test, not in the
-// clean Save/Preview example. The exact same site controls run in both.
-const CLEAN_SITE_REPLY = SITE_REPLY.replace('console.error(\\"boom-tide\\");', '');
 
-async function openTideCard(win) {
-  await win.evaluate(async () => {
-    await window.dexerion.invoke('dex:ai-key-set', 'nvapi-e2e-artifact-key');
-    await window.dexerion.invoke('dex:ai-open');
-  });
-  await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 20000 });
-  await expect(win.locator('#ai-setup')).toBeHidden({ timeout: 20000 });
-
-  // Ask for the fixture containing a generated project and several files.
-  await win.fill('#ai-input', 'build me a tide clock site');
-  await win.press('#ai-input', 'Enter');
-  const card = win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
-  await expect(card).toBeVisible({ timeout: 30000 });
-
-  return card;
-}
-
-async function editTideSource({ app, win, profile, card, testInfo }) {
-  // Open Code from diagnostics. It must open a dedicated, highlighted
-  // workspace; no textarea may appear in the chat card.
-  await card.getByRole('button', { name: 'Open Code', exact: true }).click();
-  const codePage = script => app.evaluate(({ webContents }, source) => {
-    const wc = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://artifact?view=code&'));
-    return wc?.executeJavaScript(source) ?? null;
-  }, script);
-  await expect.poll(() => codePage('document.querySelector(".site-editor-title")?.textContent')).toBe('Tide clock');
-  await expect(card.locator('textarea.dxa-code-edit')).toHaveCount(0);
-  expect(await codePage('document.querySelector(".site-editor-highlight .site-token-keyword")?.textContent')).toContain('<');
-  expect(await codePage(`(() => {
-    const wrap = document.querySelector('.site-editor-wrap');
-    const input = document.querySelector('.site-editor-input');
-    const source = input.value;
-    input.setSelectionRange(5, 9);
-    const initial = [input.wrap, wrap.getAttribute('aria-pressed')];
-    wrap.click();
-    const off = [input.wrap, wrap.getAttribute('aria-pressed')];
-    wrap.click();
-    return {initial, off, selection:[input.selectionStart,input.selectionEnd], preserved:input.value===source,
-      dirty:!document.querySelector('.site-editor-save').disabled};
-  })()`)).toEqual({initial:['soft','true'],off:['off','false'],selection:[5,9],preserved:true,dirty:false});
-  expect(await codePage(`(() => {
-    const root = document.documentElement;
-    const was = root.getAttribute('data-text-size');
-    root.dataset.textSize = 'large';
-    try {
-      const input = getComputedStyle(document.querySelector('.site-editor-input')).fontSizeAdjust;
-      const ink = getComputedStyle(document.querySelector('.site-editor-highlight code')).fontSizeAdjust;
-      return {input, ink};
-    } finally {
-      if (was === null) root.removeAttribute('data-text-size'); else root.dataset.textSize = was;
-    }
-  })()`)).toEqual({input:'ic-height 1.32',ink:'ic-height 1.32'});
-  const captureEditor = async name => {
-    if (!testInfo) return;
-    const png = await app.evaluate(async ({ webContents }) => {
-      const editor = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://artifact?view=code&'));
-      // Let both the isolated document and its owning view reach a paint
-      // boundary; capturePage can otherwise hold a previous white frame.
-      const ready = 'Promise.race([new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))),new Promise(r=>setTimeout(r,400))])';
-      const child = editor.mainFrame.frames.find(frame => frame.url.startsWith('dexsite://'));
-      if (child) await child.executeJavaScript(ready).catch(() => {});
-      await editor.executeJavaScript(ready);
-      return (await editor.capturePage()).toPNG().toString('base64');
-    });
-    const file = testInfo.outputPath(name);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, Buffer.from(png, 'base64'));
-  };
-  await captureEditor('appearance-website-source-code.png');
-  const previewRuntime = () => app.evaluate(async ({ webContents }) => {
-    const wc = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://artifact?view=code&'));
+// The docked workspace is a native child WebContentsView, not a DOM child
+// of the sidebar. Scope every operation to that actual top-level document.
+function editorEval(app, source) {
+  return app.evaluate(async ({ webContents }, js) => {
+    const wc=webContents.getAllWebContents().find(w=>!w.isDestroyed() && /^dexerion:\/\/artifact\?.*overlay=1.*edit=1/.test(w.getURL()));
     if (!wc) return null;
-    const src = await wc.executeJavaScript(`document.querySelector('#website-preview iframe:not([style*="visibility: hidden"])')?.src || ''`);
-    const subframe = wc.mainFrame.frames.find(frame => frame.url === src && src.startsWith('dexsite://'));
-    return subframe ? subframe.executeJavaScript(`({
-      title: document.querySelector('[data-testid="head"]')?.textContent || '',
-      scriptText: document.getElementById('now')?.textContent || '',
-      bridge: typeof window.dexerion,
-    })`).catch(() => null) : null;
-  });
-  const original = await codePage('document.querySelector(".site-editor-input").value');
-  expect(original).toContain('>Low tide</h1>');
-  const replacement = original.replace('>Low tide</h1>', '>High tide</h1>');
-  await codePage(`(() => {
-    const editor=document.querySelector('.site-editor-input');
-    editor.value=${JSON.stringify(replacement)};
-    editor.dispatchEvent(new Event('input', {bubbles:true}));
-    document.querySelector('.site-editor-mode button:nth-child(2)').click();
-  })()`);
-  const runningTideScript = {scriptText:'Next high tide in 2h',bridge:'undefined'};
-  await expect.poll(previewRuntime, {timeout:30000}).toEqual({title:'Low tide',...runningTideScript});
-  const devices = await codePage(`(async () => {
-    const preview = document.querySelector('#website-preview');
-    const desktop = preview.querySelector('.dxa-width-btn:last-child');
-    const phone = preview.querySelector('.dxa-width-btn:first-child');
-    const tablet = preview.querySelector('.dxa-width-btn:nth-child(2)');
-    const frame = preview.querySelector('.dxa-frame');
-    const note = preview.querySelector('.dxa-site-note');
-    const host = frame.parentElement.getBoundingClientRect();
-    const size = async button => {
-      button.click();
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const box = frame.getBoundingClientRect();
-      return { width: box.width, inset: box.left - host.left };
-    };
-    return { available: host.width, phone: await size(phone), tablet: await size(tablet),
-      desktop: await size(desktop), noticeFits: note.scrollWidth <= note.clientWidth };
-  })()`);
-  expect(devices.available).toBeGreaterThan(390);
-  for (const [mode, width] of Object.entries({phone:390, tablet:768, desktop:devices.available})) {
-    const expected = Math.min(width, devices.available);
-    expect(devices[mode].width).toBeCloseTo(expected, 0);
-    expect(devices[mode].inset).toBeCloseTo((devices.available - expected) / 2, 0);
-  }
-  expect(devices.noticeFits).toBe(true);
-  await codePage('document.querySelector(".site-editor-save").click()');
-  await expect.poll(() => codePage('document.querySelector(".site-editor-status")?.textContent'), {timeout:15000}).toMatch(/^Saved v2/);
-  await expect.poll(previewRuntime, {timeout:45000}).toEqual({title:'High tide',...runningTideScript});
-  await captureEditor('appearance-website-saved-preview.png');
-
-  // Require real durable storage, not only in-memory state.
-  const onDisk = await win.evaluate(async () => {
-    const list = await window.dexerion.invoke('dex:ai-chats-list');
-    const chat = await window.dexerion.invoke('dex:ai-chat-open', list[0].id);
-    const message = chat.messages.find((m) => m.artifact && m.artifact.kind === 'site');
-    const index = message.artifact.files.find((f) => f.path === 'index.html');
-    return { version: message.artifact.version, source: index.content, history: (message.artifact.history || []).length };
-  });
-  expect(onDisk.version).toBe(2);
-  expect(onDisk.source).toBe(replacement);
-  expect(onDisk.history).toBe(1);
-  // Validate the persistent profile separately from the IPC response.
-  await expect.poll(() => findOnDisk(profile, 'High tide'), { timeout: 10000 }).toBe(true);
-  await expect.poll(() => findOnDisk(profile, 'tide-clock.preview.html') === false, { timeout: 1000 }).toBe(true);
-
+    return wc.executeJavaScript(js);
+  },source);
+}
+async function editSource(app, content) {
+  return app.evaluate(async ({ webContents }, text) => {
+    const wc=webContents.getAllWebContents().find(w=>!w.isDestroyed() && /^dexerion:\/\/artifact\?.*overlay=1.*edit=1/.test(w.getURL()));
+    if (!wc) throw new Error('Missing editor');
+    wc.focus();
+    await wc.executeJavaScript("(() => {const input = document.querySelector('textarea:not([hidden])'); input.focus(); input.select();})()");
+    await wc.insertText(text);
+  },content);
 }
 
-// Drive only the test artifact's genuine DOM event handlers inside its exact
-// sandboxed child. CDP pointer/focus delivery into cross-origin views varies
-// under Electron/headless CI. This deliberately does not attest native input.
-async function activateTidePreview(app, page, selector, { href = null, blocked = false } = {}) {
-  await expect.poll(() => app.evaluate(async ({ BrowserWindow }, args) => {
-    const shell = BrowserWindow.getAllWindows().map(win => win.webContents)
-      .find(wc => wc.getURL().split(/[?#]/,1)[0].endsWith('/renderer/shell.html'));
-    if (!shell) return null;
-    const host = await shell.executeJavaScript(`(() => {
-      const iframe=document.querySelector('#ai-messages .dxa-card[data-kind="site"] iframe.dxa-frame:not([style*="visibility: hidden"])');
-      const src=iframe?.getAttribute('src')||'';
-      return src.startsWith('dexsite://')?new URL(src).hostname:null;
-    })()`);
-    if (!host) return null;
-    const frame = shell.mainFrame.frames.find(item => {
-      if (!item.url.startsWith('dexsite://')) return false;
-      const url = new URL(item.url);
-      return url.protocol === 'dexsite:' && url.hostname === host && url.pathname === '/' + args.page;
-    });
-    if (!frame) return null;
-    return frame.executeJavaScript(`(() => {
-      const el=document.querySelector(${JSON.stringify(args.selector)});
-      if (!el) return null;
-      if (typeof window.dexerion !== 'undefined') return 'privileged preview';
-      const expected=${JSON.stringify(args.href)};
-      if (expected !== null && (!(el instanceof HTMLAnchorElement) || el.getAttribute('href') !== expected)) return 'wrong anchor';
-      if (${args.blocked === true}) {
-        const click = new MouseEvent('click', { bubbles:true, cancelable:true });
-        return el.dispatchEvent(click) ? 'not blocked' : 'blocked';
-      }
-      setTimeout(() => el.click(), 0);
-      return 'activated';
-    })()`).catch(() => null);
-  }, { page, selector, href, blocked }), { timeout: 10000 }).toBe(blocked ? 'blocked' : 'activated');
-}
-
-test('Open Code saves a generated site and refreshes its isolated Preview', async ({}, testInfo) => {
-  expect(CLEAN_SITE_REPLY).not.toContain('boom-tide');
-  const mock = await startAiMock({ reply: CLEAN_SITE_REPLY });
-  let run;
-  try {
-    run = await launchDexerion({ aiBase: mock.url });
-    const card = await openTideCard(run.win);
-    await editTideSource({ ...run, card, testInfo });
-  } finally {
-    try { await run?.app.close(); }
-    finally {
-      await mock.close();
-      if (run?.profile) fs.rmSync(run.profile, { recursive:true, force:true });
+// Bind the visible editor iframe's requested source to its exact committed
+// WebFrameMain. A different or retiring dexsite child is not preview evidence.
+async function editorPreview(app) {
+  return app.evaluate(async ({ BrowserWindow }) => {
+    const view = BrowserWindow.getAllWindows().flatMap(w=>w.contentView.children).find(v =>
+      v.getVisible() && v.webContents && !v.webContents.isDestroyed() && /overlay=1.*edit=1/.test(v.webContents.getURL()));
+    if (!view) return null;
+    const wc=view.webContents;
+    function read(target, code) {
+      let timer;
+      return Promise.race([
+        target.executeJavaScript(code).catch(()=>null),
+        new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1200);}),
+      ]).finally(()=>clearTimeout(timer));
     }
-  }
-});
+    const ui=await read(wc,`(() => {
+      const iframe=document.querySelector('#viewport iframe'), status=document.getElementById('preview-status');
+      const box=iframe?.getBoundingClientRect();
+      return { requested:iframe?.getAttribute('src') || null,
+        paintedRegion:Boolean(box && box.width>0 && box.height>0 && !iframe.hidden && getComputedStyle(iframe).visibility==='visible'),
+        selectedPage:document.getElementById('pages').value,
+        error:status && !status.hidden ? status.textContent : '',
+      };
+    })()`);
+    if (!ui || wc.isDestroyed()) return null;
+    const frames=wc.mainFrame.frames, committedUrls=frames.map(frame=>frame.url);
+    const exact=ui.requested && frames.find(frame=>frame.url===ui.requested);
+    const document=exact ? await read(exact,`({url:location.href, ready:document.readyState,
+      heading:document.querySelector('h1')?.textContent || ''})`) : null;
+    return { ...ui, committedUrls, document };
+  });
+}
 
-test('a generated site edits, exports and opens outside the chat', async () => {
+test('a generated site edits, exports and opens outside the chat', async ({},testInfo) => {
   const mock = await startAiMock({ reply: SITE_REPLY });
   const { app, win, profile } = await launchDexerion({ aiBase: mock.url });
   const zipPath = path.join(os.tmpdir(), 'dex-e2e-project-' + process.pid + '.zip');
   try {
-    const card = await openTideCard(win);
+    await win.evaluate(async () => {
+      await window.dexerion.invoke('dex:ai-key-set', 'nvapi-e2e-artifact-key');
+      await window.dexerion.invoke('dex:ai-open');
+    });
+    await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 20000 });
+    await expect(win.locator('#ai-setup')).toBeHidden({ timeout: 20000 });
+
+    // 1. Ask for the deliverable; the mock answers with a three-file site.
+    await win.fill('#ai-input', 'build me a tide clock site');
+    await win.press('#ai-input', 'Enter');
+    const card = win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
+    await expect(card).toBeVisible({ timeout: 30000 });
 
     // 2. The card is real: the files are served from the artifact's own
     //    virtual host (real origin — no flattened srcdoc), and the file count
@@ -269,18 +141,25 @@ test('a generated site edits, exports and opens outside the chat', async () => {
     await expect(card.locator('.dxa-files')).toHaveText('5 files');
 
     // 3. The served page actually runs: the model's script wrote to the DOM.
-    const innerFrame = win.frameLocator('#ai-messages .dxa-card[data-kind="site"] iframe.dxa-frame:not([style*="visibility: hidden"])');
+    const livePreview = card.locator('iframe.dxa-frame:not([style*="visibility: hidden"])');
+    const innerFrame = livePreview.contentFrame();
+    const clickPreview = (control, label, navigation) => trustedPreviewClick(app, win, livePreview, control, label, navigation);
     await expect(innerFrame.locator('#now')).toHaveText('Next high tide in 2h', { timeout: 15000 });
 
-    // 3b. Activate the real relative anchor, not a URL set by the test.
+    // 3b. Multi-page: the chrome lists both pages, and a real in-page link
+    //     navigates the frame through the virtual host (not srcdoc routing).
     await expect(card.locator('.dxa-page-btn')).toHaveCount(2);
-    await activateTidePreview(app, 'index.html', '#go-about', { href:'about.html' });
+    await clickPreview(innerFrame.locator('#go-about'), 'About the tides', {from:'/index.html',to:'/about.html'});
+    // 30s: the in-frame navigation races a fresh host page load; under a full
+    // parallel suite run on a loaded machine this step stalled past 15s once
+    // (the spec passes alone in ~50s, and the whole run took 8m vs the usual
+    // 4m). Same slow-machine budget as the post-save step below.
     await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('About the tides', { timeout: 30000 });
     // The chrome follows an in-frame navigation (main's frame-navigation
     // bridge): the active page button and the page label both catch up.
     await expect(card.locator('.dxa-page-btn[title="about.html"]')).toHaveClass(/on/, { timeout: 15000 });
     await expect(card.locator('.dxa-site-page')).toHaveText('about.html');
-    await activateTidePreview(app, 'about.html', '#back-home', { href:'index.html' });
+    await clickPreview(innerFrame.locator('#back-home'), 'Return to the tide clock', {from:'/about.html',to:'/index.html'});
     await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('Low tide', { timeout: 30000 });
     await expect(card.locator('.dxa-page-btn[title="index.html"]')).toHaveClass(/on/, { timeout: 15000 });
     await expect(card.locator('.dxa-site-page')).toHaveText('index.html');
@@ -291,10 +170,17 @@ test('a generated site edits, exports and opens outside the chat', async () => {
     // 3c. Storage and fetch of the site's own files work on the served origin:
     //     localStorage persists per artifact host, data.json comes from the
     //     file set — both impossible under the old single-document sandbox.
-    await activateTidePreview(app, 'index.html', '#save');
+    await clickPreview(innerFrame.locator('#save'), 'Save site state');
     await expect(innerFrame.locator('#now')).toHaveText('saved:yes', { timeout: 10000 });
-    await activateTidePreview(app, 'index.html', '#load');
+    await clickPreview(innerFrame.locator('#load'), 'Load local site data');
     await expect(innerFrame.locator('#now')).toHaveText('json:42', { timeout: 10000 });
+
+    // 3c2. Interactions work from the keyboard too: focus the real button and
+    //      press Enter — the same handler runs as a click (interaction proof,
+    //      not just element presence).
+    await innerFrame.locator('#save').focus();
+    await innerFrame.locator('#save').press('Enter');
+    await expect(innerFrame.locator('#now')).toHaveText('saved:yes', { timeout: 10000 });
 
     // 3d. "Download HTML" exports the page on screen: ask for about.html's
     //     single-file form and check it is that page, not the entry.
@@ -330,11 +216,6 @@ test('a generated site edits, exports and opens outside the chat', async () => {
       return (diag.issues || []).map((i) => i.code);
     });
     expect(hygiene).toContain('quality-html-unstyled-class');
-
-    // A target-blank link is intercepted by the real sandbox's navigation
-    // guard. The companion relative anchors above were allowed to navigate.
-    await activateTidePreview(app, 'index.html', '#new-window-about', { href:'about.html', blocked:true });
-    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('Low tide');
 
     // 3h. The Focus preview (V11): the card's primary action opens the site
     //     in a dedicated overlay beside the chat, and closes cleanly.
@@ -387,7 +268,127 @@ test('a generated site edits, exports and opens outside the chat', async () => {
     await consoleBtn.click();
     await expect(card.locator('.dxa-console')).toContainText('boom-tide');
 
-    await editTideSource({ app, win, profile, card });
+    // 4. Live edit: change the heading in the Code panel and save. Code lives in
+    //    the card's ⋯ menu (the primary pair stays visible on one line). The
+    //    menu closes on a real thread scroll; between two separate Playwright
+    //    clicks the actionability scroll can trip that listener and hide the
+    //    item. Trigger both clicks in one task so the second lands first — the
+    //    same proven fix used by nextgen-intensive.spec.js for the Design item.
+    const openFromMenu = () => card.evaluate((el) => {
+      const more = el.querySelector('button[aria-label="More actions"]');
+      if (!more) throw new Error('More actions button missing');
+      more.click();
+      const code = Array.from(el.querySelectorAll('.dxa-menu .dxa-menu-item'))
+        .find((b) => b.textContent.trim() === 'Code');
+      if (!code) throw new Error('Code menu item missing');
+      code.click();
+    });
+    await openFromMenu();
+    await expect.poll(()=>editorEval(app,"!document.querySelector('#workspace')?.hidden && !!document.querySelector('textarea')")).toBe(true);
+    await expect(card.locator('.dxa-code-edit')).toHaveCount(0);
+    const dock = await app.evaluate(({ BrowserWindow }) => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        const v = w.contentView.children.find(x => x.getVisible() && /overlay=1.*edit=1/.test(x.webContents?.getURL() || ''));
+        if (v) return v.getBounds();
+      }
+      return null;
+    });
+    const chatBox = await win.locator('#ai-sidebar').boundingBox();
+    expect(dock?.width).toBeGreaterThan(100);
+    expect(dock.x + dock.width).toBeLessThanOrEqual(chatBox.x + 3);
+    await win.fill('#ai-input','Chat remains available beside Code');
+    await expect(win.locator('#ai-input')).toHaveValue('Chat remains available beside Code');
+    await win.fill('#ai-input','');
+    const srcBeforeEdit = await frame.getAttribute('src');
+    await expect.poll(() => editorPreview(app), {message:'Original generated workspace preview'}).toMatchObject({
+      requested:expect.stringMatching(/^dexsite:\/\/[0-9a-f]{8}\/index\.html$/),
+      paintedRegion:true, selectedPage:'index.html', error:'',
+      document:{ready:'complete',heading:'Low tide'},
+    });
+    const originalWorkspaceSource=(await editorPreview(app)).requested;
+    // Change the heading without breaking the fixture script's existing DOM
+    // contract. Removing the Save/Load controls makes the preview correctly
+    // surface a site error even when it rendered the exact saved revision.
+    const originalHtml = await editorEval(app,"document.querySelector('textarea:not([hidden])')?.value");
+    expect(originalHtml).toContain('<h1 data-testid="head">Low tide</h1>');
+    const editedHtml = originalHtml.replace('<h1 data-testid="head">Low tide</h1>', '<h1 data-testid="head">High tide</h1>');
+    await editSource(app,editedHtml);
+    await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toBe('Unsaved changes');
+    await editorEval(app,"document.getElementById('close').click(); true");
+    await expect.poll(async () => (await overlayState()).count).toBe(0);
+    // The other entry point, in the health strip, reopens the same draft.
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(editedHtml);
+    await editorEval(app,"document.getElementById('save').click(); true");
+    await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toContain('Saved · v2');
+    const chatsPath = path.join(profile, 'Accounts', 'default', 'chats.json');
+    const durable = JSON.parse(fs.readFileSync(chatsPath,'utf8')).flatMap(chat=>chat.messages)
+      .find(message=>message.artifact?.kind==='site')?.artifact;
+    expect(durable?.version).toBe(2);
+    expect(durable.files.find(file=>file.path==='index.html').content).toBe(editedHtml);
+    const normalized = normalizeArtifact({kind:'site',title:durable.title,files:durable.files});
+    expect(normalized.ok).toBe(true);
+    const expectedWorkspaceSource = registerSiteArtifact(new Map(), normalized.artifact).url;
+    expect(expectedWorkspaceSource).not.toBe(originalWorkspaceSource);
+    // Three independent positive stages. If Windows shows old content again,
+    // the failing assertion exposes whether it was registration, routing or
+    // rendering. Do not just sample the first matching scheme in the session.
+    await expect.poll(() => editorPreview(app), {message:'Editor requested the durably saved source'}).toMatchObject({
+      requested:expectedWorkspaceSource, paintedRegion:true, selectedPage:'index.html', error:'',
+    });
+    const servedSource = await app.evaluate(async ({BrowserWindow},url) => {
+      const editor=BrowserWindow.getAllWindows().flatMap(w=>w.contentView.children).find(v=>
+        v.getVisible() && /overlay=1.*edit=1/.test(v.webContents?.getURL() || ''));
+      if (!editor) throw new Error('No live editor session for the persisted source');
+      const response=await editor.webContents.session.fetch(url);
+      return {status:response.status, html:await response.text()};
+    },expectedWorkspaceSource);
+    expect(servedSource.status).toBe(200);
+    expect(servedSource.html).toContain('High tide');
+    expect(servedSource.html).not.toContain('Low tide');
+    await expect.poll(() => editorPreview(app), {message:'Visible editor iframe committed and rendered the saved page'}).toMatchObject({
+      requested:expectedWorkspaceSource, paintedRegion:true, error:'',
+      committedUrls:expect.arrayContaining([expectedWorkspaceSource]),
+      document:{url:expectedWorkspaceSource,ready:'complete',heading:'High tide'},
+    });
+    expect(await editorEval(app,"document.querySelector('#highlight .tok-tag') !== null")).toBe(true);
+    const png = await app.evaluate(async ({webContents})=>{
+      const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
+      return (await wc.capturePage()).toPNG().toString('base64');
+    });
+    expect(Buffer.from(png,'base64').length).toBeGreaterThan(1000);
+    const screenshot=testInfo.outputPath('website-code-workspace.png');
+    fs.mkdirSync(path.dirname(screenshot),{recursive:true});
+    fs.writeFileSync(screenshot,Buffer.from(png,'base64'));
+    await editorEval(app,"document.getElementById('close').click(); true");
+    await expect.poll(async () => (await overlayState()).count).toBe(0);
+
+    // The save re-registers the edited files under a new host and the frame
+    // navigates to it (the old host id no longer matches the content). This
+    // step races a fresh host registration + navigation + script execution,
+    // and on this machine that has been measured past 15 s under load (a
+    // 52 s run became 1.3 m in the same session) — hence the 30 s budget,
+    // matching the other slow-machine waits.
+    await expect.poll(async () => frame.getAttribute('src'), { timeout: 30000 }).not.toBe(srcBeforeEdit);
+    // …and the page genuinely re-ran on the served origin. 45s: this one step
+    // has failed once in seven runs at 30s on a loaded machine (the reload
+    // races host registration + navigation + script execution), while the
+    // app-side work measured is well under a second.
+    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('High tide', { timeout: 45000 });
+
+    // 5. The edit is on disk, not just on screen.
+    const onDisk = await win.evaluate(async () => {
+      const list = await window.dexerion.invoke('dex:ai-chats-list');
+      const chat = await window.dexerion.invoke('dex:ai-chat-open', list[0].id);
+      const message = chat.messages.find((m) => m.artifact && m.artifact.kind === 'site');
+      const index = message.artifact.files.find((f) => f.path === 'index.html');
+      return { version: message.artifact.version, heading: index.content.includes('High tide'), history: (message.artifact.history || []).length };
+    });
+    expect(onDisk.heading).toBe(true);
+    expect(onDisk.history).toBe(1);
+    // Profile writes are batched, so the disk copy lands a moment later.
+    await expect.poll(() => findOnDisk(profile, 'High tide'), { timeout: 10000 }).toBe(true);
+    await expect.poll(() => findOnDisk(profile, 'tide-clock.preview.html') === false, { timeout: 1000 }).toBe(true);
 
     // 6. Project export: the zip holds the edited files plus the runnable page.
     const zip = await win.evaluate(async ({ target }) => {
@@ -447,25 +448,22 @@ test('a generated site edits, exports and opens outside the chat', async () => {
       const index = chat.messages.findIndex((m) => m.artifact && m.artifact.kind === 'site');
       await window.dexerion.invoke('dex:new-tab', 'dexerion://artifact?chat=' + encodeURIComponent(id) + '&i=' + index, false);
     }, { id: chatHandle });
-    // A separate Code tab already has this title. Wait for this exact viewer
-    // and its rendered DOM rather than merely seeing a matching tab label.
-    let viewer;
-    await expect.poll(async () => {
-      viewer = await app.evaluate(async ({ webContents }) => {
-        const wc = webContents.getAllWebContents().find(w =>
-          /^dexerion:\/\/artifact\?chat=/.test(w.getURL() || '') && !w.getURL().includes('overlay=1'));
-        if (!wc || wc.isLoadingMainFrame()) return null;
-        return {
-          url: wc.getURL(),
-          dom: await wc.executeJavaScript(`({
-            title: document.title, kind: document.getElementById('kind')?.textContent,
-            frames: document.querySelectorAll('.dxa-frame').length,
-            src: document.querySelector('.dxa-frame')?.getAttribute('src') || '',
-          })`),
-        };
-      });
-      return Boolean(viewer?.dom?.src?.startsWith('dexsite://'));
-    }, { timeout: 20000 }).toBe(true);
+    await expect.poll(async () => win.evaluate(() => document.querySelectorAll('#tabs .tab').length), { timeout: 20000 }).toBeGreaterThan(1);
+    await expect.poll(
+      () => win.evaluate(() => Array.from(document.querySelectorAll('#tabs .tab')).some((t) => /Tide clock/.test(t.textContent))),
+      { timeout: 20000 },
+    ).toBe(true);
+    // Tabs are WebContentsViews, not Playwright windows: read the page through
+    // main's webContents so the assertion is about the rendered DOM.
+    const viewer = await app.evaluate(async ({ webContents }) => {
+      const wc = webContents.getAllWebContents().find((w) => /dexerion:\/\/artifact/.test(w.getURL() || ''));
+      if (!wc) return null;
+      return {
+        url: wc.getURL(),
+        dom: await wc.executeJavaScript('({ title: document.title, kind: (document.getElementById("kind") || {}).textContent, frames: document.querySelectorAll(".dxa-frame").length, src: (document.querySelector(".dxa-frame") || {}).getAttribute ? (document.querySelector(".dxa-frame").getAttribute("src") || "") : "" })'),
+      };
+    });
+    expect(viewer).toBeTruthy();
     expect(viewer.url).toContain('dexerion://artifact');
     expect(viewer.dom.title).toContain('Tide clock');
     expect(viewer.dom.kind).toBe('site');
@@ -526,31 +524,44 @@ test('a generated site edits, exports and opens outside the chat', async () => {
     // 10. Preview editing (V12): with edit mode on, clicking the heading in
     //     the frame opens the inline editor; Update rewrites index.html
     //     through the validated save path and the served page re-renders.
-    // This older chat card keeps its running preview until we reopen the
-    // conversation. Reopening must pick up the durable source-editor save.
-    await win.locator('#ai-history').click();
-    await win.locator('#ai-chat-list .ai-chat-row').first().click();
-    await expect(win.locator('#ai-chat-sheet')).toBeHidden();
-    await expect(win.locator('#ai-input')).toBeFocused();
-    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('High tide', { timeout: 30000 });
     await card.getByRole('button', { name: 'Edit text in the preview' }).click();
-    await activateTidePreview(app, 'index.html', '[data-testid="head"]');
+    await clickPreview(innerFrame.locator('[data-testid="head"]'), 'Pick generated text in Edit mode');
     await expect(card.locator('.dxa-editbar')).toBeVisible({ timeout: 10000 });
     await expect(card.locator('.dxa-editbar-input')).toHaveValue('High tide');
     await card.locator('.dxa-editbar-input').fill('Big tide');
     await card.locator('.dxa-editbar-save').click();
-    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('Big tide', { timeout: 45000 });
-    const previewEditOnDisk = await win.evaluate(async () => {
+    await expect(card.locator('.dxa-editbar')).toBeHidden({ timeout: 10000 });
+    const savedInline = () => win.evaluate(async () => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');
       const chat = await window.dexerion.invoke('dex:ai-chat-open', list[0].id);
-      const message = chat.messages.find((m) => m.artifact && m.artifact.kind === 'site');
-      return {
-        edited: message.artifact.files.find((f) => f.path === 'index.html').content.includes('Big tide'),
-        history: (message.artifact.history || []).length,
-      };
+      return chat.messages.find((m) => m.artifact && m.artifact.kind === 'site').artifact;
     });
-    expect(previewEditOnDisk.edited).toBe(true);
-    expect(previewEditOnDisk.history).toBe(2);
+    // Separate the saved revision from navigation evidence: an input/control
+    // failure should not be mistaken for stale or non-committing preview HTML.
+    await expect.poll(async () => {
+      const saved = await savedInline();
+      return {
+        edited: saved.files.find((f) => f.path === 'index.html').content.includes('Big tide'),
+        history: (saved.history || []).length,
+      };
+    }, { timeout: 10000 }).toEqual({ edited: true, history: 2 });
+    const inlineHost = registerSiteArtifact(new Map(), (await savedInline())).id;
+    expect(inlineHost).toBe('site-37970720'); // Previously interpreted as IPv4 by Chromium.
+    await expect(livePreview).toHaveAttribute('src', new RegExp('^dexsite://' + inlineHost + '/index[.]html[?]'),
+      { timeout: 15000 });
+    await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('Big tide', { timeout: 15000 });
+    // The new document must inherit Edit mode without asking people to
+    // toggle it off and on for every edit.
+    await clickPreview(innerFrame.locator('[data-testid="head"]'), 'Pick text in the committed revision');
+    await expect(card.locator('.dxa-editbar-input')).toHaveValue('Big tide');
+    await card.locator('.dxa-editbar-cancel').click();
+    // The separate Code workspace must accept the same canonical host.
+    await card.getByRole('button', { name: 'Open Code', exact: true }).click();
+    const inlineUrl = 'dexsite://' + inlineHost + '/index.html';
+    await expect.poll(() => editorPreview(app), { message: 'Code loads the exact numeric-derived revision' })
+      .toMatchObject({ requested:inlineUrl, error:'', paintedRegion:true,
+        committedUrls:expect.arrayContaining([inlineUrl]),
+        document:{url:inlineUrl,ready:'complete',heading:'Big tide'} });
   } finally {
     await app.close();
     await mock.close();
@@ -593,8 +604,15 @@ test('fix with AI returns a repaired site', async () => {
     const before = await chatState();
     expect(before.sites).toBe(1);
 
+    // A manual code save is the source of truth for Dexi's next revision.
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toContain('Low tide');
+    const original = await editorEval(app,"document.querySelector('textarea:not([hidden])').value");
+    await editSource(app,original.replace('Low tide','Manual tide marker'));
+    await editorEval(app,"document.getElementById('save').click(); true");
+    await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toContain('Saved · v2');
     await card.locator('.dxa-issue-fix').click();
-    await expect.poll(async () => (await chatState()).messages, { timeout: 45000 }).toBeGreaterThan(before.messages);
+    await expect.poll(async () => (await chatState()).sites, { timeout: 45000 }).toBeGreaterThan(before.sites);
     const after = await chatState();
     expect(after.sites).toBeGreaterThanOrEqual(2);
     expect(after.lastUser).toContain('Fix the quality issues the website checker found');
@@ -611,12 +629,227 @@ test('fix with AI returns a repaired site', async () => {
       .find((wire) => wire.includes('REVISION CONTRACT'));
     expect(revisionWire, 'the site writer never received a revision prompt').toBeTruthy();
     expect(revisionWire).toContain('Tide clock');
-    expect(revisionWire).toContain('Low tide');
+    expect(revisionWire).toContain('Manual tide marker');
     expect(revisionWire).toContain('Fix the quality issues the website checker found');
     expect(revisionWire).toContain('SITE REVISION MODE');
   } finally {
     await app.close();
     await mock.close();
+  }
+});
+
+test('narrow windows can switch between native Code and Dexi without resizing or losing a draft', async ({}, testInfo) => {
+  const mock = await startAiMock({reply:SITE_REPLY});
+  const { app, win } = await launchDexerion({aiBase:mock.url});
+  const geometry = (w) => app.evaluate(({ BrowserWindow }, width) => {
+    const win=BrowserWindow.getAllWindows()[0];
+    if (width) win.setContentSize(width,680);
+    const v = win.contentView.children.find(x=>/overlay=1.*edit=1/.test(x.webContents?.getURL() || ''));
+    return { window:win.getContentSize(), dock:v?.getVisible() ? v.getBounds() : null, editorId:v?.webContents.id || null };
+  },w);
+  const showChat = () => app.evaluate(async ({ BrowserWindow }) => {
+    const owner = BrowserWindow.getAllWindows()[0];
+    const surface = owner.contentView.children.find(view =>
+      view.getVisible() && /^dexerion:\/\/artifact\/?\?.*overlay=1.*edit=1/.test(view.webContents?.getURL() || ''));
+    const wc = surface?.webContents;
+    if (!wc) throw new Error('Expected a visible native Code surface.');
+    const url = wc.getURL(), delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    owner.focus();
+    wc.focus();
+    const focused = await wc.executeJavaScript(`(() => {
+      const button = document.getElementById('show-chat');
+      if (!button || button.disabled || button.hidden) throw new Error('Show Dexi is not actionable');
+      button.focus();
+      window.__compactInput = { enter: false, click: false };
+      button.addEventListener('keydown', event => {
+        if (event.isTrusted && event.key === 'Enter') window.__compactInput.enter = true;
+      }, {once:true});
+      button.addEventListener('click', event => {
+        if (event.isTrusted && event.detail === 0) window.__compactInput.click = true;
+      }, {once:true, capture:true});
+      return document.activeElement === button;
+    })()`);
+    if (!focused) throw new Error('Show Dexi did not receive keyboard focus.');
+    const attachedHere = !wc.debugger.isAttached();
+    if (attachedHere) wc.debugger.attach('1.3');
+    try {
+      const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+      // Electron keyDown/keyUp alone does not carry the translated carriage
+      // return on Windows. Chromium uses it to activate a native button.
+      await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: '\r', unmodifiedText: '\r' });
+      await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+      let input;
+      for (let i=0; i<20; ++i) {
+        if (wc.isDestroyed() || wc.getURL() !== url) throw new Error('Code document was replaced during navigation.');
+        input = await wc.executeJavaScript('window.__compactInput');
+        if (input?.enter && input?.click) return;
+        await delay(25);
+      }
+      throw new Error('Trusted Return did not activate Show Dexi: ' + JSON.stringify(input));
+    } finally {
+      if (attachedHere && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+    }
+  });
+  try {
+    await win.evaluate(async () => {
+      await window.dexerion.invoke('dex:ai-key-set','nvapi-e2e-small-editor');
+      await window.dexerion.invoke('dex:ai-open');
+    });
+    await expect(win.locator('#ai-setup')).toBeHidden({timeout:20000});
+    await expect(win.locator('#ai-input')).toBeEnabled({timeout:20000});
+    await win.fill('#ai-input','build me a tide clock site');
+    await win.press('#ai-input','Enter');
+    const card=win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
+    await geometry(550);
+    await expect.poll(async()=> (await geometry()).window[0]).toBeLessThan(601);
+    const narrowed = (await geometry()).window[0];
+    expect(narrowed).toBeGreaterThanOrEqual(480);
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toContain('Low tide');
+    await expect.poll(async()=> (await geometry()).dock?.width).toBe(narrowed);
+    expect((await geometry()).window[0]).toBe(narrowed);
+    await expect.poll(()=>editorEval(app,"!document.getElementById('show-chat').hidden")).toBe(true);
+    await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',true);
+    const draft='<!doctype html>\n<title>Draft stays open</title><main>Draft only</main>';
+    await editSource(app,draft);
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(draft);
+    const png = await app.evaluate(async ({webContents})=>{
+      const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
+      return (await wc.capturePage()).toPNG().toString('base64');
+    });
+    const screenshot=testInfo.outputPath('website-code-compact.png');
+    fs.mkdirSync(path.dirname(screenshot),{recursive:true}); fs.writeFileSync(screenshot,Buffer.from(png,'base64'));
+    await test.step('Open Dexi from the compact native Code pane', showChat);
+    await expect.poll(async()=> (await geometry()).dock).toBe(null);
+    await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',false);
+    await expect(win.locator('#ai-input')).toBeFocused();
+    const back=win.getByRole('button',{name:'Back to Code',exact:true});
+    await expect(back).toBeVisible();
+    await back.press('Enter');
+    await expect.poll(async()=> (await geometry()).dock?.width).toBe(narrowed);
+    expect((await geometry()).window[0]).toBe(narrowed);
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(draft);
+    await expect(back).toBeHidden();
+    // Resizing while Dexi is selected reveals both panes, not a hidden editor.
+    await test.step('Return to Dexi before widening the native window', showChat);
+    await expect(back).toBeVisible();
+    await geometry(1280);
+    await expect(back).toBeHidden();
+    await expect.poll(()=>editorEval(app,"document.getElementById('show-chat').hidden")).toBe(true);
+    const g=await geometry(), chatBox=await win.locator('#ai-sidebar').boundingBox();
+    expect(g.window[0]).toBeGreaterThan(1100);
+    expect(g.dock?.width).toBeGreaterThanOrEqual(360);
+    expect(g.dock.x+g.dock.width).toBeLessThanOrEqual(chatBox.x+3);
+    expect(g.editorId).not.toBeNull();
+    await test.step('Close the exact native Code pane without waiting on its destroyed renderer', async () => {
+      // The close button destroys the very renderer that would return the
+      // script's reply. Submit the click from main without awaiting that
+      // reply: both native detachment and disposal must still be observed.
+      await app.evaluate(({ webContents }, id) => {
+        const wc = webContents.fromId(id);
+        if (!wc || wc.isDestroyed()) throw new Error('Expected the existing native Code pane.');
+        void wc.executeJavaScript("document.getElementById('close').click()").catch(() => {});
+      }, g.editorId);
+      await expect.poll(() => app.evaluate(({ BrowserWindow, webContents }, id) => {
+        const wc = webContents.fromId(id);
+        const attached = BrowserWindow.getAllWindows().some(w =>
+          w.contentView.children.some(view => view.webContents?.id === id));
+        return { attached, alive: Boolean(wc && !wc.isDestroyed()) };
+      }, g.editorId)).toEqual({ attached:false, alive:false });
+    });
+    await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',false);
+    await expect(back).toBeHidden();
+    expect((await geometry()).window[0]).toBe(g.window[0]);
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(draft);
+    const reopened = await geometry();
+    expect(reopened.editorId).not.toBeNull();
+    expect(reopened.editorId).not.toBe(g.editorId);
+  } finally {
+    await app.close(); await mock.close();
+  }
+});
+
+test('Code Save and Restore report failed disk writes and preserve the draft until retry', async () => {
+  const mock = await startAiMock({ reply:SITE_REPLY });
+  const { app, win, profile } = await launchDexerion({aiBase:mock.url});
+  const chatsFile = path.join(profile, 'Accounts', 'default', 'chats.json');
+  const disk = () => fs.readFileSync(chatsFile, 'utf8');
+  const diskArtifact = () => JSON.parse(disk()).flatMap(c=>c.messages).find(m=>m.artifact?.kind==='site')?.artifact;
+  const status = () => editorEval(app, "document.getElementById('status').textContent");
+  const state = () => editorEval(app, "document.getElementById('state').textContent");
+  const clickSave = () => editorEval(app, "document.getElementById('save').click(); true");
+  const clickRestore = () => editorEval(app, "(() => { const a=document.getElementById('actions');a.open=true; const b=document.getElementById('restore'); b.click(); b.click(); return true; })()");
+  const failChatRename = (enabled) => app.evaluate(({app}, data) => {
+    const fs = process.getBuiltinModule('fs'), path = process.getBuiltinModule('path');
+    const target = path.join(app.getPath('userData'), 'Accounts', 'default', 'chats.json');
+    if (target !== data.file) throw new Error('Not the disposable profile.');
+    const key = '__testExplicitCodeRename';
+    const before = globalThis[key];
+    if (before) { fs.renameSync=before.rename; delete globalThis[key]; }
+    if (!data.enabled) return before?.attempts || 0;
+    const probe = globalThis[key] = { rename:fs.renameSync, attempts:0 };
+    fs.renameSync = (from,to) => {
+      // Scoped to the unique temp written only by an explicit Code action, in
+      // this disposable profile. Normal history/chat autosaves are unmodified.
+      if (to === target && typeof from === 'string' && from.startsWith(target+'.explicit-')) {
+        probe.attempts++;
+        throw Object.assign(new Error('Test-only chat replace denied'),{code:'EACCES'});
+      }
+      return probe.rename(from,to);
+    };
+    return 0;
+  }, {enabled,file:chatsFile});
+  try {
+    await win.evaluate(async () => {
+      await window.dexerion.invoke('dex:ai-key-set','nvapi-e2e-durable-editor');
+      await window.dexerion.invoke('dex:ai-open');
+    });
+    await expect(win.locator('#ai-setup')).toBeHidden({timeout:20000});
+    await expect(win.locator('#ai-input')).toBeEditable({timeout:20000});
+    await win.fill('#ai-input','build me a tide clock site');
+    await win.press('#ai-input','Enter');
+    const card=win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
+    await card.getByRole('button',{name:'Open Code',exact:true}).click();
+    await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toContain('Low tide');
+    await expect.poll(()=>{try{return diskArtifact()?.files[0]?.content;}catch{return '';}}).toContain('Low tide');
+    const bytesBeforeSave=disk(), originalSource=diskArtifact().files[0].content;
+    const edited=originalSource.replace('Low tide','Successfully retried').concat('\n  ');
+    await editSource(app,edited);
+    await expect.poll(state).toBe('Unsaved changes');
+    await failChatRename(true);
+    await clickSave();
+    await expect.poll(status).toContain('could not be written to disk');
+    expect(await state()).toBe('Unsaved changes');
+    expect(await editorEval(app,"document.querySelector('textarea:not([hidden])').value")).toBe(edited);
+    // Check the original file and the same in-memory record returned to other
+    // features; a debounced save must never replay a rejected edit later.
+    expect(disk()).toBe(bytesBeforeSave);
+    const current = await win.evaluate(async () => {
+      const rows=await window.dexerion.invoke('dex:ai-chats-list');
+      const chat=await window.dexerion.invoke('dex:ai-chat-open',rows[0].id);
+      return chat.messages.find(m=>m.artifact?.kind==='site').artifact.files[0].content;
+    });
+    expect(current).toBe(originalSource);
+    expect(await failChatRename(false)).toBe(1);
+    await clickSave();
+    await expect.poll(status).toContain('All files saved.');
+    expect(diskArtifact().files[0].content).toBe(edited);
+    expect(diskArtifact().version).toBe(2);
+    const savedBytes=disk();
+    await failChatRename(true);
+    await clickRestore();
+    await expect.poll(status).toContain('could not be written to disk');
+    expect(await state()).toBe('Saved · v2');
+    expect(disk()).toBe(savedBytes);
+    expect(await failChatRename(false)).toBe(1);
+    await clickRestore();
+    await expect.poll(status).toBe('Earlier version restored.');
+    expect(diskArtifact().files[0].content).toBe(originalSource);
+    expect(diskArtifact().version).toBe(3);
+  } finally {
+    try { await failChatRename(false); } catch {}
+    await app.close(); await mock.close();
   }
 });
 

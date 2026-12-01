@@ -10,6 +10,7 @@
 // ever touched.
 
 const { test, expect } = require('@playwright/test');
+const fs = require('node:fs/promises');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
 const { clickOption, optionsEval } = require('./options-menu-fixture');
@@ -19,6 +20,7 @@ const AREAS_PER_ROUND = 20;
 const CHECKS_PER_AREA = 50;
 const SCENARIOS_PER_ROUND = AREAS_PER_ROUND * CHECKS_PER_AREA; // 1000
 const TOTAL_SCENARIOS = ROUNDS * SCENARIOS_PER_ROUND; // 20000
+const AREA_TIMEOUT = 60_000;
 
 // The brief lists 19 named buckets but mandates 20 areas x 50 = 1000. The
 // compound "fullscreen/preview controls" bucket is therefore split into
@@ -495,16 +497,23 @@ async function areaSettings(ctx) {
 
 async function areaTasks(ctx) {
   const { win, round } = ctx;
-  // The vertical rail stows its panels on mouse-out, which makes a sequence of
-  // Playwright clicks race the rail's own timers. Pin the rail mode for the
-  // duration of this area, then drive the real controls.
-  await win.evaluate(() => {
-    document.querySelector('#tabstrip').classList.add('show-tasks');
-    document.querySelector('#tk-add-toggle').click();
-  });
+  // Pin the real rail rather than adding a stale CSS class: current Sidebar
+  // Tools controls own both panel eligibility and visibility independently.
+  const pin = win.locator('#rail-pin');
+  await expect(pin).toBeVisible();
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await expect(win.locator('#tabstrip')).toHaveClass(/rail-open/);
+  await win.locator('#sidebar-tool-icons [data-tool-id="tasks"]').press('Enter');
+  await expect(win.locator('#rail-tasks')).toBeVisible();
+  await win.getByRole('button', { name: 'Add task', exact: true }).click();
   await expect(win.locator('#tasks-full')).toBeVisible({ timeout: 10000 });
   const title = 'Intensive task R' + String(round).padStart(2, '0');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = await win.evaluate(() => {
+    const now = new Date();
+    return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'),
+      String(now.getDate()).padStart(2, '0')].join('-');
+  });
   await win.fill('#tk-title', title);
   await win.fill('#tk-date', today);
   await win.click('#tk-add');
@@ -541,10 +550,11 @@ async function areaTasks(ctx) {
 
 async function areaFocus(ctx) {
   const { win } = ctx;
-  // The compact timer starts directly; the live reading opens the same full controls.
-  await win.locator('#rm-start').click();
-  await win.locator('#rm-open').click();
-  await expect(win.locator('#rt-toggle')).toBeVisible({ timeout: 10000 });
+  // The previous area pins the rail open; reveal Focus from its launcher.
+  await win.locator('#sidebar-tool-icons [data-tool-id="timer"]').press('Enter');
+  const toggle = win.locator('#rt-toggle');
+  await expect(toggle).toBeVisible({ timeout: 10000 });
+  await toggle.click();
   await expect.poll(async () => win.evaluate(async () => {
     const state = await window.dexerion.invoke('dex:get-state');
     return Boolean(state.pomodoro && state.pomodoro.running);
@@ -706,15 +716,19 @@ async function areaScreenshots(ctx) {
   });
   // snip-dismiss scopes by the overlay's own webContents, so it must be sent
   // from the overlay, not from the shell bridge.
-  await app.evaluate(async ({ webContents }) => {
+  const accepted = await app.evaluate(async ({ webContents }) => {
     const wc = webContents.getAllWebContents().find((w) => /snip\.html/.test(w.getURL() || ''));
-    if (wc && !wc.isDestroyed()) {
-      // Fire-and-forget: awaiting the invoke promise inside executeJavaScript
-      // can hang because the overlay closes its own world mid-call.
-      try { await wc.executeJavaScript("void window.dexerion.invoke('dex:snip-dismiss'); true"); } catch {}
-    }
-    return true;
+    if (!wc || wc.isDestroyed()) return false;
+    // Acknowledge the fixture command before the renderer destroys itself.
+    // Have the verified overlay run its actual Close button action next.
+    return wc.mainFrame.executeJavaScript(`(() => {
+      const close = document.getElementById('close');
+      if (!close || close.disabled) return false;
+      setTimeout(() => close.click(), 100);
+      return true;
+    })()`);
   });
+  expect(accepted).toBe(true);
   await expect.poll(async () => win.evaluate(() => document.querySelector('#snip-btn').classList.contains('live')),
     { timeout: 15000 }).toBe(false);
   await win.evaluate((arg) => {
@@ -979,25 +993,27 @@ async function areaFullscreen(ctx) {
 
 async function areaAccessibility(ctx) {
   const { win } = ctx;
-  const before = await win.evaluate(() => ({
-    lang: document.documentElement.lang,
-    overflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2,
-    rings: document.querySelectorAll('.dx-focus-ring').length,
-    labelled: Array.from(document.querySelectorAll('#toolbar button')).filter((b) =>
-      b.getAttribute('aria-label') || b.title || (b.textContent || '').trim()).length,
-    toolbarButtons: document.querySelectorAll('#toolbar button').length,
-    logRole: document.querySelector('#ai-messages').getAttribute('role'),
-    separatorRole: document.querySelector('#ai-resize').getAttribute('role'),
-    statusRole: document.querySelector('#lock').getAttribute('role'),
-    buttonTargets: Array.from(document.querySelectorAll('#toolbar button')).filter((b) => {
-      const r = b.getBoundingClientRect(); return r.width >= 24 && r.height >= 24;
-    }).length,
-    contrast: (() => {
-      const el = document.querySelector('#menu-btn');
-      const s = getComputedStyle(el);
-      return s.color !== s.backgroundColor;
-    })(),
-  }));
+  const before = await win.evaluate(() => {
+    // Hidden contextual controls are not pointer targets. Check every actual
+    // toolbar target (including dynamically populated buttons) individually.
+    const buttons = [...document.querySelectorAll('#toolbar button')].filter(button =>
+      button.getClientRects().length && getComputedStyle(button).visibility === 'visible');
+    const menu = getComputedStyle(document.querySelector('#menu-btn'));
+    return {
+      lang: document.documentElement.lang,
+      overflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2,
+      rings: document.querySelectorAll('.dx-focus-ring').length,
+      labelled: buttons.filter(b => b.getAttribute('aria-label') || b.title || (b.textContent || '').trim()).length,
+      toolbarButtons: buttons.length,
+      logRole: document.querySelector('#ai-messages').getAttribute('role'),
+      separatorRole: document.querySelector('#ai-resize').getAttribute('role'),
+      statusRole: document.querySelector('#lock').getAttribute('role'),
+      buttonTargets: buttons.filter(b => {
+        const r = b.getBoundingClientRect(); return r.width >= 24 && r.height >= 24;
+      }).length,
+      contrast: menu.color !== menu.backgroundColor,
+    };
+  });
   await win.keyboard.press('Control+Shift+A');
   await expect(win.locator('#ai-sidebar')).toBeHidden({ timeout: 10000 });
   const hidden = await win.evaluate(() => document.querySelector('#ai-sidebar').hidden);
@@ -1047,23 +1063,28 @@ for (let round = 1; round <= ROUNDS; round += 1) {
       if (/report artifact/i.test(ask)) return reportReply(r);
       return chatReply(r);
     };
-    const { app, win, profile } = await launchDexerion({ aiBase: mock.url });
+    let launched;
     const pageErrors = [];
-    win.on('pageerror', (err) => pageErrors.push(String(err && err.message || err)));
     let total = 0;
     try {
-      await installCheckBridge(win, r);
-      const seeded = await win.evaluate(async (key) => ({
-        key: await window.dexerion.invoke('dex:ai-key-set', key),
-        status: await window.dexerion.invoke('dex:ai-status'),
-        state: await window.dexerion.invoke('dex:get-state'),
-      }), 'nvapi-e2e-intensive-r' + pad(r, 2));
+      launched = await test.step(roundCode + ' launch Electron', () => launchDexerion({ aiBase: mock.url }));
+      const { app, win, profile } = launched;
+      win.on('pageerror', (err) => pageErrors.push(String(err && err.message || err)));
+      const seeded = await test.step(roundCode + ' prepare disposable profile', async () => {
+        await installCheckBridge(win, r);
+        return win.evaluate(async (key) => ({
+          key: await window.dexerion.invoke('dex:ai-key-set', key),
+          status: await window.dexerion.invoke('dex:ai-status'),
+          state: await window.dexerion.invoke('dex:get-state'),
+        }), 'nvapi-e2e-intensive-r' + pad(r, 2));
+      }, { timeout: AREA_TIMEOUT });
       expect(seeded.key.hasKey).toBe(true);
       expect(seeded.status.hasKey).toBe(true);
 
       const ctx = { round: r, roundCode, app, win, mock, profile, seeded };
       for (let i = 0; i < AREAS_PER_ROUND; i += 1) {
-        total += await runArea(ctx, AREA_CODES[i], AREA_FNS[i]);
+        const code = AREA_CODES[i];
+        total += await test.step(roundCode + '-' + code, () => runArea(ctx, code, AREA_FNS[i]), { timeout: AREA_TIMEOUT });
       }
       if (total !== SCENARIOS_PER_ROUND) {
         throw new Error(roundCode + ': expected ' + SCENARIOS_PER_ROUND + ' scenarios, got ' + total);
@@ -1072,8 +1093,13 @@ for (let round = 1; round <= ROUNDS; round += 1) {
       console.log('INTENSIVE E2E ROUND ' + pad(r, 2) + ': ' + total + '/' + SCENARIOS_PER_ROUND + ' PASS');
       expect(TOTAL_SCENARIOS).toBe(20000);
     } finally {
-      await app.close().catch(() => {});
-      await mock.close();
+      await test.step(roundCode + ' clean up disposable app and mock', async () => {
+        try { await launched?.app.close(); } finally {
+          try { await mock.close(); } finally {
+            if (launched) await fs.rm(launched.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+          }
+        }
+      }, { timeout: 30_000 });
     }
   });
 }

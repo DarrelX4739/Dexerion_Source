@@ -47,6 +47,7 @@ async function shell(t, railMode = 'expanded', gate = null) {
       return snapshot;
     }
     if (key === 'dex:tasks-list') return structuredClone(state.tasks);
+    if (key === 'dex:quick-notes' && args[0]==='read') return '';
     if (key === 'dex:ai-status') return {hasKey:false};
     return null;
   }};
@@ -69,14 +70,48 @@ async function shell(t, railMode = 'expanded', gate = null) {
   return {w, doc, $, state, calls, emit, overlay};
 }
 
+test('Dexi header closes through its own control and gives keyboard focus back to the launcher', async t => {
+  const {doc,$,calls,emit} = await shell(t);
+  const panel = $('#ai-sidebar');
+  const close = $('#ai-sidebar-close');
+  const toolbar = $('#ai-btn');
+  const input = $('#ai-input');
+  assert.equal(close.type, 'button');
+  assert.equal(close.getAttribute('aria-label'), 'Close Dexi sidebar');
+  assert.equal(doc.querySelector('.ai-taskbar').lastElementChild, close);
+  assert.equal(panel.hidden, true);
+
+  emit('dex:ai-open');
+  await tick();
+  assert.equal(panel.hidden, false);
+  input.value = 'An unsent draft';
+  $('#ai-more').click();
+  assert.equal($('#ai-more-menu').hidden, false);
+  close.focus();
+  assert.equal(doc.activeElement, close);
+  close.click();
+  assert.equal(panel.hidden, true);
+  assert.equal($('#ai-more-menu').hidden, true);
+  assert.equal(doc.activeElement, toolbar);
+  assert.deepEqual(calls.filter(([key]) => key === 'dex:ai-sidebar'), [['dex:ai-sidebar', false]]);
+
+  emit('dex:ai-open');
+  await tick();
+  assert.equal(panel.hidden, false);
+  assert.equal(doc.activeElement, input);
+  assert.equal(input.value, 'An unsent draft');
+});
+
 test('the integrated shell boots, keeps sidebar task keyboard focus and dispatches native timer actions', async t => {
   const {w,doc,$,state,calls,emit} = await shell(t);
   assert.equal(doc.title,'Alpha — Dexerion');
   assert.equal(doc.documentElement.dataset.textSize, 'medium');
   assert.equal(doc.querySelectorAll('.tab').length, 2);
   assert.deepEqual({...w.DexSidebarToolSettings.read()}, {tasks:'inline',timer:'inline'});
-  assert.equal($('#rail-tasks').hidden,false);
-  assert.equal($('#rail-timer').hidden,false);
+  assert.equal($('#rail-tasks').hidden,true);
+  assert.equal($('#rail-timer').hidden,true);
+  $('[data-tool-id="tasks"]').click();
+  await tick();
   const first = $('#tk-peek .tk-box');
   first.focus();
   assert.equal(doc.activeElement,first);
@@ -98,6 +133,8 @@ test('the integrated shell boots, keeps sidebar task keyboard focus and dispatch
   emit('dex:state',state);
   assert.equal(doc.activeElement,$('#tk-title'));
   assert.equal($('#tk-title').value,'My draft');
+  $('[data-tool-id="timer"]').click();
+  await tick();
   assert.equal($('#rt-toggle').getAttribute('aria-label'),'Start focus timer');
   $('#rt-toggle').click();
   assert.deepEqual(calls.at(-1), ['dex:pomo-toggle']);
@@ -108,6 +145,13 @@ test('the integrated shell boots, keeps sidebar task keyboard focus and dispatch
 
 test('bookmarks, workspace, split focus, window captions and compact tool dismissal retain their routes', async t => {
   const {w,doc,$,state,calls,emit,overlay} = await shell(t, 'compact');
+  // Preserve the S-Release hierarchy: tabs first; Beta-only controls remain
+  // keyboard-reachable in logical order, without duplicate tool instances.
+  assert.ok($('#tabs').compareDocumentPosition($('#rail-head')) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal($('#workspace-btn').closest('[role="group"]').getAttribute('aria-label'),'Sidebar controls');
+  assert.equal($('#rail-head').lastElementChild,$('#workspace-btn'));
+  assert.equal($('#rail-head').nextElementSibling,$('#tab-bulk'));
+  assert.equal($('#omnibox').closest('.location-field'), $('#lock').parentElement);
   const link = $('#bookmarkbar a'), folder = $('#bookmarkbar .bookmarkbar-folder');
   assert.equal(link.getAttribute('role'),'link');
   assert.equal(link.tabIndex,0);
@@ -117,19 +161,11 @@ test('bookmarks, workspace, split focus, window captions and compact tool dismis
   assert.deepEqual(calls.at(-1), ['dex:navigate','one','https://alpha.example/']);
   folder.click();
   assert.deepEqual(calls.at(-1), ['dex:new-tab','dexerion://bookmarks#folder=folder',false]);
-  assert.equal($('#workspace-btn'),null);
-  doc.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));
-  const query=$('#command-query');
-  query.value='Workspaces';
-  query.dispatchEvent(new w.Event('input',{bubbles:true}));
-  const workspaces=[...$('#command-results').children].find(button=>button.textContent.includes('Manage saved workspaces'));
-  assert.ok(workspaces);
-  workspaces.click();
-  await tick();
+  $('#workspace-btn').click();
   assert.equal($('#workspace-dialog').open,true);
   assert.equal(doc.activeElement.textContent,'Main');
   $('#workspace-close').click();
-  assert.equal(doc.activeElement,$('#omnibox'));
+  assert.equal(doc.activeElement,$('#workspace-btn'));
   state.split = ['one','two'];state.active = 'two';
   emit('dex:state',state);
   assert.equal($('#split-exit').getAttribute('aria-label'),'Exit split view (right pane focused)');
@@ -141,8 +177,7 @@ test('bookmarks, workspace, split focus, window captions and compact tool dismis
   assert.equal(doc.documentElement.hasAttribute('data-window-caption-left'),true);
   emit('dex:window-fullscreen',true);
   assert.equal(doc.documentElement.hasAttribute('data-window-overlay'),false);
-  assert.equal($('#rail-settings-btn'),null);
-  assert.equal($('#rail-pin'),null);
+  assert.equal($('#rail-settings-btn').getAttribute('aria-label'),'Tab sidebar settings');
   assert.equal($('[data-tool-id="tasks"]'),null);
   const open = $('#tm-open');
   open.click();
@@ -160,6 +195,7 @@ test('sidebar task submission is single-flight; errors and intervening edits pre
   w.dexerion.invoke = (channel, ...args) => channel === 'dex:tasks-add'
     ? new Promise((resolve,reject) => requests.push({input:args[0],resolve,reject}))
     : original(channel,...args);
+  $('[data-tool-id="tasks"]').click();
   $('#tk-add-toggle').click();
   $('#tk-title').value = 'First draft';
   $('#tk-date').value = '2031-02-02';
@@ -189,7 +225,7 @@ test('sidebar task submission is single-flight; errors and intervening edits pre
 });
 
 test('pinned rows and bookmarks share the rail without duplicate URLs or unsolicited tab creation', async t => {
-  const {doc,$,state,calls,emit}=await shell(t);
+  const {w,doc,$,state,calls,emit}=await shell(t);
   state.starredShortcuts={rows:[
     {url:'https://alpha.example/',title:'Alpha'},
     {url:'https://beta.example/',title:'Beta'},
@@ -199,7 +235,7 @@ test('pinned rows and bookmarks share the rail without duplicate URLs or unsolic
   calls.length=0;
   emit('dex:state',state);
   assert.equal($('#rail-pins').hidden,false);
-  assert.equal(doc.querySelectorAll('#rail-pins > .tab.pinned').length,1);
+  assert.equal(doc.querySelectorAll('#rail-active-pin > .tab.pinned').length,1);
   assert.equal(doc.querySelectorAll('.starred-shortcut').length,2);
   assert.equal($('.starred-shortcut[data-bookmark-url="https://alpha.example/"]'),null);
   assert.equal(calls.some(([op])=>op==='dex:new-tab'||op==='dex:activate-tab'),false);
@@ -209,18 +245,38 @@ test('pinned rows and bookmarks share the rail without duplicate URLs or unsolic
   emit('dex:state',state);
   assert.equal(doc.activeElement,saved,'a title update does not redraw or unfocus bookmarks');
   saved.click();
-  assert.deepEqual(calls.at(-1),['dex:open-rail-bookmark','https://saved.example/']);
+  assert.deepEqual(calls.at(-1),['dex:activate-sidebar-bookmark','https://saved.example/']);
   $('.starred-shortcut[data-bookmark-url="https://beta.example/"]').click();
-  assert.deepEqual(calls.at(-1),['dex:open-rail-bookmark','https://beta.example/']);
-  state.tabs[1].railBookmarkUrl='https://beta.example/';
+  assert.deepEqual(calls.at(-1),['dex:activate-sidebar-bookmark','https://beta.example/']);
+  state.tabs[1].pinned=true;
   state.active='two';
   emit('dex:state',state);
-  assert.equal($('.tab[data-tab-id="two"]'),null);
-  assert.equal($('.starred-shortcut[data-bookmark-url="https://beta.example/"]').getAttribute('aria-current'),'page');
-  state.tabs[0].pinned=false;
+  assert.equal($('#rail-active-pin > .tab.pinned').dataset.tabId,'two');
+  assert.equal(doc.querySelectorAll('#rail-active-pin > .tab.pinned').length,1);
+  assert($('.starred-shortcut[data-bookmark-url="https://alpha.example/"]'));
+  assert.equal($('.tab[data-tab-id="one"]'),null);
+  for (const mode of ['compact','expanded']) {
+    w.DexSidebarRailSettings.apply({railMode:mode});
+    assert.equal(doc.querySelectorAll('#rail-active-pin > .tab.pinned').length,1);
+    const unpin=$('#rail-active-pin .tab-unpin-btn');
+    assert.equal(unpin.getAttribute('aria-label'),'Unpin tab');
+    assert.equal($('#rail-active-pin .x'),null);
+    unpin.focus();
+    unpin.click();
+    assert.deepEqual(calls.at(-1),['dex:tab-pin','two',false]);
+  }
+  state.tabs[1].pinned=false;
   emit('dex:state',state);
+  assert.equal($('#rail-active-pin').hidden,true);
   assert.equal(doc.querySelectorAll('#rail-pins .tab.pinned').length,0);
-  assert.equal($('.starred-shortcut[data-bookmark-url="https://alpha.example/"]').getAttribute('aria-label'),'Open starred bookmark: Alpha');
+  assert.equal($('#tabs > .tab[data-tab-id="two"] .tab-select'),doc.activeElement);
+  assert.equal($('#tabs > .tab[data-tab-id="two"] .tab-select').getAttribute('aria-current'),'page');
+  assert($('.starred-shortcut[data-bookmark-url="https://beta.example/"]'));
+  assert.equal($('#rail-pins').hidden,false,'saved shortcuts remain available without a live pin');
+  state.starredShortcuts={rows:[],more:false};
+  emit('dex:state',state);
+  assert.equal($('#rail-pins').hidden,true,'an unused section has no empty grid');
+
 });
 
 test('window chrome takes a committed theme without waiting for a full tab redraw', async t => {
@@ -279,7 +335,10 @@ test('compact focus timer starts directly and its clock opens the same running t
   assert.equal($('#tk-title').value,'Keep this draft');
   esc();
   w.DexSidebarRailSettings.apply({railMode:'expanded'});
+  assert.equal($('#sidebar-tool-inline').hidden,true);
+  $('[data-tool-id="timer"]').click();
   assert.equal($('#sidebar-tool-inline #rt-toggle'),full);
+  $('[data-tool-id="tasks"]').click();
   assert.equal($('#sidebar-tool-inline #tk-title').value,'Keep this draft');
 });
 
@@ -315,8 +374,7 @@ test('Settings can read effective placements separately without changing saved p
   assert.deepEqual({...tools.read()},{timer:'inline',tasks:'inline'});
   assert.equal(tools.readEffective().timer,'inline');
   assert.equal(tools.readEffective().notes,'off');
-  assert.equal(Object.keys(tools.readEffective()).length,9);
-  assert.equal(Object.hasOwn(tools.readEffective(),'nowPlaying'),false);
+  assert.equal(Object.keys(tools.readEffective()).length,10);
   tools.apply({timer:'off',tasks:'popup'});
   assert.deepEqual({...tools.read()},{tasks:'popup'});
   assert.equal(tools.readEffective().timer,'off');
@@ -348,24 +406,73 @@ test('tab group disclosure keeps keyboard focus through redraws and removal', as
   assert.equal(doc.activeElement,$('.tab.active .tab-select'),'missing groups return focus to a useful rail control');
 });
 
-test('duplicate shortcut delivery never suppresses a repeated explicit palette command', async t => {
-  const {w,$,calls,emit} = await shell(t);
-  w.Date.now=()=>1000;
-  const openReferenceActions=()=>calls.filter(([name,url])=>name==='dex:new-tab'&&url==='dexerion://task-references').length;
-  emit('dex:menu','task-references');
-  emit('dex:menu','task-references');
-  assert.equal(openReferenceActions(),1);
-  for(let i=0;i<2;i++){
-    emit('dex:menu','command-palette');
-    assert.equal($('#command-dialog').open,true);
-    const query=$('#command-query');
-    query.value='Task references';
-    query.dispatchEvent(new w.Event('input',{bubbles:true}));
-    const option=[...$('#command-results').children].find(item=>item.textContent==='Task references');
-    assert.ok(option);
-    option.click();
-    await tick();
-    assert.equal($('#command-dialog').open,false);
-    assert.equal(openReferenceActions(),2+i);
-  }
+test('assistant resizing completes if pointer capture is unavailable and cleans up on blur', async t => {
+  const {w,$,calls} = await shell(t);
+  const grip = $('#ai-resize'), conversation = $('#ai-messages');
+  const drag = (target,type,{pointerId=7,clientX=512,buttons=1,button=0}={}) => {
+    target.dispatchEvent(new w.PointerEvent(type,{pointerId,pointerType:'mouse',clientX,buttons,button,bubbles:true}));
+  };
+  grip.setPointerCapture = () => { throw new Error('window cannot capture'); };
+  grip.releasePointerCapture = () => {};
+  drag(grip,'pointerdown');
+  assert(grip.classList.contains('dragging'));
+  drag(conversation,'pointermove',{pointerId:99,clientX:300});
+  assert.equal(grip.getAttribute('aria-valuenow'),null);
+  drag(conversation,'pointermove',{clientX:564});
+  assert.equal(grip.getAttribute('aria-valuenow'),'460');
+  drag(conversation,'pointerup',{buttons:0,clientX:564});
+  assert(!grip.classList.contains('dragging'));
+  assert.deepEqual([calls.at(-1)[0],calls.at(-1)[1].width],['dex:ai-ui-set',460]);
+  const writes = calls.filter(([name])=>name==='dex:ai-ui-set').length;
+  drag(conversation,'pointermove',{clientX:300});
+  drag(conversation,'pointerup',{buttons:0});
+  assert.equal(calls.filter(([name])=>name==='dex:ai-ui-set').length,writes);
+  drag(grip,'pointerdown');
+  drag(conversation,'pointermove',{clientX:600});
+  w.dispatchEvent(new w.Event('blur'));
+  assert(!grip.classList.contains('dragging'));
+  assert.deepEqual([calls.at(-1)[0],calls.at(-1)[1].width],['dex:ai-ui-set',424]);
+  drag(grip,'pointerdown');
+  drag(conversation,'pointermove',{buttons:0});
+  assert(!grip.classList.contains('dragging'));
+});
+
+test('all Inline launchers stay compact until used, with one cancelable one-second close', async t => {
+  const {w,doc,$} = await shell(t);
+  w.DexSidebarToolSettings.apply(Object.fromEntries(w.DexSidebarTools.catalog.map(({ id }) => [id,'inline'])));
+  const inline = $('#sidebar-tool-inline');
+  const launchers = [...doc.querySelectorAll('#sidebar-tool-icons button')];
+  assert.equal(launchers.length, w.DexSidebarTools.catalog.length);
+  assert(launchers.every(b => b.dataset.placement === 'inline' && b.getAttribute('aria-expanded') === 'false'));
+  assert(inline.hidden);
+  const event = (el,type) => el.dispatchEvent(new w.PointerEvent(type, { pointerType:'mouse' }));
+  const notes = $('[data-tool-id="notes"]');
+  const wait = ms => new Promise(resolve => w.setTimeout(resolve,ms));
+  event(notes,'pointerenter');
+  assert.equal(notes.getAttribute('aria-expanded'),'true');
+  event(notes,'pointerleave');
+  await wait(300);
+  assert(!inline.hidden,'a brief pointer transit does not close the tool');
+  event(inline,'pointerenter');
+  await wait(1050);
+  assert(!inline.hidden,'the pointer can stay inside the panel');
+  event(inline,'pointerleave');
+  await wait(1050);
+  assert(inline.hidden);
+  assert.equal(notes.getAttribute('aria-expanded'),'false');
+  notes.click();
+  const field = inline.querySelector('textarea');
+  field.focus();
+  field.value = 'Keep this draft';
+  await wait(1050);
+  assert(!inline.hidden,'an active text edit is not interrupted');
+  doc.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert(inline.hidden);
+  assert.equal(doc.activeElement, notes);
+  notes.click();
+  assert.equal(inline.querySelector('textarea'),field);
+  assert.equal(field.value,'Keep this draft');
+  $('[data-tool-id="calculator"]').click();
+  assert.deepEqual([...inline.children].map(el => el.dataset.sidebarTool), ['calculator']);
+  assert($('#sidebar-tool-popup').hidden);
 });

@@ -2,7 +2,7 @@
 // Shared by the synthetic, non-publishing updater rehearsal only. The public
 // release workflow does not import this module. Refuse tags, PR and main refs.
 const REHEARSAL_REFS = new Set([
-  'refs/heads/mock', 'refs/heads/S1', 'refs/heads/beta', 'refs/heads/alpha',
+  'refs/heads/mock', 'refs/heads/S1', 'refs/heads/beta',
   'refs/heads/s1-github-update-rehearsal',
 ]);
 function requireHostedRehearsal(env = process.env) {

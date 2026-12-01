@@ -10,6 +10,8 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     await win.waitForURL(u=>u.protocol==='file:'&&u.pathname.endsWith('/shell.html'));
     expect((await rpc('dex:ai-status')).hasKey).toBe(false);
     await rpc('dex:ai-open');
+    await expect(win.locator('#ai-keywarn-text')).toContainText('work without a key');
+    await expect(win.locator('#ai-input')).toHaveAttribute('aria-label','Ask Dexi');
     const thread=win.locator('#ai-messages');
     const input=win.locator('#ai-input');
     async function ask(text,reply){
@@ -18,6 +20,9 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
       await expect(thread).toContainText(reply);
       await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
     }
+    await ask('/help','Local commands (no provider needed)');
+    await expect(thread).toContainText('Dexi asks you to confirm before clearing it.');
+    expect(await rpc('dex:tasks-list')).toHaveLength(0);
     await ask('Add a task to pack my bag due 2030-01-01 at 09:30 with high priority','Added pack my bag to your tasks for 2030-01-01 at 09:30.');
     let tasks=await rpc('dex:tasks-list');
     expect(tasks).toHaveLength(1);
@@ -30,6 +35,28 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     expect((await rpc('dex:tasks-list'))[0].done).toBe(true);
     await ask('Reopen task pack my bag','Reopened pack my bag.');
     expect((await rpc('dex:tasks-list'))[0].done).toBe(false);
+
+    const request='Can you help me make a task for going to the band camp info session tomorrow due at 1230 high priority also add another task due today at 7pm called pack for band camp high priority as well';
+    const card=win.locator('#ai-ask');
+    await input.fill(request);
+    await input.press('Enter');
+    await expect(card).toContainText('Add these 2 tasks?');
+    await expect(card).toContainText('12:30');
+    await expect(card).toContainText('19:00');
+    await expect(card).toContainText('high priority');
+    expect(await rpc('dex:tasks-list')).toHaveLength(1);
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Added 2 tasks to Dexerion');
+    const batchRows=(await rpc('dex:tasks-list')).filter(t=>t.title.includes('band camp'));
+    expect(batchRows).toHaveLength(2);
+    expect(batchRows.map(t=>[t.title,t.priority,new Date(t.dueMs).getHours(),new Date(t.dueMs).getMinutes()]))
+      .toEqual([['pack for band camp','high',19,0],['going to the band camp info session','high',12,30]]);
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+    await ask('add them in dexerion','no recent unsubmitted task list');
+    expect(await rpc('dex:tasks-list')).toHaveLength(3);
+
+    await ask('ok can you please dont make a new task for sunning hte clothes due 7 pm','No task was added.');
+    expect(await rpc('dex:tasks-list')).toHaveLength(3);
 
     const before=await rpc('dex:pomo-state');
     await ask('Start a 20-minute Pomodoro','The work timer is running with');
@@ -59,8 +86,11 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
   const date=new Date(); date.setDate(date.getDate()+1);
   const tomorrow=[date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
   const mock=await startAiMock({replyFor:body=>{
-    if (!body.stream || !body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
+    const output=body.messages?.findLast(m=>m.role==='tool');
+    if (output) return String(output.content).includes('skill-denied') ? 'No task was changed.' : 'The requested task was added.';
+    if (!body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
     const tail=body.messages?.findLast(m=>m.role==='user');
+    if (String(tail?.content).includes('pull up my checklist')) return {toolCalls:[{name:'manage_tasks',args:{action:'list'}}]};
     const title=String(tail?.content).includes('decline-me')?'decline-me':'test';
     return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,date:tomorrow,priority:'high'}}]};
   }});
@@ -89,7 +119,15 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     await send('Please put a high priority reminder named decline-me on my task list for tomorrow');
     await expect(card).toContainText('Add task: decline-me?');
     await win.click('#ai-ask-no');
-    await expect(thread).toContainText('The browser action was not run.');
+    await expect(thread).toContainText('No task was changed or shared.');
+    expect(await rpc('dex:tasks-list')).toEqual(created);
+    await send('Could you pull up my checklist?');
+    await expect(card).toContainText('Show your open tasks?');
+    const listRequest=mock.requests.find(({body})=>body.messages?.at(-1)?.content==='Could you pull up my checklist?').body;
+    expect(listRequest.messages[0].content).toContain('The built-in Tasks skill is manage_tasks');
+    expect(listRequest.tools.map(tool=>tool.function.name)).toEqual(expect.arrayContaining(['manage_tasks','control_pomodoro','make_report','make_site']));
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Your open tasks:');
     expect(await rpc('dex:tasks-list')).toEqual(created);
   } finally {
     try { if(fixture) await fixture.app.close(); } finally {
@@ -102,9 +140,12 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
 test('sidebar Pomodoro tool starts the requested work and break and applies native blocking', async()=>{
   const {startAiMock}=require('./ai-mock');
   const mock=await startAiMock({replyFor:body=>{
-    if (!body.stream || !body.tools?.some(t=>t.function?.name==='control_pomodoro')) return 'The timer tool is missing.';
+    const output=body.messages?.findLast(m=>m.role==='tool');
+    if (output) return String(output.content).includes('skill-denied') ? 'Timer unchanged.' : 'Focus Timer request completed.';
+    if (!body.tools?.some(t=>t.function?.name==='control_pomodoro')) return 'The timer tool is missing.';
     const text=String(body.messages?.findLast(m=>m.role==='user')?.content);
-    const args=text.includes('rain')?{action:'configure',sound:'rain',volume:25}:
+    const args=text.includes('focus for 20 minutes')?{action:'start',workMin:20}:
+      text.includes('rain')?{action:'configure',sound:'rain',volume:25}:
       text.includes('unblock')?{action:'unblock',sites:'facebook.com'}:
       text.includes('block Facebook in my defaults')?{action:'block',sites:'facebook.com'}:
       text.includes('without changing anything')?{action:'status'}:
@@ -144,7 +185,7 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     await send('Set the Focus Timer sound to rain at 25 percent');
     await expect(card).toContainText('Rain, volume 25%');
     await win.click('#ai-ask-no');
-    await expect(thread).toContainText('The browser action was not run.');
+    await expect(thread).toContainText('Timer unchanged.');
     expect(await rpc('dex:pomo-state')).toEqual(before);
     await send('Set the Focus Timer sound to rain at 25 percent');
     await confirm(s=>s.sound==='rain' && s.volume===25);
@@ -156,6 +197,12 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     await expect(card).toContainText('No timer data is sent');
     await win.click('#ai-ask-no');
     await expect(card).toBeHidden();
+    await send('I’d like to focus for 20 minutes');
+    await expect(card).toContainText('20 min work');
+    const startRequest=mock.requests.find(({body})=>body.messages?.at(-1)?.content==='I’d like to focus for 20 minutes').body;
+    expect(startRequest.messages[0].content).toContain('built-in Pomodoro (Focus Timer) skill is control_pomodoro');
+    expect(startRequest.tools.map(tool=>tool.function.name)).toEqual(expect.arrayContaining(['manage_tasks','control_pomodoro','make_report','make_site']));
+    await confirm(s=>s.phase==='work' && s.running && s.workMin===20);
   } finally {
     try { if(fixture) await fixture.app.close(); } finally {
       if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});

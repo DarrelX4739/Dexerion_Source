@@ -19,10 +19,10 @@ function fixture(t) {
     makeEntry('cred','https://www.example.test/?access_token=s')];
   const st={accountId:'a',id:9,active:'lib',activeWorkspace:'default',tabs:new Map(tabs.map(t=>[t.id,t])),order:tabs.map(t=>t.id)};
   const caller={st,tab:'lib',internal:true};
-  registerLibraryPages({ipcMain:{handle:(n,f)=>handles.set(n,f)},chromeSender:()=>caller,getAccountMeta,profile:{accountDir,canReadClosedTabs:()=>true,
+  const pages=registerLibraryPages({ipcMain:{handle:(n,f)=>handles.set(n,f)},chromeSender:()=>caller,getAccountMeta,profile:{accountDir,canReadClosedTabs:()=>true,
     saveClosedTabs:(_id,rows)=> !failClosed},accData,writeJsonAtomic:(f,v)=>fs.writeFileSync(f,JSON.stringify(v)),
     workspaceTabs,newWindow:(...inputs)=>{restored.push(inputs);return 1;},newTab:(...inputs)=>{opened.push(inputs);return failOpen?null:'new';}});
-  return {frame,e,st,caller,accountDir,accData,opened,restored,failClosed:v=>{failClosed=v;},failOpen:v=>{failOpen=v;},
+  return {frame,e,st,caller,accountDir,accData,opened,restored,pages,failClosed:v=>{failClosed=v;},failOpen:v=>{failOpen=v;},
     invoke:(name,...args)=>handles.get('dex:'+name)(e,...args)};
 }
 test('saved workspace keeps pinned and visible web tabs; restore is additive and account-scoped',t=>{
@@ -52,6 +52,36 @@ test('unreadable or invalid snapshot is preserved byte-for-byte',t=>{
     assert.equal(f.invoke('sessions-save','Never overwrite').code,'io');
     assert.equal(fs.readFileSync(file,'utf8'),s);
   }
+});
+test('Dexi saves the exact approved visible workspace to the existing account store without overwriting',t=>{
+  const f=fixture(t), {pages,st}=f;
+  const before=pages.captureWorkspace(st);
+  assert.deepEqual(before.tabs.map(t=>t.url),['https://pin.test/','https://visible.test/']);
+  assert.equal(pages.saveWorkspace({...st,id:st.id+1},before,'Evening work').code,'stale');
+  st.tabs.get('site').url='https://changed.test/';
+  assert.equal(pages.saveWorkspace(st,before,'Evening work').code,'stale');
+  st.tabs.get('site').url='https://visible.test/';
+  st.activeWorkspace='b';
+  assert.equal(pages.saveWorkspace(st,before,'Evening work').code,'stale');
+  st.activeWorkspace='default';
+  st.accountId='b';
+  assert.equal(pages.saveWorkspace(st,before,'Evening work').code,'stale');
+  assert.equal(fs.existsSync(f.accountDir('b')),false);
+  st.accountId='a';
+  st.private=true;
+  assert.equal(pages.captureWorkspace(st).code,'profile');
+  assert.equal(pages.saveWorkspace(st,before,'Evening work').code,'stale');
+  st.private=false;
+  assert.equal(fs.existsSync(f.accountDir('a')),false);
+  assert.equal(pages.saveWorkspace(st,before,'Evening work').ok,true);
+  assert.equal(pages.saveWorkspace(st,before,'evening WORK').code,'duplicate-name');
+  assert.deepEqual(f.invoke('sessions-list').sessions.map(s=>[s.name,s.tabCount]),[['Evening work',2]]);
+  const file=path.join(f.accountDir('a'),'saved-sessions.json');
+  fs.writeFileSync(file,'{bad');
+  assert.equal(pages.saveWorkspace(st,before,'Other work').code,'io');
+  assert.equal(fs.readFileSync(file,'utf8'),'{bad');
+  assert.deepEqual(f.opened,[]);
+  assert.deepEqual(f.restored,[]);
 });
 test('recent tabs require persistable IDs, open before removing, and preserve long URLs and account isolation',t=>{
   const f=fixture(t);f.frame.url='dexerion://recently-closed';

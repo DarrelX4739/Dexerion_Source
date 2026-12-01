@@ -1,0 +1,212 @@
+'use strict';
+const {test,expect}=require('@playwright/test');
+const fs=require('node:fs/promises');
+const {launchDexerion}=require('./app');
+const {startAiMock}=require('./ai-mock');
+
+test('Dexi chooses native tools during a normal chat and clarifies a relative task time',async()=>{
+  const date=new Date();
+  const today=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+  const messages={
+    incident:'make me a task due at 12 30 pm today call it attend music info session at e39',
+    conversion:'How many kilometres would five miles be?',
+    calculator:'What’s 18 percent of 240?',
+    note:'Please jot down bring the reeds',
+    readNote:'What did I jot down?',
+    stopwatch:'Time how long I take',
+    initial:'create  a new task scheduled 30 minute before 630 called get ready to go high priority',
+    follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break? Keep me off YouTube and Isntagram while I work, and play Drizzlo.',
+    list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
+    theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
+    next:'Thanks, what can you help with now?',
+  };
+  const mock=await startAiMock({replyFor(body){
+    const input=body.messages?.findLast(x=>x.role==='user')?.content || '';
+    const calls={
+      [messages.incident]:['manage_tasks',{action:'add',title:'attend music info session at e39'}],
+      [messages.conversion]:['sidebar_utility',{action:'convert',measurement:'Length',a:5,from:'mi',to:'km'}],
+      [messages.calculator]:['sidebar_utility',{action:'calculate',a:18,b:240,operator:'percent_of'}],
+      [messages.note]:['manage_quick_notes',{action:'append',text:'bring the reeds'}],
+      [messages.readNote]:['manage_quick_notes',{action:'read'}],
+      [messages.stopwatch]:['control_stopwatch',{action:'start'}],
+      [messages.initial]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high'}],
+      [messages.follow]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high',date:today,time:'18:00'}],
+      [messages.focus]:['control_pomodoro',{action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'youtube.com,instagram.com'}],
+      [messages.list]:['manage_tasks',{action:'list'}],
+      [messages.history]:['manage_browsing_history',{action:'clear_all'}],
+      [messages.theme]:['manage_browser_settings',{action:'set_theme',theme:'dark'}],
+      [messages.library]:['open_browser_library',{section:'downloads'}],
+    };
+    const row=calls[input];
+    if (!row) return 'I can help in Dexerion.';
+    return body.tools?.some(t=>t.function?.name===row[0]) ? {toolCalls:[{name:row[0],args:row[1]}]} : 'Tool schema absent';
+  }});
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true});
+    const {win}=fixture;
+    const rpc=(name,...args)=>win.evaluate(([key,values])=>window.dexerion.invoke(key,...values),[name,args]);
+    await rpc('dex:ai-key-set','nvapi-e2e-conversation-tools');
+    await rpc('dex:tasks-add',{title:'private-list-only-fixture',date:today,priority:'low'});
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'), thread=win.locator('#ai-messages'), card=win.locator('#ai-ask'), send=win.locator('#ai-send');
+    async function say(message) {
+      // The composer does not assign its dynamic label until
+      // the first edit; the enabled button is the real readiness contract.
+      await expect(input).toBeVisible();
+      await input.fill(message);
+      await expect(send).toHaveAttribute('aria-label','Send');
+      await input.press('Enter');
+    }
+    async function allow(text) {
+      await expect(card).toBeVisible();
+      await expect(card).toContainText(text);
+      await expect(win.locator('#ai-ask-always')).toBeHidden();
+      await win.click('#ai-ask-yes');
+    }
+    await say(messages.initial);
+    await expect(thread).toContainText('Which day should it be due, and is the time AM or PM?');
+    await expect(card).toBeHidden();
+    expect((await rpc('dex:tasks-list')).map(x=>x.title)).toEqual(['private-list-only-fixture']);
+    await say(messages.follow);
+    await expect(card).toContainText('18:00, high priority');
+    await allow('Add task: get ready to go?');
+    await expect(thread).toContainText('Added get ready to go to your tasks');
+    const added=(await rpc('dex:tasks-list')).find(x=>x.title==='get ready to go');
+    expect(added.priority).toBe('high');
+    expect(new Date(added.dueMs).getHours()).toBe(18);
+    expect(new Date(added.dueMs).getMinutes()).toBe(0);
+    await say(messages.incident);
+    await expect(card).toContainText('12:30');
+    await allow('Add task: attend music info session at e39?');
+    await expect(thread).toContainText('Added attend music info session at e39 to your tasks');
+    const incident=(await rpc('dex:tasks-list')).find(x=>x.title==='attend music info session at e39');
+    expect(new Date(incident.dueMs).getHours()).toBe(12);
+    expect(new Date(incident.dueMs).getMinutes()).toBe(30);
+
+    expect(await rpc('dex:quick-notes','import','private migrated scratchpad')).toBe(true);
+    await say(messages.note);
+    await allow('Add to Quick notes?');
+    await expect(thread).toContainText('Added to Quick notes.');
+    expect(await rpc('dex:quick-notes','read')).toBe('private migrated scratchpad\nbring the reeds');
+    await say(messages.readNote);
+    await allow('Read Quick notes?');
+    await expect(thread).toContainText('private migrated scratchpad');
+    await say(messages.calculator);
+    await expect(thread).toContainText('Calculator: 43.2');
+    await expect(card).toBeHidden();
+    await say(messages.conversion);
+    await expect(thread).toContainText('8.04672 km');
+    await say(messages.stopwatch);
+    await allow('Start the stopwatch?');
+    await expect(thread).toContainText('· running.');
+    expect(await rpc('dex:sidebar-stopwatch','status')).toMatchObject({running:true});
+    await rpc('dex:sidebar-stopwatch','reset');
+    await say(messages.focus);
+    await expect(card).toContainText('40 min work, 10 min break, Drizzlo');
+    await expect(card).toContainText('youtube.com, instagram.com');
+    await allow('Start the Focus Timer?');
+    await expect(thread).toContainText('The work phase is running');
+    expect(await rpc('dex:pomo-state')).toMatchObject({phase:'work',running:true,workMin:40,breakMin:10,sound:'drizzlo'});
+    expect((await rpc('dex:pomo-state')).blocklist).toEqual(expect.arrayContaining(['youtube.com','instagram.com']));
+    await say(messages.history);
+    await expect(card).toContainText('Clear all browsing history?');
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No browser action was taken.');
+    await say(messages.theme);
+    await allow('Switch the browser to dark mode?');
+    await expect(thread).toContainText(/already in dark mode|Switched all Dexerion windows to dark mode/);
+    await say(messages.list);
+    await allow('Show your open tasks?');
+    await expect(thread).toContainText('private-list-only-fixture');
+    await say(messages.next);
+    await expect(thread).toContainText('I can help in Dexerion.');
+    await say(messages.library);
+    await allow('Open Downloads?');
+    await expect(thread).toContainText('Opened Downloads in Dexerion.');
+    const ordinary=mock.requests.filter(({body})=>body.tools?.some(x=>x.function?.name==='manage_tasks'));
+    expect(ordinary.length).toBeGreaterThanOrEqual(7);
+    expect(ordinary[0].body.messages[0].content).toContain('Current date: '+today);
+    expect(ordinary[0].body.messages[0].content).toMatch(/Current local time: \d{2}:\d{2}/);
+    for (const {body} of ordinary) {
+      expect(body.tools.some(x=>x.function?.name==='make_report')).toBe(true);
+      expect(body.tools.some(x=>x.function?.name==='make_site')).toBe(true);
+      expect(JSON.stringify(body.messages)).not.toContain('private-list-only-fixture');
+      expect(JSON.stringify(body.messages)).not.toContain('private migrated scratchpad');
+      for(const id of ['sidebar_utility','manage_quick_notes','control_stopwatch','manage_now_playing'])
+        expect(body.tools.some(x=>x.function?.name===id)).toBe(true);
+      expect(body.messages.some(x=>x.role==='tool')).toBe(false);
+    }
+  } finally {
+    try {if(fixture) await fixture.app.close();}
+    finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});
+
+test('two task function calls from normal chat are shown together and saved once in the native Tasks list',async()=>{
+  const typed='There are two things for my list: polish the trumpet tomorrow at 7pm high priority; also check the bus timetable today at noon low priority.';
+  const day=add=>{const d=new Date();d.setDate(d.getDate()+add);return [d.getFullYear(),d.getMonth()+1,d.getDate()].map((x,i)=>String(x).padStart(i?2:4,'0')).join('-');};
+  const calls=[{name:'manage_tasks',args:{action:'add',title:'polish the trumpet',date:day(1),time:'19:00',priority:'high'}},
+    {name:'manage_tasks',args:{action:'add',title:'check the bus timetable',date:day(0),time:'12:00',priority:'low'}}];
+  const paraphrase='Tomorrow the trumpet reeds need restocking. Put that on my list?';
+  const draft='I might need to pack the oboe case tomorrow; also refill the water bottle today.';
+  const approval='Yep, let’s go ahead with those.';
+  const draftCalls=[
+    {name:'manage_tasks',args:{action:'add',title:'pack the oboe case',date:day(1),usePreviousDraft:true}},
+    {name:'manage_tasks',args:{action:'add',title:'refill the water bottle',date:day(0),usePreviousDraft:true}},
+  ];
+  const mock=await startAiMock({replyFor(body){
+    const tail=body.messages?.findLast(m=>m.role==='user')?.content;
+    if(!body.tools?.some(t=>t.function.name==='manage_tasks')) return 'Tasks missing.';
+    if(tail===typed) return {toolCalls:calls};
+    if(tail===paraphrase) return {toolCalls:[{name:'manage_tasks',args:{action:'add',title:'Restock trumpet reeds'}}]};
+    if(tail===approval && body.messages.some(m=>m.role==='user' && m.content===draft)) return {toolCalls:draftCalls};
+    return tail===draft?'Those are two possible tasks.':'No tasks requested.';
+  }});
+  let fx;
+  try {
+    fx=await launchDexerion({aiBase:mock.url,chromiumSandbox:true});
+    const win=fx.win,rpc=(key,...args)=>win.evaluate(([k,a])=>window.dexerion.invoke(k,...a),[key,args]);
+    await rpc('dex:ai-key-set','nvapi-e2e-conversation-tools');await rpc('dex:ai-open');
+    const card=win.locator('#ai-ask'),input=win.locator('#ai-input'),send=win.locator('#ai-send');
+    async function ask(){await input.fill(typed);await expect(send).toHaveAttribute('aria-label','Send');await input.press('Enter');await expect(card).toContainText('Add these 2 tasks?');}
+    await ask();await expect(card).toContainText('19:00');await expect(card).toContainText('12:00');
+    expect(await rpc('dex:tasks-list')).toHaveLength(0);
+    await win.click('#ai-ask-no');await expect(win.locator('#ai-messages')).toContainText('No tasks were added.');
+    await ask();await win.click('#ai-ask-yes');
+    await expect(win.locator('#ai-messages')).toContainText('Added 2 tasks to Dexerion');
+    const saved=await rpc('dex:tasks-list');
+    expect(saved.map(x=>[x.title,new Date(x.dueMs).getHours(),x.priority])).toEqual([
+      ['check the bus timetable',12,'low'],['polish the trumpet',19,'high']]);
+    expect(mock.requests.filter(r=>r.body.messages?.findLast(m=>m.role==='user')?.content===typed)).toHaveLength(2);
+    const thread=win.locator('#ai-messages');
+    async function say(text){await input.fill(text);await expect(send).toHaveAttribute('aria-label','Send');await input.press('Enter');}
+    await say(paraphrase);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Add task: Restock trumpet reeds?');
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Added Restock trumpet reeds');
+    await say(draft);
+    await expect(thread).toContainText('Those are two possible tasks.');
+    expect(await rpc('dex:tasks-list')).toHaveLength(3);
+    await expect(card).toBeHidden();
+    await say(approval);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('pack the oboe case');
+    await expect(card).toContainText('refill the water bottle');
+    await win.click('#ai-ask-yes');
+    await expect.poll(async()=> (await rpc('dex:tasks-list')).map(t=>t.title)).toEqual(
+      expect.arrayContaining(['pack the oboe case','refill the water bottle','Restock trumpet reeds']));
+    const schema=mock.requests.find(r=>r.body.messages?.findLast(m=>m.role==='user')?.content===approval)
+      .body.tools.find(t=>t.function.name==='manage_tasks').function.parameters.properties;
+    expect(schema.usePreviousDraft.type).toBe('boolean');
+  } finally {
+    try {if(fx) await fx.app.close();} finally {
+      if(fx) await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});

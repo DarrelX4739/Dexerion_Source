@@ -1,5 +1,7 @@
 /* Tool panels stay in the chrome's own sidebar, never over the native page view. */
 body.vertical #tabstrip { position:relative; }
+body.vertical #tabstrip.rail-collapsed #rail-head { flex-direction:column; }
+body.vertical #tabstrip.rail-collapsed #rail-settings-btn { display:grid; }
 #sidebar-tool-inline[hidden], #sidebar-tool-dock[hidden], #sidebar-tool-popup[hidden],
 .sidebar-tool-panel[hidden], .sidebar-tool-panel h3[hidden] { display:none !important; }
 #sidebar-tool-inline { flex:0 1 auto; max-height:45vh; overflow:auto; scrollbar-width:thin; }
@@ -14,6 +16,20 @@ body.vertical #tabstrip { position:relative; }
 #sidebar-tool-icons button:hover, #sidebar-tool-icons button[aria-expanded="true"], #sidebar-tool-close:hover {
   color:var(--fg); background:var(--hover); border-color:var(--accent);
 }
+/* Inline launchers use the same circular chrome as compact Tasks. */
+#sidebar-tool-icons button[data-placement="inline"] {
+  width:32px; height:32px; flex:none; border-radius:50%;
+  color:var(--fg2); border-color:var(--hair2);
+}
+#sidebar-tool-icons button[data-placement="inline"]:is(:hover,[aria-expanded="true"]) {
+  color:var(--fg); border-color:color-mix(in srgb,var(--accent) 45%,var(--hair2));
+}
+#sidebar-tool-icons button[data-placement="inline"][data-tool-id="timer"] {
+  color:var(--accent-ink); background:var(--accent); border-color:transparent;
+}
+#sidebar-tool-icons button[data-placement="inline"][data-tool-id="timer"]:hover { filter:brightness(1.1); }
+body.vertical #tabstrip.rail-collapsed #sidebar-tool-icons button[data-placement="inline"] { margin-inline:auto; }
+#sidebar-tool-icons button[data-placement="inline"]:focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
 #sidebar-tool-popup {
   position:absolute; z-index:30; bottom:calc(100% + 4px); inset-inline:0;
   max-height:min(62vh,550px); overflow:auto; border-radius:var(--r-md);
@@ -39,7 +55,7 @@ body.vertical #tabstrip .sidebar-tool-panel :is(#rail-timer,#rail-tasks) {
 .sidebar-tool-fields output { min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; color:var(--fg); }
 .sidebar-tool-actions { display:flex; gap:4px; }
 /* These controls are interactive even when the rest of the rail can drag the window. */
-#sidebar-tool-inline, #sidebar-tool-dock {
+#rail-head, #sidebar-tool-inline, #sidebar-tool-dock {
   -webkit-app-region:no-drag;
 }
 /* S1-mock native tools: one timer/one task form, with compact and full
@@ -97,3 +113,27 @@ body.vertical #tabstrip.rail-collapsed #sidebar-tool-inline .sidebar-tool-panel 
 .rt-btns button { display:grid; place-items:center; min-width:0; }
 #rail-timer .transport-pause, #rail-timer [data-running="true"] .transport-play { display:none; }
 #rail-timer [data-running="true"] .transport-pause { display:block; }
+
+.sidebar-media-status { color:var(--fg2); }
+.sidebar-media-list { display:grid; gap:5px; list-style:none; margin:0; padding:0; }
+.sidebar-media-list:empty { display:none; }
+.sidebar-media-list li {
+  display:grid; gap:4px; min-width:0; padding:6px;
+  border:1px solid var(--hair); border-radius:var(--r-xs); background:var(--bg);
+}
+.sidebar-media-list strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sidebar-media-list span { color:var(--fg2); font-size:10px; }
+.sidebar-media-list button:disabled { opacity:.5; cursor:default; }
+
+/* S-Release's Focus instrument, using Beta's one live timer instance in
+   either placement. Keep enough contrast on the accent-filled play button. */
+:root:not([data-skin]) #rail-timer .rt-btns { gap:2px; }
+:root:not([data-skin]) #rail-timer .rt-btns button {
+  min-width:24px; height:28px; padding:0; border:0; border-radius:4px;
+  color:var(--fg2); background:transparent;
+}
+:root:not([data-skin]) #rail-timer .rt-btns button:hover { color:var(--fg); background:var(--hover); }
+:root:not([data-skin]) #rail-timer #rt-toggle { flex:1.5; background:var(--accent); color:var(--accent-ink); }
+:root:not([data-skin]) #rail-timer .rt-bar { flex:none; height:2px; border-radius:0; background:var(--hair2); }
+:root:not([data-skin]) #rail-timer .timer-fields :is(input,select) { accent-color:var(--accent); }
+:root:not([data-skin]) #rail-timer .rt-blockhead { font:550 11px/1.35 var(--font); text-transform:none; letter-spacing:normal; }

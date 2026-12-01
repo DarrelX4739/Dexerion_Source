@@ -27,12 +27,6 @@ test('Settings changes the actual rail and address palette and preserves custom 
   async function checkChrome(theme, layout) {
     await run.win.evaluate(mode => window.DexSidebarRailSettings.apply({railMode:mode}), layout);
     await expect(run.win.locator('#tabstrip')).toHaveClass(new RegExp(layout === 'expanded' ? 'rail-open' : 'rail-collapsed'));
-    if (layout === 'expanded') {
-      const addTask = run.win.getByRole('button', { name: 'Add task', exact: true });
-      const allTasks = run.win.getByRole('button', { name: 'Show all tasks', exact: true });
-      await expect(addTask.locator('svg[aria-hidden=true]')).toBeVisible();
-      await expect(allTasks.locator('svg[aria-hidden=true]')).toBeVisible();
-    }
     await expect.poll(() => run.win.evaluate(light => {
       // Chromium may report color(srgb ...) for a mixed color. Let its
       // canvas resolve CSS colors to sRGB, then test luminance and contrast.
@@ -62,6 +56,45 @@ test('Settings changes the actual rail and address palette and preserves custom 
         'appearance-' + theme + '-' + layout + '-' + part + '.png'), animations:'disabled', caret:'hide'});
     }
   }
+  async function checkAssistant(theme) {
+    const panel = run.win.getByRole('complementary', { name: 'Dexerion AI' });
+    await run.win.locator('#ai-btn').click();
+    await expect(panel).toBeVisible();
+    const prompt = panel.getByRole('textbox', { name: 'Ask Dexi' });
+    await expect(prompt).toBeVisible();
+    await expect(prompt).toHaveCSS('color-scheme', theme);
+    await expect(panel.locator('.ai-taskbar')).toHaveCSS('color-scheme', theme);
+    const connect = panel.locator('#ai-keywarn-action');
+    await expect(connect).toBeVisible();
+    // Sample the actual backdrop, including the sidebar gradient and the
+    // translucent warning tint; computed backgroundColor alone is transparent.
+    const banner = await panel.locator('.ai-keywarn').screenshot({ animations: 'disabled' });
+    const contrast = await connect.evaluate(async (button, png) => {
+      const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      const lum = () => {
+        const linear = v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+        const [r,g,b,a] = ctx.getImageData(0,0,1,1).data;
+        return a >= 250 ? .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b) : NaN;
+      };
+      ctx.drawImage(bitmap, 3, 3, 1, 1, 0, 0, 1, 1); // inside the banner's empty padding
+      bitmap.close();
+      const bg = lum();
+      ctx.fillStyle = getComputedStyle(button).color;
+      ctx.fillRect(0,0,1,1);
+      const fg = lum();
+      return (Math.max(bg,fg) + .05) / (Math.min(bg,fg) + .05);
+    }, banner.toString('base64'));
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    await panel.screenshot({ path: testInfo.outputPath('appearance-' + theme + '-dexi.png'),
+      animations: 'disabled', caret: 'hide' });
+    await run.win.locator('#ai-btn').click();
+    await expect(panel).toBeHidden();
+  }
+
   try {
     run = await launchDexerion({ attempts: 1 });
     profile = run.profile;
@@ -75,6 +108,7 @@ test('Settings changes the actual rail and address palette and preserves custom 
     await expectReady();
     for (const id of seedIds) await invoke('dex:close-tab', id);
     await checkChrome('dark', 'expanded');
+    await checkAssistant('dark');
     await checkChrome('dark', 'compact');
 
     await atSettings('document.querySelector("[data-theme-opt=light]").click()');
@@ -85,6 +119,7 @@ test('Settings changes the actual rail and address palette and preserves custom 
 
     await checkChrome('light', 'compact');
     await checkChrome('light', 'expanded');
+    await checkAssistant('light');
     const rose = `document.querySelector('[data-c="#ff6b9d"]')`;
     await atSettings(rose + '.click()');
     await expect.poll(shellAccent).toBe('#ff6b9d');
@@ -127,5 +162,36 @@ test('Settings changes the actual rail and address palette and preserves custom 
   } finally {
     try { if (run) await run.app.close(); }
     finally { if (profile) fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  }
+});
+
+test('Settings sections open individually and keep deep links and browser Back', async () => {
+  const run = await launchDexerion({ attempts:1 });
+  const {win,app} = run;
+  const inSettings = source => app.evaluate(({webContents},source) => {
+    const page = webContents.getAllWebContents().find(wc => wc.getURL().startsWith('dexerion://settings'));
+    return page?.executeJavaScript(source) ?? null;
+  }, source);
+  const visible = () => inSettings(`[...document.querySelectorAll('.settings-cards > .dx-card')]
+    .filter(card=>getComputedStyle(card).display!=='none').map(card=>card.id)`);
+  const visit = fragment => inSettings(`document.querySelector('.settings-links a[href$="${fragment}"]').click()`);
+  try {
+    await win.evaluate(() => window.dexerion.invoke('dex:new-tab','dexerion://settings#search-shortcuts',false));
+    await expect.poll(visible).toEqual(['search']);
+    await expect.poll(() => inSettings('location.hash')).toBe('#search-shortcuts');
+    const started = await inSettings('performance.timeOrigin');
+    await visit('#about');
+    await expect.poll(visible).toEqual(['about']);
+    await expect.poll(() => inSettings("document.activeElement.textContent")).toBe('About');
+    await visit('#search');
+    await expect.poll(visible).toEqual(['search']);
+    await expect.poll(() => inSettings('scrollY')).toBe(0);
+    await inSettings('history.back()');
+    await expect.poll(visible).toEqual(['about']);
+    await expect.poll(() => inSettings('performance.timeOrigin')).toBe(started);
+    await expect.poll(() => inSettings('document.querySelector("[aria-current=page]").textContent')).toBe('About');
+  } finally {
+    await app.close();
+    fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
   }
 });

@@ -80,34 +80,70 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     await win.keyboard.press('Control+Shift+A');
     await expect(win.locator('#ai-sidebar')).toBeVisible();
     await expect(win.locator('#ai-resize')).toHaveCount(1);
-    const appliedWidth = await win.evaluate(() =>
-      getComputedStyle(document.querySelector('#ai-sidebar')).getPropertyValue('--ai-w').trim());
-    expect(appliedWidth).toBe('600px');
-    // The rendered panel must match the reserved width (a stale 480px rule
-    // once left the panel pinned while main reserved the dragged width).
-    const geometry = await win.evaluate(() => {
-      const rect = document.querySelector('#ai-sidebar').getBoundingClientRect();
-      return { left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), inner: window.innerWidth };
+    // Exercise a known narrow-ish content size on either desktop. The saved
+    // 600px preference is retained even while the rendered width is capped.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html')).setContentSize(1024, 640);
     });
-    expect(geometry.width).toBe(600);
-    expect(Math.abs(geometry.right - geometry.inner)).toBeLessThanOrEqual(2);
-    expect(Math.abs(geometry.left - (geometry.inner - 600))).toBeLessThanOrEqual(2);
-
-    // A real drag: the rendered width and the persisted width move together.
-    const handleBox = await win.locator('#ai-resize').boundingBox();
-    await win.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 160);
-    await win.mouse.down();
-    await win.mouse.move(handleBox.x + handleBox.width / 2 - 80, handleBox.y + 160, { steps: 8 });
-    await win.mouse.up();
-    await win.waitForTimeout(400);
-    const afterDrag = await win.evaluate(async () => {
-      const rect = document.querySelector('#ai-sidebar').getBoundingClientRect();
+    await expect.poll(() => win.evaluate(() => window.innerWidth)).toBe(1024);
+    const panelState = () => win.evaluate(async () => {
+      const panel = document.querySelector('#ai-sidebar');
+      const rect = panel.getBoundingClientRect();
       const prefs = await window.dexerion.invoke('dex:ai-ui-get');
-      return { width: Math.round(rect.width), right: Math.round(rect.right), prefs: prefs.width, inner: window.innerWidth };
+      return {
+        left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), inner: window.innerWidth,
+        prefs: prefs.width, preferredCss: getComputedStyle(panel).getPropertyValue('--ai-w').trim(),
+      };
     });
-    expect(afterDrag.width).toBeGreaterThan(600);
-    expect(Math.abs(afterDrag.width - afterDrag.prefs)).toBeLessThanOrEqual(1);
-    expect(Math.abs(afterDrag.right - afterDrag.inner)).toBeLessThanOrEqual(2);
+    await expect.poll(async () => {
+      const { preferredCss, prefs, width } = await panelState();
+      return { preferredCss, prefs, width };
+    }).toEqual({ preferredCss: '600px', prefs: 600, width: 532 });
+    const geometry = await panelState();
+    // A 1024px Windows desktop keeps the page readable by displaying 52vw
+    // even while the larger preference is retained. A stale 480px selector
+    // or a shifted/overflowing panel still fails this geometry check.
+    async function expectNativeInset(panelLeft) {
+      const url = await win.evaluate(async () => {
+        const state = await window.dexerion.invoke('dex:get-state');
+        return state.tabs.find(tab => tab.id === state.active)?.url;
+      });
+      expect(url).toBeTruthy();
+      await expect.poll(() => app.evaluate(({ BrowserWindow }, target) => {
+        const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
+        const page = owner?.contentView.children.find(view => view.webContents?.getURL() === target && view.getBounds().width > 0);
+        const bounds = page?.getBounds();
+        return bounds ? bounds.x + bounds.width : null;
+      }, url)).toBe(panelLeft);
+    }
+    await expectNativeInset(geometry.left);
+    expect(Math.abs(geometry.right - geometry.inner)).toBeLessThanOrEqual(2);
+    expect(Math.abs(geometry.left - (geometry.inner - geometry.width))).toBeLessThanOrEqual(2);
+
+    // Start below the responsive cap rather than dragging a capped panel to
+    // a width the physical test screen cannot show. Both a real shrink and
+    // a real grow must persist and agree with the displayed geometry.
+    async function drag(delta, initialWidth) {
+      const handleBox = await win.locator('#ai-resize').boundingBox();
+      // The right half of the grip is inside the assistant z-order.
+      const x = handleBox.x + handleBox.width - 2, y = handleBox.y + 100;
+      await win.mouse.move(x, y);
+      await win.mouse.down();
+      await win.mouse.move(x + delta, y, { steps: 8 });
+      await win.mouse.up();
+      await expect.poll(async () => {
+        const state = await panelState();
+        return state.prefs === state.width && state.width !== initialWidth && state.preferredCss === state.prefs + 'px';
+      }).toBe(true);
+      const state = await panelState();
+      expect(Math.abs(state.right - state.inner)).toBeLessThanOrEqual(2);
+      return state.width;
+    }
+    const smaller = await drag(100, geometry.width);
+    expect(smaller).toBeLessThan(geometry.width - 70);
+    const larger = await drag(-60, smaller);
+    expect(larger).toBeGreaterThan(smaller + 40);
+    await expectNativeInset((await panelState()).left);
     // The one-click Summarise button is gone; the same job is now a sentence.
     const posts = () => mock.requests.filter((r) => r.url.includes('/chat/completions')).length;
     const before = posts();
@@ -227,16 +263,26 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     await win.evaluate(() => window.dexerion.invoke('dex:report-overlay-close')).catch(() => {});
     await expect.poll(async () => (await overlay()).urls.length, { timeout: 10000 }).toBe(0);
 
-    // 9b. Direct report editing (V14): edit a paragraph in the card; Enter
-    //     saves through the store (history grows); Undo edit restores it.
+    const inReport = (code) => app.evaluate(async ({ webContents }, js) => {
+      const wc = webContents.getAllWebContents().find((w) => /^dexerion:\/\/report/.test(w.getURL() || ''));
+      return wc && !wc.isDestroyed() ? wc.executeJavaScript(js) : null;
+    }, code);
+    // 9b. Edit opens the formatted native report beside the chat. Verify
+    // the real typed paragraph, atomic save, persisted history and card undo.
     await card.getByRole('button', { name: 'Edit report text directly' }).click();
-    const para = card.locator('.dxa-report [data-block-index="1"]');
-    await expect(para).toHaveAttribute('contenteditable', 'plaintext-only');
-    await para.click();
-    await para.fill('The Moon dominates the tide. Edited.');
-    await para.press('Enter');
-    await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText(
-      'The Moon dominates the tide. Edited.', { timeout: 15000 });
+    await expect.poll(() => inReport(`document.querySelector('[data-report-edit="blocks:1:text:rich"]')?.contentEditable`))
+      .toBe('true');
+    expect(await inReport(`(() => {
+      const paragraph = document.querySelector('[data-report-edit="blocks:1:text:rich"]');
+      paragraph.focus();
+      const selection = getSelection(), range = document.createRange();
+      range.selectNodeContents(paragraph);
+      selection.removeAllRanges(); selection.addRange(range);
+      return document.execCommand('insertText', false, 'The Moon dominates the tide. Edited.');
+    })()`)).toBe(true);
+    await expect.poll(() => inReport(`document.querySelector('[data-report-edit="blocks:1:text:rich"]').textContent`))
+      .toContain('The Moon dominates the tide. Edited.');
+    await inReport(`document.getElementById('saveReportEdit').click(); true`);
     const storedReport = () => win.evaluate(async () => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');
       for (const row of list) {
@@ -246,31 +292,36 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
           return {
             text: (message.artifact.blocks.find((b) => b.type === 'paragraph') || {}).text || '',
             history: (message.artifact.history || []).length,
+            chatId: chat.id,
           };
         }
       }
       return null;
     });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide. Edited.');
-    expect((await storedReport()).history).toBe(1);
-    // Undo edit: the newest snapshot comes back through the shared restore.
+    const edited = await storedReport();
+    expect(edited.history).toBe(1);
+    await expect.poll(() => inReport(`document.getElementById('reportEditTools').hidden`)).toBe(true);
+    await win.evaluate(() => window.dexerion.invoke('dex:report-overlay-close'));
+    await expect.poll(async () => (await overlay()).urls.length).toBe(0);
+    // Reopen through the actual history UI to verify the report text survives
+    // leaving the overlay. Card Undo restores the shared persisted snapshot.
+    await win.getByRole('button', { name: 'Open chat history', exact: true }).click();
+    await win.locator('#ai-chat-list .ai-chat-row[data-id=' + JSON.stringify(edited.chatId) + '] .chat-main').click();
+    await expect(win.locator('#ai-chat-sheet')).toBeHidden();
+    await expect(win.locator('#ai-input')).toBeFocused();
+    await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText('The Moon dominates the tide. Edited.');
     await card.getByRole('button', { name: 'More actions' }).click();
     await card.getByRole('menuitem', { name: 'Undo edit', exact: true }).click();
     await expect(card.locator('.dxa-report [data-block-index="1"]')).toHaveText(
       'The Moon dominates the tide.', { timeout: 15000 });
     await expect.poll(async () => (await storedReport()).text, { timeout: 15000 }).toBe('The Moon dominates the tide.');
-    await card.getByRole('button', { name: 'Finish editing the report' }).click();
 
     // 9c. Annotations (V15): select a passage in the report overlay, add a
     //     note; the CSS Custom Highlight API paints it (asserted through the
     //     real registry) and the anchor persists on the stored artifact.
     await card.getByRole('button', { name: 'Open', exact: true }).click();
     await expect.poll(async () => (await overlay()).urls.length, { timeout: 20000 }).toBe(1);
-    const inReport = (code) => app.evaluate(async ({ webContents }, js) => {
-      const wc = webContents.getAllWebContents().find((w) => /^dexerion:\/\/report/.test(w.getURL() || ''));
-      if (!wc) return null;
-      return wc.executeJavaScript(js);
-    }, code);
     await expect.poll(async () => inReport(`Boolean(document.querySelector('.dxa-report [data-block-index="1"]'))`), { timeout: 20000 }).toBe(true);
     const composerState = await inReport(`(function(){
       const block = document.querySelector('.dxa-report [data-block-index="1"]');

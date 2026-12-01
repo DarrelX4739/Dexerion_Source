@@ -1,60 +1,53 @@
 // Shared bootstrap for dexerion:// pages: apply the browser theme + accent,
 // keep it live, and give the pages a shared failure surface.
 (function () {
-  // Electron sets nativeTheme before creating tab views. Use that colour
-  // immediately; persisted appearance and later broadcasts are authoritative.
-  const state = { theme: window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
-  const darkLogo = 'dexerion://assets/logo.png';
-  const lightLogo = 'dexerion://assets/logo-light.png';
-  const brandLogo = `img[src="${darkLogo}"], img[src="${lightLogo}"]`;
+  const state = { theme: 'dark', accent: '' };
 
-  function paintLogo(image) {
-    const src = state.theme === 'light' ? lightLogo : darkLogo;
-    if (image.getAttribute('src') !== src) image.setAttribute('src', src);
-  }
-
-  let paintedTheme;
-  function applyTheme(ui) {
-    if (ui?.fontSize) document.documentElement.dataset.textSize = ui.fontSize;
-    if (ui?.accent) document.documentElement.style.setProperty('--accent', ui.accent);
-    if (ui?.theme === 'light' || ui?.theme === 'dark') state.theme = ui.theme;
-    if (document.documentElement.dataset.theme !== state.theme) document.documentElement.dataset.theme = state.theme;
-    if (paintedTheme !== state.theme) {
-      paintedTheme = state.theme;
-      document.querySelectorAll(brandLogo).forEach(paintLogo);
-    }
-  }
-
-  applyTheme(state);
-  // A streaming report or chat may mutate the document many times. Examine
-  // only added elements; never rewrite user images or favicons named logo.png.
-  new MutationObserver(records => {
-    for (const record of records) {
-      for (const node of record.addedNodes) {
-        if (node.nodeType !== 1) continue;
-        if (node.matches(brandLogo)) paintLogo(node);
-        else if (node.childElementCount) node.querySelectorAll(brandLogo).forEach(paintLogo);
+  // Logo follows the theme: black-background mark in dark mode, white in
+  // light mode. Attribute writes don't retrigger the childList observer.
+  function paintLogos() {
+    const light = state.theme === 'light';
+    document.querySelectorAll('img').forEach((im) => {
+      const src = im.getAttribute('src') || '';
+      if (light && /logo\.png$/.test(src) && !/logo-light\.png$/.test(src)) {
+        im.setAttribute('src', src.replace(/logo\.png$/, 'logo-light.png'));
+      } else if (!light && /logo-light\.png$/.test(src)) {
+        im.setAttribute('src', src.replace(/logo-light\.png$/, 'logo.png'));
       }
-    }
-  }).observe(document.documentElement, { childList: true, subtree: true });
-
-  // A setting may change while the initial snapshot is in flight. A newer
-  // committed event wins, field by field, even if that first read rejects.
-  let pendingChanges = {};
-  try {
-    window.dexerion.on('dex:ui-theme', ui => {
-      if (!ui) return;
-      if (pendingChanges) Object.assign(pendingChanges, ui);
-      applyTheme(ui);
     });
-  } catch {}
+  }
+
+  function applyTheme(theme, accent, fontSize) {
+    if (fontSize) document.documentElement.dataset.textSize = fontSize;
+    if (theme) state.theme = theme;
+    if (accent) state.accent = accent;
+    document.documentElement.dataset.theme = state.theme;
+    if (state.accent) document.documentElement.style.setProperty('--accent', state.accent);
+    paintLogos();
+  }
+
   (async () => {
     try {
-      const snapshot = await window.dexerion.invoke('dex:get-state');
-      applyTheme({ ...snapshot?.ui, ...pendingChanges });
-    } catch { /* Keep the native fallback or the last committed appearance. */ }
-    finally { pendingChanges = null; }
+      const s = await window.dexerion.invoke('dex:get-state');
+      applyTheme((s && s.ui && s.ui.theme) || 'dark', s && s.ui && s.ui.accent, s && s.ui && s.ui.fontSize);
+    } catch (e) { applyTheme('dark', ''); }
+    paintLogos();
+    try {
+      new MutationObserver(() => paintLogos()).observe(document.documentElement, { childList: true, subtree: true });
+    } catch {}
   })();
+
+  // The theme and the accent are chrome-wide. The shell is told through the
+  // full state, but an internal page lives in a tab view and was never told:
+  // switching the theme in Settings repainted Settings and left every other
+  // open page on the old colours until it was reloaded. The main process
+  // sends this to every open page when either value changes.
+  try {
+    window.dexerion.on('dex:ui-theme', (p) => {
+      if (!p) return;
+      applyTheme(p.theme, p.accent, p.fontSize);
+    });
+  } catch {}
 
   // ---------- shared failure surface ----------
   // "You have no bookmarks" and "the bookmarks could not be loaded" are

@@ -10,8 +10,9 @@ function sidebarSettings({ app, win }) {
   }, script);
   async function open() {
     await expect.poll(async () => Boolean((await invoke('dex:get-state')).active)).toBe(true);
-    tabId = await invoke('dex:new-tab', 'dexerion://settings#sidebar', false);
+    await win.getByRole('button', { name: 'Tab sidebar settings' }).click();
     await expect.poll(() => page('document.querySelector("#sidebar")?.dataset.ready')).toBe('true');
+    tabId = (await invoke('dex:get-state')).tabs.find(t => /^dexerion:\/\/settings\/?#sidebar$/.test(t.url))?.id;
     expect(tabId).toBeTruthy();
   }
   async function close() {

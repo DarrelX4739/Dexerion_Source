@@ -1,7 +1,7 @@
 name: Dexerion Edge cloud comparison
 on:
   push:
-    branches: [dev-V]
+    branches: [dev-V, beta]
     paths:
       - '.github/workflows/dexerion-edge-cloud.yml'
       - 'code/build/scripts/measure-protocol.js'
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   compare:
-    if: github.ref == 'refs/heads/dev-V'
+    if: github.ref == 'refs/heads/dev-V' || github.ref == 'refs/heads/beta'
     runs-on: windows-latest
     timeout-minutes: 48
     defaults:
@@ -26,7 +26,7 @@ jobs:
         working-directory: code/build
     env:
       MEASURE_SKIP_POWER: '1'
-      CURRENT_NATIVE_CPU_RAM: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[edge-current-cpu-ram]') }}
+      CURRENT_NATIVE_CPU_RAM: ${{ github.ref == 'refs/heads/beta' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[edge-current-cpu-ram]') }}
       MEASURE_TRIALS: '5'
       MEASURE_SAMPLE_SEC: '7'
       MEASURE_SETTLE_MS: '4000'
@@ -34,6 +34,8 @@ jobs:
       E2E_LAUNCH_TIMEOUT_MS: '45000'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -48,7 +50,7 @@ jobs:
           node --test scripts/test-measure-sample-guard.cjs scripts/test-edge-target.cjs scripts/test-measure-native-browser.cjs scripts/test-measure-gpu-aggregate.cjs scripts/test-grade-current-browser-pairs.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build an unpacked app for the packaged comparison
-        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[packaged-edge]') || contains(github.event.head_commit.message, '[edge-current-cpu-ram]')
+        if: github.ref == 'refs/heads/beta' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[packaged-edge]') || contains(github.event.head_commit.message, '[edge-current-cpu-ram]')
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |

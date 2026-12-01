@@ -155,4 +155,4 @@ function restore(raw, id) {
   return session ? { tabs: session.tabs, activeIndex: session.activeIndex } : null;
 }
 
-module.exports = { MAX_SESSIONS, MAX_TABS, MAX_NAME_LENGTH, list, detail, save, rename, remove, restore };
+module.exports = { MAX_SESSIONS, MAX_TABS, MAX_NAME_LENGTH, snapshot, list, detail, save, rename, remove, restore };

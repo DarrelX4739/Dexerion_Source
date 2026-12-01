@@ -80,13 +80,29 @@ test('native split reuses two page views and keeps both painted underneath the b
     await row(id).locator('.tab-select').click({ button: 'right' });
     await expect.poll(() => run.app.evaluate(() => globalThis.splitFixtureMenuResult)).toBe(enabled);
   }
-  const fitWindow = (narrow = false) => run.app.evaluate(({ BrowserWindow, screen }, narrow) => {
-    const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
-    const work = screen.getPrimaryDisplay().workArea;
-    owner.setBounds({ x: work.x + 16, y: work.y + 16, width: Math.min(1110, work.width - 48) - (narrow ? 80 : 0),
-      height: Math.min(740, work.height - 48) });
-    owner.focus();
-  }, narrow);
+  async function fitWindow(narrow = false) {
+    const target = await run.app.evaluate(({ BrowserWindow, screen }, narrow) => {
+      const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
+      const work = screen.getPrimaryDisplay().workArea;
+      const size = { width: Math.min(1110, work.width - 48) - (narrow ? 80 : 0),
+        height: Math.min(740, work.height - 48) };
+      if (!narrow) {
+        owner.setPosition(work.x + 16, work.y + 16);
+        owner.focus();
+      }
+      // Measure the native page area in content pixels, not the outer frame;
+      // the window manager can apply the requested resize asynchronously.
+      owner.setContentSize(size.width, size.height);
+      return size;
+    }, narrow);
+    await expect.poll(async () => (await panels()).content, {
+      message: 'native content window reaches its requested size',
+    }).toMatchObject(target);
+    await expect.poll(() => run.win.evaluate(() => ({width: innerWidth, height: innerHeight})), {
+      message: 'shell viewport follows the same native resize',
+    }).toEqual(target);
+    return target;
+  }
   const panels = () => run.app.evaluate(({ BrowserWindow, webContents }, base) => {
     const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
     const children = owner.contentView.children;
@@ -139,10 +155,20 @@ test('native split reuses two page views and keeps both painted underneath the b
     }
   }
   async function expectBounds(expectedRail) {
-    const snapshot = await panels();
+    const chromeBottom = () => run.win.locator('#toolbar').evaluate(el => Math.floor(el.getBoundingClientRect().bottom));
+    let snapshot, bottom;
+    // Rail width can arrive over native IPC before the toolbar's vertical
+    // geometry. Wait for both dimensions rather than snapshotting only the
+    // horizontal transition; still require real panes below the same toolbar.
+    await expect.poll(async () => {
+      bottom = await chromeBottom();
+      snapshot = await panels();
+      const left = snapshot.pages['/left']?.bounds, right = snapshot.pages['/right']?.bounds;
+      return { rail: left?.x, below: Boolean(left && right && left.y >= bottom && right.y >= bottom) };
+    }, { message: 'native split panes match the settled rail and toolbar' }).toEqual({ rail: expectedRail, below: true });
     const left = snapshot.pages['/left'].bounds, right = snapshot.pages['/right'].bounds;
     expect(left.x).toBe(expectedRail);
-    expect(left.y).toBeGreaterThanOrEqual(await run.win.locator('#toolbar').evaluate(el => Math.floor(el.getBoundingClientRect().bottom)));
+    expect(left.y).toBeGreaterThanOrEqual(bottom);
     expect(right.x).toBe(left.x + left.width + 6);
     expect(right.y).toBe(left.y);
     expect(right.height).toBe(left.height);
@@ -161,8 +187,12 @@ test('native split reuses two page views and keeps both painted underneath the b
 
   try {
     run = await launchDexerion({ attempts: 1, profile, gpu: 'adaptive' });
-    await fitWindow();
-    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
+    // Auto hover can change the rail by 156px during a window resize. Keep
+    // those independent inputs separate: first resize the native window with
+    // a fixed Compact rail, then exercise the expand/pin action explicitly.
+    expect(await run.win.evaluate(() => window.DexSidebarRailSettings.apply({ railMode: 'compact' }))).toBe(true);
+    await expect(run.win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
+    const wide = await fitWindow();
     await expect.poll(async () => (await panels()).pages['/left']).toMatchObject({ attached: true, visible: true, loading: false });
     const left = await pageTab('/left'), right = await pageTab('/right'), cold = await pageTab('/cold');
     await menuSplit(cold.id, false);
@@ -181,12 +211,7 @@ test('native split reuses two page views and keeps both painted underneath the b
       '/right': { id: original.pages['/right'].id, attached: true, visible: true },
     });
     expect((await panels()).nativePageIds).toEqual(original.nativePageIds);
-    await run.win.locator('#omnibox').focus();
-    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'compact'}));
-    await expect(run.win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
-    const rail = await run.win.locator('#tabstrip').evaluate(el => Math.round(el.getBoundingClientRect().width));
-    await expect.poll(async () => (await panels()).pages['/left'].bounds.x).toBe(rail);
-    await expectBounds(rail);
+    await expectBounds(48);
     await expectPaint('/left', [195, 75, 66]);
     await expectPaint('/right', [54, 178, 84]);
 
@@ -200,11 +225,20 @@ test('native split reuses two page views and keeps both painted underneath the b
     await expect(exit()).toHaveAccessibleName('Exit split view (right pane focused)');
     expect((await state()).active).toBe(right.id);
 
-    const priorWidth = (await panels()).pages['/right'].bounds.width;
-    await fitWindow(true);
-    await expect.poll(async () => (await panels()).pages['/right'].bounds.width).toBeLessThan(priorWidth);
-    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
+    const prior = await panels();
+    expect(prior.content.width).toBe(wide.width);
+    const narrow = await fitWindow(true);
+    expect(narrow.width).toBe(wide.width - 80);
+    await expect.poll(async () => (await panels()).pages).toMatchObject({
+      '/left': { id: prior.pages['/left'].id, attached: true, visible: true,
+        bounds: { width: prior.pages['/left'].bounds.width - 40 } },
+      '/right': { id: prior.pages['/right'].id, attached: true, visible: true,
+        bounds: { width: prior.pages['/right'].bounds.width - 40 } },
+    });
+    await expectBounds(48);
+    await run.win.locator('#rail-pin').click();
     await expect.poll(async () => (await panels()).pages['/left'].bounds.x).toBeGreaterThan(100);
+    expect((await panels()).content.width).toBe(narrow.width);
     await expectBounds(await run.win.locator('#tabstrip').evaluate(el => Math.round(el.getBoundingClientRect().width)));
 
     await exit().click();

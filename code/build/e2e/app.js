@@ -56,8 +56,10 @@ async function launchOnce(options) {
       env,
       timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
     });
+    if (env.DEX_E2E_STARTUP_TRACE === '1') console.log('[e2e-startup] Playwright launch attached');
     const win = await app.firstWindow({ timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000 });
     await win.waitForLoadState('domcontentloaded');
+    if (env.DEX_E2E_STARTUP_TRACE === '1') console.log('[e2e-startup] first window loaded');
     return { app, win, profile };
   } catch (err) {
     // Never leave a half-launched Electron behind: it would hold the DevTools

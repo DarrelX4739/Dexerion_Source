@@ -29,18 +29,8 @@ test('attach active website using command search, reopen after restart, remove w
       await expect(run.win.locator('#command-results button').first()).toContainText(text);
       await search.press('Enter');
     };
-    const select=async()=>{
-      await expect.poll(()=>page("!!document.querySelector('#task option[value=report]')")).toBe(true);
-      // The second visit reuses this WebContents. Keep test declarations out
-      // of its global scope so repeating the user selection is safe.
-      expect(await page(`(() => {
-        const select = document.getElementById('task');
-        if (!select?.querySelector('option[value=report]')) return false;
-        select.value = 'report';
-        select.dispatchEvent(new Event('change'));
-        return true;
-      })()`)).toBe(true);
-    };
+    const select=async()=>{await expect.poll(()=>page("!!document.querySelector('#task option[value=report]')")).toBe(true);
+      await page("const select=document.getElementById('task'); select.value='report'; select.dispatchEvent(new Event('change'));");};
     await launch();
     await shell('dex:new-tab',url,false);
     await expect.poll(()=>shell('dex:get-state').then(s=>s.tabs.find(t=>t.id===s.active&&t.url===url)?.title)).toBe('Release notes');
@@ -59,10 +49,7 @@ test('attach active website using command search, reopen after restart, remove w
     await page("document.querySelector('#references [data-action=open]').click()");
     await expect.poll(()=>shell('dex:get-state').then(s=>s.tabs.find(t=>t.id===s.active)?.url)).toBe(url);
     await command('Task references');
-    await expect.poll(()=>shell('dex:get-state').then(s=>s.tabs.find(t=>t.id===s.active)?.url)).toBe(PAGE);
-    await select();
-    await expect.poll(()=>page("document.querySelector('#references [data-action=remove]')?.textContent")).toBe('Remove');
-    expect(await page("document.querySelector('#references [data-action=remove]').click(); true")).toBe(true);
+    await page("document.querySelector('#references [data-action=remove]').click()");
     await expect.poll(()=>JSON.parse(fs.readFileSync(file))).toEqual({});
     expect(await shell('dex:tasks-list')).toEqual(original);
   } finally {

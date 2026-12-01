@@ -9,67 +9,43 @@ exceeds GitHub's 100 MiB limit for files stored directly in Git.
 The original installer file remains on the local machine; only this link and the
 hash file are stored in the repository. This historical download does not include the changes on Dexerion’s current branch.
 
-## Build and verify installers without publishing
+## Verify the Beta candidate without publishing
 
-Open **Actions → Build installers and optionally publish → Run workflow**,
-select the branch to test, and enter a version such as `1.2.3`. Leave
-**Publish a GitHub Release and create its tag** unchecked. Packaging pull
-requests also run in this mode automatically. Neither path creates a tag or
-release. Download the Windows NSIS installer and Linux `.deb`/AppImage from
-the run’s **Artifacts** section; they expire after seven days. The build job
-summary records each file’s size and SHA-256 checksum.
+The [Beta desktop integration workflow](.github/workflows/dexerion-s100-integration.yml)
+runs the source browser on Windows and Linux. The [staged update rehearsal](.github/workflows/dexerion-mock-updates.yml)
+builds the exact candidate, installs it in a disposable profile, and upgrades it
+through two maintenance versions. It also checks failed update attempts,
+profile preservation, recovery, and uninstall. Windows additionally exercises
+migration from the checksum-matched legacy installer. These rehearsal jobs
+use disposable signing material and do not publish any release or live update.
 
-The CI smoke test installs the Windows NSIS and Linux `.deb` packages and
-runs the sidebar test against the installed application using a throwaway
-profile. The Ubuntu job uses the installed desktop entry to open local test
-links on first launch and while Dexerion is running. The installed Linux entry
-declares HTTP and HTTPS handlers so Dexerion can be selected in your system’s
-Default Applications settings. The test uses Xvfb; selecting it in a GNOME or
-KDE session, AppImage launch, update, and uninstall are separate checks.
+A green source run is not a green installer run. Check both workflows for the
+same Beta commit, and use the installer checksums and source provenance from
+the matching build when testing a downloaded package. The [branded installer
+workflow](.github/workflows/release.yml) can build on manual dispatch without
+publishing. Its Windows x64 Setup and Linux x64 Setup are available as
+workflow artifacts, not public stable downloads.
 
-## Publish a release (manual opt-in)
+## Public installer and update channel
 
-When the packages are ready for distribution, run the workflow from the
-release branch, enter an unused version, and explicitly enable the publish
-option. Only a manual run with this option and successful package checks
-creates and publishes a GitHub Release. The release is tagged at the selected
-source commit and contains the Windows NSIS installer, both Linux packages,
-and `SHA256SUMS.txt`.
+Stable publishing is a separate, protected action. The branded installer
+workflow can sign and publish only from an approved push to `main` if the
+repository has the stable update public key configured. There is no
+manual-dispatch publish checkbox. Before publishing, it checks installer
+provenance, SHA-256 checksums, the previous stable version, and the configured
+Windows release policy. It signs the update manifest with the stable signing
+key in the protected release environment. The installer names on that
+channel are `Dexerion-Setup-Branded.exe` (also published under the compatible
+`Main_Exe_Dexerion.exe` filename) and `Dexerion-Setup-Linux-x64.run`.
 
-### Test versions and prereleases
-
-An optional leading `v` is accepted; release tags always have one. A suffix can
-start with `_` or `-`, followed by dot-separated identifiers containing letters,
-numbers, or hyphens. Core version numbers and purely numeric suffix identifiers
-must not have leading zeros. Spaces, additional underscores, and `+` build
-metadata are not supported.
-
-For example, entering `v1.0.0_buildtest` produces:
-
-- Release tag/title: `v1.0.0_buildtest` / `Dexerion v1.0.0_buildtest`.
-- Embedded application version: `1.0.0-buildtest` (valid SemVer for packaging).
-- Linux packages: `Dexerion-1.0.0-buildtest-x64.AppImage` and
-  `Dexerion-1.0.0-buildtest-x64.deb`; the Windows filename stays unchanged.
-- A GitHub **prerelease**, explicitly not marked as the latest stable release.
-
-Hyphenated suffixes such as `v1.0.0-beta.1` also produce prereleases. Unsuffixed
-versions continue to produce normal releases. Tags retain the chosen suffix
-separator, so `_buildtest` and `-buildtest` are distinct tags even though they map
-to the same package version; use one spelling consistently to avoid duplicates.
-
-The package version is embedded in the built application using a temporary CI
-configuration; no source files, package manifests, lockfiles, or existing builder
-settings are committed or modified by the workflow. Build artifacts are also kept
-on the workflow run for seven days. Release assets remain on the GitHub Release.
-The upstream `v1.0.0` download and historical hash file above are not updated.
-
-Publishing uses the automatic `GITHUB_TOKEN`; no personal access token or signing
-secret is required. The release job requests `contents: write` (repository or
-organization policies must allow it). Builds are **unsigned** and may trigger
-Windows SmartScreen warnings. Linux packaging does not certify Linux runtime
-compatibility; test the packages on your target distributions before distribution.
-For an AppImage, make it executable with `chmod +x Dexerion-*.AppImage` before
-launching; the host may also require FUSE support.
+Windows publisher signing and Dexerion update signing are separate. The
+default Windows policy requires an approved Authenticode publisher. The
+explicit `dexerion-manifest` policy allows a Windows installer without
+trusted publisher signing, but the browser still requires a Dexerion-signed
+manifest and verifies the exact installer size and SHA-256. Windows may warn
+about an unknown publisher or block that installer under device policy. A
+staged rehearsal does not prove that production credentials or the live feed
+are configured, and does not authorize publication.
 
 ## Linux / Kubuntu launch compatibility
 
@@ -91,9 +67,9 @@ An explicit `--ozone-platform=wayland`, `--ozone-platform=x11`, or
 Dexerion instances before comparing backends; an existing instance retains its
 original backend.
 
-A new AppImage or Debian package must be built from a branch containing this
-workflow change to include the launcher. Existing downloads do not change. To
-test the same workaround with an existing AppImage on Kubuntu with XWayland:
+Older standalone AppImage and Debian downloads may predate this launcher. Existing
+downloads do not change. To test the same workaround with an existing AppImage
+on Kubuntu with XWayland:
 
 ```sh
 ./Dexerion-VERSION-x64.AppImage --ozone-platform=x11
@@ -110,6 +86,6 @@ exit status, and preservation of the native executable and application archive.
 They do not replace testing the resulting AppImage on a Kubuntu desktop; the
 reported popup behavior has not been reproduced in this build environment.
 
-Assets are uploaded to a draft before the release is published. If publishing
-fails after draft creation, check the draft and its assets before publishing it
-manually, or delete the draft and any tag it created before retrying that version.
+Assets are uploaded to a draft and verified before stable publication. If a run
+fails after draft creation, keep it unpublished and use the protected workflow
+to resume with the same approved source, rather than publishing a partial draft.

@@ -144,7 +144,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth xdotool
+          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth
       - name: Stamp build identity and test the signed update protocol
         if: hashFiles('app/.github/updates/release.cjs') != ''
         working-directory: app

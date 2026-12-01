@@ -76,10 +76,19 @@ test('zero Edge baseline retains absolute deltas but no fabricated percentage',(
 });
 test('rejects incorrect checkout, arm order, and mixed Edge versions',()=>{
   const e=evidence();
-  assert.throws(()=>gradeCurrent(e,'b'.repeat(40)),/exact dev-V checkout/);
+  assert.throws(()=>gradeCurrent(e,'b'.repeat(40)),/exact candidate checkout/);
   e.scenarios.idle.trialOrder[1].order=['edge','dexerion'];
   assert.throws(()=>gradeCurrent(e,sha),/unbalanced/);
   const mixed=evidence();
   mixed.scenarios.idle.edge.trials[0].browserVersion='Edg/159.0.0.0';
   assert.throws(()=>gradeCurrent(mixed,sha),/browser version changed/);
+});
+
+test('accepts exact packaged Beta provenance while retaining hosted branch and hash checks',()=>{
+  const beta=evidence();
+  beta.provenance.ref='refs/heads/beta';
+  assert.equal(gradeCurrent(beta,sha).complete,true);
+  assert.throws(()=>gradeCurrent(beta,'b'.repeat(40)),/exact candidate checkout/);
+  beta.provenance.ref='refs/heads/main';
+  assert.throws(()=>gradeCurrent(beta,sha),/locked packaged Windows provenance/);
 });

@@ -7,6 +7,7 @@
 const { test, expect } = require('@playwright/test');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
+const { trustedPreviewClick } = require('./trusted-preview-input');
 
 const SITE_HTML = [
   '<!doctype html><html lang="en"><head><meta charset="utf-8">',
@@ -82,47 +83,54 @@ test('every generated control works, including a runtime-added delegated item', 
       await window.dexerion.invoke('dex:ai-open');
     });
     await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 15000 });
+    await expect(win.locator('#ai-setup')).toBeHidden();
+    await expect(win.locator('#ai-input')).toBeEditable();
     await win.fill('#ai-input', 'build a site with every control wired');
     await win.press('#ai-input', 'Enter');
     const card = win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
     await expect(card).toBeVisible({ timeout: 30000 });
-    const frame = win.frameLocator('#ai-messages .dxa-card[data-kind="site"] iframe.dxa-frame:not([style*="visibility: hidden"])');
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label', 'Send');
+    const preview = card.locator('iframe.dxa-frame:not([style*="visibility: hidden"])');
+    await expect(preview).toHaveAttribute('src', /^dexsite:\/\//);
+    const frame = preview.contentFrame();
 
     // The fixture's own self-check rendered: one state object, one status line.
     await expect(frame.locator('#status')).toHaveText('Items: 0', { timeout: 15000 });
     await expect(frame.locator('#undo')).toBeDisabled();
 
     // 1. Native button -> visible state change.
-    await frame.locator('#toggle').click();
+    const click = (control,label) => trustedPreviewClick(app,win,preview,control,label);
+    const toggle = frame.locator('#toggle');
+    await click(toggle,'Toggle on');
     await expect(frame.locator('#status')).toHaveText('Toggle on');
-    await expect(frame.locator('#toggle')).toHaveAttribute('aria-pressed', 'true');
-    await frame.locator('#toggle').click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await click(toggle,'Toggle off');
     await expect(frame.locator('#status')).toHaveText('Toggle off');
 
     // 2. A new item appears at runtime and its Remove button was NOT present
     //    when the listener was bound: the delegated document listener catches it.
-    await frame.locator('#add').click();
+    await click(frame.locator('#add'),'Add item');
     await expect(frame.locator('#status')).toHaveText('Items: 1');
     await expect(frame.locator('#ledger li')).toHaveCount(1);
     const dynamicRemove = frame.locator('#ledger li button[data-act="remove"]');
     await expect(dynamicRemove).toHaveCount(1);
-    await dynamicRemove.click();
+    await click(dynamicRemove,'Remove the runtime-added item');
     await expect(frame.locator('#status')).toHaveText('Items: 0');
     await expect(frame.locator('#ledger li')).toHaveCount(0);
 
     // 3. Add two items, then single-level undo restores the exact prior state.
-    await frame.locator('#add').click();
-    await frame.locator('#add').click();
+    await click(frame.locator('#add'),'Add item');
+    await click(frame.locator('#add'),'Add item');
     await expect(frame.locator('#status')).toHaveText('Items: 2');
     await expect(frame.locator('#undo')).toBeEnabled();
-    await frame.locator('#undo').click();
+    await click(frame.locator('#undo'),'Undo');
     await expect(frame.locator('#status')).toHaveText('Undone');
     await expect(frame.locator('#ledger li')).toHaveCount(1);
 
     // 4. Idempotence: clearing twice leaves the same empty state.
-    await frame.locator('#clear').click();
+    await click(frame.locator('#clear'),'Clear');
     await expect(frame.locator('#status')).toHaveText('Items: 0');
-    await frame.locator('#clear').click();
+    await click(frame.locator('#clear'),'Clear');
     await expect(frame.locator('#status')).toHaveText('Items: 0');
 
     // 5. Keyboard parity for a custom role=button control (Enter and Space).
@@ -133,10 +141,10 @@ test('every generated control works, including a runtime-added delegated item', 
     await expect(frame.locator('#status')).toHaveText('Custom key action');
 
     // 6. The real in-page link and the form both act; neither is a dead control.
-    await frame.locator('a[href="#ledger"]').click();
+    await click(frame.locator('a[href="#ledger"]'),'Jump to ledger');
     await expect.poll(async () => frame.locator('a[href="#ledger"]').evaluate((el) => location.hash)).toBe('#ledger');
     await frame.locator('#who').fill('Ada');
-    await frame.locator('#note-form button[type="submit"]').click();
+    await click(frame.locator('#note-form button[type="submit"]'),'Send note');
     await expect(frame.locator('#status')).toHaveText('Note from Ada');
 
     expect(pageErrors).toEqual([]);

@@ -824,7 +824,7 @@ body.vertical #mid { flex:1; display:flex; flex-direction:column; min-width:0; }
 .ai-attach-btn { border:0; background:none; cursor:pointer; color:var(--muted); flex:none; padding:4px; border-radius:6px; display:flex; align-items:center; justify-content:center; transition:color 120ms var(--ease), background 120ms var(--ease); }
 .ai-attach-btn:hover { color:var(--fg); background:var(--hover); }
 .ai-attach-btn svg { width:16px; height:16px; }
-.ai-taskbar-status { flex:none; max-width:38%; font-size:var(--dx-status-font-size); color:var(--accent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ai-taskbar-status { flex:0 1 auto; min-width:0; max-width:38%; font-size:var(--dx-status-font-size); color:var(--accent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ai-taskbar-status[hidden] { display:none; }
 .ai-taskbar-actions { position:relative; flex:none; display:flex; align-items:center; }
 .ai-more-btn { min-width:30px; padding:5px 7px; font-size:14px; line-height:1; }
@@ -871,6 +871,8 @@ body.vertical #mid { flex:1; display:flex; flex-direction:column; min-width:0; }
 .ai-keywarn { position:relative; z-index:1; flex:none; display:flex; align-items:center; gap:6px; padding:7px 11px; font-size:12px; color:var(--warn); background:color-mix(in srgb,var(--warn) 9%,transparent); border-bottom:1px solid color-mix(in srgb,var(--warn) 25%,transparent); }
 .ai-keywarn[hidden] { display:none; }
 .ai-link-btn { font-weight:700; color:var(--accent); text-decoration:underline; font-size:inherit; padding:0; background:none; border:0; cursor:pointer; }
+/* Custom accents are not guaranteed to contrast with the warning tint. */
+.ai-keywarn .ai-link-btn { color:var(--fg); }
 .ai-search { height:30px; padding:6px 9px; font-size:11.5px; border-radius:6px; flex:1; min-width:0; }
 .ai-chat-list { overflow:auto; }
 .ai-chat-row { display:flex; align-items:center; gap:7px; min-width:0; padding:8px 10px; border:1px solid var(--hair); border-radius:7px; background:var(--surface); cursor:pointer; }
@@ -985,16 +987,12 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
 .ai-ask[hidden] { display:none; }
 .ai-ask-head { display:flex; align-items:center; gap:6px; font-size:11px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; color:var(--err); }
 .ai-ask-head svg { width:13px; height:13px; flex:none; }
-.ai-ask-warning-mark { display:inline-flex; }
-.ai-ask-native-mark { display:none; }
 .ai-ask-what { margin:6px 0 0; font-size:13px; font-weight:600; color:var(--fg); overflow-wrap:anywhere; }
 .ai-ask-why { margin:3px 0 0; font-size:12px; color:var(--muted); }
-.ai-ask-desc { margin:var(--dx-space-2) 0 0; font-size:12px; line-height:1.45; color:var(--fg2); overflow-wrap:anywhere; }
-.ai-ask-why:empty,.ai-ask-desc:empty { display:none; }
+.ai-ask-desc { margin:var(--dx-space-2) 0 0; font-size:11px; color:var(--pmuted); }
 /* A question card: the answer is typed here, then Send. It carries the shared
    .ai-input look (tokens) plus the card's own spacing. */
 .ai-ask-text { display:block; width:100%; box-sizing:border-box; margin-top:8px; }
-.ai-ask-text[hidden] { display:none; }
 /* A task that stopped short is labelled, and carrying on is one click. */
 .ai-partial-chip { font:9px var(--mono,ui-monospace); letter-spacing:.04em; text-transform:uppercase; color:var(--warn); border:1px solid color-mix(in srgb,var(--warn) 40%,transparent); border-radius:999px; padding:0 6px; cursor:help; }
 .ai-ask-actions { display:flex; gap:6px; margin-top:9px; }
@@ -1002,19 +1000,6 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
 .ai-ask-no:hover, .ai-ask-always:hover { border-color:var(--muted); }
 .ai-ask-yes { border-color:transparent; background:var(--err); color:#fff; }
 .ai-ask-yes:hover { filter:brightness(.93); }
-.ai-ask[data-presentation="browser-action"] {
-  background:var(--surface); border-color:var(--hair2);
-}
-.ai-ask[data-presentation="browser-action"] .ai-ask-head { color:var(--fg2); }
-.ai-ask[data-presentation="browser-action"] .ai-ask-warning-mark { display:none; }
-.ai-ask[data-presentation="browser-action"] .ai-ask-native-mark { display:block; }
-.ai-ask[data-presentation="browser-action"] .ai-ask-yes { background:var(--accent); color:var(--accent-ink); }
-.ai-ask[data-presentation="browser-action"] .ai-ask-actions { justify-content:flex-end; }
-.ai-ask[data-presentation="browser-action"] .ai-ask-actions button { flex:0 1 auto; min-height:30px; padding-inline:12px; }
-.ai-ask[data-presentation="browser-action"] button:focus-visible { outline:2px solid var(--fg2); outline-offset:2px; }
-@media (forced-colors:active) {
-  .ai-ask[data-presentation="browser-action"] button:focus-visible { outline-color:Highlight; }
-}
 .ai-recipe-offer { display:flex; align-items:center; gap:8px; margin:2px 0 6px; padding:6px 10px; border:1px dashed var(--hair2); border-radius:7px; font-size:12px; color:var(--muted); }
 .ai-recipe-offer button { margin-left:auto; padding:4px 10px; border-radius:6px; border:1px solid color-mix(in srgb,var(--accent) 55%,transparent); background:none; color:var(--accent); cursor:pointer; font-size:12px; flex:none; }
 .ai-msg-meta { display:flex; align-items:center; gap:4px; margin-top:6px; min-height:22px; opacity:0; transition:opacity 120ms var(--ease); }
@@ -2359,7 +2344,11 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 
 /* Task-bar icon buttons (quiet, Dia-like header) */
 .ai-taskbar-new { display:inline-flex; align-items:center; justify-content:center; padding:5px 8px; }
+#ai-site-return-code[hidden] { display:none; }
 .ai-taskbar-new svg { width:14px; height:14px; display:block; }
+.ai-taskbar-new.ai-taskbar-close { width:26px; height:26px; padding:0; }
+/* The optional Code return adds a text button. Keep the full hit targets in a narrow header. */
+.ai-taskbar:has(#ai-site-return-code:not([hidden])) { column-gap:4px; }
 
 /* Composer: attach + model picker on the left, hint + send on the right. */
 .ai-composer-bar { justify-content:flex-start; }
@@ -2601,101 +2590,45 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   }
 }
 
-/* Soft workspace chrome. Use a quiet tint, not translucency or a second
-   compositor surface. Custom skins and fullscreen keep their own styling. */
-:root:not([data-skin]) {
-  /* Resolve the address field, toolbar and rail from the same shell scheme
-     even before the first (potentially large) tab-state snapshot arrives. */
-  --workspace-shell: light-dark(#f2f0ed, #1d2025);
-  --workspace-bar: light-dark(#fbfaf8, #21252a);
-  --workspace-field: light-dark(#eeece8, #2a2f35);
-  --workspace-rule: color-mix(in srgb, var(--fg) 13%, transparent);
-  --workspace-tint: color-mix(in srgb, var(--accent) 9%, var(--workspace-shell));
-  --workspace-focus: color-mix(in srgb, var(--fg) 78%, var(--accent));
+/* S-Release chrome: one recessed location field, flat graphite surfaces and
+   separate 32px toolbar buttons. Native caption reservations and the compact
+   URL row below stay intact; alternate skins retain their original geometry. */
+.location-field { display:contents; }
+:root:not([data-skin]) .location-field {
+  display:flex; flex:1 1 160px; align-items:center; min-width:15rem; height:34px;
+  margin-inline:4px; padding-inline:7px 2px;
+  border:1px solid var(--hair2); border-radius:6px;
+  background:var(--field); color:var(--fg2);
 }
-:root:not([data-skin])[data-theme="light"] {
-  --workspace-tint: color-mix(in srgb, var(--accent) 8%, var(--workspace-shell));
+:root:not([data-skin]) .location-field:focus-within {
+  outline:2px solid var(--index-focus); outline-offset:-2px;
 }
-:root:not([data-skin]) body.vertical:not(.html-fs) #mid {
-  background: var(--workspace-tint);
+:root:not([data-skin]) .location-field #lock { width:22px; }
+:root:not([data-skin]) #toolbar-controls .location-field #omni-wrap { min-width:0; margin:0; }
+:root[data-theme]:not([data-skin]) .location-field #omnibox,
+:root[data-theme]:not([data-skin]) .location-field #omnibox:focus {
+  height:30px; padding-inline:6px; border:0; border-radius:4px;
+  background:var(--field); box-shadow:none; outline:none;
 }
 :root:not([data-skin]) body.vertical:not(.html-fs) #toolbar {
-  gap: 4px;
-  --toolbar-inset:10px;
-  padding-inline:var(--toolbar-inset);
-  border: 0;
-  border-bottom: 1px solid var(--workspace-rule);
-  border-radius: 12px 12px 0 0;
-  background: var(--workspace-bar);
-  box-shadow: none;
+  --toolbar-inset:12px; padding-inline:var(--toolbar-inset);
 }
-:root:not([data-skin]) body.vertical #toolbar button {
-  border-radius: 8px;
+@media (max-width:640px) {
+  :root:not([data-skin]) body.vertical:not(.html-fs) #toolbar { --toolbar-inset:4px; gap:1px; }
+  :root:not([data-skin]) body.vertical #toolbar button[data-nav] { width:27px; }
 }
-:root:not([data-skin]) body.vertical #toolbar button:hover:not(:disabled) {
-  background: var(--workspace-field);
-  border-color: transparent;
+@media (forced-colors:active) {
+  :root:not([data-skin]) .location-field { border-color:CanvasText; }
+  :root:not([data-skin]) .location-field:focus-within { outline-color:Highlight; }
 }
-:root:not([data-skin]) body.vertical #toolbar #lock {
-  width: 19px;
-}
-:root:not([data-skin]) body.vertical #omni-wrap {
-  margin-inline: 3px;
-}
-:root:not([data-skin]) body.vertical #omnibox {
-  height: 33px;
-  padding-inline: 12px;
-  color: var(--fg);
-  background: var(--workspace-field);
-  border: 1px solid transparent;
-  border-radius: 9px;
-  box-shadow: none;
-  font-family: var(--font);
-  font-size: 13px;
-}
-:root:not([data-skin]) body.vertical #omnibox::placeholder { color: var(--fg2); }
-:root:not([data-skin]) body.vertical #omnibox:hover { border-color: var(--workspace-rule); }
-:root:not([data-skin]) body.vertical #omnibox:focus {
-  background: var(--workspace-bar);
-  border-color: var(--workspace-focus);
-  outline: 1px solid var(--workspace-focus);
-  outline-offset: 0;
-}
-:root:not([data-skin]) body.vertical #bookmarkbar {
-  background: var(--workspace-bar);
-  border-bottom: 1px solid var(--workspace-rule);
-  box-shadow: none;
-}
-:root:not([data-skin]) body.vertical #bookmarkbar a { border-radius: 7px; }
-:root:not([data-skin]) #ai-sidebar {
-  background: var(--workspace-bar);
-  border-inline-start: 1px solid var(--workspace-rule);
-}
-:root:not([data-skin]) #ai-sidebar .ai-taskbar {
-  background: var(--workspace-bar);
-  border-bottom-color: var(--workspace-rule);
-}
-@media (max-width: 640px) {
-  :root:not([data-skin]) body.vertical #toolbar { gap: 1px; --toolbar-inset:4px; padding-inline:var(--toolbar-inset); }
-  :root:not([data-skin]) body.vertical #toolbar button:not(#split-exit) { width: 28px; }
-  :root:not([data-skin]) body.vertical #toolbar #lock { width: 16px; }
-  :root:not([data-skin]) body.vertical #omnibox { padding-inline: 7px; font-size: 12px; }
-}
-@media (forced-colors: active) {
-  :root:not([data-skin]) body.vertical #toolbar,
-  :root:not([data-skin]) body.vertical #bookmarkbar { border-bottom: 1px solid CanvasText; }
-  :root:not([data-skin]) body.vertical #omnibox { border-color: CanvasText; }
-  :root:not([data-skin]) body.vertical #omnibox:focus { outline-color: Highlight; }
-}
-
 
 /* Reserve the actual caption bounds without making a second chrome row.
    Use physical sides: the native geometry describes physical coordinates,
    even when the content locale or window decorations are right-to-left. */
 :root[data-window-overlay] body.vertical:not(.html-fs) #toolbar {
   min-height:var(--window-caption-height);
-  padding-left:max(var(--toolbar-inset), calc(var(--window-caption-x) - var(--rail-w, 48px) + 4px));
-  padding-right:max(var(--toolbar-inset), calc(var(--window-caption-right) + 4px));
+  padding-left:max(var(--toolbar-inset, 12px), calc(var(--window-caption-x) - var(--rail-w, 48px) + 4px));
+  padding-right:max(var(--toolbar-inset, 12px), calc(var(--window-caption-right) + 4px));
 }
 
 /* Keep the current site readable when extensions or a wide rail compete for
@@ -2705,9 +2638,6 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
-}
-:root:not([data-skin]) body.vertical #toolbar-controls #omni-wrap {
-  min-width: 15rem;
 }
 
 @media (max-width: 900px) {
@@ -2720,18 +2650,37 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
     height: calc(max(44px, var(--window-caption-height)) + var(--address-row-height));
     padding-bottom: var(--address-row-height);
   }
-  :root:not([data-skin]) body.vertical #toolbar-controls #omni-wrap {
-    position: absolute;
-    inset-inline: calc(var(--toolbar-inset) + 24px) var(--toolbar-inset);
-    bottom: 4px;
-    min-width: 0;
-    margin: 0;
+  :root:not([data-skin]) body.vertical #toolbar-controls .location-field {
+    position:absolute; inset-inline:var(--toolbar-inset); bottom:4px;
+    min-width:0; margin:0; padding-inline:3px 1px;
   }
-  :root:not([data-skin]) body.vertical #toolbar-controls #lock {
-    position: absolute;
-    inset-inline-start: var(--toolbar-inset);
-    bottom: 4px;
-    width: 22px;
-    height: 33px;
-  }
+}
+
+/* Group membership is a leading seam; the active tab keeps its accent on
+   the page edge. In the expanded rail, indent the contents, not the row or
+   button bounds, so the index remains legible without shrinking hit targets. */
+:root:not([data-skin]) body.vertical #tabstrip #tabs > .tab.grouped::before {
+  display: block;
+  inset-block: 5px;
+  inset-inline: 2px auto;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--gc) 65%, var(--fg));
+  pointer-events: none;
+}
+:root[data-theme="light"]:not([data-skin]) body.vertical #tabstrip #tabs > .tab.grouped::before {
+  background: color-mix(in srgb, var(--gc) 55%, var(--fg));
+}
+:root:not([data-skin]) body.vertical #tabstrip.rail-open #tabs > .tab.grouped::before {
+  inset-inline-start: 7px;
+}
+:root:not([data-skin]) body.vertical #tabstrip.rail-open #tabs > .tab.grouped > .tab-select {
+  padding-inline-start: 9px;
+}
+:root:not([data-skin]) body.vertical #tabstrip:is(.rail-open,.rail-collapsed) #tabs > .tab.active::after {
+  inset-inline: auto -1px;
+}
+@media (forced-colors: active) {
+  :root:not([data-skin]) body.vertical #tabstrip:is(.rail-open,.rail-collapsed) #tabs > .tab.grouped::before { background: CanvasText; }
+  :root:not([data-skin]) body.vertical #tabstrip:is(.rail-open,.rail-collapsed) #tabs > .tab.active::after { background: Highlight; }
 }

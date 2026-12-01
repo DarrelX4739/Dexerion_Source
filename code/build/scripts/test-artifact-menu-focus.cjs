@@ -8,7 +8,7 @@ const { JSDOM } = require('jsdom');
 
 const source = fs.readFileSync(path.join(__dirname, '../../code/assets/ai-artifacts.js'), 'utf8');
 
-function fixture(t) {
+function fixture(t, artifact = {}, opts = {}) {
   const dom = new JSDOM('<div id="ai-messages"><article></article></div><button id="outside">Outside</button>',
     { runScripts: 'outside-only', pretendToBeVisual: true });
   t.after(() => dom.window.close());
@@ -19,11 +19,12 @@ function fixture(t) {
   thread.scrollTop = 120;
   const actions = [];
   window.DexArtifacts.render(thread.querySelector('article'), {
-    kind: 'report', title: 'A report', blocks: [{ type: 'paragraph', text: 'A finding' }],
+    kind: 'report', title: 'A report', blocks: [{ type: 'paragraph', text: 'A finding' }], ...artifact,
   }, {
     onOpenTab: (artifact) => actions.push(['Open in a tab', artifact.title]),
     onDesign: (artifact) => actions.push(['Design', artifact.title]),
     onRegenerate: (artifact) => actions.push(['Regenerate', artifact.title]),
+    ...opts,
   });
   const opener = thread.querySelector('button[aria-label="More actions"]');
   const menu = thread.querySelector('[role="menu"]');
@@ -35,6 +36,27 @@ function fixture(t) {
   };
   return { window, document, thread, opener, menu, entries, design, actions, scroll };
 }
+
+test('a reopened editable report offers Undo on its first menu open', async (t) => {
+  const prior = { kind: 'report', title: 'A report', blocks: [{ type: 'paragraph', text: 'Original text' }] };
+  const f = fixture(t, {
+    blocks: [{ type: 'paragraph', text: 'Edited text' }],
+    history: [{ at: 42, artifact: prior }],
+  }, { chatId: 'saved-report', index: 1 });
+  const calls = [];
+  f.window.dexerion = { invoke: async (route, payload) => {
+    calls.push([route, payload.chatId, payload.index]);
+    return { ok: true, artifact: prior };
+  } };
+  const undo = f.entries.find(b => b.textContent === 'Undo edit');
+  f.opener.click();
+  assert.equal(undo.hidden, false);
+  undo.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [['dex:ai-artifact-restore', 'saved-report', 1]]);
+  assert.match(f.thread.textContent, /Original text/);
+  assert.equal(undo.hidden, true, 'the snapshot has been consumed');
+});
 
 function key(f, name) {
   const e = new f.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true });

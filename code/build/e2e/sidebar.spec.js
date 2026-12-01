@@ -39,6 +39,50 @@ test('the sidebar is task bar + thread + composer', async () => {
     await expect(win.locator('#ai-chat-sheet')).toBeVisible();
     await win.click('#ai-chats-close');
 
+    // The header's own close control works at the minimum sidebar width,
+    // preserves the draft and puts keyboard focus back on the launcher.
+    const closeSidebar = win.getByRole('button', { name: 'Close Dexi sidebar', exact: true });
+    const sidebarIsOpen = () => win.evaluate(async () => (await window.dexerion.invoke('dex:get-state')).aiOpen);
+    await win.locator('#ai-resize').press('Home');
+    await expect(win.locator('#ai-resize')).toHaveAttribute('aria-valuenow', '320');
+    const fits = await win.evaluate(() => {
+      const status = document.querySelector('#ai-taskbar-status');
+      const original = { hidden: status.hidden, text: status.textContent };
+      status.hidden = false;
+      status.textContent = 'Working with several tools in a long-running request';
+      try {
+        const ids = ['ai-new', 'ai-history', 'ai-agent-toggle', 'ai-vision-toggle', 'ai-more', 'ai-sidebar-close'];
+        const buttons = ids.map(id => document.getElementById(id).getBoundingClientRect());
+        const header = document.querySelector('.ai-taskbar').getBoundingClientRect();
+        return buttons.every((rect, index) => rect.width >= 24 && rect.height >= 24 &&
+          rect.left >= header.left && rect.right <= header.right &&
+          (!index || buttons[index - 1].right <= rect.left));
+      } finally {
+        status.hidden = original.hidden;
+        status.textContent = original.text;
+      }
+    });
+    expect(fits).toBe(true);
+    await win.locator('#ai-input').fill('Unsent local draft');
+    await win.locator('#ai-more').click();
+    await expect(win.locator('#ai-more-menu')).toBeVisible();
+    await closeSidebar.press('Enter');
+    await expect(win.locator('#ai-sidebar')).toBeHidden();
+    await expect(win.locator('#ai-btn')).toBeFocused();
+    await expect.poll(sidebarIsOpen).toBe(false);
+    await win.locator('#ai-btn').press('Enter');
+    await expect(win.locator('#ai-input')).toBeFocused();
+    await expect(win.locator('#ai-input')).toHaveValue('Unsent local draft');
+    await expect(win.locator('#ai-more-menu')).toBeHidden();
+    await closeSidebar.click();
+    await expect(win.locator('#ai-sidebar')).toBeHidden();
+    await expect.poll(sidebarIsOpen).toBe(false);
+    // Restore the standard size before checking the rest of the existing UI.
+    await win.evaluate(() => window.dexerion.invoke('dex:ai-ui-set', { width: 480 }));
+    await win.locator('#ai-btn').click();
+    await expect(win.locator('#ai-resize')).toHaveAttribute('aria-valuenow', '480');
+    await win.locator('#ai-input').fill('');
+
     // 2. Typed intents run locally: panels open, no model call is made.
     //    The sidebar deliberately fires a one-token background connection
     //    warm-up when it sees a key (max_tokens=1, content "hi"). That is not

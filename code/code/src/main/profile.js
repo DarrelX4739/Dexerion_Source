@@ -2,11 +2,11 @@
 // Persists: settings, bookmarks, history, downloads, tabs/session, extensions.
 const { app } = require('electron');
 const fs = require('fs');
+const { randomUUID } = require('node:crypto');
 const path = require('path');
 const adaptivePower = require('./adaptive-power');
 const { DEFAULT_THEME, DEFAULT_ACCENT, appearancePatch } = require('./appearance');
 const { normalizeSize } = require('./text-size');
-const { NOTES_FILE, NOTE_LIMIT, validSavedNote } = require('./quick-notes');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -22,22 +22,34 @@ function isMissingFile(file) {
   catch (e) { return e.code === 'ENOENT'; }
 }
 
+function validChatList(rows) {
+  return Array.isArray(rows) && rows.every(row => row && typeof row.id === 'string' && row.id.trim());
+}
+
 // Atomic write: a crash or power loss mid-write must never truncate a store —
 // a torn file loads as DEFAULTS, which reads as "Dexerion reset my data". The
 // temp file is written and flushed first, then renamed over the real one, so
 // the loader only ever sees a complete document (the new one or the previous).
 // Every profile write (shared files and per-account files) goes through here.
-function writeJsonAtomic(file, value) {
-  const tmp = file + '.tmp';
+function writeJsonAtomic(file, value, { requireFlush = false } = {}) {
+  const tmp = file + (requireFlush ? '.explicit-' + randomUUID() : '') + '.tmp';
   const text = JSON.stringify(value, null, 2);
-  const fd = fs.openSync(tmp, 'w');
+  let ownsTemp = false;
   try {
-    fs.writeFileSync(fd, text);
-    try { fs.fsyncSync(fd); } catch { /* durable flush is best effort */ }
-  } finally {
-    fs.closeSync(fd);
+    const fd = requireFlush ? fs.openSync(tmp, 'wx', 0o600) : fs.openSync(tmp, 'w');
+    ownsTemp = requireFlush;
+    try {
+      fs.writeFileSync(fd, text);
+      if (requireFlush) fs.fsyncSync(fd);
+      else { try { fs.fsyncSync(fd); } catch { /* autosave flush is best effort */ } }
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);   // Node's rename replaces an existing file on Windows too
+  } catch (error) {
+    if (ownsTemp) { try { fs.unlinkSync(tmp); } catch {} }
+    throw error;
   }
-  fs.renameSync(tmp, file);   // Node's rename replaces an existing file on Windows too
 }
 
 const DEFAULT_SETTINGS = {
@@ -212,6 +224,7 @@ class ProfileStore {
       try {
         data[key] = readJson(file);
         if ((key === 'closedTabs' && !Array.isArray(data[key])) ||
+            (key === 'chats' && !validChatList(data[key])) ||
             (key === 'readingList' && (!Array.isArray(data[key]) || data[key].some(row => {
               if (!row || typeof row.id !== 'string' || !row.id || typeof row.url !== 'string') return true;
               try { return !['http:', 'https:'].includes(new URL(row.url).protocol); } catch { return true; }
@@ -283,6 +296,28 @@ class ProfileStore {
     } catch { return false; }
   }
 
+  // Same scope as Settings > Clear history, but acknowledge a Dexi request
+  // only after writing those two files. Do not flush unrelated account data.
+  // A later batched save must not resurrect an individually completed write.
+  clearAccountHistory(id, data) {
+    const unreadable = this._unreadableAccountFiles.get(id);
+    if (unreadable?.has('history') || unreadable?.has('topSites') ||
+        !Array.isArray(data?.history) || !data.topSites || typeof data.topSites !== 'object' || Array.isArray(data.topSites)) return {ok:false};
+    const d = this.accountDir(id);
+    let clearedVisits = false;
+    try {
+      fs.mkdirSync(d, {recursive:true});
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.history), []);
+      data.history = [];
+      clearedVisits = true;
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.topSites), {});
+      data.topSites = {};
+      return {ok:true};
+    } catch {
+      return {ok:false, partial:clearedVisits};
+    }
+  }
+
   saveAccountBookmarks(id, bookmarks) {
     if (this._unreadableAccountFiles.get(id)?.has('bookmarks')) return false;
     try {
@@ -345,32 +380,6 @@ class ProfileStore {
     } catch { return false; }
   }
 
-  loadAccountQuickNote(id) {
-    const file = path.join(this.accountDir(id), NOTES_FILE);
-    if (isMissingFile(file)) return null;
-    const stat = fs.lstatSync(file);
-    // A broken or denied store must not be mistaken for an empty note.
-    // JSON escaping can represent a UTF-16 code unit as six ASCII bytes.
-    if (!stat.isFile() || stat.size > NOTE_LIMIT * 6 + 1024) throw new Error('Could not read stored Quick Notes.');
-    const note = readJson(file);
-    if (!validSavedNote(note)) throw new Error('Could not read stored Quick Notes.');
-    return note;
-  }
-
-  saveAccountQuickNote(id, note) {
-    if (!validSavedNote(note)) return false;
-    const dir = this.accountDir(id);
-    const file = path.join(dir, NOTES_FILE);
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-      writeJsonAtomic(file, note);
-      return true;
-    } catch {
-      try { fs.rmSync(file + '.tmp', { force: true }); } catch {}
-      return false;
-    }
-  }
-
   loadAccountDownloadRule(id) {
     try {
       const file = path.join(this.accountDir(id), 'download-rule.json');
@@ -413,18 +422,55 @@ class ProfileStore {
     }
   }
 
-  // Explicit project saves acknowledge only after the chat document was
-  // atomically replaced. Keep unrelated account files out of the operation.
+  // Quick notes has a separate per-account, atomic store. A corrupt file
+  // never looks like an empty note and is never overwritten implicitly.
+  quickNotesRecord(id) {
+    const file=path.join(this.accountDir(id),'quick-notes.json');
+    if (isMissingFile(file)) return {text:'',legacyImported:false};
+    const note=readJson(file);
+    if (typeof note?.text!=='string' || note.text.length>20000 || typeof note.legacyImported!=='boolean')
+      throw new Error('Could not read Quick notes.');
+    return note;
+  }
+
+  readQuickNotes(id) { return this.quickNotesRecord(id).text; }
+
+  writeQuickNotes(id,text,{legacyImported=this.quickNotesRecord(id).legacyImported}={}) {
+    if (typeof text!=='string' || text.length>20000) throw new Error('Quick notes is limited to 20,000 characters.');
+    const dir=this.accountDir(id);
+    fs.mkdirSync(dir,{recursive:true});
+    writeJsonAtomic(path.join(dir,'quick-notes.json'),{text,legacyImported},{requireFlush:true});
+  }
+
+  importQuickNotes(id,legacy) {
+    const previous=this.quickNotesRecord(id);
+    if (previous.legacyImported) return true;
+    const combined=!previous.text || previous.text===legacy ? legacy : legacy+'\n'+previous.text;
+    this.writeQuickNotes(id,combined,{legacyImported:true});
+    return true;
+  }
+
+  // Explicit Code Save/Restore acknowledges only this account's committed
+  // chat file. Independently recheck it: accountCache can predate a broken
+  // or partially restored disk file.
   saveAccountChats(id, chats) {
-    if (this._unreadableAccountFiles.get(id)?.has('chats') || !Array.isArray(chats)) return false;
+    if (this.accountRegistryNeedsRecovery || this._unreadableAccountFiles.get(id)?.has('chats') || !validChatList(chats)) return false;
+    const dir = this.accountDir(id), file = path.join(dir, ACCOUNT_FILES.chats);
     try {
-      const dir = this.accountDir(id);
-      fs.mkdirSync(dir, { recursive: true });
-      writeJsonAtomic(path.join(dir, ACCOUNT_FILES.chats), chats);
-      return true;
-    } catch {
-      return false;
+      if (!fs.lstatSync(file).isFile() || !validChatList(readJson(file))) throw new Error('Invalid chat list');
+    } catch (error) {
+      if (error.code !== 'ENOENT' || !isMissingFile(file)) {
+        const unreadable = this._unreadableAccountFiles.get(id) || new Set();
+        unreadable.add('chats');
+        this._unreadableAccountFiles.set(id, unreadable);
+        return false;
+      }
     }
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(file, chats, { requireFlush: true });
+      return true;
+    } catch { return false; }
   }
 
   // Returns true when every account file was written, false when any write

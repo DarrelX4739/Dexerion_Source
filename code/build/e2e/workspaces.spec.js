@@ -1,7 +1,6 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
-const { openWorkspacePicker } = require('./workspace-picker');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -29,7 +28,7 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
   const row = id => run.win.locator('.tab[data-tab-id="' + id + '"]');
   const api = () => run.win.getByRole('dialog', { name: 'Workspaces' });
   async function open() {
-    await openWorkspacePicker(run.win);
+    await run.win.getByRole('button', { name: 'Workspaces', exact: true }).click();
     await expect(api()).toBeVisible();
   }
   async function select(name) {
@@ -64,7 +63,6 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
 
   try {
     run = await launchDexerion({ attempts: 1, profile });
-    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     await expect.poll(active).toBe('dexerion://newtab');
     const pinned = await tab('/pin');
     await invoke('dex:tab-pin', pinned, true);
@@ -74,6 +72,7 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
     await api().getByRole('textbox', { name: 'New workspace' }).fill('Projects');
     await api().getByRole('button', { name: 'Create', exact: true }).click();
     await expect(api()).toBeHidden();
+    await expect.poll(active).toBe(base+'/pin');
     await expect(row(pinned)).toHaveClass(/\bpinned\b/);
     await expect(row(main)).toHaveCount(0);
     await expect(row(moved)).toHaveCount(0);
@@ -112,7 +111,6 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
 
     hits.length = 0;
     run = await launchDexerion({ attempts: 1, profile });
-    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     await expect.poll(active).toBe(base + '/main');
     await expect.poll(() => hits.slice()).toEqual(['/main']);
     await expect.poll(() => run.app.evaluate(({ BrowserWindow, webContents }, url) => {
@@ -130,13 +128,15 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
     expect((await state()).tabs.map(t => [t.url, t.pinned])).toEqual([
       [base + '/pin', true], [base + '/work', false], [base + '/move', false],
     ]);
-    await expect(run.win.getByRole('button', { name: 'Pinned fixture (pinned)' })).toBeVisible();
+    const pinButton=run.win.getByRole('button',{name:'Pinned fixture (pinned)'});
+    await expect(pinButton).toHaveCount(0);
 
     // Closing the last ordinary tab stays in Projects, first on the shared
     // pin, then on a local blank tab once there are no visible tabs left.
     const project = await state();
     for (const other of project.tabs.filter(t => !t.pinned)) await invoke('dex:close-tab', other.id);
     await expect.poll(active).toBe(base + '/pin');
+    await expect(pinButton).toBeVisible();
     const pin = (await state()).active;
     await invoke('dex:tab-pin', pin, false);
     await invoke('dex:close-tab', pin);
@@ -147,7 +147,7 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
     await expect(row(blank)).toHaveCount(0);
     await expect.poll(active).toBe('dexerion://newtab');
     expect((await state()).activeWorkspace).toBe(project.activeWorkspace);
-    expect(project.workspaces.find(w => w.id === project.activeWorkspace)?.name).toBe('Projects');
+    await expect(run.win.locator('#workspace-btn')).toHaveAttribute('title', 'Workspaces: Projects');
   } finally {
     try { if (run) await run.app.close(); }
     finally {
@@ -193,29 +193,28 @@ test('workspaces can be renamed or safely removed without closing or waking thei
   const currentPageId = () => run.app.evaluate(({ webContents }, url) =>
     webContents.getAllWebContents().find(wc => wc.getURL() === url)?.id, base + '/current');
   const dialog = () => run.win.getByRole('dialog', { name: 'Workspaces' });
+  const picker = () => run.win.getByRole('button', { name: 'Workspaces', exact: true });
   const manage = name => dialog().getByRole('button', { name: 'Manage workspace: ' + name, exact: true });
   const removePrompt = () => dialog().getByRole('region', { name: 'Confirm workspace removal' });
   const editRemove = () => dialog().getByRole('button', { name: 'Remove workspace…', exact: true });
   async function open() {
-    await openWorkspacePicker(run.win);
+    await picker().click();
     await expect(dialog()).toBeVisible();
   }
   async function dismiss() {
     await dialog().getByRole('button', { name: 'Close workspaces' }).click();
     await expect(dialog()).toBeHidden();
-    await expect(run.win.locator('#omnibox')).toBeFocused();
+    await expect(picker()).toBeFocused();
   }
   async function switchTo(name) {
     await open();
     await dialog().getByRole('button', { name, exact: true }).click();
     await expect(dialog()).toBeHidden();
-    const s=await state();
-    expect(s.workspaces.find(w => w.id === s.activeWorkspace)?.name).toBe(name);
+    await expect(picker()).toHaveAttribute('title', 'Workspaces: ' + name);
   }
   async function launch() {
     hits.length = 0;
     run = await launchDexerion({ attempts: 1, profile });
-    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     await expect.poll(active).toBe(base + '/current');
     await expect.poll(() => hits.slice()).toEqual(['/current']);
     // The request arrives before Chromium has committed its main-frame URL.

@@ -3,6 +3,7 @@ const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
 const { sidebarSettings } = require('./sidebar-settings');
 const fs = require('node:fs');
+const inlineButton = (win,id) => win.locator('#sidebar-tool-icons [data-tool-id="' + id + '"]');
 
 test('Tasks and Focus timer are in the sidebar by default and tools persist', async () => {
   const run = await launchDexerion({ attempts: 1 });
@@ -19,10 +20,11 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await settings.set('Calculator placement', 'popup');
     await settings.set('Sidebar mode', 'expanded');
     await settings.close();
+    await expect(win.locator('#sidebar-tool-inline')).toBeHidden();
+    await inlineButton(win,'timer').press('Enter');
     await expect(win.locator('#rail-timer')).toBeVisible();
-    await expect(win.locator('#rail-tasks')).toBeVisible();
+    await expect(win.locator('#rail-tasks')).toBeHidden();
     await expect(win.locator('#rt-time')).toHaveText(/\d{2}:\d{2}/);
-    await expect(win.getByRole('button', {name:'Add task'}).first()).toBeVisible();
     await win.getByLabel('Timer settings').click();
     await win.locator('#rt-sound').selectOption('off');
     await win.getByLabel('Timer settings').click();
@@ -30,6 +32,7 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await expect(win.locator('#rt-phase')).toHaveText('Work');
     await win.locator('#rt-reset').click();
     await expect(win.locator('#rt-phase')).toHaveText('Ready');
+    await inlineButton(win,'tasks').press('Enter');
     await win.locator('#tk-add-toggle').click();
     await win.locator('#tk-title').fill('Sidebar fixture task');
     await win.locator('#tk-date').fill('2035-01-17');
@@ -42,6 +45,7 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await expect(win.locator('.tab[data-tab-id="' + bg + '"]')).toHaveCount(1);
     await expect(complete).toBeFocused();
     await win.evaluate(id => window.dexerion.invoke('dex:close-tab', id), bg);
+    await inlineButton(win,'notes').press('Enter');
     await win.getByLabel('Local notes').fill('A persistent local note');
     await win.getByRole('button', { name: 'Save note' }).click();
     await expect(win.getByLabel('Notes status')).toHaveText('Note saved.');
@@ -70,6 +74,7 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await win.reload({ waitUntil: 'load' });
     try {
       await expect(win.locator('#tabstrip')).toHaveClass(/rail-open/);
+      await inlineButton(win,'notes').press('Enter');
       await expect(win.getByLabel('Local notes')).toHaveValue('A persistent local note');
     } catch (error) {
       const restored = await win.evaluate(() => ({
@@ -159,7 +164,7 @@ test('the local tool catalog opens from compact mode', async () => {
   }
 });
 
-test('tab transport pauses real audio and hands off without reacting to muted previews', async ({}, testInfo) => {
+test('Now Playing uses native audio for the current window only while its tool is visible', async () => {
   const http = require('node:http');
   const rate = 16000;
   const tone = Buffer.alloc(44 + rate * 2);
@@ -169,89 +174,79 @@ test('tab transport pauses real audio and hands off without reacting to muted pr
   tone.writeUInt16LE(2, 32); tone.writeUInt16LE(16, 34); tone.write('data', 36);
   tone.writeUInt32LE(tone.length - 44, 40);
   for (let i = 0; i < rate; i++) tone.writeInt16LE(Math.round(Math.sin(i * Math.PI * 880 / rate) * 7000), 44 + i * 2);
-  const player = (req,res) => {
-    if (req.url === '/tone.wav') { res.writeHead(200, {'Content-Type':'audio/wav'}); res.end(tone); return; }
-    res.writeHead(200, {'Content-Type':'text/html'});
-    res.end('<!doctype html><title>Media</title><audio preload="auto" loop ' +
-      (req.url === '/muted' ? 'muted ' : '') + 'src="/tone.wav"></audio>');
-  };
-  const inner = http.createServer(player);
-  await new Promise(resolve => inner.listen(0,'127.0.0.1',resolve));
-  const innerUrl = 'http://127.0.0.1:' + inner.address().port + '/embedded';
-  const outer = http.createServer((req,res)=>{
-    if (req.url === '/embedded-tab') {
-      res.writeHead(200,{'Content-Type':'text/html'});
-      res.end('<!doctype html><title>Embedded audio</title><iframe src="' + innerUrl + '"></iframe>');
-      return;
-    }
-    player(req,res);
+  const fixture = http.createServer((req, res) => {
+    if (req.url === '/tone.wav') { res.writeHead(200, { 'Content-Type': 'audio/wav' }); res.end(tone); return; }
+    const quiet = req.url === '/quiet';
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<!doctype html><title>' + (quiet ? 'Muted fixture' : 'Audio fixture') +
+      '</title><audio preload="auto" loop ' + (quiet ? 'muted ' : '') + 'src="/tone.wav"></audio>');
   });
-  await new Promise(resolve => outer.listen(0,'127.0.0.1',resolve));
-  const base = 'http://127.0.0.1:' + outer.address().port;
+  await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + fixture.address().port;
   let run;
   try {
-    run = await launchDexerion({ attempts:1 });
-    const {app,win} = run;
-    await win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
-    const invoke = (name,...args) => win.evaluate(([name,args])=>window.dexerion.invoke(name,...args),[name,args]);
-    const media = (route, command) => app.evaluate(({webContents},[url,innerUrl,command])=>{
-      const wc=webContents.getAllWebContents().find(item=>item.getURL()===url);
-      const frame=innerUrl ? wc?.mainFrame.frames.find(frame=>frame.url===innerUrl) : wc?.mainFrame;
-      if (!frame) return null;
-      const source=command==='play' ? 'document.querySelector("audio")?.play().then(()=>true)' :
-        '(()=>{const a=document.querySelector("audio");return a&&{paused:a.paused,muted:a.muted,time:a.currentTime};})()';
-      return frame.executeJavaScript(source, command==='play').catch(()=>null);
-    },[base+route,route==='/embedded-tab' ? innerUrl : '',command]);
-    const tab = id => win.locator('.tab[data-tab-id="' + id + '"]');
-    const button = id => tab(id).locator('.tab-media-btn');
-    const a = await invoke('dex:new-tab',base+'/first',false);
-    await expect.poll(()=>media('/first')).toMatchObject({paused:true,muted:false});
-    expect(await media('/first','play')).toBe(true);
-    await expect(button(a)).toHaveAccessibleName('Pause audio in Media');
-    await button(a).press('Enter');
-    await expect.poll(()=>media('/first')).toMatchObject({paused:true,muted:false});
-    await expect(button(a)).toHaveAccessibleName('Resume audio in Media');
-    const still = await media('/first');
-    expect((await media('/first')).time).toBe(still.time);
-    await button(a).click();
-    await expect.poll(()=>media('/first')).toMatchObject({paused:false,muted:false});
-    const silent = await invoke('dex:new-tab',base+'/muted',false);
-    await expect.poll(()=>media('/muted')).toMatchObject({paused:true,muted:true});
-    expect(await media('/muted','play')).toBe(true);
-    await expect.poll(()=>media('/muted')).toMatchObject({paused:false,muted:true});
-    await expect(button(silent)).toHaveCount(0);
-    await expect.poll(()=>media('/first')).toMatchObject({paused:false,muted:false});
+    run = await launchDexerion({ attempts: 1 });
+    const { app, win } = run;
+    const settings = sidebarSettings(run);
+    const invoke = (ch, ...args) => win.evaluate(([name, values]) => window.dexerion.invoke(name, ...values), [ch, args]);
+    const nativeAudio = (path, command) => app.evaluate(({ webContents }, [url, command]) => {
+      const wc = webContents.getAllWebContents().find(item => item.getURL() === url);
+      if (!wc) return null;
+      if (command === 'play') return wc.executeJavaScript('document.querySelector("audio").play().then(() => true)', true);
+      if (command === 'pause') return wc.executeJavaScript('document.querySelector("audio").pause()');
+      return { audible: wc.isCurrentlyAudible(), muted: wc.isAudioMuted(), listeners: wc.listenerCount('audio-state-changed') };
+    }, [origin + path, command]);
+    await settings.open();
+    expect(await settings.get('Now Playing placement')).toBe('off');
+    await settings.set('Sidebar mode', 'expanded');
+    await settings.set('Now Playing placement', 'popup');
+    await settings.close();
+    const icon = win.getByRole('button', { name: 'Open Now Playing', exact: true });
+    const dialog = win.getByRole('dialog', { name: 'Now Playing' });
+    await expect(icon).toBeVisible();
 
-    const b = await invoke('dex:new-tab',base+'/second',false);
-    await expect.poll(()=>media('/second')).toMatchObject({paused:true,muted:false});
-    expect(await media('/second','play')).toBe(true);
-    await expect(button(b)).toHaveAccessibleName('Pause audio in Media');
-    await expect.poll(()=>media('/first')).toMatchObject({paused:true,muted:false});
-    expect((await invoke('dex:get-state')).active).toBe(b);
-    await tab(b).screenshot({path:testInfo.outputPath('appearance-tab-playback.png'),animations:'disabled'});
-    await button(b).press('Enter');
-    await expect.poll(()=>media('/second')).toMatchObject({paused:true,muted:false});
-    expect((await media('/first')).paused).toBe(true);
-    expect((await invoke('dex:get-state')).active).toBe(b);
+    const audio = await invoke('dex:new-tab', origin + '/play', false);
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 0 });
+    expect(await nativeAudio('/play', 'play')).toBe(true);
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ audible: true, listeners: 0 });
+    await invoke('dex:new-tab', origin + '/quiet', false);
+    await expect.poll(() => nativeAudio('/quiet')).not.toBeNull();
+    expect(await nativeAudio('/quiet', 'play')).toBe(true);
+    await invoke('dex:new-tab', 'about:blank', false);
 
-    // Chromium also signals embedded audio. It must still pause the previous
-    // supported top-level player, without requiring Node in untrusted frames.
-    await button(b).click();
-    await expect.poll(()=>media('/second')).toMatchObject({paused:false,muted:false});
-    const embedded = await invoke('dex:new-tab',base+'/embedded-tab',false);
-    await expect.poll(()=>media('/embedded-tab')).toMatchObject({paused:true,muted:false});
-    expect(await media('/embedded-tab','play')).toBe(true);
-    await expect(button(embedded)).toHaveAccessibleName('Pause audio in Embedded audio');
-    await expect.poll(()=>media('/second')).toMatchObject({paused:true,muted:false});
-    expect((await media('/first')).paused).toBe(true);
-    await expect(win.getByRole('button',{name:'Open Now Playing'})).toHaveCount(0);
+    await icon.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Audio fixture');
+    await expect(dialog).not.toContainText('Muted fixture');
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 1 });
+    await dialog.getByRole('button', { name: 'Mute Audio fixture' }).click();
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ muted: true });
+    await expect(dialog).toContainText('Muted');
+    await dialog.getByRole('button', { name: 'Unmute Audio fixture' }).click();
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ audible: true, muted: false });
+    await dialog.getByRole('button', { name: 'Switch to Audio fixture' }).click();
+    await expect.poll(async () => (await invoke('dex:get-state')).active).toBe(audio);
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 0 });
+
+    await settings.open();
+    await settings.set('Now Playing placement', 'inline');
+    await settings.close();
+    await inlineButton(win,'nowPlaying').press('Enter');
+    const panel = win.locator('#sidebar-tool-inline').getByRole('region', { name: 'Now Playing' });
+    await expect(panel).toContainText('Audio fixture');
+    await nativeAudio('/play', 'pause');
+    await expect(panel.getByRole('status')).toHaveText('No tabs are playing audio in this window.');
+    await settings.open();
+    await settings.set('Now Playing placement', 'off');
+    await settings.close();
+    await expect(panel).toBeHidden();
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 0 });
   } finally {
-    try { if(run) await run.app.close(); }
+    try { if (run) await run.app.close(); }
     finally {
-      if(run) fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
-      for(const server of [inner,outer]) {
-        server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
-      }
+      if (run) fs.rmSync(run.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await new Promise(resolve => fixture.close(resolve));
     }
   }
 });
@@ -300,7 +295,9 @@ test('compact and expanded sidebar share the real S1-mock timer and Tasks state'
     await settings.open();
     await settings.set('Sidebar mode','expanded');
     await settings.close();
+    await inlineButton(win,'timer').press('Enter');
     await expect(win.locator('#sidebar-tool-inline #rt-phase')).toHaveText('Work · paused');
+    await inlineButton(win,'tasks').press('Enter');
     await expect(win.locator('#sidebar-tool-inline #tk-title')).toHaveValue('Draft across sidebar modes');
     await win.locator('#tk-date').fill('2030-01-27');
     await win.locator('#tk-add').click();
@@ -309,15 +306,58 @@ test('compact and expanded sidebar share the real S1-mock timer and Tasks state'
 
     await run.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()
       .find(w => w.webContents.getURL().includes('shell.html')).setSize(700,430));
-    await expect.poll(() => win.locator('#sidebar-tool-inline').evaluate(inline => {
-      inline.scrollTop=0;
-      return ['#rt-toggle','#tk-add-toggle'].every(sel => {
-        const action = inline.querySelector(sel), r = action.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && action.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
-      });
-    })).toBe(true);
+    for (const [id,action] of [['timer','#rt-toggle'],['tasks','#tk-add-toggle']]) {
+      await inlineButton(win,id).press('Enter');
+      await expect.poll(() => win.locator(action).evaluate(button => {
+        button.scrollIntoView({ block:'nearest' });
+        const r = button.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      })).toBe(true);
+    }
   } finally {
     try { await run.app.close(); }
     finally { fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }
+  }
+});
+
+test('expanded Inline launchers reveal one real panel and collapse after leaving it', async ({}, testInfo) => {
+  const run = await launchDexerion({ attempts:1 });
+  const {win} = run;
+  try {
+    await expect.poll(() => win.evaluate(() => !!window.DexSidebarToolSettings)).toBe(true);
+    await win.evaluate(() => {
+      window.DexSidebarRailSettings.apply({railMode:'expanded'});
+      window.DexSidebarToolSettings.apply(Object.fromEntries(window.DexSidebarTools.catalog.map(({id}) => [id,'inline'])));
+    });
+    const rail = win.locator('#tabstrip'), area = rail.locator('#sidebar-tool-inline');
+    const notes = inlineButton(win,'notes'), calc = inlineButton(win,'calculator');
+    await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(10);
+    await expect(notes).toHaveCSS('border-top-left-radius','50%');
+    await expect(inlineButton(win,'tasks')).toHaveCSS('width','32px');
+    await expect(area).toBeHidden();
+    await rail.screenshot({path:testInfo.outputPath('sidebar-inline-icons.png'),animations:'disabled'});
+    await notes.hover();
+    const panel = area.getByRole('region',{name:'Quick notes'});
+    await expect(panel).toBeVisible();
+    await panel.getByLabel('Local notes').hover();
+    await win.waitForTimeout(1100);
+    await expect(panel).toBeVisible();
+    await rail.screenshot({path:testInfo.outputPath('sidebar-inline-hover.png'),animations:'disabled'});
+    await win.locator('#omnibox').hover();
+    await win.waitForTimeout(350);
+    await expect(panel).toBeVisible();
+    await expect(panel).toBeHidden({timeout:2200});
+    await calc.press('Enter');
+    const calculator = area.getByRole('region',{name:'Calculator'});
+    await expect(calculator).toBeFocused();
+    await calculator.getByLabel('First number').fill('7');
+    await calculator.getByLabel('Second number').fill('4');
+    await expect(calculator.getByLabel('Calculator result')).toHaveText('11');
+    await win.keyboard.press('Escape');
+    await expect(area).toBeHidden();
+    await expect(calc).toBeFocused();
+  } finally {
+    await run.app.close();
+    fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
   }
 });

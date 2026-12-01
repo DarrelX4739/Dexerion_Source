@@ -44,7 +44,7 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     for (const title of titles) await expect(selectButton(title)).toHaveAccessibleDescription('Selected for tab actions.');
   }
   async function workspace(name) {
-    await require('./workspace-picker').openWorkspacePicker(run.win);
+    await selectButton('Workspaces').click();
     await run.win.getByRole('dialog', { name: 'Workspaces' }).getByRole('button', { name, exact: true }).click();
     await expect(run.win.getByRole('dialog', { name: 'Workspaces' })).toBeHidden();
   }
@@ -57,13 +57,14 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     run = await launchDexerion({ attempts: 1, profile });
     await expect.poll(active).toBe(base + '/a');
     await expect.poll(nativePages).toEqual([base + '/a']);
-    await run.win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
+    await run.win.locator('#rail-pin').click();
     const group = run.win.getByRole('button', { name: /Grouped/ }).filter({ has: run.win.locator('.gnm') });
     await group.click();
     await expect(selectButton('Hidden group one')).toHaveCount(0);
 
-    // The pinned prefix is visible, but neither Ctrl nor range can select it.
-    await selectButton('Pinned (pinned)').click({ modifiers: ['Control'] });
+    // An inactive pin still belongs to the window but has no selectable rail row.
+    await expect(selectButton('Pinned (pinned)')).toHaveCount(0);
+    expect((await state()).tabs.find(t=>t.url===base+'/pin')?.pinned).toBe(true);
     await assertChosen([]);
     await selectButton('Alpha').click({ modifiers: ['Control'] });
     await selectButton('Beta').press('Control+Space');
@@ -79,7 +80,7 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     await selectButton('Keep').click({ modifiers: ['Shift'] });
     await assertChosen(['Alpha', 'Beta', 'Keep']);
     // Tab can reach the inline actions from a regular keyboard traversal.
-    await run.win.locator('#tabstrip').focus();
+    await selectButton('Workspaces').focus();
     await run.win.keyboard.press('Tab');
     await expect(actions().getByRole('button', { name: 'Bookmark selected tabs' })).toBeFocused();
     await run.win.keyboard.press('Space');
@@ -130,6 +131,14 @@ test('visible tab selection safely bookmarks and moves only the chosen tabs with
     await expect(actions()).toBeHidden();
     expect(hits).toEqual(['/keep']);
     expect((await state()).bookmarks.roots.other.map(b => b.url)).toEqual(['/a', '/b', '/keep'].map(route => base + route));
+
+    // When the pin is explicitly shown, its modifier-click is still not a
+    // bulk selection. Do this after the lazy-restore assertions above.
+    const pinned=(await state()).tabs.find(t=>t.url===base+'/pin');
+    await invoke('dex:activate-tab',pinned.id);
+    await selectButton('Pinned (pinned)').click({modifiers:['Control']});
+    await assertChosen([]);
+    await expect(actions()).toBeHidden();
   } finally {
     try { if (run) await run.app.close(); }
     finally {

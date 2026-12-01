@@ -122,6 +122,9 @@ test('disabling the recurring welcome page from Settings survives a packaged res
   const profile = profileDir();
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
     restoreSession: false, welcomeDaily: true, autoUpdate: false,
+    // This check covers Welcome, not the separately tested native release
+    // dialog. Model a disposable user who has already seen this version.
+    whatsNewSeenVersion: '999.0.0',
   }));
   let run;
   try {

@@ -44,55 +44,55 @@ const REPORT_REPLY = '```dex-artifact\n' + JSON.stringify({
   ],
 }) + '\n```';
 
-// Electron main-process helpers ------------------------------------------------
-async function overlayUrls(app) {
-  return app.evaluate(async ({ webContents }) => webContents.getAllWebContents()
-    .map((wc) => wc.getURL() || '')
-    .filter((url) => /dexerion:\/\/(?:artifact|report)\?.*overlay=1/.test(url)));
+// Electron's child views are not windows. Read the frame's actual document
+// in the Electron process instead of waiting for a separate Playwright page to
+// attach (a second CDP target can remain pending on Linux after fullscreen).
+function bounded(name, operation, ms = 10000) {
+  let timer;
+  const work = Promise.resolve().then(operation);
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(name + ' did not respond within ' + ms + 'ms')), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+const inMain = (app, name, fn, arg) => bounded(name, () => app.evaluate(fn, arg), 7000);
+
+function overlayUrls(app) {
+  return inMain(app,'list native preview views',({ webContents }) => webContents.getAllWebContents()
+    .filter(wc => !wc.isDestroyed()).map(wc => wc.getURL() || '')
+    .filter(url => /^dexerion:\/\/(?:artifact|report)\/?\?.*overlay=1/.test(url)));
 }
 
-async function clickOverlayButton(app, product, id) {
-  return app.evaluate(async ({ webContents }, arg) => {
-    const pattern = arg.product === 'site'
-      ? /dexerion:\/\/artifact\?.*overlay=1/
-      : /dexerion:\/\/report\?.*overlay=1/;
-    const wc = webContents.getAllWebContents().find((w) => pattern.test(w.getURL() || ''));
-    if (!wc || wc.isDestroyed()) return null;
-    return wc.executeJavaScript('(function(){var b=document.getElementById('
-      + JSON.stringify(arg.id) + ');if(!b)return null;b.click();return (b.textContent||"");})()');
-  }, { product, id });
-}
-
-async function overlayDom(app, product, expression) {
-  return app.evaluate(async ({ webContents }, arg) => {
-    const pattern = arg.product === 'site'
-      ? /dexerion:\/\/artifact\?.*overlay=1/
-      : /dexerion:\/\/report\?.*overlay=1/;
-    const wc = webContents.getAllWebContents().find((w) => pattern.test(w.getURL() || ''));
-    if (!wc || wc.isDestroyed()) return null;
-    return wc.executeJavaScript(arg.expression);
-  }, { product, expression });
-}
-
-async function standaloneArtifactDom(app, expression) {
-  return app.evaluate(async ({ webContents }, expr) => {
-    const wc = webContents.getAllWebContents().find((w) => {
+function viewDom(app, product, expression, frame = false) {
+  return inMain(app, product + (frame ? ' served frame' : ' application DOM'), async ({ webContents }, arg) => {
+    const selector = {
+      site: /^dexerion:\/\/artifact\/?\?.*overlay=1/,
+      report: /^dexerion:\/\/report\/?\?.*overlay=1/,
+      standalone: /^dexerion:\/\/artifact\/?\?/,
+    }[arg.product];
+    const wc = webContents.getAllWebContents().find(w => {
+      if (w.isDestroyed()) return false;
       const url = w.getURL() || '';
-      return /dexerion:\/\/artifact\?/.test(url) && !/overlay=1/.test(url);
+      return selector.test(url) && (arg.product !== 'standalone' || !/overlay=1/.test(url));
     });
-    if (!wc || wc.isDestroyed()) return null;
-    try { return await wc.executeJavaScript(expr); } catch { return null; }
-  }, expression);
+    if (!wc) return null;
+    const target = arg.frame ? wc.mainFrame.frames.find(f => f.url.startsWith('dexsite://')) : wc;
+    if (!target) return null;
+    try { return await target.executeJavaScript(arg.expression); }
+    catch (error) {
+      // Retry only renderer navigation/disposal races. A bad selector or
+      // assertion must still say what failed instead of becoming a timeout.
+      if (/navigation|frame (was )?(removed|disposed)|destroyed|aborted/i.test(String(error?.message))) return null;
+      throw error;
+    }
+  }, { product, expression, frame });
 }
-
-async function standaloneArtifactPage(app) {
-  for (const page of await app.windows()) {
-    try {
-      const url = page.url();
-      if (/dexerion:\/\/artifact\?/.test(url) && !/overlay=1/.test(url)) return page;
-    } catch { /* a closing window is not the preview we want */ }
-  }
-  return null;
+function overlayDom(app, product, expression) { return viewDom(app, product, expression); }
+function standaloneArtifactDom(app, expression) { return viewDom(app, 'standalone', expression); }
+function clickOverlayButton(app, product, id) {
+  return overlayDom(app, product, '(function(){var b=document.getElementById('
+    + JSON.stringify(id) + ');if(!b || b.hidden || b.disabled)return null;'
+    + 'var label=b.textContent||"";b.click();return label;})()');
 }
 
 test('site and report preview chrome: widths, expand, reload, console, edit, fullscreen', async () => {
@@ -105,187 +105,240 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
     if (/site/i.test(ask)) return SITE_REPLY;
     return 'Done.';
   };
-  const { app, win } = await launchDexerion({ aiBase: mock.url });
-  const pageErrors = [];
-  win.on('pageerror', (err) => pageErrors.push(String((err && err.message) || err)));
+  let app, failed;
   try {
-    await win.evaluate(async () => {
-      await window.dexerion.invoke('dex:ai-key-set', 'nvapi-e2e-polish-preview');
-      await window.dexerion.invoke('dex:ai-open');
+    const launched = await test.step('Launch Dexerion against the local mock', () => launchDexerion({ aiBase: mock.url }));
+    app = launched.app;
+    const { win } = launched;
+    win.setDefaultTimeout(16000);
+    const phase = (name, run) => test.step(name, run, {timeout: 45000});
+    const pageErrors = [];
+    win.on('pageerror', (err) => pageErrors.push(String((err && err.message) || err)));
+    await phase('Open and wait for the interactive Dexi composer', async () => {
+      await bounded('connect mock key and open Dexi', () => win.evaluate(async () => {
+        await window.dexerion.invoke('dex:ai-key-set', 'nvapi-e2e-polish-preview');
+        await window.dexerion.invoke('dex:ai-open');
+      }));
+      await expect(win.locator('#ai-sidebar')).toBeVisible();
+      await expect(win.locator('#ai-setup')).toBeHidden();
+      await expect(win.locator('#ai-input')).toBeVisible();
+      await expect(win.locator('#ai-input')).toBeEditable();
     });
-    await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 15000 });
-    await win.fill('#ai-input', 'build a site for the preview check');
-    await win.press('#ai-input', 'Enter');
     const card = win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
-    await expect(card).toBeVisible({ timeout: 30000 });
-    const frame = card.locator('iframe.dxa-frame').first();
-    await expect(frame).toHaveCount(1);
+    const frames = card.locator('iframe.dxa-frame');
+    const frame = frames.first();
     const bar = card.locator('.dxa-sitebar');
     const inner = win.frameLocator('#ai-messages .dxa-card[data-kind="site"] iframe.dxa-frame:not([style*="visibility: hidden"])');
-    await expect(inner.locator('[data-testid="head"]')).toHaveText('Preview heading', { timeout: 15000 });
-
-    // 1. Device presets: three buttons, each updates the frame and ARIA state.
-    const widths = bar.locator('.dxa-width-btn');
-    await expect(widths).toHaveCount(3);
-    await expect(widths.nth(0)).toContainText('Phone');
-    await expect(widths.nth(1)).toContainText('Tablet');
-    await expect(widths.nth(2)).toContainText('Desktop');
-    await widths.nth(0).click();
-    await expect(frame).toHaveClass(/dxa-frame-phone/);
-    await expect(widths.nth(0)).toHaveAttribute('aria-pressed', 'true');
-    await widths.nth(1).click();
-    await expect(frame).toHaveClass(/dxa-frame-tablet/);
-    await expect(widths.nth(1)).toHaveAttribute('aria-pressed', 'true');
-    await widths.nth(2).click();
-    await expect(frame).not.toHaveClass(/dxa-frame-(phone|tablet)/);
-    await expect(widths.nth(2)).toHaveAttribute('aria-pressed', 'true');
-    // Leave a non-default width in the chat: the standalone preview below must
-    // ignore it and stay on the default full-pane frame.
-    await widths.nth(0).click();
-    await expect(frame).toHaveClass(/dxa-frame-phone/);
-
-    // 2. Expand / Exit preview.
-    const expand = bar.getByRole('button', { name: 'Expand', exact: true });
-    await expand.click();
-    await expect(card.locator('.dxa-site')).toHaveClass(/expanded/);
-    await expect(bar.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible();
-    const exit = bar.getByRole('button', { name: 'Exit preview', exact: true });
-    await expect(exit).toBeVisible();
-    await exit.click();
-    await expect(card.locator('.dxa-site')).not.toHaveClass(/expanded/);
-    await expect(exit).toBeHidden();
-
-    // 3. Reload: the virtual-host URL is rebuilt with a fresh cache-buster.
-    const before = await frame.getAttribute('src');
-    await bar.getByRole('button', { name: 'Reload', exact: true }).click();
-    await expect.poll(() => frame.getAttribute('src'), { timeout: 15000 }).not.toBe(before);
-    await expect(inner.locator('[data-testid="head"]')).toHaveText('Preview heading', { timeout: 15000 });
-
-    // 4. Console capture: the badge counts one message and the panel shows it.
-    const consoleBtn = bar.locator('.dxa-console-btn');
-    await expect(consoleBtn).toBeVisible({ timeout: 15000 });
-    await expect(consoleBtn.locator('.dxa-console-count')).toHaveText('1');
-    await consoleBtn.click();
-    await expect(card.locator('.dxa-console')).toContainText('polish-preview-probe');
-
-    // 5. Edit mode toggles its pressed state without changing the source.
-    const edit = bar.locator('.dxa-edit-btn');
-    await expect(edit).toBeVisible();
-    await expect(edit).toHaveAttribute('aria-label', 'Edit text in the preview');
-    await edit.click();
-    await expect(edit).toHaveAttribute('aria-pressed', 'true');
-    await edit.click();
-    await expect(edit).toHaveAttribute('aria-pressed', 'false');
-
-    // 6. The site Focus overlay's own Fullscreen control, then Exit.
-    await card.getByRole('button', { name: 'Preview', exact: true }).click();
-    await expect.poll(async () => (await overlayUrls(app)).some((u) => /artifact\?/.test(u)), { timeout: 20000 }).toBe(true);
-    await expect.poll(async () => overlayDom(app, 'site', '!!document.getElementById("btnFullscreen") && !document.getElementById("btnFullscreen").hidden'), { timeout: 15000 }).toBe(true);
-    expect(await clickOverlayButton(app, 'site', 'btnFullscreen')).toBe('Fullscreen');
-    await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'site' })), { timeout: 15000 }).toBe(true);
-    await expect.poll(async () => overlayDom(app, 'site', 'document.getElementById("btnFullscreen").textContent'), { timeout: 15000 }).toBe('Exit fullscreen');
-    expect(await clickOverlayButton(app, 'site', 'btnFullscreen')).toBe('Exit fullscreen');
-    await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'site' })), { timeout: 15000 }).toBe(false);
-    expect(await clickOverlayButton(app, 'site', 'btnCloseOverlay')).toBeTruthy();
-    await expect.poll(async () => (await overlayUrls(app)).some((u) => /artifact\?/.test(u)), { timeout: 10000 }).toBe(false);
-
-    // 6b. Standalone site tab: the page fills the viewport. The floating top
-    // chrome has no device-width controls — only Copy HTML and Fullscreen are
-    // added to the existing chrome — and the frame ignores the chat's phone
-    // choice, staying on the default full-pane preview.
-    await card.locator('.dxa-sitebar').getByRole('button', { name: 'Open in tab', exact: true }).click();
-    await expect.poll(async () => standaloneArtifactDom(app, '!!document.body'), { timeout: 20000 }).toBe(true);
-    await expect.poll(async () => standaloneArtifactDom(app, 'document.body.classList.contains("dxa-site-preview")'), { timeout: 15000 }).toBe(true);
-    await expect.poll(async () => standaloneArtifactDom(app, '!document.getElementById("siteWidths")'), { timeout: 15000 }).toBe(true);
-    await expect.poll(async () => standaloneArtifactDom(app, '!document.querySelector(".dxa-page-bar .dxa-width-btn")'), { timeout: 15000 }).toBe(true);
-    await expect.poll(async () => standaloneArtifactDom(app, '!document.querySelector(".dxa-frame").classList.contains("dxa-frame-phone") && !document.querySelector(".dxa-frame").classList.contains("dxa-frame-tablet")'), { timeout: 15000 }).toBe(true);
-    const topButtons = await standaloneArtifactDom(app, 'Array.from(document.querySelectorAll(".dxa-page-bar button")).filter(function(b){return !b.hidden && getComputedStyle(b).display!=="none";}).map(function(b){return b.id;})');
-    expect(topButtons).toContain('btnCopyHtml');
-    expect(topButtons).toContain('btnFullscreen');
-    expect(topButtons).not.toContain('btnPhone');
-    expect(topButtons).not.toContain('btnTablet');
-    expect(topButtons).not.toContain('btnDesktop');
-    // Diagnostics belong to the chat card; nothing error-shaped covers the site.
-    expect(await standaloneArtifactDom(app, 'getComputedStyle(document.querySelector(".dxa-issues") || document.body).display')).toBe('none');
-
-    // 6c. The preview itself wins over a "tiny box" site. The fixture above
-    // centres a 520px card with a 40px body margin; the renderer's injected
-    // viewport guard must still make the frame and the site's own root fill
-    // the standalone tab at desktop width.
-    const standalone = await standaloneArtifactPage(app);
-    expect(standalone).toBeTruthy();
-    const dims = await standalone.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
-    const frameBox = await standalone.locator('iframe.dxa-frame').boundingBox();
-    expect(frameBox).toBeTruthy();
-    expect(frameBox.width).toBeGreaterThan(dims.w - 4);
-    expect(frameBox.height).toBeGreaterThan(dims.h - 4);
-    const siteFrame = standalone.frameLocator('iframe.dxa-frame');
-    await expect.poll(async () => {
-      try { return await siteFrame.locator('#tiny').count(); } catch { return 0; }
-    }, { timeout: 15000 }).toBe(1);
-    const fill = await siteFrame.locator('html').evaluate(() => ({
-      vw: window.innerWidth,
-      vh: window.innerHeight,
-      bodyW: document.body.getBoundingClientRect().width,
-      bodyH: document.body.getBoundingClientRect().height,
-      rootW: document.getElementById('tiny').getBoundingClientRect().width,
-      margin: getComputedStyle(document.body).margin,
-      display: getComputedStyle(document.body).display,
-      guard: Boolean(document.querySelector('style[data-dex-viewport]')),
-    }));
-    expect(fill.guard).toBe(true);
-    expect(fill.margin).toBe('0px');
-    expect(fill.display).toBe('block');
-    expect(fill.bodyW).toBeGreaterThan(fill.vw - 20);
-    expect(fill.rootW).toBeGreaterThan(fill.vw - 20);
-    expect(fill.bodyH).toBeGreaterThanOrEqual(fill.vh - 2);
-
-    await standaloneArtifactDom(app, '(function(){window.__copyProbe="";Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:function(t){window.__copyProbe=t;return Promise.resolve();}}});document.getElementById("btnCopyHtml").click();return true;})()');
-    await expect.poll(async () => standaloneArtifactDom(app, 'String(window.__copyProbe||"")'), { timeout: 15000 }).toContain('<!doctype html');
-    await expect.poll(async () => standaloneArtifactDom(app, 'document.getElementById("btnCopyHtml").textContent'), { timeout: 15000 }).toBe('Copied');
-
-    await standaloneArtifactDom(app, '(function(){window.__fsCalls=0;document.documentElement.requestFullscreen=function(){window.__fsCalls++;return Promise.resolve();};document.exitFullscreen=function(){window.__fsCalls++;return Promise.resolve();};document.getElementById("btnFullscreen").click();return true;})()');
-    await expect.poll(async () => standaloneArtifactDom(app, 'window.__fsCalls'), { timeout: 15000 }).toBe(1);
-
-    // 7. Report preview parity: the report overlay carries its own Fullscreen,
-    //    Exit and open-in-tab chrome, and the SAME fullscreen state contract.
-    await win.fill('#ai-input', 'build a report for the preview check');
-    await win.press('#ai-input', 'Enter');
-    const reportCard = win.locator('#ai-messages .dxa-card[data-kind="report"]').first();
-    await expect(reportCard).toBeVisible({ timeout: 30000 });
-    const opened = await win.evaluate(async () => {
-      const list = await window.dexerion.invoke('dex:ai-chats-list');
-      for (const item of list) {
-        const chat = await window.dexerion.invoke('dex:ai-chat-open', item.id);
-        const index = (chat.messages || []).findIndex((m) => m && m.artifact && m.artifact.kind === 'report');
-        if (index >= 0) return window.dexerion.invoke('dex:report-overlay-open', { chatId: item.id, index });
-      }
-      return { ok: false };
+    await phase('Generate a real website artifact and wait for its served frame', async () => {
+      await win.fill('#ai-input', 'build a site for the preview check');
+      await win.press('#ai-input', 'Enter');
+      await expect(card).toBeVisible({ timeout: 30000 });
+      await expect(frames).toHaveCount(1);
+      await expect(inner.locator('[data-testid="head"]')).toHaveText('Preview heading', { timeout: 15000 });
     });
-    // dex:report-overlay-open resolves to a boolean (true once the preview
-    // view exists), not an { ok } envelope like the overlay fullscreen IPC.
-    expect(opened).toBe(true);
-    await expect.poll(async () => (await overlayUrls(app)).some((u) => /report\?/.test(u)), { timeout: 20000 }).toBe(true);
-    let chrome = null;
-    await expect.poll(async () => {
-      chrome = await overlayDom(app, 'report', '({ fs: !document.getElementById("btnFullscreen").hidden, exit: !document.getElementById("btnCloseOverlay").hidden, tab: !document.getElementById("btnOpenTab").hidden, title: (document.querySelector(".dxa-report-title")||{}).textContent||"" })');
-      return chrome && chrome.title;
-    }, { timeout: 15000 }).toContain('Preview Parity Report');
-    expect(chrome.fs).toBe(true);
-    expect(chrome.exit).toBe(true);
-    expect(chrome.tab).toBe(true);
 
-    expect(await clickOverlayButton(app, 'report', 'btnFullscreen')).toBe('Fullscreen');
-    await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'report' })), { timeout: 15000 }).toBe(true);
-    await expect.poll(async () => overlayDom(app, 'report', 'document.getElementById("btnFullscreen").textContent'), { timeout: 15000 }).toBe('Exit fullscreen');
-    expect(await clickOverlayButton(app, 'report', 'btnFullscreen')).toBe('Exit fullscreen');
-    await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'report' })), { timeout: 15000 }).toBe(false);
-    await win.evaluate(() => window.dexerion.invoke('dex:report-overlay-close'));
-    await expect.poll(async () => (await overlayUrls(app)).some((u) => /report\?/.test(u)), { timeout: 10000 }).toBe(false);
+    await phase('Apply phone, tablet and desktop presets', async () => {
+      // 1. Device presets: three buttons, each updates the frame and ARIA state.
+      const widths = bar.locator('.dxa-width-btn');
+      await expect(widths).toHaveCount(3);
+      await expect(widths.nth(0)).toContainText('Phone');
+      await expect(widths.nth(1)).toContainText('Tablet');
+      await expect(widths.nth(2)).toContainText('Desktop');
+      await widths.nth(0).click();
+      await expect(frame).toHaveClass(/dxa-frame-phone/);
+      await expect(widths.nth(0)).toHaveAttribute('aria-pressed', 'true');
+      await widths.nth(1).click();
+      await expect(frame).toHaveClass(/dxa-frame-tablet/);
+      await expect(widths.nth(1)).toHaveAttribute('aria-pressed', 'true');
+      await widths.nth(2).click();
+      await expect(frame).not.toHaveClass(/dxa-frame-(phone|tablet)/);
+      await expect(widths.nth(2)).toHaveAttribute('aria-pressed', 'true');
+      // Leave a non-default width in the chat: the standalone preview below must
+      // ignore it and stay on the default full-pane frame.
+      await widths.nth(0).click();
+      await expect(frame).toHaveClass(/dxa-frame-phone/);
+    });
+
+    await phase('Expand the inline preview and restore it', async () => {
+      // 2. Expand / Exit preview.
+      const expand = bar.getByRole('button', { name: 'Expand', exact: true });
+      await expand.click();
+      await expect(card.locator('.dxa-site')).toHaveClass(/expanded/);
+      await expect(bar.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible();
+      const exit = bar.getByRole('button', { name: 'Exit preview', exact: true });
+      await expect(exit).toBeVisible();
+      await exit.click();
+      await expect(card.locator('.dxa-site')).not.toHaveClass(/expanded/);
+      await expect(exit).toBeHidden();
+    });
+
+    await phase('Reload the inline preview and observe the restored document', async () => {
+      // 3. Reload: the virtual-host URL is rebuilt with a fresh cache-buster.
+      const before = await frame.getAttribute('src');
+      await bar.getByRole('button', { name: 'Reload', exact: true }).click();
+      await expect.poll(() => frame.getAttribute('src'), { timeout: 15000 }).not.toBe(before);
+      await expect(inner.locator('[data-testid="head"]')).toHaveText('Preview heading', { timeout: 15000 });
+    });
+
+    await phase('Inspect the captured preview console', async () => {
+      // 4. Console capture: the badge counts one message and the panel shows it.
+      const consoleBtn = bar.locator('.dxa-console-btn');
+      await expect(consoleBtn).toBeVisible({ timeout: 15000 });
+      await expect(consoleBtn.locator('.dxa-console-count')).toHaveText('1');
+      await consoleBtn.click();
+      await expect(card.locator('.dxa-console')).toContainText('polish-preview-probe');
+    });
+
+    await phase('Toggle inline text-edit mode on and off', async () => {
+      // 5. Edit mode toggles its pressed state without changing the source.
+      const edit = bar.locator('.dxa-edit-btn');
+      await expect(edit).toBeVisible();
+      await expect(edit).toHaveAttribute('aria-label', 'Edit text in the preview');
+      await edit.click();
+      await expect(edit).toHaveAttribute('aria-pressed', 'true');
+      await edit.click();
+      await expect(edit).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    await phase('Open the native site overlay, toggle fullscreen and close it', async () => {
+      // 6. The site Focus overlay's own Fullscreen control, then Exit.
+      await card.getByRole('button', { name: 'Preview', exact: true }).click();
+      await expect.poll(async () => (await overlayUrls(app)).some((u) => /artifact\?/.test(u)), { timeout: 20000 }).toBe(true);
+      await expect.poll(async () => overlayDom(app, 'site', '!!document.getElementById("btnFullscreen") && !document.getElementById("btnFullscreen").hidden'), { timeout: 15000 }).toBe(true);
+      expect(await clickOverlayButton(app, 'site', 'btnFullscreen')).toBe('Fullscreen');
+      await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'site' })), { timeout: 15000 }).toBe(true);
+      await expect.poll(async () => overlayDom(app, 'site', 'document.getElementById("btnFullscreen").textContent'), { timeout: 15000 }).toBe('Exit fullscreen');
+      expect(await clickOverlayButton(app, 'site', 'btnFullscreen')).toBe('Exit fullscreen');
+      await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'site' })), { timeout: 15000 }).toBe(false);
+      await test.step('Close the native site view without waiting for a reply from the disposed renderer', async () => {
+        expect(await overlayDom(app, 'site', '(() => { const b=document.getElementById("btnCloseOverlay"); return Boolean(b && !b.hidden && !b.disabled); })()')).toBe(true);
+        const id = await inMain(app, 'submit Close to the native site view', ({ webContents }) => {
+          const wc = webContents.getAllWebContents().find(w => !w.isDestroyed() &&
+            /^dexerion:\/\/artifact\/?\?.*overlay=1/.test(w.getURL()));
+          if (!wc) throw new Error('Expected a native site preview to close.');
+          const id = wc.id;
+          void wc.executeJavaScript('document.getElementById("btnCloseOverlay").click()').catch(() => {});
+          return id;
+        });
+        await expect.poll(() => inMain(app, 'verify native site view disposal', ({ BrowserWindow,webContents }, id) => {
+          const wc = webContents.fromId(id);
+          return (!wc || wc.isDestroyed()) && !BrowserWindow.getAllWindows().some(w =>
+            w.contentView.children.some(view => view.webContents?.id === id));
+        },id), { timeout: 10000 }).toBe(true);
+        await expect.poll(async () => (await overlayUrls(app)).some((u) => /artifact\?/.test(u)), { timeout: 10000 }).toBe(false);
+      });
+    });
+
+    await phase('Open the standalone site and verify its desktop chrome', async () => {
+      // 6b. Standalone site tab: the page fills the viewport. The floating top
+      // chrome has no device-width controls — only Copy HTML and Fullscreen are
+      // added to the existing chrome — and the frame ignores the chat's phone
+      // choice, staying on the default full-pane preview.
+      await card.locator('.dxa-sitebar').getByRole('button', { name: 'Open in tab', exact: true }).click();
+      await expect.poll(async () => standaloneArtifactDom(app, '!!document.body'), { timeout: 20000 }).toBe(true);
+      await expect.poll(async () => standaloneArtifactDom(app, 'document.body.classList.contains("dxa-site-preview")'), { timeout: 15000 }).toBe(true);
+      await expect.poll(async () => standaloneArtifactDom(app, '!document.getElementById("siteWidths")'), { timeout: 15000 }).toBe(true);
+      await expect.poll(async () => standaloneArtifactDom(app, '!document.querySelector(".dxa-page-bar .dxa-width-btn")'), { timeout: 15000 }).toBe(true);
+      await expect.poll(async () => standaloneArtifactDom(app, '!document.querySelector(".dxa-frame").classList.contains("dxa-frame-phone") && !document.querySelector(".dxa-frame").classList.contains("dxa-frame-tablet")'), { timeout: 15000 }).toBe(true);
+      const topButtons = await standaloneArtifactDom(app, 'Array.from(document.querySelectorAll(".dxa-page-bar button")).filter(function(b){return !b.hidden && getComputedStyle(b).display!=="none";}).map(function(b){return b.id;})');
+      expect(topButtons).toContain('btnCopyHtml');
+      expect(topButtons).toContain('btnFullscreen');
+      expect(topButtons).not.toContain('btnPhone');
+      expect(topButtons).not.toContain('btnTablet');
+      expect(topButtons).not.toContain('btnDesktop');
+      // Diagnostics belong to the chat card; nothing error-shaped covers the site.
+      expect(await standaloneArtifactDom(app, 'getComputedStyle(document.querySelector(".dxa-issues") || document.body).display')).toBe('none');
+    });
+
+    await phase('Measure the real standalone frame and guarded page geometry', async () => {
+      // 6c. The preview itself wins over a "tiny box" site. The fixture above
+      // centres a 520px card with a 40px body margin; the renderer's injected
+      // viewport guard must still make the frame and the site's own root fill
+      // the standalone tab at desktop width.
+      const dims = await standaloneArtifactDom(app, '(() => {const f=document.querySelector("iframe.dxa-frame");if(!f) return null;const b=f.getBoundingClientRect();return {w:innerWidth,h:innerHeight,frameW:b.width,frameH:b.height};})()');
+      expect(dims).not.toBeNull();
+      expect(dims.frameW).toBeGreaterThan(dims.w - 4);
+      expect(dims.frameH).toBeGreaterThan(dims.h - 4);
+      await expect.poll(() => viewDom(app, 'standalone','!!document.getElementById("tiny")',true), { timeout: 15000 }).toBe(true);
+      const fill = await viewDom(app, 'standalone', '(() => ({vw: innerWidth, vh: innerHeight, bodyW: document.body.getBoundingClientRect().width, bodyH: document.body.getBoundingClientRect().height, rootW: document.getElementById("tiny").getBoundingClientRect().width, margin: getComputedStyle(document.body).margin, display: getComputedStyle(document.body).display, guard: !!document.querySelector("style[data-dex-viewport]")}))()',true);
+      expect(fill).not.toBeNull();
+      expect(fill.guard).toBe(true);
+      expect(fill.margin).toBe('0px');
+      expect(fill.display).toBe('block');
+      expect(fill.bodyW).toBeGreaterThan(fill.vw - 20);
+      expect(fill.rootW).toBeGreaterThan(fill.vw - 20);
+      expect(fill.bodyH).toBeGreaterThanOrEqual(fill.vh - 2);
+    });
+
+    await phase('Copy the standalone source and verify the fullscreen button', async () => {
+      await standaloneArtifactDom(app, '(function(){window.__copyProbe="";Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:function(t){window.__copyProbe=t;return Promise.resolve();}}});document.getElementById("btnCopyHtml").click();return true;})()');
+      await expect.poll(async () => standaloneArtifactDom(app, 'String(window.__copyProbe||"")'), { timeout: 15000 }).toContain('<!doctype html');
+      await expect.poll(async () => standaloneArtifactDom(app, 'document.getElementById("btnCopyHtml").textContent'), { timeout: 15000 }).toBe('Copied');
+
+      await standaloneArtifactDom(app, '(function(){window.__fsCalls=0;document.documentElement.requestFullscreen=function(){window.__fsCalls++;return Promise.resolve();};document.exitFullscreen=function(){window.__fsCalls++;return Promise.resolve();};document.getElementById("btnFullscreen").click();return true;})()');
+      await expect.poll(async () => standaloneArtifactDom(app, 'window.__fsCalls'), { timeout: 15000 }).toBe(1);
+    });
+
+    await phase('Generate a real report using the composer', async () => {
+      // 7. Report preview parity: the report overlay carries its own Fullscreen,
+      //    Exit and open-in-tab chrome, and the SAME fullscreen state contract.
+      await win.fill('#ai-input', 'build a report for the preview check');
+      await win.press('#ai-input', 'Enter');
+      const reportCard = win.locator('#ai-messages .dxa-card[data-kind="report"]').first();
+      await expect(reportCard).toBeVisible({ timeout: 30000 });
+    });
+    await phase('Open the report reader and verify fullscreen, exit and tab controls', async () => {
+      const opened = await win.evaluate(async () => {
+        const list = await window.dexerion.invoke('dex:ai-chats-list');
+        for (const item of list) {
+          const chat = await window.dexerion.invoke('dex:ai-chat-open', item.id);
+          const index = (chat.messages || []).findIndex((m) => m && m.artifact && m.artifact.kind === 'report');
+          if (index >= 0) return window.dexerion.invoke('dex:report-overlay-open', { chatId: item.id, index });
+        }
+        return { ok: false };
+      });
+      // dex:report-overlay-open resolves to a boolean (true once the preview
+      // view exists), not an { ok } envelope like the overlay fullscreen IPC.
+      expect(opened).toBe(true);
+      await expect.poll(async () => (await overlayUrls(app)).some((u) => /report\?/.test(u)), { timeout: 20000 }).toBe(true);
+      let chrome = null;
+      await expect.poll(async () => {
+        chrome = await overlayDom(app, 'report', '({ fs: !document.getElementById("btnFullscreen").hidden, exit: !document.getElementById("btnCloseOverlay").hidden, tab: !document.getElementById("btnOpenTab").hidden, title: (document.querySelector(".dxa-report-title")||{}).textContent||"" })');
+        return chrome && chrome.title;
+      }, { timeout: 15000 }).toContain('Preview Parity Report');
+      expect(chrome.fs).toBe(true);
+      expect(chrome.exit).toBe(true);
+      expect(chrome.tab).toBe(true);
+
+      expect(await clickOverlayButton(app, 'report', 'btnFullscreen')).toBe('Fullscreen');
+      await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'report' })), { timeout: 15000 }).toBe(true);
+      await expect.poll(async () => overlayDom(app, 'report', 'document.getElementById("btnFullscreen").textContent'), { timeout: 15000 }).toBe('Exit fullscreen');
+      expect(await clickOverlayButton(app, 'report', 'btnFullscreen')).toBe('Exit fullscreen');
+      await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'report' })), { timeout: 15000 }).toBe(false);
+      await win.evaluate(() => window.dexerion.invoke('dex:report-overlay-close'));
+      await expect.poll(async () => (await overlayUrls(app)).some((u) => /report\?/.test(u)), { timeout: 10000 }).toBe(false);
+    });
 
     expect(pageErrors).toEqual([]);
+  } catch (error) {
+    failed = error;
+    throw error;
   } finally {
-    await app.close().catch(() => {});
-    await mock.close();
+    try {
+      await test.step('Dispose the mock and its isolated Electron fixture', async () => {
+        try {
+          if (app) await bounded('graceful Electron teardown', () => app.close());
+        } catch (error) {
+          const child = app.process();
+          if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+          throw error;
+        } finally {
+          await bounded('local mock teardown', () => mock.close());
+        }
+      });
+    } catch (cleanupError) {
+      if (!failed) throw cleanupError;
+      console.warn('Additional teardown failure: ' + cleanupError.message);
+    }
   }
 });

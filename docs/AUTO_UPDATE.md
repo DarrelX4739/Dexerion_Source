@@ -17,6 +17,15 @@ work. The external branded Setup waits for the old browser, updates the existing
 installation in place and opens the verified new browser. Machine-wide Windows
 installations can require a normal UAC approval. No updater removes user profiles.
 
+After a normal launch of a new installed release, **What’s New** appears on
+the first visible browser window. **Got it** or Escape closes it and saves a
+version high-water mark for that profile. The same release does not reopen
+it on restart, and reinstalling an older release does not lower that mark.
+Launching directly into a link or local file does not cover that destination;
+if the notice is still new, it can appear on the next normal launch. This is
+separate from the recurring Welcome page and does not change update consent
+or verification.
+
 An unsigned/unconfigured build shows that the channel is unavailable. Offline
 startup is quiet; manual failures are shown in Settings. A download or signature
 failure does not launch an installer. If the native installation fails, read the

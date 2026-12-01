@@ -43,7 +43,6 @@ function createSkillLoop(deps) {
   const ask = typeof config.ask === 'function' ? config.ask : async () => ({ allow: true, scope: 'auto' });
   const dispatch = config.dispatch;
   const emit = typeof config.emit === 'function' ? config.emit : () => {};
-  const staysLocal = typeof config.staysLocal === 'function' ? config.staysLocal : () => false;
   const record = typeof config.record === 'function' ? config.record : () => {};
   // Deterministic intent routing: an optional callback that can force one
   // skill proposal (e.g. make_site for an unambiguous website request) even
@@ -152,6 +151,11 @@ function createSkillLoop(deps) {
           pendingCreation = null;
         }
         if (reply && reply.cancelled) return { ok: true, cancelled: true, text: '', skills: used, last: reply };
+        if (config.localTool) {
+          const result = await config.localTool(reply);
+          if (result) return {ok:true, cancelled:Boolean(result.cancelled), text:result.text || '',
+            skills:used, last:{model:'dexi-local'}, localOnly:true};
+        }
         raw = String(reply && reply.text || '');
         visible = skills.visibleText(raw);
 
@@ -245,9 +249,6 @@ function createSkillLoop(deps) {
       // one exception: the user asked for it, and skipping it is what produced
       // the raw <tool_call> leak. Anything else is answered without a new run.
       if (finalTurn && (!creation || creationsUsed >= 1)) return finish(reply, visible);
-      const local = staysLocal(skill.id);
-      const publicArgs = local ? {} : proposal.args;
-      const localFinish = text => ({ ok: true, cancelled: false, text, skills: used, last: { model: 'dexi-local' } });
       const started = now();
       let allow = true;
       let scope = 'auto';
@@ -257,7 +258,7 @@ function createSkillLoop(deps) {
         allow = true;
         scope = 'auto';
       } else if (skill.tier > 0) {
-        const decision = await ask({ skill: skill.id, args: proposal.args, why: proposal.why, tier: skill.tier, via });
+        const decision = await ask({ skill: skill.id, args: proposal.args, why: proposal.why, tier: skill.tier });
         allow = Boolean(decision && decision.allow);
         scope = (decision && decision.scope) || (allow ? 'once' : 'deny');
       }
@@ -265,15 +266,20 @@ function createSkillLoop(deps) {
       if (!allow) {
         const decisionName = scope === 'timeout' ? 'timeout' : 'deny';
         used.push({ skill: skill.id, ok: false, decision: decisionName, via });
-        record({ skill: skill.id, decision: decisionName, ok: false, ms: now() - started, args: local ? '' : preview(proposal.args) });
+        record({ skill: skill.id, decision: decisionName, ok: false, ms: now() - started, args: preview(proposal.args) });
         emit({ type: 'skill-denied', skill: skill.id, label: skill.name, decision: decisionName });
-        if (local) return localFinish('The browser action was not run.');
+        // Expiring a consent card prevents dispatch, but is not a choice the
+        // person made. Give both tool transports the same reason the UI shows.
+        const reason = decisionName === 'timeout'
+          ? 'The approval request expired without a response. The skill did not run.'
+          : 'Approval was not granted. The skill did not run.';
         appendOutcome(chat, reply, proposal, via, callId,
-          '<skill-denied skill="' + skill.id + '">The person declined this skill. Continue without it and say what was not done.</skill-denied>');
+          '<skill-denied skill="' + skill.id + '" decision="' + decisionName + '">' + reason +
+          ' Continue without it and say what was not done.</skill-denied>');
         continue;
       }
 
-      emit({ type: 'skill-run', skill: skill.id, label: skill.name, args: publicArgs, why: local ? '' : proposal.why });
+      emit({ type: 'skill-run', skill: skill.id, label: skill.name, args: proposal.args, why: proposal.why });
 
       // Nemotron sometimes sends the finished artifact as the tool payload.
       // Normalize it directly instead of arming a second write turn.
@@ -313,7 +319,7 @@ function createSkillLoop(deps) {
         decision: skill.tier === 0 ? 'auto' : (scope === 'always' ? 'always' : 'once'),
         ok,
         ms,
-        args: local ? '' : preview(proposal.args),
+        args: preview(proposal.args),
       });
       emit({
         type: 'skill-result',
@@ -324,8 +330,6 @@ function createSkillLoop(deps) {
         summary: String(outcome.summary || '').slice(0, 300),
         error: ok ? '' : String(outcome.error || 'The skill failed.').slice(0, 500),
       });
-
-      if (local) return localFinish(ok ? String(outcome.result || '') : String(outcome.error || 'The browser action failed.'));
 
       if (directOk && ok) {
         if (!queued.length) return finish(reply, visible);

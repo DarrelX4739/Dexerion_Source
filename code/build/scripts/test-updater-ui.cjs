@@ -53,9 +53,9 @@ async function run() {
           close(){},minimize(){}
         };
       });
-      await page.goto('https://dex.test/settings');
-      // The integrated Chibbit UI presents update controls in the Settings
-      // page directly, rather than the older collapsible section index.
+      // Open the real section deep link instead of assuming every Settings
+      // section is visible on the default Search page.
+      await page.goto('https://dex.test/settings#auto-update');
       await page.getByRole('heading',{name:'Auto Update',exact:true}).waitFor();
       assert.equal(await page.locator('#auto-update').isVisible(),true);
       const check=page.getByRole('button',{name:'Check for updates'});

@@ -15,6 +15,13 @@ const ARTIFACT = {
   theme: 'clean',
 };
 
+async function waitForCompletedReport(win) {
+  // During a live reply this same button is enabled as Stop; that does not
+  // mean the report has been rendered or the chat mutation has completed.
+  await expect(win.locator('#ai-send')).toHaveAttribute('aria-label', 'Send', { timeout: 60000 });
+  await expect(win.locator('#ai-messages .dxa-card[data-kind="report"]')).toContainText(ARTIFACT.title);
+}
+
 test('a missing report artifact is retried inside the same single run', async () => {
   const mock = await startAiMock({});
   let writeTurns = 0;
@@ -48,10 +55,7 @@ test('a missing report artifact is retried inside the same single run', async ()
     await win.waitForSelector('#ai-ask:not([hidden])', { timeout: 30000 });
     await expect(win.locator('#ai-ask-what')).toContainText('Make a report');
     await win.click('#ai-ask-yes');
-    await win.waitForFunction(() => {
-      const b = document.querySelector('#ai-send');
-      return b && !b.disabled;
-    }, { timeout: 60000 });
+    await waitForCompletedReport(win);
 
     const saved = await win.evaluate(async () => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');
@@ -105,10 +109,7 @@ test('an empty model turn on an explicit report request still builds one report'
     await win.waitForSelector('#ai-ask:not([hidden])', { timeout: 30000 });
     await expect(win.locator('#ai-ask-what')).toContainText('Make a report');
     await win.click('#ai-ask-yes');
-    await win.waitForFunction(() => {
-      const b = document.querySelector('#ai-send');
-      return b && !b.disabled;
-    }, { timeout: 60000 });
+    await waitForCompletedReport(win);
 
     const saved = await win.evaluate(async () => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');

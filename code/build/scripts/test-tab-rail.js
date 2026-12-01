@@ -2,6 +2,11 @@ const { it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createRailController, preferences, defaults } = require('../../code/src/renderer/tab-rail');
 
+it('starts at the S-Release width but keeps a saved Beta width', () => {
+  assert.equal(preferences({}).railWidth, 204);
+  assert.equal(preferences({ railWidth: 220 }).railWidth, 220);
+});
+
 function setup() {
   const changes = [];
   let now = 0, nextId = 0;
@@ -77,21 +82,6 @@ it('respects compact, expanded and explicit dismissal', () => {
   rail.pointerOver(false);
   rail.pointerOver(true);
   advance(defaults.railHoverDelay);
-  assert.deepEqual(changes, [true, false, true]);
-});
-
-it('Compact keeps mouse hover off but can be revealed and dismissed by keyboard', () => {
-  const { rail, advance, changes } = setup();
-  rail.setPreferences({ railMode:'compact' });
-  rail.pointerOver(true);
-  advance(2000);
-  assert.deepEqual(changes, []);
-  rail.keyboardFocus(true);
-  rail.dismiss();
-  assert.deepEqual(changes, [true, false]);
-  rail.keyboardFocus(false);
-  rail.pointerOver(false);
-  rail.keyboardFocus(true);
   assert.deepEqual(changes, [true, false, true]);
 });
 

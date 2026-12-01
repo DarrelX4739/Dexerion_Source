@@ -158,8 +158,11 @@ window.dexerion.on('dex:html-fullscreen', (on) => {
 
 function render(s) {
   // theme / accent / layout
-  window.DexShellAppearance.apply(s.ui);
+  window.DexShellAppearance.applySnapshot(s.ui);
   document.body.classList.add('vertical');
+  const activeWorkspace = s.workspaces?.find(w => w.id === s.activeWorkspace);
+  $('#workspace-name').textContent = activeWorkspace?.name || 'Main';
+  $('#workspace-btn').title = 'Workspaces: ' + (activeWorkspace?.name || 'Main');
   const exitSplit = $('#split-exit');
   exitSplit.hidden = !s.split;
   if (s.split) {
@@ -171,12 +174,8 @@ function render(s) {
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
   reconcileTabSelection(s);
-  const visibleBookmarks = new Set(s.starredShortcuts?.rows.map(row => row.url));
-  for (const tab of s.tabs) if (tab.pinned) visibleBookmarks.delete(tab.url);
-  const hiddenTabs = s.tabs.filter(tab => !tab.pinned && !tab.groupId && visibleBookmarks.has(tab.railBookmarkUrl));
-  const hiddenIds = new Set(hiddenTabs.map(tab => tab.id));
-  updateTabRail(hiddenIds.size ? { ...s, tabs: s.tabs.filter(tab => !hiddenIds.has(tab.id)) } : s);
-  updateStarredShortcuts(s, hiddenTabs);
+  updateTabRail(s);
+  updateStarredShortcuts(s);
   updateTabFailure(s.tabFailure, s.navigationWaiting);
   updateChromeRest(s);
   updateTimer(s);
@@ -255,7 +254,7 @@ function sameTabRailSelection(previous, next) {
   for (let i = 0; i < tabs.length; i++) {
     const a = priorTabs[i], b = tabs[i];
     if (a.id !== b.id || (a.title || '') !== (b.title || '') || (a.url || '') !== (b.url || '') ||
-        !!a.loading !== !!b.loading || !!a.sleeping !== !!b.sleeping || !!a.pinned !== !!b.pinned || a.media !== b.media ||
+        !!a.loading !== !!b.loading || !!a.sleeping !== !!b.sleeping || !!a.pinned !== !!b.pinned ||
         (a.favicon || '') !== (b.favicon || '') || (a.groupId || '') !== (b.groupId || '')) return false;
   }
   const priorGroups = previous.groups || [], groups = next.groups || [];
@@ -280,7 +279,7 @@ function updateTabRail(s) {
     return;
   }
   lastRailSelection = { tabs: s.tabs, groups: s.groups, split: s.split, active: s.active };
-  const key = s.tabs.map(t => t.id + '|' + (t.title || '') + '|' + (t.url || '') + '|' + (t.loading ? 1 : 0) + '|' + (t.sleeping ? 1 : 0) + '|' + (t.pinned ? 1 : 0) + '|' + (t.favicon || '') + '|' + (t.groupId || '') + '|' + (t.media || '')).join('~') + '@' + s.active + ':' + (s.split?.join(',') || '') + '#' + ((s.groups || []).map(g => g.id + '|' + (g.name || '') + '|' + g.color).join('~'));
+  const key = s.tabs.map(t => t.id + '|' + (t.title || '') + '|' + (t.url || '') + '|' + (t.loading ? 1 : 0) + '|' + (t.sleeping ? 1 : 0) + '|' + (t.pinned ? 1 : 0) + '|' + (t.favicon || '') + '|' + (t.groupId || '')).join('~') + '@' + s.active + ':' + (s.split?.join(',') || '') + '#' + ((s.groups || []).map(g => g.id + '|' + (g.name || '') + '|' + g.color).join('~'));
   if (key !== lastTabKey) {
     lastTabKey = key;
     buildTabs(s);
@@ -445,6 +444,8 @@ $('#tabstrip').addEventListener('keydown', e => {
 
 const tabsEl = $('#tabs');
 const railPins = $('#rail-pins');
+const railActivePin = $('#rail-active-pin');
+const activePinnedTab = s => s.tabs.find(t => t.id === s.active && t.pinned);
 const railStars = $('#rail-stars');
 
 function buildTabs(s) {
@@ -454,78 +455,61 @@ function buildTabs(s) {
   const focusRow = focused?.closest('.tab');
   const focusGroupId = focused?.closest('.gchip')?.dataset.groupId;
   const focusPart = focused?.dataset.tabPart;
-  for (const node of railPins.querySelectorAll(':scope > .tab')) node.remove();
+  railActivePin.replaceChildren();
+  railActivePin.hidden = true;
   for (const node of [...tabsEl.children]) if (node !== railPins && node !== plus) node.remove();
   const groups = new Map((s.groups || []).map(g => [g.id, g]));
   if (geditFor && !groups.has(geditFor)) closeGroupEditor();
   for (const id of collapsedGroups) if (!groups.has(id)) collapsedGroups.delete(id);
   let lastG = null;
   s.tabs.forEach((t, i) => {
-    if (t.pinned) { railPins.insertBefore(tabEl(t,i,s,null), railStars); return; }
+    if (t.pinned) {
+      // A background pin stays open but is not a live rail tile. Starred
+      // shortcuts and Tab Search can still activate it without duplicating it.
+      if (t.id === s.active) {
+        railActivePin.append(tabEl(t,i,s,null));
+        railActivePin.hidden = false;
+      }
+      return;
+    }
     const g = t.groupId ? groups.get(t.groupId) : null;
     if (g && g.id !== lastG) tabsEl.insertBefore(groupChip(g,s),plus);
     lastG = g ? g.id : null;
     if (g && collapsedGroups.has(g.id)) return;
     tabsEl.insertBefore(tabEl(t,i,s,g),plus);
   });
-  railPins.hidden = !railStars.childElementCount && !railPins.querySelector('.tab.pinned');
+  railPins.hidden = !railStars.childElementCount && railActivePin.hidden;
   if (focusGroupId) {
     // Keyboard disclosure and unrelated tab updates rebuild group chips.
     // Keep the same disclosure focused, unless that group is now gone.
     (groupEditorAnchor(focusGroupId) || tabsEl.querySelector('.tab.active .tab-select') || plus).focus({ preventScroll: true });
   } else if (focusRow && focusPart) {
     const row = [...tabsEl.querySelectorAll('.tab')].find(el => el.dataset.tabId === focusRow.dataset.tabId);
-    (row?.querySelector('[data-tab-part="' + focusPart + '"]') || row?.querySelector('.tab-select')
+    const nextPart = focusPart === 'pin' && row?.classList.contains('pinned') ? 'unpin' : focusPart;
+    (row?.querySelector('[data-tab-part="' + nextPart + '"]') || row?.querySelector('.tab-select')
       || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });
   }
   if (geditFor) positionGroupEditor();
 }
 
-function tabMediaButton(tab) {
-  if (!tab || !['playing','paused'].includes(tab.media)) return null;
-  const playing = tab.media === 'playing';
-  const button = document.createElement('button');
-  button.type = 'button'; button.className = 'tab-media-btn'; button.dataset.tabPart = 'media';
-  button.title = (playing ? 'Pause audio in ' : 'Resume audio in ') + (tab.title || 'tab');
-  button.setAttribute('aria-label', button.title);
-  button.innerHTML = '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 20 20" fill="currentColor">'
-    + (playing ? '<path d="M5.5 4h3v12h-3zM11.5 4h3v12h-3z"/>' : '<path d="M6 3.8v12.4l9.8-6.2z"/>') + '</svg>';
-  button.addEventListener('pointerdown', event => event.stopPropagation());
-  button.addEventListener('dblclick', event => event.stopPropagation());
-  button.addEventListener('click', async event => {
-    event.stopPropagation();
-    try {
-      if (!await window.dexerion.invoke('dex:tab-playback-toggle', tab.id))
-        commandStatus(playing ? 'Use the player on the page to pause this audio.' : 'Use the player on the page to resume this audio.');
-    } catch { commandStatus('Could not change playback in this tab.'); }
-  });
-  return button;
-}
-
-let lastStarredRows = [], lastStarredMore = false, lastActiveStar = null, lastStarredMedia = '';
-function updateStarredShortcuts(s, bookmarkTabs) {
-  const activeStar = bookmarkTabs.find(tab => tab.id === s.active)?.railBookmarkUrl || null;
-  const mediaTabs = new Map(bookmarkTabs.filter(tab => tab.media).map(tab => [tab.railBookmarkUrl, tab]));
-  const mediaKey = JSON.stringify([...mediaTabs].map(([url, tab]) => [url, tab.id, tab.title, tab.media]));
-  const pinned = new Set(s.tabs.filter(t => t.pinned).map(t => t.url));
+let lastStarredRows = [], lastStarredMore = false;
+function updateStarredShortcuts(s) {
+  const pinned = activePinnedTab(s);
   const shortcuts = s.starredShortcuts;
-  const rows = (shortcuts?.rows || []).filter(row => !pinned.has(row.url));
+  const rows = (shortcuts?.rows || []).filter(row => row.url !== pinned?.url && row.url !== pinned?.sidebarBookmarkUrl);
   const more = Boolean(shortcuts?.more);
-  railPins.hidden = !pinned.size && !rows.length && !more;
-  if (lastActiveStar === activeStar && lastStarredMedia === mediaKey && lastStarredMore === more && lastStarredRows.length === rows.length && rows.every((row, i) => {
+  railPins.hidden = railActivePin.hidden && !rows.length && !more;
+  if (lastStarredMore === more && lastStarredRows.length === rows.length && rows.every((row, i) => {
     const previous = lastStarredRows[i];
     return row.url === previous.url && row.title === previous.title && row.favicon === previous.favicon;
   })) return;
-  lastStarredRows = rows; lastStarredMore = more; lastActiveStar = activeStar; lastStarredMedia = mediaKey;
-  const focusTarget = railStars.contains(document.activeElement) ? document.activeElement : null;
-  const focused = focusTarget?.dataset.bookmarkUrl || focusTarget?.closest('.starred-media-tile')?.dataset.bookmarkUrl;
-  const focusMedia = focusTarget?.dataset.tabPart === 'media';
+  lastStarredRows = rows; lastStarredMore = more;
+  const focused = railStars.contains(document.activeElement) ? document.activeElement.dataset.bookmarkUrl : undefined;
   const buttons = rows.map(row => {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'starred-shortcut'; button.dataset.bookmarkUrl = row.url;
     const title = row.title || row.url;
     button.title = title; button.setAttribute('aria-label', 'Open starred bookmark: ' + title);
-    if (activeStar === row.url) button.setAttribute('aria-current', 'page');
     const icon = document.createElement('span'); icon.className = 'starred-shortcut-icon'; icon.setAttribute('aria-hidden','true');
     if (row.favicon && /^data:image\//i.test(row.favicon)) {
       const image = document.createElement('img'); image.src = row.favicon; image.alt = ''; icon.append(image);
@@ -537,23 +521,12 @@ function updateStarredShortcuts(s, bookmarkTabs) {
       } else icon.innerHTML = ICONS.star;
     }
     button.append(icon);
-    button.addEventListener('click', async () => {
-      try {
-        if (!await window.dexerion.invoke('dex:open-rail-bookmark', row.url)) commandStatus('Could not open this bookmark.');
-      } catch { commandStatus('Could not open this bookmark.'); }
-    });
-    button.addEventListener('contextmenu', event => {
-      const tab = S?.tabs.find(item => !item.pinned && !item.groupId && item.railBookmarkUrl === row.url);
-      if (!tab) return;
-      event.preventDefault();
-      window.dexerion.invoke('dex:tab-menu', tab.id).catch(() => {});
-    });
-    const mediaButton = tabMediaButton(mediaTabs.get(row.url));
-    if (!mediaButton) return button;
-    const tile = document.createElement('div');
-    tile.className = 'starred-media-tile'; tile.dataset.bookmarkUrl = row.url;
-    tile.append(button, mediaButton);
-    return tile;
+    button.onclick = () => {
+      window.dexerion.invoke('dex:activate-sidebar-bookmark', row.url).then(id => {
+        if (!id) commandStatus('Could not open this bookmark.');
+      }).catch(() => commandStatus('Could not open this bookmark.'));
+    };
+    return button;
   });
   if (more) {
     const all = document.createElement('button'); all.type = 'button'; all.className = 'starred-shortcut';
@@ -563,11 +536,9 @@ function updateStarredShortcuts(s, bookmarkTabs) {
   }
   railStars.replaceChildren(...buttons);
   if (focused !== undefined) {
-    const item = buttons.find(button => button.dataset.bookmarkUrl === focused);
-    const shortcut = item?.matches('button') ? item
-      : (focusMedia && item?.querySelector('.tab-media-btn')) || item?.querySelector('.starred-shortcut');
-    const opened = s.tabs.find(tab => tab.pinned && tab.url === focused);
-    const real = opened && [...railPins.querySelectorAll('.tab')].find(row => row.dataset.tabId === opened.id);
+    const shortcut = buttons.find(button => button.dataset.bookmarkUrl === focused);
+    const real = pinned && (pinned.url === focused || pinned.sidebarBookmarkUrl === focused)
+      ? railActivePin.firstElementChild : null;
     (shortcut || real?.querySelector('.tab-select') || buttons[0] || $('#newtab-btn'))?.focus({preventScroll:true});
   }
 }
@@ -653,17 +624,17 @@ function tabEl(t, i, s, g) {
     if (!t.pinned) select.setAttribute('aria-keyshortcuts', 'Control+Space Shift+Space');
     select.onclick = event => tabClick(event, t);
     const pin = document.createElement('button');
-    pin.type = 'button'; pin.className = 'tab-pin-btn'; pin.dataset.tabPart = 'pin';
+    pin.type = 'button'; pin.className = t.pinned ? 'tab-pin-btn tab-unpin-btn' : 'tab-pin-btn'; pin.dataset.tabPart = t.pinned ? 'unpin' : 'pin';
     pin.title = t.pinned ? 'Unpin tab' : 'Pin tab';
     pin.setAttribute('aria-label', pin.title);
-    pin.innerHTML = '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
-    pin.onclick = () => window.dexerion.invoke('dex:tab-pin', t.id, !t.pinned);
+    pin.innerHTML = t.pinned ? ICONS.x : '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
+    pin.onclick = t.pinned ? () => window.dexerion.invoke('dex:tab-pin', t.id, false).then(changed => {
+      if (changed === false) commandStatus('Could not unpin this tab.');
+    }).catch(() => commandStatus('Could not unpin this tab.'))
+      : () => window.dexerion.invoke('dex:tab-pin', t.id, true);
     const bar = document.createElement('span');
     bar.className = 'loadbar';
-    d.append(select);
-    const mediaButton = tabMediaButton(t);
-    if (mediaButton) d.appendChild(mediaButton);
-    d.appendChild(pin);
+    d.append(select, pin);
     paintTabSelection(d);
     if (!t.pinned) {
       const x = document.createElement('button');
@@ -684,7 +655,7 @@ function tabEl(t, i, s, g) {
     d.title = t.url || '';
     d.onclick = e => { if (!e.target.closest('button')) tabClick(e, t); };
     d.ondblclick = e => {
-      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.target.closest('.x, .tab-pin-btn, .tab-media-btn')) {
+      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.target.closest('.x, .tab-pin-btn')) {
         window.dexerion.invoke('dex:duplicate-tab', t.id).catch(() => {});
       }
     };
@@ -1744,14 +1715,14 @@ function workspaceGoBack() {
     $('#workspace-remove-open').focus();
   } else showWorkspacePicker(managedWorkspace?.id, true);
 }
-function openWorkspaceDialog() {
+$('#workspace-btn').onclick = () => {
   if (!S || commandDialog.open || workspaceDialog.open) return;
   managedWorkspace = null;
   workspaceInput.value = '';
   workspaceDialog.showModal();
   showWorkspacePicker();
   window.dexerion.invoke('dex:command-palette-visible', true).catch(() => {});
-}
+};
 $('#workspace-close').onclick = () => { if (!workspaceBusy) workspaceDialog.close(); };
 workspaceDialog.addEventListener('cancel', e => {
   if (workspaceBusy || workspaceMode !== 'picker') {
@@ -1762,7 +1733,7 @@ workspaceDialog.addEventListener('cancel', e => {
 workspaceDialog.addEventListener('close', () => {
   if (!workspaceDialog.open && !commandDialog.open) {
     window.dexerion.invoke('dex:command-palette-visible', false).catch(() => {});
-    $('#omnibox').focus({ preventScroll: true });
+    $('#workspace-btn').focus();
   }
 });
 workspaceForm.addEventListener('submit', e => {
@@ -1808,12 +1779,9 @@ function drawCommandItems(preserveSelection = false) {
     template.innerHTML = optionsMenuMarkup;
     commandActions = [...template.content.querySelectorAll('.mitem[data-m]')]
       .filter(b => !['command-palette', 'tab-search'].includes(b.dataset.m))
-      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m, { dedupe: false }) }));
+      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m) }));
   }
-  const actions = commandTabsOnly ? [] : [...commandActions, {
-    key:'action:workspaces', aliases:'switch workspace', title:'Workspaces', meta:'Manage saved workspaces',
-    action:openWorkspaceDialog,
-  }];
+  const actions = commandTabsOnly ? [] : commandActions;
   const tabs = commandTabs.map(t => ({ key: 'tab:' + t.winId + ':' + t.id,
     domain: (() => { try { return new URL(t.url).hostname.replace(/^www\./i, ''); } catch { return ''; } })(),
     title: t.title || t.url || 'New tab', meta: (t.winId !== S?.winId ? 'Other window · ' : '') + (t.workspaceName ? t.workspaceName + ' · ' : '') + (t.url || ''), action: () => window.dexerion.invoke('dex:focus-search-tab', t.winId, t.id) }));
@@ -1897,18 +1865,11 @@ commandDialog.addEventListener('keydown', e => {
 });
 
 let lastAct = '', lastActT = 0;
-function menuAction(m, { dedupe = true } = {}) {
-  // These dialogs are already idempotent while open. Do not throttle a
-  // deliberate quick reopening after switching a workspace or closing one.
-  if (m === 'command-palette' || m === 'tab-search') {
-    closeMenu();
-    if (S) openCommands(m === 'tab-search');
-    return;
-  }
+function menuAction(m) {
   // Shortcuts can arrive twice (shell key handler + app-menu accelerator);
-  // collapse duplicate shortcut delivery, never an explicit palette choice.
+  // collapse duplicates so one press never opens two tabs etc.
   const now = Date.now();
-  if (dedupe && m === lastAct && now - lastActT < 350) return;
+  if (m === lastAct && now - lastActT < 350) return;
   lastAct = m; lastActT = now;
   closeMenu();
   if (!S) return;
@@ -1926,6 +1887,7 @@ function menuAction(m, { dedupe = true } = {}) {
     }).catch(() => commandStatus('Could not open task references.'));
   }
   if (m === 'find-page') openPageFind();
+  if (m === 'command-palette' || m === 'tab-search') openCommands(m === 'tab-search');
   if (m === 'privacy' || m === 'reading') {
     let origin = '';
     if (m === 'privacy') {

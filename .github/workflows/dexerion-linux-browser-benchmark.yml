@@ -1,20 +1,21 @@
 name: Dexerion Linux live-tab comparison
 on:
   push:
-    branches: [dev-V]
+    branches: [dev-V, beta]
     paths:
       - '.github/workflows/dexerion-linux-browser-benchmark.yml'
       - 'code/build/scripts/benchmark-linux-live-tabs.py'
+      - 'code/build/scripts/test-benchmark-linux-live-tabs.py'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   compare:
-    if: github.ref == 'refs/heads/dev-V'
+    if: github.ref == 'refs/heads/dev-V' || github.ref == 'refs/heads/beta'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      DEX_BENCHMARK_SOURCE: 4757c540f676fdfc016514f4cfbfd0dcc1bafefe
+      DEX_BENCHMARK_SOURCE: ${{ github.ref == 'refs/heads/beta' && github.sha || '4757c540f676fdfc016514f4cfbfd0dcc1bafefe' }}
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -22,12 +23,14 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 4757c540f676fdfc016514f4cfbfd0dcc1bafefe
+          ref: ${{ github.ref == 'refs/heads/beta' && github.sha || '4757c540f676fdfc016514f4cfbfd0dcc1bafefe' }}
           path: benchmark-product
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify benchmark setup, isolation and fail-closed reporting
+        run: python3 code/build/scripts/test-benchmark-linux-live-tabs.py
       - name: Install display tooling from Ubuntu repositories
         run: |
           sudo apt-get update -qq
@@ -39,6 +42,7 @@ jobs:
         working-directory: benchmark-product/code/build
         run: |
           test "$(git rev-parse HEAD)" = "$DEX_BENCHMARK_SOURCE"
+          if [[ "$GITHUB_REF" == refs/heads/beta ]]; then test "$DEX_BENCHMARK_SOURCE" = "$GITHUB_SHA"; fi
           npm ci --include=dev
           node -p "require('electron')"
           electron="$(node -p "require('electron')")"
@@ -51,7 +55,16 @@ jobs:
           # Use the verified bundled sandbox helper, rather than disabling Chromium's sandbox.
           sudo chown root:root "$sandbox"
           sudo chmod 4755 "$sandbox"
-          node scripts/check-packaged-footprint.cjs "$(dirname "$exe")/resources/app.asar"
+          archive="$(dirname "$exe")/resources/app.asar"
+          node scripts/check-packaged-footprint.cjs "$archive"
+          version="$(node -e '
+            const {extractFile}=require("@electron/asar");
+            const packaged=JSON.parse(extractFile(process.argv[1],"package.json").toString("utf8"));
+            if (packaged.version !== require("./package.json").version ||
+                !/^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$/.test(packaged.version)) process.exit(1);
+            process.stdout.write(packaged.version);
+          ' "$archive")"
+          printf 'DEX_BENCHMARK_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
       - name: Exercise and measure stock desktop browsing
         run: |
           mkdir -p "$RUNNER_TEMP/dex-linux-results"
@@ -63,6 +76,7 @@ jobs:
             python3 code/build/scripts/benchmark-linux-live-tabs.py \
               --source "$DEX_BENCHMARK_SOURCE" \
               --dexerion "$RUNNER_TEMP/dexerion-linux/linux-unpacked/dexerion" \
+              --dexerion-version "$DEX_BENCHMARK_VERSION" \
               --chrome "$(command -v google-chrome)" --firefox "$(command -v firefox)" \
               --out "$RUNNER_TEMP/dex-linux-results/live-tabs.json"
           '

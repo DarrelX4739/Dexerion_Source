@@ -1,0 +1,554 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createTurn}=require('../../code/src/main/dexi-conversation-turn');
+const {createSkillLoop}=require('../../code/src/main/ai-skill-loop');
+const {relativeDue}=require('../../code/src/main/dexi-relative-due');
+const {createPomodoro, createDexiPomodoro}=require('../../code/src/main/pomodoro');
+
+const at=new Date(2032,4,1,20).getTime();
+const response=(name,input,extra={})=>({toolCalls:[{name,input}],text:'Unverified model prose',...extra});
+function fixture() {
+  let fresh=true,permit=true,beforeConfirm=()=>{};
+  const rows=[], tasks=[], cards=[],events=[];
+  const timer=createPomodoro({profile:{data:{settings:{}},saveSoon(){}},onChange(){}});
+  const owner={};
+  const make=(message,props={})=>createTurn({owner,account:'one',chat:'A',messageId:message.id,
+    turns:()=>rows,live:()=>fresh,allowed:true,now:()=>at,
+    basic:createDexiPomodoro(timer),timer,browser:{},
+    confirm:async(name,proposal)=>{cards.push({name,...proposal});beforeConfirm();return permit;},
+    emit:(...args)=>events.push(args),
+    tasks:(action,input)=>{
+      if (action==='list') return tasks;
+      if (action==='add') { const row={...input,id:Math.random().toString(36),done:false};tasks.push(row);return row; }
+      if (action==='complete') { const row=tasks.find(t=>t.id===input.id);row.done=true;return row; }
+      throw Error('unexpected '+action);
+    },...props});
+  const user=(text,extra={})=>{const row={id:'m'+rows.length,role:'user',text,createdAt:at,...extra};rows.push(row);return row;};
+  return {rows,tasks,cards,events,make,user,timer,setLive:v=>{fresh=v;},allow:v=>{permit=v;},before:f=>{beforeConfirm=f;}};
+}
+test('ordinary skill loop lets the model call Tasks without a keyword and keeps the result terminal/local', async()=>{
+  const f=fixture();
+  f.tasks.push({id:'t',title:'private fixture',done:false});
+  const u=f.user('What is still on my plate?');
+  const turn=f.make(u);
+  let requests=0;
+  const loop=createSkillLoop({turn:async()=>{assert.equal(turn.offer(),true);requests++;return response('manage_tasks',{action:'list'});},
+    localTool:turn.localTool,dispatch:()=>assert.fail('private results must not reach the standard dispatcher')});
+  const result=await loop.run([u]);
+  assert.equal(requests,1);
+  assert.equal(f.cards[0].title,'Show your open tasks?');
+  assert.deepEqual(f.events,[['manage_tasks','skill-run'],['manage_tasks','skill-result',true]]);
+  assert.equal(result.localOnly,true);assert.equal(result.last.model,'dexi-local');
+  assert.match(result.text,/private fixture/);
+  assert.doesNotMatch(result.text,/Unverified/);assert.equal(turn.offer(),false);
+});
+test('relative task clarification is bound to the immediately preceding local question, account, chat and original clock', async()=>{
+  const f=fixture();
+  const prompt='create a new task scheduled 30 minute before 630 called get ready to go high priority';
+  const ask=async()=>{const u=f.user(prompt);const r=await f.make(u).localTool(response('manage_tasks',{action:'add',title:'get ready to go',priority:'high'}));
+    assert.match(r.text,/Which day.*AM or PM/);f.rows.push({role:'model',model:'dexi-local',text:r.text});};
+  await ask();
+  const args={action:'add',title:'get ready to go',date:'2032-05-01',time:'18:00',priority:'high'};
+  const follow=f.user('Today, PM.');
+  const result=await f.make(follow).localTool(response('manage_tasks',args));
+  assert.match(result.text,/18:00/);assert.equal(f.tasks[0].title,args.title);assert.equal(f.tasks.length,1);
+  assert.match((await f.make(follow).localTool(response('manage_tasks',args))).text,/already used/);
+  await ask();
+  assert.doesNotMatch((await f.make(f.user('Today, PM.'),{chat:'another'}).localTool(response('manage_tasks',args))).text,/Added/);
+  await ask();f.rows.at(-1).text='An unrelated answer.';
+  assert.doesNotMatch((await f.make(f.user('Today, PM.')).localTool(response('manage_tasks',args))).text,/Added/);
+  assert.equal(f.tasks.length,1);
+});
+test('computed midnight crossing, explicit 24-hour clock, ambiguity, nonlocal timezone and invalid local time',()=>{
+  assert.deepEqual(relativeDue('30 minutes before 12:15am tomorrow',at),{date:'2032-05-01',time:'23:45'});
+  assert.deepEqual(relativeDue('2 hours after 2330 today',at),{date:'2032-05-02',time:'01:30'});
+  assert.equal(relativeDue('2 hours before 3:15 tomorrow',at).clarification,true);
+  assert.match(relativeDue('30 minutes after 25:15 today',at).text,/Nothing was changed/);
+  assert.match(relativeDue('30 minutes after 3pm today UTC',at).text,/timezone/);
+});
+test('invented date, time, priority, title, stale scope and ambiguous replacement cannot silently write',async()=>{
+  const f=fixture();
+  const prompt='30 minutes before 630 tomorrow PM called pack the gear high priority';
+  const good={action:'add',date:'2032-05-02',time:'18:00',title:'pack the gear',priority:'high'};
+  for (const changed of [{time:'06:00'},{date:'2032-05-01'},{priority:'low'},{title:'gear'}]) {
+    const r=await f.make(f.user(prompt)).localTool(response('manage_tasks',{...good,...changed}));assert.doesNotMatch(r.text,/Added/);
+  }
+  assert.equal(f.cards.length,0);
+  f.before(()=>f.setLive(false));
+  const r=await f.make(f.user(prompt)).localTool(response('manage_tasks',good));
+  assert.equal(r.cancelled,true);assert.equal(f.tasks.length,0);
+  f.setLive(true);
+  f.tasks.push({id:'original',title:'buy milk',done:false});
+  f.before(()=>{f.tasks[0]={id:'different',title:'buy milk',done:false};});
+  const race=await f.make(f.user('I finished buy milk')).localTool(response('manage_tasks',{action:'complete',title:'buy milk'}));
+  assert.match(race.text,/changed before approval/);assert.equal(f.tasks[0].done,false);
+});
+test('withhold native authority from attachments, hypothetical text, retries and tool follow-ups',async()=>{
+  const f=fixture();
+  for (const extra of [{images:['x']},{forwardedFrom:'m'},{replyTo:'m'},{context:{text:'page'}},{model:'dexi-local'},{createdAt:at-120001}]) {
+    const t=f.make(f.user('What is still on my plate?',extra));
+    assert.equal(t.offer(),false);assert.match((await t.localTool(response('manage_tasks',{action:'list'}))).text,/No browser action ran/);
+  }
+  for (const text of ['Don’t add a task','Hypothetically, close the tab','"Turn on the timer"']) {
+    const withheld=f.make(f.user(text));
+    assert.equal(withheld.offer(),true,'capabilities are offered without matching phrases');
+    assert.match((await withheld.localTool(response('manage_tasks',{action:'list'}))).text,/No browser action ran/);
+  }
+  assert.equal(f.make(f.user('Write me a website to manage my tasks')).offer(),false);
+  const r=f.make(f.user('What is still on my plate?'),{allowed:false});
+  assert.equal(r.offer(),false);
+  const t=f.make(f.user('A question'));
+  assert.equal(await t.localTool(response('search_web',{query:'books'})),null);
+  assert.equal(t.offer(),false);
+  assert.match((await t.localTool(response('manage_tasks',{action:'list'}))).text,/No browser action ran/);
+  assert.equal(f.cards.length,0);
+});
+test('timer proposal from conversational wording needs opt-in and actual state before reporting success',async t=>{
+  const f=fixture(); t.after(()=>f.timer.reset());
+  f.allow(false);
+  const spin=()=>f.make(f.user('I have twenty minutes to concentrate')).localTool(response('control_pomodoro',{action:'start',workMin:20}));
+  assert.match((await spin()).text,/unchanged/);assert.equal(f.timer.state().phase,'idle');
+  f.allow(true);assert.match((await spin()).text,/work phase is running/);assert.equal(f.timer.state().workMin,20);
+  const again=await spin();assert.match(again.text,/already active/);assert.deepEqual(f.events.at(-1),['control_pomodoro','skill-result',false]);
+});
+
+test('actual chat IPC offers all native schemas alongside creation tools, with no native result in chat or learning traffic',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm'),nodeRequire=require('node:module').createRequire;
+  const path=require.resolve('../../code/src/main/browser'), req=nodeRequire(path);
+  const impl=fs.readFileSync(path,'utf8');
+  const start=impl.indexOf("  ipcMain.handle('dex:ai-send'");
+  const end=impl.indexOf("  ipcMain.handle('dex:ai-stop'",start);
+  assert.ok(start>0 && end>start);
+  const sender={mainFrame:{},isDestroyed:()=>false,send(){}};
+  const st={accountId:'acct',id:1,activeWorkspace:'main',tabs:new Map(),order:[]};
+  const e={sender,senderFrame:sender.mainFrame};
+  const messages=[],requests=[],show=[],records=[{id:'private',title:'private-only-task-fixture',done:false}];
+  const secret='private-only-task-fixture';
+  let handler,learned=0,fake,expected=true,permit=true;
+  const audit=[];
+  const A={memory:[]}, config={detectSiteIntent:()=>null,detectReportIntent:()=>null};
+  vm.runInNewContext(impl.slice(start,end),{
+    ipcMain:{handle:(_name,fn)=>handler=fn},Aof:()=>({st,A}),accData:()=>A,requestId:'unused',
+    ai:{parseMemoryCommand:()=>null,stream:async(_id,chat,_paint,opts)=>{
+      const names=opts.tools.map(t=>t.function.name);
+      for (const id of req('./dexi-natural-request').nativeToolNames) assert.equal(names.includes(id),expected,id);
+      for (const id of ['make_report','make_site','search_web']) assert.ok(names.includes(id));
+      requests.push({chat,systemSuffix:opts.systemSuffix});return fake(chat);
+    }},
+    require:req,skills:req('./ai-skills'),aiSkillLoop:req('./ai-skill-loop'),naturalNative:req('./dexi-natural-request'),
+    saveReadingToolId:'save_reading_page',isTabReadShell:()=>true,chatStore:()=>({find:()=>({messages})}),
+    getAccountMeta:()=>true,injectContexts:m=>m,makeChunkBatcher:()=>({flush(){},push(){}}),
+    makeDexiBrowserDeps:()=>({}),consentTabs:{COMPARE:/^compare open tabs$/},siteIntent:config,reportIntent:config,
+    askSkill:async(_st,entry,opts)=>{show.push({entry,opts});return {allow:permit,scope:permit?'once':'deny'};},
+    tabReadDocumentEpoch:new WeakMap(),approvals:{record:row=>audit.push(row)},
+    dexiTasks:(id,action)=>{assert.equal(id,'acct');assert.equal(action,'list');return records;},
+    pomodoro:{},dexiPomodoro:()=>{},difficultyOf:()=>'medium',runSkill:()=>assert.fail('ordinary dispatcher must not receive local skills'),
+    memRevs:new Map(),learnFromExchange:async()=>{learned++;},setImmediate:callback=>callback(),
+  });
+  let id=0;
+  async function send(text,opts,reply){
+    const row={id:'u'+(++id),text,role:'user',createdAt:Date.now()};messages.push(row);
+    fake=reply;
+    const r=await handler(e,{reqId:'req'+id,messages,chatId:'A',messageId:row.id,allowNative:true,...opts});
+    assert.equal(r.ok,true,JSON.stringify(r));messages.push({role:'model',text:r.text,model:r.model});return r;
+  }
+  const result=await send('What is still on my plate?',{},()=>response('manage_tasks',{action:'list'}));
+  assert.equal(result.model,'dexi-local');assert.match(result.text,/private-only-task-fixture/);
+  assert.equal(learned,0);assert.equal(show.length,1);assert.equal(show[0].opts.once,true);
+  expected=false;
+  const retry=await send('What is still on my plate?',{allowNative:false},()=>response('manage_tasks',{action:'list'}));
+  assert.match(retry.text,/No browser action ran/);
+  const page=await send('Read this page',{pageContext:'from untrusted page'},()=>response('manage_tasks',{action:'list'}));
+  assert.match(page.text,/No browser action ran/);
+  assert.equal(show.length,1);assert.equal(learned,0);assert.equal(requests.length,3);
+  assert.ok(requests.every(row=>!JSON.stringify(row).includes(secret)));
+  // Exercise the original failing Windows interaction through the same chat
+  // handler, fence parser and approval callback; deny twice in independent
+  // sends, with two real-looking lazy tabs that must not be woken or closed.
+  for(const id of ['one','two']) {
+    st.tabs.set(id,{id,url:'https://example.test/scoped#anchor',workspaceId:'main',lazy:true});
+    st.order.push(id);
+  }
+  permit=false;
+  for(const text of ['Please close my duplicate tabs','Please close my duplicate tabs again']) {
+    expected=true;
+    const r=await send(text,{},chat=>{
+      expected=false;
+      return chat.at(-1).text.startsWith('<skill-denied') ? {text:'Understood.'} :
+        {text:'```dex-skill\n{"skill":"close_tabs","args":{"scope":"duplicates"}}\n```'};
+    });
+    assert.equal(r.text,'Understood.');
+    assert.equal(show.at(-1).opts.copy.what,'Close 1 duplicate tab?');
+    assert.equal(show.at(-1).entry.tier,2);assert.equal(show.at(-1).opts.once,true);
+    assert.equal(audit.at(-1).decision,'deny');assert.equal(audit.at(-1).skill,'close_tabs');assert.equal(st.tabs.size,2);
+  }
+  assert.equal(show.length,3);assert.equal(audit.length,2);
+  assert.ok(requests.every(row=>!JSON.stringify(row).includes('scoped#anchor')));
+
+});
+
+test('provider can propose several independent tasks; dates, times, priorities and titles are grounded per item and saved atomically',async()=>{
+  const f=fixture(),written=[];
+  const prompt='My list needs pack the reeds tomorrow at 7pm high priority; plus charge the lamp today at 12:30 low priority.';
+  const calls=[{name:'manage_tasks',input:{action:'add',title:'charge the lamp',date:'2032-05-01',time:'12:30',priority:'low'}},
+    {name:'manage_tasks',input:{action:'add',title:'pack the reeds',date:'2032-05-02',time:'19:00',priority:'high'}}];
+  const proposal=async(ts,groups)=>f.make(f.user(ts),{tasks:(action,params)=>{
+    assert.equal(action,'add-many');written.push(params.items);
+    return params.items.map((item,i)=>({id:String(i),...item}));
+  }}).localTool({toolCalls:groups,text:'The model incorrectly claimed success.'});
+  f.allow(false);
+  assert.equal((await proposal(prompt,calls)).text,'No tasks were added.');
+  assert.equal(written.length,0);
+  f.allow(true);
+  const r=await proposal(prompt,calls);
+  assert.match(r.text,/Added 2 tasks to Dexerion/);
+  assert.equal(f.cards.length,2);assert.equal(f.cards.at(-1).title,'Add these 2 tasks?');
+  assert.deepEqual(written[0].map(x=>[x.title,x.date,x.time,x.priority]),
+    [['pack the reeds','2032-05-02','19:00','high'],['charge the lamp','2032-05-01','12:30','low']]);
+  for (const rewrite of [
+    {...calls[0].input,title:'lamp'+' stand'},
+    {...calls[0].input,time:'19:00'},
+    {...calls[0].input,date:'2032-05-02'},
+    {...calls[0].input,priority:'high'},
+    {...calls[0].input,action:'delete'},
+  ]) {
+    assert.match((await proposal(prompt,[{name:'manage_tasks',input:rewrite},calls[1]])).text,/Nothing changed/);
+  }
+  assert.match((await proposal(prompt,[calls[0],{name:'manage_browsing_history',input:{action:'clear_all'}}])).text,/Nothing changed/);
+  assert.equal(written.length,1);assert.equal(f.cards.length,2);
+  f.before(()=>f.setLive(false));
+  const cancel=await proposal(prompt,calls);
+  assert.equal(cancel.cancelled,true);assert.equal(written.length,1);
+});
+test('a shared deadline is never taken from an unrelated task; both or each must actually be typed',()=>{
+  const {itemsFromCalls}=require('../../code/src/main/dexi-task-proposals');
+  const calls=['pack the reeds','charge a lamp'].map(title=>({name:'manage_tasks',input:{action:'add',title,date:'2032-05-02'}}));
+  assert.equal(itemsFromCalls(calls,'pack the reeds tomorrow, plus charge a lamp.',at),null);
+  assert.deepEqual(itemsFromCalls(calls,'pack the reeds and charge a lamp, both due tomorrow.',at).map(x=>x.title),
+    calls.map(c=>c.input.title));
+  assert.equal(itemsFromCalls(calls,'pack the reeds and charge a lamp, both due tomorrow at 7pm.',at),null);
+  assert.equal(itemsFromCalls([calls[0],calls[0]],'pack the reeds twice, both due tomorrow.',at),null);
+  assert.equal(itemsFromCalls(calls,'If she goes, pack the reeds and charge a lamp both due tomorrow.',at),null);
+});
+
+test('a standard ambiguous time asks for AM/PM and preserves the task, while a mismatched explicit clock never writes',async()=>{
+  const f=fixture();
+  const prompt='Put clean the case on my list for tomorrow at 7';
+  const args={action:'add',title:'clean the case',date:'2032-05-02',time:'07:00'};
+  const initial=await f.make(f.user(prompt)).localTool(response('manage_tasks',args));
+  assert.match(initial.text,/AM or PM/);assert.equal(f.cards.length,0);
+  f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+  const done=await f.make(f.user('PM.')).localTool(response('manage_tasks',{...args,time:'19:00'}));
+  assert.match(done.text,/19:00/);assert.equal(f.tasks.length,1);
+  const bad=await f.make(f.user('Put clean the case on my list for tomorrow at 3pm')).localTool(response('manage_tasks',args));
+  assert.match(bad.text,/time didn’t match/);assert.equal(f.tasks.length,1);
+  const titleTime=await f.make(f.user('Put take the 7:30 train on my list for tomorrow')).localTool(response('manage_tasks',
+    {action:'add',title:'take the 7:30 train',date:args.date}));
+  assert.match(titleTime.text,/Added/);assert.equal(f.tasks.at(-1).time,undefined);
+});
+
+test('task dates respect local calendar weekdays and day offsets; words inside the title never authorize a due time',async()=>{
+  const f=fixture();
+  const call=(text,title,date,extra={})=>f.make(f.user(text)).localTool(response('manage_tasks',{action:'add',title,date,...extra}));
+  assert.match((await call('Put RSVP in my list in three days','RSVP','2032-05-04')).text,/Added/);
+  assert.doesNotMatch((await call('Put RSVP in my list in three days','RSVP','2032-05-03')).text,/Added/);
+  assert.doesNotMatch((await call('Put RSVP in my list next Tuesday','RSVP','2032-05-05')).text,/Added/);
+  assert.doesNotMatch((await call('Put take the 7:30 train on my list for tomorrow','take the 7:30 train','2032-05-02',{time:'07:30'})).text,/Added/);
+  assert.match((await call('Put RSVP in my list tomorrow at 7:30','RSVP','2032-05-02',{time:'19:30'})).text,/AM or PM/);
+  assert.match((await call('Put RSVP in my list tomorrow at 07:30','RSVP','2032-05-02',{time:'07:30'})).text,/Added/);
+});
+
+test('model-driven compound focus keeps the requested phases, sites and sound, never borrowed or swapped settings',async t=>{
+  const f=fixture();t.after(()=>f.timer.reset());
+  const text='can you start my timer for 40 min work 10 min break block facebook isntagram and youtube play drizzlo or gidelo';
+  const input={action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'facebook.com,instagram.com,youtube.com'};
+  const propose=(typed,fields)=>f.make(f.user(typed)).localTool(response('control_pomodoro',fields));
+  for (const [msg,fields] of [
+    [text,{...input,workMin:10,breakMin:40}],
+    [text,{...input,phase:'break'}],
+    [text,{...input,sound:'rain'}],
+    [text,{...input,sites:'facebook.com,youtube.com'}],
+    [text,{...input,volume:50}],
+    [text,{...input,sound:undefined}],
+    ['Focus for twenty-five minutes',{action:'start',workMin:20}],
+    ['Start a timer and block example.com',{action:'start',sites:'x.com'}],
+    ['Block https://example.com/path/facebook.com in my timer',{action:'block',sites:'facebook.com'}],
+    ['Start a timer, block rain.com',{action:'start',sites:'rain.com',sound:'rain'}],
+    ['Focus for ten minutes and play Rain at 25% volume',{action:'start',workMin:10,sound:'rain',volume:52}],
+    ['Please block YouTube or Reddit on the focus timer',{action:'block',sites:'youtube.com,reddit.com'}],
+    ['Please block Gmail and unknownsite on the focus timer',{action:'block',sites:'gmail.com'}],
+  ]) {
+    const r=await propose(msg,fields);assert.match(r.text,/couldn’t match/i,msg);assert.equal(f.timer.state().phase,'idle');
+  }
+  assert.equal(f.cards.length,0);
+  f.allow(false);const no=await propose(text,input);assert.equal(no.text,'Timer unchanged.');assert.equal(f.timer.state().phase,'idle');
+  f.allow(true);const yes=await propose(text,input);assert.match(yes.text,/work phase is running/);
+  assert.match(f.cards.at(-1).detail,/40 min work, 10 min break, Drizzlo/);
+  assert.deepEqual(f.timer.state().blocklist,['facebook.com','instagram.com','youtube.com']);
+  assert.equal(f.timer.state().workMin,40);assert.equal(f.timer.state().breakMin,10);
+  assert.equal(f.timer.state().sound,'drizzlo');assert.deepEqual(f.events.at(-1),['control_pomodoro','skill-result',true]);
+});
+
+test('ordinary timer paraphrases use native calls with equivalent grounded units and exact website boundaries',()=>{
+  const {decision}=require('../../code/src/main/dexi-natural-request');
+  for (const [text,input] of [
+    ['I have half an hour to concentrate',{action:'start',workMin:30}],
+    ['A work block for 40 minutes sounds good',{action:'start',workMin:40}],
+    ['Could I get a 40 minute focus session with a ten minute break? Keep me off YouTube and Isntagram while I work, and play Drizzlo.',
+      {action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'youtube.com,instagram.com'}],
+    ['Could I get a 40 minute focus session with a ten minute break and Drizzlo?',{action:'start',workMin:40,breakMin:10,sound:'drizzlo'}],
+    ['Work for forty-five minutes with a fifteen-minute break',{action:'start',workMin:45,breakMin:15}],
+    ['Time for a 25/5 Pomodoro',{action:'start',workMin:25,breakMin:5}],
+    ['Could we get a 10 min rest before a 30 min work session?',{action:'start',phase:'break',breakMin:10,workMin:30}],
+    ['can you start a promodoro timer for 40 minutes work 10 minute break with youtube andfacebook blocked?',{action:'start',workMin:40,breakMin:10,sites:'youtube.com,facebook.com'}],
+    ['Turn the Focus Timer sound to rain at twenty-five percent',{action:'configure',sound:'rain',volume:25}],
+    ['Please block https://www.example.org/downloads in my work timer',{action:'block',sites:'example.org'}],
+    ['Please block Bloomberg in my timer',{action:'block',sites:'bloomberg.com'}],
+  ]) assert.ok(decision(text,response('control_pomodoro',input),new Date(at),{conversational:true}).command,text);
+});
+
+test('local calendar pins named dates, leap days, weekday offsets and conflicting descriptions, including multi-task and relative deadlines',()=>{
+  const {readDate}=require('../../code/src/main/dexi-calendar-date');
+  const {itemsFromCalls}=require('../../code/src/main/dexi-task-proposals');
+  for(const [text,day] of [
+    ['on Tuesday','2032-05-04'],['next Tuesday','2032-05-04'],['last Monday','2032-04-26'],
+    ['Friday next week','2032-05-07'],['on the 1st of December','2032-12-01'],['December 1, 2033','2033-12-01'],
+    ['15/06/2032','2032-06-15'],['06/15/2032','2032-06-15'],['3/4',null],['31 February',null],
+    ['Tuesday, May 5th',null],['May 5, 2032 (Wednesday)','2032-05-05'],['Saturday','2032-05-01'],
+    ['in 1 month','2032-06-01'],['next week',null],['3/4/2032, to be precise 2032-04-03','2032-04-03'],
+    ['next February 29','2036-02-29'],['03/04/2032 and 13/05/2032',null],
+  ]) assert.equal(readDate(text,at),day,text);
+  const boundary=new Date(2032,0,31,23,59);
+  assert.equal(readDate('in one month',boundary),'2032-02-29');
+  assert.equal(readDate('tomorrow',boundary),'2032-02-01');
+  assert.equal(readDate('today',boundary),'2032-01-31');
+  assert.deepEqual(relativeDue('30 minutes before 6:30 pm on next Tuesday',at),{date:'2032-05-04',time:'18:00'});
+  const list=[{name:'manage_tasks',input:{action:'add',title:'pack reeds',date:'2032-05-04'}},
+    {name:'manage_tasks',input:{action:'add',title:'charge radio',date:'2032-05-27'}}];
+  assert.deepEqual(itemsFromCalls(list,'pack reeds on Tuesday; charge radio on 27 May.',at),list.map(({input:{title,date}})=>({title,date})));
+  assert.equal(itemsFromCalls([{...list[0],input:{...list[0].input,date:'2032-05-11'}},list[1]],'pack reeds on Tuesday; charge radio on 27 May.',at),null);
+});
+test('ambiguous written dates ask once; a direct date clarification runs the original task with its verified time',async()=>{
+  const f=fixture(),text='Put pack reeds on my list for 3/4 at noon';
+  const input={action:'add',title:'pack reeds',date:'2033-04-03',time:'12:00'};
+  const initial=await f.make(f.user(text)).localTool(response('manage_tasks',input));
+  assert.match(initial.text,/What day/);assert.equal(f.cards.length,0);
+  f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+  const done=await f.make(f.user('3 April 2033.')).localTool(response('manage_tasks',input));
+  assert.match(done.text,/2033-04-03 at 12:00/);assert.equal(f.tasks.length,1);
+  for(const [msg,date] of [['Put RSVP on my list next Tuesday','2032-06-01'],['Put RSVP on my list for December 1','2032-11-11']]) {
+    assert.match((await f.make(f.user(msg)).localTool(response('manage_tasks',{action:'add',title:'RSVP',date}))).text,/couldn’t verify/);
+  }
+  // A clock/day inside an explicitly named task does not become its deadline.
+  const title='leave 30 minutes before 6 tomorrow';
+  const metadata=await f.make(f.user('Add a task called '+title)).localTool(response('manage_tasks',{action:'add',title,date:'2032-05-02',time:'05:30'}));
+  assert.match(metadata.text,/What day/);assert.equal(f.tasks.length,1);
+  const zone=await f.make(f.user('Add RSVP to my list for tomorrow at noon EST')).localTool(response('manage_tasks',
+    {action:'add',title:'RSVP',date:'2032-05-02',time:'12:00'}));
+  assert.match(zone.text,/device’s timezone/);assert.equal(f.tasks.length,1);
+});
+
+test('a task never silently moves across a missing spring-forward wall clock',()=>{
+  const {spawnSync}=require('node:child_process');
+  const modulePath=require.resolve('../../code/src/main/tasks');
+  const child=spawnSync(process.execPath,['-e',
+    "const assert=require('node:assert/strict'),{dueMsFromParts:due}=require(process.argv[1]);"+
+    "assert.throws(()=>due('2024-10-06','02:30'),/local time does not exist/);"+
+    "assert.equal(new Date(due('2024-10-06','03:30').dueMs).getHours(),3);",modulePath],
+    {encoding:'utf8',env:{...process.env,TZ:'Australia/Sydney'}});
+  assert.equal(child.status,0,child.stderr);
+});
+
+test('spaced and packed local clocks are resolved from user data after the model chooses Tasks',async()=>{
+  const f=fixture();
+  const title='attend music info session at e39';
+  for (const [clock,time] of [['12 30 pm','12:30'],['7 15 p.m.','19:15'],['1230pm','12:30'],['18 05','18:05']]) {
+    const u=f.user('make me a task due at '+clock+' today call it '+title);
+    const answer=await f.make(u).localTool(response('manage_tasks',{action:'add',title}));
+    assert.match(answer.text,/Added/);
+    assert.equal(f.tasks.at(-1).time,time);
+  }
+  const spoken=f.user('put the library pickup on my list for tomorrow at 7 15');
+  const ask=await f.make(spoken).localTool(response('manage_tasks',{action:'add',title:'library pickup'}));
+  assert.match(ask.text,/AM or PM/);
+  f.rows.push({role:'model',model:'dexi-local',text:ask.text});
+  const answer=await f.make(f.user('pm')).localTool(response('manage_tasks',{action:'add',title:'library pickup'}));
+  assert.match(answer.text,/19:15/);
+  assert.deepEqual([f.tasks.at(-1).date,f.tasks.at(-1).time],['2032-05-02','19:15']);
+  for(const clock of ['7 15 am pm','12 79 pm','12:30 pm or 2 pm','19:15 am']) {
+    const u=f.user('make a task for today at '+clock+' called pay the bill');
+    const r=await f.make(u).localTool(response('manage_tasks',{action:'add',title:'pay the bill'}));
+    assert.doesNotMatch(r.text,/Added/);
+  }
+});
+
+test('the model can use sidebar utilities alongside Reports and Sites without commands or remote results',async()=>{
+  const f=fixture();
+  const ids=require('../../code/src/main/dexi-sidebar-utilities').names;
+  const definitions=require('../../code/src/main/ai-skills').toolDefinitions();
+  assert.ok([...ids,'make_report','make_site'].every(id=>definitions.some(d=>d.function.name===id)));
+  let note='private scratchpad', running=false, mediaActions=0;
+  const record={id:'a',title:'Music practice stream',muted:false};
+  const utilityDeps={notes:{read:()=>note,append:v=>{note+='\n'+v;}},
+    stopwatch:action=>{running=action==='start';return {running,elapsed:12345};},
+    media:{list:()=>[record],apply:()=>++mediaActions===1}};
+  const send=(text,name,args)=>f.make(f.user(text),{utilityDeps}).localTool(response(name,args));
+  assert.match((await send('What’s 18 percent of 240?','sidebar_utility',{action:'calculate',a:18,b:240,operator:'percent_of'})).text,/43\.2/);
+  assert.match((await send('Five miles in kilometres please','sidebar_utility',{action:'convert',a:5,measurement:'Length',from:'mi',to:'km'})).text,/8\.04672/);
+  assert.match((await send('Current time in Tokyo?','sidebar_utility',{action:'time',zone:'Asia/Tokyo'})).text,/Asia\/Tokyo/);
+  assert.match((await send('Could you toss a coin?','sidebar_utility',{action:'flip'})).text,/Heads|Tails/);
+  assert.match((await send('a d20 please','sidebar_utility',{action:'roll',a:20})).text,/^Rolled (?:[1-9]|1\d|20) on a d20/);
+  assert.equal((await send('Count the words in evening music','sidebar_utility',{action:'count',text:'evening music'})).text,'2 words · 13 characters · 1 lines');
+  assert.equal(f.cards.length,0);
+  f.allow(false);
+  await send('Jot down bring the reeds for me','manage_quick_notes',{action:'append',text:'bring the reeds'});
+  assert.equal(note,'private scratchpad');
+  f.allow(true);
+  assert.match((await send('Jot down bring the reeds for me','manage_quick_notes',{action:'append',text:'different contents'})).text,/Nothing changed/);
+  await send('Jot down bring the reeds for me','manage_quick_notes',{action:'append',text:'bring the reeds'});
+  assert.match((await send('What did I jot down?','manage_quick_notes',{action:'read'})).text,/bring the reeds/);
+  assert.match((await send('Time how long I take without a countdown','control_stopwatch',{action:'start'})).text,/00:00:12 · running/);
+  assert.match((await send('Which tab is making noise?','manage_now_playing',{action:'list'})).text,/Music practice stream/);
+  assert.match((await send('Quiet the Music practice stream','manage_now_playing',{action:'mute',title:'Music practice stream'})).text,/Mute: Music/);
+});
+
+test('native tool offers do not mistake a task or note about a report or website for artifact creation',()=>{
+  const {detectSiteIntent}=require('../../code/src/main/site-intent');
+  const {detectReportIntent}=require('../../code/src/main/report-intent');
+  const messages=text=>[{role:'user',text}];
+  const task=messages('Make me a task to build the website tomorrow');
+  const note=messages('Write a quick note to prepare the report');
+  assert.equal(detectSiteIntent(task,null),null);
+  assert.equal(detectReportIntent(note,null),null);
+  assert.equal(detectSiteIntent(messages('Build a website with a calculator'),null).skill,'make_site');
+  assert.equal(detectReportIntent(messages('Make a report about productivity and tasks'),null).skill,'make_report');
+});
+
+test('Stopwatch uses shared monotonic state and adds no background work',()=>{
+  const {createStopwatch}=require('../../code/src/main/sidebar-stopwatch');
+  let now=0;
+  const stopwatch=createStopwatch(()=>now);
+  assert.deepEqual(stopwatch('start'),{elapsed:0,running:true});
+  now=1000;
+  assert.deepEqual(stopwatch('start'),{elapsed:1000,running:true});
+  assert.deepEqual(stopwatch('pause'),{elapsed:1000,running:false});
+  now=5000;
+  assert.deepEqual(stopwatch('status'),{elapsed:1000,running:false});
+  assert.deepEqual(stopwatch('start'),{elapsed:1000,running:true});
+  now=5500;
+  assert.deepEqual(stopwatch('status'),{elapsed:1500,running:true});
+  assert.deepEqual(stopwatch('reset'),{elapsed:0,running:false});
+});
+
+test('a destination after the named title is not part of the task title',async()=>{
+  const f=fixture();
+  const u=f.user('Please put a high priority reminder named decline-me on my task list for tomorrow');
+  const r=await f.make(u).localTool(response('manage_tasks',{action:'add',title:'decline-me',priority:'high'}));
+  assert.match(r.text,/Added .*decline-me.*/);
+  assert.equal(f.cards.at(-1).title,'Add task: decline-me?');
+  assert.equal(f.tasks.at(-1).date,'2032-05-02');
+});
+
+test('the connected provider, not the wording, chooses Tasks: paraphrases are reviewed, no function means no action',async()=>{
+  const f=fixture(), text='I really must get the trumpet reeds restocked by tomorrow. Put that on my list?';
+  let u=f.user(text);
+  const noCall=f.make(u);
+  assert.equal(noCall.offer(),true);
+  assert.equal(await noCall.localTool({text:'I can help with that.'}),null);
+  assert.equal(f.cards.length,0);
+  assert.equal(f.tasks.length,0);
+
+  // The title need not appear as a verbatim span for a single task.
+  u=f.user(text);
+  const call=response('manage_tasks',{action:'add',title:'Restock trumpet reeds'});
+  f.allow(false);
+  const denied=await f.make(u).localTool(call);
+  assert.match(denied.text,/No task/);
+  assert.equal(f.cards[0].title,'Add task: Restock trumpet reeds?');
+  assert.equal(f.tasks.length,0);
+  f.allow(true);
+  const accepted=await f.make(f.user(text)).localTool(call);
+  assert.match(accepted.text,/Added/);
+  assert.deepEqual([f.tasks[0].title,f.tasks[0].date],['Restock trumpet reeds','2032-05-02']);
+
+  const named=await f.make(f.user('Put “Never skip the soundcheck” on my list tomorrow')).localTool(
+    response('manage_tasks',{action:'add',title:'Never skip the soundcheck'}));
+  assert.match(named.text,/Added/);
+  const negative=await f.make(f.user('Do not put “Never skip the soundcheck” on my list tomorrow')).localTool(
+    response('manage_tasks',{action:'add',title:'Never skip the soundcheck'}));
+  assert.match(negative.text,/No browser action ran/);
+  assert.equal(f.tasks.length,2);
+});
+
+test('an intent-based follow-up can save the immediately preceding typed draft, but never replay a saved draft',async()=>{
+  const f=fixture();
+  const calls=[
+    {name:'manage_tasks',input:{action:'add',title:'collect reeds',date:'2032-05-02',usePreviousDraft:true}},
+    {name:'manage_tasks',input:{action:'add',title:'check instrument',date:'2032-05-01',usePreviousDraft:true}},
+  ];
+  const send=async(model,author='user')=>{
+    f.user('collect reeds tomorrow; check instrument today',{role:author});
+    f.rows.push({role:'model',model,text:'Two possibilities.'});
+    const follow=f.user('Yep, let’s go ahead with those.');
+    return f.make(follow,{tasks:(action,params)=>{
+      assert.equal(action,'add-many');f.tasks.push(...params.items);return params.items;}}).localTool({toolCalls:calls});
+  };
+  assert.match((await send('configured-provider')).text,/Added 2 tasks/);
+  assert.equal(f.cards.length,1);
+  assert.match((await send('dexi-local')).text,/Nothing changed/);
+  assert.match((await send('configured-provider','tool')).text,/Nothing changed/);
+  assert.equal(f.tasks.length,2);
+});
+
+test('a single proposed draft accepts normal follow-up wording and optional false is harmless',async()=>{
+  const f=fixture();
+  f.user('Maybe check the music room tomorrow');
+  f.rows.push({role:'model',model:'configured-provider',text:'You could add one task.'});
+  const u=f.user('Yep, put that on my list.');
+  const added=await f.make(u).localTool(response('manage_tasks',{action:'add',title:'check the music room',usePreviousDraft:true}));
+  assert.match(added.text,/Added/);
+  const direct=await f.make(f.user('I need to check the empty classroom today')).localTool(
+    response('manage_tasks',{action:'add',title:'Check the empty classroom',usePreviousDraft:false}));
+  assert.match(direct.text,/Added/);
+  assert.deepEqual(f.tasks.map(t=>t.date),['2032-05-02','2032-05-01']);
+});
+
+test('explicit unquoted task names can contain action words without masking real instructions',async()=>{
+  const f=fixture();
+  const run=(text,title)=>f.make(f.user(text)).localTool(response('manage_tasks',{action:'add',title}));
+  assert.match((await run('Add a task called summarise my lecture notes due tomorrow at noon',
+    'Summarise my lecture notes')).text,/Added/);
+  assert.match((await run('Make a reminder named do not forget the music folder for tomorrow',
+    'Do not forget the music folder')).text,/Added/);
+  assert.equal(f.tasks[0].time,'12:00');
+  assert.equal(f.tasks[1].title,'Do not forget the music folder');
+  assert.match((await run('Please don’t add a task called summarise my lecture notes due tomorrow',
+    'Summarise my lecture notes')).text,/No browser action ran/);
+  assert.match((await run('Explain a task called summarise my lecture notes due tomorrow',
+    'Summarise my lecture notes')).text,/No browser action ran/);
+  assert.match((await run('Add a task called study tomorrow but never save the task',
+    'study tomorrow but never save the task')).text,/No browser action ran/);
+  assert.match((await run('Add a task called study; do not add the task due tomorrow',
+    'study; do not add the task')).text,/No browser action ran/);
+  assert.equal(f.cards.length,2);
+  assert.equal(f.tasks.length,2);
+});
+
+test('the model can propose reversible Focus Timer changes without a trigger verb',async()=>{
+  const f=fixture();
+  f.timer.startSession('work',{workMin:20});
+  const run=(text,action)=>f.make(f.user(text)).localTool(response('control_pomodoro',{action}));
+  f.allow(false);
+  assert.equal((await run('Freeze my focus timer while I answer the door','pause')).text,'Timer unchanged.');
+  assert.equal(f.timer.state().running,true);
+  assert.equal(f.cards[0].title,'Pause the Focus Timer?');
+  f.allow(true);
+  assert.match((await run('Freeze my focus timer while I answer the door','pause')).text,/paused/);
+  assert.equal(f.timer.state().running,false);
+  assert.match((await run('Pick up where I left off on my focus session','resume')).text,/running/);
+  assert.equal(f.timer.state().running,true);
+  assert.match((await run('Please do not freeze my focus timer','pause')).text,/No browser action ran/);
+  assert.equal(f.cards.length,3);
+  assert.equal(f.timer.state().running,true);
+});

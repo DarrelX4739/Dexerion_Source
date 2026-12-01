@@ -56,13 +56,13 @@ svg{display:block;width:100%;height:auto;margin:30px 0;border-radius:12px}
       const pin = await invoke('dex:new-tab', base + route, true);
       await invoke('dex:tab-pin', pin, true);
     }
-    await win.evaluate(() => window.DexSidebarRailSettings.apply({railMode:'expanded'}));
     await expect(win.getByRole('button', { name: 'Alpine Field Notes (pinned)' })).toBeVisible();
     await expect.poll(() => app.evaluate(async ({ webContents }, url) => {
       const page = webContents.getAllWebContents().find(contents => contents.getURL() === url);
       return page && page.executeJavaScript('document.readyState');
     }, base + '/field-notes')).toBe('complete');
-    const rail = win.locator('#tabstrip');
+    const rail = win.locator('#tabstrip'), railPin = win.locator('#rail-pin');
+    if (await railPin.getAttribute('aria-pressed') !== 'true') await railPin.click();
     await expect(rail).toHaveClass(/rail-open/);
     await expect(win.locator('#window-drag-handle')).toBeVisible();
     await expect.poll(async () => (await win.locator('#toolbar').boundingBox()).y).toBe(0);

@@ -211,7 +211,12 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     expect(requests.filter(entry => entry.path === '/manual')).toHaveLength(1);
     await privateWindow.close();
 
+    const sourceProcess = run.app.process();
     await run.app.close();
+    if (process.env.DEX_E2E_STARTUP_TRACE === '1') {
+      console.log('[e2e-startup] before same-profile restart: previous process exit observed=' +
+        (sourceProcess.exitCode !== null || sourceProcess.signalCode !== null));
+    }
     run = null;
     run = await launchDexerion({ profile, attempts: 2 });
     await mockAutocomplete();

@@ -5,6 +5,10 @@
 // requests or production profile. Usage:
 //   node test-ui-native.cjs --output <out> [--electron <pinned binary>]
 //   Add --source <app code folder> --ref <SHA> when comparing Git archives.
+//   Add --appearance for the focused no-reload dark/light chrome regression.
+//   Add --rail for the focused keyboard and sticky rail regression.
+//   Add --sections for the wide/compact Settings category navigation regression.
+//   Add --resize for the trusted offscreen Dexi resize regression.
 //   Add --baseline only for the original no-design/no-type-picker capture.
 const fs=require('node:fs');
 const path=require('node:path');
@@ -18,10 +22,10 @@ const {spawnSync}=require('node:child_process');
 function runDriver(){
  const {values} = parseArgs({options:{
   electron:{type:'string'},source:{type:'string'},output:{type:'string'},
-  ref:{type:'string'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
+  ref:{type:'string'},sections:{type:'boolean'},resize:{type:'boolean'},rail:{type:'boolean'},appearance:{type:'boolean'},baseline:{type:'boolean'},quick:{type:'boolean'},newtab:{type:'boolean'},icons:{type:'boolean'},
  }});
  if(!values.output)throw new Error('Required --output <directory>; optional --source <cloned app code directory>, --electron <binary>, --ref <commit>, --baseline, --quick');
- if([values.baseline,values.quick,values.newtab,values.icons].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab or --icons.');
+ if([values.baseline,values.quick,values.newtab,values.icons,values.appearance,values.rail,values.sections,values.resize].filter(Boolean).length>1)throw new Error('Choose one of --baseline, --quick, --newtab, --icons, --appearance, --rail, --sections or --resize.');
  const electron=values.electron||process.env.DEX_UI_TEST_ELECTRON||require('electron');
  assert.equal(typeof electron,'string','Use --electron with the pinned binary path.');
  const source=path.resolve(values.source||path.join(__dirname,'../../code'));
@@ -33,7 +37,7 @@ function runDriver(){
  const marker=crypto.randomBytes(24).toString('hex');
  const markerFile=path.join(profile,'.fixture-marker');
  fs.writeFileSync(markerFile,marker,{mode:0o600,flag:'wx'});
- const stage=values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
+ const stage=values.resize?'resize':values.sections?'sections':values.rail?'rail':values.appearance?'appearance':values.baseline?'baseline':values.quick?'quick':values.newtab?'newtab':values.icons?'icons':'all';
  try{
   const p=spawnSync(electron,[
    '--headless','--disable-gpu',
@@ -69,7 +73,7 @@ assert(fs.existsSync(path.join(root,'preload.js')),'Point --source to app code, 
 const captureOn=process.env.DX_NATIVE_CAPTURE!=='0';
 const testFiles=[
  'preload.js','assets/page-theme.css','assets/page-theme.js','assets/text-size.css','assets/color-disclosure.js','assets/color-disclosure.css',
- 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/shell.js',
+ 'src/main/browser.js','src/main/text-size.js','src/renderer/shell.html','src/renderer/shell.css','src/renderer/tab-rail.css','src/renderer/shell-appearance.js','src/renderer/shell.js',
  'src/renderer/ai-sidebar.js','assets/ai-artifacts.css','assets/ai-artifacts.js','src/renderer/pages/settings.html','src/renderer/pages/newtab.html','src/renderer/pages/welcome.html','src/renderer/pages/bookmarks.html','src/renderer/pages/downloads.html','src/renderer/pages/history.html'
  ];
 const fingerprint = () => Object.fromEntries(testFiles.map(f=>[f,fs.existsSync(path.join(root,f))?crypto.createHash('sha256').update(fs.readFileSync(path.join(root,f))).digest('hex'):null]));
@@ -172,7 +176,14 @@ function installIpc(){
  handle('dex:default-status',()=>({supported:false}));
  handle('dex:ai-status',r=>({provider:'nim',hasKey:r.hasDemoReport,models:[],allModels:r.hasDemoReport?['fixture-only']:[],providers:[],model:r.hasDemoReport?'fixture-only':''}));
  handle('dex:report-overlay-open',()=>true);
- handle('dex:ai-chat-open',(_r,id)=>id==='qa-report-chat'?syntheticChat():null);
+ handle('dex:ai-chat-open',(r,id)=>id==='qa-report-chat'?syntheticChat():(id===r.helpChat?.id?r.helpChat:null));
+ handle('dex:ai-skills',()=>({skills:[{id:'search_web',name:'Web search',tier:2,description:'Look up current information.'}]}));
+ handle('dex:ai-chat-create',r=>(r.helpChat={id:'qa-help-chat',title:'New chat',updatedAt:Date.now(),messages:[]}));
+ handle('dex:ai-chat-append',(r,{id,message})=>{
+  if(r.helpChat?.id!==id) return null;
+  r.helpChat.messages.push({...message,id:'qa-help-'+r.helpChat.messages.length,createdAt:Date.now()});
+  return r.helpChat;
+ });
  handle('dex:ai-artifact-look',(_r,req)=>({ok:true,artifact:{...syntheticChat().messages[1].artifact,...req.look}}));
  handle('dex:logins',()=>[]);
  handle('dex:history',(_r,needle='')=>[
@@ -189,9 +200,11 @@ function installIpc(){
  for(const n of ['dex:tab-drop','dex:group-add','dex:download-open','dex:download-folder','dex:download-pause','dex:download-cancel','dex:contact','dex:history-delete','dex:bookmark-move'])handle(n,()=>true);
  handle('dex:memory',()=>({usedMB:367,limitMB:1536,tabs:18}));
  handle('dex:ext-icon',()=>null);
- handle('dex:ai-chats-list',r=>r.hasDemoReport?[{...syntheticChat(),messages:undefined}]:[]);
+ handle('dex:ai-chats-list',r=>[...(r.hasDemoReport?[{...syntheticChat(),messages:undefined}]:[]),...(r.helpChat?[{...r.helpChat,messages:undefined}]:[])]);
  handle('dex:ai-memory-list',()=>[]);
- handle('dex:ai-ui-get',()=>({showUsage:true,aiLayout:'a',width:480}));
+ handle('dex:ai-ui-get',r=>({showUsage:true,aiLayout:'a',width:r.aiWidth??480}));
+ handle('dex:tabs-bulk',()=>({ok:true}));
+ handle('dex:ai-ui-set',(r,patch)=>{r.aiWidth=patch.width;return true;});
  for(const name of ['dex:ai-models-refresh','dex:ai-prewarm','dex:ai-page-get','dex:ai-site-get','dex:ai-agent-get','dex:ai-caps-get','dex:ai-difficulty-get','dex:ai-take-pending'])handle(name,()=>null);
  handle('dex:ai-history',()=>[]);
  handle('dex:bookmark-favicons',r=>r.testBookmarkIcons||{});
@@ -222,7 +235,7 @@ async function newView(url,opt={}){
  const [width,height]=opt.size||[1200,800];
  const view=new WebContentsView({webPreferences:{session:session.defaultSession,sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true,backgroundThrottling:false,preload:path.join(root,'preload.js')}});
  const wc=view.webContents;
- const rec={id:++seq.count,wc,view,width,height,state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),errors:[]};
+ const rec={id:++seq.count,wc,view,width,height,state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),aiWidth:opt.aiWidth,errors:[]};
  Object.assign(rec.state.ui,cfg.fontSize?{fontSize:cfg.fontSize}:{},opt.ui||{});
  if(opt.launcherItems){
   rec.state.bookmarks.roots.bar=Array.from({length:opt.launcherItems},(_,i)=>({id:'bm'+i,title:'Reference '+(i+1),url:'https://reference-'+(i+1)+'.example/'}));
@@ -267,9 +280,9 @@ async function mouse(rec,x,y,type='mouseMove',button='none'){
  await rec.wc.debugger.sendCommand('Input.dispatchMouseEvent',{type:type==='mouseMove'?'mouseMoved':type,x,y,button,clickCount:button==='none'?0:1});
 }
 async function key(rec,key,modifiers=0){
- const codeMap={Enter:13,Tab:9,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,End:35,Home:36,l:76};
+ const codeMap={Enter:13,Tab:9,' ':32,Escape:27,F10:121,ArrowLeft:37,ArrowRight:39,End:35,Home:36,l:76};
  const n=codeMap[key];
- await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:key==='l'?'KeyL':key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
+ await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:key==='Enter'?'keyDown':'rawKeyDown',code:key==='l'?'KeyL':key===' '?'Space':key,key,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{}),windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
  await rec.wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key,windowsVirtualKeyCode:n,nativeVirtualKeyCode:n,modifiers});
 }
 async function hover(rec,sel){
@@ -390,7 +403,7 @@ const addressGeom=`(() => {
  const glyphWidth=marker.getBoundingClientRect().width;
  marker.remove();
  const viewportWidth=document.documentElement.clientWidth;
- const compactAddress=getComputedStyle(input.parentElement).position==='absolute';
+ const compactAddress=getComputedStyle(input.closest('.location-field') || input.parentElement).position==='absolute';
  const clip=compactAddress||getComputedStyle(controls).overflowX==='visible'?toolbar:controls;
  const cl=clip.getBoundingClientRect().left+clip.clientLeft;
  const visible=Math.min(ir.right,cl+clip.clientWidth,viewportWidth)-Math.max(ir.left,cl,0);
@@ -605,6 +618,103 @@ async function newtabAcceptance(){
   await bookmarkIconAcceptance();
  }
 }
+async function bulkKeyboardAcceptance() {
+ const rec=await newView('shell',{size:[600,390]});
+ rec.state.activeWorkspace='main';
+ rec.state.workspaces=[{id:'main',name:'Main'},{id:'research',name:'Research'}];
+ publish(rec);
+ await js(rec,"window.DexSidebarRailSettings.apply({railMode:'expanded'});true");
+ await until(rec,'#tabstrip.rail-open');
+ await js(rec,"document.querySelector('[data-tab-id=t0] .tab-select').focus();true");
+ await key(rec,' ',2);
+ await until(rec,'#tab-bulk:not([hidden])');
+ const focus=id=>waitFor(()=>js(rec,`document.activeElement?.id===${JSON.stringify(id)}`),'Tab focus '+id);
+ await js(rec,"document.querySelector('#rail-settings-btn').focus();true");
+ for(const id of ['rail-pin','workspace-btn','tab-bulk-save','tab-bulk-destination','tab-bulk-clear']) {
+  await key(rec,'Tab');
+  await focus(id);
+ }
+ for(const id of ['tab-bulk-destination','tab-bulk-save','workspace-btn']) {
+  await key(rec,'Tab',8);
+  await focus(id);
+ }
+ // Controls should follow their displayed order and remain in the usable
+ // rail, even in a short window with the default Focus and Tasks visible.
+ const bounds=await js(rec,`(() => {
+   const box=id=>document.getElementById(id).getBoundingClientRect().toJSON();
+   return {tabs:box('tabs'),footer:box('rail-head'),bulk:box('tab-bulk'),rail:box('tabstrip')};
+ })()`);
+ assert(bounds.tabs.height>0 && bounds.tabs.bottom<=bounds.footer.top && bounds.footer.bottom<=bounds.bulk.top &&
+   bounds.bulk.bottom<=bounds.rail.bottom, 'the visible vertical order matches keyboard order');
+ await key(rec,'Tab');
+ await focus('tab-bulk-save');
+ await capture(rec,'tab-bulk-keyboard');
+ await key(rec,'Enter');
+ await waitFor(()=>js(rec,"document.getElementById('tab-bulk').hidden"),'keyboard bookmark completes');
+ assert(calls.some(c=>c.name==='dex:tabs-bulk' && c.args[0]==='bookmark' && c.args[2]?.join(',')==='t0'));
+ logCase(rec,'tab-bulk-keyboard',{bounds});
+ note('Keyboard reaches the pin, workspace and all available bulk actions in both directions; Enter invokes the selected tab bookmark route.');
+ close(rec);
+}
+
+// A WebContentsView's offscreen input can deliver real pointer events to
+// chat content instead of the grip. Verify that fallback plus the responsive
+// cap without inventing a second copy of the renderer or privileged handlers.
+async function assistantResizeAcceptance() {
+ const rec = await newView('shell',{size:[1024,640],aiWidth:600});
+ await click(rec,'#ai-btn');
+ await until(rec,'#ai-sidebar:not([hidden])');
+ const width = () => js(rec,"Math.round(document.querySelector('#ai-sidebar').getBoundingClientRect().width)");
+ await waitFor(async()=>await width()===532,'600px preference is capped at 532px at a 1024px viewport');
+ async function drag(delta) {
+  const p=await js(rec,"document.querySelector('#ai-resize').getBoundingClientRect().toJSON()");
+  const x=p.right-2,y=p.top+100;
+  const pointer=(type,px,buttons)=>rec.wc.debugger.sendCommand('Input.dispatchMouseEvent',
+   {type,x:px,y,buttons,...(type==='mouseMoved'?{}:{button:'left',clickCount:1})});
+  const initial = await width();
+  await pointer('mouseMoved',x,0);
+  await pointer('mousePressed',x,1);
+  for(let step=1;step<=8;step++) await pointer('mouseMoved',x+delta*step/8,1);
+  await pointer('mouseReleased',x+delta,0);
+  await waitFor(async()=>rec.aiWidth===await width() && Math.abs(rec.aiWidth-initial)>40 &&
+    await js(rec,"!document.querySelector('#ai-resize').classList.contains('dragging')"),'resize releases and emits the settled rendered width');
+  return await width();
+ }
+ const small=await drag(100), large=await drag(-60);
+ assert(small<462 && large>small+40, 'native shrink and grow both change the painted width');
+ await capture(rec,'assistant-resize');
+ logCase(rec,'assistant-resize',{preferred:600,capped:532,small,large});
+ note('Trusted resize shrinks and grows Dexi from its capped width, sends matching widths over the real preload, and clears the drag.');
+ close(rec);
+}
+async function settingsCategoryAcceptance(page) {
+ const nav='.settings-index';
+ await until(page,nav+' details[open]');
+ const columns = await js(page,`(() => {
+   const n=document.querySelector('.settings-index').getBoundingClientRect();
+   const c=document.querySelector('.settings-cards').getBoundingClientRect();
+   const first=getComputedStyle(document.querySelector('.settings-cards .dx-card'));
+   return {leftColumn:n.right<=c.left,aligned:Math.abs(n.top-c.top)<2,flat:first.boxShadow==='none'};
+ })()`);
+ assert(columns.leftColumn && columns.aligned && columns.flat, 'desktop Settings retains the flat, two-column S-Release presentation');
+ await capture(page,'settings-category-index');
+ await js(page,"document.querySelector('.settings-index [href$=\"#appearance\"]').focus();true");
+ await key(page,'Enter');
+ await waitFor(()=>js(page,"location.hash==='#appearance' && document.activeElement===document.querySelector('#appearance h3')"),'section navigation reaches the focused Appearance heading');
+ // Follow a second section after the native page already has a fragment.
+ await click(page,nav+' [href$="#performance"]');
+ await waitFor(()=>js(page,"location.hash==='#performance' && document.activeElement===document.querySelector('#performance h3')"),'second section replaces the fragment without reloading');
+ const narrow=await newView('settings',{size:[480,600]});
+ assert(await js(narrow,"!document.querySelector('.settings-index details').open"),'narrow Settings starts with compact disclosure');
+ await click(narrow,nav+' summary');
+ await until(narrow,nav+' details[open]');
+ await click(narrow,nav+' [href$="#assistant"]');
+ await waitFor(()=>js(narrow,"location.hash==='#assistant' && !document.querySelector('.settings-index details').open && document.activeElement===document.querySelector('#assistant h3')"),'narrow choice reaches real Assistant settings and closes disclosure');
+ await capture(narrow,'settings-narrow-section');
+ logCase(narrow,'settings-narrow-section',{category:'assistant',width:480});
+ close(narrow);
+ note('Settings opens the wide category column and compact disclosure; keyboard and pointer choices jump and focus their actual headings.');
+}
 async function targeted(){
  const rec=await newView('shell');
  await expanded(rec);
@@ -644,13 +754,49 @@ async function targeted(){
  }else await key(rec,'Escape');
  await click(rec,'#ai-btn');
  await waitFor(()=>js(rec,'!document.querySelector("#ai-sidebar").hidden'),'AI fixture toggle');
+ if(!isBaseline){
+  const returnControl = '#ai-site-return-code';
+  await until(rec,returnControl+'[hidden]');
+  const inspectReturn = `(() => {
+    const button = document.querySelector('#ai-site-return-code');
+    return { hidden: button.hidden, displayed: button.getClientRects().length > 0 };
+  })()`;
+  assert.deepEqual(await js(rec,inspectReturn),{hidden:true,displayed:false});
+  rec.wc.send('dex:site-editor-presentation',{chatVisible:true,coversChat:false});
+  await waitFor(async()=> (await js(rec,inspectReturn)).displayed,'compact editor return affordance should appear');
+  rec.wc.send('dex:site-editor-presentation',{chatVisible:false,coversChat:false});
+  await waitFor(async()=> !(await js(rec,inspectReturn)).displayed,'widening should remove the return affordance from layout');
+  note('Back to Code is rendered only during the compact chat stage and cannot remain visible on wider windows.');
+ }
  await js(rec,`(() => {const f=document.getElementById('qa-page-canvas'),p=document.querySelector('#ai-sidebar');f.style.width='calc(100% - var(--rail-w,48px) - '+p.offsetWidth+'px)';return true})()`);
  await wait(250);
  await capture(rec,'assistant-no-key');
  if(!isBaseline){
   const connect=await js(rec,`(() => {const el=document.querySelector('#ai-key-save'),br=el.getBoundingClientRect();return document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)===el})()`);
   assert(connect,'jump-to-bottom does not intercept Connect');
-  note('Unconfigured assistant using the real renderer: Connect remains unhindered after panel opens.');
+  assert.equal(await js(rec,`document.querySelector('#ai-input').getAttribute('aria-label')`),'Ask Dexi');
+  assert.match(await js(rec,`document.querySelector('#ai-keywarn-text').textContent`),/bookmarks and appearance work without a key/);
+  assert.deepEqual(await js(rec,`[...document.querySelectorAll('#ai-suggest button')].map(b=>b.textContent)`),
+   ['List my tasks','Check my Focus Timer','Show my bookmarks','Star this page']);
+  const untilClick=calls.length;
+  await click(rec, '#ai-suggest button:last-child');
+  assert.equal(await js(rec,`document.querySelector('#ai-input').value`),'Star this page');
+  assert(!calls.slice(untilClick).some(c=>c.name==='dex:ai-native-action' || c.name==='dex:ai-send'),'a starter fills, but does not submit');
+  await js(rec,`document.querySelector('#ai-input').value='/help';true`);
+  await key(rec,'Enter');
+  await waitFor(()=>js(rec,`document.querySelector('#ai-messages').textContent.includes('Dexi asks you to confirm before clearing it.')`),'first-use local help');
+  assert.match(await js(rec,`document.querySelector('#ai-messages').textContent`),/40 min work 10 min break block YouTube play Drizzlo/);
+  assert.match(await js(rec,`document.querySelector('#ai-messages').textContent`),/Change my browser settings to light mode/);
+  assert.match(await js(rec,`document.querySelector('#ai-messages').textContent`),/AI skills \(provider required\).*Web search/s);
+  assert(!calls.slice(untilClick).some(c=>['dex:ai-native-action','dex:ai-send'].includes(c.name)),'help is a local reference, not an executable suggestion or model call');
+  await waitFor(()=>js(rec,`(() => {
+    const j=document.querySelector('#ai-scroll-bottom'), c=document.querySelector('#ai-key-save'), m=document.querySelector('#ai-messages');
+    const b=j.getBoundingClientRect(), rc=c.getBoundingClientRect();
+    return !j.hidden && b.bottom<=m.getBoundingClientRect().bottom &&
+      c.contains(document.elementFromPoint(rc.right-4,rc.y+rc.height/2));
+  })()`),'jump to bottom stays in thread; provider Connect remains fully clickable');
+  await capture(rec,'assistant-local-help');
+  note('The no-key composer can open local help as its first message; examples are not executed.');  note('Without a provider, the real Dexi composer explains which local tools work and keeps Connect reachable.');
  }
  logCase(rec,'assistant-no-key',{});close(rec);
 
@@ -659,16 +805,43 @@ async function targeted(){
  await waitFor(()=>js(preview,'!document.querySelector("#ai-sidebar").hidden'),'open assistant before report');
  await click(preview,'#ai-history');
  await until(preview,'#ai-chat-sheet:not([hidden]) .ai-chat-row');
- await click(preview,'#ai-chat-sheet .ai-chat-row');
+ if(isBaseline){
+  await click(preview,'#ai-chat-sheet .ai-chat-row');
+  await click(preview,'#ai-chats-close');
+ }else{
+  // Use trusted keyboard input. The row must not intercept Enter from its
+  // nested Rename button, and Escape should leave the history sheet open.
+  await js(preview,`document.querySelector('#ai-chat-sheet [aria-label="Rename chat"]').focus();true`);
+  await key(preview,'Enter');
+  await until(preview,'#ai-chat-sheet:not([hidden]) input.ai-rename-input');
+  await key(preview,'Escape');
+  await until(preview,'#ai-chat-sheet:not([hidden]) .ai-chat-row .chat-main b');
+  await js(preview,`document.querySelector('#ai-chat-sheet .ai-chat-row').focus();true`);
+  await key(preview,'Enter');
+  await waitFor(()=>js(preview,`document.querySelector('#ai-chat-sheet').hidden && document.activeElement.id==='ai-input'`),'saved chat history should dismiss and focus the composer');
+  note('With keyboard controls, Rename stays inside History, while opening the saved conversation dismisses the sheet and focuses the composer.');
+ }
  await until(preview,'.dxa-more-btn');
- await click(preview,'#ai-chats-close');
  await js(preview,`document.querySelector('.dxa-more-btn').scrollIntoView({block:'center'});true`);
  await click(preview,'.dxa-more-btn');
  await until(preview,'.dxa-menu:not([hidden]) [title="Look controls, versions and revisions"]');
  await click(preview,'.dxa-menu [title="Look controls, versions and revisions"]');
  await until(preview,'#ai-report-sheet:not([hidden]) .ai-paper-dot');
+ await waitFor(()=>js(preview,`(() => {
+  const sheet=document.querySelector('#ai-report-sheet');
+  return sheet.getAnimations().every(a=>a.playState==='finished'||a.playState==='idle');
+ })()`),'report sheet should finish opening');
  await capture(preview,'report-sidebar');
  if(!isBaseline){
+  const reportHeadingContrast=()=>js(preview,`(() => {
+   const report=document.querySelector('#ai-report-body .dxa-report'), heading=report.querySelector('.dxa-h');
+   const luminance=color=>color.match(/[\\d.]+/g).slice(0,3).map(Number).map(v=>v/255)
+    .map(c=>c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4)
+    .reduce((a,c,i)=>a+c*[0.2126,0.7152,0.0722][i],0);
+   const colors=[luminance(getComputedStyle(report).backgroundColor),luminance(getComputedStyle(heading).color)];
+   return (Math.max(...colors)+0.05)/(Math.min(...colors)+0.05);
+  })()`);
+  assert(await reportHeadingContrast()>=4.5,'document headings must remain readable on paper in dark chrome');
   assert.equal(await js(preview,`document.querySelector('#ai-report-papers').getAttribute('role')`),'group');
   assert.equal(await js(preview,`document.querySelector('#ai-report-papers button[data-paper=paper]').getAttribute('aria-pressed')`),'true');
   await waitFor(()=>js(preview,`document.querySelector('#ai-report-papers button').getBoundingClientRect().width>=24`),'report paper swatches still concealed');
@@ -677,7 +850,9 @@ async function targeted(){
   await key(preview,'Enter');
   await waitFor(()=>calls.some(c=>c.name==='dex:ai-artifact-look'&&c.args[0]?.look?.paper==='blue'),'paper selection did not call existing report look IPC');
   assert.equal(await js(preview,`Array.from(document.querySelectorAll('#ai-report-papers [aria-pressed=true]'),button=>button.dataset.paper).join(',')`),'blue');
+  assert(await reportHeadingContrast()>=4.5,'changing the paper must retain readable document headings');
   note('Report sidebar opens actual existing artifact Design menu; keyboard Blue updates its accessible pressed state and sends unchanged report-look IPC.');
+  note('Computed heading-to-paper contrast is at least 4.5:1 on the original and Blue papers, regardless of dark browser chrome.');
   await click(preview,'#ai-report-back');
   await until(preview,'.dxa-report-edit-btn');
   await click(preview,'.dxa-report-edit-btn');
@@ -702,6 +877,7 @@ async function targeted(){
  const page=await newView('settings');
  await until(page,'.dx-card');
  await capture(page,'settings-entry');
+ if (!isBaseline) await settingsCategoryAcceptance(page);
  const appSel=isBaseline?'.dx-card:has(#swatches)':'.appearance-card';
  await until(page,appSel);
  await js(page,`document.querySelector(${JSON.stringify(appSel)}).scrollIntoView({block:'start'});true`);
@@ -794,12 +970,17 @@ async function targeted(){
   report.filesBefore=fingerprint();
   await app.whenReady();fs.mkdirSync(out,{recursive:true});
   installProtocol(session.defaultSession);installIpc();
-  if(stage==='icons')await bookmarkIconAcceptance();
+  const railFocus=()=>require('./check-sticky-rail-focus.cjs')({assert,newView,js,key,publish,waitFor,capture,logCase,note,close,expanded});
+  if(stage==='rail'){await railFocus();await bulkKeyboardAcceptance();}
+  else if(stage==='resize')await assistantResizeAcceptance();
+  else if(stage==='sections'){const page=await newView('settings'); await settingsCategoryAcceptance(page); close(page);}
+  else if(stage==='appearance')await require('./check-live-appearance.cjs')({assert,newView,js,click,waitFor,wait,capture,logCase,note,close,expanded,mouse});
+  else if(stage==='icons')await bookmarkIconAcceptance();
   else if(stage==='newtab')await newtabAcceptance();
   else{
    if(stage!=='quick')await commonCaptures();
    await targeted();
-   if(!isBaseline){await addressAcceptance();await compactTimerReading();}
+   if(!isBaseline){await addressAcceptance();await compactTimerReading();await railFocus();await bulkKeyboardAcceptance();await assistantResizeAcceptance();}
   }
   clearTimeout(timeout);report.calls=calls;report.filesAfter=fingerprint();
   assert.deepEqual(report.filesBefore,report.filesAfter,'Source changed during capture; rerun against immutable files.');

@@ -42,19 +42,19 @@ function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, a
       return rows;
     } finally { fs.closeSync(fd); }
   }
+  function withSnapshots(st, fn, ...args) {
+    const file=path.join(profile.accountDir(st.accountId),'saved-sessions.json');
+    try {
+      const rows=readSnapshots(file);
+      const result=fn(st,rows,...args);
+      if(!result.ok || !result.sessionsToWrite) return result;
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      writeJsonAtomic(file,result.sessionsToWrite);
+      return {ok:true,id:result.session.id,session:{id:result.session.id,name:result.session.name}};
+    } catch { return {ok:false,code:'io'}; }
+  }
   function snapshot(channel, fn) {
-    ipcMain.handle(channel,(e,...args)=>{
-      const st=route(e,'sessions');
-      const file=path.join(profile.accountDir(st.accountId),'saved-sessions.json');
-      try {
-        const rows=readSnapshots(file);
-        const result=fn(st,rows,...args);
-        if(!result.ok || !result.sessionsToWrite) return result;
-        fs.mkdirSync(path.dirname(file),{recursive:true});
-        writeJsonAtomic(file,result.sessionsToWrite);
-        return {ok:true,id:result.session.id,session:{id:result.session.id,name:result.session.name}};
-      } catch { return {ok:false,code:'io'}; }
-    });
+    ipcMain.handle(channel,(e,...args)=>withSnapshots(route(e,'sessions'),fn,...args));
   }
   // Preserve unknown metadata on pre-existing snapshots and their tabs.
   // Only the explicitly selected row/fields may be changed by a mutation.
@@ -65,6 +65,33 @@ function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, a
       raw.map(r=>r.id===s.id ? {...r,name:s.name,updatedAt:s.updatedAt} : r);
     return {ok:true,sessionsToWrite:rows,session:s};
   }
+  function workspaceInput(st) {
+    // Preserve the existing browser library's workspace and pin rules.
+    const ids=workspaceTabs.visibleIds(st);
+    return {tabs:ids.map(id=>st.tabs.get(id)),activeIndex:ids.indexOf(st.active)};
+  }
+  function captureWorkspace(st) {
+    if (!st || st.private || st.preview || !getAccountMeta(st.accountId)) return {ok:false,code:'profile'};
+    const input=workspaceInput(st);
+    const clean=sessions().snapshot(input.tabs,input.activeIndex);
+    return clean.ok ? {...clean,account:st.accountId,windowId:st.id,workspace:st.activeWorkspace,active:st.active} : clean;
+  }
+  function saveWorkspace(st, approved, name) {
+    if (typeof name!=='string' || !name.trim()) return {ok:false,code:'invalid-name'};
+    if (!approved?.ok) return {ok:false,code:'stale'};
+    const current=captureWorkspace(st);
+    if (!current.ok || current.account!==approved.account || current.windowId!==approved.windowId || current.workspace!==approved.workspace ||
+        current.active!==approved.active || current.activeIndex!==approved.activeIndex ||
+        current.tabs.length!==approved.tabs.length ||
+        current.tabs.some((tab,i)=>tab.url!==approved.tabs[i].url || tab.title!==approved.tabs[i].title)) {
+      return {ok:false,code:'stale'};
+    }
+    return withSnapshots(st,(_st,rows)=>{
+      const key=value=>value.normalize('NFKC').trim().toLowerCase();
+      if (sessions().list(rows).some(row=>key(row.name)===key(name))) return {ok:false,code:'duplicate-name'};
+      return mutation(sessions().save(rows,{name,tabs:current.tabs,activeIndex:current.activeIndex}),rows,'save');
+    });
+  }
   snapshot('dex:sessions-list', (_st,rows)=>({ok:true,sessions:sessions().list(rows)}));
   snapshot('dex:sessions-detail',(_st,rows,id)=>{
     const session=sessions().detail(rows,id);
@@ -72,8 +99,7 @@ function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, a
   });
   snapshot('dex:sessions-save',(st,rows,name)=>{
     // Hidden workspaces must never silently become visible after a named restore.
-    const ids=workspaceTabs.visibleIds(st);
-    return mutation(sessions().save(rows,{name,tabs:ids.map(id=>st.tabs.get(id)),activeIndex:ids.indexOf(st.active)}),rows,'save');
+    return mutation(sessions().save(rows,{name,...workspaceInput(st)}),rows,'save');
   });
   snapshot('dex:sessions-rename',(_st,rows,id,name)=>mutation(sessions().rename(rows,id,name),rows,'rename'));
   snapshot('dex:sessions-remove',(_st,rows,id)=>mutation(sessions().remove(rows,id),rows,'remove'));
@@ -111,6 +137,7 @@ function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, a
   }
   closed('dex:recently-closed-restore',(st,m,rows,save,id)=>consume(st,m,rows,save,id,true));
   closed('dex:recently-closed-remove',(st,m,rows,save,id)=>consume(st,m,rows,save,id,false));
+  return {captureWorkspace,saveWorkspace};
 }
 
 module.exports={registerLibraryPages};

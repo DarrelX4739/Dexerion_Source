@@ -1,0 +1,102 @@
+'use strict';
+
+const { dueMsFromParts } = require('./tasks');
+const MAX_TASKS = 5;
+const disallowed = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:do not|don['’]t|never|if|suppose|pretend|instead of|and then|or instead)\b/i;
+const followup = /^(?:please )?(?:add|create|save) (?:them|those tasks|these tasks) (?:in dexerion|to (?:my |dexerion(?:'s)? )?tasks)[.!?]?$/i;
+const splitTask = /(?:\s*[,;.]\s*|\s+)(?:and\s+(?:also\s+)?|also\s+)(?=(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a)\s+task\b)/i;
+const action = /^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:help me\s+)?(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a|the)\s+task\b(?:\s*:\s*|\s+)/i;
+const datePattern = /\b(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/gi;
+const timePattern = /\bat\s+(noon|midnight|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d{3,4}(?:\s*[ap]m)?|\d{1,2}\s*[ap]m)\b/gi;
+const priorityPattern = /\b(high|medium|low)\s+priority\b/gi;
+
+function dateFor(token, now) {
+  if (/^\d/.test(token)) return token;
+  const date = new Date(now);
+  date.setDate(date.getDate() + Number(token.toLowerCase() === 'tomorrow'));
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((v, i) => String(v).padStart(i ? 2 : 4, '0')).join('-');
+}
+function timeFor(token) {
+  const raw = token.toLowerCase().replace(/\s/g, '');
+  if (raw === 'noon') return '12:00';
+  if (raw === 'midnight') return '00:00';
+  const clock = /^(\d{1,2})(?::?(\d{2}))?([ap]m)?$/.exec(raw);
+  if (!clock) return null;
+  const h = Number(clock[1]), m = Number(clock[2] || 0), period = clock[3];
+  if (m > 59 || (period ? h < 1 || h > 12 : !clock[2] || h > 23)) return null;
+  return String(period ? (h % 12) + (period === 'pm' ? 12 : 0) : h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+}
+function parseItem(clause, now) {
+  const head = action.exec(clause);
+  if (!head) return null;
+  const rest = clause.slice(head[0].length).replace(/\s+(?:as well|please)[.!?]*$/i, '').replace(/[.!?]+$/, '');
+  const dates = [...rest.matchAll(datePattern)], times = [...rest.matchAll(timePattern)], priorities = [...rest.matchAll(priorityPattern)];
+  if (dates.length !== 1 || times.length > 1 || priorities.length > 1) return null;
+  const date = dateFor(dates[0][0], now), time = times.length ? timeFor(times[0][1]) : undefined;
+  if (times.length && !time) return null;
+  // Blank out known fields without assembling words from either side of a
+  // field into a title that the person never typed.
+  const fields = [...dates, ...times, ...priorities].map(m => {
+    const lead = /\b(?:due(?:\s+(?:on|by|for|with))?|on|by|with)\s*$/i.exec(rest.slice(0, m.index));
+    return [lead?.index ?? m.index, m.index + m[0].length];
+  }).sort((a,b) => a[0] - b[0]);
+  const parts = [];
+  let end = 0;
+  for (const [start, stop] of fields) {
+    if (start > end) parts.push(rest.slice(end, start));
+    end = Math.max(end, stop);
+  }
+  parts.push(rest.slice(end));
+  const titles = parts.map(s => s.trim().replace(/^(?:(?:named|called|to|for)\s+)/i, '').replace(/[\s,;]+$/, '')).filter(Boolean);
+  if (titles.length !== 1 || /^(?:due|at|with|by)\b|\b(?:due|at)\s+\d|\b(?:due|priority)\s*$/i.test(titles[0])) return null;
+  const title = titles[0].replace(/^(?:"([^"]+)"|“([^”]+)”|'([^']+)')$/, (_m,a,b,c) => a || b || c);
+  if (!title || title.length > 200 || disallowed.test(title)) return null;
+  try { dueMsFromParts(date, time); } catch { return null; }
+  return {title,date,...(time ? {time} : {}),...(priorities.length ? {priority:priorities[0][1].toLowerCase()} : {})};
+}
+function parseBatch(text, now = Date.now()) {
+  if (typeof text !== 'string' || text.length > 700) return null;
+  const written = text.trim();
+  if (followup.test(written)) return { followup:true };
+  const clauses = written.split(splitTask);
+  if (clauses.length < 2 || !action.test(clauses[0])) return null;
+  if (disallowed.test(text) || /\b(?:and|also) (?:start|stop|pause|reset|delete|clear|complete)\b/i.test(text)) return {incomplete:true};
+  const items = clauses.length <= MAX_TASKS && clauses.map(c => parseItem(c.trim(), now));
+  return items && items.every(Boolean) ? { items } : { incomplete:true };
+}
+function isPlainTyped(message) {
+  return message?.role === 'user' && !message.context && !message.images?.length && !message.replyTo &&
+    !message.forwardedFrom && !message.artifact && !message.search;
+}
+function priorBatch(messages, now = Date.now()) {
+  if (!Array.isArray(messages)) return null;
+  const current = messages.at(-1);
+  const assistant = messages.at(-2);
+  const typed = messages.at(-3);
+  const age = now - typed?.createdAt;
+  if (current?.role !== 'user' || assistant?.role !== 'model' || typed?.role !== 'user' ||
+      typed.model === 'dexi-local' || assistant.model === 'dexi-local' ||
+      !Number.isFinite(age) || age < 0 || age > 900000 || !isPlainTyped(typed)) return null;
+  return parseBatch(typed.text, typed.createdAt)?.items || null;
+}
+function prettyItem({title,date,time,priority}) {
+  return title + ' · ' + date + (time ? ' at ' + time : '') + (priority ? ' · ' + priority + ' priority' : '');
+}
+async function executeBatch({batch,messages,live,confirm,tasks}) {
+  if (!live()) return {cancelled:true};
+  const noDraft = 'Dexi can add tasks to Dexerion, but there’s no recent unsubmitted task list to add. Send the task titles and due dates together.';
+  if (batch.incomplete) return {text:'No tasks were added. Please give each task a title and a due date. You can add up to five together.'};
+  const items = batch.items || priorBatch(messages());
+  if (!items) return {text:noDraft};
+  const title = 'Add these ' + items.length + ' tasks?';
+  const detail = items.map((item,i) => (i+1)+'. '+prettyItem(item)).join('  •  ');
+  const accepted = await confirm(title,detail);
+  if (!live()) return {cancelled:true};
+  if (batch.followup && JSON.stringify(priorBatch(messages())) !== JSON.stringify(items)) return {cancelled:true};
+  if (!accepted) return {text:'No tasks were added.'};
+  const created = tasks('add-many',{items});
+  if (!Array.isArray(created) || created.length !== items.length) throw new Error('Could not verify the saved tasks.');
+  const escaped = s => s.replace(/[\\`*_{}\[\]<>~|]/g,'\\$&');
+  return {text:'Added ' + created.length + ' tasks to Dexerion:\n\n' + created.map((t,i) => '- ' + escaped(prettyItem({...items[i],title:t.title}))).join('\n')};
+}
+module.exports = { MAX_TASKS, parseBatch, priorBatch, executeBatch, isPlainTyped };

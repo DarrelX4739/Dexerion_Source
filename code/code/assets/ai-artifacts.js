@@ -391,20 +391,6 @@
     return out;
   }
 
-  function siteEditorUrl(chatId, index, messageId) {
-    if (typeof chatId !== 'string' || !chatId || !Number.isSafeInteger(index) || index < 0) return '';
-    return 'dexerion://artifact?view=code&chat=' + encodeURIComponent(chatId) + '&i=' + index + (messageId ? '&message=' + encodeURIComponent(messageId) : '');
-  }
-  function openSiteEditor(opts) {
-    const url = siteEditorUrl(opts?.chatId, opts?.index, opts?.messageId);
-    const bridge = GLOBAL && GLOBAL.dexerion;
-    if (!url || !bridge || typeof bridge.invoke !== 'function') return false;
-    Promise.resolve(bridge.invoke('dex:new-tab', url, false))
-      .then(id => { if (!id) throw new Error('Tab was not opened'); })
-      .catch(() => toast(opts, 'Could not open the website code editor.'));
-    return true;
-  }
-
   // Code panel: one tab per source file. Website artifacts are editable in
   // place — Save writes through the validator and keeps the previous version,
   // so the card can be edited, reverted and restored without a model round
@@ -565,7 +551,7 @@
           .filter((f) => f.name !== 'artifact.json')
           .map((f) => ({ path: f.name, content: drafts.has(f.name) ? drafts.get(f.name) : f.content }));
         Promise.resolve(bridge.invoke('dex:ai-artifact-source-save', {
-          chatId: options.chatId, index: options.index, files: payloadFiles, note: 'edited in Code',
+          chatId: options.chatId, index: options.index, files: payloadFiles, baseVersion: Number(artifact.version) || 1, note: 'edited in Code',
         })).then((res) => {
           saving = false;
           if (!res || !res.ok) { toast(options, (res && res.error) || 'Save failed.'); return; }
@@ -923,6 +909,9 @@
         return blockId && query ? { blockId, source, query } : null;
       }).filter(Boolean);
     } else if (raw.kind === 'site') {
+      // An ordinary chat repaint must retain the revision token; guessing v1
+      // would reject even legitimate inline edits after opening a saved chat.
+      out.version = Number.isSafeInteger(raw.version) && raw.version > 0 ? raw.version : 1;
       out.description = str(raw.description, 4000);
       out.html = str(raw.html, MAX_HTML);
       // Multi-file sites keep their manifest (path + content) so the preview
@@ -2416,8 +2405,7 @@
     // was built with — so Restart silently reloaded the pre-edit page and the
     // person thought their save had failed. Read through the getter the card
     // provides; fall back to the parameter for the standalone artifact viewer.
-    let previous = artifact;
-    const liveArtifact = () => (opts && typeof opts.getArtifact === 'function' ? opts.getArtifact() : null) || previous;
+    const liveArtifact = () => (opts && typeof opts.getArtifact === 'function' ? opts.getArtifact() : null) || artifact;
     const wrap = node(doc, 'div', 'dxa-site');
     if (artifact.description) wrap.appendChild(markdown(doc, artifact.description, opts));
     const bar = node(doc, 'div', 'dxa-sitebar');
@@ -2511,6 +2499,7 @@
     };
     const navigatePage = (page) => {
       if (!siteInfo || !page) return;
+      cancelStage();
       currentPage = page;
       previewPrefsSet(chatKey, { page });
       frame.src = 'dexsite://' + siteInfo.id + '/' + page + '?v=' + Date.now();
@@ -2533,12 +2522,19 @@
     // rebinds `frame`, so every closure that touches the live preview
     // (console capture, edit mode, restart, width presets) follows. The first
     // serve navigates in place: there is nothing on screen to flash.
-    let staged = null;
+    let staging = null;
+    const cancelStage = () => {
+      if (!staging) return;
+      clearTimeout(staging.timer);
+      staging.next.remove();
+      staging = null;
+    };
     const stageFrame = (src, sandboxAttr) => {
-      staged?.remove();
+      cancelStage();
       const next = doc.createElement('iframe');
-      next.className = frame.className;
-      next.title = frame.title;
+      const old = frame;
+      next.className = old.className;
+      next.title = old.title;
       if (sandboxAttr) next.setAttribute('sandbox', sandboxAttr);
       next.setAttribute('allow', '');
       next.setAttribute('referrerpolicy', 'no-referrer');
@@ -2547,40 +2543,31 @@
       next.style.width = '100%';
       next.style.height = '100%';
       next.style.visibility = 'hidden';
-      const old = frame;
-      staged = next;
-      frameBox.appendChild(next);
-      const swap = () => {
-        if (staged !== next) return;
-        staged = null;
-        try {
-          // A preset can change while the new page is still loading.
-          for (const preset of ['dxa-frame-phone', 'dxa-frame-tablet']) {
-            next.classList.toggle(preset, old.classList.contains(preset));
-          }
-          next.style.position = '';
-          next.style.inset = '';
-          next.style.width = '';
-          next.style.height = '';
-          next.style.visibility = '';
-          // The ready frame is already a sibling. Moving it with
-          // replaceChild would destroy and reload its browsing context.
-          old.remove();
-          frame = next;
-        } catch { /* keep the old frame on any swap failure */ }
-      };
-      next.addEventListener('load', swap, { once: true });
-      // If the staged page never loads (host gone, navigation refused), fall
-      // back to navigating the live frame in place — never leave a dead
-      // preview hidden behind a twin.
-      setTimeout(() => {
-        if (staged !== next) return;
-        staged = null;
-        try { next.remove(); } catch {}
-        try { old.src = src; } catch {}
+      const state = { next, timer: null };
+      staging = state;
+      next.addEventListener('load', () => {
+        if (staging !== state) return;
+        clearTimeout(state.timer);
+        staging = null;
+        // Moving an already mounted iframe with replaceChild destroys its
+        // browsing context in Chromium. Switch visibility in place instead.
+        next.className = old.className;
+        frame = next;
+        old.remove();
+        next.removeAttribute('style');
+      }, { once: true });
+      next.addEventListener('error', () => { if (frame === next) onPreviewError(); });
+      // A superseded timeout must not navigate an even newer live preview.
+      state.timer = setTimeout(() => {
+        if (staging !== state) return;
+        cancelStage();
+        if (frame === old) old.src = src;
       }, 12000);
+      // Set src before attachment so staging never promotes an initial blank
+      // document. Subsequent in-frame loads still re-arm preview edit mode.
       next.src = src;
-      return next;
+      next.addEventListener('load', () => { if (frame === next) onPreviewLoad(); });
+      frameBox.appendChild(next);
     };
     // Serve the file set from its virtual host. Returns false when serving is
     // not possible (no bridge, or no files), so the caller keeps the flattened
@@ -2591,9 +2578,9 @@
     const serveAndLoad = (next) => {
       const source = next || liveArtifact();
       const bridge = GLOBAL && GLOBAL.dexerion;
-      if (!arr(source.files).length || !bridge || typeof bridge.invoke !== 'function') return false;
+      cancelStage();
       const seq = ++serveSeq;
-      opts?.onPreviewError?.('');
+      if (!arr(source.files).length || !bridge || typeof bridge.invoke !== 'function') return false;
       Promise.resolve(bridge.invoke('dex:ai-site-serve', { artifact: source })).then((res) => {
         if (seq !== serveSeq) return;   // a newer serve superseded this one
         if (!res || !res.ok || !res.id) throw new Error((res && res.error) || 'Could not serve the site');
@@ -2622,15 +2609,13 @@
         paintPages(info, target);
         paintPageLabel(target);
       }).catch(() => {
+        if (seq !== serveSeq) return;
         if (siteInfo) {
           // A reload failure keeps the running preview — but it must SAY so,
           // or the person believes the save is live in the preview (V20).
-          const note = 'Reload failed. The preview still shows the previous version. Select Reload to try again.';
-          opts?.onPreviewError?.(note);
-          showIssue('warn', note, []);
+          showIssue('warn', 'Reload failed — the preview still shows the previous version. Press Restart to try again.', []);
           return;
         }
-        opts?.onPreviewError?.('Could not start the interactive preview. Showing the offline document instead.');
         frame.srcdoc = safeSiteHtml(source.html, { files: arr(source.files) });
       });
       return true;
@@ -2638,7 +2623,6 @@
     // The Code panel's save calls this: re-serve the edited files and reload.
     wrap.__dxaReload = (next) => {
       if (!next) return;
-      previous = next;
       if (!serveAndLoad(next)) frame.srcdoc = safeSiteHtml(next.html, { files: arr(next.files) });
     };
     // Which page is on screen — the card's Download HTML exports this one.
@@ -2688,7 +2672,6 @@
     };
     bar.appendChild(exitBtn);
     restart.onclick = () => {
-      if (opts?.onPreviewError && serveAndLoad(liveArtifact())) return;
       if (siteInfo) {
         restart.textContent = 'Reloading…';
         restart.disabled = true;
@@ -2744,8 +2727,17 @@
     const openCodeBtn = node(doc, 'button', 'dxa-issue-btn', 'Open Code');
     openCodeBtn.type = 'button';
     openCodeBtn.title = 'Open the source behind this preview';
-    openCodeBtn.onclick = () => { openSiteEditor(opts); };
-    openCodeBtn.hidden = !siteEditorUrl(opts?.chatId, opts?.index, opts?.messageId);
+    openCodeBtn.onclick = () => {
+      if (typeof opts?.onOpenCode === 'function') { opts.onOpenCode(); return; }
+      const code = wrap.parentElement && wrap.parentElement.querySelector('.dxa-code');
+      if (!code) {
+        const btn = wrap.parentElement && wrap.parentElement.querySelector('.dxa-actions .dxa-btn');
+        const all = wrap.parentElement ? Array.from(wrap.parentElement.querySelectorAll('.dxa-actions button')) : [];
+        const codeBtn = all.find((b) => b.textContent.trim() === 'Code');
+        if (codeBtn) codeBtn.click();
+        else if (btn) btn.click();
+      }
+    };
     const fixBtn = node(doc, 'button', 'dxa-issue-btn dxa-issue-fix', 'Fix with AI');
     fixBtn.type = 'button';
     fixBtn.title = 'Ask the model to repair these issues';
@@ -2854,7 +2846,7 @@
       const bridge = GLOBAL && GLOBAL.dexerion;
       if (!bridge || typeof bridge.invoke !== 'function') { hideEditBar(); return; }
       Promise.resolve(bridge.invoke('dex:ai-artifact-source-save', {
-        chatId: opts.chatId, index: opts.index, files: nextFiles, note: 'edited text in the preview',
+        chatId: opts.chatId, index: opts.index, files: nextFiles, baseVersion: Number(liveArtifact().version) || 1, note: 'edited text in the preview',
       })).then((res) => {
         if (res && res.ok && res.artifact) {
           if (typeof opts.setArtifact === 'function') opts.setArtifact(res.artifact);
@@ -2980,8 +2972,8 @@
       } catch { /* a malformed message is ignored */ }
     };
     if (HOST && typeof HOST.addEventListener === 'function') HOST.addEventListener('message', onMessage);
-    frame.addEventListener('error', () => { previewFailed = true; showIssue('error', 'This preview could not be loaded — open Code to inspect the page.'); });
-    frame.addEventListener('load', () => {
+    const onPreviewError = () => { previewFailed = true; showIssue('error', 'This preview could not be loaded — open Code to inspect the page.'); };
+    const onPreviewLoad = () => {
       // Edit mode lives inside the frame; a (re)load starts it off, so the
       // flag is re-sent to whatever document just loaded.
       if (editMode && frame.contentWindow) {
@@ -2992,7 +2984,9 @@
       if (!frame.srcdoc) return;
       if (previewFailed) return;
       if (!String(liveArtifact().html || '').trim()) showIssue('error', 'This page has no HTML to render.');
-    });
+    };
+    frame.addEventListener('error', () => onPreviewError());
+    frame.addEventListener('load', () => onPreviewLoad());
     const bridge = GLOBAL && GLOBAL.dexerion;
     if (bridge && typeof bridge.invoke === 'function') {
       Promise.resolve(bridge.invoke('dex:ai-artifact-diagnose', { artifact: liveArtifact() })).then((res) => {
@@ -3180,6 +3174,7 @@
     sourcesBtn.type = 'button';
     sourcesBtn.setAttribute('aria-expanded', 'false');
     sourcesBtn.onclick = () => {
+      if (artifact.kind === 'site' && typeof options.onOpenCode === 'function') { options.onOpenCode(); return; }
       const open = card.querySelector('.dxa-code');
       if (open) {
         open.remove();
@@ -3210,17 +3205,15 @@
     };
     // Code stays a real button (it is the editing affordance people reach for),
     // but it sits in the menu row so the primary pair never moves.
-    if (artifact.kind === 'site' && siteEditorUrl(options.chatId, options.index)) {
-      menuItem('Open Code', 'Open this website’s source editor', () => openSiteEditor(options));
-    } else {
-      menuItem('Code', 'See the source behind this card', () => sourcesBtn.click());
-    }
+    menuItem('Code', 'See and edit the source behind this card', () => sourcesBtn.click());
     // Undo for direct edits: restore the newest snapshot. It appears only when
     // a snapshot exists — a fresh report has nothing to undo.
     let undoEditBtn = null;
     if (canEditReport) {
       undoEditBtn = menuItem('Undo edit', 'Restore the report text from before the last edit', () => undoLastEdit());
-      undoEditBtn.hidden = true;
+      // A reopened card already has its saved history. It need not be
+      // edited again for its first undo affordance to become available.
+      undoEditBtn.hidden = !arr(artifact.history).length;
     }
     // A multi-file site also exports its real project, not just the preview.
     if (artifact.kind === 'site' && arr(artifact.files).length) {
@@ -3396,6 +3389,14 @@
     let body = buildBody(artifact);
     card.appendChild(body);
     card.appendChild(issueHost);
+    if (artifact.kind === 'site') card.__dxaSavedSite = (next) => {
+      if (!next || next.kind !== 'site') return;
+      artifact = next;
+      if (typeof options.onArtifactSaved === 'function') options.onArtifactSaved(next);
+      body.__dxaReload(next);
+      const chip = card.querySelector('.dxa-files');
+      if (chip) chip.textContent = fileCountLabel(arr(next.files).length);
+    };
 
     // Chat previews cap the report body (see ai-artifacts.css): when the
     // document overflows the cap, fade the cut. The check waits one frame so
@@ -3598,7 +3599,6 @@
     tocActiveIndex,
     artifactUrl,
     sources,
-    siteEditorUrl,
     progress,
     REPORT_THEMES,
     REPORT_PAPERS,

@@ -1,7 +1,7 @@
 name: Dexerion S1.0.0 UI integration
 on:
   push:
-    branches: [S1, beta, alpha]
+    branches: [S1, beta]
     paths:
       - '.github/workflows/dexerion-s100-integration.yml'
       - 'code/**'
@@ -19,7 +19,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: ${{ github.ref == 'refs/heads/beta' && 85 || 35 }}
     defaults:
       run:
         working-directory: code/build
@@ -43,7 +43,8 @@ jobs:
           cache-dependency-path: |
             code/build/package-lock.json
             .s1-profile-baseline/code/build/package-lock.json
-      - run: npm ci --no-fund --no-audit
+      - id: candidate_install
+        run: npm ci --no-fund --no-audit
       - name: Install the distinct baseline lockfile and materialize Electron
         working-directory: .s1-profile-baseline/code/build
         shell: bash
@@ -71,31 +72,72 @@ jobs:
           sudo chown root:root "$helper"
           sudo chmod 4755 "$helper"
       - name: Verify native shell, documents and Dexi on Linux
-        if: runner.os == 'Linux'
+        if: github.ref != 'refs/heads/beta' && runner.os == 'Linux'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
-          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/bookmark-sidebar-grid.spec.js e2e/dia-tab-rail.spec.js e2e/appearance.spec.js e2e/internal-theme-parity.spec.js e2e/onboarding.spec.js e2e/session-restore-setting.spec.js e2e/large-session-restore.spec.js e2e/search-keywords.spec.js e2e/download-routing.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/sidebar-browser-tools.spec.js e2e/artifacts.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js e2e/s1-populated-profile.spec.js e2e/reader-appearance.spec.js e2e/web-renderer-sandbox.spec.js --workers=1 --reporter=list,github'
+          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/bookmark-sidebar-grid.spec.js e2e/dia-tab-rail.spec.js e2e/appearance.spec.js e2e/onboarding.spec.js e2e/session-restore-setting.spec.js e2e/large-session-restore.spec.js e2e/search-keywords.spec.js e2e/download-routing.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/dexi-bookmarks.spec.js e2e/dexi-theme.spec.js e2e/dexi-focus-session.spec.js e2e/dexi-history.spec.js e2e/dexi-bookmark-tools.spec.js e2e/dexi-extensions.spec.js e2e/dexi-browser-tools.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js e2e/s1-populated-profile.spec.js e2e/reader-appearance.spec.js e2e/web-renderer-sandbox.spec.js --workers=1 --reporter=list,github'
           xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
       - name: Verify native shell, documents and Dexi on Windows
-        if: runner.os == 'Windows'
+        if: github.ref != 'refs/heads/beta' && runner.os == 'Windows'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
-          npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/bookmark-sidebar-grid.spec.js e2e/dia-tab-rail.spec.js e2e/appearance.spec.js e2e/internal-theme-parity.spec.js e2e/onboarding.spec.js e2e/session-restore-setting.spec.js e2e/large-session-restore.spec.js e2e/search-keywords.spec.js e2e/download-routing.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/sidebar-browser-tools.spec.js e2e/artifacts.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js e2e/s1-populated-profile.spec.js e2e/reader-appearance.spec.js e2e/web-renderer-sandbox.spec.js --workers=1 --reporter=list,github
+          npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/bookmark-sidebar-grid.spec.js e2e/dia-tab-rail.spec.js e2e/appearance.spec.js e2e/onboarding.spec.js e2e/session-restore-setting.spec.js e2e/large-session-restore.spec.js e2e/search-keywords.spec.js e2e/download-routing.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/dexi-bookmarks.spec.js e2e/dexi-theme.spec.js e2e/dexi-focus-session.spec.js e2e/dexi-history.spec.js e2e/dexi-bookmark-tools.spec.js e2e/dexi-extensions.spec.js e2e/dexi-browser-tools.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js e2e/s1-populated-profile.spec.js e2e/reader-appearance.spec.js e2e/web-renderer-sandbox.spec.js --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-text-size-electron.cjs
       - name: Audit navigation, tab actions, permissions and keychain on Linux
-        if: runner.os == 'Linux'
+        if: github.ref != 'refs/heads/beta' && runner.os == 'Linux'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/browser-parity.spec.js e2e/pinned-tabs.spec.js e2e/tab-selection.spec.js e2e/tab-recovery.spec.js e2e/sidebar-menu.spec.js e2e/search-suggestions.spec.js e2e/secure-storage.spec.js e2e/site-permissions.spec.js e2e/site-privacy.spec.js --output=test-results-extended --workers=1 --reporter=list,github'
       - name: Audit navigation, tab actions, permissions and keychain on Windows
-        if: runner.os == 'Windows'
+        if: github.ref != 'refs/heads/beta' && runner.os == 'Windows'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: npm run test:e2e -- e2e/browser-parity.spec.js e2e/pinned-tabs.spec.js e2e/tab-selection.spec.js e2e/tab-recovery.spec.js e2e/sidebar-menu.spec.js e2e/search-suggestions.spec.js e2e/secure-storage.spec.js e2e/site-permissions.spec.js e2e/site-privacy.spec.js --output=test-results-extended --workers=1 --reporter=list,github
+      - name: Verify all source Electron E2E specs on Linux Beta
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/beta'
+        env:
+          DEX_E2E_DESKTOP_PIXELS: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: beta-e2e-results.json
+        run: |
+          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- --workers=1 --reporter=list,github,json'
+      - name: Verify Beta text sizing on Linux separately
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/beta' }}
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
+      - name: Verify all source Electron E2E specs on Windows Beta
+        id: windows_beta_e2e
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/beta'
+        env:
+          DEX_E2E_DESKTOP_PIXELS: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: beta-e2e-results.json
+          DEX_E2E_STARTUP_TRACE: '1'
+        run: |
+          npm run test:e2e -- --workers=1 --reporter=list,github,json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Isolate Windows fresh and same-profile startup after an E2E failure
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows_beta_e2e.outcome == 'failure' }}
+        env:
+          DEX_E2E_STARTUP_TRACE: '1'
+          DEBUG: 'pw:browser'
+        run: |
+          npm run test:e2e -- e2e/search-keywords.spec.js --workers=1 --repeat-each=2 --reporter=list,github
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Beta text sizing on Windows separately
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/beta' }}
+        run: node scripts/test-text-size-electron.cjs
+      - name: Keep Beta desktop test results and synthetic appearance evidence
+        if: always() && github.ref == 'refs/heads/beta'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dexerion-beta-e2e-${{ matrix.os }}-${{ github.run_attempt }}
+          path: |
+            code/build/beta-e2e-results.json
+            code/build/test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Keep synthetic desktop appearance screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -105,7 +147,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Verify the report editor and updater with real Chromium
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' }}
         run: |
           npx playwright install chromium
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -114,3 +156,63 @@ jobs:
           node scripts/test-updater-ui.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:task-references:ui
+  stable-profile:
+    name: Exact S-Release profile migration (${{ matrix.os }})
+    if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    env:
+      DEX_E2E_PROFILE_PREDECESSOR: s-release
+      DEX_S_RELEASE_PROFILE_BASELINE: ${{ github.workspace }}/.s-release-profile-baseline
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check out the exact current S-Release predecessor read-only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: c6f5918960fa9021b061d008cd3140c5dfea457e
+          path: .s-release-profile-baseline
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            code/build/package-lock.json
+            .s-release-profile-baseline/code/build/package-lock.json
+      - name: Install the two independently locked Electron runtimes
+        shell: bash
+        run: |
+          npm --prefix code/build ci --no-fund --no-audit
+          npm --prefix .s-release-profile-baseline/code/build ci --no-fund --no-audit
+      - name: Configure the normal Chromium sandbox for both Linux runtimes
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openbox
+          for root in code/build .s-release-profile-baseline/code/build; do
+            # Electron materializes its native runtime lazily on first require.
+            (cd "$root" && node -p "require('electron')")
+            helper="$root/node_modules/electron/dist/chrome-sandbox"
+            if [[ ! -f "$helper" || -L "$helper" ]]; then
+              echo "Expected a regular Chromium sandbox helper under $root." >&2
+              exit 1
+            fi
+            sudo chown root:root "$helper"
+            sudo chmod 4755 "$helper"
+          done
+      - name: Migrate a synthetic profile on Linux
+        if: runner.os == 'Linux'
+        working-directory: code/build
+        run: xvfb-run -a bash -euc 'openbox & npm run test:e2e -- e2e/s1-populated-profile.spec.js --workers=1 --reporter=list,github'
+      - name: Migrate a synthetic profile on Windows
+        if: runner.os == 'Windows'
+        working-directory: code/build
+        run: npm run test:e2e -- e2e/s1-populated-profile.spec.js --workers=1 --reporter=list,github

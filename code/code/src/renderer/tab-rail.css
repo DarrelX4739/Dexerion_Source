@@ -1,17 +1,23 @@
 /* Keep native page viewport resizing discrete. The rail does not animate widths. */
 body.vertical #tabstrip {
-  width:min(var(--tab-rail-width,220px),44vw);
-  min-width:min(var(--tab-rail-width,220px),44vw);
+  width:min(var(--tab-rail-width,204px),44vw);
+  min-width:min(var(--tab-rail-width,204px),44vw);
   transition:none;
   will-change:auto;
 }
 body.vertical #tabstrip.rail-collapsed { width:48px; min-width:48px; padding-inline:4px; }
-body.vertical #tabstrip #tabs { flex:1 1 0; min-height:0; overflow:auto; scrollbar-width:thin; }
+body.vertical #tabstrip #tabs {
+  flex:1 1 0; min-height:0; overflow:auto; scrollbar-width:thin;
+  /* Reveal keyboard focus above the sticky 28px New Tab, with room for its ring. */
+  scroll-padding-block-end:32px;
+}
 body.vertical #tabstrip.rail-collapsed #tabs { overflow-x:hidden; overflow-y:auto; align-items:center; scrollbar-width:none; }
 body.vertical #tabstrip.rail-open .tab .t,
 body.vertical #tabstrip.rail-open .gchip :is(.gnm,.gct,.gstate) { transition:none; opacity:1; }
-#tabstrip:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-body.vertical #tabstrip.rail-collapsed #tabs > :is(.tab,.gchip,#rail-pins,#newtab-btn) { display:none !important; }
+#rail-head { display:flex; flex:0 0 auto; align-items:center; min-height:38px; gap:4px; padding:0 3px 5px; }
+#rail-head button { display:grid; place-items:center; width:29px; height:29px; padding:0; color:var(--fg2); background:transparent; border:1px solid transparent; }
+#rail-head button:hover, #rail-head button[aria-pressed="true"], #rail-head button[aria-expanded="true"] { color:var(--fg); background:var(--hover); border-color:var(--hair); }
+body.vertical #tabstrip.rail-collapsed #rail-head { justify-content:center; padding-inline:0; }
 body.vertical #tabstrip #rail-timer, body.vertical #tabstrip #rail-tasks {
   flex:0 1 auto; max-height:min(29vh,230px); margin-top:4px; border-top-color:var(--hair);
 }
@@ -23,21 +29,6 @@ body.vertical #tabstrip.rail-collapsed #rail-timer, body.vertical #tabstrip.rail
   border:0; background:none; color:inherit; text-align:start; font:inherit;
   padding:2px 0; cursor:pointer; border-radius:var(--r-xs);
 }
-.tab-media-btn {
-  display:grid; place-items:center; flex:none; inline-size:24px; block-size:24px;
-  padding:0; border:1px solid transparent; border-radius:var(--r-xs);
-  background:transparent; color:var(--fg2); cursor:pointer;
-}
-.tab-media-btn:hover { background:var(--hover); color:var(--fg); }
-.tab-media-btn:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.starred-media-tile { position:relative; display:grid; min-width:0; min-height:0; }
-.starred-media-tile .starred-shortcut { inline-size:100%; block-size:100%; }
-#rail-pins :is(.tab.pinned,.starred-media-tile) .tab-media-btn {
-  position:absolute; inset-inline-start:1px; inset-block-start:1px; z-index:2;
-  inline-size:19px; block-size:19px; background:var(--dx-rail-tile,var(--field));
-}
-#rail-pins :is(.tab.pinned,.starred-media-tile) .tab-media-btn:hover { background:var(--hover); }
-
 .tab .tab-pin-btn {
   display:grid; place-items:center; flex:none; padding:2px; border:0;
   border-radius:var(--r-xs); background:none; color:var(--fg2);
@@ -48,11 +39,19 @@ body.vertical #tabstrip.rail-collapsed #rail-timer, body.vertical #tabstrip.rail
 .tab :is(.tab-pin-btn,.tab-select,.x):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .tab .tab-pin-btn:hover { background:var(--active); color:var(--fg); }
 body.vertical #tabstrip.rail-collapsed .tab .tab-select { justify-content:center; align-self:stretch; }
-body.vertical #tabstrip.rail-collapsed .tab .tab-pin-btn { display:none; }
-body.vertical #tabstrip.rail-collapsed .tab.pinned::before {
-  content:""; position:absolute; right:3px; top:3px; width:4px; height:4px;
-  border-radius:50%; background:var(--accent); pointer-events:none;
+body.vertical #tabstrip.rail-collapsed .tab .tab-pin-btn:not(.tab-unpin-btn) { display:none; }
+
+
+/* Keep the same large, keyboard-accessible workspace target in compact mode. */
+#rail-head #workspace-btn {
+  display:flex; align-items:center; gap:8px; justify-content:flex-start;
+  min-width:0; width:auto; flex:1 1 0; height:29px; padding:0 8px;
+  color:var(--fg2); background:var(--field); text-align:left;
 }
+#workspace-btn svg { flex:none; color:var(--accent); }
+#workspace-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+body.vertical #tabstrip.rail-collapsed #workspace-btn { flex:none; width:29px; padding:0; justify-content:center; }
+body.vertical #tabstrip.rail-collapsed #workspace-name { display:none; }
 
 #workspace-dialog {
   width:min(380px, 88vw); max-height:75vh; overflow:auto; padding:16px;
@@ -80,7 +79,8 @@ body.vertical #tabstrip.rail-collapsed .tab.pinned::before {
 
 #tab-bulk {
   flex:none; display:flex; align-items:center; justify-content:space-between;
-  gap:2px; padding:2px; border-radius:var(--r); background:var(--field);
+  gap:2px; margin-inline:4px; padding:2px; border-radius:var(--r); background:var(--field);
+  -webkit-app-region:no-drag;
   border:1px solid var(--hair);
 }
 #tab-bulk[hidden], #tab-bulk-move[hidden], #tab-bulk-confirm[hidden] { display:none; }
@@ -105,35 +105,47 @@ body.vertical .tab[data-multi-selected] {
   border-color:var(--accent); background:color-mix(in srgb,var(--accent) 17%,var(--bg2));
 }
 
-/* Default Dexerion rail: a light tint of the saved accent, not a new theme.
-   Keep native viewport geometry and hover/compact policy in tab-rail.js. */
+/* S-Release’s tab-first, neutral index. The optional pin shelf and workspace
+   controls retain their semantics. User-saved rail widths still win. */
 :root:not([data-skin]) body.vertical #tabstrip {
-  --dx-rail-surface:color-mix(in srgb,var(--bg2) 92%,var(--accent));
-  --dx-rail-hover:color-mix(in srgb,var(--fg) 7%,var(--dx-rail-surface));
-  --dx-rail-tile:color-mix(in srgb,var(--fg) 5%,var(--dx-rail-surface));
-  --dx-rail-selected:color-mix(in srgb,var(--fg) 12%,var(--dx-rail-surface));
-  --dx-rail-edge:color-mix(in srgb,var(--fg) 15%,transparent);
-  --dx-rail-focus:color-mix(in srgb,var(--fg) 76%,var(--accent));
+  --dx-rail-surface:var(--bg2);
+  --dx-rail-hover:var(--hover);
+  --dx-rail-tile:var(--field);
+  --dx-rail-selected:var(--index-selected);
+  --dx-rail-edge:var(--hair);
+  --dx-rail-focus:var(--index-focus);
+  padding-inline:0;
   background:var(--dx-rail-surface);
-  border-inline-end-color:var(--dx-rail-edge);
+  border-inline-end:1px solid var(--dx-rail-edge);
 }
-:root[data-theme="light"]:not([data-skin]) body.vertical #tabstrip {
-  --dx-rail-selected:var(--bg2);
+:root:not([data-skin]) body.vertical #tabstrip #rail-head {
+  min-height:32px; gap:2px; padding:2px 5px 0;
+  border-top:1px solid var(--hair);
 }
-:root:not([data-skin]) body.vertical #tabstrip #tabs { gap:3px; }
+:root:not([data-skin]) #tabstrip #rail-head button { border-radius:4px; }
+:root:not([data-skin]) #tabstrip #workspace-btn {
+  color:var(--fg2); background:transparent; font-size:12px;
+}
+:root:not([data-skin]) #tabstrip :is(#workspace-btn,#rail-head button):hover {
+  border-color:transparent;
+  background:var(--dx-rail-hover);
+}
+:root:not([data-skin]) #tabstrip #workspace-btn svg { color:var(--fg2); }
+
+:root:not([data-skin]) body.vertical #tabstrip #tabs { gap:2px; }
 :root:not([data-skin]) body.vertical #tabstrip #tabs > :is(.tab,.gchip) {
   min-width:0;
-  border-radius:9px;
+  border-radius:0;
   color:var(--fg2);
   animation:none;
 }
-:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab {
+:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab {
   height:32px;
-  padding-inline:8px 5px;
+  padding-inline:14px 5px;
   gap:3px;
 }
-:root:not([data-skin]) body.vertical #tabstrip.rail-collapsed :is(#tabs,#rail-pins) > .tab { padding:0; }
-:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab:not(.active,.pinned,[data-multi-selected]),
+:root:not([data-skin]) body.vertical #tabstrip.rail-collapsed :is(#tabs,#rail-active-pin) > .tab { padding:0; }
+:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab:not(.active,.pinned,[data-multi-selected]),
 :root:not([data-skin]) body.vertical #tabstrip #tabs > .gchip {
   background:transparent;
   border-color:transparent;
@@ -142,22 +154,22 @@ body.vertical .tab[data-multi-selected] {
   background:var(--dx-rail-hover);
   color:var(--fg);
 }
-:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab.active {
-  border-color:var(--dx-rail-edge);
+:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab.active {
+  border-color:transparent;
   background:var(--dx-rail-selected);
   color:var(--fg);
-  font-weight:650;
+  font-weight:600;
 }
-:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab.active::after {
+:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab.active::after {
   inset-inline-start:-1px;
   inset-block:8px;
 }
-:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab[data-multi-selected] {
+:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab[data-multi-selected] {
   border-color:var(--dx-rail-focus);
   background:color-mix(in srgb,var(--accent) 18%,var(--dx-rail-selected));
 }
-:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab.sleeping:not(.dragging) { opacity:1; }
-:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab .zzz { color:var(--fg2); }
+:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab.sleeping:not(.dragging) { opacity:1; }
+:root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab .zzz { color:var(--fg2); }
 :root:not([data-skin]) body.vertical #tabstrip #tabs > .gchip {
   height:28px;
   margin:1px 0;
@@ -168,11 +180,12 @@ body.vertical .tab[data-multi-selected] {
 :root:not([data-skin]) body.vertical #tabstrip.rail-open #tabs > #newtab-btn {
   display:flex;
   justify-content:flex-start;
-  padding-inline:8px;
+  padding-inline:17px;
   color:var(--fg2);
   background:var(--dx-rail-surface);
   border-color:transparent;
-  border-radius:9px;
+  border-radius:0;
+  box-shadow:inset 0 1px var(--hair2);
   z-index:2;
 }
 :root:not([data-skin]) body.vertical #tabstrip.rail-collapsed #tabs > #newtab-btn { background:var(--dx-rail-surface); }
@@ -183,8 +196,8 @@ body.vertical .tab[data-multi-selected] {
 
 /* Keep real pins and saved shortcuts together in one scroll viewport.
    Three columns and two full 40px rows (plus one gap) fit without clipping. */
-#rail-pins[hidden] { display:none !important; }
-#rail-stars { display:contents; }
+:is(#rail-pins,#rail-active-pin)[hidden] { display:none !important; }
+:is(#rail-stars,#rail-active-pin) { display:contents; }
 body.vertical #tabstrip.rail-open :is(#tabs,#rail-pins) {
   scrollbar-color:color-mix(in srgb,var(--fg2) 60%,transparent) transparent;
 }
@@ -197,17 +210,17 @@ body.vertical #tabstrip.rail-open #rail-pins {
 /* On shorter windows preserve six usable pinned targets; a sticky New Tab
    button would otherwise sit on top of the second row. */
 @media (max-height:500px) {
+  body.vertical #tabstrip.rail-open #tabs:has(#rail-pins:not([hidden])) { scroll-padding-block-end:0; }
   body.vertical #tabstrip.rail-open #tabs:has(#rail-pins:not([hidden])) > #newtab-btn { position:static; }
 }
 body.vertical #tabstrip.rail-collapsed #rail-pins { display:contents; }
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned { width:100%; height:40px; padding:0; }
+body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned { width:100%; height:40px; padding:0; }
 .starred-shortcut {
   display:grid; place-items:center; min-width:0; min-height:0; padding:0;
   border:1px solid var(--hair); border-radius:var(--r-sm);
   background:var(--dx-rail-tile,var(--field)); color:var(--fg2); cursor:pointer;
 }
 .starred-shortcut:hover { color:var(--fg); background:var(--hover); }
-.starred-shortcut[aria-current="page"] { border-color:var(--accent); background:var(--active); }
 .starred-shortcut:focus-visible { outline:2px solid var(--dx-rail-focus,var(--accent)); outline-offset:-2px; }
 .starred-shortcut-icon { width:18px; height:18px; display:grid; place-items:center; }
 .starred-shortcut-monogram {
@@ -219,69 +232,72 @@ body.vertical #tabstrip.rail-collapsed .starred-shortcut { width:32px; height:32
 @media (forced-colors:active) {
   .starred-shortcut:focus-visible { outline-color:Highlight; }
 }
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned:not(.active,:hover) {
-  background:var(--dx-rail-tile);
+/* The active bookmark is now the real pinned tab. Keep its accent fully
+   inside the tile, on the same side as the accent on ordinary tab rows. */
+:root body.vertical #tabstrip #rail-active-pin > .tab.pinned.active::after {
+  top:8px; bottom:8px; width:2px; inset-inline:auto 0;
+  background:var(--accent); pointer-events:none;
 }
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned > .tab-select {
+@media (forced-colors:active) {
+  :root body.vertical #tabstrip #rail-active-pin > .tab.pinned.active::after {
+    background:Highlight; forced-color-adjust:none;
+  }
+}
+body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned > .tab-select {
   width:100%;
   height:100%;
   padding:0;
   justify-content:center;
   border-radius:8px;
 }
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned .t { display:none; }
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned .tab-pin-btn {
+body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned .t { display:none; }
+/* The × is Unpin, never Close. Keep it visible and independently
+   clickable in compact and expanded mode, clear of the center favicon. */
+body.vertical #tabstrip #rail-active-pin .tab-unpin-btn {
   position:absolute;
-  inset-block-start:0;
-  inset-inline-end:0;
-  width:17px;
+  inset-block-start:1px;
+  inset-inline-end:1px;
+  width:18px;
   height:18px;
   padding:0;
-  border-radius:5px;
+  border-radius:var(--r-xs);
   color:var(--fg2);
-  background:var(--dx-rail-hover);
-  /* The favicon target must never intercept the dedicated unpin button,
-     even before the pointer enters a newly restored tile. */
-  opacity:.66;
-  pointer-events:auto;
+  background:var(--hover);
   z-index:2;
 }
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned:is(:hover,:focus-within) .tab-pin-btn {
-  opacity:1;
+body.vertical #tabstrip.rail-collapsed #rail-active-pin .tab-unpin-btn { width:16px; height:16px; }
+body.vertical #tabstrip #rail-active-pin .tab-unpin-btn:hover {
+  color:var(--fg);
+  background:var(--active);
 }
-@media (hover:none) {
-  body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned .tab-pin-btn {
-    opacity:1;
-    pointer-events:auto;
-  }
-}
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned .zzz {
+body.vertical #tabstrip #rail-active-pin .tab-unpin-btn svg { width:10px; height:10px; }
+body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned .zzz {
   inset-block: auto 3px;
   inset-inline: auto 3px;
 }
 
-:root:not([data-skin]) body.vertical #tabstrip #tabs :is(button,.gchip):focus-visible {
+:root:not([data-skin]) body.vertical #tabstrip :is(#rail-head button,#workspace-btn,#tabs :is(button,.gchip)):focus-visible {
   outline:2px solid var(--dx-rail-focus);
   outline-offset:-2px;
 }
 @media (forced-colors:active) {
-  :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab.pinned { border-color:ButtonText; }
-  :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-pins) > .tab:is(.active,[data-multi-selected]) { border-color:Highlight; }
-  :root:not([data-skin]) body.vertical #tabstrip #tabs :is(button,.gchip):focus-visible {
+  :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab.pinned { border-color:ButtonText; }
+  :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab:is(.active,[data-multi-selected]) { border-color:Highlight; }
+  :root:not([data-skin]) body.vertical #tabstrip :is(#rail-head button,#workspace-btn,#tabs :is(button,.gchip)):focus-visible {
     outline-color:Highlight;
   }
 }
 
 /* The pinned grid's order runs inline; match its keyboard and DOM order. */
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned.drop-before {
+body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned.drop-before {
   box-shadow: inset 2px 0 var(--dx-rail-focus);
 }
-body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned.drop-after {
+body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned.drop-after {
   box-shadow: inset -2px 0 var(--dx-rail-focus);
 }
-:root[dir="rtl"] body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned.drop-before {
+:root[dir="rtl"] body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned.drop-before {
   box-shadow: inset -2px 0 var(--dx-rail-focus);
 }
-:root[dir="rtl"] body.vertical #tabstrip.rail-open #rail-pins > .tab.pinned.drop-after {
+:root[dir="rtl"] body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned.drop-after {
   box-shadow: inset 2px 0 var(--dx-rail-focus);
 }

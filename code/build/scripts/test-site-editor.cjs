@@ -1,0 +1,187 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const {JSDOM} = require('jsdom');
+const folder = path.join(__dirname,'../../code');
+const {save,validateFiles} = require(path.join(folder,'src/main/site-editor'));
+const {artifactRevisionPrompt} = require(path.join(folder,'src/main/ai-artifacts'));
+const base = () => ({kind:'site',title:'A website',files:[{path:'index.html',content:'<!doctype html><title>One</title><main>Saved</main>'},{path:'styles.css',content:'body { color: teal; }'}]});
+test('numeric-only preview hashes keep a stable DNS-shaped origin without renaming older hosts', () => {
+  const { registerSiteArtifact, resolveSiteRequest } = require(path.join(folder, 'src/main/ai-site-host'));
+  const registry = new Map();
+  const filesFor = title => [
+    { path: 'index.html', content: '<!doctype html><h1>' + title + '</h1><button id="probe">Apply</button><script src="index.js"></script>' },
+    { path: 'index.js', content: 'document.getElementById("probe").onclick=()=>document.body.dataset.applied=1;' },
+  ];
+  const before = registerSiteArtifact(registry, { files: filesFor('First title') });
+  assert.equal(before.id, '780419d8', 'a working existing origin retains its preview storage');
+  const edited = registerSiteArtifact(registry, { files: filesFor('Newest title') });
+  assert.equal(edited.id, 'site-06085700', 'Chromium must not parse an all-digit hash as IPv4');
+  assert.equal(registerSiteArtifact(registry, { files: filesFor('Newest title') }).id, edited.id);
+  const { hostname, pathname } = new URL(edited.url);
+  const served = resolveSiteRequest(registry, hostname, pathname);
+  assert.equal(served.status, 200);
+  assert.match(served.body, /Newest title/);
+});
+test('source saves are atomic, versioned and preserve manual source including outer whitespace', () => {
+  const current=base(), files=current.files.map(f=>({...f}));
+  files[1].content='\n  body { color: red; }\n';
+  const r=save(current,{baseVersion:1,files});
+  assert.equal(r.ok,true); assert.equal(r.artifact.version,2); assert.deepEqual(r.artifact.files,files); assert.equal(r.artifact.history.length,1);
+  assert.match(artifactRevisionPrompt(r.artifact,'Make it smaller'),/body \{ color: red; \}/);
+  assert.equal(save(r.artifact,{baseVersion:1,files}).ok,false);
+  const {applySourceEdit} = require(path.join(folder,'src/main/ai-artifact-edit'));
+  assert.equal(applySourceEdit(r.artifact,{baseVersion:1,files}).ok,false,'a stale chat-card edit cannot replace a newer workspace save');
+  const renderer = require(path.join(folder,'assets/ai-artifacts'));
+  assert.equal(renderer.sanitize(r.artifact).version,2,'opening the saved conversation must retain its current source version');
+  assert.equal(current.files[1].content,'body { color: teal; }');
+});
+test('editor rejects the whole draft rather than silently omitting unsafe, blank, duplicate, overly long or excess files',() => {
+  const current=base(); for(const row of [{path:'bad.exe',content:'abc'}, {path:'../bad.js',content:'abc'},{path:'index.html',content:'again'},{path:'foo.css',content:' '},{path:'foo.css',content:'a'.repeat(120001)}]) {
+    assert.equal(save(current,{baseVersion:1,files:[...current.files,row]}).ok,false);
+  }
+  assert.notEqual(validateFiles(Array.from({length:25},(_,i)=>({path:i+'.txt',content:'x'})),true),'');
+  assert.equal(validateFiles([{path:'empty.js',content:''}],true),'');
+  assert.equal(save(current,{baseVersion:1,files:[{path:'only.json',content:'{}'}]}).ok,false);
+});
+test('an explicit profile commit leaves the previous artifact and exact metadata on failure', () => {
+  const { commitArtifact } = require(path.join(folder,'src/main/site-editor'));
+  const initial=base(), next=save(initial,{baseVersion:1,files:initial.files}).artifact;
+  const message={artifact:initial}, chat={updatedAt:123,messages:[message]};
+  const rejected = commitArtifact(chat,message,next,()=>{
+    assert.equal(message.artifact,next,'the disk writer serializes the proposed complete chat');
+    return false;
+  });
+  assert.equal(rejected,false);
+  assert.equal(message.artifact,initial);
+  assert.equal(Object.hasOwn(message,'editedAt'),false);
+  assert.equal(chat.updatedAt,123);
+  message.editedAt=456;
+  assert.equal(commitArtifact(chat,message,next,()=>{throw new Error('temporary failure');}),false);
+  assert.equal(message.editedAt,456);
+  assert.equal(commitArtifact(chat,message,next,()=>true),true);
+  assert.equal(message.artifact,next);
+  assert.equal(message.editedAt,chat.updatedAt);
+});
+test('Code only: give narrow side-by-side layouts the full viewport and restore docking when room returns', () => {
+  const { presentation } = require(path.join(folder,'src/main/site-editor'));
+  const dock = (x,width) => ({x,y:62,width,height:456});
+  for (const width of [480,600]) {
+    for (const rail of [46,208]) {
+      const rect = dock(rail,Math.max(0,width-rail-480));
+      const covered = presentation({width,dock:rect,aiOpen:true});
+      assert.deepEqual(covered,{canSwitch:true,chatVisible:false,coversChat:true,bounds:dock(0,width)});
+      const chat = presentation({width,dock:rect,aiOpen:true,chatSelected:true});
+      assert.equal(chat.chatVisible,true); assert.equal(chat.coversChat,false);
+    }
+  }
+  const wide = dock(208,592);
+  assert.deepEqual(presentation({width:1280,dock:wide,aiOpen:true,chatSelected:true}), {canSwitch:false,chatVisible:false,coversChat:false,bounds:wide});
+  const closed = presentation({width:480,dock:dock(208,272),aiOpen:false,chatSelected:true});
+  assert.deepEqual(closed,{canSwitch:false,chatVisible:false,coversChat:false,bounds:dock(0,480)});
+  const usable = dock(100,360);
+  assert.equal(presentation({width:900,dock:usable,aiOpen:true}).bounds, usable);
+});
+const html=readFileSync(path.join(folder,'src/renderer/pages/site-editor.html'),'utf8'), script=readFileSync(path.join(folder,'assets/site-editor.js'),'utf8');
+async function mount(t, state) {
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.invalid/'});
+  t.after(()=>dom.window.close()); const w=dom.window, d=w.document;
+  w.dexerion={invoke:async (ch,p) => {
+    if (ch==='dex:site-editor-load') return {artifact:state.art,draft:state.draft,canSwitch:state.canSwitch,sessionOnly:state.sessionOnly};
+    if (ch==='dex:site-editor-show-chat') {state.switched = true; return true;}
+    if (ch==='dex:site-editor-close') { state.draft=p; return {ok:true}; }
+    if (ch==='dex:site-editor-save') {
+      if (state.diskFailed) return {ok:false,error:'The changes could not be written to disk. Your draft is unchanged.'};
+      const r=save(state.art,p); if(r.ok) {state.art=r.artifact;state.draft=null;} return {...r, sessionOnly:state.sessionOnly};
+    }
+    if (ch==='dex:ai-site-serve') {
+      state.serves.push(p.artifact.files);
+      const result=id=>({ok:true,id,entry:'index.html',pages:['index.html']});
+      return state.serveReply ? state.serveReply(state.serves.length,result) : result('1234abcd');
+    }
+    throw new Error('Unexpected '+ch);
+  }};
+  w.eval(script); await new Promise(r=>setTimeout(r,25));
+  return {w,d,sel:id=>d.getElementById(id),flush:()=>new Promise(r=>setTimeout(r,25))};
+}
+test('real editor DOM: drafts survive file switching + close/reopen, save updates preview, conflicting save does not hide the draft',async(t)=>{
+  const state={art:base(),draft:null,serves:[],canSwitch:true};
+  let f=await mount(t,state);
+  const pick=(f,i)=>{f.sel('file').value=String(i);f.sel('file').dispatchEvent(new f.w.Event('change'));};
+  const input=(f,s)=>{const a=f.d.querySelector('textarea:not([hidden])');a.value=s;a.dispatchEvent(new f.w.Event('input'));};
+  const html='<!doctype html><title>Edited</title><main>Safe literal &lt;b&gt;</main>';
+  input(f,html);pick(f,1);input(f,'body { color: red; }');pick(f,0);
+  assert.equal(f.d.querySelector('textarea:not([hidden])').value,html); assert.equal(f.sel('state').textContent,'Unsaved changes');
+  assert.equal(f.sel('show-chat').hidden,false);
+  f.sel('show-chat').click(); await f.flush();
+  assert.equal(state.switched,true); assert.equal(f.d.querySelector('textarea:not([hidden])').value,html);
+  await f.flush(); assert.ok(f.sel('highlight').querySelector('.tok-tag')); assert.ok(!f.sel('highlight').querySelector('main'));
+  const textrun = f.sel('highlight').firstChild;
+  const scroller = f.d.querySelector('textarea:not([hidden])');
+  scroller.scrollLeft = 15; scroller.dispatchEvent(new f.w.Event('scroll')); await f.flush();
+  assert.equal(f.sel('highlight').firstChild,textrun,'horizontal scrolling reuses the painted token tree');
+  assert.match(textrun.style.transform,/-15px/);
+  assert.equal(state.serves.length,1,'keystrokes do not continually register iframe hosts');
+  f.sel('close').click();await f.flush(); f=await mount(t,state);
+  assert.equal(f.d.querySelector('textarea:not([hidden])').value,html);
+  assert.equal(f.d.querySelector('iframe').sandbox?.contains?.('allow-top-navigation') || false,false);
+  f.d.dispatchEvent(new f.w.KeyboardEvent('keydown',{ctrlKey:true,key:'s',bubbles:true,cancelable:true}));await f.flush();
+  assert.equal(state.art.version,2);assert.equal(state.serves.at(-1)[0].content,html);assert.equal(state.art.files[1].content,'body { color: red; }');
+  input(f,'another draft');state.art={...state.art,version:3};f.sel('save').click();await f.flush();assert.match(f.sel('status').textContent,/changed elsewhere/);assert.equal(f.sel('state').textContent,'Unsaved changes');
+});
+
+test('editor keeps a draft after a write failure and labels successful session-only changes honestly',async(t)=>{
+  const state={art:base(),draft:null,serves:[],diskFailed:true,sessionOnly:true};
+  const f=await mount(t,state), a=f.d.querySelector('textarea:not([hidden])');
+  a.value='<!doctype html><title>Retried</title><main>Draft remains</main>'; a.dispatchEvent(new f.w.Event('input'));
+  f.sel('save').click(); await f.flush();
+  assert.match(f.sel('status').textContent,/could not be written to disk/); assert.match(a.value,/Draft remains/);
+  assert.equal(f.sel('state').textContent,'Unsaved changes'); assert.equal(state.serves.length,1);
+  state.diskFailed=false; f.sel('save').click(); await f.flush();
+  assert.equal(f.sel('status').textContent,'Saved for this session only.');
+  assert.equal(f.sel('state').textContent,'Session only · v2');
+  assert.equal(state.serves.length,2);
+});
+
+
+test('a late opening preview registration cannot replace an already saved website version',async(t)=>{
+  let completeOld;
+  const state={art:base(),draft:null,serves:[],serveReply:(call,result)=>
+    call===1 ? new Promise(resolve=>{completeOld=()=>resolve(result('1234abcd'));}) : result('5678defa'),
+  };
+  const f=await mount(t,state), a=f.d.querySelector('textarea:not([hidden])');
+  assert.equal(f.d.querySelector('#viewport iframe'),null,'opening registration is still pending');
+  a.value='<!doctype html><title>New page</title><main>Newest saved source</main>';
+  a.dispatchEvent(new f.w.Event('input')); f.sel('save').click(); await f.flush();
+  const frame=f.d.querySelector('#viewport iframe');
+  assert.equal(f.sel('state').textContent,'Saved · v2');
+  assert.equal(frame.src,'dexsite://5678defa/index.html');
+  completeOld(); await f.flush();
+  assert.equal(f.d.querySelector('#viewport iframe'),frame);
+  assert.equal(frame.src,'dexsite://5678defa/index.html');
+});
+
+test('a saved revision replaces the old remote frame and accepts decimal-prefixed preview hosts', async (t) => {
+  const state = { art:base(), draft:null, serves:[], serveReply:(i, reply) => reply(i === 1 ? '1234abcd' : 'site-37970720') };
+  const f = await mount(t, state);
+  const first = f.d.querySelector('#viewport iframe');
+  assert.equal(first.src, 'dexsite://1234abcd/index.html');
+  const a = f.d.querySelector('textarea:not([hidden])');
+  a.value = '<!doctype html><main>Updated preview</main>';
+  a.dispatchEvent(new f.w.Event('input'));
+  f.sel('save').click();
+  await f.flush();
+  const latest = f.d.querySelector('#viewport iframe');
+  assert.notEqual(latest, first, 'load a new origin in a fresh browsing context');
+  assert.equal(first.isConnected, false);
+  assert.equal(latest.src, 'dexsite://site-37970720/index.html');
+  assert.equal(latest.getAttribute('sandbox'), 'allow-scripts allow-same-origin allow-forms');
+  assert.equal(f.sel('preview-status').hidden, true);
+  first.dispatchEvent(new f.w.Event('error'));
+  assert.equal(f.sel('preview-status').hidden, true, 'an old host cannot report failure on the replacement');
+  f.sel('refresh').click();
+  await f.flush();
+  assert.equal(f.d.querySelector('#viewport iframe'), latest, 'reload within the same origin retains the frame');
+});

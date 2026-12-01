@@ -59,9 +59,12 @@ normal account and do not change the browser's theme.
 
 ## Verify the release candidate
 
-Run `npm test` from `code/build` for offline source and regression checks.
-Desktop checks require supported desktop dependencies, a display, and the OS
-keyring for credential tests. Keep Chromium sandboxing enabled.
+From `code/build`, run `npm ci`, `npm test` (offline regressions), and
+`npm run verify` (source and renderer checks). The Windows and Linux Beta
+desktop jobs run the Electron suite with disposable profiles and mock AI
+providers. For packaged updates and release checks, use the separate
+[installer and update verification guide](INSTALLER.md). A local desktop
+run requires a display and the appropriate OS keyring for credential tests.
 
 ## Dexi Tasks and Focus Timer
 

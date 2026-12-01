@@ -1,7 +1,7 @@
 'use strict';
 
 (function expose(root) {
-  const defaults = Object.freeze({ railMode: 'auto', railWidth: 220, railHoverDelay: 280, railCloseDelay: 380, railAnimate: false });
+  const defaults = Object.freeze({ railMode: 'auto', railWidth: 204, railHoverDelay: 280, railCloseDelay: 380, railAnimate: false });
   function preferences(input = {}, base = defaults) {
     const result = { ...defaults };
     for (const [key, min, max] of [['railWidth', 176, 300], ['railHoverDelay', 0, 900], ['railCloseDelay', 0, 1500]]) {
@@ -23,8 +23,7 @@
       onChange(open);
     }
     function reconcile(immediate = false) {
-      if (prefs.railMode === 'expanded') { transition(true); return; }
-      if (prefs.railMode === 'compact') { transition(!suppressed && (focus || dragging)); return; }
+      if (prefs.railMode !== 'auto') { transition(prefs.railMode === 'expanded'); return; }
       if (suppressed) { transition(false); return; }
       const next = pointer || focus || dragging;
       if (next === open) { cancel(); return; }
@@ -59,9 +58,11 @@
   }
   function mount(doc, win, reportWidth) {
     const rail = doc.getElementById('tabstrip');
+    const pin = doc.getElementById('rail-pin');
+    const settingsButton = doc.getElementById('rail-settings-btn');
     const storageKey = 'dexerion.tabSidebar.v1';
-    let prefs = defaults, policyOpen = false, toolPopup = false, groupEditor = false;
-    let motion = null, compactPeek = false;
+    let prefs = defaults, lastUnpinned = 'auto', policyOpen = false, toolPopup = false, groupEditor = false;
+    let motion = null;
     const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
     function applyWidth() {
       const open = policyOpen || toolPopup || groupEditor;
@@ -103,7 +104,13 @@
     const policy = createRailController(transition);
     function show(next) {
       prefs = next;
+      if (next.railMode !== 'expanded') lastUnpinned = next.railMode;
       rail.style.setProperty('--tab-rail-width', next.railWidth + 'px');
+      const pinned = next.railMode === 'expanded';
+      const pinLabel = pinned ? 'Unpin tab sidebar' : 'Keep tab sidebar expanded';
+      pin.setAttribute('aria-pressed', String(pinned));
+      pin.setAttribute('aria-label', pinLabel);
+      pin.title = pinLabel;
       stopMotion();
       policy.setPreferences(next);
       if (!motion) applyWidth();
@@ -128,32 +135,15 @@
       Boolean(el?.closest?.('[data-compact-sidebar-tool]'));
     // Sidebar mini controls must not vanish from underneath the pointer or
     // keyboard focus as the enclosed rail's auto-expand timer elapses.
-    const reportPointer = e => {
+    rail.addEventListener('pointerover', e => {
       if (e.pointerType !== 'touch') policy.pointerOver(!compactTool(e.target));
-    };
-    rail.addEventListener('pointerenter', reportPointer);
-    rail.addEventListener('pointerover', reportPointer);
-    rail.addEventListener('pointerleave', e => {
-      if (e.pointerType === 'touch') return;
-      compactPeek = false;
-      policy.pointerOver(false);
-      reportFocus();
     });
+    rail.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') policy.pointerOver(false); });
     const reportFocus = () => {
       const active = doc.activeElement;
-      const inside = Boolean(active && rail.contains(active));
-      if (!inside) compactPeek = false;
-      policy.keyboardFocus(inside && !compactTool(active) &&
-        !active.closest('#sidebar-tool-popup') && (compactPeek || active.matches(':focus-visible')));
+      policy.keyboardFocus(Boolean(active && rail.contains(active) && !compactTool(active) &&
+        !active.closest('#sidebar-tool-popup') && active.matches(':focus-visible')));
     };
-    // Compact is manually revealable even when the pointer policy is off.
-    rail.addEventListener('click', e => {
-      if (rail.classList.contains('rail-collapsed') && !e.target.closest('button, input, select, textarea, a')) {
-        compactPeek = prefs.railMode === 'compact';
-        rail.focus({ preventScroll: true });
-        policy.keyboardFocus(true);
-      }
-    });
     rail.addEventListener('focusin', reportFocus);
     rail.addEventListener('focusout', () => queueMicrotask(reportFocus));
     rail.addEventListener('dragstart', () => policy.drag(true));
@@ -161,12 +151,13 @@
     doc.addEventListener('drop', () => policy.drag(false));
     doc.addEventListener('keydown', e => {
       if (e.defaultPrevented || e.key !== 'Escape' || !rail.contains(doc.activeElement)) return;
-      e.preventDefault();
-      compactPeek = false;
-      if (doc.activeElement !== rail) rail.focus({ preventScroll: true });
       policy.dismiss();
     });
     win.addEventListener('blur', () => { policy.pointerOver(false); policy.keyboardFocus(false); policy.drag(false); });
+    pin.addEventListener('click', () => save({ railMode: prefs.railMode === 'expanded' ? lastUnpinned : 'expanded' }));
+    settingsButton.addEventListener('click', () => {
+      win.dexerion.invoke('dex:new-tab', 'dexerion://settings#sidebar', false).catch(() => {});
+    });
     reduced.addEventListener('change', () => {
       if (!reduced.matches || !motion) return;
       stopMotion();
