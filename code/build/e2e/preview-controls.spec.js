@@ -210,8 +210,23 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       await expect.poll(async () => overlayDom(app, 'site', 'document.getElementById("btnFullscreen").textContent'), { timeout: 15000 }).toBe('Exit fullscreen');
       expect(await clickOverlayButton(app, 'site', 'btnFullscreen')).toBe('Exit fullscreen');
       await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'site' })), { timeout: 15000 }).toBe(false);
-      expect(await clickOverlayButton(app, 'site', 'btnCloseOverlay')).toBeTruthy();
-      await expect.poll(async () => (await overlayUrls(app)).some((u) => /artifact\?/.test(u)), { timeout: 10000 }).toBe(false);
+      await test.step('Close the native site view without waiting for a reply from the disposed renderer', async () => {
+        expect(await overlayDom(app, 'site', '(() => { const b=document.getElementById("btnCloseOverlay"); return Boolean(b && !b.hidden && !b.disabled); })()')).toBe(true);
+        const id = await inMain(app, 'submit Close to the native site view', ({ webContents }) => {
+          const wc = webContents.getAllWebContents().find(w => !w.isDestroyed() &&
+            /^dexerion:\/\/artifact\/?\?.*overlay=1/.test(w.getURL()));
+          if (!wc) throw new Error('Expected a native site preview to close.');
+          const id = wc.id;
+          void wc.executeJavaScript('document.getElementById("btnCloseOverlay").click()').catch(() => {});
+          return id;
+        });
+        await expect.poll(() => inMain(app, 'verify native site view disposal', ({ BrowserWindow,webContents }, id) => {
+          const wc = webContents.fromId(id);
+          return (!wc || wc.isDestroyed()) && !BrowserWindow.getAllWindows().some(w =>
+            w.contentView.children.some(view => view.webContents?.id === id));
+        },id), { timeout: 10000 }).toBe(true);
+        await expect.poll(async () => (await overlayUrls(app)).some((u) => /artifact\?/.test(u)), { timeout: 10000 }).toBe(false);
+      });
     });
 
     await phase('Open the standalone site and verify its desktop chrome', async () => {
