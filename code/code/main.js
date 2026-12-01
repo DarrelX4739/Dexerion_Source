@@ -232,6 +232,11 @@ let extensions = null;
 const startupLinks = findLaunchUrls(process.argv);
 let canOpenExternalLinks = false;
 let didOpenStartupLinks = false;
+// CI diagnosis only: fixed readiness milestones, no profile data or URLs.
+const traceStartup = !app.isPackaged && process.env.DEX_AI_TEST === '1' &&
+  process.env.DEX_E2E_STARTUP_TRACE === '1'
+  ? phase => console.log('[dex-startup] ' + phase)
+  : () => {};
 function routeExternalLinks(urls) {
   for (const url of urls) {
     if (!canOpenExternalLinks) {
@@ -246,6 +251,7 @@ function routeExternalLinks(urls) {
 }
 async function startup() {
   await app.whenReady();
+  traceStartup('electron ready');
   // Default-browser registration (packaged builds only — in dev the exe
   // path would be the Electron dev binary). Best-effort, HKCU, no admin.
   if (app.isPackaged && process.platform === 'win32') {
@@ -313,6 +319,7 @@ async function startup() {
   browser.registerInternalProtocol();
   browser.syncTheme();
   await extensions.restore();
+  traceStartup('profile and extensions restored');
   // Design review: four chrome identities (?skin=…), one window each, tiled over
   // the work area on the same tab set. Launch this with --user-data-dir pointed
   // somewhere throwaway: nothing is restored and preview windows are excluded
@@ -350,6 +357,7 @@ async function startup() {
   browser.restoreSessionOrNewTab({
     noWelcome: () => startupLinks.length > 0 || didOpenStartupLinks,
     onReady: () => {
+      traceStartup('first shell ready');
       didOpenStartupLinks = startupLinks.length > 0;
       canOpenExternalLinks = true;
       routeExternalLinks(startupLinks.splice(0));
@@ -362,6 +370,7 @@ async function startup() {
       });
     },
   });
+  traceStartup('shell restoration requested');
   // Boot memory report: one summed figure across every Dexerion process.
   // (workingSetSize/privateBytes are already KB in Electron's MemoryInfo; the
   // old `…KB` names never existed, which made this line print ~0 forever.)
@@ -1977,6 +1986,7 @@ app.on('before-quit', flushOnQuit);
 // Single instance (a proper default browser routes second launches —
 // e.g. clicked links — into the running window instead of a new process).
 if (!app.requestSingleInstanceLock()) {
+  traceStartup('single instance lock not acquired');
   primaryInstance = false;
   app.quit();
 } else {
