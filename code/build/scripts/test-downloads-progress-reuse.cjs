@@ -113,18 +113,61 @@ if (process.argv.includes('--bench')) {
     assert.equal(f.hooks.has('dex:downloads-updated'), true);
   });
 
-  test('focus, pending deletion, state changes, ordering and empty/error paths retain existing behavior', async (t) => {
+  test('progress refresh keeps the focused action on the same active or finished download', async (t) => {
+    const f = fixture(html, t);
+    const finished = complete(1);
+    await f.update([active(), finished]);
+    const originalPause = button(f.list.children[0], 'Pause');
+    originalPause.focus();
+    await f.update([active({ received: 2400 }), finished]);
+    assert.equal(f.document.activeElement, button(f.list.children[0], 'Pause'));
+    assert.notEqual(f.document.activeElement, originalPause);
+
+    const open = button(f.list.children[1], 'Open');
+    open.focus();
+    await f.update([active({ received: 2500 }), finished]);
+    assert.equal(f.document.activeElement, open);
+    assert.equal(button(f.list.children[1], 'Open'), open);
+
+    const renamed = complete(1, { fileName: 'renamed.txt' });
+    await f.update([renamed, active({ received: 2600 })]);
+    assert.equal(f.document.activeElement, button(f.list.children[0], 'Open'));
+    assert.equal(f.list.children[0].querySelector('.dl-title').textContent, 'renamed.txt');
+  });
+
+  test('refresh follows Pause to Resume, falls back to search on removal, and leaves deliberate focus changes alone', async (t) => {
+    const f = fixture(html, t);
+    const search = f.document.getElementById('download-query');
+    const filter = f.document.getElementById('download-filter');
+    await f.update([active(), complete(1)]);
+    button(f.list.children[0], 'Pause').focus();
+    await f.update([active({ state: 'paused' }), complete(1)]);
+    assert.equal(f.document.activeElement, button(f.list.children[0], 'Resume'));
+    await f.update([active({ state: 'paused', canResume: false }), complete(1)]);
+    assert.equal(f.document.activeElement, search, 'do not redirect to Cancel or Delete when Resume is disabled');
+    button(f.list.children[1], 'Open').focus();
+    await f.update([active()]);
+    assert.equal(f.document.activeElement, search);
+
+    button(f.list.children[0], 'Pause').focus();
+    let resolve;
+    f.invoke.set('dex:downloads', () => new Promise(r => { resolve = r; }));
+    const refresh = f.update([]);
+    filter.focus();
+    filter.value = 'completed';
+    filter.dispatchEvent(new f.window.Event('change'));
+    resolve([complete(2)]);
+    await refresh;
+    assert.equal(f.document.activeElement, filter);
+    assert.equal(f.list.children[0].querySelector('.dl-title').textContent, 'finished-2.txt');
+  });
+
+  test('pending deletion, state changes, ordering and empty/error paths retain existing behavior', async (t) => {
     const f = fixture(html, t);
     const rows = [active(), complete(1), complete(2)];
     await f.update(rows);
 
-    let old = f.list.children[1];
-    button(old, 'Open').focus();
-    await f.update(rows);
-    assert.notEqual(f.list.children[1], old);
-    assert.equal(f.document.activeElement, f.document.body, 'focused rows still take the old rebuild path');
-
-    old = f.list.children[1];
+    const old = f.list.children[1];
     let finishDelete;
     f.invoke.set('dex:download-delete', () => new Promise(resolve => { finishDelete = resolve; }));
     button(old, 'Delete').click();

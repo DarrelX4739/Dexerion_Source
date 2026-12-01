@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
+const { captureKeyboardState, keyboardPixelProbe } = require('./capture-keyboard-state');
 
 for (const theme of ['dark', 'light']) {
   test(`History keeps keyboard focus after a row is deleted in ${theme} mode`, async ({}, info) => {
@@ -37,22 +38,21 @@ for (const theme of ['dark', 'light']) {
           visible:active.id==='q' ? style.boxShadow!=='none' : active.matches(':focus-visible')&&parseFloat(style.outlineWidth)>=2&&style.outlineStyle!=='none',
         };
       })()`);
-      const capture = async state => {
-        if (process.env.DEX_E2E_DESKTOP_PIXELS !== '1') return;
-        const png = await run.app.evaluate(async ({ webContents }, url) => {
-          const wc = webContents.getAllWebContents().find(wc => wc.getURL() === url);
-          return (await wc.capturePage()).toPNG().toString('base64');
-        }, url).catch(error => {
-          if (process.platform !== 'linux' || !String(error).includes('UnknownVizError')) throw error;
-          info.annotations.push({ type: 'appearance', description: 'Linux child compositor could not capture History; computed focus was still checked.' });
-          return null;
+      const snapshot = `(() => {
+        const rows=[...document.querySelectorAll('.dx-item')];
+        const active=document.activeElement;
+        return (${keyboardPixelProbe})(rows, 'b', {
+          labels:rows.map(row=>row.querySelector('b').textContent),
+          label:active.closest('.dx-item')?.querySelector('b')?.textContent,
+          action:active.textContent,
+          focused:document.hasFocus()&&active.matches(':focus-visible')&&getComputedStyle(active.closest('.actions')||active).opacity==='1',
         });
-        if (png) {
-          const output = info.outputPath(`appearance-history-${theme}-${state}.png`);
-          fs.mkdirSync(path.dirname(output), { recursive: true });
-          fs.writeFileSync(output, Buffer.from(png, 'base64'));
-        }
-      };
+      })()`;
+      const capture = (state, labels, label, absentTitle) => captureKeyboardState(run, info, {
+        url, snapshot, name: `appearance-history-${theme}-${state}`, absentTitle,
+        accept: observed => observed.focused && observed.action === 'Delete' && observed.label === label &&
+          observed.labels.join('|') === labels.join('|'),
+      });
       await expect.poll(() => read(`({theme:document.documentElement.dataset.theme, rows:document.querySelectorAll('.dx-item').length})`)).toEqual({ theme, rows: 3 });
       await expect.poll(async () => {
         await run.app.evaluate(({ BrowserWindow, webContents }, [shell, url]) => {
@@ -69,12 +69,15 @@ for (const theme of ['dark', 'light']) {
       await key('Tab');
       await expect.poll(focused).toEqual({ label: 'Middle', visible: true });
       await expect.poll(() => read(`document.activeElement.textContent`)).toBe('Delete');
-      await capture('before-delete');
+      const before = await capture('before-delete', ['First', 'Middle', 'Last'], 'Middle');
       for (const [label, count] of [['Last', 2], ['First', 1], ['Search', 0]]) {
         await key('Space');
         await expect.poll(() => read(`document.querySelectorAll('.dx-item').length`)).toBe(count);
         await expect.poll(focused).toEqual({ label, visible: true });
-        if (count === 2) await capture('after-delete');
+        if (count === 2 && before) await capture('after-delete', ['First', 'Last'], 'Last', before.titles[2]);
+        else if (count === 2 && process.env.DEX_E2E_DESKTOP_PIXELS === '1') {
+          info.annotations.push({ type: 'appearance-unverified', description: 'No matched History pair: the before frame could not be verified.' });
+        }
       }
     } finally {
       try { if (run) await run.app.close(); }
