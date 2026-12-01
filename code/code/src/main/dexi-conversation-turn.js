@@ -11,12 +11,28 @@ const {runNativeIntent} = require('./dexi-native-intents');
 const {executePomodoroSkill} = require('./dexi-pomodoro-skill');
 const {skillOf} = require('./ai-skills');
 const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
-const {itemsFromCalls,typedClock} = require('./dexi-task-proposals');
+const {itemsFromCalls,typedClock,typedSpan} = require('./dexi-task-proposals');
 const {explicitArtifact} = require('./dexi-route-intents');
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
-const blocked=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
+const unsafeText=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
 const attempts=new WeakMap(), clarification=new WeakMap();
+// Wording is not a capability or routing signal. After the provider selects
+// a real tool, withhold known negations/examples and quoted instructions.
+// Quoted text matching a proposed task title is data, not an instruction.
+function executionText(text,input) {
+  if(input?.action!=='add' || typeof input.title!=='string') return text;
+  const quoted=[...text.matchAll(/"([^"\n]+)"|“([^”\n]+)”/g)]
+    .find(m=>(m[1]??m[2]).toLowerCase()===input.title.toLowerCase());
+  return quoted && quoted.index>0 ? text.slice(0,quoted.index)+' '+text.slice(quoted.index+quoted[0].length) : text;
+}
+function previousDraft(rows,now) {
+  const draft=rows.at(-3),response=rows.at(-2);
+  const age=now-draft?.createdAt;
+  return response?.role==='model' && response.model!=='dexi-local' && isPlainTyped(draft) &&
+    draft.model!=='dexi-local' && typeof draft.text==='string' && draft.text.length<=1400 &&
+    Number.isFinite(age) && age>=0 && age<=900000 && !unsafeText.test(draft.text) ? draft : null;
+}
 
 function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,utilityDeps,tasks,timer,basic,confirm,emit,now=Date.now}) {
   const fresh=()=>{
@@ -24,7 +40,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
     const m=turns().at(-1);
     const age=now()-m?.createdAt;
     return isPlainTyped(m) && m.model!=='dexi-local' && m.id===messageId &&
-      typeof m.text==='string' && m.text.length<=1400 && m.text.trim() && !blocked.test(m.text) && !explicitArtifact(m.text) &&
+      typeof m.text==='string' && m.text.length<=1400 && m.text.trim() && !explicitArtifact(m.text) &&
       age>=0 && age<=120000 ? m : null;
   };
   const message=fresh();
@@ -42,8 +58,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
   const stillFresh=()=>{const current=fresh();return message && current?.id===message.id && current?.text===message.text;};
   return {
     offer:()=>Boolean(first && stillFresh()),
-    fresh:()=>Boolean(stillFresh()),
-    suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available alongside reports and websites, including Quick notes, Calculator, Unit converter, World clock, Dice and coin, Text tools, Stopwatch, and Now Playing. Use a named tool when it matches the user’s intent, even if the person does not name the tool. Do not conflate Quick notes with AI memory, or Stopwatch with a countdown. Interpret the user’s own language and propose a function when appropriate, not instructions for the user to type. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Interpret ordinary local time shorthand (12 30 pm is 12:30; 7 15 pm is 19:15). Include a supplied time even when the user writes it with spaces. If a day or AM/PM was genuinely missing, use a short follow-up together with the original title and other details. Do not guess an ambiguous time. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
+    fresh:()=>Boolean(stillFresh() && !unsafeText.test(message.text)),
+    suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available alongside reports and websites, including Quick notes, Calculator, Unit converter, World clock, Dice and coin, Text tools, Stopwatch, and Now Playing. Use a named tool when it matches the user’s intent, even if the person does not name the tool. Do not conflate Quick notes with AI memory, or Stopwatch with a countdown. Decide from what the user means in conversation, not a command or specific wording. Send a real function only for an action the person actually wants now; negations, examples and quoted instructions are not requests. Propose a faithful task title instead of requiring the person to repeat their request in a special format. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Interpret ordinary local time shorthand (12 30 pm is 12:30; 7 15 pm is 19:15). Include a supplied time even when the user writes it with spaces. If a day or AM/PM was genuinely missing, use a short follow-up together with the original title and other details. Do not guess an ambiguous time. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
       (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.' : '') : '',
     localTool:async reply=>{
       const initial=first;first=false;
@@ -53,20 +69,35 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       if (!initial || !stillFresh() || local.length!==calls.length || local.some(c=>c.parseError)) return {text:denied};
       const name=skillOf(local[0].name).id;
       let input=local[0].input;
-      if (!input || typeof input!=='object' || Array.isArray(input) || prior && name!=='manage_tasks') return {text:denied};
+      if (!input || typeof input!=='object' || Array.isArray(input) || prior && name!=='manage_tasks' ||
+          unsafeText.test(executionText(message.text,name==='manage_tasks'?input:null))) return {text:denied};
       let seen=attempts.get(owner);
       if (!seen) attempts.set(owner,seen=new Map());
       for (const [key,when] of seen) if (now()-when>=120000) seen.delete(key);
       if (seen.has(messageId) || seen.size>=256) return {text:'That request was already used. Send a new message to try again.'};
       seen.set(messageId,now());
-      const text=prior ? prior.text+' '+message.text : message.text;
-      const at=prior?.at ?? message.createdAt;
+      let draft=null;
+      if (name==='manage_tasks' && local.some(c=>c.input?.usePreviousDraft===true)) {
+        if (!prior && local.every(c=>skillOf(c.name).id==='manage_tasks' &&
+            c.input?.action==='add' && c.input.usePreviousDraft===true)) draft=previousDraft(turns(),now());
+        if (!draft || (local.length===1 && (typeof input.title!=='string'||!typedSpan(draft.text,input.title))))
+          return {text:'I couldn’t verify the earlier draft. Nothing changed.'};
+      }
+      const stripDraftFlag=args=>{
+        if (args?.usePreviousDraft!==false && (!draft || args?.usePreviousDraft!==true)) return args;
+        const {usePreviousDraft,...rest}=args;
+        return rest;
+      };
+      if (name==='manage_tasks') input=stripDraftFlag(input);
+      const text=prior ? prior.text+' '+message.text : draft?.text??message.text;
+      const at=prior?.at ?? draft?.createdAt ?? message.createdAt;
       if (prior && (input.action!=='add' || typeof input.title!=='string' ||
           input.title.trim().toLowerCase()!==prior.title)) return {text:denied};
       let ran=false;
       try {
         if (local.length>1) {
-          const items=!prior && itemsFromCalls(local.map(c=>({...c,name:skillOf(c.name).id})),text,at);
+          const normalized=local.map(c=>({...c,name:skillOf(c.name).id,input:stripDraftFlag(c.input)}));
+          const items=!prior && itemsFromCalls(normalized,text,at);
           if (!items) return {text:'I couldn’t verify each requested action. Nothing changed. Please give each task its own title and due date, or ask for one browser action at a time.'};
           const result=await executeBatch({batch:{items},live:stillFresh,confirm:(title,detail)=>confirm('manage_tasks',{title,detail}),
             tasks:(action,args)=>{
@@ -78,8 +109,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         }
         let proposal;
         if (name==='manage_tasks' || name==='control_pomodoro') {
-          const cut=typeof input.title==='string'?text.toLowerCase().indexOf(input.title.toLowerCase()):-1;
-          const outsideTitle=cut<0?text:text.slice(0,cut)+' '+text.slice(cut+input.title.length);
+          const span=typeof input.title==='string' && typedSpan(text,input.title);
+          const outsideTitle=span ? text.slice(0,span.start)+' '+text.slice(span.end) : text;
           const rel=name==='manage_tasks' && input.action==='add' && relativeDue(outsideTitle,at);
           const clock=name==='manage_tasks' && input.action==='add' && !rel ? typedClock(outsideTitle) : '';
           if (name==='manage_tasks' && input.action==='add' && !rel && /\b(?:UTC|GMT|AEST|AEDT|PST|PDT|CST|CDT|EST|EDT)\b|\b[A-Z][a-z]+\/[A-Z][A-Za-z_]+\b/.test(outsideTitle))
@@ -98,11 +129,10 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           if (name==='manage_tasks' && input.action==='add' && proposal.command) {
             const literal = /\b(?:called|named|call it|name it)\s+(.+?)(?:\s+(?:(?:with\s+)?(?:high|medium|low)\s+priority|due\b|for (?:today|tomorrow)\b|(?:on|in|to) (?:my|the) (?:task list|checklist|to[ -]?do list)\b)|[.!?]?$)/i.exec(prior?.text || message.text);
             const priorities = [...text.matchAll(/\b(high|medium|low)[ -]+priority\b/gi)].map(m=>m[1].toLowerCase());
-            if ((literal && literal[1].trim().replace(/^["“']|["”']$/g,'').toLowerCase()!==input.title.toLowerCase()) ||
+            if ((rel && literal && literal[1].trim().replace(/^["“']|["”']$/g,'').toLowerCase()!==input.title.toLowerCase()) ||
                 priorities.some(p=>p!==input.priority)) return {text:'I couldn’t verify the proposed task title or priority. Nothing has been added.'};
           }
-          if (proposal.clarification && typeof input.title==='string' && message &&
-              (prior || message.text.toLowerCase().includes(input.title.toLowerCase()))) {
+          if (proposal.clarification && !draft && typeof input.title==='string' && input.title.trim() && input.title.length<=200) {
             clarification.set(owner,{account,chat,messageId,text,at,title:input.title.trim().toLowerCase(),
               question:proposal.text,field:proposal.field});
           }

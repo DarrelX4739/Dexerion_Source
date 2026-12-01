@@ -9121,26 +9121,21 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-native-action', async (e, { text, preview, accountId, chatId, messageId, ticket, reqId, conversation } = {}) => {
     const { st, shell } = needChrome(e);
     if (!shell || !isTabReadShell(e,st)) throw Error('denied');
+    const directAction = directSidebarActions.parse(text);
+    // Connected chat never routes Tasks through the offline phrase parser.
+    // The provider sees the capabilities and decides whether to propose one.
+    if (preview === true && conversation === true && !st.private && ai.status().hasKey) {
+      if (directAction==='workspace_create_help' ||
+          (directAction==='reading_list_save_help' && !require('./dexi-reading-tool').topic(text)))
+        return directSidebar.preview(st,e.senderFrame,text,directAction);
+      return null;
+    }
     const { parseNativeIntent, runNativeIntent } = require('./dexi-native-intents');
     const batch = nativeTaskBatch.parseBatch(text);
     const command = batch ? null : parseNativeIntent(text);
-    const directAction = directSidebarActions.parse(text);
     const clearHistory = directHistory.parseHistoryClear(text);
     const focusSession = directFocus.parse(text);
     if (preview === true) {
-      // In the ordinary composer, a connected provider gets the native schemas
-      // alongside Reports and Sites. Offline and explicitly local requests
-      // retain the existing exact controls. Never send a list of local records.
-      if (conversation === true && !st.private && ai.status().hasKey && !batch?.followup) {
-        // An ambiguous reference to a saved article and an unsupported
-        // workspace creation are guidance, not instructions to edit the last
-        // site or expose browser data. Keep these two *non-mutating* replies
-        // local. A supported current-article request still goes to the model.
-        if (directAction==='workspace_create_help' ||
-            (directAction==='reading_list_save_help' && !require('./dexi-reading-tool').topic(text)))
-          return directSidebar.preview(st,e.senderFrame,text,directAction);
-        return null;
-      }
       const requested=naturalNative.topics(text);
       const allowProposal=requested.length>0 && !st.private && Boolean(ai.status().hasKey);
       const preferBrowserTool=allowProposal && requested.some(name=>structuredBrowser.names.includes(name));
@@ -9358,7 +9353,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (direct && require('./dexi-session-tool').topic(lastUser.text)) targetTools.push(saveSessionToolId);
     const nativeTurn=require('./dexi-conversation-turn').createTurn({
       owner:st,account:accountAtSend,chat:chatId,messageId,
-      allowed:direct && rows().at(-1)?.text===lastUser.text && !siteIntent.detectSiteIntent(safeMessages,null) && !reportIntent.detectReportIntent(safeMessages,null),
+      allowed:direct && rows().at(-1)?.text===lastUser.text,
       turns:rows,live:nativeLive,browser:direct ? makeDexiBrowserDeps(st,accountAtSend,nativeLive,targetTools) : null,
       utilityDeps:direct ? {
         notes:{

@@ -101,7 +101,8 @@ function decision(text, response, now=new Date(), options={}) {
       catch { return {text:'That date and time is not valid on your device. Nothing was added.'}; }
     }
     const command = validateTaskSkill(candidate);
-    if (!command || (command.input.title && !text.toLowerCase().includes(command.input.title.toLowerCase()))) return {text:clarifications.title};
+    if (!command || (command.input.title && !(options.conversational && command.action==='add') &&
+        !text.toLowerCase().includes(command.input.title.toLowerCase()))) return {text:clarifications.title};
     const {action,input:p} = command;
     const title = action === 'list' ? 'Show your open tasks?' : ({add:'Add',complete:'Complete',reopen:'Reopen'}[action]+' task: '+p.title+'?');
     const detail = (action === 'add' ? 'Due '+p.date+(p.time?' at '+p.time:'')+(p.priority?', '+p.priority+' priority':'')+'. ' : '')+

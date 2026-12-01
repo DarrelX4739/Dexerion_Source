@@ -151,9 +151,20 @@ test('two task function calls from normal chat are shown together and saved once
   const day=add=>{const d=new Date();d.setDate(d.getDate()+add);return [d.getFullYear(),d.getMonth()+1,d.getDate()].map((x,i)=>String(x).padStart(i?2:4,'0')).join('-');};
   const calls=[{name:'manage_tasks',args:{action:'add',title:'polish the trumpet',date:day(1),time:'19:00',priority:'high'}},
     {name:'manage_tasks',args:{action:'add',title:'check the bus timetable',date:day(0),time:'12:00',priority:'low'}}];
+  const paraphrase='Tomorrow the trumpet reeds need restocking. Put that on my list?';
+  const draft='I might need to pack the oboe case tomorrow; also refill the water bottle today.';
+  const approval='Yep, let’s go ahead with those.';
+  const draftCalls=[
+    {name:'manage_tasks',args:{action:'add',title:'pack the oboe case',date:day(1),usePreviousDraft:true}},
+    {name:'manage_tasks',args:{action:'add',title:'refill the water bottle',date:day(0),usePreviousDraft:true}},
+  ];
   const mock=await startAiMock({replyFor(body){
-    return body.messages?.findLast(m=>m.role==='user')?.content===typed && body.tools?.some(t=>t.function.name==='make_site')
-      ? {toolCalls:calls} : 'No tasks requested.';
+    const tail=body.messages?.findLast(m=>m.role==='user')?.content;
+    if(!body.tools?.some(t=>t.function.name==='manage_tasks')) return 'Tasks missing.';
+    if(tail===typed) return {toolCalls:calls};
+    if(tail===paraphrase) return {toolCalls:[{name:'manage_tasks',args:{action:'add',title:'Restock trumpet reeds'}}]};
+    if(tail===approval && body.messages.some(m=>m.role==='user' && m.content===draft)) return {toolCalls:draftCalls};
+    return tail===draft?'Those are two possible tasks.':'No tasks requested.';
   }});
   let fx;
   try {
@@ -171,6 +182,27 @@ test('two task function calls from normal chat are shown together and saved once
     expect(saved.map(x=>[x.title,new Date(x.dueMs).getHours(),x.priority])).toEqual([
       ['check the bus timetable',12,'low'],['polish the trumpet',19,'high']]);
     expect(mock.requests.filter(r=>r.body.messages?.findLast(m=>m.role==='user')?.content===typed)).toHaveLength(2);
+    const thread=win.locator('#ai-messages');
+    async function say(text){await input.fill(text);await expect(send).toHaveAttribute('aria-label','Send');await input.press('Enter');}
+    await say(paraphrase);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Add task: Restock trumpet reeds?');
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Added Restock trumpet reeds');
+    await say(draft);
+    await expect(thread).toContainText('Those are two possible tasks.');
+    expect(await rpc('dex:tasks-list')).toHaveLength(3);
+    await expect(card).toBeHidden();
+    await say(approval);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('pack the oboe case');
+    await expect(card).toContainText('refill the water bottle');
+    await win.click('#ai-ask-yes');
+    await expect.poll(async()=> (await rpc('dex:tasks-list')).map(t=>t.title)).toEqual(
+      expect.arrayContaining(['pack the oboe case','refill the water bottle','Restock trumpet reeds']));
+    const schema=mock.requests.find(r=>r.body.messages?.findLast(m=>m.role==='user')?.content===approval)
+      .body.tools.find(t=>t.function.name==='manage_tasks').function.parameters.properties;
+    expect(schema.usePreviousDraft.type).toBe('boolean');
   } finally {
     try {if(fx) await fx.app.close();} finally {
       if(fx) await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});

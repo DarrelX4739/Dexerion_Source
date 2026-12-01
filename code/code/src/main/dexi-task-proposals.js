@@ -58,4 +58,4 @@ function itemsFromCalls(calls,text,at) {
   }
   return items.map(({item})=>item);
 }
-module.exports={itemsFromCalls,typedClock};
+module.exports={itemsFromCalls,typedClock,typedSpan};

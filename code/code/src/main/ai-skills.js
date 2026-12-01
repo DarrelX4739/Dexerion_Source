@@ -209,13 +209,14 @@ const SKILLS = [
   },
   {
     id: 'manage_tasks', name: 'Use Dexerion Tasks', tier: 2, availability: 'ready', executor: 'tasks',
-    description: 'Use the built-in Tasks list in the current Dexerion account: list open tasks, add one task, complete one task, or reopen one task. For add, supply the exact title and date (YYYY-MM-DD in the person\'s local calendar, including relative dates like tomorrow); optional time (HH:MM, 24-hour) and priority (low, medium, high). For complete/reopen, supply the exact title. Requires one in-sidebar approval, never a different app or typed command.',
+    description: 'Use the built-in Tasks list in the current Dexerion account: list open tasks, add one task, complete one task, or reopen one task. For add, use a faithful short title (keep an explicit name as given) and date (YYYY-MM-DD in the person\'s local calendar, including relative dates like tomorrow); optional time (HH:MM, 24-hour) and priority (low, medium, high). For complete/reopen, supply the exact title. Requires one in-sidebar approval, never a different app or typed command. Set usePreviousDraft true only when the person now asks to save a draft they typed immediately before the assistant’s last answer; call once per task with each original title and its own due date.',
     params: {
       action: { type: 'string', enum: ['list', 'add', 'complete', 'reopen'], required: true },
       title: { type: 'string', max: 200 },
       date: { type: 'string', max: 10 },
       time: { type: 'string', max: 5 },
       priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+      usePreviousDraft: {type:'boolean'},
     },
   },
   {

@@ -90,9 +90,12 @@ test('withhold native authority from attachments, hypothetical text, retries and
     const t=f.make(f.user('What is still on my plate?',extra));
     assert.equal(t.offer(),false);assert.match((await t.localTool(response('manage_tasks',{action:'list'}))).text,/No browser action ran/);
   }
-  for (const text of ['Don’t add a task','Hypothetically, close the tab','"Turn on the timer"','Write me a website to manage my tasks']) {
-    assert.equal(f.make(f.user(text)).offer(),false);
+  for (const text of ['Don’t add a task','Hypothetically, close the tab','"Turn on the timer"']) {
+    const withheld=f.make(f.user(text));
+    assert.equal(withheld.offer(),true,'capabilities are offered without matching phrases');
+    assert.match((await withheld.localTool(response('manage_tasks',{action:'list'}))).text,/No browser action ran/);
   }
+  assert.equal(f.make(f.user('Write me a website to manage my tasks')).offer(),false);
   const r=f.make(f.user('What is still on my plate?'),{allowed:false});
   assert.equal(r.offer(),false);
   const t=f.make(f.user('A question'));
@@ -445,4 +448,68 @@ test('a destination after the named title is not part of the task title',async()
   assert.match(r.text,/Added .*decline-me.*/);
   assert.equal(f.cards.at(-1).title,'Add task: decline-me?');
   assert.equal(f.tasks.at(-1).date,'2032-05-02');
+});
+
+test('the connected provider, not the wording, chooses Tasks: paraphrases are reviewed, no function means no action',async()=>{
+  const f=fixture(), text='I really must get the trumpet reeds restocked by tomorrow. Put that on my list?';
+  let u=f.user(text);
+  const noCall=f.make(u);
+  assert.equal(noCall.offer(),true);
+  assert.equal(await noCall.localTool({text:'I can help with that.'}),null);
+  assert.equal(f.cards.length,0);
+  assert.equal(f.tasks.length,0);
+
+  // The title need not appear as a verbatim span for a single task.
+  u=f.user(text);
+  const call=response('manage_tasks',{action:'add',title:'Restock trumpet reeds'});
+  f.allow(false);
+  const denied=await f.make(u).localTool(call);
+  assert.match(denied.text,/No task/);
+  assert.equal(f.cards[0].title,'Add task: Restock trumpet reeds?');
+  assert.equal(f.tasks.length,0);
+  f.allow(true);
+  const accepted=await f.make(f.user(text)).localTool(call);
+  assert.match(accepted.text,/Added/);
+  assert.deepEqual([f.tasks[0].title,f.tasks[0].date],['Restock trumpet reeds','2032-05-02']);
+
+  const named=await f.make(f.user('Put “Never skip the soundcheck” on my list tomorrow')).localTool(
+    response('manage_tasks',{action:'add',title:'Never skip the soundcheck'}));
+  assert.match(named.text,/Added/);
+  const negative=await f.make(f.user('Do not put “Never skip the soundcheck” on my list tomorrow')).localTool(
+    response('manage_tasks',{action:'add',title:'Never skip the soundcheck'}));
+  assert.match(negative.text,/No browser action ran/);
+  assert.equal(f.tasks.length,2);
+});
+
+test('an intent-based follow-up can save the immediately preceding typed draft, but never replay a saved draft',async()=>{
+  const f=fixture();
+  const calls=[
+    {name:'manage_tasks',input:{action:'add',title:'collect reeds',date:'2032-05-02',usePreviousDraft:true}},
+    {name:'manage_tasks',input:{action:'add',title:'check instrument',date:'2032-05-01',usePreviousDraft:true}},
+  ];
+  const send=async(model,author='user')=>{
+    f.user('collect reeds tomorrow; check instrument today',{role:author});
+    f.rows.push({role:'model',model,text:'Two possibilities.'});
+    const follow=f.user('Yep, let’s go ahead with those.');
+    return f.make(follow,{tasks:(action,params)=>{
+      assert.equal(action,'add-many');f.tasks.push(...params.items);return params.items;}}).localTool({toolCalls:calls});
+  };
+  assert.match((await send('configured-provider')).text,/Added 2 tasks/);
+  assert.equal(f.cards.length,1);
+  assert.match((await send('dexi-local')).text,/Nothing changed/);
+  assert.match((await send('configured-provider','tool')).text,/Nothing changed/);
+  assert.equal(f.tasks.length,2);
+});
+
+test('a single proposed draft accepts normal follow-up wording and optional false is harmless',async()=>{
+  const f=fixture();
+  f.user('Maybe check the music room tomorrow');
+  f.rows.push({role:'model',model:'configured-provider',text:'You could add one task.'});
+  const u=f.user('Yep, put that on my list.');
+  const added=await f.make(u).localTool(response('manage_tasks',{action:'add',title:'check the music room',usePreviousDraft:true}));
+  assert.match(added.text,/Added/);
+  const direct=await f.make(f.user('I need to check the empty classroom today')).localTool(
+    response('manage_tasks',{action:'add',title:'Check the empty classroom',usePreviousDraft:false}));
+  assert.match(direct.text,/Added/);
+  assert.deepEqual(f.tasks.map(t=>t.date),['2032-05-02','2032-05-01']);
 });
