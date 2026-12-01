@@ -156,3 +156,4 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ## Dexi tester turn 7 (2026-12-01 20:56 UTC)
 - Fresh Wrok handoff 661193947d9b41562ef595b5e2806a5eb533f93a. Pinned live Beta 4fc5d6b0dfd508661cdad977a16be2d129c404d8, tree 8f499a1c3af579569699ef832956fd3e9859bc06; Alpha starting point 09593c2dc9f5ae5adfab05696ee4821454641ba3. Reviewed five-file delta from last verified Beta: Downloads renderer and focused QA plus History capture test and compositor helper; no workflow changes. Qualification remains nonpublishing.
+- Copied to exact Alpha c7eaf5a69cc6e4903cd2f7c657f50be4cb109bff; re-read branch and commit to verify the tree exactly matches Beta. Seven-lane Alpha-only qualification queued: https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46743267695 . Independently verify Downloads keyboard progress plus History pixel results; no release.
