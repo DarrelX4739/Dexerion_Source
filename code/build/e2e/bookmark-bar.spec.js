@@ -54,7 +54,9 @@ test('an enabled bookmarks bar shows the first page starred from the address bar
   }
 });
 
-test('nested bookmark folders organize links without moving the bar or mixing profiles across restart', async () => {
+for (const cohort of process.env.DEX_E2E_BOOKMARK_COHORT === '1' ? ['bookmark', 'bookmark-one'] : ['bookmark']) {
+test('nested bookmark folders organize links without moving the bar or mixing profiles across restart' +
+  (cohort === 'bookmark-one' ? ' (one open window at restart, diagnostic comparison)' : ''), async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-bookmark-folders-'));
   const favicon = 'data:image/png;base64,fixture';
   const alphaUrl = 'https://bookmarks.example/alpha?q=a#inside';
@@ -95,7 +97,7 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
   const deny = (ui, channel, ...args) => ui(
     `window.dexerion.invoke(${JSON.stringify(channel)}, ...${JSON.stringify(args)}).then(() => 'unexpected success', err => err.message)`);
   try {
-    run = await launchDexerion({ attempts: 1, profile, startupProbe: 'bookmark:fresh' });
+    run = await launchDexerion({ attempts: 1, profile, startupProbe: cohort + ':fresh' });
     const shell = run.win;
     const ui = await openLibrary(shell);
     const state = () => invokeOn(shell, 'dex:get-state');
@@ -175,13 +177,24 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     expect(isolated.tabFolders || []).toEqual([]);
     expect(await deny(otherUi, 'dex:bookmark-folder-edit', { action: 'update', id: travel.id, name: 'Outside profile', parentId: null })).toContain('editable');
     expect((await state()).bookmarks).toEqual(after);
+    if (cohort === 'bookmark-one') {
+      await otherShell.close();
+      expect(shell.isClosed()).toBe(false);
+    }
+    const windowCount = run.app.windows().filter(page => !page.isClosed() && page.url().includes('/shell.html')).length;
+    if (process.env.DEX_E2E_BOOKMARK_COHORT === '1') expect(windowCount).toBe(cohort === 'bookmark-one' ? 1 : 2);
     run.noteStartupFixtureReady();
 
+    const previous = run.app.process();
     await run.app.close();
+    if (process.env.DEX_E2E_STARTUP_DETAIL === '1') {
+      console.error('[startup-restart] ' + cohort + ' exit=' +
+        (previous.exitCode !== null || previous.signalCode !== null) + ' windows=' + windowCount);
+    }
     run = null;
     // A multi-window restart occasionally misses Playwright's CDP handshake
     // on hosted Windows. Retry only the launch, with the same persisted data.
-    run = await launchDexerion({ attempts: 2, profile, startupProbe: 'bookmark:restart' });
+    run = await launchDexerion({ attempts: 2, profile, startupProbe: cohort + ':restart' });
     let restoredShell;
     await expect.poll(async () => {
       for (const page of run.app.windows()) {
@@ -201,6 +214,7 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     finally { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 }); }
   }
 });
+}
 
 test('Netscape HTML transfer preserves nested folders, direct toolbar links, and an existing location', async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-bookmark-html-'));

@@ -212,11 +212,16 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     await privateWindow.close();
 
     run.noteStartupFixtureReady();
+    const windowCount = run.app.windows().filter(page => !page.isClosed() && page.url().includes('/shell.html')).length;
     const sourceProcess = run.app.process();
     await run.app.close();
     if (process.env.DEX_E2E_STARTUP_TRACE === '1') {
       console.log('[e2e-startup] before same-profile restart: previous process exit observed=' +
         (sourceProcess.exitCode !== null || sourceProcess.signalCode !== null));
+    }
+    if (process.env.DEX_E2E_STARTUP_DETAIL === '1') {
+      console.error('[startup-restart] search exit=' +
+        (sourceProcess.exitCode !== null || sourceProcess.signalCode !== null) + ' windows=' + windowCount);
     }
     run = null;
     run = await launchDexerion({ profile, attempts: 2, startupProbe: 'search:restart' });

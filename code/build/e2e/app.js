@@ -12,7 +12,7 @@ const { _electron: electron } = require('@playwright/test');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const { performance } = require('node:perf_hooks');
-const startupLabels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart']);
+const startupLabels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart', 'bookmark-one:fresh', 'bookmark-one:restart']);
 function recordStartup(label, attempt, phase, elapsedMs) {
   if (process.env.DEX_E2E_STARTUP_DETAIL !== '1' || !startupLabels.has(label)) return;
   console.error('[startup-phase] ' + JSON.stringify({ label, attempt, phase, elapsedMs: Math.round(elapsedMs) }));

@@ -101,11 +101,29 @@ test('every generated control works, including a runtime-added delegated item', 
     // 1. Native button -> visible state change.
     const click = (control,label) => trustedPreviewClick(app,win,preview,control,label);
     const toggle = frame.locator('#toggle');
-    await click(toggle,'Toggle on');
+    try {
+      await click(toggle,'Toggle on');
+    } catch (pointerError) {
+      // Diagnostic only. A successful keyboard activation cannot excuse a
+      // failed pointer assertion; keep the original error and test status.
+      const before = await toggle.getAttribute('aria-pressed',{timeout:1500}).catch(()=>null);
+      const pressed = await toggle.press('Space',{timeout:1500}).then(()=>true,()=>false);
+      const after = await toggle.getAttribute('aria-pressed',{timeout:1500}).catch(()=>null);
+      await test.info().attach('preview-toggle-keyboard-after-pointer-failure',{
+        contentType:'application/json', body:JSON.stringify({before,pressed,after}),
+      }).catch(()=>{});
+      throw pointerError;
+    }
     await expect(frame.locator('#status')).toHaveText('Toggle on');
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await click(toggle,'Toggle off');
     await expect(frame.locator('#status')).toHaveText('Toggle off');
+    await toggle.press('Space');
+    await expect(frame.locator('#status')).toHaveText('Toggle on');
+    await expect(toggle).toHaveAttribute('aria-pressed','true');
+    await toggle.press('Enter');
+    await expect(frame.locator('#status')).toHaveText('Toggle off');
+    await expect(toggle).toHaveAttribute('aria-pressed','false');
 
     // 2. A new item appears at runtime and its Remove button was NOT present
     //    when the listener was bound: the delegated document listener catches it.
