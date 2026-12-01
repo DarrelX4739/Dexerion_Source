@@ -66,23 +66,28 @@ test('Settings changes the actual rail and address palette and preserves custom 
     await expect(panel.locator('.ai-taskbar')).toHaveCSS('color-scheme', theme);
     const connect = panel.locator('#ai-keywarn-action');
     await expect(connect).toBeVisible();
-    const contrast = await connect.evaluate(button => {
+    // Sample the actual backdrop, including the sidebar gradient and the
+    // translucent warning tint; computed backgroundColor alone is transparent.
+    const banner = await panel.locator('.ai-keywarn').screenshot({ animations: 'disabled' });
+    const contrast = await connect.evaluate(async (button, png) => {
+      const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 1;
       const ctx = canvas.getContext('2d');
       const lum = () => {
         const linear = v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
         const [r,g,b,a] = ctx.getImageData(0,0,1,1).data;
-        return a === 255 ? .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b) : NaN;
+        return a >= 250 ? .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b) : NaN;
       };
-      const paint = color => { ctx.fillStyle = color; ctx.fillRect(0,0,1,1); };
-      paint(getComputedStyle(button.closest('#ai-sidebar')).backgroundColor);
-      paint(getComputedStyle(button.closest('.ai-keywarn')).backgroundColor);
+      ctx.drawImage(bitmap, 3, 3, 1, 1, 0, 0, 1, 1); // inside the banner's empty padding
+      bitmap.close();
       const bg = lum();
-      paint(getComputedStyle(button).color);
+      ctx.fillStyle = getComputedStyle(button).color;
+      ctx.fillRect(0,0,1,1);
       const fg = lum();
       return (Math.max(bg,fg) + .05) / (Math.min(bg,fg) + .05);
-    });
+    }, banner.toString('base64'));
     expect(contrast).toBeGreaterThanOrEqual(4.5);
     await panel.screenshot({ path: testInfo.outputPath('appearance-' + theme + '-dexi.png'),
       animations: 'disabled', caret: 'hide' });
