@@ -54,6 +54,7 @@
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 const list=document.getElementById('list');
+const actionChannels=new WeakMap();
 let refreshTimer=null;
 let paintedDownloads=[], allDownloads=[], latestRequest=0;
 const downloadQuery=document.getElementById('download-query');
@@ -66,7 +67,7 @@ function matchesDownloadStatus(download,status){
   if(status==='completed')return ['complete','completed'].includes(download.state);
   return download.state===status;
 }
-function filteredDownloads(){
+function filteredDownloads(preserveFocus=false){
   const terms=normalizeSearch(downloadQuery.value).split(/\s+/u).filter(Boolean), status=statusFilter.value;
   const visible=allDownloads.filter(d=>{
     if(!matchesDownloadStatus(d,status))return false;
@@ -76,7 +77,21 @@ function filteredDownloads(){
     const label=normalizeSearch((d.fileName||d.name||'')+' '+host);
     return terms.every(term=>label.includes(term));
   });
+  // Snapshot at paint time, not when the asynchronous IPC request starts.
+  const focused=preserveFocus===true&&document.hasFocus()?document.activeElement:null;
+  const channel=actionChannels.get(focused);
+  const previous=channel?paintedDownloads.find(({row})=>row.contains(focused)):null;
   paintDownloads(visible,Boolean(terms.length||status));
+  if(previous&&!focused.isConnected&&document.hasFocus()&&document.activeElement===document.body){
+    const current=paintedDownloads.find(({download})=>download.id===previous.download.id);
+    const buttons=current?[...current.row.querySelectorAll('.dl-actions button:not(:disabled)')]:[];
+    const actions=channel==='dex:download-pause'? [channel,'dex:download-resume','dex:download-open','dex:download-retry']:
+      channel==='dex:download-resume'? [channel,'dex:download-pause','dex:download-open','dex:download-retry']:
+      [channel,'dex:download-open','dex:download-pause','dex:download-resume','dex:download-retry'];
+    // Never move focus onto Cancel/Delete unless it was already that action.
+    const next=actions.map(action=>buttons.find(button=>actionChannels.get(button)===action)).find(Boolean);
+    (next||downloadQuery).focus({preventScroll:Boolean(next)});
+  }
 }
 function clsFor(state){
   const s=String(state||'').toLowerCase();
@@ -112,6 +127,7 @@ function actionButton(label,channel,id,danger){
   const button=document.createElement('button');
   button.className='btn ghost'+(danger?' danger':'');
   button.textContent=label;
+  actionChannels.set(button,channel);
   button.onclick=async()=>{
     button.disabled=true;
     try{await window.dexerion.invoke(channel,id);await load();}
@@ -195,6 +211,7 @@ function render(download){
     const open=document.createElement('button');
     open.className='btn ghost';
     open.textContent='Open';
+    actionChannels.set(open,'dex:download-open');
     open.onclick=()=>window.dexerion.invoke('dex:download-open',download.id);
     actions.appendChild(open);
   }
@@ -216,13 +233,12 @@ function sameCompletedDownload(a,b){
 function paintDownloads(downloads,filtered){
   if(downloads.length&&downloads.length===paintedDownloads.length&&
       downloads.every((download,i)=>download.id===paintedDownloads[i].download.id)){
-    const focused=document.activeElement;
     for(let i=0;i<downloads.length;i++){
       const previous=paintedDownloads[i];
       const download=downloads[i];
-      // Focus and a pending Delete keep the old rebuild behavior. Delete
-      // is always the last control in a completed row.
-      if(sameCompletedDownload(previous.download,download)&&!previous.row.contains(focused)&&
+      // A pending Delete still takes the old rebuild path. Delete is
+      // always the last control in a completed row.
+      if(sameCompletedDownload(previous.download,download)&&
           !previous.row.lastElementChild.lastElementChild.disabled)continue;
       const row=render(download);
       previous.row.replaceWith(row);
@@ -255,7 +271,7 @@ async function load(){
     if(request!==latestRequest)return;
     if(!Array.isArray(downloads))throw Error('Download data is unavailable.');
     allDownloads=downloads;
-    filteredDownloads();
+    filteredDownloads(true);
   }catch(error){
     if(request===latestRequest)window.DexPage.fail(error,load,list);
   }
