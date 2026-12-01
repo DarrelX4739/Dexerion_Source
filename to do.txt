@@ -9,6 +9,9 @@
 - [x] Wrok/Dexi | P1 | Exact Alpha a021e83 installed Windows UserChoice and first/later link test passed in disposable manifest-only lane. See turn 4.
 - [x] Wrok/Dexi | P1 | Paired synthetic Windows startup and memory samples verified for b589c96 vs ccc4e59, not a021e83. Mixed results; no performance claim. See turn 4.
 - [x] Wrok/Dexi | P2 | Long download filenames and numbered duplicates: focused and native Windows/Linux fixes verified on da6d167.
-- [ ] Wrok | P2 next after download QA | Preserve keyboard focus after deleting a History row. Actual renderer reproduces focus falling to BODY for middle, last, and only rows; see tests and scope in plan.txt.
-- [ ] Wrok | QA improvement 1 | Preserve full Windows appearance screenshots across the focused startup rerun, without changing gates or UI. See turn 5.
-- [ ] Wrok | QA improvement 2 | Establish a matched Windows restored-session readiness benchmark or record the exact missing prerequisite. No production instrumentation. See turn 5.
+- [x] Wrok/Dexi | P2 verified native keyboard assertions on both OSes | Preserve keyboard focus after deleting a History row. Actual renderer reproduces focus falling to BODY for middle, last, and only rows; see tests and scope in plan.txt.
+- [x] Wrok/Dexi | QA improvement 1 | Preserve full Windows appearance screenshots across the focused startup rerun, without changing gates or UI. See turn 5.
+- [x] Wrok/Dexi | QA improvement 2, mixed measurements verified | Establish a matched Windows restored-session readiness benchmark or record the exact missing prerequisite. No production instrumentation. See turn 5.
+
+- [ ] Wrok | P2 | Keep keyboard focus on Downloads controls through progress refreshes. Verified renderer repro on Alpha 09593c2; see turn 6.
+- [ ] Wrok | QA | Make native History before/after captures reflect asserted painted deletion/focus on Windows and Linux; current Windows screenshots are stale despite green assertions. Test-only; see turn 6.
