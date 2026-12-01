@@ -52,3 +52,39 @@ test('every category links to an existing Beta card; legacy URLs and nested anch
   assert.deepEqual(cards.filter(c=>!c.hasAttribute('data-settings-inactive')).map(c=>c.id),['search']);
   assert.equal(d.querySelector('#assistant h3').textContent,'Dexerion Assistant');
 });
+
+test('Finder status remains in the accessibility tree while idle and announces only changed text', async t=>{
+  const dom=new JSDOM(html,{runScripts:'outside-only'});
+  const w=dom.window,d=w.document;
+  t.after(()=>w.close());
+  w.scrollTo=()=>{};
+  w.eval(src);
+  const field=d.getElementById('settings-query'), status=d.getElementById('settings-search-status');
+  const texts=[], observer=new w.MutationObserver(()=>texts.push(status.textContent));
+  observer.observe(status,{childList:true});
+  t.after(()=>observer.disconnect());
+  const input=(value,isComposing=false)=>{
+    field.value=value;field.dispatchEvent(new w.InputEvent('input',{isComposing}));
+  };
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  assert.equal(status.getAttribute('role'),'status');
+  assert.equal(w.getComputedStyle(status).display,'block');
+  assert.equal(w.getComputedStyle(status).position,'absolute');
+  assert.equal(status.getAttribute('aria-atomic'),'true');
+  assert.equal(status.textContent,'');
+  field.focus();input('qzx first miss');await settle();
+  assert.deepEqual(texts,['No settings match. Try a different search.']);
+  input('qzx second miss');await settle();
+  assert.equal(texts.length,1);
+  input('default search engine',true);await settle();
+  assert.equal(texts.length,1);
+  field.dispatchEvent(new w.CompositionEvent('compositionend'));await settle();
+  assert.equal(texts.at(-1),'1 matching section');
+  assert.equal(w.getComputedStyle(status).position,'static');
+  field.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape'}));await settle();
+  assert.equal(texts.at(-1),'');
+  assert.equal(w.getComputedStyle(status).position,'absolute');
+  assert.equal(d.activeElement,field);
+  input('qzx new miss');await settle();
+  assert.equal(texts.filter(x=>x.startsWith('No settings match')).length,2);
+});

@@ -95,7 +95,7 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
   const deny = (ui, channel, ...args) => ui(
     `window.dexerion.invoke(${JSON.stringify(channel)}, ...${JSON.stringify(args)}).then(() => 'unexpected success', err => err.message)`);
   try {
-    run = await launchDexerion({ attempts: 1, profile });
+    run = await launchDexerion({ attempts: 1, profile, startupProbe: 'bookmark:fresh' });
     const shell = run.win;
     const ui = await openLibrary(shell);
     const state = () => invokeOn(shell, 'dex:get-state');
@@ -175,12 +175,13 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     expect(isolated.tabFolders || []).toEqual([]);
     expect(await deny(otherUi, 'dex:bookmark-folder-edit', { action: 'update', id: travel.id, name: 'Outside profile', parentId: null })).toContain('editable');
     expect((await state()).bookmarks).toEqual(after);
+    run.noteStartupFixtureReady();
 
     await run.app.close();
     run = null;
     // A multi-window restart occasionally misses Playwright's CDP handshake
     // on hosted Windows. Retry only the launch, with the same persisted data.
-    run = await launchDexerion({ attempts: 2, profile });
+    run = await launchDexerion({ attempts: 2, profile, startupProbe: 'bookmark:restart' });
     let restoredShell;
     await expect.poll(async () => {
       for (const page of run.app.windows()) {
@@ -194,6 +195,7 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     expect((await invokeOn(restoredShell, 'dex:get-state')).bookmarks).toEqual(after);
     const restoredUi = await openLibrary(restoredShell);
     await expect.poll(() => restoredUi(`document.querySelector(${JSON.stringify(nested)})?.textContent`)).toContain('Alpha');
+    run.noteStartupFixtureReady();
   } finally {
     try { if (run) await run.app.close(); }
     finally { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 }); }

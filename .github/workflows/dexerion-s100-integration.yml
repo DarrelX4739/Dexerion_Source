@@ -122,9 +122,8 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || (github.ref == 'refs/heads/alpha' && steps.windows_beta_e2e.outcome == 'success')) }}
         env:
           DEX_E2E_STARTUP_TRACE: '1'
-          DEBUG: 'pw:browser,pw:api'
         run: |
-          npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/search-keywords.spec.js --grep "nested bookmark folders|explicit address shortcuts" --output=test-results-startup-repeat --workers=1 --repeat-each=2 --reporter=list,github
+          node scripts/run-startup-repeat.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha') }}

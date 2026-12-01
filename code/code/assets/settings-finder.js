@@ -54,9 +54,10 @@
     const count = matching.length;
     nav.hidden = count === 0;
     clearButton.hidden = !field.value;
-    status.textContent = !terms.length ? '' : count
+    const summary = !terms.length ? '' : count
       ? count + (count === 1 ? ' matching section' : ' matching sections')
       : 'No settings match. Try a different search.';
+    if (status.textContent !== summary) status.textContent = summary;
     return current;
   }
   function position(fragment, card) {
