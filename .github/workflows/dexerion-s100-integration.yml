@@ -198,8 +198,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends openbox
           for root in code/build .s-release-profile-baseline/code/build; do
+            # Electron materializes its native runtime lazily on first require.
+            (cd "$root" && node -p "require('electron')")
             helper="$root/node_modules/electron/dist/chrome-sandbox"
-            test -f "$helper" && test ! -L "$helper"
+            if [[ ! -f "$helper" || -L "$helper" ]]; then
+              echo "Expected a regular Chromium sandbox helper under $root." >&2
+              exit 1
+            fi
             sudo chown root:root "$helper"
             sudo chmod 4755 "$helper"
           done
