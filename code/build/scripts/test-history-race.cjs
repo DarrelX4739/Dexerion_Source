@@ -6,11 +6,11 @@ const drain=()=>new Promise(resolve => setImmediate(resolve));
 function fixture() {
   const requests=[], failures=[];
   const dom=new JSDOM(html,{runScripts:'dangerously',beforeParse(win){
-    win.dexerion={invoke(_channel, query){return new Promise((resolve,reject)=>requests.push({query,resolve,reject}));}};
+    win.dexerion={invoke(channel, query){return new Promise((resolve,reject)=>requests.push({channel,query,resolve,reject}));}};
     win.DexPage={fail(err){failures.push(err.message);}};
   }});
   const q=dom.window.document.getElementById('q'), list=dom.window.document.getElementById('list');
-  return {requests,failures,list,search(value){q.value=value;q.dispatchEvent(new dom.window.Event('input'));},close:()=>dom.window.close()};
+  return {requests,failures,list,q,document:dom.window.document,search(value){q.value=value;q.dispatchEvent(new dom.window.Event('input'));},close:()=>dom.window.close()};
 }
 test('an older success or error cannot replace the newer search results', async t=>{
   const f=fixture();t.after(f.close);
@@ -26,4 +26,57 @@ test('the current failed request still offers the error path',async t=>{
   const f=fixture();t.after(f.close);
   f.requests[0].reject(Error('Current error'));await drain();
   assert.deepEqual(f.failures,['Current error']);
+});
+
+const entry = title => ({title,url:`https://${title}.example/`,at:new Date(2026,10,28).valueOf()});
+const buttons = f => [...f.list.querySelectorAll('.actions button')];
+const focusedRow = f => f.document.activeElement.closest('.dx-item')?.querySelector('b')?.textContent;
+
+test('keyboard deletion restores focus to the next, previous, then the search control', async t=>{
+  const f=fixture();t.after(f.close);
+  f.requests[0].resolve(['first','middle','last'].map(entry));await drain();
+  async function remove(index,remaining){
+    const button=buttons(f)[index];button.focus();button.click();
+    const deletion=f.requests.at(-1);assert.equal(deletion.channel,'dex:history-delete');
+    deletion.resolve(true);await drain();
+    const refresh=f.requests.at(-1);assert.equal(refresh.channel,'dex:history');
+    refresh.resolve(remaining.map(entry));await drain();
+  }
+  await remove(1,['first','last']);assert.equal(focusedRow(f),'last');
+  await remove(1,['first']);assert.equal(focusedRow(f),'first');
+  await remove(0,[]);assert.equal(f.document.activeElement,f.q);
+});
+
+test('a pending deletion does not take focus from a newer filter', async t=>{
+  const f=fixture();t.after(f.close);
+  f.requests[0].resolve(['first','second'].map(entry));await drain();
+  const first=buttons(f)[0];first.focus();first.click();
+  const deletion=f.requests.at(-1);
+  f.q.focus();f.search('second');
+  const filtered=f.requests.at(-1);
+  deletion.resolve(true);await drain();
+  f.requests.at(-1).resolve([entry('second')]);await drain();
+  filtered.resolve([entry('old')]);await drain();
+  assert.equal(f.document.activeElement,f.q);
+  assert.match(f.list.textContent,/second/);assert.doesNotMatch(f.list.textContent,/old/);
+});
+
+test('focus moved during the refreshed query is not stolen', async t=>{
+  const f=fixture();t.after(f.close);
+  f.requests[0].resolve(['first','second'].map(entry));await drain();
+  const first=buttons(f)[0];first.focus();first.click();
+  f.requests.at(-1).resolve(true);await drain();
+  f.q.focus();
+  f.requests.at(-1).resolve([entry('second')]);await drain();
+  assert.equal(f.document.activeElement,f.q);
+});
+
+test('pointer deletion does not start keyboard focus restoration', async t=>{
+  const f=fixture();t.after(f.close);
+  f.requests[0].resolve(['first','second'].map(entry));await drain();
+  const first=buttons(f)[0];first.focus();
+  first.dispatchEvent(new f.document.defaultView.MouseEvent('click',{bubbles:true,detail:1}));
+  f.requests.at(-1).resolve(true);await drain();
+  f.requests.at(-1).resolve([entry('second')]);await drain();
+  assert.equal(f.document.activeElement,f.document.body);
 });
