@@ -42,6 +42,8 @@ jobs:
           cache-dependency-path: rehearsal/code/build/package-lock.json
       - name: Check stable Windows publisher admission rules without a production certificate
         run: node --test rehearsal/.github/updates/windows-release-trust.test.cjs rehearsal/.github/updates/stable-predecessor.test.cjs rehearsal/.github/updates/windows-download-alias.test.cjs rehearsal/.github/updates/verify-draft.test.cjs rehearsal/code/build/installer/branded/windows-signing.test.cjs
+      - name: Verify the fail-closed rehearsal branch guard
+        run: node --test rehearsal/.github/rehearsal/hosted-ref.test.cjs
       - name: Prepare exact S1 and local-only maintenance revisions
         working-directory: rehearsal
         shell: bash
@@ -152,6 +154,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: rehearsal/code/build/package-lock.json
+      - name: Verify the fail-closed rehearsal branch guard
+        run: node --test rehearsal/.github/rehearsal/hosted-ref.test.cjs
       - name: Prepare exact S1 and local-only maintenance revisions
         working-directory: rehearsal
         shell: bash

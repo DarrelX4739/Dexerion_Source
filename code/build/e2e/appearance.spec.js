@@ -91,6 +91,40 @@ test('Settings changes the actual rail and address palette and preserves custom 
     expect(contrast).toBeGreaterThanOrEqual(4.5);
     await panel.screenshot({ path: testInfo.outputPath('appearance-' + theme + '-dexi.png'),
       animations: 'disabled', caret: 'hide' });
+    const assertReadable = (field, placeholder, state) => expect.poll(() =>
+      field.evaluate((node, pseudo) => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        const layers = [];
+        for (let el = node; el; el = el.parentElement) layers.unshift(getComputedStyle(el).backgroundColor);
+        const paint = color => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
+        const lum = () => {
+          const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+          const linear = n => { n /= 255; return n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4; };
+          return a === 255 ? .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b) : 0;
+        };
+        layers.forEach(paint);
+        const bg = lum();
+        const text = getComputedStyle(node, pseudo ? '::placeholder' : null);
+        ctx.globalAlpha = Number(text.opacity);
+        paint(text.color);
+        const fg = lum();
+        return (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
+      }, placeholder), { message: theme + ' Dexi ' + state + ' contrast' }).toBeGreaterThanOrEqual(4.5);
+    const setup = panel.locator('#ai-setup');
+    const key = setup.locator('#ai-key');
+    await connect.click();
+    await expect(setup).toBeVisible();
+    await expect(key).toHaveValue('');
+    await expect(prompt).toHaveValue('');
+    await assertReadable(setup.locator('#ai-key-help'), false, 'setup instructions');
+    for (const [label, focused, resting] of [['composer', prompt, key], ['api-key', key, prompt]]) {
+      await focused.focus();
+      await expect(focused).toBeFocused();
+      await assertReadable(focused, true, label + ' focused placeholder');
+      await assertReadable(resting, true, label + ' alternate resting placeholder');
+      await panel.screenshot({ path: testInfo.outputPath('appearance-' + theme + '-dexi-' + label + '.png'),
+        animations: 'disabled', caret: 'hide' });
+    }
     await run.win.locator('#ai-btn').click();
     await expect(panel).toBeHidden();
   }

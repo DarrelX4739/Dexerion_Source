@@ -1200,6 +1200,12 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
   transition:border-color var(--dur) var(--ease),background var(--dur) var(--ease),box-shadow var(--dur) var(--ease);
 }
 #ai-sidebar input::placeholder, #ai-sidebar textarea::placeholder { color:var(--faint); }
+/* Active Dexi input hints and setup instructions must remain readable. */
+#ai-sidebar #ai-key::placeholder, #ai-sidebar textarea.ai-prompt::placeholder {
+  color:var(--fg2);
+  opacity:1;
+}
+#ai-sidebar #ai-key-help { color:var(--fg2); }
 #ai-sidebar input:hover, #ai-sidebar select:hover, #ai-sidebar textarea:hover { border-color:var(--hair2); }
 #ai-sidebar input:focus, #ai-sidebar select:focus, #ai-sidebar textarea:focus {
   border-color:color-mix(in srgb,var(--accent) 68%,transparent);
