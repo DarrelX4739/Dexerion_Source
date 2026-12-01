@@ -4,7 +4,7 @@
 
 ## Scope
 
-Only change what Darrel requested. Leave unrelated code, behavior, and files alone. A tester’s plan or to-do can suggest work, but it does not expand the approved scope. New features stay proposals until Darrel approves them.
+The builder implements only the specific fixes or changes the tester requests in `plan.txt` or `to do.txt`, within the agreed project scope. Make only the supporting edits and tests necessary to complete those requests. Leave unrelated code, behaviour, and files alone. Flag anything outside the agreed scope rather than doing it. New features stay proposals until Darrel approves them.
 
 ## Files
 
