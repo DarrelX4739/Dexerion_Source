@@ -719,7 +719,7 @@ test('narrow windows can switch between native Code and Dexi without resizing or
     });
     const screenshot=testInfo.outputPath('website-code-compact.png');
     fs.mkdirSync(path.dirname(screenshot),{recursive:true}); fs.writeFileSync(screenshot,Buffer.from(png,'base64'));
-    await showChat();
+    await test.step('Open Dexi from the compact native Code pane', showChat);
     await expect.poll(async()=> (await geometry()).dock).toBe(null);
     await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',false);
     await expect(win.locator('#ai-input')).toBeFocused();
@@ -731,7 +731,7 @@ test('narrow windows can switch between native Code and Dexi without resizing or
     await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(draft);
     await expect(back).toBeHidden();
     // Resizing while Dexi is selected reveals both panes, not a hidden editor.
-    await showChat();
+    await test.step('Return to Dexi before widening the native window', showChat);
     await expect(back).toBeVisible();
     await geometry(1280);
     await expect(back).toBeHidden();
@@ -741,16 +741,22 @@ test('narrow windows can switch between native Code and Dexi without resizing or
     expect(g.dock?.width).toBeGreaterThanOrEqual(360);
     expect(g.dock.x+g.dock.width).toBeLessThanOrEqual(chatBox.x+3);
     expect(g.editorId).not.toBeNull();
-    await editorEval(app,"document.getElementById('close').click(); true");
-    // Don't evaluate JavaScript on a closing renderer. It can accept the
-    // request just before teardown and never return an evaluation reply.
-    // Verify both native detachment and disposal of the exact original view.
-    await expect.poll(() => app.evaluate(({ BrowserWindow, webContents }, id) => {
-      const wc = webContents.fromId(id);
-      const attached = BrowserWindow.getAllWindows().some(w =>
-        w.contentView.children.some(view => view.webContents?.id === id));
-      return { attached, alive: Boolean(wc && !wc.isDestroyed()) };
-    }, g.editorId)).toEqual({ attached:false, alive:false });
+    await test.step('Close the exact native Code pane without waiting on its destroyed renderer', async () => {
+      // The close button destroys the very renderer that would return the
+      // script's reply. Submit the click from main without awaiting that
+      // reply: both native detachment and disposal must still be observed.
+      await app.evaluate(({ webContents }, id) => {
+        const wc = webContents.fromId(id);
+        if (!wc || wc.isDestroyed()) throw new Error('Expected the existing native Code pane.');
+        void wc.executeJavaScript("document.getElementById('close').click()").catch(() => {});
+      }, g.editorId);
+      await expect.poll(() => app.evaluate(({ BrowserWindow, webContents }, id) => {
+        const wc = webContents.fromId(id);
+        const attached = BrowserWindow.getAllWindows().some(w =>
+          w.contentView.children.some(view => view.webContents?.id === id));
+        return { attached, alive: Boolean(wc && !wc.isDestroyed()) };
+      }, g.editorId)).toEqual({ attached:false, alive:false });
+    });
     await expect(win.locator('#ai-sidebar')).toHaveJSProperty('inert',false);
     await expect(back).toBeHidden();
     expect((await geometry()).window[0]).toBe(g.window[0]);
