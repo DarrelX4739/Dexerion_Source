@@ -24,3 +24,6 @@
 
 - [ ] Wrok | Release QA | Narrow Windows attach phase beyond existing trace; exact Alpha de3c93d got 6/8 first-attempt DOM readiness and 7/8 eventual fixture completion. No timeout inflation; see turn 9.
 - [ ] Wrok | Release QA | Diagnose Windows trusted-pointer failure on first generated preview Toggle; preserve genuine pointer and keyboard checks and sandbox. See turn 9.
+
+- [ ] Wrok | Release QA priority | Isolate which initial Chromium page blocks exact Windows one-window restart tests, preserving first-attempt counts and qualification. See turn 10.
+- [ ] Wrok | QA | Cover trusted generated-preview hits at compact and wide layout, retain correct paired screenshots, and report native scaling if actually available. See turn 10.
