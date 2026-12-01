@@ -108,7 +108,8 @@
 #settings-find{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
 #settings-query{min-width:min(240px,100%);max-width:100%}
 #settings-search-status{display:block;flex-basis:100%;color:var(--pfg-2);font-size:12px}
-#settings-search-status:empty{display:none}
+/* Keep the empty live region registered without taking a flex slot. */
+#settings-search-status:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* Keep the S-Release navigation column and present one section at a time. */
 .settings-cards { min-width:0; }
@@ -145,7 +146,7 @@
   <form id="settings-find" role="search" aria-label="Find a setting">
     <input id="settings-query" type="search" aria-label="Find a setting" placeholder="Find a setting…" maxlength="96" autocomplete="off">
     <button id="settings-search-clear" class="btn ghost" type="button" hidden>Clear</button>
-    <span id="settings-search-status" role="status" aria-live="polite"></span>
+    <span id="settings-search-status" role="status" aria-live="polite" aria-atomic="true"></span>
   </form>
 </div>
 

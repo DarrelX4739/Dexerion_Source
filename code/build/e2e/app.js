@@ -11,6 +11,12 @@ const path = require('path');
 const { _electron: electron } = require('@playwright/test');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { performance } = require('node:perf_hooks');
+const startupLabels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart']);
+function recordStartup(label, attempt, phase, elapsedMs) {
+  if (process.env.DEX_E2E_STARTUP_DETAIL !== '1' || !startupLabels.has(label)) return;
+  console.error('[startup-phase] ' + JSON.stringify({ label, attempt, phase, elapsedMs: Math.round(elapsedMs) }));
+}
 
 // Hosted Linux verification opts into its disposable real Secret Service.
 // The explicit weak policy is only for tests verifying failure-closed behavior.
@@ -21,7 +27,7 @@ function keyringArgs({ checkWeakKeyring = false } = {}) {
     ? ['--password-store=gnome-libsecret'] : [];
 }
 
-async function launchOnce(options) {
+async function launchOnce(options, record) {
   const buildDir = path.join(__dirname, '..');
   const packaged = process.env.DEX_E2E_PACKAGED_EXECUTABLE;
   if (packaged && !path.isAbsolute(packaged)) throw new Error('Set an absolute path to the installed Dexerion executable');
@@ -39,10 +45,12 @@ async function launchOnce(options) {
     ...(options.env || {}),
   };
   let app = null;
+  let phase = 'attach';
   try {
     // Generous: this is Chromium's cold start plus Playwright's CDP handshake,
     // and on a busy machine the handshake alone has been seen to exceed a
     // minute (measured app-side cold start is 12-15 s; the rest is contention).
+    record('attach:begin');
     app = await electron.launch({
       executablePath: packaged || require('electron'),
       chromiumSandbox: options.chromiumSandbox === true,
@@ -57,11 +65,17 @@ async function launchOnce(options) {
       timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
     });
     if (env.DEX_E2E_STARTUP_TRACE === '1') console.log('[e2e-startup] Playwright launch attached');
+    record('attach:ok');
+    phase = 'window';
     const win = await app.firstWindow({ timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000 });
+    record('window:ok');
+    phase = 'dom';
     await win.waitForLoadState('domcontentloaded');
+    record('dom:ok');
     if (env.DEX_E2E_STARTUP_TRACE === '1') console.log('[e2e-startup] first window loaded');
-    return { app, win, profile };
+    return { app, win, profile, noteStartupFixtureReady: () => record('fixture:ok') };
   } catch (err) {
+    record(phase + ':failed');
     // Never leave a half-launched Electron behind: it would hold the DevTools
     // port and the next attempt would fail for the wrong reason.
     if (app) { try { await app.close(); } catch {} }
@@ -79,7 +93,8 @@ async function launchDexerion(options = {}) {
   let lastError = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      return await launchOnce(options);
+      const t0 = performance.now();
+      return await launchOnce(options, phase => recordStartup(options.startupProbe, attempt, phase, performance.now() - t0));
     } catch (err) {
       lastError = err;
       if (attempt < attempts) {

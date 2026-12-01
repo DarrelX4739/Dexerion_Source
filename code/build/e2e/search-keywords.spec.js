@@ -95,7 +95,7 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     }, [activeFixture, origin + '/fallback']);
   }
   try {
-    run = await launchDexerion();
+    run = await launchDexerion({ startupProbe: 'search:fresh' });
     profile = run.profile;
     let win = run.win;
     await mockAutocomplete();
@@ -211,6 +211,7 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     expect(requests.filter(entry => entry.path === '/manual')).toHaveLength(1);
     await privateWindow.close();
 
+    run.noteStartupFixtureReady();
     const sourceProcess = run.app.process();
     await run.app.close();
     if (process.env.DEX_E2E_STARTUP_TRACE === '1') {
@@ -218,7 +219,7 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
         (sourceProcess.exitCode !== null || sourceProcess.signalCode !== null));
     }
     run = null;
-    run = await launchDexerion({ profile, attempts: 2 });
+    run = await launchDexerion({ profile, attempts: 2, startupProbe: 'search:restart' });
     await mockAutocomplete();
     win = await shellForAccount('default');
     const restartSettings = 'dexerion://settings?fixture=restart#search-shortcuts';
@@ -231,6 +232,7 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     await expect.poll(() => page(restartSettings, 'document.querySelector("#keyword-status").textContent')).toContain('Shortcut removed');
     await submit(win, '!manual', fallback('!manual'));
     expect(JSON.parse(fs.readFileSync(ruleFile, 'utf8')).map(x => x.keyword)).toEqual(['find']);
+    run.noteStartupFixtureReady();
   } finally {
     try { if (run) await run.app.close().catch(() => {}); }
     finally {
