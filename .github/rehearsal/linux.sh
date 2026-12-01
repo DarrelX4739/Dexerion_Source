@@ -216,36 +216,59 @@ launch_installed() {
     "$image" "$@" >"$root/notice-browser.log" 2>&1 &
   wait_browser
 }
+setup_window() {
+  local setup_pid=$1 window owner parent
+  # A native window can disappear during X11 tree enumeration. Treat lookup
+  # as a snapshot, and only use a window owned by this invocation's runtime.
+  while IFS= read -r window; do
+    [[ "$window" =~ ^[0-9]+$ ]] || continue
+    owner=$(xdotool getwindowpid "$window" 2>/dev/null) || continue
+    [[ "$owner" =~ ^[0-9]+$ ]] || continue
+    parent=$(awk '$1 == "PPid:" {print $2; exit}' "/proc/$owner/status" 2>/dev/null) || continue
+    [[ "$owner" == "$setup_pid" || "$parent" == "$setup_pid" ]] || continue
+    [[ "$(xdotool getwindowname "$window" 2>/dev/null)" == 'Dexerion Setup' ]] || continue
+    printf '%s %s\n' "$window" "$owner"
+    return
+  done < <(timeout 3s xdotool search --onlyvisible --name '^Dexerion Setup$' 2>/dev/null || true)
+  return 1
+}
 setup_return() {
-  local window=$1 owner=$2
+  local setup_pid=$1 phase=$2 window owner candidate deadline=$((SECONDS + 60))
   # Do not send a global Return after Setup has closed and the browser has
   # taken focus: it can acknowledge What's New before the test observes it.
-  [[ "$(xdotool getwindowpid "$window" 2>/dev/null)" == "$owner" &&
-     "$(xdotool getwindowname "$window" 2>/dev/null)" == 'Dexerion Setup' ]] || return 1
-  timeout 5s xdotool windowactivate --sync "$window" || return 1
-  [[ "$(xdotool getactivewindow)" == "$window" &&
-     "$(xdotool getwindowpid "$window" 2>/dev/null)" == "$owner" ]] || return 1
-  xdotool key --clearmodifiers Return
+  while ((SECONDS < deadline)); do
+    kill -0 "$setup_pid" 2>/dev/null || return 1
+    if candidate=$(setup_window "$setup_pid"); then
+      read -r window owner <<< "$candidate"
+      if timeout 2s xdotool windowactivate --sync "$window" 2>/dev/null &&
+         [[ "$(xdotool getactivewindow 2>/dev/null)" == "$window" &&
+            "$(setup_window "$setup_pid")" == "$candidate" ]]; then
+        # Never retry input itself: Return may already have advanced the UI.
+        xdotool key --clearmodifiers Return
+        return
+      fi
+    fi
+    sleep 0.25
+  done
+  echo "Timed out waiting for the owned Dexerion Setup window at $phase." >&2
+  return 1
 }
 manual_install() {
-  local setup=$1 expected=$2 window owner
+  local setup=$1 expected=$2 t
   "$setup" > "$root/manual-setup.log" 2>&1 & local setup_pid=$!
-  if ! window=$(timeout 90s xdotool search --sync --onlyvisible --name '^Dexerion Setup$' | head -1); then
+  if ! setup_return "$setup_pid" Welcome; then
     cat "$root/manual-setup.log"; kill "$setup_pid" 2>/dev/null || true; return 1
   fi
-  owner=$(xdotool getwindowpid "$window")
-  [[ "$owner" =~ ^[0-9]+$ ]]
   # Focus is intentionally on the primary button at Welcome, Options, and Ready.
   sleep 1
-  setup_return "$window" "$owner"; sleep 1
-  setup_return "$window" "$owner"
+  setup_return "$setup_pid" Options
   for ((t=0;t<120;t++)); do
     if [[ -f "$image" ]] && cmp -s "$expected" "$image"; then break; fi
     sleep 1
   done
   if ! cmp "$expected" "$image"; then cat "$root/manual-setup.log"; kill "$setup_pid" 2>/dev/null || true; return 1; fi
   sleep 2
-  setup_return "$window" "$owner"
+  setup_return "$setup_pid" Finish
   wait "$setup_pid"
   echo 'Manual Setup wrote the exact installed AppImage and closed; checking the actual browser handoff.'
   wait_browser
