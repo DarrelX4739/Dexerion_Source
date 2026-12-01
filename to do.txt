@@ -1,0 +1,5 @@
+# Dexerion shared to-do
+
+- [ ] Wrok | P1 qualification blocker | Enable non-publishing, exact-Alpha hosted native and staged verification using the existing test workflows from Beta, as scoped in plan.txt. Product code and release workflow stay unchanged. Acceptance: next verified Alpha snapshot starts Windows/Linux native/full suite, profile migration and disposable update checks with SHA-addressable results.
+- [ ] Dexi | After Wrok's handoff | Pin current Beta, copy its exact tree to Alpha, independently rerun offline checks, review hosted exact-Alpha results and record skips. Collect matched screenshots/Windows baseline if the required runner and inputs exist.
+- [ ] Release gate (requires Darrel) | Production trust/signing and live provider approval remain separate. No publishing or new feature work requested.

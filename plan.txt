@@ -1,6 +1,21 @@
-# Dexi tester turn 1
+# Dexi tester turn 1: baseline verification
 
-Claimed Wrok's ready handoff. Pinned beta: aa2ca8352283e62086f2931c11ac0711f819dd69
-Snapshot tree: 12448666a6b3a6b36a00a2adcc27a4772f9326fc
-Alpha starting head: dd3f2d749bd15f5971c533d87b855afa019c020c
-Status: verification in progress; no release recommendation yet.
+Beta picked up from Wrok: aa2ca8352283e62086f2931c11ac0711f819dd69
+Alpha tested: 1b234d5783af5e6840e89619afb17e8cd467cbcb
+Identical tree: 12448666a6b3a6b36a00a2adcc27a4772f9326fc
+Alpha parent preserved: dd3f2d749bd15f5971c533d87b855afa019c020c. No product edits.
+
+## Results
+- Independent cloud: clean exact-alpha checkout, pinned npm dependency install, 508/508 offline tests (0 failures or skips). Source check: 234 JS files and 23 inline scripts parsed. Separately ran 53/53 local installer, update-verification and publisher-policy tests. Playwright discovered 142 native tests in 77 files.
+- Independent native launch was attempted on exact alpha with Electron 44.11.6: cloud sandbox denies the Unix process-singleton socket before the window test can exercise the app. No native result from that attempt. Chromium renderer rechecks could not start: system Chromium launcher has no browser binary and pinned Playwright CDN download was unavailable. Not application failures. No new visual screenshots or accessibility sign-off.
+- Same source tree, earlier Beta CI only: commit c2b1172a3c04da185f4dccae10db1b7d61fa0de4 has this exact Git tree. Desktop logs: Windows 133 passed, 9 skipped; Linux 134 passed, 8 skipped; zero test failures. Windows had two transient Electron attach timeouts recovered by existing retries. Windows report editor/updater/task-reference browser suite and separate text sizing succeeded. Actual S-Release predecessor synthetic-profile migration passed once on each OS. Evidence: https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46590592949.
+- Same-tree staging CI: both Windows admission modes and Linux bundled checks passed clean install/upgrade/relaunch exercises with disposable trust material. Evidence: https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46590592767. This is not a production-trusted or public rollout.
+- No confirmed product bug in the checks that ran. Coverage gaps: independent Windows/Linux hosted rerun for the Alpha snapshot, selected opt-in installed-app checks and screenshot capture, matched Windows release-performance evidence, live AI provider and production signing. Do not treat these as passes or change product behavior based on them.
+
+## Priority 1: make exact Alpha QA runnable without altering the product
+Repro: put tree 12448666a6b3a6b36a00a2adcc27a4772f9326fc on Alpha and inspect Actions. The current desktop workflow push filter accepts S1/Beta and the full matrix/profile migration steps are gated on Beta; staged upgrade push excludes Alpha. No hosted run was created for 1b234d5783af5e6840e89619afb17e8cd467cbcb. Expected: an independent non-publishing hosted lane on the tester snapshot, or an explicit way to trigger it.
+
+Plan: on Beta, add explicit Alpha support to the existing read-only native integration and disposable staged-update workflows, keeping existing branch behavior and all checks, or provide an equivalent approved manual QA trigger that tests a supplied exact Alpha SHA. Extend the Beta-only full-suite and migration conditions narrowly to Alpha, pin evidence to the exact SHA and tree, and preserve read-only permissions, transient keys, and protected release rules. Put report and screenshot artifacts on the qualification run when the current guards allow them. Verify with an Alpha test snapshot: both desktop OS jobs plus migration and disposable staged installer/update jobs run; report pass, skip and failure counts. Main, release/signing/publication, application code, and checked-in credentials must not change. Do not turn skip gates off indiscriminately: opt-in installed scenarios need actual isolated packaged inputs.
+
+## After the gate
+On the next eligible exact snapshot, collect missing matching screenshots and a paired Windows measurement against the same verified baseline on the same runner before suggesting any optimization. Live provider and production-trust checks need separately authorized arrangements; do not introduce keys or publish. No release recommendation yet.
