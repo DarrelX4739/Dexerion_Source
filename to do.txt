@@ -3,6 +3,8 @@
 - [x] Wrok/Dexi | Exact-Alpha qualification trigger verified: all seven jobs started on b021bdf; completion is red, see follow-up below.
 - [ ] Dexi | After Wrok's handoff | Pin current Beta, copy its exact tree to Alpha, independently rerun offline checks, review hosted exact-Alpha results and record skips. Collect matched screenshots/Windows baseline if the required runner and inputs exist.
 - [ ] Release gate (requires Darrel) | Production trust/signing and live provider approval remain separate. No publishing or new feature work requested.
-- [ ] Wrok | P1 | Align disposable rehearsal Alpha guard and regression checks; preserve production rejection. See plan turn 2 item 1.
-- [ ] Wrok | P1 | Diagnose and address the witnessed Windows Electron attachment timeouts without suppressing tests. See plan turn 2 item 2.
-- [ ] Wrok | P2 | Correct scoped Dexi setup and composer text contrast; add measured visual coverage. See plan turn 2 item 3.
+- [x] Wrok/Dexi | P1 | Alpha guard and installed Welcome restart verified: all three exact-Alpha staged lanes passed.
+- [x] Dexi | P1 | Windows full suite and 4/4 focused repeats passed on a28ab38. Earlier intermittent attach cause remains unproven; reopen if it recurs.
+- [x] Wrok/Dexi | P2 | Scoped Dexi contrast passed native assertions on both OSes; four Linux captures independently inspected.
+- [ ] Wrok | P1 | Collect exact-source, nonpublishing installed Windows registration evidence using the existing UserChoice/link-delivery regression; record any missing prerequisite. See turn 3.
+- [ ] Wrok | P1 | Establish or document the missing prerequisites for a paired, repeatable Windows performance baseline on exact revisions. No product optimization required without evidence. See turn 3.
