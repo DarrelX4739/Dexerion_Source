@@ -183,6 +183,16 @@ try {
         try {
             & npm run test:e2e -- e2e/onboarding.spec.js --grep 'disabling the recurring welcome page' --workers=1 --reporter=list
             if ($LASTEXITCODE -ne 0) { throw 'Installed S1 startup preference check failed.' }
+            if ($env:GITHUB_REF -ceq 'refs/heads/alpha') {
+                if ($a.sourceCommit -cne $env:GITHUB_SHA) { throw 'Registration fixture source SHA mismatch.' }
+                $setupSha = (Get-FileHash -LiteralPath $older -Algorithm SHA256).Hash
+                if ($setupSha -ne $a.artifactSha256) { throw 'Registration fixture Setup SHA-256 mismatch.' }
+                Assert-Installed $a.appAsarSha256
+                Write-Host "Installed Alpha registration: source $($a.sourceCommit), Setup SHA-256 $setupSha, app.asar SHA-256 $($a.appAsarSha256)."
+                & npm run test:e2e -- e2e/windows-registration.spec.js --workers=1 --reporter=list
+                if ($LASTEXITCODE -ne 0) { throw 'Installed Windows UserChoice and first/later link check failed.' }
+                Assert-Installed $a.appAsarSha256
+            }
         } finally {
             Pop-Location
             Remove-Item Env:\DEX_E2E_PACKAGED_EXECUTABLE,Env:\E2E_LAUNCH_TIMEOUT_MS -ErrorAction SilentlyContinue
