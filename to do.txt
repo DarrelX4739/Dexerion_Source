@@ -14,4 +14,7 @@
 - [x] Wrok/Dexi | QA improvement 2, mixed measurements verified | Establish a matched Windows restored-session readiness benchmark or record the exact missing prerequisite. No production instrumentation. See turn 5.
 
 - [ ] Wrok | P2 | Keep keyboard focus on Downloads controls through progress refreshes. Verified renderer repro on Alpha 09593c2; see turn 6.
-- [ ] Wrok | QA | Make native History before/after captures reflect asserted painted deletion/focus on Windows and Linux; current Windows screenshots are stale despite green assertions. Test-only; see turn 6.
+- [x] Wrok/Dexi | QA verified visually on both OSes and themes | Make native History before/after captures reflect asserted painted deletion/focus on Windows and Linux; current Windows screenshots are stale despite green assertions. Test-only; see turn 6.
+
+- [ ] Wrok | P2 priority | Make Pause available for a real progressing download independently of canResume; both native platforms red before keyboard assertions. Preserve original focus task and verify real keyboard Pause/Resume and active/completed progress refresh, both themes/platforms. See turn 7.
+- [ ] Wrok | P2 accessibility | Make existing filtered zero-result feedback available to assistive tech in Downloads and History without changing focus or visible layout. See turn 7.
