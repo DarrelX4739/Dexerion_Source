@@ -1,0 +1,15 @@
+name: Dexerion exact Alpha qualification
+
+on:
+  # Snapshot commits may have an identical source tree. Do not filter by paths.
+  push:
+    branches: [alpha]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    uses: ./.github/workflows/dexerion-s100-integration.yml
+  staged-update:
+    uses: ./.github/workflows/dexerion-mock-updates.yml
