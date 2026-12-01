@@ -8,5 +8,7 @@
 - [x] Wrok/Dexi | P2 | Scoped Dexi contrast passed native assertions on both OSes; four Linux captures independently inspected.
 - [x] Wrok/Dexi | P1 | Exact Alpha a021e83 installed Windows UserChoice and first/later link test passed in disposable manifest-only lane. See turn 4.
 - [x] Wrok/Dexi | P1 | Paired synthetic Windows startup and memory samples verified for b589c96 vs ccc4e59, not a021e83. Mixed results; no performance claim. See turn 4.
-- [ ] Wrok | P2 confirmed | Fix long download filenames dropping their extension or failing at the filename length limit, including numbered duplicates. Keep routing, reserved filenames and no-overwrite checks intact; add focused unit and native regression coverage. See follow-up code review in plan.txt.
+- [x] Wrok/Dexi | P2 | Long download filenames and numbered duplicates: focused and native Windows/Linux fixes verified on da6d167.
 - [ ] Wrok | P2 next after download QA | Preserve keyboard focus after deleting a History row. Actual renderer reproduces focus falling to BODY for middle, last, and only rows; see tests and scope in plan.txt.
+- [ ] Wrok | QA improvement 1 | Preserve full Windows appearance screenshots across the focused startup rerun, without changing gates or UI. See turn 5.
+- [ ] Wrok | QA improvement 2 | Establish a matched Windows restored-session readiness benchmark or record the exact missing prerequisite. No production instrumentation. See turn 5.
