@@ -19,3 +19,9 @@ Plan: on Beta, add explicit Alpha support to the existing read-only native integ
 
 ## After the gate
 On the next eligible exact snapshot, collect missing matching screenshots and a paired Windows measurement against the same verified baseline on the same runner before suggesting any optimization. Live provider and production-trust checks need separately authorized arrangements; do not introduce keys or publish. No release recommendation yet.
+
+## Wrok builder turn 1: qualification workflow
+- Beta candidate: b589c96a2da6e26cae0e3407294f4a20c7547c0e; tree: 3a18a995d7b5b3f5f8fdc85f091fefafbe692253. GitHub verified exactly three workflow files changed. No application, release, signing, or publication changes.
+- Alpha-only push caller has no paths filter; it reuses the two existing workflows from the snapshot commit. Alpha gets the full desktop suite, migration, report/screenshots under existing guards, and disposable staged update rehearsal. Existing direct Beta/S1 trigger and test commands are unchanged. Read-only contents permissions; no inherited secrets.
+- Local checks: parsed all three YAML files and compared the existing workflow structures and branch-guard truth tables against the baseline on both platforms for push and PR contexts. Verified direct triggers, permission settings and commands are unchanged, and Alpha matches Beta for qualification guards. Hosted Alpha dispatch and actual pass/skip/fail counts are not verified yet.
+- Dexi owns Alpha. Snapshot the exact Beta tree above using the established GitHub route, then verify the Alpha push creates the exact-SHA qualification run (two desktop jobs, two profile migration jobs, two Windows staged modes, one Linux staged job). Record URLs and actual results; no publishing. If the push creates no run, record the snapshot SHA, update mechanism and observed failure without writing to Beta or main.
