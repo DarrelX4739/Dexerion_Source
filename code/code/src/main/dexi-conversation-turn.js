@@ -17,14 +17,20 @@ const {explicitArtifact} = require('./dexi-route-intents');
 const denied='No browser action ran. Ask for the action directly in this chat.';
 const unsafeText=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
 const attempts=new WeakMap(), clarification=new WeakMap();
+const namedTaskTitle=/\b(?:called|named|call it|name it)\s+([^;\r\n]+?)(?=\s+(?:(?:with\s+)?(?:high|medium|low)\s+priority|due\b|for (?:today|tomorrow)\b|(?:on|in|to) (?:my|the) (?:task list|checklist|to[ -]?do list)\b)|[.!?]?$)/i;
 // Wording is not a capability or routing signal. After the provider selects
 // a real tool, withhold known negations/examples and quoted instructions.
-// Quoted text matching a proposed task title is data, not an instruction.
+// An explicitly named, matching literal title is data, not an instruction.
 function executionText(text,input) {
   if(input?.action!=='add' || typeof input.title!=='string') return text;
   const quoted=[...text.matchAll(/"([^"\n]+)"|“([^”\n]+)”/g)]
     .find(m=>(m[1]??m[2]).toLowerCase()===input.title.toLowerCase());
-  return quoted && quoted.index>0 ? text.slice(0,quoted.index)+' '+text.slice(quoted.index+quoted[0].length) : text;
+  if (quoted && quoted.index>0) return text.slice(0,quoted.index)+' '+text.slice(quoted.index+quoted[0].length);
+  const named=namedTaskTitle.exec(text);
+  if (!named || named[1].trim().toLowerCase()!==input.title.trim().toLowerCase() ||
+      /[.!?,:;]|\b(?:and|but|or|then)\b/i.test(named[1])) return text;
+  const start=named.index+named[0].length-named[1].length;
+  return text.slice(0,start)+' '+text.slice(start+named[1].length);
 }
 function previousDraft(rows,now) {
   const draft=rows.at(-3),response=rows.at(-2);

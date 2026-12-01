@@ -513,3 +513,42 @@ test('a single proposed draft accepts normal follow-up wording and optional fals
   assert.match(direct.text,/Added/);
   assert.deepEqual(f.tasks.map(t=>t.date),['2032-05-02','2032-05-01']);
 });
+
+test('explicit unquoted task names can contain action words without masking real instructions',async()=>{
+  const f=fixture();
+  const run=(text,title)=>f.make(f.user(text)).localTool(response('manage_tasks',{action:'add',title}));
+  assert.match((await run('Add a task called summarise my lecture notes due tomorrow at noon',
+    'Summarise my lecture notes')).text,/Added/);
+  assert.match((await run('Make a reminder named do not forget the music folder for tomorrow',
+    'Do not forget the music folder')).text,/Added/);
+  assert.equal(f.tasks[0].time,'12:00');
+  assert.equal(f.tasks[1].title,'Do not forget the music folder');
+  assert.match((await run('Please don’t add a task called summarise my lecture notes due tomorrow',
+    'Summarise my lecture notes')).text,/No browser action ran/);
+  assert.match((await run('Explain a task called summarise my lecture notes due tomorrow',
+    'Summarise my lecture notes')).text,/No browser action ran/);
+  assert.match((await run('Add a task called study tomorrow but never save the task',
+    'study tomorrow but never save the task')).text,/No browser action ran/);
+  assert.match((await run('Add a task called study; do not add the task due tomorrow',
+    'study; do not add the task')).text,/No browser action ran/);
+  assert.equal(f.cards.length,2);
+  assert.equal(f.tasks.length,2);
+});
+
+test('the model can propose reversible Focus Timer changes without a trigger verb',async()=>{
+  const f=fixture();
+  f.timer.startSession('work',{workMin:20});
+  const run=(text,action)=>f.make(f.user(text)).localTool(response('control_pomodoro',{action}));
+  f.allow(false);
+  assert.equal((await run('Freeze my focus timer while I answer the door','pause')).text,'Timer unchanged.');
+  assert.equal(f.timer.state().running,true);
+  assert.equal(f.cards[0].title,'Pause the Focus Timer?');
+  f.allow(true);
+  assert.match((await run('Freeze my focus timer while I answer the door','pause')).text,/paused/);
+  assert.equal(f.timer.state().running,false);
+  assert.match((await run('Pick up where I left off on my focus session','resume')).text,/running/);
+  assert.equal(f.timer.state().running,true);
+  assert.match((await run('Please do not freeze my focus timer','pause')).text,/No browser action ran/);
+  assert.equal(f.cards.length,3);
+  assert.equal(f.timer.state().running,true);
+});

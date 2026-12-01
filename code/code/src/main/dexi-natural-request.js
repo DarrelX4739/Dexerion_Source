@@ -111,7 +111,9 @@ function decision(text, response, now=new Date(), options={}) {
   }
   const command = validatePomodoroSkill(input);
   if (!command) return {text:clarifications.timer};
-  if (options.conversational && !['start','status'].includes(command.action) && !cues[command.action].test(text))
+  // Connected chat can propose reversible timer changes without a verb
+  // whitelist. The proposed operation is still shown for local confirmation.
+  if (options.conversational && !['start','status','pause','resume'].includes(command.action) && !cues[command.action].test(text))
     return {text:clarifications.timer};
   if (!require('./dexi-timer-grounding').settingsMatch(text,command))
     return {text:'I couldn’t match the proposed timer settings to your request. Nothing changed. Please clarify the durations, sound or blocked sites you want.'};
