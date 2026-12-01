@@ -96,7 +96,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           // A computed deadline is not authority to substitute a different
           // task or turn an explicit high priority into an invented one.
           if (name==='manage_tasks' && input.action==='add' && proposal.command) {
-            const literal = /\b(?:called|named|call it|name it)\s+(.+?)(?:\s+(?:(?:with\s+)?(?:high|medium|low)\s+priority|due\b|for (?:today|tomorrow)\b)|[.!?]?$)/i.exec(prior?.text || message.text);
+            const literal = /\b(?:called|named|call it|name it)\s+(.+?)(?:\s+(?:(?:with\s+)?(?:high|medium|low)\s+priority|due\b|for (?:today|tomorrow)\b|(?:on|in|to) (?:my|the) (?:task list|checklist|to[ -]?do list)\b)|[.!?]?$)/i.exec(prior?.text || message.text);
             const priorities = [...text.matchAll(/\b(high|medium|low)[ -]+priority\b/gi)].map(m=>m[1].toLowerCase());
             if ((literal && literal[1].trim().replace(/^["“']|["”']$/g,'').toLowerCase()!==input.title.toLowerCase()) ||
                 priorities.some(p=>p!==input.priority)) return {text:'I couldn’t verify the proposed task title or priority. Nothing has been added.'};

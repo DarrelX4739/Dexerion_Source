@@ -38,9 +38,9 @@ test('pins stay first through drag, keyboard use and a lazy session restart', as
     expect(await invoke('dex:tab-drop', ordinaryId, favoriteId, 'center')).toBe(false);
     expect((await state()).tabs[0]).toMatchObject({ id: favoriteId, pinned: true, groupId: null });
 
+    await expect(row(favoriteId)).toHaveCount(0);
+    await run.win.locator('.starred-shortcut[data-bookmark-url="'+favorite+'"]').press('Enter');
     const select = row(favoriteId).locator('.tab-select');
-    await select.focus();
-    await select.press('Enter');
     await expect.poll(activeUrl).toBe(favorite);
     await expect(select).toBeFocused();
     await run.app.evaluate(async ({ webContents }, url) => {
@@ -64,7 +64,8 @@ test('pins stay first through drag, keyboard use and a lazy session restart', as
     ), favorite);
     expect(loadedBeforeSelection).toBe(false);
     expect(hits).toBe(0);
-    await row(restored.id).locator('.tab-select').press('Enter');
+    await expect(row(restored.id)).toHaveCount(0);
+    await run.win.locator('.starred-shortcut[data-bookmark-url="'+favorite+'"]').press('Enter');
     await expect.poll(() => hits).toBeGreaterThan(0);
     await expect.poll(activeUrl).toBe(favorite);
 
@@ -73,6 +74,8 @@ test('pins stay first through drag, keyboard use and a lazy session restart', as
     await row(restored.id).getByRole('button', { name: 'Unpin tab' }).click();
     await expect(row(restored.id)).not.toHaveClass(/\bpinned\b/);
     await expect(row(restored.id).locator('.x')).toHaveCount(1);
+    await expect(row(restored.id).locator('.tab-select')).toBeFocused();
+    expect((await state()).active).toBe(restored.id);
   } finally {
     try { if (run) await run.app.close(); }
     finally {

@@ -444,6 +444,8 @@ $('#tabstrip').addEventListener('keydown', e => {
 
 const tabsEl = $('#tabs');
 const railPins = $('#rail-pins');
+const railActivePin = $('#rail-active-pin');
+const activePinnedTab = s => s.tabs.find(t => t.id === s.active && t.pinned);
 const railStars = $('#rail-stars');
 
 function buildTabs(s) {
@@ -453,28 +455,38 @@ function buildTabs(s) {
   const focusRow = focused?.closest('.tab');
   const focusGroupId = focused?.closest('.gchip')?.dataset.groupId;
   const focusPart = focused?.dataset.tabPart;
-  for (const node of railPins.querySelectorAll(':scope > .tab')) node.remove();
+  railActivePin.replaceChildren();
+  railActivePin.hidden = true;
   for (const node of [...tabsEl.children]) if (node !== railPins && node !== plus) node.remove();
   const groups = new Map((s.groups || []).map(g => [g.id, g]));
   if (geditFor && !groups.has(geditFor)) closeGroupEditor();
   for (const id of collapsedGroups) if (!groups.has(id)) collapsedGroups.delete(id);
   let lastG = null;
   s.tabs.forEach((t, i) => {
-    if (t.pinned) { railPins.insertBefore(tabEl(t,i,s,null), railStars); return; }
+    if (t.pinned) {
+      // A background pin stays open but is not a live rail tile. Starred
+      // shortcuts and Tab Search can still activate it without duplicating it.
+      if (t.id === s.active) {
+        railActivePin.append(tabEl(t,i,s,null));
+        railActivePin.hidden = false;
+      }
+      return;
+    }
     const g = t.groupId ? groups.get(t.groupId) : null;
     if (g && g.id !== lastG) tabsEl.insertBefore(groupChip(g,s),plus);
     lastG = g ? g.id : null;
     if (g && collapsedGroups.has(g.id)) return;
     tabsEl.insertBefore(tabEl(t,i,s,g),plus);
   });
-  railPins.hidden = !railStars.childElementCount && !railPins.querySelector('.tab.pinned');
+  railPins.hidden = !railStars.childElementCount && railActivePin.hidden;
   if (focusGroupId) {
     // Keyboard disclosure and unrelated tab updates rebuild group chips.
     // Keep the same disclosure focused, unless that group is now gone.
     (groupEditorAnchor(focusGroupId) || tabsEl.querySelector('.tab.active .tab-select') || plus).focus({ preventScroll: true });
   } else if (focusRow && focusPart) {
     const row = [...tabsEl.querySelectorAll('.tab')].find(el => el.dataset.tabId === focusRow.dataset.tabId);
-    (row?.querySelector('[data-tab-part="' + focusPart + '"]') || row?.querySelector('.tab-select')
+    const nextPart = focusPart === 'pin' && row?.classList.contains('pinned') ? 'unpin' : focusPart;
+    (row?.querySelector('[data-tab-part="' + nextPart + '"]') || row?.querySelector('.tab-select')
       || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });
   }
   if (geditFor) positionGroupEditor();
@@ -482,12 +494,11 @@ function buildTabs(s) {
 
 let lastStarredRows = [], lastStarredMore = false;
 function updateStarredShortcuts(s) {
-  const pinned = new Set(s.tabs.filter(t => t.pinned)
-    .flatMap(t => t.sidebarBookmarkUrl ? [t.url,t.sidebarBookmarkUrl] : [t.url]));
+  const pinned = activePinnedTab(s);
   const shortcuts = s.starredShortcuts;
-  const rows = (shortcuts?.rows || []).filter(row => !pinned.has(row.url));
+  const rows = (shortcuts?.rows || []).filter(row => row.url !== pinned?.url && row.url !== pinned?.sidebarBookmarkUrl);
   const more = Boolean(shortcuts?.more);
-  railPins.hidden = !pinned.size && !rows.length && !more;
+  railPins.hidden = railActivePin.hidden && !rows.length && !more;
   if (lastStarredMore === more && lastStarredRows.length === rows.length && rows.every((row, i) => {
     const previous = lastStarredRows[i];
     return row.url === previous.url && row.title === previous.title && row.favicon === previous.favicon;
@@ -526,8 +537,8 @@ function updateStarredShortcuts(s) {
   railStars.replaceChildren(...buttons);
   if (focused !== undefined) {
     const shortcut = buttons.find(button => button.dataset.bookmarkUrl === focused);
-    const opened = s.tabs.find(tab => tab.pinned && (tab.url === focused || tab.sidebarBookmarkUrl === focused));
-    const real = opened && [...railPins.querySelectorAll('.tab')].find(row => row.dataset.tabId === opened.id);
+    const real = pinned && (pinned.url === focused || pinned.sidebarBookmarkUrl === focused)
+      ? railActivePin.firstElementChild : null;
     (shortcut || real?.querySelector('.tab-select') || buttons[0] || $('#newtab-btn'))?.focus({preventScroll:true});
   }
 }
@@ -613,11 +624,14 @@ function tabEl(t, i, s, g) {
     if (!t.pinned) select.setAttribute('aria-keyshortcuts', 'Control+Space Shift+Space');
     select.onclick = event => tabClick(event, t);
     const pin = document.createElement('button');
-    pin.type = 'button'; pin.className = 'tab-pin-btn'; pin.dataset.tabPart = 'pin';
+    pin.type = 'button'; pin.className = t.pinned ? 'tab-pin-btn tab-unpin-btn' : 'tab-pin-btn'; pin.dataset.tabPart = t.pinned ? 'unpin' : 'pin';
     pin.title = t.pinned ? 'Unpin tab' : 'Pin tab';
     pin.setAttribute('aria-label', pin.title);
-    pin.innerHTML = '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
-    pin.onclick = () => window.dexerion.invoke('dex:tab-pin', t.id, !t.pinned);
+    pin.innerHTML = t.pinned ? ICONS.x : '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
+    pin.onclick = t.pinned ? () => window.dexerion.invoke('dex:tab-pin', t.id, false).then(changed => {
+      if (changed === false) commandStatus('Could not unpin this tab.');
+    }).catch(() => commandStatus('Could not unpin this tab.'))
+      : () => window.dexerion.invoke('dex:tab-pin', t.id, true);
     const bar = document.createElement('span');
     bar.className = 'loadbar';
     d.append(select, pin);

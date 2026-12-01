@@ -70,6 +70,38 @@ async function shell(t, railMode = 'expanded', gate = null) {
   return {w, doc, $, state, calls, emit, overlay};
 }
 
+test('Dexi header closes through its own control and gives keyboard focus back to the launcher', async t => {
+  const {doc,$,calls,emit} = await shell(t);
+  const panel = $('#ai-sidebar');
+  const close = $('#ai-sidebar-close');
+  const toolbar = $('#ai-btn');
+  const input = $('#ai-input');
+  assert.equal(close.type, 'button');
+  assert.equal(close.getAttribute('aria-label'), 'Close Dexi sidebar');
+  assert.equal(doc.querySelector('.ai-taskbar').lastElementChild, close);
+  assert.equal(panel.hidden, true);
+
+  emit('dex:ai-open');
+  await tick();
+  assert.equal(panel.hidden, false);
+  input.value = 'An unsent draft';
+  $('#ai-more').click();
+  assert.equal($('#ai-more-menu').hidden, false);
+  close.focus();
+  assert.equal(doc.activeElement, close);
+  close.click();
+  assert.equal(panel.hidden, true);
+  assert.equal($('#ai-more-menu').hidden, true);
+  assert.equal(doc.activeElement, toolbar);
+  assert.deepEqual(calls.filter(([key]) => key === 'dex:ai-sidebar'), [['dex:ai-sidebar', false]]);
+
+  emit('dex:ai-open');
+  await tick();
+  assert.equal(panel.hidden, false);
+  assert.equal(doc.activeElement, input);
+  assert.equal(input.value, 'An unsent draft');
+});
+
 test('the integrated shell boots, keeps sidebar task keyboard focus and dispatches native timer actions', async t => {
   const {w,doc,$,state,calls,emit} = await shell(t);
   assert.equal(doc.title,'Alpha — Dexerion');
@@ -193,7 +225,7 @@ test('sidebar task submission is single-flight; errors and intervening edits pre
 });
 
 test('pinned rows and bookmarks share the rail without duplicate URLs or unsolicited tab creation', async t => {
-  const {doc,$,state,calls,emit}=await shell(t);
+  const {w,doc,$,state,calls,emit}=await shell(t);
   state.starredShortcuts={rows:[
     {url:'https://alpha.example/',title:'Alpha'},
     {url:'https://beta.example/',title:'Beta'},
@@ -203,7 +235,7 @@ test('pinned rows and bookmarks share the rail without duplicate URLs or unsolic
   calls.length=0;
   emit('dex:state',state);
   assert.equal($('#rail-pins').hidden,false);
-  assert.equal(doc.querySelectorAll('#rail-pins > .tab.pinned').length,1);
+  assert.equal(doc.querySelectorAll('#rail-active-pin > .tab.pinned').length,1);
   assert.equal(doc.querySelectorAll('.starred-shortcut').length,2);
   assert.equal($('.starred-shortcut[data-bookmark-url="https://alpha.example/"]'),null);
   assert.equal(calls.some(([op])=>op==='dex:new-tab'||op==='dex:activate-tab'),false);
@@ -216,10 +248,35 @@ test('pinned rows and bookmarks share the rail without duplicate URLs or unsolic
   assert.deepEqual(calls.at(-1),['dex:activate-sidebar-bookmark','https://saved.example/']);
   $('.starred-shortcut[data-bookmark-url="https://beta.example/"]').click();
   assert.deepEqual(calls.at(-1),['dex:activate-sidebar-bookmark','https://beta.example/']);
-  state.tabs[0].pinned=false;
+  state.tabs[1].pinned=true;
+  state.active='two';
   emit('dex:state',state);
+  assert.equal($('#rail-active-pin > .tab.pinned').dataset.tabId,'two');
+  assert.equal(doc.querySelectorAll('#rail-active-pin > .tab.pinned').length,1);
+  assert($('.starred-shortcut[data-bookmark-url="https://alpha.example/"]'));
+  assert.equal($('.tab[data-tab-id="one"]'),null);
+  for (const mode of ['compact','expanded']) {
+    w.DexSidebarRailSettings.apply({railMode:mode});
+    assert.equal(doc.querySelectorAll('#rail-active-pin > .tab.pinned').length,1);
+    const unpin=$('#rail-active-pin .tab-unpin-btn');
+    assert.equal(unpin.getAttribute('aria-label'),'Unpin tab');
+    assert.equal($('#rail-active-pin .x'),null);
+    unpin.focus();
+    unpin.click();
+    assert.deepEqual(calls.at(-1),['dex:tab-pin','two',false]);
+  }
+  state.tabs[1].pinned=false;
+  emit('dex:state',state);
+  assert.equal($('#rail-active-pin').hidden,true);
   assert.equal(doc.querySelectorAll('#rail-pins .tab.pinned').length,0);
-  assert.equal($('.starred-shortcut[data-bookmark-url="https://alpha.example/"]').getAttribute('aria-label'),'Open starred bookmark: Alpha');
+  assert.equal($('#tabs > .tab[data-tab-id="two"] .tab-select'),doc.activeElement);
+  assert.equal($('#tabs > .tab[data-tab-id="two"] .tab-select').getAttribute('aria-current'),'page');
+  assert($('.starred-shortcut[data-bookmark-url="https://beta.example/"]'));
+  assert.equal($('#rail-pins').hidden,false,'saved shortcuts remain available without a live pin');
+  state.starredShortcuts={rows:[],more:false};
+  emit('dex:state',state);
+  assert.equal($('#rail-pins').hidden,true,'an unused section has no empty grid');
+
 });
 
 test('window chrome takes a committed theme without waiting for a full tab redraw', async t => {

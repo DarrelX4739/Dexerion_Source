@@ -11,7 +11,7 @@
 </head>
 <body>
 <div id="tabstrip" class="rail-collapsed" aria-label="Tab sidebar">
-  <div id="tabs"><div id="rail-pins" role="region" aria-label="Pinned tabs and starred bookmarks" hidden><div id="rail-stars"></div></div><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
+  <div id="tabs"><div id="rail-pins" role="region" aria-label="Pinned tabs and starred bookmarks" hidden><div id="rail-active-pin" role="group" aria-label="Active pinned tab" hidden></div><div id="rail-stars"></div></div><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
   <div id="sidebar-tool-inline" hidden></div>
   <div id="sidebar-tool-dock" hidden>
     <div id="sidebar-tool-icons" aria-label="Sidebar tools"></div>
@@ -165,6 +165,7 @@
         <button type="button" class="ai-overflow-item" role="menuitem" data-sheet="settings">Settings</button>
       </div>
     </div>
+    <button type="button" class="ai-taskbar-new ai-taskbar-close" id="ai-sidebar-close" title="Close Dexi sidebar" aria-label="Close Dexi sidebar"><i data-lucide="x" aria-hidden="true"></i></button>
   </header>
   <div class="ai-keywarn" id="ai-keywarn" hidden>
     <span id="ai-keywarn-text">Local tools work without an API key.</span>

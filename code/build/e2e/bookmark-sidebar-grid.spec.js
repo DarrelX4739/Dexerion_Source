@@ -37,7 +37,7 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     await expect(win.locator('#tabstrip')).toHaveClass(/rail-open/);
     await expect(toolbar).toBeHidden();
     expect((await state()).bookmarksBar).toBe(false);
-    await invoke('dex:new-tab','dexerion://newtab?star-grid=fixture',false);
+    const newTab=await invoke('dex:new-tab','dexerion://newtab?star-grid=fixture',false);
     let openedNewTab;
     await expect.poll(async () => {
       openedNewTab = await app.evaluate(({webContents}) => webContents.getAllWebContents().map(w=>w.getURL())
@@ -64,8 +64,9 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
       await invoke('dex:close-tab',id);
       await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+webUrl(n)+'"]')).toHaveCount(1);
     }
-    await expect(realRows).toHaveCount(1);
-    await expect(shortcuts).toHaveCount(6);
+    await invoke('dex:activate-tab',newTab);
+    await expect(realRows).toHaveCount(0);
+    await expect(shortcuts).toHaveCount(7);
     await expect.poll(async()=>(await tileUrls(openedNewTab))?.length).toBe(7);
     expect((await state()).tabs.filter(t => t.url.startsWith(base)).map(t => t.url)).toEqual([webUrl(1)]);
 
@@ -107,7 +108,7 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     await expect(tile).toHaveAttribute('data-tab-id',activated);
     await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+url+'"]')).toHaveCount(0);
     await expect(win.locator('#tabs > .tab[data-tab-id="'+activated+'"]')).toHaveCount(0);
-    await expect(realRows).toHaveCount(2);
+    await expect(realRows).toHaveCount(1);
     const indicator = await tile.evaluate(el => {
       const line = getComputedStyle(el,'::after');
       return {width:line.width, right:line.insetInlineEnd, fill:line.backgroundColor};
@@ -120,6 +121,10 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     await invoke('dex:navigate',activated,base + '/inside-pin');
     await expect.poll(async () => (await state()).tabs.find(t=>t.id===activated)?.url).toBe(base + '/inside-pin');
     await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+url+'"]')).toHaveCount(0);
+    await invoke('dex:activate-tab',pinned);
+    await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+url+'"]')).toHaveCount(1);
+    await pinGrid.locator('.starred-shortcut[data-bookmark-url="'+url+'"]').press('Enter');
+    await expect.poll(async()=> (await state()).active).toBe(activated);
     const plain = await open(2);
     const beforeReuse = (await state()).tabs.length;
     await pinGrid.locator('.starred-shortcut[data-bookmark-url="'+webUrl(2)+'"]').press('Enter');

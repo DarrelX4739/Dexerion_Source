@@ -3792,6 +3792,10 @@ function sanitizeInput(text) {
   };
   on('ai-new', 'click', createChat);
   on('ai-history', 'click', showChatsSheet);
+  on('ai-sidebar-close', 'click', () => {
+    closePanel();
+    $('#ai-btn')?.focus({ preventScroll: true });
+  });
   on('ai-agent-toggle', 'click', () => toggleCap('agent'));
   on('ai-vision-toggle', 'click', () => toggleCap('vision'));
 

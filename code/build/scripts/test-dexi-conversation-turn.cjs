@@ -437,3 +437,12 @@ test('Stopwatch uses shared monotonic state and adds no background work',()=>{
   assert.deepEqual(stopwatch('status'),{elapsed:1500,running:true});
   assert.deepEqual(stopwatch('reset'),{elapsed:0,running:false});
 });
+
+test('a destination after the named title is not part of the task title',async()=>{
+  const f=fixture();
+  const u=f.user('Please put a high priority reminder named decline-me on my task list for tomorrow');
+  const r=await f.make(u).localTool(response('manage_tasks',{action:'add',title:'decline-me',priority:'high'}));
+  assert.match(r.text,/Added .*decline-me.*/);
+  assert.equal(f.cards.at(-1).title,'Add task: decline-me?');
+  assert.equal(f.tasks.at(-1).date,'2032-05-02');
+});
