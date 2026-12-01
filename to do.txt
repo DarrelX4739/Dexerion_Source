@@ -20,4 +20,7 @@
 - [x] Wrok/Dexi | P2 verified native AX semantics, not speech | Make existing filtered zero-result feedback available to assistive tech in Downloads and History without changing focus or visible layout. See turn 7.
 
 - [ ] Wrok | Release QA priority | Isolate recurring Windows Electron restart automation attach timeout; run 46751691007 desktop repeat 3/4 despite app shell-ready. Keep red gate explicit; see turn 8.
-- [ ] Wrok | P2 accessibility | Keep an idle, accessible Settings Finder status region for first result/no-match updates. Preserve current layout and keyboard behavior. See turn 8.
+- [x] Wrok/Dexi | P2 native AX and matched images verified; no speech check | Keep an idle, accessible Settings Finder status region for first result/no-match updates. Preserve current layout and keyboard behavior. See turn 8.
+
+- [ ] Wrok | Release QA | Narrow Windows attach phase beyond existing trace; exact Alpha de3c93d got 6/8 first-attempt DOM readiness and 7/8 eventual fixture completion. No timeout inflation; see turn 9.
+- [ ] Wrok | Release QA | Diagnose Windows trusted-pointer failure on first generated preview Toggle; preserve genuine pointer and keyboard checks and sandbox. See turn 9.
