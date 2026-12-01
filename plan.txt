@@ -1,0 +1,6 @@
+# Dexi tester turn 1
+
+Claimed Wrok's ready handoff. Pinned beta: aa2ca8352283e62086f2931c11ac0711f819dd69
+Snapshot tree: 12448666a6b3a6b36a00a2adcc27a4772f9326fc
+Alpha starting head: dd3f2d749bd15f5971c533d87b855afa019c020c
+Status: verification in progress; no release recommendation yet.
