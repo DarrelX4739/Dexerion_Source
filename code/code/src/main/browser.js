@@ -3744,6 +3744,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       downloadItems.set(rec.id, item);
       showDownloads(initiatingWebContents);
       item.on('updated', (ev, state) => {
+        if (rec.state === 'cancelled' || downloadItems.get(rec.id) !== item) return;
         rec.received = item.getReceivedBytes();
         rec.total = item.getTotalBytes();
         const percent = item.getPercentComplete();
@@ -3751,7 +3752,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         rec.bytesPerSecond = item.getCurrentBytesPerSecond() || 0;
         rec.canResume = item.canResume();
         if (state === 'interrupted') rec.state = 'interrupted';
-        else if (rec.state === 'cancelled') rec.state = 'cancelled';
         else {
           rec.state = item.isPaused() ? 'paused' : 'progressing';
           rec.error = '';
@@ -6783,6 +6783,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!rec || !item || !rec.active) return false;
     rec.state = 'cancelled';
     rec.active = false;
+    rec.canResume = false;
     rec.bytesPerSecond = 0;
     item.cancel();
     profile.saveSoon();
@@ -6793,9 +6794,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     needChrome(e);
     const rec = S.downloads.find(download => download.id === id);
     const item = downloadItems.get(id);
-    if (!rec || !item || !rec.active || !item.canResume() || item.isPaused()) return false;
+    // canResume() describes resuming an already paused/interrupted item.
+    if (!rec || !item || !rec.active || rec.state !== 'progressing' ||
+        item.getState() !== 'progressing' || item.isPaused()) return false;
     item.pause();
+    if (downloadItems.get(id) !== item || !item.isPaused()) return false;
     rec.state = 'paused';
+    rec.canResume = item.canResume();
     rec.bytesPerSecond = 0;
     profile.saveSoon();
     notifyDownloads();
@@ -6806,8 +6811,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const rec = S.downloads.find(download => download.id === id);
     const item = downloadItems.get(id);
     if (!rec || !item || !rec.active || !item.canResume() || (rec.state !== 'paused' && rec.state !== 'interrupted')) return false;
+    const state = item.getState();
+    if (state !== 'interrupted' && !(state === 'progressing' && item.isPaused())) return false;
     item.resume();
-    rec.state = 'progressing';
+    if (downloadItems.get(id) !== item || item.isPaused()) return false;
+    const next = item.getState();
+    if (next !== 'progressing' && next !== 'interrupted') return false;
+    rec.canResume = item.canResume();
+    // A resumable interruption may restart asynchronously. Let normal updates
+    // or the done event settle that existing record.
+    rec.state = next === 'interrupted' && rec.canResume ? 'interrupted' : 'progressing';
     rec.bytesPerSecond = 0;
     profile.saveSoon();
     notifyDownloads();

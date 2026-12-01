@@ -162,6 +162,69 @@ if (process.argv.includes('--bench')) {
     assert.equal(f.list.children[0].querySelector('.dl-title').textContent, 'finished-2.txt');
   });
 
+  test('Pause remains focusable before canResume and while activation is pending', async (t) => {
+    const f = fixture(html, t);
+    const running = active({ canResume: false });
+    const paused = active({ state: 'paused' });
+    await f.update([running]);
+    const pause = button(f.list.children[0], 'Pause');
+    assert.equal(pause.disabled, false);
+    let finish;
+    f.invoke.set('dex:download-pause', () => new Promise(resolve => { finish = resolve; }));
+    pause.focus();
+    const pending = pause.onclick();
+    assert.equal(f.document.activeElement, pause);
+    assert.equal(pause.disabled, false);
+    assert.equal(pause.getAttribute('aria-disabled'), 'true');
+    await f.update([running]);
+    const replacement = button(f.list.children[0], 'Pause');
+    assert.equal(f.document.activeElement, replacement);
+    assert.equal(replacement.getAttribute('aria-disabled'), 'true');
+    await replacement.onclick();
+    assert.equal(f.calls.filter(([ch])=>ch==='dex:download-pause').length, 1);
+    await f.update([paused]);
+    const resume = button(f.list.children[0], 'Resume');
+    assert.equal(f.document.activeElement, resume);
+    finish(true);
+    await pending;
+    assert.equal(f.document.activeElement, button(f.list.children[0], 'Resume'));
+    assert.equal(f.document.activeElement.getAttribute('aria-disabled'), null);
+  });
+
+  test('Downloads announces a committed empty filter once, not on repeated progress or IME edits', async (t) => {
+    const f = fixture(html, t);
+    const status = f.document.getElementById('search-status');
+    const search = f.document.getElementById('download-query');
+    assert.equal(status.getAttribute('role'), 'status');
+    assert.equal(status.getAttribute('aria-atomic'), 'true');
+    assert.equal(status.textContent, '');
+    const changes = [];
+    const observer = new f.window.MutationObserver(()=>changes.push(status.textContent));
+    observer.observe(status,{childList:true});
+    t.after(()=>observer.disconnect());
+    const searchFor = (value, isComposing = false) => {
+      search.value = value;
+      search.dispatchEvent(new f.window.InputEvent('input',{isComposing}));
+    };
+    await f.update([]);
+    assert.equal(status.textContent, '');
+    await f.update([active()]);
+    search.focus();
+    searchFor('nothing', true);
+    await f.update([active({ received: 2000 })]);
+    assert.equal(status.textContent, '');
+    assert.equal(f.list.querySelector('.dl-title').textContent, 'slow-transfer.bin');
+    search.dispatchEvent(new f.window.CompositionEvent('compositionend'));
+    await f.update([active({ received: 2500 })]);
+    searchFor('another miss');
+    await settle();
+    assert.deepEqual(changes, ['No downloads match']);
+    searchFor('slow');await settle();
+    searchFor('none again');await settle();
+    assert.deepEqual(changes, ['No downloads match', '', 'No downloads match']);
+    assert.equal(f.document.activeElement, search);
+  });
+
   test('pending deletion, state changes, ordering and empty/error paths retain existing behavior', async (t) => {
     const f = fixture(html, t);
     const rows = [active(), complete(1), complete(2)];
