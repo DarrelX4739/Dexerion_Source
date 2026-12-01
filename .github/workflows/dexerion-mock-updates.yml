@@ -1,6 +1,7 @@
 name: Dexerion S1 staged update rehearsal
 
 on:
+  workflow_call:
   push:
     branches: [mock, S1, beta, s1-github-update-rehearsal]
     paths:
@@ -26,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         wrapper-mode: [untrusted-authenticode, manifest-only]
-    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/s1-github-update-rehearsal')
+    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/s1-github-update-rehearsal')
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -138,7 +139,7 @@ jobs:
 
   linux:
     name: Linux x64 staged upgrade
-    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/s1-github-update-rehearsal')
+    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/s1-github-update-rehearsal')
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
