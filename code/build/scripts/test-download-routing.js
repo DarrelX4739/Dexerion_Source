@@ -65,3 +65,37 @@ test('download reservations follow a renamed directory alias without reusing an 
   assert.equal(uniqueSavePath(target,name,[old]),path.join(target,'shared (1).pdf'));
   assert.equal(uniqueSavePath(alias,name,[slot]),path.join(alias,'shared (1).pdf'));
 });
+
+test('long ASCII download names retain the extension used for folder routing', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-long-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const folder = nativeDirectory(root);
+  const filename = safeDownloadName('a'.repeat(185) + '.PDF');
+  assert.equal(filename, 'a'.repeat(176) + '.PDF');
+  assert.equal(routedDirectory({ extension: 'pdf', folder }, filename), folder);
+  assert.equal(safeDownloadName('ordinary.PDF'), 'ordinary.PDF');
+});
+
+test('long Unicode names and numbered copies fit the byte budget without splitting code points', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-long-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const ext = '.pdf';
+  const name = safeDownloadName('漢'.repeat(83) + ext);
+  const stem = name.slice(0, -ext.length);
+  assert.equal(name, '漢'.repeat(81) + ext);
+  assert.equal(safeDownloadName('漢'.repeat(90) + ext), name);
+  assert.equal(safeDownloadName('😀'.repeat(90) + ext), '😀'.repeat(61) + ext);
+  assert.equal(safeDownloadName('con.' + 'x'.repeat(250)).startsWith('_con.'), true);
+  const first = uniqueSavePath(root, name, []);
+  fs.writeFileSync(first, 'first', { flag: 'wx' });
+  const second = uniqueSavePath(root, name, []);
+  assert.equal(path.basename(second), stem + ' (1)' + ext);
+  fs.writeFileSync(second, 'second', { flag: 'wx' });
+  const running = Array.from({ length: 998 }, (_, i) => path.join(root, `${stem} (${i + 2})${ext}`));
+  const last = uniqueSavePath(root, name, running);
+  assert.equal(path.basename(last), stem + ' (1000)' + ext);
+  assert.ok(Buffer.byteLength(path.basename(last)) <= 255);
+  fs.writeFileSync(last, 'last', { flag: 'wx' });
+  assert.equal(uniqueSavePath(root, name, running), null);
+  assert.equal(fs.readFileSync(first, 'utf8'), 'first');
+});

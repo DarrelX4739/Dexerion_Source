@@ -37,11 +37,38 @@ function routedDirectory(rule, safeFilename) {
   return resolved && pathKey(resolved) === pathKey(rule.folder) ? resolved : null;
 }
 
+const MAX_SAVE_NUMBER = 1000;
+const MAX_NAME_BYTES = 255 - Buffer.byteLength(` (${MAX_SAVE_NUMBER})`);
+const MAX_NAME_UNITS = 180;
+const reservedDevice = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?: *\.|$)/i;
+
+function truncateName(value, bytes, units) {
+  if (value.length <= units && Buffer.byteLength(value) <= bytes) return value;
+  let end = 0;
+  for (const point of value) {
+    bytes -= Buffer.byteLength(point);
+    if (bytes < 0 || end + point.length > units) break;
+    end += point.length;
+  }
+  return value.slice(0, end);
+}
+
 function safeDownloadName(value) {
   let name = path.win32.basename(path.posix.basename(String(value || '').trim()));
-  name = name.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').slice(0, 180).replace(/[. ]+$/, '');
-  if (/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?: *\.|$)/i.test(name)) name = '_' + name;
-  return name || 'download';
+  name = name.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').replace(/[. ]+$/, '');
+  if (reservedDevice.test(name)) name = '_' + name;
+  const ext = path.extname(name);
+  // Keep a normal terminal extension (including its case) for download routing.
+  // Pathological extensions must not consume the whole filename budget.
+  const suffix = Buffer.byteLength(ext) <= 24 ? ext : '';
+  const stem = suffix ? name.slice(0, -suffix.length) : name;
+  const fit = prefix => {
+    const base = truncateName(prefix + stem, MAX_NAME_BYTES - Buffer.byteLength(suffix), MAX_NAME_UNITS - suffix.length);
+    return (suffix ? base : base.replace(/[. ]+$/, '')) + suffix;
+  };
+  const result = fit('');
+  // Truncation must not turn a name into a Windows device name.
+  return (reservedDevice.test(result) ? fit('_') : result) || 'download';
 }
 
 function savePathKeys(file, directories) {
@@ -81,7 +108,7 @@ function uniqueSavePath(dir, safeFilename, running) {
       /^(?:[1-9][0-9]{0,2}|1000)$/.test(name.slice(prefix.length, -suffix.length));
     return name === exact || numbered ? savePathKeys(file, directories) : [];
   }));
-  for (let n = 0; n <= 1000; n++) {
+  for (let n = 0; n <= MAX_SAVE_NUMBER; n++) {
     const candidate = path.join(dir, n ? `${stem} (${n})${ext}` : safeFilename);
     if (savePathKeys(candidate, directories).some(key => taken.has(key))) continue;
     try { fs.lstatSync(candidate); } catch (err) {

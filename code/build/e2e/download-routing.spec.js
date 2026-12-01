@@ -26,6 +26,8 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
   const requested = new Set();
   const heldStart = 'fixture data\n'.repeat(2048);
   const heldEnd = 'file complete';
+  const longAscii = 'a'.repeat(185) + '.PDF';
+  const longUnicode = '漢'.repeat(90) + '.pdf';
   const server = http.createServer((req, res) => {
     requested.add(req.url);
     if (req.url === '/page') {
@@ -34,11 +36,16 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
       return;
     }
     const filename = req.url === '/notes' ? 'notes.txt' : 'submitted.PDF';
+    const disposition = req.url === '/long-ascii'
+      ? `attachment; filename="${longAscii}"`
+      : req.url.startsWith('/long-unicode-')
+        ? `attachment; filename*=UTF-8''${encodeURIComponent(longUnicode)}`
+        : `attachment; filename="${filename}"`;
     const streaming = req.url.startsWith('/held');
     const body = streaming ? heldStart+heldEnd : 'file ' + req.url;
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
-      'Content-Disposition': 'attachment; filename="'+filename+'"',
+      'Content-Disposition': disposition,
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Content-Length': Buffer.byteLength(body),
@@ -137,6 +144,21 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
     await records(win, ['/held-1', '/held-2'], 'completed');
     expect(fs.readFileSync(path.join(routed, 'submitted.PDF'), 'utf8')).toBe('already present');
     expect(fs.readFileSync(pending[1].path, 'utf8')).toBe(heldStart+heldEnd);
+
+    const longPaths = ['/long-ascii', '/long-unicode-1', '/long-unicode-2'];
+    for (const relative of longPaths) {
+      await download(win, relative);
+      await records(win, [relative], 'completed');
+    }
+    const longFiles = await records(win, longPaths, 'completed');
+    const [ascii, unicode, duplicate] = longFiles.map(item => path.basename(item.path));
+    expect(ascii).toMatch(/^a{100,}\.PDF$/i);
+    expect(unicode).toMatch(/^漢{60,}\.pdf$/);
+    expect(duplicate).toBe(unicode.slice(0, -4) + ' (1).pdf');
+    expect(longFiles.map(item => path.dirname(item.path))).toEqual(longPaths.map(() => approved));
+    expect(longFiles.map(item => fs.readFileSync(item.path, 'utf8'))).toEqual(longPaths.map(relative => 'file ' + relative));
+    expect(longFiles.every(item => Buffer.byteLength(path.basename(item.path)) <= 255)).toBe(true);
+
     await download(win, '/notes');
     const [notes] = await records(win, ['/notes'], 'completed');
     expect(notes.path).toBe(path.join(fs.realpathSync.native(normal), 'notes.txt'));
