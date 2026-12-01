@@ -25,6 +25,12 @@ function explicitArtifact(text) {
   return null;
 }
 
+// Only suppress a competing artifact fallback when the requested object
+// unmistakably is a native item; this does not choose or run a tool.
+function nativeObjectBeforeArtifact(text) {
+  return !targetsArtifact(text) && /^(?:make|create|add|schedule|save|jot down|write|set up) +(?:(?:me|us) +)?(?:(?:an?|the|another|my) +)?(?:new +)?(?:task|to[ -]?do|reminder|bookmark|quick note|note|timer|pomodoro)\b/i.test(head(text));
+}
+
 function workspaceCreation(text) {
   const request=head(text);
   // "Create a workspace in this website" belongs to the artifact authoring
@@ -37,4 +43,4 @@ function readingListMutation(text) { return readingWrite.test(head(text)) && !ta
 
 function readingListSave(text) { return readingSave.test(head(text)) && !targetsArtifact(text); }
 
-module.exports={explicitArtifact,workspaceCreation,readingListMutation,readingListSave,targetsArtifact};
+module.exports={explicitArtifact,nativeObjectBeforeArtifact,workspaceCreation,readingListMutation,readingListSave,targetsArtifact};

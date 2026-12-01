@@ -50,6 +50,8 @@
       characters: Array.from(value).length, lines: value ? value.split(/\r\n|[\r\n]/u).length : 0 };
   }
 
+  const numberText = n => Number.isFinite(n) ? String(Number(n.toPrecision(12))) : '—';
+
   function mount(doc, win, rail, legacyHooks = {}) {
     const find = id => doc.getElementById(id);
     const tabstrip = find('tabstrip');
@@ -128,18 +130,46 @@
       const o = make('output'); o.setAttribute('aria-label', label); parent.append(o);
       return o;
     }
-    const numberText = n => Number.isFinite(n) ? String(Number(n.toPrecision(12))) : '—';
+    // Import the old scratchpad even when the panel is closed, so Dexi
+    // can use it on the first conversation after upgrading.
+    const bridge=win.dexerion;
+    let legacyImport=Promise.resolve();
+    try {
+      const legacy=win.localStorage.getItem(notesKey);
+      if (legacy!==null && bridge) legacyImport=bridge.invoke('dex:quick-notes','import',legacy)
+        .then(ok=>{if(ok && win.localStorage.getItem(notesKey)===legacy) win.localStorage.removeItem(notesKey);})
+        .catch(()=>{});
+    } catch {}
     function notesBody(body) {
       const t = field(body, 'Local notes', make('textarea'));
       t.rows = 5; t.maxLength = 20000; t.placeholder = 'Write a note…';
-      let saved = '';
-      try { saved = win.localStorage.getItem(notesKey) || ''; } catch {}
-      t.value = saved;
       const feedback = output(body, 'Notes status');
       feedback.textContent = 'Stored on this browser profile.';
-      button(body, 'Save note', () => {
-        try { win.localStorage.setItem(notesKey, t.value); feedback.textContent = 'Note saved.'; }
-        catch { feedback.textContent = 'Could not save the note.'; }
+      let baseline=null, revision=0;
+      async function load() {
+        const id=++revision;
+        try {
+          await legacyImport;
+          const saved=await bridge.invoke('dex:quick-notes','read');
+          if (id!==revision) return;
+          if (baseline!==null && t.value!==baseline) {
+            if (baseline!==saved) feedback.textContent='Quick notes changed elsewhere. Copy your edits before reloading.';
+            return;
+          }
+          baseline=saved;t.value=saved;t.disabled=false;
+        } catch { feedback.textContent='Could not load Quick notes.'; }
+      }
+      t.disabled=true;
+      load().finally(()=>{t.disabled=baseline===null;});
+      bridge?.on('dex:quick-notes-changed',load);
+      button(body, 'Save note', async () => {
+        if (baseline===null) return;
+        const text=t.value;
+        try {
+          revision++;
+          baseline=await bridge.invoke('dex:quick-notes','save',text,baseline);
+          feedback.textContent='Note saved.';
+        } catch { feedback.textContent='Could not save the note. Your edits are still here.'; }
       });
     }
     function calculatorBody(body) {
@@ -165,27 +195,29 @@
       body.addEventListener('change', update); changeKind();
     }
     function stopwatchBody(body) {
-      let started = null, elapsed = 0, ticker = null, visible = false;
-      const display = output(body, 'Elapsed time');
-      const view = () => {
-        const total = Math.floor((elapsed + (started == null ? 0 : win.performance.now() - started)) / 1000);
-        display.textContent = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
-          .map(n => String(n).padStart(2, '0')).join(':');
+      let row={elapsed:0,running:false}, observed=0, ticker=null, visible=false;
+      const display=output(body,'Elapsed time');
+      const view=()=>{
+        const total=Math.floor((row.elapsed+(row.running?win.performance.now()-observed:0))/1000);
+        display.textContent=[Math.floor(total/3600),Math.floor(total/60)%60,total%60]
+          .map(n=>String(n).padStart(2,'0')).join(':');
       };
       function update() {
-        if (ticker != null) { win.clearInterval(ticker); ticker = null; }
+        if(ticker!==null) {win.clearInterval(ticker);ticker=null;}
         view();
-        if (visible && started != null && !doc.hidden) ticker = win.setInterval(view, 250);
+        if(visible && row.running && !doc.hidden) ticker=win.setInterval(view,250);
       }
-      const actions = make('div'); actions.className = 'sidebar-tool-actions'; body.append(actions);
-      const toggle = button(actions, 'Start', () => {
-        if (started == null) started = win.performance.now();
-        else { elapsed += win.performance.now() - started; started = null; }
-        toggle.textContent = started == null ? 'Start' : 'Pause'; update();
-      });
-      button(actions, 'Reset', () => { started = null; elapsed = 0; toggle.textContent = 'Start'; update(); });
+      function receive(next) {
+        if(!next) return;
+        row=next;observed=win.performance.now();toggle.textContent=row.running?'Pause':'Start';update();
+      }
+      const run=action=>bridge?.invoke('dex:sidebar-stopwatch',action).then(receive).catch(()=>{});
+      const actions=make('div');actions.className='sidebar-tool-actions';body.append(actions);
+      const toggle=button(actions,'Start',()=>run(row.running?'pause':'start'));
+      button(actions,'Reset',()=>run('reset'));
+      bridge?.on('dex:sidebar-stopwatch-changed',receive);
       view();
-      return show => { visible = show; update(); };
+      return show=>{visible=show;if(show) run('status');update();};
     }
     function worldClockBody(body) {
       const zone = selection(body, 'Time zone', [
@@ -449,7 +481,7 @@
     });
   }
 
-  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, mount };
+  const api = { catalog, preferences, readPreferences, calculate, convert, textCounts, numberText, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DexSidebarTools = api;
 })(globalThis);

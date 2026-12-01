@@ -356,3 +356,84 @@ test('a task never silently moves across a missing spring-forward wall clock',()
     {encoding:'utf8',env:{...process.env,TZ:'Australia/Sydney'}});
   assert.equal(child.status,0,child.stderr);
 });
+
+test('spaced and packed local clocks are resolved from user data after the model chooses Tasks',async()=>{
+  const f=fixture();
+  const title='attend music info session at e39';
+  for (const [clock,time] of [['12 30 pm','12:30'],['7 15 p.m.','19:15'],['1230pm','12:30'],['18 05','18:05']]) {
+    const u=f.user('make me a task due at '+clock+' today call it '+title);
+    const answer=await f.make(u).localTool(response('manage_tasks',{action:'add',title}));
+    assert.match(answer.text,/Added/);
+    assert.equal(f.tasks.at(-1).time,time);
+  }
+  const spoken=f.user('put the library pickup on my list for tomorrow at 7 15');
+  const ask=await f.make(spoken).localTool(response('manage_tasks',{action:'add',title:'library pickup'}));
+  assert.match(ask.text,/AM or PM/);
+  f.rows.push({role:'model',model:'dexi-local',text:ask.text});
+  const answer=await f.make(f.user('pm')).localTool(response('manage_tasks',{action:'add',title:'library pickup'}));
+  assert.match(answer.text,/19:15/);
+  assert.deepEqual([f.tasks.at(-1).date,f.tasks.at(-1).time],['2032-05-02','19:15']);
+  for(const clock of ['7 15 am pm','12 79 pm','12:30 pm or 2 pm','19:15 am']) {
+    const u=f.user('make a task for today at '+clock+' called pay the bill');
+    const r=await f.make(u).localTool(response('manage_tasks',{action:'add',title:'pay the bill'}));
+    assert.doesNotMatch(r.text,/Added/);
+  }
+});
+
+test('the model can use sidebar utilities alongside Reports and Sites without commands or remote results',async()=>{
+  const f=fixture();
+  const ids=require('../../code/src/main/dexi-sidebar-utilities').names;
+  const definitions=require('../../code/src/main/ai-skills').toolDefinitions();
+  assert.ok([...ids,'make_report','make_site'].every(id=>definitions.some(d=>d.function.name===id)));
+  let note='private scratchpad', running=false, mediaActions=0;
+  const record={id:'a',title:'Music practice stream',muted:false};
+  const utilityDeps={notes:{read:()=>note,append:v=>{note+='\n'+v;}},
+    stopwatch:action=>{running=action==='start';return {running,elapsed:12345};},
+    media:{list:()=>[record],apply:()=>++mediaActions===1}};
+  const send=(text,name,args)=>f.make(f.user(text),{utilityDeps}).localTool(response(name,args));
+  assert.match((await send('What’s 18 percent of 240?','sidebar_utility',{action:'calculate',a:18,b:240,operator:'percent_of'})).text,/43\.2/);
+  assert.match((await send('Five miles in kilometres please','sidebar_utility',{action:'convert',a:5,measurement:'Length',from:'mi',to:'km'})).text,/8\.04672/);
+  assert.match((await send('Current time in Tokyo?','sidebar_utility',{action:'time',zone:'Asia/Tokyo'})).text,/Asia\/Tokyo/);
+  assert.match((await send('Could you toss a coin?','sidebar_utility',{action:'flip'})).text,/Heads|Tails/);
+  assert.match((await send('a d20 please','sidebar_utility',{action:'roll',a:20})).text,/^Rolled (?:[1-9]|1\d|20) on a d20/);
+  assert.equal((await send('Count the words in evening music','sidebar_utility',{action:'count',text:'evening music'})).text,'2 words · 13 characters · 1 lines');
+  assert.equal(f.cards.length,0);
+  f.allow(false);
+  await send('Jot down bring the reeds for me','manage_quick_notes',{action:'append',text:'bring the reeds'});
+  assert.equal(note,'private scratchpad');
+  f.allow(true);
+  assert.match((await send('Jot down bring the reeds for me','manage_quick_notes',{action:'append',text:'different contents'})).text,/Nothing changed/);
+  await send('Jot down bring the reeds for me','manage_quick_notes',{action:'append',text:'bring the reeds'});
+  assert.match((await send('What did I jot down?','manage_quick_notes',{action:'read'})).text,/bring the reeds/);
+  assert.match((await send('Time how long I take without a countdown','control_stopwatch',{action:'start'})).text,/00:00:12 · running/);
+  assert.match((await send('Which tab is making noise?','manage_now_playing',{action:'list'})).text,/Music practice stream/);
+  assert.match((await send('Quiet the Music practice stream','manage_now_playing',{action:'mute',title:'Music practice stream'})).text,/Mute: Music/);
+});
+
+test('native tool offers do not mistake a task or note about a report or website for artifact creation',()=>{
+  const {detectSiteIntent}=require('../../code/src/main/site-intent');
+  const {detectReportIntent}=require('../../code/src/main/report-intent');
+  const messages=text=>[{role:'user',text}];
+  const task=messages('Make me a task to build the website tomorrow');
+  const note=messages('Write a quick note to prepare the report');
+  assert.equal(detectSiteIntent(task,null),null);
+  assert.equal(detectReportIntent(note,null),null);
+  assert.equal(detectSiteIntent(messages('Build a website with a calculator'),null).skill,'make_site');
+  assert.equal(detectReportIntent(messages('Make a report about productivity and tasks'),null).skill,'make_report');
+});
+
+test('Stopwatch uses shared monotonic state and adds no background work',()=>{
+  const {createStopwatch}=require('../../code/src/main/sidebar-stopwatch');
+  let now=0;
+  const stopwatch=createStopwatch(()=>now);
+  assert.deepEqual(stopwatch('start'),{elapsed:0,running:true});
+  now=1000;
+  assert.deepEqual(stopwatch('start'),{elapsed:1000,running:true});
+  assert.deepEqual(stopwatch('pause'),{elapsed:1000,running:false});
+  now=5000;
+  assert.deepEqual(stopwatch('status'),{elapsed:1000,running:false});
+  assert.deepEqual(stopwatch('start'),{elapsed:1000,running:true});
+  now=5500;
+  assert.deepEqual(stopwatch('status'),{elapsed:1500,running:true});
+  assert.deepEqual(stopwatch('reset'),{elapsed:0,running:false});
+});

@@ -510,3 +510,21 @@ test('unreadable bookmarks are not replaced by a scheduled icon save', t => {
   runTimers();
   assert.equal(fs.readFileSync(file, 'utf8'), damaged);
 });
+
+test('Quick notes keeps the existing scratchpad when Dexi writes before migration, without duplication', t => {
+  const {profile,accountDir}=fixture(t);
+  assert.equal(profile.readQuickNotes('default'),'');
+  profile.writeQuickNotes('default','new from chat');
+  assert.equal(profile.importQuickNotes('default','old saved note'),true);
+  assert.equal(profile.importQuickNotes('default','old saved note'),true);
+  assert.equal(profile.readQuickNotes('default'),'old saved note\nnew from chat');
+  assert.equal(profile.readQuickNotes('other'),'');
+  profile.writeQuickNotes('default','edited note');
+  assert.equal(profile.importQuickNotes('default','old saved note'),true);
+  assert.equal(profile.readQuickNotes('default'),'edited note');
+  const file=path.join(accountDir,'quick-notes.json');
+  fs.writeFileSync(file,'corrupt bytes');
+  assert.throws(()=>profile.writeQuickNotes('default','would overwrite'));
+  assert.throws(()=>profile.importQuickNotes('default','old saved note'));
+  assert.equal(fs.readFileSync(file,'utf8'),'corrupt bytes');
+});

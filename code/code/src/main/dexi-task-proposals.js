@@ -17,29 +17,7 @@ function typedSpan(text,title) {
   if (found.length!==1) return null;
   return {start:found[0].index,end:found[0].index+found[0][0].length};
 }
-// Returns the visible wall-clock time, an empty string for no numeric clock,
-// or null for an invalid/ambiguous clock. 7pm and 19:00 are unambiguous;
-// a bare “at 7” needs the local AM/PM clarification. Only explicit fields,
-// outside a verbatim task title, are candidates.
-function typedClock(text) {
-  const times=[...text.matchAll(/\b(?:at\s+)?(\d{1,2}:\d{2})(?:\s*([ap])\.?m\.?)?(?![\d:])|\b(\d{1,2})\s*([ap])\.?m\.?\b|\b(noon|midnight)\b|\bat\s+(\d{1,4})(?![:\d/-])\b/ig)];
-  if (times.length!==1) return times.length ? null : '';
-  const t=times[0];
-  if (t[5]) return t[5].toLowerCase()==='noon'?'12:00':'00:00';
-  const raw=t[1]||t[3]||t[6], packed=t[6] && raw.length>2;
-  const parts=raw.includes(':')?raw.split(':'):packed?[raw.slice(0,-2),raw.slice(-2)]:[raw,'00'];
-  let hour=Number(parts[0]); const minutes=Number(parts[1]);
-  let period=(t[2]||t[4]||'').toLowerCase();
-  if (!period && hour>=1 && hour<=12 && !packed && !/^0\d/.test(raw) && (!t[1] || /^\d:/.test(t[1]))) {
-    const hints=new Set([...text.matchAll(/\b(a\.?m|p\.?m|morning|afternoon|evening|tonight)\b/ig)]
-      .map(x=>/^(a\.?m|morning)$/i.test(x[0])?'a':'p'));
-    if (hints.size!==1) return null;
-    period=[...hints][0];
-  }
-  if (minutes>59 || hour>23 || (period && (hour<1 || hour>12))) return null;
-  if (period) hour=hour%12+(period==='p'?12:0);
-  return String(hour).padStart(2,'0')+':'+String(minutes).padStart(2,'0');
-}
+const {typedClock}=require('./dexi-clock-input');
 function itemsFromCalls(calls,text,at) {
   if (!Array.isArray(calls) || calls.length<2 || calls.length>MAX_TASKS || typeof text!=='string' ||
     /\b(?:instead|rather than|or maybe|not|except|if|unless)\b/i.test(text)) return null;

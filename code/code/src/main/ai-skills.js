@@ -169,6 +169,32 @@ const SKILLS = [
     params: { title: { type: 'string', max: 80, required: true } },
   },
 
+  {
+    id:'sidebar_utility', name:'Use a sidebar utility', tier:1, availability:'ready', executor:'local_sidebar',
+    description:'Use the built-in Calculator, Unit converter, World clock, Dice and coin, or Text tools. Choose calculate for arithmetic (a operator b; percent_of means a percent of b), convert for an amount a and units, time for the current time in an IANA zone, flip for a coin, roll with the number of die sides in a, or count/uppercase/lowercase with the original text. Use directly for ordinary chat, not for creating a website containing a calculator.',
+    params:{
+      action:{type:'string',enum:['calculate','convert','time','flip','roll','count','uppercase','lowercase'],required:true},
+      a:{type:'number'},b:{type:'number'},operator:{type:'string',enum:['+','-','*','/','percent_of']},
+      measurement:{type:'string',enum:['Length','Mass','Temperature']},from:{type:'string',max:10},to:{type:'string',max:10},
+      zone:{type:'string',max:80},text:{type:'string',max:1400},
+    },
+  },
+  {
+    id:'manage_quick_notes', name:'Use Dexerion Quick notes', tier:2, availability:'ready', executor:'local_sidebar',
+    description:'Read the current profile’s local Quick notes scratchpad or append text from the user’s message verbatim. Use it if the person asks to jot something down or see what they scribbled earlier. This is not assistant memory, a task, a report, or a separate file. Never replace or erase previous notes.',
+    params:{action:{type:'string',enum:['read','append'],required:true},text:{type:'string',max:1400}},
+  },
+  {
+    id:'control_stopwatch', name:'Use Dexerion Stopwatch', tier:2, availability:'ready', executor:'local_sidebar',
+    description:'Read or control the elapsed-time Stopwatch in the current window. Start resumes, pause keeps elapsed time, and reset clears it. For a countdown or focus session use control_pomodoro instead.',
+    params:{action:{type:'string',enum:['status','start','pause','reset'],required:true}},
+  },
+  {
+    id:'manage_now_playing', name:'Use Dexerion Now Playing', tier:2, availability:'ready', executor:'local_sidebar',
+    description:'List tabs currently playing audio in this window, or switch to, mute, or unmute one currently listed tab. Pass a title fragment if the person supplied one. If no title was given, an action can only target a single unambiguous media tab. This does not start a song on a website.',
+    params:{action:{type:'string',enum:['list','switch','mute','unmute'],required:true},title:{type:'string',max:160}},
+  },
+
   // ----- Tier 2: mutations, acting, spending --------------------------------
   {
     id: 'control_pomodoro', name: 'Use Dexerion Focus Timer', tier: 2, availability: 'ready', executor: 'pomodoro',

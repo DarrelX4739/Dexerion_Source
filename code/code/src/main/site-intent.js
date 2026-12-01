@@ -8,7 +8,7 @@
 // pure (no Electron, no network) so it can be unit-tested directly.
 'use strict';
 
-const { explicitArtifact, workspaceCreation, readingListMutation, targetsArtifact } = require('./dexi-route-intents');
+const { explicitArtifact, nativeObjectBeforeArtifact, workspaceCreation, readingListMutation, targetsArtifact } = require('./dexi-route-intents');
 
 // A site noun must be present for a creation request - "make it blue" must
 // never rebuild a site from scratch.
@@ -67,7 +67,7 @@ function ownText(messages) {
 // creation / site modification request.
 function detectSiteIntent(messages, currentArtifact) {
   const text = ownText(messages);
-  if (!text || workspaceCreation(text) || readingListMutation(text) || explicitArtifact(text)==='report') return null;
+  if (!text || nativeObjectBeforeArtifact(text) || workspaceCreation(text) || readingListMutation(text) || explicitArtifact(text)==='report') return null;
   const isSiteArtifact = Boolean(currentArtifact && String(currentArtifact.kind || '') === 'site');
 
   // A modification of an existing site -> route to the revision skill with the

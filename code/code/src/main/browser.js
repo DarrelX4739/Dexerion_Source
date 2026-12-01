@@ -4481,6 +4481,45 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:now-playing-action', (e, id, action) =>
     nowPlaying.action(nowPlayingSender(e), id, action));
+  const sidebarStopwatches=new WeakMap();
+  function sidebarStopwatch(st, action) {
+    let run=sidebarStopwatches.get(st);
+    if(!run) { run=require('./sidebar-stopwatch').createStopwatch(); sidebarStopwatches.set(st,run); }
+    const row=run(action);
+    if(action!=='status') st.win.webContents.send('dex:sidebar-stopwatch-changed',row);
+    return row;
+  }
+  ipcMain.handle('dex:sidebar-stopwatch',(e,action)=>{
+    const st=nowPlayingSender(e);
+    if(!isTabReadShell(e,st) || !['status','start','pause','reset'].includes(action)) throw Error('denied');
+    return sidebarStopwatch(st,action);
+  });
+  function noteUpdated(accountId) {
+    for(const w of windows.values()) {
+      if(w.accountId!==accountId || w.private || w.preview || w.win.isDestroyed()) continue;
+      w.win.webContents.send('dex:quick-notes-changed');
+    }
+  }
+  ipcMain.handle('dex:quick-notes',(e,action,text,expected)=>{
+    const st=nowPlayingSender(e);
+    if(!isTabReadShell(e,st) || !getAccountMeta(st.accountId)) throw Error('denied');
+    const id=st.accountId,read=()=>st.private ? st.privateQuickNotes ?? null : profile.readQuickNotes(id);
+    if(action==='read') return read() ?? '';
+    if(typeof text!=='string' || text.length>20000) throw Error('Invalid note.');
+    if(action==='import') {
+      if(st.private || id!=='default') return false;
+      profile.requireAccountRegistry();
+      // Legacy notes were profile-wide; import only in the built-in account.
+      // If Dexi has already appended something, keep both sets of notes.
+      const ok=profile.importQuickNotes(id,text);
+      if(ok) noteUpdated(id);
+      return ok;
+    }
+    if(action!=='save' || typeof expected!=='string' || expected!==(read() ?? '')) throw Error('Quick notes changed before saving.');
+    if(st.private) st.privateQuickNotes=text;
+    else { profile.requireAccountRegistry(); profile.writeQuickNotes(id,text);noteUpdated(id); }
+    return text;
+  });
   ipcMain.handle('dex:sidebar-settings', async (e, patch = null) => {
     const st = parityPage(e, 'settings');
     const { defaults } = require('../renderer/tab-rail');
@@ -9321,6 +9360,22 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       owner:st,account:accountAtSend,chat:chatId,messageId,
       allowed:direct && rows().at(-1)?.text===lastUser.text && !siteIntent.detectSiteIntent(safeMessages,null) && !reportIntent.detectReportIntent(safeMessages,null),
       turns:rows,live:nativeLive,browser:direct ? makeDexiBrowserDeps(st,accountAtSend,nativeLive,targetTools) : null,
+      utilityDeps:direct ? {
+        notes:{
+          read:()=>profile.readQuickNotes(accountAtSend),
+          append:text=>{
+            profile.requireAccountRegistry();
+            const existing=profile.readQuickNotes(accountAtSend);
+            profile.writeQuickNotes(accountAtSend,existing ? existing+'\n'+text : text);
+            noteUpdated(accountAtSend);
+          },
+        },
+        stopwatch:action=>sidebarStopwatch(st,action),
+        media:{
+          list:()=>nowPlaying.list(st).map(row=>({...row,epoch:tabReadDocumentEpoch.get(row.wc)||0})),
+          apply:(row,action)=>row.epoch===(tabReadDocumentEpoch.get(row.wc)||0) && nowPlaying.apply(st,row,action),
+        },
+      } : null,
       tasks:(action,input)=>dexiTasks(accountAtSend,action,input),timer:pomodoro,basic:dexiPomodoro,
       confirm:async(name,proposal)=>(await askSkill(st,{skill:name,args:{},why:'',tier:2},
         {once:true,reqId:id,copy:{label:proposal.title,what:proposal.title,desc:proposal.detail,why:'',
@@ -9519,7 +9574,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
           try { if (!sender.isDestroyed()) sender.send('dex:ai-skill', { reqId: id, ...ev }); } catch {}
         },
-        record: (row) => approvals.record(['manage_tasks','control_pomodoro'].includes(row.skill) ? {...row, args:''} : row),
+        record: (row) => approvals.record(naturalNative.isNativeTool(row.skill) ? {...row, args:''} : row),
       });
       const r = await loop.run(streamMessages, { onDelta: (delta, full) => { chunks.push(delta, full); } });
       // The skill-loop report path (make_report after web research) produces

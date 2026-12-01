@@ -422,6 +422,34 @@ class ProfileStore {
     }
   }
 
+  // Quick notes has a separate per-account, atomic store. A corrupt file
+  // never looks like an empty note and is never overwritten implicitly.
+  quickNotesRecord(id) {
+    const file=path.join(this.accountDir(id),'quick-notes.json');
+    if (isMissingFile(file)) return {text:'',legacyImported:false};
+    const note=readJson(file);
+    if (typeof note?.text!=='string' || note.text.length>20000 || typeof note.legacyImported!=='boolean')
+      throw new Error('Could not read Quick notes.');
+    return note;
+  }
+
+  readQuickNotes(id) { return this.quickNotesRecord(id).text; }
+
+  writeQuickNotes(id,text,{legacyImported=this.quickNotesRecord(id).legacyImported}={}) {
+    if (typeof text!=='string' || text.length>20000) throw new Error('Quick notes is limited to 20,000 characters.');
+    const dir=this.accountDir(id);
+    fs.mkdirSync(dir,{recursive:true});
+    writeJsonAtomic(path.join(dir,'quick-notes.json'),{text,legacyImported},{requireFlush:true});
+  }
+
+  importQuickNotes(id,legacy) {
+    const previous=this.quickNotesRecord(id);
+    if (previous.legacyImported) return true;
+    const combined=!previous.text || previous.text===legacy ? legacy : legacy+'\n'+previous.text;
+    this.writeQuickNotes(id,combined,{legacyImported:true});
+    return true;
+  }
+
   // Explicit Code Save/Restore acknowledges only this account's committed
   // chat file. Independently recheck it: accountCache can predate a broken
   // or partially restored disk file.

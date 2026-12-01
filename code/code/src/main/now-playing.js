@@ -14,18 +14,38 @@ function createNowPlaying(publish, activate) {
     } catch { return null; }
   }
 
-  function entries(st, rec) {
-    return [...rec.watching].flatMap(([id, { wc }]) => {
-      const tab = st.tabs.get(id);
-      if (wc !== contents(tab) || !/^(https?:\/\/|file:\/\/)/i.test(wc.getURL())) return [];
-      const muted = wc.isAudioMuted();
-      const audible = wc.isCurrentlyAudible();
-      if (!audible && !(muted && mutedHere.get(wc) === wc.getURL())) return [];
-      return [{
-        id, title: (tab.title || wc.getTitle() || 'Media tab').slice(0, 160),
-        muted, active: id === st.active,
-      }];
+  function entry(st,id,wc) {
+    const tab=st.tabs.get(id);
+    if (!wc || wc!==contents(tab) || !/^(https?:\/\/|file:\/\/)/i.test(wc.getURL())) return null;
+    const muted=wc.isAudioMuted(), url=wc.getURL();
+    if (!wc.isCurrentlyAudible() && !(muted && mutedHere.get(wc)===url)) return null;
+    return {id,title:(tab.title || wc.getTitle() || 'Media tab').slice(0,160),muted,active:id===st.active};
+  }
+  function entries(st,rec) {
+    return [...rec.watching].map(([id,{wc}])=>entry(st,id,wc)).filter(Boolean);
+  }
+  // One requested snapshot, no polling or new tabs. Keep document identity
+  // in main only so a navigation during consent cannot retarget the action.
+  function list(st) {
+    return [...st.tabs].flatMap(([id,tab])=>{
+      const wc=contents(tab),row=entry(st,id,wc);
+      return row?[{...row,wc,url:wc.getURL()}]:[];
     });
+  }
+  function apply(st,captured,command) {
+    const {id,wc,url}=captured;
+    const current=entry(st,id,wc);
+    if(!current || wc.getURL()!==url || current.title!==captured.title) return false;
+    if (command==='switch') { activate(st,id);return true; }
+    if (command!=='mute' && command!=='unmute') return false;
+    const mute=command==='mute';
+    if (mute!==current.muted) {
+      if(mute) mutedHere.set(wc,url);
+      else mutedHere.delete(wc);
+      wc.setAudioMuted(mute);
+      refresh(st);
+    }
+    return wc.isAudioMuted()===mute;
   }
 
   function refresh(st) {
@@ -86,24 +106,14 @@ function createNowPlaying(publish, activate) {
   function action(st, id, command) {
     const rec = open.get(st);
     if (!rec || typeof id !== 'string') return false;
-    const item = entries(st, rec).find(row => row.id === id);
-    const wc = rec.watching.get(id)?.wc;
-    if (!item || !wc) return false;
-    if (command === 'switch') { activate(st, id); return true; }
-    if (command !== 'mute' && command !== 'unmute') return false;
-    const mute = command === 'mute';
-    if (mute === item.muted) return true;
-    if (mute) mutedHere.set(wc, wc.getURL());
-    else mutedHere.delete(wc);
-    wc.setAudioMuted(mute);
-    refresh(st);
-    return true;
+    const wc=rec.watching.get(id)?.wc,item=entry(st,id,wc);
+    return item?apply(st,{...item,wc,url:wc.getURL()},command):false;
   }
 
   // Navigation resets mute tracking even if the panel has been closed since
   // its button was used. This does not query or modify the site's media.
   function forgetDocument(wc) { mutedHere.delete(wc); }
-  return { setVisible, sync, refresh, action, forgetDocument };
+  return { setVisible, sync, refresh, action, list, apply, forgetDocument };
 }
 
 module.exports = { createNowPlaying };

@@ -10,13 +10,13 @@ const {readDate}=require('./dexi-calendar-date');
 // Ground computed offsets against the words actually supplied, not a clock or
 // due date the provider invented. This does not select the tool.
 function relativeDue(text, now) {
-  const m = /\b(\d{1,3})[ -]*(minutes?|mins?|hours?|hrs?)\s+(before|after)\s+(\d{1,2}:\d{2}|\d{3,4}|\d{1,2})(?:\s*([ap])\.?m\.?)?(?!\d)/i.exec(text);
+  const m = /\b(\d{1,3})[ -]*(minutes?|mins?|hours?|hrs?)\s+(before|after)\s+(\d{1,2}(?::|\s+)\d{2}|\d{3,4}|\d{1,2})(?:\s*([ap])\.?m\.?)?(?!\d)/i.exec(text);
   if (!m) return null;
   const offset = Number(m[1]) * (/^(?:hour|hr)/i.test(m[2]) ? 60 : 1);
   if (/\b(?:UTC|GMT|AEST|AEDT|PST|PDT|CST|CDT|EST|EDT)\b|\b[A-Za-z]+\/[A-Za-z_]+\b/.test(text))
     return {text:'The task uses your device’s local time. Please give the due date and time in that timezone.'};
   if (!offset || offset > 1440) return { text:invalid };
-  const raw = m[4], digits = raw.replace(':','');
+  const raw = m[4], digits = raw.replace(/[:\s]/g,'');
   const hour = Number(digits.length > 2 ? digits.slice(0,-2) : digits);
   const min = digits.length > 2 ? Number(digits.slice(-2)) : 0;
   const followPeriod = text.slice(m.index+m[0].length).match(/\b([ap])\.?m\.?\b/i)?.[1];

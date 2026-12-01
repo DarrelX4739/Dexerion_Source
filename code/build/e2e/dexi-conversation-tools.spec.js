@@ -8,6 +8,12 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
   const date=new Date();
   const today=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
   const messages={
+    incident:'make me a task due at 12 30 pm today call it attend music info session at e39',
+    conversion:'How many kilometres would five miles be?',
+    calculator:'What’s 18 percent of 240?',
+    note:'Please jot down bring the reeds',
+    readNote:'What did I jot down?',
+    stopwatch:'Time how long I take',
     initial:'create  a new task scheduled 30 minute before 630 called get ready to go high priority',
     follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break? Keep me off YouTube and Isntagram while I work, and play Drizzlo.',
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
@@ -17,6 +23,12 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
   const mock=await startAiMock({replyFor(body){
     const input=body.messages?.findLast(x=>x.role==='user')?.content || '';
     const calls={
+      [messages.incident]:['manage_tasks',{action:'add',title:'attend music info session at e39'}],
+      [messages.conversion]:['sidebar_utility',{action:'convert',measurement:'Length',a:5,from:'mi',to:'km'}],
+      [messages.calculator]:['sidebar_utility',{action:'calculate',a:18,b:240,operator:'percent_of'}],
+      [messages.note]:['manage_quick_notes',{action:'append',text:'bring the reeds'}],
+      [messages.readNote]:['manage_quick_notes',{action:'read'}],
+      [messages.stopwatch]:['control_stopwatch',{action:'start'}],
       [messages.initial]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high'}],
       [messages.follow]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high',date:today,time:'18:00'}],
       [messages.focus]:['control_pomodoro',{action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'youtube.com,instagram.com'}],
@@ -64,6 +76,32 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     expect(added.priority).toBe('high');
     expect(new Date(added.dueMs).getHours()).toBe(18);
     expect(new Date(added.dueMs).getMinutes()).toBe(0);
+    await say(messages.incident);
+    await expect(card).toContainText('12:30');
+    await allow('Add task: attend music info session at e39?');
+    await expect(thread).toContainText('Added attend music info session at e39 to your tasks');
+    const incident=(await rpc('dex:tasks-list')).find(x=>x.title==='attend music info session at e39');
+    expect(new Date(incident.dueMs).getHours()).toBe(12);
+    expect(new Date(incident.dueMs).getMinutes()).toBe(30);
+
+    expect(await rpc('dex:quick-notes','import','private migrated scratchpad')).toBe(true);
+    await say(messages.note);
+    await allow('Add to Quick notes?');
+    await expect(thread).toContainText('Added to Quick notes.');
+    expect(await rpc('dex:quick-notes','read')).toBe('private migrated scratchpad\nbring the reeds');
+    await say(messages.readNote);
+    await allow('Read Quick notes?');
+    await expect(thread).toContainText('private migrated scratchpad');
+    await say(messages.calculator);
+    await expect(thread).toContainText('Calculator: 43.2');
+    await expect(card).toBeHidden();
+    await say(messages.conversion);
+    await expect(thread).toContainText('8.04672 km');
+    await say(messages.stopwatch);
+    await allow('Start the stopwatch?');
+    await expect(thread).toContainText('· running.');
+    expect(await rpc('dex:sidebar-stopwatch','status')).toMatchObject({running:true});
+    await rpc('dex:sidebar-stopwatch','reset');
     await say(messages.focus);
     await expect(card).toContainText('40 min work, 10 min break, Drizzlo');
     await expect(card).toContainText('youtube.com, instagram.com');
@@ -94,6 +132,9 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       expect(body.tools.some(x=>x.function?.name==='make_report')).toBe(true);
       expect(body.tools.some(x=>x.function?.name==='make_site')).toBe(true);
       expect(JSON.stringify(body.messages)).not.toContain('private-list-only-fixture');
+      expect(JSON.stringify(body.messages)).not.toContain('private migrated scratchpad');
+      for(const id of ['sidebar_utility','manage_quick_notes','control_stopwatch','manage_now_playing'])
+        expect(body.tools.some(x=>x.function?.name===id)).toBe(true);
       expect(body.messages.some(x=>x.role==='tool')).toBe(false);
     }
   } finally {

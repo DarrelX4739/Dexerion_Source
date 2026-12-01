@@ -47,6 +47,7 @@ async function shell(t, railMode = 'expanded', gate = null) {
       return snapshot;
     }
     if (key === 'dex:tasks-list') return structuredClone(state.tasks);
+    if (key === 'dex:quick-notes' && args[0]==='read') return '';
     if (key === 'dex:ai-status') return {hasKey:false};
     return null;
   }};

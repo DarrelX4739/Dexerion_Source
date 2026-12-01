@@ -11,7 +11,7 @@ const { validateTaskSkill, runNativeIntent } = require('./dexi-native-intents');
 const { validatePomodoroSkill, describePomodoroSkill, executePomodoroSkill } = require('./dexi-pomodoro-skill');
 
 const TASK = 'manage_tasks', TIMER = 'control_pomodoro';
-const nativeToolNames = [TASK,TIMER,...browserTools.names];
+const nativeToolNames = [TASK,TIMER,...browserTools.names,'sidebar_utility','manage_quick_notes','control_stopwatch','manage_now_playing'];
 const isNativeTool = name => nativeToolNames.includes(name);
 const taskTopic = /\b(?:tasks?|to[ -]?dos?|remind(?:er| me)|my list|checklist)\b/i;
 const timerTopic = /\b(?:p(?:ro|o)modoro|focus(?:ed)?(?: session| block| timer)?|timer|work sprint|study sprint|work session|study session)\b/i;
@@ -83,7 +83,7 @@ function decision(text, response, now=new Date(), options={}) {
   if ((!options.conversational && !topics(text).includes(name)) || !input || typeof input !== 'object' || Array.isArray(input)) return {text:clarifications.ambiguous};
   const cues = name === TASK ? taskCues : timerCues;
   if (!Object.hasOwn(cues,input.action) || (!options.conversational && !cues[input.action].test(text)) ||
-      (readOnly.test(text) && !['list','status'].includes(input.action))) return {text:clarifications.ambiguous};
+      (readOnly.test(options.fieldsText ?? text) && !['list','status'].includes(input.action))) return {text:clarifications.ambiguous};
   if (/\b(?:and then|after that|or (?:instead|maybe)|then (?:start|add|create|complete|pause|reset|reopen))\b/i.test(text)) return {text:clarifications.single};
   if (name === TASK) {
     const fields=options.fieldsText ?? text;
@@ -94,7 +94,7 @@ function decision(text, response, now=new Date(), options={}) {
       if (input.date!==undefined && date!==input.date) return {text:'I couldn’t verify the requested due date. Nothing has been added.'};
       if (input.date===undefined) candidate={...input,date};
     }
-    if (input.time && !options.relative && !/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|noon|midnight|at (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b/i.test(fields)) return {text:clarifications.ambiguous};
+    if (input.time && !options.relative && !options.clock && !/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|noon|midnight|at (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b/i.test(fields)) return {text:clarifications.ambiguous};
     if (input.priority && !/\b(?:priorit(?:y|ise|ize)|urgent|important|low|medium|high)\b/i.test(text)) return {text:clarifications.ambiguous};
     if(candidate.action==='add' && candidate.time) {
       try { require('./tasks').dueMsFromParts(candidate.date,candidate.time); }
