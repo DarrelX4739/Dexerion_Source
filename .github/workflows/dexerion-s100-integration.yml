@@ -223,7 +223,7 @@ jobs:
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/artifacts.spec.js --grep "Code File actions keyboard disclosure" --output=test-results-code-keyboard --workers=1 --reporter=list,github'
       - name: Check cold and live Code Light field parity on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '679164c97b558564d64ee395c78288a5ada9f12b' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '25e509ea36ea7950bb0763cf85f464d9b6342396' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -233,7 +233,7 @@ jobs:
           npm run test:e2e -- e2e/artifacts.spec.js --grep 'Code File actions keyboard disclosure' --output=test-results-code-keyboard --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check cold and live Code Light field parity on Linux Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/alpha' && github.event.before == '679164c97b558564d64ee395c78288a5ada9f12b' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/alpha' && github.event.before == '25e509ea36ea7950bb0763cf85f464d9b6342396' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
