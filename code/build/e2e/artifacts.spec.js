@@ -1005,7 +1005,8 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
         const hit=Boolean(focus && focus!==document.body && rect?.width && rect?.height &&
           focus.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)));
         return { focus: focus===actions.querySelector('summary')?'summary':focus?.id==='newpath'?'newpath':
-          focus?.id==='file'?'file':focus===document.body?'body':'other',
+          focus?.id==='file'?'file':focus?.matches('textarea:not([hidden])')?'source':
+          focus===document.body?'body':'other',
           hit,ring:Boolean(focus?.matches(':focus-visible')),open:actions.open,
           keys:window.__codeKeyboardProbe?.keys || [],theme:document.documentElement.dataset.theme };
       })()`);
@@ -1017,6 +1018,11 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
         const file=info.outputPath('code-keyboard-'+name+'.png');
         fs.mkdirSync(path.dirname(file),{recursive:true}); fs.writeFileSync(file,Buffer.from(png,'base64'));
       };
+      const settlePaint=id=>app.evaluate(async ({webContents},id)=>{
+        const wc=webContents.fromId(id);
+        if(!wc || wc.isDestroyed()) throw new Error('Code view closed before paint');
+        await wc.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+      },id);
       let editor;
       for(const [width,theme,key] of [[550,'dark','Enter'],[1280,'light','Space']]){
         await tune(width,theme);
@@ -1037,12 +1043,18 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
         await keyboard(editor.id,'Escape'); keys.push('Escape');
         await expect.poll(read).toMatchObject({open:false,keys});
         expect((await selectWorkspace()).id).toBe(editor.id);
-        const after=await read();
-        evidence.push({theme,layout:width===550?'compact':'docked',after});
+        await settlePaint(editor.id);
         await shot(editor.id,theme+'-dismissed');
-        // Keep both pictures even when the first focus witness is wrong.
+        const after=await read();
+        const receipt={theme,layout:width===550?'compact':'docked',after};
+        evidence.push(receipt);
+        expect(after).toMatchObject({focus:'summary',hit:true,ring:true,open:false,keys});
         expect(await source()).toBe(draft);
         expect(persisted()).toEqual(original);
+        await keyboard(editor.id,'Tab'); keys.push('Tab');
+        await expect.poll(read).toMatchObject({focus:'source',hit:true,ring:true,open:false,keys});
+        receipt.next=await read();
+        expect((await selectWorkspace()).id).toBe(editor.id);
       }
       const closed=await closeCodeWorkspace(app,win.url(),editor.id,
         stage=>console.log('[code-keyboard] '+stage),'escape');
@@ -1051,11 +1063,7 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
       await expect.poll(source).toBe(draft);
       expect((await selectWorkspace()).id).not.toBe(editor.id);
       expect(persisted()).toEqual(original);
-      for(const receipt of evidence){
-        expect(receipt.after.hit,receipt.theme+' Escape retained visible focus').toBe(true);
-        expect(receipt.after.ring,receipt.theme+' Escape retained keyboard focus ring').toBe(true);
-        expect(['summary','file']).toContain(receipt.after.focus);
-      }
+
     } finally {
       try {
         const file=info.outputPath('code-keyboard.json');
