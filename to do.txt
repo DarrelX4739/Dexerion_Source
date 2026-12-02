@@ -119,3 +119,8 @@
 - [ ] P1 Linux qualification: repair only the closing-window sampler, with the cap, shrink and deferred restore assertions intact. Verify lifecycle and wrong-count controls; no browser changes on sampling error alone.
 - [ ] P2 Windows qualification: compare existing successful and failed Search launches and isolate one specific missing failure-stage observation without another duplicate pair or broader reruns. Keep current gates/timeout.
 - [x] Optional Windows Search pair and permanent offline Code Escape regression verified, with scope limits in plan.
+
+### Tester turn 33 handback
+- [ ] P1 Windows restart: report post-quit saved-row and fixture counts alongside the existing live count, bounded and redacted, without new runs/gate changes. Required full Bookmark restart remains open.
+- [ ] P2 Code light-mode parity: establish whether the dark-looking New file path is transient or settled; retain screenshots and only fix a confirmed mismatch under both design files.
+- [x] Native Linux 11-window check passed with lifecycle-safe sampler and original assertions.
