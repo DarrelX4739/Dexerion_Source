@@ -35,7 +35,9 @@ if (process.env.DEX_E2E_WITNESS_CONTROL === '1') {
       proof.own = await sample(run.profile);
       proof.excluded = await sample(run.profile+'-never-launched');
       expect(proof.own).toMatchObject({outcome:'sampled',roots:2,visible:2,minimized:0,nonempty:2,displayCandidates:2});
-      expect(proof.excluded).toEqual({outcome:'child-not-observed'});
+      expect(proof.excluded).toMatchObject({outcome:'child-not-observed'});
+      expect(proof.own.durationMs).toBeGreaterThanOrEqual(0);
+      expect(proof.excluded.durationMs).toBeGreaterThanOrEqual(0);
       proof.validated=true;
     } finally {
       try {

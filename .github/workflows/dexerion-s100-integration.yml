@@ -118,21 +118,21 @@ jobs:
         run: |
           node scripts/run-startup-repeat.cjs --full
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # One bounded calibration/observer turn, not a new ongoing service.
+      # Final standalone calibration; no pending-launch witness this turn.
       - name: Calibrate passive Windows window observer on Alpha
-        id: windows_witness_control
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '669c87a3642635bcfe48cf0dfce0b9449a3b0018' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '9e864cd68b671cbaeb2faa36828de742acb0f370' }}
         continue-on-error: true
         env:
           DEX_E2E_WITNESS_CONTROL: '1'
         run: |
+          node --test scripts/test-windows-launch-witness.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:e2e -- e2e/windows-witness-control.spec.js --output=test-results-window-witness-control --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Repeat Windows bookmark and search startup for qualification
         if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || (github.ref == 'refs/heads/alpha' && steps.windows_beta_e2e.outcome == 'success')) }}
         env:
           DEX_E2E_STARTUP_TRACE: '1'
-          DEX_E2E_WINDOWS_LAUNCH_WITNESS: ${{ github.ref == 'refs/heads/alpha' && steps.windows_witness_control.outcome == 'success' && '1' || '0' }}
         run: |
           node scripts/run-startup-repeat.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -214,6 +214,23 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-short-rail/short-rail.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/short-rail-keyboard.spec.js --output=test-results-short-rail --workers=1 --reporter=list,github,json'
+      - name: Check nested Starred grid keyboard overflow on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
+        continue-on-error: true
+        env:
+          DEX_E2E_SHORT_STARRED_GRID: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-short-starred-grid/grid.json
+        run: |
+          npm run test:e2e -- e2e/short-starred-grid-keyboard.spec.js --output=test-results-short-starred-grid --workers=1 --reporter=list,github,json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check nested Starred grid keyboard overflow on Linux Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/alpha' }}
+        continue-on-error: true
+        env:
+          DEX_E2E_SHORT_STARRED_GRID: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-short-starred-grid/grid.json
+        run: |
+          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/short-starred-grid-keyboard.spec.js --output=test-results-short-starred-grid --workers=1 --reporter=list,github,json'
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha') }}
         run: node scripts/test-text-size-electron.cjs
@@ -235,6 +252,7 @@ jobs:
             code/build/test-results-native-startup-control/graceful-restart.json
             code/build/test-results-window-witness-control/calibration.json
             code/build/test-results-short-rail/**
+            code/build/test-results-short-starred-grid/**
             code/build/test-results-rail-125/**
             code/build/test-results-rail-contrast/rail-contrast.json
             code/build/test-results-rail-contrast/**/rail-contrast-*.png
