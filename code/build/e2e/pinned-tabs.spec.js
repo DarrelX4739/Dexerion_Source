@@ -186,7 +186,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         const stripeOff = row(selected)+'::after { visibility:hidden !important; }';
         const focusOff = otherFocus+' { outline-style:none !important; }';
         const priorOff = checks.priorFocus ? checks.priorFocus+' { outline-style:none !important; }' : '';
-        let lastCapture, recorded, diagnostic;
+        let lastCapture, lastEvaluated, lastAttempt, recorded;
         const save = (name, data) => {
           const artifact = info.outputPath('rail-contrast-'+label+name);
           fs.mkdirSync(path.dirname(artifact), { recursive:true });
@@ -194,9 +194,11 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         };
         try {
           await expect.poll(async () => {
-            const before = await sample();
             const reasons = [];
-            diagnostic = { label, before, reasons };
+            const attempt = { stage:'sample', reasons };
+            lastAttempt = attempt;
+            const before = await sample();
+            const diagnostic = { label, before, reasons };
             if (!before) reasons.push('missing-node');
             if (before && (!before.active || !before.focused)) reasons.push('selection-or-dom-focus');
             if (before && before.forced !== checks.forced) reasons.push('forced-colors-media');
@@ -205,10 +207,13 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             let png, clearStripe, clearFocus;
             const shot = style => win.screenshot({ scale:'css', timeout:1600, ...(style ? {style} : {}) });
             try {
+              attempt.stage = 'unmodified-screenshot';
               png = await shot();
               lastCapture = { png, diagnostic };
-              if (reasons.length) return false;
+              if (reasons.length) { attempt.stage = 'preflight-rejected'; return false; }
+              attempt.stage = 'stripe-reference';
               clearStripe = PNG.sync.read(await shot(stripeOff));
+              attempt.stage = 'focus-reference';
               clearFocus = PNG.sync.read(await shot(focusOff + priorOff));
             } catch (error) {
               reasons.push(error.name === 'TimeoutError' ? 'screenshot-timeout' : 'screenshot-or-reference-error');
@@ -234,20 +239,27 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             const abandonedFocusPixels = prior?.focusedBox
               ? matches(image,clearFocus,prior.focusedBox,prior.outlineColor) : null;
             Object.assign(diagnostic,{ stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels });
+            attempt.stage = 'stability-sample';
             if (JSON.stringify(before) !== JSON.stringify(await sample())) reasons.push('unstable-capture');
             if (stripePixels < 4 || stripePixels <= outerEdgePixels) reasons.push('stripe-versus-control-pixels');
             if (focusPixels < 4) reasons.push('focus-outline-pixels');
             if (before.priorFocusVisible || (prior?.focusPixels >= 4 && abandonedFocusPixels >= prior.focusPixels))
               reasons.push('previous-focus-still-painted');
+            attempt.stage = 'evaluated';
+            lastEvaluated = { png, diagnostic, attempt };
             if (reasons.length) return false;
             recorded={label,...before,stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels};
             return true;
           }, { timeout:6500, message:'Witness separate selection stripe and focus outline for ' + label }).toBe(true);
         } catch (error) {
-          if (lastCapture) save('-failed.png',lastCapture.png);
-          // A last interrupted poll must not replace the screenshot's own diagnosis.
-          const failure = { ...(lastCapture?.diagnostic || diagnostic || { label, reasons:['no-capture-attempt'] }) };
-          if (!failure.reasons.length) failure.reasons = ['poll-deadline'];
+          // A later poll may time out between its unmodified shot and last
+          // reference. Keep the fully evaluated screenshot with its own counters.
+          const evidence = lastEvaluated || lastCapture;
+          if (evidence) save('-failed.png',evidence.png);
+          const failure = { label, ...(evidence?.diagnostic || {}), fullyEvaluated:Boolean(lastEvaluated) };
+          if (!failure.reasons?.length) failure.reasons = ['no-completed-paired-witness'];
+          if (lastAttempt && lastAttempt !== lastEvaluated?.attempt)
+            failure.latestAttempt = { stage:lastAttempt.stage, reasons:[...lastAttempt.reasons] };
           rejected.push({ label, reasons:failure.reasons });
           save('-failure.json',JSON.stringify(failure,null,2));
           console.log('[rail-contrast-rejection] '+JSON.stringify(failure));

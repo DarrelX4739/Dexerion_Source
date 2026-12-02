@@ -250,6 +250,11 @@ body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned > .tab-select {
   justify-content:center;
   border-radius:8px;
 }
+/* Keep the 2px keyboard outline clear of the 2px selection stripe, with
+   one pixel between the marks even when both use the system Highlight. */
+:root:not([data-skin]) body.vertical #tabstrip #rail-active-pin > .tab.pinned.active > .tab-select:focus-visible {
+  outline-offset:-5px;
+}
 body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned .t { display:none; }
 /* The × is Unpin, never Close. Keep it visible and independently
    clickable in compact and expanded mode, clear of the center favicon. */
