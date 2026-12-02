@@ -45,4 +45,7 @@
 
 - [x] Wrok/Dexi | Windows startup QA | No-debugger preseeded control 4/4 on exact Alpha 6f65527. Original repeat 9/12 first, 12/12 eventual, native target ownership still unknown. See turn 15.
 - [ ] Wrok | QA first | Both platforms' new contrast witness red at first case. Correct the test's ordinary stripe sampling (inline-end vs tested left), separate rejection evidence and retain failed capture; no CSS change without reproduced product defect. See turn 15.
-- [ ] Wrok | QA second | Add a bounded no-debugger same-profile graceful exit and relaunch control where an existing safe close path works; preserve original gates and separately report clean exit and restore. See turn 15.
+- [x] Wrok/Dexi | QA | Windows no-debugger normal close, application-written selected fixture and same-profile relaunch verified on cb5341c; original repeat also 12/12 first. No proven permanent startup fix. See turn 16.
+
+- [ ] Wrok | QA first | Linux forced-color native capture paints selection and Starred focus despite an alpha-rejecting witness. Match composited colors against the actual local backdrop and keep spatial negative controls. See turn 16.
+- [ ] Wrok | QA second | Isolate Windows light selected-pin focus overlap with matched focused/unfocused captures and separate selection/focus controls through both rail geometries and themes. Fix product only if a genuine defect is verified. See turn 16.
