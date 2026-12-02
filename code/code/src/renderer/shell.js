@@ -492,6 +492,21 @@ function buildTabs(s) {
   if (geditFor) positionGroupEditor();
 }
 
+// Only reveal the replacement in the two rail viewports. A scrollIntoView
+// on the button would also let Chromium move ancestors outside the rail.
+function revealKeyboardPin(control) {
+  for (const rail of [railPins, tabsEl]) {
+    if (!rail.clientHeight || rail.scrollHeight <= rail.clientHeight) continue;
+    const visibleTop = rail.getBoundingClientRect().top + rail.clientTop;
+    const visibleBottom = visibleTop + rail.clientHeight;
+    const { top, bottom } = control.getBoundingClientRect();
+    const dy = top < visibleTop ? top - visibleTop
+      : bottom > visibleBottom ? bottom - visibleBottom : 0;
+    if (dy) rail.scrollBy({ top: Math.sign(dy) * Math.ceil(Math.abs(dy)), behavior: 'instant' });
+  }
+}
+
+const keyboardStarredActivations = new WeakSet();
 let lastStarredRows = [], lastStarredMore = false;
 function updateStarredShortcuts(s) {
   const pinned = activePinnedTab(s);
@@ -504,7 +519,9 @@ function updateStarredShortcuts(s) {
     return row.url === previous.url && row.title === previous.title && row.favicon === previous.favicon;
   })) return;
   lastStarredRows = rows; lastStarredMore = more;
-  const focused = railStars.contains(document.activeElement) ? document.activeElement.dataset.bookmarkUrl : undefined;
+  const focusedButton = document.activeElement;
+  const focused = railStars.contains(focusedButton) ? focusedButton.dataset.bookmarkUrl : undefined;
+  const revealReplacement = focused !== undefined && keyboardStarredActivations.has(focusedButton);
   const buttons = rows.map(row => {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'starred-shortcut'; button.dataset.bookmarkUrl = row.url;
@@ -521,10 +538,16 @@ function updateStarredShortcuts(s) {
       } else icon.innerHTML = ICONS.star;
     }
     button.append(icon);
-    button.onclick = () => {
+    const clearActivation = () => keyboardStarredActivations.delete(button);
+    const failed = () => { clearActivation(); commandStatus('Could not open this bookmark.'); };
+    button.addEventListener('blur', clearActivation);
+    button.onclick = event => {
+      if (event.detail === 0 && button === document.activeElement)
+        keyboardStarredActivations.add(button);
+      else clearActivation();
       window.dexerion.invoke('dex:activate-sidebar-bookmark', row.url).then(id => {
-        if (!id) commandStatus('Could not open this bookmark.');
-      }).catch(() => commandStatus('Could not open this bookmark.'));
+        if (!id) failed();
+      }).catch(failed);
     };
     return button;
   });
@@ -539,7 +562,13 @@ function updateStarredShortcuts(s) {
     const shortcut = buttons.find(button => button.dataset.bookmarkUrl === focused);
     const real = pinned && (pinned.url === focused || pinned.sidebarBookmarkUrl === focused)
       ? railActivePin.firstElementChild : null;
-    (shortcut || real?.querySelector('.tab-select') || buttons[0] || $('#newtab-btn'))?.focus({preventScroll:true});
+    const liveSelect = real?.querySelector('.tab-select');
+    const next = shortcut || liveSelect || buttons[0] || $('#newtab-btn');
+    next?.focus({preventScroll:true});
+    if (revealReplacement && document.activeElement === next) {
+      if (shortcut) keyboardStarredActivations.add(shortcut);
+      else if (liveSelect) revealKeyboardPin(liveSelect);
+    }
   }
 }
 
