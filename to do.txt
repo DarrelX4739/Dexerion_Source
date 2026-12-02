@@ -109,3 +109,8 @@
 - [ ] P1 release gate: isolate recurring Windows Reader/Search/Bookmark debugger attachment timeout with a bounded matched no-debugger witness for one actually affected app-written profile; test steps and negative restrictions in plan. Keep mandatory checks intact.
 - [ ] P2 evidence: retain settled Bookmark profile positive receipt; calibrate the nested UIA witness with known-visible vs folded/offscreen cases, or park as inconclusive. Do not change browser behavior based on an observer miss alone.
 - [x] Code focus restoration verified with matched Windows/Linux screen captures and intact unsaved draft.
+
+### Tester turn 31 handback
+- [ ] P1 Windows Search restart: one matched native vs debugger witness using the already failing fixture and exact saved rules; capture phase, requests and real visible state separately. Keep required checks and timeout intact.
+- [ ] P2 Code regression: cover IME, focus boundaries and unsaved draft handover in existing offline actual-editor tests; no product or workflow edits.
+- [x] Windows matched Reader witness: both source articles visible without debugger; matching debugger leg timed out. Scope and limitations in plan.
