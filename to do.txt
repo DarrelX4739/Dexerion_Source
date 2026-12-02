@@ -104,3 +104,8 @@
 ### Tester turn 29 handback — priorities
 - [ ] P1 product: Restore visible, logical File actions focus after Escape from within the disclosure. Independent real Windows/Linux evidence shows keyboard focus loss; keep drafts and both Escape stages as-is. See plan for matching themes/layouts, settled snapshots, navigation and guard checks. Follow agent/design.md and product DESIGN_SYSTEM.md (no unrelated changes).
 - [ ] P2 evidence: Isolate why the disposable Windows one-window Bookmark observer begins with zero persisted session rows before deliberate close. Compare app state with safe aggregate disk receipts under real actions. Leave required tests and production behavior unchanged unless evidence establishes a separate bug; do not claim helper ran.
+
+### Tester turn 30 handback
+- [ ] P1 release gate: isolate recurring Windows Reader/Search/Bookmark debugger attachment timeout with a bounded matched no-debugger witness for one actually affected app-written profile; test steps and negative restrictions in plan. Keep mandatory checks intact.
+- [ ] P2 evidence: retain settled Bookmark profile positive receipt; calibrate the nested UIA witness with known-visible vs folded/offscreen cases, or park as inconclusive. Do not change browser behavior based on an observer miss alone.
+- [x] Code focus restoration verified with matched Windows/Linux screen captures and intact unsaved draft.
