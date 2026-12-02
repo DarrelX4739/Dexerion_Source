@@ -124,3 +124,8 @@
 - [ ] P1 Windows restart: report post-quit saved-row and fixture counts alongside the existing live count, bounded and redacted, without new runs/gate changes. Required full Bookmark restart remains open.
 - [ ] P2 Code light-mode parity: establish whether the dark-looking New file path is transient or settled; retain screenshots and only fix a confirmed mismatch under both design files.
 - [x] Native Linux 11-window check passed with lifecycle-safe sampler and original assertions.
+
+### Tester turn 34 handback
+- [ ] P1 confirmed UI: improve contrast of the Code New file path hint only; meet 4.5:1 settled in both themes, keep keyboard focus and draft/save, and attach matched Windows/Linux captures under both design guides.
+- [ ] P2 Windows release gate: use existing failed-vs-successful traces for the bounded passive target-info/commit comparison in plan; park if no event is already delivered. No extra run, changed gate, startup change or release.
+- [x] Verified correct settled Code field fill on both platforms and valid persisted Windows restart receipts; intermittent debugger attachment remains unresolved.
