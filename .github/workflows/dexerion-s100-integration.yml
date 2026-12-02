@@ -155,6 +155,13 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-reload-repeat/reload-results.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/browser-parity.spec.js --grep "live tab remains rendered" --output=test-results-reload-repeat --workers=1 --repeat-each=2 --reporter=list,github,json'
+      - name: Compare two-window app-written bookmark restarts on Windows Alpha (diagnostic)
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
+        continue-on-error: true
+        env:
+          E2E_LAUNCH_TIMEOUT_MS: '55000'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-bookmark-pair/bookmark-pair.json
+        run: node scripts/run-startup-repeat.cjs --bookmark-pair
       - name: Check independent restored-window readiness on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         run: node scripts/run-native-startup-control.cjs
@@ -167,7 +174,7 @@ jobs:
           DEX_E2E_RAIL_CONTRAST: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-rail-contrast/rail-contrast.json
         run: |
-          npm run test:e2e -- e2e/pinned-tabs.spec.js --grep 'sidebar contrast keeps' --output=test-results-rail-contrast --workers=1 --reporter=list,github,json
+          npm run test:e2e -- e2e/pinned-tabs.spec.js --grep 'sidebar contrast keeps|keyboard Unpin' --output=test-results-rail-contrast --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify compact and expanded sidebar contrast on Linux Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/alpha' }}
@@ -175,7 +182,7 @@ jobs:
           DEX_E2E_RAIL_CONTRAST: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-rail-contrast/rail-contrast.json
         run: |
-          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/pinned-tabs.spec.js --grep "sidebar contrast keeps" --output=test-results-rail-contrast --workers=1 --reporter=list,github,json'
+          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/pinned-tabs.spec.js --grep "sidebar contrast keeps|keyboard Unpin" --output=test-results-rail-contrast --workers=1 --reporter=list,github,json'
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha') }}
         run: node scripts/test-text-size-electron.cjs
@@ -189,6 +196,7 @@ jobs:
             code/build/test-results/**/*.png
             code/build/test-results-startup-repeat/**
             code/build/test-results-startup-full/startup-phases.json
+            code/build/test-results-bookmark-pair/**
             code/build/test-results-preview-repeat/**
             code/build/test-results-download-matrix/download-results.json
             code/build/test-results-reload-repeat/reload-results.json

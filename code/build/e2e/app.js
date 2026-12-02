@@ -113,6 +113,7 @@ async function launchDexerion(options = {}) {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const t0 = performance.now();
+      options.onLaunchAttempt?.(attempt);
       return await launchOnce(options, phase => recordStartup(scope, attempt, phase, performance.now() - t0));
     } catch (err) {
       lastError = err;

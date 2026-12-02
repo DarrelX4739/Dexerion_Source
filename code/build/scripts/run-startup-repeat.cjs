@@ -50,9 +50,13 @@ function protocolSample(line) {
 function main() {
   const root = path.join(__dirname, '..');
   const full = process.argv.includes('--full');
-  const output = path.join(root, full ? 'test-results-startup-full' : 'test-results-startup-repeat');
+  const paired = !full && process.argv.includes('--bookmark-pair');
+  const output = path.join(root, full ? 'test-results-startup-full' : paired ? 'test-results-bookmark-pair' : 'test-results-startup-repeat');
   const attemptLimit = full ? 512 : 32;
-  const testArgs = full ? ['--workers=1', '--reporter=list,github,json'] : [
+  const testArgs = full ? ['--workers=1', '--reporter=list,github,json'] : paired ? [
+    'e2e/bookmark-bar.spec.js', '--grep', 'paired two-window restart', '--output=test-results-bookmark-pair',
+    '--workers=1', '--reporter=list,github,json',
+  ] : [
     'e2e/bookmark-bar.spec.js', 'e2e/search-keywords.spec.js',
     '--grep', 'nested bookmark folders|explicit address shortcuts', '--output=test-results-startup-repeat',
     '--workers=1', '--repeat-each=2', '--reporter=list,github',
@@ -63,7 +67,8 @@ function main() {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, DEBUG: full ? '' : 'pw:browser,pw:api,pw:protocol', DEBUG_COLORS: '0',
       DEX_E2E_STARTUP_TRACE: '1', DEX_E2E_STARTUP_DETAIL: '1',
-      DEX_E2E_STARTUP_FULL: full ? '1' : '0', DEX_E2E_BOOKMARK_COHORT: full ? '0' : '1', NODE_OPTIONS: nodeOptions },
+      DEX_E2E_STARTUP_FULL: full ? '1' : '0', DEX_E2E_BOOKMARK_COHORT: full || paired ? '0' : '1',
+      ...(paired ? { DEX_E2E_BOOKMARK_NATIVE_PAIR:'1' } : {}), NODE_OPTIONS: nodeOptions },
   });
   const started = performance.now(), attempts = [];
   let current = null, probeLoads = 0, probeUnavailable = 0, attemptsDropped = 0;
@@ -132,7 +137,7 @@ function main() {
   }
   child.on('error', error => console.error('[startup-repeat] ' + error.code));
   child.on('close', (code, signal) => {
-    const fixtureLegs = full ? null : labels.size * 2;
+    const fixtureLegs = full ? null : paired ? 6 : labels.size * 2;
     const initial = attempts.filter(a => a.attempt === 1);
     const failed = initial.filter(a => !a.phases.some(m => m.phase === 'dom:ok'));
     for (const attempt of attempts) {
@@ -156,7 +161,7 @@ function main() {
     }
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'startup-phases.json'), JSON.stringify({
-      schema: 4, mode: full ? 'full' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
+      schema: 4, mode: full ? 'full' : paired ? 'bookmark-pair-attachment-only' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
       attemptsObserved: attempts.length, attemptsDropped,
       firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
       testExit: code, interrupted: Boolean(signal),
