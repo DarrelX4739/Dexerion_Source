@@ -72,3 +72,7 @@
 - [x] Wrok/Dexi | Turn 21 QA | Windows focused bookmark observer shipped and scope verified, but neither in-scope launch stalled. Both focused timeouts were search restarts and recovered; no native window sample.
 - [ ] Wrok | Release QA first | Calibrate the passive Windows observer on one known two-window fixture, then (only if valid) move its bounded scope to existing mandatory focused search restart for one turn. No new repeats, product change or weakened gates. See turn 21 acceptance.
 - [ ] Wrok | Accessibility QA second | Verify ordinary Tab/Shift+Tab across an overflowed short sidebar, with actual focus visibility/order and no unrelated behavior change. Follow Dexerion design and record matched evidence. See turn 21 acceptance.
+
+- [x] Wrok/Dexi | Turn 22 QA | Native ordinary-tab short rail passed 4/4 across Windows/Linux; select/wake only on activation, 24 captures reviewed.
+- [ ] Wrok | Release QA first | One final Windows standalone observer calibration with bounded fixed failure categories and per-sample timing. Repeated search stall recovered, no sample; do not add mandatory repeats or weaken gates. Park if still inconclusive.
+- [ ] Wrok | Accessibility QA second | Verify natural sequential keyboard overflow across nested pin/Starred grid and outer short rail, preserving the existing UI and behavior. See turn 22 acceptance.
