@@ -33,9 +33,12 @@
 
 - [ ] Wrok | P2 first | Diagnose and correct verified nested Windows ASCII PDF interruption at 346 units; compare filesystems/native route with ordinary settings; approve-folder constraint, name and bytes intact. See turn 12.
 - [ ] Wrok | P2 second | Separate Linux synthetic detached reload reattach/paint evidence and fix only reproduced behavior. See turn 12.
-- [ ] Wrok | P2 queue | Reproduce Windows report tool row remaining live after artifact delivery; retain single-row and terminal success assertions.
+- [x] Wrok/Dexi | P2 | Report terminal row verified with a matched independent regression and native mock-provider fixture on both OSes; see turn 14.
 - [ ] Wrok | QA queue | Windows initial-page attach: four timeout traces each included a waiting blank page and a ready shell; narrow source without changing waits or retries.
 
 - [ ] Wrok | QA priority | Establish which blank Chromium target blocks Windows restart without pruning waits, and capture bounded full-suite evidence. See turn 13.
-- [ ] Wrok | P2 regression first | Reproduce report saved as live through delayed event fixture; reconcile same invocation from final result only if evidence supports it. See turn 13.
+- [x] Wrok/Dexi | P2 | Matching Report-only final-outcome reconciliation verified, including missing artifact and stale/cancellation controls. See turn 14.
 - [ ] Deferred pending recurrence | Windows routed download and Linux detached reload did not reproduce on exact Alpha 2b930d8; keep new evidence checks, no speculative product edits. See turn 13.
+
+- [ ] Wrok | Release QA first | Focused Windows restart remains red, 9/12 first and 11/12 eventual. Classify native ownership, or document why no passive lookup is reachable and run an independent native readiness control. Keep existing gates and counts; see turn 14.
+- [ ] Wrok | Accessibility QA second | Add existing vertical rail forced-colors keyboard focus vs selection/activation coverage and matched compact/expanded captures. Preserve Dexerion UI and both ordinary themes; no restyle absent repro. See turn 14.
