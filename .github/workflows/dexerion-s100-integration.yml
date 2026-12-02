@@ -122,6 +122,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || (github.ref == 'refs/heads/alpha' && steps.windows_beta_e2e.outcome == 'success')) }}
         env:
           DEX_E2E_STARTUP_TRACE: '1'
+          DEX_E2E_WINDOWS_LAUNCH_WITNESS: ${{ github.ref == 'refs/heads/alpha' && '1' || '0' }}
         run: |
           node scripts/run-startup-repeat.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -155,14 +156,6 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-reload-repeat/reload-results.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/browser-parity.spec.js --grep "live tab remains rendered" --output=test-results-reload-repeat --workers=1 --repeat-each=2 --reporter=list,github,json'
-      - name: Compare two-window app-written bookmark restarts on Windows Alpha (diagnostic)
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
-        continue-on-error: true
-        env:
-          DEX_E2E_BOOKMARK_PAIR_BLOCK: '2'
-          E2E_LAUNCH_TIMEOUT_MS: '55000'
-          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-bookmark-pair/bookmark-pair.json
-        run: node scripts/run-startup-repeat.cjs --bookmark-pair
       - name: Check independent restored-window readiness on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         run: node scripts/run-native-startup-control.cjs
@@ -184,6 +177,16 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-rail-contrast/rail-contrast.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/pinned-tabs.spec.js --grep "sidebar contrast keeps|keyboard Unpin" --output=test-results-rail-contrast --workers=1 --reporter=list,github,json'
+      - name: Check sidebar at simulated 125 percent device scale on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
+        continue-on-error: true
+        env:
+          DEX_E2E_RAIL_CONTRAST: '1'
+          DEX_E2E_RAIL_SCALE_125: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-rail-125/rail-125.json
+        run: |
+          npm run test:e2e -- e2e/pinned-tabs.spec.js --grep 'sidebar contrast keeps|keyboard Unpin' --output=test-results-rail-125 --workers=1 --reporter=list,github,json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha') }}
         run: node scripts/test-text-size-electron.cjs
@@ -203,6 +206,7 @@ jobs:
             code/build/test-results-reload-repeat/reload-results.json
             code/build/test-results-native-startup-control/readiness.json
             code/build/test-results-native-startup-control/graceful-restart.json
+            code/build/test-results-rail-125/**
             code/build/test-results-rail-contrast/rail-contrast.json
             code/build/test-results-rail-contrast/**/rail-contrast-*.png
             code/build/test-results-rail-contrast/**/rail-contrast-*-failure.json

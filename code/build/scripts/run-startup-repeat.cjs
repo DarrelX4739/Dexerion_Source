@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 const { performance } = require('node:perf_hooks');
+const { sanitizeWindowSample } = require('../e2e/windows-launch-witness.cjs');
 
 const methods = new Set([
   'Browser.getVersion', 'Target.setAutoAttach', 'Target.getTargetInfo', 'Target.attachedToTarget',
@@ -109,6 +110,28 @@ function main() {
         }
         return;
       }
+      const nativePrefix = '[startup-native-window] ';
+      const nativeAt = line.indexOf(nativePrefix);
+      if (nativeAt >= 0) {
+        try {
+          const row = JSON.parse(line.slice(nativeAt + nativePrefix.length));
+          const { label, worker, launch, attempt, slot, elapsedMs } = row;
+          const sample = sanitizeWindowSample(row);
+          if (!full && !paired && label === 'bookmark:restart' && current?.label === label &&
+              current.worker === worker && current.launch === launch && current.attempt === attempt &&
+              current.phases.at(-1)?.phase === 'attach:begin' && ['early','late'].includes(slot) &&
+              Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 && elapsedMs <= 55000 && sample &&
+              (sample.outcome !== 'sampled' || sample.sampledMs <= elapsedMs)) {
+            const checkpoints = current.nativeWindowCheckpoints ||= [];
+            if (!checkpoints.some(checkpoint => checkpoint.slot === slot)) {
+              const evidence = { slot, elapsedMs, ...sample };
+              checkpoints.push(evidence);
+              target.write('[startup-native-window] ' + JSON.stringify({ label, worker, launch, attempt, ...evidence }) + '\n');
+            }
+          }
+        } catch { /* No unvalidated diagnostic is forwarded. */ }
+        return;
+      }
       const marker = line.match(/\[startup-phase\]\s+(\{[^\r\n]*\})/);
       if (marker) {
         try {
@@ -161,12 +184,12 @@ function main() {
     }
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'startup-phases.json'), JSON.stringify({
-      schema: 4, mode: full ? 'full' : paired ? 'bookmark-pair-attachment-only' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
+      schema: 5, mode: full ? 'full' : paired ? 'bookmark-pair-attachment-only' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
       attemptsObserved: attempts.length, attemptsDropped,
       firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
       testExit: code, interrupted: Boolean(signal),
       attempts: full ? attempts.filter(a => !a.phases.some(m => m.phase === 'dom:ok')) : attempts,
-      note: 'Full mode covers only the shared launch helper and retains incomplete-readiness attempts; a missing event is not evidence of a nonexistent page. Only fixed URL categories and observed opener/prerender facts are retained, not native ownership.',
+      note: 'Full mode covers only the shared launch helper and retains incomplete-readiness attempts; a missing event is not evidence of a nonexistent page. Fixed CDP URL categories and separate, optional counted native-window observations do not link a target to a window.',
     }, null, 2));
     console.log('[startup-repeat] first-attempt ready: ' + (initial.length - failed.length) + '/' + initial.length +
       (full ? ' observed shared-harness launches.' : ' observed legs; ' + fixtureLegs + ' expected if every fixture reaches fresh and restart.'));
