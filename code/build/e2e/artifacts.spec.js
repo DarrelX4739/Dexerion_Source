@@ -310,6 +310,20 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
       paintedRegion:true, selectedPage:'index.html', error:'',
       document:{ready:'complete',heading:'Low tide'},
     });
+    const chatsPath = path.join(profile, 'Accounts', 'default', 'chats.json');
+    const savedSite = () => {
+      if (!fs.existsSync(chatsPath)) return null;
+      return JSON.parse(fs.readFileSync(chatsPath,'utf8')).flatMap(chat=>chat.messages)
+        .find(message=>message.artifact?.kind==='site' && message.artifact.title==='Tide clock')?.artifact;
+    };
+    const workspaceSnapshot = capture => app.evaluate(async ({BrowserWindow},{shell,capture})=>{
+      const owner=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()===shell);
+      const editors=owner?.contentView.children.filter(v=>v.getVisible() && v.webContents &&
+        !v.webContents.isDestroyed() && /overlay=1.*edit=1/.test(v.webContents.getURL())) || [];
+      if(editors.length!==1) throw new Error('Expected a unique visible Code workspace in the fixture shell.');
+      const wc=editors[0].webContents;
+      return { id:wc.id, png:capture ? (await wc.capturePage()).toPNG().toString('base64') : null };
+    },{shell:win.url(),capture});
     const originalWorkspaceSource=(await editorPreview(app)).requested;
     // Change the heading without breaking the fixture script's existing DOM
     // contract. Removing the Save/Load controls makes the preview correctly
@@ -317,18 +331,29 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     const originalHtml = await editorEval(app,"document.querySelector('textarea:not([hidden])')?.value");
     expect(originalHtml).toContain('<h1 data-testid="head">Low tide</h1>');
     const editedHtml = originalHtml.replace('<h1 data-testid="head">Low tide</h1>', '<h1 data-testid="head">High tide</h1>');
+    await expect.poll(() => savedSite()?.version).toBe(1);
+    const baseArtifact = savedSite();
+    expect(baseArtifact.files.find(file=>file.path==='index.html').content).toBe(originalHtml);
     await editSource(app,editedHtml);
     await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toBe('Unsaved changes');
-    await editorEval(app,"document.getElementById('close').click(); true");
+    const unsaved = await workspaceSnapshot(false);
+    milestone('unsaved-overlay-close:begin');
+    const unsavedClosed = await closeCodeWorkspace(app,win.url(),unsaved.id,
+      stage=>milestone(stage.replace(/^overlay-close:/,'unsaved-overlay-close:')));
+    expect(unsavedClosed,'trusted Close and exact unsaved-workspace disposal')
+      .toMatchObject({ dispatched:true,trusted:true,detached:true,destroyed:true,crashed:false });
     await expect.poll(async () => (await overlayState()).count).toBe(0);
+    expect(savedSite()).toEqual(baseArtifact);
+    milestone('unsaved-overlay-close:end');
     // The other entry point, in the health strip, reopens the same draft.
     await card.getByRole('button',{name:'Open Code',exact:true}).click();
     await expect.poll(()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value")).toBe(editedHtml);
+    expect((await workspaceSnapshot(false)).id).not.toBe(unsaved.id);
+    expect(savedSite()).toEqual(baseArtifact);
+    milestone('unsaved-overlay-close:draft-restored-v1-unchanged');
     await editorEval(app,"document.getElementById('save').click(); true");
     await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toContain('Saved · v2');
-    const chatsPath = path.join(profile, 'Accounts', 'default', 'chats.json');
-    const durable = JSON.parse(fs.readFileSync(chatsPath,'utf8')).flatMap(chat=>chat.messages)
-      .find(message=>message.artifact?.kind==='site')?.artifact;
+    const durable = savedSite();
     expect(durable?.version).toBe(2);
     expect(durable.files.find(file=>file.path==='index.html').content).toBe(editedHtml);
     const normalized = normalizeArtifact({kind:'site',title:durable.title,files:durable.files});
@@ -358,14 +383,7 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     });
     expect(await editorEval(app,"document.querySelector('#highlight .tok-tag') !== null")).toBe(true);
     milestone('workspace-capture:begin');
-    const snapshot = await app.evaluate(async ({BrowserWindow},shell)=>{
-      const owner=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()===shell);
-      const editors=owner?.contentView.children.filter(v=>v.getVisible() && v.webContents &&
-        !v.webContents.isDestroyed() && /overlay=1.*edit=1/.test(v.webContents.getURL())) || [];
-      if(editors.length!==1) throw new Error('Expected a unique visible Code workspace in the fixture shell.');
-      const wc=editors[0].webContents;
-      return { id:wc.id, png:(await wc.capturePage()).toPNG().toString('base64') };
-    },win.url());
+    const snapshot = await workspaceSnapshot(true);
     expect(Buffer.from(snapshot.png,'base64').length).toBeGreaterThan(1000);
     const screenshot=testInfo.outputPath('website-code-workspace.png');
     fs.mkdirSync(path.dirname(screenshot),{recursive:true});

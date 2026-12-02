@@ -9,17 +9,18 @@ const path = require('node:path');
 const fs = require('node:fs');
 const readline = require('node:readline');
 
-function readPersistedFixture(profile, accountId, urls) {
+function readPersistedFixture(profile, accountId, urls, { singleWindow = false } = {}) {
   if (!/^[\w-]+$/.test(accountId) || accountId === 'default') return false;
   const json = (...parts) => JSON.parse(fs.readFileSync(path.join(profile,...parts),'utf8'));
   const { windows } = json('tabs.json');
-  if (!Array.isArray(windows) || windows.length !== 2) return false;
+  const expected = singleWindow ? ['default'] : ['default',accountId];
+  if (!Array.isArray(windows) || windows.length !== expected.length) return false;
   const selected = windows.map(w=>[w.accountId,w.tabs?.[w.activeIndex]?.url]);
-  if (['default',accountId].some(id=>!selected.some(([a,url])=>a===id &&
+  if (expected.some(id=>!selected.some(([a,url])=>a===id &&
        /^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(url)))) return false;
   const main = json('Accounts','default','bookmarks.json');
   // An unused account may omit the file by design. It must not contain the
-  // first account's data. Its saved window slot proves it is not a new profile.
+  // first account's data. Its saved slot is expected only in the paired case.
   let isolated;
   try { isolated=json('Accounts',accountId,'bookmarks.json'); }
   catch(error) { if(error.code!=='ENOENT')throw error; }
@@ -41,6 +42,7 @@ $started=([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()
 if ($p.MainModule.FileName -ine $env:DEX_FIXTURE_EXE -or [Math]::Abs($started-[long]$env:DEX_FIXTURE_STARTED) -gt 5000) { exit 2 }
 $pidMatch=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
 $roots=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$pidMatch)
+$single=$env:DEX_FIXTURE_BOOKMARK_SINGLE -eq '1'
 function HasMarker($window,[string]$name) {
   $cond=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
   foreach($found in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)) {
@@ -54,26 +56,52 @@ $windows=@(foreach($w in $roots) {
       $c.BoundingRectangle.Width -ge 100 -and $c.BoundingRectangle.Height -ge 100) { $w }
 })
 @{ phase='windows'; visible=$windows.Count } | ConvertTo-Json -Compress
-$main=0; $other=0; $libraries=0
+function HasVisibleNestedBookmark($window) {
+  $names=[System.Windows.Automation.AutomationElement]::NameProperty
+  $scope=[System.Windows.Automation.TreeScope]::Descendants
+  $bounds=$window.Current.BoundingRectangle
+  $reports=[System.Windows.Automation.PropertyCondition]::new($names,'Reports')
+  foreach($region in $window.FindAll($scope,$reports)) {
+    $r=$region.Current
+    if ($r.IsOffscreen -or !$bounds.IntersectsWith($r.BoundingRectangle)) { continue }
+    if (!(HasMarker $region 'Edit folder Reports') -or !(HasMarker $region 'Move bookmark Alpha')) { continue }
+    foreach($name in @('Alpha bookmarks.example','Alpha')) {
+      $condition=[System.Windows.Automation.PropertyCondition]::new($names,$name)
+      foreach($link in $region.FindAll($scope,$condition)) {
+        $l=$link.Current
+        if (!$l.IsOffscreen -and $l.BoundingRectangle.Width -gt 0 -and $l.BoundingRectangle.Height -gt 0 -and
+            $bounds.IntersectsWith($l.BoundingRectangle)) { return $true }
+      }
+    }
+  }
+  return $false
+}
+$main=0; $other=0; $libraries=0; $nested=0
 foreach($w in $windows) {
   $heading=HasMarker $w 'Bookmarks'
   $pinned=HasMarker $w 'Pinned link'
   $folder=HasMarker $w 'Travel'
   $empty=HasMarker $w 'Nothing pinned yet'
   if ($heading) { $libraries++ }
-  if ($heading -and $pinned -and $folder -and !$empty) { $main++ }
+  if ($heading -and $pinned -and $folder -and !$empty) {
+    $main++
+    if ($single -and $windows.Count -eq 1 -and (HasVisibleNestedBookmark $w)) { $nested++ }
+  }
   if ($heading -and $empty -and !$pinned -and !$folder) { $other++ }
 }
-@{ phase='content'; visible=$windows.Count; libraries=$libraries; main=$main; isolated=$other } | ConvertTo-Json -Compress
+$receipt=@{ phase='content'; visible=$windows.Count; libraries=$libraries; main=$main; isolated=$other }
+if ($single) { $receipt.nested=$nested }
+$receipt | ConvertTo-Json -Compress
 `;
 
-function observeOwnedWindows({ pid, executable, launchedAt, timeout }) {
+function observeOwnedWindows({ pid, executable, launchedAt, timeout, singleWindow }) {
   if (process.platform!=='win32' || !Number.isInteger(pid)) return Promise.resolve(null);
   const ps=path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   return new Promise(resolve=>{
     execFile(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',UIA],{
       timeout, windowsHide:true, maxBuffer:8192,
-      env:{...process.env,DEX_FIXTURE_PID:String(pid),DEX_FIXTURE_EXE:executable,DEX_FIXTURE_STARTED:String(launchedAt)},
+      env:{...process.env,DEX_FIXTURE_PID:String(pid),DEX_FIXTURE_EXE:executable,
+        DEX_FIXTURE_STARTED:String(launchedAt),DEX_FIXTURE_BOOKMARK_SINGLE:singleWindow?'1':'0'},
     },(error,stdout)=>{
       // A stalled accessibility subtree should not erase an already observed
       // process-owned window count. These are our fixed keys, not UI strings.
@@ -83,15 +111,17 @@ function observeOwnedWindows({ pid, executable, launchedAt, timeout }) {
       const isCount=n=>Number.isInteger(n)&&n>=0&&n<=16;
       const windows=rows.find(r=>r?.phase==='windows' && isCount(r.visible));
       const keys=['visible','libraries','main','isolated'];
+      if (singleWindow) keys.push('nested');
       const content=!error && rows.find(r=>r?.phase==='content' && keys.every(k=>isCount(r[k])));
       if(content && windows?.visible===content.visible)
         return resolve(Object.fromEntries(keys.map(k=>[k,content[k]])));
-      resolve(windows ? {visible:windows.visible,libraries:null,main:null,isolated:null} : null);
+      resolve(windows ? {visible:windows.visible,libraries:null,main:null,isolated:null,
+        ...(singleWindow?{nested:null}:{})} : null);
     });
   });
 }
 
-async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, observe=observeOwnedWindows }) {
+async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, singleWindow=false, observe=observeOwnedWindows }) {
   if(!path.isAbsolute(executable) || !path.isAbsolute(profile)) throw Error('Expected owned source executable and fixture path');
   const { NODE_OPTIONS: _preload, ELECTRON_RUN_AS_NODE: _node, ...env }=process.env;
   const start=performance.now(), launchedAt=Date.now();
@@ -118,14 +148,16 @@ async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, o
       if(stopped || row.firstShellMs===null) continue;
       const remaining=Math.floor(deadlineMs-(performance.now()-start));
       if(remaining<=0) break;
-      const counts=await observe({pid:child.pid,executable,launchedAt,timeout:Math.min(remaining,6500)});
+      const counts=await observe({pid:child.pid,executable,launchedAt,timeout:Math.min(remaining,6500),singleWindow});
       if(!counts){row.unavailableObservations++;continue;}
       row.observations++;
       // Save the most informative completed observation, not raw UI names or handles.
-      if (!row.windows || counts.visible+counts.libraries+counts.main+counts.isolated >
-          row.windows.visible+row.windows.libraries+row.windows.main+row.windows.isolated) row.windows=counts;
-      if(counts.visible===2 && row.visibleWindowMs===null) row.visibleWindowMs=Math.round(performance.now()-start);
-      if(counts.visible===2 && counts.libraries===2 && counts.main===1 && counts.isolated===1){
+      const score=sample=>sample.visible+sample.libraries+sample.main+sample.isolated+(sample.nested||0);
+      if (!row.windows || score(counts)>score(row.windows)) row.windows=counts;
+      const expected=singleWindow?1:2;
+      if(counts.visible===expected && row.visibleWindowMs===null) row.visibleWindowMs=Math.round(performance.now()-start);
+      if(counts.visible===expected && counts.libraries===expected && counts.main===1 &&
+          counts.isolated===expected-1 && (!singleWindow || counts.nested===1)){
         row.outcome='ready';
         row.proofMs=Math.round(performance.now()-start);
         break;
