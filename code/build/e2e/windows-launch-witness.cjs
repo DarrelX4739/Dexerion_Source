@@ -16,39 +16,60 @@ function sanitizeWindowSample(row) {
   return Object.fromEntries([['outcome',outcome],['sampledMs',row.sampledMs], ...fields.map(key=>[key,row[key]])]);
 }
 
-// Only on the gated Windows focused two-window fixture, and only while
-// Playwright is still attaching. No waits or UI calls in the launch path.
-function observeWindowsLaunch({ executable, profile, write }) {
-  if (process.platform !== 'win32' || process.env.DEX_E2E_WINDOWS_LAUNCH_WITNESS !== '1') return () => {};
-  const start = Date.now();
-  const timers = [], children = new Set();
-  let waiting = true;
+// Same snapshot path for calibration and for the passive pending diagnostic.
+const controlDir = 'test-results-window-witness-control';
+const controlFile = 'calibration.json';
+function calibrationPassed(buildDir) {
+  try {
+    const row = JSON.parse(fs.readFileSync(path.join(buildDir,controlDir,controlFile),'utf8'));
+    const sample = sanitizeWindowSample(row.own);
+    return row.validated === true && row.excluded?.outcome === 'child-not-observed' &&
+      sample?.outcome === 'sampled' && sample.roots === 2 && sample.displayCandidates === 2;
+  } catch { return false; }
+}
+
+function sampleWindowsLaunch({ executable, profile, started, write }) {
   const cmd = process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows','System32','cmd.exe');
   const ps = path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   const shellEnv = {};
   for (const key of ['SystemRoot','SystemDrive','WINDIR','PATH','TEMP','TMP','LOCALAPPDATA']) {
     if (process.env[key] !== undefined) shellEnv[key] = process.env[key];
   }
+  try {
+    const command = fs.readFileSync(path.join(__dirname,'windows-launch-witness.ps1'),'utf8');
+    return execFile(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',command],{
+      windowsHide:true, timeout:6500, maxBuffer:8192,
+      env:{ ...shellEnv, DEX_WITNESS_PARENT:String(process.pid), DEX_WITNESS_START:String(started),
+        DEX_WITNESS_EXE:executable, DEX_WITNESS_PROFILE:profile, DEX_WITNESS_CMD:cmd },
+    }, (error, stdout) => {
+      let sample;
+      if (!error) {
+        try { sample=sanitizeWindowSample(JSON.parse(stdout)); } catch {}
+      }
+      write(sample || {outcome:'observer-unavailable'});
+    });
+  } catch {
+    write({outcome:'observer-unavailable'});
+    return null;
+  }
+}
+
+// Only on the gated Windows focused search restart, and only while Playwright
+// is still attaching. No waits or UI calls in the launch path.
+function observeWindowsLaunch({ executable, profile, write }) {
+  if (process.platform !== 'win32' || process.env.DEX_E2E_WINDOWS_LAUNCH_WITNESS !== '1') return () => {};
+  const started = Date.now();
+  const timers = [], children = new Set();
+  let waiting = true;
   for (const [slot, delay] of [['early',8000],['late',42000]]) {
     const timer = setTimeout(() => {
       if (!waiting) return;
-      try {
-        const command = fs.readFileSync(path.join(__dirname,'windows-launch-witness.ps1'),'utf8');
-        const child = execFile(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',command],{
-          windowsHide:true, timeout:6500, maxBuffer:8192,
-          env:{ ...shellEnv, DEX_WITNESS_PARENT:String(process.pid), DEX_WITNESS_START:String(start),
-            DEX_WITNESS_EXE:executable, DEX_WITNESS_PROFILE:profile, DEX_WITNESS_CMD:cmd },
-        }, (error, stdout) => {
-          children.delete(child);
-          if (!waiting) return;
-          let sample;
-          if (!error) {
-            try { sample=sanitizeWindowSample(JSON.parse(stdout)); } catch {}
-          }
-          write(slot,sample || {outcome:'observer-unavailable'});
-        });
-        children.add(child);
-      } catch { if (waiting) write(slot,{outcome:'observer-unavailable'}); }
+      let child;
+      child = sampleWindowsLaunch({ executable,profile,started,write: sample=>{
+        children.delete(child);
+        if (waiting) write(slot,sample);
+      } });
+      if (child) children.add(child);
     },delay);
     timer.unref();
     timers.push(timer);
@@ -61,4 +82,4 @@ function observeWindowsLaunch({ executable, profile, write }) {
   };
 }
 
-module.exports = { observeWindowsLaunch, sanitizeWindowSample };
+module.exports = { observeWindowsLaunch, sanitizeWindowSample, sampleWindowsLaunch, calibrationPassed, controlDir, controlFile };

@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 const { performance } = require('node:perf_hooks');
-const { sanitizeWindowSample } = require('../e2e/windows-launch-witness.cjs');
+const { sanitizeWindowSample, calibrationPassed } = require('../e2e/windows-launch-witness.cjs');
 
 const methods = new Set([
   'Browser.getVersion', 'Target.setAutoAttach', 'Target.getTargetInfo', 'Target.attachedToTarget',
@@ -64,11 +64,15 @@ function main() {
   ];
   const preload = path.join(__dirname, 'playwright-electron-startup-probe.cjs').replace(/\\/g, '/');
   const nodeOptions = [process.env.NODE_OPTIONS, '--require="' + preload + '"'].filter(Boolean).join(' ');
+  const witnessEnabled = !full && !paired && process.platform === 'win32' &&
+    process.env.DEX_E2E_WINDOWS_LAUNCH_WITNESS === '1' && calibrationPassed(root);
+  if (!full && !paired && process.env.DEX_E2E_WINDOWS_LAUNCH_WITNESS === '1')
+    console.log('[startup-native-control] '+(witnessEnabled ? 'validated' : 'not-validated; passive scope disabled'));
   const child = spawn(process.execPath, [require.resolve('@playwright/test/cli'), 'test', ...testArgs], {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, DEBUG: full ? '' : 'pw:browser,pw:api,pw:protocol', DEBUG_COLORS: '0',
       DEX_E2E_STARTUP_TRACE: '1', DEX_E2E_STARTUP_DETAIL: '1',
-      DEX_E2E_STARTUP_FULL: full ? '1' : '0', DEX_E2E_BOOKMARK_COHORT: full || paired ? '0' : '1',
+      DEX_E2E_STARTUP_FULL: full ? '1' : '0', DEX_E2E_WINDOWS_LAUNCH_WITNESS: witnessEnabled ? '1' : '0', DEX_E2E_BOOKMARK_COHORT: full || paired ? '0' : '1',
       ...(paired ? { DEX_E2E_BOOKMARK_NATIVE_PAIR:'1' } : {}), NODE_OPTIONS: nodeOptions },
   });
   const started = performance.now(), attempts = [];
@@ -117,7 +121,7 @@ function main() {
           const row = JSON.parse(line.slice(nativeAt + nativePrefix.length));
           const { label, worker, launch, attempt, slot, elapsedMs } = row;
           const sample = sanitizeWindowSample(row);
-          if (!full && !paired && label === 'bookmark:restart' && current?.label === label &&
+          if (witnessEnabled && label === 'search:restart' && current?.label === label &&
               current.worker === worker && current.launch === launch && current.attempt === attempt &&
               current.phases.at(-1)?.phase === 'attach:begin' && ['early','late'].includes(slot) &&
               Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 && elapsedMs <= 55000 && sample &&
@@ -185,7 +189,7 @@ function main() {
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'startup-phases.json'), JSON.stringify({
       schema: 5, mode: full ? 'full' : paired ? 'bookmark-pair-attachment-only' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
-      attemptsObserved: attempts.length, attemptsDropped,
+      attemptsObserved: attempts.length, attemptsDropped, witnessEnabled,
       firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
       testExit: code, interrupted: Boolean(signal),
       attempts: full ? attempts.filter(a => !a.phases.some(m => m.phase === 'dom:ok')) : attempts,
