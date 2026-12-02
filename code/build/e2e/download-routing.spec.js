@@ -13,18 +13,33 @@ const longCases = [
   ['/long-unicode-2', 'unicode-duplicate'],
 ];
 const terminal = ['completed', 'interrupted', 'cancelled'];
+const observedStates = [...terminal, 'progressing'];
+const fileError = error => ['ENOENT', 'ENAMETOOLONG', 'EACCES', 'EPERM', 'EEXIST', 'EINVAL'].includes(error.code)
+  ? error.code : 'other-error';
+const windowsProbeLengths = [274, 288, 310];
 
 async function exerciseRouting(destination, testInfo) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-download-route-'));
   const profile = path.join(root, 'profile');
   const normal = path.join(root, 'Default downloads');
-  const routed = destination === 'nested'
+  const targetUnits = Number(/^win-(\d+)$/.exec(destination)?.[1]);
+  const canonicalRoot = fs.realpathSync.native(root);
+  const suffixUnits = targetUnits - canonicalRoot.length - 2 - 180;
+  // Include the two separating backslashes and the locked 180-unit ASCII
+  // fixture basename so each ordinary Windows lane observes the target size.
+  const routed = Number.isFinite(targetUnits)
+    ? path.join(canonicalRoot, 'n'.repeat(Math.max(1, suffixUnits)))
+    : destination === 'nested'
     ? path.join(root, 'a'.repeat(48), 'b'.repeat(48), 'd')
     : path.join(root, destination === 'short' ? 'd' : 'Chosen destination');
   const moved = path.join(root, 'Moved folder');
   const elsewhere = path.join(root, 'Not approved');
   for (const folder of [profile, normal, routed, elsewhere]) fs.mkdirSync(folder, { recursive: true });
   const approved = fs.realpathSync.native(routed);
+  const shortStemUnits = Math.max(8, 255 - approved.length - 1 - '.PDF'.length);
+  const longFixtures = destination === 'nested'
+    ? [...longCases, ['/long-ascii-short-stem', 'ascii-short-stem']]
+    : Number.isFinite(targetUnits) ? longCases.slice(0, 1) : longCases;
   // Exercise the persisted download rule, not multi-window session replay.
   // Restore has its own real multi-launch suites; relaunch only the default shell here.
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
@@ -48,7 +63,9 @@ async function exerciseRouting(destination, testInfo) {
     const filename = req.url === '/notes' ? 'notes.txt' : 'submitted.PDF';
     const disposition = req.url === '/long-ascii'
       ? `attachment; filename="${longAscii}"`
-      : req.url.startsWith('/long-unicode-')
+      : req.url === '/long-ascii-short-stem'
+        ? `attachment; filename="${'b'.repeat(shortStemUnits)}.PDF"`
+        : req.url.startsWith('/long-unicode-')
         ? `attachment; filename*=UTF-8''${encodeURIComponent(longUnicode)}`
         : `attachment; filename="${filename}"`;
     const streaming = req.url.startsWith('/held');
@@ -60,7 +77,7 @@ async function exerciseRouting(destination, testInfo) {
       'X-Content-Type-Options': 'nosniff',
       'Content-Length': Buffer.byteLength(body),
     });
-    if (longCases.some(([relative]) => relative === req.url)) {
+    if (longFixtures.some(([relative]) => relative === req.url)) {
       res.once('finish', () => {
         const previous = finished.get(req.url) || { responses: 0, bodyBytes: 0 };
         finished.set(req.url, { responses: previous.responses + 1, bodyBytes: Buffer.byteLength(body) });
@@ -121,34 +138,59 @@ async function exerciseRouting(destination, testInfo) {
       session.defaultSession.on('will-download', (_event, item) => {
         const label = labels.get(item.getURL());
         if (!label) return;
-        const entry = { items: (events[label]?.items ?? 0) + 1, done: null };
+        const entry = { items: (events[label]?.items ?? 0) + 1, updates: 0, latestUpdate: null, done: null };
         events[label] = entry;
-        item.once('done', (_event, state) => {
-          const savePath = item.getSavePath();
-          entry.done = {
-            state: ['completed', 'interrupted', 'cancelled'].includes(state) ? state : 'unknown',
-            receivedBytes: item.getReceivedBytes(),
-            totalBytes: item.getTotalBytes(),
-            savePathUnits: savePath ? savePath.length : null,
-          };
+        const sample = state => ({
+          state: ['completed', 'interrupted', 'cancelled', 'progressing'].includes(state) ? state : 'unknown',
+          receivedBytes: item.getReceivedBytes(),
+          totalBytes: item.getTotalBytes(),
+          savePathUnits: item.getSavePath()?.length || null,
         });
+        item.on('updated', (_event, state) => {
+          entry.updates = Math.min(1000, entry.updates + 1);
+          entry.latestUpdate = sample(state);
+        });
+        item.once('done', (_event, state) => { entry.done = sample(state); });
       });
-    }, [base, longCases]);
+    }, [base, longFixtures]);
 
     let originalUnicodeName = null;
     let originalUnicodePath = null;
     const report = [];
     try {
-      for (const [relative, label] of longCases) await test.step('routed PDF: ' + label, async () => {
+      for (const [relative, label] of longFixtures) await test.step('routed PDF: ' + label, async () => {
         let row;
         let native;
-        // Stop waiting once the real item reports any terminal state. A
-        // reported interruption is still a failure, not an attach timeout.
+        // For the two known ASCII names, do a local exclusive-create/read
+        // control on the exact ordinary path before Electron gets the request.
+        // The control file never exists concurrently with the browser download.
+        const controlName = label === 'ascii' ? 'a'.repeat(176) + '.PDF'
+          : label === 'ascii-short-stem' ? 'b'.repeat(shortStemUnits) + '.PDF' : null;
+        const controlPath = controlName && path.join(approved, controlName);
+        const marker = Buffer.from('fixture-only write control');
+        let writeControl = null;
+        if (controlPath) {
+          let fd;
+          try {
+            fd = fs.openSync(controlPath, 'wx');
+            fs.writeFileSync(fd, marker);
+            writeControl = fs.readFileSync(controlPath).equals(marker) ? 'exact' : 'mismatch';
+          } catch (error) { writeControl = fileError(error); }
+          finally {
+            if (fd !== undefined) {
+              fs.closeSync(fd);
+              fs.unlinkSync(controlPath);
+            }
+          }
+        }
+        // An interrupted updated event can be emitted without done. The
+        // existing completed/done assertions still fail an interrupted leg.
         await download(win, relative);
         await expect.soft.poll(async () => {
           row = (await invoke(win, 'dex:downloads')).find(d => d.url === base + relative);
           native = await run.app.evaluate((_electron, key) => globalThis.routingFixtureEvents[key] || null, label);
-          return Boolean(terminal.includes(row?.state) && native?.done);
+          return Boolean(terminal.includes(row?.state) && (native?.done ||
+            (row.state === 'interrupted' && native?.latestUpdate?.state === 'interrupted')));
         }, 'native and application terminal observation for ' + label).toBe(true);
 
         const name = row?.path ? path.basename(row.path) : null;
@@ -162,17 +204,19 @@ async function exerciseRouting(destination, testInfo) {
             fileBytes = body.length;
             fileResult = body.equals(expected) ? 'exact' : 'mismatch';
           } catch (error) {
-            fileResult = ['ENOENT', 'ENAMETOOLONG', 'EACCES', 'EPERM'].includes(error.code) ? error.code : 'read-failed';
+            fileResult = fileError(error);
           }
         }
         const served = finished.get(relative);
         report.push({
           label, expectedBytes: expected.length, serverFinished: served?.responses ?? 0,
           serverBodyBytes: served?.bodyBytes ?? null,
-          appState: [...terminal, 'progressing'].includes(row?.state) ? row.state : 'unobserved',
+          appState: observedStates.includes(row?.state) ? row.state : 'unobserved',
           native: native ?? null, approvedFolderUnits: approved.length, withinApprovedFolder,
           basenameBytes: name ? Buffer.byteLength(name) : null, basenameUnits: name?.length ?? null,
           finalPathUnits: row?.path?.length ?? null, fileBytes, fileResult,
+          writeControl, writeControlPathUnits: controlPath?.length ?? null,
+          writeControlSamePath: controlPath ? row?.path === controlPath : null,
         });
         expect.soft(row?.state, label + ' application state').toBe('completed');
         expect.soft(native?.done?.state, label + ' Electron state').toBe('completed');
@@ -182,6 +226,12 @@ async function exerciseRouting(destination, testInfo) {
         expect.soft(fileResult, label + ' on-disk bytes').toBe('exact');
         expect.soft(name ? Buffer.byteLength(name) : Infinity, label + ' basename byte limit').toBeLessThanOrEqual(255);
         if (label === 'ascii') expect.soft(/^a{100,}\.PDF$/i.test(name ?? ''), label + ' stem and extension').toBe(true);
+        if (label === 'ascii-short-stem') {
+          expect.soft(name === controlName, label + ' identical shortened stem and extension').toBe(true);
+        }
+        if (Number.isFinite(targetUnits)) {
+          expect.soft(row?.path?.length, label + ' controlled path length').toBe(targetUnits);
+        }
         if (label === 'unicode') {
           originalUnicodeName = name;
           if (row?.state === 'completed' && withinApprovedFolder) originalUnicodePath = row.path;
@@ -199,7 +249,7 @@ async function exerciseRouting(destination, testInfo) {
         }
       });
     } finally {
-      const evidence = JSON.stringify({ schema: 1, platform: process.platform, destination, cases: report });
+      const evidence = JSON.stringify({ schema: 2, platform: process.platform, destination, cases: report });
       console.log('[download-routing-proof] ' + evidence);
       await testInfo.attach('routed-download-proof', { body: evidence, contentType: 'application/json' });
     }
@@ -307,7 +357,8 @@ async function exerciseRouting(destination, testInfo) {
 test('file type routing uses only a native-picked folder, avoids collisions, and stays optional per account',
   async ({}, testInfo) => exerciseRouting('baseline', testInfo));
 if (process.env.DEX_E2E_DOWNLOAD_PATH_MATRIX === '1') {
-  for (const destination of ['short', 'nested']) {
+  const lengths = process.platform === 'win32' ? windowsProbeLengths.map(units => 'win-' + units) : [];
+  for (const destination of ['short', 'nested', ...lengths]) {
     test('routed filename path matrix: ' + destination, async ({}, testInfo) => exerciseRouting(destination, testInfo));
   }
 }
