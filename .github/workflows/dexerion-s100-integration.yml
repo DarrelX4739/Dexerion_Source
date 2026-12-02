@@ -172,6 +172,10 @@ jobs:
       - name: Check same-profile graceful restart without debugger on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         run: node scripts/run-native-startup-control.cjs --graceful
+      - name: Check one native Reader user path without debugger on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'cd02a5d55aefdf6f88ccff75148e96952e89a2fb' }}
+        continue-on-error: true
+        run: node scripts/run-native-reader-control.cjs
       - name: Verify compact and expanded sidebar contrast on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         env:
@@ -250,6 +254,7 @@ jobs:
             code/build/test-results-reload-repeat/reload-results.json
             code/build/test-results-native-startup-control/readiness.json
             code/build/test-results-native-startup-control/graceful-restart.json
+            code/build/test-results-native-startup-control/reader-control.json
             code/build/test-results-window-witness-control/calibration.json
             code/build/test-results-short-rail/**
             code/build/test-results-short-starred-grid/**
