@@ -23,7 +23,9 @@ const marker = staticName => 'process.stderr.write(' + JSON.stringify('[startup-
 function initialPageCategory(value) {
   const url = typeof value === 'string' ? value : null;
   if (url === null) return 'unknown';
-  if (url === '' || url === ':' || /^about:blank(?:[?#]|$)/i.test(url)) return 'blank';
+  if (url === '' || url === ':') return 'initial-empty';
+  if (/^about:blank(?:[?#]|$)/i.test(url)) return 'about-blank';
+  if (/(?:^|\/)options-menu\.html(?:[?#]|$)/i.test(url) && /^file:/i.test(url)) return 'options-menu';
   if (/^file:\/\//i.test(url)) return /(?:^|\/)shell\.html(?:[?#]|$)/i.test(url) ? 'shell' : 'local-file';
   const internal = /^dexerion:\/\/([^/?#]+)/i.exec(url)?.[1]?.toLowerCase();
   if (internal) {
@@ -48,7 +50,10 @@ function pageDetail(state, crPage, phase, url) {
       run = { ids:new WeakMap(), next:0, count:0 };
       state.set(owner, run);
     }
-    if (run.count >= 100) return;
+    if (run.count >= 100) {
+      if (run.count++ === 100) process.stderr.write('[startup-page-limit]\n');
+      return;
+    }
     let id = run.ids.get(crPage);
     if (!id) { id = ++run.next; run.ids.set(crPage, id); }
     if (url === undefined) {
@@ -63,17 +68,22 @@ const initialWait = 'await Promise.all([...this._crPages.values()].map((crPage) 
 const pageCreated = 'this._crPages.set(targetInfo.targetId, crPage);';
 const pageDetached = 'const crPage = this._crPages.get(targetId);\n        if (crPage) {\n          this._crPages.delete(targetId);';
 const frameCommit = 'this._page.frameManager.frameCommittedNewDocumentNavigation(framePayload.id, framePayload.url + (framePayload.urlFragment || ""), framePayload.name || "", framePayload.loaderId, initial);';
+const initialGate = 'const isInitialEmptyPage = this._isMainFrame() && (this._page.mainFrame().url() === ":" || this._page.mainFrame().url() === "");';
 const waitNav = 'promises2.push(this._firstNonInitialNavigationCommittedPromise);';
 
 function instrument(source) {
-  const anchors = [...points.map(([anchor]) => anchor), initialWait, pageCreated, pageDetached, frameCommit, waitNav];
+  const anchors = [...points.map(([anchor]) => anchor), initialWait, pageCreated, pageDetached, frameCommit, initialGate, waitNav];
   if (!anchors.every(anchor => source.indexOf(anchor) >= 0 && source.indexOf(anchor) === source.lastIndexOf(anchor))) return null;
   for (const [anchor, begin, end] of points) source = source.replace(anchor, marker(begin) + anchor + marker(end));
   source = source
-    .replace(pageCreated, pageCreated + '__dexStartupPage(crPage,"created",targetInfo.url);')
+    .replace(pageCreated, pageCreated + '__dexStartupPage(crPage,"created",targetInfo.url);if(targetInfo.openerId)__dexStartupPage(crPage,"has-opener",targetInfo.url);if(targetInfo.subtype==="prerender")__dexStartupPage(crPage,"prerender",targetInfo.url);')
     .replace(pageDetached, pageDetached + '__dexStartupPage(crPage,"detached");')
     .replace(frameCommit, frameCommit + 'if(this._isMainFrame()&&!framePayload.parentId)__dexStartupPage(this._crPage,initial?"initial-frame":"committed-frame",framePayload.url);')
-    .replace(waitNav, 'if(this._isMainFrame())void Promise.all(promises2).then(()=>__dexStartupPage(this._crPage,"commands-ready"),()=>__dexStartupPage(this._crPage,"commands-error"));' + waitNav)
+    .replace(initialGate, initialGate + 'if(this._isMainFrame())__dexStartupPage(this._crPage,isInitialEmptyPage?"gate-initial-empty":"gate-initial-committed");')
+    .replace(waitNav, `if(this._isMainFrame()){
+      void Promise.all(promises2).then(()=>__dexStartupPage(this._crPage,"commands-ready"),()=>__dexStartupPage(this._crPage,"commands-error"));
+      void this._firstNonInitialNavigationCommittedPromise.then(()=>__dexStartupPage(this._crPage,"navigation-settled"),()=>__dexStartupPage(this._crPage,"navigation-rejected"));
+    }` + waitNav)
     .replace(initialWait, `await Promise.all([...this._crPages.values()].map(crPage => {
       const idle = crPage._page.waitForInitializedOrError();
       __dexStartupPage(crPage,'waiting');

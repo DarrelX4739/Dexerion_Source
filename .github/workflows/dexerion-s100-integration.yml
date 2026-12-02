@@ -116,7 +116,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: beta-e2e-results.json
           DEX_E2E_STARTUP_TRACE: '1'
         run: |
-          npm run test:e2e -- --workers=1 --reporter=list,github,json
+          node scripts/run-startup-repeat.cjs --full
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Repeat Windows bookmark and search startup for qualification
         if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || (github.ref == 'refs/heads/alpha' && steps.windows_beta_e2e.outcome == 'success')) }}
@@ -167,6 +167,7 @@ jobs:
             code/build/beta-e2e-results.json
             code/build/test-results/**/*.png
             code/build/test-results-startup-repeat/**
+            code/build/test-results-startup-full/startup-phases.json
             code/build/test-results-preview-repeat/**
             code/build/test-results-download-matrix/download-results.json
             code/build/test-results-reload-repeat/reload-results.json

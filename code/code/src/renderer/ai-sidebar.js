@@ -3463,14 +3463,26 @@ function sanitizeInput(text) {
     liveBubble.appendChild(thinking);
     messages.scrollTop = messages.scrollHeight;
     try {
-      requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
+      const sentRequestId = requestId = 'sidebar-' + Date.now() + Math.random().toString(36).slice(2, 7);
       const result = nativeCommand
         ? await window.dexerion.invoke('dex:ai-native-action', {...nativeCommand,reqId:requestId})
         : await window.dexerion.invoke('dex:ai-send', { reqId: requestId, chatId: activeChat.id, messages: activeChat.messages, pageContext: pageContextText, messageId:lastUser?.id, allowNative });
       if (nativeDestination && (nativeDestination.epoch !== navEpoch || nativeDestination.id !== activeChat?.id)) return;
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };
-        if (skillSteps && skillSteps.length) modelMessage.steps = skillSteps.slice();
+        if (skillSteps && skillSteps.length) {
+          // A delayed live result cannot amend a message already persisted.
+          // Reconcile only the one logical Report build that this request ran.
+          // Dispatch alone arms the report prompt; only the validated artifact
+          // from the same main-process reply confirms a completed build.
+          const report = !nativeCommand && requestId === sentRequestId && result.reqId === sentRequestId &&
+            Array.isArray(result.skills) ? result.skills.findLast(outcome => outcome?.skill === 'make_report') : null;
+          modelMessage.steps = skillSteps.map(step => {
+            if (step.name !== 'make_report' || step.status !== 'live' || typeof report?.ok !== 'boolean') return step;
+            const built = report.ok && result.artifact?.kind === 'report';
+            return { ...step, status: built ? 'ok' : 'bad', detail: built ? 'Report built' : 'No usable report returned.' };
+          });
+        }
         if (result.thinking) modelMessage.thinking = String(result.thinking);
         if (result.usage) modelMessage.usage = result.usage;
         if (result.metrics) modelMessage.metrics = result.metrics;

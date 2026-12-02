@@ -8,14 +8,32 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { _electron: electron } = require('@playwright/test');
+const { _electron: electron, test } = require('@playwright/test');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const { performance } = require('node:perf_hooks');
 const startupLabels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart', 'bookmark-one:fresh', 'bookmark-one:restart']);
-function recordStartup(label, attempt, phase, elapsedMs) {
-  if (process.env.DEX_E2E_STARTUP_DETAIL !== '1' || !startupLabels.has(label)) return;
-  console.error('[startup-phase] ' + JSON.stringify({ label, attempt, phase, elapsedMs: Math.round(elapsedMs) }));
+let startupLaunchOrdinal = 0;
+function startupScope(label) {
+  if (process.env.DEX_E2E_STARTUP_DETAIL !== '1') return null;
+  const full = process.env.DEX_E2E_STARTUP_FULL === '1';
+  if (!full && !startupLabels.has(label)) return null;
+  let worker = 0;
+  if (full) {
+    try {
+      const meta = test.info();
+      worker = meta.workerIndex;
+      if (!startupLabels.has(label)) {
+        const base = path.basename(meta.file);
+        label = /^[a-z0-9][a-z0-9-]{0,66}\.spec\.js$/.test(base) ? 'suite:' + base.slice(0, -8) : 'suite:unknown';
+      }
+    } catch { label = 'suite:unknown'; }
+  }
+  return { label, worker, launch: ++startupLaunchOrdinal };
+}
+function recordStartup(scope, attempt, phase, elapsedMs) {
+  if (!scope) return;
+  console.error('[startup-phase] ' + JSON.stringify({ ...scope, attempt, phase, elapsedMs: Math.round(elapsedMs) }));
 }
 
 // Hosted Linux verification opts into its disposable real Secret Service.
@@ -91,10 +109,11 @@ async function launchOnce(options, record) {
 async function launchDexerion(options = {}) {
   const attempts = Math.max(1, Math.min(4, Number(options.attempts) || 3));
   let lastError = null;
+  const scope = startupScope(options.startupProbe);
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const t0 = performance.now();
-      return await launchOnce(options, phase => recordStartup(options.startupProbe, attempt, phase, performance.now() - t0));
+      return await launchOnce(options, phase => recordStartup(scope, attempt, phase, performance.now() - t0));
     } catch (err) {
       lastError = err;
       if (attempt < attempts) {
