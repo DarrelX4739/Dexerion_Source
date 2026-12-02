@@ -44,8 +44,11 @@
 - [ ] Wrok | Accessibility QA second | Add existing vertical rail forced-colors keyboard focus vs selection/activation coverage and matched compact/expanded captures. Preserve Dexerion UI and both ordinary themes; no restyle absent repro. See turn 14.
 
 - [x] Wrok/Dexi | Windows startup QA | No-debugger preseeded control 4/4 on exact Alpha 6f65527. Original repeat 9/12 first, 12/12 eventual, native target ownership still unknown. See turn 15.
-- [ ] Wrok | QA first | Both platforms' new contrast witness red at first case. Correct the test's ordinary stripe sampling (inline-end vs tested left), separate rejection evidence and retain failed capture; no CSS change without reproduced product defect. See turn 15.
+- [x] Wrok/Dexi | QA | Ordinary stripe sampled at actual computed position; both platforms witnessed expanded/compact forced-color ordinary stripe and Starred outline on d17c3d7. See turns 15–17.
 - [x] Wrok/Dexi | QA | Windows no-debugger normal close, application-written selected fixture and same-profile relaunch verified on cb5341c; original repeat also 12/12 first. No proven permanent startup fix. See turn 16.
 
-- [ ] Wrok | QA first | Linux forced-color native capture paints selection and Starred focus despite an alpha-rejecting witness. Match composited colors against the actual local backdrop and keep spatial negative controls. See turn 16.
-- [ ] Wrok | QA second | Isolate Windows light selected-pin focus overlap with matched focused/unfocused captures and separate selection/focus controls through both rail geometries and themes. Fix product only if a genuine defect is verified. See turn 16.
+- [x] Wrok/Dexi | QA | Paired backdrop matcher verified with independent synthetic controls and six Linux forced-color native states on d17c3d7. See turn 17.
+- [x] Wrok/Dexi | QA | Matched pin captures isolate selection/focus paint collision on both platforms and ordinary themes; product correction below. See turn 17.
+
+- [ ] Wrok | P2 first | Verified selected-pin focus outline covers the selection stripe in compact and expanded, light and dark. Separate them without layout/input/theme changes; independently verify equivalent forced-colors paint and retain matched native screenshots. See turn 17.
+- [ ] Wrok | QA second | Preserve the last fully evaluated paired capture/reasons when a later contrast poll times out; keep red gate/timing unchanged. See turn 17.
