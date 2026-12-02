@@ -125,20 +125,42 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
           const active = document.querySelector(row), target = document.querySelector(focus);
           const inactiveFocus = other ? document.querySelector(other) : null;
           if (!active || !target) return null;
+          const px = value => /^-?(?:\d+(?:\.\d+)?|\.\d+)px$/.test(value) ? Number.parseFloat(value) : null;
           const toBox = node => {
             const r = node.getBoundingClientRect();
             return [r.left, r.top, r.right, r.bottom];
           };
           const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
           const rgb = color => {
-            ctx.clearRect(0, 0, 1, 1);ctx.fillStyle = color;ctx.fillRect(0, 0, 1, 1);
+            ctx.clearRect(0, 0, 1, 1);ctx.fillStyle = 'transparent';ctx.fillStyle = color;ctx.fillRect(0, 0, 1, 1);
             return [...ctx.getImageData(0, 0, 1, 1).data];
           };
-          const focusStyle = getComputedStyle(target), stripeStyle = getComputedStyle(active, '::after');
+          const focusStyle = getComputedStyle(target), rowStyle = getComputedStyle(active);
+          const stripeStyle = getComputedStyle(active, '::after');
+          const [left, top, right, bottom] = toBox(active);
+          // Absolute pseudo-element insets are resolved against the row's padding
+          // box. Physical computed insets already reflect the element's direction.
+          const x1 = left + (px(rowStyle.borderLeftWidth) || 0);
+          const x2 = right - (px(rowStyle.borderRightWidth) || 0);
+          const y1 = top + (px(rowStyle.borderTopWidth) || 0);
+          const y2 = bottom - (px(rowStyle.borderBottomWidth) || 0);
+          const l = px(stripeStyle.left), r = px(stripeStyle.right);
+          const t = px(stripeStyle.top), b = px(stripeStyle.bottom);
+          const w = px(stripeStyle.width), h = px(stripeStyle.height);
+          const x = l !== null && (r === null || rowStyle.direction !== 'rtl') ? x1+l : r !== null && w !== null ? x2-r-w : null;
+          const y = t !== null ? y1+t : b !== null && h !== null ? y2-b-h : null;
+          const stripeBox = stripeStyle.position === 'absolute' && stripeStyle.content !== 'none'
+            && x !== null && y !== null && w > 0 && h >= 4 ? [x,y,x+w,y+h] : null;
+          const width = px(focusStyle.outlineWidth), offset = px(focusStyle.outlineOffset);
+          const topOutline = node => {
+            if (!node || !(width > 0) || offset === null) return null;
+            const [l,y,r] = toBox(node), cx = (r-l)*.3;
+            return [l+cx,y-offset-width-1,r-cx,y-offset+1];
+          };
           return { active: active.classList.contains('active'), focusVisible: target.matches(':focus-visible'),
             focused: document.activeElement === target, outline: focusStyle.outlineStyle,
-            focusedBox:toBox(target), stripeBox:toBox(active),
-            stationaryBox:inactiveFocus ? toBox(inactiveFocus) : null,
+            focusedBox:topOutline(target), stripeBox, rowBox:[left,top,right,bottom],
+            stationaryBox:topOutline(inactiveFocus),
             stripe: rgb(stripeStyle.backgroundColor), outlineColor:rgb(focusStyle.outlineColor),
             forced:matchMedia('(forced-colors: active)').matches, dpr:devicePixelRatio,
             theme:document.documentElement.dataset.theme || '' };
@@ -154,31 +176,59 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
           }
           return count;
         }
-        const top = ([left,y,right]) => {
-          const width=right-left;
-          return [left+width*.3,y-2,right-width*.3,y+4];
+        let lastCapture, recorded, diagnostic;
+        const save = (name, data) => {
+          const artifact = info.outputPath('rail-contrast-'+label+name);
+          fs.mkdirSync(path.dirname(artifact), { recursive:true });
+          fs.writeFileSync(artifact,data);
         };
-        let png, recorded;
-        await expect.poll(async () => {
-          const before = await sample();
-          if (!before?.active || !before.focused || !before.focusVisible || before.outline === 'none' || before.forced !== checks.forced) return false;
-          const data = await win.screenshot({ scale:'css', timeout:1600 });
-          const image = PNG.sync.read(data);
-          const [left,y,right,bottom] = before.stripeBox;
-          const edge = selected === favoriteId ? [right-4,right-1] : [left,left+3];
-          const middleY = Math.floor((y+bottom)/2);
-          const stripePixels = matches(image,[edge[0],middleY-2,edge[1],middleY+2],before.stripe);
-          const outerEdgePixels = matches(image,[edge[0],y+3,edge[1],y+7],before.stripe);
-          const focusPixels = matches(image,top(before.focusedBox),before.outlineColor);
-          const abandonedFocusPixels = before.stationaryBox ? matches(image,top(before.stationaryBox),before.outlineColor) : null;
-          if (stripePixels < 4 || stripePixels <= outerEdgePixels || focusPixels < 4 || JSON.stringify(before) !== JSON.stringify(await sample())) return false;
-          if (checks.priorFocusPixels && abandonedFocusPixels >= checks.priorFocusPixels) return false;
-          png=data; recorded={label,...before,stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels};
-          return true;
-        }, { timeout:6500, message:'Witness separate selection stripe and focus outline for ' + label }).toBe(true);
-        const artifact = info.outputPath('rail-contrast-'+label+'.png');
-        fs.mkdirSync(path.dirname(artifact), { recursive:true });
-        fs.writeFileSync(artifact,png);
+        try {
+          await expect.poll(async () => {
+            const before = await sample();
+            const reasons = [];
+            diagnostic = { label, before, reasons };
+            if (!before) reasons.push('missing-node');
+            if (before && (!before.active || !before.focused)) reasons.push('selection-or-dom-focus');
+            if (before && before.forced !== checks.forced) reasons.push('forced-colors-media');
+            if (before && (!before.focusVisible || before.outline === 'none')) reasons.push('focus-visible-outline');
+            if (before && (!before.stripeBox || !before.focusedBox)) reasons.push('computed-geometry');
+            let png;
+            try { png = await win.screenshot({ scale:'css', timeout:1600 }); }
+            catch (error) { reasons.push(error.name === 'TimeoutError' ? 'screenshot-timeout' : 'screenshot-error'); return false; }
+            lastCapture = { png, diagnostic };
+            if (reasons.length) return false;
+            const image = PNG.sync.read(png);
+            const [x1,y1,x2,y2] = before.stripeBox;
+            const xs = Math.ceil(x1-.5), xe = Math.ceil(x2-.5);
+            const middle = Math.floor((y1+y2)/2);
+            // Match the same pixel columns above/below the painted stripe,
+            // rather than comparing a different edge of the row. Any full-height
+            // active outline at those columns appears in both witness and control.
+            const controlY = Math.floor(y1) - before.rowBox[1] >= 4 ? Math.floor(y1)-4
+              : before.rowBox[3]-Math.ceil(y2) >= 4 ? Math.ceil(y2) : null;
+            if (xe <= xs || controlY === null) { reasons.push('stripe-control-geometry'); return false; }
+            const stripePixels = matches(image,[xs,middle-2,xe,middle+2],before.stripe);
+            const outerEdgePixels = matches(image,[xs,controlY,xe,controlY+4],before.stripe);
+            const focusPixels = matches(image,before.focusedBox,before.outlineColor);
+            const abandonedFocusPixels = before.stationaryBox ? matches(image,before.stationaryBox,before.outlineColor) : null;
+            Object.assign(diagnostic,{ stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels });
+            if (JSON.stringify(before) !== JSON.stringify(await sample())) reasons.push('unstable-capture');
+            if (stripePixels < 4 || stripePixels <= outerEdgePixels) reasons.push('stripe-versus-control-pixels');
+            if (focusPixels < 4) reasons.push('focus-outline-pixels');
+            if (checks.priorFocusPixels && abandonedFocusPixels >= checks.priorFocusPixels) reasons.push('previous-focus-still-painted');
+            if (reasons.length) return false;
+            recorded={label,...before,stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels};
+            return true;
+          }, { timeout:6500, message:'Witness separate selection stripe and focus outline for ' + label }).toBe(true);
+        } catch (error) {
+          if (lastCapture) save('-failed.png',lastCapture.png);
+          const failure = diagnostic || { label, reasons:['no-capture-attempt'] };
+          if (lastCapture && diagnostic !== lastCapture.diagnostic) failure.lastScreenshot = lastCapture.diagnostic;
+          save('-failure.json',JSON.stringify(failure,null,2));
+          console.log('[rail-contrast-rejection] '+JSON.stringify(failure));
+          throw error;
+        }
+        save('.png',lastCapture.png);
         evidence.push({ label, forced:recorded.forced, theme:recorded.theme, dpr:recorded.dpr,
           stripePixels:recorded.stripePixels, outerEdgePixels:recorded.outerEdgePixels, focusPixels:recorded.focusPixels,
           abandonedFocusPixels:recorded.abandonedFocusPixels });
