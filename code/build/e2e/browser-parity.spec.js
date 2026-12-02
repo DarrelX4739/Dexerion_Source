@@ -293,7 +293,7 @@ test('live tab remains rendered while the options menu is open, and after tab sw
     const original = (await invoke('dex:get-state')).active;
     const other = await invoke('dex:new-tab', otherUrl, true);
     const toggle = win.locator('#menu-btn');
-    const snapshot = (target, capture = false) => app.evaluate(async ({ BrowserWindow, nativeImage }, [url, capture]) => {
+    const snapshot = (target, capture = false, captureBudgetMs = null) => app.evaluate(async ({ BrowserWindow, nativeImage }, [url, capture, captureBudgetMs]) => {
       const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
       const children = owner.contentView.children;
       const page = children.find(view => view.webContents?.getURL() === url);
@@ -304,16 +304,24 @@ test('live tab remains rendered while the options menu is open, and after tab sw
         // views. CDP reads the Chromium tab surface directly instead.
         const debug = page.webContents.debugger;
         let detach = false;
+        let deadline;
         try {
           if (!debug.isAttached()) { debug.attach('1.3'); detach = true; }
-          const { data } = await debug.sendCommand('Page.captureScreenshot', {
+          const screenshot = debug.sendCommand('Page.captureScreenshot', {
             format: 'png', clip: { x: 10, y: 10, width: 6, height: 6, scale: 1 },
           });
+          const { data } = captureBudgetMs === null ? await screenshot : await Promise.race([
+            screenshot,
+            new Promise((_, reject) => {
+              deadline = setTimeout(() => reject(new Error('capture-deadline')), captureBudgetMs);
+            }),
+          ]);
           pixel = [...nativeImage.createFromBuffer(Buffer.from(data, 'base64')).toBitmap().subarray(0, 4)];
         } catch (error) {
           // A tab can be visible but not yet painted on the first poll.
           captureError = error.message;
         } finally {
+          clearTimeout(deadline);
           if (detach && debug.isAttached()) debug.detach();
         }
       }
@@ -322,7 +330,7 @@ test('live tab remains rendered while the options menu is open, and after tab sw
         overlay: overlay?.getBounds(), overlayVisible: Boolean(overlay?.getVisible()),
         layerAbove: Boolean(page && overlay && children.indexOf(overlay) > children.indexOf(page)), pixel, captureError,
       };
-    }, [target, capture]);
+    }, [target, capture, captureBudgetMs]);
     const color = async (target, expected) => {
       const { pixel, captureError } = await snapshot(target, true);
       if (!pixel || pixel.length !== 4 || pixel[3] < 250) return captureError || 'No opaque pixels';
@@ -395,22 +403,38 @@ test('live tab remains rendered while the options menu is open, and after tab sw
     const reload = win.locator('[data-nav=reload]');
     const modeBeforeRepair = await reload.getAttribute('data-mode');
     await reload.click();
-    let repairSnapshot;
+    const proof = { modeBeforeRepair: ['reload', 'stop'].includes(modeBeforeRepair) ? modeBeforeRepair : 'other',
+      requested: false, attachment: null, paint: 'not-attempted', captureAttempts: 0 };
+    // Preserve the former combined 15s assertion budget while separating
+    // network, native view state and painting. A stalled capture cannot erase
+    // the last independently observed attachment/visibility checkpoint.
+    const deadline = Date.now() + 15000;
+    const remaining = () => {
+      const ms = deadline - Date.now();
+      if (ms <= 0) throw new Error('Detached reload verification exceeded its original budget');
+      return ms;
+    };
     try {
+      await expect.poll(() => {
+        proof.requested = visits.get('/article') > visitsBeforeRepair;
+        return proof.requested;
+      }, { message: 'toolbar reload requests the detached fixture', timeout: remaining() }).toBe(true);
       await expect.poll(async () => {
-        repairSnapshot = await snapshot(url, true);
-        const { pixel } = repairSnapshot;
-        const painted = pixel?.length === 4 && pixel[3] >= 250 &&
-          pixel[1] > 150 && Math.max(pixel[0], pixel[2]) < 130;
-        return { requested: visits.get('/article') > visitsBeforeRepair, attached: repairSnapshot.attached,
-          visible: repairSnapshot.visible, painted };
-      }, { message: 'toolbar reload requests the page, reattaches its view and paints green' })
-        .toEqual({ requested: true, attached: true, visible: true, painted: true });
-    } catch (error) {
-      console.error('Detached reload state:', JSON.stringify({
-        modeBeforeRepair, visitsBeforeRepair, visits: visits.get('/article'), view: repairSnapshot,
-      }));
-      throw error;
+        const view = await snapshot(url);
+        proof.attachment = { attached: view.attached, visible: view.visible };
+        return proof.attachment;
+      }, { message: 'toolbar reload reattaches and reveals its native view', timeout: remaining() })
+        .toEqual({ attached: true, visible: true });
+      await expect.poll(async () => {
+        proof.captureAttempts += 1;
+        const { pixel, captureError } = await snapshot(url, true, Math.min(1200, remaining()));
+        if (captureError) proof.paint = captureError === 'capture-deadline' ? 'capture-deadline' : 'capture-error';
+        else if (pixel?.length !== 4 || pixel[3] < 250) proof.paint = 'no-opaque-pixel';
+        else proof.paint = pixel[1] > 150 && Math.max(pixel[0], pixel[2]) < 130 ? 'green' : 'unexpected-colour';
+        return proof.paint;
+      }, { message: 'the reattached native fixture actually paints green', timeout: remaining() }).toBe('green');
+    } finally {
+      console.log('[detached-reload-proof] ' + JSON.stringify(proof));
     }
 
     // The command palette, unlike the menu, is deliberately modal. Its
