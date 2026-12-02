@@ -919,3 +919,153 @@ function findOnDisk(dir, marker) {
   }
   return false;
 }
+
+// One optional case per native desktop host. No expansion of the required run.
+if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
+  test('Code File actions keyboard disclosure and dirty draft recovery', async ({}, info) => {
+    test.setTimeout(100000);
+    const mock=await startAiMock({reply:SITE_REPLY});
+    let run;
+    const evidence=[];
+    try {
+      run=await launchDexerion({aiBase:mock.url,attempts:1});
+      const {app,win,profile}=run;
+      const invoke=(n,...a)=>win.evaluate(([n,a])=>window.dexerion.invoke(n,...a),[n,a]);
+      const wide=await app.browserWindow(win);
+      const resize=async width=>{await wide.evaluate((owner,w)=>owner.setContentSize(w,740),width);};
+      const tune=async (width,theme)=>{
+        await resize(width);
+        await invoke('dex:settings-save',{theme});
+        await expect.poll(()=>win.evaluate(()=>[innerWidth,document.documentElement.dataset.theme]))
+          .toEqual([width,theme]);
+      };
+      await tune(550,'dark');
+      await invoke('dex:ai-key-set','nvapi-e2e-code-keyboard');
+      await invoke('dex:ai-open');
+      await expect(win.locator('#ai-setup')).toBeHidden();
+      await win.fill('#ai-input','build me a tide clock site');
+      await win.press('#ai-input','Enter');
+      const card=win.locator('#ai-messages .dxa-card[data-kind="site"]').first();
+      const open=()=>card.getByRole('button',{name:'Open Code',exact:true}).click();
+      await open();
+      const source=()=>editorEval(app,"document.querySelector('textarea:not([hidden])')?.value");
+      await expect.poll(source).toContain('Low tide');
+      const savedPath=path.join(profile,'Accounts','default','chats.json');
+      const persisted=()=>fs.existsSync(savedPath) ? JSON.parse(fs.readFileSync(savedPath,'utf8'))
+        .flatMap(c=>c.messages).find(m=>m.artifact?.kind==='site')?.artifact : null;
+      await expect.poll(()=>persisted()?.version).toBe(1);
+      const original=persisted();
+      const draft=(await source()).replace('Low tide','Keyboard draft');
+      await editSource(app,draft);
+      await expect.poll(()=>editorEval(app,"document.getElementById('state').textContent")).toBe('Unsaved changes');
+
+      const selectWorkspace=()=>app.evaluate(({BrowserWindow},shell)=>{
+        const owner=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()===shell);
+        const views=owner?.contentView.children.filter(v=>v.getVisible() && v.webContents &&
+          !v.webContents.isDestroyed() && /overlay=1.*edit=1/.test(v.webContents.getURL())) || [];
+        if(views.length!==1) return null;
+        return {id:views[0].webContents.id,width:views[0].getBounds().width};
+      },win.url());
+      const keyboard=(id,key,arm=false)=>app.evaluate(async ({BrowserWindow},{shell,id,key,arm})=>{
+        const owner=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()===shell);
+        const view=owner?.contentView.children.find(v=>v.getVisible() && v.webContents?.id===id);
+        const wc=view?.webContents;
+        if(!owner?.isVisible() || !wc || wc.isDestroyed() || !/overlay=1.*edit=1/.test(wc.getURL()))
+          throw new Error('Exact visible Code fixture unavailable');
+        if(arm){
+          owner.focus(); wc.focus();
+          return wc.executeJavaScript(`(() => {
+            window.__codeKeyboardProbe?.controller.abort();
+            const controller=new AbortController();
+            const probe=window.__codeKeyboardProbe={controller,keys:[]};
+            document.addEventListener('keydown',event=>{
+              if (!event.isTrusted || !['Tab','Enter',' ','Escape'].includes(event.key) || probe.keys.length>=8) return;
+              probe.keys.push(event.key);
+            },{capture:true,signal:controller.signal});
+            document.getElementById('file').focus();
+            return document.activeElement?.id==='file';
+          })()`);
+        }
+        const codes={Tab:9,Enter:13,Space:32,Escape:27};
+        const value=key==='Space'?' ':key, v=codes[key];
+        if(!v) throw new Error('Unsupported fixture key');
+        const data={key:value,code:key,windowsVirtualKeyCode:v,nativeVirtualKeyCode:v};
+        const text=key==='Enter'?'\r':key==='Space'?' ':undefined;
+        const attachedHere=!wc.debugger.isAttached();
+        if(attachedHere) wc.debugger.attach('1.3');
+        try {
+          await wc.debugger.sendCommand('Input.dispatchKeyEvent',{...data,type:text?'keyDown':'rawKeyDown',
+            ...(text?{text,unmodifiedText:text}:{})});
+          await wc.debugger.sendCommand('Input.dispatchKeyEvent',{...data,type:'keyUp'});
+        } finally {if(attachedHere && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();}
+      },{shell:win.url(),id,key,arm});
+      const read=()=>editorEval(app,`(() => {
+        const focus=document.activeElement, actions=document.getElementById('actions');
+        const rect=focus?.getBoundingClientRect();
+        const hit=Boolean(focus && focus!==document.body && rect?.width && rect?.height &&
+          focus.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)));
+        return { focus: focus===actions.querySelector('summary')?'summary':focus?.id==='newpath'?'newpath':
+          focus?.id==='file'?'file':focus===document.body?'body':'other',
+          hit,ring:Boolean(focus?.matches(':focus-visible')),open:actions.open,
+          keys:window.__codeKeyboardProbe?.keys || [],theme:document.documentElement.dataset.theme };
+      })()`);
+      const shot=async (id,name)=>{
+        const png=await app.evaluate(async ({webContents},id)=>{
+          const wc=webContents.fromId(id);
+          return (await wc.capturePage()).toPNG().toString('base64');
+        },id);
+        const file=info.outputPath('code-keyboard-'+name+'.png');
+        fs.mkdirSync(path.dirname(file),{recursive:true}); fs.writeFileSync(file,Buffer.from(png,'base64'));
+      };
+      let editor;
+      for(const [width,theme,key] of [[550,'dark','Enter'],[1280,'light','Space']]){
+        await tune(width,theme);
+        await expect.poll(async()=>(await read())?.theme).toBe(theme);
+        editor=await selectWorkspace();
+        expect(editor.width).toBeGreaterThan(0);
+        if(width===550) expect(editor.width).toBe(550);
+        else expect(editor.width).toBeLessThan(width);
+        expect(await keyboard(editor.id,null,true)).toBe(true);
+        await keyboard(editor.id,'Tab');
+        await expect.poll(read).toMatchObject({focus:'summary',hit:true,ring:true,open:false,keys:['Tab']});
+        await keyboard(editor.id,key);
+        const keys=['Tab',key==='Space'?' ':key];
+        await expect.poll(read).toMatchObject({focus:'summary',open:true,keys});
+        await keyboard(editor.id,'Tab'); keys.push('Tab');
+        await expect.poll(read).toMatchObject({focus:'newpath',hit:true,ring:true,open:true,keys});
+        await shot(editor.id,theme+'-open');
+        await keyboard(editor.id,'Escape'); keys.push('Escape');
+        await expect.poll(read).toMatchObject({open:false,keys});
+        expect((await selectWorkspace()).id).toBe(editor.id);
+        const after=await read();
+        evidence.push({theme,layout:width===550?'compact':'docked',after});
+        await shot(editor.id,theme+'-dismissed');
+        // Keep both pictures even when the first focus witness is wrong.
+        expect(await source()).toBe(draft);
+        expect(persisted()).toEqual(original);
+      }
+      const closed=await closeCodeWorkspace(app,win.url(),editor.id,
+        stage=>console.log('[code-keyboard] '+stage),'escape');
+      expect(closed).toMatchObject({dispatched:true,trusted:true,detached:true,destroyed:true,crashed:false});
+      await open();
+      await expect.poll(source).toBe(draft);
+      expect((await selectWorkspace()).id).not.toBe(editor.id);
+      expect(persisted()).toEqual(original);
+      for(const receipt of evidence){
+        expect(receipt.after.hit,receipt.theme+' Escape retained visible focus').toBe(true);
+        expect(receipt.after.ring,receipt.theme+' Escape retained keyboard focus ring').toBe(true);
+        expect(['summary','file']).toContain(receipt.after.focus);
+      }
+    } finally {
+      try {
+        const file=info.outputPath('code-keyboard.json');
+        fs.mkdirSync(path.dirname(file),{recursive:true});
+        fs.writeFileSync(file,JSON.stringify(evidence,null,2));
+        console.log('[code-keyboard] '+JSON.stringify(evidence));
+      } finally {
+        try {if(run) await run.app.close();}
+        finally {await mock.close();}
+      }
+    }
+  });
+}

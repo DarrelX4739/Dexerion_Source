@@ -9,29 +9,45 @@ const path = require('node:path');
 const fs = require('node:fs');
 const readline = require('node:readline');
 
-function readPersistedFixture(profile, accountId, urls, { singleWindow = false } = {}) {
-  if (!/^[\w-]+$/.test(accountId) || accountId === 'default') return false;
+function inspectPersistedFixture(profile, accountId, urls, { singleWindow = false } = {}) {
+  const result = { filesReadable:false, rowCount:null, expectedRowCount:singleWindow?1:2,
+    defaultLibrary:false, secondLibrary:false, nestedFixture:false, isolated:false, ok:false };
+  if (!/^[\w-]+$/.test(accountId) || accountId === 'default') return result;
   const json = (...parts) => JSON.parse(fs.readFileSync(path.join(profile,...parts),'utf8'));
-  const { windows } = json('tabs.json');
-  const expected = singleWindow ? ['default'] : ['default',accountId];
-  if (!Array.isArray(windows) || windows.length !== expected.length) return false;
-  const selected = windows.map(w=>[w.accountId,w.tabs?.[w.activeIndex]?.url]);
-  if (expected.some(id=>!selected.some(([a,url])=>a===id &&
-       /^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(url)))) return false;
-  const main = json('Accounts','default','bookmarks.json');
-  // An unused account may omit the file by design. It must not contain the
-  // first account's data. Its saved slot is expected only in the paired case.
-  let isolated;
-  try { isolated=json('Accounts',accountId,'bookmarks.json'); }
-  catch(error) { if(error.code!=='ENOENT')throw error; }
+  let windows, main, isolated;
+  try {
+    ({ windows } = json('tabs.json'));
+    main = json('Accounts','default','bookmarks.json');
+    // An unused account may omit the file by design.
+    try { isolated = json('Accounts',accountId,'bookmarks.json'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  } catch (error) {
+    // A read before the app's debounced/atomic write is an unmet preflight,
+    // not permission to seed or repair the profile outside the application.
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return result;
+    throw error;
+  }
+  result.filesReadable=true;
+  result.rowCount=Array.isArray(windows)?windows.length:null;
+  const hasLibrary=id=>Array.isArray(windows) && windows.some(w=>w.accountId===id &&
+    /^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(w.tabs?.[w.activeIndex]?.url));
+  result.defaultLibrary=hasLibrary('default');
+  result.secondLibrary=hasLibrary(accountId);
   const folders=main.tabFolders || [];
   const travel=folders.find(f=>f.name==='Travel' && !f.parentId);
   const research=folders.find(f=>f.name==='Research' && f.parentId===travel?.id);
   const reports=folders.find(f=>f.name==='Reports' && f.parentId===research?.id);
-  return Boolean(travel && research && reports &&
+  result.nestedFixture=Boolean(travel && research && reports &&
     main.roots?.bar?.some(x=>x.title==='Pinned link' && x.url===urls.pinned) &&
-    main.roots?.other?.some(x=>x.title==='Alpha' && x.url===urls.alpha && x.tabFolderId===reports.id) &&
-    !isolated?.tabFolders?.length && !isolated?.roots?.bar?.length && !isolated?.roots?.other?.length);
+    main.roots?.other?.some(x=>x.title==='Alpha' && x.url===urls.alpha && x.tabFolderId===reports.id));
+  result.isolated=!isolated?.tabFolders?.length && !isolated?.roots?.bar?.length && !isolated?.roots?.other?.length;
+  result.ok=result.rowCount===result.expectedRowCount && result.defaultLibrary &&
+    (singleWindow ? !result.secondLibrary : result.secondLibrary) && result.nestedFixture && result.isolated;
+  return result;
+}
+
+function readPersistedFixture(profile, accountId, urls, options) {
+  return inspectPersistedFixture(profile,accountId,urls,options).ok;
 }
 
 const UIA = String.raw`
@@ -180,4 +196,4 @@ async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, s
   return row;
 }
 
-module.exports={readPersistedFixture,nativeBookmarkRestart};
+module.exports={inspectPersistedFixture,readPersistedFixture,nativeBookmarkRestart};
