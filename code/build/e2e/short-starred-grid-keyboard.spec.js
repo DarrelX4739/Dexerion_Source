@@ -188,10 +188,17 @@ if (process.env.DEX_E2E_SHORT_STARRED_GRID === '1') {
         expect(await signature()).toEqual(before);
         for(const key of keys.slice(1,keys.indexOf(candidate.key)+1)) await step('Tab',key,'activate-approach');
         expect(await signature()).toEqual(before);
+        const beforeEnter=await read();
         await win.keyboard.press('Enter');
         const selected=win.locator('#rail-active-pin .tab[data-tab-id="'+dormant+'"] .tab-select');
         await expect(selected).toHaveAttribute('aria-current','page');
         await expect(selected).toBeFocused();
+        const replacement=await read();
+        await capture('replacement-focus',replacement);
+        expect(replacement.inside.top,'keyboard activation reveals the replacement immediately')
+          .toBeLessThan(beforeEnter.inside.top);
+        expect(replacement.focused?.y).toBeGreaterThanOrEqual(Math.max(replacement.inside.y,replacement.outside.y));
+        expect(replacement.focused?.bottom).toBeLessThanOrEqual(Math.min(replacement.inside.bottom,replacement.outside.bottom));
         await expect.poll(async()=>{
           const tab=(await state()).tabs.find(t=>t.id===dormant);
           return Boolean(tab && !tab.loading && !tab.sleeping && requests>before.requests);
@@ -200,8 +207,6 @@ if (process.env.DEX_E2E_SHORT_STARRED_GRID === '1') {
         evidence.after={fixtureLoads:requests,sleeping:after.tabs.filter(t=>t[3]).length};
         expect(after.active).toBe(dormant);
         expect(after.tabs).toEqual(before.tabs.map(t=>t[0]===dormant ? [t[0],t[1],t[2],false,false] : t));
-        const replacement=await read();
-        await capture('replacement-focus',replacement);
         if (!replacement.focused?.hit || !replacement.focused?.ring)
           evidence.anomalies.push('replacement selection focus is obscured');
         await win.keyboard.press('Tab');
@@ -210,6 +215,45 @@ if (process.env.DEX_E2E_SHORT_STARRED_GRID === '1') {
         expect(update.focused?.key).toBe('pin:unpin');
         if (!update.focused?.hit || !update.focused?.ring)
           evidence.anomalies.push('replacement Unpin focus is obscured');
+        // An already-visible keyboard replacement must not move either rail.
+        await win.keyboard.press('Tab');
+        const topShortcut=await read();
+        expect(topShortcut.focused?.key).toMatch(/^star-/);
+        expect(topShortcut.focused?.hit).toBeGreaterThan(0);
+        expect(topShortcut.selected).toEqual(['pin:select']);
+        const visibleUrl=base+'/'+topShortcut.focused.key;
+        await win.keyboard.press('Enter');
+        await expect.poll(async()=>{
+          const s=await state();
+          return s.tabs.find(t=>t.id===s.active)?.sidebarBookmarkUrl || s.tabs.find(t=>t.id===s.active)?.url;
+        }).toBe(visibleUrl);
+        await expect(startSelect).toBeFocused();
+        const visibleActivation=await read();
+        expect([visibleActivation.inside.top,visibleActivation.outside.top])
+          .toEqual([topShortcut.inside.top,topShortcut.outside.top]);
+        await capture('already-visible-replacement',visibleActivation);
+
+        // Real pointer activation from a scrolled grid must not opt into the
+        // keyboard reveal. Use a native click, without locator auto-scrolling.
+        await win.locator('#rail-pins').evaluate(el=>{el.scrollTop=el.scrollHeight;});
+        const pointer=await read();
+        const pointerRow=pointer.order.find(r=>r.key.startsWith('star-') && r.y>=pointer.inside.y &&
+          r.bottom<=Math.min(pointer.inside.bottom,pointer.outside.bottom));
+        expect(pointer.inside.top).toBeGreaterThan(0);
+        expect(pointerRow).toBeTruthy();
+        const center=[pointerRow.x+pointerRow.width/2,pointerRow.y+pointerRow.height/2];
+        expect(await win.evaluate(([x,y])=>document.elementFromPoint(x,y)?.closest('.starred-shortcut')?.dataset.bookmarkUrl,center))
+          .toBe(base+'/'+pointerRow.key);
+        await win.mouse.click(...center);
+        await expect.poll(async()=>{
+          const s=await state();
+          return s.tabs.find(t=>t.id===s.active)?.sidebarBookmarkUrl || s.tabs.find(t=>t.id===s.active)?.url;
+        }).toBe(base+'/'+pointerRow.key);
+        await expect(startSelect).toBeFocused();
+        const pointerActivation=await read();
+        expect([pointerActivation.inside.top,pointerActivation.outside.top])
+          .toEqual([pointer.inside.top,pointer.outside.top]);
+        await capture('pointer-replacement',pointerActivation,false);
         expect(evidence.anomalies,'no obscured keyboard focus in the nested or outer scrollport').toEqual([]);
       } finally {
         try {

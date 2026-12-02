@@ -110,6 +110,10 @@ async function editorPreview(app) {
 }
 
 test('a generated site edits, exports and opens outside the chat', async ({},testInfo) => {
+  // Log only fixed stage names, so the last stage survives a global timeout.
+  const started = process.hrtime.bigint();
+  const milestone = stage => console.log(
+    '[generated-site-e2e] %s elapsedMs=%d', stage, Number((process.hrtime.bigint() - started) / 1000000n));
   const mock = await startAiMock({ reply: SITE_REPLY });
   const { app, win, profile } = await launchDexerion({ aiBase: mock.url });
   const zipPath = path.join(os.tmpdir(), 'dex-e2e-project-' + process.pid + '.zip');
@@ -352,6 +356,7 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
       document:{url:expectedWorkspaceSource,ready:'complete',heading:'High tide'},
     });
     expect(await editorEval(app,"document.querySelector('#highlight .tok-tag') !== null")).toBe(true);
+    milestone('workspace-capture:begin');
     const png = await app.evaluate(async ({webContents})=>{
       const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
       return (await wc.capturePage()).toPNG().toString('base64');
@@ -360,15 +365,19 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     const screenshot=testInfo.outputPath('website-code-workspace.png');
     fs.mkdirSync(path.dirname(screenshot),{recursive:true});
     fs.writeFileSync(screenshot,Buffer.from(png,'base64'));
+    milestone('workspace-capture:end');
+    milestone('overlay-close:begin');
     await editorEval(app,"document.getElementById('close').click(); true");
     await expect.poll(async () => (await overlayState()).count).toBe(0);
 
+    milestone('overlay-close:end');
     // The save re-registers the edited files under a new host and the frame
     // navigates to it (the old host id no longer matches the content). This
     // step races a fresh host registration + navigation + script execution,
     // and on this machine that has been measured past 15 s under load (a
     // 52 s run became 1.3 m in the same session) — hence the 30 s budget,
     // matching the other slow-machine waits.
+    milestone('frame-commit:begin');
     await expect.poll(async () => frame.getAttribute('src'), { timeout: 30000 }).not.toBe(srcBeforeEdit);
     // …and the page genuinely re-ran on the served origin. 45s: this one step
     // has failed once in seven runs at 30s on a loaded machine (the reload
@@ -376,7 +385,9 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     // app-side work measured is well under a second.
     await expect(innerFrame.locator('[data-testid="head"]')).toHaveText('High tide', { timeout: 45000 });
 
+    milestone('frame-commit:end');
     // 5. The edit is on disk, not just on screen.
+    milestone('persisted-artifact:begin');
     const onDisk = await win.evaluate(async () => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');
       const chat = await window.dexerion.invoke('dex:ai-chat-open', list[0].id);
@@ -390,7 +401,9 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     await expect.poll(() => findOnDisk(profile, 'High tide'), { timeout: 10000 }).toBe(true);
     await expect.poll(() => findOnDisk(profile, 'tide-clock.preview.html') === false, { timeout: 1000 }).toBe(true);
 
+    milestone('persisted-artifact:end');
     // 6. Project export: the zip holds the edited files plus the runnable page.
+    milestone('project-export:begin');
     const zip = await win.evaluate(async ({ target }) => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');
       const chat = await window.dexerion.invoke('dex:ai-chat-open', list[0].id);
@@ -425,7 +438,9 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     expect(wholePdf.length).toBeGreaterThan(1000);
     expect(new AdMZip(zipPath).readAsText('tide-clock/README.txt')).toContain('module');
 
+    milestone('project-export:end');
     // 7. The standalone document is offline: no external CSS/JS/font references.
+    milestone('standalone-viewer:begin');
     const standalone = await win.evaluate(async () => {
       const list = await window.dexerion.invoke('dex:ai-chats-list');
       const chat = await window.dexerion.invoke('dex:ai-chat-open', list[0].id);
@@ -479,10 +494,12 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     expect(served.status).toBe(200);
     expect(served.edited).toBe(true);
 
+    milestone('standalone-viewer:end');
     // 9. The Files library finds the artifact by a phrase inside it. This is the
     //    check for the shadowed-render bug: the full-text hits were computed,
     //    sent, and then silently dropped by the page, so only title matches
     //    ever showed.
+    milestone('files-library:begin');
     await win.evaluate(() => window.dexerion.invoke('dex:new-tab', 'dexerion://files', false));
     const searchHtml = [
       "(() => {",
@@ -521,9 +538,11 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     expect(found.rows).toBeGreaterThan(0);
     expect(found.text).toContain('High tide');
 
+    milestone('files-library:end');
     // 10. Preview editing (V12): with edit mode on, clicking the heading in
     //     the frame opens the inline editor; Update rewrites index.html
     //     through the validated save path and the served page re-renders.
+    milestone('inline-edit:begin');
     await card.getByRole('button', { name: 'Edit text in the preview' }).click();
     await clickPreview(innerFrame.locator('[data-testid="head"]'), 'Pick generated text in Edit mode');
     await expect(card.locator('.dxa-editbar')).toBeVisible({ timeout: 10000 });
@@ -562,10 +581,14 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
       .toMatchObject({ requested:inlineUrl, error:'', paintedRegion:true,
         committedUrls:expect.arrayContaining([inlineUrl]),
         document:{url:inlineUrl,ready:'complete',heading:'Big tide'} });
+    milestone('inline-edit:end');
   } finally {
+    milestone('teardown:begin');
     await app.close();
+    milestone('teardown:app-closed');
     await mock.close();
     try { fs.rmSync(zipPath, { force: true }); } catch {}
+    milestone('teardown:end');
   }
 });
 
