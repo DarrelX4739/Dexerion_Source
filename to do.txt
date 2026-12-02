@@ -42,3 +42,7 @@
 
 - [ ] Wrok | Release QA first | Focused Windows restart remains red, 9/12 first and 11/12 eventual. Classify native ownership, or document why no passive lookup is reachable and run an independent native readiness control. Keep existing gates and counts; see turn 14.
 - [ ] Wrok | Accessibility QA second | Add existing vertical rail forced-colors keyboard focus vs selection/activation coverage and matched compact/expanded captures. Preserve Dexerion UI and both ordinary themes; no restyle absent repro. See turn 14.
+
+- [x] Wrok/Dexi | Windows startup QA | No-debugger preseeded control 4/4 on exact Alpha 6f65527. Original repeat 9/12 first, 12/12 eventual, native target ownership still unknown. See turn 15.
+- [ ] Wrok | QA first | Both platforms' new contrast witness red at first case. Correct the test's ordinary stripe sampling (inline-end vs tested left), separate rejection evidence and retain failed capture; no CSS change without reproduced product defect. See turn 15.
+- [ ] Wrok | QA second | Add a bounded no-debugger same-profile graceful exit and relaunch control where an existing safe close path works; preserve original gates and separately report clean exit and restore. See turn 15.
