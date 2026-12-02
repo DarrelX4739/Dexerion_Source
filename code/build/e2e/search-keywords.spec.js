@@ -232,6 +232,13 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     }
     run = null;
     const selectedFixture=fallback('!manual');
+    if (process.platform==='win32' && process.env.DEX_E2E_STARTUP_DETAIL==='1' && !paired) {
+      const { restartFixtureReceipt }=require('./restart-fixture-receipt.cjs');
+      const receipt=restartFixtureReceipt({profile,cohort:'search',liveCount:windowCount,
+        cleanExit:sourceProcess.exitCode===0 && sourceProcess.signalCode===null,
+        fixture:{selectedURL:selectedFixture,rules:{find:lookup,manual:origin+'/manual'}}});
+      console.log('[restart-fixture] '+JSON.stringify(receipt));
+    }
     let requestCheckpoint=0;
     const requestedSinceCheckpoint=()=>requests.slice(requestCheckpoint).some(entry=>
       entry.path==='/fallback' && entry.query.q==='!manual');
