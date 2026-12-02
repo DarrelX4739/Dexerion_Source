@@ -62,3 +62,8 @@
 - [x] Wrok/Dexi | Accessibility QA | Expanded/light keyboard Unpin fully executed on both platforms; original contrast checks passed. See turn 19.
 - [ ] Wrok | Gating QA first | Fix compact keyboard Unpin fixture to seed before collapse; assert real focus order/hidden ordinary controls without product changes unless an actual compact defect is reproduced. Retain all unpin/history/selection and native screenshot checks. See turn 19.
 - [ ] Wrok | Windows diagnostic second | Add at most one balanced block to the existing paired evidence, preserve original gates and classify any further timeout without inferring target ownership; stop rather than increasing indefinitely. See turn 19.
+
+- [x] Wrok/Dexi | QA | Compact Space and expanded Enter keyboard Unpin both pass, Windows and Linux, with native ring/selection screenshots. See turn 20.
+- [x] Wrok/Dexi | QA | Final paired block retained raw samples/phases; total attach 3/4 first, 4/4 eventual, no-debugger 4/4. No more undifferentiated paired runs.
+- [ ] Wrok | Windows release QA first | Correlate passive owned top-level window counts on the same scoped stalled mandatory launch before cleanup; preserve original gates and behavior; report inconclusive if not observed. See turn 20.
+- [ ] Wrok | Accessibility QA second | One bounded 125% device-resolution rail check; distinguish actual Windows scaling from a test override and preserve Dexerion design. See turn 20.
