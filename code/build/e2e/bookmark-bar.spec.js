@@ -98,6 +98,8 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     await expect.poll(() => ui('Boolean(document.querySelector("#bookmark-folder-new")?.onclick)')).toBe(true);
     return ui;
   }
+  const librarySelected = (state, accountId) => state?.account?.id === accountId &&
+    Boolean(state.tabs?.some(tab => tab.id === state.active && /^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(tab.url)));
   const click = async (ui, selector) => {
     await expect.poll(() => ui(`(() => {
       const control = document.querySelector(${JSON.stringify(selector)});
@@ -126,6 +128,14 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     const shell = run.win;
     const ui = await openLibrary(shell);
     const state = () => invokeOn(shell, 'dex:get-state');
+    if (nativeOne) {
+      let rows;
+      try { rows=JSON.parse(fs.readFileSync(path.join(profile,'tabs.json'),'utf8')).windows; }
+      catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
+      pairedResult.afterDefaultOpen={selected:librarySelected(await state(),'default'),
+        rowCount:Array.isArray(rows)?rows.length:null};
+      savePairedPhase('default-library-opened');
+    }
     await invokeOn(shell, 'dex:settings-save', { showBookmarksBar: true });
     await invokeOn(shell, 'dex:bookmark-add', { title: 'Pinned link', url: pinnedUrl, favicon, folder: 'bar' });
     await invokeOn(shell, 'dex:bookmark-add', { title: 'Alpha', url: alphaUrl, favicon });
@@ -197,7 +207,15 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
       return false;
     }).toBe(true);
     const otherUi = await openLibrary(otherShell);
-    const isolated = (await invokeOn(otherShell, 'dex:get-state')).bookmarks;
+    const otherState=await invokeOn(otherShell,'dex:get-state');
+    if (nativeOne) {
+      const { inspectPersistedFixture } = require('./native-bookmark-restart.cjs');
+      pairedResult.afterSecondOpen={defaultSelected:librarySelected(await state(),'default'),
+        secondSelected:librarySelected(otherState,second.id),
+        disk:inspectPersistedFixture(profile,second.id,{alpha:alphaUrl,pinned:pinnedUrl})};
+      savePairedPhase('second-library-opened');
+    }
+    const isolated = otherState.bookmarks;
     expect(isolated.roots).toEqual({ bar: [], other: [] });
     expect(isolated.tabFolders || []).toEqual([]);
     expect(await deny(otherUi, 'dex:bookmark-folder-edit', { action: 'update', id: travel.id, name: 'Outside profile', parentId: null })).toContain('editable');
@@ -205,9 +223,30 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     const urls={alpha:alphaUrl,pinned:pinnedUrl};
     if (nativeOne) {
       const { inspectPersistedFixture } = require('./native-bookmark-restart.cjs');
+      const disk=()=>inspectPersistedFixture(profile,second.id,urls);
+      const appState=async()=>({
+        defaultSelected:librarySelected(await state(),'default'),
+        secondSelected:librarySelected(await invokeOn(otherShell,'dex:get-state'),second.id),
+      });
+      pairedResult.beforeTabClose={...await appState(),disk:disk()};
+      expect(pairedResult.beforeTabClose).toMatchObject({defaultSelected:true,secondSelected:true});
+      savePairedPhase('before-tab-close-control');
+      if (!pairedResult.beforeTabClose.disk.ok) {
+        // Opening a tab does not queue a session write. Closing an ordinary
+        // background tab queues the app's existing debounced save; neither
+        // Library loses selection and the fixture never writes session data.
+        const background=await invokeOn(shell,'dex:new-tab','dexerion://newtab',true);
+        expect(typeof background).toBe('string');
+        expect((await state()).tabs.some(tab=>tab.id===background)).toBe(true);
+        await invokeOn(shell,'dex:close-tab',background);
+        expect((await state()).tabs.some(tab=>tab.id===background)).toBe(false);
+        pairedResult.afterTabClose=await appState();
+        expect(pairedResult.afterTabClose).toMatchObject({defaultSelected:true,secondSelected:true});
+        savePairedPhase('after-tab-close-control');
+      }
       try {
         await expect.poll(() => {
-          pairedResult.diskBeforeSecondClosed=inspectPersistedFixture(profile,second.id,urls);
+          pairedResult.diskBeforeSecondClosed=disk();
           return pairedResult.diskBeforeSecondClosed.ok;
         }, {timeout:8000,intervals:[250,500],message:'Two Library rows written before deliberate second-window Close'}).toBe(true);
       } finally { savePairedPhase('two-row-preflight-sampled'); }

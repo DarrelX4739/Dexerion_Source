@@ -225,7 +225,16 @@
   $('versions').onchange = () => { confirmAction=''; };
   document.addEventListener('keydown',e => {
     if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='s') { e.preventDefault(); save(); }
-    if (e.key==='Escape' && !e.isComposing) { e.preventDefault(); if ($('actions').open) $('actions').open=false; else close(); }
+    if (e.key==='Escape' && !e.isComposing) {
+      e.preventDefault();
+      const actions=$('actions');
+      if (!actions.open) { close(); return; }
+      const summary=actions.querySelector('summary');
+      const focused=document.activeElement;
+      const restoreFocus=summary && actions.contains(focused) && !summary.contains(focused);
+      actions.open=false;
+      if (restoreFocus) summary.focus({preventScroll:true});
+    }
   });
   window.addEventListener('resize',later,{passive:true});
   (async () => {
