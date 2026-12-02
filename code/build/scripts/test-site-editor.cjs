@@ -91,8 +91,9 @@ async function mount(t, state) {
   w.dexerion={invoke:async (ch,p) => {
     if (ch==='dex:site-editor-load') return {artifact:state.art,draft:state.draft,canSwitch:state.canSwitch,sessionOnly:state.sessionOnly};
     if (ch==='dex:site-editor-show-chat') {state.switched = true; return true;}
-    if (ch==='dex:site-editor-close') { state.draft=p; return {ok:true}; }
+    if (ch==='dex:site-editor-close') { state.closeCalls?.push(p); state.draft=p; return {ok:true}; }
     if (ch==='dex:site-editor-save') {
+      state.saveCalls?.push(p);
       if (state.diskFailed) return {ok:false,error:'The changes could not be written to disk. Your draft is unchanged.'};
       const r=save(state.art,p); if(r.ok) {state.art=r.artifact;state.draft=null;} return {...r, sessionOnly:state.sessionOnly};
     }
@@ -106,6 +107,60 @@ async function mount(t, state) {
   w.eval(script); await new Promise(r=>setTimeout(r,25));
   return {w,d,sel:id=>d.getElementById(id),flush:()=>new Promise(r=>setTimeout(r,25))};
 }
+test('real editor DOM: Escape restores disclosure focus only from inside and never saves a draft',async(t)=>{
+  const state={art:base(),draft:null,serves:[],closeCalls:[],saveCalls:[]};
+  const {w,d,sel}=await mount(t,state);
+  const actions=sel('actions'), summary=actions.querySelector('summary'), input=sel('newpath'), file=sel('file');
+  const textarea=d.querySelector('textarea:not([hidden])');
+  const dirty='<!doctype html><main>Unsaved keyboard draft</main>';
+  textarea.value=dirty;
+  textarea.dispatchEvent(new w.Event('input'));
+  assert.equal(sel('state').textContent,'Unsaved changes');
+  const saved=state.art;
+  const focus=summary.focus.bind(summary), moves=[];
+  summary.focus=options=>{ moves.push(options); focus(options); };
+  const escape=(target,isComposing=false)=>{
+    assert.equal(d.activeElement,target);
+    const event=new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true,isComposing});
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  actions.open=true; input.focus();
+  assert.equal(escape(input,true),false);
+  assert.equal(actions.open,true);
+  assert.equal(d.activeElement,input);
+  assert.equal(escape(input),true);
+  assert.equal(actions.open,false);
+  assert.equal(d.activeElement,summary);
+  assert.equal(moves.length,1);
+  assert.equal(moves[0].preventScroll,true);
+
+  actions.open=true;
+  assert.equal(escape(summary),true);
+  assert.equal(d.activeElement,summary);
+  assert.equal(actions.open,false);
+  actions.open=true; file.focus();
+  assert.equal(escape(file),true);
+  assert.equal(d.activeElement,file);
+  assert.equal(actions.open,false);
+  assert.equal(moves.length,1);
+  assert.equal(escape(file,true),false,'composition cannot dismiss Code either');
+  assert.equal(state.closeCalls.length,0);
+  assert.equal(state.saveCalls.length,0);
+  assert.equal(escape(file),true);
+  assert.equal(state.closeCalls.length,1);
+  const [{baseVersion,files,active}]=state.closeCalls;
+  assert.equal(baseVersion,1);
+  assert.equal(active,0);
+  assert.equal(files.length,2);
+  assert.equal(files[0].path,'index.html');
+  assert.equal(files[0].content,dirty);
+  assert.equal(files[1].path,saved.files[1].path);
+  assert.equal(files[1].content,saved.files[1].content);
+  assert.equal(state.saveCalls.length,0);
+  assert.equal(state.art,saved);
+});
 test('real editor DOM: drafts survive file switching + close/reopen, save updates preview, conflicting save does not hide the draft',async(t)=>{
   const state={art:base(),draft:null,serves:[],canSwitch:true};
   let f=await mount(t,state);
