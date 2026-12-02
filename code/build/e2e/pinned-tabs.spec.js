@@ -98,7 +98,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
     const base = 'http://127.0.0.1:' + fixture.address().port;
     const favorite = base + '/favorite';
     let run;
-    const evidence = [];
+    const evidence = [], rejected = [];
     try {
       run = await launchDexerion({ attempts: 1 });
       const { win } = run;
@@ -160,22 +160,32 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
           return { active: active.classList.contains('active'), focusVisible: target.matches(':focus-visible'),
             focused: document.activeElement === target, outline: focusStyle.outlineStyle,
             focusedBox:topOutline(target), stripeBox, rowBox:[left,top,right,bottom],
-            stationaryBox:topOutline(inactiveFocus),
+            priorFocusVisible: inactiveFocus ? inactiveFocus.matches(':focus-visible') : null,
             stripe: rgb(stripeStyle.backgroundColor), outlineColor:rgb(focusStyle.outlineColor),
             forced:matchMedia('(forced-colors: active)').matches, dpr:devicePixelRatio,
             theme:document.documentElement.dataset.theme || '' };
         }, [row(selected), otherFocus, checks.priorFocus || null]);
-        function matches(image, box, color) {
-          if (color[3] < 250) return 0;
+        function matches(image, under, box, color) {
           let count = 0;
+          const alpha = color[3] / 255;
           for (let y=Math.max(0,Math.ceil(box[1])); y<Math.min(image.height,Math.floor(box[3])); y++) {
             for (let x=Math.max(0,Math.ceil(box[0])); x<Math.min(image.width,Math.floor(box[2])); x++) {
-              const index=(y*image.width+x)*4;
-              if (color.every((value,i)=>Math.abs(image.data[index+i]-value)<=8)) count++;
+              const i=(y*image.width+x)*4;
+              // A Chrome screenshot is opaque. Source-over must use the actual
+              // same-pixel background (including an overlapping outline), not
+              // assume white or accept unchanged pixels of the expected color.
+              if (image.data[i+3] !== 255 || under.data[i+3] !== 255) continue;
+              const blended = color.slice(0,3).map((c,j)=>Math.round(c*alpha + under.data[i+j]*(1-alpha)));
+              if (blended.every((v,j)=>Math.abs(image.data[i+j]-v)<=8) &&
+                  blended.some((v,j)=>Math.abs(v-under.data[i+j])>8) &&
+                  blended.some((_,j)=>Math.abs(image.data[i+j]-under.data[i+j])>8)) count++;
             }
           }
           return count;
         }
+        const stripeOff = row(selected)+'::after { visibility:hidden !important; }';
+        const focusOff = otherFocus+' { outline-style:none !important; }';
+        const priorOff = checks.priorFocus ? checks.priorFocus+' { outline-style:none !important; }' : '';
         let lastCapture, recorded, diagnostic;
         const save = (name, data) => {
           const artifact = info.outputPath('rail-contrast-'+label+name);
@@ -192,12 +202,22 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             if (before && before.forced !== checks.forced) reasons.push('forced-colors-media');
             if (before && (!before.focusVisible || before.outline === 'none')) reasons.push('focus-visible-outline');
             if (before && (!before.stripeBox || !before.focusedBox)) reasons.push('computed-geometry');
-            let png;
-            try { png = await win.screenshot({ scale:'css', timeout:1600 }); }
-            catch (error) { reasons.push(error.name === 'TimeoutError' ? 'screenshot-timeout' : 'screenshot-error'); return false; }
-            lastCapture = { png, diagnostic };
-            if (reasons.length) return false;
+            let png, clearStripe, clearFocus;
+            const shot = style => win.screenshot({ scale:'css', timeout:1600, ...(style ? {style} : {}) });
+            try {
+              png = await shot();
+              lastCapture = { png, diagnostic };
+              if (reasons.length) return false;
+              clearStripe = PNG.sync.read(await shot(stripeOff));
+              clearFocus = PNG.sync.read(await shot(focusOff + priorOff));
+            } catch (error) {
+              reasons.push(error.name === 'TimeoutError' ? 'screenshot-timeout' : 'screenshot-or-reference-error');
+              return false;
+            }
             const image = PNG.sync.read(png);
+            if ([clearStripe,clearFocus].some(ref=>ref.width!==image.width || ref.height!==image.height)) {
+              reasons.push('reference-size-mismatch'); return false;
+            }
             const [x1,y1,x2,y2] = before.stripeBox;
             const xs = Math.ceil(x1-.5), xe = Math.ceil(x2-.5);
             const middle = Math.floor((y1+y2)/2);
@@ -207,26 +227,31 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             const controlY = Math.floor(y1) - before.rowBox[1] >= 4 ? Math.floor(y1)-4
               : before.rowBox[3]-Math.ceil(y2) >= 4 ? Math.ceil(y2) : null;
             if (xe <= xs || controlY === null) { reasons.push('stripe-control-geometry'); return false; }
-            const stripePixels = matches(image,[xs,middle-2,xe,middle+2],before.stripe);
-            const outerEdgePixels = matches(image,[xs,controlY,xe,controlY+4],before.stripe);
-            const focusPixels = matches(image,before.focusedBox,before.outlineColor);
-            const abandonedFocusPixels = before.stationaryBox ? matches(image,before.stationaryBox,before.outlineColor) : null;
+            const stripePixels = matches(image,clearStripe,[xs,middle-2,xe,middle+2],before.stripe);
+            const outerEdgePixels = matches(image,clearStripe,[xs,controlY,xe,controlY+4],before.stripe);
+            const focusPixels = matches(image,clearFocus,before.focusedBox,before.outlineColor);
+            const prior = checks.priorPaint;
+            const abandonedFocusPixels = prior?.focusedBox
+              ? matches(image,clearFocus,prior.focusedBox,prior.outlineColor) : null;
             Object.assign(diagnostic,{ stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels });
             if (JSON.stringify(before) !== JSON.stringify(await sample())) reasons.push('unstable-capture');
             if (stripePixels < 4 || stripePixels <= outerEdgePixels) reasons.push('stripe-versus-control-pixels');
             if (focusPixels < 4) reasons.push('focus-outline-pixels');
-            if (checks.priorFocusPixels && abandonedFocusPixels >= checks.priorFocusPixels) reasons.push('previous-focus-still-painted');
+            if (before.priorFocusVisible || (prior?.focusPixels >= 4 && abandonedFocusPixels >= prior.focusPixels))
+              reasons.push('previous-focus-still-painted');
             if (reasons.length) return false;
             recorded={label,...before,stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels};
             return true;
           }, { timeout:6500, message:'Witness separate selection stripe and focus outline for ' + label }).toBe(true);
         } catch (error) {
           if (lastCapture) save('-failed.png',lastCapture.png);
-          const failure = diagnostic || { label, reasons:['no-capture-attempt'] };
-          if (lastCapture && diagnostic !== lastCapture.diagnostic) failure.lastScreenshot = lastCapture.diagnostic;
+          // A last interrupted poll must not replace the screenshot's own diagnosis.
+          const failure = { ...(lastCapture?.diagnostic || diagnostic || { label, reasons:['no-capture-attempt'] }) };
+          if (!failure.reasons.length) failure.reasons = ['poll-deadline'];
+          rejected.push({ label, reasons:failure.reasons });
           save('-failure.json',JSON.stringify(failure,null,2));
           console.log('[rail-contrast-rejection] '+JSON.stringify(failure));
-          throw error;
+          return failure.before ? { ...failure.before, focusPixels:failure.focusPixels } : null;
         }
         save('.png',lastCapture.png);
         evidence.push({ label, forced:recorded.forced, theme:recorded.theme, dpr:recorded.dpr,
@@ -249,8 +274,20 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
           await expect(ordinarySelect).toHaveAttribute('aria-current','page');
           await expect(pinnedRow).toHaveCount(0);
           const shortcut=win.locator(starred);
-          await shortcut.focus();
-          await win.keyboard.press('Shift');
+          if (mode === 'expanded' && forced) {
+            // Reach the same shortcut through sequential keyboard navigation.
+            // The bounded walk starts at a real neighboring control, not the
+            // shortcut being tested; only reverse Tab presses move focus.
+            await win.locator('#newtab-btn').focus();
+            for (let step=0; step<16 && !(await shortcut.evaluate(el=>document.activeElement===el)); step++) {
+              await win.keyboard.press('Shift+Tab');
+              expect(await win.evaluate(()=>Boolean(document.activeElement?.closest('#tabs')))).toBe(true);
+            }
+            await expect(ordinarySelect).toHaveAttribute('aria-current','page');
+          } else {
+            await shortcut.focus();
+            await win.keyboard.press('Shift');
+          }
           await expect(shortcut).toBeFocused();
           if (forced) await capture(group+'-ordinary-and-starred', ordinaryId, starred, { forced });
           const ids=(await state()).tabs.map(tab=>tab.id);
@@ -264,9 +301,9 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
           await win.keyboard.press('Shift');
           await expect(ordinarySelect).toBeFocused();
           await expect(pinnedSelect).toHaveAttribute('aria-current','page');
-          if (forced) {
-            const moved=await capture(group+'-focus-moved', favoriteId, ordinarySelector,
-              { forced, priorFocus:pinSelector, priorFocusPixels:selected.focusPixels });
+          const moved=await capture(group+'-focus-moved', favoriteId, ordinarySelector,
+            { forced, priorFocus:pinSelector, priorPaint:selected });
+          if (selected?.stripeBox && moved?.stripeBox) {
             expect(moved.stripeBox).toEqual(selected.stripeBox);
             expect(moved.stripe).toEqual(selected.stripe);
           }
@@ -278,6 +315,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         await expect(pinnedSelect).toBeFocused();
         await expect(pinnedSelect).toHaveAttribute('aria-current','page');
       }
+      expect(rejected, 'Every appearance and focus state needs independent stripe and outline paint').toEqual([]);
     } finally {
       console.log('[rail-contrast-proof] '+JSON.stringify(evidence));
       try { if (run) await run.app.close(); }
