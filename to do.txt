@@ -52,3 +52,8 @@
 
 - [ ] Wrok | P2 first | Verified selected-pin focus outline covers the selection stripe in compact and expanded, light and dark. Separate them without layout/input/theme changes; independently verify equivalent forced-colors paint and retain matched native screenshots. See turn 17.
 - [ ] Wrok | QA second | Preserve the last fully evaluated paired capture/reasons when a later contrast poll times out; keep red gate/timing unchanged. See turn 17.
+
+- [x] Wrok/Dexi | P2 | Turn 18 verifies independent focus/selected-pin paint in light/dark and emulated forced colors on Windows and Linux, compact and expanded at DPR 1. See plan.
+- [x] Wrok/Dexi | QA | Turn 18 failure-artifact pairing audited; synthetic evidence passed, native success did not exercise capture-failure replacement. See plan.
+- [ ] Wrok | Release QA first | Pair original Windows attachment and no-debugger native relaunch for equivalent app-written two-account bookmark sessions; existing one-window/seeded controls do not settle this recurring red gate. Verify visible owned windows, expected content and profile isolation, report raw counts and any remaining comparability gaps. See turn 18.
+- [ ] Wrok | Accessibility QA second | Cover actual keyboard access/activation of Unpin and retained selection/focus in compact/expanded using existing Dexerion design, with matched theme evidence as available. See turn 18.
