@@ -172,6 +172,15 @@ jobs:
       - name: Check same-profile graceful restart without debugger on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         run: node scripts/run-native-startup-control.cjs --graceful
+      - name: Check one exact Bookmark Library restart without debugger on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'e9c302fd31ce7b8378bd8249308fc02fd03a04bd' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          DEX_E2E_BOOKMARK_NATIVE_ONE: '1'
+        run: |
+          npm run test:e2e -- e2e/bookmark-bar.spec.js --grep 'one-window native witness' --output=test-results-native-bookmark-one --workers=1 --reporter=list,github
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check one native Reader user path without debugger on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'cd02a5d55aefdf6f88ccff75148e96952e89a2fb' }}
         continue-on-error: true
@@ -249,6 +258,8 @@ jobs:
             code/build/test-results-startup-repeat/**
             code/build/test-results-startup-full/startup-phases.json
             code/build/test-results-bookmark-pair/**
+            code/build/test-results-native-bookmark-one/**/bookmark-one-native*.json
+            code/build/test-results-native-bookmark-one/**/bookmark-one-native-progress.ndjson
             code/build/test-results-preview-repeat/**
             code/build/test-results-download-matrix/download-results.json
             code/build/test-results-reload-repeat/reload-results.json
