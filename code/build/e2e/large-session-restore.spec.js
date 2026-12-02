@@ -71,6 +71,26 @@ test('96 saved tabs survive startup and restart without creating background view
   }
 });
 
+// Serialized by ElectronApplication.evaluate; uses only the main-process
+// BrowserWindow input. Native teardown can invalidate a sampled wrapper.
+function countLiveShellWindows({BrowserWindow}) {
+  let count=0;
+  for (const win of BrowserWindow.getAllWindows()) {
+    let contents;
+    try {
+      if (win.isDestroyed()) continue;
+      contents=win.webContents;
+      if (win.isDestroyed() || contents?.isDestroyed()) continue;
+      const url=contents.getURL();
+      if (!win.isDestroyed() && !contents.isDestroyed() && url.includes('/shell.html')) count++;
+    } catch (error) {
+      if (error?.message!=='Object has been destroyed' ||
+          !(win.isDestroyed() || contents?.isDestroyed())) throw error;
+    }
+  }
+  return count;
+}
+
 test('startup keeps eleven saved windows without launching more than ten at once', async () => {
   const profile=await fs.mkdtemp(path.join(os.tmpdir(),'dex-window-overflow-'));
   const sessionPath=path.join(profile,'tabs.json');
@@ -79,8 +99,7 @@ test('startup keeps eleven saved windows without launching more than ten at once
   const launch=()=>launchDexerion({profile,attempts:2,chromiumSandbox:true});
   const read=()=>fs.readFile(sessionPath,'utf8').then(JSON.parse);
   async function shellCount() {
-    return run.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
-      .filter(w=>w.webContents.getURL().includes('/shell.html')).length);
+    return run.app.evaluate(countLiveShellWindows);
   }
   try {
     await fs.writeFile(path.join(profile,'settings.json'),JSON.stringify({welcomeDaily:false}));
