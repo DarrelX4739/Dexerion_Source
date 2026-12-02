@@ -172,6 +172,18 @@ jobs:
       - name: Check same-profile graceful restart without debugger on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         run: node scripts/run-native-startup-control.cjs --graceful
+      - name: Compare one matched Reader restart pair on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '2e26f9ed268c00496edf030f3759cf416483e1d3' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          DEX_E2E_READER_RESTART_PAIR: '1'
+          DEX_E2E_STARTUP_FULL: '1'
+          DEX_E2E_STARTUP_DETAIL: '1'
+          DEX_E2E_STARTUP_TRACE: '1'
+        run: |
+          npm run test:e2e -- e2e/reader-appearance.spec.js --output=test-results-reader-restart-pair --workers=1 --reporter=list,github
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check one settled Bookmark Library restart without debugger on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' }}
         continue-on-error: true
@@ -285,6 +297,7 @@ jobs:
             code/build/test-results-native-startup-control/readiness.json
             code/build/test-results-native-startup-control/graceful-restart.json
             code/build/test-results-native-startup-control/reader-control.json
+            code/build/test-results-reader-restart-pair/**/reader-restart-pair.json
             code/build/test-results-window-witness-control/calibration.json
             code/build/test-results-short-rail/**
             code/build/test-results-short-starred-grid/**
