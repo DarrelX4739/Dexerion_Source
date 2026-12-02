@@ -18,8 +18,8 @@ const methods = new Set([
 const labels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart',
   'bookmark-one:fresh', 'bookmark-one:restart']);
 const isBoundary = value => /^(?:chromium:(?:initialize|target-barrier|initial-pages)|node:(?:initialize|runtime-enable|playwright-run)):(?:begin|ok)$/.test(value);
-const pagePhases = new Set(['created','detached','initial-frame','committed-frame','commands-ready','commands-error','waiting','ready','resolved-error','rejected']);
-const pageKinds = new Set(['blank','shell','local-file','new-tab','bookmarks','settings','welcome','internal','preview','extension','devtools','web','other','unknown']);
+const pagePhases = new Set(['created','detached','initial-frame','committed-frame','commands-ready','commands-error','gate-initial-empty','gate-initial-committed','navigation-settled','navigation-rejected','has-opener','prerender','waiting','ready','resolved-error','rejected']);
+const pageKinds = new Set(['initial-empty','about-blank','shell','options-menu','local-file','new-tab','bookmarks','settings','welcome','internal','preview','extension','devtools','web','other','unknown']);
 const phases = new Set(['attach:begin', 'attach:ok', 'attach:failed', 'window:ok', 'window:failed', 'dom:ok', 'dom:failed', 'fixture:ok']);
 
 function protocolSample(line) {
@@ -49,20 +49,24 @@ function protocolSample(line) {
 
 function main() {
   const root = path.join(__dirname, '..');
-  const output = path.join(root, 'test-results-startup-repeat');
-  const preload = path.join(__dirname, 'playwright-electron-startup-probe.cjs').replace(/\\/g, '/');
-  const nodeOptions = [process.env.NODE_OPTIONS, '--require="' + preload + '"'].filter(Boolean).join(' ');
-  const child = spawn(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
+  const full = process.argv.includes('--full');
+  const output = path.join(root, full ? 'test-results-startup-full' : 'test-results-startup-repeat');
+  const attemptLimit = full ? 512 : 32;
+  const testArgs = full ? ['--workers=1', '--reporter=list,github,json'] : [
     'e2e/bookmark-bar.spec.js', 'e2e/search-keywords.spec.js',
     '--grep', 'nested bookmark folders|explicit address shortcuts', '--output=test-results-startup-repeat',
     '--workers=1', '--repeat-each=2', '--reporter=list,github',
-  ], {
+  ];
+  const preload = path.join(__dirname, 'playwright-electron-startup-probe.cjs').replace(/\\/g, '/');
+  const nodeOptions = [process.env.NODE_OPTIONS, '--require="' + preload + '"'].filter(Boolean).join(' ');
+  const child = spawn(process.execPath, [require.resolve('@playwright/test/cli'), 'test', ...testArgs], {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, DEBUG: 'pw:browser,pw:api,pw:protocol', DEBUG_COLORS: '0',
-      DEX_E2E_STARTUP_TRACE: '1', DEX_E2E_STARTUP_DETAIL: '1', DEX_E2E_BOOKMARK_COHORT: '1', NODE_OPTIONS: nodeOptions },
+    env: { ...process.env, DEBUG: full ? '' : 'pw:browser,pw:api,pw:protocol', DEBUG_COLORS: '0',
+      DEX_E2E_STARTUP_TRACE: '1', DEX_E2E_STARTUP_DETAIL: '1',
+      DEX_E2E_STARTUP_FULL: full ? '1' : '0', DEX_E2E_BOOKMARK_COHORT: full ? '0' : '1', NODE_OPTIONS: nodeOptions },
   });
   const started = performance.now(), attempts = [];
-  let current = null, probeLoads = 0, probeUnavailable = 0;
+  let current = null, probeLoads = 0, probeUnavailable = 0, attemptsDropped = 0;
   const time = () => Math.round(performance.now() - started);
   const end = () => { if (current) current = null; };
   for (const [reader, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
@@ -80,11 +84,15 @@ function main() {
           end();
         }
       }
+      if (line.includes('[startup-page-limit]')) {
+        if (current?.phases.at(-1)?.phase === 'attach:begin') current.probePagesLimitHit = true;
+        return;
+      }
       const page = line.match(/\[startup-page\] (\d+) ([a-z-]+) ([a-z-]+)\s*$/);
       if (line.includes('[startup-page]')) {
         if (page && current?.phases.at(-1)?.phase === 'attach:begin' && pagePhases.has(page[2]) && pageKinds.has(page[3])) {
           if (current.pages.length < 80) current.pages.push({ id:Number(page[1]), phase:page[2], kind:page[3], atMs:time() });
-          else current.pagesTruncated = true;
+          else current.pagesDroppedObserved = (current.pagesDroppedObserved || 0) + 1;
         }
         return;
       }
@@ -99,15 +107,21 @@ function main() {
       const marker = line.match(/\[startup-phase\]\s+(\{[^\r\n]*\})/);
       if (marker) {
         try {
-          const { label, attempt, phase, elapsedMs } = JSON.parse(marker[1]);
-          if (labels.has(label) && Number.isInteger(attempt) && attempt >= 1 && attempt <= 4 &&
-              phases.has(phase) && Number.isSafeInteger(elapsedMs)) {
-            if (phase === 'attach:begin' && attempts.length < 32) {
-              current = { label, attempt, atMs: time(), phases: [], protocol: [], boundaries: [], pages: [] };
-              attempts.push(current);
+          const { label, worker, launch, attempt, phase, elapsedMs } = JSON.parse(marker[1]);
+          if ((labels.has(label) || (full && /^suite:[a-z0-9][a-z0-9-]{0,66}$/.test(label))) &&
+              Number.isSafeInteger(worker) && worker >= 0 && Number.isSafeInteger(launch) && launch > 0 &&
+              Number.isInteger(attempt) && attempt >= 1 && attempt <= 4 && phases.has(phase) && Number.isSafeInteger(elapsedMs)) {
+            if (phase === 'attach:begin') {
+              end();
+              if (attempts.length < attemptLimit) {
+                current = { label, worker, launch, attempt, atMs: time(), phases: [], protocol: [], boundaries: [], pages: [] };
+                attempts.push(current);
+              } else attemptsDropped++;
             }
-            if (current?.label === label && current.attempt === attempt) current.phases.push({ phase, elapsedMs, atMs: time() });
-            if (phase.endsWith(':failed') || (phase === 'fixture:ok' && label.endsWith(':restart'))) end();
+            if (current?.label === label && current.worker === worker && current.launch === launch && current.attempt === attempt) {
+              current.phases.push({ phase, elapsedMs, atMs: time() });
+              if (phase.endsWith(':failed') || (phase === 'fixture:ok' && label.endsWith(':restart'))) end();
+            }
           }
         } catch { /* malformed diagnostic does not affect the test exit */ }
       }
@@ -118,7 +132,7 @@ function main() {
   }
   child.on('error', error => console.error('[startup-repeat] ' + error.code));
   child.on('close', (code, signal) => {
-    const fixtureLegs = labels.size * 2;
+    const fixtureLegs = full ? null : labels.size * 2;
     const initial = attempts.filter(a => a.attempt === 1);
     const failed = initial.filter(a => !a.phases.some(m => m.phase === 'dom:ok'));
     for (const attempt of attempts) {
@@ -128,19 +142,29 @@ function main() {
       attempt.initialPages = waiting.map(id => {
         const page = attempt.pages.filter(p=>p.id===id);
         const terminal = page.find(p=>['ready','resolved-error','rejected'].includes(p.phase));
-        return { id, kind:page.at(-1).kind, created:page.some(p=>p.phase==='created'),
-          detached:page.some(p=>p.phase==='detached'), commandsReady:page.some(p=>p.phase==='commands-ready'),
-          outcome:terminal?.phase ?? (attempt.pagesTruncated ? 'unknown' : 'not-observed') };
+        const phase = name => page.find(p=>p.phase===name);
+        const unavailable = attempt.probePagesLimitHit || attempt.pagesDroppedObserved;
+        return { id, kind:page.at(-1).kind, createdKind:phase('created')?.kind ?? null,
+          initialFrameKind:phase('initial-frame')?.kind ?? null,
+          committedFrameKind:page.findLast(p=>p.phase==='committed-frame')?.kind ?? null,
+          detached:Boolean(phase('detached')), commandsReady:Boolean(phase('commands-ready')),
+          openerObserved:Boolean(phase('has-opener')), prerenderObserved:Boolean(phase('prerender')),
+          navGate:phase('gate-initial-empty') ? 'initial-empty' : phase('gate-initial-committed') ? 'initial-committed' : 'not-observed',
+          navOutcome:phase('navigation-settled') ? 'settled' : phase('navigation-rejected') ? 'rejected' : unavailable ? 'unknown' : 'not-observed',
+          outcome:terminal?.phase ?? (unavailable ? 'unknown' : 'not-observed') };
       });
     }
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'startup-phases.json'), JSON.stringify({
-      schema: 3, probeLoads, probeUnavailable, fixtureLegs, firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
-      testExit: code, interrupted: Boolean(signal), attempts,
-      note: 'Combined Node and Chromium protocol streams may reuse IDs; correlate only when unambiguous.',
+      schema: 4, mode: full ? 'full' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
+      attemptsObserved: attempts.length, attemptsDropped,
+      firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
+      testExit: code, interrupted: Boolean(signal),
+      attempts: full ? attempts.filter(a => !a.phases.some(m => m.phase === 'dom:ok')) : attempts,
+      note: 'Full mode covers only the shared launch helper and retains incomplete-readiness attempts; a missing event is not evidence of a nonexistent page. Only fixed URL categories and observed opener/prerender facts are retained, not native ownership.',
     }, null, 2));
     console.log('[startup-repeat] first-attempt ready: ' + (initial.length - failed.length) + '/' + initial.length +
-      ' observed legs; ' + fixtureLegs + ' expected if every fixture reaches fresh and restart.');
+      (full ? ' observed shared-harness launches.' : ' observed legs; ' + fixtureLegs + ' expected if every fixture reaches fresh and restart.'));
     process.exitCode = code ?? 1;
   });
 }

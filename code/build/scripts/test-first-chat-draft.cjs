@@ -41,7 +41,7 @@ async function setup(t) {
       return structuredClone(chat);
     }
     if (key === 'dex:ai-chat-open') return structuredClone(chats.get(args));
-    if (key === 'dex:ai-send') return { ok: true, text: 'Fixture reply.' };
+    if (key === 'dex:ai-send') return control.send ? control.send(args) : { ok: true, text: 'Fixture reply.' };
     return null;
   } };
   w.eval(fs.readFileSync(process.env.DEX_SIDEBAR_SOURCE || path.join(dir, 'ai-sidebar.js'), 'utf8'));
@@ -143,4 +143,70 @@ test('switching accounts while create is in flight never forwards the old draft'
   gate.resolve(); await tick();
   assert.equal(h.forKey('dex:ai-chat-append').length, 0);
   assert.equal(h.forKey('dex:ai-send').length, 0);
+});
+
+const reportFixture = { kind: 'report', title: 'Fixture report', blocks: [{ type: 'paragraph', text: 'Fixture body.' }] };
+async function finishToolReply(h, { name = 'make_report', outcome = true, artifact = reportFixture,
+  otherRequest = false, early = false, cancelled = false } = {}) {
+  let request;
+  const event = payload => h.events.get('dex:ai-skill')(payload);
+  h.control.send = ({ reqId }) => {
+    request = reqId;
+    const payload = { reqId, skill: name, label: name === 'make_report' ? 'Make a report' : 'Make a website' };
+    const run = { ...payload, type: 'skill-run' };
+    event(run);
+    event(run); // A repeat creation in the same request is one visible row.
+    event({ ...payload, type: 'skill-result', reqId: reqId + '-stale', ok: false });
+    if (early) event({ ...payload, type: 'skill-result', ok: outcome, summary: 'Early result detail.' });
+    return { ok: true, cancelled, reqId: otherRequest ? reqId + '-different' : reqId, text: 'Fixture reply.',
+      skills: outcome === null ? [] : [{ skill: name, ok: outcome, decision: 'auto' }], artifact };
+  };
+  h.el('ai-input').value = 'Build a fixture deliverable';
+  h.enter();
+  await until(() => h.forKey('dex:ai-send').length === 1 && !h.el('ai-send').disabled);
+  return { request, event, saved: h.chats.get('chat-1').messages.find(m => m.role === 'model') };
+}
+
+test('a completed Report survives a late skill result as one saved and visible terminal row', async t => {
+  const h = await setup(t);
+  const { request, event, saved } = await finishToolReply(h);
+  assert.deepEqual(saved.artifact, reportFixture);
+  assert.doesNotMatch(saved.text, /<tool_?calls?|<function=|<parameter=/i);
+  assert.equal(saved.steps.length, 1);
+  assert.equal(saved.steps[0].name, 'make_report');
+  assert.equal(saved.steps[0].status, 'ok');
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step.is-ok').length, 1);
+  event({ reqId: request, skill: 'make_report', type: 'skill-result', ok: true, summary: 'Late result detail.' });
+  assert.equal(h.forKey('dex:ai-chat-append').filter(c => c.args.message.role === 'model').length, 1);
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step.is-ok').length, 1);
+});
+
+test('Report arming without a usable artifact is not persisted as success', async t => {
+  const h = await setup(t);
+  const { saved } = await finishToolReply(h, { artifact: null });
+  assert.equal(saved.steps.length, 1);
+  assert.equal(saved.steps[0].status, 'bad');
+  assert.equal(Object.hasOwn(saved, 'artifact'), false);
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step.is-bad').length, 1);
+});
+
+for (const [label, options, expected] of [
+  ['early Report event preserves the settled row', { early: true }, 'ok'],
+  ['mismatched request never promotes the Report row', { otherRequest: true }, 'live'],
+  ['missing terminal Report outcome never promotes its row', { outcome: null }, 'live'],
+  ['non-Report outcomes never promote a website without an artifact', { name: 'make_site', artifact: null }, 'live'],
+]) {
+  test(label, async t => {
+    const h = await setup(t);
+    const { saved } = await finishToolReply(h, options);
+    assert.equal(saved.steps.length, 1);
+    assert.equal(saved.steps[0].status, expected);
+    if (options.early) assert.equal(saved.steps[0].detail, 'Early result detail.');
+  });
+}
+
+test('a cancelled Report does not append a terminal message', async t => {
+  const h = await setup(t);
+  const { saved } = await finishToolReply(h, { cancelled: true });
+  assert.equal(saved, undefined);
 });
