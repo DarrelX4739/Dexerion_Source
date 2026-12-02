@@ -1,6 +1,6 @@
 'use strict';
 
-// Windows UI Automation for the exact prepared, disposable Reader fixture.
+// Windows UI Automation for exact prepared, disposable restart fixtures.
 // No debugger, synthetic clicks, shell injection, public site or user data.
 const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -9,6 +9,7 @@ const { performance } = require('node:perf_hooks');
 const { setTimeout: sleep } = require('node:timers/promises');
 
 const markers = ['Reading field notes normal restore', 'Reading field notes separate restore'];
+const searchMarker = 'Address keyword session restored';
 const UIA = String.raw`
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -29,6 +30,8 @@ function HasMarker($doc,$bounds,[string]$name) {
   }
   return $false
 }
+$search=$env:DEX_FIXTURE_SEARCH -eq '1'
+$primaryName=if ($search) {'Address keyword session restored'} else {'Reading field notes normal restore'}
 $visible=0; $normal=0; $other=0; $both=0
 foreach ($w in $roots) {
   $c=$w.Current
@@ -38,8 +41,8 @@ foreach ($w in $roots) {
   $a=$false; $b=$false
   foreach ($doc in $w.FindAll($scope,$docs)) {
     if ($doc.Current.IsOffscreen) { continue }
-    if (HasMarker $doc $c.BoundingRectangle 'Reading field notes normal restore') { $a=$true }
-    if (HasMarker $doc $c.BoundingRectangle 'Reading field notes separate restore') { $b=$true }
+    if (HasMarker $doc $c.BoundingRectangle $primaryName) { $a=$true }
+    if (!$search -and (HasMarker $doc $c.BoundingRectangle 'Reading field notes separate restore')) { $b=$true }
   }
   if ($a) { $normal++ }
   if ($b) { $other++ }
@@ -48,11 +51,11 @@ foreach ($w in $roots) {
 @{visible=$visible;normal=$normal;other=$other;both=$both} | ConvertTo-Json -Compress
 `;
 
-function observeWindows({pid, executable, started, timeout}) {
+function observeWindows({pid, executable, started, timeout, search}) {
   const shell=path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   return new Promise(resolve=>execFile(shell,['-NoLogo','-NoProfile','-NonInteractive','-Command',UIA],{
     timeout,windowsHide:true,maxBuffer:4096,
-    env:{...process.env,DEX_FIXTURE_PID:String(pid),DEX_FIXTURE_EXE:executable,DEX_FIXTURE_STARTED:String(started)},
+    env:{...process.env,DEX_FIXTURE_PID:String(pid),DEX_FIXTURE_EXE:executable,DEX_FIXTURE_STARTED:String(started),DEX_FIXTURE_SEARCH:search?'1':'0'},
   },(error,stdout)=>{
     if(error) return resolve(null);
     try {
@@ -80,11 +83,37 @@ function prepareReaderReceipt(profile, accountId, base, appearances) {
   return {fixture,unchanged:()=>read().every((file,i)=>file.equals(files[i]))};
 }
 
+// Only the exact already-selected loopback response is eligible. Never
+// substitute a new URL or write the frozen browser-owned input files.
+function prepareSearchReceipt(profile, selectedURL, ruleTargets) {
+  const files=['tabs.json',path.join('Accounts','default','search-keywords.json')];
+  const read=()=>files.map(file=>fs.readFileSync(path.join(profile,file)));
+  const snapshot=read();
+  const {windows}=JSON.parse(snapshot[0]);
+  const rules=JSON.parse(snapshot[1]);
+  const count=Array.isArray(windows)?windows.length:null;
+  const selected=row=>row.tabs?.[row.activeIndex]?.url===selectedURL;
+  const expectedMarkers=Array.isArray(windows)?windows.filter(selected).length:0;
+  const normalSelected=Array.isArray(windows)&&windows.filter(row=>row.accountId==='default'&&selected(row)).length===1;
+  const selectedURLIsLocal=/^http:\/\/127\.0\.0\.1:\d+\/fallback\?/.test(selectedURL);
+  const matchingRules=Array.isArray(rules)&&rules.length===2&&
+    Object.entries(ruleTargets).every(([keyword,target])=>rules.some(rule=>rule.keyword===keyword&&rule.target===target));
+  const fixture={rowCount:count,expectedMarkers,normalSelected,selectedURLIsLocal,matchingRules};
+  // If a secondary row is saved, require the same marker there as well
+  // rather than accepting one anonymous checked window as the default.
+  const matched=normalSelected&&selectedURLIsLocal&&matchingRules&&(count===1||count===2)&&expectedMarkers===count;
+  return {fixture,matched,unchanged:()=>read().every((file,i)=>file.equals(snapshot[i]))};
+}
+
+function searchWitnessReady(w, count) {
+  return (count===1||count===2) && w?.visible===count && w.normal===count && w.other===0 && w.both===0;
+}
+
 function witnessReady(w) {
   return w?.visible===2 && w.normal===1 && w.other===1 && w.both===0;
 }
 
-async function nativeReaderRestart({executable, build, profile, deadlineMs=55000, observe=observeWindows}) {
+async function nativeRestart({executable, build, profile, deadlineMs=55000, observe=observeWindows}, ready, search) {
   if(!path.isAbsolute(executable)||!path.isAbsolute(profile)||!path.isAbsolute(build)) throw Error('Expected owned fixture paths');
   const started=Date.now(), start=performance.now();
   const {NODE_OPTIONS:_preload,ELECTRON_RUN_AS_NODE:_node,...env}=process.env;
@@ -104,11 +133,11 @@ async function nativeReaderRestart({executable, build, profile, deadlineMs=55000
       await sleep(250);
       const pending=Math.floor(deadlineMs-(performance.now()-start));
       if(stopped||pending<=0) break;
-      const w=await observe({pid:child.pid,executable,started,timeout:Math.min(pending,6500)});
+      const w=await observe({pid:child.pid,executable,started,timeout:Math.min(pending,6500),search});
       if(!w){row.unavailable++;continue;}
       row.observations++;
       if(!row.windows||score(w)>score(row.windows))row.windows=w;
-      if(witnessReady(w)){
+      if(ready(w)){
         row.outcome='ready';row.proofMs=Math.round(performance.now()-start);row.windows=w;break;
       }
     }
@@ -123,4 +152,7 @@ async function nativeReaderRestart({executable, build, profile, deadlineMs=55000
   return row;
 }
 
-module.exports={markers,prepareReaderReceipt,nativeReaderRestart,witnessReady};
+const nativeReaderRestart=options=>nativeRestart(options,witnessReady,false);
+const nativeSearchRestart=(options,count)=>nativeRestart(options,w=>searchWitnessReady(w,count),true);
+module.exports={markers,prepareReaderReceipt,nativeReaderRestart,witnessReady,
+  searchMarker,prepareSearchReceipt,nativeSearchRestart,searchWitnessReady};

@@ -6,7 +6,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
 
-test('explicit address shortcuts stay local until submitted and are scoped to the normal profile', async () => {
+test('explicit address shortcuts stay local until submitted and are scoped to the normal profile', async ({},info) => {
+  const paired=process.platform==='win32' && process.env.DEX_E2E_SEARCH_RESTART_PAIR==='1';
+  if (paired) test.setTimeout(175000);
+  const receipt=paired ? {schema:1,fixture:null,native:null,unchangedAfterNative:false,debugger:'not-started',shortcut:false}:null;
+  let restoredPage=null;
   const requests = [];
   const server = http.createServer((req, res) => {
     const address = new URL(req.url, 'http://127.0.0.1');
@@ -14,7 +18,10 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
       requests.push({ path: address.pathname, query: Object.fromEntries(address.searchParams), referer: req.headers.referer || null });
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end('<!doctype html><title>Address keyword fixture</title><main>Local synthetic fixture</main>');
+    if (paired) res.setHeader('Cache-Control','no-store');
+    const marker=restoredPage && address.pathname+address.search===restoredPage.route
+      ? '<h1>'+restoredPage.marker+'</h1>' : 'Local synthetic fixture';
+    res.end('<!doctype html><title>Address keyword fixture</title><main>'+marker+'</main>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -224,23 +231,65 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
         (sourceProcess.exitCode !== null || sourceProcess.signalCode !== null) + ' windows=' + windowCount);
     }
     run = null;
-    run = await launchDexerion({ profile, attempts: 2, startupProbe: 'search:restart' });
+    const selectedFixture=fallback('!manual');
+    let requestCheckpoint=0;
+    const requestedSinceCheckpoint=()=>requests.slice(requestCheckpoint).some(entry=>
+      entry.path==='/fallback' && entry.query.q==='!manual');
+    if (paired) {
+      const {searchMarker,prepareSearchReceipt,nativeSearchRestart}=require('./native-reader-restart.cjs');
+      await expect.poll(()=>[sourceProcess.exitCode,sourceProcess.signalCode],{timeout:8000}).toEqual([0,null]);
+      const prepared=prepareSearchReceipt(profile,selectedFixture,{find:lookup,manual:origin+'/manual'});
+      receipt.fixture=prepared.fixture;
+      expect(prepared.matched,'The actual selected fixture and saved rules must be eligible for both legs').toBe(true);
+      restoredPage={route:new URL(selectedFixture).pathname+new URL(selectedFixture).search,marker:searchMarker};
+      requestCheckpoint=requests.length;
+      receipt.native=await nativeSearchRestart({executable:require('electron'),profile,build:path.resolve(__dirname,'..')},
+        receipt.fixture.expectedMarkers);
+      receipt.nativeRequested=requestedSinceCheckpoint();
+      expect(receipt.native.ownedChildStopped).toBe(true);
+      receipt.unchangedAfterNative=prepared.unchanged();
+      expect(receipt.unchangedAfterNative,'Compare the same app-written session and rules').toBe(true);
+      requestCheckpoint=requests.length;
+      receipt.debugger='attach-began';
+    }
+    try {
+      run = await launchDexerion({ profile, attempts: paired?1:2, startupProbe: 'search:restart' });
+    } finally {
+      if (paired) receipt.debuggerRequestedBeforeAttachReturn=requestedSinceCheckpoint();
+    }
+    if (paired) receipt.debugger='attached';
     await mockAutocomplete();
     win = await shellForAccount('default');
+    if (paired) {
+      await expect.poll(()=>activeUrl(win)).toBe(selectedFixture);
+      await expect.poll(()=>page(selectedFixture,'document.querySelector("h1")?.textContent')).toBe(restoredPage.marker);
+      receipt.debugger='restored-selected-screen';
+    }
     const restartSettings = 'dexerion://settings?fixture=restart#search-shortcuts';
     await open(win, restartSettings);
     await expect.poll(() => page(restartSettings, 'document.querySelectorAll("#keyword-list li").length')).toBe(2);
     await wireDefaultFallback(restartSettings);
     await submit(win, '!manual', origin + '/manual');
+    if (paired) receipt.shortcut=true;
     await open(win, restartSettings);
     await page(restartSettings, 'void document.querySelector("#keyword-list button[aria-label=\'Remove !manual\']").click()');
     await expect.poll(() => page(restartSettings, 'document.querySelector("#keyword-status").textContent')).toContain('Shortcut removed');
     await submit(win, '!manual', fallback('!manual'));
     expect(JSON.parse(fs.readFileSync(ruleFile, 'utf8')).map(x => x.keyword)).toEqual(['find']);
     run.noteStartupFixtureReady();
+    if (paired) {
+      receipt.debugger='verified-shortcuts';
+      expect(receipt.native.outcome,'Independent visible restored Search fixture').toBe('ready');
+    }
   } finally {
     try { if (run) await run.app.close().catch(() => {}); }
     finally {
+      if (paired) {
+        const file=info.outputPath('search-restart-pair.json');
+        fs.mkdirSync(path.dirname(file),{recursive:true});
+        fs.writeFileSync(file,JSON.stringify(receipt,null,2));
+        console.log('[search-restart-pair] '+JSON.stringify(receipt));
+      }
       if (profile) fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
