@@ -339,3 +339,77 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
     }
   });
 }
+
+if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
+  for (const [mode, theme, key] of [['expanded','light','Enter'], ['compact','dark','Space']]) {
+    test('keyboard Unpin preserves the selected tab and rail navigation ('+mode+')', async ({},info) => {
+      const fixture = http.createServer((req,res) => {
+        const title = { '/previous':'Previous page', '/favorite':'Favorite', '/neighbor':'Neighbor' }[req.url] || 'Fixture';
+        res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'}).end('<title>'+title+'</title>');
+      });
+      await new Promise((resolve,reject)=>{fixture.once('error',reject);fixture.listen(0,'127.0.0.1',resolve);});
+      const base = 'http://127.0.0.1:' + fixture.address().port;
+      let run;
+      try {
+        run = await launchDexerion({ attempts:1 });
+        const { win } = run;
+        const invoke = (name,...args)=>win.evaluate(([n,a])=>window.dexerion.invoke(n,...a),[name,args]);
+        const state = ()=>invoke('dex:get-state');
+        await expect.poll(async()=>Boolean((await state()).active)).toBe(true);
+        await invoke('dex:settings-save',{theme});
+        await expect.poll(()=>win.evaluate(()=>document.documentElement.dataset.theme)).toBe(theme);
+        await win.evaluate(mode=>window.DexSidebarRailSettings.apply({railMode:mode}),mode);
+        await expect(win.locator('#tabstrip')).toHaveClass(mode==='compact'?/rail-collapsed/:/rail-open/);
+        const favorite = base + '/favorite';
+        const pinId = await invoke('dex:new-tab',base + '/previous',false);
+        const row = id=>win.locator('.tab[data-tab-id="'+id+'"]');
+        await expect(row(pinId).locator('.tab-select')).toHaveAccessibleName('Previous page');
+        await invoke('dex:navigate',pinId,favorite);
+        await expect(row(pinId).locator('.tab-select')).toHaveAccessibleName('Favorite');
+        await expect.poll(async()=>(await state()).tabs.find(t=>t.id===pinId)?.canBack).toBe(true);
+        await row(pinId).getByRole('button',{name:'Pin tab',exact:true}).click();
+        await expect(row(pinId)).toHaveClass(/\bpinned\b/);
+        const neighbor = await invoke('dex:new-tab',base + '/neighbor',false);
+        await expect(row(neighbor).locator('.tab-select')).toHaveAccessibleName('Neighbor');
+        const star = win.locator('.starred-shortcut[data-bookmark-url="'+favorite+'"]');
+        await star.press('Enter');
+        const select = row(pinId).locator('.tab-select');
+        await expect(select).toBeFocused();
+        await expect(select).toHaveAttribute('aria-current','page');
+        const before = await state();
+        const unpin = row(pinId).getByRole('button',{name:'Unpin tab',exact:true});
+        await win.keyboard.press('Tab');
+        await expect(unpin).toBeFocused();
+        await expect(unpin).toBeVisible();
+        await expect.poll(()=>unpin.evaluate(el => el.matches(':focus-visible') &&
+          getComputedStyle(el).outlineStyle!=='none' && parseFloat(getComputedStyle(el).outlineWidth)>0)).toBe(true);
+        await win.keyboard.press('Shift+Tab');
+        await expect(select).toBeFocused();
+        await win.keyboard.press('Tab');
+        await expect(unpin).toBeFocused();
+        await win.screenshot({path:info.outputPath('rail-contrast-'+mode+'-keyboard-unpin.png'),scale:'css'});
+        await win.keyboard.press(key);
+        await expect(row(pinId)).not.toHaveClass(/\bpinned\b/);
+        await expect(select).toBeFocused();
+        await expect(select).toHaveAttribute('aria-current','page');
+        await expect(row(pinId).getByRole('button',{name:'Close Favorite',exact:true})).toHaveCount(1);
+        const after = await state();
+        expect(after.active).toBe(pinId);
+        expect(after.tabs.map(t=>t.id).sort()).toEqual(before.tabs.map(t=>t.id).sort());
+        expect(after.tabs.find(t=>t.id===pinId)).toMatchObject({url:favorite,canBack:true,pinned:false});
+        await expect(row(neighbor).locator('.tab-select')).toHaveAccessibleName('Neighbor');
+        await win.keyboard.press('Tab');
+        await expect(row(pinId).getByRole('button',{name:'Pin tab',exact:true})).toBeFocused();
+        await win.keyboard.press('Shift+Tab');
+        await expect(select).toBeFocused();
+      } finally {
+        try { if(run) await run.app.close(); }
+        finally {
+          if(run) fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+          fixture.closeAllConnections();
+          await new Promise(resolve=>fixture.close(resolve));
+        }
+      }
+    });
+  }
+}

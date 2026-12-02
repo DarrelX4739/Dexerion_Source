@@ -54,16 +54,23 @@ test('an enabled bookmarks bar shows the first page starred from the address bar
   }
 });
 
-for (const cohort of process.env.DEX_E2E_BOOKMARK_COHORT === '1' ? ['bookmark', 'bookmark-one'] : ['bookmark']) {
+const pairedCohorts = ['paired-attach-1', 'paired-native-1', 'paired-native-2', 'paired-attach-2'];
+const cohorts = process.env.DEX_E2E_BOOKMARK_NATIVE_PAIR === '1' ? pairedCohorts :
+  process.env.DEX_E2E_BOOKMARK_COHORT === '1' ? ['bookmark', 'bookmark-one'] : ['bookmark'];
+for (const cohort of cohorts) {
+const paired = pairedCohorts.includes(cohort);
 test('nested bookmark folders organize links without moving the bar or mixing profiles across restart' +
-  (cohort === 'bookmark-one' ? ' (one open window at restart, diagnostic comparison)' : ''), async () => {
+  (paired ? ' (paired two-window restart: '+cohort+')' :
+    cohort === 'bookmark-one' ? ' (one open window at restart, diagnostic comparison)' : ''), async ({},info) => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-bookmark-folders-'));
   const favicon = 'data:image/png;base64,fixture';
   const alphaUrl = 'https://bookmarks.example/alpha?q=a#inside';
   const pinnedUrl = 'https://bookmarks.example/pinned';
   const invokeOn = (shell, name, ...args) => shell.evaluate(([id, params]) => window.dexerion.invoke(id, ...params), [name, args]);
   let run;
-  async function openLibrary(shell) {
+  const pairedResult = paired ? { cohort, freshAttachmentAttempts:0, fixtureReady:false, cleanExit:false,
+    appWrittenFixture:false, restartAttachmentAttempts:0, restoreValidated:false, native:null } : null;
+  async function openLibrary(shell, alreadyOpen = false) {
     await expect.poll(async () => Boolean((await invokeOn(shell, 'dex:get-state')).active)).toBe(true);
     const handle = await run.app.browserWindow(shell);
     const owner = await handle.evaluate(w => w.id);
@@ -73,7 +80,7 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
       const view = window?.contentView.children.find(child => /^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(child.webContents?.getURL() || ''));
       return view?.getVisible() ? view.webContents.executeJavaScript(js) : null;
     }, [owner, source]);
-    await invokeOn(shell, 'dex:new-tab', 'dexerion://bookmarks', false);
+    if (!alreadyOpen) await invokeOn(shell, 'dex:new-tab', 'dexerion://bookmarks', false);
     await expect.poll(() => ui('Boolean(document.querySelector("#bookmark-folder-new")?.onclick)')).toBe(true);
     return ui;
   }
@@ -97,7 +104,8 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
   const deny = (ui, channel, ...args) => ui(
     `window.dexerion.invoke(${JSON.stringify(channel)}, ...${JSON.stringify(args)}).then(() => 'unexpected success', err => err.message)`);
   try {
-    run = await launchDexerion({ attempts: 1, profile, startupProbe: cohort + ':fresh' });
+    if (paired) pairedResult.freshAttachmentAttempts=1;
+    run = await launchDexerion({ attempts: 1, profile, startupProbe: (paired?'bookmark':cohort) + ':fresh' });
     const shell = run.win;
     const ui = await openLibrary(shell);
     const state = () => invokeOn(shell, 'dex:get-state');
@@ -184,17 +192,36 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     const windowCount = run.app.windows().filter(page => !page.isClosed() && page.url().includes('/shell.html')).length;
     if (process.env.DEX_E2E_BOOKMARK_COHORT === '1') expect(windowCount).toBe(cohort === 'bookmark-one' ? 1 : 2);
     run.noteStartupFixtureReady();
+    if (paired) {
+      expect(windowCount).toBe(2);
+      pairedResult.fixtureReady=true;
+    }
 
     const previous = run.app.process();
     await run.app.close();
     if (process.env.DEX_E2E_STARTUP_DETAIL === '1') {
-      console.error('[startup-restart] ' + cohort + ' exit=' +
+      console.error('[startup-restart] ' + (paired?'bookmark':cohort) + ' exit=' +
         (previous.exitCode !== null || previous.signalCode !== null) + ' windows=' + windowCount);
     }
     run = null;
+    if (paired) {
+      await expect.poll(()=>[previous.exitCode,previous.signalCode],{timeout:8000}).toEqual([0,null]);
+      pairedResult.cleanExit=true;
+      const { readPersistedFixture,nativeBookmarkRestart } = require('./native-bookmark-restart.cjs');
+      pairedResult.appWrittenFixture=readPersistedFixture(profile,second.id,{alpha:alphaUrl,pinned:pinnedUrl});
+      expect(pairedResult.appWrittenFixture).toBe(true);
+      if (cohort.startsWith('paired-native')) {
+        pairedResult.native=await nativeBookmarkRestart({executable:require('electron'),profile,
+          build:path.resolve(__dirname,'..'),deadlineMs:Number(process.env.E2E_LAUNCH_TIMEOUT_MS)||55000});
+        pairedResult.restoreValidated=pairedResult.native.outcome==='ready' && pairedResult.native.ownedChildStopped;
+        expect(pairedResult.restoreValidated,'Native window ownership and bookmark content must be independently observed').toBe(true);
+        return;
+      }
+    }
     // A multi-window restart occasionally misses Playwright's CDP handshake
     // on hosted Windows. Retry only the launch, with the same persisted data.
-    run = await launchDexerion({ attempts: 2, profile, startupProbe: cohort + ':restart' });
+    run = await launchDexerion({ attempts: 2, profile, startupProbe: (paired?'bookmark':cohort) + ':restart',
+      ...(paired ? { onLaunchAttempt: attempt=>{pairedResult.restartAttachmentAttempts=attempt;} } : {}) });
     let restoredShell;
     await expect.poll(async () => {
       for (const page of run.app.windows()) {
@@ -206,12 +233,44 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
       return false;
     }).toBe(true);
     expect((await invokeOn(restoredShell, 'dex:get-state')).bookmarks).toEqual(after);
-    const restoredUi = await openLibrary(restoredShell);
+    const restoredUi = await openLibrary(restoredShell,paired);
     await expect.poll(() => restoredUi(`document.querySelector(${JSON.stringify(nested)})?.textContent`)).toContain('Alpha');
+    if (paired) {
+      const restored=new Map();
+      await expect.poll(async()=>{
+        restored.clear();
+        for (const page of run.app.windows()) {
+          if (!page.url().includes('/shell.html')) continue;
+          const state=await invokeOn(page,'dex:get-state').catch(()=>null);
+          if (!state?.account?.id || !state.tabs?.some(t=>t.id===state.active &&
+              /^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(t.url))) continue;
+          const handle=await run.app.browserWindow(page);
+          try { if(await handle.evaluate(w=>w.isVisible()&&!w.isMinimized())) restored.set(state.account.id,page); }
+          finally { await handle.dispose(); }
+        }
+        return [...restored.keys()].sort();
+      }).toEqual(['default',second.id].sort());
+      await expect(restoredShell.locator('#bookmarkbar').getByText('Pinned link')).toBeVisible();
+      const isolatedShell=restored.get(second.id);
+      const isolatedState=(await invokeOn(isolatedShell,'dex:get-state')).bookmarks;
+      expect(isolatedState.roots).toEqual({bar:[],other:[]});
+      expect(isolatedState.tabFolders||[]).toEqual([]);
+      const isolatedPage=await openLibrary(isolatedShell,true);
+      await expect.poll(()=>isolatedPage('document.getElementById("bar").textContent')).toContain('Nothing pinned yet');
+      pairedResult.restoreValidated=true;
+    }
     run.noteStartupFixtureReady();
   } finally {
     try { if (run) await run.app.close(); }
-    finally { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 }); }
+    finally {
+      if (paired) {
+        const output=info.outputPath('bookmark-pair-evidence.json');
+        fs.mkdirSync(path.dirname(output),{recursive:true});
+        fs.writeFileSync(output,JSON.stringify(pairedResult,null,2));
+        console.log('[bookmark-restart-pair] '+JSON.stringify(pairedResult));
+      }
+      fs.rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:250});
+    }
   }
 });
 }
