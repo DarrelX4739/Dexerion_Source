@@ -7,14 +7,23 @@ const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
 
-test('file type routing uses only a native-picked folder, avoids collisions, and stays optional per account', async () => {
+const longCases = [
+  ['/long-ascii', 'ascii'],
+  ['/long-unicode-1', 'unicode'],
+  ['/long-unicode-2', 'unicode-duplicate'],
+];
+const terminal = ['completed', 'interrupted', 'cancelled'];
+
+async function exerciseRouting(destination, testInfo) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-download-route-'));
   const profile = path.join(root, 'profile');
   const normal = path.join(root, 'Default downloads');
-  const routed = path.join(root, 'Chosen destination');
+  const routed = destination === 'nested'
+    ? path.join(root, 'a'.repeat(48), 'b'.repeat(48), 'd')
+    : path.join(root, destination === 'short' ? 'd' : 'Chosen destination');
   const moved = path.join(root, 'Moved folder');
   const elsewhere = path.join(root, 'Not approved');
-  for (const folder of [profile, normal, routed, elsewhere]) fs.mkdirSync(folder);
+  for (const folder of [profile, normal, routed, elsewhere]) fs.mkdirSync(folder, { recursive: true });
   const approved = fs.realpathSync.native(routed);
   // Exercise the persisted download rule, not multi-window session replay.
   // Restore has its own real multi-launch suites; relaunch only the default shell here.
@@ -24,6 +33,7 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
   fs.writeFileSync(path.join(routed, 'submitted.PDF'), 'already present');
   const held = new Set();
   const requested = new Set();
+  const finished = new Map();
   const heldStart = 'fixture data\n'.repeat(2048);
   const heldEnd = 'file complete';
   const longAscii = 'a'.repeat(185) + '.PDF';
@@ -50,6 +60,12 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
       'X-Content-Type-Options': 'nosniff',
       'Content-Length': Buffer.byteLength(body),
     });
+    if (longCases.some(([relative]) => relative === req.url)) {
+      res.once('finish', () => {
+        const previous = finished.get(req.url) || { responses: 0, bodyBytes: 0 };
+        finished.set(req.url, { responses: previous.responses + 1, bodyBytes: Buffer.byteLength(body) });
+      });
+    }
     if (streaming) {
       held.add(res);
       res.on('close', () => held.delete(res));
@@ -97,6 +113,98 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
     }).toEqual(relatives.map(() => state));
     return rows;
   }
+  async function checkLongDownloads(win) {
+    await run.app.evaluate(({ session }, [base, cases]) => {
+      const labels = new Map(cases.map(([relative, label]) => [base + relative, label]));
+      const events = Object.create(null);
+      globalThis.routingFixtureEvents = events;
+      session.defaultSession.on('will-download', (_event, item) => {
+        const label = labels.get(item.getURL());
+        if (!label) return;
+        const entry = { items: (events[label]?.items ?? 0) + 1, done: null };
+        events[label] = entry;
+        item.once('done', (_event, state) => {
+          const savePath = item.getSavePath();
+          entry.done = {
+            state: ['completed', 'interrupted', 'cancelled'].includes(state) ? state : 'unknown',
+            receivedBytes: item.getReceivedBytes(),
+            totalBytes: item.getTotalBytes(),
+            savePathUnits: savePath ? savePath.length : null,
+          };
+        });
+      });
+    }, [base, longCases]);
+
+    let originalUnicodeName = null;
+    let originalUnicodePath = null;
+    const report = [];
+    try {
+      for (const [relative, label] of longCases) await test.step('routed PDF: ' + label, async () => {
+        let row;
+        let native;
+        // Stop waiting once the real item reports any terminal state. A
+        // reported interruption is still a failure, not an attach timeout.
+        await download(win, relative);
+        await expect.soft.poll(async () => {
+          row = (await invoke(win, 'dex:downloads')).find(d => d.url === base + relative);
+          native = await run.app.evaluate((_electron, key) => globalThis.routingFixtureEvents[key] || null, label);
+          return Boolean(terminal.includes(row?.state) && native?.done);
+        }, 'native and application terminal observation for ' + label).toBe(true);
+
+        const name = row?.path ? path.basename(row.path) : null;
+        const withinApprovedFolder = Boolean(row?.path && path.dirname(row.path) === approved);
+        const expected = Buffer.from('file ' + relative);
+        let fileResult = 'not-checked';
+        let fileBytes = null;
+        if (row?.state === 'completed' && withinApprovedFolder) {
+          try {
+            const body = fs.readFileSync(row.path);
+            fileBytes = body.length;
+            fileResult = body.equals(expected) ? 'exact' : 'mismatch';
+          } catch (error) {
+            fileResult = ['ENOENT', 'ENAMETOOLONG', 'EACCES', 'EPERM'].includes(error.code) ? error.code : 'read-failed';
+          }
+        }
+        const served = finished.get(relative);
+        report.push({
+          label, expectedBytes: expected.length, serverFinished: served?.responses ?? 0,
+          serverBodyBytes: served?.bodyBytes ?? null,
+          appState: [...terminal, 'progressing'].includes(row?.state) ? row.state : 'unobserved',
+          native: native ?? null, approvedFolderUnits: approved.length, withinApprovedFolder,
+          basenameBytes: name ? Buffer.byteLength(name) : null, basenameUnits: name?.length ?? null,
+          finalPathUnits: row?.path?.length ?? null, fileBytes, fileResult,
+        });
+        expect.soft(row?.state, label + ' application state').toBe('completed');
+        expect.soft(native?.done?.state, label + ' Electron state').toBe('completed');
+        expect.soft(native?.done?.receivedBytes, label + ' Electron received bytes').toBe(expected.length);
+        expect.soft(served?.bodyBytes, label + ' finished server body bytes').toBe(expected.length);
+        expect.soft(withinApprovedFolder, label + ' approved folder').toBe(true);
+        expect.soft(fileResult, label + ' on-disk bytes').toBe('exact');
+        expect.soft(name ? Buffer.byteLength(name) : Infinity, label + ' basename byte limit').toBeLessThanOrEqual(255);
+        if (label === 'ascii') expect.soft(/^a{100,}\.PDF$/i.test(name ?? ''), label + ' stem and extension').toBe(true);
+        if (label === 'unicode') {
+          originalUnicodeName = name;
+          if (row?.state === 'completed' && withinApprovedFolder) originalUnicodePath = row.path;
+          expect.soft(/^漢{60,}\.pdf$/.test(name ?? ''), label + ' stem and extension').toBe(true);
+        }
+        if (label === 'unicode-duplicate') {
+          expect.soft(Boolean(originalUnicodeName && name === originalUnicodeName.slice(0, -4) + ' (1).pdf'),
+            label + ' deterministic non-overwriting suffix').toBe(true);
+          let originalIntact = false;
+          if (originalUnicodePath) {
+            try { originalIntact = fs.readFileSync(originalUnicodePath).equals(Buffer.from('file /long-unicode-1')); }
+            catch { /* Missing or unreadable original must fail without logging a path. */ }
+          }
+          expect.soft(originalIntact, label + ' original bytes unchanged').toBe(true);
+        }
+      });
+    } finally {
+      const evidence = JSON.stringify({ schema: 1, platform: process.platform, destination, cases: report });
+      console.log('[download-routing-proof] ' + evidence);
+      await testInfo.attach('routed-download-proof', { body: evidence, contentType: 'application/json' });
+    }
+  }
+
   try {
     run = await launchDexerion({ attempts: 2, profile });
     const win = await accountWindow('default');
@@ -145,19 +253,8 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
     expect(fs.readFileSync(path.join(routed, 'submitted.PDF'), 'utf8')).toBe('already present');
     expect(fs.readFileSync(pending[1].path, 'utf8')).toBe(heldStart+heldEnd);
 
-    const longPaths = ['/long-ascii', '/long-unicode-1', '/long-unicode-2'];
-    for (const relative of longPaths) {
-      await download(win, relative);
-      await records(win, [relative], 'completed');
-    }
-    const longFiles = await records(win, longPaths, 'completed');
-    const [ascii, unicode, duplicate] = longFiles.map(item => path.basename(item.path));
-    expect(ascii).toMatch(/^a{100,}\.PDF$/i);
-    expect(unicode).toMatch(/^漢{60,}\.pdf$/);
-    expect(duplicate).toBe(unicode.slice(0, -4) + ' (1).pdf');
-    expect(longFiles.map(item => path.dirname(item.path))).toEqual(longPaths.map(() => approved));
-    expect(longFiles.map(item => fs.readFileSync(item.path, 'utf8'))).toEqual(longPaths.map(relative => 'file ' + relative));
-    expect(longFiles.every(item => Buffer.byteLength(path.basename(item.path)) <= 255)).toBe(true);
+    await checkLongDownloads(win);
+    if (destination !== 'baseline') return;
 
     await download(win, '/notes');
     const [notes] = await records(win, ['/notes'], 'completed');
@@ -206,4 +303,11 @@ test('file type routing uses only a native-picked folder, avoids collisions, and
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }
-});
+}
+test('file type routing uses only a native-picked folder, avoids collisions, and stays optional per account',
+  async ({}, testInfo) => exerciseRouting('baseline', testInfo));
+if (process.env.DEX_E2E_DOWNLOAD_PATH_MATRIX === '1') {
+  for (const destination of ['short', 'nested']) {
+    test('routed filename path matrix: ' + destination, async ({}, testInfo) => exerciseRouting(destination, testInfo));
+  }
+}
