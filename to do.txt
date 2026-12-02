@@ -67,3 +67,8 @@
 - [x] Wrok/Dexi | QA | Final paired block retained raw samples/phases; total attach 3/4 first, 4/4 eventual, no-debugger 4/4. No more undifferentiated paired runs.
 - [ ] Wrok | Windows release QA first | Correlate passive owned top-level window counts on the same scoped stalled mandatory launch before cleanup; preserve original gates and behavior; report inconclusive if not observed. See turn 20.
 - [ ] Wrok | Accessibility QA second | One bounded 125% device-resolution rail check; distinguish actual Windows scaling from a test override and preserve Dexerion design. See turn 20.
+
+- [x] Wrok/Dexi | Turn 21 QA | Windows simulated 125% ordinary light/dark rail paint and keyboard/pointer Unpin passed; actual OS scaling not tested.
+- [x] Wrok/Dexi | Turn 21 QA | Windows focused bookmark observer shipped and scope verified, but neither in-scope launch stalled. Both focused timeouts were search restarts and recovered; no native window sample.
+- [ ] Wrok | Release QA first | Calibrate the passive Windows observer on one known two-window fixture, then (only if valid) move its bounded scope to existing mandatory focused search restart for one turn. No new repeats, product change or weakened gates. See turn 21 acceptance.
+- [ ] Wrok | Accessibility QA second | Verify ordinary Tab/Shift+Tab across an overflowed short sidebar, with actual focus visibility/order and no unrelated behavior change. Follow Dexerion design and record matched evidence. See turn 21 acceptance.
