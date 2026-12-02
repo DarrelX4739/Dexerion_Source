@@ -76,3 +76,7 @@
 - [x] Wrok/Dexi | Turn 22 QA | Native ordinary-tab short rail passed 4/4 across Windows/Linux; select/wake only on activation, 24 captures reviewed.
 - [ ] Wrok | Release QA first | One final Windows standalone observer calibration with bounded fixed failure categories and per-sample timing. Repeated search stall recovered, no sample; do not add mandatory repeats or weaken gates. Park if still inconclusive.
 - [ ] Wrok | Accessibility QA second | Verify natural sequential keyboard overflow across nested pin/Starred grid and outer short rail, preserving the existing UI and behavior. See turn 22 acceptance.
+
+- [x] Wrok/Dexi | Turn 23 QA | Final Windows control measured two explicit deadlines without native counts. Park observer; no new repeats.
+- [ ] Wrok | QA first | Fix dormant off-fold fixture setup without changing product sleep policy; verify nested Starred focus natively in both themes/platforms. See turn 23.
+- [ ] Wrok | Release QA second | One bounded no-debugger Windows Reader user-path control to distinguish required test attach from Reader behavior; preserve red gate and existing tests. See turn 23.
