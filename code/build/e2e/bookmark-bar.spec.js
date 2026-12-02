@@ -67,7 +67,7 @@ const paired = pairedCohorts.includes(cohort);
 const nativeOne = cohort === 'native-bookmark-one';
 test('nested bookmark folders organize links without moving the bar or mixing profiles across restart' +
   (paired ? ' (paired two-window restart: '+cohort+')' :
-    nativeOne ? ' (one-window native witness)' :
+    nativeOne ? ' (settled one-window native witness)' :
     cohort === 'bookmark-one' ? ' (one open window at restart, diagnostic comparison)' : ''), async ({},info) => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-bookmark-folders-'));
   const favicon = 'data:image/png;base64,fixture';
@@ -202,6 +202,16 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
     expect(isolated.tabFolders || []).toEqual([]);
     expect(await deny(otherUi, 'dex:bookmark-folder-edit', { action: 'update', id: travel.id, name: 'Outside profile', parentId: null })).toContain('editable');
     expect((await state()).bookmarks).toEqual(after);
+    const urls={alpha:alphaUrl,pinned:pinnedUrl};
+    if (nativeOne) {
+      const { inspectPersistedFixture } = require('./native-bookmark-restart.cjs');
+      try {
+        await expect.poll(() => {
+          pairedResult.diskBeforeSecondClosed=inspectPersistedFixture(profile,second.id,urls);
+          return pairedResult.diskBeforeSecondClosed.ok;
+        }, {timeout:8000,intervals:[250,500],message:'Two Library rows written before deliberate second-window Close'}).toBe(true);
+      } finally { savePairedPhase('two-row-preflight-sampled'); }
+    }
     if (cohort === 'bookmark-one' || nativeOne) {
       await otherShell.close();
       expect(shell.isClosed()).toBe(false);
@@ -219,6 +229,20 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
       savePairedPhase('fixture-ready');
     }
 
+    if (nativeOne) {
+      const { inspectPersistedFixture } = require('./native-bookmark-restart.cjs');
+      const evidence = () => inspectPersistedFixture(profile,second.id,urls,{singleWindow:true});
+      pairedResult.diskBeforeSettle=evidence();
+      savePairedPhase('settle-preflight-begin');
+      try {
+        await expect.poll(() => {
+          pairedResult.diskBeforeQuit=evidence();
+          return pairedResult.diskBeforeQuit.ok;
+        }, {timeout:12000,intervals:[250,500],message:'Exactly one settled, app-written Bookmark Library session'}).toBe(true);
+      } finally { savePairedPhase('settle-preflight-sampled'); }
+      expect(shell.isClosed()).toBe(false);
+    }
+
     const previous = run.app.process();
     await run.app.close();
     if (process.env.DEX_E2E_STARTUP_DETAIL === '1') {
@@ -230,9 +254,10 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
       await expect.poll(()=>[previous.exitCode,previous.signalCode],{timeout:8000}).toEqual([0,null]);
       pairedResult.cleanExit=true;
       savePairedPhase('clean-exit');
-      const { readPersistedFixture,nativeBookmarkRestart } = require('./native-bookmark-restart.cjs');
-      const urls={alpha:alphaUrl,pinned:pinnedUrl};
-      pairedResult.appWrittenFixture=readPersistedFixture(profile,second.id,urls,{singleWindow:nativeOne});
+      const { inspectPersistedFixture,readPersistedFixture,nativeBookmarkRestart } = require('./native-bookmark-restart.cjs');
+      if (nativeOne) pairedResult.diskAfterQuit=inspectPersistedFixture(profile,second.id,urls,{singleWindow:true});
+      pairedResult.appWrittenFixture=nativeOne ? pairedResult.diskAfterQuit.ok :
+        readPersistedFixture(profile,second.id,urls);
       savePairedPhase('persisted-profile-checked');
       expect(pairedResult.appWrittenFixture).toBe(true);
       if (nativeOne || cohort.startsWith('paired-native')) {

@@ -16,14 +16,14 @@ async function settle(promise, ms) {
   }
 }
 
-async function arm({ BrowserWindow }, { shell, id, token }) {
+async function arm({ BrowserWindow }, { shell, id, token, input }) {
   const owner=BrowserWindow.getAllWindows().find(w=>!w.isDestroyed() && w.webContents.getURL()===shell);
   const view=owner?.contentView.children.find(v=>v.getVisible() && v.webContents?.id===id);
   const wc=view?.webContents;
   if(!owner?.isVisible() || !wc || wc.isDestroyed()) return 'owner-or-view-missing';
   const url=wc.getURL();
   if(!/^dexerion:\/\/artifact\?.*overlay=1.*edit=1/.test(url)) return 'wrong-document';
-  const probe={owner,view,wc,url,trusted:false,dispatched:false,destroyed:false,crashed:false};
+  const probe={owner,view,wc,url,input,trusted:false,dispatched:false,destroyed:false,crashed:false};
   const consoleWitness=event=>{if(event.message===token) probe.trusted=true;};
   const crashed=()=>{probe.crashed=true;};
   const destroyed=()=>{probe.destroyed=true;};
@@ -43,7 +43,13 @@ async function arm({ BrowserWindow }, { shell, id, token }) {
   owner.focus();
   wc.focus();
   try {
-    probe.point=await wc.executeJavaScript(`(() => {
+    probe.point=await wc.executeJavaScript(input==='escape' ? `(() => {
+      if(document.visibilityState!=='visible' || document.getElementById('actions')?.open) return null;
+      document.addEventListener('keydown',event=>{
+        if(event.key==='Escape' && event.isTrusted && !event.isComposing) console.info(${JSON.stringify(token)});
+      },{once:true,capture:true});
+      return { keyboard:true };
+    })()` : `(() => {
       const el=document.getElementById('close');
       if(!el || el.disabled || document.visibilityState!=='visible') return null;
       const r=el.getBoundingClientRect();
@@ -72,6 +78,12 @@ function dispatch(_electron, token) {
   const children=p.owner.contentView.children;
   const index=children.indexOf(p.view);
   if(index<0) return 'view-detached-before-input';
+  if(p.input==='escape'){
+    p.wc.sendInputEvent({type:'keyDown',keyCode:'Escape'});
+    if(!p.wc.isDestroyed()) p.wc.sendInputEvent({type:'keyUp',keyCode:'Escape'});
+    p.dispatched=true;
+    return 'submitted';
+  }
   const bounds=p.view.getBounds(), zoom=p.wc.getZoomFactor();
   const point={x:Math.round(p.point.x*zoom),y:Math.round(p.point.y*zoom)};
   if(point.x<0 || point.y<0 || point.x>=bounds.width || point.y>=bounds.height)
@@ -110,9 +122,10 @@ async function observe(_electron, token) {
   }
 }
 
-async function closeCodeWorkspace(app, shell, id, milestone) {
+async function closeCodeWorkspace(app, shell, id, milestone, input='pointer') {
+  if(!['pointer','escape'].includes(input)) throw new Error('Unsupported workspace Close input');
   const token='dex-close-receipt-'+randomUUID();
-  const armed=await settle(app.evaluate(arm,{shell,id,token}),4000);
+  const armed=await settle(app.evaluate(arm,{shell,id,token,input}),4000);
   milestone('overlay-close:arm:'+ (armed.value || armed.status));
   if(armed.value!=='ready') return null;
   const dispatched=await settle(app.evaluate(dispatch,token),2500);
