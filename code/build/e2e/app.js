@@ -45,7 +45,7 @@ function keyringArgs({ checkWeakKeyring = false } = {}) {
     ? ['--password-store=gnome-libsecret'] : [];
 }
 
-async function launchOnce(options, record) {
+async function launchOnce(options, record, recordNative) {
   const buildDir = path.join(__dirname, '..');
   const packaged = process.env.DEX_E2E_PACKAGED_EXECUTABLE;
   if (packaged && !path.isAbsolute(packaged)) throw new Error('Set an absolute path to the installed Dexerion executable');
@@ -69,19 +69,26 @@ async function launchOnce(options, record) {
     // and on a busy machine the handshake alone has been seen to exceed a
     // minute (measured app-side cold start is 12-15 s; the rest is contention).
     record('attach:begin');
-    app = await electron.launch({
-      executablePath: packaged || require('electron'),
-      chromiumSandbox: options.chromiumSandbox === true,
-      cwd: buildDir,
-      // Throwaway-profile E2E only. Compositor timing inside a sandboxed
-      // iframe was flaky with a real GPU, so the default harness forces
-      // software compositing. Power benchmarks pass gpu:'adaptive' to launch
-      // the shipped Adaptive GPU policy instead; it is not a user setting.
-      args: [...(packaged ? [] : ['.']), '--user-data-dir=' + profile,
-        ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']), ...keyringArgs(options), ...(options.args || [])],
-      env,
-      timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
-    });
+    const executablePath = packaged || require('electron');
+    const stopWitness = !packaged && recordNative && process.platform === 'win32' &&
+      process.env.DEX_E2E_WINDOWS_LAUNCH_WITNESS === '1'
+      ? require('./windows-launch-witness.cjs').observeWindowsLaunch({ executable:executablePath, profile, write:recordNative })
+      : () => {};
+    try {
+      app = await electron.launch({
+        executablePath,
+        chromiumSandbox: options.chromiumSandbox === true,
+        cwd: buildDir,
+        // Throwaway-profile E2E only. Compositor timing inside a sandboxed
+        // iframe was flaky with a real GPU, so the default harness forces
+        // software compositing. Power benchmarks pass gpu:'adaptive' to launch
+        // the shipped Adaptive GPU policy instead; it is not a user setting.
+        args: [...(packaged ? [] : ['.']), '--user-data-dir=' + profile,
+          ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']), ...keyringArgs(options), ...(options.args || [])],
+        env,
+        timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
+      });
+    } finally { stopWitness(); }
     if (env.DEX_E2E_STARTUP_TRACE === '1') console.log('[e2e-startup] Playwright launch attached');
     record('attach:ok');
     phase = 'window';
@@ -114,7 +121,12 @@ async function launchDexerion(options = {}) {
     try {
       const t0 = performance.now();
       options.onLaunchAttempt?.(attempt);
-      return await launchOnce(options, phase => recordStartup(scope, attempt, phase, performance.now() - t0));
+      const recordNative = scope?.label === 'bookmark:restart' &&
+        process.env.DEX_E2E_STARTUP_FULL !== '1' && process.env.DEX_E2E_BOOKMARK_COHORT === '1'
+        ? (slot, sample) => console.error('[startup-native-window] ' + JSON.stringify({
+          ...scope, attempt, slot, elapsedMs:Math.round(performance.now()-t0), ...sample,
+        })) : null;
+      return await launchOnce(options, phase => recordStartup(scope, attempt, phase, performance.now() - t0), recordNative);
     } catch (err) {
       lastError = err;
       if (attempt < attempts) {

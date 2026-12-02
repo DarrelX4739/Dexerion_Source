@@ -87,6 +87,35 @@ test('pins stay first through drag, keyboard use and a lazy session restart', as
   }
 });
 
+// Only the separate disposable Windows smoke uses Chromium's scale override.
+const fractionalRail = process.env.DEX_E2E_RAIL_SCALE_125 === '1';
+const scaleArgs = fractionalRail ? ['--force-device-scale-factor=1.25'] : [];
+async function verifyFractionalRail({ app, win }, info) {
+  const handle = await app.browserWindow(win);
+  let display;
+  try {
+    const shell = await handle.evaluate(browserWindow=>({
+      bounds:browserWindow.getBounds(), zoom:browserWindow.webContents.getZoomFactor(),
+    }));
+    const owningDisplayScale = await app.evaluate(({ screen }, bounds)=>screen.getDisplayMatching(bounds).scaleFactor,shell.bounds);
+    display = { owningDisplayScale,shellZoom:shell.zoom };
+  } finally { await handle.dispose(); }
+  const renderer = await win.evaluate(() => ({ dpr:devicePixelRatio, cssViewport:[innerWidth,innerHeight],
+    viewportScale:visualViewport?.scale }));
+  const { PNG } = require('playwright-core/lib/utilsBundle');
+  const png = PNG.sync.read(await win.screenshot({ scale:'device', timeout:5000 }));
+  const meta = { mode:'electron-device-scale-override-not-os-scaling', ...display, ...renderer,
+    devicePng:[png.width,png.height] };
+  await info.attach('rail-125-scale', { body:JSON.stringify(meta), contentType:'application/json' });
+  console.log('[rail-125-scale] '+JSON.stringify(meta));
+  expect(renderer.dpr).toBeCloseTo(1.25,5);
+  expect(renderer.viewportScale).toBe(1);
+  expect(display.shellZoom).toBe(1);
+  expect(display.owningDisplayScale).toBeGreaterThan(0);
+  for (const [i, dim] of meta.devicePng.entries())
+    expect(Math.abs(dim - renderer.cssViewport[i]*renderer.dpr)).toBeLessThanOrEqual(2);
+}
+
 if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
   test('sidebar contrast keeps keyboard focus distinct from the selected tab', async ({}, info) => {
     const { PNG } = require('playwright-core/lib/utilsBundle');
@@ -100,7 +129,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
     let run;
     const evidence = [], rejected = [];
     try {
-      run = await launchDexerion({ attempts: 1 });
+      run = await launchDexerion({ attempts: 1, args:scaleArgs });
       const { win } = run;
       const rail = win.locator('#tabstrip');
       const invoke = (name, ...args) => win.evaluate(([n, a]) => window.dexerion.invoke(n, ...a), [name, args]);
@@ -108,6 +137,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
       const row = id => '.tab[data-tab-id="' + id + '"]';
       const setRail = mode => win.evaluate(mode => window.DexSidebarRailSettings.apply({ railMode: mode }), mode);
       await expect.poll(async () => Boolean((await state()).active)).toBe(true);
+      if (fractionalRail) await verifyFractionalRail(run,info);
       await setRail('expanded');
       const favoriteId = await invoke('dex:new-tab', favorite, false);
       const pinnedRow = win.locator(row(favoriteId));
@@ -205,7 +235,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             if (before && (!before.focusVisible || before.outline === 'none')) reasons.push('focus-visible-outline');
             if (before && (!before.stripeBox || !before.focusedBox)) reasons.push('computed-geometry');
             let png, clearStripe, clearFocus;
-            const shot = style => win.screenshot({ scale:'css', timeout:1600, ...(style ? {style} : {}) });
+            const shot = style => win.screenshot({ scale:fractionalRail ? 'device' : 'css', timeout:1600, ...(style ? {style} : {}) });
             try {
               attempt.stage = 'unmodified-screenshot';
               png = await shot();
@@ -223,8 +253,11 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             if ([clearStripe,clearFocus].some(ref=>ref.width!==image.width || ref.height!==image.height)) {
               reasons.push('reference-size-mismatch'); return false;
             }
+            const ratio = fractionalRail ? before.dpr : 1;
+            const deviceBox = box => box.map(edge=>Math.ceil(edge*ratio-.5));
+            const paintBox = box => fractionalRail ? deviceBox(box) : box;
             const [x1,y1,x2,y2] = before.stripeBox;
-            const xs = Math.ceil(x1-.5), xe = Math.ceil(x2-.5);
+            const xs = Math.ceil(x1*ratio-.5), xe = Math.ceil(x2*ratio-.5);
             const middle = Math.floor((y1+y2)/2);
             // Match the same pixel columns above/below the painted stripe,
             // rather than comparing a different edge of the row. Any full-height
@@ -232,13 +265,15 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             const controlY = Math.floor(y1) - before.rowBox[1] >= 4 ? Math.floor(y1)-4
               : before.rowBox[3]-Math.ceil(y2) >= 4 ? Math.ceil(y2) : null;
             if (xe <= xs || controlY === null) { reasons.push('stripe-control-geometry'); return false; }
-            const stripePixels = matches(image,clearStripe,[xs,middle-2,xe,middle+2],before.stripe);
-            const outerEdgePixels = matches(image,clearStripe,[xs,controlY,xe,controlY+4],before.stripe);
-            const focusPixels = matches(image,clearFocus,before.focusedBox,before.outlineColor);
+            const y = value => fractionalRail ? Math.ceil(value*ratio-.5) : value;
+            const stripePixels = matches(image,clearStripe,[xs,y(middle-2),xe,y(middle+2)],before.stripe);
+            const outerEdgePixels = matches(image,clearStripe,[xs,y(controlY),xe,y(controlY+4)],before.stripe);
+            const focusPixels = matches(image,clearFocus,paintBox(before.focusedBox),before.outlineColor);
             const prior = checks.priorPaint;
             const abandonedFocusPixels = prior?.focusedBox
-              ? matches(image,clearFocus,prior.focusedBox,prior.outlineColor) : null;
-            Object.assign(diagnostic,{ stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels });
+              ? matches(image,clearFocus,paintBox(prior.focusedBox),prior.outlineColor) : null;
+            Object.assign(diagnostic,{ stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels,
+              ...(fractionalRail ? { devicePng:[image.width,image.height] } : {}) });
             attempt.stage = 'stability-sample';
             if (JSON.stringify(before) !== JSON.stringify(await sample())) reasons.push('unstable-capture');
             if (stripePixels < 4 || stripePixels <= outerEdgePixels) reasons.push('stripe-versus-control-pixels');
@@ -248,7 +283,8 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             attempt.stage = 'evaluated';
             lastEvaluated = { png, diagnostic, attempt };
             if (reasons.length) return false;
-            recorded={label,...before,stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels};
+            recorded={label,...before,stripePixels,outerEdgePixels,focusPixels,abandonedFocusPixels,
+              ...(fractionalRail ? { devicePng:diagnostic.devicePng } : {}) };
             return true;
           }, { timeout:6500, message:'Witness separate selection stripe and focus outline for ' + label }).toBe(true);
         } catch (error) {
@@ -268,14 +304,16 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         save('.png',lastCapture.png);
         evidence.push({ label, forced:recorded.forced, theme:recorded.theme, dpr:recorded.dpr,
           stripePixels:recorded.stripePixels, outerEdgePixels:recorded.outerEdgePixels, focusPixels:recorded.focusPixels,
-          abandonedFocusPixels:recorded.abandonedFocusPixels });
+          abandonedFocusPixels:recorded.abandonedFocusPixels,
+          ...(fractionalRail ? { devicePng:recorded.devicePng,rowBox:recorded.rowBox,
+            focusedBox:recorded.focusedBox,stripeBox:recorded.stripeBox } : {}) });
         return recorded;
       }
 
-      for (const mode of ['expanded','compact']) {
+      for (const mode of (fractionalRail ? ['compact','expanded'] : ['expanded','compact'])) {
         await setRail(mode);
         await expect(rail).toHaveClass(mode === 'expanded' ? /rail-open/ : /rail-collapsed/);
-        for (const appearance of ['forced','light','dark']) {
+        for (const appearance of (fractionalRail ? ['light','dark'] : ['forced','light','dark'])) {
           const forced = appearance === 'forced';
           await win.emulateMedia({ forcedColors: forced ? 'active' : 'none' });
           const theme = appearance === 'light' ? 'light' : 'dark';
@@ -341,7 +379,9 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
 }
 
 if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
-  for (const [mode, theme, key] of [['expanded','light','Enter'], ['compact','dark','Space']]) {
+  const modes = [['expanded','light','Enter'], ['compact','dark','Space']];
+  if (fractionalRail) modes.reverse();
+  for (const [mode, theme, key] of modes) {
     test('keyboard Unpin preserves the selected tab and rail navigation ('+mode+')', async ({},info) => {
       const fixture = http.createServer((req,res) => {
         const title = { '/previous':'Previous page', '/favorite':'Favorite', '/neighbor':'Neighbor' }[req.url] || 'Fixture';
@@ -351,7 +391,8 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
       const base = 'http://127.0.0.1:' + fixture.address().port;
       let run;
       try {
-        run = await launchDexerion({ attempts:1 });
+        run = await launchDexerion({ attempts:1, args:scaleArgs });
+        if (fractionalRail) await verifyFractionalRail(run,info);
         const { win } = run;
         const invoke = (name,...args)=>win.evaluate(([n,a])=>window.dexerion.invoke(n,...a),[name,args]);
         const state = ()=>invoke('dex:get-state');
@@ -390,7 +431,8 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         await expect(select).toHaveAttribute('aria-current','page');
         const before = await state();
         const screenshot = suffix=>win.screenshot({
-          path:info.outputPath('rail-contrast-'+mode+'-keyboard-unpin'+suffix+'.png'),scale:'css',timeout:5000,
+          path:info.outputPath('rail-contrast-'+mode+'-keyboard-unpin'+suffix+'.png'),
+          scale:fractionalRail ? 'device' : 'css',timeout:5000,
         });
         if (mode==='compact') await screenshot('-selected');
         const unpin = row(pinId).getByRole('button',{name:'Unpin tab',exact:true});
@@ -429,6 +471,34 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         await expect(mode==='compact' ? neighborSelect : pinAgain).toBeFocused();
         await win.keyboard.press('Shift+Tab');
         await expect(select).toBeFocused();
+        if (fractionalRail) {
+          // Re-pin using the same product UI before testing a real pointer.
+          await applyMode('expanded');
+          await expect(rail).toHaveClass(/rail-open/);
+          await pinAgain.click();
+          if (mode==='compact') {
+            await applyMode('compact');
+            await expect(rail).toHaveClass(/rail-collapsed/);
+          }
+          await expect(unpin).toBeVisible();
+          const box = await unpin.boundingBox();
+          expect(box?.width).toBeGreaterThan(0);
+          expect(box?.height).toBeGreaterThan(0);
+          const center = [box.x+box.width/2, box.y+box.height/2];
+          const hit = await unpin.evaluate((el,[x,y])=>el.contains(document.elementFromPoint(x,y)),center);
+          const hitProof = { mode,theme,cssBox:box,center,hit };
+          await info.attach('rail-125-unpin-hit-area',{body:JSON.stringify(hitProof),contentType:'application/json'});
+          console.log('[rail-125-unpin] '+JSON.stringify(hitProof));
+          expect(hit).toBe(true);
+          await win.mouse.click(...center);
+          await expect(row(pinId)).not.toHaveClass(/\bpinned\b/);
+          await expect(select).toHaveAttribute('aria-current','page');
+          const pointerResult = await state();
+          expect(pointerResult.active).toBe(pinId);
+          expect(pointerResult.tabs.map(t=>t.id).sort()).toEqual(before.tabs.map(t=>t.id).sort());
+          expect(pointerResult.tabs.find(t=>t.id===pinId)).toMatchObject({url:favorite,canBack:true,pinned:false});
+
+        }
       } finally {
         try { if(run) await run.app.close(); }
         finally {
