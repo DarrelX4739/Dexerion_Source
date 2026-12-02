@@ -1021,6 +1021,7 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
         },id);
         const file=info.outputPath('code-keyboard-'+name+'.png');
         fs.mkdirSync(path.dirname(file),{recursive:true}); fs.writeFileSync(file,Buffer.from(png,'base64'));
+        return png;
       };
       const settlePaint=id=>app.evaluate(async ({webContents},id)=>{
         const wc=webContents.fromId(id);
@@ -1092,9 +1093,10 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
             }finally{clearTimeout(timer);}
           };
           const probe=window.__codeFieldTheme={sample,settled,immediate:null};
-          probe.observe=()=>{
+          probe.observe=next=>{
+            probe.immediate=null;
             const observer=new MutationObserver(()=>{
-              if(root.dataset.theme==='light'){ probe.immediate=sample(); observer.disconnect(); }
+              if(root.dataset.theme===next){ probe.immediate=sample(); observer.disconnect(); }
             });
             observer.observe(root,{attributes:true,attributeFilter:['data-theme']});
           };
@@ -1114,19 +1116,27 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
         samples.cold=await measure();
         await shot(view.id,'field-cold-light');
         await measureRest('cold');
-        // Change theme at fixed native viewport without moving the field.
-        await invoke('dex:settings-save',{theme:'dark'});
-        await expect.poll(async()=>(await read())?.theme).toBe('dark');
-        await sameFocus();
+        const switchAndRead=async(theme,name)=>{
+          await editorEval(app,`window.__codeFieldTheme.observe(${JSON.stringify(theme)}); true`);
+          await invoke('dex:settings-save',{theme});
+          const immediate=()=>editorEval(app,'window.__codeFieldTheme.immediate');
+          await expect.poll(immediate).toMatchObject({theme});
+          const first=await immediate();
+          await shot(view.id,'field-'+name+'-first-capture');
+          return first;
+        };
+        const assertImmediate=(entry,focused)=>{
+          expect(entry).toMatchObject({open:true,focus:focused,empty:true,rect:samples.cold.rect});
+          expect(entry.background).toBe(entry.expected);
+          expect(entry.placeholderContrast).toBeGreaterThanOrEqual(4.5);
+          expect(entry.activeTransitions).not.toContain('background-color');
+        };
+        // Measure the first effective fill in both directions, before waiting for the border/halo.
+        samples.earlyDark=await switchAndRead('dark','live-dark');
         samples.dark=await measure();
         await shot(view.id,'field-settled-dark');
         await measureRest('dark');
-        await editorEval(app,'window.__codeFieldTheme.observe(); true');
-        await invoke('dex:settings-save',{theme:'light'});
-        await expect.poll(async()=>(await read())?.theme).toBe('light');
-        await expect.poll(()=>editorEval(app,'window.__codeFieldTheme.immediate')).toMatchObject({theme:'light'});
-        samples.early=await editorEval(app,'window.__codeFieldTheme.immediate');
-        await shot(view.id,'field-live-light-first-capture');
+        samples.early=await switchAndRead('light','live-light');
         samples.live=await measure();
         await shot(view.id,'field-live-light-settled');
         await measureRest('live');
@@ -1141,6 +1151,95 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
           expect(group.live).toEqual(group.cold);
         }
         expect(samples.dark.expected).not.toBe(samples.cold.expected);
+        assertImmediate(samples.earlyDark,true);
+        assertImmediate(samples.early,true);
+        await keyboard(view.id,'Shift+Tab');
+        await expect.poll(read).toMatchObject({focus:'summary',open:true,ring:true});
+        resting.earlyDark=await switchAndRead('dark','rest-live-dark');
+        resting.early=await switchAndRead('light','rest-live-light');
+        assertImmediate(resting.earlyDark,false);
+        assertImmediate(resting.early,false);
+        await measure();
+        await keyboard(view.id,'Tab');
+        await sameFocus();
+
+        // Optional coverage only: emulate media in the exact host-owned Code child, not the OS.
+        const media=(features,begin)=>app.evaluate(async({webContents},{id,features,begin})=>{
+          const wc=webContents.fromId(id);
+          if(!wc || wc.isDestroyed()) { if(begin) throw new Error('Code child unavailable'); return; }
+          if(begin){
+            if(!/overlay=1.*edit=1/.test(wc.getURL()) || wc.debugger.isAttached())
+              throw new Error('Code media fixture cannot own the debugger');
+            wc.debugger.attach('1.3');
+            try { await wc.debugger.sendCommand('Emulation.setEmulatedMedia',{features}); }
+            catch(error) { if(!wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach(); throw error; }
+          }else if(wc.debugger.isAttached()){
+            try { await wc.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[]}); }
+            finally { if(!wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach(); }
+          }
+        },{id:view.id,features,begin});
+        await media([{name:'prefers-reduced-motion',value:'reduce'}],true);
+        try{
+          await expect.poll(()=>editorEval(app,"matchMedia('(prefers-reduced-motion: reduce)').matches")).toBe(true);
+          await keyboard(view.id,'Shift+Tab');
+          await expect.poll(read).toMatchObject({focus:'summary',open:true,ring:true});
+          const reduced={};
+          evidence.push({mode:'reduced-motion-emulated',samples:reduced});
+          reduced.dark=await switchAndRead('dark','reduced-dark');
+          reduced.light=await switchAndRead('light','reduced-light');
+          for(const point of Object.values(reduced)) assertImmediate(point,false);
+          await keyboard(view.id,'Tab');
+          await sameFocus();
+        }finally{await media([],false);}
+        await media([{name:'forced-colors',value:'active'}],true);
+        try{
+          await expect.poll(()=>editorEval(app,"matchMedia('(forced-colors: active)').matches")).toBe(true);
+          const geometry=()=>editorEval(app,`(() => {
+            const field=document.getElementById('newpath'), summary=document.querySelector('#actions summary');
+            const rect=node=>{const {x,y,width,height}=node.getBoundingClientRect(); return {x,y,width,height};};
+            const style=getComputedStyle(field), control=getComputedStyle(summary);
+            return {viewport:[innerWidth,innerHeight],field:rect(field),summary:rect(summary),
+              label:field.labels[0]?.textContent,empty:field.value==='',
+              fieldOutline:style.outlineStyle,fieldShadow:style.boxShadow,fieldAdjust:style.forcedColorAdjust,
+              summaryOutline:control.outlineStyle};
+          })()`);
+          await settlePaint(view.id);
+          const focused=await geometry();
+          const focusPng=await shot(view.id,'forced-emulated-field-focused');
+          await keyboard(view.id,'Shift+Tab');
+          await expect.poll(read).toMatchObject({focus:'summary',hit:true,ring:true,open:true});
+          await settlePaint(view.id);
+          const resting=await geometry();
+          const restPng=await shot(view.id,'forced-emulated-summary-focused');
+          const paint=await app.evaluate(({nativeImage},{focusPng,restPng,focused,resting})=>{
+            const image=s=>nativeImage.createFromBuffer(Buffer.from(s,'base64'));
+            const a=image(focusPng),b=image(restPng),size=a.getSize(),other=b.getSize();
+            if(size.width!==other.width || size.height!==other.height) return null;
+            const aa=a.toBitmap(),bb=b.toBitmap();
+            if(aa.length!==bb.length || aa.length!==size.width*size.height*4) return null;
+            // Empty top border/halo strip: excludes the field text and caret.
+            const changed=name=>{
+              const r=focused[name],w=resting[name];
+              if(['x','y','width','height'].some(k=>r[k]!==w[k])) return null;
+              const sx=size.width/focused.viewport[0],sy=size.height/focused.viewport[1];
+              const x0=Math.max(0,Math.ceil((r.x+6)*sx)),x1=Math.min(size.width,Math.floor((r.x+r.width-6)*sx));
+              const y0=Math.max(0,Math.ceil((r.y-5)*sy)),y1=Math.min(size.height,Math.floor((r.y+3)*sy));
+              if(x1<=x0 || y1<=y0) return null;
+              let pixels=0;
+              for(let y=y0;y<y1;y++) for(let x=x0;x<x1;x++){
+                const i=(y*size.width+x)*4;
+                if([0,1,2].some(k=>Math.abs(aa[i+k]-bb[i+k])>8)) pixels++;
+              }
+              return {pixels,tested:(x1-x0)*(y1-y0)};
+            };
+            return {field:changed('field'),summary:changed('summary')};
+          },{focusPng,restPng,focused,resting});
+          evidence.push({mode:'forced-colors-emulated',focused,resting,paint});
+          for(const point of [focused,resting])
+            expect(point).toMatchObject({label:'New file path',empty:true,fieldAdjust:'auto'});
+          await keyboard(view.id,'Tab');
+          await sameFocus();
+        }finally{await media([],false);}
         expect(await source()).toBe(draft);
         expect(persisted()).toEqual(original);
         return;

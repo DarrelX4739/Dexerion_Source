@@ -22,7 +22,11 @@ details { position:relative; }
 summary { white-space:nowrap; font-size:.8rem; }
 .menu { position:absolute; z-index:5; top:calc(100% + .2rem); right:0; width:min(230px,85vw); max-height:min(55vh,350px); overflow:auto; display:grid; gap:.35rem; padding:.65rem; border:1px solid var(--paper-line-strong); border-radius:6px; background:var(--paper-raised); box-shadow:0 4px 18px #0003; }
 .menu label { margin-top:.4rem; }
-@media (forced-colors: none) { #newpath:enabled::placeholder { color:var(--paper-ink-2); } }
+@media (forced-colors: none) {
+  /* Switch the fill with the hint; retain the shared border and focus motion. */
+  #newpath:enabled { transition-property:border-color,box-shadow; }
+  #newpath:enabled::placeholder { color:var(--paper-ink-2); }
+}
 .code { flex:1; position:relative; overflow:hidden; min-height:0; background:var(--paper-field); --gutter:4.4em; color:var(--paper-ink); font:13px/20px var(--font-mono,ui-monospace,monospace); }
 .code textarea,.code pre,#gutter { margin:0; border:0; border-radius:0; font:inherit; line-height:20px; letter-spacing:0; tab-size:2; white-space:pre; }
 .code textarea,.code pre { position:absolute; inset:0 0 0 var(--gutter); width:calc(100% - var(--gutter)); height:100%; padding:8px 10px; }
