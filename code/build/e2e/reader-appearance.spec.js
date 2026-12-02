@@ -7,15 +7,23 @@ const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
 
-test('Reader appearance is live, scriptless and persisted per normal account', async () => {
+test('Reader appearance is live, scriptless and persisted per normal account', async ({}, info) => {
+  const paired = process.platform === 'win32' && process.env.DEX_E2E_READER_RESTART_PAIR === '1';
+  if (paired) test.setTimeout(175000);
+  const receipt = paired ? { schema:1, fixture:null, native:null, unchangedAfterNative:false, debugger:'not-started' } : null;
+  let restartMarkers = null;
+  const restartRequests = paired ? new Set() : null;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-reader-'));
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
     onboardingDecision: 'finished', restoreSession: true, welcomeDaily: false, theme: 'dark',
   }));
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    const route = req.url === '/article' ? 0 : req.url === '/separate' ? 1 : -1;
+    if (restartMarkers && route !== -1) restartRequests.add(route);
+    const heading = restartMarkers?.[route] || 'Reading field notes';
     res.end('<!doctype html><title>Reading field notes</title><script>window.fixtureScriptRan=true</script>' +
-      '<main><article><h1>Reading field notes</h1>' +
+      '<main><article><h1>' + heading + '</h1>' +
       '<p>The paper sample contains clear reading text, with a footpath between distant hills and a row of Victorian snow gums.</p>' +
       '<p>From the second footpath, several ridges and a lake are visible. This paragraph gives us enough readable content for the extractor.</p>' +
       '<p>Escaped text stays text: &lt;img onerror=alert(1)&gt; and all formatting from the source must stay unprivileged.</p>' +
@@ -134,22 +142,59 @@ test('Reader appearance is live, scriptless and persisted per normal account', a
     expect(JSON.parse(fs.readFileSync(file(separate.id), 'utf8'))).toEqual(second);
     expect(await appearance(reader, true)).toMatchObject(desired);
 
+    const sourceProcess = paired ? run.app.process() : null;
     await run.app.close();
     run = null;
+    if (paired) {
+      const { markers, prepareReaderReceipt, nativeReaderRestart } = require('./native-reader-restart.cjs');
+      await expect.poll(()=>[sourceProcess.exitCode,sourceProcess.signalCode],{timeout:8000}).toEqual([0,null]);
+      const prepared = prepareReaderReceipt(profile,separate.id,base,[desired,second]);
+      receipt.fixture = prepared.fixture;
+      expect(receipt.fixture).toEqual({rowCount:2,normal:true,other:true,normalAppearance:true,otherAppearance:true});
+      restartMarkers = markers;
+      receipt.native = await nativeReaderRestart({executable:require('electron'),profile,
+        build:path.resolve(__dirname,'..')});
+      receipt.nativeRequested = {normal:restartRequests.has(0),other:restartRequests.has(1)};
+      restartRequests.clear();
+      expect(receipt.native.ownedChildStopped,'No debugger leg with a remaining native process').toBe(true);
+      receipt.unchangedAfterNative = prepared.unchanged();
+      expect(receipt.unchangedAfterNative,'Debugger leg requires the same app-written window and preferences files').toBe(true);
+      receipt.debugger = 'attach-began';
+    }
     // A Windows CDP relaunch can connect both sockets yet never complete its
     // Playwright handshake. Use the established bounded retry on this same
     // disposable profile; all restart and isolation assertions still run.
-    run = await launchDexerion({ attempts: 2, profile });
+    run = await launchDexerion(paired ? {attempts:1,profile,startupProbe:'reader:restart'} : {attempts:2,profile});
+    if (paired) receipt.debugger = 'attached';
     const nextNormal = await accountWindow('default');
     const nextIsolated = await accountWindow(separate.id);
     expect((await state(nextIsolated)).tabs.some(t => t.url === base + '/article')).toBe(false);
     await expect.poll(() => page(base + '/article', 'document.readyState')).toBe('complete');
     await expect.poll(() => page(base + '/separate', 'document.readyState')).toBe('complete');
+    if (paired) {
+      const selected = await Promise.all([active(nextNormal),active(nextIsolated)]);
+      expect(selected).toEqual([base+'/article',base+'/separate']);
+      expect(await page(selected[0],'document.querySelector("h1")?.textContent')).toBe(restartMarkers[0]);
+      expect(await page(selected[1],'document.querySelector("h1")?.textContent')).toBe(restartMarkers[1]);
+      receipt.debugger = 'restored-sources';
+    }
     expect(await appearance(await openReader(nextNormal))).toMatchObject(desired);
     expect(await appearance(await openReader(nextIsolated))).toMatchObject(second);
+    if (paired) {
+      receipt.debugger = 'verified-appearance';
+      expect(receipt.native.outcome,'Independent native selected article witness').toBe('ready');
+    }
   } finally {
     try { if (run) await run.app.close(); }
     finally {
+      if (paired) {
+        if (receipt.debugger !== 'not-started')
+          receipt.debuggerRequested = {normal:restartRequests.has(0),other:restartRequests.has(1)};
+        const log = info.outputPath('reader-restart-pair.json');
+        fs.mkdirSync(path.dirname(log),{recursive:true});
+        fs.writeFileSync(log,JSON.stringify(receipt,null,2));
+        console.log('[reader-restart-pair] '+JSON.stringify(receipt));
+      }
       fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
