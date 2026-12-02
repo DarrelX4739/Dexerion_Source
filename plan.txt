@@ -410,3 +410,5 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ### Turn 18 tester checkpoint
 - Claimed fresh Wrok handoff `2bb81d4964d819faef82783df5a8f5cb5e20d7c8`, pinned live Beta `e8f66d483a51f4298f0a775cf261a93968eaf232` tree `743ed60c06cb70a23a2c81b1787b0ecc1bce942a`, previous Alpha `d17c3d765cfaf7fdb95dd6f9dc12be97d0de71a2`. Reviewed exact two-file diff: active pinned tab focus outline offset only, plus failure capture pairing only. No qualification or test predicate changed. Compare exact prior and current native pixels and captures in both OSes/themes/rail modes; keep UI, physical hit areas and ordinary controls unchanged. Do not treat synthetic geometry as native RTL/high-DPI evidence.
+
+- Exact Alpha `b39959e73cccfa95f473ffcaf22f15dc4a7d7cb5` verified tree-identical to pinned Beta. [Exact qualification](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46824719444) in progress; independent offline and packaging checks started. Compare exact native artifacts against turn 17. Do not duplicate hosted jobs.
