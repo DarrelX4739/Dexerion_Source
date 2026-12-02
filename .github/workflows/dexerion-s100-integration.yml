@@ -159,6 +159,7 @@ jobs:
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         continue-on-error: true
         env:
+          DEX_E2E_BOOKMARK_PAIR_BLOCK: '2'
           E2E_LAUNCH_TIMEOUT_MS: '55000'
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-bookmark-pair/bookmark-pair.json
         run: node scripts/run-startup-repeat.cjs --bookmark-pair

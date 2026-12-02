@@ -356,10 +356,14 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         const invoke = (name,...args)=>win.evaluate(([n,a])=>window.dexerion.invoke(n,...a),[name,args]);
         const state = ()=>invoke('dex:get-state');
         await expect.poll(async()=>Boolean((await state()).active)).toBe(true);
+        const startingTabs = (await state()).tabs.map(t=>t.id);
         await invoke('dex:settings-save',{theme});
         await expect.poll(()=>win.evaluate(()=>document.documentElement.dataset.theme)).toBe(theme);
-        await win.evaluate(mode=>window.DexSidebarRailSettings.apply({railMode:mode}),mode);
-        await expect(win.locator('#tabstrip')).toHaveClass(mode==='compact'?/rail-collapsed/:/rail-open/);
+        const applyMode = mode=>win.evaluate(mode=>window.DexSidebarRailSettings.apply({railMode:mode}),mode);
+        const rail = win.locator('#tabstrip');
+        // Ordinary Pin is intentionally absent from the compact tab order.
+        await applyMode('expanded');
+        await expect(rail).toHaveClass(/rail-open/);
         const favorite = base + '/favorite';
         const pinId = await invoke('dex:new-tab',base + '/previous',false);
         const row = id=>win.locator('.tab[data-tab-id="'+id+'"]');
@@ -370,13 +374,25 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         await row(pinId).getByRole('button',{name:'Pin tab',exact:true}).click();
         await expect(row(pinId)).toHaveClass(/\bpinned\b/);
         const neighbor = await invoke('dex:new-tab',base + '/neighbor',false);
-        await expect(row(neighbor).locator('.tab-select')).toHaveAccessibleName('Neighbor');
+        const neighborSelect = row(neighbor).locator('.tab-select');
+        await expect(neighborSelect).toHaveAccessibleName('Neighbor');
+        if (mode==='compact') {
+          // Give the compact keyboard path one deterministic visible normal neighbor.
+          for (const id of startingTabs) await invoke('dex:close-tab',id);
+          await expect.poll(async()=>(await state()).tabs.map(t=>t.id).sort()).toEqual([pinId,neighbor].sort());
+          await applyMode('compact');
+          await expect(rail).toHaveClass(/rail-collapsed/);
+        }
         const star = win.locator('.starred-shortcut[data-bookmark-url="'+favorite+'"]');
         await star.press('Enter');
         const select = row(pinId).locator('.tab-select');
         await expect(select).toBeFocused();
         await expect(select).toHaveAttribute('aria-current','page');
         const before = await state();
+        const screenshot = suffix=>win.screenshot({
+          path:info.outputPath('rail-contrast-'+mode+'-keyboard-unpin'+suffix+'.png'),scale:'css',timeout:5000,
+        });
+        if (mode==='compact') await screenshot('-selected');
         const unpin = row(pinId).getByRole('button',{name:'Unpin tab',exact:true});
         await win.keyboard.press('Tab');
         await expect(unpin).toBeFocused();
@@ -387,19 +403,30 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
         await expect(select).toBeFocused();
         await win.keyboard.press('Tab');
         await expect(unpin).toBeFocused();
-        await win.screenshot({path:info.outputPath('rail-contrast-'+mode+'-keyboard-unpin.png'),scale:'css'});
+        await screenshot('');
         await win.keyboard.press(key);
         await expect(row(pinId)).not.toHaveClass(/\bpinned\b/);
         await expect(select).toBeFocused();
         await expect(select).toHaveAttribute('aria-current','page');
-        await expect(row(pinId).getByRole('button',{name:'Close Favorite',exact:true})).toHaveCount(1);
+        const pinAgain = row(pinId).locator('button[data-tab-part="pin"][aria-label="Pin tab"]');
+        if (mode==='compact') {
+          const close = row(pinId).locator('button[data-tab-part="close"][aria-label="Close Favorite"]');
+          await expect(close).toHaveCount(1);
+          await expect(close).toBeHidden();
+          await expect(pinAgain).toHaveCount(1);
+          await expect(pinAgain).toBeHidden();
+          await expect(rail).toHaveClass(/rail-collapsed/);
+          await screenshot('-restored');
+        } else {
+          await expect(row(pinId).getByRole('button',{name:'Close Favorite',exact:true})).toHaveCount(1);
+        }
         const after = await state();
         expect(after.active).toBe(pinId);
         expect(after.tabs.map(t=>t.id).sort()).toEqual(before.tabs.map(t=>t.id).sort());
         expect(after.tabs.find(t=>t.id===pinId)).toMatchObject({url:favorite,canBack:true,pinned:false});
-        await expect(row(neighbor).locator('.tab-select')).toHaveAccessibleName('Neighbor');
+        await expect(neighborSelect).toHaveAccessibleName('Neighbor');
         await win.keyboard.press('Tab');
-        await expect(row(pinId).getByRole('button',{name:'Pin tab',exact:true})).toBeFocused();
+        await expect(mode==='compact' ? neighborSelect : pinAgain).toBeFocused();
         await win.keyboard.press('Shift+Tab');
         await expect(select).toBeFocused();
       } finally {
