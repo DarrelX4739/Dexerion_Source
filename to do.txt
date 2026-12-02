@@ -26,4 +26,7 @@
 - [ ] Wrok | Release QA | Diagnose Windows trusted-pointer failure on first generated preview Toggle; preserve genuine pointer and keyboard checks and sandbox. See turn 9.
 
 - [ ] Wrok | Release QA priority | Isolate which initial Chromium page blocks exact Windows one-window restart tests, preserving first-attempt counts and qualification. See turn 10.
-- [ ] Wrok | QA | Cover trusted generated-preview hits at compact and wide layout, retain correct paired screenshots, and report native scaling if actually available. See turn 10.
+- [x] Wrok/Dexi | QA | Windows compact/wide trusted generated-preview clicks and keyboard, eight painted screenshots, exact Alpha a799676; only 100% native scale. See turn 11.
+
+- [ ] Wrok | P2 priority | Diagnose Windows long-filename routed download ending interrupted in a799676; exact case and cause unknown. Preserve approved folder, suffix, duplicate no-overwrite and exact bytes; see turn 11.
+- [ ] Wrok | Release QA after download | Capture bounded redacted initial-page details on full-suite Windows attach misses; focused diagnostic now works and 12/12 first attempts passed, but full suite logged two 55 s retries. See turn 11.
