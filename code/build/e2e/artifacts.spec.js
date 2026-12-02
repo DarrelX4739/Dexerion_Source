@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
+const { closeCodeWorkspace } = require('./code-workspace-close');
 const AdMZip = require('adm-zip');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
@@ -357,18 +358,24 @@ test('a generated site edits, exports and opens outside the chat', async ({},tes
     });
     expect(await editorEval(app,"document.querySelector('#highlight .tok-tag') !== null")).toBe(true);
     milestone('workspace-capture:begin');
-    const png = await app.evaluate(async ({webContents})=>{
-      const wc=webContents.getAllWebContents().find(w=>/overlay=1.*edit=1/.test(w.getURL()));
-      return (await wc.capturePage()).toPNG().toString('base64');
-    });
-    expect(Buffer.from(png,'base64').length).toBeGreaterThan(1000);
+    const snapshot = await app.evaluate(async ({BrowserWindow},shell)=>{
+      const owner=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()===shell);
+      const editors=owner?.contentView.children.filter(v=>v.getVisible() && v.webContents &&
+        !v.webContents.isDestroyed() && /overlay=1.*edit=1/.test(v.webContents.getURL())) || [];
+      if(editors.length!==1) throw new Error('Expected a unique visible Code workspace in the fixture shell.');
+      const wc=editors[0].webContents;
+      return { id:wc.id, png:(await wc.capturePage()).toPNG().toString('base64') };
+    },win.url());
+    expect(Buffer.from(snapshot.png,'base64').length).toBeGreaterThan(1000);
     const screenshot=testInfo.outputPath('website-code-workspace.png');
     fs.mkdirSync(path.dirname(screenshot),{recursive:true});
-    fs.writeFileSync(screenshot,Buffer.from(png,'base64'));
+    fs.writeFileSync(screenshot,Buffer.from(snapshot.png,'base64'));
     milestone('workspace-capture:end');
     milestone('overlay-close:begin');
-    await editorEval(app,"document.getElementById('close').click(); true");
-    await expect.poll(async () => (await overlayState()).count).toBe(0);
+    const closed = await closeCodeWorkspace(app,win.url(),snapshot.id,milestone);
+    expect(closed,'trusted Close and exact native detach/destruction must both be observed')
+      .toMatchObject({ dispatched:true,trusted:true,detached:true,destroyed:true,crashed:false });
+    await expect.poll(async () => (await overlayState()).count, {timeout:10000}).toBe(0);
 
     milestone('overlay-close:end');
     // The save re-registers the edited files under a new host and the frame
