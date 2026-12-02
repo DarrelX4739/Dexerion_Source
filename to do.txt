@@ -129,3 +129,8 @@
 - [ ] P1 confirmed UI: improve contrast of the Code New file path hint only; meet 4.5:1 settled in both themes, keep keyboard focus and draft/save, and attach matched Windows/Linux captures under both design guides.
 - [ ] P2 Windows release gate: use existing failed-vs-successful traces for the bounded passive target-info/commit comparison in plan; park if no event is already delivered. No extra run, changed gate, startup change or release.
 - [x] Verified correct settled Code field fill on both platforms and valid persisted Windows restart receipts; intermittent debugger attachment remains unresolved.
+
+### Tester turn 35 handback
+- [ ] P1 Code field: keep the hint readable during theme switches by synchronizing only this field’s visual state; use matched captures and existing design and interaction checks.
+- [ ] P2 Code accessibility: verify visible sequential focus in forced colors, and scope a fix to this field only if the cue is confirmed absent. Keep OS colors and report native versus emulated evidence.
+- [x] Settled placeholder contrast fix verified on Windows/Linux; exact Alpha 7/7, Windows first-attempt reliability still open.
