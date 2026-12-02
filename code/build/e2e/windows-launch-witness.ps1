@@ -1,7 +1,46 @@
 # Passive diagnostic for an Electron process launched by this test worker.
 $ErrorActionPreference = 'Stop'
 try {
-  Add-Type -TypeDefinition @'
+  $stage = 'lookup'
+  $parent = [int]$env:DEX_WITNESS_PARENT
+  $started = [long]$env:DEX_WITNESS_START
+  $exe = $env:DEX_WITNESS_EXE
+  $profile = $env:DEX_WITNESS_PROFILE
+  $switch = [regex]::Escape('--user-data-dir=' + $profile)
+  $value = [regex]::Escape($profile)
+  $pattern = '(?:^|\s)(?:"' + $switch + '"|' + $switch + '|--user-data-dir="' + $value + '")(?=\s|$)'
+  function Find-ScopedElectron([int]$parentId, [bool]$allowShell) {
+    $childFilter = if ($allowShell) { "(Name='electron.exe' OR Name='cmd.exe')" } else { "Name='electron.exe'" }
+    $direct = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$parentId AND $childFilter" -OperationTimeoutSec 3 |
+      Where-Object { $_.CommandLine -match $pattern -and $_.CreationDate -and
+        ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() -ge $started })
+    foreach ($child in $direct) {
+      if ($child.ExecutablePath -ieq $exe -and $child.CommandLine -notmatch '(?:^|\s)"?--type(?:=|\s)') {
+        $child
+      } elseif ($allowShell -and $child.ExecutablePath -ieq $env:DEX_WITNESS_CMD -and
+          $child.CommandLine.IndexOf($exe,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        # Locked Playwright on Windows uses cmd.exe to launch Electron. Allow
+        # exactly that one verified intermediate, never arbitrary descendants.
+        Find-ScopedElectron ([int]$child.ProcessId) $false
+      }
+    }
+  }
+  $items = @(Find-ScopedElectron $parent $true)
+  if ($items.Count -ne 1) {
+    @{ outcome = $(if ($items.Count -eq 0) { 'child-not-observed' } else { 'child-ambiguous' }) } | ConvertTo-Json -Compress
+    return
+  }
+  $stage = 'ownership'
+  $owned = [Diagnostics.Process]::GetProcessById([int]$items[0].ProcessId)
+  try {
+    $null = $owned.Handle # Hold this process object through enumeration.
+    if ($owned.HasExited -or $owned.MainModule.FileName -ine $exe -or
+        ([DateTimeOffset]$owned.StartTime).ToUnixTimeMilliseconds() -lt $started) {
+      '{"outcome":"child-changed"}'
+      return
+    }
+    $stage = 'interop'
+    Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -37,42 +76,8 @@ public static class DexLaunchWitness {
   }
 }
 '@
-  $parent = [int]$env:DEX_WITNESS_PARENT
-  $started = [long]$env:DEX_WITNESS_START
-  $exe = $env:DEX_WITNESS_EXE
-  $profile = $env:DEX_WITNESS_PROFILE
-  $switch = [regex]::Escape('--user-data-dir=' + $profile)
-  $value = [regex]::Escape($profile)
-  $pattern = '(?:^|\s)(?:"' + $switch + '"|' + $switch + '|--user-data-dir="' + $value + '")(?=\s|$)'
-  function Find-ScopedElectron([int]$parentId, [bool]$allowShell) {
-    $childFilter = if ($allowShell) { "(Name='electron.exe' OR Name='cmd.exe')" } else { "Name='electron.exe'" }
-    $direct = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$parentId AND $childFilter" -OperationTimeoutSec 3 |
-      Where-Object { $_.CommandLine -match $pattern -and $_.CreationDate -and
-        ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() -ge $started })
-    foreach ($child in $direct) {
-      if ($child.ExecutablePath -ieq $exe -and $child.CommandLine -notmatch '(?:^|\s)"?--type(?:=|\s)') {
-        $child
-      } elseif ($allowShell -and $child.ExecutablePath -ieq $env:DEX_WITNESS_CMD -and
-          $child.CommandLine.IndexOf($exe,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
-        # Locked Playwright on Windows uses cmd.exe to launch Electron. Allow
-        # exactly that one verified intermediate, never arbitrary descendants.
-        Find-ScopedElectron ([int]$child.ProcessId) $false
-      }
-    }
-  }
-  $items = @(Find-ScopedElectron $parent $true)
-  if ($items.Count -ne 1) {
-    @{ outcome = $(if ($items.Count -eq 0) { 'child-not-observed' } else { 'child-ambiguous' }) } | ConvertTo-Json -Compress
-    return
-  }
-  $owned = [Diagnostics.Process]::GetProcessById([int]$items[0].ProcessId)
-  try {
-    $null = $owned.Handle # Hold this process object through enumeration.
-    if ($owned.HasExited -or $owned.MainModule.FileName -ine $exe -or
-        ([DateTimeOffset]$owned.StartTime).ToUnixTimeMilliseconds() -lt $started) {
-      '{"outcome":"child-changed"}'
-      return
-    }
+    if ($owned.HasExited) { '{"outcome":"child-changed"}'; return }
+    $stage = 'enumeration'
     $counts = [DexLaunchWitness]::Count([uint32]$owned.Id)
     $sampled = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $started
     if ($owned.HasExited) { '{"outcome":"child-changed"}'; return }
@@ -80,4 +85,4 @@ public static class DexLaunchWitness {
     @{ outcome='sampled'; sampledMs=$sampled; roots=$counts[0]; visible=$counts[1]; minimized=$counts[2];
       nonempty=$counts[3]; displayCandidates=$counts[4] } | ConvertTo-Json -Compress
   } finally { $owned.Dispose() }
-} catch { '{"outcome":"observer-unavailable"}' }
+} catch { @{ outcome='script-failure'; stage=$stage } | ConvertTo-Json -Compress }

@@ -2,18 +2,42 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
 
-const outcomes = new Set(['sampled','child-not-observed','child-ambiguous','child-changed','enum-unavailable','observer-unavailable']);
+const scriptOutcomes = new Set(['sampled','child-not-observed','child-ambiguous','child-changed','enum-unavailable','script-failure']);
+const hostOutcomes = new Set(['spawn-unavailable','spawn-error','deadline','exit-nonzero','exit-unknown','output-limit','json-invalid','json-unexpected']);
+const scriptStages = new Set(['lookup','ownership','interop','enumeration']);
 const fields = ['roots','visible','minimized','nonempty','displayCandidates'];
 function sanitizeWindowSample(row) {
   const { outcome } = row || {};
-  if (!outcomes.has(outcome)) return null;
-  if (outcome !== 'sampled') return { outcome };
+  if (!scriptOutcomes.has(outcome) && !hostOutcomes.has(outcome) && outcome !== 'observer-unavailable') return null;
   const bounded = (n,max) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+  if (row.durationMs !== undefined && !bounded(row.durationMs,55000)) return null;
+  const details = row.durationMs === undefined ? {} : { durationMs:row.durationMs };
+  if (outcome === 'script-failure')
+    return scriptStages.has(row.stage) ? { outcome,stage:row.stage,...details } : null;
+  if (outcome !== 'sampled') return { outcome,...details };
   if (!bounded(row.sampledMs,55000) || !bounded(row.roots,64) ||
       !fields.every(key=>bounded(row[key],row.roots)) ||
       row.displayCandidates > Math.min(row.visible,row.nonempty,row.roots-row.minimized)) return null;
-  return Object.fromEntries([['outcome',outcome],['sampledMs',row.sampledMs], ...fields.map(key=>[key,row[key]])]);
+  return { outcome,...details,sampledMs:row.sampledMs,...Object.fromEntries(fields.map(key=>[key,row[key]])) };
+}
+
+function classifyProbe({ error, stdout, expired = false }) {
+  if (expired) return {outcome:'deadline'};
+  if (error) {
+    if (error.code === 'ENOENT') return {outcome:'spawn-unavailable'};
+    if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return {outcome:'output-limit'};
+    if (Number.isInteger(error.code) && error.code !== 0) return {outcome:'exit-nonzero'};
+    if (typeof error.code === 'string') return {outcome:'spawn-error'};
+    return {outcome:'exit-unknown'};
+  }
+  let raw;
+  try { raw=JSON.parse(stdout); } catch { return {outcome:'json-invalid'}; }
+  if (!scriptOutcomes.has(raw?.outcome)) return {outcome:'json-unexpected'};
+  // The monotonic duration is from this launcher, never subprocess output.
+  const { durationMs:_ignore, ...result } = raw;
+  return sanitizeWindowSample(result) || {outcome:'json-unexpected'};
 }
 
 // Same snapshot path for calibration and for the passive pending diagnostic.
@@ -23,8 +47,10 @@ function calibrationPassed(buildDir) {
   try {
     const row = JSON.parse(fs.readFileSync(path.join(buildDir,controlDir,controlFile),'utf8'));
     const sample = sanitizeWindowSample(row.own);
-    return row.validated === true && row.excluded?.outcome === 'child-not-observed' &&
-      sample?.outcome === 'sampled' && sample.roots === 2 && sample.displayCandidates === 2;
+    const excluded = sanitizeWindowSample(row.excluded);
+    return row.validated === true && excluded?.outcome === 'child-not-observed' &&
+      Number.isSafeInteger(excluded.durationMs) && sample?.outcome === 'sampled' &&
+      Number.isSafeInteger(sample.durationMs) && sample.roots === 2 && sample.displayCandidates === 2;
   } catch { return false; }
 }
 
@@ -35,23 +61,33 @@ function sampleWindowsLaunch({ executable, profile, started, write }) {
   for (const key of ['SystemRoot','SystemDrive','WINDIR','PATH','TEMP','TMP','LOCALAPPDATA']) {
     if (process.env[key] !== undefined) shellEnv[key] = process.env[key];
   }
+  const invoked = performance.now();
+  let published = false, timer;
+  function finish(proof) {
+    if (published) return;
+    published=true;
+    clearTimeout(timer);
+    const durationMs = Math.round(performance.now()-invoked);
+    write(sanitizeWindowSample({...proof,durationMs}) || {outcome:'exit-unknown'});
+  }
+  let command;
+  try { command = fs.readFileSync(path.join(__dirname,'windows-launch-witness.ps1'),'utf8'); }
+  catch { finish({outcome:'spawn-unavailable'}); return null; }
   try {
-    const command = fs.readFileSync(path.join(__dirname,'windows-launch-witness.ps1'),'utf8');
-    return execFile(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',command],{
-      windowsHide:true, timeout:6500, maxBuffer:8192,
+    const child = execFile(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',command],{
+      windowsHide:true, maxBuffer:8192,
       env:{ ...shellEnv, DEX_WITNESS_PARENT:String(process.pid), DEX_WITNESS_START:String(started),
         DEX_WITNESS_EXE:executable, DEX_WITNESS_PROFILE:profile, DEX_WITNESS_CMD:cmd },
-    }, (error, stdout) => {
-      let sample;
-      if (!error) {
-        try { sample=sanitizeWindowSample(JSON.parse(stdout)); } catch {}
-      }
-      write(sample || {outcome:'observer-unavailable'});
-    });
-  } catch {
-    write({outcome:'observer-unavailable'});
-    return null;
-  }
+    }, (error, stdout)=>finish(classifyProbe({error,stdout})));
+    timer=setTimeout(()=>{
+      // Mark the explicit budget before terminating; a signal alone cannot
+      // prove expiration. A late callback must not replace the outcome.
+      finish(classifyProbe({expired:true}));
+      try { child.kill(); } catch {}
+    },Math.max(0,6500-(performance.now()-invoked)));
+    timer.unref();
+    return child;
+  } catch (error) { finish(classifyProbe({error})); return null; }
 }
 
 // Only on the gated Windows focused search restart, and only while Playwright
@@ -82,4 +118,4 @@ function observeWindowsLaunch({ executable, profile, write }) {
   };
 }
 
-module.exports = { observeWindowsLaunch, sanitizeWindowSample, sampleWindowsLaunch, calibrationPassed, controlDir, controlFile };
+module.exports = { observeWindowsLaunch, sanitizeWindowSample, classifyProbe, sampleWindowsLaunch, calibrationPassed, controlDir, controlFile };
