@@ -134,6 +134,21 @@ jobs:
         run: |
           npm run test:e2e -- e2e/site-runtime-controls.spec.js --output=test-results-preview-repeat --workers=1 --repeat-each=2 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare short and nested routed PDF destinations on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
+        env:
+          DEX_E2E_DOWNLOAD_PATH_MATRIX: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-download-matrix/download-results.json
+        run: |
+          npm run test:e2e -- e2e/download-routing.spec.js --grep 'routed filename path matrix' --output=test-results-download-matrix --workers=1 --reporter=list,github,json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare short and nested routed PDF destinations on Linux Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/alpha' }}
+        env:
+          DEX_E2E_DOWNLOAD_PATH_MATRIX: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-download-matrix/download-results.json
+        run: |
+          xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/download-routing.spec.js --grep "routed filename path matrix" --output=test-results-download-matrix --workers=1 --reporter=list,github,json'
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha') }}
         run: node scripts/test-text-size-electron.cjs
@@ -147,6 +162,7 @@ jobs:
             code/build/test-results/**/*.png
             code/build/test-results-startup-repeat/**
             code/build/test-results-preview-repeat/**
+            code/build/test-results-download-matrix/download-results.json
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep synthetic desktop appearance screenshots
