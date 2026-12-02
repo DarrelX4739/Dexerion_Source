@@ -381,6 +381,20 @@ close_browser
 grep -qx 'Dexerion package installer v1' "$folder/.dexerion-setup"
 desktop="$XDG_DATA_HOME/applications/com.dexerion.browser.desktop"
 grep -qx 'X-Dexerion-Setup=1' "$desktop"
+if [[ "${DEX_VERIFY_INSTALLED_DESKTOP_LINKS:-}" == true ]]; then
+  # Reuse the entry exactly as Setup registered it. Run the diagnostic on a
+  # fresh display/session and profile, outside the required update assertions.
+  echo '[installed-desktop-link] begin'
+  if timeout --signal=TERM --kill-after=5s 80s \
+      xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- \
+      env DEX_INSTALLED_LINK_RECEIPTS_ONLY=1 \
+      node "$dir/../packaging/test-desktop-links.cjs" "$desktop"; then
+    echo '[installed-desktop-link] observed pass'
+  else
+    code=$?
+    echo "[installed-desktop-link] optional check did not pass (exit $code)"
+  fi
+fi
 rm -- "$image" "$folder/.dexerion-setup" "$folder/Dexerion.png" "$desktop"
 rmdir "$folder"
 node "$dir/profile-fixture.cjs" verify "$profile"

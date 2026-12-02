@@ -240,5 +240,7 @@ jobs:
           done
       - name: Rehearse clean install, signed isolated update, recovery and uninstall
         shell: bash
+        env:
+          DEX_VERIFY_INSTALLED_DESKTOP_LINKS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/alpha' && github.event.before == '7ae61d4577a26db0361a4baa609706925276467e' }}
         run: |
           xvfb-run -a -s '-screen 0 1280x900x24' bash rehearsal/.github/rehearsal/linux.sh "$RUNNER_TEMP/dex-rehearsal"
