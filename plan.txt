@@ -433,3 +433,5 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ### Turn 19 tester checkpoint
 - Claimed fresh ready event `e1831d07aca23d6b44109406e16d82deb8955495` and pinned live Beta `d45a1490fb4ac1286a8d164086f68e721baa04c8`, tree `fa3b3f482719d82490be9dafe4b64c8e8944fc35`, previous Alpha `b39959e73cccfa95f473ffcaf22f15dc4a7d7cb5`. Inspected coordination guides and exact six-file test/CI diff: no product source/dependency changes. Existing mandatory Windows gates and launch timeouts remain unchanged; paired diagnostic is non-gating. Verify all four app-written fixture legs including entry/exit/ownership/semantic proof limitations; original Windows full/focused gates independently. Check both keyboard Unpin cases against previous pin screenshots, and mark any unavailable native proof as inconclusive.
+
+- Verified Alpha `2cd7a197e5b3b7bd63d96056849ec0252a61fb24` on GitHub, tree-identical to pinned Beta. [Exact qualification](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46832633823) is queued; do not start duplicate runs.
