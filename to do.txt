@@ -80,3 +80,7 @@
 - [x] Wrok/Dexi | Turn 23 QA | Final Windows control measured two explicit deadlines without native counts. Park observer; no new repeats.
 - [ ] Wrok | QA first | Fix dormant off-fold fixture setup without changing product sleep policy; verify nested Starred focus natively in both themes/platforms. See turn 23.
 - [ ] Wrok | Release QA second | One bounded no-debugger Windows Reader user-path control to distinguish required test attach from Reader behavior; preserve red gate and existing tests. See turn 23.
+
+- [x] Wrok/Dexi | Turn 24 QA | Dormant fixture repair reached all four native Starred cases. Reader standalone stopped before menu activation; keep as inconclusive.
+- [ ] Wrok | P2 first | Fix fully clipped keyboard focus after off-fold Starred activation on Windows/Linux; preserve selection, scrolling, themes and behavior. See turn 24.
+- [ ] Wrok | Release QA second | Isolate Linux generated-site global timeout with bounded stage labels, without changing required checks or app behavior. See turn 24.
