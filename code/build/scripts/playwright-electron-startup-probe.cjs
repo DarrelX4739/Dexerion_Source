@@ -37,6 +37,9 @@ function initialPageCategory(value) {
   if (/^dexsite:/i.test(url)) return 'preview';
   if (/^chrome-extension:/i.test(url)) return 'extension';
   if (/^devtools:/i.test(url)) return 'devtools';
+  // Fixed, synthetic Search restart response, not URL text. Keeping this
+  // separate can distinguish a ready fixture document from a pending page.
+  if (/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/fallback\?q=(?:!|%21)manual$/.test(url)) return 'search-loopback-fixture';
   if (/^https?:/i.test(url)) return 'web';
   return 'other';
 }

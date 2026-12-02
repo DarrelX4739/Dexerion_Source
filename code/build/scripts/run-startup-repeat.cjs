@@ -20,7 +20,7 @@ const labels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 's
   'bookmark-one:fresh', 'bookmark-one:restart']);
 const isBoundary = value => /^(?:chromium:(?:initialize|target-barrier|initial-pages)|node:(?:initialize|runtime-enable|playwright-run)):(?:begin|ok)$/.test(value);
 const pagePhases = new Set(['created','detached','initial-frame','committed-frame','commands-ready','commands-error','gate-initial-empty','gate-initial-committed','navigation-settled','navigation-rejected','has-opener','prerender','waiting','ready','resolved-error','rejected']);
-const pageKinds = new Set(['initial-empty','about-blank','shell','options-menu','local-file','new-tab','bookmarks','settings','welcome','internal','preview','extension','devtools','web','other','unknown']);
+const pageKinds = new Set(['initial-empty','about-blank','shell','options-menu','local-file','new-tab','bookmarks','settings','welcome','internal','preview','extension','devtools','search-loopback-fixture','web','other','unknown']);
 const phases = new Set(['attach:begin', 'attach:ok', 'attach:failed', 'window:ok', 'window:failed', 'dom:ok', 'dom:failed', 'fixture:ok']);
 
 function protocolSample(line) {
@@ -101,7 +101,8 @@ function main() {
       const page = line.match(/\[startup-page\] (\d+) ([a-z-]+) ([a-z-]+)\s*$/);
       if (line.includes('[startup-page]')) {
         if (page && current?.phases.at(-1)?.phase === 'attach:begin' && pagePhases.has(page[2]) && pageKinds.has(page[3])) {
-          if (current.pages.length < 80) current.pages.push({ id:Number(page[1]), phase:page[2], kind:page[3], atMs:time() });
+          const kind=page[3]==='search-loopback-fixture' && current.label!=='search:restart' ? 'web' : page[3];
+          if (current.pages.length < 80) current.pages.push({ id:Number(page[1]), phase:page[2], kind, atMs:time() });
           else current.pagesDroppedObserved = (current.pagesDroppedObserved || 0) + 1;
         }
         return;
