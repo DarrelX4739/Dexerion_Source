@@ -158,6 +158,9 @@ jobs:
       - name: Check independent restored-window readiness on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         run: node scripts/run-native-startup-control.cjs
+      - name: Check same-profile graceful restart without debugger on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
+        run: node scripts/run-native-startup-control.cjs --graceful
       - name: Verify compact and expanded sidebar contrast on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         env:
@@ -190,8 +193,10 @@ jobs:
             code/build/test-results-download-matrix/download-results.json
             code/build/test-results-reload-repeat/reload-results.json
             code/build/test-results-native-startup-control/readiness.json
+            code/build/test-results-native-startup-control/graceful-restart.json
             code/build/test-results-rail-contrast/rail-contrast.json
             code/build/test-results-rail-contrast/**/rail-contrast-*.png
+            code/build/test-results-rail-contrast/**/rail-contrast-*-failure.json
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep synthetic desktop appearance screenshots
