@@ -457,3 +457,5 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ### Turn 20 tester checkpoint
 - Claimed fresh ready event `d4d9b70b938d54d39a7cfd05824a452b635344a1`, pinned live Beta `295331357007d4dd43701832fedad35794ac63e7` tree `b5c04320cee8a764b3372d8e2d03a44a0e9bad83`, previous Alpha `2cd7a197e5b3b7bd63d96056849ec0252a61fb24`. Inspected guides and exact three-file diff: compact fixture setup, paired diagnostic phase retention/reversed second block, one scoped workflow environment field. No product source or dependencies changed. Original suite/timeouts, 14 contrast cases and staged gates untouched. Verify genuine compact focus/Space, neighbor and history/tab identity, all three captures per OS; compare both Windows blocks separately, retaining the distinction between original-gate retries and independent observer proof. No duplicate diagnostic runs.
+
+- Verified exact Alpha `a6225c5b913e924473b88f9775bf4733fe960493` on GitHub, tree-identical to pinned Beta. [Exact qualification](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/46841281225) is in_progress; do not start duplicate runs.
