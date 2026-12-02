@@ -32,9 +32,6 @@ if (process.env.DEX_E2E_SHORT_STARRED_GRID === '1') {
         for (const id of initial) await invoke('dex:close-tab',id);
         for (let i=0;i<9;i++) await invoke('dex:bookmark-add',{title:'star-'+i,url:base+'/star-'+i});
         const normal=[];
-        for (let i=0;i<12;i++) normal.push(await invoke('dex:new-tab',base+'/row-'+i,true));
-        await expect.poll(async()=>(await state()).tabs.filter(t=>!t.pinned).map(t=>[t.title,t.loading]))
-          .toEqual(normal.map((_,i)=>['row-'+i,false]));
         await invoke('dex:settings-save',{theme});
         await expect.poll(()=>win.evaluate(()=>document.documentElement.dataset.theme)).toBe(theme);
         await win.evaluate(()=>window.DexSidebarRailSettings.apply({railMode:'expanded'}));
@@ -78,17 +75,42 @@ if (process.env.DEX_E2E_SHORT_STARRED_GRID === '1') {
         const first=await read();
         expect(first.pinnedRows).toBe(1);
         expect(first.inside.total).toBeGreaterThan(first.inside.height);
-        expect(first.outside.total).toBeGreaterThan(first.outside.height);
         expect(first.newTabPosition).toBe('static');
         const candidate=first.order.find(row=>row.key.startsWith('star-') && row.y>=first.inside.bottom);
         expect(candidate,'a real shortcut starts outside the two-row viewport').toBeTruthy();
+        // Admit the target as the sole inactive candidate. The production
+        // sweep is both bounded and sensitive to still-loading tabs.
         const dormant=await invoke('dex:new-tab',base+'/'+candidate.key,true);
-        await expect.poll(async()=>(await state()).tabs.find(t=>t.id===dormant)?.title).toBe(candidate.key);
+        await expect.poll(async()=>{
+          const tab=(await state()).tabs.find(t=>t.id===dormant);
+          return [tab?.title,tab?.loading];
+        }).toEqual([candidate.key,false]);
         expect(await invoke('dex:tab-pin',dormant,true)).toBe(true);
+        expect((await state()).tabs.map(t=>t.id)).toEqual([active,dormant]);
+        expect((await state()).active).toBe(active);
         await invoke('dex:debloat-set-idle',{ageMs:30*60*1000});
         await invoke('dex:debloat-sweep');
-        await expect.poll(async()=>(await state()).tabs.find(t=>t.id===dormant)?.sleeping).toBe(true);
+        await expect.poll(async()=>{
+          const s=await state();
+          const tab=s.tabs.find(t=>t.id===dormant);
+          return [s.active,tab?.pinned,tab?.loading,tab?.sleeping];
+        }).toEqual([active,true,false,true]);
+        evidence.setup={ targetedSleepBeforeOrdinaryRows:true };
+        for (let i=0;i<12;i++) normal.push(await invoke('dex:new-tab',base+'/row-'+i,true));
+        await expect.poll(async()=>(await state()).tabs.filter(t=>!t.pinned).map(t=>[t.title,t.loading]))
+          .toEqual(normal.map((_,i)=>['row-'+i,false]));
 
+        const overflow=await read();
+        expect(overflow.inside.total).toBeGreaterThan(overflow.inside.height);
+        expect(overflow.outside.total).toBeGreaterThan(overflow.outside.height);
+        expect(overflow.newTabPosition).toBe('static');
+        const late=overflow.order.find(r=>r.key===candidate.key);
+        expect(late?.y).toBeGreaterThanOrEqual(overflow.inside.bottom);
+        expect(late?.y-overflow.inside.y).toBeGreaterThanOrEqual(2*40);
+        await expect.poll(async()=>(await state()).tabs.find(t=>t.id===dormant)?.sleeping).toBe(true);
+        const initialState=await state();
+        expect(initialState.active).toBe(active);
+        expect(initialState.tabs.find(t=>t.id===dormant)).toMatchObject({ pinned:true,loading:false,sleeping:true });
         const startSelect=win.locator('#rail-active-pin .tab-select');
         const box=await startSelect.boundingBox();
         await win.mouse.click(box.x+box.width/2,box.y+box.height/2);
@@ -106,6 +128,7 @@ if (process.env.DEX_E2E_SHORT_STARRED_GRID === '1') {
         };
         const before=await signature();
         expect(before.active).toBe(active);
+        expect(before.tabs.find(t=>t[0]===dormant)?.[3]).toBe(true);
         evidence.before={fixtureLoads:requests,sleeping:before.tabs.filter(t=>t[3]).length};
 
         async function capture(name, data, witness=true) {
