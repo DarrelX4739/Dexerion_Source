@@ -254,6 +254,32 @@ if (process.env.DEX_E2E_SHORT_STARRED_GRID === '1') {
         expect([pointerActivation.inside.top,pointerActivation.outside.top])
           .toEqual([pointer.inside.top,pointer.outside.top]);
         await capture('pointer-replacement',pointerActivation,false);
+
+        // The first real key after a pointer selection follows ordinary focus
+        // order, even if pointer-only activation kept the selected pin clipped.
+        await expect.poll(async()=>{
+          const s=await state();
+          const tab=s.tabs.find(t=>t.id===s.active);
+          return [tab?.sidebarBookmarkUrl || tab?.url,tab?.loading,tab?.pinned];
+        }).toEqual([base+'/'+pointerRow.key,false,true]);
+        const pointerBaseline=await signature();
+        expect(pointerBaseline.tabs.filter(t=>t[1]===base+'/'+pointerRow.key).map(t=>t[0]))
+          .toEqual([pointerBaseline.active]);
+        for (const [key,wanted,name] of [
+          ['Tab','pin:unpin','pointer-then-tab'],
+          ['Shift+Tab','pin:select','pointer-then-shift-tab'],
+        ]) {
+          await win.keyboard.press(key);
+          const input=await read();
+          evidence.keys.push({ phase:name,wanted,focus:input.focused,innerTop:input.inside.top,
+            outerTop:input.outside.top,selected:input.selected });
+          await capture(name,input);
+          expect(input.focused?.key).toBe(wanted);
+          expect(input.focused?.hit).toBeGreaterThan(0);
+          expect(input.focused?.ring).toBe(true);
+          expect(input.selected).toEqual(['pin:select']);
+          expect(await signature()).toEqual(pointerBaseline);
+        }
         expect(evidence.anomalies,'no obscured keyboard focus in the nested or outer scrollport').toEqual([]);
       } finally {
         try {
