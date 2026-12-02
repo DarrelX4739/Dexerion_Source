@@ -18,6 +18,8 @@ const methods = new Set([
 const labels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart',
   'bookmark-one:fresh', 'bookmark-one:restart']);
 const isBoundary = value => /^(?:chromium:(?:initialize|target-barrier|initial-pages)|node:(?:initialize|runtime-enable|playwright-run)):(?:begin|ok)$/.test(value);
+const pagePhases = new Set(['created','detached','initial-frame','committed-frame','commands-ready','commands-error','waiting','ready','resolved-error','rejected']);
+const pageKinds = new Set(['blank','shell','local-file','new-tab','bookmarks','settings','welcome','internal','preview','extension','devtools','web','other','unknown']);
 const phases = new Set(['attach:begin', 'attach:ok', 'attach:failed', 'window:ok', 'window:failed', 'dom:ok', 'dom:failed', 'fixture:ok']);
 
 function protocolSample(line) {
@@ -78,6 +80,14 @@ function main() {
           end();
         }
       }
+      const page = line.match(/\[startup-page\] (\d+) ([a-z-]+) ([a-z-]+)\s*$/);
+      if (line.includes('[startup-page]')) {
+        if (page && current?.phases.at(-1)?.phase === 'attach:begin' && pagePhases.has(page[2]) && pageKinds.has(page[3])) {
+          if (current.pages.length < 80) current.pages.push({ id:Number(page[1]), phase:page[2], kind:page[3], atMs:time() });
+          else current.pagesTruncated = true;
+        }
+        return;
+      }
       if (line.includes('pw:protocol')) {
         if (current && current.phases.at(-1)?.phase === 'attach:begin') {
           const sample = protocolSample(line);
@@ -93,7 +103,7 @@ function main() {
           if (labels.has(label) && Number.isInteger(attempt) && attempt >= 1 && attempt <= 4 &&
               phases.has(phase) && Number.isSafeInteger(elapsedMs)) {
             if (phase === 'attach:begin' && attempts.length < 32) {
-              current = { label, attempt, atMs: time(), phases: [], protocol: [], boundaries: [] };
+              current = { label, attempt, atMs: time(), phases: [], protocol: [], boundaries: [], pages: [] };
               attempts.push(current);
             }
             if (current?.label === label && current.attempt === attempt) current.phases.push({ phase, elapsedMs, atMs: time() });
@@ -111,9 +121,21 @@ function main() {
     const fixtureLegs = labels.size * 2;
     const initial = attempts.filter(a => a.attempt === 1);
     const failed = initial.filter(a => !a.phases.some(m => m.phase === 'dom:ok'));
+    for (const attempt of attempts) {
+      // Do not infer a missing target was never created. Missing/truncated
+      // observations are unknown; only summarize the observed waiting pages.
+      const waiting = [...new Set(attempt.pages.filter(p=>p.phase==='waiting').map(p=>p.id))];
+      attempt.initialPages = waiting.map(id => {
+        const page = attempt.pages.filter(p=>p.id===id);
+        const terminal = page.find(p=>['ready','resolved-error','rejected'].includes(p.phase));
+        return { id, kind:page.at(-1).kind, created:page.some(p=>p.phase==='created'),
+          detached:page.some(p=>p.phase==='detached'), commandsReady:page.some(p=>p.phase==='commands-ready'),
+          outcome:terminal?.phase ?? (attempt.pagesTruncated ? 'unknown' : 'not-observed') };
+      });
+    }
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'startup-phases.json'), JSON.stringify({
-      schema: 2, probeLoads, probeUnavailable, fixtureLegs, firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
+      schema: 3, probeLoads, probeUnavailable, fixtureLegs, firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
       testExit: code, interrupted: Boolean(signal), attempts,
       note: 'Combined Node and Chromium protocol streams may reuse IDs; correlate only when unambiguous.',
     }, null, 2));
