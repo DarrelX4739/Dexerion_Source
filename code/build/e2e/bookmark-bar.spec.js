@@ -289,6 +289,12 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
         (previous.exitCode !== null || previous.signalCode !== null) + ' windows=' + windowCount);
     }
     run = null;
+    if (process.platform==='win32' && process.env.DEX_E2E_STARTUP_DETAIL==='1' && !paired && !nativeOne) {
+      const { restartFixtureReceipt }=require('./restart-fixture-receipt.cjs');
+      const receipt=restartFixtureReceipt({profile,cohort,liveCount:windowCount,
+        cleanExit:previous.exitCode===0 && previous.signalCode===null,fixture:urls});
+      console.log('[restart-fixture] '+JSON.stringify(receipt));
+    }
     if (paired || nativeOne) {
       await expect.poll(()=>[previous.exitCode,previous.signalCode],{timeout:8000}).toEqual([0,null]);
       pairedResult.cleanExit=true;

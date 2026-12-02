@@ -927,6 +927,7 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
     const mock=await startAiMock({reply:SITE_REPLY});
     let run;
     const evidence=[];
+    const parity=process.env.DEX_E2E_CODE_THEME_PARITY==='1';
     try {
       run=await launchDexerion({aiBase:mock.url,attempts:1});
       const {app,win,profile}=run;
@@ -939,7 +940,8 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
         await expect.poll(()=>win.evaluate(()=>[innerWidth,document.documentElement.dataset.theme]))
           .toEqual([width,theme]);
       };
-      await tune(550,'dark');
+      if (parity) await tune(1280,'light');
+      else await tune(550,'dark');
       await invoke('dex:ai-key-set','nvapi-e2e-code-keyboard');
       await invoke('dex:ai-open');
       await expect(win.locator('#ai-setup')).toBeHidden();
@@ -1023,6 +1025,112 @@ if (process.env.DEX_E2E_CODE_KEYBOARD === '1') {
         if(!wc || wc.isDestroyed()) throw new Error('Code view closed before paint');
         await wc.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
       },id);
+      if(parity){
+        await expect.poll(async()=>(await read())?.theme).toBe('light');
+        const view=await selectWorkspace();
+        expect(view.width).toBeGreaterThan(0);
+        expect(view.width).toBeLessThan(1280);
+        expect(await keyboard(view.id,null,true)).toBe(true);
+        await keyboard(view.id,'Tab');
+        await expect.poll(read).toMatchObject({focus:'summary',hit:true,ring:true,open:false});
+        await keyboard(view.id,'Space');
+        await expect.poll(read).toMatchObject({focus:'summary',open:true});
+        await keyboard(view.id,'Tab');
+        await expect.poll(read).toMatchObject({focus:'newpath',hit:true,ring:true,open:true});
+        const sameFocus=()=>expect.poll(read).toMatchObject({focus:'newpath',hit:true,ring:true,open:true});
+        await editorEval(app,`(() => {
+          const field=document.getElementById('newpath'), root=document.documentElement;
+          const rect=()=>{const box=field.getBoundingClientRect();return [box.x,box.y,box.width,box.height];};
+          const animations=()=>field.getAnimations().filter(a=>a.playState!=='finished' &&
+            ['background-color','border-top-color','border-right-color','border-bottom-color','border-left-color','box-shadow'].includes(a.transitionProperty));
+          const canvas=document.createElement('canvas');
+          canvas.width=canvas.height=1;
+          const pixel=canvas.getContext('2d',{willReadFrequently:true});
+          const luminance=rgb=>rgb.slice(0,3).reduce((sum,value,i)=>{
+            const c=value/255, linear=c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4;
+            return sum+linear*[0.2126,0.7152,0.0722][i];
+          },0);
+          const contrast=(background, foreground, opacity)=>{
+            pixel.clearRect(0,0,1,1);
+            pixel.globalAlpha=1; pixel.fillStyle=background; pixel.fillRect(0,0,1,1);
+            const bg=pixel.getImageData(0,0,1,1).data;
+            if(bg[3]!==255) return null;
+            pixel.globalAlpha=Number(opacity); pixel.fillStyle=foreground; pixel.fillRect(0,0,1,1);
+            const a=luminance(Array.from(bg)), b=luminance(Array.from(pixel.getImageData(0,0,1,1).data));
+            return Number(((Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)).toFixed(2));
+          };
+          const sample=()=>{
+            const style=getComputedStyle(field), placeholder=getComputedStyle(field,'::placeholder');
+            const token=document.createElement('span');
+            token.hidden=true;
+            token.style.backgroundColor='var(--pfield)';
+            field.parentNode.append(token);
+            const expected=getComputedStyle(token).backgroundColor;
+            token.remove();
+            return {theme:root.dataset.theme,background:style.backgroundColor,expected,
+              placeholder:placeholder.color,placeholderOpacity:placeholder.opacity,
+              placeholderContrast:contrast(style.backgroundColor,placeholder.color,placeholder.opacity),
+              outline:style.outlineStyle,ringShadow:style.boxShadow,rect:rect(),
+              open:document.getElementById('actions').open,focus:document.activeElement===field,
+              activeTransitions:animations().map(a=>a.transitionProperty)};
+          };
+          const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+          const settled=async()=>{
+            let timer;
+            try{
+              return await Promise.race([(async()=>{
+                // Force the new style before discovering the relevant CSS transitions.
+                sample();
+                await frame();
+                await Promise.allSettled(animations().map(a=>a.finished));
+                await frame(); await frame();
+                return sample();
+              })(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Field paint did not settle')),2200);})]);
+            }finally{clearTimeout(timer);}
+          };
+          const probe=window.__codeFieldTheme={sample,settled,immediate:null};
+          probe.observe=()=>{
+            const observer=new MutationObserver(()=>{
+              if(root.dataset.theme==='light'){ probe.immediate=sample(); observer.disconnect(); }
+            });
+            observer.observe(root,{attributes:true,attributeFilter:['data-theme']});
+          };
+          return true;
+        })()`);
+        const measure=()=>editorEval(app,'window.__codeFieldTheme.settled()');
+        const samples={};
+        evidence.push({mode:'theme-parity',samples});
+        samples.cold=await measure();
+        await shot(view.id,'field-cold-light');
+        // Change theme at fixed native viewport without moving the field.
+        await invoke('dex:settings-save',{theme:'dark'});
+        await expect.poll(async()=>(await read())?.theme).toBe('dark');
+        await sameFocus();
+        samples.dark=await measure();
+        await shot(view.id,'field-settled-dark');
+        await editorEval(app,'window.__codeFieldTheme.observe(); true');
+        await invoke('dex:settings-save',{theme:'light'});
+        await expect.poll(async()=>(await read())?.theme).toBe('light');
+        await expect.poll(()=>editorEval(app,'window.__codeFieldTheme.immediate')).toMatchObject({theme:'light'});
+        samples.early=await editorEval(app,'window.__codeFieldTheme.immediate');
+        await shot(view.id,'field-live-light-first-capture');
+        samples.live=await measure();
+        await shot(view.id,'field-live-light-settled');
+        await sameFocus();
+        expect((await selectWorkspace()).id).toBe(view.id);
+        for(const entry of [samples.cold,samples.dark,samples.live]){
+          expect(entry).toMatchObject({open:true,focus:true,rect:samples.cold.rect,activeTransitions:[]});
+          expect(entry.background).toBe(entry.expected);
+          expect(entry.placeholder).not.toBe(entry.background);
+          expect(Number(entry.placeholderOpacity)).toBeGreaterThan(0);
+          expect(entry.ringShadow!=='none' || entry.outline!=='none').toBe(true);
+        }
+        expect(samples.live).toEqual(samples.cold);
+        expect(samples.dark.expected).not.toBe(samples.cold.expected);
+        expect(await source()).toBe(draft);
+        expect(persisted()).toEqual(original);
+        return;
+      }
       let editor;
       for(const [width,theme,key] of [[550,'dark','Enter'],[1280,'light','Space']]){
         await tune(width,theme);
