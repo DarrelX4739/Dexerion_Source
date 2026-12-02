@@ -114,3 +114,8 @@
 - [ ] P1 Windows Search restart: one matched native vs debugger witness using the already failing fixture and exact saved rules; capture phase, requests and real visible state separately. Keep required checks and timeout intact.
 - [ ] P2 Code regression: cover IME, focus boundaries and unsaved draft handover in existing offline actual-editor tests; no product or workflow edits.
 - [x] Windows matched Reader witness: both source articles visible without debugger; matching debugger leg timed out. Scope and limitations in plan.
+
+### Tester turn 32 handback
+- [ ] P1 Linux qualification: repair only the closing-window sampler, with the cap, shrink and deferred restore assertions intact. Verify lifecycle and wrong-count controls; no browser changes on sampling error alone.
+- [ ] P2 Windows qualification: compare existing successful and failed Search launches and isolate one specific missing failure-stage observation without another duplicate pair or broader reruns. Keep current gates/timeout.
+- [x] Optional Windows Search pair and permanent offline Code Escape regression verified, with scope limits in plan.
