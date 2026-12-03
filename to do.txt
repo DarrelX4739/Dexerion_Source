@@ -231,3 +231,8 @@
 - [ ] P2 Keep chat's floating jump control off the open Settings sheet; confirm element/focus/hit testing and restore it on close. Match Dexerion design and screenshots.
 - [ ] Later bounded coverage: report nested native Bookmark button's passive offscreen/intersection separately from any assisted reveal; no gate/startup changes.
 - [x] Narrow Large-text keyboard case passed both platforms. Alpha 6/7 due focused Windows Search restart attachment, not the new UI case.
+
+### Tester turn 57 handback
+- [ ] P1 Characterize confirmed Linux first-paint gate failure with bounded owned-view and capture outcomes, no retries/deadline or gate weakening.
+- [ ] P2 Test both chat jump controls from a long-thread midpoint through a normal repaint under Settings and keyboard close; only fix proven retention or layering issues.
+- [x] Three marker fixes and staged stale Jump to bottom behavior passed native Windows/Linux. Alpha 6/7 due Linux first paint before menu assertions.
