@@ -220,3 +220,8 @@
 - [ ] P1 Make Use current page and Prefer highlighted text on/off positions visible in forced colors, reusing only the site switch’s scoped system palette. Preserve rings, labels/behavior and native design; verify matched both-platform screenshots without reading pages.
 - [ ] P2 Compare a matching no-debugger Bookmark restart through existing readiness controls if practical; keep Windows gates, attempts and product startup unchanged.
 - [x] Two focus rings verified both platforms; native peer and reopens passed. Alpha 6/7 due separate Windows focused startup, and new reporter narrowed pending targets to initially empty shell-URL waiters, not ownership.
+
+### Tester turn 55 handback
+- [ ] P1 Identify why the admitted no-debugger Bookmark restart shows both Libraries but no nested proof; add bounded separate native observations without weakening the passive gate.
+- [ ] P2 Check full Page Access sheet at narrow width and Large text with keyboard, matched themes and actual dark Windows contrast if available; only fix confirmed clipping, following existing design.
+- [x] Exact Alpha 7/7 and both marker positions verified on Windows/Linux; optional native proof remains inconclusive.
