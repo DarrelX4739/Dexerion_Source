@@ -3,6 +3,7 @@ const http = require('node:http');
 const { launchDexerion } = require('./app');
 const { clickOption, optionsEval } = require('./options-menu-fixture');
 const { checkBackgroundPaint } = require('./background-paint-fixture');
+const { START, MAX_OBSERVED, checkedView, parseCaptureStart, firstCaptureResult } = require('./first-live-paint.cjs');
 const fs = require('node:fs');
 
 async function withArticle(check, launchOptions = {}) {
@@ -293,11 +294,29 @@ test('live tab remains rendered while the options menu is open, and after tab sw
     const original = (await invoke('dex:get-state')).active;
     const other = await invoke('dex:new-tab', otherUrl, true);
     const toggle = win.locator('#menu-btn');
-    const snapshot = (target, capture = false, captureBudgetMs = null) => app.evaluate(async ({ BrowserWindow, nativeImage }, [url, capture, captureBudgetMs]) => {
+    const snapshot = (target, capture = false, captureBudgetMs = null, firstAttempt = 0) =>
+      app.evaluate(async ({ BrowserWindow, nativeImage }, [url, capture, captureBudgetMs, firstAttempt, prefix]) => {
       const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
       const children = owner.contentView.children;
       const page = children.find(view => view.webContents?.getURL() === url);
       const overlay = children.find(view => view.webContents?.getURL().includes('/options-menu.html'));
+      let observation;
+      if (firstAttempt) {
+        // Same owned content view and exact local URL lookup as the existing
+        // probe. These reads prove only view/fixture readiness, not painting.
+        const bounds = page?.getBounds();
+        observation = {
+          attempt:firstAttempt, attached:Boolean(page), visible:Boolean(page?.getVisible()),
+          boundsValid:Boolean(bounds && [bounds.x,bounds.y,bounds.width,bounds.height].every(Number.isFinite) &&
+            bounds.width > 0 && bounds.height > 0),
+          clipFits:Boolean(bounds && bounds.width >= 16 && bounds.height >= 16),
+          fixtureTitle:null, loadingMainFrame:null,
+        };
+        if (page && !page.webContents.isDestroyed()) {
+          observation.fixtureTitle = page.webContents.getTitle() === 'Mountain field notes';
+          observation.loadingMainFrame = page.webContents.isLoadingMainFrame();
+        }
+      }
       let pixel, captureError;
       if (page?.getVisible() && capture) {
         // Electron capturePage() can throw UnknownVizError on Linux child
@@ -310,6 +329,9 @@ test('live tab remains rendered while the options menu is open, and after tab sw
           const screenshot = debug.sendCommand('Page.captureScreenshot', {
             format: 'png', clip: { x: 10, y: 10, width: 6, height: 6, scale: 1 },
           });
+          // Sent before awaiting the same screenshot: retain the exact
+          // attempt's view checkpoint even if that command never returns.
+          if (observation) console.log(prefix + JSON.stringify(observation));
           const { data } = captureBudgetMs === null ? await screenshot : await Promise.race([
             screenshot,
             new Promise((_, reject) => {
@@ -328,9 +350,10 @@ test('live tab remains rendered while the options menu is open, and after tab sw
       return {
         attached: Boolean(page), visible: Boolean(page?.getVisible()), page: page?.getBounds(),
         overlay: overlay?.getBounds(), overlayVisible: Boolean(overlay?.getVisible()),
-        layerAbove: Boolean(page && overlay && children.indexOf(overlay) > children.indexOf(page)), pixel, captureError,
+        layerAbove: Boolean(page && overlay && children.indexOf(overlay) > children.indexOf(page)),
+        pixel, captureError, observation,
       };
-    }, [target, capture, captureBudgetMs]);
+    }, [target, capture, captureBudgetMs, firstAttempt, START]);
     const color = async (target, expected) => {
       const { pixel, captureError } = await snapshot(target, true);
       if (!pixel || pixel.length !== 4 || pixel[3] < 250) return captureError || 'No opaque pixels';
@@ -341,7 +364,40 @@ test('live tab remains rendered while the options menu is open, and after tab sw
     };
     const paintsGreen = () => color(url, 'green');
     const paintsRed = () => color(otherUrl, 'red');
-    await expect.poll(paintsGreen).toBe(true);
+    // The same first green assertion, with no extra capture or timeout. A
+    // pending command cannot erase the most recent completed sample.
+    let polls = 0, lastStarted = null, lastComplete = null, result = 'not-observed';
+    const recordCaptureStart = message => {
+      const candidate = parseCaptureStart(message.text());
+      if (candidate && candidate.attempt <= polls &&
+          (!lastStarted || candidate.attempt > lastStarted.attempt)) lastStarted = candidate;
+    };
+    app.on('console', recordCaptureStart);
+    try {
+      await expect.poll(async () => {
+        const attempt = ++polls;
+        result = 'evaluation-pending';
+        try {
+          const sample = await snapshot(url,true,null,attempt <= MAX_OBSERVED ? attempt : 0);
+          result = firstCaptureResult(sample);
+          const view = checkedView(sample.observation);
+          if (view) lastComplete = { view, result };
+          return result === 'green' || result;
+        } catch (error) {
+          result = 'evaluation-rejected';
+          throw error;
+        }
+      }, { message:'the active local tab paints green before opening Options' }).toBe(true);
+    } finally {
+      app.off('console', recordCaptureStart);
+      console.log('[live-tab-first-paint] ' + JSON.stringify({
+        polls:Math.min(polls, MAX_OBSERVED), clipped:polls > MAX_OBSERVED,
+        servedFixture:(visits.get('/article') || 0) > 0,
+        initialActiveFixtureVerified:true,
+        result:result === 'evaluation-pending' && polls === lastStarted?.attempt ? 'capture-pending' : result,
+        lastStarted, lastComplete,
+      }));
+    }
     const before = await snapshot(url);
     expect(before).toMatchObject({ attached: true, visible: true });
     expect((await snapshot(otherUrl)).attached).toBe(false);

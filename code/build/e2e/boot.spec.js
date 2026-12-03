@@ -939,6 +939,95 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       });
     }
   };
+  const checkJumpControlsAfterCoveredResize = async () => {
+    const page = run.win;
+    const thread = page.locator('#ai-messages');
+    const sheet = page.locator('#ai-settings-sheet');
+    const panel = page.locator('#ai-sidebar');
+    const more = page.locator('#ai-more');
+    const close = sheet.getByRole('button', {name:'Close', exact:true});
+    const jumps = [
+      page.locator('#ai-scroll-top'),
+      page.locator('#ai-scroll-bottom'),
+    ];
+    const nativeWindow = await run.app.browserWindow(page);
+    const [width,height,minHeight] = await nativeWindow.evaluate(w => [...w.getSize(),w.getMinimumSize()[1]]);
+    const mid = () => thread.evaluate(node =>
+      Math.min(node.scrollTop,node.scrollHeight-node.clientHeight-node.scrollTop));
+    const scroll = () => thread.evaluate(node => node.scrollTop);
+    const capture = async (theme, stage) => testInfo.attach('appearance-page-access-jump-'+theme+'-'+stage, {
+      body:await panel.screenshot({scale:'css',animations:'disabled'}),contentType:'image/png',
+    });
+    await thread.evaluate(node => {
+      const filler = document.createElement('div');
+      filler.id = 'e2e-jump-midpoint';
+      filler.setAttribute('aria-hidden','true');
+      filler.style.flex = '0 0 1600px';
+      node.append(filler);
+    });
+    try {
+      const short = Math.max(minHeight,Math.min(570,height-80));
+      expect(short).toBeLessThan(height);
+      for (const theme of ['light','dark']) {
+        await invoke('dex:settings-save', [{theme}]);
+        await expect(page.locator(':root')).toHaveAttribute('data-theme',theme);
+        await nativeWindow.evaluate((w,args) => w.setSize(...args), [width,height]);
+        await expect.poll(() => nativeWindow.evaluate(w => w.getSize())).toEqual([width,height]);
+        await thread.evaluate(node => { node.scrollTop = 0; });
+        await thread.hover();
+        await page.mouse.wheel(0,220);
+        await expect.poll(mid).toBeGreaterThan(80);
+        for (const button of jumps) await expect(button).toBeVisible();
+        const before = await scroll();
+        const points = await Promise.all(jumps.map(button => button.boundingBox().then(box =>
+          ({x:box.x+box.width/2,y:box.y+box.height/2}))));
+        await capture(theme,'standard-thread');
+        await openSiteSettings();
+        for (const [index,button] of jumps.entries()) {
+          await expect(button).toBeHidden();
+          await button.evaluate(node => node.focus());
+          await expect(button).not.toBeFocused();
+          await page.mouse.move(points[index].x,points[index].y);
+          await expect.poll(() => sheet.evaluate((node,{x,y}) =>
+            node.contains(document.elementFromPoint(x,y)),points[index])).toBe(true);
+        }
+
+        // Real window resize delivers the thread's ordinary ResizeObserver
+        // update. Both hidden attributes (not just CSS) must now be set.
+        const viewHeight = await page.evaluate(() => innerHeight);
+        await nativeWindow.evaluate((w,args) => w.setSize(...args), [width,short]);
+        await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThan(viewHeight);
+        for (const button of jumps) await expect(button).toHaveJSProperty('hidden',true);
+        await expect.poll(scroll).toBe(before);
+        await capture(theme,'short-settings');
+
+        await page.keyboard.press('Tab');
+        await expect(close).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(sheet).toBeHidden();
+        await expect(more).toBeFocused();
+        await expect.poll(scroll).toBe(before);
+        for (const button of jumps) await expect(button).toBeVisible();
+        await capture(theme,'short-restored-thread');
+
+        if (theme === 'light') {
+          await jumps[0].click();
+          await expect.poll(scroll).toBe(0);
+        } else {
+          await jumps[1].click();
+          await expect.poll(() => thread.evaluate(node =>
+            Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop))).toBeLessThanOrEqual(1);
+        }
+      }
+    } finally {
+      await nativeWindow.evaluate((w,args) => w.setSize(...args), [width,height]);
+      await nativeWindow.dispose();
+      await thread.evaluate(node => {
+        node.querySelector('#e2e-jump-midpoint')?.remove();
+        node.scrollTop = 0;
+      });
+    }
+  };
   const armPeerWitness = peer => peer.evaluate(async () => {
     const bridge = window.dexerion, root = document.getElementById('ai-sidebar');
     const settings = document.getElementById('ai-settings-sheet');
@@ -1060,6 +1149,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await check(control, false);
     await checkNarrowPageAccess();
     await checkJumpControlDoesNotCoverSettings();
+    await checkJumpControlsAfterCoveredResize();
   } finally {
     if (run) await run.app.close().catch(() => {});
     if (profile) fs.rmSync(profile, { recursive: true, force: true });

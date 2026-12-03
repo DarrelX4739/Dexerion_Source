@@ -10,7 +10,7 @@ const groups = [
   'account-profile-preservation.cjs early-session-restore.cjs site-permissions.cjs secret-storage.cjs credential-vault.js credential-fields.js credential-navigation.js sandbox-preload.cjs private-policy.js',
   'release-brand.cjs local-clock.cjs whats-new.cjs updater.cjs updater-settings-dom.cjs',
   'ai-read-tabs.cjs ai-agent-tab-scope.cjs ai-active-page-binding.cjs dexi-native-intents.cjs dexi-conversation-turn.cjs dexi-live-harness.cjs dexi-close-tabs.cjs dexi-native-tasks.cjs dexi-pomodoro.cjs pomo-render.cjs ai-pdf-attachment.cjs first-chat-draft.cjs',
-  'draft-sleep.cjs adaptive-power.js memory-sweep-fastpath.cjs resource-startup.cjs startup-barrier-evidence.cjs native-bookmark-restart.cjs snip-preview-retention.cjs text-size.cjs',
+  'draft-sleep.cjs adaptive-power.js memory-sweep-fastpath.cjs resource-startup.cjs startup-barrier-evidence.cjs native-bookmark-restart.cjs first-live-paint.cjs snip-preview-retention.cjs text-size.cjs',
   'artifact-menu-focus.cjs site-editor.cjs newtab-tasks-live.cjs extension-compat.cjs lucide-shell.cjs zip-runtime.cjs',
   'browser-parity.js browser-parity-pages.js first-no-document.js appearance.js onboarding.js preference-transactions.cjs',
   'workspaces.js tab-selection.js split-view.js reader-appearance.js json-view.js search-keywords.js',
