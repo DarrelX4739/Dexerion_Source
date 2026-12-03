@@ -755,6 +755,120 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       await expect(control).toBeChecked({checked:actual});
     }
   };
+  const checkNarrowPageAccess = async () => {
+    const page = run.win;
+    const sidebar = page.locator('#ai-sidebar');
+    const sheet = page.locator('#ai-settings-sheet');
+    const close = sheet.getByRole('button', {name:'Close', exact:true});
+    const more = page.locator('#ai-more');
+    const handle = page.getByRole('separator', {name:'Resize Dexerion AI'});
+    await close.focus(); // enter the existing sheet before resizing for this fixture
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await handle.focus();
+    await page.keyboard.press('Home');
+    await expect(handle).toHaveAttribute('aria-valuenow','320');
+    await expect.poll(() => sidebar.evaluate(node => node.getBoundingClientRect().width)).toBe(320);
+
+    const ownSite = await invoke('dex:ai-site-get');
+    expect(ownSite).toMatchObject({host:control,off:false});
+    const steps = [
+      ['close', '#ai-settings-close'],
+      ['current-page', '#ai-set-use-page'],
+      ['highlighted-text', '#ai-set-use-selection'],
+      ['full-page', '#ai-set-full-page'],
+      ['text-limit', '#ai-set-context-chars'],
+      ['current-site', '#ai-set-site'],
+    ];
+    const capture = async name => testInfo.attach('appearance-page-access-narrow-large-'+name, {
+      body:await sheet.screenshot({scale:'css',animations:'disabled'}),contentType:'image/png',
+    });
+    // Match normal themes on the same disposable window. Never change OS
+    // theme settings; if a real dark contrast theme is already present, keep
+    // its capture separate from Chromium's forced-color emulation.
+    const nativeDarkContrast = process.platform === 'win32' && await page.evaluate(() =>
+      matchMedia('(forced-colors: active)').matches && matchMedia('(prefers-color-scheme: dark)').matches);
+    testInfo.annotations.push({type:'native dark Windows contrast',
+      description:nativeDarkContrast ? 'active on runner' : 'not active or not on Windows'});
+    const variants = [
+      {name:'light',theme:'light',forcedColors:'none'},
+      {name:'dark',theme:'dark',forcedColors:'none'},
+      {name:'forced-emulated',theme:'dark',forcedColors:'active'},
+    ];
+    if (nativeDarkContrast) variants.push({name:'forced-native-dark',theme:'dark',forcedColors:null});
+    for (const variant of variants) {
+      await page.emulateMedia({forcedColors:variant.forcedColors});
+      expect(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(variant.forcedColors !== 'none');
+      await invoke('dex:settings-save', [{theme:variant.theme,fontSize:'large'}]);
+      const root = page.locator(':root');
+      await expect(root).toHaveAttribute('data-theme', variant.theme);
+      await expect(root).toHaveAttribute('data-text-size', 'large');
+      await expect.poll(() => root.evaluate(node =>
+        getComputedStyle(node).getPropertyValue('--dx-text-metric').trim())).toBe('1.32');
+      await openSiteSettings();
+      await check(control,false);
+      // The first Tab enters the sheet from its launcher. The real Tab
+      // events thereafter must reach all the controls; do not focus by ID.
+      const forward = [];
+      for (const [name, selector] of steps) {
+        await page.keyboard.press('Tab');
+        await expect(page.locator(selector), variant.name+' '+name).toBeFocused();
+        forward.push(await sheet.evaluate((node, key) => {
+          const focus = node.querySelector(key);
+          const isSwitch = focus.type === 'checkbox';
+          const painted = isSwitch ? focus.nextElementSibling : focus;
+          const label = isSwitch ? painted.nextElementSibling : null;
+          const clip = (isSwitch || focus.tagName === 'SELECT') ?
+            node.querySelector('.ai-panel-body') : node.querySelector('.ai-panel-head');
+          const b = clip.getBoundingClientRect(), s = getComputedStyle(painted);
+          const box = painted.getBoundingClientRect();
+          const ring = s.outlineStyle === 'none' ? 0 :
+            Math.max(0, parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset));
+          const fits = (r, pad=0) => r.width > 0 && r.height > 0 &&
+            r.left-pad >= b.left-1 && r.right+pad <= b.right+1 &&
+            r.top-pad >= b.top-1 && r.bottom+pad <= b.bottom+1;
+          const labelRange = label && document.createRange();
+          if (labelRange) labelRange.selectNodeContents(label);
+          const lines = labelRange ? Array.from(labelRange.getClientRects()) : [];
+          const interior = labelRange ? lines.length > 0 && lines.every(r => fits(r)) : true;
+          const labelCSS = label ? getComputedStyle(label) : null;
+          return {
+            indicator:focus.matches(':focus-visible') && s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 2,
+            indicatorFits:fits(box,ring),
+            labelFits:interior && labelCSS?.textOverflow !== 'ellipsis' && labelCSS?.visibility !== 'hidden',
+            thumbPosition:isSwitch ? (() => {
+              const marker = getComputedStyle(painted,'::after');
+              const offset = new DOMMatrixReadOnly(marker.transform === 'none' ? undefined : marker.transform).m41;
+              return marker.content !== 'none' && Math.abs(offset-(focus.checked ? 14 : 0)) <= 1;
+            })() : true,
+          };
+        },selector));
+        if (['close','current-page','highlighted-text','current-site'].includes(name)) {
+          await capture(variant.name+'-'+name);
+        }
+      }
+      for (const [name, selector] of steps.slice(0,-1).reverse()) {
+        await page.keyboard.press('Shift+Tab');
+        await expect(page.locator(selector), variant.name+' reverse '+name).toBeFocused();
+      }
+      await page.keyboard.press('Enter');
+      await expect(sheet).toBeHidden();
+      await expect(sidebar).toBeVisible();
+      await expect(more).toBeFocused();
+      for (const [index, observation] of forward.entries()) {
+        const [name] = steps[index];
+        expect.soft(observation.labelFits, variant.name+' '+name+' full label').toBe(true);
+        expect.soft(observation.thumbPosition, variant.name+' '+name+' marker position').toBe(true);
+        if (name !== 'full-page' && name !== 'text-limit') {
+          expect.soft(observation.indicator, variant.name+' '+name+' keyboard outline').toBe(true);
+          expect.soft(observation.indicatorFits, variant.name+' '+name+' outline clearance').toBe(true);
+        }
+      }
+      await expect(close).toBeHidden();
+      await expect.poll(() => invoke('dex:ai-site-get')).toEqual(ownSite);
+    }
+    await page.emulateMedia({forcedColors:null});
+  };
   const armPeerWitness = peer => peer.evaluate(async () => {
     const bridge = window.dexerion, root = document.getElementById('ai-sidebar');
     const settings = document.getElementById('ai-settings-sheet');
@@ -874,6 +988,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await check(paused, false);
     await navigate(control);
     await check(control, false);
+    await checkNarrowPageAccess();
   } finally {
     if (run) await run.app.close().catch(() => {});
     if (profile) fs.rmSync(profile, { recursive: true, force: true });
