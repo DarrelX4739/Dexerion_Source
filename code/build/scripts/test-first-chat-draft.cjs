@@ -23,7 +23,9 @@ async function setup(t) {
   w.dexerion = { on: (key, fn) => events.set(key, fn), invoke: async (key, args) => {
     calls.push({ key, args: structuredClone(args) });
     if (key === 'dex:get-state') return { account: { id: 'fixture' } };
-    if (key === 'dex:ai-status') return { hasKey: true, warm: true, modelsLoaded: true };
+    if (key === 'dex:ai-status') {
+      return control.status ? control.status() : { hasKey: true, warm: true, modelsLoaded: true };
+    }
     if (key === 'dex:ai-chats-list') return [...chats.values()].map(({ id, title }) => ({ id, title }));
     if (key === 'dex:ai-chat-create') {
       const chat = { id: 'chat-' + (chats.size + 1), title: 'New chat', messages: [] };
@@ -40,7 +42,12 @@ async function setup(t) {
       chat.messages.push(structuredClone(args.message));
       return structuredClone(chat);
     }
-    if (key === 'dex:ai-chat-open') return structuredClone(chats.get(args));
+    if (key === 'dex:ai-chat-open') {
+      if (control.open) await control.open(args);
+      return structuredClone(chats.get(args));
+    }
+    if (key === 'dex:confirm') return control.confirm?.(args) ?? false;
+    if (key === 'dex:ai-chat-clear' || key === 'dex:ai-chat-delete') throw new Error('Fixture must not mutate chat data.');
     if (key === 'dex:ai-inspect-tabs') return control.inspect?.(args);
     if (key === 'dex:ai-recipe-list') return [];
     if (key === 'dex:ai-send') return control.send ? control.send(args) : { ok: true, text: 'Fixture reply.' };
@@ -373,4 +380,133 @@ test('a chat change cancels the previous chat queue before the delayed drain', a
   await waitForQueue(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
   assert.deepEqual(h.chats.get('chat-2').messages.filter(m=>m.role==='user').map(m=>m.text),['Explicit fixture in the new chat']);
   assert.equal(h.forKey('dex:ai-chat-append').some(x=>x.args.message.text.includes('Never move')),false);
+});
+
+const quietQueueWindow = () => new Promise(resolve => setTimeout(resolve, 110));
+
+for (const dismissal of ['Cancel', 'Escape', 'native cancellation']) {
+  test('local confirmation holds the queue until ' + dismissal, async t => {
+    const h=await setup(t), held=defer(), native=defer(), skill=defer();
+    h.control.send=async args=>{
+      if (h.forKey('dex:ai-send').length===1) await held.wait;
+      else {
+        h.events.get('dex:ai-skill')({type:'skill-ask',reqId:args.reqId,id:'fixture-read',tier:2,skill:'fixture_read',what:'Read fixture item?'});
+        await skill.wait;
+      }
+      return {ok:true,text:'Fixture reply.'};
+    };
+    h.control.confirm=()=>native.wait;
+    const input=h.el('ai-input'), status=h.el('ai-taskbar-status'), card=h.el('ai-ask');
+    const send=text=>{input.value=text;h.enter();};
+    send('First held fixture');
+    await until(()=>h.forKey('dex:ai-send').length===1);
+    send('Clear this chat');
+    send('Read a fictional item');
+    input.value='Unsent draft';
+    held.resolve();
+    await waitForQueue(()=>!card.hidden);
+    assert.match(h.el('ai-ask-what').textContent,/^Clear this chat/);
+    await quietQueueWindow();
+    assert.equal(h.forKey('dex:ai-send').length,1);
+    assert.match(status.textContent,/queued · 1/);
+    assert.equal(card.hidden,false);
+    if (dismissal==='native cancellation') {
+      h.el('ai-ask-yes').click();
+      await until(()=>h.forKey('dex:confirm').length===1);
+      await quietQueueWindow();
+      assert.equal(h.forKey('dex:ai-send').length,1);
+      native.resolve(false);
+    } else if (dismissal==='Escape') {
+      h.el('ai-ask-no').dispatchEvent(new card.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    } else h.el('ai-ask-no').click();
+    await waitForQueue(()=>h.forKey('dex:ai-send').length===2 && !card.hidden);
+    assert.equal(h.el('ai-ask-what').textContent,'Read fixture item?');
+    assert.equal(h.forKey('dex:ai-skill-decide').length,0);
+    h.el('ai-ask-no').click();
+    await until(()=>h.forKey('dex:ai-skill-decide').length===1);
+    assert.deepEqual(h.forKey('dex:ai-skill-decide')[0].args,{id:'fixture-read',allow:false,scope:'deny'});
+    skill.resolve();
+    await waitForQueue(()=>status.hidden);
+    assert.equal(h.forKey('dex:ai-send').length,2);
+    assert.equal(h.forKey('dex:ai-chat-clear').length,0);
+    assert.equal(h.forKey('dex:ai-chat-delete').length,0);
+    assert.equal(input.value,'Unsent draft');
+  });
+}
+
+test('a failed History open resumes the surviving chat queue exactly once in order', async t => {
+  const h=await setup(t), held=defer(), opening=defer();
+  h.control.send=async()=>{if(h.forKey('dex:ai-send').length===1) await held.wait;return {ok:true,text:'Fixture reply.'};};
+  h.control.open=async id=>{if(id==='other-chat'){await opening.wait;throw new Error('Fixture open refused');}};
+  const input=h.el('ai-input'), status=h.el('ai-taskbar-status'), button=h.el('ai-send');
+  const send=text=>{input.value=text;h.enter();};
+  h.chats.set('other-chat',{id:'other-chat',title:'Other fixture chat',messages:[]});
+  send('First held fixture');
+  await until(()=>h.forKey('dex:ai-send').length===1);
+  send('Show my chat history');
+  send('First accepted same-chat fixture');
+  send('Second accepted same-chat fixture');
+  input.value='Unsent draft during navigation';
+  held.resolve();
+  await waitForQueue(()=>!h.el('ai-chat-sheet').hidden && button.getAttribute('aria-label')==='Send');
+  const row=h.el('ai-chat-sheet').querySelector('[data-id="other-chat"] .chat-main');
+  assert.ok(row,'History shows the target fixture');
+  row.click();
+  await until(()=>h.forKey('dex:ai-chat-open').some(c=>c.args==='other-chat'));
+  await quietQueueWindow();
+  assert.equal(h.forKey('dex:ai-send').length,1);
+  assert.match(status.textContent,/queued · 2/);
+  opening.resolve();
+  await waitForQueue(()=>h.forKey('dex:ai-send').length===3 && status.hidden);
+  const original = h.forKey('dex:ai-send')[0].args.chatId;
+  assert.deepEqual(h.chats.get(original).messages.filter(m=>m.role==='user').map(m=>m.text),
+    ['First held fixture','First accepted same-chat fixture','Second accepted same-chat fixture']);
+  assert.deepEqual(h.chats.get('other-chat').messages,[]);
+  assert.equal(input.value,'Unsent draft during navigation');
+});
+
+test('New chat dismisses the prior local confirmation and its pending queue', async t => {
+  const h=await setup(t), held=defer();
+  h.events.get('dex:ai-open')();
+  await tick();
+  h.control.send=async()=>{if(h.forKey('dex:ai-send').length===1) await held.wait;return {ok:true,text:'Fixture reply.'};};
+  const input=h.el('ai-input'), status=h.el('ai-taskbar-status'), card=h.el('ai-ask');
+  const send=text=>{input.value=text;h.enter();};
+  send('First held fixture');
+  await until(()=>h.forKey('dex:ai-send').length===1);
+  send('Clear this chat');
+  send('Pending in the original chat only');
+  held.resolve();
+  await waitForQueue(()=>!card.hidden);
+  assert.equal(card.ownerDocument.activeElement.id,'ai-ask-yes');
+  h.el('ai-new').click();
+  await waitForQueue(()=>h.chats.has('chat-2') && card.hidden && status.hidden && card.ownerDocument.activeElement===input);
+  send('Explicit new chat fixture');
+  await waitForQueue(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
+  assert.equal(h.forKey('dex:confirm').length,0);
+  assert.equal(h.forKey('dex:ai-chat-clear').length,0);
+  assert.deepEqual(h.chats.get('chat-2').messages.filter(m=>m.role==='user').map(m=>m.text),['Explicit new chat fixture']);
+});
+
+test('provider catalogue readiness, not an idle send, controls setup and effort eligibility', async t => {
+  const h=await setup(t);
+  const ready={hasKey:true,warm:true,modelsLoaded:true,allModels:['fixture-model'],model:'fixture-model'};
+  const empty={...ready,allModels:[],model:''};
+  const setupCard=h.el('ai-setup'), effort=h.el('ai-effort-wrap'), send=h.el('ai-send');
+  h.control.status=()=>ready;
+  h.events.get('dex:ai-open')();
+  await waitForQueue(()=>setupCard.hidden && !effort.hidden);
+  h.el('ai-input').value='Fictional provider readiness fixture';
+  h.enter();
+  await waitForQueue(()=>h.el('ai-messages').textContent.includes('Fixture reply.') && send.getAttribute('aria-label')==='Send');
+  h.control.status=()=>empty;
+  h.events.get('dex:ai-key-changed')();
+  await waitForQueue(()=>!setupCard.hidden && effort.hidden);
+  assert.equal(h.el('ai-keywarn').hidden,true);
+  assert.equal(send.getAttribute('aria-label'),'Send');
+  assert.equal(h.forKey('dex:ai-send').length,1);
+  h.control.status=()=>ready;
+  h.events.get('dex:ai-key-changed')();
+  await waitForQueue(()=>setupCard.hidden && !effort.hidden);
+  assert.equal(h.forKey('dex:ai-send').length,1);
 });

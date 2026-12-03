@@ -435,6 +435,15 @@ async function areaSidebar(ctx) {
   await win.evaluate(() => window.dexerion.invoke('dex:ai-open'));
   await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 20000 });
   await expect(win.locator('#ai-setup')).toBeHidden({ timeout: 20000 });
+  // Compare the failing Windows round with its neighboring controls. Record
+  // only eligibility, not catalogue IDs, provider keys, or conversation data.
+  const compareStage = process.platform === 'win32' && round >= 12 && round <= 14;
+  const first = compareStage ? await win.evaluate(() => ({
+    setupHidden: document.querySelector('#ai-setup').hidden,
+    effortHidden: document.querySelector('#ai-effort-wrap').hidden,
+    keyConfigured: document.querySelector('#ai-keywarn').hidden,
+    modelVisible: document.querySelector('#ai-model-wrap')?.hidden === false,
+  })) : null;
   await win.fill('#ai-input', ask);
   await win.press('#ai-input', 'Enter');
   await expect(win.locator('#ai-messages')).toContainText(reply, { timeout: 30000 });
@@ -452,7 +461,7 @@ async function areaSidebar(ctx) {
     };
   }, 'sidebar check');
   const posts = mock.requests.filter((r) => r.url.includes('/chat/completions') && (r.body || {}).max_tokens !== 1).length;
-  await win.evaluate((arg) => {
+  const last = await win.evaluate((arg) => {
     const check = window.__dxCheck;
     const input = document.querySelector('#ai-input').getBoundingClientRect();
     check('sidebar open', !document.querySelector('#ai-sidebar').hidden, 'ai-sidebar');
@@ -466,7 +475,29 @@ async function areaSidebar(ctx) {
     check('effort tiers present', document.querySelectorAll('#ai-effort-select option').length === 4, 'tiers');
     check('taskbar title present', (document.querySelector('#ai-taskbar-title').textContent || '').trim().length > 0, 'title');
     window.__dxProbe(arg.probes);
+    const effort = document.querySelector('#ai-effort-wrap');
+    return {
+      setupHidden: document.querySelector('#ai-setup').hidden,
+      effortHidden: effort.hidden,
+      effortHasBox: effort.getClientRects().length > 0,
+      keyConfigured: document.querySelector('#ai-keywarn').hidden,
+      modelVisible: document.querySelector('#ai-model-wrap')?.hidden === false,
+      sendIdle: document.querySelector('#ai-send').getAttribute('aria-label') === 'Send',
+    };
   }, { reply, posts, stored, probes: SIDEBAR_PROBES });
+  const eligibilityFailed = !last.setupHidden || last.effortHidden || !last.effortHasBox;
+  if (first || eligibilityFailed) {
+    const current = eligibilityFailed ? await win.evaluate(async () => {
+      const status = await window.dexerion.invoke('dex:ai-status').catch(() => null);
+      return status ? {
+        keyConfigured: Boolean(status.hasKey),
+        modelsLoaded: Boolean(status.modelsLoaded),
+        catalogueCount: Array.isArray(status.allModels) ? status.allModels.length : 0,
+        currentModelPresent: Boolean(status.model),
+      } : null;
+    }).catch(() => null) : null;
+    console.log('[sidebar-eligibility] ' + JSON.stringify({ round, first, last, current }));
+  }
 }
 
 async function areaSettings(ctx) {
