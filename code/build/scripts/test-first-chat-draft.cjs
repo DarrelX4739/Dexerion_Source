@@ -13,12 +13,13 @@ async function until(check) {
   for (let i = 0; i < 150; i++) { if (check()) return; await tick(); }
   assert.ok(check(), 'expected renderer state did not arrive');
 }
-async function setup(t) {
+async function setup(t, clock) {
   const dom = new JSDOM(fs.readFileSync(path.join(dir, 'shell.html'), 'utf8'), {
     url: 'https://fixture.invalid/', runScripts: 'outside-only', pretendToBeVisual: true,
   });
   t.after(() => dom.window.close());
   const w = dom.window, chats = new Map(), calls = [], control = {}, events = new Map();
+  clock?.install(w);
   const el = id => w.document.getElementById(id);
   w.dexerion = { on: (key, fn) => events.set(key, fn), invoke: async (key, args) => {
     calls.push({ key, args: structuredClone(args) });
@@ -608,3 +609,106 @@ test('a committed New Chat clears only an earlier create failure notice', async 
   assert.doesNotMatch(hint.textContent,/Could not start a chat/);
   assert.equal(input.value,'');
 });
+
+// Virtualize only the two timers under test. DOM events, renderer refresh,
+// provider IPC and message persistence still exercise the normal harness.
+function composerClock() {
+  let now=0, nextId=0;
+  const timers=new Map();
+  return {
+    install(w) {
+      const set=w.setTimeout.bind(w), clear=w.clearTimeout.bind(w);
+      w.setTimeout=(run,ms,...args)=>{
+        if(ms!==60 && ms!==3200) return set(run,ms,...args);
+        const id=--nextId;
+        timers.set(id,{at:now+ms,run:()=>run(...args)});
+        return id;
+      };
+      w.clearTimeout=id=>{if(id<0) timers.delete(id);else clear(id);};
+    },
+    advance(ms) {
+      const end=now+ms;
+      while (true) {
+        const next=[...timers].filter(([,task])=>task.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];
+        if(!next) break;
+        const [id,task]=next;
+        timers.delete(id);
+        now=task.at;
+        task.run();
+      }
+      now=end;
+    },
+  };
+}
+
+for(const behavior of ['expiry and manual feedback','manual feedback before expiry','a higher-priority append error']) {
+  test('New Chat failure notice preserves ' + behavior, async t => {
+    const clock=composerClock(), h=await setup(t,clock), provider=defer(), creation=defer();
+    const input=h.el('ai-input'), hint=h.el('ai-hint'), status=h.el('ai-taskbar-status'), button=h.el('ai-send');
+    const send=text=>{input.value=text;h.enter();};
+    h.events.get('dex:ai-open')();
+    await tick();
+    h.control.send=async()=>{
+      if(h.forKey('dex:ai-send').length===1) await provider.wait;
+      return {ok:true,text:'Fictional response.'};
+    };
+    h.control.create=async id=>{
+      if(id==='chat-2') {
+        await creation.wait;
+        h.chats.delete(id);
+        throw new Error('Fixture create failure');
+      }
+    };
+    if(behavior==='a higher-priority append error') {
+      h.control.append=({message})=>{
+        if(message.text==='Automatic fixture one') throw new Error('Fixture append refused');
+      };
+    }
+    send('Original held fixture');
+    await until(()=>h.forKey('dex:ai-send').length===1);
+    send('Automatic fixture one');
+    if(behavior==='expiry and manual feedback') send('Automatic fixture two');
+    input.value='Unsent draft stays editable';
+    provider.resolve();
+    await until(()=>button.getAttribute('aria-label')==='Send');
+    h.el('ai-new').click();
+    await until(()=>h.forKey('dex:ai-chat-create').length===2);
+    const focusBefore=hint.ownerDocument.activeElement;
+    creation.resolve();
+    await until(()=>/Could not start a chat/.test(hint.textContent));
+    const notice=hint.textContent;
+    assert.equal(hint.ownerDocument.activeElement,focusBefore);
+    assert.equal(hint.parentElement.getAttribute('aria-live'),'polite');
+    clock.advance(59);
+    await tick();
+    assert.equal(h.forKey('dex:ai-send').length,1);
+    assert.equal(hint.textContent,notice);
+    clock.advance(1);
+    if(behavior==='a higher-priority append error') {
+      await until(()=>hint.textContent==='Fixture append refused');
+      assert.equal(h.forKey('dex:ai-send').length,1);
+      assert.equal(h.forKey('dex:ai-chat-append').filter(c=>c.args.message.text==='Automatic fixture one').length,1);
+      assert.equal(input.value,'Unsent draft stays editable');
+      assert.equal(status.hidden,true);
+      return;
+    }
+    await until(()=>h.forKey('dex:ai-send').length===2 && button.getAttribute('aria-label')==='Send');
+    assert.equal(hint.textContent,notice,'the automatic send receipt must not replace the failure hint');
+    assert.equal(input.value,'Unsent draft stays editable');
+    if(behavior==='expiry and manual feedback') {
+      assert.match(status.textContent,/queued · 1/);
+      clock.advance(60);
+      await until(()=>h.forKey('dex:ai-send').length===3 && status.hidden);
+      assert.deepEqual(h.chats.get('chat-1').messages.filter(m=>m.role==='user').map(m=>m.text),
+        ['Original held fixture','Automatic fixture one','Automatic fixture two']);
+      clock.advance(3079);
+      assert.equal(hint.textContent,notice);
+      clock.advance(1);
+      assert.equal(hint.textContent,'');
+    }
+    assert.equal(status.hidden,true);
+    send('Manual follow-up fixture');
+    await until(()=>hint.textContent==='Sent');
+    assert.equal(hint.textContent,'Sent');
+  });
+}

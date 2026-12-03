@@ -3549,7 +3549,9 @@ function sanitizeInput(text) {
     if (!fromQueue && targetedMessage === target) clearTarget();
     renderList();
     renderMessages();
-    hintNote('Sent');
+    // A routine receipt for an automatic send must not erase the New Chat
+    // failure announcement before its existing timer expires.
+    if (!fromQueue || $('#ai-hint')?.textContent !== CHAT_CREATE_FAILED) hintNote('Sent');
     return { pageUrl, stillSelected, nativeCommand, allowNative: !files.length && !target && !preset && !pageChip && !agentPrefs.agent && !pagePrefs.usePage };
   }
 
