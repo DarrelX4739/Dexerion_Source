@@ -4,6 +4,7 @@
 // NIM mock — no network, no real key, throwaway profile.
 
 const fs = require('fs');
+const http = require('node:http');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { startAiMock } = require('./ai-mock');
@@ -158,16 +159,16 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
     // 7. Per-site off: reading refuses while off, and turning it back on works.
     const site = await win.evaluate(async () => {
       const before = await window.dexerion.invoke('dex:ai-site-get');
-      const off = await window.dexerion.invoke('dex:ai-site-set', { off: true });
+      const off = await window.dexerion.invoke('dex:ai-site-set', { host: before.host, off: true });
       const read = await window.dexerion.invoke('dex:ai-read-page').catch((error) => ({ ok: false, error: error.message }));
-      const back = await window.dexerion.invoke('dex:ai-site-set', { off: false });
-      return { host: before.host, off: off.off, readOk: read && read.ok, readError: read && read.error, back: back.off };
+      const back = await window.dexerion.invoke('dex:ai-site-set', { host: before.host, off: false });
+      return { host: before.host, off, readOk: read && read.ok, readError: read && read.error, back };
     });
     expect(site.host.length).toBeGreaterThan(0);
-    expect(site.off).toBe(true);
+    expect(site.off).toMatchObject({ host: site.host, ok: true, off: true });
     expect(site.readOk).toBe(false);
     expect(String(site.readError)).toMatch(/off for/);
-    expect(site.back).toBe(false);
+    expect(site.back).toMatchObject({ host: site.host, ok: true, off: false });
 
     // 8. Conversations switch: saved while on, session-only while off, and
     //    the off case leaves no bytes on disk.
@@ -593,5 +594,70 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
   } finally {
     await app.close().catch(() => {});
     await mock.close();
+  }
+});
+
+test('the per-site AI pause follows the displayed host and survives a same-profile reopen', async () => {
+  const server = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end('<!doctype html><title>Local pause settings fixture</title>');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const port = server.address().port;
+  const paused = '127.0.0.1', control = 'localhost';
+  let run, profile;
+  const invoke = (name, ...args) =>
+    run.win.evaluate(([channel, values]) => window.dexerion.invoke(channel, ...values), [name, args]);
+  const toggle = () => run.win.locator('#ai-set-site');
+  const check = async (host, off) => {
+    await expect.poll(() => invoke('dex:ai-site-get')).toMatchObject({ host, off });
+    await expect(run.win.locator('#ai-set-site-host')).toHaveText(host);
+    await expect(toggle()).toHaveAccessibleName('Use AI on ' + host);
+    await expect(toggle()).toBeEnabled();
+    await expect(toggle()).toBeChecked({ checked: !off });
+  };
+  const navigate = host => invoke('dex:new-tab', 'http://' + host + ':' + port + '/fixture', false);
+  const openSiteSettings = async () => {
+    // A restored sidebar may already be visible; do not toggle it closed.
+    const panel = run.win.locator('#ai-sidebar');
+    if (!await panel.isVisible()) await invoke('dex:ai-open');
+    await expect(panel).toBeVisible();
+    await run.win.locator('#ai-more').click();
+    await run.win.locator('#ai-more-menu [data-sheet="settings"]').click();
+    await expect(run.win.locator('#ai-settings-sheet')).toBeVisible();
+  };
+  try {
+    run = await launchDexerion();
+    profile = run.profile;
+    await navigate(paused);
+    await openSiteSettings();
+    await check(paused, false);
+    await toggle().focus();
+    await toggle().press('Space');
+    await check(paused, true);
+    await expect(toggle()).toBeFocused();
+
+    // Leave the sidebar and settings sheet open: reopening either can hide
+    // stale site state. Nothing in this fixture asks Dexi to read a page.
+    await navigate(control);
+    await check(control, false);
+    await navigate(paused);
+    await check(paused, true);
+
+    await run.app.close();
+    run = null;
+    run = await launchDexerion({ profile });
+    await navigate(paused);
+    await openSiteSettings();
+    await check(paused, true);
+    await navigate(control);
+    await check(control, false);
+  } finally {
+    if (run) await run.app.close().catch(() => {});
+    if (profile) fs.rmSync(profile, { recursive: true, force: true });
+    await new Promise(resolve => server.close(resolve));
   }
 });

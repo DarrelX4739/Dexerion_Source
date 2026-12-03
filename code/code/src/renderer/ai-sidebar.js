@@ -1080,11 +1080,53 @@
   // the whole page as a <page_context> block.
   let pagePrefs = { usePage: false, fullPage: false, contextChars: 12000, useSelection: true };
   // Per-site switch for the active tab (hostname + off), read from main.
-  let sitePrefs = { host: '', off: false };
+  let sitePrefs = null;
+  let siteContext = '';
+  let siteContextHost;
+  let siteRead = null;
+  let siteWrite = null;
+
+  function applySitePreference(site) {
+    sitePrefs = site && typeof site.host === 'string' && typeof site.off === 'boolean' &&
+      (siteContextHost === undefined || site.host === siteContextHost) ? { host: site.host, off: site.off } : null;
+    paintSiteSetting();
+    paintPageToggle();
+    return sitePrefs;
+  }
+
+  function refreshSitePreference() {
+    if (siteWrite) return Promise.resolve(sitePrefs);
+    if (siteRead) return siteRead;
+    const request = window.dexerion.invoke('dex:ai-site-get').catch(() => null).then(site =>
+      siteRead === request ? applySitePreference(site) : null
+    ).finally(() => {
+      if (siteRead === request) siteRead = null;
+    });
+    siteRead = request;
+    return request;
+  }
+
+  function syncSiteContext(next) {
+    const tab = next?.tabs?.find(tab => tab.id === next.active);
+    let host;
+    if (tab) {
+      try { host = new URL(tab.url).hostname.toLowerCase(); } catch { host = ''; }
+    }
+    const key = JSON.stringify([next?.account?.id, next?.active, host]);
+    if (siteContext === key) return;
+    siteContext = key;
+    siteContextHost = host;
+    siteRead = null;
+    siteWrite = null;
+    applySitePreference(null);
+    const label = document.getElementById('ai-page-label');
+    if (label) label.textContent = 'Reading this page — say “stop using this page” to switch it off';
+    if (!panel.hidden && next?.aiOpen !== false) refreshSitePreference();
+  }
 
   function paintPageToggle() {
     const strip = document.getElementById('ai-page-strip');
-    const active = pagePrefs.usePage && !sitePrefs.off;
+    const active = pagePrefs.usePage && sitePrefs && !sitePrefs.off;
     if (strip) strip.hidden = !active;
   }
 
@@ -1101,12 +1143,13 @@
   }
 
   async function loadPagePrefs() {
-    const [prefs, site] = await Promise.all([
+    const owner = accountId;
+    const [prefs] = await Promise.all([
       window.dexerion.invoke('dex:ai-page-get').catch(() => null),
-      window.dexerion.invoke('dex:ai-site-get').catch(() => null),
+      refreshSitePreference(),
     ]);
+    if (owner !== accountId) return;
     if (prefs && typeof prefs === 'object') pagePrefs = prefs;
-    if (site && typeof site === 'object') sitePrefs = site;
     paintPageToggle();
   }
 
@@ -1141,9 +1184,18 @@
   async function togglePage(force) {
     const next = typeof force === 'boolean' ? force : !pagePrefs.usePage;
     // A page-reading shortcut must not silently remove a durable site pause.
-    if (next && sitePrefs.off) {
-      hintNote('Dexerion AI is off for this site. Turn it back on in Assistant settings.');
-      return;
+    if (next) {
+      const context = siteContext;
+      const site = sitePrefs || await refreshSitePreference();
+      if (context !== siteContext) return;
+      if (!site) {
+        hintNote('Could not check this site’s AI setting. Try again.');
+        return;
+      }
+      if (site.off) {
+        hintNote('Dexerion AI is off for this site. Turn it back on in Assistant settings.');
+        return;
+      }
     }
     const prefs = await window.dexerion.invoke('dex:ai-page-set', { usePage: next }).catch(() => null);
     if (prefs && typeof prefs === 'object') pagePrefs = prefs;
@@ -3684,10 +3736,9 @@ function sanitizeInput(text) {
 
   window.dexerion.on('dex:state', next => {
     state = next;
-    if (state && state.account) {
-      accountChanged(state.account.id);
-      if (state.aiOpen && panel.hidden) setPanel(true);
-    }
+    if (state && state.account) accountChanged(state.account.id);
+    syncSiteContext(state);
+    if (state?.account && state.aiOpen && panel.hidden) setPanel(true);
     // Ctrl+Shift+A, the toolbar button and the menu all toggle through main;
     // this keeps the panel in step even when the close came from outside it.
     if (state && state.aiOpen === false && !panel.hidden) setPanel(false);
@@ -4439,11 +4490,11 @@ function sanitizeInput(text) {
   function paintSiteSetting() {
     const siteToggle = document.getElementById('ai-set-site');
     if (siteToggle) {
-      siteToggle.disabled = !sitePrefs.host;
-      siteToggle.checked = Boolean(sitePrefs.host) && !sitePrefs.off;
+      siteToggle.disabled = !sitePrefs?.host;
+      siteToggle.checked = Boolean(sitePrefs?.host) && !sitePrefs.off;
     }
     const hostEl = document.getElementById('ai-set-site-host');
-    if (hostEl) hostEl.textContent = sitePrefs.host || 'this site';
+    if (hostEl) hostEl.textContent = sitePrefs?.host || 'this site';
   }
 
   async function syncSettingsSheet() {
@@ -4452,13 +4503,13 @@ function sanitizeInput(text) {
     invalidateStatusLoads();
     const statusSeq = loadStatusSeq;
     try {
-      const [page, agent, ui, status, site, caps] = await Promise.all([
+      const [page, agent, ui, status, caps] = await Promise.all([
         window.dexerion.invoke('dex:ai-page-get').catch(() => null),
         window.dexerion.invoke('dex:ai-agent-get').catch(() => null),
         window.dexerion.invoke('dex:ai-ui-get').catch(() => null),
         window.dexerion.invoke('dex:ai-status').catch(() => null),
-        window.dexerion.invoke('dex:ai-site-get').catch(() => null),
         window.dexerion.invoke('dex:ai-caps-get').catch(() => null),
+        refreshSitePreference(),
       ]);
       if (status) {
         applyStatus(status, statusSeq);
@@ -4492,10 +4543,6 @@ function sanitizeInput(text) {
         set('ai-set-save-chats', ui.saveChats !== false);
         set('ai-set-planfirst', ui.agentPlanFirst === true);
         applyAiWidth(ui.width);
-      }
-      if (site && typeof site === 'object') {
-        sitePrefs = site;
-        paintSiteSetting();
       }
       if (caps && typeof caps === 'object') {
         aiCaps = caps;
@@ -4546,12 +4593,20 @@ function sanitizeInput(text) {
       }).catch(() => {});
     });
     onToggle('ai-set-site', async v => {
-      const currentAccount = accountId;
-      const res = await window.dexerion.invoke('dex:ai-site-set', { host: sitePrefs.host, off: !v }).catch(() => null);
-      if (currentAccount !== accountId) return;
-      if (res && typeof res === 'object') sitePrefs = res;
-      paintSiteSetting();
-      paintPageToggle();
+      paintSiteSetting(); // Keep the displayed state truthful until the write settles.
+      if (!sitePrefs?.host || siteWrite) return;
+      const request = { host: sitePrefs.host, off: !v };
+      siteWrite = request;
+      siteRead = null; // Never let an older background read replace this result.
+      const res = await window.dexerion.invoke('dex:ai-site-set', request).catch(() => null);
+      if (siteWrite !== request) return;
+      siteWrite = null;
+      if (res?.host === request.host) {
+        applySitePreference(res);
+      } else if (res && res.host !== request.host) {
+        applySitePreference(null);
+        refreshSitePreference();
+      }
       if (!res?.ok) hintNote(res?.error || 'Could not save this site’s AI setting.');
       else if (res.off) hintNote('Dexerion AI is off for this site. Reading and acting are paused here.');
     });
@@ -4882,10 +4937,9 @@ function sanitizeInput(text) {
 
   window.dexerion.invoke('dex:get-state').then(next => {
     state = next;
-    if (state && state.account) {
-      accountChanged(state.account.id);
-      if (state.aiOpen && panel.hidden) setPanel(true);
-    }
+    if (state && state.account) accountChanged(state.account.id);
+    syncSiteContext(state);
+    if (state?.account && state.aiOpen && panel.hidden) setPanel(true);
     if (window.lucide && window.lucide.createIcons) {
       try { window.lucide.createIcons(); } catch {}
     }
