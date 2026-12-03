@@ -139,3 +139,8 @@
 - [ ] P1 Linux Dexi Tasks: isolate why the second submitted prompt did not show its own approval card; preserve consent/exactly-once behavior and cover the real queued-send path.
 - [ ] P2 Windows qualification: compare full and focused Search with retained evidence; keep required checks unchanged and park investigation if no new differentiator.
 - [x] Verified Code hint during native theme switches and presence of visible field focus in emulated forced colors; native Windows system contrast schemes not tested.
+
+### Tester turn 37 handback
+- [ ] P1 Composer reliability: reproduce or rule out typed/overflow draft loss while three queued prompts drain; if confirmed, preserve the unsent draft without changing FIFO, exactly-once delivery, or explicit consent.
+- [ ] P2 Composer accessibility coverage: verify the existing queued status is visible and exposed while waiting, then consumed/cleared, without stealing focus or overstating screen-reader evidence.
+- [x] Native ordinary-language Tasks queue, separate approval, deny and no second write passed Windows and Linux; Windows focused Search restart still blocks a green run (6/7 overall).
