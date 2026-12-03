@@ -154,3 +154,7 @@
 - [ ] P1 Confirmation lifecycle: keep pending local decisions isolated from queue continuation; verify Cancel-only with inert callbacks and unchanged separate consent.
 - [ ] P2 Failed History open: preserve eligible pending entries in the unchanged chat without ever sending into another chat/account.
 - [x] Mixed local-to-chat, draft/queue/AX status, Tasks and Pomodoro passed both OS. Alpha 6/7: Windows failed R13 Sidebar and a separate Reader restart attachment.
+
+### Tester turn 40 handback
+- [ ] P1 Failed New Chat: keep eligible queued entries and unsent draft with original chat on create failure; provide accessible existing-style feedback. Test success isolation and stale completion, no scope expansion.
+- [x] Cancellation and failed History switch passed hosted renderer checks on both OS. Windows R13 sidebar passed rounds 12–14, prior cause unresolved; Reader/Search restart attaches still leave Alpha 6/7.
