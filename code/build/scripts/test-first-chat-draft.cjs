@@ -752,3 +752,62 @@ for(const mode of ['sidebar control','outside control','removed control','anothe
     assert.equal(h.forKey('dex:ai-send').length,2);
   });
 }
+
+for(const mode of ['sidebar control','outside control','removed control','inactive shell']) {
+  test('rejected queued save preserves keyboard focus: '+mode, async t=>{
+    const clock=composerClock(), h=await setup(t,clock);
+    const provider=defer(), append=defer();
+    const input=h.el('ai-input'), button=h.el('ai-send'), status=h.el('ai-taskbar-status'), hint=h.el('ai-hint');
+    const doc=input.ownerDocument;
+    doc.hasFocus=()=>mode!=='inactive shell';
+    h.events.get('dex:ai-open')();
+    await tick();
+    h.control.send=async()=>{
+      if(h.forKey('dex:ai-send').length===1) await provider.wait;
+      return {ok:true,text:'Synthetic save fixture reply'};
+    };
+    h.control.append=async({message})=>{
+      if(message.text==='Refused queued fixture') {
+        await append.wait;
+        throw new Error('Fixture queued save refused');
+      }
+    };
+    const send=text=>{input.value=text;h.enter();};
+    const draft='Not submitted while the save is pending';
+    send('Initial held fixture');
+    await until(()=>h.forKey('dex:ai-send').length===1);
+    send('Refused queued fixture');
+    send('Eligible queued fixture');
+    input.value=draft;
+    provider.resolve();
+    await until(()=>button.getAttribute('aria-label')==='Send');
+    clock.advance(60);
+    const rejected=()=>h.forKey('dex:ai-chat-append').filter(c=>c.args.message.text==='Refused queued fixture');
+    await until(()=>rejected().length===1);
+    const candidate=mode==='outside control'?h.el('omnibox'):h.el('ai-attach-btn');
+    candidate.focus();
+    assert.equal(doc.activeElement,candidate);
+    if(mode==='removed control') candidate.remove();
+    if(mode==='inactive shell') candidate.blur();
+    const expected=mode==='removed control'?input:mode==='inactive shell'?doc.body:candidate;
+    const observed=[];
+    const listener=new doc.defaultView.MutationObserver(()=>observed.push(hint.textContent));
+    listener.observe(hint,{childList:true,characterData:true,subtree:true});
+    t.after(()=>listener.disconnect());
+    append.resolve();
+    await until(()=>hint.textContent==='Fixture queued save refused' && button.getAttribute('aria-label')==='Send');
+    assert.equal(doc.activeElement.id || doc.activeElement.tagName,expected.id || expected.tagName);
+    assert.equal(hint.parentElement.getAttribute('aria-live'),'polite');
+    assert.equal(input.value,draft);
+    assert.match(status.textContent,/queued · 1/);
+    assert.equal(h.forKey('dex:ai-send').length,1);
+    clock.advance(60);
+    await until(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
+    assert.equal(rejected().length,1);
+    assert.equal(observed.filter(value=>value==='Fixture queued save refused').length,1);
+    assert.equal(doc.activeElement,expected);
+    assert.equal(input.value,draft);
+    assert.deepEqual(h.chats.get('chat-1').messages.filter(m=>m.role==='user').map(m=>m.text),
+      ['Initial held fixture','Eligible queued fixture']);
+  });
+}
