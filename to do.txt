@@ -166,3 +166,7 @@
 ### Tester turn 42 handback
 - [ ] P1 Queued-reply keyboard focus: reproduce and, if confirmed, preserve focus deliberately moved to a stable control during automatic delivery. Keep existing fallback and explicit dialog/consent/navigation focus.
 - [x] Notice expiry and priority verified in renderer on both OS; both full desktop suites passed. Alpha 6/7 due focused Windows restart attachment.
+
+### Tester turn 43 handback
+- [ ] P1 Rejected queued save: keep deliberate keyboard focus while retaining the error, unsent draft, normal fallback and no duplicate append/provider call; confirm in actual sidebar renderer using synthetic IPC. Preserve queue, consent, other user flows and native Dexerion design.
+- [x] Normal queued reply preserved visible Attach focus and the manual draft on Windows/Linux. Both full desktop suites passed. Alpha remains 6/7: focused one-window Bookmark and Search restart attachment timed out.
