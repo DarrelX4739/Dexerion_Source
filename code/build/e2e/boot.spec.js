@@ -630,7 +630,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await page.locator('#ai-more-menu [data-sheet="settings"]').click();
     await expect(page.locator('#ai-settings-sheet')).toBeVisible();
   };
-  const focusPaint = async (name, checked) => {
+  const focusPaint = async (name, checked, { checkThumb = false } = {}) => {
     const page = run.win;
     const previous = page.locator('#ai-set-context-chars');
     const track = page.locator('#ai-set-site + .ai-switch-track');
@@ -651,7 +651,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       const r = node.getBoundingClientRect(), body = node.closest('.ai-panel-body').getBoundingClientRect();
       return {
         visible:node.previousElementSibling.matches(':focus-visible'), outline:s.outlineStyle,
-        width:parseFloat(s.outlineWidth), offset:parseFloat(s.outlineOffset),
+        width:parseFloat(s.outlineWidth), offset:parseFloat(s.outlineOffset), foreground:s.borderTopColor,
         clearance:Math.min(r.left-body.left, body.right-r.right, r.top-body.top, body.bottom-r.bottom),
       };
     });
@@ -665,28 +665,61 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
 
     // Compare the same CSS-pixel locations on the center of the ring's top
     // edge. A computed outline alone does not prove it is actually painted.
-    const contrast = await page.evaluate(async ({ before, after, x, y }) => {
-      async function samples(encoded) {
+    const contrast = await page.evaluate(async ({ before, after, x, y, thumb }) => {
+      async function decode(encoded) {
         const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
         const image = await createImageBitmap(new Blob([bytes], {type:'image/png'}));
         try {
           const canvas = new OffscreenCanvas(image.width,image.height);
           const ctx = canvas.getContext('2d');
           ctx.drawImage(image,0,0);
-          return ctx.getImageData(x-3,y,7,1).data;
+          return ctx;
         } finally { image.close(); }
       }
-      const [a,b] = await Promise.all([samples(before),samples(after)]);
+      const [a,b] = await Promise.all([decode(before),decode(after)]);
       const linear = n => n/255 <= 0.04045 ? n/255/12.92 : ((n/255 + 0.055)/1.055)**2.4;
       const lum = (p,i) => 0.2126*linear(p[i])+0.7152*linear(p[i+1])+0.0722*linear(p[i+2]);
-      return Array.from({length:7},(_,i)=>{
-        const x=lum(a,i*4),y=lum(b,i*4);
-        return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);
-      }).sort((a,b)=>a-b)[3];
+      function compare(first, second) {
+        return Array.from({length:7},(_,i)=>{
+          const x=lum(first,i*4),y=lum(second,i*4);
+          return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);
+        }).sort((a,b)=>a-b)[3];
+      }
+      const samples = (ctx,x,y) => ctx.getImageData(x-3,y,7,1).data;
+      const ring = compare(samples(a,x,y),samples(b,x,y));
+      if (!thumb) return {ring};
+      // Check the expected and opposite positions in each screenshot, then
+      // compare each position with the track border's resolved system
+      // foreground, avoiding anti-aliasing on the one-pixel border itself.
+      // This rejects a reversed or missing thumb even when the ring passes.
+      const swatch = new OffscreenCanvas(7,1).getContext('2d');
+      swatch.fillStyle = thumb.foreground;
+      swatch.fillRect(0,0,7,1);
+      const edge = swatch.getImageData(0,0,7,1).data;
+      const marker = ctx => {
+        const left = samples(ctx,thumb.left,thumb.y);
+        const right = samples(ctx,thumb.right,thumb.y);
+        const [on,off] = thumb.checked ? [right,left] : [left,right];
+        return { contrast:compare(on,off), markerEdge:compare(on,edge), emptyEdge:compare(off,edge) };
+      };
+      return { ring, unfocused:marker(a), focused:marker(b) };
     }, { before:unfocused.toString('base64'), after:focused.toString('base64'),
       x:Math.floor(bounds.x + bounds.width/2 - clip.x),
-      y:Math.floor(bounds.y - style.offset - style.width/2 - clip.y) });
-    expect(contrast, name+' focus ring versus the same unfocused pixels').toBeGreaterThanOrEqual(3);
+      y:Math.floor(bounds.y - style.offset - style.width/2 - clip.y),
+      thumb:checkThumb ? {
+        left:Math.floor(bounds.x + 10 - clip.x),
+        right:Math.floor(bounds.x + bounds.width - 10 - clip.x),
+        y:Math.floor(bounds.y + bounds.height/2 - clip.y),
+        foreground:style.foreground, checked,
+      } : null });
+    expect(contrast.ring, name+' focus ring versus the same unfocused pixels').toBeGreaterThanOrEqual(3);
+    if (checkThumb) {
+      for (const [state, entry] of Object.entries({unfocused:contrast.unfocused,focused:contrast.focused})) {
+        expect(entry.contrast, name+' '+state+' thumb versus empty position').toBeGreaterThanOrEqual(3);
+        expect(entry.markerEdge, name+' '+state+' thumb matches system foreground').toBeLessThan(1.5);
+        expect(entry.emptyEdge, name+' '+state+' empty position versus system foreground').toBeGreaterThanOrEqual(3);
+      }
+    }
     await testInfo.attach(name+'-unfocused',{body:unfocused,contentType:'image/png'});
     await testInfo.attach(name+'-focused',{body:focused,contentType:'image/png'});
   };
@@ -708,7 +741,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await focusPaint('site-switch-light-checked',true);
     await run.win.emulateMedia({ forcedColors:'active' });
     expect(await run.win.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
-    await focusPaint('site-switch-forced-colors-checked',true);
+    await focusPaint('site-switch-forced-colors-checked',true,{checkThumb:true});
     await run.win.emulateMedia({ forcedColors:null });
     await setTheme('dark');
     await snapshot('site-switch-before-pause');
@@ -738,6 +771,13 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await check(paused, true, peer);
     await peer.close();
     await focusPaint('site-switch-dark-unchecked',false);
+    // Keep the emulated palette and crop matching the checked control above.
+    await setTheme('light');
+    await run.win.emulateMedia({ forcedColors:'active' });
+    expect(await run.win.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+    await focusPaint('site-switch-forced-colors-unchecked',false,{checkThumb:true});
+    await run.win.emulateMedia({ forcedColors:null });
+    await setTheme('dark');
     await run.app.close();
     run = null;
     run = await launchDexerion({ profile });
