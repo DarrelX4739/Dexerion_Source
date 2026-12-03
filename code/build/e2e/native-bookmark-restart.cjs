@@ -8,6 +8,7 @@ const { performance } = require('node:perf_hooks');
 const path = require('node:path');
 const fs = require('node:fs');
 const readline = require('node:readline');
+const { shouldTryAssistedReveal, observeAssistedReveal } = require('./native-bookmark-assisted.cjs');
 
 function inspectPersistedFixture(profile, accountId, urls, { singleWindow = false } = {}) {
   const result = { filesReadable:false, rowCount:null, expectedRowCount:singleWindow?1:2,
@@ -198,7 +199,7 @@ function bookmarkContentReady(counts, { singleWindow=false, requireNested=single
 }
 
 async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, singleWindow=false,
-  requireNested=singleWindow, observe=observeOwnedWindows }) {
+  requireNested=singleWindow, observe=observeOwnedWindows, assistedReveal=false }) {
   if(!path.isAbsolute(executable) || !path.isAbsolute(profile)) throw Error('Expected owned source executable and fixture path');
   const { NODE_OPTIONS: _preload, ELECTRON_RUN_AS_NODE: _node, ...env }=process.env;
   const start=performance.now(), launchedAt=Date.now();
@@ -246,6 +247,11 @@ async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, s
       row.outcome=stopped?'exit-before-proof':row.firstShellMs===null?'shell-timeout':
         row.observations===0?'native-observer-unavailable':'native-content-or-visibility-inconclusive';
     }
+    // The passive assessment and its time budget are already complete.
+    // This separate, one-shot witness can never replace the passive outcome.
+    if (assistedReveal) row.assistedReveal=!stopped && shouldTryAssistedReveal(row)
+      ? await observeAssistedReveal({pid:child.pid,executable,launchedAt})
+      : {outcome:'not-applicable'};
   } finally {
     // Cleanup only, after the observation. The original app-written fixture
     // was already closed by app.quit() before this process was launched.

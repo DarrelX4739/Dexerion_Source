@@ -324,6 +324,7 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
         savePairedPhase('native-relaunch');
         pairedResult.native=await nativeBookmarkRestart({executable:require('electron'),profile,
           build:path.resolve(__dirname,'..'),singleWindow:settledNative,requireNested:nativeOne,
+          assistedReveal:matchedNative && process.env.DEX_E2E_BOOKMARK_NATIVE_ASSISTED==='1',
           deadlineMs:nativeOne?55000:(Number(process.env.E2E_LAUNCH_TIMEOUT_MS)||55000)});
         if (nativeOne) pairedResult.persistedUnchanged=readPersistedFixture(profile,second.id,urls,{singleWindow:settledNative}) &&
           fs.readFileSync(bookmarkFile).equals(beforeNative);
