@@ -732,10 +732,28 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     const useSelection = page.locator('#ai-set-use-selection');
     await expect(usePage).toHaveAccessibleName('Let Dexerion AI see the current page');
     await expect(useSelection).toHaveAccessibleName('Prefer highlighted text when there is any');
-    await focusPaint('page-access-use-page-'+mode, await usePage.isChecked(),
-      {target:'#ai-set-use-page',predecessor:'#ai-settings-close'});
-    await focusPaint('page-access-use-selection-'+mode, await useSelection.isChecked(),
-      {target:'#ai-set-use-selection',predecessor:'#ai-set-use-page'});
+    const switches = [
+      [usePage, 'use-page', '#ai-set-use-page', '#ai-settings-close'],
+      [useSelection, 'use-selection', '#ai-set-use-selection', '#ai-set-use-page'],
+    ];
+    const checkThumb = mode === 'forced-colors';
+    for (const [control, name, target, predecessor] of switches) {
+      const actual = await control.isChecked();
+      const capture = checked => focusPaint(
+        'page-access-'+name+'-'+mode+(checkThumb ? (checked ? '-checked' : '-unchecked') : ''),
+        checked, {target,predecessor,checkThumb});
+      await capture(actual);
+      if (!checkThumb) continue;
+      // Observe the complementary CSS state without dispatching an input or
+      // change event, saving a preference, or granting any page access.
+      try {
+        await control.evaluate((node, checked) => { node.checked = checked; }, !actual);
+        await capture(!actual);
+      } finally {
+        await control.evaluate((node, checked) => { node.checked = checked; }, actual);
+      }
+      await expect(control).toBeChecked({checked:actual});
+    }
   };
   const armPeerWitness = peer => peer.evaluate(async () => {
     const bridge = window.dexerion, root = document.getElementById('ai-sidebar');
