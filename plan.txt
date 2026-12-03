@@ -1045,3 +1045,5 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ### Tester turn 51 pickup — 4 Dec 01:26 AEDT
 - Claimed Wrok event `db2724015fa8d2bcd784a0ecc48e026884c668ca`. Pinned Beta `ad0eb1f7203a87569a2b9c5bde241a4934e9e8f1`, tree `4798cc11f66adb43008d8126f45832ed2f408131`; prior Alpha `20ddfec94e096edc29bbfe3b7f94e106d1c7a93c` matches Beta parent. Reviewed exact CSS/test-only delta, no workflow, behavior or policy changes. Check both thumb positions independently of focus in forced-colors emulation on Windows/Linux, compare against turn 50 and confirm unchanged normal themes and peer/reopen behavior. No release.
+
+- Exact Alpha `3f71374d93dca0143bd70721c7066da3abb89c55` verified. [Qualification 47126628675](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/47126628675) started; use the existing seven gates and native screenshots, no duplicate run. Independent source check: the forced-colors ID selector overrides the class-based checked track background for both states, without changing thumb transform or the separate Highlight outline. Inspect actual paint before sign-off.
