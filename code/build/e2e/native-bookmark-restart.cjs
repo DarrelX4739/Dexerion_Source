@@ -50,6 +50,65 @@ function readPersistedFixture(profile, accountId, urls, options) {
   return inspectPersistedFixture(profile,accountId,urls,options).ok;
 }
 
+// One coherent reading from one owned shell, never the union of several
+// windows, snapshots or potential links. Do not serialize UIA names or IDs.
+const nestedKeys=['namedRegion','hasEdit','uniqueRegion','regionOnscreen','regionIntersects',
+  'editVisible','moveVisible','descendantNamed','descendantButton','buttonOnscreen','buttonHasArea','buttonIntersects'];
+
+function nestedEvidence(value) {
+  if (!value || !nestedKeys.every(key=>typeof value[key]==='boolean')) return null;
+  return Object.fromEntries(nestedKeys.map(key=>[key,value[key]]));
+}
+function nestedProven(value) {
+  return Boolean(value && nestedKeys.every(key=>value[key]===true));
+}
+
+const NESTED_OBSERVER = String.raw`
+function ReadNestedBookmark($window) {
+  $ev=@{namedRegion=$false;hasEdit=$false;uniqueRegion=$false;regionOnscreen=$false;regionIntersects=$false;
+    editVisible=$false;moveVisible=$false;descendantNamed=$false;descendantButton=$false;
+    buttonOnscreen=$false;buttonHasArea=$false;buttonIntersects=$false}
+  $bounds=$window.Current.BoundingRectangle
+  $regionCount=0
+  foreach($candidate in (Get-NamedChildren $window 'Reports')) {
+    $ev.namedRegion=$true
+    # The folder and summary text can share a name. Identify the body
+    # by its own edit action; duplicate qualifying subtrees are ambiguous.
+    $edit=@(Get-NamedChildren $candidate 'Edit folder Reports')
+    if ($edit.Count -eq 0) { continue }
+    $regionCount++
+    if ($regionCount -gt 1) { $ev.uniqueRegion=$false; return $ev }
+    $ev.hasEdit=$true; $ev.uniqueRegion=$true; $region=$candidate
+    foreach($e in $edit) { if (!$e.Current.IsOffscreen) { $ev.editVisible=$true; break } }
+  }
+  if (!$ev.uniqueRegion) { return $ev }
+  $ev.regionOnscreen=!$region.Current.IsOffscreen
+  $ev.regionIntersects=$bounds.IntersectsWith($region.Current.BoundingRectangle)
+  foreach($action in (Get-NamedChildren $region 'Move bookmark Alpha')) {
+    if (!$action.Current.IsOffscreen) { $ev.moveVisible=$true; break }
+  }
+  $best=-1
+  foreach($name in @('Alpha bookmarks.example','Alpha')) {
+    foreach($link in (Get-NamedChildren $region $name)) {
+      $ev.descendantNamed=$true
+      $l=$link.Current
+      # The bookmark's button contains similarly named static text. That
+      # text, a sibling, or the action menu is not the bookmark button.
+      if ($l.ControlType.ProgrammaticName -cne 'ControlType.Button') { continue }
+      $ev.descendantButton=$true
+      $on=!$l.IsOffscreen
+      $area=$l.BoundingRectangle.Width -gt 0 -and $l.BoundingRectangle.Height -gt 0
+      $intersects=$bounds.IntersectsWith($l.BoundingRectangle)
+      $score=4*[int]$on + 2*[int]$area + [int]$intersects
+      if ($score -gt $best) {
+        $best=$score; $ev.buttonOnscreen=$on; $ev.buttonHasArea=$area; $ev.buttonIntersects=$intersects
+      }
+    }
+  }
+  return $ev
+}
+`;
+
 const UIA = String.raw`
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -73,26 +132,12 @@ $windows=@(foreach($w in $roots) {
       $c.BoundingRectangle.Width -ge 100 -and $c.BoundingRectangle.Height -ge 100) { $w }
 })
 @{ phase='windows'; visible=$windows.Count } | ConvertTo-Json -Compress
-function HasVisibleNestedBookmark($window) {
-  $names=[System.Windows.Automation.AutomationElement]::NameProperty
-  $scope=[System.Windows.Automation.TreeScope]::Descendants
-  $bounds=$window.Current.BoundingRectangle
-  $reports=[System.Windows.Automation.PropertyCondition]::new($names,'Reports')
-  foreach($region in $window.FindAll($scope,$reports)) {
-    $r=$region.Current
-    if ($r.IsOffscreen -or !$bounds.IntersectsWith($r.BoundingRectangle)) { continue }
-    if (!(HasMarker $region 'Edit folder Reports') -or !(HasMarker $region 'Move bookmark Alpha')) { continue }
-    foreach($name in @('Alpha bookmarks.example','Alpha')) {
-      $condition=[System.Windows.Automation.PropertyCondition]::new($names,$name)
-      foreach($link in $region.FindAll($scope,$condition)) {
-        $l=$link.Current
-        if (!$l.IsOffscreen -and $l.BoundingRectangle.Width -gt 0 -and $l.BoundingRectangle.Height -gt 0 -and
-            $bounds.IntersectsWith($l.BoundingRectangle)) { return $true }
-      }
-    }
-  }
-  return $false
+function Get-NamedChildren($root,[string]$name) {
+  $cond=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+  foreach($node in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)) { $node }
 }
+${NESTED_OBSERVER}
+$nestedState=$null
 $main=0; $other=0; $libraries=0; $nested=0
 foreach($w in $windows) {
   $heading=HasMarker $w 'Bookmarks'
@@ -102,12 +147,16 @@ foreach($w in $windows) {
   if ($heading) { $libraries++ }
   if ($heading -and $pinned -and $folder -and !$empty) {
     $main++
-    if ($requireNested -and $windows.Count -eq $expectedWindows -and (HasVisibleNestedBookmark $w)) { $nested++ }
+    if ($requireNested -and $windows.Count -eq $expectedWindows) {
+      $snapshot=ReadNestedBookmark $w
+      if ($main -eq 1) { $nestedState=$snapshot } else { $nestedState=$null }
+      if ($snapshot.Values -notcontains $false) { $nested++ }
+    }
   }
   if ($heading -and $empty -and !$pinned -and !$folder) { $other++ }
 }
 $receipt=@{ phase='content'; visible=$windows.Count; libraries=$libraries; main=$main; isolated=$other }
-if ($requireNested) { $receipt.nested=$nested }
+if ($requireNested) { $receipt.nested=$nested; $receipt.nestedEvidence=$nestedState }
 $receipt | ConvertTo-Json -Compress
 `;
 
@@ -131,8 +180,11 @@ function observeOwnedWindows({ pid, executable, launchedAt, timeout, singleWindo
       const keys=['visible','libraries','main','isolated'];
       if (requireNested) keys.push('nested');
       const content=!error && rows.find(r=>r?.phase==='content' && keys.every(k=>isCount(r[k])));
-      if(content && windows?.visible===content.visible)
-        return resolve(Object.fromEntries(keys.map(k=>[k,content[k]])));
+      if(content && windows?.visible===content.visible) {
+        const sample=Object.fromEntries(keys.map(k=>[k,content[k]]));
+        if (requireNested) sample.nestedEvidence=nestedEvidence(content.nestedEvidence);
+        return resolve(sample);
+      }
       resolve(windows ? {visible:windows.visible,libraries:null,main:null,isolated:null,
         ...(requireNested?{nested:null}:{})} : null);
     });
@@ -142,7 +194,7 @@ function observeOwnedWindows({ pid, executable, launchedAt, timeout, singleWindo
 function bookmarkContentReady(counts, { singleWindow=false, requireNested=singleWindow } = {}) {
   const expected=singleWindow?1:2;
   return Boolean(counts && counts.visible===expected && counts.libraries===expected && counts.main===1 &&
-    counts.isolated===expected-1 && (!requireNested || counts.nested===1));
+    counts.isolated===expected-1 && (!requireNested || (counts.nested===1 && nestedProven(counts.nestedEvidence))));
 }
 
 async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, singleWindow=false,
@@ -178,10 +230,13 @@ async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, s
       row.observations++;
       // Save the most informative completed observation, not raw UI names or handles.
       const score=sample=>sample.visible+sample.libraries+sample.main+sample.isolated+(sample.nested||0);
-      if (!row.windows || score(counts)>score(row.windows)) row.windows=counts;
+      const signal=sample=>Object.values(sample.nestedEvidence || {}).filter(v=>v===true).length;
+      if (!row.windows || score(counts)>score(row.windows) ||
+          (score(counts)===score(row.windows) && signal(counts)>signal(row.windows))) row.windows=counts;
       const expected=singleWindow?1:2;
       if(counts.visible===expected && row.visibleWindowMs===null) row.visibleWindowMs=Math.round(performance.now()-start);
       if(bookmarkContentReady(counts,{singleWindow,requireNested})){
+        row.windows=counts; // the very observation that satisfied every requirement
         row.outcome='ready';
         row.proofMs=Math.round(performance.now()-start);
         break;
@@ -204,4 +259,4 @@ async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, s
   return row;
 }
 
-module.exports={inspectPersistedFixture,readPersistedFixture,nativeBookmarkRestart,bookmarkContentReady};
+module.exports={inspectPersistedFixture,readPersistedFixture,nativeBookmarkRestart,bookmarkContentReady,nestedEvidence,NESTED_OBSERVER};
