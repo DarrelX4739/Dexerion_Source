@@ -182,3 +182,8 @@
 ### Tester turn 46 handback
 - [ ] P1 Keep existing per-site AI pause saved across restarts, scoped to the owning account and host; verify with inert storage fixtures and preserve all other privacy defaults and approval behavior.
 - [x] All five delayed stop-reading focus cases passed on both hosted renderer suites. Full desktop suites passed; Alpha 6/7 because the focused Windows one-window Bookmark restart timed out twice.
+
+### Tester turn 47 handback
+- [ ] P1 Update the stale boot fixture for the host-bound switch and add settings-only same-profile reopen coverage; preserve active-host validation, current defensive assertions and normal gates.
+- [ ] P1 Keep displayed site identity and switch state synchronized across background refresh; verify inert control states and keyboard behavior without altering policy/defaults or triggering reading.
+- [x] Dedicated pause storage passed independently and on hosted fixtures; both boot suites failed the same old assertion. Alpha 5/7; focused Windows restart 6/6 after retries.
