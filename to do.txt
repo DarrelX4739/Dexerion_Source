@@ -205,3 +205,8 @@
 - [ ] P1 Windows same-account/site peer can stay checked after the initiating window confirms pause. Instrument bounded test-only evidence, isolate send/receive/authoritative read/render, then fix narrowly if reproduced. No capability changes; keep the peer open and do not relax the gate.
 - [ ] Finish Windows unchecked high-contrast screenshots and both reopens after the peer passes. Linux both states and Windows checked state are already verified.
 - [x] Exact Alpha 6/7. Separate Windows one-window Bookmark restart timed out twice; no product restart assessment from that case.
+
+### Tester turn 52 handback
+- [ ] P1 Windows peer receives the same-site notification and backing is paused, but no product peer GET follows and the switch stays On. Isolate the actual renderer guard/listener branch. Test the exact held-open snapshot/event ordering and fix narrowly if confirmed; keep privacy scope and gate unchanged.
+- [ ] Complete Windows unchecked high-contrast images and both native reopens; blocked at peer before these assertions. Linux successful control and both high-contrast states remain verified.
+- [x] Exact Alpha 6/7. Windows regular Bookmark restart separately exhausted two launch attachments.
