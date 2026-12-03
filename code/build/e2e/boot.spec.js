@@ -597,7 +597,7 @@ test('boots with shared tokens and streams a mock NIM reply', async () => {
   }
 });
 
-test('the per-site AI pause follows the displayed host and survives a same-profile reopen', async () => {
+test('per-site AI switches agree across windows and persist pause and re-enable', async ({}, testInfo) => {
   const server = http.createServer((_req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end('<!doctype html><title>Local pause settings fixture</title>');
@@ -609,50 +609,79 @@ test('the per-site AI pause follows the displayed host and survives a same-profi
   const port = server.address().port;
   const paused = '127.0.0.1', control = 'localhost';
   let run, profile;
-  const invoke = (name, ...args) =>
-    run.win.evaluate(([channel, values]) => window.dexerion.invoke(channel, ...values), [name, args]);
-  const toggle = () => run.win.locator('#ai-set-site');
-  const check = async (host, off) => {
-    await expect.poll(() => invoke('dex:ai-site-get')).toMatchObject({ host, off });
-    await expect(run.win.locator('#ai-set-site-host')).toHaveText(host);
-    await expect(toggle()).toHaveAccessibleName('Use AI on ' + host);
-    await expect(toggle()).toBeEnabled();
-    await expect(toggle()).toBeChecked({ checked: !off });
+  const invoke = (name, args = [], page = run.win) =>
+    page.evaluate(([channel, values]) => window.dexerion.invoke(channel, ...values), [name, args]);
+  const toggle = (page = run.win) => page.locator('#ai-set-site');
+  const check = async (host, off, page = run.win) => {
+    await expect.poll(() => invoke('dex:ai-site-get', [], page)).toMatchObject({ host, off });
+    await expect(page.locator('#ai-set-site-host')).toHaveText(host);
+    await expect(toggle(page)).toHaveAccessibleName('Use AI on ' + host);
+    await expect(toggle(page)).toBeEnabled();
+    await expect(toggle(page)).toBeChecked({ checked: !off });
   };
-  const navigate = host => invoke('dex:new-tab', 'http://' + host + ':' + port + '/fixture', false);
-  const openSiteSettings = async () => {
+  const navigate = (host, page = run.win) =>
+    invoke('dex:new-tab', ['http://' + host + ':' + port + '/fixture', false], page);
+  const openSiteSettings = async (page = run.win) => {
     // A restored sidebar may already be visible; do not toggle it closed.
-    const panel = run.win.locator('#ai-sidebar');
-    if (!await panel.isVisible()) await invoke('dex:ai-open');
+    const panel = page.locator('#ai-sidebar');
+    if (!await panel.isVisible()) await invoke('dex:ai-open', [], page);
     await expect(panel).toBeVisible();
-    await run.win.locator('#ai-more').click();
-    await run.win.locator('#ai-more-menu [data-sheet="settings"]').click();
-    await expect(run.win.locator('#ai-settings-sheet')).toBeVisible();
+    await page.locator('#ai-more').click();
+    await page.locator('#ai-more-menu [data-sheet="settings"]').click();
+    await expect(page.locator('#ai-settings-sheet')).toBeVisible();
   };
+  const snapshot = async name => testInfo.attach(name, {
+    body: await run.win.locator('#ai-settings-sheet .ai-group').first().screenshot(),
+    contentType:'image/png',
+  });
   try {
     run = await launchDexerion();
     profile = run.profile;
     await navigate(paused);
     await openSiteSettings();
     await check(paused, false);
+    const account = (await invoke('dex:get-state')).account.id;
+    const opened = run.app.waitForEvent('window');
+    await invoke('dex:account-switch', [account]);
+    const peer = await opened;
+    await peer.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/shell.html'));
+    await navigate(paused, peer);
+    await openSiteSettings(peer);
+    await check(paused, false, peer);
+    await snapshot('site-switch-before-pause');
     await toggle().focus();
     await toggle().press('Space');
     await check(paused, true);
     await expect(toggle()).toBeFocused();
+    await expect(run.win.getByRole('status').filter({hasText:'AI is paused for this site.'})).toBeVisible();
+    await check(paused, true, peer);
+    await snapshot('site-switch-after-pause');
 
     // Leave the sidebar and settings sheet open: reopening either can hide
     // stale site state. Nothing in this fixture asks Dexi to read a page.
-    await navigate(control);
-    await check(control, false);
-    await navigate(paused);
+    await navigate(control, peer);
+    await check(control, false, peer);
     await check(paused, true);
-
+    await navigate(paused, peer);
+    await check(paused, true, peer);
+    await peer.close();
     await run.app.close();
     run = null;
     run = await launchDexerion({ profile });
     await navigate(paused);
     await openSiteSettings();
     await check(paused, true);
+    await toggle().focus();
+    await toggle().press('Space');
+    await check(paused, false);
+    await expect(toggle()).toBeFocused();
+    await expect(run.win.getByRole('status').filter({hasText:'AI is allowed for this site.'})).toBeVisible();
+    await run.app.close();
+    run = null;
+    run = await launchDexerion({ profile });
+    await navigate(paused);
+    await openSiteSettings();
+    await check(paused, false);
     await navigate(control);
     await check(control, false);
   } finally {

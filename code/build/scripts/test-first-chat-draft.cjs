@@ -975,7 +975,7 @@ test('an ordinary read-page shortcut does not clear a paused site', async t=>{
 
 test('a failed explicit site AI switch restores the checkbox and reports the failure', async t=>{
   const h=await setup(t);
-  const hint=h.el('ai-hint'), toggle=h.el('ai-set-site');
+  const hint=h.el('ai-set-site-status'), toggle=h.el('ai-set-site');
   h.control.siteGet=()=>({host:'one.test',off:false});
   h.control.siteSet=()=>({ok:false,host:'one.test',off:false,error:'Fixture could not save site AI setting.'});
   h.events.get('dex:ai-open')();
@@ -992,7 +992,7 @@ test('a failed explicit site AI switch restores the checkbox and reports the fai
 
 test('the existing explicit site AI switch still pauses and re-enables the displayed host', async t=>{
   const h=await setup(t);
-  const hint=h.el('ai-hint'), toggle=h.el('ai-set-site');
+  const hint=h.el('ai-set-site-status'), toggle=h.el('ai-set-site');
   const host='one.test';
   let off=false;
   h.control.siteGet=()=>({host,off});
@@ -1007,7 +1007,7 @@ test('the existing explicit site AI switch still pauses and re-enables the displ
   h.el('ai-more-menu').querySelector('[data-sheet="settings"]').click();
   await until(()=>!toggle.disabled && toggle.checked);
   toggle.click();
-  await until(()=>/Reading and acting are paused/.test(hint.textContent));
+  await until(()=>/AI is paused for this site/.test(hint.textContent));
   assert.equal(toggle.checked,false);
   toggle.click();
   await tick();
@@ -1127,6 +1127,107 @@ test('a late site-setting response cannot repaint another account’s current ho
   assert.equal(label.textContent,'two.test');
   assert.equal(toggle.checked,true);
   assert.deepEqual(h.forKey('dex:ai-site-set').map(c=>c.args),[{host:'one.test',off:true}]);
-  assert.doesNotMatch(h.el('ai-hint').textContent,/Reading and acting are paused/);
+  assert.match(h.el('ai-set-site-status').textContent,/until you turn it back on/);
+  assert.equal(toggle.hasAttribute('aria-disabled'),false);
+  assert.equal(h.forKey('dex:ai-read-page').length,0);
+});
+
+function openFixtureSite(h, host='one.test', id='tab') {
+  h.events.get('dex:state')({account:{id:'fixture'},active:id,tabs:[{id,url:'https://'+host+'/fixture'}],aiOpen:true});
+  if (h.el('ai-settings-sheet').hidden) {
+    h.el('ai-more').click();
+    h.el('ai-more-menu').querySelector('[data-sheet="settings"]').click();
+  }
+}
+
+test('two stationary site switches follow saved changes without reading page contents', async t=>{
+  const writer=await setup(t), peer=await setup(t), oldRead=defer();
+  let off=false, holdPeer=false;
+  const host='one.test', a=writer.el('ai-set-site'), b=peer.el('ai-set-site');
+  writer.control.siteGet=()=>({host,off});
+  peer.control.siteGet=()=>{
+    const snapshot={host,off};
+    return holdPeer ? oldRead.wait.then(()=>snapshot) : snapshot;
+  };
+  const notify=h=>h.events.get('dex:ai-site-updated')?.();
+  writer.control.siteSet=patch=>{
+    off=patch.off;
+    notify(peer); // No preference data travels in the event.
+    return {ok:true,host,off};
+  };
+  openFixtureSite(writer,host,'first'); openFixtureSite(peer,host,'second');
+  await until(()=>a.checked && b.checked);
+  b.focus();
+  holdPeer=true;
+  const reads=peer.forKey('dex:ai-site-get').length;
+  notify(peer);
+  await until(()=>peer.forKey('dex:ai-site-get').length===reads+1);
+  holdPeer=false;
+  a.click();
+  await until(()=>!a.checked && !b.checked);
+  oldRead.resolve(); await tick();
+  assert.equal(b.checked,false,'the older GET cannot repaint a previously allowed state');
+  a.click();
+  await until(()=>a.checked && b.checked);
+  assert.equal(b.ownerDocument.activeElement,b);
+  assert.equal(peer.el('ai-set-site-host').textContent,host);
+  assert.deepEqual(writer.forKey('dex:ai-site-set').map(c=>c.args),[{host,off:true},{host,off:false}]);
+  for(const h of [writer,peer]) {
+    assert.equal(h.forKey('dex:ai-read-page').length,0);
+    assert.equal(h.forKey('dex:ai-send').length,0);
+  }
+  assert.equal(peer.forKey('dex:ai-site-set').length,0);
+});
+
+for (const outcome of ['commit','reject']) {
+  test('a slow site switch preserves keyboard focus, saves once and reports '+outcome, async t=>{
+    const h=await setup(t), save=defer();
+    const toggle=h.el('ai-set-site'), feedback=h.el('ai-set-site-status');
+    const host='one.test';
+    h.control.siteGet=()=>({host,off:false});
+    h.control.siteSet=async ()=>{
+      await save.wait;
+      if(outcome==='reject') throw new Error('Fixture lost the response.');
+      return {ok:true,host,off:true};
+    };
+    openFixtureSite(h,host);
+    await until(()=>toggle.checked);
+    toggle.focus(); toggle.click();
+    assert.equal(feedback.getAttribute('role'),'status');
+    assert.match(feedback.textContent,/Saving this site’s AI setting/);
+    assert.equal(toggle.getAttribute('aria-disabled'),'true');
+    assert.equal(toggle.checked,true);
+    assert.equal(toggle.ownerDocument.activeElement,toggle);
+    toggle.click();
+    assert.equal(toggle.checked,true);
+    assert.equal(h.forKey('dex:ai-site-set').length,1);
+    save.resolve();
+    await until(()=>!toggle.hasAttribute('aria-disabled'));
+    assert.equal(toggle.checked,outcome==='reject');
+    assert.match(feedback.textContent,outcome==='commit' ? /AI is paused/ : /Could not save/);
+    assert.equal(toggle.ownerDocument.activeElement,toggle);
+    assert.equal(h.forKey('dex:ai-read-page').length,0);
+  });
+}
+
+test('a peer change during a held local save is rechecked after the response', async t=>{
+  const h=await setup(t), save=defer();
+  const host='one.test', toggle=h.el('ai-set-site');
+  h.control.siteGet=()=>({host,off:false});
+  h.control.siteSet=async ()=>{
+    await save.wait;
+    return {ok:true,host,off:true}; // Peer has since explicitly re-enabled.
+  };
+  openFixtureSite(h,host);
+  await until(()=>toggle.checked);
+  toggle.click();
+  const reads=h.forKey('dex:ai-site-get').length;
+  h.events.get('dex:ai-site-updated')?.();
+  assert.equal(h.forKey('dex:ai-site-get').length,reads);
+  assert.equal(toggle.checked,true);
+  save.resolve();
+  await until(()=>h.forKey('dex:ai-site-get').length===reads+1 && toggle.checked);
+  assert.match(h.el('ai-set-site-status').textContent,/setting saved/i);
+  assert.equal(h.forKey('dex:ai-site-set').length,1);
   assert.equal(h.forKey('dex:ai-read-page').length,0);
 });
