@@ -83,17 +83,38 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
 
 test('ordinary sidebar language uses the Tasks tool and needs no command retype',async()=>{
   const {startAiMock}=require('./ai-mock');
-  const date=new Date(); date.setDate(date.getDate()+1);
-  const tomorrow=[date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
-  const mock=await startAiMock({replyFor:body=>{
-    const output=body.messages?.findLast(m=>m.role==='tool');
-    if (output) return String(output.content).includes('skill-denied') ? 'No task was changed.' : 'The requested task was added.';
-    if (!body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
-    const tail=body.messages?.findLast(m=>m.role==='user');
-    if (String(tail?.content).includes('pull up my checklist')) return {toolCalls:[{name:'manage_tasks',args:{action:'list'}}]};
-    const title=String(tail?.content).includes('decline-me')?'decline-me':'test';
-    return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,date:tomorrow,priority:'high'}}]};
-  }});
+  // Consent/queue/list are independent of the runner's local day. Relative
+  // dates and mismatched model dates are covered with fixed clocks separately.
+  const due='2032-05-03';
+  const prompt={
+    first:`Help me make a new task called test high priority due ${due}`,
+    second:`Please put a high priority reminder named decline-me on my task list for ${due}`,
+    list:'Could you pull up my checklist?',
+  };
+  const titleOf=body=>body.messages?.findLast(m=>m.role==='user')?.content;
+  const initial=body=>!body.messages?.some(m=>m.role==='tool');
+  const planner={first:0,second:0,list:0}, call={first:false,second:false,list:false};
+  let release, held=false, busyBefore=false, busyAfter=false, cleared=false, queueShown=false, firstAccepted=false, secondOffered=false;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const mock=await startAiMock({
+    beforeReply:body=>{
+      if (!held && initial(body) && titleOf(body)===prompt.first) {
+        held=true;
+        return gate;
+      }
+    },
+    replyFor:body=>{
+      const output=body.messages?.findLast(m=>m.role==='tool');
+      if (output) return String(output.content).includes('skill-denied') ? 'No task was changed.' : 'The requested task was added.';
+      const turn=Object.keys(prompt).find(key=>prompt[key]===titleOf(body));
+      if (!turn) return 'Unrecognized synthetic test turn.';
+      planner[turn]++;
+      if (!body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'The built-in tool is missing.';
+      const args=turn==='list'?{action:'list'}:{action:'add',title:turn==='first'?'test':'decline-me',date:due,priority:'high'};
+      call[turn]=turn==='list'?args.action==='list':args.date===due && args.priority==='high';
+      return {toolCalls:[{name:'manage_tasks',args}]};
+    }
+  });
   let fixture;
   try {
     fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
@@ -102,34 +123,76 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     await rpc('dex:ai-key-set','nvapi-e2e-tasks-key');
     await rpc('dex:ai-open');
     const input=win.locator('#ai-input'), card=win.locator('#ai-ask'), thread=win.locator('#ai-messages');
+    const button=win.locator('#ai-send');
     async function send(text) { await input.fill(text); await input.press('Enter'); }
-    await send('Help me make a new task called test high priority due tomorrow');
+    await expect(button).toHaveAttribute('aria-label','Send');
+    await send(prompt.first);
+    await expect.poll(()=>held).toBe(true);
+    await expect(button).toHaveAttribute('aria-label','Stop');
+    busyBefore=true;
+    await send(prompt.second);
+    await expect(input).toHaveValue('');
+    cleared=true;
+    await expect(button).toHaveAttribute('aria-label','Stop');
+    busyAfter=true;
+    queueShown=await win.locator('#ai-taskbar-status').textContent({timeout:750}).then(text=>/queued · 1/.test(text||''),()=>false);
+    expect(mock.requests.filter(({body})=>titleOf(body)===prompt.second)).toHaveLength(0);
+    await expect(thread.locator('.ai-message.user').filter({hasText:prompt.second})).toHaveCount(0);
+    release();
     await expect(card).toBeVisible();
     await expect(card).toContainText('Add task: test?');
     await expect(card).toContainText('high priority');
-    await expect(card).toContainText(tomorrow);
+    await expect(card).toContainText(due);
     await expect(win.locator('#ai-ask-always')).toBeHidden();
     expect(await rpc('dex:tasks-list')).toEqual([]);
     await win.click('#ai-ask-yes');
     await expect(thread).toContainText('Added test to your tasks');
+    firstAccepted=true;
     const created=await rpc('dex:tasks-list');
     expect(created).toHaveLength(1);
     expect(created[0]).toMatchObject({title:'test',priority:'high',done:false});
-    expect(new Date(created[0].dueMs).getDate()).toBe(date.getDate());
-    await send('Please put a high priority reminder named decline-me on my task list for tomorrow');
+    const localDue=new Date(created[0].dueMs);
+    expect([localDue.getFullYear(),localDue.getMonth()+1,localDue.getDate()]).toEqual([2032,5,3]);
+    await expect(card).toBeVisible();
     await expect(card).toContainText('Add task: decline-me?');
+    await expect(card).toContainText(due);
+    secondOffered=true;
+    await expect(thread.locator('.ai-message.user').filter({hasText:prompt.second})).toHaveCount(1);
+    expect(planner.second).toBe(1);
+    expect(await rpc('dex:tasks-list')).toEqual(created);
     await win.click('#ai-ask-no');
     await expect(thread).toContainText('No task was changed or shared.');
+    await expect(card).toBeHidden();
     expect(await rpc('dex:tasks-list')).toEqual(created);
-    await send('Could you pull up my checklist?');
+    // Ready-then-send control: explicit observed idle, no sleep or retry.
+    await expect(button).toHaveAttribute('aria-label','Send');
+    await send(prompt.list);
+    await expect(card).toBeVisible();
     await expect(card).toContainText('Show your open tasks?');
-    const listRequest=mock.requests.find(({body})=>body.messages?.at(-1)?.content==='Could you pull up my checklist?').body;
+    const listRequest=mock.requests.find(({body})=>titleOf(body)===prompt.list).body;
     expect(listRequest.messages[0].content).toContain('The built-in Tasks skill is manage_tasks');
     expect(listRequest.tools.map(tool=>tool.function.name)).toEqual(expect.arrayContaining(['manage_tasks','control_pomodoro','make_report','make_site']));
     await win.click('#ai-ask-yes');
     await expect(thread).toContainText('Your open tasks:');
+    expect(planner).toEqual({first:1,second:1,list:1});
+    expect(call).toEqual({first:true,second:true,list:true});
     expect(await rpc('dex:tasks-list')).toEqual(created);
+  } catch(error) {
+    const snapshot=fixture ? await fixture.win.evaluate(second=>{
+      const text=document.getElementById('ai-messages')?.textContent||'';
+      const ask=document.getElementById('ai-ask');
+      return {
+        secondInComposer:document.getElementById('ai-input')?.value===second,
+        secondUserRows:[...document.querySelectorAll('#ai-messages .ai-message.user')].filter(row=>row.textContent.includes(second)).length,
+        approvalVisible:!!ask?.getClientRects().length,
+        dateMismatch:/couldn.t verify (?:the proposed date and time|the requested due date)/i.test(text),
+        explicitlyDenied:/No task was changed or shared/i.test(text),
+      };
+    },prompt.second).catch(()=>null) : null;
+    console.log('[dexi-tasks-fixture] '+JSON.stringify({held,busyBefore,busyAfter,cleared,queueShown,firstAccepted,secondOffered,planner,call,snapshot}));
+    throw error;
   } finally {
+    release();
     try { if(fixture) await fixture.app.close(); } finally {
       if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
       await mock.close();
