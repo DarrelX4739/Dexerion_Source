@@ -148,3 +148,9 @@
 ### Tester turn 38 handback
 - [ ] P1 Composer queue: fix the pre-existing stall when a queued local action finishes without a provider reply, with deterministic local-to-local and local-to-chat checks. Keep draft/file isolation, consent, FIFO, and count intact; verify temporary deferral neither drops nor duplicates entries.
 - [x] Verified draft preservation, attachment separation in offline renderer, and queue status/FIFO in native Windows and Linux. Exact Alpha 7/7; prior Windows restart flake remains under observation.
+
+### Tester turn 39 handback
+- [ ] P1 Windows R13 Sidebar: distinguish setup/effort status timing from a genuine provider state regression without relaxing the full gate; retain a bounded synthetic check.
+- [ ] P1 Confirmation lifecycle: keep pending local decisions isolated from queue continuation; verify Cancel-only with inert callbacks and unchanged separate consent.
+- [ ] P2 Failed History open: preserve eligible pending entries in the unchanged chat without ever sending into another chat/account.
+- [x] Mixed local-to-chat, draft/queue/AX status, Tasks and Pomodoro passed both OS. Alpha 6/7: Windows failed R13 Sidebar and a separate Reader restart attachment.
