@@ -1181,3 +1181,5 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ### Tester turn 58 claim — 4 Dec 08:26 AEDT
 - Pickup `ea47766f7f953886683cd0d0f9f04c9a7b7c98ec`; exact Beta `c5ac34dc65a54b5551d1e338b0a910743c8d49e1`, tree `a3ed6a1f6708d7f30d1cab38b0c0b3df96327d8d`; authorized Alpha parent `17a36f9655b9592cbb5a1bc9be523d94a08658e1`. Reviewed scoped sheet and owned-fixture changes, unchanged workflows. Verify both chat jumps after actual Settings-covered resize and prior stale-bit checks; inspect first-paint receipts and retain earlier gate. No release.
+
+- Verified exact Alpha `af49eeba8a71384e23688e326a53282bff2652a2` matches pinned Beta tree with Alpha history intact. [Qualification 47206628231](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/47206628231) started via normal trigger. Independent checkout, changed-JS syntax and 63 local checks passed; one Windows-only traversal oracle skipped on Linux. Native interaction and matched screenshot evidence pending. Check that the first-paint diagnostics emitted bounded observed state, not just a successful badge; no duplicate runs or publication.
