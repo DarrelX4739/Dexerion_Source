@@ -630,14 +630,17 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await page.locator('#ai-more-menu [data-sheet="settings"]').click();
     await expect(page.locator('#ai-settings-sheet')).toBeVisible();
   };
-  const focusPaint = async (name, checked, { checkThumb = false } = {}) => {
+  const focusPaint = async (name, checked, {
+    checkThumb = false, target = '#ai-set-site', predecessor = '#ai-set-context-chars',
+  } = {}) => {
     const page = run.win;
-    const previous = page.locator('#ai-set-context-chars');
-    const track = page.locator('#ai-set-site + .ai-switch-track');
+    const previous = page.locator(predecessor);
+    const track = page.locator(target + ' + .ai-switch-track');
+    const input = page.locator(target);
     await previous.focus();
     await expect(previous).toBeFocused();
     await track.scrollIntoViewIfNeeded();
-    await expect(toggle()).toBeChecked({ checked });
+    await expect(input).toBeChecked({ checked });
     const bounds = await track.boundingBox();
     expect(bounds).toBeTruthy();
     const clip = { x: Math.floor(bounds.x) - 7, y: Math.floor(bounds.y) - 7,
@@ -645,7 +648,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     const screenshot = () => page.screenshot({ clip, scale:'css', animations:'disabled' });
     const unfocused = await screenshot();
     await page.keyboard.press('Tab'); // the real next stop, not a synthetic focus event
-    await expect(toggle()).toBeFocused();
+    await expect(input).toBeFocused();
     const style = await track.evaluate(node => {
       const s = getComputedStyle(node);
       const r = node.getBoundingClientRect(), body = node.closest('.ai-panel-body').getBoundingClientRect();
@@ -660,7 +663,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     expect(style.offset).toBeGreaterThanOrEqual(1);
     expect(style.clearance).toBeGreaterThanOrEqual(style.width + style.offset);
     expect(await track.boundingBox()).toEqual(bounds); // focus must not resize the switch or move its row
-    await expect(toggle()).toBeChecked({ checked });
+    await expect(input).toBeChecked({ checked });
     const focused = await screenshot();
 
     // Compare the same CSS-pixel locations on the center of the ring's top
@@ -723,6 +726,17 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await testInfo.attach(name+'-unfocused',{body:unfocused,contentType:'image/png'});
     await testInfo.attach(name+'-focused',{body:focused,contentType:'image/png'});
   };
+  const focusNeighbors = async mode => {
+    const page = run.win;
+    const usePage = page.locator('#ai-set-use-page');
+    const useSelection = page.locator('#ai-set-use-selection');
+    await expect(usePage).toHaveAccessibleName('Let Dexerion AI see the current page');
+    await expect(useSelection).toHaveAccessibleName('Prefer highlighted text when there is any');
+    await focusPaint('page-access-use-page-'+mode, await usePage.isChecked(),
+      {target:'#ai-set-use-page',predecessor:'#ai-settings-close'});
+    await focusPaint('page-access-use-selection-'+mode, await useSelection.isChecked(),
+      {target:'#ai-set-use-selection',predecessor:'#ai-set-use-page'});
+  };
   const armPeerWitness = peer => peer.evaluate(async () => {
     const bridge = window.dexerion, root = document.getElementById('ai-sidebar');
     const settings = document.getElementById('ai-settings-sheet');
@@ -761,13 +775,16 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       await expect(run.win.locator(':root')).toHaveAttribute('data-theme',theme);
     };
     await setTheme('light');
+    await focusNeighbors('light');
     await focusPaint('site-switch-light-checked',true);
     await run.win.emulateMedia({ forcedColors:'active' });
     expect(await run.win.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+    await focusNeighbors('forced-colors');
     await focusPaint('site-switch-forced-colors-checked',true,{checkThumb:true});
     await run.win.emulateMedia({ forcedColors:null });
     await setTheme('dark');
     await snapshot('site-switch-before-pause');
+    await focusNeighbors('dark');
     await focusPaint('site-switch-dark-checked',true);
     const account = (await invoke('dex:get-state')).account.id;
     const opened = run.app.waitForEvent('window');

@@ -1334,7 +1334,7 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
 .ai-switch input:checked + .ai-switch-track { background:var(--accent); border-color:var(--accent); }
 .ai-switch input:checked + .ai-switch-track::after { transform:translateX(14px); }
 /* The checkbox stays the keyboard target; its painted track carries the ring. */
-#ai-set-site:focus-visible + .ai-switch-track {
+:is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection):focus-visible + .ai-switch-track {
   outline:var(--dx-focus-ring-width) solid color-mix(in srgb, var(--fg) 76%, var(--accent));
   outline-offset:var(--dx-focus-ring-offset);
 }
@@ -2399,7 +2399,7 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   #ai-sidebar .ai-overflow-item:focus-visible,
   #ai-sidebar .ai-panel :focus-visible,
   #ai-sidebar .ai-composer :focus-visible,
-  #ai-set-site:focus-visible + .ai-switch-track {
+  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection):focus-visible + .ai-switch-track {
     outline:var(--dx-focus-ring-width) solid Highlight;
     outline-offset:var(--dx-focus-ring-offset);
   }

@@ -48,6 +48,42 @@ function protocolSample(line) {
   } catch { return null; }
 }
 
+// A URL category reports what the observed target advertised or committed, not
+// which native window owns it. Never query a page or infer ownership from focus.
+function initialBarrierEvidence(attempt) {
+  const began = attempt.boundaries.find(b => b.name === 'chromium:initial-pages:begin');
+  if (!began || attempt.boundaries.some(b => b.name === 'chromium:initial-pages:ok') ||
+      !attempt.phases.some(p => p.phase === 'attach:failed')) return null;
+  const clipped = Boolean(attempt.probePagesLimitHit || attempt.pagesDroppedObserved);
+  const members = attempt.initialPages;
+  const memberIds = new Set(members.map(p => p.id));
+  const kind = k => pageKinds.has(k) ? k : null;
+  const terminal = p => ['ready','resolved-error','rejected'].includes(p.outcome);
+  // Keep the potentially stalled members first if there were many initial pages.
+  const ordered = [...members.filter(p => !terminal(p)), ...members.filter(terminal)];
+  const pages = ordered.slice(0, 8).map(p => {
+    const sources = [['commit',kind(p.committedFrameKind)], ['initial-frame',kind(p.initialFrameKind)], ['target',kind(p.createdKind)]];
+    const evidence = sources.find(([,value]) => value && !['unknown','initial-empty','about-blank'].includes(value));
+    const urlKind = evidence?.[1] || null;
+    const roleHint = urlKind === 'shell' ? 'shell-url' :
+      ['bookmarks','new-tab','welcome','settings','search-loopback-fixture'].includes(urlKind) ? 'tab-url' : 'unknown';
+    return { ordinal:p.id, roleHint, roleSource:roleHint === 'unknown' ? null : evidence[0],
+      initialFrame:kind(p.initialFrameKind), lastCommit:kind(p.committedFrameKind),
+      commandsReady:p.commandsReady, navGate:p.navGate, navigation:p.navOutcome,
+      settlement:terminal(p) ? p.outcome : clipped ? 'unknown' : 'no-terminal-observed' };
+  });
+  // These documents committed while the barrier was open; their wait was not
+  // observed. They are context, not extra barrier members or native windows.
+  const commits = new Map();
+  for (const p of attempt.pages) {
+    if (p.atMs >= began.atMs && p.phase === 'committed-frame' && !memberIds.has(p.id) && kind(p.kind))
+      commits.set(p.id, kind(p.kind));
+  }
+  return { clipped, observedWaits:members.length, omittedWaits:members.length-pages.length, pages,
+    otherObservedCommits:[...commits].slice(0, 4).map(([ordinal,kind]) => ({ ordinal,kind })),
+    omittedOtherCommits:Math.max(0, commits.size-4) };
+}
+
 function main() {
   const root = path.join(__dirname, '..');
   const full = process.argv.includes('--full');
@@ -168,6 +204,7 @@ function main() {
     const fixtureLegs = full ? null : paired ? 6 : labels.size * 2;
     const initial = attempts.filter(a => a.attempt === 1);
     const failed = initial.filter(a => !a.phases.some(m => m.phase === 'dom:ok'));
+    let loggedBarriers = 0;
     for (const attempt of attempts) {
       // Do not infer a missing target was never created. Missing/truncated
       // observations are unknown; only summarize the observed waiting pages.
@@ -186,10 +223,17 @@ function main() {
           navOutcome:phase('navigation-settled') ? 'settled' : phase('navigation-rejected') ? 'rejected' : unavailable ? 'unknown' : 'not-observed',
           outcome:terminal?.phase ?? (unavailable ? 'unknown' : 'not-observed') };
       });
+      const evidence = initialBarrierEvidence(attempt);
+      if (evidence) {
+        attempt.initialBarrier = evidence;
+        if (loggedBarriers++ < 12) console.log('[startup-initial-barrier] ' + JSON.stringify({
+          label:attempt.label, worker:attempt.worker, launch:attempt.launch, attempt:attempt.attempt, ...evidence,
+        }));
+      }
     }
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'startup-phases.json'), JSON.stringify({
-      schema: 5, mode: full ? 'full' : paired ? 'bookmark-pair-attachment-only' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
+      schema: 6, mode: full ? 'full' : paired ? 'bookmark-pair-attachment-only' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
       attemptsObserved: attempts.length, attemptsDropped, witnessEnabled,
       firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
       testExit: code, interrupted: Boolean(signal),
@@ -203,4 +247,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { protocolSample };
+module.exports = { protocolSample, initialBarrierEvidence };
