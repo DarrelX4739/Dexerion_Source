@@ -787,6 +787,77 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     const capture = async name => testInfo.attach('appearance-page-access-narrow-large-'+name, {
       body:await sheet.screenshot({scale:'css',animations:'disabled'}),contentType:'image/png',
     });
+    const limit = sheet.getByRole('combobox', {name:'Page text limit (characters)',exact:true});
+    const checkPageTextLimit = async (theme, size) => {
+      const saved = await invoke('dex:ai-page-get');
+      const values = [4000,8000,12000,24000,60000];
+      const labels = ['4,000 (~1k tokens)','8,000 (~2k tokens)','12,000 (~3k tokens)',
+        '24,000 (~6k tokens)','60,000 (~15k tokens)'];
+      await expect(limit).toBeFocused();
+      expect(await limit.locator('option').evaluateAll(nodes =>
+        nodes.map(node => [Number(node.value),node.label]))).toEqual(values.map((value,index) => [value,labels[index]]));
+      await expect(limit).toHaveValue(String(saved.contextChars));
+      let index = values.indexOf(saved.contextChars);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const moveTo = async value => {
+        const goal = values.indexOf(value);
+        while (index !== goal) {
+          const step = Math.sign(goal-index);
+          await limit.press(step < 0 ? 'ArrowUp' : 'ArrowDown');
+          index += step;
+          await expect(limit).toHaveValue(String(values[index]));
+          await expect.poll(() => invoke('dex:ai-page-get')).toEqual({...saved,contextChars:values[index]});
+        }
+        await expect(limit).toBeFocused();
+      };
+      try {
+        for (const value of [4000,60000]) {
+          await moveTo(value);
+          const geometry = await limit.evaluate(async node => {
+            await document.fonts.ready;
+            const css = getComputedStyle(node);
+            const text = node.selectedOptions[0].label;
+            const measure = document.createElement('span');
+            measure.textContent = text;
+            measure.setAttribute('aria-hidden','true');
+            Object.assign(measure.style,{position:'fixed',left:'-10000px',top:'0',visibility:'hidden',whiteSpace:'pre'});
+            for (const prop of ['font-family','font-size','font-size-adjust','font-weight','font-style','font-stretch',
+              'font-feature-settings','font-variation-settings','letter-spacing','word-spacing','text-transform']) {
+              measure.style.setProperty(prop,css.getPropertyValue(prop));
+            }
+            document.body.append(measure);
+            const width = Math.ceil(measure.getBoundingClientRect().width);
+            measure.remove();
+            // Conservative room for the native drop-down arrow in addition to
+            // the CSS padding. The paired native capture is the paint witness.
+            const room = node.clientWidth-parseFloat(css.paddingInlineStart)-parseFloat(css.paddingInlineEnd)-24;
+            return { text, room, width };
+          });
+          await testInfo.attach('appearance-page-text-limit-'+theme+'-'+size+'-'+value, {
+            body:await sheet.screenshot({scale:'css',animations:'disabled'}),contentType:'image/png',
+          });
+          console.log('[page-text-limit-fit] '+JSON.stringify({theme,size,value,...geometry}));
+          expect(geometry.text).toBe(labels[index]);
+          expect(geometry.width).toBeGreaterThan(0);
+          expect(geometry.width).toBeLessThanOrEqual(geometry.room);
+        }
+      } finally {
+        await moveTo(saved.contextChars);
+      }
+      await expect.poll(() => invoke('dex:ai-page-get')).toEqual(saved);
+    };
+    for (const theme of ['light','dark']) {
+      await invoke('dex:settings-save', [{theme,fontSize:'small'}]);
+      await expect(page.locator(':root')).toHaveAttribute('data-theme',theme);
+      await expect(page.locator(':root')).toHaveAttribute('data-text-size','small');
+      await openSiteSettings();
+      await check(control,false);
+      await limit.focus();
+      await checkPageTextLimit(theme,'small');
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      await expect(more).toBeFocused();
+    }
     // Match normal themes on the same disposable window. Never change OS
     // theme settings; if a real dark contrast theme is already present, keep
     // its capture separate from Chromium's forced-color emulation.
@@ -847,6 +918,9 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
             })() : true,
           };
         },selector));
+        if (name === 'text-limit' && variant.forcedColors === 'none') {
+          await checkPageTextLimit(variant.theme,'large');
+        }
         if (['close','current-page','highlighted-text','current-site'].includes(name)) {
           await capture(variant.name+'-'+name);
         }
@@ -985,7 +1059,8 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       for (const theme of ['light','dark']) {
         await invoke('dex:settings-save', [{theme}]);
         await expect(page.locator(':root')).toHaveAttribute('data-theme',theme);
-        for (const kind of ['eligible','tiny']) {
+        const kinds = theme === 'light' ? ['eligible','middle','tiny'] : ['eligible','tiny'];
+        for (const kind of kinds) {
           await resize(height);
           await expect.poll(async () => (await geometry()).panel.height).toBe(standardPanelHeight);
           await thread.evaluate(node => { node.scrollTop = 0; });
@@ -1015,7 +1090,9 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
           // Prove the actual native chat geometry after Escape in both cases.
           const target = kind === 'eligible'
             ? Math.max(minHeight,height-Math.min(72,Math.floor((before.clientHeight-92)/2)))
-            : Math.max(minHeight,Math.min(570,height-80));
+            : kind === 'middle'
+              ? Math.max(minHeight,height-(before.clientHeight-70))
+              : Math.max(minHeight,Math.min(570,height-80));
           expect(target,'outer window must actually shrink').toBeLessThan(height);
           await resize(target);
           await expect.poll(async () => (await geometry()).panel.height).toBeLessThan(before.panel.height);
@@ -1046,6 +1123,9 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
           expect(Math.min(restored.scrollTop,restored.fromBottom)).toBeGreaterThan(40);
           if (kind === 'tiny') {
             expect(restored.clientHeight).toBeLessThan(92);
+          } else if (kind === 'middle') {
+            expect(restored.clientHeight).toBeGreaterThanOrEqual(48);
+            expect(restored.clientHeight).toBeLessThan(92);
           } else {
             expect(restored.clientHeight).toBeGreaterThanOrEqual(92);
           }
@@ -1058,7 +1138,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
           if (kind === 'eligible' && theme === 'light') {
             await jumps[0].click();
             await expect.poll(scroll).toBe(0);
-          } else if (kind === 'eligible') {
+          } else if (kind !== 'tiny') {
             await jumps[1].click();
             await expect.poll(async () => Math.abs((await geometry()).fromBottom)).toBeLessThanOrEqual(1);
           }
