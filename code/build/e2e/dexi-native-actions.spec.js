@@ -262,6 +262,10 @@ test('Dexi drains three queued messages in order without taking the overflow dra
     await verifyStatus(2);
     await expect(input).toHaveValue(overflow);
     expect(requests()).toEqual([first,queued[0]]);
+    const attach=win.getByRole('button',{name:'Attach files',exact:true});
+    await win.keyboard.press('Tab');
+    await expect(attach).toBeFocused();
+    await win.locator('#ai-composer-form').screenshot({path:info.outputPath('appearance-dexi-queue-attachment-focus-before.png')});
     releaseDrain();
     await expect(rows).toHaveText([first,...queued]);
     await expect(win.locator('#ai-messages .ai-message.model')).toHaveCount(4);
@@ -269,8 +273,11 @@ test('Dexi drains three queued messages in order without taking the overflow dra
     await expect(button).toHaveAttribute('aria-label','Send');
     await expect(status).toBeHidden();
     await expect(status).not.toContainText('queued ·');
-    await expect(input).toBeFocused();
+    await expect(attach).toBeFocused();
     await expect(input).toHaveValue(overflow);
+    await win.locator('#ai-composer-form').screenshot({path:info.outputPath('appearance-dexi-queue-attachment-focus-after.png')});
+    await win.keyboard.press('Shift+Tab');
+    await expect(input).toBeFocused();
     await win.locator('#ai-composer-form').screenshot({path:info.outputPath('appearance-dexi-queue-idle-draft.png')});
     expect(requests()).toEqual([first,...queued]);
 

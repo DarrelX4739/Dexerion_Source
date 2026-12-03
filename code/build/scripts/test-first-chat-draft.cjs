@@ -712,3 +712,43 @@ for(const behavior of ['expiry and manual feedback','manual feedback before expi
     assert.equal(hint.textContent,'Sent');
   });
 }
+
+for(const mode of ['sidebar control','outside control','removed control','another surface']) {
+  test('queued reply preserves keyboard focus: '+mode, async t=>{
+    const h=await setup(t), first=defer(), second=defer();
+    const panel=h.el('ai-sidebar'), input=h.el('ai-input'), button=h.el('ai-send'), status=h.el('ai-taskbar-status');
+    const doc=panel.ownerDocument;
+    // JSDOM has no native window activation. Model shell focus separately
+    // from moving to an embedded surface; real sequential Tab is in E2E.
+    doc.hasFocus=()=>mode!=='another surface';
+    h.events.get('dex:ai-open')();
+    await tick();
+    h.control.send=async()=>{
+      const sends=h.forKey('dex:ai-send').length;
+      if(sends===1) await first.wait;
+      if(sends===2) await second.wait;
+      return {ok:true,text:'Synthetic focus reply '+sends};
+    };
+    const send=text=>{input.value=text;h.enter();};
+    send('First focus fixture');
+    await until(()=>h.forKey('dex:ai-send').length===1);
+    send('Queued focus fixture');
+    input.value='An unsubmitted focus fixture';
+    first.resolve();
+    await waitForQueue(()=>h.forKey('dex:ai-send').length===2);
+    const candidate=mode==='outside control'?h.el('omnibox'):h.el('ai-attach-btn');
+    candidate.focus();
+    assert.equal(doc.activeElement,candidate);
+    if(mode==='removed control') candidate.remove();
+    if(mode==='another surface') candidate.blur();
+    second.resolve();
+    await waitForQueue(()=>h.el('ai-messages').textContent.includes('Synthetic focus reply 2') &&
+      button.getAttribute('aria-label')==='Send' && status.hidden);
+    const expected=mode==='removed control'?input:mode==='another surface'?doc.body:candidate;
+    assert.equal(doc.activeElement.id || doc.activeElement.tagName,expected.id || expected.tagName);
+    assert.equal(input.value,'An unsubmitted focus fixture');
+    assert.deepEqual(h.chats.get('chat-1').messages.filter(m=>m.role==='user').map(m=>m.text),
+      ['First focus fixture','Queued focus fixture']);
+    assert.equal(h.forKey('dex:ai-send').length,2);
+  });
+}
