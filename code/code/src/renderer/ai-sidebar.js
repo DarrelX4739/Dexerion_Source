@@ -37,6 +37,7 @@
   // order (or lose a race with a chats-updated broadcast) must not paint
   // a stale conversation over the current one.
   let navEpoch = 0;
+  let openingChat = null;
   // ---------- Modern composer / message-interaction state ----------
   let targetedMessage = null; // { id, role, text, kind: 'reply'|'forward'|'edit' }
   let editingMessageId = null; // id of message currently being inline-edited
@@ -105,6 +106,8 @@
     if (accountId === next) return;
     stopTabInspection();
     ++navEpoch; // pending opens/creates belong to the previous account
+    openingChat = null;
+    dismissLocalAsk();
     clearQueuedDrafts();
     accountId = next;
     activeChat = null;
@@ -1175,7 +1178,7 @@
 
   async function runTabInspection() {
     if (inspecting) { hintNote('Already reading your tabs…'); return; }
-    if (busy) { hintNote('Wait for the current action to finish.'); return; }
+    if (busy || localAskPending() || openingChat) { hintNote('Wait for the current action to finish.'); return; }
     if (!activeChat) {
       hintNote('Starting a new chat…');
       await createChat();
@@ -1551,6 +1554,14 @@
   let capAsk = null; // { id, cap } — one-click capability request is up
   let skillSteps = null; // step rows collected during the current send
   let uiAsk = null; // { run } — a local confirmation (clear/delete) in the card
+  let localDecisionRunning = false;
+  function localAskPending() { return Boolean(uiAsk || localDecisionRunning); }
+
+  function dismissLocalAsk() {
+    if (!uiAsk) return;
+    uiAsk = null;
+    closeAsk();
+  }
   function closeAsk() {
     const box = document.getElementById('ai-ask');
     if (box) box.hidden = true;
@@ -1566,7 +1577,7 @@
   function askUiConfirm(what, why, run) {
     uiAsk = { run };
     const box = document.getElementById('ai-ask');
-    if (!box) { uiAsk = null; run(); return; }
+    if (!box) { uiAsk = null; return; }
     const whatEl = document.getElementById('ai-ask-what');
     const whyEl = document.getElementById('ai-ask-why');
     if (whatEl) whatEl.textContent = what;
@@ -1582,13 +1593,20 @@
     const yes = document.getElementById('ai-ask-yes');
     if (yes) yes.focus();
   }
-  function answerAskStatic(ok, scope) {
+  async function answerAskStatic(ok, scope) {
     // A local confirmation (clear/delete chat) rides the same card.
     if (uiAsk) {
+      if (openingChat) return;
       const task = uiAsk;
-      uiAsk = null;
-      closeAsk();
-      if (ok && task.run) task.run();
+      localDecisionRunning = true;
+      dismissLocalAsk();
+      try {
+        if (ok) await task.run();
+      } finally {
+        localDecisionRunning = false;
+        if (!ok && !activeSheet() && !panel.hidden) input.focus();
+        continueQueuedDrafts();
+      }
       return;
     }
     // An AI capability request is the one-card flow: "Turn on" enables the
@@ -1883,7 +1901,7 @@
   }
 
   async function replayRecipe(id) {
-    if (busy) return;
+    if (busy || localAskPending() || openingChat) return;
     hideAllSheets(true);
     if (!agentPrefs.agent) { hintNote('Turn on agent mode with the lightning button first.'); return; }
     if (!activeChat) {
@@ -1894,6 +1912,7 @@
     const recipes = await window.dexerion.invoke('dex:ai-recipe-list').catch(() => []);
     const recipe = recipes.find(r => r.id === id);
     if (!recipe) { hintNote('Recipe not found.'); return; }
+    if (busy || localAskPending() || openingChat) return;
     busy = true;
     send.disabled = true;
     try {
@@ -2539,16 +2558,28 @@
   }
 
   async function openChat(id, { fromHistory = false } = {}) {
-    if (busy) return;
+    // A committed delete can reload the list with no chat selected while
+    // its decision is still settling. Don't block that internal selection.
+    if (busy || (localDecisionRunning && activeChat)) return;
     stopTabInspection();
+    const origin = activeChat?.id;
     const my = ++navEpoch;
-    clearQueuedDrafts();
+    openingChat = my;
     const chat = await window.dexerion.invoke('dex:ai-chat-open', id).catch(() => null);
     if (my !== navEpoch) return;
+    openingChat = null;
     if (!chat) {
+      // A failed open never switched chats. Restore dispatch eligibility
+      // only for the queue that still belongs to the selected chat.
+      if (activeChat?.id === origin) {
+        for (const entry of queue) if (entry.chatId === origin) entry.epoch = my;
+      }
       if (fromHistory && activeSheet()?.id === 'ai-chat-sheet') hintNote('Could not open that chat. Try again.');
+      continueQueuedDrafts();
       return;
     }
+    dismissLocalAsk();
+    clearQueuedDrafts();
     activeChat = chat;
     renderList();
     renderMessages();
@@ -2559,9 +2590,11 @@
   }
 
   async function createChat({ preserveDraft = false } = {}) {
-    if (busy) return;
+    if (busy || localDecisionRunning) return;
     stopTabInspection();
     const my = ++navEpoch;
+    openingChat = null;
+    dismissLocalAsk();
     clearQueuedDrafts();
     const chat = await window.dexerion.invoke('dex:ai-chat-create').catch(() => null);
     if (!chat || my !== navEpoch) return;
@@ -2634,8 +2667,12 @@
 
   async function clearChat() {
     if (!activeChat || busy) return;
-    if (!await window.dexerion.invoke('dex:confirm', { message: 'Clear all messages from this chat?' })) return;
-    activeChat = await window.dexerion.invoke('dex:ai-chat-clear', activeChat.id).catch(() => null);
+    const id = activeChat.id, epoch = navEpoch;
+    if (!await window.dexerion.invoke('dex:confirm', { message: 'Clear all messages from this chat?' }).catch(() => false)) return;
+    if (epoch !== navEpoch || activeChat?.id !== id) return;
+    const updated = await window.dexerion.invoke('dex:ai-chat-clear', id).catch(() => null);
+    if (epoch !== navEpoch || activeChat?.id !== id) return;
+    activeChat = updated;
     renderList();
     renderMessages();
     input.focus();
@@ -2645,8 +2682,11 @@
     if (busy) return;
     const chat = chats.find(c => c.id === id);
     const label = chat ? 'Delete "' + chat.title + '"?' : 'Delete this chat?';
+    const epoch = navEpoch;
     if (!await window.dexerion.invoke('dex:confirm', { message: label }).catch(() => false)) return;
+    if (epoch !== navEpoch) return;
     await window.dexerion.invoke('dex:ai-chat-delete', id).catch(() => {});
+    if (epoch !== navEpoch) return;
     if (activeChat && activeChat.id === id) {
       activeChat = null;
       await loadChats();
@@ -2657,7 +2697,7 @@
 
   async function deleteChat() {
     if (!activeChat || busy) return;
-    deleteChatById(activeChat.id);
+    await deleteChatById(activeChat.id);
   }
 
   // Retry the last turn: drop the trailing model reply and resend. An agent
@@ -2721,7 +2761,7 @@
   }
 
   async function retryLast() {
-    if (busy || !activeChat) return;
+    if (busy || localAskPending() || openingChat || !activeChat) return;
     const keep = activeChat.messages.slice();
     while (keep.length && keep[keep.length - 1].role === 'model') keep.pop();
     if (!keep.some(m => m.role === 'user')) return;
@@ -3248,11 +3288,11 @@ function sanitizeInput(text) {
       }
     }
     if (/^(?:clear|reset) (?:this|the) (?:chat|conversation|messages)$/.test(t)) {
-      askUiConfirm('Clear this chat?', 'This removes every message in this conversation.', () => { clearChat(); });
+      askUiConfirm('Clear this chat?', 'This removes every message in this conversation.', () => clearChat());
       return true;
     }
     if (/^delete (?:this|the) (?:chat|conversation)$/.test(t)) {
-      askUiConfirm('Delete this chat?', 'This deletes the conversation permanently.', () => { deleteChat(); });
+      askUiConfirm('Delete this chat?', 'This deletes the conversation permanently.', () => deleteChat());
       return true;
     }
     return false;
@@ -3281,13 +3321,17 @@ function sanitizeInput(text) {
     paintStatus(activity);
   }
 
+  function queueCanAdvance() {
+    return queue.length && !busy && !savingDraft && !inspecting && !openingChat && !localAskPending();
+  }
+
   function continueQueuedDrafts() {
-    if (!queue.length || queueDrainTimer !== null || busy || savingDraft || inspecting) return;
+    if (queueDrainTimer !== null || !queueCanAdvance()) return;
     // Arm once on completion. A newly busy composer defers to that operation's
     // completion instead of polling, dropping the head, or re-running a turn.
     queueDrainTimer = setTimeout(() => {
       queueDrainTimer = null;
-      if (!queue.length || busy || savingDraft || inspecting) return;
+      if (!queueCanAdvance()) return;
       const next = queue[0];
       if (next.epoch !== navEpoch || next.chatId !== activeChat?.id) {
         clearQueuedDrafts();
@@ -3301,12 +3345,12 @@ function sanitizeInput(text) {
 
   async function submit(queuedText) {
     if (inspecting) { hintNote('Reading your tabs — one moment.'); return; }
-    if (savingDraft) return;
+    if (savingDraft || openingChat) return;
     const fromQueue = typeof queuedText === 'string';
     const raw = fromQueue ? queuedText : input.value;
     const text = raw.trim();
     if (!text && !attachments.length) return;
-    if (busy || (!fromQueue && queue.length)) {
+    if (busy || localAskPending() || (!fromQueue && queue.length)) {
       if (!fromQueue) { queueDraft(text); continueQueuedDrafts(); }
       return;
     }
@@ -3354,7 +3398,7 @@ function sanitizeInput(text) {
         input.value = '';
         input.style.height = 'auto';
       }
-      input.focus();
+      if (!uiAsk) input.focus();
       return;
     }
     // "/help" lists every skill, straight from the registry the model sees.
@@ -3946,6 +3990,12 @@ function sanitizeInput(text) {
   on('ai-ask-yes', 'click', () => answerAskStatic(true));
   on('ai-ask-no', 'click', () => answerAskStatic(false));
   on('ai-ask-always', 'click', () => answerAskStatic(true, 'always'));
+  on('ai-ask', 'keydown', event => {
+    if (!uiAsk || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    void answerAskStatic(false);
+  });
   on('ai-settings-close', 'click', () => hideAllSheets(true));
   on('ai-setup-open', 'click', () => {
     hideAllSheets(true);
