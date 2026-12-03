@@ -144,3 +144,7 @@
 - [ ] P1 Composer reliability: reproduce or rule out typed/overflow draft loss while three queued prompts drain; if confirmed, preserve the unsent draft without changing FIFO, exactly-once delivery, or explicit consent.
 - [ ] P2 Composer accessibility coverage: verify the existing queued status is visible and exposed while waiting, then consumed/cleared, without stealing focus or overstating screen-reader evidence.
 - [x] Native ordinary-language Tasks queue, separate approval, deny and no second write passed Windows and Linux; Windows focused Search restart still blocks a green run (6/7 overall).
+
+### Tester turn 38 handback
+- [ ] P1 Composer queue: fix the pre-existing stall when a queued local action finishes without a provider reply, with deterministic local-to-local and local-to-chat checks. Keep draft/file isolation, consent, FIFO, and count intact; verify temporary deferral neither drops nor duplicates entries.
+- [x] Verified draft preservation, attachment separation in offline renderer, and queue status/FIFO in native Windows and Linux. Exact Alpha 7/7; prior Windows restart flake remains under observation.
