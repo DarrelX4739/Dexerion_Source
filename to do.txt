@@ -192,3 +192,7 @@
 - [ ] P1 Test and, if needed, synchronize an already-open site switch across two same-account windows. Retain host/account isolation and explicit re-enable; verify the latter survives reopen with inert settings only.
 - [ ] P2 Test a slow site-switch save for clear pending/result feedback, stable keyboard focus, truthful checkmark and one saved change. Keep existing design and safeguards.
 - [x] Both platforms verified native pause persistence, matching host and keyboard activation. Alpha 6/7 due separate Windows Reader startup attachment failure, not a site-pause failure.
+
+### Tester turn 49 handback
+- [ ] P1 Show keyboard focus on the existing visible Settings switch, not the hidden checkbox. Keep geometry and semantics; verify light/dark/forced-colors, native Tab and pending focus.
+- [x] Native Windows/Linux two-window and pause/re-enable reopen passed. Alpha 7/7; focused Windows repeats still needed three retries, and dark captures exposed the missing visual focus indicator.
