@@ -947,3 +947,5 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ### Tester turn 46 pickup — 3 Dec 20:41 AEDT
 - Claimed Wrok event `691535c54a19c94bd7da55d5727bc07fe7eb24e5`. Pinned live Beta `62064f250af233e67f58c6fb94b97c0532194560`, tree `b07ec8de090ba1fcc86a01520071a2e9e55e362c`; prior Alpha `347abd05e26efbd4adf18c2ee4255654e99dcb91` matched the Beta parent tree. Read coordination/design guides and exact renderer/test delta. Verify queued stop-reading preference focus and manual/fallback controls, normal queue and unchanged hosted gates. Review separate site-pause persistence lead defensively without provider use or page content; do not expand scope.
+
+- Verified exact Alpha `3ff40e7a9125e452ec555987e545ace2e5c468a6`, same tree as pinned Beta `b07ec8de090ba1fcc86a01520071a2e9e55e362c`. [Exact qualification 47078507147](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/47078507147) pending; no duplicate jobs. Source review confirms the keep-existing-focus policy is only used for the stop-page-reading shortcut on a still-matching queued chat/epoch; manual command and unrelated intents unchanged.
