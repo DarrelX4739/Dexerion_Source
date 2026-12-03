@@ -3294,6 +3294,7 @@ function sanitizeInput(text) {
   // ---------- typed intents (the rail's replacement) ------------------------
   // A small deterministic phrase map: panels, context switches and confirmed
   // destructive actions — handled locally, never sent to the model.
+  const KEEP_EXISTING_FOCUS = Symbol('keep-existing-focus');
   async function handleIntent(text, preserveDraft = false) {
     const t = String(text || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.?!]+$/, '');
     const rules = [
@@ -3307,7 +3308,7 @@ function sanitizeInput(text) {
       [/^(?:open|show)(?: assistant)? settings$/, showSettingsSheet],
       [/^(?:open|show)(?: my)? files$/, () => { window.dexerion.invoke('dex:new-tab', 'dexerion://files', false).catch(() => {}); }],
       [/^(?:new chat|start a new chat)$/, createChat],
-      [/^(?:stop using|forget|don't use|dont use) (?:this|the|my) page$/, () => togglePage(false)],
+      [/^(?:stop using|forget|don't use|dont use) (?:this|the|my) page$/, () => togglePage(false), KEEP_EXISTING_FOCUS],
       // "read my page" arms page reading and, when the composer is empty,
       // pre-fills the ask so the page is summarised on the next Enter —
       // matching the "ask about this page" handoff from the page menu.
@@ -3323,10 +3324,10 @@ function sanitizeInput(text) {
       [/^(?:please )?(?:read|inspect|summari[sz]e)(?: all)?(?: my| the)?(?: open)? tabs(?: please)?$/, () => runTabInspection()],
       [/^snip (?:this|the page)$/, () => window.dexerion.invoke('dex:snip-open', { attach: true }).catch(() => hintNote('Could not open the snip tool.'))],
     ];
-    for (const [re, fn] of rules) {
+    for (const [re, fn, focusPolicy] of rules) {
       if (!re.test(t)) continue;
       await fn();
-      return true;
+      return focusPolicy || true;
     }
     // Report presets by name ("use the research brief preset").
     if (/\bpreset\b/.test(t)) {
@@ -3439,14 +3440,21 @@ function sanitizeInput(text) {
     if (!fromQueue && editingMessageId) { await commitEdit(editingMessageId); return; }
     // Typed intents first: deterministic, local, and they work even before a
     // key exists ("open settings", "show my files", …). No model call.
-    if (sanitized && !files.length && await handleIntent(sanitized, fromQueue)) {
+    const localIntent = sanitized && !files.length && await handleIntent(sanitized, fromQueue);
+    if (localIntent) {
       // Intents consume the message; an intent that pre-filled the composer
       // ("read my page" → a summarise prompt) keeps its text.
       if (!fromQueue && input.value.trim() === text.trim()) {
         input.value = '';
         input.style.height = 'auto';
       }
-      if (!uiAsk) input.focus();
+      if (!uiAsk) {
+        if (fromQueue && localIntent === KEEP_EXISTING_FOCUS) {
+          if (startEpoch === navEpoch && destination.id === activeChat?.id) restoreComposerAfterAsyncTurn();
+        } else {
+          input.focus();
+        }
+      }
       return;
     }
     // "/help" lists every skill, straight from the registry the model sees.

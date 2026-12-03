@@ -50,6 +50,8 @@ async function setup(t, clock) {
     if (key === 'dex:confirm') return control.confirm?.(args) ?? false;
     if (key === 'dex:ai-chat-clear' || key === 'dex:ai-chat-delete') throw new Error('Fixture must not mutate chat data.');
     if (key === 'dex:ai-inspect-tabs') return control.inspect?.(args);
+    if (key === 'dex:ai-page-get') return control.pageGet?.() ?? null;
+    if (key === 'dex:ai-page-set') return control.pageSet?.(args) ?? null;
     if (key === 'dex:ai-recipe-list') return [];
     if (key === 'dex:ai-send') return control.send ? control.send(args) : { ok: true, text: 'Fixture reply.' };
     return null;
@@ -890,3 +892,64 @@ test('queued save rejected after an account switch does not publish a stale hint
   assert.equal(input.value,draft);
   assert.equal(h.forKey('dex:ai-send').length,1);
 });
+
+for (const mode of ['sidebar control','outside control','removed control','inactive shell','manual']) {
+  test('delayed local stop-reading preference preserves the intended focus: '+mode, async t=>{
+    const clock=composerClock(), h=await setup(t,clock), provider=defer(), preference=defer();
+    const input=h.el('ai-input'), button=h.el('ai-send'), status=h.el('ai-taskbar-status'), strip=h.el('ai-page-strip');
+    const doc=input.ownerDocument, manual=mode==='manual';
+    doc.hasFocus=()=>mode!=='inactive shell';
+    h.control.pageGet=()=>({usePage:true});
+    h.control.pageSet=async args=>{await preference.wait;return args;};
+    h.control.send=async()=>{
+      if(h.forKey('dex:ai-send').length===1) await provider.wait;
+      return {ok:true,text:'Synthetic preference fixture reply'};
+    };
+    h.events.get('dex:ai-open')();
+    await until(()=>!strip.hidden);
+    const send=text=>{input.value=text;h.enter();};
+    if(!manual) {
+      send('Initial held preference fixture');
+      await until(()=>h.forKey('dex:ai-send').length===1);
+    }
+    send('Stop using my page');
+    const draft='Deliberately unsent manual wording';
+    if(!manual) {
+      send('Next queued preference fixture');
+      input.value=draft;
+      provider.resolve();
+      await until(()=>button.getAttribute('aria-label')==='Send');
+      clock.advance(60);
+    }
+    await until(()=>h.forKey('dex:ai-page-set').length===1);
+    const reads=h.forKey('dex:ai-read-page').length;
+    const candidate=mode==='outside control'?h.el('omnibox'):h.el('ai-attach-btn');
+    candidate.focus();
+    assert.equal(doc.activeElement,candidate);
+    if(mode==='removed control') candidate.remove();
+    if(mode==='inactive shell') candidate.blur();
+    const expected=manual||mode==='removed control'?input:mode==='inactive shell'?doc.body:candidate;
+    assert.equal(strip.hidden,false,'preference still held');
+    preference.resolve();
+    await until(()=>strip.hidden);
+    await tick();
+    assert.equal(doc.activeElement.id || doc.activeElement.tagName,expected.id || expected.tagName);
+    assert.deepEqual(h.forKey('dex:ai-page-set').map(call=>call.args),[{usePage:false}]);
+    if(manual) {
+      assert.equal(input.value,'');
+      assert.equal(h.forKey('dex:ai-chat-append').length,0);
+      assert.equal(h.forKey('dex:ai-send').length,0);
+    } else {
+      assert.equal(input.value,draft);
+      assert.equal(h.forKey('dex:ai-send').length,1);
+      clock.advance(60);
+      await until(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
+      assert.equal(input.value,draft);
+      assert.deepEqual(h.forKey('dex:ai-chat-append').map(c=>c.args.message).filter(m=>m.role==='user').map(m=>m.text),
+        ['Initial held preference fixture','Next queued preference fixture']);
+      assert.equal(doc.activeElement,expected);
+    }
+    assert.equal(h.forKey('dex:ai-read-page').length,reads,'preference completion and next queued message do not read the page');
+    assert.equal(h.forKey('dex:confirm').length,0);
+  });
+}
