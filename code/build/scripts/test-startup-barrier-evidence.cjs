@@ -1,0 +1,45 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { initialBarrierEvidence } = require('./run-startup-repeat.cjs');
+
+const attempt = () => ({
+  boundaries:[{ name:'chromium:initial-pages:begin', atMs:10 }], phases:[{ phase:'attach:failed' }],
+  initialPages:[{ id:1, createdKind:'shell', initialFrameKind:'shell', committedFrameKind:null, commandsReady:true,
+    navGate:'initial-committed', navOutcome:'settled', outcome:'ready' },
+  { id:2, createdKind:'shell', initialFrameKind:'initial-empty', committedFrameKind:null, commandsReady:true,
+    navGate:'initial-empty', navOutcome:'not-observed', outcome:'not-observed' }],
+  pages:[{ id:3, phase:'committed-frame', kind:'bookmarks', atMs:14 },
+    { id:4, phase:'committed-frame', kind:'bookmarks', atMs:16 }],
+});
+test('an advertised shell with an empty initial frame is distinct from a ready shell and later Bookmarks', () => {
+  const e = initialBarrierEvidence(attempt());
+  assert.equal(e.observedWaits,2);
+  assert.deepEqual(e.pages[0], { ordinal:2, roleHint:'shell-url', roleSource:'target', initialFrame:'initial-empty',
+    lastCommit:null, commandsReady:true, navGate:'initial-empty', navigation:'not-observed', settlement:'no-terminal-observed' });
+  assert.equal(e.pages[1].settlement,'ready');
+  assert.equal(e.pages[1].roleSource,'initial-frame');
+  assert.deepEqual(e.otherObservedCommits,[{ ordinal:3, kind:'bookmarks' },{ ordinal:4, kind:'bookmarks' }]);
+});
+test('do not diagnose a completed barrier, a different failure, or a recovered attachment', () => {
+  const a = attempt(); a.boundaries.push({ name:'chromium:initial-pages:ok' });
+  assert.equal(initialBarrierEvidence(a),null);
+  assert.equal(initialBarrierEvidence({...attempt(), boundaries:[]}),null);
+  assert.equal(initialBarrierEvidence({...attempt(), phases:[{ phase:'attach:ok' }]}),null);
+});
+test('bound output, prioritise incomplete observations, retain terminal errors and never serialize URLs', () => {
+  const a=attempt(), [done,waiting]=a.initialPages;
+  const secret='https://private.example/example?token=test';
+  for(let id=5;id<20;id++) a.pages.push({ id, phase:'committed-frame', kind:'settings', atMs:11 });
+  a.pages.push({ id:20, phase:'committed-frame', kind:secret, atMs:11 });
+  a.initialPages = Array.from({ length:12 }, (_,i) => ({ ...done, id:40+i, outcome:'resolved-error' }));
+  a.initialPages.push({ ...waiting, id:21, createdKind:secret, initialFrameKind:secret });
+  a.pagesDroppedObserved=1;
+  const e=initialBarrierEvidence(a);
+  assert.equal(e.pages[0].ordinal,21);
+  assert.equal(e.pages[0].roleHint,'unknown');
+  assert.equal(e.pages[0].settlement,'unknown');
+  assert.equal(e.pages[1].settlement,'resolved-error');
+  assert.equal(e.omittedWaits,5); assert.equal(e.otherObservedCommits.length,4); assert.equal(e.omittedOtherCommits,13);
+  assert.ok(!JSON.stringify(e).includes(secret));
+});
