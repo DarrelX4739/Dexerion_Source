@@ -952,12 +952,28 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     ];
     const nativeWindow = await run.app.browserWindow(page);
     const [width,height,minHeight] = await nativeWindow.evaluate(w => [...w.getSize(),w.getMinimumSize()[1]]);
-    const mid = () => thread.evaluate(node =>
-      Math.min(node.scrollTop,node.scrollHeight-node.clientHeight-node.scrollTop));
-    const scroll = () => thread.evaluate(node => node.scrollTop);
-    const capture = async (theme, stage) => testInfo.attach('appearance-page-access-jump-'+theme+'-'+stage, {
-      body:await panel.screenshot({scale:'css',animations:'disabled'}),contentType:'image/png',
+    const geometry = () => thread.evaluate(node => {
+      const { clientHeight, scrollHeight, scrollTop } = node;
+      const rect = document.getElementById('ai-sidebar').getBoundingClientRect();
+      return {
+        clientHeight, scrollHeight, scrollTop, fromBottom:scrollHeight-clientHeight-scrollTop,
+        hidden:{
+          top:document.getElementById('ai-scroll-top').hidden,
+          bottom:document.getElementById('ai-scroll-bottom').hidden,
+        },
+        panel:{ x:rect.x, y:rect.y, width:rect.width, height:rect.height },
+      };
     });
+    const standardPanelHeight = (await geometry()).panel.height;
+    const scroll = () => thread.evaluate(node => node.scrollTop);
+    const capture = async (theme, kind, stage) =>
+      testInfo.attach('appearance-page-access-jump-'+theme+'-'+kind+'-'+stage, {
+        body:await panel.screenshot({scale:'css',animations:'disabled'}),contentType:'image/png',
+      });
+    const resize = async target => {
+      await nativeWindow.evaluate((w,args) => w.setSize(...args), [width,target]);
+      await expect.poll(() => nativeWindow.evaluate(w => w.getSize())).toEqual([width,target]);
+    };
     await thread.evaluate(node => {
       const filler = document.createElement('div');
       filler.id = 'e2e-jump-midpoint';
@@ -966,57 +982,86 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       node.append(filler);
     });
     try {
-      const short = Math.max(minHeight,Math.min(570,height-80));
-      expect(short).toBeLessThan(height);
       for (const theme of ['light','dark']) {
         await invoke('dex:settings-save', [{theme}]);
         await expect(page.locator(':root')).toHaveAttribute('data-theme',theme);
-        await nativeWindow.evaluate((w,args) => w.setSize(...args), [width,height]);
-        await expect.poll(() => nativeWindow.evaluate(w => w.getSize())).toEqual([width,height]);
-        await thread.evaluate(node => { node.scrollTop = 0; });
-        await thread.hover();
-        await page.mouse.wheel(0,220);
-        await expect.poll(mid).toBeGreaterThan(80);
-        for (const button of jumps) await expect(button).toBeVisible();
-        const before = await scroll();
-        const points = await Promise.all(jumps.map(button => button.boundingBox().then(box =>
-          ({x:box.x+box.width/2,y:box.y+box.height/2}))));
-        await capture(theme,'standard-thread');
-        await openSiteSettings();
-        for (const [index,button] of jumps.entries()) {
-          await expect(button).toBeHidden();
-          await button.evaluate(node => node.focus());
-          await expect(button).not.toBeFocused();
-          await page.mouse.move(points[index].x,points[index].y);
-          await expect.poll(() => sheet.evaluate((node,{x,y}) =>
-            node.contains(document.elementFromPoint(x,y)),points[index])).toBe(true);
-        }
+        for (const kind of ['eligible','tiny']) {
+          await resize(height);
+          await expect.poll(async () => (await geometry()).panel.height).toBe(standardPanelHeight);
+          await thread.evaluate(node => { node.scrollTop = 0; });
+          await thread.hover();
+          await page.mouse.wheel(0,220);
+          await expect.poll(async () => {
+            const g = await geometry();
+            return Math.min(g.scrollTop,g.fromBottom);
+          }).toBeGreaterThan(80);
+          for (const button of jumps) await expect(button).toBeVisible();
+          const before = await geometry();
+          const points = await Promise.all(jumps.map(button => button.boundingBox().then(box =>
+            ({x:box.x+box.width/2,y:box.y+box.height/2}))));
+          await capture(theme,kind,'standard-thread');
+          await openSiteSettings();
+          for (const [index,button] of jumps.entries()) {
+            await expect(button).toBeHidden();
+            await button.evaluate(node => node.focus());
+            await expect(button).not.toBeFocused();
+            await page.mouse.move(points[index].x,points[index].y);
+            await expect.poll(() => sheet.evaluate((node,{x,y}) =>
+              node.contains(document.elementFromPoint(x,y)),points[index])).toBe(true);
+          }
 
-        // Real window resize delivers the thread's ordinary ResizeObserver
-        // update. Both hidden attributes (not just CSS) must now be set.
-        const viewHeight = await page.evaluate(() => innerHeight);
-        await nativeWindow.evaluate((w,args) => w.setSize(...args), [width,short]);
-        await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThan(viewHeight);
-        for (const button of jumps) await expect(button).toHaveJSProperty('hidden',true);
-        await expect.poll(scroll).toBe(before);
-        await capture(theme,'short-settings');
+          // Preserve the original tiny, unconnected-provider case. For the
+          // positive control, leave half the measured headroom above 92px.
+          // Prove the actual native chat geometry after Escape in both cases.
+          const target = kind === 'eligible'
+            ? Math.max(minHeight,height-Math.min(72,Math.floor((before.clientHeight-92)/2)))
+            : Math.max(minHeight,Math.min(570,height-80));
+          expect(target,'outer window must actually shrink').toBeLessThan(height);
+          await resize(target);
+          await expect.poll(async () => (await geometry()).panel.height).toBeLessThan(before.panel.height);
+          await expect.poll(async () => (await geometry()).clientHeight).toBeLessThan(before.clientHeight);
+          for (const button of jumps) await expect(button).toHaveJSProperty('hidden',true);
+          await expect.poll(scroll).toBe(before.scrollTop);
+          const covered = await geometry();
+          await capture(theme,kind,'resized-settings');
 
-        await page.keyboard.press('Tab');
-        await expect(close).toBeFocused();
-        await page.keyboard.press('Escape');
-        await expect(sheet).toBeHidden();
-        await expect(more).toBeFocused();
-        await expect.poll(scroll).toBe(before);
-        for (const button of jumps) await expect(button).toBeVisible();
-        await capture(theme,'short-restored-thread');
+          await page.keyboard.press('Tab');
+          await expect(close).toBeFocused();
+          await page.keyboard.press('Escape');
+          await expect(sheet).toBeHidden();
+          const restored = await geometry();
+          const expected = [
+            restored.clientHeight >= 92 && restored.scrollTop > 40,
+            restored.clientHeight >= 48 && restored.fromBottom > 40,
+          ];
+          // Keep post-close evidence even if an eligibility or visibility
+          // assertion fails. This receipt contains only owned fixture geometry.
+          const receipt = { theme, kind, before, covered, restored, expected };
+          console.log('[chat-jump-resize] '+JSON.stringify(receipt));
+          await capture(theme,kind,'resized-restored-thread');
+          await expect(more).toBeFocused();
+          expect(restored.panel.height).toBeLessThan(before.panel.height);
+          expect(restored.clientHeight).toBeLessThan(before.clientHeight);
+          expect(restored.scrollTop).toBe(before.scrollTop);
+          expect(Math.min(restored.scrollTop,restored.fromBottom)).toBeGreaterThan(40);
+          if (kind === 'tiny') {
+            expect(restored.clientHeight).toBeLessThan(92);
+          } else {
+            expect(restored.clientHeight).toBeGreaterThanOrEqual(92);
+          }
+          for (const [index,button] of jumps.entries()) {
+            if (expected[index]) await expect(button).toBeVisible();
+            else await expect(button).toBeHidden();
+            await expect(button).toHaveJSProperty('hidden',!expected[index]);
+          }
 
-        if (theme === 'light') {
-          await jumps[0].click();
-          await expect.poll(scroll).toBe(0);
-        } else {
-          await jumps[1].click();
-          await expect.poll(() => thread.evaluate(node =>
-            Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop))).toBeLessThanOrEqual(1);
+          if (kind === 'eligible' && theme === 'light') {
+            await jumps[0].click();
+            await expect.poll(scroll).toBe(0);
+          } else if (kind === 'eligible') {
+            await jumps[1].click();
+            await expect.poll(async () => Math.abs((await geometry()).fromBottom)).toBeLessThanOrEqual(1);
+          }
         }
       }
     } finally {

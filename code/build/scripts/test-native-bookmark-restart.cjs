@@ -112,3 +112,100 @@ $all | ConvertTo-Json -Compress -Depth 4
         {requireNested:true}),name==='ok',name);
     }
   });
+
+const { shouldTryAssistedReveal,parseAssistedReveal,ASSISTED_SEQUENCE }=require('../e2e/native-bookmark-assisted.cjs');
+
+test('assistance is eligible only after an inconclusive passive owned two-window offscreen observation', () => {
+  const windows={visible:2,libraries:2,main:1,isolated:1,nested:0,nestedEvidence:{...complete,buttonOnscreen:false}};
+  const row={outcome:'native-content-or-visibility-inconclusive',windows};
+  assert.equal(shouldTryAssistedReveal(row),true);
+  for (const other of [{...row,outcome:'ready'},{...row,windows:null},
+    {...row,windows:{...windows,visible:1}},{...row,windows:{...windows,nested:1}},
+    {...row,windows:{...windows,nestedEvidence:{...windows.nestedEvidence,uniqueRegion:false}}},
+    {...row,windows:{...windows,nestedEvidence:{...windows.nestedEvidence,descendantButton:false}}},
+    {...row,windows:{...windows,nestedEvidence:complete}}]) {
+    assert.equal(shouldTryAssistedReveal(other),false);
+  }
+  assert.equal(bookmarkContentReady({...windows,assistedReveal:{outcome:'visible-after-scroll'}},{requireNested:true}),false);
+});
+
+test('assisted proof serializes only explicit status and verified geometry/identity booleans', () => {
+  const sample={phase:'assisted-bookmark',outcome:'visible-after-scroll',scrollAttempted:true,
+    sameTarget:true,ancestry:true,onScreen:true,hasArea:true,inDocumentViewport:true,inWindow:true,inFolder:true,commonVisibleArea:true};
+  const {phase,...receipt}=sample;
+  assert.deepEqual(parseAssistedReveal({...sample,windowId:123,path:'private'}),receipt);
+  for (const key of Object.keys(receipt).filter(key=>key!=='outcome'))
+    assert.equal(parseAssistedReveal({...sample,[key]:false}),null,key);
+  assert.equal(parseAssistedReveal({...sample,outcome:'raw UIA error'}),null);
+  const unsupported={...sample,outcome:'unsupported',scrollAttempted:false,sameTarget:false,
+    ancestry:false,onScreen:false,hasArea:false,inDocumentViewport:false,inWindow:false,inFolder:false,commonVisibleArea:false};
+  assert.equal(parseAssistedReveal(unsupported).outcome,'unsupported');
+});
+
+test('PowerShell reveal sequence never scrolls a missing or unsupported target and re-observes the same owned item',
+  {skip:process.platform!=='win32'}, () => {
+    // Real diagnostic sequencing and rectangle arithmetic; inert identities
+    // and fake adapters so no OS inputs, desktop or application are touched.
+    const {execFileSync}=require('node:child_process');
+    const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+    const mocks=String.raw`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Drawing
+function Box($x,$y,$w,$h) { [Drawing.Rectangle]::new($x,$y,$w,$h) }
+function Token($identity,$bounds,$off=$false) {
+  @{ id=$identity;Current=@{BoundingRectangle=$bounds;IsOffscreen=$off} }
+}
+function Find-OwnedBookmarkTarget {
+  $script:reads++
+  if ($mode -eq 'missing' -or ($reads -eq 2 -and $mode -eq 'lost')) { return }
+  $off=$reads -eq 1 -and $mode -ne 'already-visible'
+  if ($reads -eq 2 -and $mode -eq 'still-offscreen') { $off=$true }
+  $itemId=if ($reads -eq 2 -and $mode -eq 'replaced') { 4 } else { 3 }
+  $rect=if ($mode -eq 'zero-area') { Box 12 12 0 5 }
+    elseif ($mode -eq 'touch') { Box 45 16 2 3 }
+    elseif ($mode -eq 'outside') { Box 51 51 4 4 }
+    elseif ($mode -eq 'outside-owner') { Box 120 120 4 4 }
+    else { Box 12 12 5 5 }
+  $folderRect=if ($mode -eq 'outside-folder') { Box 22 22 6 6 } else { Box 0 0 60 60 }
+  @{ window=(Token 1 (Box 0 0 100 100));region=(Token 2 $folderRect);button=(Token $itemId $rect $off) }
+}
+function Same-UiItem($a,$b) { $a.id -eq $b.id }
+function Find-BookmarkViewport($target) {
+  if ($mode -eq 'no-ancestry') { return }
+  if ($mode -eq 'outside-owner') { return (Token 5 (Box 90 90 90 90)) }
+  Token 5 (Box 5 5 40 40)
+}
+function Get-BookmarkScrollItem($button) { if ($mode -ne 'unsupported') { $true } }
+function Invoke-BookmarkScroll($pattern) {
+  $script:calls++
+  if ($mode -eq 'act-error') { throw 'test error' }
+}
+function Wait-ForBookmarkLayout { $script:waits++ }
+`;
+    const cases=String.raw`
+$all=@{}
+foreach($mode in @('ok','missing','already-visible','unsupported','act-error','lost','replaced',
+    'zero-area','touch','outside','outside-owner','outside-folder','no-ancestry','still-offscreen')) {
+  $script:calls=0; $script:reads=0; $script:waits=0
+  $receipt=ObserveAssistedBookmark
+  $all[$mode]=@{calls=$calls;reads=$reads;waits=$waits;receipt=$receipt}
+}
+$all | ConvertTo-Json -Compress -Depth 4
+`;
+    const results=JSON.parse(execFileSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',
+      mocks+ASSISTED_SEQUENCE+cases],{encoding:'utf8',timeout:12000,maxBuffer:8192}));
+    const outcomes={ok:'visible-after-scroll',missing:'owned-target-unavailable','already-visible':'already-visible',
+      unsupported:'unsupported','act-error':'scroll-rejected',lost:'target-changed',replaced:'target-changed',
+      'zero-area':'not-visible-at-recheck',touch:'not-visible-at-recheck',outside:'not-visible-at-recheck',
+      'outside-owner':'not-visible-at-recheck','outside-folder':'not-visible-at-recheck',
+      'no-ancestry':'not-visible-at-recheck','still-offscreen':'not-visible-at-recheck'};
+    assert.equal(Object.keys(results).length,Object.keys(outcomes).length);
+    for (const [scenario,status] of Object.entries(outcomes)) {
+      const {receipt,calls,reads,waits}=results[scenario];
+      const noAction=['missing','already-visible','unsupported'].includes(scenario);
+      assert.equal(parseAssistedReveal(receipt).outcome,status,scenario);
+      assert.equal(calls,noAction?0:1,scenario);
+      assert.equal(reads,noAction||scenario==='act-error'?1:2,scenario);
+      assert.equal(waits,noAction||scenario==='act-error'?0:1,scenario);
+    }
+  });
