@@ -441,6 +441,27 @@ test('Stopwatch uses shared monotonic state and adds no background work',()=>{
   assert.deepEqual(stopwatch('reset'),{elapsed:0,running:false});
 });
 
+test('a frozen mock tomorrow date stops matching when a follow-up is sent after local midnight',async()=>{
+  const before=new Date(2032,4,1,23,59,59).getTime();
+  const after=new Date(2032,4,2).getTime();
+  const run=(f,text,createdAt,input)=>{
+    const u=f.user(text,{createdAt});
+    return f.make(u,{now:()=>createdAt}).localTool(response('manage_tasks',{action:'add',priority:'high',...input}));
+  };
+  const f=fixture(), first='Help me make a new task called test high priority due tomorrow';
+  const second='Please put a high priority reminder named decline-me on my task list for tomorrow';
+  assert.match((await run(f,first,before,{title:'test',date:'2032-05-02'})).text,/Added/);
+  const stale=await run(f,second,after,{title:'decline-me',date:'2032-05-02'});
+  assert.match(stale.text,/couldn.t verify the requested due date/);
+  assert.equal(f.cards.length,1);
+  assert.equal(f.tasks.length,1);
+  f.allow(false);
+  const current=await run(f,second,after,{title:'decline-me',date:'2032-05-03'});
+  assert.match(current.text,/No task was changed or shared/);
+  assert.equal(f.cards.at(-1).title,'Add task: decline-me?');
+  assert.equal(f.tasks.length,1);
+});
+
 test('a destination after the named title is not part of the task title',async()=>{
   const f=fixture();
   const u=f.user('Please put a high priority reminder named decline-me on my task list for tomorrow');
