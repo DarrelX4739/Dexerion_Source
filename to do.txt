@@ -174,3 +174,7 @@
 ### Tester turn 44 handback
 - [ ] P1 Queued save error currently replaced by next automatic `Sent` at +60 simulated ms: keep the existing error until its normal expiry, with no FIFO or focus changes and no suppression of legitimate feedback. Extend the actual renderer fixture; preserve design, draft, consent and navigation.
 - [x] Four held failure focus cases passed on both OS in synthetic renderer fixtures. Exact Alpha 7/7, with two Windows full-suite launch retries; no native disk fault, speech, or release claim.
+
+### Tester turn 45 handback
+- [ ] P1 Confirm and fix queued `stop using my page` taking keyboard focus from a stable control after delayed preference IPC. Preserve draft, unchanged control behaviors, once-only FIFO and intended focus transitions. Use actual renderer and inert data.
+- [x] Queued save error retained through next automatic success with normal expiry on Windows/Linux renderer fixtures. Full desktop suites passed; Alpha 6/7 because focused Windows Bookmark restore timed out twice.
