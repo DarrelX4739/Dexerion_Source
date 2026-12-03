@@ -196,3 +196,7 @@
 ### Tester turn 49 handback
 - [ ] P1 Show keyboard focus on the existing visible Settings switch, not the hidden checkbox. Keep geometry and semantics; verify light/dark/forced-colors, native Tab and pending focus.
 - [x] Native Windows/Linux two-window and pause/re-enable reopen passed. Alpha 7/7; focused Windows repeats still needed three retries, and dark captures exposed the missing visual focus indicator.
+
+### Tester turn 50 handback
+- [ ] P1 In Dexi Settings → Page access, make the checked/unchecked position marker visible under forced colors independently of focus. Confirm both via native Tab and Space, with same-size before/after crops and no effect on policy, focus semantics, timing or normal themes.
+- [x] Focus ring now visibly paints on Windows and Linux. Exact Alpha 7/7; Windows focused startup needed two retries before passing.
