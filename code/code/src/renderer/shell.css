@@ -2403,6 +2403,14 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
     outline:var(--dx-focus-ring-width) solid Highlight;
     outline-offset:var(--dx-focus-ring-offset);
   }
+  /* Keep the switch's positional marker distinct using the user's palette.
+     Only this painted track opts out of remapping its system-color pair. */
+  #ai-set-site + .ai-switch-track {
+    forced-color-adjust:none;
+    background:Canvas;
+    border-color:CanvasText;
+  }
+  #ai-set-site + .ai-switch-track::after { background:CanvasText; }
   #ai-sidebar .ai-taskbar-status,
   #ai-sidebar .ai-composer-hint[data-tone="error"],
   #ai-sidebar .ai-composer-hint[data-tone="ok"],
