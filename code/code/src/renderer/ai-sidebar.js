@@ -109,6 +109,7 @@
     ++navEpoch; // pending opens/creates belong to the previous account
     pendingChatNavigation = null;
     clearChatCreateFailureHint();
+    clearQueuedSaveFailureHint();
     dismissLocalAsk();
     clearQueuedDrafts();
     accountId = next;
@@ -2540,6 +2541,7 @@
     const match = chats.find(chat => chat.id === wanted) || chats[0];
     if (match) await openChat(match.id);
     else {
+      clearQueuedSaveFailureHint();
       activeChat = null;
       renderList();
       renderMessages();
@@ -2556,6 +2558,7 @@
     if (activeChat) {
       const still = chats.find(chat => chat.id === activeChat.id);
       if (!still) {
+        clearQueuedSaveFailureHint();
         activeChat = null;
         renderList();
         renderMessages();
@@ -2597,6 +2600,7 @@
       return;
     }
     clearChatCreateFailureHint();
+    if (origin !== chat.id) clearQueuedSaveFailureHint();
     dismissLocalAsk();
     clearQueuedDrafts();
     activeChat = chat;
@@ -2623,6 +2627,7 @@
       return;
     }
     clearChatCreateFailureHint();
+    if (origin !== chat.id) clearQueuedSaveFailureHint();
     dismissLocalAsk();
     clearQueuedDrafts();
     activeChat = chat;
@@ -2715,6 +2720,7 @@
     await window.dexerion.invoke('dex:ai-chat-delete', id).catch(() => {});
     if (epoch !== navEpoch) return;
     if (activeChat && activeChat.id === id) {
+      clearQueuedSaveFailureHint();
       activeChat = null;
       await loadChats();
     } else {
@@ -2934,24 +2940,31 @@ function sanitizeInput(text) {
   return result;
 }
 
-  function clearChatCreateFailureHint() {
-    const hint = $('#ai-hint');
-    if (hint?.textContent !== CHAT_CREATE_FAILED) return;
+  function clearHint(hint) {
     clearTimeout(hint._x);
     hint.textContent = hintDefault;
     delete hint.dataset.tone;
+    delete hint._queuedSaveFailure;
   }
 
-  function hintNote(text, ms, tone) {
+  function clearChatCreateFailureHint() {
+    const hint = $('#ai-hint');
+    if (hint?.textContent === CHAT_CREATE_FAILED) clearHint(hint);
+  }
+
+  function clearQueuedSaveFailureHint() {
+    const hint = $('#ai-hint');
+    if (hint?._queuedSaveFailure) clearHint(hint);
+  }
+
+  function hintNote(text, ms, tone, { queuedSaveFailure = false } = {}) {
     const hint = $('#ai-hint');
     if (!hint) return;
     hint.textContent = text;
     if (tone) hint.dataset.tone = tone; else delete hint.dataset.tone;
+    hint._queuedSaveFailure = queuedSaveFailure;
     clearTimeout(hint._x);
-    hint._x = setTimeout(() => {
-      hint.textContent = hintDefault;
-      delete hint.dataset.tone;
-    }, ms || 3200);
+    hint._x = setTimeout(() => clearHint(hint), ms || 3200);
   }
 
   async function prepareImageUrl(source, name) {
@@ -3537,13 +3550,17 @@ function sanitizeInput(text) {
         nativeCommand.messageId = saved.messages.at(-1)?.id;
       }
     } catch (error) {
-      hintNote(error.message || 'Could not save your message — try again.');
-      if (fromQueue && stillSelected() && !input.value) input.value = raw;
+      const selected = stillSelected();
+      if (!fromQueue || selected) {
+        hintNote(error.message || 'Could not save your message — try again.', undefined, undefined,
+          { queuedSaveFailure: fromQueue });
+      }
+      if (fromQueue && selected && !input.value) input.value = raw;
       busy = false;
       paintSendState();
       paintStatus('');
       if (!fromQueue) input.focus();
-      else if (stillSelected()) restoreComposerAfterAsyncTurn();
+      else if (selected) restoreComposerAfterAsyncTurn();
       return;
     }
     if (!fromQueue && input.value === raw) {
@@ -3560,9 +3577,10 @@ function sanitizeInput(text) {
     if (!fromQueue && targetedMessage === target) clearTarget();
     renderList();
     renderMessages();
-    // A routine receipt for an automatic send must not erase the New Chat
-    // failure announcement before its existing timer expires.
-    if (!fromQueue || $('#ai-hint')?.textContent !== CHAT_CREATE_FAILED) hintNote('Sent');
+    // Automatic receipts must not erase these two failure notices early.
+    // Manual feedback and any newer hint still replace them normally.
+    const hint = $('#ai-hint');
+    if (!fromQueue || !(hint?.textContent === CHAT_CREATE_FAILED || hint?._queuedSaveFailure)) hintNote('Sent');
     return { pageUrl, stillSelected, nativeCommand, allowNative: !files.length && !target && !preset && !pageChip && !agentPrefs.agent && !pagePrefs.usePage };
   }
 
@@ -4681,6 +4699,7 @@ function sanitizeInput(text) {
       hintNote('Could not delete just now — try again.');
       return;
     }
+    clearQueuedSaveFailureHint();
     activeChat = null;
     await loadChats();
     input.focus();
