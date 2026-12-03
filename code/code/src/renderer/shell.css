@@ -1334,7 +1334,7 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
 .ai-switch input:checked + .ai-switch-track { background:var(--accent); border-color:var(--accent); }
 .ai-switch input:checked + .ai-switch-track::after { transform:translateX(14px); }
 /* The checkbox stays the keyboard target; its painted track carries the ring. */
-:is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection):focus-visible + .ai-switch-track {
+:is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection, #ai-set-full-page, #ai-set-agent, #ai-set-allowlist):focus-visible + .ai-switch-track {
   outline:var(--dx-focus-ring-width) solid color-mix(in srgb, var(--fg) 76%, var(--accent));
   outline-offset:var(--dx-focus-ring-offset);
 }
@@ -2149,6 +2149,8 @@ body.ais-open { overflow:hidden; }
    so a tall draft never hides behind the buttons. The fallback keeps the old
    spacing for the first paint, before any measurement has happened. */
 #ai-scroll-bottom { bottom:var(--ai-float-bottom, 96px); right:14px; }
+/* Settings covers the thread even between scroll-visibility updates. */
+#ai-settings-sheet:not([hidden]) ~ #ai-scroll-bottom { display:none; }
 #ai-scroll-top { bottom:calc(var(--ai-float-bottom, 96px) + 44px); right:14px; }
 
 /* ============================================================================
@@ -2399,18 +2401,18 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   #ai-sidebar .ai-overflow-item:focus-visible,
   #ai-sidebar .ai-panel :focus-visible,
   #ai-sidebar .ai-composer :focus-visible,
-  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection):focus-visible + .ai-switch-track {
+  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection, #ai-set-full-page, #ai-set-agent, #ai-set-allowlist):focus-visible + .ai-switch-track {
     outline:var(--dx-focus-ring-width) solid Highlight;
     outline-offset:var(--dx-focus-ring-offset);
   }
-  /* Keep the Page Access markers distinct using the user's palette.
+  /* Keep these privacy switch markers distinct using the user's palette.
      Only these painted tracks opt out of remapping their system-color pair. */
-  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection) + .ai-switch-track {
+  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection, #ai-set-full-page, #ai-set-agent, #ai-set-allowlist) + .ai-switch-track {
     forced-color-adjust:none;
     background:Canvas;
     border-color:CanvasText;
   }
-  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection) + .ai-switch-track::after { background:CanvasText; }
+  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection, #ai-set-full-page, #ai-set-agent, #ai-set-allowlist) + .ai-switch-track::after { background:CanvasText; }
   #ai-sidebar .ai-taskbar-status,
   #ai-sidebar .ai-composer-hint[data-tone="error"],
   #ai-sidebar .ai-composer-hint[data-tone="ok"],

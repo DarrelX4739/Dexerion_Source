@@ -728,16 +728,19 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
   };
   const focusNeighbors = async mode => {
     const page = run.win;
-    const usePage = page.locator('#ai-set-use-page');
-    const useSelection = page.locator('#ai-set-use-selection');
-    await expect(usePage).toHaveAccessibleName('Let Dexerion AI see the current page');
-    await expect(useSelection).toHaveAccessibleName('Prefer highlighted text when there is any');
     const switches = [
-      [usePage, 'use-page', '#ai-set-use-page', '#ai-settings-close'],
-      [useSelection, 'use-selection', '#ai-set-use-selection', '#ai-set-use-page'],
+      ['use-page', '#ai-set-use-page', '#ai-settings-close', 'Let Dexerion AI see the current page'],
+      ['use-selection', '#ai-set-use-selection', '#ai-set-use-page', 'Prefer highlighted text when there is any'],
+      ['full-page', '#ai-set-full-page', '#ai-set-use-selection', 'Send all the page text as context'],
+      ['agent', '#ai-set-agent', '#ai-set-site', 'Let Dexerion AI act on the current page'],
+      ['allowlist', '#ai-set-allowlist', '#ai-set-agent', 'Only on sites I list below'],
     ];
     const checkThumb = mode === 'forced-colors';
-    for (const [control, name, target, predecessor] of switches) {
+    const readSaved = () => Promise.all([invoke('dex:ai-page-get'), invoke('dex:ai-agent-get')]);
+    const before = checkThumb ? await readSaved() : null;
+    for (const [name, target, predecessor, label] of switches) {
+      const control = page.locator(target);
+      await expect(control).toHaveAccessibleName(label);
       const actual = await control.isChecked();
       const capture = checked => focusPaint(
         'page-access-'+name+'-'+mode+(checkThumb ? (checked ? '-checked' : '-unchecked') : ''),
@@ -754,6 +757,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       }
       await expect(control).toBeChecked({checked:actual});
     }
+    if (checkThumb) expect(await readSaved()).toEqual(before);
   };
   const checkNarrowPageAccess = async () => {
     const page = run.win;
@@ -859,7 +863,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
         const [name] = steps[index];
         expect.soft(observation.labelFits, variant.name+' '+name+' full label').toBe(true);
         expect.soft(observation.thumbPosition, variant.name+' '+name+' marker position').toBe(true);
-        if (name !== 'full-page' && name !== 'text-limit') {
+        if (name !== 'text-limit') {
           expect.soft(observation.indicator, variant.name+' '+name+' keyboard outline').toBe(true);
           expect.soft(observation.indicatorFits, variant.name+' '+name+' outline clearance').toBe(true);
         }
@@ -868,6 +872,72 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       await expect.poll(() => invoke('dex:ai-site-get')).toEqual(ownSite);
     }
     await page.emulateMedia({forcedColors:null});
+  };
+  const checkJumpControlDoesNotCoverSettings = async () => {
+    const page = run.win;
+    const thread = page.locator('#ai-messages');
+    const sheet = page.locator('#ai-settings-sheet');
+    const jump = page.getByRole('button', {name:'Jump to bottom', exact:true});
+    const jumpNode = page.locator('#ai-scroll-bottom');
+    const close = sheet.getByRole('button', {name:'Close', exact:true});
+    const more = page.locator('#ai-more');
+    const scrollTop = () => thread.evaluate(node => node.scrollTop);
+    // Inert overflow in the disposable thread, without sending a prompt,
+    // recording chat history, or modifying the sheet's own geometry.
+    await thread.evaluate(node => {
+      const filler = document.createElement('div');
+      filler.id = 'e2e-jump-overflow';
+      filler.setAttribute('aria-hidden','true');
+      filler.style.flex = '0 0 1600px';
+      node.append(filler);
+    });
+    try {
+      await thread.hover();
+      await page.mouse.wheel(0,24);
+      await expect.poll(scrollTop).toBeGreaterThan(0);
+      await expect(jump).toBeVisible();
+      const before = await scrollTop();
+      const box = await jump.boundingBox();
+      expect(box).toBeTruthy();
+      const point = {x:box.x+box.width/2, y:box.y+box.height/2};
+      const moveToPoint = async () => {
+        await page.mouse.move(point.x-4, point.y);
+        await page.mouse.move(point.x, point.y);
+      };
+      await moveToPoint();
+      await expect.poll(() => jumpNode.evaluate(node => node.matches(':hover'))).toBe(true);
+      await openSiteSettings();
+
+      // Force only the thread button's stale bit to the state seen before
+      // a scroll update; the actual open sheet must still suppress it.
+      await jumpNode.evaluate(node => { node.hidden = false; });
+      await expect(jumpNode).toBeHidden();
+      await expect(jump).toHaveCount(0);
+      await moveToPoint();
+      await expect.poll(() => sheet.evaluate((node,{x,y}) =>
+        node.contains(document.elementFromPoint(x,y)), point)).toBe(true);
+      await testInfo.attach('appearance-page-access-no-thread-jump', {
+        body:await sheet.screenshot({scale:'css',animations:'disabled'}),contentType:'image/png',
+      });
+      await page.keyboard.press('Tab');
+      await expect(close).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      await expect(more).toBeFocused();
+      await expect.poll(scrollTop).toBe(before);
+      await expect(jump).toBeVisible();
+      await moveToPoint();
+      await expect.poll(() => jumpNode.evaluate(node => node.matches(':hover'))).toBe(true);
+      await jump.click();
+      await expect.poll(() => thread.evaluate(node =>
+        Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop))).toBeLessThanOrEqual(1);
+      await expect(jumpNode).toBeHidden();
+    } finally {
+      await thread.evaluate(node => {
+        node.querySelector('#e2e-jump-overflow')?.remove();
+        node.scrollTop = 0;
+      });
+    }
   };
   const armPeerWitness = peer => peer.evaluate(async () => {
     const bridge = window.dexerion, root = document.getElementById('ai-sidebar');
@@ -989,6 +1059,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await navigate(control);
     await check(control, false);
     await checkNarrowPageAccess();
+    await checkJumpControlDoesNotCoverSettings();
   } finally {
     if (run) await run.app.close().catch(() => {});
     if (profile) fs.rmSync(profile, { recursive: true, force: true });
