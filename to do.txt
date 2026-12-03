@@ -162,3 +162,7 @@
 ### Tester turn 41 handback
 - [ ] P1 Keep the failed New Chat notice visible through the existing duration even when queued sends complete quickly; retain queue/draft recovery, existing feedback priorities, focus and status semantics.
 - [x] New Chat recovery and stale/success isolation passed renderer fixtures on both platforms; exact Alpha 6/7 because two focused Windows bookmark restores failed to attach.
+
+### Tester turn 42 handback
+- [ ] P1 Queued-reply keyboard focus: reproduce and, if confirmed, preserve focus deliberately moved to a stable control during automatic delivery. Keep existing fallback and explicit dialog/consent/navigation focus.
+- [x] Notice expiry and priority verified in renderer on both OS; both full desktop suites passed. Alpha 6/7 due focused Windows restart attachment.
