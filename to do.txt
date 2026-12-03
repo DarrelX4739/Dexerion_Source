@@ -225,3 +225,9 @@
 - [ ] P1 Identify why the admitted no-debugger Bookmark restart shows both Libraries but no nested proof; add bounded separate native observations without weakening the passive gate.
 - [ ] P2 Check full Page Access sheet at narrow width and Large text with keyboard, matched themes and actual dark Windows contrast if available; only fix confirmed clipping, following existing design.
 - [x] Exact Alpha 7/7 and both marker positions verified on Windows/Linux; optional native proof remains inconclusive.
+
+### Tester turn 56 handback
+- [ ] P1 Fix missing forced-color Off markers on three confirmed adjacent Dexi settings switches. Verify both positions plus distinct focus without granting access.
+- [ ] P2 Keep chat's floating jump control off the open Settings sheet; confirm element/focus/hit testing and restore it on close. Match Dexerion design and screenshots.
+- [ ] Later bounded coverage: report nested native Bookmark button's passive offscreen/intersection separately from any assisted reveal; no gate/startup changes.
+- [x] Narrow Large-text keyboard case passed both platforms. Alpha 6/7 due focused Windows Search restart attachment, not the new UI case.
