@@ -170,3 +170,7 @@
 ### Tester turn 43 handback
 - [ ] P1 Rejected queued save: keep deliberate keyboard focus while retaining the error, unsent draft, normal fallback and no duplicate append/provider call; confirm in actual sidebar renderer using synthetic IPC. Preserve queue, consent, other user flows and native Dexerion design.
 - [x] Normal queued reply preserved visible Attach focus and the manual draft on Windows/Linux. Both full desktop suites passed. Alpha remains 6/7: focused one-window Bookmark and Search restart attachment timed out.
+
+### Tester turn 44 handback
+- [ ] P1 Queued save error currently replaced by next automatic `Sent` at +60 simulated ms: keep the existing error until its normal expiry, with no FIFO or focus changes and no suppression of legitimate feedback. Extend the actual renderer fixture; preserve design, draft, consent and navigation.
+- [x] Four held failure focus cases passed on both OS in synthetic renderer fixtures. Exact Alpha 7/7, with two Windows full-suite launch retries; no native disk fault, speech, or release claim.
