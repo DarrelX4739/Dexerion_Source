@@ -3642,7 +3642,14 @@ function sanitizeInput(text) {
       busy = false;
       paintSendState();
       paintStatus('');
-      input.focus();
+      // Reply completion is not a navigation. Recover only if the focused
+      // control disappeared (such as a closed consent card), not after the
+      // person moved to another control or browser surface.
+      const focused = document.activeElement;
+      if (!panel.hidden && document.hasFocus() &&
+          (!focused || focused === document.body || focused === document.documentElement || focused.closest('#ai-ask[hidden]'))) {
+        input.focus();
+      }
       continueQueuedDrafts();
     }
   }
