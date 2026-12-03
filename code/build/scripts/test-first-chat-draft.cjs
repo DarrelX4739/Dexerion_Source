@@ -753,8 +753,13 @@ for(const mode of ['sidebar control','outside control','removed control','anothe
   });
 }
 
-for(const mode of ['sidebar control','outside control','removed control','inactive shell']) {
-  test('rejected queued save preserves keyboard focus: '+mode, async t=>{
+for(const [mode, next] of [
+  ['sidebar control','expiry'], ['outside control','expiry'],
+  ['removed control','expiry'], ['inactive shell','expiry'],
+  ['sidebar control','manual send'], ['sidebar control','new chat'],
+  ['sidebar control','account change'], ['sidebar control','newer error'],
+]) {
+  test('rejected queued save preserves keyboard focus: '+mode+' / '+next, async t=>{
     const clock=composerClock(), h=await setup(t,clock);
     const provider=defer(), append=defer();
     const input=h.el('ai-input'), button=h.el('ai-send'), status=h.el('ai-taskbar-status'), hint=h.el('ai-hint');
@@ -771,6 +776,9 @@ for(const mode of ['sidebar control','outside control','removed control','inacti
         await append.wait;
         throw new Error('Fixture queued save refused');
       }
+      if(next==='newer error' && message.text==='Later refused fixture') {
+        throw new Error('Fixture newer save error');
+      }
     };
     const send=text=>{input.value=text;h.enter();};
     const draft='Not submitted while the save is pending';
@@ -778,6 +786,7 @@ for(const mode of ['sidebar control','outside control','removed control','inacti
     await until(()=>h.forKey('dex:ai-send').length===1);
     send('Refused queued fixture');
     send('Eligible queued fixture');
+    if(next==='newer error') send('Later refused fixture');
     input.value=draft;
     provider.resolve();
     await until(()=>button.getAttribute('aria-label')==='Send');
@@ -799,15 +808,85 @@ for(const mode of ['sidebar control','outside control','removed control','inacti
     assert.equal(doc.activeElement.id || doc.activeElement.tagName,expected.id || expected.tagName);
     assert.equal(hint.parentElement.getAttribute('aria-live'),'polite');
     assert.equal(input.value,draft);
-    assert.match(status.textContent,/queued · 1/);
+    assert.match(status.textContent,next==='newer error'?/queued · 2/:/queued · 1/);
     assert.equal(h.forKey('dex:ai-send').length,1);
-    clock.advance(60);
-    await until(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
+    clock.advance(59);
+    await tick();
+    assert.equal(h.forKey('dex:ai-send').length,1);
+    assert.equal(hint.textContent,'Fixture queued save refused');
+    clock.advance(1);
+    await until(()=>h.forKey('dex:ai-send').length===2 && button.getAttribute('aria-label')==='Send');
+    if(next!=='newer error') assert.equal(status.hidden,true);
+    assert.equal(hint.textContent,'Fixture queued save refused',
+      'automatic success must leave the existing failure visible');
     assert.equal(rejected().length,1);
     assert.equal(observed.filter(value=>value==='Fixture queued save refused').length,1);
     assert.equal(doc.activeElement,expected);
     assert.equal(input.value,draft);
     assert.deepEqual(h.chats.get('chat-1').messages.filter(m=>m.role==='user').map(m=>m.text),
       ['Initial held fixture','Eligible queued fixture']);
+    if(next==='manual send') {
+      send('Manual receipt fixture');
+      await until(()=>hint.textContent==='Sent');
+      clock.advance(3140);
+      assert.equal(hint.textContent,'Sent','old expiry must not erase manual feedback');
+    } else if(next==='new chat') {
+      h.el('ai-new').click();
+      await until(()=>h.chats.has('chat-2') && input.value==='');
+      assert.equal(hint.textContent,'');
+    } else if(next==='account change') {
+      h.events.get('dex:state')({account:{id:'other-synthetic-account'}});
+      assert.equal(hint.textContent,'');
+    } else if(next==='newer error') {
+      clock.advance(60);
+      await until(()=>hint.textContent==='Fixture newer save error' && status.hidden);
+      clock.advance(3080);
+      assert.equal(hint.textContent,'Fixture newer save error');
+      assert.equal(h.forKey('dex:ai-send').length,2);
+    } else {
+      clock.advance(3139);
+      assert.equal(hint.textContent,'Fixture queued save refused');
+      clock.advance(1);
+      assert.equal(hint.textContent,'');
+    }
   });
 }
+
+test('queued save rejected after an account switch does not publish a stale hint', async t=>{
+  const clock=composerClock(), h=await setup(t,clock), provider=defer(), append=defer();
+  const input=h.el('ai-input'), button=h.el('ai-send'), hint=h.el('ai-hint'), status=h.el('ai-taskbar-status');
+  h.events.get('dex:ai-open')();
+  await tick();
+  h.control.send=async()=>{
+    await provider.wait;
+    return {ok:true,text:'Synthetic account-switch reply'};
+  };
+  h.control.append=async({message})=>{
+    if(message.text==='Pending account switch fixture') {
+      await append.wait;
+      throw new Error('Old account queued save error');
+    }
+  };
+  const send=text=>{input.value=text;h.enter();};
+  send('Initial held account fixture');
+  await until(()=>h.forKey('dex:ai-send').length===1);
+  send('Pending account switch fixture');
+  const draft='Unsent account test draft';
+  input.value=draft;
+  provider.resolve();
+  await until(()=>button.getAttribute('aria-label')==='Send');
+  clock.advance(60);
+  await until(()=>h.forKey('dex:ai-chat-append').some(c=>c.args.message.text==='Pending account switch fixture'));
+  const observed=[];
+  const listener=new hint.ownerDocument.defaultView.MutationObserver(()=>observed.push(hint.textContent));
+  listener.observe(hint,{childList:true,characterData:true,subtree:true});
+  t.after(()=>listener.disconnect());
+  h.events.get('dex:state')({account:{id:'other-synthetic-account'}});
+  append.resolve();
+  await until(()=>button.getAttribute('aria-label')==='Send' && status.hidden);
+  await tick();
+  assert.notEqual(hint.textContent,'Old account queued save error');
+  assert.ok(!observed.includes('Old account queued save error'));
+  assert.equal(input.value,draft);
+  assert.equal(h.forKey('dex:ai-send').length,1);
+});
