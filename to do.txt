@@ -215,3 +215,8 @@
 - [ ] P1 Use existing Windows launch checks to distinguish unsettled initial page(s) from browser startup failure; add bounded role/milestone evidence, no gate or product change without proof.
 - [ ] P2 Verify and, if missing, restore visible keyboard focus on the two neighboring Page access switches using existing focus tokens, with light/dark/high-contrast screenshots and no behavior changes.
 - [x] Windows/Linux already-open peer refresh and both reopens passed. Windows checked/unchecked captures verified. Exact Alpha 6/7 because separate Reader and Bookmark launch checks timed out.
+
+### Tester turn 54 handback
+- [ ] P1 Make Use current page and Prefer highlighted text on/off positions visible in forced colors, reusing only the site switch’s scoped system palette. Preserve rings, labels/behavior and native design; verify matched both-platform screenshots without reading pages.
+- [ ] P2 Compare a matching no-debugger Bookmark restart through existing readiness controls if practical; keep Windows gates, attempts and product startup unchanged.
+- [x] Two focus rings verified both platforms; native peer and reopens passed. Alpha 6/7 due separate Windows focused startup, and new reporter narrowed pending targets to initially empty shell-URL waiters, not ownership.
