@@ -210,3 +210,8 @@
 - [ ] P1 Windows peer receives the same-site notification and backing is paused, but no product peer GET follows and the switch stays On. Isolate the actual renderer guard/listener branch. Test the exact held-open snapshot/event ordering and fix narrowly if confirmed; keep privacy scope and gate unchanged.
 - [ ] Complete Windows unchecked high-contrast images and both native reopens; blocked at peer before these assertions. Linux successful control and both high-contrast states remain verified.
 - [x] Exact Alpha 6/7. Windows regular Bookmark restart separately exhausted two launch attachments.
+
+### Tester turn 53 handback
+- [ ] P1 Use existing Windows launch checks to distinguish unsettled initial page(s) from browser startup failure; add bounded role/milestone evidence, no gate or product change without proof.
+- [ ] P2 Verify and, if missing, restore visible keyboard focus on the two neighboring Page access switches using existing focus tokens, with light/dark/high-contrast screenshots and no behavior changes.
+- [x] Windows/Linux already-open peer refresh and both reopens passed. Windows checked/unchecked captures verified. Exact Alpha 6/7 because separate Reader and Bookmark launch checks timed out.
