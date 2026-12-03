@@ -58,7 +58,8 @@ $started=([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()
 if ($p.MainModule.FileName -ine $env:DEX_FIXTURE_EXE -or [Math]::Abs($started-[long]$env:DEX_FIXTURE_STARTED) -gt 5000) { exit 2 }
 $pidMatch=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
 $roots=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$pidMatch)
-$single=$env:DEX_FIXTURE_BOOKMARK_SINGLE -eq '1'
+$requireNested=$env:DEX_FIXTURE_BOOKMARK_REQUIRE_NESTED -eq '1'
+$expectedWindows=if ($env:DEX_FIXTURE_BOOKMARK_SINGLE -eq '1') { 1 } else { 2 }
 function HasMarker($window,[string]$name) {
   $cond=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
   foreach($found in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)) {
@@ -101,23 +102,24 @@ foreach($w in $windows) {
   if ($heading) { $libraries++ }
   if ($heading -and $pinned -and $folder -and !$empty) {
     $main++
-    if ($single -and $windows.Count -eq 1 -and (HasVisibleNestedBookmark $w)) { $nested++ }
+    if ($requireNested -and $windows.Count -eq $expectedWindows -and (HasVisibleNestedBookmark $w)) { $nested++ }
   }
   if ($heading -and $empty -and !$pinned -and !$folder) { $other++ }
 }
 $receipt=@{ phase='content'; visible=$windows.Count; libraries=$libraries; main=$main; isolated=$other }
-if ($single) { $receipt.nested=$nested }
+if ($requireNested) { $receipt.nested=$nested }
 $receipt | ConvertTo-Json -Compress
 `;
 
-function observeOwnedWindows({ pid, executable, launchedAt, timeout, singleWindow }) {
+function observeOwnedWindows({ pid, executable, launchedAt, timeout, singleWindow, requireNested }) {
   if (process.platform!=='win32' || !Number.isInteger(pid)) return Promise.resolve(null);
   const ps=path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   return new Promise(resolve=>{
     execFile(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',UIA],{
       timeout, windowsHide:true, maxBuffer:8192,
       env:{...process.env,DEX_FIXTURE_PID:String(pid),DEX_FIXTURE_EXE:executable,
-        DEX_FIXTURE_STARTED:String(launchedAt),DEX_FIXTURE_BOOKMARK_SINGLE:singleWindow?'1':'0'},
+        DEX_FIXTURE_STARTED:String(launchedAt),DEX_FIXTURE_BOOKMARK_SINGLE:singleWindow?'1':'0',
+        DEX_FIXTURE_BOOKMARK_REQUIRE_NESTED:requireNested?'1':'0'},
     },(error,stdout)=>{
       // A stalled accessibility subtree should not erase an already observed
       // process-owned window count. These are our fixed keys, not UI strings.
@@ -127,17 +129,24 @@ function observeOwnedWindows({ pid, executable, launchedAt, timeout, singleWindo
       const isCount=n=>Number.isInteger(n)&&n>=0&&n<=16;
       const windows=rows.find(r=>r?.phase==='windows' && isCount(r.visible));
       const keys=['visible','libraries','main','isolated'];
-      if (singleWindow) keys.push('nested');
+      if (requireNested) keys.push('nested');
       const content=!error && rows.find(r=>r?.phase==='content' && keys.every(k=>isCount(r[k])));
       if(content && windows?.visible===content.visible)
         return resolve(Object.fromEntries(keys.map(k=>[k,content[k]])));
       resolve(windows ? {visible:windows.visible,libraries:null,main:null,isolated:null,
-        ...(singleWindow?{nested:null}:{})} : null);
+        ...(requireNested?{nested:null}:{})} : null);
     });
   });
 }
 
-async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, singleWindow=false, observe=observeOwnedWindows }) {
+function bookmarkContentReady(counts, { singleWindow=false, requireNested=singleWindow } = {}) {
+  const expected=singleWindow?1:2;
+  return Boolean(counts && counts.visible===expected && counts.libraries===expected && counts.main===1 &&
+    counts.isolated===expected-1 && (!requireNested || counts.nested===1));
+}
+
+async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, singleWindow=false,
+  requireNested=singleWindow, observe=observeOwnedWindows }) {
   if(!path.isAbsolute(executable) || !path.isAbsolute(profile)) throw Error('Expected owned source executable and fixture path');
   const { NODE_OPTIONS: _preload, ELECTRON_RUN_AS_NODE: _node, ...env }=process.env;
   const start=performance.now(), launchedAt=Date.now();
@@ -164,7 +173,7 @@ async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, s
       if(stopped || row.firstShellMs===null) continue;
       const remaining=Math.floor(deadlineMs-(performance.now()-start));
       if(remaining<=0) break;
-      const counts=await observe({pid:child.pid,executable,launchedAt,timeout:Math.min(remaining,6500),singleWindow});
+      const counts=await observe({pid:child.pid,executable,launchedAt,timeout:Math.min(remaining,6500),singleWindow,requireNested});
       if(!counts){row.unavailableObservations++;continue;}
       row.observations++;
       // Save the most informative completed observation, not raw UI names or handles.
@@ -172,8 +181,7 @@ async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, s
       if (!row.windows || score(counts)>score(row.windows)) row.windows=counts;
       const expected=singleWindow?1:2;
       if(counts.visible===expected && row.visibleWindowMs===null) row.visibleWindowMs=Math.round(performance.now()-start);
-      if(counts.visible===expected && counts.libraries===expected && counts.main===1 &&
-          counts.isolated===expected-1 && (!singleWindow || counts.nested===1)){
+      if(bookmarkContentReady(counts,{singleWindow,requireNested})){
         row.outcome='ready';
         row.proofMs=Math.round(performance.now()-start);
         break;
@@ -196,4 +204,4 @@ async function nativeBookmarkRestart({ executable, profile, build, deadlineMs, s
   return row;
 }
 
-module.exports={inspectPersistedFixture,readPersistedFixture,nativeBookmarkRestart};
+module.exports={inspectPersistedFixture,readPersistedFixture,nativeBookmarkRestart,bookmarkContentReady};

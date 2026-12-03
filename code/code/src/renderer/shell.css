@@ -2403,14 +2403,14 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
     outline:var(--dx-focus-ring-width) solid Highlight;
     outline-offset:var(--dx-focus-ring-offset);
   }
-  /* Keep the switch's positional marker distinct using the user's palette.
-     Only this painted track opts out of remapping its system-color pair. */
-  #ai-set-site + .ai-switch-track {
+  /* Keep the Page Access markers distinct using the user's palette.
+     Only these painted tracks opt out of remapping their system-color pair. */
+  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection) + .ai-switch-track {
     forced-color-adjust:none;
     background:Canvas;
     border-color:CanvasText;
   }
-  #ai-set-site + .ai-switch-track::after { background:CanvasText; }
+  :is(#ai-set-site, #ai-set-use-page, #ai-set-use-selection) + .ai-switch-track::after { background:CanvasText; }
   #ai-sidebar .ai-taskbar-status,
   #ai-sidebar .ai-composer-hint[data-tone="error"],
   #ai-sidebar .ai-composer-hint[data-tone="ok"],

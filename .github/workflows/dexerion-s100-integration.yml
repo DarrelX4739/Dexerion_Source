@@ -196,14 +196,17 @@ jobs:
         run: |
           npm run test:e2e -- e2e/reader-appearance.spec.js --output=test-results-reader-restart-pair --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Check one settled Bookmark Library restart without debugger on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' }}
+      # Scoped to the preceding Alpha snapshot: observe one comparable
+      # restart on the same runner without touching the required repeat.
+      - name: Check one Bookmark Library restart without debugger on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && (github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' || github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea') }}
         continue-on-error: true
         timeout-minutes: 4
         env:
           DEX_E2E_BOOKMARK_NATIVE_ONE: '1'
+          DEX_E2E_BOOKMARK_NATIVE_MATCHED: ${{ github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' && '1' || '0' }}
         run: |
-          npm run test:e2e -- e2e/bookmark-bar.spec.js --grep 'settled one-window native witness' --output=test-results-native-bookmark-one --workers=1 --reporter=list,github
+          npm run test:e2e -- e2e/bookmark-bar.spec.js --grep 'one-window native witness' --output=test-results-native-bookmark-one --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Code File actions keyboard path on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' }}
