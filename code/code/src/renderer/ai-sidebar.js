@@ -3198,7 +3198,7 @@ function sanitizeInput(text) {
   // ---------- typed intents (the rail's replacement) ------------------------
   // A small deterministic phrase map: panels, context switches and confirmed
   // destructive actions — handled locally, never sent to the model.
-  async function handleIntent(text) {
+  async function handleIntent(text, preserveDraft = false) {
     const t = String(text || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.?!]+$/, '');
     const rules = [
       [/^(?:show|open|see)(?: my)?(?: chat| conversation)?(?: history| list| chats?)$/, showChatsSheet],
@@ -3217,6 +3217,7 @@ function sanitizeInput(text) {
       // matching the "ask about this page" handoff from the page menu.
       [/^(?:use|read) (?:this|the current|my) page$/, async () => {
         await togglePage(true);
+        if (preserveDraft && input.value) return;
         input.value = 'Summarise this page in five bullet points.';
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 100) + 'px';
@@ -3262,17 +3263,20 @@ function sanitizeInput(text) {
     hintNote('Queued — it sends when this answer finishes.');
   }
 
-  async function submit() {
+  async function submit(queuedText) {
     if (inspecting) { hintNote('Reading your tabs — one moment.'); return; }
     if (savingDraft) return;
-    const raw = input.value;
+    const fromQueue = typeof queuedText === 'string';
+    const raw = fromQueue ? queuedText : input.value;
     const text = raw.trim();
     if (!text && !attachments.length) return;
-    if (busy) { queueDraft(text); return; }
+    if (busy) { if (!fromQueue) queueDraft(text); return; }
     savingDraft = true;
     let saved;
     try {
-      saved = await saveDraft(raw, text, attachments.slice(), activePreset, targetedMessage);
+      // The queue accepts text only, so keep the live draft's files and reply context separate.
+      saved = await saveDraft(raw, text, fromQueue ? [] : attachments.slice(),
+        fromQueue ? null : activePreset, fromQueue ? null : targetedMessage, fromQueue);
     } finally {
       savingDraft = false;
     }
@@ -3285,7 +3289,7 @@ function sanitizeInput(text) {
   // this page separately or start an agent before the tab disclosure card.
   const isTabComparison = text => /^(?:please\s+)?compare\s+(?:all\s+)?(?:my\s+|the\s+)?(?:open\s+)?tabs(?:\s+again)?(?:[.!?]|\. Summari[sz]e where they agree and disagree, with each point linked to its source\.)?$/i.test(String(text || '').trim());
 
-  async function saveDraft(raw, text, files, preset, target) {
+  async function saveDraft(raw, text, files, preset, target, fromQueue) {
     const startEpoch = navEpoch;
     let destination = { id: activeChat?.id, epoch: startEpoch };
     // The sanitised copy is for LOCAL matching only (typed intents, /help).
@@ -3296,13 +3300,13 @@ function sanitizeInput(text) {
     // (The old code told the person "content removed" while sending it anyway.)
     const sanitized = sanitizeInput(text);
     // If a message is being inline-edited, commit that instead.
-    if (editingMessageId) { await commitEdit(editingMessageId); return; }
+    if (!fromQueue && editingMessageId) { await commitEdit(editingMessageId); return; }
     // Typed intents first: deterministic, local, and they work even before a
     // key exists ("open settings", "show my files", …). No model call.
-    if (sanitized && !files.length && await handleIntent(sanitized)) {
+    if (sanitized && !files.length && await handleIntent(sanitized, fromQueue)) {
       // Intents consume the message; an intent that pre-filled the composer
       // ("read my page" → a summarise prompt) keeps its text.
-      if (input.value.trim() === text.trim()) {
+      if (!fromQueue && input.value.trim() === text.trim()) {
         input.value = '';
         input.style.height = 'auto';
       }
@@ -3311,8 +3315,10 @@ function sanitizeInput(text) {
     }
     // "/help" lists every skill, straight from the registry the model sees.
     if (/^\/help$/i.test(sanitized) && !files.length) {
-      input.value = '';
-      input.style.height = 'auto';
+      if (!fromQueue) {
+        input.value = '';
+        input.style.height = 'auto';
+      }
       await showSkillHelp();
       input.focus();
       return;
@@ -3409,13 +3415,14 @@ function sanitizeInput(text) {
       }
     } catch (error) {
       hintNote(error.message || 'Could not save your message — try again.');
+      if (fromQueue && stillSelected() && !input.value) input.value = raw;
       busy = false;
       paintSendState();
       paintStatus('');
       input.focus();
       return;
     }
-    if (input.value === raw) {
+    if (!fromQueue && input.value === raw) {
       input.value = '';
       input.style.height = 'auto';
     }
@@ -3425,8 +3432,8 @@ function sanitizeInput(text) {
       pending.replaceChildren(...attachments.map(pendingThumb));
       pending.hidden = !attachments.length;
     }
-    if (activePreset === preset) { activePreset = null; paintPreset(); }
-    if (targetedMessage === target) clearTarget();
+    if (!fromQueue && activePreset === preset) { activePreset = null; paintPreset(); }
+    if (!fromQueue && targetedMessage === target) clearTarget();
     renderList();
     renderMessages();
     hintNote('Sent');
@@ -3523,8 +3530,12 @@ function sanitizeInput(text) {
       input.focus();
       // A queued message sends itself as soon as this answer has landed.
       if (queue.length) {
-        const next = queue.shift();
-        setTimeout(() => { if (!busy && next) { input.value = next; submit(); } }, 60);
+        const destination = activeChat?.id, epoch = navEpoch;
+        setTimeout(() => {
+          if (busy || savingDraft || inspecting || navEpoch !== epoch || activeChat?.id !== destination) return;
+          const next = queue.shift();
+          if (next) void submit(next);
+        }, 60);
       }
     }
   }
