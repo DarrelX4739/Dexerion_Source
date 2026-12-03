@@ -52,7 +52,7 @@ async function setup(t, clock) {
     if (key === 'dex:ai-inspect-tabs') return control.inspect?.(args);
     if (key === 'dex:ai-page-get') return control.pageGet?.() ?? null;
     if (key === 'dex:ai-page-set') return control.pageSet?.(args) ?? null;
-    if (key === 'dex:ai-site-get') return control.siteGet?.() ?? null;
+    if (key === 'dex:ai-site-get') return control.siteGet?.() ?? {host:'',off:false};
     if (key === 'dex:ai-site-set') return control.siteSet?.(args) ?? null;
     if (key === 'dex:ai-recipe-list') return [];
     if (key === 'dex:ai-send') return control.send ? control.send(args) : { ok: true, text: 'Fixture reply.' };
@@ -1015,4 +1015,118 @@ test('the existing explicit site AI switch still pauses and re-enables the displ
   assert.deepEqual(h.forKey('dex:ai-site-set').map(c=>c.args),[{host,off:true},{host,off:false}]);
   assert.equal(h.forKey('dex:ai-page-set').length,0);
   assert.equal(h.forKey('dex:ai-send').length,0);
+});
+
+test('site settings track the current host with Dexi open, without starting page reads', async t=>{
+  const h=await setup(t), pendingA=defer(), pendingB=defer();
+  const toggle=h.el('ai-set-site'), label=h.el('ai-set-site-host'), strip=h.el('ai-page-strip');
+  let site={host:'one.test',off:true}, held=null;
+  h.control.pageGet=()=>({usePage:true});
+  h.control.siteGet=()=>{
+    const result=site, next=held;
+    return next ? next.wait.then(()=>result) : result;
+  };
+  h.control.siteSet=({host,off})=>({host,off,ok:true});
+  function navigate(account, host, id) {
+    h.events.get('dex:state')({account:{id:account},active:id,tabs:[{id,url:'https://'+host+'/fixture'}],aiOpen:true});
+  }
+  navigate('fixture','one.test','t1');
+  h.el('ai-more').click();
+  h.el('ai-more-menu').querySelector('[data-sheet="settings"]').click();
+  await until(()=>label.textContent==='one.test' && !toggle.disabled);
+  assert.equal(toggle.checked,false);
+  assert.equal(strip.hidden,true);
+  held=pendingA;
+  const reads=h.forKey('dex:ai-site-get').length;
+  h.events.get('dex:ai-caps-updated')({vision:true});
+  await until(()=>h.forKey('dex:ai-site-get').length>reads);
+  // Keep the outgoing refresh unresolved while moving to the other host.
+  site={host:'two.test',off:false};
+  held=pendingB;
+  navigate('fixture','two.test','t2');
+  assert.equal(toggle.disabled,true);
+  assert.notEqual(label.textContent,'one.test');
+  assert.equal(strip.hidden,true);
+  toggle.click();
+  assert.equal(h.forKey('dex:ai-site-set').length,0);
+  pendingB.resolve();
+  await until(()=>label.textContent==='two.test' && !toggle.disabled);
+  assert.equal(toggle.checked,true);
+  assert.equal(strip.hidden,false);
+  pendingA.resolve();
+  await tick();
+  assert.equal(label.textContent,'two.test');
+  assert.equal(toggle.checked,true);
+  const calls=h.forKey('dex:ai-site-get').length;
+  navigate('fixture','two.test','t2');
+  await tick();
+  assert.equal(h.forKey('dex:ai-site-get').length,calls,'unchanged host state does not refetch');
+  toggle.focus();
+  toggle.click();
+  await until(()=>toggle.checked===false);
+  assert.deepEqual(h.forKey('dex:ai-site-set').map(c=>c.args),[{host:'two.test',off:true}]);
+  assert.equal(toggle.ownerDocument.activeElement,toggle);
+  assert.equal(h.forKey('dex:ai-read-page').length,0);
+  assert.equal(h.forKey('dex:ai-send').length,0);
+});
+
+test('host switches update the local read control without touching either site pause', async t=>{
+  const h=await setup(t);
+  const input=h.el('ai-input'), hint=h.el('ai-hint'), strip=h.el('ai-page-strip');
+  let site={host:'one.test',off:true};
+  h.control.siteGet=()=>site;
+  h.control.pageSet=args=>args;
+  const navigate=(host,off)=>{
+    site={host,off};
+    const id=host;
+    h.events.get('dex:state')({account:{id:'fixture'},active:id,tabs:[{id,url:'https://'+host+'/fixture'}],aiOpen:true});
+  };
+  const usePage=()=>{input.value='Read my page';h.enter();};
+  navigate('one.test',true);
+  await until(()=>h.forKey('dex:ai-site-get').length===1);
+  await tick();
+  navigate('two.test',false);
+  usePage();
+  await until(()=>h.forKey('dex:ai-page-set').length===1);
+  await tick();
+  assert.equal(strip.hidden,false);
+  const inertReads=h.forKey('dex:ai-read-page').length;
+  navigate('one.test',true);
+  usePage();
+  await until(()=>/off for this site/.test(hint.textContent));
+  assert.equal(strip.hidden,true);
+  assert.equal(h.forKey('dex:ai-page-set').length,1);
+  assert.equal(h.forKey('dex:ai-read-page').length,inertReads);
+  assert.equal(h.forKey('dex:ai-site-set').length,0);
+  assert.equal(h.forKey('dex:ai-send').length,0);
+});
+
+test('a late site-setting response cannot repaint another account’s current host', async t=>{
+  const h=await setup(t), save=defer();
+  const label=h.el('ai-set-site-host'), toggle=h.el('ai-set-site');
+  let site={host:'one.test',off:false};
+  h.control.siteGet=()=>site;
+  h.control.siteSet=async ({host,off})=>{
+    await save.wait;
+    return {ok:true,host,off};
+  };
+  const navigate=(account, host)=>{
+    site={host,off:false};
+    h.events.get('dex:state')({account:{id:account},active:host,tabs:[{id:host,url:'https://'+host}],aiOpen:true});
+  };
+  navigate('fixture','one.test');
+  h.el('ai-more').click();
+  h.el('ai-more-menu').querySelector('[data-sheet="settings"]').click();
+  await until(()=>label.textContent==='one.test' && !toggle.disabled && toggle.checked);
+  toggle.click();
+  await until(()=>h.forKey('dex:ai-site-set').length===1);
+  navigate('other-fixture','two.test');
+  await until(()=>label.textContent==='two.test' && !toggle.disabled && toggle.checked);
+  save.resolve();
+  await tick();
+  assert.equal(label.textContent,'two.test');
+  assert.equal(toggle.checked,true);
+  assert.deepEqual(h.forKey('dex:ai-site-set').map(c=>c.args),[{host:'one.test',off:true}]);
+  assert.doesNotMatch(h.el('ai-hint').textContent,/Reading and acting are paused/);
+  assert.equal(h.forKey('dex:ai-read-page').length,0);
 });
