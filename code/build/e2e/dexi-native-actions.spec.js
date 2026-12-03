@@ -200,6 +200,93 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
   }
 });
 
+test('Dexi drains three queued messages in order without taking the overflow draft', async({},info)=>{
+  const {startAiMock}=require('./ai-mock');
+  const first='Tell me about a fictional tram';
+  const queued=['Describe the fictional station','Describe the fictional timetable','Describe the fictional terminus'];
+  const overflow='A fourth draft for the fictional depot';
+  const edited=overflow+' with an edit';
+  const known=[first,...queued,edited];
+  const tail=body=>body.messages?.findLast(m=>m.role==='user')?.content;
+  let releaseFirst, releaseDrain, heldFirst=false, heldDrain=false;
+  const firstGate=new Promise(resolve=>{releaseFirst=resolve;});
+  const drainGate=new Promise(resolve=>{releaseDrain=resolve;});
+  const mock=await startAiMock({
+    beforeReply:body=>{
+      const last=tail(body);
+      if (!heldFirst && last===first) { heldFirst=true; return firstGate; }
+      if (!heldDrain && last===queued[0]) { heldDrain=true; return drainGate; }
+    },
+    replyFor:body=>'A synthetic reply '+(known.indexOf(tail(body))+1),
+  });
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {win}=fixture;
+    const rpc=(name,...params)=>win.evaluate(([key,args])=>window.dexerion.invoke(key,...args),[name,params]);
+    await rpc('dex:ai-key-set','nvapi-e2e-queue-key');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'), button=win.locator('#ai-send'), status=win.locator('#ai-taskbar-status');
+    const rows=win.locator('#ai-messages .ai-message.user .text');
+    const requests=()=>mock.requests.map(({body})=>tail(body)).filter(text=>known.includes(text) || text===overflow);
+    async function send(text) { await input.fill(text); await input.press('Enter'); }
+    async function verifyStatus(count){
+      await expect(status).toBeVisible();
+      await expect(status).toHaveAttribute('role','status');
+      await expect(status).toHaveAttribute('aria-live','polite');
+      await expect(status).toContainText('queued · '+count);
+      const aria=await status.ariaSnapshot();
+      expect(aria).toMatch(/status/);
+      expect(aria).toContain('queued · '+count);
+      await expect(input).toBeFocused();
+    }
+    await send(first);
+    await expect.poll(()=>heldFirst).toBe(true);
+    await expect(button).toHaveAttribute('aria-label','Stop');
+    for(const text of queued) await send(text);
+    await verifyStatus(3);
+    await send(overflow);
+    await expect(win.locator('#ai-hint')).toContainText('The queue is full');
+    await expect(input).toHaveValue(overflow);
+    expect(requests()).toEqual([first]);
+    await expect(rows).toHaveText([first]);
+    await win.locator('#ai-composer-form').screenshot({path:info.outputPath('appearance-dexi-queue-full-draft.png')});
+
+    releaseFirst();
+    await expect.poll(()=>heldDrain).toBe(true);
+    await verifyStatus(2);
+    await expect(input).toHaveValue(overflow);
+    expect(requests()).toEqual([first,queued[0]]);
+    releaseDrain();
+    await expect(rows).toHaveText([first,...queued]);
+    await expect(win.locator('#ai-messages .ai-message.model')).toHaveCount(4);
+    await expect(win.locator('#ai-messages')).toContainText('A synthetic reply 4');
+    await expect(button).toHaveAttribute('aria-label','Send');
+    await expect(status).toBeHidden();
+    await expect(status).not.toContainText('queued ·');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(overflow);
+    await win.locator('#ai-composer-form').screenshot({path:info.outputPath('appearance-dexi-queue-idle-draft.png')});
+    expect(requests()).toEqual([first,...queued]);
+
+    await input.press('End');
+    await input.pressSequentially(' with an edit');
+    await expect(input).toHaveValue(edited);
+    expect(requests()).toEqual([first,...queued]);
+    await input.press('Enter');
+    await expect(rows).toHaveText([first,...queued,edited]);
+    await expect(win.locator('#ai-messages')).toContainText('A synthetic reply 5');
+    expect(requests()).toEqual([first,...queued,edited]);
+  } finally {
+    releaseFirst();
+    releaseDrain();
+    try { if(fixture) await fixture.app.close(); } finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});
+
 test('sidebar Pomodoro tool starts the requested work and break and applies native blocking', async()=>{
   const {startAiMock}=require('./ai-mock');
   const mock=await startAiMock({replyFor:body=>{

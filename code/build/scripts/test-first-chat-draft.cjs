@@ -210,3 +210,76 @@ test('a cancelled Report does not append a terminal message', async t => {
   const { saved } = await finishToolReply(h, { cancelled: true });
   assert.equal(saved, undefined);
 });
+
+test('three queued turns drain once without overwriting the editable overflow draft', async t => {
+  const h = await setup(t), gate = defer();
+  h.control.send = async () => {
+    if (h.forKey('dex:ai-send').length === 1) await gate.wait;
+    return { ok: true, text: 'Fixture reply.' };
+  };
+  const input = h.el('ai-input'), button = h.el('ai-send'), status = h.el('ai-taskbar-status');
+  const first = 'First fixture turn', queued = ['Queued fixture one', 'Queued fixture two', 'Queued fixture three'];
+  const overflow = '  Overflow fixture draft  ';
+  const users = () => h.chats.get('chat-1').messages.filter(m => m.role === 'user').map(m => m.text);
+  const type = text => { input.value = text; h.enter(); };
+  input.focus();
+  type(first);
+  await until(() => h.forKey('dex:ai-send').length === 1);
+  for (const text of queued) type(text);
+  assert.equal(status.hidden, false);
+  assert.equal(status.getAttribute('role'), 'status');
+  assert.equal(status.getAttribute('aria-live'), 'polite');
+  assert.match(status.textContent, /queued · 3/);
+  type(overflow);
+  assert.match(h.el('ai-hint').textContent, /queue is full/);
+  assert.equal(input.value, overflow);
+  assert.deepEqual(users(), [first]);
+  input.setSelectionRange(4, 12);
+  gate.resolve();
+  const idle = () => h.forKey('dex:ai-send').length === 4 && button.getAttribute('aria-label') === 'Send';
+  const deadline = Date.now() + 3000;
+  while (!idle() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(idle(), 'the held and three queued replies must finish');
+  assert.deepEqual(users(), [first, ...queued]);
+  assert.ok(!/queued ·/.test(status.textContent));
+  assert.equal(input.value, overflow);
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [4, 12]);
+  const edited = 'Explicitly submitted overflow draft';
+  input.value = edited;
+  await tick();
+  assert.deepEqual(users(), [first, ...queued]);
+  h.enter();
+  await until(() => h.forKey('dex:ai-send').length === 5);
+  assert.deepEqual(users(), [first, ...queued, edited]);
+});
+
+test('queued text does not clear matching unsent text or inherit its later attachment', async t => {
+  const h = await setup(t), gate = defer();
+  h.control.send = async () => {
+    if (h.forKey('dex:ai-send').length === 1) await gate.wait;
+    return { ok: true, text:'Fixture reply.' };
+  };
+  const input = h.el('ai-input'), button = h.el('ai-send');
+  const text = 'A matching unsent draft';
+  input.value = 'First fixture request';
+  h.enter();
+  await until(() => h.forKey('dex:ai-send').length === 1);
+  input.value = text;
+  h.enter();
+  assert.equal(input.value,'');
+  input.value = text;
+  await h.pickPdf('unsent-notes.pdf');
+  gate.resolve();
+  const idle = () => h.forKey('dex:ai-send').length === 2 && button.getAttribute('aria-label') === 'Send';
+  const deadline = Date.now()+3000;
+  while (!idle() && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,5));
+  assert.ok(idle(), 'the queued request must finish');
+  assert.equal(input.value,text);
+  assert.match(h.el('ai-pending').textContent,/unsent-notes\.pdf/);
+  const sent = () => h.chats.get('chat-1').messages.filter(m=>m.role==='user');
+  assert.equal(sent()[1].text,text);
+  h.enter();
+  await until(() => h.forKey('dex:ai-send').length === 3);
+  assert.match(sent()[2].text,/\[PDF: unsent-notes\.pdf\]/);
+  assert.equal(h.el('ai-pending').hidden,true);
+});
