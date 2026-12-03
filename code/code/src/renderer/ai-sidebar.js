@@ -1140,12 +1140,10 @@
 
   async function togglePage(force) {
     const next = typeof force === 'boolean' ? force : !pagePrefs.usePage;
-    // Turning reading on while the site is switched off is the person asking
-    // for it back: clear the per-site flag first, then continue.
-    if (next && sitePrefs && sitePrefs.off) {
-      const res = await window.dexerion.invoke('dex:ai-site-set', { off: false }).catch(() => null);
-      if (res && typeof res === 'object') sitePrefs = res;
-      if (sitePrefs.off) { hintNote('Dexerion AI is off for this site.'); return; }
+    // A page-reading shortcut must not silently remove a durable site pause.
+    if (next && sitePrefs.off) {
+      hintNote('Dexerion AI is off for this site. Turn it back on in Assistant settings.');
+      return;
     }
     const prefs = await window.dexerion.invoke('dex:ai-page-set', { usePage: next }).catch(() => null);
     if (prefs && typeof prefs === 'object') pagePrefs = prefs;
@@ -4438,6 +4436,16 @@ function sanitizeInput(text) {
 
   // In-panel settings (scAI settings panel, Dexerion prefs only — the
   // identity prompt stays fixed, keys stay in the setup wizard).
+  function paintSiteSetting() {
+    const siteToggle = document.getElementById('ai-set-site');
+    if (siteToggle) {
+      siteToggle.disabled = !sitePrefs.host;
+      siteToggle.checked = Boolean(sitePrefs.host) && !sitePrefs.off;
+    }
+    const hostEl = document.getElementById('ai-set-site-host');
+    if (hostEl) hostEl.textContent = sitePrefs.host || 'this site';
+  }
+
   async function syncSettingsSheet() {
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.checked = Boolean(val); };
     const sel = (id, val) => { const el = document.getElementById(id); if (el) el.value = String(val); };
@@ -4487,13 +4495,7 @@ function sanitizeInput(text) {
       }
       if (site && typeof site === 'object') {
         sitePrefs = site;
-        const siteToggle = document.getElementById('ai-set-site');
-        if (siteToggle) {
-          siteToggle.disabled = !site.host;
-          siteToggle.checked = Boolean(site.host) && !site.off;
-        }
-        const hostEl = document.getElementById('ai-set-site-host');
-        if (hostEl) hostEl.textContent = site.host || 'this site';
+        paintSiteSetting();
       }
       if (caps && typeof caps === 'object') {
         aiCaps = caps;
@@ -4543,12 +4545,15 @@ function sanitizeInput(text) {
         hintNote(v ? 'Conversations are saved on this device.' : 'Conversations now last for this window only.');
       }).catch(() => {});
     });
-    onToggle('ai-set-site', v => {
-      window.dexerion.invoke('dex:ai-site-set', { off: !v }).then(res => {
-        if (res && typeof res === 'object') sitePrefs = res;
-        paintPageToggle();
-        if (!v) hintNote('Dexerion AI is off for this site. Reading and acting are paused here.');
-      }).catch(() => {});
+    onToggle('ai-set-site', async v => {
+      const currentAccount = accountId;
+      const res = await window.dexerion.invoke('dex:ai-site-set', { host: sitePrefs.host, off: !v }).catch(() => null);
+      if (currentAccount !== accountId) return;
+      if (res && typeof res === 'object') sitePrefs = res;
+      paintSiteSetting();
+      paintPageToggle();
+      if (!res?.ok) hintNote(res?.error || 'Could not save this site’s AI setting.');
+      else if (res.off) hintNote('Dexerion AI is off for this site. Reading and acting are paused here.');
     });
     const selChars = document.getElementById('ai-set-context-chars');
     if (selChars) selChars.addEventListener('change', () => patchPage({ contextChars: parseInt(selChars.value, 10) || 12000 }));
