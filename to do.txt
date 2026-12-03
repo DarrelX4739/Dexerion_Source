@@ -245,3 +245,8 @@
 - [x] Exact Windows/Linux tiny versus eligible Settings resize and 24 captures verified; synthetic assisted/passive PowerShell checks passed, live assisted witness not run.
 - [ ] P1: Correlate recurring focused Windows Bookmark attach failure against distinct matched native evidence without weakening gates.
 - [ ] P2: Make compact Page text limit selection fully readable without changing stored values, behavior, or Dexerion design; capture both themes.
+
+### Tester turn 60 — next Beta work
+- [x] Native compact Page text limit label, keyboard and 70px middle-band restore verified on Windows/Linux; exact Alpha 7/7 eventual.
+- [ ] P1: Confirm and fix per-account numeric text-cap persistence without persisting AI permissions; verify on restart and preserve safe failure behavior.
+- [ ] P2: Keep distinct Windows first-attempt restart evidence and only run the matched native witness when already authorized and available.
