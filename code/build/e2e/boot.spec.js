@@ -630,6 +630,66 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await page.locator('#ai-more-menu [data-sheet="settings"]').click();
     await expect(page.locator('#ai-settings-sheet')).toBeVisible();
   };
+  const focusPaint = async (name, checked) => {
+    const page = run.win;
+    const previous = page.locator('#ai-set-context-chars');
+    const track = page.locator('#ai-set-site + .ai-switch-track');
+    await previous.focus();
+    await expect(previous).toBeFocused();
+    await track.scrollIntoViewIfNeeded();
+    await expect(toggle()).toBeChecked({ checked });
+    const bounds = await track.boundingBox();
+    expect(bounds).toBeTruthy();
+    const clip = { x: Math.floor(bounds.x) - 7, y: Math.floor(bounds.y) - 7,
+      width: Math.ceil(bounds.width) + 14, height: Math.ceil(bounds.height) + 14 };
+    const screenshot = () => page.screenshot({ clip, scale:'css', animations:'disabled' });
+    const unfocused = await screenshot();
+    await page.keyboard.press('Tab'); // the real next stop, not a synthetic focus event
+    await expect(toggle()).toBeFocused();
+    const style = await track.evaluate(node => {
+      const s = getComputedStyle(node);
+      const r = node.getBoundingClientRect(), body = node.closest('.ai-panel-body').getBoundingClientRect();
+      return {
+        visible:node.previousElementSibling.matches(':focus-visible'), outline:s.outlineStyle,
+        width:parseFloat(s.outlineWidth), offset:parseFloat(s.outlineOffset),
+        clearance:Math.min(r.left-body.left, body.right-r.right, r.top-body.top, body.bottom-r.bottom),
+      };
+    });
+    expect(style).toMatchObject({ visible:true, outline:'solid' });
+    expect(style.width).toBeGreaterThanOrEqual(2);
+    expect(style.offset).toBeGreaterThanOrEqual(1);
+    expect(style.clearance).toBeGreaterThanOrEqual(style.width + style.offset);
+    expect(await track.boundingBox()).toEqual(bounds); // focus must not resize the switch or move its row
+    await expect(toggle()).toBeChecked({ checked });
+    const focused = await screenshot();
+
+    // Compare the same CSS-pixel locations on the center of the ring's top
+    // edge. A computed outline alone does not prove it is actually painted.
+    const contrast = await page.evaluate(async ({ before, after, x, y }) => {
+      async function samples(encoded) {
+        const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+        const image = await createImageBitmap(new Blob([bytes], {type:'image/png'}));
+        try {
+          const canvas = new OffscreenCanvas(image.width,image.height);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(image,0,0);
+          return ctx.getImageData(x-3,y,7,1).data;
+        } finally { image.close(); }
+      }
+      const [a,b] = await Promise.all([samples(before),samples(after)]);
+      const linear = n => n/255 <= 0.04045 ? n/255/12.92 : ((n/255 + 0.055)/1.055)**2.4;
+      const lum = (p,i) => 0.2126*linear(p[i])+0.7152*linear(p[i+1])+0.0722*linear(p[i+2]);
+      return Array.from({length:7},(_,i)=>{
+        const x=lum(a,i*4),y=lum(b,i*4);
+        return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);
+      }).sort((a,b)=>a-b)[3];
+    }, { before:unfocused.toString('base64'), after:focused.toString('base64'),
+      x:Math.floor(bounds.x + bounds.width/2 - clip.x),
+      y:Math.floor(bounds.y - style.offset - style.width/2 - clip.y) });
+    expect(contrast, name+' focus ring versus the same unfocused pixels').toBeGreaterThanOrEqual(3);
+    await testInfo.attach(name+'-unfocused',{body:unfocused,contentType:'image/png'});
+    await testInfo.attach(name+'-focused',{body:focused,contentType:'image/png'});
+  };
   const snapshot = async name => testInfo.attach(name, {
     body: await run.win.locator('#ai-settings-sheet .ai-group').first().screenshot(),
     contentType:'image/png',
@@ -640,6 +700,19 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await navigate(paused);
     await openSiteSettings();
     await check(paused, false);
+    const setTheme = async theme => {
+      await invoke('dex:settings-save', [{ theme }]);
+      await expect(run.win.locator(':root')).toHaveAttribute('data-theme',theme);
+    };
+    await setTheme('light');
+    await focusPaint('site-switch-light-checked',true);
+    await run.win.emulateMedia({ forcedColors:'active' });
+    expect(await run.win.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+    await focusPaint('site-switch-forced-colors-checked',true);
+    await run.win.emulateMedia({ forcedColors:null });
+    await setTheme('dark');
+    await snapshot('site-switch-before-pause');
+    await focusPaint('site-switch-dark-checked',true);
     const account = (await invoke('dex:get-state')).account.id;
     const opened = run.app.waitForEvent('window');
     await invoke('dex:account-switch', [account]);
@@ -648,7 +721,6 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await navigate(paused, peer);
     await openSiteSettings(peer);
     await check(paused, false, peer);
-    await snapshot('site-switch-before-pause');
     await toggle().focus();
     await toggle().press('Space');
     await check(paused, true);
@@ -665,6 +737,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await navigate(paused, peer);
     await check(paused, true, peer);
     await peer.close();
+    await focusPaint('site-switch-dark-unchecked',false);
     await run.app.close();
     run = null;
     run = await launchDexerion({ profile });
