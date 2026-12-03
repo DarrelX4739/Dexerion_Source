@@ -510,3 +510,101 @@ test('provider catalogue readiness, not an idle send, controls setup and effort 
   await waitForQueue(()=>setupCard.hidden && !effort.hidden);
   assert.equal(h.forKey('dex:ai-send').length,1);
 });
+
+for (const outcome of ['fails', 'succeeds', 'is superseded', 'is followed by account switch']) {
+  test('New Chat ' + outcome + ' with two accepted messages waiting', async t => {
+    const h=await setup(t), held=defer(), creation=defer();
+    h.control.send=async()=>{if(h.forKey('dex:ai-send').length===1) await held.wait;return {ok:true,text:'Fixture reply.'};};
+    h.control.create=async id=>{
+      if(id!=='chat-2') return;
+      await creation.wait;
+      if(outcome==='succeeds') return;
+      h.chats.delete(id);
+      throw new Error('Fixture create refused');
+    };
+    const input=h.el('ai-input'), hint=h.el('ai-hint'), status=h.el('ai-taskbar-status');
+    const button=h.el('ai-send'), start=h.el('ai-new');
+    const send=text=>{input.value=text;h.enter();};
+    send('First fixture in the old chat');
+    await until(()=>h.forKey('dex:ai-send').length===1);
+    send('Accepted old-chat fixture one');
+    send('Accepted old-chat fixture two');
+    input.value='Manually typed draft';
+    held.resolve();
+    await until(()=>button.getAttribute('aria-label')==='Send');
+    start.click();
+    await until(()=>h.forKey('dex:ai-chat-create').length===2);
+    await quietQueueWindow();
+    assert.match(status.textContent,/queued · 2/);
+    assert.equal(input.value,'Manually typed draft');
+    assert.equal(h.forKey('dex:ai-send').length,1);
+    if(outcome==='is superseded') {
+      start.click();
+      await waitForQueue(()=>h.chats.has('chat-3') && status.hidden && !input.value);
+      await tick();
+    }
+    if(outcome==='is followed by account switch') {
+      h.events.get('dex:state')({account:{id:'other-synthetic-account'}});
+      creation.resolve();
+      await waitForQueue(()=>status.hidden);
+      await quietQueueWindow();
+      assert.equal(h.forKey('dex:ai-send').length,1);
+      assert.doesNotMatch(hint.textContent,/Could not start a chat/);
+      assert.equal(h.forKey('dex:ai-chat-append').some(c=>c.args.message.text.startsWith('Accepted old-chat')),false);
+      return;
+    }
+    creation.resolve();
+    if(outcome==='fails') {
+      await waitForQueue(()=>/Could not start a chat/.test(hint.textContent));
+      assert.equal(hint.parentElement.getAttribute('aria-live'),'polite');
+      assert.equal(input.value,'Manually typed draft');
+      await waitForQueue(()=>h.forKey('dex:ai-send').length===3 && status.hidden);
+      assert.deepEqual(h.chats.get('chat-1').messages.filter(m=>m.role==='user').map(m=>m.text),
+        ['First fixture in the old chat','Accepted old-chat fixture one','Accepted old-chat fixture two']);
+      assert.equal(input.value,'Manually typed draft');
+      return;
+    }
+    await waitForQueue(()=>status.hidden && !input.value);
+    await tick();
+    await quietQueueWindow();
+    assert.equal(h.forKey('dex:ai-send').length,1);
+    assert.doesNotMatch(hint.textContent,/Could not start a chat/);
+    send('Explicit message in the new chat');
+    await waitForQueue(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
+    const next=outcome==='is superseded'?'chat-3':'chat-2';
+    assert.equal(h.forKey('dex:ai-send')[1].args.chatId,next);
+    assert.deepEqual(h.chats.get(next).messages.filter(m=>m.role==='user').map(m=>m.text),['Explicit message in the new chat']);
+    assert.equal(h.forKey('dex:ai-chat-append').some(c=>c.args.message.text.startsWith('Accepted old-chat')),false);
+  });
+}
+
+
+test('a committed New Chat clears only an earlier create failure notice', async t => {
+  const h=await setup(t);
+  const failure=defer();
+  h.events.get('dex:ai-open')();
+  await tick();
+  h.el('ai-input').value='A fixture in the original conversation';
+  h.enter();
+  await waitForQueue(()=>h.forKey('dex:ai-send').length===1 &&
+    h.el('ai-send').getAttribute('aria-label')==='Send');
+  const button=h.el('ai-new'), input=h.el('ai-input'), hint=h.el('ai-hint');
+  h.control.create=async id=>{
+    if(id!=='chat-2') return;
+    await failure.wait;
+    // Keep the synthetic ID allocated so the next create uses chat-3.
+    throw new Error('Fixture create failure');
+  };
+  input.value='A draft that belongs to the original chat';
+  button.focus();
+  button.click();
+  await until(()=>h.forKey('dex:ai-chat-create').length===2);
+  failure.resolve();
+  await waitForQueue(()=>/Could not start a chat/.test(hint.textContent));
+  assert.equal(hint.ownerDocument.activeElement,button);
+  assert.equal(input.value,'A draft that belongs to the original chat');
+  button.click();
+  await waitForQueue(()=>h.chats.has('chat-3') && hint.ownerDocument.activeElement===input);
+  assert.doesNotMatch(hint.textContent,/Could not start a chat/);
+  assert.equal(input.value,'');
+});

@@ -37,7 +37,8 @@
   // order (or lose a race with a chats-updated broadcast) must not paint
   // a stale conversation over the current one.
   let navEpoch = 0;
-  let openingChat = null;
+  let pendingChatNavigation = null;
+  const CHAT_CREATE_FAILED = 'Could not start a chat — try again.';
   // ---------- Modern composer / message-interaction state ----------
   let targetedMessage = null; // { id, role, text, kind: 'reply'|'forward'|'edit' }
   let editingMessageId = null; // id of message currently being inline-edited
@@ -106,7 +107,8 @@
     if (accountId === next) return;
     stopTabInspection();
     ++navEpoch; // pending opens/creates belong to the previous account
-    openingChat = null;
+    pendingChatNavigation = null;
+    clearChatCreateFailureHint();
     dismissLocalAsk();
     clearQueuedDrafts();
     accountId = next;
@@ -1178,7 +1180,7 @@
 
   async function runTabInspection() {
     if (inspecting) { hintNote('Already reading your tabs…'); return; }
-    if (busy || localAskPending() || openingChat) { hintNote('Wait for the current action to finish.'); return; }
+    if (busy || localAskPending() || pendingChatNavigation) { hintNote('Wait for the current action to finish.'); return; }
     if (!activeChat) {
       hintNote('Starting a new chat…');
       await createChat();
@@ -1596,7 +1598,7 @@
   async function answerAskStatic(ok, scope) {
     // A local confirmation (clear/delete chat) rides the same card.
     if (uiAsk) {
-      if (openingChat) return;
+      if (pendingChatNavigation) return;
       const task = uiAsk;
       localDecisionRunning = true;
       dismissLocalAsk();
@@ -1901,7 +1903,7 @@
   }
 
   async function replayRecipe(id) {
-    if (busy || localAskPending() || openingChat) return;
+    if (busy || localAskPending() || pendingChatNavigation) return;
     hideAllSheets(true);
     if (!agentPrefs.agent) { hintNote('Turn on agent mode with the lightning button first.'); return; }
     if (!activeChat) {
@@ -1912,7 +1914,7 @@
     const recipes = await window.dexerion.invoke('dex:ai-recipe-list').catch(() => []);
     const recipe = recipes.find(r => r.id === id);
     if (!recipe) { hintNote('Recipe not found.'); return; }
-    if (busy || localAskPending() || openingChat) return;
+    if (busy || localAskPending() || pendingChatNavigation) return;
     busy = true;
     send.disabled = true;
     try {
@@ -2557,6 +2559,17 @@
     renderList();
   }
 
+  function resumeAfterFailedNavigation(origin, epoch) {
+    // No transition committed. Only work already accepted for the still-
+    // selected chat may adopt the latest generation.
+    if (activeChat?.id !== origin) {
+      clearQueuedDrafts();
+      return;
+    }
+    for (const entry of queue) if (entry.chatId === origin) entry.epoch = epoch;
+    continueQueuedDrafts();
+  }
+
   async function openChat(id, { fromHistory = false } = {}) {
     // A committed delete can reload the list with no chat selected while
     // its decision is still settling. Don't block that internal selection.
@@ -2564,20 +2577,16 @@
     stopTabInspection();
     const origin = activeChat?.id;
     const my = ++navEpoch;
-    openingChat = my;
+    pendingChatNavigation = my;
     const chat = await window.dexerion.invoke('dex:ai-chat-open', id).catch(() => null);
     if (my !== navEpoch) return;
-    openingChat = null;
+    pendingChatNavigation = null;
     if (!chat) {
-      // A failed open never switched chats. Restore dispatch eligibility
-      // only for the queue that still belongs to the selected chat.
-      if (activeChat?.id === origin) {
-        for (const entry of queue) if (entry.chatId === origin) entry.epoch = my;
-      }
       if (fromHistory && activeSheet()?.id === 'ai-chat-sheet') hintNote('Could not open that chat. Try again.');
-      continueQueuedDrafts();
+      resumeAfterFailedNavigation(origin, my);
       return;
     }
+    clearChatCreateFailureHint();
     dismissLocalAsk();
     clearQueuedDrafts();
     activeChat = chat;
@@ -2592,12 +2601,20 @@
   async function createChat({ preserveDraft = false } = {}) {
     if (busy || localDecisionRunning) return;
     stopTabInspection();
+    const origin = activeChat?.id;
     const my = ++navEpoch;
-    openingChat = null;
+    pendingChatNavigation = my;
+    const chat = await window.dexerion.invoke('dex:ai-chat-create').catch(() => null);
+    if (my !== navEpoch) return;
+    pendingChatNavigation = null;
+    if (!chat) {
+      if (activeChat?.id === origin && !preserveDraft) hintNote(CHAT_CREATE_FAILED);
+      resumeAfterFailedNavigation(origin, my);
+      return;
+    }
+    clearChatCreateFailureHint();
     dismissLocalAsk();
     clearQueuedDrafts();
-    const chat = await window.dexerion.invoke('dex:ai-chat-create').catch(() => null);
-    if (!chat || my !== navEpoch) return;
     activeChat = chat;
     search.value = '';
     if (!preserveDraft) { // explicit New chat starts with an empty composer
@@ -2761,7 +2778,7 @@
   }
 
   async function retryLast() {
-    if (busy || localAskPending() || openingChat || !activeChat) return;
+    if (busy || localAskPending() || pendingChatNavigation || !activeChat) return;
     const keep = activeChat.messages.slice();
     while (keep.length && keep[keep.length - 1].role === 'model') keep.pop();
     if (!keep.some(m => m.role === 'user')) return;
@@ -2906,6 +2923,14 @@ function sanitizeInput(text) {
   result = result.replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '');
   return result;
 }
+
+  function clearChatCreateFailureHint() {
+    const hint = $('#ai-hint');
+    if (hint?.textContent !== CHAT_CREATE_FAILED) return;
+    clearTimeout(hint._x);
+    hint.textContent = hintDefault;
+    delete hint.dataset.tone;
+  }
 
   function hintNote(text, ms, tone) {
     const hint = $('#ai-hint');
@@ -3322,7 +3347,7 @@ function sanitizeInput(text) {
   }
 
   function queueCanAdvance() {
-    return queue.length && !busy && !savingDraft && !inspecting && !openingChat && !localAskPending();
+    return queue.length && !busy && !savingDraft && !inspecting && !pendingChatNavigation && !localAskPending();
   }
 
   function continueQueuedDrafts() {
@@ -3345,7 +3370,7 @@ function sanitizeInput(text) {
 
   async function submit(queuedText) {
     if (inspecting) { hintNote('Reading your tabs — one moment.'); return; }
-    if (savingDraft || openingChat) return;
+    if (savingDraft || pendingChatNavigation) return;
     const fromQueue = typeof queuedText === 'string';
     const raw = fromQueue ? queuedText : input.value;
     const text = raw.trim();
@@ -3436,7 +3461,7 @@ function sanitizeInput(text) {
       hintNote('Starting a new chat…');
       destination = await createChat({ preserveDraft: true });
       if (!destination) {
-        if (navEpoch === startEpoch + 1 && !activeChat) hintNote('Could not start a chat — try again.');
+        if (navEpoch === startEpoch + 1 && !activeChat) hintNote(CHAT_CREATE_FAILED);
         return;
       }
     }
