@@ -134,3 +134,8 @@
 - [ ] P1 Code field: keep the hint readable during theme switches by synchronizing only this field’s visual state; use matched captures and existing design and interaction checks.
 - [ ] P2 Code accessibility: verify visible sequential focus in forced colors, and scope a fix to this field only if the cue is confirmed absent. Keep OS colors and report native versus emulated evidence.
 - [x] Settled placeholder contrast fix verified on Windows/Linux; exact Alpha 7/7, Windows first-attempt reliability still open.
+
+### Tester turn 36 handback
+- [ ] P1 Linux Dexi Tasks: isolate why the second submitted prompt did not show its own approval card; preserve consent/exactly-once behavior and cover the real queued-send path.
+- [ ] P2 Windows qualification: compare full and focused Search with retained evidence; keep required checks unchanged and park investigation if no new differentiator.
+- [x] Verified Code hint during native theme switches and presence of visible field focus in emulated forced colors; native Windows system contrast schemes not tested.
