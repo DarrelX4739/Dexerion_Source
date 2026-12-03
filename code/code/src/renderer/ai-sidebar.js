@@ -4212,12 +4212,17 @@ function sanitizeInput(text) {
     else sheet.removeAttribute('aria-hidden');
   }
   function hideAllSheets(restoreFocus = false, keepReturn = false) {
+    const settings = document.getElementById('ai-settings-sheet');
+    const settingsClosed = !keepReturn && settings && !settings.hidden;
     for (const id of SHEET_IDS) setSheetVisibility(document.getElementById(id), true);
     if (restoreFocus && sheetReturnFocus && document.contains(sheetReturnFocus) &&
         !sheetReturnFocus.closest('[hidden], [inert]')) {
       try { sheetReturnFocus.focus(); } catch { /* best effort */ }
     }
     if (!keepReturn) sheetReturnFocus = null;
+    // A resize or render under Settings can hide both chat jumps. Recheck
+    // the revealed thread without moving its scroll or waiting for input.
+    if (settingsClosed) updateScrollFloats();
   }
   function activeSheet() {
     for (const id of SHEET_IDS) {

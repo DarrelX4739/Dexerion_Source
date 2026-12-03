@@ -2150,7 +2150,7 @@ body.ais-open { overflow:hidden; }
    spacing for the first paint, before any measurement has happened. */
 #ai-scroll-bottom { bottom:var(--ai-float-bottom, 96px); right:14px; }
 /* Settings covers the thread even between scroll-visibility updates. */
-#ai-settings-sheet:not([hidden]) ~ #ai-scroll-bottom { display:none; }
+#ai-settings-sheet:not([hidden]) ~ :is(#ai-scroll-bottom, #ai-scroll-top) { display:none; }
 #ai-scroll-top { bottom:calc(var(--ai-float-bottom, 96px) + 44px); right:14px; }
 
 /* ============================================================================
