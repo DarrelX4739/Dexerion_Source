@@ -1085,6 +1085,24 @@
   let siteContextHost;
   let siteRead = null;
   let siteWrite = null;
+  const siteFeedback = document.getElementById('ai-set-site-status');
+  const siteFeedbackDefault = siteFeedback?.textContent || '';
+
+  function showSiteSaveFeedback(text = siteFeedbackDefault) {
+    if (siteFeedback && siteFeedback.textContent !== text) siteFeedback.textContent = text;
+  }
+
+  function invalidateSitePreference() {
+    if (panel.hidden || state?.aiOpen === false) return;
+    if (siteWrite) {
+      siteWrite.invalidated = true;
+      return;
+    }
+    siteRead = null; // Discard a GET that started before the committed change.
+    showSiteSaveFeedback();
+    refreshSitePreference();
+  }
+  window.dexerion.on('dex:ai-site-updated', invalidateSitePreference);
 
   function applySitePreference(site) {
     sitePrefs = site && typeof site.host === 'string' && typeof site.off === 'boolean' &&
@@ -1118,6 +1136,7 @@
     siteContextHost = host;
     siteRead = null;
     siteWrite = null;
+    showSiteSaveFeedback();
     applySitePreference(null);
     const label = document.getElementById('ai-page-label');
     if (label) label.textContent = 'Reading this page — say “stop using this page” to switch it off';
@@ -4491,6 +4510,9 @@ function sanitizeInput(text) {
     const siteToggle = document.getElementById('ai-set-site');
     if (siteToggle) {
       siteToggle.disabled = !sitePrefs?.host;
+      // Keep native keyboard focus while rejecting repeat activation during save.
+      if (siteWrite) siteToggle.setAttribute('aria-disabled', 'true');
+      else siteToggle.removeAttribute('aria-disabled');
       siteToggle.checked = Boolean(sitePrefs?.host) && !sitePrefs.off;
     }
     const hostEl = document.getElementById('ai-set-site-host');
@@ -4498,6 +4520,7 @@ function sanitizeInput(text) {
   }
 
   async function syncSettingsSheet() {
+    if (!siteWrite) showSiteSaveFeedback();
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.checked = Boolean(val); };
     const sel = (id, val) => { const el = document.getElementById(id); if (el) el.value = String(val); };
     invalidateStatusLoads();
@@ -4595,20 +4618,31 @@ function sanitizeInput(text) {
     onToggle('ai-set-site', async v => {
       paintSiteSetting(); // Keep the displayed state truthful until the write settles.
       if (!sitePrefs?.host || siteWrite) return;
-      const request = { host: sitePrefs.host, off: !v };
+      const patch = { host: sitePrefs.host, off: !v };
+      const request = { owner: accountId, invalidated: false };
       siteWrite = request;
       siteRead = null; // Never let an older background read replace this result.
-      const res = await window.dexerion.invoke('dex:ai-site-set', request).catch(() => null);
-      if (siteWrite !== request) return;
-      siteWrite = null;
-      if (res?.host === request.host) {
-        applySitePreference(res);
-      } else if (res && res.host !== request.host) {
-        applySitePreference(null);
-        refreshSitePreference();
+      paintSiteSetting();
+      showSiteSaveFeedback('Saving this site’s AI setting…');
+      const res = await window.dexerion.invoke('dex:ai-site-set', patch).catch(() => null);
+      if (siteWrite !== request) {
+        // A direct save skips its sending window's event. Catch up if that
+        // window has meanwhile left and returned to the same account/host.
+        if (res?.ok && accountId === request.owner && siteContextHost === patch.host) invalidateSitePreference();
+        return;
       }
-      if (!res?.ok) hintNote(res?.error || 'Could not save this site’s AI setting.');
-      else if (res.off) hintNote('Dexerion AI is off for this site. Reading and acting are paused here.');
+      siteWrite = null;
+      if (res && res.host !== patch.host) {
+        applySitePreference(null);
+      } else if (res && !request.invalidated) {
+        applySitePreference(res);
+      } else {
+        paintSiteSetting();
+      }
+      if (request.invalidated || (res && res.host !== patch.host)) refreshSitePreference();
+      if (!res?.ok) showSiteSaveFeedback(res?.error || 'Could not save this site’s AI setting.');
+      else showSiteSaveFeedback(request.invalidated ? 'Site AI setting saved.' :
+        (res.off ? 'AI is paused for this site.' : 'AI is allowed for this site.'));
     });
     const selChars = document.getElementById('ai-set-context-chars');
     if (selChars) selChars.addEventListener('change', () => patchPage({ contextChars: parseInt(selChars.value, 10) || 12000 }));

@@ -607,3 +607,44 @@ test('failed site AI pause write reports failure, retains the setting and origin
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.deepEqual(fs.readdirSync(accountDir), ['ai-off-sites.json']);
 });
+
+test('site pause notifications follow only a committed change to matching windows', t => {
+  const { profile, reopen, accountDir } = fixture(t);
+  const sourcePath = path.resolve(__dirname, '../../code/src/main/browser.js');
+  const source = fs.readFileSync(process.env.DEX_BROWSER_SOURCE || sourcePath, 'utf8');
+  const handlers = source.match(/  ipcMain\.handle\('dex:ai-site-get',[\s\S]*?(?=  \/\/ Reads the active tab)/)?.[0];
+  assert.ok(handlers, 'the shipped preference handlers must be exercised');
+  const received = [], ipc = new Map();
+  const win = (name, accountId='default', host='one.test', closed=false) => ({
+    accountId, url:'https://'+host+'/fixture',
+    win:{ isDestroyed:()=>closed, webContents:{ send:(...args)=>{
+      const disk = JSON.parse(fs.readFileSync(path.join(accountDir,'ai-off-sites.json'),'utf8'));
+      received.push({name,args,disk});
+    }}},
+  });
+  const owner=win('owner'), peer=win('peer'), data=profile.loadAccountData('default');
+  const windows=new Map([owner,peer,win('other host','default','two.test'),
+    win('other account','separate'),win('closed','default','one.test',true)].map((st,i)=>[i,st]));
+  const factory=new Function('ipcMain','Aof','profile','windows','siteHost','activeTabUrl','siteAiPaused',
+    handlers+'\nreturn typeof saveSiteAiPreference === "function" ? saveSiteAiPreference : null;');
+  const approvedPath=factory({handle:(key,fn)=>ipc.set(key,fn)}, st=>({st,A:data}), profile, windows,
+    url=>new URL(url).hostname, st=>st.url, (a,host)=>!!host && a.aiOffSites.includes(host));
+  const get=ipc.get('dex:ai-site-get'), set=ipc.get('dex:ai-site-set');
+  assert.equal(set(owner,{host:'two.test',off:true}).ok,false);
+  assert.equal(set(owner,{host:'one.test',off:'true'}).ok,false);
+  assert.equal(set(owner,{host:'one.test',off:false}).ok,true);
+  assert.deepEqual(received,[]);
+  assert.equal(set(owner,{host:'one.test',off:true}).ok,true);
+  assert.deepEqual(get(peer),{host:'one.test',off:true});
+  assert.deepEqual(received.splice(0),[{name:'peer',args:['dex:ai-site-updated'],disk:['one.test']}]);
+  assert.equal(set(owner,{host:'one.test',off:true}).ok,true);
+  const fail=t.mock.method(fs,'renameSync',()=>{throw new Error('Fixture disk write failed');});
+  assert.equal(set(owner,{host:'one.test',off:false}).ok,false);
+  fail.mock.restore();
+  assert.deepEqual(received,[]);
+  assert.equal(approvedPath(owner,data,'one.test',false).ok,true);
+  assert.deepEqual(received.map(({name,args,disk})=>[name,args,disk]),[
+    ['owner',['dex:ai-site-updated'],[]],['peer',['dex:ai-site-updated'],[]],
+  ]);
+  assert.deepEqual(reopen().loadAccountData('default').aiOffSites,[]);
+});

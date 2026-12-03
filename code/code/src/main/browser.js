@@ -8066,8 +8066,21 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (p.host !== host) {
       return { host, off: siteAiPaused(A, host), ok: false, error: 'The active site changed. No site AI settings changed.' };
     }
-    return { host, ...profile.setAccountAiSitePaused(st.accountId, A, host, p.off) };
+    return { host, ...saveSiteAiPreference(st, A, host, p.off, { skipOrigin: true }) };
   });
+  function saveSiteAiPreference(st, A, host, off, { skipOrigin = false } = {}) {
+    const before = siteAiPaused(A, host);
+    const result = profile.setAccountAiSitePaused(st.accountId, A, host, off);
+    if (result.ok && result.off !== before) {
+      for (const peer of windows.values()) {
+        if (!peer || (skipOrigin && peer === st) || peer.accountId !== st.accountId || peer.win.isDestroyed() ||
+            siteHost(activeTabUrl(peer)) !== host) continue;
+        // Invalidate only; no host, preference value or page data is sent.
+        try { peer.win.webContents.send('dex:ai-site-updated'); } catch {}
+      }
+    }
+    return result;
+  }
   // Reads the active tab with the full scAI process (sweep, snapshot, video
   // transcripts). Shared by the Read-page IPC and the page skill executors.
   async function readActivePage(st, A) {
@@ -8657,7 +8670,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       case 'set_site_off': {
         const host = siteHost(activeTabUrl(st));
         if (!host) return { ok: false, error: 'No active site to switch.' };
-        const change = profile.setAccountAiSitePaused(st.accountId, A, host, params.off);
+        const change = saveSiteAiPreference(st, A, host, params.off);
         if (!change.ok) return { ok: false, error: change.error };
         const state = change.off ? 'off' : 'back on';
         return { ok: true, result: 'Dexerion AI is now ' + state + ' for ' + host + '.', summary: 'Turned AI ' + state + ' for ' + host };
