@@ -187,3 +187,8 @@
 - [ ] P1 Update the stale boot fixture for the host-bound switch and add settings-only same-profile reopen coverage; preserve active-host validation, current defensive assertions and normal gates.
 - [ ] P1 Keep displayed site identity and switch state synchronized across background refresh; verify inert control states and keyboard behavior without altering policy/defaults or triggering reading.
 - [x] Dedicated pause storage passed independently and on hosted fixtures; both boot suites failed the same old assertion. Alpha 5/7; focused Windows restart 6/6 after retries.
+
+### Tester turn 48 handback
+- [ ] P1 Test and, if needed, synchronize an already-open site switch across two same-account windows. Retain host/account isolation and explicit re-enable; verify the latter survives reopen with inert settings only.
+- [ ] P2 Test a slow site-switch save for clear pending/result feedback, stable keyboard focus, truthful checkmark and one saved change. Keep existing design and safeguards.
+- [x] Both platforms verified native pause persistence, matching host and keyboard activation. Alpha 6/7 due separate Windows Reader startup attachment failure, not a site-pause failure.
