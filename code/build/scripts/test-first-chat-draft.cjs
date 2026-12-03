@@ -13,7 +13,7 @@ async function until(check) {
   for (let i = 0; i < 150; i++) { if (check()) return; await tick(); }
   assert.ok(check(), 'expected renderer state did not arrive');
 }
-async function setup(t, clock) {
+async function setup(t, clock, {getState = () => ({account:{id:'fixture'}})} = {}) {
   const dom = new JSDOM(fs.readFileSync(path.join(dir, 'shell.html'), 'utf8'), {
     url: 'https://fixture.invalid/', runScripts: 'outside-only', pretendToBeVisual: true,
   });
@@ -23,7 +23,7 @@ async function setup(t, clock) {
   const el = id => w.document.getElementById(id);
   w.dexerion = { on: (key, fn) => events.set(key, fn), invoke: async (key, args) => {
     calls.push({ key, args: structuredClone(args) });
-    if (key === 'dex:get-state') return { account: { id: 'fixture' } };
+    if (key === 'dex:get-state') return getState();
     if (key === 'dex:ai-status') {
       return control.status ? control.status() : { hasKey: true, warm: true, modelsLoaded: true };
     }
@@ -1231,3 +1231,51 @@ test('a peer change during a held local save is rechecked after the response', a
   assert.equal(h.forKey('dex:ai-site-set').length,1);
   assert.equal(h.forKey('dex:ai-read-page').length,0);
 });
+
+for (const order of ['direct open before updated state','late initial closed snapshot']) {
+  test('open site switch refreshes despite '+order+' and skips refresh while hidden', async t=>{
+    const initial = defer();
+    const host = 'one.test', tab = {id:'fixture-tab',url:'https://'+host+'/fixture'};
+    const closed = {account:{id:'fixture'},active:tab.id,tabs:[tab],aiOpen:false};
+    const h = await setup(t,null,{getState:()=>initial.wait});
+    const panel = h.el('ai-sidebar'), toggle = h.el('ai-set-site');
+    const sheet = h.el('ai-settings-sheet'), label = h.el('ai-set-site-host');
+    const notify = h.events.get('dex:ai-site-updated');
+    let off = false;
+    h.control.siteGet = () => ({host,off});
+    if (order.startsWith('direct')) {
+      initial.resolve(closed); await tick();
+      h.events.get('dex:ai-open')();
+    } else {
+      h.events.get('dex:state')({...closed,aiOpen:true});
+    }
+    h.el('ai-more').click();
+    h.el('ai-more-menu').querySelector('[data-sheet="settings"]').click();
+    await until(()=>!panel.hidden && !sheet.hidden && toggle.checked && !toggle.disabled);
+    if (order.startsWith('late')) initial.resolve(closed);
+    await tick();
+    assert.equal(label.textContent,host);
+    assert.equal(panel.hidden,false,'the closed snapshot is older than the mounted sidebar');
+    toggle.focus();
+    let before = h.forKey('dex:ai-site-get').length;
+    off = true;
+    notify();
+    assert.equal(h.forKey('dex:ai-site-get').length,before+1,'a mounted sidebar must fetch despite a cached closed flag');
+    await until(()=>!toggle.checked);
+    assert.equal(toggle.ownerDocument.activeElement,toggle);
+    assert.equal(label.textContent,host);
+    assert.equal(sheet.hidden,false);
+    h.events.get('dex:ai-close')();
+    assert.equal(panel.hidden,true);
+    before = h.forKey('dex:ai-site-get').length;
+    off = false;
+    notify();
+    await tick();
+    assert.equal(h.forKey('dex:ai-site-get').length,before,'a hidden sidebar must not fetch from the notification');
+    h.events.get('dex:ai-open')();
+    await until(()=>toggle.checked && !toggle.disabled);
+    assert.equal(h.forKey('dex:ai-site-set').length,0);
+    assert.equal(h.forKey('dex:ai-read-page').length,0);
+    assert.equal(h.forKey('dex:ai-send').length,0);
+  });
+}

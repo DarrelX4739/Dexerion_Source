@@ -1093,7 +1093,9 @@
   }
 
   function invalidateSitePreference() {
-    if (panel.hidden || state?.aiOpen === false) return;
+    // The visible panel may already have handled dex:ai-open while its
+    // cached state still says closed. Only actual local hiding skips the GET.
+    if (panel.hidden) return;
     if (siteWrite) {
       siteWrite.invalidated = true;
       return;
