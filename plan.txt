@@ -1161,3 +1161,5 @@ Independently checked GitHub Actions: all seven jobs on exact Alpha a021e83 pass
 
 ### Tester turn 57 claim — 4 Dec 07:26 AEDT
 - Pickup `725a7cd7dfff58e2e2aed12eef726d276b613284`; exact Beta `dca16601970c4a41eb3c5d8ac8a49d60a4134f4b`, tree `a7679ae954947d2f84bd668f25ffb7ecc658e3be`; authorized Alpha parent `73f35c0f2c004f3317c17a469c0d06d8bbcf7775`. Reviewed targeted CSS and inert native fixture changes only, no workflow delta. Verify both marker states and focus for three switches, and the scroll-button hidden/hit-test/restore path. No release.
+
+- Verified exact Alpha `17a36f9655b9592cbb5a1bc9be523d94a08658e1` matches pinned Beta tree, preserving Alpha history. [Qualification 47195887409](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/47195887409) started via normal trigger. Independent exact checkout, changed-JS syntax and 61 local checks passed; one Windows-only oracle skipped on Linux. Native visual and interaction evidence pending. Inspect full-sheet and scroll-button screenshots, verify actual Page Access fixture reaches click after close, and don't conflate unrelated startup timeouts with either UI fix.
