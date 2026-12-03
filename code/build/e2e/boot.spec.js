@@ -612,15 +612,15 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
   const invoke = (name, args = [], page = run.win) =>
     page.evaluate(([channel, values]) => window.dexerion.invoke(channel, ...values), [name, args]);
   const toggle = (page = run.win) => page.locator('#ai-set-site');
-  const check = async (host, off, page = run.win) => {
-    await expect.poll(() => invoke('dex:ai-site-get', [], page)).toMatchObject({ host, off });
+  const check = async (host, off, page = run.win, { renderOnly = false } = {}) => {
+    if (!renderOnly) await expect.poll(() => invoke('dex:ai-site-get', [], page)).toMatchObject({ host, off });
     await expect(page.locator('#ai-set-site-host')).toHaveText(host);
     await expect(toggle(page)).toHaveAccessibleName('Use AI on ' + host);
     await expect(toggle(page)).toBeEnabled();
     await expect(toggle(page)).toBeChecked({ checked: !off });
   };
   const navigate = (host, page = run.win) =>
-    invoke('dex:new-tab', ['http://' + host + ':' + port + '/fixture', false], page);
+    invoke('dex:new-tab', ['http://' + host + ':' + port + '/dex-site-peer-fixture', false], page);
   const openSiteSettings = async (page = run.win) => {
     // A restored sidebar may already be visible; do not toggle it closed.
     const panel = page.locator('#ai-sidebar');
@@ -723,12 +723,35 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await testInfo.attach(name+'-unfocused',{body:unfocused,contentType:'image/png'});
     await testInfo.attach(name+'-focused',{body:focused,contentType:'image/png'});
   };
+  const armPeerWitness = peer => peer.evaluate(async () => {
+    const bridge = window.dexerion, root = document.getElementById('ai-sidebar');
+    const settings = document.getElementById('ai-settings-sheet');
+    const toggle = document.getElementById('ai-set-site');
+    const site = document.getElementById('ai-set-site-host');
+    const expectedHost = '127.0.0.1';
+    let lastAiOpen = (await bridge.invoke('dex:get-state')).aiOpen === true;
+    const events = [];
+    const snapshot = () => ({ panelOpen:!root.hidden, sheetOpen:!settings.hidden, aiOpen:lastAiOpen,
+      matchedLabel:site.textContent === expectedHost, checked:toggle.checked, disabled:toggle.disabled });
+    const add = (stage, detail) => {
+      if (events.length < 24) events.push({stage,...snapshot(),...detail});
+    };
+    bridge.on('dex:state', state => {
+      const next = state?.aiOpen === true;
+      if (next === lastAiOpen) return;
+      lastAiOpen = next;
+      add('visibility');
+    });
+    bridge.on('dex:ai-site-updated', (...args) => add('receive',{payloadFree:args.length===0}));
+    add('armed');
+    window.__dexSitePeerWitness = () => ({ events:[...events], final:snapshot() });
+  });
   const snapshot = async name => testInfo.attach(name, {
     body: await run.win.locator('#ai-settings-sheet .ai-group').first().screenshot(),
     contentType:'image/png',
   });
   try {
-    run = await launchDexerion();
+    run = await launchDexerion({env:{DEX_E2E_SITE_PEER_TRACE:'1'}});
     profile = run.profile;
     await navigate(paused);
     await openSiteSettings();
@@ -754,12 +777,31 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await navigate(paused, peer);
     await openSiteSettings(peer);
     await check(paused, false, peer);
+    await armPeerWitness(peer);
     await toggle().focus();
     await toggle().press('Space');
     await check(paused, true);
     await expect(toggle()).toBeFocused();
     await expect(run.win.getByRole('status').filter({hasText:'AI is paused for this site.'})).toBeVisible();
-    await check(paused, true, peer);
+    try {
+      // Observe the stationary switch before making our own peer GET. The
+      // direct read below is a diagnostic and never repaints the control.
+      await check(paused, true, peer, {renderOnly:true});
+    } finally {
+      const [main, renderer] = await Promise.all([
+        run.app.evaluate(() => globalThis.__dexSitePeerTrace?.slice() ?? []).catch(() => []),
+        peer.evaluate(() => window.__dexSitePeerWitness()).catch(() => null),
+      ]);
+      const backing = await peer.evaluate(async () => {
+        const result = await window.dexerion.invoke('dex:ai-site-get');
+        return {hostMatched:result?.host === '127.0.0.1', off:result?.off === true};
+      }).catch(() => null);
+      // Only booleans and fixture-local ordinals, never profile or tab data.
+      const data = JSON.stringify({main,renderer,backing});
+      console.log('[dex-site-peer-witness] '+data);
+      await testInfo.attach('site-switch-peer-witness',{body:Buffer.from(data),contentType:'application/json'});
+    }
+    await expect.poll(() => invoke('dex:ai-site-get', [], peer)).toMatchObject({host:paused,off:true});
     await snapshot('site-switch-after-pause');
 
     // Leave the sidebar and settings sheet open: reopening either can hide

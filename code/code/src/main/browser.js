@@ -8056,8 +8056,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // read or act there until the person turns it back on.
   ipcMain.handle('dex:ai-site-get', (e) => {
     const { st, A } = Aof(e);
-    const host = siteHost(activeTabUrl(st));
-    return { host, off: siteAiPaused(A, host) };
+    const url = activeTabUrl(st);
+    const host = siteHost(url);
+    const off = siteAiPaused(A, host);
+    if (siteTrace && isSiteTraceFixture(url)) recordSiteTrace('get', st, { off });
+    return { host, off };
   });
   ipcMain.handle('dex:ai-site-set', (e, patch) => {
     const { st, A } = Aof(e);
@@ -8068,15 +8071,44 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     return { host, ...saveSiteAiPreference(st, A, host, p.off, { skipOrigin: true }) };
   });
+  // Bounded source-Electron test seam. Only the disposable loopback fixture
+  // arms recording, and packaged builds cannot enable it. No IPC exposes it.
+  const siteTrace = process.env.DEX_E2E_SITE_PEER_TRACE === '1' && !app.isPackaged ? [] : null;
+  const siteTraceWindows = siteTrace ? new WeakMap() : null;
+  let nextSiteTraceWindow = 0;
+  if (siteTrace) globalThis.__dexSitePeerTrace = siteTrace;
+  function isSiteTraceFixture(value) {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname) &&
+        url.pathname === '/dex-site-peer-fixture';
+    } catch { return false; }
+  }
+  function recordSiteTrace(stage, st, fields) {
+    if (!siteTrace || siteTrace.length >= 96 || !st) return;
+    if (!siteTraceWindows.has(st)) siteTraceWindows.set(st, ++nextSiteTraceWindow);
+    siteTrace.push({ stage, window: siteTraceWindows.get(st), ...fields });
+  }
   function saveSiteAiPreference(st, A, host, off, { skipOrigin = false } = {}) {
+    const trace = siteTrace && isSiteTraceFixture(activeTabUrl(st));
     const before = siteAiPaused(A, host);
     const result = profile.setAccountAiSitePaused(st.accountId, A, host, off);
-    if (result.ok && result.off !== before) {
+    const changed = result.ok && result.off !== before;
+    if (trace) recordSiteTrace('write', st, { ok: result.ok, changed, off: result.off });
+    if (changed) {
       for (const peer of windows.values()) {
-        if (!peer || (skipOrigin && peer === st) || peer.accountId !== st.accountId || peer.win.isDestroyed() ||
-            siteHost(activeTabUrl(peer)) !== host) continue;
+        const excluded = !peer ? 'missing' : (skipOrigin && peer === st) ? 'origin' :
+          peer.accountId !== st.accountId ? 'account' : peer.win.isDestroyed() ? 'closed' :
+          siteHost(activeTabUrl(peer)) !== host ? 'host' : null;
+        if (trace) recordSiteTrace('scope', peer, { excluded });
+        if (excluded) continue;
         // Invalidate only; no host, preference value or page data is sent.
-        try { peer.win.webContents.send('dex:ai-site-updated'); } catch {}
+        try {
+          peer.win.webContents.send('dex:ai-site-updated');
+          if (trace) recordSiteTrace('send', peer, { ok: true });
+        } catch {
+          if (trace) recordSiteTrace('send', peer, { ok: false });
+        }
       }
     }
     return result;

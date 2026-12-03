@@ -648,3 +648,51 @@ test('site pause notifications follow only a committed change to matching window
   ]);
   assert.deepEqual(reopen().loadAccountData('default').aiOffSites,[]);
 });
+
+test('the site-peer witness is source-test only, loopback-scoped, redacted and bounded', () => {
+  const src = fs.readFileSync(process.env.DEX_BROWSER_SOURCE || path.resolve(__dirname,'../../code/src/main/browser.js'),'utf8');
+  const handlers = src.match(/  ipcMain\.handle\('dex:ai-site-get',[\s\S]*?(?=  \/\/ Reads the active tab)/)?.[0];
+  assert.ok(handlers);
+  const install = new Function('ipcMain','Aof','profile','windows','siteHost','activeTabUrl','siteAiPaused',
+    'process','app','globalThis',handlers);
+  const session = (armed, packaged) => {
+    const handlers = new Map(), witness = {}, sent = [];
+    const url = 'http://127.0.0.1:41239/dex-site-peer-fixture';
+    const owner = {accountId:'unused-owner-id',url};
+    const peer = {accountId:owner.accountId,url};
+    const external = {accountId:'unused-other-id',url:'https://private-fixture.invalid/read'};
+    const windows = new Map([owner,peer,external].map((st,i)=>[i,st]));
+    for(const st of windows.values()) st.win = {
+      isDestroyed:()=>false,
+      webContents:{send:(...args)=>{sent.push([st,...args]);}},
+    };
+    const data = {off:false};
+    install({handle:(key,fn)=>handlers.set(key,fn)}, st=>({st,A:data}), {
+      setAccountAiSitePaused:(_id,A,_host,off)=>{A.off=off;return {ok:true,off};},
+    },windows,value=>new URL(value).hostname,st=>st.url,A=>A.off,
+    {env:armed?{DEX_E2E_SITE_PEER_TRACE:'1'}:{}},{isPackaged:packaged},witness);
+    return {witness,owner,peer,external,sent,
+      get:handlers.get('dex:ai-site-get'),set:handlers.get('dex:ai-site-set')};
+  };
+  for(const s of [session(false,false),session(true,true)]) {
+    s.get(s.owner); s.set(s.owner,{host:'127.0.0.1',off:true});
+    assert.equal(s.witness.__dexSitePeerTrace,undefined);
+    assert.deepEqual(s.sent,[[s.peer,'dex:ai-site-updated']]);
+  }
+  const s=session(true,false), trace=s.witness.__dexSitePeerTrace;
+  s.get(s.external);
+  assert.deepEqual(trace,[],'ordinary network hosts are not recorded');
+  s.get(s.owner); s.set(s.owner,{host:'127.0.0.1',off:true}); s.get(s.peer);
+  assert.deepEqual(trace,[
+    {stage:'get',window:1,off:false},
+    {stage:'write',window:1,ok:true,changed:true,off:true},
+    {stage:'scope',window:1,excluded:'origin'},
+    {stage:'scope',window:2,excluded:null},
+    {stage:'send',window:2,ok:true},
+    {stage:'scope',window:3,excluded:'account'},
+    {stage:'get',window:2,off:true},
+  ]);
+  for(let i=0;i<150;i++)s.get(s.peer);
+  assert.equal(trace.length,96);
+  assert.doesNotMatch(JSON.stringify(trace),/127\.0|private-fixture|unused-owner|41239|dex-site-peer-fixture/);
+});
