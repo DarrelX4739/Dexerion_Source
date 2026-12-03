@@ -52,6 +52,8 @@ async function setup(t, clock) {
     if (key === 'dex:ai-inspect-tabs') return control.inspect?.(args);
     if (key === 'dex:ai-page-get') return control.pageGet?.() ?? null;
     if (key === 'dex:ai-page-set') return control.pageSet?.(args) ?? null;
+    if (key === 'dex:ai-site-get') return control.siteGet?.() ?? null;
+    if (key === 'dex:ai-site-set') return control.siteSet?.(args) ?? null;
     if (key === 'dex:ai-recipe-list') return [];
     if (key === 'dex:ai-send') return control.send ? control.send(args) : { ok: true, text: 'Fixture reply.' };
     return null;
@@ -953,3 +955,64 @@ for (const mode of ['sidebar control','outside control','removed control','inact
     assert.equal(h.forKey('dex:confirm').length,0);
   });
 }
+
+test('an ordinary read-page shortcut does not clear a paused site', async t=>{
+  const h=await setup(t);
+  const input=h.el('ai-input'), hint=h.el('ai-hint');
+  h.control.siteGet=()=>({host:'one.test',off:true});
+  h.events.get('dex:ai-open')();
+  await until(()=>h.forKey('dex:ai-site-get').length===1);
+  await tick();
+  input.value='Read my page';
+  h.enter();
+  await tick();
+  assert.equal(h.forKey('dex:ai-site-set').length,0);
+  assert.equal(h.forKey('dex:ai-page-set').length,0);
+  assert.equal(h.forKey('dex:ai-read-page').length,0);
+  assert.equal(h.forKey('dex:ai-send').length,0);
+  assert.match(hint.textContent,/off for this site/);
+});
+
+test('a failed explicit site AI switch restores the checkbox and reports the failure', async t=>{
+  const h=await setup(t);
+  const hint=h.el('ai-hint'), toggle=h.el('ai-set-site');
+  h.control.siteGet=()=>({host:'one.test',off:false});
+  h.control.siteSet=()=>({ok:false,host:'one.test',off:false,error:'Fixture could not save site AI setting.'});
+  h.events.get('dex:ai-open')();
+  await tick();
+  h.el('ai-more').click();
+  h.el('ai-more-menu').querySelector('[data-sheet="settings"]').click();
+  await until(()=>!toggle.disabled && toggle.checked);
+  toggle.click();
+  await tick();
+  assert.equal(toggle.checked,true);
+  assert.match(hint.textContent,/could not save site AI setting/i);
+  assert.deepEqual(h.forKey('dex:ai-site-set').map(c=>c.args),[{host:'one.test',off:true}]);
+});
+
+test('the existing explicit site AI switch still pauses and re-enables the displayed host', async t=>{
+  const h=await setup(t);
+  const hint=h.el('ai-hint'), toggle=h.el('ai-set-site');
+  const host='one.test';
+  let off=false;
+  h.control.siteGet=()=>({host,off});
+  h.control.siteSet=patch=>{
+    assert.equal(patch.host,host);
+    off=patch.off;
+    return {ok:true,host,off};
+  };
+  h.events.get('dex:ai-open')();
+  await tick();
+  h.el('ai-more').click();
+  h.el('ai-more-menu').querySelector('[data-sheet="settings"]').click();
+  await until(()=>!toggle.disabled && toggle.checked);
+  toggle.click();
+  await until(()=>/Reading and acting are paused/.test(hint.textContent));
+  assert.equal(toggle.checked,false);
+  toggle.click();
+  await tick();
+  assert.equal(toggle.checked,true);
+  assert.deepEqual(h.forKey('dex:ai-site-set').map(c=>c.args),[{host,off:true},{host,off:false}]);
+  assert.equal(h.forKey('dex:ai-page-set').length,0);
+  assert.equal(h.forKey('dex:ai-send').length,0);
+});

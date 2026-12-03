@@ -12,11 +12,11 @@ function fixture(t) {
   const file = require.resolve('../../code/src/main/profile');
   const local = createRequire(file);
   const module = { exports: {} };
-  new Function('require', 'module', '__dirname', fs.readFileSync(file, 'utf8'))(
+  new Function('require', 'module', '__dirname', fs.readFileSync(process.env.DEX_PROFILE_SOURCE || file, 'utf8'))(
     id => id === 'electron' ? { app: { getPath: () => root } } : local(id), module, path.dirname(file));
   const profile = new module.exports.ProfileStore();
   const accountDir = profile.accountDir('default');
-  return { profile, root, accountDir };
+  return { profile, root, accountDir, reopen: () => new module.exports.ProfileStore() };
 }
 
 const bookmark = { id: 'fixture-bookmark', title: 'Saved page', url: 'https://example.test/bookmark' };
@@ -527,4 +527,83 @@ test('Quick notes keeps the existing scratchpad when Dexi writes before migratio
   assert.throws(()=>profile.writeQuickNotes('default','would overwrite'));
   assert.throws(()=>profile.importQuickNotes('default','old saved note'));
   assert.equal(fs.readFileSync(file,'utf8'),'corrupt bytes');
+});
+
+test('dedicated site AI pauses survive a new store, stay isolated, and clear only explicitly', t => {
+  const { profile, accountDir, reopen } = fixture(t);
+  const file = path.join(accountDir, 'ai-off-sites.json');
+  let owner = profile.loadAccountData('default');
+  const other = profile.loadAccountData('other-fixture');
+  assert.deepEqual(owner.aiOffSites, []);
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(profile.setAccountAiSitePaused('default', owner, 'one.test', true), { ok: true, off: true });
+  assert.deepEqual(profile.setAccountAiSitePaused('default', owner, 'two.test', true), { ok: true, off: true });
+  assert.deepEqual(profile.setAccountAiSitePaused('other-fixture', other, 'other.test', true), { ok: true, off: true });
+  const raw = fs.readFileSync(file, 'utf8');
+  assert.equal(fs.existsSync(path.join(accountDir, 'history.json')), false, 'only the restriction is written');
+  assert.equal(profile.saveAccountData('default', { ...owner, history: [page], aiOffSites: [], aiPage: { usePage: true }, aiCaps: { agent: true } }), true);
+  assert.equal(fs.readFileSync(file, 'utf8'), raw, 'ordinary full save cannot overwrite dedicated pause data');
+  const next = reopen();
+  owner = next.loadAccountData('default');
+  assert.deepEqual(owner.aiOffSites, ['two.test','one.test']);
+  assert.deepEqual(next.setAccountAiSitePaused('default', owner, 'one.test', undefined).off, true, 'missing intent cannot unpause a site');
+  assert.equal(next.setAccountAiSitePaused('default', owner, 'one.test', undefined).ok, false);
+  assert.equal(owner.aiPage, undefined);
+  assert.equal(owner.aiCaps, undefined);
+  assert.deepEqual(next.loadAccountData('other-fixture').aiOffSites, ['other.test']);
+  assert.deepEqual(next.setAccountAiSitePaused('default', owner, 'one.test', false), { ok: true, off: false });
+  assert.deepEqual(reopen().loadAccountData('default').aiOffSites, ['two.test']);
+  assert.deepEqual(reopen().loadAccountData('other-fixture').aiOffSites, ['other.test']);
+});
+
+for (const raw of ['not JSON', '{"one.test":true}', '["one.test",false]', JSON.stringify(['x'.repeat(121)]), ' '.repeat(33000)]) {
+  test('unreadable site AI pause data is not overwritten or treated as missing: ' + raw.slice(0, 16), t => {
+    const { profile, accountDir, reopen } = fixture(t);
+    fs.mkdirSync(accountDir, { recursive: true });
+    const file = path.join(accountDir, 'ai-off-sites.json');
+    fs.writeFileSync(file, raw);
+    const account = profile.loadAccountData('default');
+    assert.equal(account.aiOffSites, null);
+    assert.equal(profile.saveAccountData('default', account), true);
+    const result = profile.setAccountAiSitePaused('default', account, 'one.test', false);
+    assert.equal(result.ok, false);
+    assert.equal(result.off, true, 'fail closed rather than guess the missing restrictions');
+    assert.equal(fs.readFileSync(file, 'utf8'), raw);
+    assert.equal(reopen().loadAccountData('default').aiOffSites, null);
+  });
+}
+
+test('site AI pause capacity never silently unpauses an older host', t => {
+  const { profile, accountDir, reopen } = fixture(t);
+  fs.mkdirSync(accountDir, { recursive: true });
+  const file = path.join(accountDir, 'ai-off-sites.json');
+  const rows = Array.from({ length: 200 }, (_, i) => 'site-' + i + '.test');
+  fs.writeFileSync(file, JSON.stringify(rows));
+  const account = profile.loadAccountData('default');
+  assert.equal(profile.setAccountAiSitePaused('default', account, 'extra.test', true).ok, false);
+  assert.equal(profile.setAccountAiSitePaused('default', account, undefined, true).ok, false);
+  assert.deepEqual(reopen().loadAccountData('default').aiOffSites, rows);
+});
+
+test('failed site AI pause write reports failure, retains the setting and original bytes', t => {
+  const { profile, accountDir, reopen } = fixture(t);
+  const account = profile.loadAccountData('default');
+  assert.equal(profile.setAccountAiSitePaused('default', account, 'one.test', true).ok, true);
+  const file = path.join(accountDir, 'ai-off-sites.json');
+  const before = fs.readFileSync(file, 'utf8');
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (tmp, dest) => {
+    if (dest === file) throw Object.assign(new Error('synthetic failure'), { code: 'EIO' });
+    return rename(tmp, dest);
+  });
+  for (const [host, off] of [['one.test',false], ['two.test',true]]) {
+    const result = profile.setAccountAiSitePaused('default', account, host, off);
+    assert.equal(result.ok, false);
+    assert.equal(result.off, !off);
+    assert.match(result.error, /Could not save/);
+  }
+  assert.deepEqual(account.aiOffSites, ['one.test']);
+  assert.deepEqual(reopen().loadAccountData('default').aiOffSites, ['one.test']);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(accountDir), ['ai-off-sites.json']);
 });

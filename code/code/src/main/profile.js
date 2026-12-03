@@ -125,6 +125,24 @@ const ACCOUNT_FILES = {
   readingList: 'readingList.json',
 };
 
+const AI_OFF_SITES_FILE = 'ai-off-sites.json';
+const MAX_AI_OFF_SITES = 200;
+const AI_SITE_HOST = /^[a-z0-9.-]{1,120}$/;
+
+function readAiOffSites(file) {
+  try {
+    if (fs.statSync(file).size > 32 * 1024) return null;
+    const rows = readJson(file);
+    if (!Array.isArray(rows) || rows.length > MAX_AI_OFF_SITES ||
+        rows.some(host => typeof host !== 'string' || !AI_SITE_HOST.test(host))) return null;
+    return [...new Set(rows)];
+  } catch (error) {
+    // A missing setting is not an error. For an unreadable one, retain the
+    // original bytes and don't guess which sites the user had paused.
+    return error.code === 'ENOENT' && isMissingFile(file) ? [] : null;
+  }
+}
+
 class ProfileStore {
   constructor() {
     this.dir = app.getPath('userData');
@@ -211,13 +229,14 @@ class ProfileStore {
       // Assistant missions (agent runs: plan, steps, result) and research
       // projects (user-approved goals, sources, findings, decisions,
       // questions). Both are separate from personal memory.
-      missions: [], projects: [], readingList: [],
+      missions: [], projects: [], readingList: [], aiOffSites: [],
     };
   }
 
   loadAccountData(id) {
     const d = this.accountDir(id);
     const data = this.blankAccountData();
+    data.aiOffSites = readAiOffSites(path.join(d, AI_OFF_SITES_FILE));
     const unreadable = new Set();
     for (const [key, name] of Object.entries(ACCOUNT_FILES)) {
       const file = path.join(d, name);
@@ -406,6 +425,31 @@ class ProfileStore {
     } catch {
       return false; // no site, username, or credential contents in logs
     }
+  }
+
+  // Save only this restriction, not unrelated settings or browsing data.
+  // Apply the in-memory change only after the old file is safely replaced.
+  setAccountAiSitePaused(id, data, host, paused) {
+    const off = Boolean(host && (data.aiOffSites === null || data.aiOffSites?.includes(host)));
+    if (typeof host !== 'string' || !AI_SITE_HOST.test(host)) return { ok: false, off, error: 'This site is not supported by the per-site AI switch.' };
+    if (typeof paused !== 'boolean') return { ok: false, off, error: 'No site AI setting was specified.' };
+    if (!Array.isArray(data.aiOffSites)) {
+      return { ok: false, off, error: 'Could not read your site AI settings. AI remains paused for safety.' };
+    }
+    if (off === paused) return { ok: true, off };
+    if (paused && data.aiOffSites.length >= MAX_AI_OFF_SITES) {
+      return { ok: false, off, error: 'You have paused AI for 200 sites. No site settings changed.' };
+    }
+    const next = paused ? [host, ...data.aiOffSites] : data.aiOffSites.filter(item => item !== host);
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, AI_OFF_SITES_FILE), next, { requireFlush: true });
+    } catch {
+      return { ok: false, off, error: 'Could not save this site’s AI setting. No site settings changed.' };
+    }
+    data.aiOffSites = next;
+    return { ok: true, off: paused };
   }
 
   // A native Dexi task change is acknowledged only after the dedicated

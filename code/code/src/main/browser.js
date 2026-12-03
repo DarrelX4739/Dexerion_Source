@@ -5649,21 +5649,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function siteHost(url) {
     try { return new URL(String(url || '')).hostname.toLowerCase(); } catch { return ''; }
   }
-  function aiOffSites(A) {
-    if (!Array.isArray(A.aiOffSites)) A.aiOffSites = [];
-    return A.aiOffSites;
+  function siteAiPaused(A, host) {
+    return Boolean(host && (A.aiOffSites === null || A.aiOffSites?.includes(host)));
   }
   function siteAiOff(A, url) {
-    const host = siteHost(url);
-    return host ? aiOffSites(A).includes(host) : false;
-  }
-  function setSiteAiOff(A, host, off) {
-    const clean = String(host || '').toLowerCase().replace(/[^a-z0-9.-]/g, '').slice(0, 120);
-    if (!clean) return aiOffSites(A).slice();
-    const list = aiOffSites(A).filter((item) => item !== clean);
-    if (off) list.unshift(clean);
-    A.aiOffSites = list.slice(0, 200);
-    return A.aiOffSites;
+    return siteAiPaused(A, siteHost(url));
   }
   // The active tab's live URL, for the site switch. Falls back to the stored
   // tab URL when the view is gone or the getter throws mid-navigation.
@@ -8067,16 +8057,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ai-site-get', (e) => {
     const { st, A } = Aof(e);
     const host = siteHost(activeTabUrl(st));
-    return { host, off: host ? aiOffSites(A).includes(host) : false };
+    return { host, off: siteAiPaused(A, host) };
   });
   ipcMain.handle('dex:ai-site-set', (e, patch) => {
     const { st, A } = Aof(e);
     const p = (patch && typeof patch === 'object') ? patch : {};
     const host = siteHost(activeTabUrl(st));
-    if (!host) return { host: '', off: false };
-    setSiteAiOff(A, host, p.off === true);
-    saveAcc(st.accountId);
-    return { host, off: p.off === true };
+    if (p.host !== host) {
+      return { host, off: siteAiPaused(A, host), ok: false, error: 'The active site changed. No site AI settings changed.' };
+    }
+    return { host, ...profile.setAccountAiSitePaused(st.accountId, A, host, p.off) };
   });
   // Reads the active tab with the full scAI process (sweep, snapshot, video
   // transcripts). Shared by the Read-page IPC and the page skill executors.
@@ -8667,9 +8657,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       case 'set_site_off': {
         const host = siteHost(activeTabUrl(st));
         if (!host) return { ok: false, error: 'No active site to switch.' };
-        setSiteAiOff(A, host, params.off === true);
-        saveAcc(st.accountId);
-        const state = params.off === true ? 'off' : 'back on';
+        const change = profile.setAccountAiSitePaused(st.accountId, A, host, params.off);
+        if (!change.ok) return { ok: false, error: change.error };
+        const state = change.off ? 'off' : 'back on';
         return { ok: true, result: 'Dexerion AI is now ' + state + ' for ' + host + '.', summary: 'Turned AI ' + state + ' for ' + host };
       }
       case 'show_usage': {
