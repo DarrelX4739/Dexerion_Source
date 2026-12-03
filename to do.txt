@@ -236,3 +236,7 @@
 - [ ] P1 Characterize confirmed Linux first-paint gate failure with bounded owned-view and capture outcomes, no retries/deadline or gate weakening.
 - [ ] P2 Test both chat jump controls from a long-thread midpoint through a normal repaint under Settings and keyboard close; only fix proven retention or layering issues.
 - [x] Three marker fixes and staged stale Jump to bottom behavior passed native Windows/Linux. Alpha 6/7 due Linux first paint before menu assertions.
+
+### Tester turn 58 — next Beta work
+- [ ] P1: Discriminate too-short vs eligible Jump controls after Settings resize and close; retain original guard and all meaningful checks. Collect gate evidence and matched native light/dark captures. Fix product only if an eligible case fails.
+- [ ] P2: Add a separate, bounded UIA assisted reveal to the process-owned Windows nested Bookmark restart fixture, clearly separate from untouched passive evidence. Keep all existing release gates.
