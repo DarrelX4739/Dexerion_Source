@@ -206,16 +206,21 @@ test('Dexi drains three queued messages in order without taking the overflow dra
   const queued=['Describe the fictional station','Describe the fictional timetable','Describe the fictional terminus'];
   const overflow='A fourth draft for the fictional depot';
   const edited=overflow+' with an edit';
-  const known=[first,...queued,edited];
+  const continuationStart='Describe another fictional tram line';
+  const localShortcut='Show my chat history';
+  const continuationTail='Describe the next fictional platform';
+  const known=[first,...queued,edited,continuationStart,continuationTail];
   const tail=body=>body.messages?.findLast(m=>m.role==='user')?.content;
-  let releaseFirst, releaseDrain, heldFirst=false, heldDrain=false;
+  let releaseFirst, releaseDrain, releaseContinuation, heldFirst=false, heldDrain=false, heldContinuation=false;
   const firstGate=new Promise(resolve=>{releaseFirst=resolve;});
   const drainGate=new Promise(resolve=>{releaseDrain=resolve;});
+  const continuationGate=new Promise(resolve=>{releaseContinuation=resolve;});
   const mock=await startAiMock({
     beforeReply:body=>{
       const last=tail(body);
       if (!heldFirst && last===first) { heldFirst=true; return firstGate; }
       if (!heldDrain && last===queued[0]) { heldDrain=true; return drainGate; }
+      if (!heldContinuation && last===continuationStart) { heldContinuation=true; return continuationGate; }
     },
     replyFor:body=>'A synthetic reply '+(known.indexOf(tail(body))+1),
   });
@@ -228,7 +233,7 @@ test('Dexi drains three queued messages in order without taking the overflow dra
     await rpc('dex:ai-open');
     const input=win.locator('#ai-input'), button=win.locator('#ai-send'), status=win.locator('#ai-taskbar-status');
     const rows=win.locator('#ai-messages .ai-message.user .text');
-    const requests=()=>mock.requests.map(({body})=>tail(body)).filter(text=>known.includes(text) || text===overflow);
+    const requests=()=>mock.requests.map(({body})=>tail(body)).filter(text=>known.includes(text) || text===overflow || text===localShortcut);
     async function send(text) { await input.fill(text); await input.press('Enter'); }
     async function verifyStatus(count){
       await expect(status).toBeVisible();
@@ -277,9 +282,26 @@ test('Dexi drains three queued messages in order without taking the overflow dra
     await expect(rows).toHaveText([first,...queued,edited]);
     await expect(win.locator('#ai-messages')).toContainText('A synthetic reply 5');
     expect(requests()).toEqual([first,...queued,edited]);
+    await expect(button).toHaveAttribute('aria-label','Send');
+
+    // A local panel action does not call the provider and must still release
+    // the next ordinary turn from the same chat's queue.
+    await send(continuationStart);
+    await expect.poll(()=>heldContinuation).toBe(true);
+    await send(localShortcut);
+    await send(continuationTail);
+    await verifyStatus(2);
+    releaseContinuation();
+    await expect(win.locator('#ai-chat-sheet')).toBeVisible();
+    await expect(rows).toHaveText(known);
+    await expect(win.locator('#ai-messages')).toContainText('A synthetic reply 7');
+    await expect(button).toHaveAttribute('aria-label','Send');
+    await expect(status).not.toContainText('queued ·');
+    expect(requests()).toEqual(known);
   } finally {
     releaseFirst();
     releaseDrain();
+    releaseContinuation();
     try { if(fixture) await fixture.app.close(); } finally {
       if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
       await mock.close();

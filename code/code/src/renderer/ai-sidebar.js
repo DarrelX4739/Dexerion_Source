@@ -24,7 +24,8 @@
   let chats = [];
   let activeChat = null;
   let attachments = [];
-  const queue = []; // messages typed while a run is in flight (max 3)
+  const queue = []; // text accepted for the current chat while a run is in flight (max 3)
+  let queueDrainTimer = null;
   let busy = false;
   let savingDraft = false; // one create/append transaction per submit
   let requestId = null;
@@ -104,6 +105,7 @@
     if (accountId === next) return;
     stopTabInspection();
     ++navEpoch; // pending opens/creates belong to the previous account
+    clearQueuedDrafts();
     accountId = next;
     activeChat = null;
     chats = [];
@@ -1223,6 +1225,7 @@
       inspectCard = null;
       inspecting = false;
       input.focus();
+      continueQueuedDrafts();
     }
   }
 
@@ -1764,6 +1767,7 @@
       busy = false;
       send.disabled = false;
       input.focus();
+      continueQueuedDrafts();
     }
   }
 
@@ -1901,6 +1905,7 @@
       busy = false;
       send.disabled = false;
       input.focus();
+      continueQueuedDrafts();
       return;
     }
     input.value = '';
@@ -2537,6 +2542,7 @@
     if (busy) return;
     stopTabInspection();
     const my = ++navEpoch;
+    clearQueuedDrafts();
     const chat = await window.dexerion.invoke('dex:ai-chat-open', id).catch(() => null);
     if (my !== navEpoch) return;
     if (!chat) {
@@ -2556,6 +2562,7 @@
     if (busy) return;
     stopTabInspection();
     const my = ++navEpoch;
+    clearQueuedDrafts();
     const chat = await window.dexerion.invoke('dex:ai-chat-create').catch(() => null);
     if (!chat || my !== navEpoch) return;
     activeChat = chat;
@@ -2742,6 +2749,7 @@
       busy = false;
       send.disabled = false;
       input.focus();
+      continueQueuedDrafts();
       return;
     }
     renderList();
@@ -3256,11 +3264,39 @@ function sanitizeInput(text) {
     const value = String(text || '').trim();
     if (!value || attachments.length) { hintNote('Finish the current answer first.'); return; }
     if (queue.length >= 3) { hintNote('The queue is full — three queued messages is the limit.'); return; }
-    queue.push(value);
+    queue.push({ value, chatId:activeChat?.id, epoch:navEpoch });
     input.value = '';
     input.style.height = 'auto';
     paintStatus(activity || 'Working…');
     hintNote('Queued — it sends when this answer finishes.');
+  }
+
+  function clearQueuedDrafts() {
+    if (queueDrainTimer !== null) {
+      clearTimeout(queueDrainTimer);
+      queueDrainTimer = null;
+    }
+    if (!queue.length) return;
+    queue.length = 0;
+    paintStatus(activity);
+  }
+
+  function continueQueuedDrafts() {
+    if (!queue.length || queueDrainTimer !== null || busy || savingDraft || inspecting) return;
+    // Arm once on completion. A newly busy composer defers to that operation's
+    // completion instead of polling, dropping the head, or re-running a turn.
+    queueDrainTimer = setTimeout(() => {
+      queueDrainTimer = null;
+      if (!queue.length || busy || savingDraft || inspecting) return;
+      const next = queue[0];
+      if (next.epoch !== navEpoch || next.chatId !== activeChat?.id) {
+        clearQueuedDrafts();
+        return;
+      }
+      queue.shift();
+      paintStatus(activity);
+      void submit(next.value);
+    }, 60);
   }
 
   async function submit(queuedText) {
@@ -3270,19 +3306,27 @@ function sanitizeInput(text) {
     const raw = fromQueue ? queuedText : input.value;
     const text = raw.trim();
     if (!text && !attachments.length) return;
-    if (busy) { if (!fromQueue) queueDraft(text); return; }
-    savingDraft = true;
-    let saved;
-    try {
-      // The queue accepts text only, so keep the live draft's files and reply context separate.
-      saved = await saveDraft(raw, text, fromQueue ? [] : attachments.slice(),
-        fromQueue ? null : activePreset, fromQueue ? null : targetedMessage, fromQueue);
-    } finally {
-      savingDraft = false;
+    if (busy || (!fromQueue && queue.length)) {
+      if (!fromQueue) { queueDraft(text); continueQueuedDrafts(); }
+      return;
     }
-    if (!saved) return;
-    if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand, saved.allowNative);
-    else { busy = false; paintSendState(); paintStatus(''); }
+    try {
+      savingDraft = true;
+      let saved;
+      try {
+        // The queue accepts text only, so keep the live draft's files and reply context separate.
+        saved = await saveDraft(raw, text, fromQueue ? [] : attachments.slice(),
+          fromQueue ? null : activePreset, fromQueue ? null : targetedMessage, fromQueue);
+      } finally {
+        savingDraft = false;
+      }
+      if (!saved) return;
+      if (saved.stillSelected()) await deliver(saved.pageUrl, saved.nativeCommand, saved.allowNative);
+      else { busy = false; paintSendState(); paintStatus(''); }
+    } finally {
+      // Local intents and append failures can finish without calling deliver.
+      continueQueuedDrafts();
+    }
   }
 
   // Matches the main process's read-only comparison route. Do not capture
@@ -3528,15 +3572,7 @@ function sanitizeInput(text) {
       paintSendState();
       paintStatus('');
       input.focus();
-      // A queued message sends itself as soon as this answer has landed.
-      if (queue.length) {
-        const destination = activeChat?.id, epoch = navEpoch;
-        setTimeout(() => {
-          if (busy || savingDraft || inspecting || navEpoch !== epoch || activeChat?.id !== destination) return;
-          const next = queue.shift();
-          if (next) void submit(next);
-        }, 60);
-      }
+      continueQueuedDrafts();
     }
   }
 

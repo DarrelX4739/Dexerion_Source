@@ -41,6 +41,8 @@ async function setup(t) {
       return structuredClone(chat);
     }
     if (key === 'dex:ai-chat-open') return structuredClone(chats.get(args));
+    if (key === 'dex:ai-inspect-tabs') return control.inspect?.(args);
+    if (key === 'dex:ai-recipe-list') return [];
     if (key === 'dex:ai-send') return control.send ? control.send(args) : { ok: true, text: 'Fixture reply.' };
     return null;
   } };
@@ -282,4 +284,93 @@ test('queued text does not clear matching unsent text or inherit its later attac
   await until(() => h.forKey('dex:ai-send').length === 3);
   assert.match(sent()[2].text,/\[PDF: unsent-notes\.pdf\]/);
   assert.equal(h.el('ai-pending').hidden,true);
+});
+
+async function waitForQueue(check) {
+  const deadline = Date.now()+2500;
+  while (!check() && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,5));
+  assert.ok(check(),'expected queue transition did not arrive');
+}
+
+test('each queued local panel action continues to the next action without a provider call', async t => {
+  const h=await setup(t), held=defer();
+  h.control.send=async()=>{await held.wait; return {ok:true,text:'Fixture reply.'};};
+  const input=h.el('ai-input'), status=h.el('ai-taskbar-status');
+  const history=h.el('ai-chat-sheet'), recipes=h.el('ai-recipe-sheet');
+  const send=text=>{input.value=text;h.enter();};
+  send('The first ordinary fixture message');
+  await until(()=>h.forKey('dex:ai-send').length===1);
+  send('Show my chat history');
+  send('Show my recipes');
+  input.value='Unsubmitted draft after the local actions';
+  assert.match(status.textContent,/queued · 2/);
+  held.resolve();
+  await waitForQueue(()=>!history.hidden);
+  await waitForQueue(()=>!recipes.hidden);
+  assert.equal(history.hidden,true);
+  assert.equal(status.hidden,true);
+  assert.equal(h.forKey('dex:ai-send').length,1);
+  assert.equal(h.chats.get('chat-1').messages.filter(m=>m.role==='user').length,1);
+  assert.equal(input.value,'Unsubmitted draft after the local actions');
+});
+
+test('a queued local inspection waits for completion and then continues to chat exactly once', async t => {
+  const h=await setup(t), held=defer(), inspect=defer();
+  h.control.send=async()=>{if(h.forKey('dex:ai-send').length===1) await held.wait;return {ok:true,text:'Fixture reply.'};};
+  h.control.inspect=()=>inspect.wait;
+  const input=h.el('ai-input'), status=h.el('ai-taskbar-status');
+  const send=text=>{input.value=text;h.enter();};
+  send('The first ordinary fixture message');
+  await until(()=>h.forKey('dex:ai-send').length===1);
+  send('Read all my open tabs');
+  send('The following ordinary fixture message');
+  input.value='Private live draft';
+  held.resolve();
+  await waitForQueue(()=>h.forKey('dex:ai-inspect-tabs').length===1);
+  assert.equal(h.forKey('dex:ai-send').length,1);
+  assert.equal(input.value,'Private live draft');
+  inspect.resolve({ok:false,error:'Fixture inspection complete'});
+  await waitForQueue(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
+  assert.equal(h.forKey('dex:ai-inspect-tabs').length,1);
+  assert.deepEqual(h.chats.get('chat-1').messages.filter(m=>m.role==='user').map(m=>m.text),
+    ['The first ordinary fixture message','The following ordinary fixture message']);
+  assert.equal(input.value,'Private live draft');
+});
+
+test('a queued append failure cannot replay that turn or strand the next queued message', async t => {
+  const h=await setup(t), held=defer();
+  h.control.send=async()=>{if(h.forKey('dex:ai-send').length===1) await held.wait;return {ok:true,text:'Fixture reply.'};};
+  h.control.append=({message})=>{if(message.text==='Unwritten queued fixture') throw new Error('Fixture write refused');};
+  const input=h.el('ai-input'), status=h.el('ai-taskbar-status');
+  const send=text=>{input.value=text;h.enter();};
+  send('First fixture before append failure');
+  await until(()=>h.forKey('dex:ai-send').length===1);
+  send('Unwritten queued fixture');
+  send('Following queued fixture');
+  input.value='Draft stays separate';
+  held.resolve();
+  await waitForQueue(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
+  assert.equal(h.forKey('dex:ai-chat-append').filter(x=>x.args.message.text==='Unwritten queued fixture').length,1);
+  assert.deepEqual(h.chats.get('chat-1').messages.filter(m=>m.role==='user').map(m=>m.text),
+    ['First fixture before append failure','Following queued fixture']);
+  assert.equal(input.value,'Draft stays separate');
+});
+
+test('a chat change cancels the previous chat queue before the delayed drain', async t => {
+  const h=await setup(t), held=defer();
+  h.control.send=async()=>{if(h.forKey('dex:ai-send').length===1) await held.wait;return {ok:true,text:'Fixture reply.'};};
+  const input=h.el('ai-input'), status=h.el('ai-taskbar-status'), button=h.el('ai-send');
+  const send=text=>{input.value=text;h.enter();};
+  send('First fixture in the original chat');
+  await until(()=>h.forKey('dex:ai-send').length===1);
+  send('Never move this queued fixture to another chat');
+  held.resolve();
+  await until(()=>button.getAttribute('aria-label')==='Send');
+  h.el('ai-new').click();
+  await until(()=>h.chats.has('chat-2') && status.hidden);
+  await tick();
+  send('Explicit fixture in the new chat');
+  await waitForQueue(()=>h.forKey('dex:ai-send').length===2 && status.hidden);
+  assert.deepEqual(h.chats.get('chat-2').messages.filter(m=>m.role==='user').map(m=>m.text),['Explicit fixture in the new chat']);
+  assert.equal(h.forKey('dex:ai-chat-append').some(x=>x.args.message.text.includes('Never move')),false);
 });
