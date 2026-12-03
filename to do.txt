@@ -240,3 +240,8 @@
 ### Tester turn 58 — next Beta work
 - [ ] P1: Discriminate too-short vs eligible Jump controls after Settings resize and close; retain original guard and all meaningful checks. Collect gate evidence and matched native light/dark captures. Fix product only if an eligible case fails.
 - [ ] P2: Add a separate, bounded UIA assisted reveal to the process-owned Windows nested Bookmark restart fixture, clearly separate from untouched passive evidence. Keep all existing release gates.
+
+### Tester turn 59 — next Beta work
+- [x] Exact Windows/Linux tiny versus eligible Settings resize and 24 captures verified; synthetic assisted/passive PowerShell checks passed, live assisted witness not run.
+- [ ] P1: Correlate recurring focused Windows Bookmark attach failure against distinct matched native evidence without weakening gates.
+- [ ] P2: Make compact Page text limit selection fully readable without changing stored values, behavior, or Dexerion design; capture both themes.
