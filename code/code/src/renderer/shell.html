@@ -243,13 +243,13 @@
         <label class="ai-switch"><input type="checkbox" id="ai-set-use-selection"><span class="ai-switch-track"></span><span>Prefer highlighted text when there is any</span></label>
         <label class="ai-switch"><input type="checkbox" id="ai-set-full-page"><span class="ai-switch-track"></span><span>Send all the page text as context</span></label>
         <p class="ai-hint-p">Off, only the main article is sent. On, everything the page renders is sent — more complete, more tokens, more noise.</p>
-        <label class="ai-label" for="ai-set-context-chars">Page text limit</label>
+        <label class="ai-label" for="ai-set-context-chars">Page text limit (characters)</label>
         <select class="ai-select" id="ai-set-context-chars">
-          <option value="4000">4,000 characters (~1k tokens)</option>
-          <option value="8000">8,000 characters (~2k tokens)</option>
-          <option value="12000">12,000 characters (~3k tokens)</option>
-          <option value="24000">24,000 characters (~6k tokens)</option>
-          <option value="60000">60,000 characters (~15k tokens)</option>
+          <option value="4000">4,000 (~1k tokens)</option>
+          <option value="8000">8,000 (~2k tokens)</option>
+          <option value="12000">12,000 (~3k tokens)</option>
+          <option value="24000">24,000 (~6k tokens)</option>
+          <option value="60000">60,000 (~15k tokens)</option>
         </select>
         <label class="ai-switch"><input type="checkbox" id="ai-set-site"><span class="ai-switch-track"></span><span>Use AI on <b id="ai-set-site-host">this site</b></span></label>
         <p class="ai-hint-p" id="ai-set-site-status" role="status">Off, Dexerion AI will not read or act on this site until you turn it back on.</p>
