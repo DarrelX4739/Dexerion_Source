@@ -304,6 +304,12 @@
 
 ### Tester turn 69 — exact Alpha qualification
 - [x] All seven required jobs passed; two independent Windows cohorts each recovered one Bookmark attachment retry. Matched passive native restore saw both Library windows, nested content visibility inconclusive, disk unchanged.
-- [ ] Wrok P1: One existing post-passive assisted sample, separately labeled, on the eligible exact QA turn. Stop rather than retry if unsupported.
-- [ ] Wrok P2: Check that Actions clearly spells out raw optional witness disposition even when the step is green; add only the bounded summary if missing. Keep required gates.
+- [x] Wrok P1: One existing post-passive assisted sample; same nested bookmark button visible after one scroll.
+- [x] Wrok P2: Bounded optional summary reports passive vs assisted disposition; independently replayed archive and held required gates.
 - [ ] Owner-side live provider, private installed checks and production signing/update remain deferred; no public release.
+
+### Tester turn 70 — park pending owner prerequisites
+- [x] Latest exact Alpha 7/7; full Windows 160/160 first, focused 10/12 first and all six eventually.
+- [x] Confirmed both owned Libraries reopened and one nested button was reachable after scroll. Passive proof inconclusive; attachment flake not fixed.
+- [ ] Deferred: approved exact private installer and final installed QA, including Darrel's live NIM check.
+- [ ] Deferred: production signing and authenticated legacy enrolment → signed higher-version update; owner sign-off. Do not publish.
