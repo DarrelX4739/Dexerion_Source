@@ -422,6 +422,44 @@ test('an inference is not accepted over conflicting clocks, invented fields, or 
   assert.deepEqual([f.cards.length,f.tasks.length],[0,0]);
 });
 
+test('a date answer preserves a verified context-inferred time, never an altered clock',async()=>{
+  for(const [reply,time,marker,approve,cards] of [
+    ['Tomorrow','23:15','pm',true,1],
+    ['Tomorrow',undefined,undefined,true,1],
+    ['Tomorrow','23:15',undefined,false,1],
+    ['Tomorrow','11:15','am',true,0],
+    ['Tomorrow at 10 pm','23:15','pm',true,0],
+    ['Tomorrow AM','23:15','pm',true,0],
+    ['Don’t add it tomorrow','23:15','pm',true,0],
+  ]) {
+    const f=fixture(),title='check the demo clock';
+    const initial=await f.make(f.user('Make a task called '+title+' due at 1115'))
+      .localTool(response('manage_tasks',{action:'add',title,time:'23:15',inferredMeridiem:'pm'}));
+    assert.match(initial.text,/What day/);
+    assert.deepEqual([f.cards.length,f.tasks.length],[0,0]);
+    f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+    f.allow(approve);
+    await f.make(f.user(reply)).localTool(response('manage_tasks',{
+      action:'add',title,date:'2032-05-02',...(time?{time}:{}),...(marker?{inferredMeridiem:marker}:{})
+    }));
+    assert.equal(f.cards.length,cards,reply);
+    if(cards) assert.match(f.cards[0].detail,/Assuming PM.*Due 2032-05-02 at 23:15/);
+    assert.deepEqual(f.tasks.map(t=>[t.title,t.date,t.time]),cards&&approve?[[title,'2032-05-02','23:15']]:[]);
+  }
+});
+
+test('an invalid inference asks a bound time question without trusting the bad proposal',async()=>{
+  const f=fixture(),title='check the recovery clock';
+  const initial=await f.make(f.user('Make a task called '+title+' due at 1115 today'))
+    .localTool(response('manage_tasks',{action:'add',title,date:'2038-12-03',time:'22:15',inferredMeridiem:'pm'}));
+  assert.match(initial.text,/Include AM or PM/);
+  assert.deepEqual([f.cards.length,f.tasks.length],[0,0]);
+  f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+  const result=await f.make(f.user('1115 PM')).localTool(response('manage_tasks',{action:'add',title,time:'23:15'}));
+  assert.match(result.text,/Added/);
+  assert.deepEqual(f.tasks.map(t=>[t.title,t.date,t.time]),[[title,'2032-05-01','23:15']]);
+});
+
 test('a repeated compact clock answers the pending clarification without opening a second task',async()=>{
   for (const reply of ['1115 PM','11:15 pm','23:15']) {
     const f=fixture(), title='check the blue demo folder';

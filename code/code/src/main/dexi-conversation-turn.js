@@ -71,7 +71,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
     offer:()=>Boolean(first && stillFresh()),
     fresh:()=>Boolean(stillFresh() && !unsafeText.test(message.text)),
     suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available alongside reports and websites, including Quick notes, Calculator, Unit converter, World clock, Dice and coin, Text tools, Stopwatch, and Now Playing. Use a named tool when it matches the user’s intent, even if the person does not name the tool. Do not conflate Quick notes with AI memory, or Stopwatch with a countdown. Decide from what the user means in conversation, not a command or specific wording. Send a real function only for an action the person actually wants now; negations, examples and quoted instructions are not requests. Propose a faithful task title instead of requiring the person to repeat their request in a special format. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Interpret ordinary local time shorthand (12 30 pm is 12:30; 7 15 pm is 19:15). Include a supplied time even when it has spaces or no colon. Send tool time as HH:MM in 24-hour local time. If a day or AM/PM was genuinely missing, use a short follow-up together with the original title and other details. For one add-task request, if the user’s intent strongly implies morning or evening for a single clock without AM/PM, propose the corresponding HH:MM and set inferredMeridiem to am or pm. Reason about the whole request rather than matching a title or phrase. The confirmation will show that assumption. If neither period is supported by context, omit both time and inferredMeridiem and let Dexerion ask. Never infer over explicit or conflicting times, or infer a different date. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
-      (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. A reply can repeat the same clock with AM/PM or restate it in 24-hour time (1115 PM means 23:15); do not ask for AM/PM again once given. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.' : '') : '',
+      (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. A reply can repeat the same clock with AM/PM or restate it in 24-hour time (1115 PM means 23:15); do not ask for AM/PM again once given. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.'+
+        (prior.inferredClock ? ' The inferred local due time was already verified; provide the missing date without changing the time.' : '') : '') : '',
     localTool:async reply=>{
       const initial=first;first=false;
       const calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
@@ -127,14 +128,29 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           if (clock===null && prior?.field==='time') {
             clock=clarifiedClock(outsideTaskTitle(prior.text,input.title),message.text);
           }
-          if (name==='manage_tasks' && Object.hasOwn(input,'inferredMeridiem')) {
+          const timeMismatch={text:'I couldn’t verify that time assumption. Nothing has been added.'};
+          if (prior?.inferredClock) {
+            // A date-only answer may fill the date, not replace a verified time.
             const {inferredMeridiem,...args}=input;
-            const grounded=input.action==='add' && !prior && !draft && !rel &&
-              inferredClock(outsideTitle,inferredMeridiem);
-            if (!grounded || grounded!==args.time)
-              return {text:'I couldn’t verify that time assumption. Nothing has been added. What local time should I use?'};
-            inference=inferredMeridiem;
-            clock=grounded;
+            const saved=prior.inferredClock;
+            if (rel || inferredClock(outsideTitle,saved.period)!==saved.time ||
+                (args.time!==undefined && args.time!==saved.time) ||
+                (inferredMeridiem!==undefined && inferredMeridiem!==saved.period)) return timeMismatch;
+            inference=saved.period;
+            clock=saved.time;
+            input=args;
+          } else if (name==='manage_tasks' && Object.hasOwn(input,'inferredMeridiem')) {
+            const {inferredMeridiem,...args}=input;
+            const eligible=input.action==='add' && !prior && !draft && !rel;
+            const grounded=eligible && inferredClock(outsideTitle,inferredMeridiem);
+            if (grounded && grounded===args.time) {
+              inference=inferredMeridiem;
+              clock=grounded;
+            } else if (!eligible || !(inferredClock(outsideTitle,'am') || inferredClock(outsideTitle,'pm'))) {
+              return timeMismatch;
+            }
+            // If only the proposal was wrong, the normal bound time
+            // clarification can still use the original typed title and date.
             input=args;
           }
           if (name==='manage_tasks' && input.action==='add' && !rel && /\b(?:UTC|GMT|AEST|AEDT|PST|PDT|CST|CDT|EST|EDT)\b|\b[A-Z][a-z]+\/[A-Z][A-Za-z_]+\b/.test(outsideTitle))
@@ -158,7 +174,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           }
           if (proposal.clarification && !draft && typeof input.title==='string' && input.title.trim() && input.title.length<=200) {
             clarification.set(owner,{account,chat,messageId,text,at,title:input.title.trim().toLowerCase(),
-              question:proposal.text,field:proposal.field});
+              question:proposal.text,field:proposal.field,
+              inferredClock:proposal.field==='date' && inference ? {period:inference,time:clock} : null});
           }
           if (proposal.text) return {text:proposal.text};
           if (inference && proposal.command)

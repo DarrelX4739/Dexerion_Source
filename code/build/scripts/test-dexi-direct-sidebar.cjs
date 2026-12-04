@@ -186,3 +186,37 @@ test('named unstar matches a unique saved bookmark and invalidates replaced rows
   assert.equal(store.named(bookmarks,'Google Drive').url,second.url);
   assert.equal(store.named(bookmarks,'oogle drive').status,'missing');
 });
+
+test('Retry retains the connected local receipt before any transcript write or provider call', async()=>{
+  const {readFileSync}=require('node:fs');
+  const {runInNewContext}=require('node:vm');
+  const {resolve}=require('node:path');
+  const source=readFileSync(resolve(__dirname,'../../code/src/renderer/ai-sidebar.js'),'utf8');
+  const from=source.indexOf('  async function retryLast()');
+  const to=source.indexOf('  // One-click starters',from);
+  assert.ok(from>=0 && to>from);
+  const user={role:'user',text:'Please start my focus session'};
+  const local={role:'model',model:'dexi-local',text:'Focus session started.'};
+  const remote={role:'model',model:'test-provider',text:'Here is an answer.'};
+  for(const [rows,canRetry] of [[[user,local],false],[[user,local,{role:'user',text:'Question'},remote],true]]){
+    const calls=[],hint=[],activeChat={id:'chat',messages:rows};
+    await runInNewContext(source.slice(from,to)+'\nretryLast()',{
+      busy:false,localAskPending:()=>false,pendingChatNavigation:false,activeChat,send:{},
+      hintNote:x=>hint.push(x),renderList:()=>{},renderMessages:()=>{},
+      deliver:async()=>{calls.push('provider');},window:{dexerion:{invoke:async(key,...args)=>{
+        calls.push(key);
+        if(key==='dex:ai-chat-open') return activeChat;
+        if(key==='dex:ai-chat-append' && args[0].message.model==='dexi-local')
+          assert.equal(args[0].message.text,local.text);
+      }}}
+    });
+    if(canRetry){
+      assert.equal(calls[0],'dex:ai-chat-clear');
+      assert.equal(calls.at(-1),'provider');
+      assert.equal(calls.filter(x=>x==='dex:ai-chat-append').length,3);
+    } else {
+      assert.deepEqual(calls,[]);
+      assert.match(hint[0],/Send a new message/);
+    }
+  }
+});

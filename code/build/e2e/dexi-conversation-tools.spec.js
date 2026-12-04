@@ -150,7 +150,7 @@ test('Dexi accepts a repeated compact PM clock and offers a model-inferred time 
   const title='check the blue demo folder';
   const question='help me set a task called '+title+' make it due at 1115 today';
   const inferredTitle='wind down for bed';
-  const inferredRequest='Add a task called '+inferredTitle+' due at 1115 today';
+  const inferredRequest='Add a task called '+inferredTitle+' due at 1115';
   let taskDate;
   const mock=await startAiMock({replyFor(body){
     const names=body.tools?.map(t=>t.function?.name) ?? [];
@@ -167,6 +167,8 @@ test('Dexi accepts a repeated compact PM clock and offers a model-inferred time 
       if(!schema?.properties?.inferredMeridiem?.enum?.includes('pm')) return 'Inference schema absent.';
       return {toolCalls:[{name:'manage_tasks',args:{action:'add',title:inferredTitle,time:'23:15',inferredMeridiem:'pm'}}]};
     }
+    if(input==='Tomorrow' && body.messages.some(m=>m.role==='user' && m.content===inferredRequest))
+      return {toolCalls:[{name:'manage_tasks',args:{action:'add',title:inferredTitle,time:'23:15',inferredMeridiem:'pm'}}]};
     return 'No native action selected.';
   }});
   let fx;
@@ -201,7 +203,17 @@ test('Dexi accepts a repeated compact PM clock and offers a model-inferred time 
         d.getHours(),d.getMinutes()];
     },rows[0].dueMs);
     expect(due).toEqual([taskDate,23,15]);
+    const requestCount=mock.requests.length;
+    await thread.getByRole('button',{name:'Retry',exact:true}).click();
+    await expect(win.locator('#ai-hint')).toContainText('Local browser actions are not retried');
+    await expect(thread).toContainText('Added '+title+' to your tasks');
+    expect(mock.requests).toHaveLength(requestCount);
+    expect((await matching()).map(row=>row.id)).toEqual(rows.map(row=>row.id));
+
     await say(inferredRequest);
+    await expect(thread).toContainText('What day should this task be due?');
+    await expect(card).toBeHidden();
+    await say('Tomorrow');
     await expect(card).toContainText('Assuming PM from the context');
     await expect(card).toContainText('23:15');
     expect((await rpc('dex:tasks-list')).filter(t=>t.title===inferredTitle)).toHaveLength(0);
