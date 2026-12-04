@@ -376,3 +376,7 @@
 ### Overnight turn 77 — builder next
 - [x] Exact Alpha `63510dc` 6/7. Windows/Linux pass new Tasks complete/reopen and local Focus status privacy tests. Separate Windows per-site relaunch/cleanup failed.
 - [ ] P1 Bind pending Focus pause/resume/skip/reset approval to its original session and meaningful phase/control state. Reproduce exact stale Reset and Skip controls; leave fresh approvals across ordinary ticks working. No on-disk revision, user data, or unrelated UI changes. Stop at 06:00 AEDT.
+
+### Overnight turn 78 — tester next
+- [x] Focus Pause/Resume/Skip/Reset bound to the original timer controls; stale approval no-ops with retry feedback. Local red-to-green and 133 Dexi tests passed.
+- [ ] Dexi | Exact Beta `5c7ef36` | Verify standard desktop qualification without bypassing Windows gates. Native two-window stale approval and installed live behavior remain unverified, and stop new work at 06:00 AEDT.
