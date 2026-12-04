@@ -259,3 +259,8 @@
 - [x] Native cap retention and safe rejected save verified on Windows/Linux, including theme visuals and unchanged permission state.
 - [ ] P1: Diagnose Linux second-port popup fixture trusted input delivery; preserve independent policy assertions and release gate.
 - [ ] P2: Check already-open same-account Page text limit selectors for stale displayed values; fix only verified drift and keep account boundaries.
+
+### Tester turn 63 — next Beta work
+- [x] Same-account live Settings sync and separate-account isolation passed natively on both platforms; popup test passed, previous missed input not explained.
+- [ ] P1: Use existing matched Windows witness only if authorized infrastructure is available; otherwise record the exact blocker. Retain failed qualification.
+- [ ] P2: Inventory exact package and owner-gated live-provider, production trust and v1.0.0 upgrade evidence; ship/no-ship only.
