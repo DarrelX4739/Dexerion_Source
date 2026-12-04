@@ -363,3 +363,8 @@
 ### Overnight turn 76 — tester next
 - [x] Focus lifecycle and Notes dirty-draft conflict covered; 55 focused local checks passed.
 - [ ] Dexi: exact Beta `d38b978` Windows/Linux qualification of new Focus lifecycle and existing checks. Keep Bookmark evidence separate.
+
+### Overnight turn 76 — builder next
+- [x] Exact Alpha `94fc796` 6/7. Linux approved Focus lifecycle passed, and both passed Notes conflict integration. Windows native Focus remains pending due observer preflight; unrelated PDF matrix exception recorded.
+- [ ] P1 Standard sidebar provider-selected Tasks complete/reopen. Check one-time approval, correct record, due/priority preserved and no unintended mutation.
+- [ ] P2 Standard sidebar Focus status approval, local receipt and no disclosure to a follow-up provider request. Keep timer and saved defaults unchanged.
