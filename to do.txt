@@ -274,3 +274,8 @@
 - [x] Public Actions retention and read access verified; installed smoke plan independently reviewed, not executed.
 - [ ] P1: Confirm an authorized private build/test route and access boundary, or leave the single owner choice without dispatching.
 - [ ] P2: Specify local versus live witness, Sydney expected timestamp and configuration versus enforcement in the smoke sheet; run only when authorized.
+
+### Tester turn 66 — queued checks after authorization
+- [x] Installed test sheet reviewed; local Sydney conversion and exact existing guard-test scope verified.
+- [ ] P1: When authorized, separate installed temporary site-rule attribution from phase enforcement; keep unsupported cases unverified.
+- [ ] P2: Bind all installed receipts to one exact package and disposable profile; invalidate candidate-specific evidence on hash change.
