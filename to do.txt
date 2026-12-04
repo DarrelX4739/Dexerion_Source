@@ -313,3 +313,9 @@
 - [x] Confirmed both owned Libraries reopened and one nested button was reachable after scroll. Passive proof inconclusive; attachment flake not fixed.
 - [ ] Deferred: approved exact private installer and final installed QA, including Darrel's live NIM check.
 - [ ] Deferred: production signing and authenticated legacy enrolment → signed higher-version update; owner sign-off. Do not publish.
+
+### Overnight turn 71 — builder next
+- [x] Exact Alpha 7/7; original compact-clock follow-up and disclosed inference passed Windows/Linux with mock providers.
+- [ ] Keep verified inferred clock through date clarification, preserve consent and stale/incorrect-clock safeguards.
+- [ ] Preserve terminal local action receipt and underlying state when Retry is invoked; no new provider call or replay on local turns.
+- [ ] After those, bridge the existing Focus provider-to-enforcement coverage gap if practical; live provider and installed verification remain deferred.
