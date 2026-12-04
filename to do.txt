@@ -330,3 +330,9 @@
 - [ ] P1 Diagnose/fix confirmed catalogue vs renderer readiness under held/reordered mock status without weakening native assertions.
 - [ ] P2 Fix verified wording dependency in existing Saved Sessions tool without loosening exact-name or consent guards.
 - [ ] Optional separate connected Extensions verification; existing Focus provider test already verified site blocking and reset.
+
+### Overnight turn 73 — tester next
+- [x] Red→green held-response sidebar readiness test; genuine setup paths intact.
+- [x] Saved Sessions paraphrases use a real model-selected tool; keep exact typed name and no unauthorized writes.
+- [x] Added connected Extensions list/open evidence fixture without production changes.
+- [ ] Dexi: run exact `195bec0` Windows/Linux QA, check sidebar stage logs in rounds 12–15, verify session and Extensions receipts and any distinct remaining blocker.
