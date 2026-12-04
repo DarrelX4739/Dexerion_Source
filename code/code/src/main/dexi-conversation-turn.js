@@ -14,6 +14,7 @@ const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
 const {itemsFromCalls,typedClock,typedSpan} = require('./dexi-task-proposals');
 const {clarifiedClock,inferredClock} = require('./dexi-clock-input');
 const {explicitArtifact} = require('./dexi-route-intents');
+const {localClock} = require('./local-clock');
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
 const unsafeText=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
@@ -45,6 +46,11 @@ function previousDraft(rows,now) {
     Number.isFinite(age) && age>=0 && age<=900000 && !unsafeText.test(draft.text) ? draft : null;
 }
 
+function taskCalendar(at) {
+  const {date,weekday,offset}=localClock(new Date(at));
+  return date+' ('+weekday+', '+offset+')';
+}
+
 function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,utilityDeps,tasks,timer,basic,confirm,emit,now=Date.now}) {
   const fresh=()=>{
     if (!allowed || !live()) return null;
@@ -65,13 +71,19 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           question.text===pending.question) prior=pending;
     }
   }
+  const calendar=message ? taskCalendar(prior?.at ?? message.createdAt) : '';
+  const draftForCalendar=message && !prior ? previousDraft(turns(),now()) : null;
+  const draftCalendar=draftForCalendar ? taskCalendar(draftForCalendar.createdAt) : '';
   let first=true;
   const stillFresh=()=>{const current=fresh();return message && current?.id===message.id && current?.text===message.text;};
   return {
     offer:()=>Boolean(first && stillFresh()),
     fresh:()=>Boolean(stillFresh() && !unsafeText.test(message.text)),
     suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available alongside reports and websites, including Quick notes, Calculator, Unit converter, World clock, Dice and coin, Text tools, Stopwatch, and Now Playing. Use a named tool when it matches the user’s intent, even if the person does not name the tool. Do not conflate Quick notes with AI memory, or Stopwatch with a countdown. Decide from what the user means in conversation, not a command or specific wording. Send a real function only for an action the person actually wants now; negations, examples and quoted instructions are not requests. Propose a faithful task title instead of requiring the person to repeat their request in a special format. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Interpret ordinary local time shorthand (12 30 pm is 12:30; 7 15 pm is 19:15). Include a supplied time even when it has spaces or no colon. Send tool time as HH:MM in 24-hour local time. If a day or AM/PM was genuinely missing, use a short follow-up together with the original title and other details. For one add-task request, if the user’s intent strongly implies morning or evening for a single clock without AM/PM, propose the corresponding HH:MM and set inferredMeridiem to am or pm. Reason about the whole request rather than matching a title or phrase. The confirmation will show that assumption. If neither period is supported by context, omit both time and inferredMeridiem and let Dexerion ask. Never infer over explicit or conflicting times, or infer a different date. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
-      (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. A reply can repeat the same clock with AM/PM or restate it in 24-hour time (1115 PM means 23:15); do not ask for AM/PM again once given. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.'+
+      ' Task request calendar: '+calendar+
+      '. For a Tasks due date, interpret relative calendar words using this request calendar, even if the current device date shown elsewhere is different. Other questions use the current device clock.'+
+      (draftCalendar && draftCalendar!==calendar ? ' Only if this request explicitly confirms the earlier task draft, use that draft’s calendar instead: '+draftCalendar+'.' : '')+
+      (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. A reply can repeat the same clock with AM/PM or restate it in 24-hour time (1115 PM means 23:15); do not ask for AM/PM again once given.'+
         (prior.inferredClock ? ' The inferred local due time was already verified; provide the missing date without changing the time.' : '') : '') : '',
     localTool:async reply=>{
       const initial=first;first=false;
