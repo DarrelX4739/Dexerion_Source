@@ -1223,6 +1223,66 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
   const sameNonCapPreferences = (before, after) =>
     expect({usePage:after.usePage,fullPage:after.fullPage,useSelection:after.useSelection})
       .toEqual({usePage:before.usePage,fullPage:before.fullPage,useSelection:before.useSelection});
+  async function checkVisibleCapPeer(isolated, isolatedPrefs, ownerPrefs) {
+    const account = (await invoke('dex:get-state')).account.id;
+    const nextWindow = run.app.waitForEvent('window');
+    await invoke('dex:account-switch',[account]);
+    const peer = await nextWindow;
+    try {
+      await peer.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/shell.html'));
+      await navigate(control,peer);
+      await openSiteSettings(peer);
+      expect((await invoke('dex:get-state',[],peer)).account.id).toBe(account);
+      expect(await invoke('dex:ai-page-get',[],peer)).toEqual(ownerPrefs);
+      const limit = textLimit(peer);
+      await expect(limit).toHaveValue('60000');
+      await expect(textLimit(isolated)).toHaveValue('12000');
+      const eventWitness = async page => page.evaluate(() => {
+        const events=[];
+        window.dexerion.on('dex:ai-page-limit-updated', (...args)=>{
+          if (events.length<4) events.push(args.length===0);
+        });
+        window.__ownedCapPeerEvents=()=>[...events];
+      });
+      await Promise.all([eventWitness(peer),eventWitness(isolated)]);
+      for (const [theme,value] of [['light',24000],['dark',60000]]) {
+        await invoke('dex:settings-save',[{theme}]);
+        await expect(peer.locator(':root')).toHaveAttribute('data-theme',theme);
+        await peer.bringToFront();
+        await limit.focus();
+        await expect(limit).toBeFocused();
+        await run.win.bringToFront();
+        await selectCap(value);
+
+        // Observe the already-open peer before independently reading its
+        // backing getter. No re-open/focus action can mask stale painting.
+        await expect(peer.locator('#ai-settings-sheet')).toBeVisible();
+        await expect(limit).toHaveValue(String(value));
+        // The OS foreground belongs to the writing window, not the peer.
+        await expect.poll(() => limit.evaluate(node=>node.ownerDocument.activeElement===node)).toBe(true);
+        expect(await invoke('dex:ai-page-get',[],peer)).toEqual({...ownerPrefs,contextChars:value});
+        await expect(peer.locator('#ai-set-use-page')).not.toBeChecked();
+        await expect(peer.locator('#ai-set-full-page')).not.toBeChecked();
+        await expect(textLimit(isolated)).toHaveValue('12000');
+        expect(await invoke('dex:ai-page-get',[],isolated)).toEqual(isolatedPrefs);
+        await testInfo.attach('appearance-page-limit-live-peer-'+theme,{
+          body:await peer.locator('#ai-settings-sheet .ai-group').first().screenshot({scale:'css',animations:'disabled'}),
+          contentType:'image/png',
+        });
+      }
+      expect(await peer.evaluate(()=>window.__ownedCapPeerEvents())).toEqual([true,true]);
+      expect(await isolated.evaluate(()=>window.__ownedCapPeerEvents())).toEqual([]);
+      await peer.bringToFront();
+      await peer.keyboard.press('Escape');
+      await expect(peer.locator('#ai-settings-sheet')).toBeHidden();
+      await openSiteSettings(peer);
+      await expect(limit).toHaveValue('60000');
+      expect(await invoke('dex:ai-page-get',[],peer)).toEqual(ownerPrefs);
+    } finally {
+      await peer.close();
+      await isolated.bringToFront();
+    }
+  }
   async function checkCapIsolationAndFailure() {
     const other = await invoke('dex:account-create', [{name:'Isolated text limit fixture'}]);
     expect(other.id).toMatch(/^[A-Za-z0-9_-]+$/);
@@ -1239,6 +1299,9 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       expect(prefs).toMatchObject({contextChars:12000,usePage:false,fullPage:false});
       await expect(textLimit(peer)).toHaveValue('12000');
       expect(fs.existsSync(file)).toBe(false); // just reading defaults must not write
+      const ownerPrefs = await invoke('dex:ai-page-get');
+      expect(ownerPrefs).toMatchObject({contextChars:60000,usePage:false,fullPage:false});
+      await checkVisibleCapPeer(peer,prefs,ownerPrefs);
       await selectCap(8000,peer);
       expect(JSON.parse(fs.readFileSync(file,'utf8'))).toBe(8000);
       expect((await invoke('dex:ai-page-get')).contextChars).toBe(60000);

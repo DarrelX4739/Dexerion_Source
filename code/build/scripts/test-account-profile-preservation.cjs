@@ -713,11 +713,11 @@ function pagePrefsIpc(profile, {DEFAULT_AI_CONTEXT_CHARS, isAiContextChars}) {
     return accounts.get(accountId);
   };
   const factory = new Function('ipcMain','Aof','profile','DEFAULT_AI_CONTEXT_CHARS','isAiContextChars',
-    'nativeShellUrl','getAccountMeta','saveAcc','setAiCap','broadcastCaps', prefs+shell+handlers);
+    'nativeShellUrl','getAccountMeta','saveAcc','setAiCap','broadcastCaps','windows', prefs+shell+handlers);
   factory({handle:(key,fn)=>ipc.set(key,fn)}, e=>({st:e.st,A:load(e.st.accountId)}),
     profile, DEFAULT_AI_CONTEXT_CHARS, isAiContextChars, url,
     id=>registered.has(id) ? {id} : null, id=>writes.push(id),
-    (_,cap,on)=>vision.push([cap,on]), id=>broadcasts.push(id));
+    (_,cap,on)=>vision.push([cap,on]), id=>broadcasts.push(id), new Map());
   const caller = (accountId='default', attributes={}) => {
     const frame = {url}, wc = {mainFrame:frame};
     return {st:{accountId,win:{webContents:wc},...attributes},sender:wc,senderFrame:frame};
