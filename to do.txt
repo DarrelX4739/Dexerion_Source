@@ -341,3 +341,7 @@
 - [x] 202 independent local checks; Linux confirmed Saved Sessions, Tasks and Pomodoro. Exact Alpha 5/7, not an all-green candidate.
 - [ ] P1 Stabilize post-restore Extensions fixture baseline without weakening mutation/privacy assertions.
 - [ ] P1 Re-run unchanged Windows fixture and native qualification on next real candidate; investigate reproducible PowerShell timeout only if needed.
+
+### Overnight turn 74 — tester next
+- [x] Canonical disabled fixture seed is byte-stable through real normalization/writer; complete before/after comparisons retained. 18 local checks.
+- [ ] Qualify exact Beta `fa68248` on both systems. Preserve Windows PowerShell gate and report exact recurrence, if any.
