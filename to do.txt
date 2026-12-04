@@ -368,3 +368,7 @@
 - [x] Exact Alpha `94fc796` 6/7. Linux approved Focus lifecycle passed, and both passed Notes conflict integration. Windows native Focus remains pending due observer preflight; unrelated PDF matrix exception recorded.
 - [ ] P1 Standard sidebar provider-selected Tasks complete/reopen. Check one-time approval, correct record, due/priority preserved and no unintended mutation.
 - [ ] P2 Standard sidebar Focus status approval, local receipt and no disclosure to a follow-up provider request. Keep timer and saved defaults unchanged.
+
+### Overnight turn 77 — tester next
+- [x] Added local-scope task completion/reopen and Focus status privacy checks in existing native mock fixtures; 62 local checks passed.
+- [ ] Dexi: exact Beta `8bdb75b` qualification; report actual native evidence, separate unrelated Windows limitations.
