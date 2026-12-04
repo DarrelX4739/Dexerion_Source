@@ -2955,8 +2955,8 @@
     const keep = activeChat.messages.slice();
     while (keep.length && keep[keep.length - 1].role === 'model') keep.pop();
     if (!keep.some(m => m.role === 'user')) return;
-    if (keep.at(-1)?.model === 'dexi-local') {
-      hintNote('Local browser actions are not retried. Type a new command if you want to run it again.');
+    if (keep.at(-1)?.model === 'dexi-local' || activeChat.messages.slice(keep.length).some(m => m.model === 'dexi-local')) {
+      hintNote('Local browser actions are not retried. Send a new message if you want to run it again.');
       return;
     }
     busy = true;
