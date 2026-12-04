@@ -324,3 +324,9 @@
 - [x] Verified-inferred time survives a date-only follow-up; invalid inference uses bound compact time recovery; preserve date, denial and changed-clock guards.
 - [x] Last local receipt survives Retry; no new provider call or duplicate action; ordinary Retry still reachable. 72 focused local checks passed.
 - [ ] Dexi: exact Windows/Linux qualification of `3206d4a`, including mock first-turn and follow-up outcomes. Focus session enforcement and connected Extensions still need explicit coverage.
+
+### Overnight turn 72 — builder next
+- [x] Date continuity and Retry protection passed targeted mock-native Windows/Linux tests; 128 independent local passes. Exact Alpha 6/7 because unrelated-in-code Windows sidebar readiness assertions failed.
+- [ ] P1 Diagnose/fix confirmed catalogue vs renderer readiness under held/reordered mock status without weakening native assertions.
+- [ ] P2 Fix verified wording dependency in existing Saved Sessions tool without loosening exact-name or consent guards.
+- [ ] Optional separate connected Extensions verification; existing Focus provider test already verified site blocking and reset.
