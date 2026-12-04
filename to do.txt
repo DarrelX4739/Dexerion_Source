@@ -285,3 +285,8 @@
 - [x] Verified public download is the legacy Windows-only installer, not exact Alpha/Beta or Linux.
 - [ ] On release approval, verify each real reviewed platform download by exact hash and record signed enrollment/update proof; keep live NIM as Darrel-owned deferred.
 - [ ] Later scoped polish: hide noneditable Adaptive GPU row; retain runtime behavior.
+
+### Active cloud release-prep continuation
+- [ ] Wrok: hide noneditable Adaptive GPU row as requested, preserve automatic behavior and test adjacent Settings/navigation.
+- [ ] Wrok: distinguish current legacy Latest from exact candidate downloads in beta docs, without publishing.
+- [ ] Dexi: independently qualify the next changed Beta on exact Alpha, preserve deferred owner-only gates and report disposition.
