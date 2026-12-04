@@ -572,6 +572,95 @@ test('a frozen mock tomorrow date stops matching when a follow-up is sent after 
   assert.equal(f.tasks.length,1);
 });
 
+test('the first ordinary provider request uses the persisted local Tasks date even when dispatch crosses midnight',async t=>{
+  const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
+  const {createRequire}=require('node:module');
+  const file=require.resolve('../../code/src/main/ai');
+  const appRequire=createRequire(file);
+  const realProviders=appRequire('./ai-providers');
+  const before=new Date(2032,4,1,23,59,59).getTime(), after=before+2000;
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-clock-provider-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,'ai-config.json'),JSON.stringify({
+    routing:{mode:'off'},providers:{nim:{key:'local-test',model:realProviders.PROVIDERS.nim.defaultModel}},
+  }));
+  const storage=require('./synthetic-keyring.cjs').syntheticKeyring();
+  const module={exports:{}};
+  let outbound, forcedDate=null;
+  class ProviderDate extends Date {
+    constructor(...args){super(...(args.length?args:[after]));}
+  }
+  const localRequire=name=>name==='electron'?{safeStorage:storage}:name==='./ai-providers'?{
+    ...realProviders,chat:async(_id,opts)=>{
+      outbound=opts;
+      const day=/Task request calendar: (\d{4}-\d{2}-\d{2})/.exec(opts.system)?.[1]
+        || /Current date: (\d{4}-\d{2}-\d{2})/.exec(opts.system)?.[1];
+      const date=new Date(day+'T12:00:00Z');
+      date.setUTCDate(date.getUTCDate()+1);
+      return response('manage_tasks',{action:'add',title:'pack reeds',date:forcedDate??date.toISOString().slice(0,10),time:'09:00'});
+    },
+  }:appRequire(name);
+  new Function('require','module','__dirname','Date',fs.readFileSync(file,'utf8'))(localRequire,module,path.dirname(file),ProviderDate);
+  const ai=module.exports.createAi({profile:{dir}});
+  const text='Make a task called pack reeds due tomorrow at 9am';
+  for(const [createdAt,queryDate,expected,forced,allow] of [
+    [before,'2032-05-01','2032-05-02',null,true],
+    [before,'2032-05-01',null,'2032-05-03',true],
+    [after,'2032-05-02','2032-05-03',null,true],
+    [after,'2032-05-02','2032-05-03',null,false],
+  ]){
+    const f=fixture(); f.allow(allow); forcedDate=forced;
+    const u=f.user(text,{createdAt});
+    const nativeTurn=f.make(u,{now:()=>after});
+    const loop=createSkillLoop({
+      localTool:nativeTurn.localTool,
+      turn:(messages,paint)=>ai.stream('calendar-check',messages,paint??(()=>{}),{
+        systemSuffix:nativeTurn.offer()?nativeTurn.suffix:'',
+        tools:appRequire('./ai-skills').toolDefinitions(),
+      }),
+      dispatch:()=>assert.fail('native Task tool must stay local'),
+    });
+    const result=await loop.run([u]);
+    assert.match(outbound.system,/Current date: 2032-05-02/);
+    assert.ok(outbound.system.includes('Task request calendar: '+queryDate));
+    assert.equal(outbound.system.includes(String(createdAt)),false);
+    assert.deepEqual(outbound.messages,[{role:'user',content:text}]);
+    assert.equal(f.cards.length,expected?1:0);
+    assert.equal(f.tasks.length,expected&&allow?1:0);
+    if(expected) assert.ok(f.cards[0].detail.includes('Due '+expected+' at 09:00'));
+    if(expected&&allow) assert.equal(f.tasks[0].date,expected);
+    if(!expected) assert.match(result.text,/couldn.t verify the requested due date/i);
+  }
+});
+
+test('a bound clarification and explicit earlier draft have their own local calendar',async()=>{
+  const before=new Date(2032,4,1,23,59,59).getTime(), after=before+2000;
+  const read=(f,text,createdAt)=>f.make(f.user(text,{createdAt}),{now:()=>after});
+  const raw='Make a task called pack reeds due tomorrow at 1115';
+  const f=fixture();
+  const question=await read(f,raw,before).localTool(response('manage_tasks',{action:'add',title:'pack reeds'}));
+  assert.match(question.text,/Include AM or PM/);
+  f.rows.push({role:'model',model:'dexi-local',text:question.text});
+  const bound=read(f,'1115 PM',after);
+  assert.match(bound.suffix,/Task request calendar: 2032-05-01/);
+  assert.match((await bound.localTool(response('manage_tasks',{action:'add',title:'pack reeds',time:'23:15',date:'2032-05-02'}))).text,/Added/);
+  assert.equal(f.tasks.length,1);
+  assert.deepEqual([f.tasks[0].date,f.tasks[0].time],['2032-05-02','23:15']);
+  const g=fixture();
+  g.user('I need to pack reeds tomorrow at 9am',{createdAt:before});
+  g.rows.push({role:'model',model:'fixture',text:'Should I put that on your task list?'});
+  const yes=read(g,'Yes, add that to my task list',after);
+  assert.match(yes.suffix,/Task request calendar: 2032-05-02/);
+  assert.match(yes.suffix,/explicitly confirms the earlier task draft.*2032-05-01/);
+  assert.match((await yes.localTool(response('manage_tasks',{action:'add',title:'pack reeds',date:'2032-05-02',time:'09:00',usePreviousDraft:true}))).text,/Added/);
+  assert.equal(g.tasks[0].date,'2032-05-02');
+  const h=fixture();
+  const u=h.user('Make a task due tomorrow',{createdAt:before});
+  const disallowed=h.make(u,{now:()=>after,allowed:false});
+  assert.equal(disallowed.offer(),false);
+  assert.equal(disallowed.suffix,'');
+});
+
 test('a destination after the named title is not part of the task title',async()=>{
   const f=fixture();
   const u=f.user('Please put a high priority reminder named decline-me on my task list for tomorrow');
