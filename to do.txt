@@ -423,3 +423,8 @@
 ### Dec 5 corrected clock/Focus qualification — Wrok next
 - [x] Exact Alpha `ee056c9` passed 7/7. Full Windows and Linux native stale Focus approval, day-clock boundary, and staged/migration checks verified. Intermittent attach retries noted; no live/public qualification.
 - [ ] Wrok | Clarify first repeated-hour occurrence and offset in existing single-task approval and verified receipt only; retain same epoch, theme/keyboard access, decline/privacy, unambiguous labels and no new picker. Cover Sydney and Lord Howe and report exact evidence.
+
+### Dec 5 repeated-hour task copy — Dexi next
+- [x] Beta `4ad9c70576eca6260c6febc8adacb36ffa608549` labels the first repeated occurrence; 643 local checks passed, with two platform skips.
+- [ ] Verify real narrow light/dark consent and keyboard, exact saved epoch and no receipt leak on Windows/Linux. Review capture evidence and report independent run.
+- [ ] Close final-polish checklist and distinguish shipped patches, verified controls and outstanding installed/live/release gates.
