@@ -651,9 +651,24 @@ test('the first ordinary provider request uses the persisted local Tasks date ev
 });
 
 test('Sydney spring-forward keeps tomorrow and rejects nonexistent local task times at the provider boundary',async t=>{
-  const original=process.env.TZ;
-  process.env.TZ='Australia/Sydney';
-  t.after(()=>{if(original===undefined) delete process.env.TZ; else process.env.TZ=original;});
+  // Some hosts do not restore their effective zone when TZ is deleted.
+  // Keep the real clock/provider assertions in a fresh Sydney process.
+  if (process.env.DEX_TEST_SYDNEY_PROVIDER_CLOCK!=='1') {
+    const {spawnSync}=require('node:child_process');
+    const env={...process.env,TZ:'Australia/Sydney',DEX_TEST_SYDNEY_PROVIDER_CLOCK:'1'};
+    delete env.NODE_TEST_CONTEXT;
+    const parentClock=()=>[process.env.TZ,Intl.DateTimeFormat().resolvedOptions().timeZone,new Date(at).toString()];
+    const original=parentClock();
+    const child=spawnSync(process.execPath,[
+      '--test','--test-reporter=tap','--test-name-pattern=^Sydney spring-forward',__filename,
+    ],{env,encoding:'utf8',timeout:15000});
+    assert.ifError(child.error);
+    assert.equal(child.status,0,child.stdout+child.stderr);
+    assert.match(child.stdout,/^# pass 1$/m);
+    assert.deepEqual(parentClock(),original);
+    return;
+  }
+  assert.equal(Intl.DateTimeFormat().resolvedOptions().timeZone,'Australia/Sydney');
   const before=Date.parse('2026-10-03T15:59:59Z'), after=before+2000;
   for (const [text,createdAt,day,time,valid] of [
     ['Make a task called pack reeds due tomorrow at 9am',before,'2026-10-05','09:00',true],

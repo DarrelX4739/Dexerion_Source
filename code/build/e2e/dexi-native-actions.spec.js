@@ -542,7 +542,13 @@ test('sidebar Focus consent cannot reset or skip a replacement timer in another 
     await expect(thread).toContainText('The break phase is paused or queued');
     await both({...active,phase:'break',running:false,blocking:false,endsAt:0,remainMs:6*60000});
     await expect(stale).toHaveCount(2);
-    expect(mock.requests.map(({body})=>body.messages?.findLast(m=>m.role==='user')?.content))
+    // The sidebar can prewarm the local provider after opening. Exclude
+    // only that exact empty-system, one-token, non-streaming setup request.
+    const isSetupPing=({body})=>body.stream===false && body.max_tokens===1 &&
+      body.temperature===0 && !Object.hasOwn(body,'tools') &&
+      JSON.stringify(body.messages)===JSON.stringify([{role:'system',content:''},{role:'user',content:'hi'}]);
+    const conversation=mock.requests.filter(request=>!isSetupPing(request));
+    expect(conversation.map(({body})=>body.messages?.findLast(m=>m.role==='user')?.content))
       .toEqual([startText,resetText,skipText,skipText]);
     await peerReset();
     await both(saved);
