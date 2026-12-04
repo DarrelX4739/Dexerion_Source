@@ -383,6 +383,78 @@ test('spaced and packed local clocks are resolved from user data after the model
   }
 });
 
+test('the model can infer an implied meridiem without a separate question but must show it before approval',async()=>{
+  for (const [title, meridiem, time] of [['sleep','pm','23:15'], ['check the late-morning stock','am','11:15']]) {
+    const f=fixture();
+    f.before(()=>assert.equal(f.tasks.length,0));
+    const u=f.user('help me set a task called '+title+' make it due at 1115 today');
+    const result=await f.make(u).localTool(response('manage_tasks',{action:'add',title,time,inferredMeridiem:meridiem}));
+    assert.match(result.text,/Added/);
+    assert.match(f.cards[0].detail,new RegExp('Due 2032-05-01 at '+time));
+    assert.match(f.cards[0].detail,new RegExp('Assuming '+meridiem.toUpperCase()));
+    assert.deepEqual(f.tasks.map(x=>[x.title,x.date,x.time]),[[title,'2032-05-01',time]]);
+    assert.ok(!Object.hasOwn(f.tasks[0],'inferredMeridiem'));
+  }
+});
+
+test('an inference is not accepted over conflicting clocks, invented fields, or a declined confirmation',async()=>{
+  const cases=[
+    ['1115 am','23:15','pm',true,0],
+    ['1115','22:15','pm',true,0],
+    ['1115 or 10:00','23:15','pm',true,0],
+    ['1175','23:15','pm',true,0],
+    ['1115','23:15','maybe',true,0],
+    ['1115','23:15',undefined,true,0],
+    ['1115','23:15','pm',false,1],
+  ];
+  for(const [clock,time,guess,approve,cards] of cases){
+    const f=fixture(), title='check the demo folder';
+    const input={action:'add',title,time,...(guess===undefined?{}:{inferredMeridiem:guess})};
+    f.allow(approve);
+    const result=await f.make(f.user('Put '+title+' on my list today at '+clock))
+      .localTool(response('manage_tasks',input));
+    assert.doesNotMatch(result.text,/Added/);
+    assert.deepEqual([f.cards.length,f.tasks.length],[cards,0]);
+  }
+  const f=fixture();
+  const result=await f.make(f.user('help me decide when to sleep at 1115 today')).localTool({toolCalls:[],text:'Nothing requested'});
+  assert.equal(result,null);
+  assert.deepEqual([f.cards.length,f.tasks.length],[0,0]);
+});
+
+test('a repeated compact clock answers the pending clarification without opening a second task',async()=>{
+  for (const reply of ['1115 PM','11:15 pm','23:15']) {
+    const f=fixture(), title='check the blue demo folder';
+    const request=f.user('help me set a task called '+title+' make it due at 1115 today');
+    const initial=await f.make(request).localTool(response('manage_tasks',{action:'add',title}));
+    assert.match(initial.text,/AM or PM/);
+    assert.deepEqual([f.cards.length,f.tasks.length],[0,0]);
+    f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+    const answer=await f.make(f.user(reply)).localTool(response('manage_tasks',{action:'add',title,date:'2032-05-01',time:'23:15'}));
+    assert.match(answer.text,/Added/);
+    assert.equal(f.cards.length,1);
+    assert.deepEqual(f.tasks.map(x=>[x.title,x.date,x.time]),[[title,'2032-05-01','23:15']]);
+  }
+});
+
+test('ambiguous, conflicting, negated and denied clarifications cannot save a task',async()=>{
+  for (const [reply,time,allow,cards] of [
+    ['1115 PM or 10 PM','23:15',true,0], ['1030 PM','22:30',true,0], ['1115 PM','11:15',true,0],
+    ['Don’t add it, 1115 PM','23:15',true,0], ['1115 PM','23:15',false,1],
+  ]) {
+    const f=fixture(), title='check the demo clock';
+    const initial=await f.make(f.user('Make a task called '+title+' due at 1115 today'))
+      .localTool(response('manage_tasks',{action:'add',title}));
+    assert.match(initial.text,/AM or PM/);
+    f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+    f.allow(allow);
+    const result=await f.make(f.user(reply)).localTool(response('manage_tasks',{action:'add',title,time}));
+    assert.doesNotMatch(result.text,/Added/);
+    assert.equal(f.cards.length,cards);
+    assert.equal(f.tasks.length,0);
+  }
+});
+
 test('the model can use sidebar utilities alongside Reports and Sites without commands or remote results',async()=>{
   const f=fixture();
   const ids=require('../../code/src/main/dexi-sidebar-utilities').names;

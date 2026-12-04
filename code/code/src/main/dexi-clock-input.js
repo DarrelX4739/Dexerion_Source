@@ -39,4 +39,24 @@ function typedClock(text) {
   if (clocks.length!==1) return clocks.length ? null : '';
   return resolveClock(clocks[0],hints(text));
 }
-module.exports={typedClock};
+// A verified reply to a time question may repeat the original clock with
+// a meridiem or restate it in 24-hour form. Do not deduplicate clocks in an
+// ordinary request or treat a different clock as resolving the first one.
+function clarifiedClock(original,reply) {
+  const clocks=clockParts(original);
+  if (clocks.length!==1 || hints(original).size || typedClock(original)!==null) return null;
+  const clock=clocks[0], answered=typedClock(reply);
+  if (!answered || clock.period || clock.twentyFour || clock.hour<1 || clock.hour>12) return null;
+  return ['a','p'].some(period=>resolveClock({...clock,period},new Set())===answered) ? answered : null;
+}
+// The model decides whether context supports AM/PM. Locally verify that
+// its proposal only fills the missing period of one user-typed clock.
+function inferredClock(text,meridiem) {
+  if (meridiem!=='am' && meridiem!=='pm') return null;
+  const clocks=clockParts(text);
+  if (clocks.length!==1 || hints(text).size || typedClock(text)!==null) return null;
+  const clock=clocks[0];
+  if (clock.period || clock.twentyFour || clock.hour<1 || clock.hour>12) return null;
+  return resolveClock({...clock,period:meridiem[0]},new Set());
+}
+module.exports={typedClock,clarifiedClock,inferredClock};
