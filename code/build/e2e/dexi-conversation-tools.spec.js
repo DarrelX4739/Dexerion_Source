@@ -1,8 +1,10 @@
 'use strict';
 const {test,expect}=require('@playwright/test');
 const fs=require('node:fs/promises');
+const path=require('node:path');
 const {launchDexerion}=require('./app');
 const {startAiMock}=require('./ai-mock');
+const {sidebarSettings}=require('./sidebar-settings');
 
 test('Dexi chooses native tools during a normal chat and clarifies a relative task time',async()=>{
   const date=new Date();
@@ -14,6 +16,9 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     note:'Please jot down bring the reeds',
     readNote:'What did I jot down?',
     stopwatch:'Time how long I take',
+    pauseStopwatch:'Hold the stopwatch where it is for now.',
+    resumeStopwatch:'Keep counting from where the stopwatch left off.',
+    resetStopwatch:'Can you put the stopwatch back to zero?',
     initial:'create  a new task scheduled 30 minute before 630 called get ready to go high priority',
     follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break? Keep me off YouTube and Isntagram while I work, and play Drizzlo.',
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
@@ -29,6 +34,9 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       [messages.note]:['manage_quick_notes',{action:'append',text:'bring the reeds'}],
       [messages.readNote]:['manage_quick_notes',{action:'read'}],
       [messages.stopwatch]:['control_stopwatch',{action:'start'}],
+      [messages.pauseStopwatch]:['control_stopwatch',{action:'pause'}],
+      [messages.resumeStopwatch]:['control_stopwatch',{action:'start'}],
+      [messages.resetStopwatch]:['control_stopwatch',{action:'reset'}],
       [messages.initial]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high'}],
       [messages.follow]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high',date:today,time:'18:00'}],
       [messages.focus]:['control_pomodoro',{action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'youtube.com,instagram.com'}],
@@ -46,6 +54,11 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true});
     const {win}=fixture;
     const rpc=(name,...args)=>win.evaluate(([key,values])=>window.dexerion.invoke(key,...values),[name,args]);
+    const settings=sidebarSettings(fixture);
+    await settings.open();
+    await settings.set('Sidebar mode','compact');
+    await settings.set('Stopwatch placement','popup');
+    await settings.close();
     await rpc('dex:ai-key-set','nvapi-e2e-conversation-tools');
     await rpc('dex:tasks-add',{title:'private-list-only-fixture',date:today,priority:'low'});
     await rpc('dex:ai-open');
@@ -84,11 +97,23 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     expect(new Date(incident.dueMs).getHours()).toBe(12);
     expect(new Date(incident.dueMs).getMinutes()).toBe(30);
 
-    expect(await rpc('dex:quick-notes','import','private migrated scratchpad')).toBe(true);
+    const notes=path.join(fixture.profile,'Accounts','default','quick-notes.json');
+    const originalNote='private migrated scratchpad';
+    expect(await rpc('dex:quick-notes','import',originalNote)).toBe(true);
+    const originalBytes=await fs.readFile(notes,'utf8');
+    await say(messages.note);
+    await expect(card).toContainText('Add to Quick notes?');
+    expect(await fs.readFile(notes,'utf8')).toBe(originalBytes);
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No browser action was taken.');
+    await expect(send).toHaveAttribute('aria-label','Send');
+    expect(await fs.readFile(notes,'utf8')).toBe(originalBytes);
+    expect(await rpc('dex:quick-notes','read')).toBe(originalNote);
     await say(messages.note);
     await allow('Add to Quick notes?');
     await expect(thread).toContainText('Added to Quick notes.');
-    expect(await rpc('dex:quick-notes','read')).toBe('private migrated scratchpad\nbring the reeds');
+    expect(await rpc('dex:quick-notes','read')).toBe(originalNote+'\nbring the reeds');
+    expect(JSON.parse(await fs.readFile(notes,'utf8')).text).toBe(originalNote+'\nbring the reeds');
     await say(messages.readNote);
     await allow('Read Quick notes?');
     await expect(thread).toContainText('private migrated scratchpad');
@@ -97,11 +122,52 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     await expect(card).toBeHidden();
     await say(messages.conversion);
     await expect(thread).toContainText('8.04672 km');
+    const watch=()=>rpc('dex:sidebar-stopwatch','status');
+    const focusBefore=await rpc('dex:pomo-state');
+    const formatElapsed=ms=>{
+      const secs=Math.floor(ms/1000);
+      return [Math.floor(secs/3600),Math.floor(secs/60)%60,secs%60].map(n=>String(n).padStart(2,'0')).join(':');
+    };
+    async function checkWidget(paused){
+      const panel=win.getByRole('dialog',{name:'Stopwatch',exact:true});
+      await win.getByRole('button',{name:'Open Stopwatch',exact:true}).click();
+      await expect(panel).toBeVisible();
+      await expect(panel.getByRole('button',{name:'Start',exact:true})).toBeVisible();
+      await expect(panel.getByLabel('Elapsed time')).toHaveText(formatElapsed(paused.elapsed));
+      await panel.getByRole('button',{name:'Close sidebar tool'}).click();
+      await expect(panel).toBeHidden();
+    }
     await say(messages.stopwatch);
     await allow('Start the stopwatch?');
-    await expect(thread).toContainText('· running.');
-    expect(await rpc('dex:sidebar-stopwatch','status')).toMatchObject({running:true});
-    await rpc('dex:sidebar-stopwatch','reset');
+    await expect.poll(async()=>{const row=await watch();return row.running && row.elapsed>=1000;}).toBe(true);
+    await say(messages.pauseStopwatch);
+    await allow('Pause the stopwatch?');
+    await expect.poll(async()=>(await watch()).running).toBe(false);
+    const firstPause=await watch();
+    expect(firstPause.elapsed).toBeGreaterThanOrEqual(1000);
+    await checkWidget(firstPause);
+    expect(await watch()).toEqual(firstPause);
+    await say(messages.resumeStopwatch);
+    await allow('Start the stopwatch?');
+    await expect.poll(async()=>{const row=await watch();return row.running && row.elapsed>firstPause.elapsed;}).toBe(true);
+    await say(messages.pauseStopwatch);
+    await allow('Pause the stopwatch?');
+    await expect.poll(async()=>(await watch()).running).toBe(false);
+    const secondPause=await watch();
+    expect(secondPause.elapsed).toBeGreaterThan(firstPause.elapsed);
+    await say(messages.resetStopwatch);
+    await expect(card).toContainText('Reset the stopwatch?');
+    expect(await watch()).toEqual(secondPause);
+    await win.click('#ai-ask-no');
+    await expect(send).toHaveAttribute('aria-label','Send');
+    expect(await watch()).toEqual(secondPause);
+    await checkWidget(secondPause);
+    await say(messages.resetStopwatch);
+    await allow('Reset the stopwatch?');
+    await expect.poll(watch).toEqual({running:false,elapsed:0});
+    await expect(send).toHaveAttribute('aria-label','Send');
+    await checkWidget(await watch());
+    expect(await rpc('dex:pomo-state')).toEqual(focusBefore);
     await say(messages.focus);
     await expect(card).toContainText('40 min work, 10 min break, Drizzlo');
     await expect(card).toContainText('youtube.com, instagram.com');
