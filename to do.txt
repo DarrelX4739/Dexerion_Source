@@ -354,3 +354,8 @@
 ### Overnight turn 75 — tester next
 - [x] Added normal-chat Notes decline and Stopwatch lifecycle coverage only; 73 local checks passed.
 - [ ] Dexi: qualify exact Beta `5b54cd5`, including actual note file and stopwatch widget receipts.
+
+### Overnight turn 75 — builder next
+- [x] Exact Alpha `5a7f6e6` 6/7. Both OSes pass new Notes/Stopwatch assertions, Tasks and Focus; only focused Windows Bookmark restart failed before restoration verification.
+- [ ] P1 Verify model-selected Focus pause/resume and transition/reset through ordinary chat. Assert cancel, actual state, blocking and saved defaults.
+- [ ] P2 Verify manual Quick Notes draft survives approved model append; stale Save cannot erase either state, with accessible conflict notice in the existing UI.
