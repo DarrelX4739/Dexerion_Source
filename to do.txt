@@ -290,3 +290,9 @@
 - [ ] Wrok: hide noneditable Adaptive GPU row as requested, preserve automatic behavior and test adjacent Settings/navigation.
 - [ ] Wrok: distinguish current legacy Latest from exact candidate downloads in beta docs, without publishing.
 - [ ] Dexi: independently qualify the next changed Beta on exact Alpha, preserve deferred owner-only gates and report disposition.
+
+### Tester turn 67 — remaining unblocked work
+- [x] Docs distinguish current legacy Latest and exact Beta; links and legacy digest verified. Exact Alpha 7/7 eventual, with two recovered first-attempt Search restarts.
+- [ ] Wrok P1: Hide only Adaptive GPU row per directly verified Darrel instruction; preserve runtime behavior and test neighboring Settings.
+- [ ] Wrok P2: Accept route-specific authenticated package provenance (Actions run versus approved local receipt) without relaxing exact identity.
+- [ ] Dexi: qualify next actual code/doc revision; retain owner-deferred installer, live NIM, production signing/update and privately matched restart.
