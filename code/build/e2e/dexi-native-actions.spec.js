@@ -328,6 +328,10 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
       text.includes('unblock')?{action:'unblock',sites:'facebook.com'}:
       text.includes('block Facebook in my defaults')?{action:'block',sites:'facebook.com'}:
       text.includes('without changing anything')?{action:'status'}:
+      text==='Hold my Focus Timer here for a moment.'?{action:'pause'}:
+      text==='Keep my Focus Timer going from where we left it.'?{action:'resume'}:
+      text==='Move on to the next phase of my Focus Timer.'?{action:'skip'}:
+      text==='End this Focus Timer session and return it to the beginning.'?{action:'reset'}:
       {action:'start',workMin:40,breakMin:10,sites:'youtube.com,facebook.com'};
     return {toolCalls:[{name:'control_pomodoro',args}]};
   }});
@@ -340,7 +344,12 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     await rpc('dex:ai-open');
     const input=win.locator('#ai-input'), card=win.locator('#ai-ask'), thread=win.locator('#ai-messages');
     const before=await rpc('dex:pomo-state');
-    async function send(text) { await input.fill(text); await input.press('Enter'); await expect(card).toBeVisible(); }
+    async function send(text) {
+      await input.fill(text);
+      await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+      await input.press('Enter');
+      await expect(card).toBeVisible();
+    }
     async function confirm(after) {
       await win.click('#ai-ask-yes');
       await expect.poll(async()=>after(await rpc('dex:pomo-state'))).toBe(true);
@@ -357,9 +366,29 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     const blocked = await rpc('dex:new-tab','https://www.youtube.com/',false);
     expect(blocked).toBeTruthy();
     await expect.poll(()=>app.evaluate(({webContents})=>webContents.getAllWebContents().some(w=>w.getURL().startsWith('dexerion://blocked') && w.getURL().includes('youtube.com')))).toBe(true);
-    await rpc('dex:pomo-skip');
-    expect(await rpc('dex:pomo-state')).toMatchObject({phase:'break',running:false,remainMs:600000,blocking:false});
-    await rpc('dex:pomo-reset');
+    const running=await rpc('dex:pomo-state');
+    await send('Hold my Focus Timer here for a moment.');
+    await expect(card).toContainText('Pause the Focus Timer?');
+    await confirm(s=>s.phase==='work' && !s.running && s.endsAt===0 && s.blocking);
+    const paused=await rpc('dex:pomo-state');
+    expect(paused.remainMs).toBeGreaterThan(39*60000);
+    expect(paused.remainMs).toBeLessThanOrEqual(running.remainMs);
+    await send('Move on to the next phase of my Focus Timer.');
+    await expect(card).toContainText('Skip a phase of the Focus Timer?');
+    expect(await rpc('dex:pomo-state')).toEqual(paused);
+    await win.click('#ai-ask-no');
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+    expect(await rpc('dex:pomo-state')).toEqual(paused);
+    await send('Keep my Focus Timer going from where we left it.');
+    await expect(card).toContainText('Resume the Focus Timer?');
+    await confirm(s=>s.phase==='work' && s.running && s.blocking && s.endsAt>0 &&
+      s.remainMs>0 && s.remainMs<=paused.remainMs);
+    await send('Move on to the next phase of my Focus Timer.');
+    await expect(card).toContainText('Skip a phase of the Focus Timer?');
+    await confirm(s=>s.phase==='break' && !s.running && s.remainMs===600000 && !s.blocking);
+    await send('End this Focus Timer session and return it to the beginning.');
+    await expect(card).toContainText('Reset the Focus Timer?');
+    await confirm(s=>s.phase==='idle' && !s.running);
     expect(await rpc('dex:pomo-state')).toEqual(before);
     await send('Set the Focus Timer sound to rain at 25 percent');
     await expect(card).toContainText('Rain, volume 25%');
