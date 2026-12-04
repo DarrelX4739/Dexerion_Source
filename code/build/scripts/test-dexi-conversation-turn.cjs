@@ -137,9 +137,9 @@ test('actual chat IPC offers all native schemas alongside creation tools, with n
       requests.push({chat,systemSuffix:opts.systemSuffix});return fake(chat);
     }},
     require:req,skills:req('./ai-skills'),aiSkillLoop:req('./ai-skill-loop'),naturalNative:req('./dexi-natural-request'),
-    saveReadingToolId:'save_reading_page',isTabReadShell:()=>true,chatStore:()=>({find:()=>({messages})}),
+    saveSessionToolId:'save_workspace_session',saveReadingToolId:'save_reading_page',isTabReadShell:()=>true,chatStore:()=>({find:()=>({messages})}),
     getAccountMeta:()=>true,injectContexts:m=>m,makeChunkBatcher:()=>({flush(){},push(){}}),
-    makeDexiBrowserDeps:()=>({}),consentTabs:{COMPARE:/^compare open tabs$/},siteIntent:config,reportIntent:config,
+    makeDexiBrowserDeps:(_st,_account,_live,offered)=>{assert.ok(offered.includes('save_workspace_session'));return {};},consentTabs:{COMPARE:/^compare open tabs$/},siteIntent:config,reportIntent:config,
     askSkill:async(_st,entry,opts)=>{show.push({entry,opts});return {allow:permit,scope:permit?'once':'deny'};},
     tabReadDocumentEpoch:new WeakMap(),approvals:{record:row=>audit.push(row)},
     dexiTasks:(id,action)=>{assert.equal(id,'acct');assert.equal(action,'list');return records;},
@@ -682,4 +682,31 @@ test('the model can propose reversible Focus Timer changes without a trigger ver
   assert.match((await run('Please do not freeze my focus timer','pause')).text,/No browser action ran/);
   assert.equal(f.cards.length,3);
   assert.equal(f.timer.state().running,true);
+});
+
+test('model-selected Saved Sessions verifies the exact typed name rather than a request template',async()=>{
+  const tool='save_workspace_session',name='Two Tabs';
+  for(const [text,proposed,allow,cards,writes] of [
+    ['Please save this workspace so I can return to it later, under the name Two Tabs.',name,true,1,1],
+    ['Hang on to this group of tabs so I can return to it later. Name the saved session Two Tabs.',name,false,1,0],
+    ['Could you keep this group for later? Call it “Two Tabs”.',name,true,1,1],
+    ['Keep this group as Two Tabs for Friday.','Tabs',true,0,0],
+    ['Save this group as Two Tabs.', 'two tabs',true,0,0],
+    ['Save this group as Two Tabs and open History.',name,true,0,0],
+    ['Please don’t save this group under the name Two Tabs.',name,true,0,0],
+    ['Show me a saved session named Two Tabs.',name,true,0,0],
+    ['Save all workspaces as Two Tabs.',name,true,0,0],
+  ]){
+    const f=fixture(),snapshot={ok:true,tabs:[{url:'https://owned-fixture.invalid/'}]};
+    let captured=0,saved=0;
+    const sessions={capture:()=>{captured++;return snapshot;},save:(receipt,label)=>{
+      assert.equal(receipt,snapshot);assert.equal(label,name);saved++;return {ok:true};
+    }};
+    f.allow(allow);
+    await f.make(f.user(text),{browser:{sessions}}).localTool(response(tool,{name:proposed}));
+    assert.equal(f.cards.length,cards,text);
+    assert.equal(captured,cards,text);
+    assert.equal(saved,writes,text);
+    if(cards) assert.doesNotMatch(f.cards[0].detail,/owned-fixture/);
+  }
 });

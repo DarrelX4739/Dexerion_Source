@@ -3635,8 +3635,10 @@ function sanitizeInput(text) {
     // rejecting: a real message must never be dropped just because the badge
     // had not caught up with the key yet.
     if (!nativeCommand && !hasKey) {
+      const seq = loadStatusSeq;
+      const previous = lastStatus;
       const fresh = await window.dexerion.invoke('dex:ai-status').catch(() => null);
-      if (fresh && fresh.hasKey) applyStatus(fresh, loadStatusSeq);
+      if (fresh && fresh.hasKey && seq === loadStatusSeq && previous === lastStatus) applyStatus(fresh, seq);
     }
     if (!nativeCommand && !hasKey) {
       setup.hidden = false;
@@ -3810,6 +3812,11 @@ function sanitizeInput(text) {
         // reply must appear as a labeled message, not linger as a live bubble.
         renderList();
         renderMessages();
+        // A first provider reply can arrive before the catalogue state was
+        // painted. Let the existing status loader reconcile once, without
+        // interrupting discovery already in progress or looping on an empty list.
+        if (!nativeCommand && !panel.hidden && hasKey && !lastStatus?.modelsLoaded && !loadStatusPending)
+          loadStatusDebounced().catch(() => {});
         return;
       }
       if (result && result.cancelled) {

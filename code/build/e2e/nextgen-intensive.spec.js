@@ -434,10 +434,12 @@ async function areaSidebar(ctx) {
   const reply = chatReply(round);
   await win.evaluate(() => window.dexerion.invoke('dex:ai-open'));
   await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 20000 });
+  await expect(win.locator('#ai-model-wrap')).toBeVisible({ timeout: 20000 });
+  await expect(win.locator('#ai-effort-wrap')).toBeVisible({ timeout: 20000 });
   await expect(win.locator('#ai-setup')).toBeHidden({ timeout: 20000 });
   // Compare the failing Windows round with its neighboring controls. Record
   // only eligibility, not catalogue IDs, provider keys, or conversation data.
-  const compareStage = process.platform === 'win32' && round >= 12 && round <= 14;
+  const compareStage = process.platform === 'win32' && round >= 12 && round <= 15;
   const first = compareStage ? await win.evaluate(() => ({
     setupHidden: document.querySelector('#ai-setup').hidden,
     effortHidden: document.querySelector('#ai-effort-wrap').hidden,
@@ -447,7 +449,7 @@ async function areaSidebar(ctx) {
   await win.fill('#ai-input', ask);
   await win.press('#ai-input', 'Enter');
   await expect(win.locator('#ai-messages')).toContainText(reply, { timeout: 30000 });
-  await expect(win.locator('#ai-send')).toBeEnabled({ timeout: 30000 });
+  await expect(win.locator('#ai-send')).toHaveAttribute('aria-label', 'Send', { timeout: 30000 });
   const stored = await win.evaluate(async (phrase) => {
     const list = await window.dexerion.invoke('dex:ai-chats-list');
     if (!Array.isArray(list) || !list.length) return { user: '', model: '' };
@@ -467,7 +469,7 @@ async function areaSidebar(ctx) {
     check('sidebar open', !document.querySelector('#ai-sidebar').hidden, 'ai-sidebar');
     check('setup card hidden', document.querySelector('#ai-setup').hidden, 'ai-setup');
     check('composer visible', input.width > 100 && input.height > 10, Math.round(input.width) + 'x' + Math.round(input.height));
-    check('send button idle', !document.querySelector('#ai-send').disabled, 'ai-send');
+    check('send button idle', document.querySelector('#ai-send').getAttribute('aria-label') === 'Send', 'ai-send');
     check('mock reply rendered', document.querySelector('#ai-messages').textContent.includes(arg.reply), arg.reply);
     check('mock received turn', arg.posts > 0, arg.posts);
     check('user turn stored', arg.stored.user.length > 0, arg.stored.user.slice(0, 60));
