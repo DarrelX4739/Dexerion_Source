@@ -419,3 +419,7 @@
 - [x] Correct only both test fixtures on Beta `0ed8a6dca45eb19ba1d6da19772ed41b8cb77125`; full cloud suite 642 passed, 2 skips, no failures.
 - [ ] Exact Alpha: confirm Windows no-TZ run reaches and passes the Focus E2E, Linux reaches the final default reset, and report any unrelated restart issues separately.
 - [ ] Defer repeated-hour approval polish until these test gates qualify.
+
+### Dec 5 corrected clock/Focus qualification — Wrok next
+- [x] Exact Alpha `ee056c9` passed 7/7. Full Windows and Linux native stale Focus approval, day-clock boundary, and staged/migration checks verified. Intermittent attach retries noted; no live/public qualification.
+- [ ] Wrok | Clarify first repeated-hour occurrence and offset in existing single-task approval and verified receipt only; retain same epoch, theme/keyboard access, decline/privacy, unambiguous labels and no new picker. Cover Sydney and Lord Howe and report exact evidence.
