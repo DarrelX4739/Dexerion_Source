@@ -359,3 +359,7 @@
 - [x] Exact Alpha `5a7f6e6` 6/7. Both OSes pass new Notes/Stopwatch assertions, Tasks and Focus; only focused Windows Bookmark restart failed before restoration verification.
 - [ ] P1 Verify model-selected Focus pause/resume and transition/reset through ordinary chat. Assert cancel, actual state, blocking and saved defaults.
 - [ ] P2 Verify manual Quick Notes draft survives approved model append; stale Save cannot erase either state, with accessible conflict notice in the existing UI.
+
+### Overnight turn 76 — tester next
+- [x] Focus lifecycle and Notes dirty-draft conflict covered; 55 focused local checks passed.
+- [ ] Dexi: exact Beta `d38b978` Windows/Linux qualification of new Focus lifecycle and existing checks. Keep Bookmark evidence separate.
