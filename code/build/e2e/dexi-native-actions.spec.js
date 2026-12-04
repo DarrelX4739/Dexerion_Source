@@ -405,10 +405,25 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     await expect(card).toContainText('No timer data is sent');
     await win.click('#ai-ask-no');
     await expect(card).toBeHidden();
+    // Seed a local-only fixture through the built-in timer, never the chat.
+    const localDomain='focus-status-only-fixture.invalid';
+    await rpc('dex:pomo-block-add',localDomain);
+    const beforeStatus=await rpc('dex:pomo-state');
+    expect(beforeStatus).toMatchObject({phase:'idle',running:false});
+    expect(beforeStatus.blocklist).toContain(localDomain);
+    await send('Tell me the Focus Timer status without changing anything');
+    await expect(win.locator('#ai-ask-always')).toBeHidden();
+    await expect(card).toContainText('No timer data is sent');
+    await expect(thread).not.toContainText(localDomain);
+    await confirm(s=>s.phase==='idle' && !s.running);
+    await expect(thread).toContainText('Work-phase blocklist: '+localDomain);
+    expect(await rpc('dex:pomo-state')).toEqual(beforeStatus);
     await send('I’d like to focus for 20 minutes');
     await expect(card).toContainText('20 min work');
     const startRequest=mock.requests.find(({body})=>body.messages?.at(-1)?.content==='I’d like to focus for 20 minutes').body;
     expect(startRequest.messages[0].content).toContain('built-in Pomodoro (Focus Timer) skill is control_pomodoro');
+    expect(JSON.stringify(startRequest.messages)).not.toContain(localDomain);
+    expect(startRequest.messages.some(row=>row.role==='tool')).toBe(false);
     expect(startRequest.tools.map(tool=>tool.function.name)).toEqual(expect.arrayContaining(['manage_tasks','control_pomodoro','make_report','make_site']));
     await confirm(s=>s.phase==='work' && s.running && s.workMin===20);
   } finally {

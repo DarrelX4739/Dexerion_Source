@@ -11,6 +11,8 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
   const today=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
   const messages={
     incident:'make me a task due at 12 30 pm today call it attend music info session at e39',
+    complete:'I finished attend music info session at e39; check that one off.',
+    reopen:'Put attend music info session at e39 back on my open list.',
     conversion:'How many kilometres would five miles be?',
     calculator:'What’s 18 percent of 240?',
     note:'Please jot down bring the reeds',
@@ -29,6 +31,8 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     const input=body.messages?.findLast(x=>x.role==='user')?.content || '';
     const calls={
       [messages.incident]:['manage_tasks',{action:'add',title:'attend music info session at e39'}],
+      [messages.complete]:['manage_tasks',{action:'complete',title:'attend music info session at e39'}],
+      [messages.reopen]:['manage_tasks',{action:'reopen',title:'attend music info session at e39'}],
       [messages.conversion]:['sidebar_utility',{action:'convert',measurement:'Length',a:5,from:'mi',to:'km'}],
       [messages.calculator]:['sidebar_utility',{action:'calculate',a:18,b:240,operator:'percent_of'}],
       [messages.note]:['manage_quick_notes',{action:'append',text:'bring the reeds'}],
@@ -96,6 +100,28 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     const incident=(await rpc('dex:tasks-list')).find(x=>x.title==='attend music info session at e39');
     expect(new Date(incident.dueMs).getHours()).toBe(12);
     expect(new Date(incident.dueMs).getMinutes()).toBe(30);
+
+    const task=async id=>(await rpc('dex:tasks-list')).find(t=>t.id===id);
+    const originalTask={id:incident.id,title:incident.title,dueMs:incident.dueMs,priority:incident.priority,done:false};
+    const unrelated=await task(added.id);
+    await say(messages.complete);
+    await expect(card).toContainText('Complete task: '+incident.title+'?');
+    expect(await task(incident.id)).toMatchObject(originalTask);
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No task was changed or shared.');
+    await expect(send).toHaveAttribute('aria-label','Send');
+    expect(await task(incident.id)).toMatchObject(originalTask);
+    await say(messages.complete);
+    await allow('Complete task: '+incident.title+'?');
+    await expect(thread).toContainText('Completed '+incident.title+'.');
+    expect(await task(incident.id)).toMatchObject({...originalTask,done:true});
+    await say(messages.reopen);
+    await expect(card).toContainText('Reopen task: '+incident.title+'?');
+    expect(await task(incident.id)).toMatchObject({...originalTask,done:true});
+    await allow('Reopen task: '+incident.title+'?');
+    await expect(thread).toContainText('Reopened '+incident.title+'.');
+    expect(await task(incident.id)).toMatchObject(originalTask);
+    expect(await task(unrelated.id)).toEqual(unrelated);
 
     const notes=path.join(fixture.profile,'Accounts','default','quick-notes.json');
     const originalNote='private migrated scratchpad';
