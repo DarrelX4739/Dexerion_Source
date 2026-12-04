@@ -1,13 +1,12 @@
-# Installer download
+# Dexerion installers
 
-The original upstream Windows installer is hosted as a GitHub Release asset because it (124.8 MiB)
-exceeds GitHub's 100 MiB limit for files stored directly in Git.
+## Legacy Windows v1.0.0 — not this Beta
 
-- **Download:** [Main_Exe_Dexerion.exe](https://github.com/DarrelX4739/Dexerion_Source/releases/download/v1.0.0/Main_Exe_Dexerion.exe)
-- **Expected hashes:** [`installer/FINAL_HASHES.txt`](installer/FINAL_HASHES.txt)
-
-The original installer file remains on the local machine; only this link and the
-hash file are stored in the repository. This historical download does not include the changes on Dexerion’s current branch.
+[Main_Exe_Dexerion.exe](https://github.com/DarrelX4739/Dexerion_Source/releases/download/v1.0.0/Main_Exe_Dexerion.exe)
+and [its expected hashes](installer/FINAL_HASHES.txt) belong to the original
+Windows x64 release only. If GitHub’s **Latest** still points to this tag, it
+does not offer this Beta, a Linux stable installer, or an update-enrolled
+S1 installer.
 
 ## Verify the Beta candidate without publishing
 
@@ -19,12 +18,19 @@ profile preservation, recovery, and uninstall. Windows additionally exercises
 migration from the checksum-matched legacy installer. These rehearsal jobs
 use disposable signing material and do not publish any release or live update.
 
-A green source run is not a green installer run. Check both workflows for the
-same Beta commit, and use the installer checksums and source provenance from
-the matching build when testing a downloaded package. The [branded installer
-workflow](.github/workflows/release.yml) can build on manual dispatch without
-publishing. Its Windows x64 Setup and Linux x64 Setup are available as
-workflow artifacts, not public stable downloads.
+A green source run is not a green installer run. Use only an approved Windows
+x64 or Linux x64 package for the exact Beta commit under review. Match the
+GitHub Actions run, full source commit, platform, version and build in the
+provenance, then verify the installer’s SHA-256 against its matching checksum.
+Do not install if the package is missing or any identity or checksum differs.
+The legacy installer and older prereleases are not substitutes.
+
+The [branded installer workflow](.github/workflows/release.yml) can create
+test artifacts on manual dispatch without publishing a stable release.
+Signed-in readers of the public repository can download those artifacts
+until they expire. Treat an Actions upload as publicly downloadable, not
+private review storage. Manual Beta builds do not enroll the production
+update channel.
 
 ## Public installer and update channel
 

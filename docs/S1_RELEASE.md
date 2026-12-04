@@ -7,11 +7,14 @@ application identifiers, installer locations, or default-browser registration.
 
 ## Install or recover
 
-- Use the Windows x64 branded Setup or the Linux x64 branded installer from the
-  project's official [releases](https://github.com/DarrelX4739/Dexerion_Source/releases).
-  Install only a release advertised for your operating system. macOS, Windows
-  ARM64, portable builds, and distro-managed packages are not part of the S1
-  automatic-update support.
+- For a published stable S1 release, use the branded installer advertised for
+  your platform on the official [releases](https://github.com/DarrelX4739/Dexerion_Source/releases)
+  page. If **Latest** still points to the original Windows-only `v1.0.0` release,
+  it is not this Beta or an update-enrolled stable S1 installer.
+- For a Beta review, follow the [exact-package checklist](../INSTALLER.md#verify-the-beta-candidate-without-publishing).
+  If no approved package was supplied for your platform, stop. macOS, Windows
+  ARM64, portable builds and distro-managed packages are not supported by the
+  S1 automatic updater.
 - Back up your Dexerion profile before updating or reinstalling. On Windows it
   is normally `%APPDATA%\Dexerion`; on Linux it is normally
   `$XDG_CONFIG_HOME/Dexerion` (or `~/.config/Dexerion`). A profile can include
