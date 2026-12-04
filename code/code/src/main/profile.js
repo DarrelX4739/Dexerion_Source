@@ -125,6 +125,24 @@ const ACCOUNT_FILES = {
   readingList: 'readingList.json',
 };
 
+const AI_CONTEXT_CHARS_FILE = 'ai-context-chars.json';
+const DEFAULT_AI_CONTEXT_CHARS = 12000;
+const AI_CONTEXT_CHARS_VALUES = new Set([4000, 8000, DEFAULT_AI_CONTEXT_CHARS, 24000, 60000]);
+function isAiContextChars(value) { return AI_CONTEXT_CHARS_VALUES.has(value); }
+
+function readAiContextChars(file) {
+  // Only an absent entry is writable without a valid previous value. A
+  // directory, symlink, malformed value or failed read must not be replaced.
+  let stat;
+  try { stat = fs.lstatSync(file); }
+  catch (error) { return error.code === 'ENOENT' ? undefined : null; }
+  if (!stat.isFile() || stat.size > 128) return null;
+  try {
+    const value = readJson(file);
+    return isAiContextChars(value) ? value : null;
+  } catch { return null; }
+}
+
 const AI_OFF_SITES_FILE = 'ai-off-sites.json';
 const MAX_AI_OFF_SITES = 200;
 const AI_SITE_HOST = /^[a-z0-9.-]{1,120}$/;
@@ -237,6 +255,8 @@ class ProfileStore {
     const d = this.accountDir(id);
     const data = this.blankAccountData();
     data.aiOffSites = readAiOffSites(path.join(d, AI_OFF_SITES_FILE));
+    const contextChars = readAiContextChars(path.join(d, AI_CONTEXT_CHARS_FILE));
+    if (isAiContextChars(contextChars)) data.aiPage = { contextChars };
     const unreadable = new Set();
     for (const [key, name] of Object.entries(ACCOUNT_FILES)) {
       const file = path.join(d, name);
@@ -425,6 +445,22 @@ class ProfileStore {
     } catch {
       return false; // no site, username, or credential contents in logs
     }
+  }
+
+  // Deliberately separate from ACCOUNT_FILES: only an explicit saved choice
+  // writes this scalar, never the in-memory page/vision permissions.
+  saveAccountAiContextChars(id, value) {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id) || !isAiContextChars(value)) return false;
+    const dir = this.accountDir(id);
+    const file = path.join(dir, AI_CONTEXT_CHARS_FILE);
+    const previous = readAiContextChars(file);
+    if (previous === null) return false;
+    if (value === previous || (previous === undefined && value === DEFAULT_AI_CONTEXT_CHARS)) return true;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(file, value, { requireFlush: true });
+      return true;
+    } catch { return false; }
   }
 
   // Save only this restriction, not unrelated settings or browsing data.
@@ -722,4 +758,5 @@ class ProfileStore {
   }
 }
 
-module.exports = { ProfileStore, DEFAULT_SETTINGS, DEFAULT_FOCUS, SEARCH_ENGINES, writeJsonAtomic, readJson };
+module.exports = { ProfileStore, DEFAULT_SETTINGS, DEFAULT_FOCUS, SEARCH_ENGINES, writeJsonAtomic, readJson,
+  DEFAULT_AI_CONTEXT_CHARS, isAiContextChars };

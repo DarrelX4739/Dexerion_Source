@@ -1180,10 +1180,8 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     body: await run.win.locator('#ai-settings-sheet .ai-group').first().screenshot(),
     contentType:'image/png',
   });
-  // This witness uses the existing two real restarts of the disposable
-  // profile. It records current behavior; a persisted value or a reset is
-  // not promoted to a release result until the tester sees the receipts.
-  const textLimit = () => run.win.getByRole('combobox', {
+  // Keep the same two graceful relaunches that reproduced the reset.
+  const textLimit = (page = run.win) => page.getByRole('combobox', {
     name:'Page text limit (characters)',exact:true,
   });
   async function capSnapshot(stage, requested) {
@@ -1203,15 +1201,15 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     });
     return result;
   }
-  async function selectCap(value) {
-    const prefs = await invoke('dex:ai-page-get');
+  async function selectCap(value, page = run.win) {
+    const prefs = await invoke('dex:ai-page-get', [], page);
     expect(prefs).toMatchObject({usePage:false,fullPage:false});
     const values = [4000,8000,12000,24000,60000];
     let current = values.indexOf(prefs.contextChars);
     const target = values.indexOf(value);
     expect(current).toBeGreaterThanOrEqual(0);
     expect(target).toBeGreaterThanOrEqual(0);
-    const select = textLimit();
+    const select = textLimit(page);
     await expect(select).toHaveValue(String(prefs.contextChars));
     await select.focus();
     while (current !== target) {
@@ -1219,12 +1217,60 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       await select.press(step < 0 ? 'ArrowUp' : 'ArrowDown');
       current += step;
       await expect(select).toHaveValue(String(values[current]));
-      await expect.poll(() => invoke('dex:ai-page-get')).toEqual({...prefs,contextChars:values[current]});
+      await expect.poll(() => invoke('dex:ai-page-get', [], page)).toEqual({...prefs,contextChars:values[current]});
     }
   }
   const sameNonCapPreferences = (before, after) =>
     expect({usePage:after.usePage,fullPage:after.fullPage,useSelection:after.useSelection})
       .toEqual({usePage:before.usePage,fullPage:before.fullPage,useSelection:before.useSelection});
+  async function checkCapIsolationAndFailure() {
+    const other = await invoke('dex:account-create', [{name:'Isolated text limit fixture'}]);
+    expect(other.id).toMatch(/^[A-Za-z0-9_-]+$/);
+    const opened = run.app.waitForEvent('window');
+    await invoke('dex:account-switch', [other.id]);
+    const peer = await opened;
+    const file = path.join(profile,'Accounts',other.id,'ai-context-chars.json');
+    try {
+      await peer.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/shell.html'));
+      await navigate(control,peer);
+      await openSiteSettings(peer);
+      expect((await invoke('dex:get-state',[],peer)).account.id).toBe(other.id);
+      const prefs = await invoke('dex:ai-page-get',[],peer);
+      expect(prefs).toMatchObject({contextChars:12000,usePage:false,fullPage:false});
+      await expect(textLimit(peer)).toHaveValue('12000');
+      expect(fs.existsSync(file)).toBe(false); // just reading defaults must not write
+      await selectCap(8000,peer);
+      expect(JSON.parse(fs.readFileSync(file,'utf8'))).toBe(8000);
+      expect((await invoke('dex:ai-page-get')).contextChars).toBe(60000);
+      // Only this owned disposable account is corrupted. The running
+      // process must keep its acknowledged 8,000, not display 12,000.
+      const invalid = Buffer.from('{"fixture":"intentionally invalid cap"}\n');
+      fs.writeFileSync(file,invalid);
+      const limit = textLimit(peer);
+      const status = peer.locator('#ai-set-context-chars-status');
+      for (const theme of ['light','dark']) {
+        await invoke('dex:settings-save',[{theme}],peer);
+        await expect(peer.locator(':root')).toHaveAttribute('data-theme',theme);
+        await limit.focus();
+        await limit.press('ArrowDown');
+        await expect(status).toHaveText('Couldn’t save the page text limit. Showing the last confirmed limit.');
+        await expect(status).toHaveAttribute('role','status');
+        await expect(limit).toHaveValue('8000');
+        await expect(limit).toBeFocused();
+        await expect(peer.locator('#ai-set-use-page')).not.toBeChecked();
+        await expect(peer.locator('#ai-set-full-page')).not.toBeChecked();
+        expect(await invoke('dex:ai-page-get',[],peer)).toEqual({...prefs,contextChars:8000});
+        expect(fs.readFileSync(file)).toEqual(invalid);
+        await testInfo.attach('appearance-page-limit-save-failure-'+theme,{
+          body:await peer.locator('#ai-settings-sheet .ai-group').first().screenshot({scale:'css',animations:'disabled'}),
+          contentType:'image/png',
+        });
+      }
+    } finally {
+      await peer.close();
+      await run.win.bringToFront();
+    }
+  }
   try {
     run = await launchDexerion({env:{DEX_E2E_SITE_PEER_TRACE:'1'}});
     profile = run.profile;
@@ -1308,7 +1354,9 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await openSiteSettings();
     await check(paused, true);
     expect((await invoke('dex:get-state')).account.id).toBe(account);
-    sameNonCapPreferences(lower,await capSnapshot('after',4000));
+    const lowerRestored = await capSnapshot('after',4000);
+    sameNonCapPreferences(lower,lowerRestored);
+    expect(lowerRestored.getter).toBe(4000);
     await toggle().focus();
     await toggle().press('Space');
     await check(paused, false);
@@ -1324,7 +1372,10 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await openSiteSettings();
     await check(paused, false);
     expect((await invoke('dex:get-state')).account.id).toBe(account);
-    sameNonCapPreferences(upper,await capSnapshot('after',60000));
+    const upperRestored = await capSnapshot('after',60000);
+    sameNonCapPreferences(upper,upperRestored);
+    expect(upperRestored.getter).toBe(60000);
+    await checkCapIsolationAndFailure();
     await selectCap(12000);
     await navigate(control);
     await check(control, false);

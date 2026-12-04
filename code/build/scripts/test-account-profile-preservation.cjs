@@ -16,7 +16,7 @@ function fixture(t) {
     id => id === 'electron' ? { app: { getPath: () => root } } : local(id), module, path.dirname(file));
   const profile = new module.exports.ProfileStore();
   const accountDir = profile.accountDir('default');
-  return { profile, root, accountDir, reopen: () => new module.exports.ProfileStore() };
+  return { profile, root, accountDir, profileExports:module.exports, reopen: () => new module.exports.ProfileStore() };
 }
 
 const bookmark = { id: 'fixture-bookmark', title: 'Saved page', url: 'https://example.test/bookmark' };
@@ -695,4 +695,228 @@ test('the site-peer witness is source-test only, loopback-scoped, redacted and b
   for(let i=0;i<150;i++)s.get(s.peer);
   assert.equal(trace.length,96);
   assert.doesNotMatch(JSON.stringify(trace),/127\.0|private-fixture|unused-owner|41239|dex-site-peer-fixture/);
+});
+
+const contextFile = dir => path.join(dir, 'ai-context-chars.json');
+
+function pagePrefsIpc(profile, {DEFAULT_AI_CONTEXT_CHARS, isAiContextChars}) {
+  const source = fs.readFileSync(process.env.DEX_BROWSER_SOURCE || path.resolve(__dirname, '../../code/src/main/browser.js'), 'utf8');
+  const prefs = source.match(/  function pagePrefs\(A\) \{[\s\S]*?(?=  \/\/ ---------- per-site AI off)/)?.[0];
+  const shell = source.match(/  function isTabReadShell\(e, st\) \{[\s\S]*?(?=  const naturalNative)/)?.[0];
+  const handlers = source.match(/  ipcMain\.handle\('dex:ai-page-get',[\s\S]*?(?=  \/\/ User-owned capability switches)/)?.[0];
+  assert.ok(prefs && shell && handlers, 'test uses the shipped preference path and exact shell guard');
+  const ipc = new Map(), accounts = new Map(), writes = [], vision = [], broadcasts = [];
+  const registered = new Set(['default','other-fixture']);
+  const url = 'file:///owned-fixture/shell.html';
+  const load = accountId => {
+    if (!accounts.has(accountId)) accounts.set(accountId, profile.loadAccountData(accountId));
+    return accounts.get(accountId);
+  };
+  const factory = new Function('ipcMain','Aof','profile','DEFAULT_AI_CONTEXT_CHARS','isAiContextChars',
+    'nativeShellUrl','getAccountMeta','saveAcc','setAiCap','broadcastCaps', prefs+shell+handlers);
+  factory({handle:(key,fn)=>ipc.set(key,fn)}, e=>({st:e.st,A:load(e.st.accountId)}),
+    profile, DEFAULT_AI_CONTEXT_CHARS, isAiContextChars, url,
+    id=>registered.has(id) ? {id} : null, id=>writes.push(id),
+    (_,cap,on)=>vision.push([cap,on]), id=>broadcasts.push(id));
+  const caller = (accountId='default', attributes={}) => {
+    const frame = {url}, wc = {mainFrame:frame};
+    return {st:{accountId,win:{webContents:wc},...attributes},sender:wc,senderFrame:frame};
+  };
+  return {get:ipc.get('dex:ai-page-get'),set:ipc.get('dex:ai-page-set'),caller,load,writes,vision,broadcasts};
+}
+
+test('Dexi context cap IPC round trips numeric choices per account without saving page permissions', t => {
+  const {profile,accountDir,reopen,profileExports} = fixture(t);
+  const defaults = {usePage:false,fullPage:false,contextChars:12000,useSelection:true};
+  const file = contextFile(accountDir);
+  const one = pagePrefsIpc(profile, profileExports);
+  const owner = one.caller(), second = one.caller('other-fixture');
+  assert.deepEqual(one.get(owner), defaults);
+  assert.deepEqual(one.set(owner,{contextChars:12000}), defaults);
+  assert.equal(fs.existsSync(file),false, 'implicit default need not be written');
+
+  const consent = {usePage:true,fullPage:true,useSelection:false};
+  assert.deepEqual(one.set(owner,consent),{...defaults,...consent});
+  assert.deepEqual(one.vision,[['vision',true]]);
+  assert.deepEqual(one.writes,['default']);
+  assert.deepEqual(one.broadcasts,['default']);
+  assert.equal(fs.existsSync(file),false, 'permission-only writes must never create a numeric cap');
+  assert.deepEqual(one.set(owner,{contextChars:4000}),{...defaults,...consent,contextChars:4000});
+  assert.deepEqual(one.get(one.caller()),{...defaults,...consent,contextChars:4000});
+  assert.deepEqual(one.get(second),defaults);
+  assert.deepEqual(one.set(second,{contextChars:60000}),{...defaults,contextChars:60000});
+  assert.equal(fs.readFileSync(file,'utf8'),'4000');
+  assert.equal(fs.readFileSync(contextFile(profile.accountDir('other-fixture')),'utf8'),'60000');
+  assert.deepEqual(fs.readdirSync(accountDir),['ai-context-chars.json']);
+  assert.deepEqual(one.writes,['default'], 'cap writes do not enqueue ordinary account autosave');
+  assert.deepEqual(one.vision,[['vision',true]]);
+  assert.deepEqual(one.broadcasts,['default']);
+
+  assert.equal(profile.saveAccountData('default', {
+    ...one.load('default'), history:[page], aiPage:{contextChars:24000,...consent}, aiCaps:{vision:true},
+  }),true);
+  assert.equal(fs.readFileSync(file,'utf8'),'4000','ordinary account data flush cannot replace the standalone cap');
+  const fresh = reopen(), two = pagePrefsIpc(fresh,profileExports);
+  assert.deepEqual(two.get(two.caller()),{...defaults,contextChars:4000});
+  assert.deepEqual(two.get(two.caller('other-fixture')),{...defaults,contextChars:60000});
+  assert.deepEqual(fresh.loadAccountData('default').aiPage,{contextChars:4000});
+  assert.equal(fresh.loadAccountData('default').aiCaps,undefined);
+  assert.deepEqual(fresh.loadAccountData('default').history,[page]);
+});
+
+test('context-cap IPC rejects mixed, invalid, private, preview and unregistered requests without side effects', t => {
+  const {profile,accountDir,profileExports} = fixture(t);
+  const ipc = pagePrefsIpc(profile,profileExports), owner = ipc.caller(), defaults=ipc.get(owner);
+  for (const request of [
+    {contextChars:4000,usePage:true},
+    {contextChars:8000,fullPage:true},
+    {contextChars:12000,useSelection:undefined},
+    {contextChars:24000,unknown:true},
+    {contextChars:'4000'},
+    {contextChars:1000},
+    {contextChars:12001},
+    {contextChars:Infinity},
+    {contextChars:NaN},
+    {contextChars:null},
+    {contextChars:undefined},
+  ]) {
+    assert.deepEqual(ipc.set(owner,request),{...defaults,contextCharsSaveFailed:true});
+  }
+  const inherited = Object.create({contextChars:4000});
+  inherited.usePage = true;
+  assert.deepEqual(ipc.set(owner,inherited),{...defaults,contextCharsSaveFailed:true});
+  const detached = {...owner,senderFrame:{url:owner.senderFrame.url}};
+  const wrongUrl = ipc.caller();
+  wrongUrl.senderFrame.url='dexerion://newtab';
+  for (const caller of [ipc.caller('default',{private:true}),ipc.caller('default',{preview:true}),
+    ipc.caller('unregistered'),detached,wrongUrl]) {
+    assert.deepEqual(ipc.set(caller,{contextChars:4000}),{...defaults,contextCharsSaveFailed:true});
+  }
+  assert.deepEqual(ipc.get(owner),defaults);
+  assert.deepEqual(ipc.writes,[]);
+  assert.deepEqual(ipc.vision,[]);
+  assert.deepEqual(ipc.broadcasts,[]);
+  assert.equal(fs.existsSync(contextFile(accountDir)),false);
+  assert.equal(fs.existsSync(contextFile(profile.accountDir('unregistered'))),false);
+});
+
+test('an idempotent cap write preserves exact bytes and checks availability before acknowledging', t => {
+  const {profile,accountDir,reopen,profileExports} = fixture(t);
+  const file = contextFile(accountDir);
+  fs.mkdirSync(accountDir,{recursive:true});
+  const original='\ufeff 8000\r\n';
+  fs.writeFileSync(file,original);
+  const ipc = pagePrefsIpc(profile,profileExports), owner=ipc.caller(), old=ipc.get(owner);
+  assert.equal(old.contextChars,8000);
+  const rename=fs.renameSync;
+  let count=0;
+  const noRename=t.mock.method(fs,'renameSync',(tmp,to)=>{
+    if(to===file) count++;
+    return rename(tmp,to);
+  });
+  assert.deepEqual(ipc.set(owner,{contextChars:8000}),old);
+  assert.equal(count,0);
+  assert.equal(fs.readFileSync(file,'utf8'),original);
+  noRename.mock.restore();
+
+  // Corruption after the initial read is still not overwritten, including
+  // when the proposed edit happens to equal the prior in-memory value.
+  const changed='{"contextChars":4000,"usePage":true}';
+  fs.writeFileSync(file,changed);
+  assert.deepEqual(ipc.set(owner,{contextChars:8000}),{...old,contextCharsSaveFailed:true});
+  assert.deepEqual(ipc.get(owner),old);
+  assert.equal(reopen().loadAccountData('default').aiPage,undefined);
+  assert.equal(fs.readFileSync(file,'utf8'),changed);
+});
+
+for (const [label, raw] of [
+  ['non-JSON','broken\u0000'],
+  ['numeric string','"4000"'],
+  ['unlisted value','60001'],
+  ['object with consent','{"contextChars":4000,"usePage":true}'],
+  ['large payload',' '.repeat(130)+'4000'],
+]) {
+  test('invalid context-cap file is preserved byte-for-byte: '+label, t => {
+    const {profile,accountDir,reopen,profileExports} = fixture(t);
+    const file=contextFile(accountDir);
+    fs.mkdirSync(accountDir,{recursive:true});
+    fs.writeFileSync(file,raw);
+    const ipc=pagePrefsIpc(profile,profileExports), owner=ipc.caller(), before=ipc.get(owner);
+    assert.equal(before.contextChars,12000);
+    assert.deepEqual(ipc.set(owner,{contextChars:12000}),{...before,contextCharsSaveFailed:true});
+    assert.deepEqual(ipc.set(owner,{contextChars:4000}),{...before,contextCharsSaveFailed:true});
+    assert.equal(profile.saveAccountData('default',ipc.load('default')),true);
+    assert.equal(fs.readFileSync(file,'utf8'),raw);
+    assert.equal(reopen().loadAccountData('default').aiPage,undefined);
+  });
+}
+
+test('failed cap reads never impersonate absent bytes or create a replacement', t => {
+  const {profile,accountDir,reopen,profileExports} = fixture(t);
+  const file=contextFile(accountDir);
+  fs.mkdirSync(accountDir,{recursive:true});
+  const raw=' 24000\n';
+  fs.writeFileSync(file,raw);
+  const read=fs.readFileSync;
+  const inaccessible=t.mock.method(fs,'readFileSync',(wanted,...args)=>{
+    if (wanted===file) throw Object.assign(new Error('synthetic unreadable cap'),{code:'EACCES'});
+    return read(wanted,...args);
+  });
+  const ipc=pagePrefsIpc(profile,profileExports), owner=ipc.caller(), before=ipc.get(owner);
+  assert.equal(before.contextChars,12000);
+  assert.deepEqual(ipc.set(owner,{contextChars:4000}),{...before,contextCharsSaveFailed:true});
+  inaccessible.mock.restore();
+  assert.equal(fs.readFileSync(file,'utf8'),raw);
+  assert.deepEqual(reopen().loadAccountData('default').aiPage,{contextChars:24000});
+});
+
+test('an obstructing cap file path is not removed or treated as an absent setting', t => {
+  const {profile,accountDir,profileExports} = fixture(t);
+  const capPath=contextFile(accountDir);
+  fs.mkdirSync(capPath,{recursive:true});
+  const exhibit=path.join(capPath,'unchanged');
+  fs.writeFileSync(exhibit,'keep');
+  const ipc=pagePrefsIpc(profile,profileExports), owner=ipc.caller(), before=ipc.get(owner);
+  assert.deepEqual(ipc.set(owner,{contextChars:8000}),{...before,contextCharsSaveFailed:true});
+  assert.deepEqual(fs.readdirSync(capPath),['unchanged']);
+  assert.equal(fs.readFileSync(exhibit,'utf8'),'keep');
+});
+
+test('context cap only acknowledges after successful flush and rename, preserving previous bytes on failure', t => {
+  const {profile,accountDir,reopen,profileExports} = fixture(t);
+  const ipc=pagePrefsIpc(profile,profileExports), owner=ipc.caller();
+  const initial=ipc.set(owner,{contextChars:4000});
+  assert.equal(initial.contextChars,4000);
+  const file=contextFile(accountDir);
+  const raw=fs.readFileSync(file,'utf8');
+  const fsync=fs.fsyncSync, rename=fs.renameSync;
+  let phase='flush', flushes=0, renames=0;
+  const flushing=t.mock.method(fs,'fsyncSync',fd=>{
+    flushes++;
+    if(phase==='flush') throw new Error('synthetic fsync failure');
+    return fsync(fd);
+  });
+  const moving=t.mock.method(fs,'renameSync',(src,dst)=>{
+    if(dst===file) {
+      renames++;
+      if(phase==='rename') throw new Error('synthetic rename failure');
+    }
+    return rename(src,dst);
+  });
+  for (const issue of ['flush','rename']) {
+    phase=issue;
+    assert.deepEqual(ipc.set(owner,{contextChars:60000}),{...initial,contextCharsSaveFailed:true});
+    assert.deepEqual(ipc.get(owner),initial);
+    assert.equal(fs.readFileSync(file,'utf8'),raw);
+    assert.deepEqual(reopen().loadAccountData('default').aiPage,{contextChars:4000});
+    assert.deepEqual(fs.readdirSync(accountDir),['ai-context-chars.json']);
+  }
+  assert.deepEqual([flushes,renames],[2,1]);
+  phase='success';
+  assert.deepEqual(ipc.set(owner,{contextChars:60000}),{...initial,contextChars:60000});
+  assert.deepEqual(ipc.get(owner),{...initial,contextChars:60000});
+  assert.deepEqual([flushes,renames],[3,2]);
+  moving.mock.restore();
+  flushing.mock.restore();
+  assert.deepEqual(reopen().loadAccountData('default').aiPage,{contextChars:60000});
 });

@@ -113,6 +113,7 @@
     dismissLocalAsk();
     clearQueuedDrafts();
     accountId = next;
+    resetPageLimit();
     activeChat = null;
     chats = [];
     renderList();
@@ -1079,6 +1080,71 @@
   // submit() captures the active tab via dex:ai-read-page and the model gets
   // the whole page as a <page_context> block.
   let pagePrefs = { usePage: false, fullPage: false, contextChars: 12000, useSelection: true };
+  // Track only the numeric cap separately from the session permission
+  // replies. At most one write is in flight; retain the newest keyboard
+  // choice without allowing an older read or reply to repaint the select.
+  const pageLimits = new Set([4000, 8000, 12000, 24000, 60000]);
+  let pageLimit = { committed:null, requested:null, saving:false, revision:0, read:0 };
+  function paintPageLimitStatus(message = '') {
+    const status = $('#ai-set-context-chars-status');
+    if (status && status.textContent !== message) status.textContent = message;
+  }
+  function resetPageLimit() {
+    pageLimit = { committed:null, requested:null, saving:false, revision:0, read:0 };
+    const select = $('#ai-set-context-chars');
+    if (select) select.value = '12000';
+    paintPageLimitStatus();
+  }
+  function watchPageLimitRead(request) {
+    const scope = pageLimit;
+    const read = ++scope.read;
+    const revision = scope.revision;
+    const idle = !scope.saving;
+    return request.then(prefs => {
+      if (scope === pageLimit && scope.read === read && scope.revision === revision && idle &&
+          !scope.saving && pageLimits.has(prefs?.contextChars)) {
+        scope.committed = prefs.contextChars;
+        const select = $('#ai-set-context-chars');
+        if (select) select.value = String(scope.committed);
+      }
+      return prefs;
+    });
+  }
+  function queuePageLimit(select) {
+    const value = Number(select.value);
+    if (!pageLimits.has(value)) return;
+    const scope = pageLimit;
+    ++scope.revision;
+    scope.requested = value;
+    paintPageLimitStatus();
+    if (!scope.saving) void savePageLimit(scope, select);
+  }
+  async function savePageLimit(scope, select) {
+    scope.saving = true;
+    try {
+      while (scope === pageLimit && scope.requested !== null) {
+        const requested = scope.requested;
+        scope.requested = null;
+        const prefs = await window.dexerion.invoke('dex:ai-page-set', { contextChars:requested }).catch(() => null);
+        if (scope !== pageLimit) return;
+        if (pageLimits.has(prefs?.contextChars)) scope.committed = prefs.contextChars;
+        const saved = prefs?.contextChars === requested && !prefs.contextCharsSaveFailed;
+        if (scope.requested !== null) continue;
+        if (!saved && scope.committed === null) {
+          const actual = await window.dexerion.invoke('dex:ai-page-get').catch(() => null);
+          if (scope !== pageLimit) return;
+          if (pageLimits.has(actual?.contextChars)) scope.committed = actual.contextChars;
+          if (scope.requested !== null) continue;
+        }
+        select.value = scope.committed === null ? '' : String(scope.committed);
+        if (!saved) paintPageLimitStatus(scope.committed === null
+          ? 'Couldn’t save or confirm the page text limit. Reopen Settings to check it.'
+          : 'Couldn’t save the page text limit. Showing the last confirmed limit.');
+      }
+    } finally {
+      scope.saving = false;
+    }
+  }
   // Per-site switch for the active tab (hostname + off), read from main.
   let sitePrefs = null;
   let siteContext = '';
@@ -4534,7 +4600,7 @@ function sanitizeInput(text) {
     const statusSeq = loadStatusSeq;
     try {
       const [page, agent, ui, status, caps] = await Promise.all([
-        window.dexerion.invoke('dex:ai-page-get').catch(() => null),
+        watchPageLimitRead(window.dexerion.invoke('dex:ai-page-get').catch(() => null)),
         window.dexerion.invoke('dex:ai-agent-get').catch(() => null),
         window.dexerion.invoke('dex:ai-ui-get').catch(() => null),
         window.dexerion.invoke('dex:ai-status').catch(() => null),
@@ -4553,7 +4619,6 @@ function sanitizeInput(text) {
         set('ai-set-use-page', page.usePage);
         set('ai-set-use-selection', page.useSelection);
         set('ai-set-full-page', page.fullPage);
-        sel('ai-set-context-chars', page.contextChars);
         paintPageToggle();
       }
       if (agent) {
@@ -4652,7 +4717,7 @@ function sanitizeInput(text) {
         (res.off ? 'AI is paused for this site.' : 'AI is allowed for this site.'));
     });
     const selChars = document.getElementById('ai-set-context-chars');
-    if (selChars) selChars.addEventListener('change', () => patchPage({ contextChars: parseInt(selChars.value, 10) || 12000 }));
+    if (selChars) selChars.addEventListener('change', () => queuePageLimit(selChars));
     const selSteps = document.getElementById('ai-set-steps');
     if (selSteps) selSteps.addEventListener('change', () => patchAgent({ agentMaxSteps: parseInt(selSteps.value, 10) || 25 }));
     const route = document.getElementById('ai-route-policy');
