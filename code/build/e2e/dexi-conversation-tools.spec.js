@@ -146,9 +146,11 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
   }
 });
 
-test('Dexi accepts a repeated compact PM clock in normal chat and saves the original task once',async()=>{
+test('Dexi accepts a repeated compact PM clock and offers a model-inferred time through normal chat',async()=>{
   const title='check the blue demo folder';
   const question='help me set a task called '+title+' make it due at 1115 today';
+  const inferredTitle='wind down for bed';
+  const inferredRequest='Add a task called '+inferredTitle+' due at 1115 today';
   let taskDate;
   const mock=await startAiMock({replyFor(body){
     const names=body.tools?.map(t=>t.function?.name) ?? [];
@@ -160,6 +162,11 @@ test('Dexi accepts a repeated compact PM clock in normal chat and saves the orig
     }
     if(input==='1115 PM' && body.messages.some(m=>m.role==='user' && m.content===question))
       return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,time:'23:15'}}]};
+    if(input===inferredRequest){
+      const schema=body.tools.find(t=>t.function?.name==='manage_tasks')?.function?.parameters;
+      if(!schema?.properties?.inferredMeridiem?.enum?.includes('pm')) return 'Inference schema absent.';
+      return {toolCalls:[{name:'manage_tasks',args:{action:'add',title:inferredTitle,time:'23:15',inferredMeridiem:'pm'}}]};
+    }
     return 'No native action selected.';
   }});
   let fx;
@@ -194,6 +201,13 @@ test('Dexi accepts a repeated compact PM clock in normal chat and saves the orig
         d.getHours(),d.getMinutes()];
     },rows[0].dueMs);
     expect(due).toEqual([taskDate,23,15]);
+    await say(inferredRequest);
+    await expect(card).toContainText('Assuming PM from the context');
+    await expect(card).toContainText('23:15');
+    expect((await rpc('dex:tasks-list')).filter(t=>t.title===inferredTitle)).toHaveLength(0);
+    await win.click('#ai-ask-no');
+    await expect(thread).toContainText('No task was changed or shared.');
+    expect((await rpc('dex:tasks-list')).filter(t=>t.title===inferredTitle)).toHaveLength(0);
   } finally {
     try { if(fx) await fx.app.close(); }
     finally {
