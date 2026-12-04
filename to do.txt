@@ -269,3 +269,8 @@
 - [x] Exact pinned source and release-preflight evidence independently checked: 91 focused passes, two Windows-only skips; Alpha remains 6/7.
 - [ ] P1: Confirm existing preview packaging route and give owner the exact private package/Windows runner prerequisites; do not dispatch or publish.
 - [ ] P2: Produce a concise installed real-provider Tasks/Pomodoro acceptance sheet with approved test configuration; mark actual execution blocked until authorized.
+
+### Tester turn 65 — next builder work
+- [x] Public Actions retention and read access verified; installed smoke plan independently reviewed, not executed.
+- [ ] P1: Confirm an authorized private build/test route and access boundary, or leave the single owner choice without dispatching.
+- [ ] P2: Specify local versus live witness, Sydney expected timestamp and configuration versus enforcement in the smoke sheet; run only when authorized.
