@@ -279,3 +279,9 @@
 - [x] Installed test sheet reviewed; local Sydney conversion and exact existing guard-test scope verified.
 - [ ] P1: When authorized, separate installed temporary site-rule attribution from phase enforcement; keep unsupported cases unverified.
 - [ ] P2: Bind all installed receipts to one exact package and disposable profile; invalidate candidate-specific evidence on hash change.
+
+### Scoped 17:26 release checks — 4 Dec
+- [x] Reconciled exact Beta/Alpha passing, failed and deferred evidence without rerunning.
+- [x] Verified public download is the legacy Windows-only installer, not exact Alpha/Beta or Linux.
+- [ ] On release approval, verify each real reviewed platform download by exact hash and record signed enrollment/update proof; keep live NIM as Darrel-owned deferred.
+- [ ] Later scoped polish: hide noneditable Adaptive GPU row; retain runtime behavior.
