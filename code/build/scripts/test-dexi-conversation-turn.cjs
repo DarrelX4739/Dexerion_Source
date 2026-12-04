@@ -383,6 +383,39 @@ test('spaced and packed local clocks are resolved from user data after the model
   }
 });
 
+test('a repeated compact clock answers the pending clarification without opening a second task',async()=>{
+  for (const reply of ['1115 PM','11:15 pm','23:15']) {
+    const f=fixture(), title='check the blue demo folder';
+    const request=f.user('help me set a task called '+title+' make it due at 1115 today');
+    const initial=await f.make(request).localTool(response('manage_tasks',{action:'add',title}));
+    assert.match(initial.text,/AM or PM/);
+    assert.deepEqual([f.cards.length,f.tasks.length],[0,0]);
+    f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+    const answer=await f.make(f.user(reply)).localTool(response('manage_tasks',{action:'add',title,date:'2032-05-01',time:'23:15'}));
+    assert.match(answer.text,/Added/);
+    assert.equal(f.cards.length,1);
+    assert.deepEqual(f.tasks.map(x=>[x.title,x.date,x.time]),[[title,'2032-05-01','23:15']]);
+  }
+});
+
+test('ambiguous, conflicting, negated and denied clarifications cannot save a task',async()=>{
+  for (const [reply,time,allow,cards] of [
+    ['1115 PM or 10 PM','23:15',true,0], ['1030 PM','22:30',true,0], ['1115 PM','11:15',true,0],
+    ['Don’t add it, 1115 PM','23:15',true,0], ['1115 PM','23:15',false,1],
+  ]) {
+    const f=fixture(), title='check the demo clock';
+    const initial=await f.make(f.user('Make a task called '+title+' due at 1115 today'))
+      .localTool(response('manage_tasks',{action:'add',title}));
+    assert.match(initial.text,/AM or PM/);
+    f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+    f.allow(allow);
+    const result=await f.make(f.user(reply)).localTool(response('manage_tasks',{action:'add',title,time}));
+    assert.doesNotMatch(result.text,/Added/);
+    assert.equal(f.cards.length,cards);
+    assert.equal(f.tasks.length,0);
+  }
+});
+
 test('the model can use sidebar utilities alongside Reports and Sites without commands or remote results',async()=>{
   const f=fixture();
   const ids=require('../../code/src/main/dexi-sidebar-utilities').names;

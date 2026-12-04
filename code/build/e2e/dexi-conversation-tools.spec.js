@@ -146,6 +146,63 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
   }
 });
 
+test('Dexi accepts a repeated compact PM clock in normal chat and saves the original task once',async()=>{
+  const title='check the blue demo folder';
+  const question='help me set a task called '+title+' make it due at 1115 today';
+  let taskDate;
+  const mock=await startAiMock({replyFor(body){
+    const names=body.tools?.map(t=>t.function?.name) ?? [];
+    if (!['manage_tasks','make_report','make_site'].every(n=>names.includes(n))) return 'Tool schema absent';
+    const input=body.messages?.findLast(m=>m.role==='user')?.content;
+    if(input===question){
+      taskDate=/Current date: (\d{4}-\d{2}-\d{2})/.exec(body.messages[0]?.content)?.[1];
+      return {toolCalls:[{name:'manage_tasks',args:{action:'add',title}}]};
+    }
+    if(input==='1115 PM' && body.messages.some(m=>m.role==='user' && m.content===question))
+      return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,time:'23:15'}}]};
+    return 'No native action selected.';
+  }});
+  let fx;
+  try {
+    fx=await launchDexerion({aiBase:mock.url,chromiumSandbox:true});
+    const win=fx.win,rpc=(key,...a)=>win.evaluate(([k,args])=>window.dexerion.invoke(k,...args),[key,a]);
+    await rpc('dex:ai-key-set','nvapi-e2e-compact-clock');
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'),thread=win.locator('#ai-messages'),card=win.locator('#ai-ask');
+    async function say(text){
+      await expect(input).toBeVisible();
+      await input.fill(text);
+      await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+      await input.press('Enter');
+    }
+    const matching=async()=>(await rpc('dex:tasks-list')).filter(t=>t.title===title);
+    await say(question);
+    await expect(thread).toContainText('Include AM or PM');
+    await expect(card).toBeHidden();
+    expect(await matching()).toHaveLength(0);
+    await say('1115 PM');
+    expect(taskDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    await expect(card).toContainText('Due '+taskDate+' at 23:15');
+    expect(await matching()).toHaveLength(0);
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Added '+title+' to your tasks');
+    const rows=await matching();
+    expect(rows).toHaveLength(1);
+    const due=await win.evaluate(ms=>{
+      const d=new Date(ms);
+      return [[d.getFullYear(),d.getMonth()+1,d.getDate()].map((n,i)=>String(n).padStart(i?2:4,'0')).join('-'),
+        d.getHours(),d.getMinutes()];
+    },rows[0].dueMs);
+    expect(due).toEqual([taskDate,23,15]);
+  } finally {
+    try { if(fx) await fx.app.close(); }
+    finally {
+      if(fx) await fs.rm(fx.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});
+
 test('two task function calls from normal chat are shown together and saved once in the native Tasks list',async()=>{
   const typed='There are two things for my list: polish the trumpet tomorrow at 7pm high priority; also check the bus timetable today at noon low priority.';
   const day=add=>{const d=new Date();d.setDate(d.getDate()+add);return [d.getFullYear(),d.getMonth()+1,d.getDate()].map((x,i)=>String(x).padStart(i?2:4,'0')).join('-');};

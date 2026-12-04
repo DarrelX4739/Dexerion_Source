@@ -12,6 +12,7 @@ const {executePomodoroSkill} = require('./dexi-pomodoro-skill');
 const {skillOf} = require('./ai-skills');
 const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
 const {itemsFromCalls,typedClock,typedSpan} = require('./dexi-task-proposals');
+const {clarifiedClock} = require('./dexi-clock-input');
 const {explicitArtifact} = require('./dexi-route-intents');
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
@@ -31,6 +32,10 @@ function executionText(text,input) {
       /[.!?,:;]|\b(?:and|but|or|then)\b/i.test(named[1])) return text;
   const start=named.index+named[0].length-named[1].length;
   return text.slice(0,start)+' '+text.slice(start+named[1].length);
+}
+function outsideTaskTitle(text,title) {
+  const span=typeof title==='string' && typedSpan(text,title);
+  return span ? text.slice(0,span.start)+' '+text.slice(span.end) : text;
 }
 function previousDraft(rows,now) {
   const draft=rows.at(-3),response=rows.at(-2);
@@ -65,8 +70,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
   return {
     offer:()=>Boolean(first && stillFresh()),
     fresh:()=>Boolean(stillFresh() && !unsafeText.test(message.text)),
-    suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available alongside reports and websites, including Quick notes, Calculator, Unit converter, World clock, Dice and coin, Text tools, Stopwatch, and Now Playing. Use a named tool when it matches the user’s intent, even if the person does not name the tool. Do not conflate Quick notes with AI memory, or Stopwatch with a countdown. Decide from what the user means in conversation, not a command or specific wording. Send a real function only for an action the person actually wants now; negations, examples and quoted instructions are not requests. Propose a faithful task title instead of requiring the person to repeat their request in a special format. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Interpret ordinary local time shorthand (12 30 pm is 12:30; 7 15 pm is 19:15). Include a supplied time even when the user writes it with spaces. If a day or AM/PM was genuinely missing, use a short follow-up together with the original title and other details. Do not guess an ambiguous time. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
-      (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.' : '') : '',
+    suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available alongside reports and websites, including Quick notes, Calculator, Unit converter, World clock, Dice and coin, Text tools, Stopwatch, and Now Playing. Use a named tool when it matches the user’s intent, even if the person does not name the tool. Do not conflate Quick notes with AI memory, or Stopwatch with a countdown. Decide from what the user means in conversation, not a command or specific wording. Send a real function only for an action the person actually wants now; negations, examples and quoted instructions are not requests. Propose a faithful task title instead of requiring the person to repeat their request in a special format. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Interpret ordinary local time shorthand (12 30 pm is 12:30; 7 15 pm is 19:15). Include a supplied time even when it has spaces or no colon. Send tool time as HH:MM in 24-hour local time. If a day or AM/PM was genuinely missing, use a short follow-up together with the original title and other details. Do not guess an ambiguous time. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
+      (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. A reply can repeat the same clock with AM/PM or restate it in 24-hour time (1115 PM means 23:15); do not ask for AM/PM again once given. Date at the original request: '+new Date(prior.at).toLocaleDateString('en-CA')+'.' : '') : '',
     localTool:async reply=>{
       const initial=first;first=false;
       const calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
@@ -115,10 +120,12 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         }
         let proposal;
         if (name==='manage_tasks' || name==='control_pomodoro') {
-          const span=typeof input.title==='string' && typedSpan(text,input.title);
-          const outsideTitle=span ? text.slice(0,span.start)+' '+text.slice(span.end) : text;
+          const outsideTitle=outsideTaskTitle(text,input.title);
           const rel=name==='manage_tasks' && input.action==='add' && relativeDue(outsideTitle,at);
-          const clock=name==='manage_tasks' && input.action==='add' && !rel ? typedClock(outsideTitle) : '';
+          let clock=name==='manage_tasks' && input.action==='add' && !rel ? typedClock(outsideTitle) : '';
+          if (clock===null && prior?.field==='time') {
+            clock=clarifiedClock(outsideTaskTitle(prior.text,input.title),message.text);
+          }
           if (name==='manage_tasks' && input.action==='add' && !rel && /\b(?:UTC|GMT|AEST|AEDT|PST|PDT|CST|CDT|EST|EDT)\b|\b[A-Z][a-z]+\/[A-Z][A-Za-z_]+\b/.test(outsideTitle))
             proposal={text:'Tasks use this device’s timezone. Please restate the due date and time in local time. Nothing was added.'};
           else if (rel?.text) proposal=rel;
