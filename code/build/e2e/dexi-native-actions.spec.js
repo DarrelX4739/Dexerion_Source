@@ -433,3 +433,123 @@ test('sidebar Pomodoro tool starts the requested work and break and applies nati
     }
   }
 });
+
+test('sidebar Focus consent cannot reset or skip a replacement timer in another window', async()=>{
+  const {startAiMock}=require('./ai-mock');
+  const startText='I’d like to focus for 20 minutes';
+  const resetText='End this Focus Timer session and return it to the beginning.';
+  const skipText='Move on to the next phase of my Focus Timer.';
+  const mock=await startAiMock({replyFor:body=>{
+    const text=body.messages?.findLast(m=>m.role==='user')?.content;
+    const args=text===startText?{action:'start',workMin:20}:
+      text===resetText?{action:'reset'}:text===skipText?{action:'skip'}:null;
+    if (!args || !body.tools?.some(t=>t.function?.name==='control_pomodoro')) return 'No timer tool was selected.';
+    return {toolCalls:[{name:'control_pomodoro',args}]};
+  }});
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1});
+    const {app,win}=fixture;
+    const rpc=(page,name,...params)=>page.evaluate(([key,args])=>window.dexerion.invoke(key,...args),[name,params]);
+    await rpc(win,'dex:ai-key-set','nvapi-e2e-pomodoro-consent-key');
+    const domain='focus-consent-fixture.invalid';
+    // Seed disposable defaults, then use the ordinary shell controls to
+    // replace the session. The AI-started work phase overrides workMin only.
+    await rpc(win,'dex:pomo-configure',{workMin:26,breakMin:6,sound:'off',blocklist:[domain]});
+    const saved=await rpc(win,'dex:pomo-state');
+    const account=(await rpc(win,'dex:get-state')).account.id;
+    const id=await rpc(win,'dex:new-window','about:blank');
+    let peer;
+    await expect.poll(async()=>{
+      for (const page of app.windows()) {
+        if (page===win || !page.url().includes('shell.html')) continue;
+        const state=await rpc(page,'dex:get-state').catch(()=>null);
+        if (state?.winId===id && state.active) { peer=page; return true; }
+      }
+      return false;
+    }).toBe(true);
+    expect((await rpc(peer,'dex:get-state')).account.id).toBe(account);
+    await peer.evaluate(()=>{
+      window.DexSidebarRailSettings.apply({railMode:'expanded'});
+      window.DexSidebarToolSettings.apply({timer:'inline'});
+    });
+
+    await win.bringToFront();
+    await rpc(win,'dex:ai-open');
+    const input=win.locator('#ai-input'), card=win.locator('#ai-ask');
+    const yes=win.locator('#ai-ask-yes'), send=win.locator('#ai-send'), thread=win.locator('#ai-messages');
+    const stale=thread.getByText('The Focus Timer changed before approval. Nothing changed. Ask again to control the current timer.',{exact:true});
+    let staleCount=0;
+    async function ask(text,title) {
+      await win.bringToFront();
+      await expect(send).toHaveAttribute('aria-label','Send');
+      await input.fill(text);
+      await input.press('Enter');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText(title);
+      await expect(yes).toBeFocused();
+    }
+    async function confirmKeyboard() {
+      await win.bringToFront();
+      await yes.press('Enter');
+      await expect(card).toBeHidden();
+      await expect(send).toHaveAttribute('aria-label','Send');
+    }
+    const both=async expected=>{
+      await expect.poll(async()=>{
+        const matches=s=>Object.entries(expected).every(([key,value])=>
+          Array.isArray(value)?JSON.stringify(s[key])===JSON.stringify(value):s[key]===value);
+        return matches(await rpc(win,'dex:pomo-state')) && matches(await rpc(peer,'dex:pomo-state'));
+      }).toBe(true);
+    };
+    const transport=peer.locator('#rt-toggle');
+    async function peerReset() {
+      await peer.bringToFront();
+      // The inline panel deliberately hides when the shell loses focus.
+      await peer.locator('#sidebar-tool-icons [data-tool-id="timer"]').press('Enter');
+      await expect(peer.locator('#rail-timer')).toBeVisible();
+      await peer.locator('#rt-reset').click();
+      await expect(transport).toHaveAttribute('aria-label','Start focus timer');
+    }
+    const active={phase:'work',running:true,blocking:true,workMin:26,breakMin:6,sound:'off',blocklist:[domain]};
+    await ask(startText,'Start the Focus Timer?');
+    await confirmKeyboard();
+    await both({...active,workMin:20});
+
+    for (const [text,title] of [[resetText,'Reset the Focus Timer?'],[skipText,'Skip a phase of the Focus Timer?']]){
+      await ask(text,title);
+      const old=await rpc(win,'dex:pomo-state');
+      await peerReset();
+      await transport.click();
+      await expect(transport).toHaveAttribute('aria-label','Pause focus timer');
+      const replacement=await rpc(peer,'dex:pomo-state');
+      expect(replacement.endsAt).toBeGreaterThan(old.endsAt);
+      await both({...active,endsAt:replacement.endsAt});
+      await expect(card).toBeVisible();
+      await confirmKeyboard();
+      await expect(stale).toHaveCount(++staleCount);
+      await both({...active,endsAt:replacement.endsAt});
+      await expect(thread).not.toContainText('The Focus Timer is idle.');
+      await expect(thread).not.toContainText('The break phase is paused or queued');
+    }
+
+    // Fresh consent remains valid across an observed real tick; a duplicate
+    // Skip would go back to Work, so both shells settling on Break is required.
+    await ask(skipText,'Skip a phase of the Focus Timer?');
+    const beforeTick=await rpc(win,'dex:pomo-state');
+    await expect.poll(async()=>(await rpc(win,'dex:pomo-state')).remainMs).toBeLessThan(beforeTick.remainMs);
+    await confirmKeyboard();
+    await expect(thread).toContainText('The break phase is paused or queued');
+    await both({...active,phase:'break',running:false,blocking:false,endsAt:0,remainMs:6*60000});
+    await expect(stale).toHaveCount(2);
+    expect(mock.requests.map(({body})=>body.messages?.findLast(m=>m.role==='user')?.content))
+      .toEqual([startText,resetText,skipText,skipText]);
+    await peerReset();
+    await both(saved);
+  } finally {
+    try { if(fixture) await fixture.app.close(); } finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});
