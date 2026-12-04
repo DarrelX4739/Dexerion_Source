@@ -59,12 +59,15 @@ test('a connected Dexi chooses extension tools in chat and keeps inventory local
   let app;
   try {
     const file=path.join(profile,'extensions.json');
-    await fs.writeFile(file,JSON.stringify([
-      {name:fixtureName,managementId:'connected-fixture-only',enabled:false,path:fixturePath,version:'1.0',manifestVersion:3},
-    ]));
+    // Seed the stored form so the normal restore-time save is byte-stable.
+    // Comparing an early snapshot of unnormalized bytes races that save.
+    const initial=JSON.stringify([
+      {name:fixtureName,managementId:'connected-fixture-only',enabled:false,path:fixturePath,version:'1.0',manifestVersion:3,ids:{}},
+    ],null,2);
+    await fs.writeFile(file,initial);
     const fx=await launchDexerion({profile,aiBase:mock.url,chromiumSandbox:true,attempts:1});
     app=fx.app;
-    const initial=await fs.readFile(file,'utf8');
+    expect(await fs.readFile(file,'utf8')).toBe(initial);
     const win=fx.win,rpc=(channel,...args)=>win.evaluate(([channel,args])=>window.dexerion.invoke(channel,...args),[channel,args]);
     await rpc('dex:ai-key-set','nvapi-e2e-extensions-inventory');
     await rpc('dex:ai-open');
