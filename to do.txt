@@ -372,3 +372,7 @@
 ### Overnight turn 77 — tester next
 - [x] Added local-scope task completion/reopen and Focus status privacy checks in existing native mock fixtures; 62 local checks passed.
 - [ ] Dexi: exact Beta `8bdb75b` qualification; report actual native evidence, separate unrelated Windows limitations.
+
+### Overnight turn 77 — builder next
+- [x] Exact Alpha `63510dc` 6/7. Windows/Linux pass new Tasks complete/reopen and local Focus status privacy tests. Separate Windows per-site relaunch/cleanup failed.
+- [ ] P1 Bind pending Focus pause/resume/skip/reset approval to its original session and meaningful phase/control state. Reproduce exact stale Reset and Skip controls; leave fresh approvals across ordinary ticks working. No on-disk revision, user data, or unrelated UI changes. Stop at 06:00 AEDT.
