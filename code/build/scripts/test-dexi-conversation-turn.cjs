@@ -693,6 +693,71 @@ test('Sydney spring-forward keeps tomorrow and rejects nonexistent local task ti
   }
 });
 
+test('repeated local Tasks times show the first occurrence and exact saved offset',async()=>{
+  const scenarios={
+    'Australia/Sydney':{time:'02:30',expected:'2027-04-03T15:30:00.000Z',ordinary:'03:30'},
+    'Australia/Lord_Howe':{time:'01:45',expected:'2027-04-03T14:45:00.000Z',ordinary:'02:00'},
+  };
+  const zone=process.env.DEX_TEST_FOLD_CLOCK;
+  if (!Object.hasOwn(scenarios,zone)) {
+    const {spawnSync}=require('node:child_process');
+    for (const z of Object.keys(scenarios)) {
+      const env={...process.env,TZ:z,DEX_TEST_FOLD_CLOCK:z};
+      delete env.NODE_TEST_CONTEXT;
+      const child=spawnSync(process.execPath,[
+        '--test','--test-reporter=tap','--test-name-pattern=^repeated local Tasks times',__filename,
+      ],{env,encoding:'utf8',timeout:15000});
+      assert.ifError(child.error);
+      assert.equal(child.status,0,child.stdout+child.stderr);
+      assert.match(child.stdout,/^# pass 1$/m);
+    }
+    return;
+  }
+  assert.equal(Intl.DateTimeFormat().resolvedOptions().timeZone,zone);
+  const {makeTask}=require('../../code/src/main/tasks');
+  const {time,expected,ordinary}=scenarios[zone], day='2027-04-04';
+  // A winter send has a different offset from the first due occurrence.
+  const sent=new Date(2026,6,1,12).getTime();
+  assert.notEqual(new Date(sent).getTimezoneOffset(),new Date(expected).getTimezoneOffset());
+  async function ask(time,allow=true,changeZone=false) {
+    const f=fixture(); f.allow(allow);
+    if (changeZone) f.before(()=>{process.env.TZ='Etc/UTC';});
+    const text='Make a task called pack reeds due '+day+(time?' at '+time:'');
+    const u=f.user(text,{createdAt:sent});
+    const turn=f.make(u,{now:()=>sent,tasks:(action,input)=>{
+      assert.equal(action,'add');
+      const row=makeTask(input);
+      f.tasks.push(row);
+      return row;
+    }});
+    const result=await createSkillLoop({
+      turn:async()=>response('manage_tasks',{action:'add',title:'pack reeds',date:day,...(time?{time}:{})}),
+      localTool:turn.localTool,dispatch:()=>assert.fail('Task results must stay local'),
+    }).run([u]);
+    assert.equal(result.localOnly,true);
+    assert.equal(f.cards.length,1);
+    return {f,result,detail:f.cards[0].detail};
+  }
+  const show=/first occurrence.*UTC\+11:00/i;
+  const done=await ask(time);
+  assert.match(done.detail,show);
+  assert.match(done.result.text,show);
+  assert.equal(done.f.tasks.length,1);
+  assert.equal(new Date(done.f.tasks[0].dueMs).toISOString(),expected);
+  const declined=await ask(time,false);
+  assert.match(declined.detail,show);
+  assert.match(declined.result.text,/No task was changed/);
+  assert.equal(declined.f.tasks.length,0);
+  const clear=await ask(ordinary), dayOnly=await ask();
+  assert.doesNotMatch(clear.detail+clear.result.text+dayOnly.detail+dayOnly.result.text,/first occurrence|UTC\+/);
+  assert.equal(clear.f.tasks.length,1);
+  assert.equal(dayOnly.f.tasks.length,1);
+  const shifted=await ask(time,true,true);
+  assert.match(shifted.detail,show);
+  assert.match(shifted.result.text,/time zone changed.*Nothing/s);
+  assert.equal(shifted.f.tasks.length,0);
+});
+
 test('a bound clarification and explicit earlier draft have their own local calendar',async()=>{
   const before=new Date(2032,4,1,23,59,59).getTime(), after=before+2000;
   const read=(f,text,createdAt)=>f.make(f.user(text,{createdAt}),{now:()=>after});

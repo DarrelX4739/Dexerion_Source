@@ -71,7 +71,7 @@ function describeClock(state) {
   const time = Math.floor(secs/60) + ':' + String(secs%60).padStart(2,'0');
   return 'The '+state.phase+' timer is '+(state.running?'running':'paused')+' with '+time+' left.';
 }
-function runNativeIntent(command, { tasks, pomodoro }) {
+function runNativeIntent(command, { tasks, pomodoro, formatTaskDue }) {
   const {kind,action,input}=command;
   if (kind === 'pomo') {
     const result=pomodoro(action,input);
@@ -84,7 +84,8 @@ function runNativeIntent(command, { tasks, pomodoro }) {
   if (action === 'help') return 'A task needs a title and due date. Try “Add a task to buy groceries tomorrow at 15:30”.';
   if (action === 'add') {
     const created=tasks('add',input);
-    return 'Added **'+display(created.title)+'** to your tasks for '+display(input.date)+(input.time?' at '+input.time:'')+'.';
+    const due=formatTaskDue?.(created) ?? (display(input.date)+(input.time?' at '+input.time:''));
+    return 'Added **'+display(created.title)+'** to your tasks for '+due+'.';
   }
   const all=tasks('list');
   if (action === 'list') {

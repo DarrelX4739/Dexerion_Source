@@ -559,3 +559,67 @@ test('sidebar Focus consent cannot reset or skip a replacement timer in another 
     }
   }
 });
+
+test('single Task approval identifies the repeated hour in light and dark at narrow width', async({},info)=>{
+  const {startAiMock}=require('./ai-mock');
+  const due='2027-04-04', time='02:30', firstEpoch=Date.parse('2027-04-03T15:30:00Z');
+  const titleByTheme={light:'pack spare reeds',dark:'pack concert reeds'};
+  const textOf=title=>'Could you make me a task called '+title+' due '+due+' at 2:30am?';
+  const mock=await startAiMock({replyFor:body=>{
+    const text=body.messages?.findLast(m=>m.role==='user')?.content;
+    const title=Object.values(titleByTheme).find(t=>text===textOf(t));
+    if (!title || !body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'No Tasks function selected.';
+    return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,date:due,time}}]};
+  }});
+  let fixture;
+  try {
+    fixture=await launchDexerion({aiBase:mock.url,chromiumSandbox:true,attempts:1,env:{TZ:'Australia/Sydney'}});
+    const {app,win}=fixture;
+    expect(await app.evaluate(()=>new Date('2027-04-03T15:30:00Z').getTimezoneOffset())).toBe(-660);
+    const rpc=(name,...params)=>win.evaluate(([key,args])=>window.dexerion.invoke(key,...args),[name,params]);
+    await rpc('dex:ai-key-set','nvapi-e2e-task-fold-key');
+    await rpc('dex:ai-ui-set',{width:320});
+    await rpc('dex:ai-open');
+    const input=win.locator('#ai-input'), card=win.locator('#ai-ask');
+    const yes=win.locator('#ai-ask-yes'), no=win.locator('#ai-ask-no'), thread=win.locator('#ai-messages');
+    await expect.poll(()=>win.locator('#ai-sidebar').evaluate(p=>Math.round(p.getBoundingClientRect().width))).toBe(320);
+    for (const [theme,title] of Object.entries(titleByTheme)) {
+      await rpc('dex:settings-save',{theme});
+      await expect(win.locator(':root')).toHaveAttribute('data-theme',theme);
+      await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+      await input.fill(textOf(title));
+      await input.press('Enter');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('Add task: '+title+'?');
+      const detail=card.locator('#ai-ask-desc');
+      await expect(detail).toContainText('first occurrence of 02:30 (UTC+11:00)');
+      await expect.poll(()=>detail.evaluate(p=>p.clientWidth>0&&p.scrollWidth<=p.clientWidth)).toBe(true);
+      await expect(yes).toBeFocused();
+      await expect(win.locator('#ai-ask-always')).toBeHidden();
+      expect(await rpc('dex:tasks-list')).toEqual([]);
+      await card.screenshot({path:info.outputPath('appearance-task-fold-'+theme+'.png'),animations:'disabled'});
+      if (theme==='light') {
+        await yes.press('Shift+Tab');
+        await expect(no).toBeFocused();
+        await no.press('Enter');
+        await expect(thread).toContainText('No task was changed or shared.');
+        expect(await rpc('dex:tasks-list')).toEqual([]);
+      } else {
+        await yes.press('Enter');
+        await expect(thread).toContainText('2027-04-04 at 02:30, first occurrence (UTC+11:00)');
+        const saved=await rpc('dex:tasks-list');
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({title,dueMs:firstEpoch,hasTime:true});
+      }
+      await expect(card).toBeHidden();
+    }
+    const conversation=mock.requests.filter(({body})=>body.messages?.some(m=>m.role==='user'&&Object.values(titleByTheme).some(t=>m.content===textOf(t))));
+    expect(conversation).toHaveLength(2);
+    expect(conversation.every(({body})=>!body.messages.some(m=>m.role==='tool'||String(m.content).includes('first occurrence')))).toBe(true);
+  } finally {
+    try { if(fixture) await fixture.app.close(); } finally {
+      if(fixture) await fs.rm(fixture.profile,{recursive:true,force:true,maxRetries:5});
+      await mock.close();
+    }
+  }
+});
