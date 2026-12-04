@@ -1180,6 +1180,51 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     body: await run.win.locator('#ai-settings-sheet .ai-group').first().screenshot(),
     contentType:'image/png',
   });
+  // This witness uses the existing two real restarts of the disposable
+  // profile. It records current behavior; a persisted value or a reset is
+  // not promoted to a release result until the tester sees the receipts.
+  const textLimit = () => run.win.getByRole('combobox', {
+    name:'Page text limit (characters)',exact:true,
+  });
+  async function capSnapshot(stage, requested) {
+    const prefs = await invoke('dex:ai-page-get');
+    await expect(run.win.locator('#ai-set-use-page')).not.toBeChecked();
+    await expect(run.win.locator('#ai-set-full-page')).not.toBeChecked();
+    expect(prefs).toMatchObject({usePage:false,fullPage:false});
+    await expect(textLimit()).toHaveValue(String(prefs.contextChars));
+    const selected = Number(await textLimit().inputValue());
+    const result = {
+      stage, requested, selected, getter:prefs.contextChars,
+      usePage:prefs.usePage,fullPage:prefs.fullPage,useSelection:prefs.useSelection,
+    };
+    console.log('[page-cap-restart] '+JSON.stringify(result));
+    await testInfo.attach('appearance-page-cap-restart-'+requested+'-'+stage, {
+      body:await textLimit().screenshot({scale:'css',animations:'disabled'}),contentType:'image/png',
+    });
+    return result;
+  }
+  async function selectCap(value) {
+    const prefs = await invoke('dex:ai-page-get');
+    expect(prefs).toMatchObject({usePage:false,fullPage:false});
+    const values = [4000,8000,12000,24000,60000];
+    let current = values.indexOf(prefs.contextChars);
+    const target = values.indexOf(value);
+    expect(current).toBeGreaterThanOrEqual(0);
+    expect(target).toBeGreaterThanOrEqual(0);
+    const select = textLimit();
+    await expect(select).toHaveValue(String(prefs.contextChars));
+    await select.focus();
+    while (current !== target) {
+      const step = Math.sign(target-current);
+      await select.press(step < 0 ? 'ArrowUp' : 'ArrowDown');
+      current += step;
+      await expect(select).toHaveValue(String(values[current]));
+      await expect.poll(() => invoke('dex:ai-page-get')).toEqual({...prefs,contextChars:values[current]});
+    }
+  }
+  const sameNonCapPreferences = (before, after) =>
+    expect({usePage:after.usePage,fullPage:after.fullPage,useSelection:after.useSelection})
+      .toEqual({usePage:before.usePage,fullPage:before.fullPage,useSelection:before.useSelection});
   try {
     run = await launchDexerion({env:{DEX_E2E_SITE_PEER_TRACE:'1'}});
     profile = run.profile;
@@ -1253,23 +1298,34 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await focusPaint('site-switch-forced-colors-unchecked',false,{checkThumb:true});
     await run.win.emulateMedia({ forcedColors:null });
     await setTheme('dark');
+    await selectCap(4000);
+    const lower = await capSnapshot('before',4000);
+    expect(lower.getter).toBe(4000);
     await run.app.close();
     run = null;
     run = await launchDexerion({ profile });
     await navigate(paused);
     await openSiteSettings();
     await check(paused, true);
+    expect((await invoke('dex:get-state')).account.id).toBe(account);
+    sameNonCapPreferences(lower,await capSnapshot('after',4000));
     await toggle().focus();
     await toggle().press('Space');
     await check(paused, false);
     await expect(toggle()).toBeFocused();
     await expect(run.win.getByRole('status').filter({hasText:'AI is allowed for this site.'})).toBeVisible();
+    await selectCap(60000);
+    const upper = await capSnapshot('before',60000);
+    expect(upper.getter).toBe(60000);
     await run.app.close();
     run = null;
     run = await launchDexerion({ profile });
     await navigate(paused);
     await openSiteSettings();
     await check(paused, false);
+    expect((await invoke('dex:get-state')).account.id).toBe(account);
+    sameNonCapPreferences(upper,await capSnapshot('after',60000));
+    await selectCap(12000);
     await navigate(control);
     await check(control, false);
     await checkNarrowPageAccess();
