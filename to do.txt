@@ -336,3 +336,8 @@
 - [x] Saved Sessions paraphrases use a real model-selected tool; keep exact typed name and no unauthorized writes.
 - [x] Added connected Extensions list/open evidence fixture without production changes.
 - [ ] Dexi: run exact `195bec0` Windows/Linux QA, check sidebar stage logs in rounds 12–15, verify session and Extensions receipts and any distinct remaining blocker.
+
+### Overnight turn 73 — builder next
+- [x] 202 independent local checks; Linux confirmed Saved Sessions, Tasks and Pomodoro. Exact Alpha 5/7, not an all-green candidate.
+- [ ] P1 Stabilize post-restore Extensions fixture baseline without weakening mutation/privacy assertions.
+- [ ] P1 Re-run unchanged Windows fixture and native qualification on next real candidate; investigate reproducible PowerShell timeout only if needed.
