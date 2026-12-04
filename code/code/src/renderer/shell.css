@@ -1324,6 +1324,11 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
 .ai-report-comment[hidden] { display:none; }
 .ai-report-comment:hover { background:color-mix(in srgb, var(--accent) 14%, transparent); }
 .ai-hint-p { font-size:12px; color:var(--muted); line-height:1.45; margin:0; }
+/* Keep the live region mounted without taking space until there is feedback. */
+#ai-set-context-chars-status:empty {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+
 .ai-input, .ai-select { width:100%; padding:8px 10px; font-size:13.5px; }
 .ai-mono { font-family:var(--font-mono); font-size:12.5px; }
 .ai-divider { height:1px; background:var(--hair); border:0; margin:0; }

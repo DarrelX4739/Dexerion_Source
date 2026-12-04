@@ -10,7 +10,7 @@ const { beginCredentialSubmission, advanceCredentialSubmission, eligibleCredenti
 const { stageIdentifier, advanceIdentifier, isIdentifierDestination } = require('./credential-steps');
 const { MAX_RULES: MAX_POPUP_RULES, popupRuleOrigin, popupBlockList, blocksSeparatePopup } = require('./site-popups');
 const { readKeywordRules, changeKeywordRules, resolveKeywordInput, isKeywordDraft } = require('./search-keywords');
-const { SEARCH_ENGINES, writeJsonAtomic } = require('./profile');
+const { SEARCH_ENGINES, writeJsonAtomic, DEFAULT_AI_CONTEXT_CHARS, isAiContextChars } = require('./profile');
 const { BRAND, releaseIdentity } = require('./branding');
 const parity = require('./browser-parity');
 const readerStyle = require('./reader-appearance');
@@ -5631,15 +5631,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return AI_DIFFICULTIES.includes(value) ? value : 'medium';
   }
 
-  // Page-reading prefs (Phase 1: read-only scAI extract process). Stored per
-  // account alongside chats/memory and persisted via saveAcc on change —
-  // never optimistic-UI-only.
+  // Page-reading prefs: only the numeric context limit is durable. The
+  // reading/selection permissions remain in memory as before.
   function pagePrefs(A) {
     const p = (A && A.aiPage && typeof A.aiPage === 'object') ? A.aiPage : {};
     return {
       usePage: p.usePage === true,
       fullPage: p.fullPage === true, // scAI default: article text, not the whole document
-      contextChars: Math.max(1000, Math.min(60000, parseInt(p.contextChars, 10) || 12000)),
+      contextChars: isAiContextChars(p.contextChars) ? p.contextChars : DEFAULT_AI_CONTEXT_CHARS,
       useSelection: p.useSelection !== false,
     };
   }
@@ -8009,11 +8008,24 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const { st, A } = Aof(e);
     const cur = pagePrefs(A);
     const p = (patch && typeof patch === 'object') ? patch : {};
+    if ('contextChars' in p) {
+      // The native select sends only this value. Don't partially apply a
+      // request that also changes capabilities, or allow other UI surfaces
+      // to turn a transient page-pref write into a durable account change.
+      if (!Object.hasOwn(p, 'contextChars') || Reflect.ownKeys(p).length !== 1 ||
+          !isAiContextChars(p.contextChars) || st.private || st.preview ||
+          !getAccountMeta(st.accountId) || !isTabReadShell(e, st) ||
+          !profile.saveAccountAiContextChars(st.accountId, p.contextChars)) {
+        return { ...cur, contextCharsSaveFailed: true };
+      }
+      if (p.contextChars === cur.contextChars) return cur;
+      A.aiPage = { ...A.aiPage, contextChars: p.contextChars };
+      return pagePrefs(A);
+    }
     A.aiPage = {
       usePage: p.usePage === undefined ? cur.usePage : Boolean(p.usePage),
       fullPage: p.fullPage === undefined ? cur.fullPage : Boolean(p.fullPage),
-      contextChars: p.contextChars === undefined ? cur.contextChars
-        : Math.max(1000, Math.min(60000, parseInt(p.contextChars, 10) || 12000)),
+      contextChars: cur.contextChars,
       useSelection: p.useSelection === undefined ? cur.useSelection : Boolean(p.useSelection),
     };
     // Page reading and the eye button are one capability. Keep both homes in
