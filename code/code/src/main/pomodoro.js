@@ -41,6 +41,9 @@ function createPomodoro({ profile, notify, onChange }) {
   };
 
   let session = null;
+  // Main-process identity for a pending AI approval. Ordinary clock ticks,
+  // defaults and blocklist edits do not replace a session or its phase.
+  let controlRevision = 0;
   function savedConfig() {
     const s = (profile && profile.data && profile.data.settings) || {};
     return {
@@ -103,6 +106,7 @@ function createPomodoro({ profile, notify, onChange }) {
       emit('tick');
       return;
     }
+    controlRevision++;
     state.running = false;
     if (state.phase === 'work') {
       state.phase = 'break';
@@ -120,6 +124,7 @@ function createPomodoro({ profile, notify, onChange }) {
   }
 
   function begin(phase, ms) {
+    controlRevision++;
     state.phase = phase;
     state.remainMs = ms;
     state.endsAt = Date.now() + ms;
@@ -130,6 +135,11 @@ function createPomodoro({ profile, notify, onChange }) {
 
   const api = {
     state: publicState,
+    captureControlApproval() {
+      const expected = controlRevision;
+      // A suspended or busy process can reach the deadline before its tick.
+      return () => controlRevision === expected && (!state.running || Date.now() < state.endsAt);
+    },
     savedConfig,
     startSession(phase, overrides) {
       if (state.phase !== 'idle') return null;
@@ -164,6 +174,7 @@ function createPomodoro({ profile, notify, onChange }) {
     toggle() {
       if (state.running) return api.pause();
       if (state.phase === 'idle') return api.start('work');
+      controlRevision++;
       state.running = true;
       state.endsAt = Date.now() + Math.max(MIN_MS, state.remainMs);
       startTick();
@@ -172,6 +183,7 @@ function createPomodoro({ profile, notify, onChange }) {
     },
     pause() {
       if (!state.running) return publicState();
+      controlRevision++;
       state.remainMs = Math.max(0, state.endsAt - Date.now());
       state.running = false;
       state.endsAt = 0;
@@ -180,6 +192,7 @@ function createPomodoro({ profile, notify, onChange }) {
       return publicState();
     },
     skip() {
+      if (state.phase !== 'idle') controlRevision++;
       stopTick();
       state.running = false;
       state.endsAt = 0;
@@ -189,6 +202,7 @@ function createPomodoro({ profile, notify, onChange }) {
       return publicState();
     },
     reset() {
+      if (state.phase !== 'idle') controlRevision++;
       stopTick();
       session = null;
       state.phase = 'idle';

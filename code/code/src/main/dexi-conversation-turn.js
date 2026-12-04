@@ -8,7 +8,7 @@ const utilities=require('./dexi-sidebar-utilities');
 const {prepare:prepareBrowser} = require('./dexi-browser-tools');
 const {relativeDue} = require('./dexi-relative-due');
 const {runNativeIntent} = require('./dexi-native-intents');
-const {executePomodoroSkill} = require('./dexi-pomodoro-skill');
+const {bindPomodoroApproval,staleTimerApproval,executePomodoroSkill} = require('./dexi-pomodoro-skill');
 const {skillOf} = require('./ai-skills');
 const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
 const {itemsFromCalls,typedClock,typedSpan} = require('./dexi-task-proposals');
@@ -191,6 +191,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         const match=()=>tasks('list').filter(t=>t.title.trim().toLowerCase()===cmd.input.title.toLowerCase());
         const target=isTask && ['complete','reopen'].includes(cmd.action) ? match() : null;
         if (target && target.length!==1) return {text:'I couldn’t identify one task with that title. Nothing changed.'};
+        const timerStillMatches=name==='control_pomodoro' ? bindPomodoroApproval(cmd,timer) : null;
         const ok=proposal.approval===false || await confirm(name,proposal);
         if (!stillFresh()) return {cancelled:true};
         if (!ok) return {text:isTask?'No task was changed or shared.':name==='control_pomodoro'?'Timer unchanged.':'No browser action was taken.'};
@@ -198,6 +199,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           const same=match();
           if (same.length!==1 || same[0].id!==target[0].id || same[0].done!==target[0].done) return {text:'That task changed before approval. Nothing was changed.'};
         }
+        if (timerStillMatches && !timerStillMatches()) return {text:staleTimerApproval};
         emit(name,'skill-run'); ran=true;
         let result;
         if (isTask) result={ok:true,text:runNativeIntent(cmd,{tasks})};

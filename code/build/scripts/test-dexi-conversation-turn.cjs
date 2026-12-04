@@ -684,6 +684,46 @@ test('the model can propose reversible Focus Timer changes without a trigger ver
   assert.equal(f.timer.state().running,true);
 });
 
+test('Focus Timer approval cannot act on a replaced session or changed controls',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  for (const [action, wording, prepare, change] of [
+    ['reset','Reset my Focus Timer',()=>{},timer=>{timer.reset();timer.startSession('work',{workMin:40});}],
+    ['skip','Skip this Focus Timer phase',()=>{},timer=>timer.start('break',{breakMs:540000})],
+    ['pause','Pause my Focus Timer',()=>{},timer=>{timer.pause();timer.toggle();}],
+    ['resume','Resume my Focus Timer',timer=>timer.pause(),timer=>{timer.toggle();timer.pause();}],
+    ['reset','Reset my Focus Timer',()=>{},()=>t.mock.timers.tick(1200000)],
+    ['skip','Skip this Focus Timer phase',()=>{},()=>t.mock.timers.setTime(Date.now()+1200000)],
+  ]) {
+    const f=fixture();
+    t.after(()=>f.timer.reset());
+    f.timer.startSession('work',{workMin:20});
+    prepare(f.timer);
+    let approve;
+    const turn=f.make(f.user(wording),{confirm:()=>new Promise(resolve=>{approve=resolve;})});
+    const pending=turn.localTool(response('control_pomodoro',{action}));
+    assert.equal(typeof approve,'function',action);
+    change(f.timer);
+    const observed=f.timer.state();
+    approve(true);
+    assert.match((await pending).text,/timer changed before approval/i,action);
+    assert.deepEqual(f.timer.state(),observed,action);
+    assert.deepEqual(f.events,[],action);
+    f.timer.reset();
+  }
+});
+
+test('Focus Timer approval remains valid while only the countdown advances',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const f=fixture();
+  t.after(()=>f.timer.reset());
+  f.timer.startSession('work',{workMin:20});
+  f.before(()=>t.mock.timers.tick(2000));
+  const reply=await f.make(f.user('Pause my Focus Timer')).localTool(response('control_pomodoro',{action:'pause'}));
+  assert.match(reply.text,/paused/);
+  assert.equal(f.timer.state().running,false);
+  assert.equal(f.timer.state().remainMs,1198000);
+});
+
 test('model-selected Saved Sessions verifies the exact typed name rather than a request template',async()=>{
   const tool='save_workspace_session',name='Two Tabs';
   for(const [text,proposed,allow,cards,writes] of [
