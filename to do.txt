@@ -345,3 +345,8 @@
 ### Overnight turn 74 — tester next
 - [x] Canonical disabled fixture seed is byte-stable through real normalization/writer; complete before/after comparisons retained. 18 local checks.
 - [ ] Qualify exact Beta `fa68248` on both systems. Preserve Windows PowerShell gate and report exact recurrence, if any.
+
+### Overnight turn 74 — builder next
+- [x] Exact Alpha `9ec9e83` 6/7; Windows and Linux connected Extensions, Tasks and Focus passed via mock provider. Windows sidebar round 15 passed. Windows Bookmark restart timeout remains separate release evidence to track.
+- [ ] P1 Native mock Quick Notes cancel and then approve from normal chat; assert saved text unchanged on cancel, one append after allow and local-only contents.
+- [ ] P2 Native mock Stopwatch pause/resume/reset from normal chat; assert elapsed, cancellation and actual widget/main agreement; Focus remains untouched.
