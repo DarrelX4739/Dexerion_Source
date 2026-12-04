@@ -254,3 +254,8 @@
 ### Tester turn 61 — next Beta work
 - [x] Independently verified 4,000 and 60,000 both reset to 12,000 on Windows/Linux; 7/7 hosted jobs describes baseline only.
 - [ ] P1: Durable per-account numeric cap only, strict native restart assertion, unchanged permissions, safe write-failure rollback and accessible feedback.
+
+### Tester turn 62 — next Beta work
+- [x] Native cap retention and safe rejected save verified on Windows/Linux, including theme visuals and unchanged permission state.
+- [ ] P1: Diagnose Linux second-port popup fixture trusted input delivery; preserve independent policy assertions and release gate.
+- [ ] P2: Check already-open same-account Page text limit selectors for stale displayed values; fix only verified drift and keep account boundaries.
