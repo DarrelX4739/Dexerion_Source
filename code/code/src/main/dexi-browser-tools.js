@@ -85,7 +85,7 @@ function topics(text) {
 function prepare(name,text,args,deps,{conversational=false}={}) {
   if (/\b(?:and then|after that|then (?:set|open|change|star)|without changing|do not)\b/i.test(text)) return null;
   if (name===workspaceTool.ID && deps.workspaces) return workspaceTool.prepare(text,args,deps.workspaces,safeLiteral);
-  if (name===sessionTool.ID && deps.sessions) return sessionTool.prepare(text,args,deps.sessions);
+  if (name===sessionTool.ID && deps.sessions) return sessionTool.prepare(text,args,deps.sessions,{conversational});
   if (name===readingTool.ID && deps.reading) return readingTool.prepare(text,args,deps.reading);
   if (name===tabsName && deps.tabs) {
     if (!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length!==1||

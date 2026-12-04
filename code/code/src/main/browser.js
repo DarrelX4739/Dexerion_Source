@@ -9418,10 +9418,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       frameAtSend===sender.mainFrame && st.accountId===accountAtSend && st.activeWorkspace===workspaceAtSend && Boolean(getAccountMeta(accountAtSend));
     const direct=allowNative===true && !pageContext && lastUser?.id===messageId && nativeLive();
     const rows=()=>chatStore(st,accData(accountAtSend)).find(String(chatId || ''))?.messages || [];
-    // Snapshot the active document at *send*, not at approval. Take no page
-    // text, and don't enumerate the profile on an unrelated chat turn.
-    const targetTools=['manage_bookmarks','manage_browser_tabs',saveReadingToolId];
-    if (direct && require('./dexi-session-tool').topic(lastUser.text)) targetTools.push(saveSessionToolId);
+    // Freeze the active document and bounded current-workspace tab metadata
+    // at send. No page text, disk reads or profile-wide enumeration. The
+    // provider chooses the action; these local snapshots never go on the wire.
+    const targetTools=['manage_bookmarks','manage_browser_tabs',saveReadingToolId,saveSessionToolId];
     const nativeTurn=require('./dexi-conversation-turn').createTurn({
       owner:st,account:accountAtSend,chat:chatId,messageId,
       allowed:direct && rows().at(-1)?.text===lastUser.text,

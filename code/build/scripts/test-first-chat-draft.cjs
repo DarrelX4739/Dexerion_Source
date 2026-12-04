@@ -1279,3 +1279,56 @@ for (const order of ['direct open before updated state','late initial closed sna
     assert.equal(h.forKey('dex:ai-send').length,0);
   });
 }
+
+test('an older send-time status cannot reopen setup after a connected catalogue paints', async t=>{
+  const h=await setup(t,null,{getState:()=>({account:{id:'fixture'}})});
+  const pending=defer(), ready={hasKey:true,warm:true,modelsLoaded:true,allModels:['fixture-model'],model:'fixture-model'};
+  let requests=0;
+  h.control.status=()=>++requests===1?pending.wait:ready;
+  h.control.send=()=>({ok:true,text:'Reply with a settled catalogue.'});
+  h.el('ai-input').value='A chat message while the catalogue is loading';
+  h.enter();
+  await until(()=>requests===1);
+  h.events.get('dex:ai-key-changed')();
+  await until(()=>h.el('ai-model-wrap').hidden===false);
+  assert.equal(h.el('ai-setup').hidden,true);
+  pending.resolve({hasKey:true,warm:false,modelsLoaded:false,allModels:[]});
+  await until(()=>h.el('ai-messages').textContent.includes('Reply with a settled catalogue.'));
+  await until(()=>h.el('ai-send').getAttribute('aria-label')==='Send');
+  assert.equal(h.el('ai-setup').hidden,true);
+  assert.equal(h.el('ai-model-wrap').hidden,false);
+  assert.equal(h.el('ai-effort-wrap').hidden,false);
+  assert.equal(h.forKey('dex:ai-send').length,1);
+});
+
+test('a first provider reply reconciles the catalogue once when its initial status was loading',async t=>{
+  const h=await setup(t);
+  const ready={hasKey:true,warm:true,modelsLoaded:true,allModels:['fixture-model'],model:'fixture-model'};
+  let requests=0;
+  h.control.status=()=>++requests===1?{hasKey:true,warm:true,modelsLoaded:false,allModels:[]}:ready;
+  h.events.get('dex:state')({account:{id:'fixture'},aiOpen:true});
+  await until(()=>!h.el('ai-setup').hidden && h.el('ai-keywarn').hidden);
+  h.el('ai-input').value='Ask while the catalogue loads';
+  h.enter();
+  await until(()=>h.el('ai-messages').textContent.includes('Fixture reply.'));
+  await until(()=>h.el('ai-model-wrap').hidden===false);
+  assert.equal(h.el('ai-setup').hidden,true);
+  assert.equal(h.el('ai-effort-wrap').hidden,false);
+  assert.equal(requests,2);
+  assert.equal(h.forKey('dex:ai-send').length,1);
+});
+
+test('without a key or with an empty loaded catalogue setup still offers a recovery path',async t=>{
+  const h=await setup(t);
+  h.control.status=()=>({hasKey:false,modelsLoaded:false,allModels:[]});
+  h.events.get('dex:state')({account:{id:'fixture'},aiOpen:true});
+  await until(()=>!h.el('ai-setup').hidden && !h.el('ai-keywarn').hidden);
+  assert.equal(h.el('ai-model-wrap').hidden,true);
+  assert.equal(h.el('ai-effort-wrap').hidden,true);
+  h.control.status=()=>({hasKey:true,modelsLoaded:true,allModels:[]});
+  h.events.get('dex:ai-key-changed')();
+  await until(()=>h.el('ai-keywarn').hidden);
+  assert.equal(h.el('ai-setup').hidden,false);
+  assert.equal(h.el('ai-model-wrap').hidden,true);
+  assert.equal(h.el('ai-effort-wrap').hidden,true);
+});

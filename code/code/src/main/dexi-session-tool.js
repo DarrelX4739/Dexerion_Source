@@ -18,13 +18,27 @@ function typedName(text) {
   return match[1].replace(/[.!?]+$/u,'').trim()
     .replace(/^(?:"([^"]+)"|“([^”]+)”|'([^']+)')$/u,(_whole,a,b,c)=>a??b??c);
 }
+// A model has selected the operation. These delimiters establish only the
+// exact human-typed name; no prefix is required to recognise the request.
+function conversationalName(text) {
+  const labels=/\b(?:as(?:\s+a\s+session\s+(?:named|called))?|into\s+a\s+session\s+(?:named|called)|under\s+(?:the\s+)?name|(?:name|call)\s+(?:it|(?:this|the)\s+(?:saved\s+)?session))(?=\s)/giu;
+  const outsideQuotes=text.replace(/"[^"\n]+"|“[^”\n]+”|'[^'\n]+'/gu,
+    quoted=>' '.repeat(quoted.length));
+  const choices=[...outsideQuotes.matchAll(labels)];
+  const last=choices.at(-1);
+  if (!last) return '';
+  const tail=text.slice(last.index+last[0].length).trim();
+  const quoted=/^(?:"([^"\n]+)"|“([^”\n]+)”|'([^'\n]+)')\s*[.!?]*$/u.exec(tail);
+  return quoted ? (quoted[1]??quoted[2]??quoted[3]) : tail.replace(/[.!?]+$/u,'').trimEnd();
+}
+const readOnly=/^\s*(?:please\s+)?(?:show|list|find|look up|what|which|where|(?:do|have) i)\b/i;
 function display(name) {
   return name.replace(/[\\`*_{}\[\]<>~|]/g,'\\$&');
 }
-function prepare(text,args,deps) {
-  if (!topic(text)||!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length!==1||
+function prepare(text,args,deps,{conversational=false}={}) {
+  if ((conversational ? unsupported.test(text) || readOnly.test(text) : !topic(text))||!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length!==1||
       typeof args.name!=='string'||args.name.length>MAX_NAME_LENGTH||/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(args.name)) return null;
-  const name=typedName(text);
+  const name=conversational ? typedName(text) || conversationalName(text) : typedName(text);
   if (!name || name!==args.name || name.trim()!==name ||
       /\b(?:and (?:restore|open|close|switch|share|move|pin|save|start|clear)|then (?:restore|open|close|switch|share|move|pin|save|start|clear))\b/i.test(name)) return null;
   const approved=deps.capture();

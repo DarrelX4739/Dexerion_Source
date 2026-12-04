@@ -120,10 +120,11 @@ test('Dexi switches to a named workspace after confirmation and does not send wo
 });
 
 test('Dexi saves a named session from ordinary language without waking or disclosing workspace tabs',async()=>{
-  const typed='Could you keep a copy of my current workspace as “Evening work”?';
+  const typed='Please keep this group of tabs so I can pick up later. Name the saved session “Evening work”.';
+  const mismatch='Keep this group of tabs for tomorrow under the name Work on Tuesday.';
   const label='Evening work', name='save_workspace_session';
   const mock=await startAiMock({replyFor:body=>{
-    if (body.messages?.at(-1)?.content===typed && body.tools?.some(t=>t.function?.name===name))
+    if ([typed,mismatch].includes(body.messages?.at(-1)?.content) && body.tools?.some(t=>t.function?.name===name))
       return {toolCalls:[{name,args:{name:label}}]};
     return 'No session action requested.';
   }});
@@ -150,6 +151,12 @@ test('Dexi saves a named session from ordinary language without waking or disclo
     await rpc('dex:ai-key-set','nvapi-e2e-saved-session-key');
     await rpc('dex:ai-open');
     async function send(){await input.fill(typed);await input.press('Enter');await expect(card).toContainText('Save session “'+label+'”?');}
+    await input.fill(mismatch);
+    await input.press('Enter');
+    await expect(thread).toContainText('I couldn’t match that to one supported browser action.');
+    await expect(card).toBeHidden();
+    await expect(fs.stat(file)).rejects.toMatchObject({code:'ENOENT'});
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
     await send();
     await expect(card).toContainText('Save 1 eligible web tab');
     await expect(win.locator('#ai-ask-always')).toBeHidden();
