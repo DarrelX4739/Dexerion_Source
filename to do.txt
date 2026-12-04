@@ -301,3 +301,9 @@
 - [x] Verified the package guide against actual route-specific receipt schemas.
 - [ ] Check one existing hosted no-debugger Windows witness route under present scope; park if it needs owner permission. Retain exact Alpha 6/7 and failed Windows focused check.
 - [ ] Defer exact private installation, Darrel's live NIM, and production signing/enrollment/update until the required setup is available. No public release.
+
+### Tester turn 69 — exact Alpha qualification
+- [x] All seven required jobs passed; two independent Windows cohorts each recovered one Bookmark attachment retry. Matched passive native restore saw both Library windows, nested content visibility inconclusive, disk unchanged.
+- [ ] Wrok P1: One existing post-passive assisted sample, separately labeled, on the eligible exact QA turn. Stop rather than retry if unsupported.
+- [ ] Wrok P2: Check that Actions clearly spells out raw optional witness disposition even when the step is green; add only the bounded summary if missing. Keep required gates.
+- [ ] Owner-side live provider, private installed checks and production signing/update remain deferred; no public release.
