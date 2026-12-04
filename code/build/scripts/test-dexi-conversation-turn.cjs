@@ -572,13 +572,12 @@ test('a frozen mock tomorrow date stops matching when a follow-up is sent after 
   assert.equal(f.tasks.length,1);
 });
 
-test('the first ordinary provider request uses the persisted local Tasks date even when dispatch crosses midnight',async t=>{
+function frozenTaskProvider(t,after,reply){
   const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
   const {createRequire}=require('node:module');
   const file=require.resolve('../../code/src/main/ai');
   const appRequire=createRequire(file);
   const realProviders=appRequire('./ai-providers');
-  const before=new Date(2032,4,1,23,59,59).getTime(), after=before+2000;
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-clock-provider-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   fs.writeFileSync(path.join(dir,'ai-config.json'),JSON.stringify({
@@ -586,22 +585,49 @@ test('the first ordinary provider request uses the persisted local Tasks date ev
   }));
   const storage=require('./synthetic-keyring.cjs').syntheticKeyring();
   const module={exports:{}};
-  let outbound, forcedDate=null;
+  let outbound;
   class ProviderDate extends Date {
     constructor(...args){super(...(args.length?args:[after]));}
   }
   const localRequire=name=>name==='electron'?{safeStorage:storage}:name==='./ai-providers'?{
     ...realProviders,chat:async(_id,opts)=>{
       outbound=opts;
-      const day=/Task request calendar: (\d{4}-\d{2}-\d{2})/.exec(opts.system)?.[1]
-        || /Current date: (\d{4}-\d{2}-\d{2})/.exec(opts.system)?.[1];
-      const date=new Date(day+'T12:00:00Z');
-      date.setUTCDate(date.getUTCDate()+1);
-      return response('manage_tasks',{action:'add',title:'pack reeds',date:forcedDate??date.toISOString().slice(0,10),time:'09:00'});
+      return reply(opts);
     },
   }:appRequire(name);
   new Function('require','module','__dirname','Date',fs.readFileSync(file,'utf8'))(localRequire,module,path.dirname(file),ProviderDate);
   const ai=module.exports.createAi({profile:{dir}});
+  return {ai,appRequire,outbound:()=>outbound};
+}
+
+async function runFrozenTask({ai,appRequire},f,text,createdAt,now){
+  const u=f.user(text,{createdAt});
+  const nativeTurn=f.make(u,{now:()=>now});
+  const loop=createSkillLoop({
+    localTool:nativeTurn.localTool,
+    turn:(messages,paint)=>ai.stream('calendar-check',messages,paint??(()=>{}),{
+      systemSuffix:nativeTurn.offer()?nativeTurn.suffix:'',
+      tools:appRequire('./ai-skills').toolDefinitions(),
+    }),
+    dispatch:()=>assert.fail('native Task tool must stay local'),
+  });
+  return loop.run([u]);
+}
+
+function mockTomorrow(system){
+  const day=/Task request calendar: (\d{4}-\d{2}-\d{2})/.exec(system)?.[1]
+    || /Current date: (\d{4}-\d{2}-\d{2})/.exec(system)?.[1];
+  const date=new Date(day+'T12:00:00Z');
+  date.setUTCDate(date.getUTCDate()+1);
+  return date.toISOString().slice(0,10);
+}
+
+test('the first ordinary provider request uses the persisted local Tasks date even when dispatch crosses midnight',async t=>{
+  const before=new Date(2032,4,1,23,59,59).getTime(), after=before+2000;
+  let forcedDate=null;
+  const provider=frozenTaskProvider(t,after,opts=>response('manage_tasks',{
+    action:'add',title:'pack reeds',date:forcedDate??mockTomorrow(opts.system),time:'09:00',
+  }));
   const text='Make a task called pack reeds due tomorrow at 9am';
   for(const [createdAt,queryDate,expected,forced,allow] of [
     [before,'2032-05-01','2032-05-02',null,true],
@@ -610,17 +636,8 @@ test('the first ordinary provider request uses the persisted local Tasks date ev
     [after,'2032-05-02','2032-05-03',null,false],
   ]){
     const f=fixture(); f.allow(allow); forcedDate=forced;
-    const u=f.user(text,{createdAt});
-    const nativeTurn=f.make(u,{now:()=>after});
-    const loop=createSkillLoop({
-      localTool:nativeTurn.localTool,
-      turn:(messages,paint)=>ai.stream('calendar-check',messages,paint??(()=>{}),{
-        systemSuffix:nativeTurn.offer()?nativeTurn.suffix:'',
-        tools:appRequire('./ai-skills').toolDefinitions(),
-      }),
-      dispatch:()=>assert.fail('native Task tool must stay local'),
-    });
-    const result=await loop.run([u]);
+    const result=await runFrozenTask(provider,f,text,createdAt,after);
+    const outbound=provider.outbound();
     assert.match(outbound.system,/Current date: 2032-05-02/);
     assert.ok(outbound.system.includes('Task request calendar: '+queryDate));
     assert.equal(outbound.system.includes(String(createdAt)),false);
@@ -630,6 +647,34 @@ test('the first ordinary provider request uses the persisted local Tasks date ev
     if(expected) assert.ok(f.cards[0].detail.includes('Due '+expected+' at 09:00'));
     if(expected&&allow) assert.equal(f.tasks[0].date,expected);
     if(!expected) assert.match(result.text,/couldn.t verify the requested due date/i);
+  }
+});
+
+test('Sydney spring-forward keeps tomorrow and rejects nonexistent local task times at the provider boundary',async t=>{
+  const original=process.env.TZ;
+  process.env.TZ='Australia/Sydney';
+  t.after(()=>{if(original===undefined) delete process.env.TZ; else process.env.TZ=original;});
+  const before=Date.parse('2026-10-03T15:59:59Z'), after=before+2000;
+  for (const [text,createdAt,day,time,valid] of [
+    ['Make a task called pack reeds due tomorrow at 9am',before,'2026-10-05','09:00',true],
+    ['Make a task called pack reeds due today at 2:30am',after,'2026-10-04','02:30',false],
+    ['Make a task called pack reeds due today at 2:30am',after,'2026-10-04','03:30',false],
+    ['Make a task called pack reeds due today at 3:30am',after,'2026-10-04','03:30',true],
+  ]){
+    const fixtureProvider=frozenTaskProvider(t,after,opts=>response('manage_tasks',{
+      action:'add',title:'pack reeds',date:createdAt===before?mockTomorrow(opts.system):day,time,
+    }));
+    const f=fixture(); f.allow(true);
+    const result=await runFrozenTask(fixtureProvider,f,text,createdAt,after);
+    const out=fixtureProvider.outbound();
+    assert.match(out.system,/Current date: 2026-10-04\. Current local time: 03:00 \(Sunday, UTC\+11:00/);
+    const offset=createdAt===before?'10':'11';
+    assert.ok(out.system.includes('Task request calendar: 2026-10-04 (Sunday, UTC+'+offset+':00)'));
+    assert.deepEqual(out.messages,[{role:'user',content:text}]);
+    assert.equal(f.cards.length,valid?1:0);
+    assert.equal(f.tasks.length,valid?1:0);
+    if (valid) assert.deepEqual([f.tasks[0].date,f.tasks[0].time],[day,time]);
+    else assert.match(result.text,/Nothing (?:has been added|changed|was added)|doesn.t exist/i);
   }
 });
 
