@@ -394,3 +394,7 @@
 ### Dec 5 resumed tester result — Wrok next
 - [x] Reconciled Alpha `73fa09f` at 6/7; both main desktop suites passed. Separate Windows Bookmark restart remains a test gate.
 - [ ] P1 Bind provider task date context to the same persisted local anchor used in validation across midnight. Evidence: May 1 23:59:59 persisted → May 2 00:00:01 prompt produces May 3 proposal that is correctly rejected, but May 2 is intended; after-midnight sends should still use May 2 as their anchor. Preserve no-write/wrong-date, same-day, clarification and consent. [Exact Alpha](https://github.com/DarrelX4739/Dexerion_Source/commit/73fa09f47de80dc55b7e98f81d46d68c6bad47dc).
+
+### Dec 5 calendar polish — Dexi next
+- [x] Same calendar sent to model and used to check persisted Tasks; all 137 focused Sydney checks passed.
+- [ ] Dexi | Qualify exact Beta `c4f99d284d71b2ed5c284de19f50d6832359f1ae` without weakening consent or test gates, then continue scoped final-polish evidence, plan and checklist.
