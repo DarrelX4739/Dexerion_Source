@@ -1076,40 +1076,57 @@
   let lastStatus = null;
 
   // ---------- Page reading (Phase 1: scAI exact extract process) ----------
-  // The toggle persists per account in main (dex:ai-page-get/set). When on,
-  // submit() captures the active tab via dex:ai-read-page and the model gets
-  // the whole page as a <page_context> block.
+  // Reading consent stays in the running account; only the numeric text
+  // limit persists. When reading is on, submit() captures the active tab
+  // via dex:ai-read-page and attaches the allowed text to the request.
   let pagePrefs = { usePage: false, fullPage: false, contextChars: 12000, useSelection: true };
   // Track only the numeric cap separately from the session permission
   // replies. At most one write is in flight; retain the newest keyboard
   // choice without allowing an older read or reply to repaint the select.
   const pageLimits = new Set([4000, 8000, 12000, 24000, 60000]);
-  let pageLimit = { committed:null, requested:null, saving:false, revision:0, read:0 };
+  let pageLimit = { committed:null, requested:null, saving:false, revision:0, read:0, peerChanged:false };
   function paintPageLimitStatus(message = '') {
     const status = $('#ai-set-context-chars-status');
     if (status && status.textContent !== message) status.textContent = message;
   }
   function resetPageLimit() {
-    pageLimit = { committed:null, requested:null, saving:false, revision:0, read:0 };
+    pageLimit = { committed:null, requested:null, saving:false, revision:0, read:0, peerChanged:false };
     const select = $('#ai-set-context-chars');
     if (select) select.value = '12000';
     paintPageLimitStatus();
   }
-  function watchPageLimitRead(request) {
+  function pageLimitSettingsVisible() {
+    const sheet = $('#ai-settings-sheet');
+    return !panel.hidden && !!sheet && !sheet.hidden;
+  }
+  function watchPageLimitRead(request, visibleOnly = false) {
     const scope = pageLimit;
     const read = ++scope.read;
     const revision = scope.revision;
     const idle = !scope.saving;
     return request.then(prefs => {
       if (scope === pageLimit && scope.read === read && scope.revision === revision && idle &&
-          !scope.saving && pageLimits.has(prefs?.contextChars)) {
+          !scope.saving && (!visibleOnly || pageLimitSettingsVisible()) && pageLimits.has(prefs?.contextChars)) {
         scope.committed = prefs.contextChars;
+        scope.peerChanged = false;
         const select = $('#ai-set-context-chars');
         if (select) select.value = String(scope.committed);
       }
       return prefs;
     });
   }
+  function readPeerPageLimit(scope = pageLimit) {
+    if (scope !== pageLimit || !scope.peerChanged || scope.saving || !pageLimitSettingsVisible()) return;
+    // Leave the invalidation pending until an eligible reply is applied. A
+    // new local edit may make this in-flight read stale before it responds.
+    // Same-account notification carries no payload. Read only the cap from
+    // the existing prefs getter; do not repaint permissions or error status.
+    void watchPageLimitRead(window.dexerion.invoke('dex:ai-page-get').catch(() => null), true);
+  }
+  window.dexerion.on('dex:ai-page-limit-updated', () => {
+    pageLimit.peerChanged = true;
+    readPeerPageLimit();
+  });
   function queuePageLimit(select) {
     const value = Number(select.value);
     if (!pageLimits.has(value)) return;
@@ -1143,6 +1160,7 @@
       }
     } finally {
       scope.saving = false;
+      if (scope.peerChanged) readPeerPageLimit(scope);
     }
   }
   // Per-site switch for the active tab (hostname + off), read from main.
@@ -1231,8 +1249,10 @@
 
   async function loadPagePrefs() {
     const owner = accountId;
+    const request = window.dexerion.invoke('dex:ai-page-get').catch(() => null);
     const [prefs] = await Promise.all([
-      window.dexerion.invoke('dex:ai-page-get').catch(() => null),
+      // The sidebar can reopen with Settings still mounted.
+      pageLimitSettingsVisible() ? watchPageLimitRead(request, true) : request,
       refreshSitePreference(),
     ]);
     if (owner !== accountId) return;

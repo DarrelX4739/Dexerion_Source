@@ -140,8 +140,22 @@ test('site pop-up settings only block separate windows from one origin and profi
 
     // Same hostname, different port, opening to the blocked origin must
     // still work: the destination is not the site that made the open.
-    await navigate(win, otherPort);
-    await click(otherPort, '#popup');
+    const portId = await navigate(win, otherPort);
+    try {
+      await run.app.evaluate(trustedViewInput, { url: otherPort, click: '#popup', observeFailure: true });
+    } catch (error) {
+      let timer;
+      try {
+        const observedActive = await Promise.race([
+          state(win).then(snapshot => snapshot ? snapshot.active === portId : null).catch(() => null),
+          new Promise(resolve => { timer = setTimeout(() => resolve(null), 200); }),
+        ]);
+        console.info('[popup-fixture-active]', JSON.stringify({ case: 'second-port', matches: observedActive }));
+      } finally {
+        clearTimeout(timer);
+      }
+      throw error;
+    }
     await expect.poll(() => popupCount(portTarget)).toBe(1);
     await closePopup(portTarget);
 

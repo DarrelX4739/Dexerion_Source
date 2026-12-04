@@ -8020,6 +8020,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
       if (p.contextChars === cur.contextChars) return cur;
       A.aiPage = { ...A.aiPage, contextChars: p.contextChars };
+      for (const peer of windows.values()) {
+        if (!peer || peer === st || peer.accountId !== st.accountId || peer.private || peer.preview ||
+            !peer.win || peer.win.isDestroyed()) continue;
+        try {
+          const shell = peer.win.webContents;
+          if (!shell.isDestroyed() && shell.getURL().split(/[?#]/, 1)[0] === nativeShellUrl) {
+            // Invalidation only; no value, account, permission or page data.
+            shell.send('dex:ai-page-limit-updated');
+          }
+        } catch { /* a peer may be closing */ }
+      }
       return pagePrefs(A);
     }
     A.aiPage = {
