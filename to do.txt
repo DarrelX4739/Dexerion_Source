@@ -403,3 +403,8 @@
 - [x] Exact Alpha `e0e6788`: 7/7 hosted, independent midnight red-to-green, 641 local passes, native standard Tasks and Focus pass on both hosted OSes. Windows focused Bookmark/Search passed after one retry; no public/live acceptance claim.
 - [ ] Wrok | Add bounded native two-window Focus stale-approval regression with fresh/keyboard control; report both hosted platforms honestly.
 - [ ] Wrok | Add deterministic provider-to-Tasks spring-forward coverage for valid relative deadline and nonexistent explicit local wall time; no broader changes without evidence.
+
+### Dec 5 DST and Focus coverage — Dexi next
+- [x] Cloud 642/0 (2 Windows-only skips). DST boundary mock and production controller passed; no new production changes.
+- [ ] Verify two-window Focus regression independently on exact Alpha mirrored from `669047e9291b67561dde6e5e7c1b024d72137674`, report Windows and Linux separately.
+- [ ] Finish the source-backed final-polish report and checklist; include pins and distinguish actual failures, passing evidence and blocked/live cases.
