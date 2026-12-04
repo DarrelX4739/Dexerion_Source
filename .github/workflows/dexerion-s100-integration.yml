@@ -199,15 +199,60 @@ jobs:
       # Scoped to the preceding Alpha snapshot: observe one comparable
       # restart on the same runner without touching the required repeat.
       - name: Check one Bookmark Library restart without debugger on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && (github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' || github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '8393a888e10b03fd6e7a5161e3e024e7a2f29378') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && (github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' || github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5') }}
         continue-on-error: true
         timeout-minutes: 4
         env:
           DEX_E2E_BOOKMARK_NATIVE_ONE: '1'
-          DEX_E2E_BOOKMARK_NATIVE_MATCHED: ${{ (github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '8393a888e10b03fd6e7a5161e3e024e7a2f29378') && '1' || '0' }}
+          DEX_E2E_BOOKMARK_NATIVE_MATCHED: ${{ (github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5') && '1' || '0' }}
+          DEX_E2E_BOOKMARK_NATIVE_ASSISTED: ${{ github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5' && '1' || '0' }}
         run: |
           npm run test:e2e -- e2e/bookmark-bar.spec.js --grep 'one-window native witness' --output=test-results-native-bookmark-one --workers=1 --reporter=list,github
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $witnessExit = $LASTEXITCODE
+          try {
+          if ($env:GITHUB_STEP_SUMMARY) {
+          @'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const root = 'test-results-native-bookmark-one';
+          const name = 'bookmark-one-native-progress.ndjson';
+          const matches = [];
+          if (fs.existsSync(root)) {
+            for (const file of fs.readdirSync(root, {recursive: true})) {
+              if (path.basename(file) === name) matches.push(path.join(root, file));
+            }
+          }
+          let receipt;
+          if (matches.length === 1 && fs.statSync(matches[0]).size <= 65536) {
+            const lines = fs.readFileSync(matches[0], 'utf8').trim().split(/\r?\n/);
+            try {
+              const row = JSON.parse(lines.at(-1));
+              if (row.phase === 'native-observed' && row.cohort === 'native-bookmark-one' &&
+                  row.comparison === 'bookmark-one' && row.liveBeforeQuit === 1 &&
+                  row.appWrittenFixture === true && row.cleanExit === true) receipt = row;
+            } catch { /* Incomplete or invalid receipt is not evidence. */ }
+          }
+          const native = receipt?.native;
+          const passive = !native ? 'No completed matched native receipt' :
+            native.outcome === 'ready' && receipt.restoreValidated === true &&
+              receipt.persistedUnchanged === true && native.ownedChildStopped === true ? 'Verified' :
+            native.outcome === 'native-observer-unavailable' ? 'Observer unavailable' :
+            'Inconclusive';
+          const assisted = native?.assistedReveal?.outcome;
+          const allowed = new Set(['owned-target-unavailable', 'already-visible', 'unsupported',
+            'scroll-rejected', 'target-changed', 'not-visible-at-recheck', 'visible-after-scroll',
+            'observer-timeout', 'observer-unavailable', 'not-applicable']);
+          const labels = ['### Optional native Bookmark restart evidence', '',
+            '- Passive: ' + passive,
+            '- Assisted (not passive proof): ' + (allowed.has(assisted) ? assisted : 'No assisted receipt'),
+            '- Saved Bookmark fixture unchanged: ' + (receipt?.persistedUnchanged === true ? 'Yes' : 'Not verified'),
+            '- Owned process cleaned up: ' + (native?.ownedChildStopped === true ? 'Yes' : 'Not verified'), ''];
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, labels.join('\n') + '\n');
+          '@ | node -
+          }
+          } catch { Write-Warning 'Optional Bookmark evidence summary unavailable' }
+          if ($witnessExit -ne 0) { exit $witnessExit }
+          exit 0
       - name: Verify Code File actions keyboard path on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' }}
         continue-on-error: true
