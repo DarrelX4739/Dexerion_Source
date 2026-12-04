@@ -319,3 +319,8 @@
 - [ ] Keep verified inferred clock through date clarification, preserve consent and stale/incorrect-clock safeguards.
 - [ ] Preserve terminal local action receipt and underlying state when Retry is invoked; no new provider call or replay on local turns.
 - [ ] After those, bridge the existing Focus provider-to-enforcement coverage gap if practical; live provider and installed verification remain deferred.
+
+### Overnight turn 72 — tester next
+- [x] Verified-inferred time survives a date-only follow-up; invalid inference uses bound compact time recovery; preserve date, denial and changed-clock guards.
+- [x] Last local receipt survives Retry; no new provider call or duplicate action; ordinary Retry still reachable. 72 focused local checks passed.
+- [ ] Dexi: exact Windows/Linux qualification of `3206d4a`, including mock first-turn and follow-up outcomes. Focus session enforcement and connected Extensions still need explicit coverage.
