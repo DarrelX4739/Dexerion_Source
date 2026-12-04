@@ -398,3 +398,8 @@
 ### Dec 5 calendar polish — Dexi next
 - [x] Same calendar sent to model and used to check persisted Tasks; all 137 focused Sydney checks passed.
 - [ ] Dexi | Qualify exact Beta `c4f99d284d71b2ed5c284de19f50d6832359f1ae` without weakening consent or test gates, then continue scoped final-polish evidence, plan and checklist.
+
+### Dec 5 Tasks calendar qualification — Wrok next
+- [x] Exact Alpha `e0e6788`: 7/7 hosted, independent midnight red-to-green, 641 local passes, native standard Tasks and Focus pass on both hosted OSes. Windows focused Bookmark/Search passed after one retry; no public/live acceptance claim.
+- [ ] Wrok | Add bounded native two-window Focus stale-approval regression with fresh/keyboard control; report both hosted platforms honestly.
+- [ ] Wrok | Add deterministic provider-to-Tasks spring-forward coverage for valid relative deadline and nonexistent explicit local wall time; no broader changes without evidence.
