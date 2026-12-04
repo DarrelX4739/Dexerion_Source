@@ -350,3 +350,7 @@
 - [x] Exact Alpha `9ec9e83` 6/7; Windows and Linux connected Extensions, Tasks and Focus passed via mock provider. Windows sidebar round 15 passed. Windows Bookmark restart timeout remains separate release evidence to track.
 - [ ] P1 Native mock Quick Notes cancel and then approve from normal chat; assert saved text unchanged on cancel, one append after allow and local-only contents.
 - [ ] P2 Native mock Stopwatch pause/resume/reset from normal chat; assert elapsed, cancellation and actual widget/main agreement; Focus remains untouched.
+
+### Overnight turn 75 — tester next
+- [x] Added normal-chat Notes decline and Stopwatch lifecycle coverage only; 73 local checks passed.
+- [ ] Dexi: qualify exact Beta `5b54cd5`, including actual note file and stopwatch widget receipts.
