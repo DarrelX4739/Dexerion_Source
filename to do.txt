@@ -380,3 +380,7 @@
 ### Overnight turn 78 — tester next
 - [x] Focus Pause/Resume/Skip/Reset bound to the original timer controls; stale approval no-ops with retry feedback. Local red-to-green and 133 Dexi tests passed.
 - [ ] Dexi | Exact Beta `5c7ef36` | Verify standard desktop qualification without bypassing Windows gates. Native two-window stale approval and installed live behavior remain unverified, and stop new work at 06:00 AEDT.
+
+### Dec 5 morning sidebar pass
+- [ ] Dexi | Verify model-first date context at actual sidebar entry point, including local midnight and clarification; then concrete UI/accessibility regressions. Report pin, evidence, scope and hand back.
+- [ ] Wrok | Implement only verified sidebar fixes in Beta; use Darrel Laptop for targeted Windows tests in an isolated profile only. Stop 12:39 pm AEDT.
