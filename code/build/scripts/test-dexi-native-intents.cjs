@@ -163,6 +163,24 @@ test('provider interpretation is one-shot; native result is fresh, local, and is
   assert.equal(racing.cancelled,true);
 });
 
+test('the alternate Focus proposal route also rejects a stale approval',async t=>{
+  const timer=createPomodoro({profile:{data:{settings:{}},saveSoon(){}}});
+  t.after(()=>timer.reset());
+  timer.startSession('work',{workMin:20});
+  const result=await natural.handleNaturalRequest({
+    text:'Please reset the Focus Timer',live:()=>true,timer,basic:createDexiPomodoro(timer),
+    resolve:async()=>one('control_pomodoro',{action:'reset'}),
+    confirm:async()=>{
+      timer.reset();
+      timer.startSession('work',{workMin:40});
+      return true;
+    },
+  });
+  assert.match(result.text,/timer changed before approval/i);
+  assert.equal(timer.state().running,true);
+  assert.equal(timer.state().workMin,40);
+});
+
 // Exercise the shipped IPC wiring, rather than a second hand-written mock
 // handler. Only the process boundaries (window, storage, provider, consent)
 // are replaced; proposal parsing and dispatch are the actual implementation.

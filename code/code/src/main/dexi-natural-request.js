@@ -8,7 +8,7 @@ const {deviceClockLine} = require('./local-clock');
 const { explicitArtifact, workspaceCreation, readingListSave } = require('./dexi-route-intents');
 const readingTool=require('./dexi-reading-tool');
 const { validateTaskSkill, runNativeIntent } = require('./dexi-native-intents');
-const { validatePomodoroSkill, describePomodoroSkill, executePomodoroSkill } = require('./dexi-pomodoro-skill');
+const { validatePomodoroSkill, describePomodoroSkill, bindPomodoroApproval, staleTimerApproval, executePomodoroSkill } = require('./dexi-pomodoro-skill');
 
 const TASK = 'manage_tasks', TIMER = 'control_pomodoro';
 const nativeToolNames = [TASK,TIMER,...browserTools.names,'sidebar_utility','manage_quick_notes','control_stopwatch','manage_now_playing'];
@@ -147,10 +147,12 @@ async function handleNaturalRequest({text,resolve,live,confirm,tasks,timer,basic
   const proposal = decision(text,response);
   if (!live()) return {cancelled:true};
   if (!proposal.command) return {text:proposal.text};
+  const timerStillMatches = proposal.name === TIMER ? bindPomodoroApproval(proposal.command,timer) : null;
   const accepted = await confirm(proposal);
   if (!live()) return {cancelled:true};
   if (!accepted) return {text:proposal.name === TASK?'No task was changed or shared.':'Timer unchanged.'};
   if (proposal.name === TASK) return {text:runNativeIntent(proposal.command,{tasks})};
+  if (timerStillMatches && !timerStillMatches()) return {text:staleTimerApproval};
   const outcome = executePomodoroSkill(proposal.command,timer,basic);
   return {text:outcome.ok ? outcome.result : outcome.error};
 }

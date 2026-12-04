@@ -61,6 +61,11 @@ function describePomodoroSkill(command) {
   return {title,detail};
 }
 
+const staleTimerApproval = 'The Focus Timer changed before approval. Nothing changed. Ask again to control the current timer.';
+function bindPomodoroApproval(command, timer) {
+  return ['pause','resume','skip','reset'].includes(command.action) ? timer.captureControlApproval() : null;
+}
+
 function executePomodoroSkill(command, timer, basic) {
   const {action,phase,patch,sites} = command;
   let current = timer.state();
@@ -86,4 +91,4 @@ function executePomodoroSkill(command, timer, basic) {
   if (action === 'block' || action === 'unblock') result += ' ' + (action === 'block' ? 'Added ' : 'Removed ') + sites.join(', ') + ' in the saved work blocklist.';
   return {ok:true,result,summary: action === 'start' ? 'Started the Focus Timer' : action === 'status' ? 'Checked the Focus Timer' : 'Updated the Focus Timer'};
 }
-module.exports = {validatePomodoroSkill, describePomodoroSkill, executePomodoroSkill};
+module.exports = {validatePomodoroSkill, describePomodoroSkill, bindPomodoroApproval, staleTimerApproval, executePomodoroSkill};
