@@ -19,11 +19,23 @@ migration from the checksum-matched legacy installer. These rehearsal jobs
 use disposable signing material and do not publish any release or live update.
 
 A green source run is not a green installer run. Use only an approved Windows
-x64 or Linux x64 package for the exact Beta commit under review. Match the
-GitHub Actions run, full source commit, platform, version and build in the
-provenance, then verify the installer’s SHA-256 against its matching checksum.
-Do not install if the package is missing or any identity or checksum differs.
-The legacy installer and older prereleases are not substitutes.
+x64 or Linux x64 package for the exact Beta commit under review. For either
+build route, match the full source commit, platform and app version to the
+approved candidate, and verify the installer’s SHA-256 against the checksum
+in the approved build record or its matching checksum file.
+
+- **GitHub Actions package:** Match the workflow run and its full head commit,
+  and verify the version and build number in the embedded update identity.
+- **Private local package:** Use the approved local build receipt instead of
+  an Actions run. For a local Windows build, retain `build-provenance.json`
+  and the matching installer `.sha256` file together. Record the actual embedded
+  update identity, including its build number when present. If none is embedded,
+  record that explicitly and use the package for manual review only, not as
+  evidence of enrollment in the production update channel.
+
+Do not install if the package or required provenance is missing, or if any
+required identity or checksum differs. The legacy installer and older
+prereleases are not substitutes.
 
 The [branded installer workflow](.github/workflows/release.yml) can create
 test artifacts on manual dispatch without publishing a stable release.
