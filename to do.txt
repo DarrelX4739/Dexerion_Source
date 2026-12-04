@@ -414,3 +414,8 @@
 - [ ] P1 Isolate Sydney provider clock fixture in a dedicated process. Existing Windows no-TZ full tests and actual desktop timer gate must pass, no app changes.
 - [ ] P1 Keep strict two-window Focus assertions, classify only the exact provider warmup out of conversational request count, and complete default reset assertion on both platforms.
 - [ ] P2 After P1, narrowly clarify first occurrence/offset in sidebar fall-back approval and honest receipt, keeping epoch, permissions and design unchanged; reproduce with mock record and inspect rendered/keyboard card. No broader release changes.
+
+### Dec 5 test gate corrections — Dexi next
+- [x] Correct only both test fixtures on Beta `0ed8a6dca45eb19ba1d6da19772ed41b8cb77125`; full cloud suite 642 passed, 2 skips, no failures.
+- [ ] Exact Alpha: confirm Windows no-TZ run reaches and passes the Focus E2E, Linux reaches the final default reset, and report any unrelated restart issues separately.
+- [ ] Defer repeated-hour approval polish until these test gates qualify.
