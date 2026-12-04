@@ -264,3 +264,8 @@
 - [x] Same-account live Settings sync and separate-account isolation passed natively on both platforms; popup test passed, previous missed input not explained.
 - [ ] P1: Use existing matched Windows witness only if authorized infrastructure is available; otherwise record the exact blocker. Retain failed qualification.
 - [ ] P2: Inventory exact package and owner-gated live-provider, production trust and v1.0.0 upgrade evidence; ship/no-ship only.
+
+### Tester turn 64 — next builder work
+- [x] Exact pinned source and release-preflight evidence independently checked: 91 focused passes, two Windows-only skips; Alpha remains 6/7.
+- [ ] P1: Confirm existing preview packaging route and give owner the exact private package/Windows runner prerequisites; do not dispatch or publish.
+- [ ] P2: Produce a concise installed real-provider Tasks/Pomodoro acceptance sheet with approved test configuration; mark actual execution blocked until authorized.
