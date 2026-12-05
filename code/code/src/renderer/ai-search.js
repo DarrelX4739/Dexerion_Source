@@ -15,6 +15,7 @@
   const el = {};
   const state = {
     open: false,
+    navigationSession: null,
     modes: { search: true, chat: false },
     config: { suggestions: false, sources: 8, adaptations: 4, difficulty: 'medium' },
     difficulty: 'medium',
@@ -656,6 +657,7 @@
   function open(config) {
     if (!el.root) return;
     state.open = true;
+    state.navigationSession = config?.navigationSession ?? null;
     state.config = Object.assign({ suggestions: false, sources: 8, adaptations: 4, difficulty: 'medium' }, config || {});
     if (['low', 'medium', 'high', 'max'].includes(state.config.difficulty)) state.difficulty = state.config.difficulty;
     paintDifficulty();
@@ -676,13 +678,15 @@
     loadStatus();
   }
 
-  function close() {
+  function close(notifyMain = true) {
     if (!state.open) return;
     state.open = false;
     closeSuggest();
     el.root.hidden = true;
     document.body.classList.remove('ais-open');
-    try { window.dexerion.invoke('dex:aisearch-close').catch(() => {}); } catch {}
+    if (notifyMain) {
+      try { window.dexerion.invoke('dex:aisearch-close').catch(() => {}); } catch {}
+    }
   }
 
   function fresh() {
@@ -807,7 +811,13 @@
       }
     });
 
-    window.dexAiSearch = { open, close, focus: focusInput };
+    window.dexAiSearch = {
+      open, close, focus: focusInput,
+      navigationSession: () => state.open ? state.navigationSession : null,
+      dismissAcceptedNavigation: session => {
+        if (state.open && session != null && session === state.navigationSession) close(false);
+      },
+    };
   }
 
   init();

@@ -49,7 +49,7 @@ async function fixture(t, lookup = () => defaultSuggestions) {
     onPick: (item, value, tab) => navigations.push({ item, value, tab }),
     getTarget: () => 'test-tab',
   });
-  window.dexAiSearch.open({ suggestions: true });
+  window.dexAiSearch.open({ suggestions: true, navigationSession: 1 });
   await eventually(() => document.activeElement === composer && !document.querySelector('#ais-form').hidden);
   const edit = value => {
     composer.value = value;
@@ -129,4 +129,23 @@ test('a late lookup cannot reopen suggestions dismissed by Escape', async t => {
   await delay(0);
   assert.equal(f.panel.hidden, false);
   assert.equal(f.suggestions.hidden, true);
+});
+
+test('only a matching accepted navigation dismisses Search, keeping the draft', async t => {
+  const f = await fixture(t);
+  f.address.focus();
+  for (const session of [undefined, null, 0, 2]) f.search.dismissAcceptedNavigation(session);
+  assert.equal(f.panel.hidden, false);
+  assert.equal(f.search.navigationSession(), 1);
+  f.search.dismissAcceptedNavigation(1);
+  assert.equal(f.panel.hidden, true);
+  assert.equal(f.search.navigationSession(), null);
+  assert.equal(f.composer.value, 'keep this Search draft');
+  assert.equal(f.calls.filter(([name]) => name === 'dex:aisearch-close').length, 0);
+  f.search.open({ suggestions: true, navigationSession: 2 });
+  f.search.dismissAcceptedNavigation(1);
+  assert.equal(f.panel.hidden, false);
+  f.key(f.composer, 'Escape');
+  assert.equal(f.panel.hidden, true);
+  assert.equal(f.calls.filter(([name]) => name === 'dex:aisearch-close').length, 1);
 });

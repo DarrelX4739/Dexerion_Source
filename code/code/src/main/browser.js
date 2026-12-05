@@ -1656,7 +1656,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const attempt = !st.preview && !st.private ? firstNoDocument.begin(wc, target) : null;
     let load;
     try { load = wc.loadURL(target); }
-    catch { firstNoDocument.finish(wc, attempt, false); return; }
+    catch { firstNoDocument.finish(wc, attempt, false); return false; }
     void load.then(
       () => firstNoDocument.finish(wc, attempt, false),
       () => {
@@ -1667,6 +1667,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         tabPatch(st.id, tab.id, { url: '', failure: { kind: 'no-document', target: retry }, loading: false, stalledNavigation: false });
       },
     );
+    return true;
   }
   function newTab(winId, url, background, opts = {}) {
     const st = windows.get(winId); if (!st) return null;
@@ -4982,7 +4983,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const id = tabId || st.active;
     if (workspaceTabs.belongs(st, st.tabs.get(id))) closeTab(st.id, id);
   });
-  ipcMain.handle('dex:activate-tab', (e, tabId) => { const { st } = needChrome(e); activateTab(st.id, tabId); });
+  ipcMain.handle('dex:activate-tab', (e, tabId, searchSession) => {
+    const { st } = needChrome(e);
+    if (!workspaceTabs.belongs(st, st.tabs.get(tabId))) return;
+    activateTab(st.id, tabId);
+    return revealAcceptedAiSearchNavigation(st, tabId, searchSession);
+  });
   ipcMain.handle('dex:reorder-tab', (e, tabId, toIndex) => {
     const { st } = needChrome(e);
     if (!st.tabs.has(tabId) || !Number.isInteger(toIndex)) return false;
@@ -5245,8 +5251,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const destination = shortcut?.url || resolveInput(input);
     const explicitAddress = fromAddress || (address?.source === 'omnibox' && k.shell &&
       e.senderFrame === e.sender.mainFrame && target === k.st.active);
-    if (explicitAddress) loadExplicitTabAddress(k.st, t, destination);
-    else t.view.webContents.loadURL(destination).catch(() => {});
+    if (explicitAddress) {
+      if (loadExplicitTabAddress(k.st, t, destination) && typeof input === 'string' && input.trim()) {
+        return revealAcceptedAiSearchNavigation(k.st, target, address?.searchSession);
+      }
+    } else t.view.webContents.loadURL(destination).catch(() => {});
   });
   ipcMain.handle('dex:nav', (e, tabId, action) => {
     const { st } = needChrome(e); const t = st.tabs.get(tabId || st.active); if (!t) return;
@@ -11003,8 +11012,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     };
   }
 
-  // The surface takes the whole window: hide the page view so the shell (and
-  // its overlay) owns every pixel, and restore it when the surface closes.
+  // Hide the native page while Search covers its content area; browser chrome
+  // keeps its own controls. A matching accepted action can reveal the page.
   function openAiSearch(st, A) {
     if (!st || st.win.isDestroyed()) return false;
     // The search surface is shell chrome (toolbar etc.): video fullscreen
@@ -11012,7 +11021,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
     closeOptionsMenu(st);
     if (!st.searchOpen) { st.searchOpen = true; layout(st.id); }
-    try { st.win.webContents.send('dex:aisearch-show', aiSearchConfig(A)); } catch {}
+    st.searchNavigationSession = (st.searchNavigationSession || 0) + 1;
+    try { st.win.webContents.send('dex:aisearch-show', {
+      ...aiSearchConfig(A), navigationSession: st.searchNavigationSession,
+    }); } catch {}
     try { st.win.webContents.focus(); } catch {}
     return true;
   }
@@ -11026,6 +11038,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (wc && !wc.isDestroyed()) wc.focus();
     } catch {}
     return true;
+  }
+
+  function revealAcceptedAiSearchNavigation(st, tabId, session) {
+    if (!st.searchOpen || tabId !== st.active || !Number.isSafeInteger(session) ||
+        session !== st.searchNavigationSession) return;
+    // Activation/address validation has already passed. Focus the accepted
+    // active view, not the page that used to be behind Search.
+    if (closeAiSearch(st)) return { searchDismissed: session };
   }
 
   ipcMain.handle('dex:aisearch-open', (e) => { const { st, A } = Aof(e); return openAiSearch(st, A); });
