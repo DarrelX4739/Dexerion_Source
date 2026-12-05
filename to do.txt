@@ -536,3 +536,9 @@
 ### Dec 5 evening AEDT — Dexi next
 - [x] Wrok | Add opt-in Windows calibration stage timings with unchanged budgets and ownership checks on Beta `361c5be6f20b868fa18835dcba8df2fce3f6d367`.
 - [ ] Dexi | Mirror exact Beta from `75a2042dfcaac153c7a515b6907b8bf9c24473a8`; verify required jobs and the distinct calibration-only receipt (owned and exclusion arms). Report any missing stages or invalid calibration; do not repeat to obtain a green.
+
+### Dec 5 19:30 AEDT — Wrok next, release HOLD
+- [x] Dexi | Alpha 6/7; Search attachment timeout recurred, required Win-274 PDF interrupted; optional observer phase isolated to lookup interval only.
+- [ ] Wrok | Prioritize bounded same-runner routed PDF 274 vs neighboring passing path comparison; confirm native/app/file results, retain exact byte, approved folder, collision and interruption gates. Fix only from evidence.
+- [ ] Wrok | Preserve existing Windows restart requirements; do not rerun the expired PowerShell lookup diagnostic unchanged.
+- [ ] Dexi | Verify exact next handoff and keep installed live-provider and genuinely production-signed upgrade as distinct gates.
