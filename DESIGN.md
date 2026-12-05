@@ -2,6 +2,16 @@
 
 ## Browser chrome
 
+### Browser dialogs and tab menus
+
+Release highlights live in Settings → About and stay tied to the bundled
+release. Browser confirmations, permission requests and errors use the
+shared surface, type and focus tokens. Destructive confirmations focus
+Cancel and site permission prompts focus Deny. The tab context menu uses
+the existing Dexerion menu surface, with pointer and keyboard access to
+the same actions. File pickers and other system services keep their
+platform UI.
+
 The webpage is the main surface. The vertical rail works as its index. The selected tab has one filled row, a stronger title and a short, squared accent mark on the page edge. Group membership has a separate thin leading seam in the existing group color. Use disclosure, the group name and the count to keep group structure readable independently of color. Keep New Tab visible while scrolling, with a label in the expanded default rail and its icon in the compact rail.
 
 Use dark monochrome surfaces, restrained borders and SC Teal (#1F6F6B) for intentional product branding. Use the original logo on the dark Welcome page. Keep saved accent and skin selection semantics. A selected tab and keyboard focus remain legible with a low-contrast saved accent or in grayscale.

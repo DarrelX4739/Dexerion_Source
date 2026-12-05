@@ -144,7 +144,7 @@ async function load(){
         const png=await shrink(f,256);
         await window.dexerion.invoke('dex:account-avatar',{id:a.id,dataUrl:png});
         load();
-      }catch(err){alert('Could not use that image: '+err.message);}
+      }catch(err){await window.dexerion.invoke('dex:notice', 'Could not use that image: '+err.message).catch(()=>{});}
     };
     wrap.append(av,pick,file);
 
@@ -165,7 +165,7 @@ async function load(){
       const v=rin.value.trim();
       if(!v||v===a.name){rin.value=a.name;return;}
       try{await window.dexerion.invoke('dex:account-rename',{id:a.id,name:v});load();}
-      catch(err){alert('Could not rename: '+err.message);rin.value=a.name;}
+      catch(err){await window.dexerion.invoke('dex:notice', 'Could not rename: '+err.message).catch(()=>{});rin.value=a.name;}
     };
     const rbtn=document.createElement('button');rbtn.className='btn ghost';rbtn.textContent='Rename';
     rbtn.onclick=saveName;
@@ -186,7 +186,7 @@ async function load(){
     acts.lastChild.disabled=a.id===d.defaultAccountId;
     if(a.id!=='default'){
       acts.appendChild(mkBtn('Delete','danger',async()=>{
-        try{if(await window.dexerion.invoke('dex:confirm',{message:'Delete account "'+a.name+'"? Its windows close and its saved data is removed.'})){await window.dexerion.invoke('dex:account-delete',a.id);}}catch(err){alert(err.message);}
+        try{if(await window.dexerion.invoke('dex:confirm',{message:'Delete account "'+a.name+'"? Its windows close and its saved data is removed.',action:'Delete account'})){await window.dexerion.invoke('dex:account-delete',a.id);}}catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});}
         load();
       }));
     }
@@ -248,7 +248,7 @@ async function renderGoogle(box,a){
           n.appendChild(document.createTextNode('Signed in as ' + active + ' — '));
           const mk=mkBtn('make it the default','gbtn',async()=>{
             try{await window.dexerion.invoke('dex:account-google',{id:a.id,email:active});load();}
-            catch(err){alert(err.message);}
+            catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});}
           });
           mk.style.padding='3px 9px';mk.style.fontSize='11.5px';
           n.appendChild(mk);
@@ -272,7 +272,7 @@ async function renderGoogle(box,a){
     const inp=document.createElement('input');inp.type='text';inp.placeholder='you@gmail.com';inp.maxLength=120;
     mrow.append(inp,mkBtn('Link','primary',async()=>{
       try{await window.dexerion.invoke('dex:account-google',{id:a.id,email:inp.value.trim()});load();}
-      catch(err){alert(err.message);}
+      catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});}
     }));
     box.appendChild(mrow);
   }
@@ -282,7 +282,7 @@ document.getElementById('add').onclick=async()=>{
   const nm=document.getElementById('nm').value.trim()||'Account';
   try{
     await window.dexerion.invoke('dex:account-create',{name:nm,email:document.getElementById('em').value.trim(),googleEmail:document.getElementById('gm').value.trim()});
-  }catch(err){alert(err.message);return;}
+  }catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});return;}
   document.getElementById('nm').value='';document.getElementById('em').value='';document.getElementById('gm').value='';
   load();
 };

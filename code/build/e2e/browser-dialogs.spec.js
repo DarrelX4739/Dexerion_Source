@@ -1,0 +1,81 @@
+'use strict';
+
+const { test, expect } = require('@playwright/test');
+const fs = require('node:fs/promises');
+const http = require('node:http');
+const { launchDexerion } = require('./app');
+const { popupWindow, activatePopup } = require('./popup-window-fixture');
+
+test('About keeps release notes in Settings and themed confirmations protect history', async ({}, info) => {
+  const fixture = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<!doctype html><title>History dialog fixture</title><h1>History fixture</h1>');
+  });
+  await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + fixture.address().port + '/visited';
+  let run;
+  try {
+    run = await launchDexerion({ attempts: 1 });
+    const { app, win } = run;
+    const invoke = (channel, ...args) => win.evaluate(([name, params]) => window.dexerion.invoke(name, ...params), [channel, args]);
+    await invoke('dex:new-tab', url, false);
+    const visited = async () => (await invoke('dex:history')).some(entry => entry.url === url);
+    await expect.poll(visited).toBe(true);
+    await invoke('dex:new-tab', 'dexerion://settings#about', false);
+    const settings = expression => app.evaluate(({ webContents }, expression) => {
+      const page = webContents.getAllWebContents().find(w => w.getURL().startsWith('dexerion://settings'));
+      return page?.executeJavaScript(expression);
+    }, expression);
+    await expect.poll(() => settings('document.querySelector("#release-highlights")?.hidden')).toBe(false);
+    await settings('document.querySelector("#release-highlights summary").click()');
+    await expect.poll(() => settings('document.querySelector("#release-highlights[open] li")?.textContent')).toContain('Ask Dexi');
+
+    for (const theme of ['dark', 'light']) {
+      await invoke('dex:settings-save', { theme, accent: '#1f6f6b' });
+      await settings('document.querySelector("#clear").click()');
+      const prompt = await popupWindow(app, 'dialog.html');
+      await expect(prompt.getByRole('dialog', { name: 'Clear all history?' })).toBeVisible();
+      await expect(prompt.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(prompt.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await prompt.screenshot({ path: info.outputPath('history-confirmation-' + theme + '.png'), animations: 'disabled' });
+      const closed = prompt.waitForEvent('close');
+      await activatePopup(app, prompt, theme === 'light' ? prompt.getByRole('button', { name: 'Clear history' }) : null);
+      await closed;
+      await expect.poll(visited).toBe(theme === 'dark');
+    }
+  } finally {
+    try { if (run) await run.app.close(); }
+    finally {
+      if (run) await fs.rm(run.profile, { recursive: true, force: true });
+      fixture.closeAllConnections();
+      await new Promise(resolve => fixture.close(resolve));
+    }
+  }
+});
+
+test('the tab context menu supports pointer and keyboard without selecting a canceled action', async ({}, info) => {
+  const { app, win, profile } = await launchDexerion({ attempts: 1 });
+  try {
+    const invoke = (channel, ...args) => win.evaluate(([name, params]) => window.dexerion.invoke(name, ...params), [channel, args]);
+    const id = await invoke('dex:new-tab', 'dexerion://newtab', false);
+    const tab = win.locator(`[data-tab-id="${id}"] .tab-select`);
+    await tab.focus();
+    await tab.press('Shift+F10');
+    const menu = await popupWindow(app, 'ctxmenu.html');
+    await expect(menu.getByRole('button', { name: 'Pin tab' })).toBeFocused();
+    await menu.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('button', { name: /Bookmark all tabs/ })).toBeFocused();
+    await menu.screenshot({ path: info.outputPath('tab-context-menu.png'), animations: 'disabled' });
+    const closed = menu.waitForEvent('close');
+    await activatePopup(app, menu);
+    await closed;
+    const pinned = async () => (await invoke('dex:get-state')).tabs.find(item => item.id === id)?.pinned === true;
+    expect(await pinned()).toBe(false);
+    await tab.click({ button: 'right' });
+    const again = await popupWindow(app, 'ctxmenu.html');
+    await activatePopup(app, again, again.getByRole('button', { name: 'Pin tab' }));
+    await expect.poll(pinned).toBe(true);
+  } finally {
+    try { await app.close(); } finally { await fs.rm(profile, { recursive: true, force: true }); }
+  }
+});

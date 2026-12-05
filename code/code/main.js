@@ -1,7 +1,7 @@
 // Dexerion V1 — main entry. Bootstraps profile, browser windows, extensions, IPC.
 // Technology choice: Electron (embedded Chromium + Node). See ARCHITECTURE.md for
 // the evaluation of alternatives (Tauri/WRY, CEF, NW.js, Qt WebEngine).
-const { app, session, protocol, dialog } = require('electron');
+const { app, session, protocol } = require('electron');
 const path = require('path');
 
 // E2E dependency seam. Playwright launches the source tree through
@@ -61,7 +61,8 @@ const { DexPermissions } = require('./src/main/permissions');
 const { BRAND } = require('./src/main/branding');
 const adaptivePower = require('./src/main/adaptive-power');
 const { createUpdater } = require('./src/main/updater');
-const { createReleaseNotice, scheduleReleaseStartup } = require('./src/main/whats-new');
+const { scheduleReleaseStartup } = require('./src/main/whats-new');
+const { showBrowserDialog } = require('./src/main/browser-dialog');
 function updaterBuildInfo() {
   if (!app.isPackaged) return null;
   try { return require('./update-build-info.json'); } catch { return null; }
@@ -312,7 +313,8 @@ async function startup() {
   });
 
   extensions = createExtensionManager({ profile, session: ses });
-  const updater = createUpdater({ app, dialog, profile, info: updaterBuildInfo() });
+  const updater = createUpdater({ app, profile, info: updaterBuildInfo(),
+    showRecovery: (win, options) => showBrowserDialog(win, options, profile.data.settings) });
   browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater });
 
   buildAppMenu({ browser, extensions, profile });
@@ -346,14 +348,6 @@ async function startup() {
   // restoreSessionOrNewTab (tabs exist only after the shell loads, so calling
   // it directly here would race the freshly planted newtab). A link/file
   // launch skips it — that destination was explicitly asked for.
-  const whatsNew = app.isPackaged
-    ? createReleaseNotice({
-      version: app.getVersion(),
-      readSeen: () => profile.data.settings.whatsNewSeenVersion,
-      saveSeen: version => profile.saveSettingsPatch({ whatsNewSeenVersion: version }),
-      show: (win, notice) => dialog.showMessageBox(win, notice),
-    })
-    : null;
   const traceRestore = !app.isPackaged && process.platform === 'win32' &&
     process.env.DEX_AI_TEST === '1' && process.env.DEX_E2E_STARTUP_TRACE === '1' &&
     process.env.DEX_E2E_RESTORE_LIFECYCLE === '1'
@@ -370,8 +364,6 @@ async function startup() {
     },
     onFirstReady(win) {
       scheduleReleaseStartup(win, {
-        notice: whatsNew,
-        hasLaunchTarget: () => didOpenStartupLinks,
         check: updater.status().supported ? parent => void updater.checkAndOffer(parent) : null,
       });
     },

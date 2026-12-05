@@ -144,7 +144,7 @@ async function load(){
       mkBtn(x.enabled?'Disable':'Enable',x.enabled?'':'primary',()=>changeExtension('dex:ext-toggle',x.id,!x.enabled)),
       mkBtn('Reload','',()=>changeExtension('dex:ext-reload',x.id)),
       mkBtn('Popup','',()=>window.dexerion.invoke('dex:ext-popup',x.id)),
-      mkBtn('Remove','danger',async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Remove '+x.name+'?'})){await window.dexerion.invoke('dex:ext-remove',x.id);}}catch(err){alert('Remove failed: '+err.message);}load();}),
+      mkBtn('Remove','danger',async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Remove '+x.name+'?',action:'Remove'})){await window.dexerion.invoke('dex:ext-remove',x.id);}}catch(err){await window.dexerion.invoke('dex:notice', 'Remove failed: '+err.message).catch(()=>{});}load();}),
     );
     body.appendChild(acts);
 
@@ -152,9 +152,9 @@ async function load(){
     list.appendChild(row);
   }
 }
-document.getElementById('load').onclick=async()=>{try{await window.dexerion.invoke('dex:ext-load-unpacked');load();}catch(e){alert('Load failed: '+e.message);}};
+document.getElementById('load').onclick=async()=>{try{await window.dexerion.invoke('dex:ext-load-unpacked');load();}catch(e){await window.dexerion.invoke('dex:notice', 'Load failed: '+e.message).catch(()=>{});}};
 document.getElementById('browsestore').onclick=()=>window.dexerion.invoke('dex:navigate',null,'https://chromewebstore.google.com/');
-document.getElementById('fromfile').onclick=async()=>{try{const r=await window.dexerion.invoke('dex:ext-install-file');if(r)load();}catch(e){alert('Install failed: '+e.message);}};
+document.getElementById('fromfile').onclick=async()=>{try{const r=await window.dexerion.invoke('dex:ext-install-file');if(r)load();}catch(e){await window.dexerion.invoke('dex:notice', 'Install failed: '+e.message).catch(()=>{});}};
 document.getElementById('storego').onclick=async()=>{
   const m=document.getElementById('stormsg');
   m.textContent='Downloading from the Web Store…';

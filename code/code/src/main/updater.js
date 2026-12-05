@@ -42,7 +42,7 @@ async function prepareCache(app) {
   return dir;
 }
 
-function createUpdater({ app, dialog, profile, info, platform = process.platform + '-' + process.arch,
+function createUpdater({ app, profile, info, platform = process.platform + '-' + process.arch, showRecovery,
   openPrompt = require('./update-prompt').openUpdatePrompt, check = checkRelease, download = downloadInstaller, launch = nativeLaunch }) {
   const appImage = platform === 'linux-x64' && process.env.APPIMAGE || '';
   const enrolledImage = path.isAbsolute(appImage) && path.basename(appImage) === 'Dexerion.AppImage';
@@ -54,9 +54,6 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
   let busy = false;
   const status = () => ({ supported: Boolean(local), build: local?.build ?? null, busy,
     ...(local?.version ? { version: local.version } : {}) });
-  function show(win, options) {
-    return win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
-  }
 
   // Launch only once Electron has agreed to close all windows (including
   // beforeunload prompts). Hold graceful exit until the OS accepts the
@@ -93,7 +90,7 @@ function createUpdater({ app, dialog, profile, info, platform = process.platform
         failed = true;
         await cleanup();
         try {
-          await show(null, { type: 'error', title: 'Dexerion Update', message: 'The updater could not open.',
+          await showRecovery?.(null, { type: 'error', title: 'Dexerion Update', message: 'The updater could not open.',
             detail: 'Your existing installation has not been changed.' });
         } catch (dialogError) {
           console.warn('[dexerion] could not show update recovery:', dialogError?.message);

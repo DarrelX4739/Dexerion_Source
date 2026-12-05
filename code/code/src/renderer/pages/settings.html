@@ -83,6 +83,10 @@
 .statusdot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
 .statusdot.off{background:var(--pborder-2)}
 .about{display:flex;gap:16px;align-items:center}
+#release-highlights{margin-top:16px;border-top:1px solid var(--pborder);padding-top:12px}
+#release-highlights summary{width:fit-content;cursor:pointer;font-weight:600}
+#release-highlights ul{padding-inline-start:22px;color:var(--pfg-2)}
+#release-highlights li+li{margin-top:5px}
 .dx-note code{font-family:var(--font-mono);font-size:11.5px;background:var(--pfield);
   border:1px solid var(--pborder);border-radius:var(--r-xs);padding:1px 5px}
 
@@ -354,6 +358,10 @@
       <img src="dexerion://assets/logo.png" alt="Dexerion" style="width:46px;height:46px;border-radius:13px;border:1px solid var(--pborder)">
       <div><b id="about-release" style="font-size:14px">Dexerion</b><br><span class="dx-note" id="about-version"></span><br><span class="dx-note">Standalone Chromium-based desktop browser. Profile data lives in your OS app-data directory under “Dexerion”.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
     </div>
+    <details id="release-highlights" hidden>
+      <summary>What’s New</summary>
+      <ul id="release-highlights-list"></ul>
+    </details>
   </div>
 </div>
 
@@ -505,6 +513,16 @@ initDownloadRule();
     document.getElementById('about-version').textContent=[
       info.version?'Version '+info.version:'', info.chromium?'Chromium '+info.chromium:''
     ].filter(Boolean).join(' · ');
+    const highlights = info.highlights || [];
+    if (highlights.length) {
+      const list = document.getElementById('release-highlights-list');
+      list.replaceChildren(...highlights.map(text => {
+        const item = document.createElement('li');
+        item.textContent = text;
+        return item;
+      }));
+      document.getElementById('release-highlights').hidden = false;
+    }
   });
   const autoUpdate=document.getElementById('update-auto');
   const checkUpdate=document.getElementById('update-check');
@@ -665,7 +683,7 @@ initDownloadRule();
     return saveField('skin',id,value=>{skin=value;paintSkin();});
   });
   paintSkin();
-  document.getElementById('clear').onclick=async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Clear all history?'})){await window.dexerion.invoke('dex:history-clear');toast();}}catch(err){alert(err.message);}};
+  document.getElementById('clear').onclick=async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Clear all history?',action:'Clear history'})){await window.dexerion.invoke('dex:history-clear');toast();}}catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});}};
   async function loadLogins(){
     const box=document.getElementById('logins');
     let ls;
@@ -714,7 +732,7 @@ initDownloadRule();
     }catch(err){b.textContent='Could not check status';sub.textContent=String(err.message||err);}
   }
   document.getElementById('defmake').onclick=async()=>{
-    try{await window.dexerion.invoke('dex:default-make');}catch(err){alert(err.message);}
+    try{await window.dexerion.invoke('dex:default-make');}catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});}
     setTimeout(loadDef,2000);
   };
   loadDef();
@@ -815,15 +833,15 @@ initDownloadRule();
     else document.getElementById('aikeymsg').textContent='Could not load models: '+(r.error||'unknown error');
   };
   document.getElementById('aiclear').onclick=async()=>{
-    if(!confirm('Remove the stored NVIDIA key?'))return;
+    if(!await window.dexerion.invoke('dex:confirm',{message:'Remove the stored NVIDIA key?',action:'Remove key'}).catch(()=>false))return;
     try{
       const st=await window.dexerion.invoke('dex:ai-key-clear');
       aikey.value='';aikey.dataset.touched='';
       fillAi(st);toast();
-    }catch(err){alert('Could not remove the key: '+err.message);}
+    }catch(err){await window.dexerion.invoke('dex:notice', 'Could not remove the key: '+err.message).catch(()=>{});}
   };
   document.getElementById('aimemclear').onclick=async()=>{
-    if(!confirm('Forget everything the assistant remembers about this account?'))return;
+    if(!await window.dexerion.invoke('dex:confirm',{message:'Forget everything the assistant remembers about this account?',action:'Forget memory'}).catch(()=>false))return;
     await window.dexerion.invoke('dex:ai-memory-clear').catch(()=>{});
     fillMem();toast();
   };

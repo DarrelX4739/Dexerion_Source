@@ -696,7 +696,7 @@ function tabEl(t, i, s, g) {
     };
     d.oncontextmenu = (e) => {
       e.preventDefault();
-      window.dexerion.invoke('dex:tab-menu', t.id).catch(() => {});
+      window.dexerion.invoke('dex:tab-menu', t.id, { x: e.screenX, y: e.screenY }).catch(() => {});
     };
     select.onkeydown = (e) => {
       const multi = e.ctrlKey || e.metaKey;
@@ -707,7 +707,8 @@ function tabEl(t, i, s, g) {
       }
       if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
         e.preventDefault();
-        window.dexerion.invoke('dex:tab-menu', t.id).catch(() => {});
+        const anchor = select.getBoundingClientRect();
+        window.dexerion.invoke('dex:tab-menu', t.id, { x: window.screenX + anchor.right, y: window.screenY + anchor.bottom }).catch(() => {});
       }
     };
     d.ondragstart = (e) => { clearTabSelection(); e.dataTransfer.setData('text/tab', t.id); if (t.pinned) e.dataTransfer.setData('text/tab-pin', '1'); d.classList.add('dragging'); };
@@ -2033,7 +2034,7 @@ $('#store-install').onclick = async () => {
     window.dexerion.invoke('dex:navigate', S.active, 'dexerion://extensions');
   } catch (err) {
     announceToSR('Web Store install failed: ' + err.message);
-    alert('Web Store install failed: ' + err.message + '\nSee dexerion://extensions for manual options.');
+    await window.dexerion.invoke('dex:notice', 'Web Store install failed: ' + err.message + '\nSee dexerion://extensions for manual options.').catch(()=>{});
   }
 };
 $('#store-dismiss').onclick = () => { $('#store-banner').hidden = true; };

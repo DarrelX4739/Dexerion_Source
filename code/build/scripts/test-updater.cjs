@@ -178,14 +178,14 @@ async function controller(t, opts={}) {
   app.relaunch=(...args)=>{calls.push('relaunch');opts.onRelaunch?.(...args);};
   const profile = {data:{settings:{autoUpdate:opts.enabled!==false}}};
   const win = { isDestroyed:()=>false };
-  const dialog = {showMessageBox:async (_win, spec)=>{
-    calls.push(spec?.message || _win.message);
+  const showRecovery = async (_win, spec)=>{
+    calls.push(spec.message);
     if (opts.onDialog) await opts.onDialog();
     if (opts.failDialog) throw Error('dialog unavailable');
     return {response: opts.response ?? 0};
-  }};
+  };
   const promptController = new AbortController();
-  const updater = createUpdater({app,dialog,profile,info:opts.info || info,platform:opts.platform || 'win32-x64',
+  const updater = createUpdater({app,showRecovery,profile,info:opts.info || info,platform:opts.platform || 'win32-x64',
     openPrompt: async()=>{calls.push('Update detected');return {consent:Promise.resolve((opts.response??0)===0),signal:promptController.signal,progress(){},close(){promptController.abort();},error(){calls.push('prompt error');}};},
     check: opts.check || (async()=>{calls.push('check'); return selectUpdate(fixture,local,'win32-x64');}),
     download: async (update, base)=>{calls.push('download'); if(opts.failDownload) throw Error('unavailable'); return downloadInstaller(update,base,async()=>new Response('exe'));},

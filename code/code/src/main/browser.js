@@ -1,6 +1,6 @@
 // Core browser: windows, WebContentsView tabs, navigation, history,
 // bookmarks, downloads, context menus, IPC, internal pages, session restore.
-const { app, BrowserWindow, WebContentsView, ipcMain, protocol, net, dialog, shell, Menu, nativeTheme, screen, safeStorage, desktopCapturer, clipboard, nativeImage, ClipboardItem, webFrameMain, webContents: electronWebContents, Notification } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, protocol, net, dialog, shell, nativeTheme, screen, safeStorage, desktopCapturer, clipboard, nativeImage, ClipboardItem, webFrameMain, webContents: electronWebContents, Notification } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -12,6 +12,8 @@ const { MAX_RULES: MAX_POPUP_RULES, popupRuleOrigin, popupBlockList, blocksSepar
 const { readKeywordRules, changeKeywordRules, resolveKeywordInput, isKeywordDraft } = require('./search-keywords');
 const { SEARCH_ENGINES, writeJsonAtomic, DEFAULT_AI_CONTEXT_CHARS, isAiContextChars } = require('./profile');
 const { BRAND, releaseIdentity } = require('./branding');
+const { releaseHighlights } = require('./whats-new');
+const { showBrowserDialog } = require('./browser-dialog');
 const parity = require('./browser-parity');
 const readerStyle = require('./reader-appearance');
 const downloadRouting = require('./download-routing');
@@ -593,11 +595,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         return false;
       },
       async ask(win, from, action) {
-        const { response } = await dialog.showMessageBox(win, {
+        const { response } = await showBrowserDialog(win, {
           type: 'question', title: 'Site permission', message: from + ' wants to ' + action + '.',
           detail: 'This choice expires when you reload, leave, or close this page.',
-          buttons: ['Deny', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
-        });
+          buttons: ['Deny', 'Allow'], defaultId: 0, cancelId: 0,
+        }, S.settings);
         return response === 1;
       },
     });
@@ -3820,7 +3822,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:ctx-result', (e, { id, index }) => {
     if (!ctxSender(e)) return 0;
     const r = ctxResolvers.get(id);
-    if (r) { r(index); return 0; }
+    if (r?.win.webContents === e.sender && e.senderFrame === e.sender.mainFrame) r.done(index);
     return 0;
   });
   ipcMain.handle('dex:ctx-dismiss', (e) => {
@@ -3834,17 +3836,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     closeAllCtx();
     return true;
   });
-  // Styled confirm (window.confirm is unreliable in internal-page
-  // renderers — it can silently return false, deadlocking Remove buttons).
-  ipcMain.handle('dex:confirm', async (e, { message } = {}) => {
-    needChrome(e);
-    const items = [
-      { label: 'Confirm', danger: true, icon: '✓' },
-      { label: 'Cancel', icon: '✕' },
-    ];
-    const pt = screen.getCursorScreenPoint();
-    const idx = await popupMenu(items, { x: pt.x + 2, y: pt.y + 2 }, { width: 220 });
-    return idx === 0;
+  ipcMain.handle('dex:confirm', async (e, { message, action } = {}) => {
+    const { st } = needChrome(e);
+    if (e.senderFrame !== e.sender.mainFrame || typeof message !== 'string' || !message.trim()) return false;
+    const { response } = await showBrowserDialog(st.win, { title: 'Confirm action', type: 'danger',
+      message: message.slice(0, 2048), buttons: ['Cancel', typeof action === 'string' && action.trim() ? action.slice(0, 40) : 'Confirm'],
+      cancelId: 0, defaultId: 0,
+    }, S.settings);
+    return response === 1;
+  });
+  ipcMain.handle('dex:notice', async (e, message) => {
+    const { st } = needChrome(e);
+    if (e.senderFrame !== e.sender.mainFrame || typeof message !== 'string' || !message.trim()) return;
+    await showBrowserDialog(st.win, { message: message.slice(0, 2048) }, S.settings);
   });
   function closeAllCtx() {
     for (const w of [...ctxWindows]) { try { w.destroy(); } catch {} }
@@ -3855,7 +3859,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     closeAllCtx();
     return new Promise((resolve) => {
       const id = 'ctx' + Date.now() + Math.floor(Math.random() * 1e6);
-      const width = opts.width || 300;
       // Edge-to-edge sheet: the panel fills the window (body gutter 0, no
       // radius), so there is no exposed window surface anywhere. A floating
       // rounded panel needs per-pixel transparency, which this compositor
@@ -3866,16 +3869,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       for (const it of items) h += it.separator ? 9 : 36;
       h = Math.min(h, (opts.maxHeight || 408) + 12);
       const area = screen.getDisplayNearestPoint({ x: pt.x, y: pt.y }).workArea;
+      const width = Math.min(opts.width || 300, area.width);
+      h = Math.min(h, area.height);
       const x = Math.max(area.x, Math.min(pt.x, area.x + area.width - width - 8));
       const y = Math.max(area.y, Math.min(pt.y, area.y + area.height - h - 8));
       const win = new BrowserWindow({
+        ...(opts.parent ? { parent: opts.parent } : {}),
         width, height: h, x, y: Math.round(y), frame: false, transparent: false,
         // Opaque on purpose: this compositor
         // leaves a transparent window's raw surface visible as white, which
         // showed as ugly borders around the rounded panel. The sheet panel
         // below fills the window edge-to-edge in the theme color.
         backgroundColor: (S.settings.theme || 'dark') === 'light' ? '#f6f6f4' : '#171614',
-        alwaysOnTop: true, skipTaskbar: true, resizable: false, show: false,
+        alwaysOnTop: !opts.parent, skipTaskbar: true, resizable: false, show: false,
         hasShadow: false, icon: APP_ICON, autoHideMenuBar: true,
         webPreferences: {
           preload: path.join(__dirname, '../../preload.js'),
@@ -3890,12 +3896,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         try { win.destroy(); } catch {}
         resolve(v);
       };
-      ctxResolvers.set(id, done);
+      ctxResolvers.set(id, { win, done });
       ctxWindows.add(win);
+      win.once('closed', () => done(null));
       win.once('blur', () => { if (!opts.stickyFocus) done(null); });
       win.webContents.once('did-finish-load', () => {
         win.webContents.send('dex:ctx-data', {
-          id, items, variant: 'sheet', fontSize: S.settings.fontSize,
+          id, items, variant: 'sheet', fontSize: S.settings.fontSize, keyboardFocus: opts.keyboardFocus,
           theme: S.settings.theme || DEFAULT_THEME,
           accent: S.settings.accent || DEFAULT_ACCENT,
         });
@@ -5058,34 +5065,47 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     return newTab(st.id, url, false, { pinned:true, explicitAddress:true, sidebarBookmarkUrl:url });
   });
-  ipcMain.handle('dex:tab-menu', (e, id) => {
+  ipcMain.handle('dex:tab-menu', async (e, id, anchor) => {
     const st = parityShell(e);
     const tab = st.tabs.get(id);
     if (!workspaceTabs.belongs(st, tab)) return false;
     const destinations = tab.pinned ? [] : [...st.workspaces.values()].filter(w => w.id !== st.activeWorkspace);
     const otherVisible = () => pinnedTabs.closeOtherIds(st, id).filter(other => workspaceTabs.belongs(st, st.tabs.get(other)));
-    const menu = Menu.buildFromTemplate([
-      { label: tab.pinned ? 'Unpin tab' : 'Pin tab', click: () => setTabPinned(st, id, !tab.pinned) },
+    const point = Number.isFinite(anchor?.x) && Number.isFinite(anchor?.y)
+      ? { x: Math.round(anchor.x), y: Math.round(anchor.y) } : screen.getCursorScreenPoint();
+    const bounds = st.win.getBounds();
+    const pt = {
+      x: Math.max(bounds.x, Math.min(bounds.x + bounds.width - 1, point.x)),
+      y: Math.max(bounds.y, Math.min(bounds.y + bounds.height - 1, point.y)),
+    };
+    const options = { parent: st.win, keyboardFocus: true };
+    const entries = [
+      { label: tab.pinned ? 'Unpin tab' : 'Pin tab', run: () => setTabPinned(st, id, !tab.pinned) },
       ...(!st.split && id !== st.active ? [{
         label: 'Split with current tab',
-        enabled: splitSurfaceAvailable(st) && splitCandidate(st, id) && Boolean(splitView.splitRects(reportOverlayBounds(st))),
-        click: () => startSplit(st, id),
+        disabled: !(splitSurfaceAvailable(st) && splitCandidate(st, id) && splitView.splitRects(reportOverlayBounds(st))),
+        run: () => startSplit(st, id),
       }] : []),
-      ...(destinations.length ? [{ label: 'Move to workspace', submenu: destinations.map(w => ({
-        label: w.name.replaceAll('&', '&&'), click: () => moveToWorkspace(st, id, w.id),
-      })) }] : []),
-      { label: 'Bookmark all tabs', accelerator: 'CmdOrCtrl+Shift+D', click: () => {
+      ...(destinations.length ? [{ label: 'Move to workspace…', run: async () => {
+        const position = await popupMenu(destinations.map(w => ({ label: w.name })), pt, options);
+        const destination = destinations[position];
+        if (destination && !st.win.isDestroyed() && workspaceTabs.belongs(st, st.tabs.get(id))) {
+          moveToWorkspace(st, id, destination.id);
+        }
+      } }] : []),
+      { label: 'Bookmark all tabs', kbd: process.platform === 'darwin' ? '⌘ ⇧ D' : 'Ctrl Shift D', run: () => {
         if (!st.win.isDestroyed()) st.win.webContents.send('dex:menu', 'bookmark-all-tabs');
       } },
-      { type: 'separator' },
-      { label: 'Close tab', click: () => closeTab(st.id, id) },
-      { label: 'Close other tabs', enabled: otherVisible().length > 0,
-        click: () => {
-          if (!st.tabs.has(id)) return;
+      { separator: true },
+      { label: 'Close tab', run: () => closeTab(st.id, id) },
+      { label: 'Close other tabs', disabled: !otherVisible().length,
+        run: () => {
           for (const other of otherVisible()) closeTab(st.id, other);
         } },
-    ]);
-    menu.popup({ window: st.win });
+    ];
+    const position = await popupMenu(entries.map(({ run, ...item }) => item), pt, options);
+    const choice = entries[position];
+    if (!st.win.isDestroyed() && workspaceTabs.belongs(st, st.tabs.get(id)) && choice && !choice.disabled) await choice.run?.();
     return true;
   });
   ipcMain.handle('dex:duplicate-tab', (e, tabId) => { const { st } = needChrome(e); duplicateTab(st.id, tabId || st.active); });
@@ -6936,7 +6956,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:release-info', e => {
     needChrome(e);
-    return releaseIdentity(app.getVersion?.(), process.versions.chrome);
+    const release = releaseIdentity(app.getVersion?.(), process.versions.chrome);
+    return { ...release, highlights: releaseHighlights(release.version) };
   });
   // Update commands are only reachable from the top-level Settings document.
   // No IPC input may control the feed, release, executable, or command line.
@@ -12109,12 +12130,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     sep();
     add('Reload', async () => {
       try { await extensions.reload(id); }
-      catch (e) { dialog.showErrorBox((rec.name || 'Extension') + ' — reload failed', String(e && e.message || e)); }
+      catch (e) { await extensionPopupError(st, (rec.name || 'Extension') + ' — reload failed', String(e && e.message || e)); }
       broadcastState();
     }, { icon: '↻' });
     add(rec.enabled === false ? 'Enable' : 'Disable', async () => {
       try { await extensions.setEnabled(id, rec.enabled === false); }
-      catch (e) { dialog.showErrorBox((rec.name || 'Extension') + ' — failed', String(e && e.message || e)); }
+      catch (e) { await extensionPopupError(st, (rec.name || 'Extension') + ' — failed', String(e && e.message || e)); }
       broadcastState();
     }, { icon: '⏻' });
     sep();
@@ -12124,11 +12145,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }, { icon: '⚙' });
     add('Remove…', async () => {
       try {
-        const { response } = await dialog.showMessageBox({
-          type: 'question', buttons: ['Remove', 'Cancel'], defaultId: 1,
+        const { response } = await showBrowserDialog(st.win, {
+          title: 'Remove extension', type: 'danger', buttons: ['Cancel', 'Remove'], defaultId: 0, cancelId: 0,
           message: `Remove "${rec.name || 'extension'}" from Dexerion?`,
-        });
-        if (response === 0) { await extensions.remove(id); broadcastState(); }
+        }, S.settings);
+        if (response === 1) { await extensions.remove(id); broadcastState(); }
       } catch {}
     }, { icon: '🗑', danger: true });
     const pt = screen.getCursorScreenPoint();
@@ -12141,12 +12162,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     });
   }
 
+  function extensionPopupError(st, message, detail) {
+    return showBrowserDialog(st.win, { title: 'Extensions', message, detail, type: 'error' }, S.settings).catch(() => {});
+  }
+
   function openExtensionPopup(st, extensionId) {
     const rec = extensions.findRec(extensionId);
     if (!rec) {
       // Never a silent no-op: an unknown/empty id means the record lost its
       // Chromium id, so say so and point at the fix instead of doing nothing.
-      dialog.showErrorBox('Dexerion — extension not loaded',
+      void extensionPopupError(st, 'Extension not loaded',
         'This extension has no active browser id, so its popup cannot open.\n\n' +
         'Open dexerion://extensions and use Reload (or Remove and load it again).');
       return null;
@@ -12154,7 +12179,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!rec.path || !fs.existsSync(rec.path)) {
       // Broken record (files deleted/moved): never silently route to
       // settings — say exactly what happened, like Chrome's error state.
-      dialog.showErrorBox(
+      void extensionPopupError(st,
         rec.name + ' — cannot open',
         'The extension files are missing from:\n' + (rec.path || '(none)') +
         '\n\nRemove it from dexerion://extensions and reinstall (Load unpacked or from the Chrome Web Store).');
@@ -12170,7 +12195,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         || (manifest.page_action && manifest.page_action.default_popup)
         || null;
     } catch (e) {
-      dialog.showErrorBox(rec.name + ' — cannot open',
+      void extensionPopupError(st, rec.name + ' — cannot open',
         'manifest.json could not be read:\n' + String(e && e.message || e));
       return null;
     }
