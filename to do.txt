@@ -478,3 +478,8 @@
 - [x] Stage and push scoped Search geometry regression and bounded matched Bookmark witness on Beta `a437ec5d6686b8dab00347d86a3b62271bedf66b`; local 644 pass/2 skips.
 - [ ] Exact Alpha: verify native Search screenshots and visibility, mode switches, keyboard close, same page/typed draft and trusted post-restore input. Keep strict existing required results.
 - [ ] Classify the independent exact Windows optional passive Bookmark fixture and required repeat without calling a timeout app data loss. Keep laptop/live and release gates separate.
+
+### Dec 5 14:15 AEDT — Wrok next
+- [ ] Wrok | Qualify configured mock Search on native Windows and Linux with focus/geometry/screenshots and same-page trusted input after Escape. Also check real visible tab and address controls against loopback pages; investigate any reproducible behavior without changing unrelated functionality.
+- [ ] Wrok | Isolate the Windows synthetic observer process timeout and restore trustworthy required desktop coverage without weakened assertions. Keep the matched passive Bookmark receipt as inconclusive for visible nested content and distinguish it from debugger attach.
+- [ ] Dexi | Independently rerun exact Alpha after back handoff. Installed live-provider and actual signed production update remain separate gates; release HOLD.
