@@ -90,6 +90,13 @@ function restoreMilestone(line) {
   return m && restorePhases.includes(m[2]) ? {ordinal:Number(m[1]), milestone:m[2]} : null;
 }
 
+// Match the child stdout relay, not a replayed error block or a late
+// line from a child that the preceding attempt was already tearing down.
+function relayedRestoreMilestone(line, launchPid) {
+  const m = line.match(/pw:browser \[pid=(\d+)\]\[out\] (\[dex-restore-lifecycle\] .*)$/);
+  return m && m[1] === launchPid ? restoreMilestone(m[2]) : null;
+}
+
 function main() {
   const root = path.join(__dirname, '..');
   const full = process.argv.includes('--full');
@@ -97,6 +104,9 @@ function main() {
   const paired = !full && (onePair || process.argv.includes('--bookmark-pair'));
   const bookmarkWitness = !full && !paired && process.argv.includes('--bookmark-restart-witness');
   const bookmarkLifecycle = !full && !paired && !bookmarkWitness && process.argv.includes('--bookmark-lifecycle');
+  const focusedLifecycle = !full && !paired && !bookmarkWitness && !bookmarkLifecycle &&
+    process.platform === 'win32' && process.env.DEX_E2E_FOCUSED_BOOKMARK_LIFECYCLE === '1';
+  const captureLifecycle = bookmarkLifecycle || focusedLifecycle;
   const witnessLabel = bookmarkWitness ? 'bookmark:restart' : 'search:restart';
   const output = path.join(root, full ? 'test-results-startup-full' : paired ? 'test-results-bookmark-pair' :
     bookmarkWitness ? 'test-results-bookmark-restart-witness' : bookmarkLifecycle ? 'test-results-bookmark-lifecycle' : 'test-results-startup-repeat');
@@ -134,7 +144,7 @@ function main() {
       DEX_E2E_STARTUP_FULL: full ? '1' : '0',
       DEX_E2E_WINDOWS_LAUNCH_WITNESS: witnessEnabled ? '1' : '0',
       DEX_E2E_BOOKMARK_RESTART_WITNESS: bookmarkWitness ? '1' : '0',
-      DEX_E2E_BOOKMARK_LIFECYCLE: bookmarkLifecycle ? '1' : '0',
+      DEX_E2E_BOOKMARK_LIFECYCLE: captureLifecycle ? '1' : '0',
       DEX_E2E_BOOKMARK_COHORT: full || paired || bookmarkWitness ? '0' : '1',
       ...(paired ? { DEX_E2E_BOOKMARK_NATIVE_PAIR:'1' } : {}),
       ...(onePair ? { DEX_E2E_BOOKMARK_PAIR_BLOCK:'1' } : {}), NODE_OPTIONS: nodeOptions },
@@ -142,7 +152,8 @@ function main() {
   const started = performance.now(), attempts = [];
   let current = null, probeLoads = 0, probeUnavailable = 0, attemptsDropped = 0;
   const time = () => Math.round(performance.now() - started);
-  const end = () => { if (current) current = null; };
+  let launchPid = null;
+  const end = () => { current = null; launchPid = null; };
   for (const [reader, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
     readline.createInterface({ input: reader, crlfDelay: Infinity }).on('line', line => {
       const boundary = line.match(/\[startup-boundary\] ([a-z:-]+)\s*$/)?.[1];
@@ -158,16 +169,20 @@ function main() {
           end();
         }
       }
+      if (captureLifecycle && current?.phases.at(-1)?.phase === 'attach:begin') {
+        const launched = line.match(/pw:browser <launched> pid=(\d+)\s*$/);
+        if (launched && !launchPid) launchPid = launched[1];
+      }
       if (line.includes('[dex-restore-lifecycle]')) {
-        const row=restoreMilestone(line);
-        if (bookmarkLifecycle && row && ['bookmark:restart','bookmark-one:restart'].includes(current?.label) &&
+        const row=relayedRestoreMilestone(line, launchPid);
+        if (captureLifecycle && row && ['bookmark:restart','bookmark-one:restart'].includes(current?.label) &&
             current.phases.at(-1)?.phase==='attach:begin') {
           const milestones=current.restoreMilestones ||= [];
           if (!milestones.some(m=>m.ordinal===row.ordinal && m.milestone===row.milestone)) {
             const evidence={...row,atMs:time()};
             milestones.push(evidence);
             target.write('[startup-restore-lifecycle] '+JSON.stringify({
-              label:current.label, launch:current.launch, attempt:current.attempt, ...evidence
+              label:current.label, worker:current.worker, launch:current.launch, attempt:current.attempt, ...evidence
             })+'\n');
           }
         }
@@ -278,7 +293,7 @@ function main() {
     fs.writeFileSync(path.join(output, 'startup-phases.json'), JSON.stringify({
       schema: 6, mode: full ? 'full' : paired ? 'bookmark-pair-attachment-only' :
         bookmarkWitness ? 'bookmark-matched-pending-attach' : bookmarkLifecycle ? 'bookmark-restore-lifecycle' : 'focused', probeLoads, probeUnavailable, fixtureLegs,
-      attemptsObserved: attempts.length, attemptsDropped, witnessEnabled,
+      attemptsObserved: attempts.length, attemptsDropped, witnessEnabled, captureLifecycle,
       firstAttemptsSeen: initial.length, firstAttemptsNotReady: failed.length,
       testExit: code, interrupted: Boolean(signal),
       attempts: full ? attempts.filter(a => !a.phases.some(m => m.phase === 'dom:ok')) : attempts,
@@ -291,4 +306,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { protocolSample, initialBarrierEvidence, restoreMilestone };
+module.exports = { protocolSample, initialBarrierEvidence, restoreMilestone, relayedRestoreMilestone };

@@ -55,3 +55,13 @@ test('lifecycle receipts retain only the first two ordinals and named milestones
     '[dex-restore-lifecycle] 1 file:path',
   ]) assert.equal(restoreMilestone(invalid),null);
 });
+
+test('lifecycle stdout must match the Electron child for the current attempt', () => {
+  const { relayedRestoreMilestone } = require('./run-startup-repeat.cjs');
+  const line = '2026-12-05T09:46:00Z pw:browser [pid=19][out] [dex-restore-lifecycle] 1 session-applied';
+  assert.deepEqual(relayedRestoreMilestone(line, '19'), { ordinal:1, milestone:'session-applied' });
+  assert.equal(relayedRestoreMilestone(line, '20'), null);
+  assert.equal(relayedRestoreMilestone(line, null), null);
+  assert.equal(relayedRestoreMilestone(line.replace('[out]', '[err]'), '19'), null);
+  assert.equal(relayedRestoreMilestone(line.replace('pw:browser ', ''), '19'), null);
+});
