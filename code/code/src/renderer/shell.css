@@ -993,6 +993,7 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
 /* A question card: the answer is typed here, then Send. It carries the shared
    .ai-input look (tokens) plus the card's own spacing. */
 .ai-ask-text { display:block; width:100%; box-sizing:border-box; margin-top:8px; }
+.ai-ask-text[hidden] { display:none; }
 /* A task that stopped short is labelled, and carrying on is one click. */
 .ai-partial-chip { font:9px var(--mono,ui-monospace); letter-spacing:.04em; text-transform:uppercase; color:var(--warn); border:1px solid color-mix(in srgb,var(--warn) 40%,transparent); border-radius:999px; padding:0 6px; cursor:help; }
 .ai-ask-actions { display:flex; gap:6px; margin-top:9px; }
