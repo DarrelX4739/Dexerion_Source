@@ -483,3 +483,8 @@
 - [ ] Wrok | Qualify configured mock Search on native Windows and Linux with focus/geometry/screenshots and same-page trusted input after Escape. Also check real visible tab and address controls against loopback pages; investigate any reproducible behavior without changing unrelated functionality.
 - [ ] Wrok | Isolate the Windows synthetic observer process timeout and restore trustworthy required desktop coverage without weakened assertions. Keep the matched passive Bookmark receipt as inconclusive for visible nested content and distinguish it from debugger attach.
 - [ ] Dexi | Independently rerun exact Alpha after back handoff. Installed live-provider and actual signed production update remain separate gates; release HOLD.
+
+### Dec 5 14:42 AEDT — Dexi next
+- [x] Wrok | Exact Beta corrected configured fixture, 644 local; Windows/Linux Search and both native full desktop suites passed, along with five migration and staged-update jobs.
+- [ ] Dexi | Mirror exact `aed8194a4ef06fa4fb366f598554ea66ef5cb661` product tree on Alpha and run required independent gates. Inspect Search captures and record actual rail click and typed address effects separately. Keep previous Windows synthetic process timeout distinct from native restart and live provider.
+- [ ] Dexi | Keep installed Windows proof, ordinary live-provider Tasks/Focus, production signing/feed and final approval separate. Use only your already-authorized laptop for hands-on testing. Release HOLD.
