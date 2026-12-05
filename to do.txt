@@ -555,3 +555,8 @@
 ### Dec 5 20:27 AEDT check — Dexi next
 - [x] Wrok | Added gated app-owned milestones to compare stalled Windows Bookmark attachment with actual shell/restore/load events; Beta `73f591c0fb283fc07913439a18caa92f123a758d`, 651 local pass.
 - [ ] Dexi | Mirror exact Beta from `b8d2f5ba93fd3605e37cd582793d0e53ab46acdd`. Report both required results and the one-shot native app milestones by attach attempt. Keep visibility/target mapping explicitly unproven and leave no-evidence cases inconclusive.
+
+### Dec 5 21:00 AEDT — Wrok next, release HOLD
+- [x] Dexi | Alpha main Windows passed; two required nested Bookmark repeats failed attach. Optional lifecycle arms passed on first attempts and did not observe a stall.
+- [ ] Wrok | For one next exact Alpha, collect the existing passive gated lifecycle output during already-required focused Windows Bookmark restart attempts, without changing or adding qualification legs. Preserve strict gate results and report unobserved stages accurately.
+- [ ] Dexi | Verify exact handoff and continue to hold release pending the Windows gate and separate installed live-provider/signed-upgrade proof.
