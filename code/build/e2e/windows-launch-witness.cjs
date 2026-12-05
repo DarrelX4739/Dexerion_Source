@@ -90,7 +90,7 @@ function sampleWindowsLaunch({ executable, profile, started, write }) {
   } catch (error) { finish(classifyProbe({error})); return null; }
 }
 
-// Only on the gated Windows focused search restart, and only while Playwright
+// Only on a calibrated, gated Windows restart, and only while Playwright
 // is still attaching. No waits or UI calls in the launch path.
 function observeWindowsLaunch({ executable, profile, write }) {
   if (process.platform !== 'win32' || process.env.DEX_E2E_WINDOWS_LAUNCH_WITNESS !== '1') return () => {};

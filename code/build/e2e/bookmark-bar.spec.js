@@ -303,6 +303,12 @@ test('nested bookmark folders organize links without moving the bar or mixing pr
       const receipt=restartFixtureReceipt({profile,cohort,liveCount:windowCount,
         cleanExit:previous.exitCode===0 && previous.signalCode===null,fixture:urls});
       console.log('[restart-fixture] '+JSON.stringify(receipt));
+      if (process.env.DEX_E2E_BOOKMARK_RESTART_WITNESS === '1') {
+        expect(receipt, 'Match the nested Library restart before observing attachment').toMatchObject({
+          cohort:'bookmark',liveCount:2,cleanExit:true,saved:'read',savedCount:2,selectedCount:2,
+          defaultSelected:true,fixtureFile:'read',dataValid:true,
+        });
+      }
     }
     if (paired || nativeOne) {
       await expect.poll(()=>[previous.exitCode,previous.signalCode],{timeout:8000}).toEqual([0,null]);
