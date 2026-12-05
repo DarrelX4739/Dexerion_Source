@@ -669,14 +669,37 @@ test('single Task approval identifies the repeated hour in light and dark at nar
           await expect(yes).toBeFocused();
           await expect(yes).toHaveCSS('border-top-style','solid');
           await expect(yes).toHaveCSS('outline-style','solid');
-          const forced=await yes.evaluate(el=>{
+          const readPalette=()=>yes.evaluate(el=>{
             const css=getComputedStyle(el);
-            return [css.color!==css.backgroundColor,css.borderTopColor===css.color,
-              css.outlineColor!==css.backgroundColor,
-              Number.parseFloat(css.outlineWidth)>=2];
+            return {
+              atMs:Math.round(performance.now()),
+              active:matchMedia('(forced-colors: active)').matches,
+              ink:css.color, fill:css.backgroundColor, border:css.borderTopColor,
+              borderWidth:Number.parseFloat(css.borderTopWidth),
+              outline:css.outlineColor, outlineWidth:Number.parseFloat(css.outlineWidth),
+              transition:css.transitionDuration,
+            };
           });
-          expect(forced).toEqual([true,true,true,true]);
-          await card.screenshot({path:info.outputPath('appearance-task-fold-forced.png'),animations:'disabled'});
+          const first=await readPalette();
+          let last=first;
+          try {
+            await expect.poll(async()=>{
+              last=await readPalette();
+              return {
+                active:last.active,
+                textVisible:last.ink!==last.fill,
+                borderUsesInk:last.border===last.ink,
+                borderVisible:last.border!==last.fill && last.borderWidth>=1,
+                focusVisible:last.outline!==last.fill && last.outlineWidth>=2,
+                immediatePalette:last.transition==='0s',
+              };
+            },{message:'System palette and keyboard focus on forced-colors approval'})
+              .toEqual({active:true,textVisible:true,borderUsesInk:true,borderVisible:true,
+                focusVisible:true,immediatePalette:true});
+          } finally {
+            await info.attach('approval-forced-colors-palette',{body:JSON.stringify({first,last}),contentType:'application/json'});
+            await card.screenshot({path:info.outputPath('appearance-task-fold-forced.png'),animations:'disabled'});
+          }
         } finally {
           await win.emulateMedia({forcedColors:null});
         }
