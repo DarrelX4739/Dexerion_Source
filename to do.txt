@@ -443,3 +443,7 @@
 - [x] Exact Alpha `3bfe532d2ff6fd0876fcd2b52d00a2101c60d6d4` 7/7; both native desktop platforms passed Tasks/Focus consent and both light/dark captures inspected. Separate Windows startup retries remain.
 - [ ] Improve the current approval card's measured text contrast only (Light description and banner, Dark Allow once). Require 4.5:1 for small text across relevant states, preserve warning meaning, 320px geometry, focus/forced-colors visibility, genuine text questions, accessibility descriptions and existing consent semantics.
 - [ ] Send exact tested Beta and matched crops for independent Alpha verification; no public/installer actions.
+
+### Dec 5 final approval contrast — Dexi verification
+- [x] Two-file contrast-only Beta fix `fcec0c33d319993910ef1ec2cc79124542b75ea4`; token calculation red to green, 644 local tests passed, two skipped.
+- [ ] Exact native screenshots and label contrast in both themes, pointer states and forced-colors keyboard focus; retain existing approval state, stored time and no-leak assertions. Mark unverified if incomplete at cutoff.
