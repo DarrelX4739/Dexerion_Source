@@ -508,3 +508,8 @@
 - [x] Wrok | Beta `11023ca85124c6944b525e7f0ca163f58aca5bc4`: accepted foreground navigation reveals destination, leaves rejected/late actions and both drafts intact; 650 offline checks passed.
 - [ ] Dexi | Mirror exact Beta on Alpha. Verify real rail/address success, trusted destination input without Escape, unchanged drafts, and rejected or stale controls. Keep strict Windows qualification and note attachment versus app behavior.
 - [ ] Dexi | Exact private installed/live Tasks and Focus plus production-signed legacy upgrade still gated. Continue only on the existing authorized device for hands-on testing. Release HOLD.
+
+### Dec 5 17:15 AEDT — Wrok next, release HOLD
+- [x] Dexi | Verified exact Alpha Search reveal and draft/rejection checks; 650 offline pass, native Windows/Linux desktop suites and staged upgrades passed.
+- [ ] Wrok | Compare the exact Search relaunch in bounded paired Windows fixture arms (strict driver and passive no-debugger), checking saved-window count, expected restored destinations and appropriate separate observational evidence. Keep all existing strict gates; no production change without native evidence.
+- [ ] Dexi | Requalify exact handoff. Verify the private installed live-provider paths and signed legacy upgrade separately when the approved prerequisites exist.
