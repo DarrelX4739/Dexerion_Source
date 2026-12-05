@@ -560,6 +560,42 @@ test('sidebar Focus consent cannot reset or skip a replacement timer in another 
   }
 });
 
+// Measure computed colours, not antialiased glyph pixels. Test both gradient
+// endpoints behind the translucent card so the result isn't tied to its Y position.
+async function approvalTextContrast(card, selectors) {
+  return card.evaluate((el, selectors)=>{
+    const panel=getComputedStyle(el.closest('#ai-sidebar'));
+    const cx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    const luminance=rgb=>rgb.slice(0,3).map(v=>v/255).reduce((sum,v,i)=>
+      sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4),0);
+    const pixel=(layers)=>{
+      cx.clearRect(0,0,1,1);
+      for(const layer of layers) { cx.fillStyle=layer; cx.fillRect(0,0,1,1); }
+      return [...cx.getImageData(0,0,1,1).data];
+    };
+    const surface=panel.getPropertyValue('--bg2').trim(), base=panel.getPropertyValue('--bg').trim();
+    const gradient=[surface,'color-mix(in srgb,'+surface+' 94%,'+base+')'];
+    const cardBg=getComputedStyle(el).backgroundColor;
+    return Object.fromEntries(selectors.map(selector=>{
+      const node=el.querySelector(selector);
+      const css=getComputedStyle(node);
+      const ratios=gradient.map(under=>{
+        const layers=[under,cardBg,css.backgroundColor];
+        const a=luminance(pixel(layers)), b=luminance(pixel([...layers,css.color]));
+        return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+      });
+      return [selector,Math.min(...ratios)];
+    }));
+  },selectors);
+}
+
+async function expectApprovalContrast(card, selectors) {
+  await expect.poll(async()=>{
+    const ratios=await approvalTextContrast(card,selectors);
+    return Object.entries(ratios).filter(([,ratio])=>ratio<4.5);
+  },{message:'Approval text should have at least 4.5:1 contrast'}).toEqual([]);
+}
+
 test('single Task approval identifies the repeated hour in light and dark at narrow width', async({},info)=>{
   const {startAiMock}=require('./ai-mock');
   const due='2027-04-04', time='02:30', firstEpoch=Date.parse('2027-04-03T15:30:00Z');
@@ -603,6 +639,20 @@ test('single Task approval identifies the repeated hour in light and dark at nar
       await expect(yes).toBeFocused();
       await expect(win.locator('#ai-ask-always')).toBeHidden();
       expect(await rpc('dex:tasks-list')).toEqual([]);
+      await expectApprovalContrast(card,['.ai-ask-head','.ai-ask-what','.ai-ask-why','.ai-ask-desc','#ai-ask-no','#ai-ask-yes']);
+      for (const id of ['#ai-ask-no','#ai-ask-yes']) {
+        const button=card.locator(id);
+        await button.hover();
+        await button.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
+        await expectApprovalContrast(card,[id]);
+      }
+      await card.locator('.ai-ask-head').hover();
+      await yes.press('Shift+Tab');
+      await expect(no).toBeFocused();
+      await expect(no).toHaveCSS('outline-style','solid');
+      await no.press('Tab');
+      await expect(yes).toBeFocused();
+      await expect(yes).toHaveCSS('outline-style','solid');
       await card.screenshot({path:info.outputPath('appearance-task-fold-'+theme+'.png'),animations:'disabled'});
       if (theme==='light') {
         await yes.press('Shift+Tab');
@@ -614,6 +664,22 @@ test('single Task approval identifies the repeated hour in light and dark at nar
         await expect(thread).toContainText('No task was changed or shared.');
         expect(await rpc('dex:tasks-list')).toEqual([]);
       } else {
+        await win.emulateMedia({forcedColors:'active'});
+        try {
+          await expect(yes).toBeFocused();
+          await expect(yes).toHaveCSS('border-top-style','solid');
+          await expect(yes).toHaveCSS('outline-style','solid');
+          const forced=await yes.evaluate(el=>{
+            const css=getComputedStyle(el);
+            return [css.color!==css.backgroundColor,css.borderTopColor===css.color,
+              css.outlineColor!==css.backgroundColor,
+              Number.parseFloat(css.outlineWidth)>=2];
+          });
+          expect(forced).toEqual([true,true,true,true]);
+          await card.screenshot({path:info.outputPath('appearance-task-fold-forced.png'),animations:'disabled'});
+        } finally {
+          await win.emulateMedia({forcedColors:null});
+        }
         await yes.press('Enter');
         await expect(thread).toContainText('2027-04-04 at 02:30, first occurrence (UTC+11:00)');
         const saved=await rpc('dex:tasks-list');
