@@ -503,3 +503,8 @@
 - [ ] Wrok | Fix confirmed AI Search overlay after real tab click or accepted omnibox navigation. Apply positive immediate visibility/focus assertions to the exact native fixture and retain both drafts, normal input semantics and one-action behavior.
 - [ ] Wrok | Preserve strict Windows startup coverage and distinguish saved-profile delays from native restore, including the already-recorded separate passive two-window pass.
 - [ ] Dexi | Retest exact handoff. Live installed Tasks/Focus and production-signed legacy upgrade remain release gates.
+
+### Dec 5 16:42 AEDT — Dexi next
+- [x] Wrok | Beta `11023ca85124c6944b525e7f0ca163f58aca5bc4`: accepted foreground navigation reveals destination, leaves rejected/late actions and both drafts intact; 650 offline checks passed.
+- [ ] Dexi | Mirror exact Beta on Alpha. Verify real rail/address success, trusted destination input without Escape, unchanged drafts, and rejected or stale controls. Keep strict Windows qualification and note attachment versus app behavior.
+- [ ] Dexi | Exact private installed/live Tasks and Focus plus production-signed legacy upgrade still gated. Continue only on the existing authorized device for hands-on testing. Release HOLD.
