@@ -1071,6 +1071,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         disableHtmlFullscreenWindowResize: true,
       },
     });
+    opts.traceRestore?.('allocated');
     win.loadFile(
       path.join(__dirname, '../renderer/shell.html'),
       (() => {
@@ -1222,6 +1223,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       : (urls && urls.length ? urls : ['dexerion://newtab']);
     // Defer tab creation until shell is ready.
     win.webContents.once('did-finish-load', () => {
+      opts.traceRestore?.('shell-loaded');
       const savedIndex = Number.isInteger(saved?.activeIndex) ? saved.activeIndex : list.length - 1;
       const activeIndex = savedIndex >= 0 && savedIndex < list.length ? savedIndex : -1;
       // Restore metadata only. A workspace that has never been opened has
@@ -1260,6 +1262,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
       ensureWorkspaceTab(state, restored[activeIndex]);
       state.pendingRestore = null;
+      if (opts.traceRestore) {
+        opts.traceRestore('session-applied');
+        const active = state.tabs.get(state.active);
+        const contents = active?.view?.webContents;
+        const isBookmarkLibrary = url => /^dexerion:\/\/bookmarks(?:[/?#]|$)/.test(url || '');
+        if (isBookmarkLibrary(active?.url) && contents && !contents.isDestroyed()) {
+          opts.traceRestore('library-view');
+          contents.once('did-finish-load', () => {
+            if (isBookmarkLibrary(contents.getURL())) opts.traceRestore('library-loaded');
+          });
+        }
+      }
       // Ready for work — callers may add tabs of their own now. The daily
       // welcome rides this hook: tabs only exist after the shell loads, so
       // opening it from startup() would race the freshly planted newtab.
@@ -4164,8 +4178,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (let index = 0; index < Math.min(valid.length, MAX_STARTUP_WINDOWS); index++) {
       const key = lastRowWids[index], row = deferredRestoreRows.get(key);
       // Keep activeIndex and workspace metadata for the original account.
-      lastRowWids[index] = newWindow(null, row.accountId ?? 'default', row,
-        index === 0 ? { onReady: welcome } : {});
+      const options = index === 0 ? { onReady: welcome } : {};
+      if (opts.traceRestore && index < 2) options.traceRestore = phase => opts.traceRestore(index + 1, phase);
+      lastRowWids[index] = newWindow(null, row.accountId ?? 'default', row, options);
       deferredRestoreRows.delete(key);
     }
   }

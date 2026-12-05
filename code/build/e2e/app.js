@@ -62,6 +62,10 @@ async function launchOnce(options, record, recordNative) {
     } : {}),
     ...(options.env || {}),
   };
+  // This marker is per launch, not inherited by fresh or packaged cases.
+  env.DEX_E2E_RESTORE_LIFECYCLE = !packaged && process.platform === 'win32' &&
+    process.env.DEX_E2E_BOOKMARK_LIFECYCLE === '1' &&
+    ['bookmark:restart','bookmark-one:restart'].includes(options.startupProbe) ? '1' : '0';
   let app = null;
   let phase = 'attach';
   try {
