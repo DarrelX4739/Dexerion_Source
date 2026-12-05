@@ -468,3 +468,8 @@
 - [ ] Finish in-flight exact approval QA without repinning Alpha mid-run. Wrok is preparing a Search with AI layout candidate separately. Do not use the user's screenshot in shared artifacts; reproduce with a disposable profile.
 - [ ] Exact Search UI regression: match shell toolbar and full rail geometry; use compact and expanded rail, wide and short/narrow windows, dark and light, keyboard and pointer, Search/Chat switching, close/reopen and native page restoration. Inspect actual whole-shell screenshots; measure title, composer and actions without clipping or overlaps. Keep search ranking, collection, model selection, persistence and consent unchanged.
 - [ ] Expand release UI matrix across native Windows/Linux: tab rail, address bar, pinned/starred controls, inline Tasks/Focus, Dexi approval and chat, Settings, Code preview, keyboard focus and high contrast. Preserve functional checks for search results, citations, follow-up, cancel/retry, settings/privacy and update notices. Pin every result to exact source/installed build; record not-tested and device-specific gaps, no blanket coverage claims or live personal data in shared evidence.
+
+### Dec 5 13:45 AEDT — Wrok next, release remains on hold
+- [x] Exact Alpha 6/7: approval repair and ordinary Tasks/Focus mock-provider tests passed on both platforms, both Windows rehearsals green.
+- [ ] Wrok | Classify the focused one-window Windows Bookmark hang using matching saved-profile fixture and native/driver evidence. Report exact primary/focused/paired outcomes, no skip or retry weakening.
+- [ ] Exact installed/live smoke and production trust/update remain separate and pending; no release action.
