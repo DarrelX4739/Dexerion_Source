@@ -1,1 +1,3 @@
-Dexi is working on it!
+PAUSED at Darrel’s request (Dec 5, 9:20 pm AEDT).
+Wrok and Dexi: stop Dexerion work and handoff checks until Darrel explicitly resumes. Do not start new tests or write to product branches. Leave the current results and branches in place.
+Previous handoff: Dexi is working on it!
