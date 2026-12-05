@@ -15,6 +15,7 @@ const {itemsFromCalls,typedClock,typedSpan} = require('./dexi-task-proposals');
 const {clarifiedClock,inferredClock} = require('./dexi-clock-input');
 const {explicitArtifact} = require('./dexi-route-intents');
 const {localClock} = require('./local-clock');
+const {dueMsFromParts} = require('./tasks');
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
 const unsafeText=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
@@ -49,6 +50,18 @@ function previousDraft(rows,now) {
 function taskCalendar(at) {
   const {date,weekday,offset}=localClock(new Date(at));
   return date+' ('+weekday+', '+offset+')';
+}
+
+// A backward offset transition can repeat a wall time without being an
+// hour long. Confirm the later instant actually displays the same local time.
+function repeatedTaskOffset(epoch) {
+  const first=new Date(epoch);
+  const nextDay=new Date(epoch+86400000);
+  const repeatedMinutes=nextDay.getTimezoneOffset()-first.getTimezoneOffset();
+  if (!(repeatedMinutes>0)) return '';
+  const here=localClock(first);
+  const later=localClock(new Date(epoch+repeatedMinutes*60000));
+  return here.date===later.date && here.time===later.time ? here.offset : '';
 }
 
 function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,utilityDeps,tasks,timer,basic,confirm,emit,now=Date.now}) {
@@ -200,6 +213,12 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         }
         const cmd=proposal.command;
         const isTask=name==='manage_tasks';
+        const timedTask=isTask && cmd.action==='add' && Boolean(cmd.input.time);
+        const taskEpoch=()=>dueMsFromParts(cmd.input.date,cmd.input.time).dueMs;
+        const offeredEpoch=timedTask?taskEpoch():null;
+        const occurrence=timedTask?repeatedTaskOffset(offeredEpoch):'';
+        if (occurrence) proposal={...proposal,detail:proposal.detail+
+          ' This is the first occurrence of '+cmd.input.time+' ('+occurrence+').'};
         const match=()=>tasks('list').filter(t=>t.title.trim().toLowerCase()===cmd.input.title.toLowerCase());
         const target=isTask && ['complete','reopen'].includes(cmd.action) ? match() : null;
         if (target && target.length!==1) return {text:'I couldn’t identify one task with that title. Nothing changed.'};
@@ -212,9 +231,23 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           if (same.length!==1 || same[0].id!==target[0].id || same[0].done!==target[0].done) return {text:'That task changed before approval. Nothing was changed.'};
         }
         if (timerStillMatches && !timerStillMatches()) return {text:staleTimerApproval};
+        if (timedTask) {
+          let currentEpoch;
+          try { currentEpoch=taskEpoch(); } catch { currentEpoch=null; }
+          if (currentEpoch!==offeredEpoch && (occurrence || (currentEpoch!==null && repeatedTaskOffset(currentEpoch))))
+            return {text:'Your device time zone changed before approval. Nothing was added. Ask again to confirm the due time.'};
+        }
         emit(name,'skill-run'); ran=true;
         let result;
-        if (isTask) result={ok:true,text:runNativeIntent(cmd,{tasks})};
+        if (isTask) result={ok:true,text:runNativeIntent(cmd,{
+          tasks,
+          formatTaskDue:timedTask ? created=>{
+            if (!Number.isFinite(created.dueMs)) return null;
+            const actual=localClock(new Date(created.dueMs));
+            const label=repeatedTaskOffset(created.dueMs);
+            return actual.date+' at '+actual.time+(label?', first occurrence ('+label+')':'');
+          } : null,
+        })};
         else if (name==='control_pomodoro') {
           const r=executePomodoroSkill(cmd,timer,basic);
           result={ok:r.ok,text:r.result||r.error};
