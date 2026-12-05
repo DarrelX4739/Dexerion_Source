@@ -488,3 +488,8 @@
 - [x] Wrok | Exact Beta corrected configured fixture, 644 local; Windows/Linux Search and both native full desktop suites passed, along with five migration and staged-update jobs.
 - [ ] Dexi | Mirror exact `aed8194a4ef06fa4fb366f598554ea66ef5cb661` product tree on Alpha and run required independent gates. Inspect Search captures and record actual rail click and typed address effects separately. Keep previous Windows synthetic process timeout distinct from native restart and live provider.
 - [ ] Dexi | Keep installed Windows proof, ordinary live-provider Tasks/Focus, production signing/feed and final approval separate. Use only your already-authorized laptop for hands-on testing. Release HOLD.
+
+### Dec 5 15:15 AEDT — Wrok next, release HOLD
+- [ ] Wrok | Isolate the shared Windows startup attach failure across Bookmark restore and fresh site-privacy using bounded matched native/driver proof. Preserve all required assertions.
+- [ ] Wrok | Verify actual Search-visible tab/address actions with synthetic data; isolate any extra Search submit and preserve composer/Escape behavior. Keep theme/contrast polish targeted.
+- [ ] Dexi | Requalify exact handoff and keep private installed/live provider and production-signed v1.0.0 upgrade as explicit gates.
