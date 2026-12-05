@@ -153,6 +153,16 @@ jobs:
         run: |
           npm run test:e2e -- e2e/download-routing.spec.js --grep 'routed filename path matrix' --output=test-results-download-matrix --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare prewritten and untouched routed PDFs once on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '7243ac477a9f1c1a48c07fd8e0ddb0b49a89ab1e' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          DEX_E2E_DOWNLOAD_MATCHED: '1'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-download-matched/download-results.json
+        run: |
+          npm run test:e2e -- e2e/download-routing.spec.js --grep "matched routed PDF" --output=test-results-download-matched --workers=1 --reporter=list,github,json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare short and nested routed PDF destinations on Linux Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/alpha' }}
         env:
@@ -406,6 +416,7 @@ jobs:
             code/build/test-results-code-keyboard/**/code-keyboard*.png
             code/build/test-results-preview-repeat/**
             code/build/test-results-download-matrix/download-results.json
+            code/build/test-results-download-matched/download-results.json
             code/build/test-results-reload-repeat/reload-results.json
             code/build/test-results-native-startup-control/readiness.json
             code/build/test-results-native-startup-control/graceful-restart.json

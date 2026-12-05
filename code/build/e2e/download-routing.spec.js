@@ -18,7 +18,7 @@ const fileError = error => ['ENOENT', 'ENAMETOOLONG', 'EACCES', 'EPERM', 'EEXIST
   ? error.code : 'other-error';
 const windowsProbeLengths = [274, 288, 310];
 
-async function exerciseRouting(destination, testInfo) {
+async function exerciseRouting(destination, testInfo, controlArm = null) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-download-route-'));
   const profile = path.join(root, 'profile');
   const normal = path.join(root, 'Default downloads');
@@ -130,8 +130,31 @@ async function exerciseRouting(destination, testInfo) {
     }).toEqual(relatives.map(() => state));
     return rows;
   }
+  function exclusiveWriteControl(target) {
+    const marker = Buffer.from('fixture-only write control');
+    let fd;
+    try {
+      fd = fs.openSync(target, 'wx');
+      fs.writeFileSync(fd, marker);
+      return fs.readFileSync(target).equals(marker) ? 'exact' : 'mismatch';
+    } catch (error) { return fileError(error); }
+    finally {
+      if (fd !== undefined) {
+        fs.closeSync(fd);
+        fs.unlinkSync(target);
+      }
+    }
+  }
+  function inspectFixtureFile(target, expected) {
+    try {
+      const stat=fs.lstatSync(target);
+      if (!stat.isFile() || fs.realpathSync.native(target)!==target) return { result:'not-owned-regular-file',bytes:null };
+      if (stat.size!==expected.length) return { result:'size-mismatch',bytes:stat.size };
+      return { result:fs.readFileSync(target).equals(expected)?'exact':'mismatch',bytes:stat.size };
+    } catch (error) { return { result:fileError(error),bytes:null }; }
+  }
   async function checkLongDownloads(win) {
-    await run.app.evaluate(({ session }, [base, cases]) => {
+    await run.app.evaluate(({ session }, [base, cases, boundedEvidence]) => {
       const labels = new Map(cases.map(([relative, label]) => [base + relative, label]));
       const events = Object.create(null);
       globalThis.routingFixtureEvents = events;
@@ -140,19 +163,29 @@ async function exerciseRouting(destination, testInfo) {
         if (!label) return;
         const entry = { items: (events[label]?.items ?? 0) + 1, updates: 0, latestUpdate: null, done: null };
         events[label] = entry;
+        if (boundedEvidence) entry.ordered = [];
         const sample = state => ({
           state: ['completed', 'interrupted', 'cancelled', 'progressing'].includes(state) ? state : 'unknown',
           receivedBytes: item.getReceivedBytes(),
           totalBytes: item.getTotalBytes(),
           savePathUnits: item.getSavePath()?.length || null,
+          ...(boundedEvidence ? { canResume: typeof item.canResume==='function' ? item.canResume() : null } : {}),
         });
+        function record(kind, row) {
+          if (entry.ordered && entry.ordered.length<16) entry.ordered.push({kind,...row});
+        }
+        if (boundedEvidence) record('item',sample(item.getState()));
         item.on('updated', (_event, state) => {
           entry.updates = Math.min(1000, entry.updates + 1);
           entry.latestUpdate = sample(state);
+          record('updated',entry.latestUpdate);
         });
-        item.once('done', (_event, state) => { entry.done = sample(state); });
+        item.once('done', (_event, state) => {
+          entry.done = sample(state);
+          record('done',entry.done);
+        });
       });
-    }, [base, longFixtures]);
+    }, [base, longFixtures, Boolean(controlArm)]);
 
     let originalUnicodeName = null;
     let originalUnicodePath = null;
@@ -167,30 +200,23 @@ async function exerciseRouting(destination, testInfo) {
         const controlName = label === 'ascii' ? 'a'.repeat(176) + '.PDF'
           : label === 'ascii-short-stem' ? 'b'.repeat(shortStemUnits) + '.PDF' : null;
         const controlPath = controlName && path.join(approved, controlName);
-        const marker = Buffer.from('fixture-only write control');
-        let writeControl = null;
-        if (controlPath) {
-          let fd;
-          try {
-            fd = fs.openSync(controlPath, 'wx');
-            fs.writeFileSync(fd, marker);
-            writeControl = fs.readFileSync(controlPath).equals(marker) ? 'exact' : 'mismatch';
-          } catch (error) { writeControl = fileError(error); }
-          finally {
-            if (fd !== undefined) {
-              fs.closeSync(fd);
-              fs.unlinkSync(controlPath);
-            }
-          }
-        }
+        const writeControl = controlPath && controlArm !== 'untouched'
+          ? exclusiveWriteControl(controlPath) : null;
+        if (controlArm) expect(fs.readdirSync(approved)).not.toContain(controlName);
+        let interruptedSince = null;
         // An interrupted updated event can be emitted without done. The
         // existing completed/done assertions still fail an interrupted leg.
         await download(win, relative);
         await expect.soft.poll(async () => {
           row = (await invoke(win, 'dex:downloads')).find(d => d.url === base + relative);
           native = await run.app.evaluate((_electron, key) => globalThis.routingFixtureEvents[key] || null, label);
+          const interrupted = row?.state === 'interrupted' && native?.latestUpdate?.state === 'interrupted';
+          if (controlArm) {
+            if (!interrupted) interruptedSince=null;
+            else interruptedSince ??= performance.now();
+          }
           return Boolean(terminal.includes(row?.state) && (native?.done ||
-            (row.state === 'interrupted' && native?.latestUpdate?.state === 'interrupted')));
+            (interrupted && (!controlArm || performance.now()-interruptedSince >= 1500))));
         }, 'native and application terminal observation for ' + label).toBe(true);
 
         const name = row?.path ? path.basename(row.path) : null;
@@ -217,6 +243,10 @@ async function exerciseRouting(destination, testInfo) {
           finalPathUnits: row?.path?.length ?? null, fileBytes, fileResult,
           writeControl, writeControlPathUnits: controlPath?.length ?? null,
           writeControlSamePath: controlPath ? row?.path === controlPath : null,
+          ...(controlArm ? {
+            finalSnapshot:inspectFixtureFile(controlPath,expected),
+            partialSnapshot:inspectFixtureFile(controlPath+'.crdownload',expected),
+          } : {}),
         });
         expect.soft(row?.state, label + ' application state').toBe('completed');
         expect.soft(native?.done?.state, label + ' Electron state').toBe('completed');
@@ -249,7 +279,16 @@ async function exerciseRouting(destination, testInfo) {
         }
       });
     } finally {
-      const evidence = JSON.stringify({ schema: 2, platform: process.platform, destination, cases: report });
+      let postWrite = null;
+      if (controlArm==='untouched' && run) {
+        const closing=run;
+        run=null;
+        await closing.app.close();
+        const sibling=path.join(approved,'c'.repeat(176)+'.PDF');
+        postWrite={result:exclusiveWriteControl(sibling),pathUnits:sibling.length};
+      }
+      const evidence = JSON.stringify({ schema:controlArm?3:2,platform:process.platform,destination,cases:report,
+        ...(controlArm?{controlArm,postWrite}:{}) });
       console.log('[download-routing-proof] ' + evidence);
       await testInfo.attach('routed-download-proof', { body: evidence, contentType: 'application/json' });
     }
@@ -360,5 +399,11 @@ if (process.env.DEX_E2E_DOWNLOAD_PATH_MATRIX === '1') {
   const lengths = process.platform === 'win32' ? windowsProbeLengths.map(units => 'win-' + units) : [];
   for (const destination of ['short', 'nested', ...lengths]) {
     test('routed filename path matrix: ' + destination, async ({}, testInfo) => exerciseRouting(destination, testInfo));
+  }
+}
+
+if (process.platform==='win32' && process.env.DEX_E2E_DOWNLOAD_MATCHED==='1') {
+  for (const [units,arm] of [[274,'prewrite'],[288,'untouched'],[288,'prewrite'],[274,'untouched']]) {
+    test('matched routed PDF: win-'+units+' '+arm, async ({},testInfo)=>exerciseRouting('win-'+units,testInfo,arm));
   }
 }
