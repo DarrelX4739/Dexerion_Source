@@ -169,7 +169,7 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
           receivedBytes: item.getReceivedBytes(),
           totalBytes: item.getTotalBytes(),
           savePathUnits: item.getSavePath()?.length || null,
-          ...(boundedEvidence ? { canResume: typeof item.canResume==='function' ? item.canResume() : null } : {}),
+          canResume: item.canResume(),
         });
         function record(kind, row) {
           if (entry.ordered && entry.ordered.length<16) entry.ordered.push({kind,...row});
@@ -234,6 +234,20 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
           }
         }
         const served = finished.get(relative);
+        const interrupted = row?.state === 'interrupted';
+        const interruptedSnapshot = interrupted && withinApprovedFolder ? {
+          finalSnapshot: inspectFixtureFile(row.path, expected),
+          partialSnapshot: inspectFixtureFile(row.path + '.crdownload', expected),
+          approvedFolder: fs.readdirSync(approved).map(entry => {
+            const kind = entry === name ? 'expected' : entry.endsWith('.crdownload') ? 'partial' : 'other';
+            let bytes = null;
+            try {
+              const stat = fs.lstatSync(path.join(approved, entry));
+              if (stat.isFile()) bytes = stat.size;
+            } catch { /* A changing temporary file may have disappeared. */ }
+            return { kind, nameUnits: entry.length, bytes };
+          }),
+        } : null;
         report.push({
           label, expectedBytes: expected.length, serverFinished: served?.responses ?? 0,
           serverBodyBytes: served?.bodyBytes ?? null,
@@ -247,6 +261,9 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
             finalSnapshot:inspectFixtureFile(controlPath,expected),
             partialSnapshot:inspectFixtureFile(controlPath+'.crdownload',expected),
           } : {}),
+          ...(interrupted ? { interruption: { browserReceivedBytes:row.received ?? null,
+            browserTotalBytes:row.total ?? null, browserCanResume:row.canResume ?? null,
+            folderSnapshot:interruptedSnapshot } } : {}),
         });
         expect.soft(row?.state, label + ' application state').toBe('completed');
         expect.soft(native?.done?.state, label + ' Electron state').toBe('completed');

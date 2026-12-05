@@ -47,37 +47,29 @@ function Notice-Disk-Version {
     $data = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
     return [string]$data.whatsNewSeenVersion
 }
-function Notice-Build-Version([string]$Slot) {
-    return (Get-Content -Raw -LiteralPath (Join-Path $Root "$Slot/update-build-info.json") | ConvertFrom-Json).version
-}
-function Wait-Browser([bool]$NeedRestoredTitle) {
+function Wait-Browser {
     $suffix = [string][char]0x2014 + ' Dexerion'
     for ($n=0; $n -lt 30; $n++) {
         $apps = @(Browser-Processes)
-        if ($apps.Count -eq 1 -and (!$NeedRestoredTitle -or $apps[0].MainWindowTitle.EndsWith($suffix))) { return $apps[0] }
+        if ($apps.Count -eq 1 -and $apps[0].MainWindowTitle.EndsWith($suffix)) { return $apps[0] }
         Start-Sleep -Seconds 1
     }
     throw 'No unique installed native browser window for the release notice check.'
 }
-function Verify-Notice([string]$Version, [string]$Mode) {
-    $browser = Wait-Browser ($Mode -eq 'absent')
-    if ($Mode -eq 'show' -and (Notice-Disk-Version) -eq $Version) { throw 'Release notice was recorded before acknowledgement.' }
-    & powershell.exe -NoProfile -NonInteractive -File (Join-Path $scriptDir 'release-notice-windows.ps1') -BrowserId $browser.Id -ExpectedVersion $Version -Mode $Mode
-    if ($LASTEXITCODE -ne 0) { throw "Native release notice check $Mode failed." }
-    for ($n=0; $n -lt 20; $n++) {
-        if ((Notice-Disk-Version) -eq $Version) { return }
-        Start-Sleep -Milliseconds 250
-    }
-    throw "Release notice check did not preserve S$Version on disk."
+function Verify-NoStartupNotice {
+    $browser = Wait-Browser
+    & powershell.exe -NoProfile -NonInteractive -File (Join-Path $scriptDir 'release-notice-windows.ps1') -BrowserId $browser.Id
+    if ($LASTEXITCODE -ne 0) { throw 'Unexpected startup release dialog.' }
+    if (Notice-Disk-Version) { throw 'Startup wrote a release acknowledgement.' }
 }
-function Install([string]$Setup, [string]$NoticeVersion = '', [string]$NoticeMode = 'show') {
+function Install([string]$Setup, [switch]$InspectStartup) {
     $p = Start-Process -PassThru -FilePath $Setup -ArgumentList "/S /currentuser /D=$folder"
     Wait-Completed $p 'Silent current-user Setup'
-    if ($NoticeVersion) {
+    if ($InspectStartup) {
         # Silent Setup can finish without foregrounding the browser. A second
         # invocation simply focuses the same isolated instance if already up.
         Start-Process -FilePath $exe
-        Verify-Notice $NoticeVersion $NoticeMode
+        Verify-NoStartupNotice
     }
     Close-Browser
 }
@@ -91,7 +83,7 @@ Install $legacy
 if (!(Test-Path -LiteralPath $asar)) { throw 'Public legacy installer did not establish the disposable install.' }
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'seed', $profile)
 Write-Host "Installing enrolled rehearsal build A."
-Install $older (Notice-Build-Version 'a')
+Install $older -InspectStartup
 Assert-Installed $a.appAsarSha256
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
 Write-Host 'Manual enrollment: preserved the profile when moving from the checksum-matched public legacy installer to build A.'
@@ -160,7 +152,7 @@ try {
             Start-Sleep -Seconds 1
         }
         if (!$done) { throw "Build $to did not relaunch with the verified installed ASAR." }
-        Verify-Notice (Notice-Build-Version $to) 'show'
+        Verify-NoStartupNotice
         Start-Sleep -Seconds 2
         Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
         Close-Browser
@@ -168,9 +160,9 @@ try {
         Write-Host "Staged Windows update $from to $to relaunched the exact replacement and preserved the profile."
     }
     Start-Process -FilePath $exe
-    Verify-Notice (Notice-Build-Version 'c') 'absent'
+    Verify-NoStartupNotice
     Close-Browser
-    Install $older (Notice-Build-Version 'c') 'absent'
+    Install $older -InspectStartup
     Assert-Installed $a.appAsarSha256
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Manual recovery back to known build A preserved the profile.'
@@ -183,6 +175,8 @@ try {
         try {
             & npm run test:e2e -- e2e/onboarding.spec.js --grep 'disabling the recurring welcome page' --workers=1 --reporter=list
             if ($LASTEXITCODE -ne 0) { throw 'Installed S1 startup preference check failed.' }
+            & npm run test:e2e -- e2e/browser-dialogs.spec.js --grep 'About keeps release notes' --workers=1 --reporter=list
+            if ($LASTEXITCODE -ne 0) { throw 'Installed About and browser confirmation check failed.' }
             if ($env:GITHUB_REF -ceq 'refs/heads/alpha') {
                 if ($a.sourceCommit -cne $env:GITHUB_SHA) { throw 'Registration fixture source SHA mismatch.' }
                 $setupSha = (Get-FileHash -LiteralPath $older -Algorithm SHA256).Hash

@@ -1,6 +1,7 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
+const { popupWindow, activatePopup } = require('./popup-window-fixture');
 const { sidebarSettings } = require('./sidebar-settings');
 const { execFileSync } = require('node:child_process');
 const http = require('node:http');
@@ -76,17 +77,13 @@ svg{display:block;width:100%;height:auto;margin:30px 0;border-radius:12px}
     const unfocused = win.locator('[data-tab-id="' + trail + '"] .tab-select');
     await expect(unfocused).toBeVisible();
     await expect.poll(async () => (await invoke('dex:get-state')).tabs.find(t => t.id === trail)?.loading).toBe(false);
-    // Use the existing split action. Intercept only the display of the tray's
-    // native menu in this isolated fixture, since Xvfb has no user to click it.
-    await app.evaluate(({ Menu }) => {
-      const popup = Menu.prototype.popup;
-      Menu.prototype.popup = function() {
-        Menu.prototype.popup = popup;
-        const item = this.items.find(value => value.label === 'Split with current tab');
-        if (item?.enabled) item.click();
-      };
-    });
     await unfocused.click({ button: 'right' });
+    const popup = await popupWindow(app, 'ctxmenu.html');
+    const action = popup.getByRole('menuitem', { name: 'Split with current tab' });
+    await expect(action).toBeEnabled();
+    const closed = popup.waitForEvent('close');
+    await activatePopup(app, popup, action);
+    await closed;
     await expect.poll(async () => (await invoke('dex:get-state')).split).toEqual([field, trail]);
     await win.locator('#omnibox').hover();
     await win.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

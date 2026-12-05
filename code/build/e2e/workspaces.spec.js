@@ -1,6 +1,7 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
+const { popupWindow, activatePopup } = require('./popup-window-fixture');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -43,22 +44,16 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
   }
 
   async function moveViaMenu(id, name) {
-    // Playwright cannot click an OS popup. Intercept the actual native menu
-    // and choose its submenu item; immediately restore the prototype.
-    await run.app.evaluate(({ Menu }, name) => {
-      globalThis.workspaceFixtureMoved = false;
-      const original = Menu.prototype.popup;
-      Menu.prototype.popup = function() {
-        Menu.prototype.popup = original;
-        const destination = this.items.find(i => i.label === 'Move to workspace')
-          ?.submenu.items.find(i => i.label === name);
-        if (!destination) return;
-        destination.click();
-        globalThis.workspaceFixtureMoved = true;
-      };
-    }, name);
     await row(id).locator('.tab-select').click({ button: 'right' });
-    await expect.poll(() => run.app.evaluate(() => globalThis.workspaceFixtureMoved)).toBe(true);
+    const menu = await popupWindow(run.app, 'ctxmenu.html');
+    const closed = menu.waitForEvent('close');
+    await activatePopup(run.app, menu, menu.getByRole('menuitem', { name: 'Move to workspace…' }));
+    await closed;
+    const destinations = await popupWindow(run.app, 'ctxmenu.html');
+    await expect(destinations.getByRole('menu', { name: 'Move to workspace' })).toBeVisible();
+    const completed = destinations.waitForEvent('close');
+    await activatePopup(run.app, destinations, destinations.getByRole('menuitem', { name, exact: true }));
+    await completed;
   }
 
   try {

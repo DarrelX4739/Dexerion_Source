@@ -98,7 +98,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
     return new Response(Readable.toWeb(fs.createReadStream(setup,{highWaterMark:64*1024})),{status:200});
   };
   const u=createUpdater({app, info:lower, platform, profile:{data:{settings:{}}},
-    dialog:{showMessageBox:async()=>{handoffFailed=true;}},
+    showRecovery:async()=>{handoffFailed=true;},
     check:(local,os)=>checkRelease(local,os,fixtureFetch),
     download:(update,cache,_unused,options)=>downloadInstaller(update,cache,fixtureFetch,options),
     openPrompt:async()=>{

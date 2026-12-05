@@ -6,6 +6,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
+const { popupWindow, activatePopup } = require('./popup-window-fixture');
 const { compareDesktopPixel } = require('./desktop-pixel-fixture');
 
 function exposedSample(pane, menu, fraction) {
@@ -67,25 +68,23 @@ test('native split reuses two page views and keeps both painted underneath the b
     await expect.poll(async () => (await state()).active).toBe(id);
   }
   async function menuSplit(id, enabled) {
-    await run.app.evaluate(({ Menu }) => {
-      globalThis.splitFixtureMenuResult = null;
-      const popup = Menu.prototype.popup;
-      Menu.prototype.popup = function() {
-        Menu.prototype.popup = popup;
-        const item = this.items.find(item => item.label === 'Split with current tab');
-        globalThis.splitFixtureMenuResult = item?.enabled;
-        if (item?.enabled) item.click();
-      };
-    });
     await row(id).locator('.tab-select').click({ button: 'right' });
-    await expect.poll(() => run.app.evaluate(() => globalThis.splitFixtureMenuResult)).toBe(enabled);
+    const popup = await popupWindow(run.app, 'ctxmenu.html');
+    const action = popup.getByRole('menuitem', { name: 'Split with current tab' });
+    if (enabled) await expect(action).toBeEnabled();
+    else await expect(action).toBeDisabled();
+    const closed = popup.waitForEvent('close');
+    await activatePopup(run.app, popup, enabled ? action : null);
+    await closed;
   }
   async function fitWindow(narrow = false) {
     const target = await run.app.evaluate(({ BrowserWindow, screen }, narrow) => {
       const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
       const work = screen.getPrimaryDisplay().workArea;
-      const size = { width: Math.min(1110, work.width - 48) - (narrow ? 80 : 0),
-        height: Math.min(740, work.height - 48) };
+      // Multiples of four DIPs land on whole pixels at common Windows
+      // fractional scales. Keep the requested 80-DIP delta exact.
+      const size = { width: Math.floor(Math.min(1110, work.width - 48) / 4) * 4 - (narrow ? 80 : 0),
+        height: Math.floor(Math.min(740, work.height - 48) / 4) * 4 };
       if (!narrow) {
         owner.setPosition(work.x + 16, work.y + 16);
         owner.focus();

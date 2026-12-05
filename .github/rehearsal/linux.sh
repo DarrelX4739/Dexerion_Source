@@ -166,50 +166,18 @@ notice_disk_version() {
     catch (e) { if (e.code !== "ENOENT") throw e; }
   ' "$1/settings.json"
 }
-notice_build_version() {
-  node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).version' "$root/$1/update-build-info.json"
-}
-verify_release_notice() {
-  local expected=$1 mode=$2 dirpath=${3:-$profile} pid parent dialog t
+verify_no_release_notice() {
+  local mode=$1 dirpath=${2:-$profile} pid parent t
   parent=$(browser_window)
   pid=$(xdotool getwindowpid "$parent")
-  # If opening in the background initially, focus the actual browser first.
-  # A dialog that already exists retains focus and is not obscured.
-  if ! notice_window "$pid" "$parent" >/dev/null; then
-    xdotool windowactivate --sync "$parent"
-  fi
-  if [[ "$mode" == show ]]; then
-    for ((t=0;t<30;t++)); do
-      dialog=$(notice_window "$pid" "$parent") || true
-      if [[ -n "$dialog" ]]; then break; fi
-      sleep 0.5
-    done
-    if [[ -z "$dialog" ]]; then
-      echo "Missing native What's New for $expected; expected browser PID=$pid and display window=$parent, saved S$(notice_disk_version "$dirpath")."
-      xdotool search --onlyvisible --name '.*' getwindowname %@ || true
-      return 1
-    fi
-    [[ "$(notice_disk_version "$dirpath")" != "$expected" ]]
-    # Real OS keyboard input dismisses the owned native dialog. Escape is
-    # the native cancelId, the same harmless action as Got it.
-    xdotool windowactivate --sync "$dialog" key --clearmodifiers Escape
-    for ((t=0;t<20;t++)); do
-      if ! notice_window "$pid" "$parent" >/dev/null && [[ "$(notice_disk_version "$dirpath")" == "$expected" ]]; then
-        echo "Dismissed native What's New for S$expected; version persisted."
-        return
-      fi
-      sleep 0.25
-    done
-    echo "Native What's New did not close or persist S$expected."; return 1
-  fi
   for ((t=0;t<10;t++)); do
     if notice_window "$pid" "$parent" >/dev/null; then
       echo "Unexpected native What's New during $mode."; return 1
     fi
     sleep 0.3
   done
-  [[ "$(notice_disk_version "$dirpath")" == "$expected" ]]
-  echo "No repeated native What's New during $mode; retained '$expected'."
+  [[ -z "$(notice_disk_version "$dirpath")" ]]
+  echo "No native release notice or written acknowledgement during $mode."
 }
 launch_installed() {
   APPIMAGE_EXTRACT_AND_RUN=1 DEXERION_INSTALLED_APPIMAGE="$image" \
@@ -234,8 +202,7 @@ setup_window() {
 }
 setup_return() {
   local setup_pid=$1 phase=$2 window owner candidate deadline=$((SECONDS + 60))
-  # Do not send a global Return after Setup has closed and the browser has
-  # taken focus: it can acknowledge What's New before the test observes it.
+  # Keep each Return on the owned Setup window, even if the browser has taken focus.
   while ((SECONDS < deadline)); do
     kill -0 "$setup_pid" 2>/dev/null || return 1
     if candidate=$(setup_window "$setup_pid"); then
@@ -274,7 +241,7 @@ manual_install() {
   wait_browser
 }
 manual_install "$a" "$root/a/browser.AppImage"
-verify_release_notice "$(notice_build_version a)" show
+verify_no_release_notice initial-install
 verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
@@ -349,7 +316,7 @@ apply_update() {
     "$root/$from/update-build-info.json" "$root/$to/update-build-info.json" "$image" "$root/controller-profile"
   wait_browser
   cmp "$root/$to/browser.AppImage" "$image"
-  verify_release_notice "$(notice_build_version "$to")" show
+  verify_no_release_notice "update-$to"
   verify_update_ui "$to"
   node "$dir/profile-fixture.cjs" verify "$profile"
   close_browser
@@ -358,10 +325,10 @@ apply_update() {
 apply_update a b "$b"
 apply_update b c "$c"
 launch_installed
-verify_release_notice "$(notice_build_version c)" same-version-restart
+verify_no_release_notice same-version-restart
 close_browser
 manual_install "$a" "$root/a/browser.AppImage"
-verify_release_notice "$(notice_build_version c)" recovery-downgrade
+verify_no_release_notice recovery-downgrade
 verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
@@ -376,7 +343,7 @@ for ((t=0;t<20;t++)); do
   sleep 0.3
 done
 ((t < 20)) || { echo "Packaged browser did not keep the explicit local destination in front."; exit 1; }
-verify_release_notice '' deep-link "$link_profile"
+verify_no_release_notice deep-link "$link_profile"
 close_browser
 grep -qx 'Dexerion package installer v1' "$folder/.dexerion-setup"
 desktop="$XDG_DATA_HOME/applications/com.dexerion.browser.desktop"
