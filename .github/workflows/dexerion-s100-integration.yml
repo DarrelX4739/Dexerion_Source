@@ -216,6 +216,13 @@ jobs:
         run: |
           npm run test:e2e -- e2e/windows-witness-control.spec.js --output=test-results-window-witness-control --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Observe existing Bookmark restore milestones on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'b8d2f5ba93fd3605e37cd582793d0e53ab46acdd' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          node scripts/run-startup-repeat.cjs --bookmark-lifecycle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare one matched Search restart pair on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '5f8b2dc4680e253d3894783c9029a7c71976e8a3' }}
         continue-on-error: true
@@ -425,6 +432,7 @@ jobs:
             code/build/test-results-search-restart-pair/**/search-restart-pair.json
             code/build/test-results-window-witness-control/calibration.json
             code/build/test-results-bookmark-restart-witness/startup-phases.json
+            code/build/test-results-bookmark-lifecycle/startup-phases.json
             code/build/test-results-short-rail/**
             code/build/test-results-short-starred-grid/**
             code/build/test-results-rail-125/**

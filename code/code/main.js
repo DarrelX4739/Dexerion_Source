@@ -354,7 +354,13 @@ async function startup() {
       show: (win, notice) => dialog.showMessageBox(win, notice),
     })
     : null;
+  const traceRestore = !app.isPackaged && process.platform === 'win32' &&
+    process.env.DEX_AI_TEST === '1' && process.env.DEX_E2E_STARTUP_TRACE === '1' &&
+    process.env.DEX_E2E_RESTORE_LIFECYCLE === '1'
+    ? (ordinal, phase) => console.log('[dex-restore-lifecycle] ' + ordinal + ' ' + phase)
+    : null;
   browser.restoreSessionOrNewTab({
+    ...(traceRestore ? { traceRestore } : {}),
     noWelcome: () => startupLinks.length > 0 || didOpenStartupLinks,
     onReady: () => {
       traceStartup('first shell ready');

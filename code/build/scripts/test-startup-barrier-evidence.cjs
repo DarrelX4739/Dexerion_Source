@@ -43,3 +43,15 @@ test('bound output, prioritise incomplete observations, retain terminal errors a
   assert.equal(e.omittedWaits,5); assert.equal(e.otherObservedCommits.length,4); assert.equal(e.omittedOtherCommits,13);
   assert.ok(!JSON.stringify(e).includes(secret));
 });
+
+test('lifecycle receipts retain only the first two ordinals and named milestones', () => {
+  const { restoreMilestone } = require('./run-startup-repeat.cjs');
+  assert.deepEqual(restoreMilestone('pw:browser [out] [dex-restore-lifecycle] 2 library-loaded'),
+    { ordinal:2, milestone:'library-loaded' });
+  for (const invalid of [
+    '[dex-restore-lifecycle] 3 allocated',
+    '[dex-restore-lifecycle] 1 account-identifier',
+    '[dex-restore-lifecycle] 1 session-applied trailing-text',
+    '[dex-restore-lifecycle] 1 file:path',
+  ]) assert.equal(restoreMilestone(invalid),null);
+});
