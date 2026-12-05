@@ -457,3 +457,9 @@
 - [x] Exact latest run 47462072921 recorded at 3/7; measured normal contrast improved and two-window Focus passed on both desktops. Captures reviewed.
 - [ ] Deferred, no new assignment: characterize forced-colors border mismatch without weakening the existing goal; complete ordinary Tasks approval verification on the exact candidate.
 - [ ] Deferred, no new assignment: distinguish Windows Bookmark restart attach stalls from installed What's New acknowledgment persistence. Live-provider and signed public update gates remain separate. Release HOLD.
+
+### Dec 5 resumed final-polish checklist
+- [x] Prevent forced-colors approval border interpolation in Beta `564498d3def0b934340ec9d239fd80f93c367aae`; 644 passed locally, two skipped.
+- [ ] Dexi | Independently qualify narrow light/dark/forced-colors with screenshots, keyboard consent and actual Tasks/Focus state on exact native Windows/Linux. Keep update/Bookmark gates and scope unchanged.
+- [ ] Dexi | Verify exact installed ordinary Tasks/Focus with the authorized live route; record only sanitized receipt, date and no-extra-write evidence. No secrets, personal data, publish or stable-branch writes.
+- [ ] Isolate installed Windows release notice dispatch and persistence; production signed update and final owner approval remain distinct checks.
