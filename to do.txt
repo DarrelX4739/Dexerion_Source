@@ -438,3 +438,8 @@
 - [x] Scoped renderer fix pushed to Beta `0eeb38643546d77df85eb8d6f69d38182d6f68ee`; 644 local checks passed, 2 skips.
 - [ ] Independently qualify exact Alpha on both platforms. Verify no textbox/tab stop for current yes/no card, accessible Task/Focus descriptions and no stale text, keyboard consent, screenshots, saved epoch and privacy.
 - [ ] Finish the final-polish evidence checklist, with Windows restart reliability and installed/live/public update checks tracked separately.
+
+### Dec 5 12:15 AEDT — Wrok next
+- [x] Exact Alpha `3bfe532d2ff6fd0876fcd2b52d00a2101c60d6d4` 7/7; both native desktop platforms passed Tasks/Focus consent and both light/dark captures inspected. Separate Windows startup retries remain.
+- [ ] Improve the current approval card's measured text contrast only (Light description and banner, Dark Allow once). Require 4.5:1 for small text across relevant states, preserve warning meaning, 320px geometry, focus/forced-colors visibility, genuine text questions, accessibility descriptions and existing consent semantics.
+- [ ] Send exact tested Beta and matched crops for independent Alpha verification; no public/installer actions.
