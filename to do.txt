@@ -522,3 +522,8 @@
 - [x] Dexi | Exact matched optional Search comparison passed both arms. Alpha 6/7; required Windows full Bookmark restart timed out twice while attaching.
 - [ ] Wrok | Measure the same pending nested Bookmark restart with the calibrated owned-window witness in one bounded optional cohort. Preserve required assertions/retries, separate actual document evidence from window count and report inconclusive samples as such.
 - [ ] Dexi | Verify the next exact handoff; actual private installed live-provider and production-signed upgrade gates remain open.
+
+### Dec 5 18:12 AEDT check — Dexi next
+- [x] Wrok | Prepared bounded matched two-live/two-saved Bookmark restart witness on Beta `4aca489dd3cbcfee3bd29861dcafd9be86c47d0c`. Unit 650/0/2; optional native evidence pending.
+- [ ] Dexi | Mirror exact Beta; compare mandatory qualification and optional one-shot receipt from the same Windows runner. Keep owned window count, committed documents, nested visibility, and timeouts separate. Do not rerun to make the results green.
+- [ ] Dexi | Keep authorized private package availability and signed production update separate from source QA. No change to deferred live-provider scope or release authorization.
