@@ -126,9 +126,11 @@ test('AI Search stays beside the full tab rail and below the address bar', async
     fixture.listen(0,'127.0.0.1',resolve);
   });
   const url='http://127.0.0.1:'+fixture.address().port+'/search-layout';
-  let run;
+  let run, mock;
   try {
-    run=await launchDexerion({attempts:1});
+    // This is the configured-provider UI, not the separate no-key connect card.
+    mock=await startAiMock({});
+    run=await launchDexerion({attempts:1,aiBase:mock.url});
     const { app, win }=run;
     const rpc=(name,...args)=>win.evaluate(([key,params])=>window.dexerion.invoke(key,...params),[name,args]);
     const rail=win.locator('#tabstrip'), panel=win.locator('#ais'), input=panel.locator('#ais-input');
@@ -152,6 +154,8 @@ test('AI Search stays beside the full tab rail and below the address bar', async
       return wc.executeJavaScript(js).then(value=>({id:wc.id,focused,value}));
     },[url,script,sendEnter]);
     const native=await app.browserWindow(win);
+    await rpc('dex:ai-key-set','nvapi-e2e-search-layout-fixture');
+    await expect.poll(async()=>Boolean((await rpc('dex:ai-status'))?.hasKey)).toBe(true);
     await expect.poll(async()=>Boolean((await rpc('dex:get-state'))?.active)).toBe(true);
     await rpc('dex:new-tab',url,false);
     await expect.poll(async()=>(await readPage('document.readyState'))?.value).toBe('complete');
@@ -171,6 +175,8 @@ test('AI Search stays beside the full tab rail and below the address bar', async
         document.querySelector('#marker').focus(); true`);
       expect(original?.value).toBe(true);
       await rpc('dex:aisearch-open');
+      await expect(panel.locator('#ais-connect')).toBeHidden();
+      await expect(input).toBeVisible();
       await expect(input).toBeFocused();
       const geometry=await readGeometry();
       await info.attach('ai-search-geometry-'+layout.mode,{body:JSON.stringify(geometry),contentType:'application/json'});
@@ -206,6 +212,7 @@ test('AI Search stays beside the full tab rail and below the address bar', async
     }
   } finally {
     if (run) await run.app.close().catch(()=>{});
+    if (mock) await mock.close();
     await new Promise(resolve=>fixture.close(resolve));
   }
 });
