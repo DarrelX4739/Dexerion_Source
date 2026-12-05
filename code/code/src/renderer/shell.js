@@ -33,8 +33,11 @@ function navigateOmnibox(item, value = omni.value, tabId = S?.active) {
   const input = item ? (item.kind === 'goto' && item.url ? item.url : item.phrase || item.label) : value;
   const source = item?.kind === 'keyword' ? { source: 'keyword', revision: item.revision }
     : !item && typeof input === 'string' && /^\s*![A-Za-z][A-Za-z0-9-]{0,23}(?: |$)/.test(input) ? { source: 'typed' } : null;
-  if (!source) return window.dexerion.invoke('dex:navigate', tabId, input, { source: 'omnibox' });
-  return window.dexerion.invoke('dex:navigate', tabId, input, source).then(result => {
+  const searchSession = window.dexAiSearch?.navigationSession?.();
+  const address = source || { source: 'omnibox' };
+  if (searchSession != null) address.searchSession = searchSession;
+  return window.dexerion.invoke('dex:navigate', tabId, input, address).then(result => {
+    window.dexAiSearch?.dismissAcceptedNavigation?.(result?.searchDismissed);
     if (result?.error) commandStatus(result.error);
   });
 }
@@ -408,7 +411,10 @@ function tabClick(event, tab) {
   }
   clearTabSelection();
   selectionAnchor = tab.pinned ? null : tab.id;
-  window.dexerion.invoke('dex:activate-tab', tab.id).catch(() => {});
+  const searchSession = window.dexAiSearch?.navigationSession?.();
+  window.dexerion.invoke('dex:activate-tab', tab.id, searchSession).then(result => {
+    window.dexAiSearch?.dismissAcceptedNavigation?.(result?.searchDismissed);
+  }).catch(() => {});
 }
 async function runBulk(action, destination) {
   if (bulkBusy || !selectedTabs.size) return;

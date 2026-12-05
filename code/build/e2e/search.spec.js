@@ -224,7 +224,8 @@ test('visible tab and address controls act on the expected page while AI Search 
     if (!paths.includes(req.url)) { res.writeHead(404); res.end(); return; }
     hits.set(req.url, (hits.get(req.url) || 0) + 1);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end('<!doctype html><title>Search navigation fixture</title><input id="page-draft">');
+    res.end('<!doctype html><title>Search navigation fixture</title><input id="page-draft"><output id="receipt"></output>' +
+      '<script>document.addEventListener("keydown",e=>{if(e.isTrusted&&e.key==="Enter")document.querySelector("#receipt").textContent="trusted";});</script>');
   });
   await new Promise((resolve, reject) => {
     fixture.once('error', reject);
@@ -239,18 +240,24 @@ test('visible tab and address controls act on the expected page while AI Search 
     const { app, win } = run;
     const rpc = (name, ...args) => win.evaluate(([key, params]) => window.dexerion.invoke(key, ...params), [name, args]);
     const active = async () => (await rpc('dex:get-state')).active;
-    const printPage = (url, edit = null) => app.evaluate(async ({ BrowserWindow }, [address, value]) => {
+    const printPage = (url, edit = null, enter = false) => app.evaluate(async ({ BrowserWindow }, [address, value, key]) => {
       for (const view of BrowserWindow.getAllWindows().flatMap(w => w.contentView.children)) {
         const wc = view.webContents;
         if (!wc || wc.isDestroyed() || wc.getURL() !== address || !view.getVisible()) continue;
         const bounds = view.getBounds();
         if (!bounds.width || !bounds.height) continue;
-        const draft = await wc.executeJavaScript(value === null ? 'document.querySelector("#page-draft")?.value ?? null'
-          : 'document.querySelector("#page-draft").value=' + JSON.stringify(value));
-        return { id: wc.id, draft };
+        const focused = wc.isFocused();
+        if (key && focused) {
+          wc.sendInputEvent({type:'keyDown',keyCode:'Enter'});
+          wc.sendInputEvent({type:'keyUp',keyCode:'Enter'});
+        }
+        const page = await wc.executeJavaScript(value === null
+          ? '({draft:document.querySelector("#page-draft")?.value??null,receipt:document.querySelector("#receipt")?.textContent??null})'
+          : '({draft:document.querySelector("#page-draft").value=' + JSON.stringify(value) + ',receipt:""})');
+        return { id: wc.id, focused, ...page };
       }
       return null;
-    }, [url, edit]);
+    }, [url, edit, enter]);
     await rpc('dex:ai-key-set', 'nvapi-e2e-search-controls-fixture');
     await expect.poll(async () => Boolean((await rpc('dex:ai-status'))?.hasKey)).toBe(true);
     const target = await rpc('dex:new-tab', railDestination, false);
@@ -266,17 +273,32 @@ test('visible tab and address controls act on the expected page while AI Search 
       await expect(composer).toBeFocused();
     };
     const returnToPage = async (operation, url) => {
-      const searchStillOpen = await panel.isVisible();
-      const destinationVisible = Boolean(await printPage(url));
-      const receipt = { operation, searchStillOpen, destinationVisible };
+      // Ordinary browser navigation must reveal its destination; do not use
+      // Escape or manually focus the page to make the assertion pass.
+      await expect(panel).toBeHidden();
+      await expect.poll(async () => {
+        const page = await printPage(url);
+        return [page?.draft, page?.focused];
+      }).toEqual(['', true]);
+      await printPage(url, null, true);
+      await expect.poll(async () => (await printPage(url))?.receipt).toBe('trusted');
+      const receipt = { operation, searchStillOpen: false, destinationVisible: true, focusedInput: true };
       await info.attach('search-control-' + operation, {body:JSON.stringify(receipt), contentType:'application/json'});
       console.log('[search-control] ' + JSON.stringify(receipt));
-      if (searchStillOpen) await win.keyboard.press('Escape');
-      await expect(panel).toBeHidden();
-      await expect.poll(async () => (await printPage(url))?.draft).toBe('');
     };
     await openSearch();
     await composer.fill('keep this Search draft');
+    const session = await win.evaluate(() => window.dexAiSearch.navigationSession());
+    expect(Number.isSafeInteger(session)).toBe(true);
+    const rejected = await rpc('dex:navigate', start, '!find stale fixture', {
+      source: 'keyword', revision: -1, searchSession: session,
+    });
+    expect(rejected?.error).toMatch(/shortcut changed/i);
+    await rpc('dex:activate-tab', 'invalid-fixture-tab', session);
+    await expect(panel).toBeVisible();
+    await expect(composer).toHaveValue('keep this Search draft');
+    expect(await active()).toBe(start);
+    expect(hits.get('/typed-destination') || 0).toBe(0);
     await tabButton(target).click();
     await expect.poll(active).toBe(target);
     await returnToPage('rail', railDestination);
@@ -285,6 +307,7 @@ test('visible tab and address controls act on the expected page while AI Search 
     const address = win.locator('#omnibox');
     await address.click();
     await address.fill(typedDestination);
+    await expect(panel).toBeVisible();
     await address.press('Enter');
     await expect.poll(async () => (await rpc('dex:get-state')).tabs.find(tab => tab.id === target)?.url)
       .toBe(typedDestination);
@@ -292,7 +315,10 @@ test('visible tab and address controls act on the expected page while AI Search 
     expect(hits.get('/typed-destination')).toBe(1);
     await tabButton(start).click();
     await expect.poll(active).toBe(start);
-    await expect.poll(() => printPage(original)).toEqual(source);
+    await expect.poll(async () => {
+      const page = await printPage(original);
+      return [page?.id, page?.draft];
+    }).toEqual([source.id, source.draft]);
     await openSearch();
     await expect(composer).toHaveValue('keep this Search draft');
     await composer.press('Escape');
