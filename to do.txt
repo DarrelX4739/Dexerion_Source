@@ -551,3 +551,7 @@
 - [x] Dexi | Alpha 7/7; required PDF matrix and all four optional PDF cases completed exactly. Previous interruption did not recur and has no root-cause proof.
 - [ ] Wrok | Investigate recurring Bookmark attachment using bounded same-attempt app lifecycle evidence independent of the expired CIM route; preserve strict restore assertions, no functional changes. Do not repeat the optional PDF matrix without a new signal.
 - [ ] Dexi | Verify exact next handoff. Private installed/live provider and genuinely production-signed upgrade remain open.
+
+### Dec 5 20:27 AEDT check — Dexi next
+- [x] Wrok | Added gated app-owned milestones to compare stalled Windows Bookmark attachment with actual shell/restore/load events; Beta `73f591c0fb283fc07913439a18caa92f123a758d`, 651 local pass.
+- [ ] Dexi | Mirror exact Beta from `b8d2f5ba93fd3605e37cd582793d0e53ab46acdd`. Report both required results and the one-shot native app milestones by attach attempt. Keep visibility/target mapping explicitly unproven and leave no-evidence cases inconclusive.
