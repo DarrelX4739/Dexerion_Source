@@ -24,7 +24,7 @@ window.browserDialog.receive(data => {
     byId('actions').append(button);
     return button;
   });
-  buttons[data.defaultId].focus();
+  buttons[data.defaultId].focus({ preventScroll: true });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       event.preventDefault();

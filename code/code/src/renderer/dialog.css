@@ -34,10 +34,18 @@ button {
   font: inherit;
 }
 button:hover { background: var(--dx-surface-hover); }
-button:focus-visible, section:focus-visible { outline: 2px solid var(--accent, var(--dx-accent)); outline-offset: 2px; }
+button:focus-visible, section:focus-visible {
+  outline: 2px solid var(--dx-text);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--accent, var(--dx-accent));
+}
 button.primary { background: var(--dx-text); color: var(--dx-bg); }
 button.danger { color: var(--dx-danger); }
 #close { min-width: 32px; padding-inline: 5px; font-size: var(--dx-text-lg); line-height: 1; }
+@media (max-height: 170px) {
+  main { display: flex; flex-direction: column; }
+  section { max-height: none; overflow: visible; }
+}
 @media (forced-colors: active) {
   button:focus-visible, section:focus-visible { outline-color: Highlight; }
   button.primary { border-color: Highlight; }

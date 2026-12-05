@@ -31,13 +31,33 @@ test('About keeps release notes in Settings and themed confirmations protect his
     await expect.poll(() => settings('document.querySelector("#release-highlights[open] li")?.textContent')).toContain('Ask Dexi');
 
     for (const theme of ['dark', 'light']) {
-      await invoke('dex:settings-save', { theme, accent: '#1f6f6b' });
+      await invoke('dex:settings-save', { theme, accent: theme === 'dark' ? '#121212' : '#ffffff' });
       await settings('document.querySelector("#clear").click()');
       const prompt = await popupWindow(app, 'dialog.html');
       await expect(prompt.getByRole('dialog', { name: 'Clear all history?' })).toBeVisible();
       await expect(prompt.locator('html')).toHaveAttribute('data-theme', theme);
-      await expect(prompt.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      const cancel = prompt.getByRole('button', { name: 'Cancel' });
+      await expect(cancel).toBeFocused();
+      await expect.poll(() => cancel.evaluate(button =>
+        getComputedStyle(button).outlineColor === getComputedStyle(document.body).color)).toBe(true);
       await prompt.screenshot({ path: info.outputPath('history-confirmation-' + theme + '.png'), animations: 'disabled' });
+      if (theme === 'light') {
+        const native = await app.browserWindow(prompt);
+        try {
+          await native.evaluate(win => win.webContents.setZoomFactor(2));
+          await expect.poll(() => prompt.evaluate(() => ({
+            short: innerHeight < 170,
+            wholeDialogScrolls: document.documentElement.scrollHeight > innerHeight,
+            messageFits: document.querySelector('#content').scrollHeight === document.querySelector('#content').clientHeight,
+          }))).toEqual({ short: true, wholeDialogScrolls: true, messageFits: true });
+          await prompt.getByRole('button', { name: 'Clear history' }).scrollIntoViewIfNeeded();
+          await expect(prompt.getByRole('button', { name: 'Clear history' })).toBeInViewport();
+        } finally {
+          await native.evaluate(win => win.webContents.setZoomFactor(1));
+          await prompt.evaluate(() => window.scrollTo(0, 0));
+          await native.dispose();
+        }
+      }
       const closed = prompt.waitForEvent('close');
       await activatePopup(app, prompt, theme === 'light' ? prompt.getByRole('button', { name: 'Clear history' }) : null);
       await closed;
@@ -57,14 +77,19 @@ test('the tab context menu supports pointer and keyboard without selecting a can
   const { app, win, profile } = await launchDexerion({ attempts: 1 });
   try {
     const invoke = (channel, ...args) => win.evaluate(([name, params]) => window.dexerion.invoke(name, ...params), [channel, args]);
+    await invoke('dex:settings-save', { theme: 'light', accent: '#ffffff' });
     const id = await invoke('dex:new-tab', 'dexerion://newtab', false);
     const tab = win.locator(`[data-tab-id="${id}"] .tab-select`);
     await tab.focus();
     await tab.press('Shift+F10');
     const menu = await popupWindow(app, 'ctxmenu.html');
-    await expect(menu.getByRole('button', { name: 'Pin tab' })).toBeFocused();
+    await expect(menu.getByRole('menu', { name: 'Tab actions' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Pin tab' })).toBeFocused();
     await menu.keyboard.press('ArrowDown');
-    await expect(menu.getByRole('button', { name: /Bookmark all tabs/ })).toBeFocused();
+    const bookmark = menu.getByRole('menuitem', { name: /Bookmark all tabs/ });
+    await expect(bookmark).toBeFocused();
+    await expect.poll(() => bookmark.evaluate(item =>
+      getComputedStyle(item).outlineColor === getComputedStyle(document.body).color)).toBe(true);
     await menu.screenshot({ path: info.outputPath('tab-context-menu.png'), animations: 'disabled' });
     const closed = menu.waitForEvent('close');
     await activatePopup(app, menu);
@@ -73,7 +98,7 @@ test('the tab context menu supports pointer and keyboard without selecting a can
     expect(await pinned()).toBe(false);
     await tab.click({ button: 'right' });
     const again = await popupWindow(app, 'ctxmenu.html');
-    await activatePopup(app, again, again.getByRole('button', { name: 'Pin tab' }));
+    await activatePopup(app, again, again.getByRole('menuitem', { name: 'Pin tab' }));
     await expect.poll(pinned).toBe(true);
   } finally {
     try { await app.close(); } finally { await fs.rm(profile, { recursive: true, force: true }); }

@@ -39,7 +39,9 @@ test('ordinary site requires notification consent, honors denial and expires the
       await expect(prompt.getByRole('heading')).toHaveText(
         'https://site-permission-fixture.test wants to show notifications.');
       await expect(prompt.getByRole('button', { name: 'Deny' })).toBeFocused();
+      const closed = prompt.waitForEvent('close');
       await activatePopup(app, prompt, prompt.getByRole('button', { name: button }));
+      await closed;
       return response;
     }
     const reload = () => app.evaluate(async ({ webContents }, url) => {

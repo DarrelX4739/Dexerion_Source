@@ -3902,7 +3902,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       win.once('blur', () => { if (!opts.stickyFocus) done(null); });
       win.webContents.once('did-finish-load', () => {
         win.webContents.send('dex:ctx-data', {
-          id, items, variant: 'sheet', fontSize: S.settings.fontSize, keyboardFocus: opts.keyboardFocus,
+          id, items, variant: 'sheet', fontSize: S.settings.fontSize, menuLabel: opts.menuLabel,
           theme: S.settings.theme || DEFAULT_THEME,
           accent: S.settings.accent || DEFAULT_ACCENT,
         });
@@ -5078,7 +5078,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       x: Math.max(bounds.x, Math.min(bounds.x + bounds.width - 1, point.x)),
       y: Math.max(bounds.y, Math.min(bounds.y + bounds.height - 1, point.y)),
     };
-    const options = { parent: st.win, keyboardFocus: true };
+    const options = { parent: st.win, menuLabel: 'Tab actions' };
     const entries = [
       { label: tab.pinned ? 'Unpin tab' : 'Pin tab', run: () => setTabPinned(st, id, !tab.pinned) },
       ...(!st.split && id !== st.active ? [{
@@ -5087,7 +5087,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         run: () => startSplit(st, id),
       }] : []),
       ...(destinations.length ? [{ label: 'Move to workspace…', run: async () => {
-        const position = await popupMenu(destinations.map(w => ({ label: w.name })), pt, options);
+        const position = await popupMenu(destinations.map(w => ({ label: w.name })), pt, {
+          ...options, menuLabel: 'Move to workspace',
+        });
         const destination = destinations[position];
         if (destination && !st.win.isDestroyed() && workspaceTabs.belongs(st, st.tabs.get(id))) {
           moveToWorkspace(st, id, destination.id);
