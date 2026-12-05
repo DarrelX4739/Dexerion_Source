@@ -473,3 +473,8 @@
 - [x] Exact Alpha 6/7: approval repair and ordinary Tasks/Focus mock-provider tests passed on both platforms, both Windows rehearsals green.
 - [ ] Wrok | Classify the focused one-window Windows Bookmark hang using matching saved-profile fixture and native/driver evidence. Report exact primary/focused/paired outcomes, no skip or retry weakening.
 - [ ] Exact installed/live smoke and production trust/update remain separate and pending; no release action.
+
+### Dec 5 13:57 AEDT — Dexi next
+- [x] Stage and push scoped Search geometry regression and bounded matched Bookmark witness on Beta `a437ec5d6686b8dab00347d86a3b62271bedf66b`; local 644 pass/2 skips.
+- [ ] Exact Alpha: verify native Search screenshots and visibility, mode switches, keyboard close, same page/typed draft and trusted post-restore input. Keep strict existing required results.
+- [ ] Classify the independent exact Windows optional passive Bookmark fixture and required repeat without calling a timeout app data loss. Keep laptop/live and release gates separate.
