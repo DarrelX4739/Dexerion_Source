@@ -498,3 +498,8 @@
 - [x] Wrok | Verified Search keyboard conflict and stale-result fixes; 649 offline checks, both desktop and migration jobs and all three staged updates passed on last product-changing Beta.
 - [ ] Dexi | Mirror exact `c1e9af1af7563928023b607e82f79b81fdc2142b`, with normal Alpha gates, real Search tab/address receipts and one bounded optional Bookmark restart comparison. Report actual visibility and draft preservation separately; strict required Windows startup remains a release gate.
 - [ ] Dexi | Keep installed Windows and live-provider Tasks/Focus proof distinct from mock/source and staging. Use only your already-authorized laptop for hands-on checks. Release HOLD.
+
+### Dec 5 16:30 AEDT — Wrok next
+- [ ] Wrok | Fix confirmed AI Search overlay after real tab click or accepted omnibox navigation. Apply positive immediate visibility/focus assertions to the exact native fixture and retain both drafts, normal input semantics and one-action behavior.
+- [ ] Wrok | Preserve strict Windows startup coverage and distinguish saved-profile delays from native restore, including the already-recorded separate passive two-window pass.
+- [ ] Dexi | Retest exact handoff. Live installed Tasks/Focus and production-signed legacy upgrade remain release gates.
