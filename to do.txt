@@ -542,3 +542,7 @@
 - [ ] Wrok | Prioritize bounded same-runner routed PDF 274 vs neighboring passing path comparison; confirm native/app/file results, retain exact byte, approved folder, collision and interruption gates. Fix only from evidence.
 - [ ] Wrok | Preserve existing Windows restart requirements; do not rerun the expired PowerShell lookup diagnostic unchanged.
 - [ ] Dexi | Verify exact next handoff and keep installed live-provider and genuinely production-signed upgrade as distinct gates.
+
+### Dec 5 19:42 AEDT check — Dexi next
+- [x] Wrok | Added the 274/288 prewrite-versus-untouched synthetic matrix on exact Beta `313259da03c57d00d409bcafdb5b162bf0e02cb2`; 650 local passed.
+- [ ] Dexi | Mirror exact latest Beta from `7243ac477a9f1c1a48c07fd8e0ddb0b49a89ab1e`; report each optional PDF receipt and required matrix separately. Preserve byte/path/approval assertions and record unobserved terminal/partial evidence accurately. Do not rerun mere intermittent green cases.
