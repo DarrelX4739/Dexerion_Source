@@ -32,23 +32,32 @@ function HasMarker($doc,$bounds,[string]$name) {
 }
 $search=$env:DEX_FIXTURE_SEARCH -eq '1'
 $primaryName=if ($search) {'Address keyword session restored'} else {'Reading field notes normal restore'}
-$visible=0; $normal=0; $other=0; $both=0
+$visible=0; $normal=0; $other=0; $both=0; $focused=0
 foreach ($w in $roots) {
   $c=$w.Current
   if ($c.ClassName -ne 'Chrome_WidgetWin_1' -or $c.IsOffscreen -or
       $c.BoundingRectangle.Width -lt 100 -or $c.BoundingRectangle.Height -lt 100) { continue }
   $visible++
-  $a=$false; $b=$false
+  $a=$false; $b=$false; $hasFocus=$false
   foreach ($doc in $w.FindAll($scope,$docs)) {
     if ($doc.Current.IsOffscreen) { continue }
-    if (HasMarker $doc $c.BoundingRectangle $primaryName) { $a=$true }
+    if (HasMarker $doc $c.BoundingRectangle $primaryName) {
+      $a=$true
+      if ($search -and !$hasFocus) {
+        $keyboard=[System.Windows.Automation.PropertyCondition]::new($el::HasKeyboardFocusProperty,$true)
+        $hasFocus=$doc.Current.HasKeyboardFocus -or ($null -ne $doc.FindFirst($scope,$keyboard))
+      }
+    }
     if (!$search -and (HasMarker $doc $c.BoundingRectangle 'Reading field notes separate restore')) { $b=$true }
   }
   if ($a) { $normal++ }
+  if ($hasFocus) { $focused++ }
   if ($b) { $other++ }
   if ($a -and $b) { $both++ }
 }
-@{visible=$visible;normal=$normal;other=$other;both=$both} | ConvertTo-Json -Compress
+$result=@{visible=$visible;normal=$normal;other=$other;both=$both}
+if ($search) { $result.focused=$focused }
+$result | ConvertTo-Json -Compress
 `;
 
 function observeWindows({pid, executable, started, timeout, search}) {
@@ -60,7 +69,7 @@ function observeWindows({pid, executable, started, timeout, search}) {
     if(error) return resolve(null);
     try {
       const data=JSON.parse(stdout);
-      const keys=['visible','normal','other','both'];
+      const keys=search?['visible','normal','other','both','focused']:['visible','normal','other','both'];
       if(!keys.every(key=>Number.isInteger(data[key]) && data[key]>=0 && data[key]<=16)) return resolve(null);
       resolve(Object.fromEntries(keys.map(key=>[key,data[key]])));
     } catch { resolve(null); }

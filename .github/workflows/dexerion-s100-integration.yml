@@ -182,9 +182,9 @@ jobs:
           node scripts/run-startup-repeat.cjs --bookmark-one-pair
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare one matched Search restart pair on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'd4f0753f333bea93f355fce501591e9c96e1e95a' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '5f8b2dc4680e253d3894783c9029a7c71976e8a3' }}
         continue-on-error: true
-        timeout-minutes: 4
+        timeout-minutes: 7
         env:
           DEX_E2E_SEARCH_RESTART_PAIR: '1'
           DEX_E2E_STARTUP_FULL: '1'
