@@ -98,7 +98,7 @@ test('site pop-up settings only block separate windows from one origin and profi
   }
 
   try {
-    run = await launchDexerion({ attempts: 1 });
+    run = await launchDexerion({ attempts: 1, startupProbe: 'popup:fresh' });
     profile = run.profile;
     let win = run.win;
     const primaryId = await navigate(win, primary);
@@ -189,7 +189,7 @@ test('site pop-up settings only block separate windows from one origin and profi
     run = null;
     // Reuse the same profile even if a hosted Windows runner loses the
     // Playwright/CDP handshake during one relaunch.
-    run = await launchDexerion({ profile, attempts: 2 });
+    run = await launchDexerion({ profile, attempts: 2, startupProbe: 'popup:restart' });
     // The session-restore grace may also restore the just-closed second
     // account. Do not assume Playwright's first shell is the default account.
     win = await shellForAccount('default');

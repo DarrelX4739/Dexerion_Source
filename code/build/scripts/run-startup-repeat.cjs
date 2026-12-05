@@ -17,7 +17,7 @@ const methods = new Set([
   'Runtime.runIfWaitingForDebugger',
 ]);
 const labels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart',
-  'bookmark-one:fresh', 'bookmark-one:restart']);
+  'bookmark-one:fresh', 'bookmark-one:restart', 'popup:fresh', 'popup:restart']);
 const isBoundary = value => /^(?:chromium:(?:initialize|target-barrier|initial-pages)|node:(?:initialize|runtime-enable|playwright-run)):(?:begin|ok)$/.test(value);
 const pagePhases = new Set(['created','detached','initial-frame','committed-frame','commands-ready','commands-error','gate-initial-empty','gate-initial-committed','navigation-settled','navigation-rejected','has-opener','prerender','waiting','ready','resolved-error','rejected']);
 const pageKinds = new Set(['initial-empty','about-blank','shell','options-menu','local-file','new-tab','bookmarks','settings','welcome','internal','preview','extension','devtools','search-loopback-fixture','web','other','unknown']);
@@ -87,11 +87,13 @@ function initialBarrierEvidence(attempt) {
 function main() {
   const root = path.join(__dirname, '..');
   const full = process.argv.includes('--full');
-  const paired = !full && process.argv.includes('--bookmark-pair');
+  const onePair = !full && process.argv.includes('--bookmark-one-pair');
+  const paired = !full && (onePair || process.argv.includes('--bookmark-pair'));
   const output = path.join(root, full ? 'test-results-startup-full' : paired ? 'test-results-bookmark-pair' : 'test-results-startup-repeat');
   const attemptLimit = full ? 512 : 32;
   const testArgs = full ? ['--workers=1', '--reporter=list,github,json'] : paired ? [
-    'e2e/bookmark-bar.spec.js', '--grep', 'paired two-window restart', '--output=test-results-bookmark-pair',
+    'e2e/bookmark-bar.spec.js', '--grep', onePair ? 'paired two-window restart: paired-(attach|native)-1' :
+      'paired two-window restart', '--output=test-results-bookmark-pair',
     '--workers=1', '--reporter=list,github,json',
   ] : [
     'e2e/bookmark-bar.spec.js', 'e2e/search-keywords.spec.js',
@@ -109,7 +111,8 @@ function main() {
     env: { ...process.env, DEBUG: full ? '' : 'pw:browser,pw:api,pw:protocol', DEBUG_COLORS: '0',
       DEX_E2E_STARTUP_TRACE: '1', DEX_E2E_STARTUP_DETAIL: '1',
       DEX_E2E_STARTUP_FULL: full ? '1' : '0', DEX_E2E_WINDOWS_LAUNCH_WITNESS: witnessEnabled ? '1' : '0', DEX_E2E_BOOKMARK_COHORT: full || paired ? '0' : '1',
-      ...(paired ? { DEX_E2E_BOOKMARK_NATIVE_PAIR:'1' } : {}), NODE_OPTIONS: nodeOptions },
+      ...(paired ? { DEX_E2E_BOOKMARK_NATIVE_PAIR:'1' } : {}),
+      ...(onePair ? { DEX_E2E_BOOKMARK_PAIR_BLOCK:'1' } : {}), NODE_OPTIONS: nodeOptions },
   });
   const started = performance.now(), attempts = [];
   let current = null, probeLoads = 0, probeUnavailable = 0, attemptsDropped = 0;

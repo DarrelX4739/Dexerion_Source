@@ -172,6 +172,15 @@ jobs:
       - name: Check same-profile graceful restart without debugger on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' }}
         run: node scripts/run-native-startup-control.cjs --graceful
+      - name: Compare one attach and one passive Bookmark restart on Windows Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'd28608e32b8a7d63d24d70ae6824ad039e5f7a41' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          DEX_E2E_STARTUP_TRACE: '1'
+        run: |
+          node scripts/run-startup-repeat.cjs --bookmark-one-pair
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare one matched Search restart pair on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'd4f0753f333bea93f355fce501591e9c96e1e95a' }}
         continue-on-error: true
