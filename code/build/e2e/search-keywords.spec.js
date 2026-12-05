@@ -6,10 +6,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
 
-test('explicit address shortcuts stay local until submitted and are scoped to the normal profile', async ({},info) => {
-  const paired=process.platform==='win32' && process.env.DEX_E2E_SEARCH_RESTART_PAIR==='1';
-  if (paired) test.setTimeout(175000);
-  const receipt=paired ? {schema:1,fixture:null,native:null,unchangedAfterNative:false,debugger:'not-started',shortcut:false}:null;
+const comparison=process.platform==='win32' && process.env.DEX_E2E_SEARCH_RESTART_PAIR==='1';
+const arms=comparison ? ['driver','passive'] : ['required'];
+for (const arm of arms) {
+test('explicit address shortcuts stay local until submitted and are scoped to the normal profile'+
+  (comparison ? ' ['+arm+']' : ''), async ({},info) => {
+  if (comparison) test.setTimeout(165000);
+  const receipt=comparison ? {schema:2,arm,fixture:null,native:null,driver:null,stage:'fixture'}:null;
   let restoredPage=null;
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -18,7 +21,7 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
       requests.push({ path: address.pathname, query: Object.fromEntries(address.searchParams), referer: req.headers.referer || null });
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    if (paired) res.setHeader('Cache-Control','no-store');
+    if (comparison) res.setHeader('Cache-Control','no-store');
     const marker=restoredPage && address.pathname+address.search===restoredPage.route
       ? '<h1>'+restoredPage.marker+'</h1>' : 'Local synthetic fixture';
     res.end('<!doctype html><title>Address keyword fixture</title><main>'+marker+'</main>');
@@ -232,7 +235,7 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     }
     run = null;
     const selectedFixture=fallback('!manual');
-    if (process.platform==='win32' && process.env.DEX_E2E_STARTUP_DETAIL==='1' && !paired) {
+    if (process.platform==='win32' && process.env.DEX_E2E_STARTUP_DETAIL==='1' && !comparison) {
       const { restartFixtureReceipt }=require('./restart-fixture-receipt.cjs');
       const receipt=restartFixtureReceipt({profile,cohort:'search',liveCount:windowCount,
         cleanExit:sourceProcess.exitCode===0 && sourceProcess.signalCode===null,
@@ -242,56 +245,71 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     let requestCheckpoint=0;
     const requestedSinceCheckpoint=()=>requests.slice(requestCheckpoint).some(entry=>
       entry.path==='/fallback' && entry.query.q==='!manual');
-    if (paired) {
+    if (comparison) {
       const {searchMarker,prepareSearchReceipt,nativeSearchRestart}=require('./native-reader-restart.cjs');
       await expect.poll(()=>[sourceProcess.exitCode,sourceProcess.signalCode],{timeout:8000}).toEqual([0,null]);
       const prepared=prepareSearchReceipt(profile,selectedFixture,{find:lookup,manual:origin+'/manual'});
-      receipt.fixture=prepared.fixture;
-      expect(prepared.matched,'The actual selected fixture and saved rules must be eligible for both legs').toBe(true);
+      receipt.fixture={liveCount:windowCount,...prepared.fixture};
+      expect(windowCount,'Match the observed Search restart with one live shell before quit').toBe(1);
+      expect(prepared.fixture).toMatchObject({rowCount:2,expectedMarkers:2,normalSelected:true,matchingRules:true});
+      expect(prepared.matched,'The selected destinations and rules must match the failed cohort').toBe(true);
       restoredPage={route:new URL(selectedFixture).pathname+new URL(selectedFixture).search,marker:searchMarker};
       requestCheckpoint=requests.length;
-      receipt.native=await nativeSearchRestart({executable:require('electron'),profile,build:path.resolve(__dirname,'..')},
-        receipt.fixture.expectedMarkers);
-      receipt.nativeRequested=requestedSinceCheckpoint();
-      expect(receipt.native.ownedChildStopped).toBe(true);
-      receipt.unchangedAfterNative=prepared.unchanged();
-      expect(receipt.unchangedAfterNative,'Compare the same app-written session and rules').toBe(true);
-      requestCheckpoint=requests.length;
-      receipt.debugger='attach-began';
+      receipt.stage='restart-began';
+      if (arm==='passive') {
+        receipt.native=await nativeSearchRestart({executable:require('electron'),profile,build:path.resolve(__dirname,'..')},2);
+        receipt.requestedBeforeObserverReturn=requestedSinceCheckpoint();
+        receipt.savedInputsUnchanged=prepared.unchanged();
+        expect(receipt.native.ownedChildStopped).toBe(true);
+        expect(receipt.native.outcome,'Two owned visible restored Search destinations without debugger').toBe('ready');
+        receipt.stage='destinations-visible';
+        return;
+      }
     }
     try {
-      run = await launchDexerion({ profile, attempts: paired?1:2, startupProbe: 'search:restart' });
+      run = await launchDexerion({ profile, attempts: comparison?1:2, startupProbe: 'search:restart' });
     } finally {
-      if (paired) receipt.debuggerRequestedBeforeAttachReturn=requestedSinceCheckpoint();
+      if (comparison) receipt.requestedBeforeAttachReturn=requestedSinceCheckpoint();
     }
-    if (paired) receipt.debugger='attached';
+    if (comparison) receipt.stage='driver-attached';
     await mockAutocomplete();
     win = await shellForAccount('default');
-    if (paired) {
+    if (comparison) {
       await expect.poll(()=>activeUrl(win)).toBe(selectedFixture);
-      await expect.poll(()=>page(selectedFixture,'document.querySelector("h1")?.textContent')).toBe(restoredPage.marker);
-      receipt.debugger='restored-selected-screen';
+      await expect.poll(async () => {
+        receipt.driver=await run.app.evaluate(async ({BrowserWindow}, [url,marker]) => {
+          const windows=BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed() && w.isVisible()
+            && w.webContents.getURL().endsWith('/shell.html'));
+          const matches=await Promise.all(windows.map(async w=>{
+            const child=w.contentView.children.find(v=>v.getVisible() && v.webContents
+              && !v.webContents.isDestroyed() && v.webContents.getURL()===url);
+            const visible=Boolean(child && await child.webContents.executeJavaScript(
+              'document.visibilityState==="visible" && document.querySelector("h1")?.textContent==='+JSON.stringify(marker)
+            ).catch(()=>false));
+            return {visible,focused:visible && w.isFocused() && child.webContents.isFocused()};
+          }));
+          return {windows:windows.length,visible:matches.filter(x=>x.visible).length,focused:matches.filter(x=>x.focused).length};
+        },[selectedFixture,restoredPage.marker]);
+        return receipt.driver;
+      }).toMatchObject({windows:2,visible:2});
+      receipt.stage='destinations-visible';
     }
     const restartSettings = 'dexerion://settings?fixture=restart#search-shortcuts';
     await open(win, restartSettings);
     await expect.poll(() => page(restartSettings, 'document.querySelectorAll("#keyword-list li").length')).toBe(2);
     await wireDefaultFallback(restartSettings);
     await submit(win, '!manual', origin + '/manual');
-    if (paired) receipt.shortcut=true;
     await open(win, restartSettings);
     await page(restartSettings, 'void document.querySelector("#keyword-list button[aria-label=\'Remove !manual\']").click()');
     await expect.poll(() => page(restartSettings, 'document.querySelector("#keyword-status").textContent')).toContain('Shortcut removed');
     await submit(win, '!manual', fallback('!manual'));
     expect(JSON.parse(fs.readFileSync(ruleFile, 'utf8')).map(x => x.keyword)).toEqual(['find']);
     run.noteStartupFixtureReady();
-    if (paired) {
-      receipt.debugger='verified-shortcuts';
-      expect(receipt.native.outcome,'Independent visible restored Search fixture').toBe('ready');
-    }
+    if (comparison) receipt.stage='verified-shortcuts';
   } finally {
     try { if (run) await run.app.close().catch(() => {}); }
     finally {
-      if (paired) {
+      if (comparison) {
         const file=info.outputPath('search-restart-pair.json');
         fs.mkdirSync(path.dirname(file),{recursive:true});
         fs.writeFileSync(file,JSON.stringify(receipt,null,2));
@@ -303,3 +321,4 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     }
   }
 });
+}
