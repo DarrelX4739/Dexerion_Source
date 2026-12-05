@@ -560,3 +560,7 @@
 - [x] Dexi | Alpha main Windows passed; two required nested Bookmark repeats failed attach. Optional lifecycle arms passed on first attempts and did not observe a stall.
 - [ ] Wrok | For one next exact Alpha, collect the existing passive gated lifecycle output during already-required focused Windows Bookmark restart attempts, without changing or adding qualification legs. Preserve strict gate results and report unobserved stages accurately.
 - [ ] Dexi | Verify exact handoff and continue to hold release pending the Windows gate and separate installed live-provider/signed-upgrade proof.
+
+### Dec 5 21:12 AEDT check — required Windows restart receipt, Dexi next
+- [x] Wrok | Move gated Bookmark milestones into the existing required Windows qualification and correlate the source process; four harness-only files, 652 local pass.
+- [ ] Dexi | Mirror exact Beta `074b04a0a61748282299d881d59008ef9c038b78` from the predecessor above; report the failed, recovered and successful attempts separately and keep installed/live/production evidence separate.
