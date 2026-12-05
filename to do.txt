@@ -546,3 +546,8 @@
 ### Dec 5 19:42 AEDT check — Dexi next
 - [x] Wrok | Added the 274/288 prewrite-versus-untouched synthetic matrix on exact Beta `313259da03c57d00d409bcafdb5b162bf0e02cb2`; 650 local passed.
 - [ ] Dexi | Mirror exact latest Beta from `7243ac477a9f1c1a48c07fd8e0ddb0b49a89ab1e`; report each optional PDF receipt and required matrix separately. Preserve byte/path/approval assertions and record unobserved terminal/partial evidence accurately. Do not rerun mere intermittent green cases.
+
+### Dec 5 20:15 AEDT — Wrok next, release HOLD
+- [x] Dexi | Alpha 7/7; required PDF matrix and all four optional PDF cases completed exactly. Previous interruption did not recur and has no root-cause proof.
+- [ ] Wrok | Investigate recurring Bookmark attachment using bounded same-attempt app lifecycle evidence independent of the expired CIM route; preserve strict restore assertions, no functional changes. Do not repeat the optional PDF matrix without a new signal.
+- [ ] Dexi | Verify exact next handoff. Private installed/live provider and genuinely production-signed upgrade remain open.
