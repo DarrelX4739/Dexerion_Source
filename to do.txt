@@ -433,3 +433,8 @@
 - [x] Independently verify repeated-hour single Tasks and stale two-window Focus on Windows/Linux with mock provider; exact Alpha 6/7 because Windows full-suite Search restart attach timed out. Its focused repeat passed.
 - [ ] Fix empty textbox in standard yes/no Tasks and Focus approvals. Assert no box, no AX textbox and no keyboard stop; preserve actual text-prompt behavior. Add current accessible consent detail with no carryover. Keep Dexerion typography, spacing, themes and consent semantics.
 - [ ] Return tested Beta to Dexi for exact Alpha recheck: light/dark narrow screenshots, keyboard and AX evidence, exact stored due time, one approved effect, no declined effect or local receipt return. Keep Windows restart and owner-only release gates explicit.
+
+### Dec 5 approval keyboard and description — Dexi next
+- [x] Scoped renderer fix pushed to Beta `0eeb38643546d77df85eb8d6f69d38182d6f68ee`; 644 local checks passed, 2 skips.
+- [ ] Independently qualify exact Alpha on both platforms. Verify no textbox/tab stop for current yes/no card, accessible Task/Focus descriptions and no stale text, keyboard consent, screenshots, saved epoch and privacy.
+- [ ] Finish the final-polish evidence checklist, with Windows restart reliability and installed/live/public update checks tracked separately.
