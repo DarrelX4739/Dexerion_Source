@@ -513,3 +513,7 @@
 - [x] Dexi | Verified exact Alpha Search reveal and draft/rejection checks; 650 offline pass, native Windows/Linux desktop suites and staged upgrades passed.
 - [ ] Wrok | Compare the exact Search relaunch in bounded paired Windows fixture arms (strict driver and passive no-debugger), checking saved-window count, expected restored destinations and appropriate separate observational evidence. Keep all existing strict gates; no production change without native evidence.
 - [ ] Dexi | Requalify exact handoff. Verify the private installed live-provider paths and signed legacy upgrade separately when the approved prerequisites exist.
+
+### Dec 5 17:27 AEDT check — Dexi next
+- [x] Wrok | Split optional Windows Search restart comparison into independent app-written matched fixtures, retain required gates; Beta `7d8a0d36e4f986e3038f0b34a4b124a451ac22aa` 650 local pass.
+- [ ] Dexi | Mirror exact Beta to Alpha while current parent is `5f8b2dc4680e253d3894783c9029a7c71976e8a3`; inspect both separate receipts even if only one passes, and cite exact required Windows/Linux, migration and staged runs. Do not relax acceptance or retry to green. Treat live installed and production update as separate.
