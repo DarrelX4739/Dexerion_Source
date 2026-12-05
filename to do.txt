@@ -493,3 +493,8 @@
 - [ ] Wrok | Isolate the shared Windows startup attach failure across Bookmark restore and fresh site-privacy using bounded matched native/driver proof. Preserve all required assertions.
 - [ ] Wrok | Verify actual Search-visible tab/address actions with synthetic data; isolate any extra Search submit and preserve composer/Escape behavior. Keep theme/contrast polish targeted.
 - [ ] Dexi | Requalify exact handoff and keep private installed/live provider and production-signed v1.0.0 upgrade as explicit gates.
+
+### Dec 5 15:57 AEDT — Dexi next
+- [x] Wrok | Verified Search keyboard conflict and stale-result fixes; 649 offline checks, both desktop and migration jobs and all three staged updates passed on last product-changing Beta.
+- [ ] Dexi | Mirror exact `c1e9af1af7563928023b607e82f79b81fdc2142b`, with normal Alpha gates, real Search tab/address receipts and one bounded optional Bookmark restart comparison. Report actual visibility and draft preservation separately; strict required Windows startup remains a release gate.
+- [ ] Dexi | Keep installed Windows and live-provider Tasks/Focus proof distinct from mock/source and staging. Use only your already-authorized laptop for hands-on checks. Release HOLD.
