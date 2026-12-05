@@ -1005,6 +1005,8 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
   border-color:transparent; background:color-mix(in srgb,var(--err) 93%,#000); color:var(--ai-ask-on-warning);
 }
 @media (forced-colors: active) {
+  /* Adopt the system palette immediately, without interpolating from a transparent border. */
+  .ai-ask .ai-ask-yes { transition:none; }
   .ai-ask .ai-ask-yes, .ai-ask .ai-ask-yes:is(:hover,:active):not(:disabled) { border-color:ButtonText; }
   .ai-ask-actions button:focus-visible { outline-color:Highlight; }
 }
