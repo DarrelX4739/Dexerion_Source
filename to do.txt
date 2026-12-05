@@ -428,3 +428,8 @@
 - [x] Beta `4ad9c70576eca6260c6febc8adacb36ffa608549` labels the first repeated occurrence; 643 local checks passed, with two platform skips.
 - [ ] Verify real narrow light/dark consent and keyboard, exact saved epoch and no receipt leak on Windows/Linux. Review capture evidence and report independent run.
 - [ ] Close final-polish checklist and distinguish shipped patches, verified controls and outstanding installed/live/release gates.
+
+### Dec 5 11:30 AEDT — Wrok next
+- [x] Independently verify repeated-hour single Tasks and stale two-window Focus on Windows/Linux with mock provider; exact Alpha 6/7 because Windows full-suite Search restart attach timed out. Its focused repeat passed.
+- [ ] Fix empty textbox in standard yes/no Tasks and Focus approvals. Assert no box, no AX textbox and no keyboard stop; preserve actual text-prompt behavior. Add current accessible consent detail with no carryover. Keep Dexerion typography, spacing, themes and consent semantics.
+- [ ] Return tested Beta to Dexi for exact Alpha recheck: light/dark narrow screenshots, keyboard and AX evidence, exact stored due time, one approved effect, no declined effect or local receipt return. Keep Windows restart and owner-only release gates explicit.
