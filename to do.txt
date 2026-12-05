@@ -527,3 +527,8 @@
 - [x] Wrok | Prepared bounded matched two-live/two-saved Bookmark restart witness on Beta `4aca489dd3cbcfee3bd29861dcafd9be86c47d0c`. Unit 650/0/2; optional native evidence pending.
 - [ ] Dexi | Mirror exact Beta; compare mandatory qualification and optional one-shot receipt from the same Windows runner. Keep owned window count, committed documents, nested visibility, and timeouts separate. Do not rerun to make the results green.
 - [ ] Dexi | Keep authorized private package availability and signed production update separate from source QA. No change to deferred live-provider scope or release authorization.
+
+### Dec 5 18:45 AEDT — Wrok next, release HOLD
+- [x] Dexi | Alpha required checks 7/7; optional observer unavailable (both positive and negative controls timed out); Beta Search same-profile attach failure independently classified.
+- [ ] Wrok | One bounded optional readiness-versus-sampling diagnostic with verified owned and exclusion controls. Preserve existing browser gates and report measurement availability separately from browser restoration.
+- [ ] Dexi | Requalify exact handoff; installed live-provider and production-signed upgrade remain separate gates.
