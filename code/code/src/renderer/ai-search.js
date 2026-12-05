@@ -32,6 +32,7 @@
     suggestItems: [],
     suggestIndex: -1,
     suggestTimer: null,
+    suggestRevision: 0,
     hasKey: false,
   };
 
@@ -125,6 +126,9 @@
 
   // ---------- suggestions ----------------------------------------------------
   function closeSuggest() {
+    clearTimeout(state.suggestTimer);
+    state.suggestTimer = null;
+    state.suggestRevision++;
     state.suggestItems = [];
     state.suggestIndex = -1;
     if (el.suggest) { el.suggest.hidden = true; el.suggest.replaceChildren(); }
@@ -174,14 +178,18 @@
   }
 
   function scheduleSuggest() {
-    if (state.mode !== 'search' || !state.config.suggestions) { closeSuggest(); return; }
-    clearTimeout(state.suggestTimer);
+    // Editing immediately retires suggestions for the previous draft.
+    // Dismissal also invalidates an in-flight lookup, even for identical text.
+    closeSuggest();
+    if (!state.open || state.mode !== 'search' || !state.config.suggestions) return;
     const query = el.input.value.trim();
-    if (!query) { closeSuggest(); return; }
+    if (!query) return;
+    const revision = state.suggestRevision;
     state.suggestTimer = setTimeout(async () => {
+      state.suggestTimer = null;
       let items = [];
       try { items = await window.dexerion.invoke('dex:aisearch-suggest', query); } catch {}
-      if (!state.open || state.mode !== 'search' || !state.config.suggestions) return;
+      if (state.suggestRevision !== revision || !state.open || state.mode !== 'search' || !state.config.suggestions) return;
       if (el.input.value.trim() !== query) return;
       renderSuggest(items);
     }, 160);

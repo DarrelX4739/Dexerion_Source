@@ -18,7 +18,9 @@ async function eventually(check) {
   }
 }
 
-async function fixture(t) {
+const defaultSuggestions = ['first Search suggestion', 'second Search suggestion'];
+
+async function fixture(t, lookup = () => defaultSuggestions) {
   const { window } = new JSDOM(read('src/renderer/shell.html'), { runScripts: 'outside-only' });
   t.after(() => window.close());
   const { document } = window;
@@ -30,7 +32,7 @@ async function fixture(t) {
     async invoke(name, value) {
       calls.push([name, value]);
       if (name === 'dex:ai-status') return { hasKey: true };
-      if (name === 'dex:aisearch-suggest') return ['first Search suggestion', 'second Search suggestion'];
+      if (name === 'dex:aisearch-suggest') return lookup(value);
       if (name === 'dex:ai-chat-create') return chat;
       if (name === 'dex:ai-chat-append') { chat.messages.push(value.message); return chat; }
       if (name === 'dex:ai-search-run') return { ok: false, error: 'Offline fixture' };
@@ -49,13 +51,16 @@ async function fixture(t) {
   });
   window.dexAiSearch.open({ suggestions: true });
   await eventually(() => document.activeElement === composer && !document.querySelector('#ais-form').hidden);
-  composer.value = 'keep this Search draft';
-  composer.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const edit = value => {
+    composer.value = value;
+    composer.dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+  edit('keep this Search draft');
   await eventually(() => !suggestions.hidden && suggestions.querySelectorAll('[role=option]').length === 2);
   const key = (el, name, extras = {}) => el.dispatchEvent(new window.KeyboardEvent('keydown', {
     key: name, bubbles: true, cancelable: true, ...extras,
   }));
-  return { address, composer, suggestions, panel, calls, navigations, key };
+  return { address, composer, suggestions, panel, calls, navigations, key, edit, search: window.dexAiSearch };
 }
 
 test('address Enter navigates once without sending the selected AI Search suggestion', async t => {
@@ -97,4 +102,31 @@ test('composer Enter sends the selected Search suggestion once', async t => {
   assert.equal(run.length, 1);
   assert.equal(run[0][1].query, 'second Search suggestion');
   assert.deepEqual(f.navigations, []);
+});
+
+test('editing before a new lookup cannot submit the previous Search suggestion', async t => {
+  const f = await fixture(t);
+  f.edit('the updated search');
+  f.key(f.composer, 'Enter');
+  await eventually(() => f.calls.some(([name]) => name === 'dex:ai-search-run'));
+  assert.deepEqual(f.calls.filter(([name]) => name === 'dex:ai-search-run').map(([, run]) => run.query),
+    ['the updated search']);
+});
+
+test('a late lookup cannot reopen suggestions dismissed by Escape', async t => {
+  let release;
+  const f = await fixture(t, value => value === 'pending Search' ?
+    new Promise(resolve => { release = resolve; }) : defaultSuggestions);
+  f.edit('pending Search');
+  await eventually(() => Boolean(release));
+  f.key(f.composer, 'Escape');
+  // If Escape closed the panel (there was no visible list), reopen with the
+  // same draft. Otherwise leave it open to check that the dismissal sticks.
+  if (f.panel.hidden) f.search.open({ suggestions: true });
+  assert.equal(f.composer.value, 'pending Search');
+  assert.equal(f.suggestions.hidden, true);
+  release(['late suggestion from before Escape']);
+  await delay(0);
+  assert.equal(f.panel.hidden, false);
+  assert.equal(f.suggestions.hidden, true);
 });
