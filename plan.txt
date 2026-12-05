@@ -1722,3 +1722,5 @@ Required handback: prioritize release-blocking data loss, privacy, install/updat
 
 ### Latest browser-test device instruction for Dexi
 Darrel’s latest device direction: Dexi must use the other laptop for all hands-on browser testing, including live and installed checks. Do not use the laptop Darrel is currently on or guess from a device nickname. Confirm the intended device before attaching; if the other laptop is unavailable or ambiguous, record the affected test as blocked rather than switching devices. Keep hosted CI separate in the evidence; do not count it as a laptop test. Do not share credentials or real profile data.
+
+Darrel clarified that Dexi should use the laptop Dexi already has access to for hands-on browser testing. No new computer access is needed. If that existing laptop is unavailable, leave those tests pending; keep hosted CI separate.
