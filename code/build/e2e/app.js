@@ -121,7 +121,8 @@ async function launchDexerion(options = {}) {
     try {
       const t0 = performance.now();
       options.onLaunchAttempt?.(attempt);
-      const recordNative = scope?.label === 'search:restart' &&
+      const witnessLabel = process.env.DEX_E2E_BOOKMARK_RESTART_WITNESS === '1' ? 'bookmark:restart' : 'search:restart';
+      const recordNative = scope?.label === witnessLabel &&
         process.env.DEX_E2E_STARTUP_FULL !== '1' && process.env.DEX_E2E_WINDOWS_LAUNCH_WITNESS === '1'
         ? (slot, sample) => console.error('[startup-native-window] ' + JSON.stringify({
           ...scope, attempt, slot, elapsedMs:Math.round(performance.now()-t0), ...sample,

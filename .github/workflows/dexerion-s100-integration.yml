@@ -181,6 +181,21 @@ jobs:
         run: |
           node scripts/run-startup-repeat.cjs --bookmark-one-pair
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Observe a matched Bookmark restart while Windows attachment is pending
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == 'af479100bf721a8c7101275ce02f7942bff93711' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          DEX_E2E_WITNESS_CONTROL: '1'
+          DEX_E2E_WINDOWS_LAUNCH_WITNESS: '1'
+        run: |
+          npm run test:e2e -- e2e/windows-witness-control.spec.js --output=test-results-window-witness-control --workers=1 --reporter=list,github
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output '[bookmark-restart-witness] calibration failed; no comparison launched'
+            exit $LASTEXITCODE
+          }
+          node scripts/run-startup-repeat.cjs --bookmark-restart-witness
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare one matched Search restart pair on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '5f8b2dc4680e253d3894783c9029a7c71976e8a3' }}
         continue-on-error: true
@@ -388,6 +403,7 @@ jobs:
             code/build/test-results-reader-restart-pair/**/reader-restart-pair.json
             code/build/test-results-search-restart-pair/**/search-restart-pair.json
             code/build/test-results-window-witness-control/calibration.json
+            code/build/test-results-bookmark-restart-witness/startup-phases.json
             code/build/test-results-short-rail/**
             code/build/test-results-short-starred-grid/**
             code/build/test-results-rail-125/**
