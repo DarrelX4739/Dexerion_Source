@@ -157,10 +157,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 :root[data-window-overlay] #toolbar-controls #omni-wrap { min-width:70px; }
 :root[data-window-overlay] #toolbar-controls :focus-visible { outline-offset:-2px; }
 :root[data-window-overlay] #menu-btn { -webkit-app-region:no-drag; }
-/* An existing full-window surface and toolbar popovers retain safe access
-   to the native caption. Find/status stay over chrome, not over a tab view. */
-#ais { margin-top:var(--window-caption-height); }
-
 /* ---------- tab strip ---------- */
 #tabstrip {
   display:flex; align-items:flex-end; gap:6px;
@@ -1575,18 +1571,23 @@ body.html-fs #store-banner,
 body.html-fs #inspector { display:none !important; }
 
 /* ============================================================================
-   Search With Dexerion AI — fullscreen search surface
+   Search With Dexerion AI — browser content surface
    ----------------------------------------------------------------------------
-   A deliberate deep surface in both themes (the search mode owns the whole
-   window). One signal accent: the mark, focus ring, citations and the active
+   A deliberate deep surface in both themes (search owns the page area). One signal accent: the mark, focus ring, citations and the active
    mode pill. The blooms behind the content drift on background-position only
    (no geometry animation) and freeze under prefers-reduced-motion.
    ========================================================================= */
 #ais {
-  position:fixed; inset:0; z-index:250;
+  position:fixed; inset:var(--window-caption-height) 0 0; z-index:250;
   display:flex; flex-direction:column; overflow:hidden;
   color:#f2efe9; background:#0b0a09;
   font-family:var(--font);
+}
+/* Match the content edge measured by the shell, including the expanded
+   rail and narrow address row. Keep the native title controls unobstructed. */
+body.vertical #ais {
+  top:max(var(--window-caption-height),var(--chrome-h,52px));
+  left:var(--rail-w,48px);
 }
 #ais[hidden] { display:none; }
 .ais-aura {
@@ -1607,12 +1608,12 @@ body.html-fs #inspector { display:none !important; }
 
 .ais-top { position:relative; z-index:2; flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; }
 .ais-brand { display:flex; align-items:center; gap:9px; min-width:0; }
-.ais-brand b { font-size:12.5px; font-weight:600; letter-spacing:.01em; white-space:nowrap; }
+.ais-brand b { min-width:0; overflow:hidden; text-overflow:ellipsis; font-size:12.5px; font-weight:600; letter-spacing:.01em; white-space:nowrap; }
 .ais-mark {
   width:26px; height:26px; flex:none; display:inline-flex; align-items:center; justify-content:center;
 }
 .ais-mark.sm { width:24px; height:24px; }
-.ais-top-actions { display:flex; align-items:center; gap:8px; }
+.ais-top-actions { display:flex; flex:none; align-items:center; gap:8px; }
 .ais-modes { display:flex; gap:2px; padding:3px; border:1px solid rgba(255,255,255,.10); border-radius:10px; background:rgba(255,255,255,.03); }
 .ais-mode {
   border:1px solid transparent; background:none; color:#8f8a80; border-radius:7px;
@@ -1635,7 +1636,7 @@ body.html-fs #inspector { display:none !important; }
 
 .ais-body { position:relative; z-index:1; flex:1; min-height:0; display:flex; flex-direction:column; }
 .ais-scroll { flex:1; min-height:0; overflow-y:auto; padding:0 24px; scrollbar-width:thin; }
-#ais.hero .ais-body { justify-content:center; }
+#ais.hero .ais-body { justify-content:safe center; overflow-y:auto; padding-block:12px; }
 #ais.hero .ais-scroll { flex:0 0 auto; overflow:visible; }
 .ais-hero { max-width:760px; margin:0 auto; padding:0 0 26px; text-align:center; }
 #ais:not(.hero) .ais-hero { display:none; }
@@ -1679,7 +1680,7 @@ body.html-fs #inspector { display:none !important; }
 .ais-send svg { width:15px; height:15px; }
 .ais-send:hover { background:color-mix(in srgb,var(--accent) 26%, transparent); }
 .ais-send:disabled { opacity:.4; cursor:default; }
-.ais-under { display:flex; align-items:center; gap:10px; padding:7px 2px 0 2px; min-width:0; }
+.ais-under { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:7px 2px 0 2px; min-width:0; }
 .ais-difficulty { display:flex; gap:2px; }
 .ais-diff {
   border:0; background:none; cursor:pointer;
@@ -1839,8 +1840,7 @@ body.html-fs #inspector { display:none !important; }
 .ais-to-report:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .ais-to-report:disabled { opacity:.6; cursor:default; }
 
-/* While the surface is open the shell chrome is covered: no selection/scroll
-   bleed from the page underneath. */
+/* Keep the browser shell fixed while the search content scrolls independently. */
 body.ais-open { overflow:hidden; }
 
 /* Search provenance inside the AI sidebar history (Search With Dexerion AI runs

@@ -199,12 +199,12 @@ jobs:
       # Scoped to the preceding Alpha snapshot: observe one comparable
       # restart on the same runner without touching the required repeat.
       - name: Check one Bookmark Library restart without debugger on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && (github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' || github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && (github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' || github.event.before == '84314e2c07b027989f314411691033f9adc00184' || github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5') }}
         continue-on-error: true
         timeout-minutes: 4
         env:
           DEX_E2E_BOOKMARK_NATIVE_ONE: '1'
-          DEX_E2E_BOOKMARK_NATIVE_MATCHED: ${{ (github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5') && '1' || '0' }}
+          DEX_E2E_BOOKMARK_NATIVE_MATCHED: ${{ (github.event.before == '84314e2c07b027989f314411691033f9adc00184' || github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5') && '1' || '0' }}
           DEX_E2E_BOOKMARK_NATIVE_ASSISTED: ${{ github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5' && '1' || '0' }}
         run: |
           npm run test:e2e -- e2e/bookmark-bar.spec.js --grep 'one-window native witness' --output=test-results-native-bookmark-one --workers=1 --reporter=list,github

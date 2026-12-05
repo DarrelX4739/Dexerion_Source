@@ -8,6 +8,7 @@
 //   - the difficulty choice persists per account.
 
 const { test, expect } = require('@playwright/test');
+const http = require('node:http');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
 
@@ -110,5 +111,101 @@ test('search reads result pages, cites them, and shows difficulty only', async (
   } finally {
     await app.close().catch(() => {});
     await mock.close();
+  }
+});
+
+test('AI Search stays beside the full tab rail and below the address bar', async ({}, info) => {
+  const fixture=http.createServer((req,res)=>{
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+    res.end('<!doctype html><title>Local Search layout fixture</title>'+
+      '<input id="draft"><button id="marker">Verify page</button><output id="receipt"></output>'+
+      '<script>marker.addEventListener("keydown",e=>{if(e.isTrusted&&e.key==="Enter")receipt.textContent="trusted";});</script>');
+  });
+  await new Promise((resolve,reject)=>{
+    fixture.once('error',reject);
+    fixture.listen(0,'127.0.0.1',resolve);
+  });
+  const url='http://127.0.0.1:'+fixture.address().port+'/search-layout';
+  let run;
+  try {
+    run=await launchDexerion({attempts:1});
+    const { app, win }=run;
+    const rpc=(name,...args)=>win.evaluate(([key,params])=>window.dexerion.invoke(key,...params),[name,args]);
+    const rail=win.locator('#tabstrip'), panel=win.locator('#ais'), input=panel.locator('#ais-input');
+    const readGeometry=()=>win.evaluate(()=>{
+      const box=selector=>document.querySelector(selector).getBoundingClientRect().toJSON();
+      const side=box('#tabstrip'), toolbar=box('#toolbar'), pane=box('#ais');
+      const hitsRail=Boolean(document.elementFromPoint(side.x+side.width/2,
+        Math.min(side.bottom-4,toolbar.bottom+48))?.closest('#tabstrip'));
+      return {side,toolbar,pane,hitsRail,width:innerWidth,height:innerHeight};
+    });
+    const readPage=(script,sendEnter=false)=>app.evaluate(({BrowserWindow},[url,js,enter])=>{
+      const view=BrowserWindow.getAllWindows().flatMap(w=>w.contentView.children).find(v=>
+        v.getVisible() && v.webContents && !v.webContents.isDestroyed() && v.webContents.getURL()===url);
+      if(!view) return null;
+      const wc=view.webContents;
+      const focused=wc.isFocused();
+      if(enter && focused) {
+        wc.sendInputEvent({type:'keyDown',keyCode:'Enter'});
+        wc.sendInputEvent({type:'keyUp',keyCode:'Enter'});
+      }
+      return wc.executeJavaScript(js).then(value=>({id:wc.id,focused,value}));
+    },[url,script,sendEnter]);
+    const native=await app.browserWindow(win);
+    await expect.poll(async()=>Boolean((await rpc('dex:get-state'))?.active)).toBe(true);
+    await rpc('dex:new-tab',url,false);
+    await expect.poll(async()=>(await readPage('document.readyState'))?.value).toBe('complete');
+    for(const layout of [
+      {theme:'dark',mode:'compact',size:[1280,760]},
+      {theme:'light',mode:'expanded',size:[680,440]},
+    ]) {
+      await native.evaluate((w,size)=>w.setSize(...size),layout.size);
+      await rpc('dex:settings-save',{theme:layout.theme});
+      await expect(win.locator(':root')).toHaveAttribute('data-theme',layout.theme);
+      const expanded=layout.mode==='expanded';
+      expect(await win.evaluate(mode=>window.DexSidebarRailSettings.apply({railMode:mode,railWidth:240,
+        railAnimate:false}),layout.mode)).toBe(true);
+      await expect(rail).toHaveClass(expanded?/rail-open/:/rail-collapsed/);
+      const original=await readPage(`document.querySelector('#draft').value='keep this draft';
+        document.querySelector('#receipt').textContent='';
+        document.querySelector('#marker').focus(); true`);
+      expect(original?.value).toBe(true);
+      await rpc('dex:aisearch-open');
+      await expect(input).toBeFocused();
+      const geometry=await readGeometry();
+      await info.attach('ai-search-geometry-'+layout.mode,{body:JSON.stringify(geometry),contentType:'application/json'});
+      // Capture the exact shell and panel together, even if the old bug crops the rail.
+      await win.screenshot({path:info.outputPath('appearance-ai-search-'+layout.theme+'-'+layout.mode+'.png'),
+        animations:'disabled'});
+      expect(Math.abs(geometry.pane.left-geometry.side.right)).toBeLessThanOrEqual(1);
+      expect(geometry.pane.top).toBeGreaterThanOrEqual(geometry.toolbar.bottom-1);
+      expect(geometry.hitsRail).toBe(true);
+      expect(Math.abs(geometry.pane.right-geometry.width)).toBeLessThanOrEqual(1);
+      for (const mode of ['Chat','Search']) {
+        const tab=panel.getByRole('tab',{name:mode,exact:true});
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-selected','true');
+        await expect(input).toBeFocused();
+        for(const selector of ['.ais-top-actions','#ais-send','#ais-input']) {
+          const within=await panel.locator(selector).evaluate(el=>{
+            const child=el.getBoundingClientRect(), host=el.closest('#ais').getBoundingClientRect();
+            return child.width>0 && child.height>0 && child.left>=host.left && child.right<=host.right &&
+              child.top>=host.top && child.bottom<=host.bottom;
+          });
+          expect(within,selector).toBe(true);
+        }
+      }
+      await input.press('Escape');
+      await expect(panel).toBeHidden();
+      await expect(rail).toHaveClass(expanded?/rail-open/:/rail-collapsed/);
+      await expect.poll(()=>readPage(`document.querySelector('#draft').value`))
+        .toEqual({id:original.id,focused:true,value:'keep this draft'});
+      await readPage('true',true);
+      await expect.poll(async()=>(await readPage(`document.querySelector('#receipt').textContent`))?.value)
+        .toBe('trusted');
+    }
+  } finally {
+    if (run) await run.app.close().catch(()=>{});
+    await new Promise(resolve=>fixture.close(resolve));
   }
 });
