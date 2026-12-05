@@ -88,3 +88,20 @@ test('explicit observer deadline kills only its synthetic child and discards a l
   assert.equal(killed,1);
   assert.deepEqual(result,[{outcome:'deadline',durationMs:6500}]);
 });
+
+test('calibration timings accept only ordered known phase markers across pipe chunks',()=>{
+  const {phaseRecorder}=require('../e2e/windows-launch-witness.cjs');
+  let ms=21;
+  const rows=phaseRecorder(()=>ms);
+  rows.consume('private message\r\ndex-witness-phase:lookup-end\r\ndex-witness-');
+  rows.consume('phase:script-begin\r\n');
+  ms=45;
+  rows.consume('dex-witness-phase:lookup-begin\ndex-witness-phase:lookup-begin\n');
+  ms=3100;
+  rows.consume('dex-witness-phase:lookup-end\r\nunapproved line\n');
+  assert.deepEqual(rows.receipt(),[
+    {phase:'script-begin',elapsedMs:21},
+    {phase:'lookup-begin',elapsedMs:45},
+    {phase:'lookup-end',elapsedMs:3100},
+  ]);
+});

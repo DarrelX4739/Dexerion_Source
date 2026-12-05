@@ -14,6 +14,8 @@ if (process.env.DEX_E2E_WITNESS_CONTROL === '1') {
     fs.rmSync(output,{force:true});
     let run;
     const proof = { playwrightShells:0,own:null,excluded:null,validated:false };
+    const timing = process.env.DEX_E2E_WITNESS_PHASES === '1';
+    if (timing) proof.phases = { owned:[], excluded:[] };
     const started = Date.now();
     try {
       run = await launchDexerion({ attempts:1 });
@@ -27,13 +29,14 @@ if (process.env.DEX_E2E_WITNESS_CONTROL === '1') {
         return states.some(s=>s?.winId===secondId && s.active) &&
           states.some(s=>s?.account?.id==='default' && s.active) && pages.length===2;
       }).toBe(true);
-      const sample = profile=>new Promise(write=>sampleWindowsLaunch({
+      const sample = (profile, arm)=>new Promise(write=>sampleWindowsLaunch({
         executable:require('electron'),profile,started,write,
+        ...(timing ? {writePhases:rows=>{ proof.phases[arm]=rows; }} : {}),
       }));
       // Keep the two verified real windows alive during both samples. A
       // different profile switch must not match these or any other window.
-      proof.own = await sample(run.profile);
-      proof.excluded = await sample(run.profile+'-never-launched');
+      proof.own = await sample(run.profile,'owned');
+      proof.excluded = await sample(run.profile+'-never-launched','excluded');
       expect(proof.own).toMatchObject({outcome:'sampled',roots:2,visible:2,minimized:0,nonempty:2,displayCandidates:2});
       expect(proof.excluded).toMatchObject({outcome:'child-not-observed'});
       expect(proof.own.durationMs).toBeGreaterThanOrEqual(0);

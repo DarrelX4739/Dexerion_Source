@@ -1,5 +1,9 @@
 # Passive diagnostic for an Electron process launched by this test worker.
 $ErrorActionPreference = 'Stop'
+function Mark-WitnessPhase([string]$name) {
+  if ($env:DEX_WITNESS_PHASES -eq '1') { [Console]::Error.WriteLine('dex-witness-phase:' + $name) }
+}
+Mark-WitnessPhase 'script-begin'
 try {
   $stage = 'lookup'
   $parent = [int]$env:DEX_WITNESS_PARENT
@@ -25,7 +29,9 @@ try {
       }
     }
   }
+  Mark-WitnessPhase 'lookup-begin'
   $items = @(Find-ScopedElectron $parent $true)
+  Mark-WitnessPhase 'lookup-end'
   if ($items.Count -ne 1) {
     @{ outcome = $(if ($items.Count -eq 0) { 'child-not-observed' } else { 'child-ambiguous' }) } | ConvertTo-Json -Compress
     return
@@ -40,6 +46,7 @@ try {
       return
     }
     $stage = 'interop'
+    Mark-WitnessPhase 'interop-begin'
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -76,9 +83,11 @@ public static class DexLaunchWitness {
   }
 }
 '@
+    Mark-WitnessPhase 'interop-end'
     if ($owned.HasExited) { '{"outcome":"child-changed"}'; return }
     $stage = 'enumeration'
     $counts = [DexLaunchWitness]::Count([uint32]$owned.Id)
+    Mark-WitnessPhase 'enumeration-end'
     $sampled = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $started
     if ($owned.HasExited) { '{"outcome":"child-changed"}'; return }
     if ($null -eq $counts) { '{"outcome":"enum-unavailable"}'; return }

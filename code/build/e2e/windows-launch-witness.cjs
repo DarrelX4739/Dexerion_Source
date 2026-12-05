@@ -54,7 +54,23 @@ function calibrationPassed(buildDir) {
   } catch { return false; }
 }
 
-function sampleWindowsLaunch({ executable, profile, started, write }) {
+const calibrationPhases = ['script-begin','lookup-begin','lookup-end','interop-begin','interop-end','enumeration-end'];
+function phaseRecorder(now) {
+  const rows = [];
+  let tail = '';
+  function consume(chunk) {
+    const lines = (tail + String(chunk)).split(/\r?\n/);
+    tail = lines.pop();
+    if (tail.length > 64) tail = '';
+    for (const line of lines) {
+      const phase = calibrationPhases[rows.length];
+      if (phase && line === 'dex-witness-phase:' + phase) rows.push({ phase, elapsedMs:now() });
+    }
+  }
+  return { consume, receipt:()=>rows.slice() };
+}
+
+function sampleWindowsLaunch({ executable, profile, started, write, writePhases }) {
   const cmd = process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows','System32','cmd.exe');
   const ps = path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   const shellEnv = {};
@@ -62,12 +78,14 @@ function sampleWindowsLaunch({ executable, profile, started, write }) {
     if (process.env[key] !== undefined) shellEnv[key] = process.env[key];
   }
   const invoked = performance.now();
+  const phases = writePhases ? phaseRecorder(()=>Math.round(performance.now()-invoked)) : null;
   let published = false, timer;
   function finish(proof) {
     if (published) return;
     published=true;
     clearTimeout(timer);
     const durationMs = Math.round(performance.now()-invoked);
+    if (phases) writePhases(phases.receipt());
     write(sanitizeWindowSample({...proof,durationMs}) || {outcome:'exit-unknown'});
   }
   let command;
@@ -77,8 +95,10 @@ function sampleWindowsLaunch({ executable, profile, started, write }) {
     const child = execFile(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',command],{
       windowsHide:true, maxBuffer:8192,
       env:{ ...shellEnv, DEX_WITNESS_PARENT:String(process.pid), DEX_WITNESS_START:String(started),
-        DEX_WITNESS_EXE:executable, DEX_WITNESS_PROFILE:profile, DEX_WITNESS_CMD:cmd },
+        DEX_WITNESS_EXE:executable, DEX_WITNESS_PROFILE:profile, DEX_WITNESS_CMD:cmd,
+        DEX_WITNESS_PHASES:phases?'1':'0' },
     }, (error, stdout)=>finish(classifyProbe({error,stdout})));
+    if (phases) child.stderr.on('data',phases.consume);
     timer=setTimeout(()=>{
       // Mark the explicit budget before terminating; a signal alone cannot
       // prove expiration. A late callback must not replace the outcome.
@@ -118,4 +138,4 @@ function observeWindowsLaunch({ executable, profile, write }) {
   };
 }
 
-module.exports = { observeWindowsLaunch, sanitizeWindowSample, classifyProbe, sampleWindowsLaunch, calibrationPassed, controlDir, controlFile };
+module.exports = { observeWindowsLaunch, sanitizeWindowSample, classifyProbe, sampleWindowsLaunch, phaseRecorder, calibrationPassed, controlDir, controlFile };

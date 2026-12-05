@@ -196,6 +196,16 @@ jobs:
           }
           node scripts/run-startup-repeat.cjs --bookmark-restart-witness
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Time only Windows window observer calibration on Alpha
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '75a2042dfcaac153c7a515b6907b8bf9c24473a8' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          DEX_E2E_WITNESS_CONTROL: '1'
+          DEX_E2E_WITNESS_PHASES: '1'
+        run: |
+          npm run test:e2e -- e2e/windows-witness-control.spec.js --output=test-results-window-witness-control --workers=1 --reporter=list,github
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare one matched Search restart pair on Windows Alpha
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && github.ref == 'refs/heads/alpha' && github.event.before == '5f8b2dc4680e253d3894783c9029a7c71976e8a3' }}
         continue-on-error: true
