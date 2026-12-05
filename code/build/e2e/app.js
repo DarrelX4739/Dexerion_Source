@@ -19,15 +19,15 @@ function startupScope(label) {
   const full = process.env.DEX_E2E_STARTUP_FULL === '1';
   if (!full && !startupLabels.has(label)) return null;
   let worker = 0;
-  if (full) {
+  if (full || process.env.DEX_E2E_BOOKMARK_LIFECYCLE === '1') {
     try {
       const meta = test.info();
       worker = meta.workerIndex;
-      if (!startupLabels.has(label)) {
+      if (full && !startupLabels.has(label)) {
         const base = path.basename(meta.file);
         label = /^[a-z0-9][a-z0-9-]{0,66}\.spec\.js$/.test(base) ? 'suite:' + base.slice(0, -8) : 'suite:unknown';
       }
-    } catch { label = 'suite:unknown'; }
+    } catch { if (full) label = 'suite:unknown'; }
   }
   return { label, worker, launch: ++startupLaunchOrdinal };
 }
