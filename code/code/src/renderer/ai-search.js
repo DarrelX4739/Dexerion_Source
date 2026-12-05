@@ -697,20 +697,10 @@
   }
 
   function onKeydown(event) {
-    if (!state.open) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      if (el.suggest && !el.suggest.hidden) { closeSuggest(); return; }
-      close();
-      return;
-    }
-    if (!el.suggest || el.suggest.hidden) return;
-    if (event.key === 'ArrowDown') { event.preventDefault(); moveSuggest(1); return; }
-    if (event.key === 'ArrowUp') { event.preventDefault(); moveSuggest(-1); return; }
-    if (event.key === 'Enter' && state.suggestIndex >= 0) {
-      event.preventDefault();
-      pickSuggest(state.suggestIndex);
-    }
+    if (!state.open || event.key !== 'Escape') return;
+    event.preventDefault();
+    if (el.suggest && !el.suggest.hidden) { closeSuggest(); return; }
+    close();
   }
 
   function init() {
@@ -735,9 +725,16 @@
     el.form.addEventListener('submit', (event) => { event.preventDefault(); submit(); });
     el.input.addEventListener('input', () => { autosize(); scheduleSuggest(); });
     el.input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (!state.open || event.defaultPrevented || event.isComposing) return;
+      // Only the composer owns its suggestions. The tab rail and omnibox
+      // remain active while Search is open and handle their own keys.
+      const hasSuggestions = el.suggest && !el.suggest.hidden;
+      if (hasSuggestions && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault();
-        if (el.suggest && !el.suggest.hidden && state.suggestIndex >= 0) pickSuggest(state.suggestIndex);
+        moveSuggest(event.key === 'ArrowDown' ? 1 : -1);
+      } else if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        if (hasSuggestions && state.suggestIndex >= 0) pickSuggest(state.suggestIndex);
         else submit();
       }
       // Escape is handled once by the document listener (closing the surface
