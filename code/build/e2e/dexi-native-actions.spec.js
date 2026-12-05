@@ -564,9 +564,12 @@ test('single Task approval identifies the repeated hour in light and dark at nar
   const {startAiMock}=require('./ai-mock');
   const due='2027-04-04', time='02:30', firstEpoch=Date.parse('2027-04-03T15:30:00Z');
   const titleByTheme={light:'pack spare reeds',dark:'pack concert reeds'};
+  const focusText='Tell me the Focus Timer status without changing anything';
   const textOf=title=>'Could you make me a task called '+title+' due '+due+' at 2:30am?';
   const mock=await startAiMock({replyFor:body=>{
     const text=body.messages?.findLast(m=>m.role==='user')?.content;
+    if (text===focusText && body.tools?.some(t=>t.function?.name==='control_pomodoro'))
+      return {toolCalls:[{name:'control_pomodoro',args:{action:'status'}}]};
     const title=Object.values(titleByTheme).find(t=>text===textOf(t));
     if (!title || !body.tools?.some(t=>t.function?.name==='manage_tasks')) return 'No Tasks function selected.';
     return {toolCalls:[{name:'manage_tasks',args:{action:'add',title,date:due,time}}]};
@@ -593,6 +596,9 @@ test('single Task approval identifies the repeated hour in light and dark at nar
       await expect(card).toContainText('Add task: '+title+'?');
       const detail=card.locator('#ai-ask-desc');
       await expect(detail).toContainText('first occurrence of 02:30 (UTC+11:00)');
+      await expect(card).toHaveAccessibleDescription(/first occurrence of 02:30 \(UTC\+11:00\)/);
+      await expect(card.locator('#ai-ask-text')).toBeHidden();
+      await expect(card.getByRole('textbox')).toHaveCount(0);
       await expect.poll(()=>detail.evaluate(p=>p.clientWidth>0&&p.scrollWidth<=p.clientWidth)).toBe(true);
       await expect(yes).toBeFocused();
       await expect(win.locator('#ai-ask-always')).toBeHidden();
@@ -601,6 +607,9 @@ test('single Task approval identifies the repeated hour in light and dark at nar
       if (theme==='light') {
         await yes.press('Shift+Tab');
         await expect(no).toBeFocused();
+        await no.press('Shift+Tab');
+        await expect(card.locator('#ai-ask-text')).not.toBeFocused();
+        await no.focus();
         await no.press('Enter');
         await expect(thread).toContainText('No task was changed or shared.');
         expect(await rpc('dex:tasks-list')).toEqual([]);
@@ -613,8 +622,24 @@ test('single Task approval identifies the repeated hour in light and dark at nar
       }
       await expect(card).toBeHidden();
     }
-    const conversation=mock.requests.filter(({body})=>body.messages?.some(m=>m.role==='user'&&Object.values(titleByTheme).some(t=>m.content===textOf(t))));
-    expect(conversation).toHaveLength(2);
+    const tasks=await rpc('dex:tasks-list'), timer=await rpc('dex:pomo-state');
+    await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+    await input.fill(focusText);
+    await input.press('Enter');
+    await expect(card).toBeVisible();
+    await expect(card).toHaveAccessibleDescription(/No timer data is sent/);
+    await expect(card).not.toHaveAccessibleDescription(/02:30|UTC\+11:00|reeds/);
+    await expect(card.locator('#ai-ask-text')).toBeHidden();
+    await expect(yes).toBeFocused();
+    await yes.press('Shift+Tab');
+    await expect(no).toBeFocused();
+    await no.press('Enter');
+    await expect(card).toBeHidden();
+    expect(await rpc('dex:pomo-state')).toEqual(timer);
+    expect(await rpc('dex:tasks-list')).toEqual(tasks);
+    const conversation=mock.requests.filter(({body})=>[...Object.values(titleByTheme).map(textOf),focusText]
+      .includes(body.messages?.findLast(m=>m.role==='user')?.content));
+    expect(conversation).toHaveLength(3);
     expect(conversation.every(({body})=>!body.messages.some(m=>m.role==='tool'||String(m.content).includes('first occurrence')))).toBe(true);
   } finally {
     try { if(fixture) await fixture.app.close(); } finally {

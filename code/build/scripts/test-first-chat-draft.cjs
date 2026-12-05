@@ -55,6 +55,8 @@ async function setup(t, clock, {getState = () => ({account:{id:'fixture'}})} = {
     if (key === 'dex:ai-site-get') return control.siteGet?.() ?? {host:'',off:false};
     if (key === 'dex:ai-site-set') return control.siteSet?.(args) ?? null;
     if (key === 'dex:ai-recipe-list') return [];
+    if (key === 'dex:ai-agent-get') return control.agentPrefs?.() ?? null;
+    if (key === 'dex:ai-agent-run') return control.agentRun?.(args);
     if (key === 'dex:ai-send') return control.send ? control.send(args) : { ok: true, text: 'Fixture reply.' };
     return null;
   } };
@@ -1331,4 +1333,72 @@ test('without a key or with an empty loaded catalogue setup still offers a recov
   assert.equal(h.el('ai-setup').hidden,false);
   assert.equal(h.el('ai-model-wrap').hidden,true);
   assert.equal(h.el('ai-effort-wrap').hidden,true);
+});
+
+test('approval details replace prior copy and yes/no hides only the unused textbox', async t=>{
+  const h=await setup(t), outcomes=[defer(),defer()], agentOutcome=defer();
+  h.events.get('dex:ai-open')();
+  await tick();
+  const card=h.el('ai-ask'), field=h.el('ai-ask-text'), input=h.el('ai-input');
+  const doc=card.ownerDocument, w=doc.defaultView;
+  // Read the actual rules for this field; JSDOM does not load linked CSS.
+  const css=fs.readFileSync(path.join(dir,'shell.css'),'utf8');
+  const style=doc.createElement('style');
+  style.textContent=[...css.matchAll(/^\.ai-ask-text[^{}]*\{[^{}]*\}/gm)].map(m=>m[0]).join('\n');
+  assert.ok(style.textContent);
+  doc.head.append(style);
+  h.control.send=async args=>{
+    const i=h.forKey('dex:ai-send').length-1;
+    h.events.get('dex:ai-skill')({type:'skill-ask',reqId:args.reqId,id:'fixture-'+i,tier:2,
+      skill:i?'control_pomodoro':'manage_tasks',what:i?'Reset the Focus Timer?':'Add task: pack reeds?',
+      desc:i?'This affects the shared Focus Timer.':'Due 2027-04-04 at 02:30, first occurrence (UTC+11:00).'});
+    await outcomes[i].wait;
+    return {ok:true,text:'Fixture reply.'};
+  };
+  const send=text=>{input.value=text;h.enter();};
+  const description=()=>card.getAttribute('aria-describedby')?.split(/\s+/).map(id=>h.el(id)?.textContent).join(' ') || '';
+  const yes=h.el('ai-ask-yes'), no=h.el('ai-ask-no');
+  send('Add this fixture task');
+  await until(()=>!card.hidden);
+  assert.equal(doc.activeElement,yes);
+  assert.equal(w.getComputedStyle(field).display,'none');
+  assert.match(description(),/first occurrence \(UTC\+11:00\)/);
+  no.click();
+  assert.equal(card.hasAttribute('aria-describedby'),false);
+  outcomes[0].resolve();
+  await until(()=>h.el('ai-send').getAttribute('aria-label')==='Send');
+  send('Reset this fixture timer');
+  await until(()=>!card.hidden);
+  assert.equal(w.getComputedStyle(field).display,'none');
+  assert.match(description(),/shared Focus Timer/);
+  assert.doesNotMatch(description(),/due|02:30|UTC|reeds/i);
+  no.click();
+  outcomes[1].resolve();
+  await until(()=>h.el('ai-send').getAttribute('aria-label')==='Send');
+
+  // Exercise the shipped Agent question renderer with inert IPC events.
+  h.control.agentPrefs=()=>({agent:true});
+  h.control.agentRun=async()=>{
+    const event=h.events.get('dex:agent-event');
+    event({type:'start',runId:'fixture-run'});
+    event({type:'ask',input:true,runId:'fixture-run',askId:'fixture-question',what:'What is the fixture answer?',why:'Fixture question.'});
+    await agentOutcome.wait;
+    return {ok:true,text:'Fixture agent reply.'};
+  };
+  h.events.get('dex:ai-open')();
+  await tick();
+  send('Ask the fictional question');
+  await until(()=>!card.hidden && !field.hidden);
+  assert.equal(w.getComputedStyle(field).display,'block');
+  assert.equal(doc.activeElement,field);
+  assert.equal(field.getAttribute('aria-label'),'What is the fixture answer?');
+  assert.equal(h.el('ai-ask-desc').textContent,'');
+  assert.match(description(),/Fixture question/);
+  assert.doesNotMatch(description(),/Focus Timer|reeds|UTC/);
+  field.value='synthetic answer';
+  field.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  assert.deepEqual(h.forKey('dex:ai-agent-answer').at(-1).args,
+    {runId:'fixture-run',askId:'fixture-question',ok:true,text:'synthetic answer'});
+  agentOutcome.resolve();
+  await until(()=>card.hidden && !card.hasAttribute('aria-describedby'));
 });

@@ -1734,7 +1734,21 @@
   }
   function closeAsk() {
     const box = document.getElementById('ai-ask');
-    if (box) box.hidden = true;
+    if (box) {
+      box.hidden = true;
+      box.removeAttribute('aria-describedby');
+    }
+  }
+  function setAskDescription(box, why, detail = '') {
+    const ids = [];
+    for (const [id, text] of [['ai-ask-why', why], ['ai-ask-desc', detail]]) {
+      const node = document.getElementById(id);
+      if (!node) continue;
+      node.textContent = text || '';
+      if (node.textContent.trim()) ids.push(id);
+    }
+    if (ids.length) box.setAttribute('aria-describedby', ids.join(' '));
+    else box.removeAttribute('aria-describedby');
   }
   function setAskButtons(yesText, noText) {
     const yes = document.getElementById('ai-ask-yes');
@@ -1749,13 +1763,10 @@
     const box = document.getElementById('ai-ask');
     if (!box) { uiAsk = null; return; }
     const whatEl = document.getElementById('ai-ask-what');
-    const whyEl = document.getElementById('ai-ask-why');
     if (whatEl) whatEl.textContent = what;
-    if (whyEl) whyEl.textContent = why;
+    setAskDescription(box, why);
     const always = document.getElementById('ai-ask-always');
     if (always) always.hidden = true;
-    const desc = document.getElementById('ai-ask-desc');
-    if (desc) desc.textContent = '';
     const field = document.getElementById('ai-ask-text');
     if (field) { field.hidden = true; field.value = ''; }
     setAskButtons('OK', 'Cancel');
@@ -1865,11 +1876,11 @@
           field.setAttribute('aria-label', ev.what || 'Your answer');
         }
         setAskButtons(ev.input ? 'Send' : 'Allow once', ev.input ? 'Skip' : 'No');
-        document.getElementById('ai-ask-why').textContent = ev.input
+        setAskDescription(box, ev.input
           ? (ev.why ? ev.why + ' The task is paused until you answer.' : 'The task is paused until you answer.')
           : (ev.why
             ? 'This ' + ev.why + '. Dexerion AI always asks before anything like this.'
-            : 'Dexerion AI always asks before anything consequential.');
+            : 'Dexerion AI always asks before anything consequential.'));
         box.hidden = false;
         if (ev.input && field) field.focus();
         else if (yes) yes.focus();
@@ -3999,10 +4010,8 @@ function sanitizeInput(text) {
       if (box) {
         document.getElementById('ai-ask-what').textContent = payload.what
           || ('Turn on ' + (payload.label || CAP_LABELS[payload.capability] || 'this capability') + '?');
-        document.getElementById('ai-ask-why').textContent = payload.why
-          || 'Dexerion AI asked to use this. It stays on until you turn it off.';
-        const desc = document.getElementById('ai-ask-desc');
-        if (desc) desc.textContent = '';
+        setAskDescription(box, payload.why
+          || 'Dexerion AI asked to use this. It stays on until you turn it off.');
         const field = document.getElementById('ai-ask-text');
         if (field) field.hidden = true;
         const always = document.getElementById('ai-ask-always');
@@ -4029,9 +4038,8 @@ function sanitizeInput(text) {
       if (box) {
         document.getElementById('ai-ask-what').textContent = payload.what || ('Run \u201c' + (payload.label || payload.skill) + '\u201d?');
         const query = payload.args && payload.args.query ? ' ("' + payload.args.query + '")' : '';
-        document.getElementById('ai-ask-why').textContent = skillAsk.tabRead ? (payload.why || '') : (payload.why ? payload.why + query + ' ' : '') + 'Dexerion AI asks before skills like this.';
-        const desc = document.getElementById('ai-ask-desc');
-        if (desc) desc.textContent = payload.desc ? payload.desc : '';
+        const why = skillAsk.tabRead ? (payload.why || '') : (payload.why ? payload.why + query + ' ' : '') + 'Dexerion AI asks before skills like this.';
+        setAskDescription(box, why, payload.desc);
         const field = document.getElementById('ai-ask-text');
         if (field) field.hidden = true;
         const always = document.getElementById('ai-ask-always');
