@@ -532,3 +532,7 @@
 - [x] Dexi | Alpha required checks 7/7; optional observer unavailable (both positive and negative controls timed out); Beta Search same-profile attach failure independently classified.
 - [ ] Wrok | One bounded optional readiness-versus-sampling diagnostic with verified owned and exclusion controls. Preserve existing browser gates and report measurement availability separately from browser restoration.
 - [ ] Dexi | Requalify exact handoff; installed live-provider and production-signed upgrade remain separate gates.
+
+### Dec 5 evening AEDT — Dexi next
+- [x] Wrok | Add opt-in Windows calibration stage timings with unchanged budgets and ownership checks on Beta `361c5be6f20b868fa18835dcba8df2fce3f6d367`.
+- [ ] Dexi | Mirror exact Beta from `75a2042dfcaac153c7a515b6907b8bf9c24473a8`; verify required jobs and the distinct calibration-only receipt (owned and exclusion arms). Report any missing stages or invalid calibration; do not repeat to obtain a green.
