@@ -32,6 +32,7 @@
     suggestItems: [],
     suggestIndex: -1,
     suggestTimer: null,
+    suggestRevision: 0,
     hasKey: false,
   };
 
@@ -125,6 +126,9 @@
 
   // ---------- suggestions ----------------------------------------------------
   function closeSuggest() {
+    clearTimeout(state.suggestTimer);
+    state.suggestTimer = null;
+    state.suggestRevision++;
     state.suggestItems = [];
     state.suggestIndex = -1;
     if (el.suggest) { el.suggest.hidden = true; el.suggest.replaceChildren(); }
@@ -174,14 +178,18 @@
   }
 
   function scheduleSuggest() {
-    if (state.mode !== 'search' || !state.config.suggestions) { closeSuggest(); return; }
-    clearTimeout(state.suggestTimer);
+    // Editing immediately retires suggestions for the previous draft.
+    // Dismissal also invalidates an in-flight lookup, even for identical text.
+    closeSuggest();
+    if (!state.open || state.mode !== 'search' || !state.config.suggestions) return;
     const query = el.input.value.trim();
-    if (!query) { closeSuggest(); return; }
+    if (!query) return;
+    const revision = state.suggestRevision;
     state.suggestTimer = setTimeout(async () => {
+      state.suggestTimer = null;
       let items = [];
       try { items = await window.dexerion.invoke('dex:aisearch-suggest', query); } catch {}
-      if (!state.open || state.mode !== 'search' || !state.config.suggestions) return;
+      if (state.suggestRevision !== revision || !state.open || state.mode !== 'search' || !state.config.suggestions) return;
       if (el.input.value.trim() !== query) return;
       renderSuggest(items);
     }, 160);
@@ -697,20 +705,10 @@
   }
 
   function onKeydown(event) {
-    if (!state.open) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      if (el.suggest && !el.suggest.hidden) { closeSuggest(); return; }
-      close();
-      return;
-    }
-    if (!el.suggest || el.suggest.hidden) return;
-    if (event.key === 'ArrowDown') { event.preventDefault(); moveSuggest(1); return; }
-    if (event.key === 'ArrowUp') { event.preventDefault(); moveSuggest(-1); return; }
-    if (event.key === 'Enter' && state.suggestIndex >= 0) {
-      event.preventDefault();
-      pickSuggest(state.suggestIndex);
-    }
+    if (!state.open || event.key !== 'Escape') return;
+    event.preventDefault();
+    if (el.suggest && !el.suggest.hidden) { closeSuggest(); return; }
+    close();
   }
 
   function init() {
@@ -735,9 +733,16 @@
     el.form.addEventListener('submit', (event) => { event.preventDefault(); submit(); });
     el.input.addEventListener('input', () => { autosize(); scheduleSuggest(); });
     el.input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (!state.open || event.defaultPrevented || event.isComposing) return;
+      // Only the composer owns its suggestions. The tab rail and omnibox
+      // remain active while Search is open and handle their own keys.
+      const hasSuggestions = el.suggest && !el.suggest.hidden;
+      if (hasSuggestions && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault();
-        if (el.suggest && !el.suggest.hidden && state.suggestIndex >= 0) pickSuggest(state.suggestIndex);
+        moveSuggest(event.key === 'ArrowDown' ? 1 : -1);
+      } else if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        if (hasSuggestions && state.suggestIndex >= 0) pickSuggest(state.suggestIndex);
         else submit();
       }
       // Escape is handled once by the document listener (closing the surface

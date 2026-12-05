@@ -216,3 +216,90 @@ test('AI Search stays beside the full tab rail and below the address bar', async
     await new Promise(resolve=>fixture.close(resolve));
   }
 });
+
+test('visible tab and address controls act on the expected page while AI Search is open', async ({}, info) => {
+  const paths = ['/original', '/rail-destination', '/typed-destination'];
+  const hits = new Map();
+  const fixture = http.createServer((req, res) => {
+    if (!paths.includes(req.url)) { res.writeHead(404); res.end(); return; }
+    hits.set(req.url, (hits.get(req.url) || 0) + 1);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end('<!doctype html><title>Search navigation fixture</title><input id="page-draft">');
+  });
+  await new Promise((resolve, reject) => {
+    fixture.once('error', reject);
+    fixture.listen(0, '127.0.0.1', resolve);
+  });
+  const urls = paths.map(path => 'http://127.0.0.1:' + fixture.address().port + path);
+  const [original, railDestination, typedDestination] = urls;
+  let run, mock;
+  try {
+    mock = await startAiMock({});
+    run = await launchDexerion({ attempts: 1, aiBase: mock.url });
+    const { app, win } = run;
+    const rpc = (name, ...args) => win.evaluate(([key, params]) => window.dexerion.invoke(key, ...params), [name, args]);
+    const active = async () => (await rpc('dex:get-state')).active;
+    const printPage = (url, edit = null) => app.evaluate(async ({ BrowserWindow }, [address, value]) => {
+      for (const view of BrowserWindow.getAllWindows().flatMap(w => w.contentView.children)) {
+        const wc = view.webContents;
+        if (!wc || wc.isDestroyed() || wc.getURL() !== address || !view.getVisible()) continue;
+        const bounds = view.getBounds();
+        if (!bounds.width || !bounds.height) continue;
+        const draft = await wc.executeJavaScript(value === null ? 'document.querySelector("#page-draft")?.value ?? null'
+          : 'document.querySelector("#page-draft").value=' + JSON.stringify(value));
+        return { id: wc.id, draft };
+      }
+      return null;
+    }, [url, edit]);
+    await rpc('dex:ai-key-set', 'nvapi-e2e-search-controls-fixture');
+    await expect.poll(async () => Boolean((await rpc('dex:ai-status'))?.hasKey)).toBe(true);
+    const target = await rpc('dex:new-tab', railDestination, false);
+    await expect.poll(async () => (await printPage(railDestination))?.draft).toBe('');
+    const start = await rpc('dex:new-tab', original, false);
+    await expect.poll(async () => (await printPage(original))?.draft).toBe('');
+    const source = await printPage(original, 'keep this page draft');
+    const panel = win.locator('#ais'), composer = panel.locator('#ais-input');
+    const tabButton = id => win.locator('.tab[data-tab-id="' + id + '"] .tab-select');
+    const openSearch = async () => {
+      await rpc('dex:aisearch-open');
+      await expect(composer).toBeVisible();
+      await expect(composer).toBeFocused();
+    };
+    const returnToPage = async (operation, url) => {
+      const searchStillOpen = await panel.isVisible();
+      const destinationVisible = Boolean(await printPage(url));
+      const receipt = { operation, searchStillOpen, destinationVisible };
+      await info.attach('search-control-' + operation, {body:JSON.stringify(receipt), contentType:'application/json'});
+      console.log('[search-control] ' + JSON.stringify(receipt));
+      if (searchStillOpen) await win.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      await expect.poll(async () => (await printPage(url))?.draft).toBe('');
+    };
+    await openSearch();
+    await composer.fill('keep this Search draft');
+    await tabButton(target).click();
+    await expect.poll(active).toBe(target);
+    await returnToPage('rail', railDestination);
+    await openSearch();
+    await expect(composer).toHaveValue('keep this Search draft');
+    const address = win.locator('#omnibox');
+    await address.click();
+    await address.fill(typedDestination);
+    await address.press('Enter');
+    await expect.poll(async () => (await rpc('dex:get-state')).tabs.find(tab => tab.id === target)?.url)
+      .toBe(typedDestination);
+    await returnToPage('address', typedDestination);
+    expect(hits.get('/typed-destination')).toBe(1);
+    await tabButton(start).click();
+    await expect.poll(active).toBe(start);
+    await expect.poll(() => printPage(original)).toEqual(source);
+    await openSearch();
+    await expect(composer).toHaveValue('keep this Search draft');
+    await composer.press('Escape');
+    await expect(panel).toBeHidden();
+  } finally {
+    if (run) await run.app.close().catch(() => {});
+    if (mock) await mock.close();
+    await new Promise(resolve => fixture.close(resolve));
+  }
+});

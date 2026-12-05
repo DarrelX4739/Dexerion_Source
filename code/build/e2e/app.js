@@ -12,7 +12,7 @@ const { _electron: electron, test } = require('@playwright/test');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const { performance } = require('node:perf_hooks');
-const startupLabels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart', 'bookmark-one:fresh', 'bookmark-one:restart']);
+const startupLabels = new Set(['bookmark:fresh', 'bookmark:restart', 'search:fresh', 'search:restart', 'bookmark-one:fresh', 'bookmark-one:restart', 'popup:fresh', 'popup:restart']);
 let startupLaunchOrdinal = 0;
 function startupScope(label) {
   if (process.env.DEX_E2E_STARTUP_DETAIL !== '1') return null;
