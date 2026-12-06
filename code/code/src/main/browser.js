@@ -288,10 +288,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try { profile.saveSoon(); } catch {}
   }
   for (const download of S.downloads) {
+    if (download.pendingPublication) {
+      download.path = '';
+      delete download.pendingPublication;
+    }
     if (download.active || download.state === 'progressing' || download.state === 'paused') {
       download.active = false;
       download.state = 'interrupted';
       download.bytesPerSecond = 0;
+      download.canResume = false;
     }
   }
   const windows = new Map(); // winId -> { win, tabs: Map, order: [], active }
@@ -576,6 +581,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   const downloadItems = new Map();
   const pendingDownloadDeletes = new Set();
   const downloadRemovals = new Set();
+  const stagedDownloads = new Set();
+  app.once('quit', () => {
+    for (const stage of stagedDownloads) downloadRouting.discardStagedPdf(stage);
+  });
+  function cleanDownloadStage(stage, attempts = 20) {
+    if (downloadRouting.discardStagedPdf(stage) || attempts === 0) {
+      stagedDownloads.delete(stage);
+      return;
+    }
+    // The native done event can precede Chromium releasing the working file.
+    setTimeout(() => cleanDownloadStage(stage, attempts - 1), 100).unref();
+  }
 
   const ses = sessionModule.session.defaultSession;
 
@@ -3736,11 +3753,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const routed = downloadRouting.routedDirectory(downloadRuleFor(accountId), name);
       // Old terminal records retain ownership of their recorded path too.
       const reserved = S.downloads.map(d => d?.path).filter(downloadPathKey);
-      const savePath = (routed && downloadRouting.uniqueSavePath(routed, name, reserved))
+      const routedPath = routed && downloadRouting.uniqueSavePath(routed, name, reserved);
+      const savePath = routedPath
         || downloadRouting.uniqueSavePath(resolveDownloadDir(), name, reserved);
       if (!savePath) { e.preventDefault(); return; }
       const fileName = path.basename(savePath);
-      item.setSavePath(savePath);
+      const stage = routedPath && downloadRouting.stageRoutedPdf(routedPath);
+      if (stage) stagedDownloads.add(stage);
+      item.setSavePath(stage ? stage.file : savePath);
       const rec = {
         id: 'd' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
         fileName,
@@ -3755,10 +3775,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         active: true,
         error: '',
         at: Date.now(),
+        ...(stage ? { pendingPublication: true } : {}),
       };
       S.downloads.unshift(rec);
       downloadItems.set(rec.id, item);
-      showDownloads(initiatingWebContents);
       item.on('updated', (ev, state) => {
         if (rec.state === 'cancelled' || downloadItems.get(rec.id) !== item) return;
         rec.received = item.getReceivedBytes();
@@ -3779,6 +3799,24 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         downloadItems.delete(rec.id);
         rec.received = item.getReceivedBytes();
         rec.total = item.getTotalBytes();
+        if (stage) {
+          try {
+            if (rec.state === 'cancelled') state = 'cancelled';
+            if (state === 'completed') {
+              const reserved = S.downloads.filter(d => d !== rec).map(d => d?.path).filter(downloadPathKey);
+              rec.path = downloadRouting.publishStagedPdf(stage, savePath, name, reserved, rec.received);
+              rec.fileName = path.basename(rec.path);
+            }
+          } catch {
+            state = 'interrupted';
+            rec.error = 'Could not save the downloaded PDF to the chosen folder. Check the folder and retry.';
+          } finally {
+            if (state !== 'completed') rec.path = '';
+            delete rec.pendingPublication;
+            if (state === 'completed') cleanDownloadStage(stage);
+            else setTimeout(() => cleanDownloadStage(stage), 250).unref();
+          }
+        }
         rec.percent = state === 'completed' ? 1 : rec.percent;
         rec.bytesPerSecond = 0;
         rec.canResume = false;
@@ -3796,6 +3834,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         profile.saveSoon();
         notifyDownloads();
       });
+      showDownloads(initiatingWebContents);
       profile.saveSoon();
       notifyDownloads();
     });
@@ -6807,7 +6846,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:download-open', (e, id) => {
     needChrome(e);
     const d = S.downloads.find(x => x.id === id);
-    if (d) shell.openPath(d.path);
+    if (d?.state === 'completed') shell.openPath(d.path);
   });
   ipcMain.handle('dex:download-folder', (e) => { needChrome(e); shell.openPath(S.settings.downloadDir); });
   ipcMain.handle('dex:download-cancel', (e, id) => {

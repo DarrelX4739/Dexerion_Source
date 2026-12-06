@@ -61,7 +61,7 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
       return;
     }
     const filename = req.url === '/notes' ? 'notes.txt' : 'submitted.PDF';
-    const disposition = req.url === '/long-ascii'
+    const disposition = req.url === '/long-ascii' || req.url === '/held-long-ascii'
       ? `attachment; filename="${longAscii}"`
       : req.url === '/long-ascii-short-stem'
         ? `attachment; filename="${'b'.repeat(shortStemUnits)}.PDF"`
@@ -155,6 +155,7 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
   }
   async function checkLongDownloads(win) {
     await run.app.evaluate(({ session }, [base, cases, boundedEvidence]) => {
+      const nodePath = process.getBuiltinModule('node:path');
       const labels = new Map(cases.map(([relative, label]) => [base + relative, label]));
       const events = Object.create(null);
       globalThis.routingFixtureEvents = events;
@@ -170,6 +171,9 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
           totalBytes: item.getTotalBytes(),
           savePathUnits: item.getSavePath()?.length || null,
           canResume: item.canResume(),
+          ...(process.platform === 'win32' ? {
+            staged: /^\.dex-[^\\/]+$/i.test(nodePath.basename(nodePath.dirname(item.getSavePath()))),
+          } : {}),
         });
         function record(kind, row) {
           if (entry.ordered && entry.ordered.length<16) entry.ordered.push({kind,...row});
@@ -271,6 +275,12 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
         expect.soft(served?.bodyBytes, label + ' finished server body bytes').toBe(expected.length);
         expect.soft(withinApprovedFolder, label + ' approved folder').toBe(true);
         expect.soft(fileResult, label + ' on-disk bytes').toBe('exact');
+        if (process.platform === 'win32' && withinApprovedFolder && row.path.length >= 260) {
+          expect.soft(native?.done?.staged, label + ' uses a short native working path').toBe(true);
+          expect.soft(native?.done?.savePathUnits, label + ' native path fits the legacy Windows limit').toBeLessThan(260);
+          await expect.soft.poll(() => fs.readdirSync(approved).filter(entry => entry.startsWith('.dex-')),
+            { message: label + ' completed staging is cleaned up' }).toEqual([]);
+        }
         expect.soft(name ? Buffer.byteLength(name) : Infinity, label + ' basename byte limit').toBeLessThanOrEqual(255);
         if (label === 'ascii') expect.soft(/^a{100,}\.PDF$/i.test(name ?? ''), label + ' stem and extension').toBe(true);
         if (label === 'ascii-short-stem') {
@@ -360,6 +370,20 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
     expect(fs.readFileSync(pending[1].path, 'utf8')).toBe(heldStart+heldEnd);
 
     await checkLongDownloads(win);
+    if (destination === 'win-288') {
+      await download(win, '/held-long-ascii');
+      const [pending] = await records(win, ['/held-long-ascii'], 'progressing');
+      expect(pending.pendingPublication).toBe(true);
+      expect(path.dirname(pending.path)).toBe(approved);
+      expect(pending.path.length).toBe(292); // the completed ASCII fixture reserves the unnumbered name
+      fs.writeFileSync(pending.path, 'file created by the user', { flag: 'wx' });
+      expect(await invoke(win, 'dex:download-delete', pending.id)).toBe(true);
+      await expect.poll(async () =>
+        (await invoke(win, 'dex:downloads')).some(row => row.id === pending.id)
+      ).toBe(false);
+      expect(fs.readFileSync(pending.path, 'utf8')).toBe('file created by the user');
+      await expect.poll(() => fs.readdirSync(approved).filter(name => name.startsWith('.dex-'))).toEqual([]);
+    }
     if (destination !== 'baseline') return;
 
     await download(win, '/notes');
