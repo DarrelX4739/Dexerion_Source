@@ -16,6 +16,22 @@ const {clarifiedClock,inferredClock} = require('./dexi-clock-input');
 const {explicitArtifact} = require('./dexi-route-intents');
 const {localClock} = require('./local-clock');
 const {dueMsFromParts} = require('./tasks');
+const directFocus = require('./dexi-focus-session');
+
+const bookmarkLibraryRequest=/^(?:please\s+)?(?:open|show(?: me)?|bring up|go to|take me to)\s+(?:(?:my|the)\s+)?bookmarks? library(?: in (?:this browser|dexerion))?[.!?]?$/i;
+
+function localFallback(text, calls) {
+  if (bookmarkLibraryRequest.test(text.trim()) && (calls.length===0 || calls.length===1 &&
+      !calls[0].parseError && calls[0].name==='open_browser_library' &&
+      calls[0].input?.section==='bookmarks' && Object.keys(calls[0].input).length===1))
+    return [{name:'manage_bookmarks',input:{action:'show_library'}}];
+  if (calls.length) return calls;
+  const focus=directFocus.parse(text,{conversational:true});
+  if (!focus || focus.error) return calls;
+  const {workMin,breakMin,sound,blocklist}=focus;
+  return [{name:'control_pomodoro',input:{action:'start',workMin,breakMin,
+    ...(sound ? {sound} : {}),...(blocklist ? {sites:blocklist.join(',')} : {})}}];
+}
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
 const unsafeText=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
@@ -100,7 +116,9 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         (prior.inferredClock ? ' The inferred local due time was already verified; provide the missing date without changing the time.' : '') : '') : '',
     localTool:async reply=>{
       const initial=first;first=false;
-      const calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
+      let calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
+      if (initial && !prior && reply && !reply.artifact && stillFresh() && !unsafeText.test(message.text))
+        calls=localFallback(message.text,calls);
       const local=calls.filter(c=>native.isNativeTool(skillOf(c?.name)?.id));
       if (!local.length) return null;
       if (!initial || !stillFresh() || local.length!==calls.length || local.some(c=>c.parseError)) return {text:denied};
@@ -168,10 +186,15 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
             const {inferredMeridiem,...args}=input;
             const eligible=input.action==='add' && !prior && !draft && !rel;
             const grounded=eligible && inferredClock(outsideTitle,inferredMeridiem);
+            const explicit=rel?.time || clock;
+            const explicitPeriod=explicit && (Number(explicit.slice(0,2))<12 ? 'am' : 'pm');
+            // Some providers label a supplied clock as inferred even when
+            // they return the same time. Strip that redundant marker.
+            const redundant=eligible && explicit && args.time===explicit && inferredMeridiem===explicitPeriod;
             if (grounded && grounded===args.time) {
               inference=inferredMeridiem;
               clock=grounded;
-            } else if (!eligible || !(inferredClock(outsideTitle,'am') || inferredClock(outsideTitle,'pm'))) {
+            } else if (!redundant && (!eligible || !(inferredClock(outsideTitle,'am') || inferredClock(outsideTitle,'pm')))) {
               return timeMismatch;
             }
             // If only the proposal was wrong, the normal bound time

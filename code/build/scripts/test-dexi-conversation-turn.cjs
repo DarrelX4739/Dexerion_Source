@@ -422,6 +422,50 @@ test('an inference is not accepted over conflicting clocks, invented fields, or 
   assert.deepEqual([f.cards.length,f.tasks.length],[0,0]);
 });
 
+test('redundant provider meridiem markers do not reject a matching explicit clock',async()=>{
+  for (const [when,date] of [['tomorrow at 7 am','2032-05-02'],['Sunday 2 May 2032 at 07:00 local time','2032-05-02']]) {
+    const f=fixture(),title='Order the QA keyboard';
+    const u=f.user('Add a high-priority task named '+title+' due '+when+'.');
+    const result=await f.make(u).localTool(response('manage_tasks',
+      {action:'add',title,date,time:'07:00',priority:'high',inferredMeridiem:'am'}));
+    assert.match(result.text,/Added/);
+    assert.equal(f.cards.length,1);
+    assert.match(f.cards[0].detail,/2032-05-02 at 07:00, high priority/);
+    assert.doesNotMatch(f.cards[0].detail,/Assuming/);
+    assert.equal(f.tasks.length,1);
+  }
+});
+
+test('a complete Focus Timer request can offer one local fallback when the provider replies in prose',async t=>{
+  const f=fixture();
+  t.after(()=>f.timer.reset());
+  const text='Start a 40-minute Focus Timer work session with a 10-minute break. Block YouTube and Facebook during focus.';
+  const run=()=>f.make(f.user(text)).localTool({text:'I cannot start a timer.',toolCalls:[]});
+  f.allow(false);
+  assert.equal((await run()).text,'Timer unchanged.');
+  assert.equal(f.timer.state().phase,'idle');
+  assert.match(f.cards[0].detail,/40 min work, 10 min break.*youtube\.com, facebook\.com/);
+  f.allow(true);
+  assert.match((await run()).text,/work phase is running/);
+  assert.deepEqual(f.timer.state().blocklist,['youtube.com','facebook.com']);
+  assert.equal(f.timer.state().workMin,40);
+  assert.equal(f.timer.state().breakMin,10);
+  assert.equal(await f.make(f.user('How do I '+text)).localTool({text:'Instructions'}),null);
+});
+
+test('an explicit Bookmark Library request recovers from the wrong library schema before consent',async()=>{
+  const f=fixture();
+  let opened=0;
+  const run=reply=>f.make(f.user('Open the Bookmarks Library in this browser.'),
+    {browser:{bookmarks:{library:()=>++opened}}}).localTool(reply);
+  f.allow(false);
+  assert.match((await run(response('open_browser_library',{section:'bookmarks'}))).text,/No browser action/);
+  assert.equal(opened,0);
+  f.allow(true);
+  assert.match((await run({text:'I can help with bookmarks.'})).text,/Opened your Bookmarks library/);
+  assert.equal(opened,1);
+});
+
 test('a date answer preserves a verified context-inferred time, never an altered clock',async()=>{
   for(const [reply,time,marker,approve,cards] of [
     ['Tomorrow','23:15','pm',true,1],

@@ -93,7 +93,6 @@ h1 { font-family: var(--font-display); font-size: 24px; letter-spacing: -.01em; 
   const mode = q.get('mode') || '';
   const policy = q.get('policy') === 'block' ? 'block' : 'allow';
   const tone = q.get('tone') || '';
-  const until = Number(q.get('until')) || 0;
   const allow = (q.get('allow') || '').split(',').map(s => s.trim()).filter(Boolean);
 
   $('#host').textContent = host || url || 'Blocked site';
@@ -135,41 +134,39 @@ h1 { font-family: var(--font-display); font-size: 24px; letter-spacing: -.01em; 
   $('#schedule').onclick = () => navigate('dexerion://settings');
   $('#open-site').onclick = () => navigate(url);
 
-  // If the block no longer applies (no work phase running, or this host is
-  // unblocked now), return to the site automatically.
-  async function maybeRestore() {
-    if (!url) return;
-    try {
-      const s = await window.dexerion.invoke('dex:pomo-state');
-      const working = Boolean(s && s.phase === 'work');
-      if (!working) { navigate(url); return; }
-      const host = new URL(url).hostname.toLowerCase();
-      if (!(s.blocklist || []).some(d => host === d || host.endsWith('.' + d))) navigate(url);
-    } catch {}
-  }
-  window.dexerion.on('dex:pomodoro', maybeRestore);
-  setTimeout(maybeRestore, 400);
-
-  function tick() {
-    const left = until - Date.now();
-    if (!until) { $('#count').hidden = true; return; }
-    if (left <= 0) {
-      $('#count-tx').textContent = 'Session ended';
-      const b = $('#open-site'); b.hidden = false; b.classList.add('primary');
-      $('#back').hidden = true;
-      return false;
-    }
-    const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
+  let timer, interval;
+  function drawTimer() {
+    const left = timer.running ? timer.endsAt - Date.now() : timer.remainMs;
+    const seconds = Math.max(0, Math.ceil(left / 1000));
+    const m = Math.floor(seconds / 60), s = seconds % 60;
     const tx = m > 99 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + ':' + String(s).padStart(2, '0');
-    $('#count-tx').textContent = (tone === 'work' ? 'Back in ' : 'Focus ends in ') + tx;
-    return true;
+    $('#count-tx').textContent = (timer.running ? 'Back in ' : 'Paused at ') + tx;
   }
-  tick();
-  // Clear the countdown once it expires: the old code kept a 1Hz interval
-  // alive for the page lifetime even after the session had ended.
-  if (until) {
-    const iv = setInterval(() => { if (tick() === false) clearInterval(iv); }, 1000);
+  function updateTimer(state) {
+    if (!state || tone !== 'work') return;
+    timer = state;
+    clearInterval(interval);
+    let isBlocked = false;
+    try {
+      const hostname = new URL(url).hostname.toLowerCase();
+      isBlocked = state.phase === 'work' && state.blocklist.some(d => hostname === d || hostname.endsWith('.' + d));
+    } catch {}
+    if (!isBlocked) {
+      $('#count').hidden = true;
+      if (url) {
+        $('#open-site').hidden = false;
+        navigate(url);
+      }
+      return;
+    }
+    $('#count').hidden = false;
+    $('#open-site').hidden = true;
+    drawTimer();
+    if (state.running) interval = setInterval(drawTimer, 250);
   }
+  $('#count').hidden = true;
+  window.dexerion.on('dex:pomodoro', updateTimer);
+  window.dexerion.invoke('dex:pomo-state').then(state => { if (!timer) updateTimer(state); }).catch(() => {});
 })();
 </script>
 </body></html>
