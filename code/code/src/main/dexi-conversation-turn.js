@@ -22,11 +22,14 @@ const bookmarkLibraryRequest=/^(?:please\s+)?(?:open|show(?: me)?|bring up|go to
 
 function localFallback(text, calls) {
   if (bookmarkLibraryRequest.test(text.trim()) && (calls.length===0 || calls.length===1 &&
-      !calls[0].parseError && calls[0].name==='open_browser_library' &&
+      !calls[0]?.parseError && calls[0]?.name==='open_browser_library' &&
       calls[0].input?.section==='bookmarks' && Object.keys(calls[0].input).length===1))
     return [{name:'manage_bookmarks',input:{action:'show_library'}}];
-  if (calls.length) return calls;
-  const focus=directFocus.parse(text,{conversational:true});
+  if (calls.length && (calls.length!==1 || calls[0]?.parseError ||
+      skillOf(calls[0]?.name)?.id!=='control_pomodoro')) return calls;
+  // A complete, directly stated session can recover from a mismatched
+  // timer proposal. The normal grounding and approval checks still run.
+  const focus=directFocus.parse(text,{conversational:true,explicitSessionOnly:calls.length>0});
   if (!focus || focus.error) return calls;
   const {workMin,breakMin,sound,blocklist}=focus;
   return [{name:'control_pomodoro',input:{action:'start',workMin,breakMin,

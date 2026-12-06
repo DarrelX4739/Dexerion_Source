@@ -8923,6 +8923,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           lines.push(versionRules);
         }
         lines.push('Keep the requested scope, length and item count. If the brief limits the report to the prompt, use only that prompt as source material. Omit unsupported counts, metrics and evidence blocks, even when a template suggests them. For source-free or fictional briefs, omit references and numbered citation markers. Use the requested checklist or summary without adding sections to fill a template.');
+        lines.push('If the brief asks for checks to perform, use unchecked checklist items. Do not imply anything was tested, passed, verified, or guaranteed without evidence of that result. When no observations were supplied, omit the results column and completion claims.');
         return { ok: true, result: lines.join('\n'), summary: 'Armed the report request' + (preset ? ' (' + preset.name + ')' : '') };
       }
       case 'make_site': {

@@ -21,11 +21,12 @@ const trailing = new RegExp('^'+start+pair+' '+name+'(?:$|(?=[ ,]))');
 const conversationStart = new RegExp('^'+start+unit+' (?:of )?'+name+
   '(?: work session)? (?:with|and) (?:a )?'+unit+' (?:of )?break(?:$|(?=[ ,.;]))');
 const help = error => ({error});
-function parse(text, { conversational = false } = {}) {
+function parse(text, { conversational = false, explicitSessionOnly = false } = {}) {
   if (typeof text !== 'string' || text.length > 500 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text)) return null;
   let t = text.trim().toLowerCase().replace(/^(?:(?:ok(?:ay)?,?|hey dexi,?|dexi,?|(?:can|could|would) you|please|help me)\s+){1,5}/,'')
     .replace(/(?:,?\s+please)?[.!?]?$/,'').trim();
-  const match = leading.exec(t) || trailing.exec(t) || (conversational && conversationStart.exec(t));
+  const explicit = conversational && conversationStart.exec(t);
+  const match = explicit || (!explicitSessionOnly && (leading.exec(t) || trailing.exec(t)));
   if (!match) return null;
   const workMin = Number(match[1]), breakMin = Number(match[2]);
   if (!workMin || workMin > 180 || !breakMin || breakMin > 60)

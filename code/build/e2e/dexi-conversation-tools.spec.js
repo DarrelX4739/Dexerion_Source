@@ -23,6 +23,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     resetStopwatch:'Can you put the stopwatch back to zero?',
     initial:'create  a new task scheduled 30 minute before 630 called get ready to go high priority',
     follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break? Keep me off YouTube and Isntagram while I work, and play Drizzlo.',
+    explicitFocus:'Start a 40-minute Focus Timer work session with a 10-minute break. Block YouTube and Facebook during focus.',
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
     next:'Thanks, what can you help with now?',
@@ -44,6 +45,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       [messages.initial]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high'}],
       [messages.follow]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high',date:today,time:'18:00'}],
       [messages.focus]:['control_pomodoro',{action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'youtube.com,instagram.com'}],
+      [messages.explicitFocus]:['control_pomodoro',{action:'start',phase:'break',workMin:10,breakMin:40,sites:'youtube.com,reddit.com'}],
       [messages.list]:['manage_tasks',{action:'list'}],
       [messages.history]:['manage_browsing_history',{action:'clear_all'}],
       [messages.theme]:['manage_browser_settings',{action:'set_theme',theme:'dark'}],
@@ -201,6 +203,14 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     await expect(thread).toContainText('The work phase is running');
     expect(await rpc('dex:pomo-state')).toMatchObject({phase:'work',running:true,workMin:40,breakMin:10,sound:'drizzlo'});
     expect((await rpc('dex:pomo-state')).blocklist).toEqual(expect.arrayContaining(['youtube.com','instagram.com']));
+    await rpc('dex:pomo-reset');
+    await say(messages.explicitFocus);
+    await expect(card).toContainText('Start work: 40 min work, 10 min break');
+    await expect(card).toContainText('youtube.com, facebook.com');
+    await expect(card).not.toContainText('reddit.com');
+    await allow('Start the Focus Timer?');
+    await expect.poll(()=>rpc('dex:pomo-state')).toMatchObject({phase:'work',running:true,workMin:40,breakMin:10,
+      blocklist:expect.arrayContaining(['youtube.com','facebook.com'])});
     await say(messages.history);
     await expect(card).toContainText('Clear all browsing history?');
     await win.click('#ai-ask-no');

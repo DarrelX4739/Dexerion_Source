@@ -453,6 +453,26 @@ test('a complete Focus Timer request can offer one local fallback when the provi
   assert.equal(await f.make(f.user('How do I '+text)).localTool({text:'Instructions'}),null);
 });
 
+test('an explicit compound session keeps the typed durations and sites when the timer proposal disagrees',async t=>{
+  const f=fixture();
+  t.after(()=>f.timer.reset());
+  const text='Start a 40-minute Focus Timer work session with a 10-minute break. Block YouTube and Facebook during focus.';
+  const wrong={action:'start',phase:'break',workMin:10,breakMin:40,sites:'youtube.com,reddit.com',sound:'rain'};
+  const run=(reply,request=text)=>f.make(f.user(request)).localTool(reply);
+  f.allow(false);
+  assert.equal((await run(response('control_pomodoro',wrong))).text,'Timer unchanged.');
+  assert.equal(f.timer.state().phase,'idle');
+  assert.match(f.cards.at(-1).detail,/Start work: 40 min work, 10 min break.*youtube\.com, facebook\.com/);
+  assert.doesNotMatch(f.cards.at(-1).detail,/reddit|rain/i);
+  f.allow(true);
+  assert.match((await run(response('control_pomodoro',wrong))).text,/work phase is running/);
+  assert.deepEqual(f.timer.state().blocklist,['youtube.com','facebook.com']);
+  const shown=f.cards.length;
+  await run({toolCalls:[{name:'control_pomodoro',input:wrong,parseError:true}]});
+  await run(response('control_pomodoro',wrong),'Do not '+text);
+  assert.equal(f.cards.length,shown);
+});
+
 test('an explicit Bookmark Library request recovers from the wrong library schema before consent',async()=>{
   const f=fixture();
   let opened=0;

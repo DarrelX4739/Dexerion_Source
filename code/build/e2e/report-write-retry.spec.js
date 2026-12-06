@@ -69,6 +69,10 @@ test('a missing report artifact is retried inside the same single run', async ()
     });
 
     expect(writeTurns).toBe(2);
+    const writer = mock.requests.find(({body}) => body.messages?.some(m =>
+      String(m.content || '').includes('<skill-result skill="make_report"')));
+    expect(writer.body.messages.find(m => m.role==='system').content).toContain('distinguish planned checks from observations');
+    expect(writer.body.messages.some(m => String(m.content || '').includes('omit the results column and completion claims'))).toBe(true);
     expect(saved.artifact).not.toBeNull();
     expect(saved.artifact.kind).toBe('report');
     expect(saved.artifact.title).toBe(ARTIFACT.title);
