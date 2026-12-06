@@ -139,7 +139,7 @@ test('actual chat IPC offers all native schemas alongside creation tools, with n
     require:req,skills:req('./ai-skills'),aiSkillLoop:req('./ai-skill-loop'),naturalNative:req('./dexi-natural-request'),
     saveSessionToolId:'save_workspace_session',saveReadingToolId:'save_reading_page',isTabReadShell:()=>true,chatStore:()=>({find:()=>({messages})}),
     getAccountMeta:()=>true,injectContexts:m=>m,makeChunkBatcher:()=>({flush(){},push(){}}),
-    makeDexiBrowserDeps:(_st,_account,_live,offered)=>{assert.ok(offered.includes('save_workspace_session'));return {};},consentTabs:{COMPARE:/^compare open tabs$/},siteIntent:config,reportIntent:config,
+    makeDexiBrowserDeps:(_st,_account,_live,offered)=>{assert.ok(offered.includes('save_workspace_session'));return {};},consentTabs:{COMPARE:/^compare open tabs$/},siteIntent:config,reportIntent:req('./report-intent'),
     askSkill:async(_st,entry,opts)=>{show.push({entry,opts});return {allow:permit,scope:permit?'once':'deny'};},
     tabReadDocumentEpoch:new WeakMap(),approvals:{record:row=>audit.push(row)},
     dexiTasks:(id,action)=>{assert.equal(id,'acct');assert.equal(action,'list');return records;},
