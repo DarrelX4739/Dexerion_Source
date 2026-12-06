@@ -1735,8 +1735,10 @@
   function closeAsk() {
     const box = document.getElementById('ai-ask');
     if (box) {
+      const focused = box.contains(document.activeElement);
       box.hidden = true;
       box.removeAttribute('aria-describedby');
+      if (focused && !panel.hidden && !activeSheet()) input.focus();
     }
   }
   function setAskDescription(box, why, detail = '') {
@@ -1756,6 +1758,12 @@
     if (yes) yes.textContent = yesText;
     if (no) no.textContent = noText;
   }
+  function showAsk(box, label, focusId, destructive = false) {
+    box.querySelector('.ai-ask-head span').textContent = label;
+    box.classList.toggle('is-destructive', destructive);
+    box.hidden = false;
+    document.getElementById(focusId)?.focus();
+  }
   // Local confirmations reuse the consent card: the sidebar's one allowed
   // button moment. No model call is involved.
   function askUiConfirm(what, why, run) {
@@ -1770,9 +1778,7 @@
     const field = document.getElementById('ai-ask-text');
     if (field) { field.hidden = true; field.value = ''; }
     setAskButtons('OK', 'Cancel');
-    box.hidden = false;
-    const yes = document.getElementById('ai-ask-yes');
-    if (yes) yes.focus();
+    showAsk(box, 'Confirm change', 'ai-ask-no', true);
   }
   async function answerAskStatic(ok, scope) {
     // A local confirmation (clear/delete chat) rides the same card.
@@ -1808,18 +1814,21 @@
       return;
     }
     if (!agentAsk || !agentRun || agentAsk.runId !== agentRun.id) { closeAsk(); return; }
+    const ask = agentAsk;
+    agentAsk = null;
     // A question card sends its typed text; a confirmation sends yes/no. Send
     // with an empty box is the same as skipping.
-    if (agentAsk.input) {
+    if (ask.input) {
       const field = document.getElementById('ai-ask-text');
-      const text = field ? field.value.trim() : '';
+      const text = ok && field ? field.value.trim() : '';
+      if (field) field.value = '';
       window.dexerion.invoke('dex:ai-agent-answer', {
-        runId: agentAsk.runId, askId: agentAsk.askId, ok: Boolean(text), text,
+        runId: ask.runId, askId: ask.askId, ok: Boolean(text), text,
       }).catch(() => {});
       closeAsk();
       return;
     }
-    window.dexerion.invoke('dex:ai-agent-answer', { runId: agentAsk.runId, askId: agentAsk.askId, ok }).catch(() => {});
+    window.dexerion.invoke('dex:ai-agent-answer', { runId: ask.runId, askId: ask.askId, ok }).catch(() => {});
     closeAsk();
   }
 
@@ -1866,8 +1875,6 @@
       if (box) {
         document.getElementById('ai-ask-what').textContent = ev.what || 'Confirm this action';
         // A question takes a text answer; a confirmation takes yes/no.
-        const yes = document.getElementById('ai-ask-yes');
-        const no = document.getElementById('ai-ask-no');
         const field = document.getElementById('ai-ask-text');
         if (field) {
           field.hidden = !ev.input;
@@ -1881,9 +1888,7 @@
           : (ev.why
             ? 'This ' + ev.why + '. Dexerion AI always asks before anything like this.'
             : 'Dexerion AI always asks before anything consequential.'));
-        box.hidden = false;
-        if (ev.input && field) field.focus();
-        else if (yes) yes.focus();
+        showAsk(box, ev.input ? 'Dexi has a question' : 'Review action', ev.input ? 'ai-ask-text' : 'ai-ask-yes');
       }
       messages.scrollTop = messages.scrollHeight;
     } else if (ev.type === 'end') {
@@ -4017,9 +4022,7 @@ function sanitizeInput(text) {
         const always = document.getElementById('ai-ask-always');
         if (always) always.hidden = true;
         setAskButtons('Turn on', 'No');
-        box.hidden = false;
-        const yes = document.getElementById('ai-ask-yes');
-        if (yes) yes.focus();
+        showAsk(box, 'Allow capability', 'ai-ask-yes');
       }
       hintNote('Dexerion AI asked for a capability…');
       return;
@@ -4045,8 +4048,8 @@ function sanitizeInput(text) {
         const always = document.getElementById('ai-ask-always');
         if (always) always.hidden = payload.tier !== 1;
         setAskButtons(payload.yes || 'Allow once', payload.no || 'Don\u2019t');
-        box.hidden = false;
-        document.getElementById(['clear_history','manage_browsing_history'].includes(payload.skill) ? 'ai-ask-no' : 'ai-ask-yes')?.focus();
+        const destructive = ['clear_history','manage_browsing_history'].includes(payload.skill);
+        showAsk(box, destructive ? 'Confirm deletion' : 'Review action', destructive ? 'ai-ask-no' : 'ai-ask-yes', destructive);
       }
       hintNote('Waiting for your OK\u2026');
     } else if (payload.type === 'skill-ask-expired') {
@@ -4154,11 +4157,11 @@ function sanitizeInput(text) {
   if (moreBtn && moreMenu) {
     moreBtn.addEventListener('click', () => setMoreMenu(moreMenu.hidden));
     moreBtn.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowDown' && ev.key !== 'Enter' && ev.key !== ' ') return;
+      if (!['ArrowDown','ArrowUp','Enter',' '].includes(ev.key)) return;
       ev.preventDefault();
       setMoreMenu(true);
-      const first = moreMenu.querySelector('.ai-overflow-item');
-      if (first) first.focus();
+      const items = [...moreMenu.querySelectorAll('.ai-overflow-item')];
+      items.at(ev.key === 'ArrowUp' ? -1 : 0)?.focus();
     });
     moreMenu.addEventListener('keydown', (ev) => {
       const items = Array.from(moreMenu.querySelectorAll('.ai-overflow-item'));
@@ -4166,7 +4169,17 @@ function sanitizeInput(text) {
       const i = items.indexOf(document.activeElement);
       if (ev.key === 'ArrowDown') { ev.preventDefault(); items[(i + 1) % items.length].focus(); }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
-      else if (ev.key === 'Escape') { ev.preventDefault(); setMoreMenu(false, true); }
+      else if (ev.key === 'Home' || ev.key === 'End') {
+        ev.preventDefault();
+        items.at(ev.key === 'Home' ? 0 : -1).focus();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setMoreMenu(false, true);
+      }
+    });
+    moreMenu.addEventListener('focusout', ev => {
+      if (!moreBtn.parentElement.contains(ev.relatedTarget)) setMoreMenu(false);
     });
     moreMenu.addEventListener('click', (ev) => {
       const item = ev.target && ev.target.closest ? ev.target.closest('.ai-overflow-item[data-sheet]') : null;
@@ -4226,7 +4239,7 @@ function sanitizeInput(text) {
   on('ai-ask-no', 'click', () => answerAskStatic(false));
   on('ai-ask-always', 'click', () => answerAskStatic(true, 'always'));
   on('ai-ask', 'keydown', event => {
-    if (!uiAsk || event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.isComposing || !(uiAsk || skillAsk || capAsk || agentAsk)) return;
     event.preventDefault();
     event.stopPropagation();
     void answerAskStatic(false);

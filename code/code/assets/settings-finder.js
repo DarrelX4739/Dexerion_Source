@@ -20,9 +20,16 @@
     if (nav.contains(anchor)) links.set(id, anchor);
   }
   const desktop = window.matchMedia?.('(min-width:980px)');
+  let beforeSearchOpen = null;
   if (desktop) {
     sections.open = desktop.matches;
-    desktop.addEventListener('change', e => { sections.open = e.matches; });
+    desktop.addEventListener('change', e => {
+      sections.open = e.matches;
+      if (beforeSearchOpen !== null) {
+        beforeSearchOpen = e.matches;
+        draw();
+      }
+    });
   }
   const categoryFor = fragment => {
     // S-Release used ?section=search-settings and Beta already has narrower
@@ -52,6 +59,13 @@
       else link.removeAttribute('aria-current');
     }
     const count = matching.length;
+    if (terms.length) {
+      beforeSearchOpen ??= sections.open;
+      if (!desktop?.matches && count > 1) sections.open = true;
+    } else if (beforeSearchOpen !== null) {
+      sections.open = desktop?.matches || beforeSearchOpen;
+      beforeSearchOpen = null;
+    }
     nav.hidden = count === 0;
     clearButton.hidden = !field.value;
     const summary = !terms.length ? '' : count
@@ -65,11 +79,32 @@
     if (card && target && target !== card && card.contains(target)) target.scrollIntoView({ block:'start' });
     else window.scrollTo({ top:0, behavior:'instant' });
   }
+  function focusSection(fragment, card) {
+    const heading = card?.querySelector('.dx-card-head h3');
+    if (!heading) return;
+    requestAnimationFrame(() => {
+      if (location.hash.slice(1) !== fragment) return;
+      if (desktop && !desktop.matches) sections.open = false;
+      position(fragment, card);
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll:true });
+    });
+  }
   form.addEventListener('submit', event => event.preventDefault());
   field.addEventListener('input', event => { if (!event.isComposing) draw(); });
   field.addEventListener('compositionend', () => draw());
   field.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.isComposing || !field.value) return;
+    if (event.isComposing || !field.value) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const destination = nav.querySelector('a[aria-current="page"]');
+      if (!destination) return;
+      const fragment = destination.hash.slice(1);
+      if (location.hash !== destination.hash) location.hash = destination.hash;
+      focusSection(fragment, categoryFor(fragment));
+      return;
+    }
+    if (event.key !== 'Escape') return;
     event.preventDefault();
     field.value = '';
     draw();
@@ -83,18 +118,11 @@
     if (!link || link.hidden) return;
     const fragment = link.hash.slice(1);
     const card = categoryFor(fragment);
-    const heading = card?.querySelector('.dx-card-head h3');
-    if (!heading) return;
+    if (!card) return;
     draw(card);
-    if (desktop && !desktop.matches) sections.open = false;
     // Chromium's native fragment traversal runs after click and otherwise
     // clears focus back to body. Restore only the explicitly chosen heading.
-    requestAnimationFrame(() => {
-      if (location.hash !== link.hash) return;
-      position(fragment, card);
-      heading.tabIndex = -1;
-      heading.focus({ preventScroll:true });
-    });
+    focusSection(fragment, card);
   });
   window.addEventListener('hashchange', () => {
     const card = locationCategory();

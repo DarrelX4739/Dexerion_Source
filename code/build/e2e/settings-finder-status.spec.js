@@ -20,16 +20,16 @@ for (const theme of ['dark', 'light']) {
       run = await launchDexerion({ profile, attempts:2 });
       await run.win.evaluate(url => window.dexerion.invoke('dex:new-tab', url, false), url);
       const read = source => run.app.evaluate(({ webContents }, [url, source]) =>
-        webContents.getAllWebContents().find(wc => wc.getURL() === url)?.executeJavaScript(source) ?? null, [url, source]);
+        webContents.getAllWebContents().find(wc => wc.getURL().split('#')[0] === url)?.executeJavaScript(source) ?? null, [url, source]);
       const key = keyCode => run.app.evaluate(({ webContents }, [url,keyCode]) => {
-        const wc = webContents.getAllWebContents().find(wc => wc.getURL() === url);
+        const wc = webContents.getAllWebContents().find(wc => wc.getURL().split('#')[0] === url);
         wc.sendInputEvent({ type:'keyDown', keyCode });
         wc.sendInputEvent({ type:'keyUp', keyCode });
       }, [url,keyCode]);
       const type = value => run.app.evaluate(({ webContents }, [url,value]) =>
         webContents.getAllWebContents().find(wc => wc.getURL() === url).insertText(value), [url,value]);
       const focusQuery = () => expect.poll(() => read(`[document.activeElement.id,document.hasFocus()]`)).toEqual(['settings-query', true]);
-      const status = text => expect.poll(() => readSearchStatusAX(run, url, selector)).toEqual({
+      const status = text => expect.poll(async () => readSearchStatusAX(run, await read('location.href'), selector)).toEqual({
         live:'polite', atomic:true, text,
       });
       const noResults = 'No settings match. Try a different search.';
@@ -111,6 +111,19 @@ for (const theme of ['dark', 'light']) {
         await key('Escape');
         await status('');
         await focusQuery();
+        await type('search');
+        await expect.poll(() => read(`{
+          const visible=[...document.querySelectorAll('.settings-links a:not([hidden])')];
+          document.querySelector('.settings-index details').open && visible.length > 1;
+        }`)).toBe(true);
+        await key('Enter');
+        await expect.poll(() => read(`[document.activeElement.tagName,location.hash]`)).toEqual(['H3','#search']);
+        await read(`document.getElementById('settings-query').focus()`);
+        await key('Escape');
+        await status('');
+        await focusQuery();
+        await expect.poll(() => read(`document.querySelector('.settings-index details').open`)).toBe(widthName==='wide');
+        await read(`history.replaceState(null, '', location.href.split('#')[0])`);
       }
     } finally {
       try { if (run) await run.app.close(); }

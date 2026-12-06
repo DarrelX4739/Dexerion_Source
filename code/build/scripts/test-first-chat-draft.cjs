@@ -485,7 +485,7 @@ test('New chat dismisses the prior local confirmation and its pending queue', as
   send('Pending in the original chat only');
   held.resolve();
   await waitForQueue(()=>!card.hidden);
-  assert.equal(card.ownerDocument.activeElement.id,'ai-ask-yes');
+  assert.equal(card.ownerDocument.activeElement.id,'ai-ask-no');
   h.el('ai-new').click();
   await waitForQueue(()=>h.chats.has('chat-2') && card.hidden && status.hidden && card.ownerDocument.activeElement===input);
   send('Explicit new chat fixture');
@@ -1399,6 +1399,17 @@ test('approval details replace prior copy and yes/no hides only the unused textb
   field.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
   assert.deepEqual(h.forKey('dex:ai-agent-answer').at(-1).args,
     {runId:'fixture-run',askId:'fixture-question',ok:true,text:'synthetic answer'});
+  h.events.get('dex:agent-event')({
+    type:'ask',input:true,runId:'fixture-run',askId:'fixture-skip',what:'Another fixture question?',
+  });
+  field.value='draft that should stay local';
+  no.click();
+  no.click();
+  assert.equal(h.forKey('dex:ai-agent-answer').length,2);
+  assert.deepEqual(h.forKey('dex:ai-agent-answer').at(-1).args,
+    {runId:'fixture-run',askId:'fixture-skip',ok:false,text:''});
+  assert.equal(field.value,'');
+  assert.equal(doc.activeElement,input);
   agentOutcome.resolve();
   await until(()=>card.hidden && !card.hasAttribute('aria-describedby'));
 });

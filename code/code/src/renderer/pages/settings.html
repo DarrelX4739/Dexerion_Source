@@ -111,6 +111,8 @@
 .dx-card[data-settings-inactive]{display:none!important}
 #settings-find{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
 #settings-query{min-width:min(240px,100%);max-width:100%}
+#settings-query::-webkit-search-cancel-button{display:none}
+#settings-query:focus-visible{outline:2px solid var(--pfg);outline-offset:2px;box-shadow:none}
 #settings-search-status{display:block;flex-basis:100%;color:var(--pfg-2);font-size:12px}
 /* Keep the empty live region registered without taking a flex slot. */
 #settings-search-status:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -316,9 +318,9 @@
 <div class="dx-card" id="assistant">
   <div class="dx-card-head"><h3>Dexerion Assistant</h3><p>Powered by NVIDIA NIM. Connect once with a free key, pick a model, and it remembers things across chats for this account.</p></div>
   <div class="dx-card-body">
-    <div class="dx-row"><div class="tx"><b><span class="statusdot" id="aistat-dot"></span> <span id="aistate">Checking…</span></b><small id="aisub">Get a key in ~1 minute:<br>1. Open build.nvidia.com and sign in (free).<br>2. Generate an API key starting with <code>nvapi-</code>.<br>3. Paste it on the right, then Save &amp; test.</small></div>
+    <div class="dx-row"><div class="tx"><b><span class="statusdot" id="aistat-dot"></span> <span id="aistate">Checking…</span></b><small id="aisub" hidden></small><small id="aikey-help" hidden>Generate a key at build.nvidia.com, paste it here, and select Save &amp; test.</small></div>
       <div class="ctl"><input type="password" id="aikey" aria-label="Provider API key" style="width:230px" placeholder="Paste nvapi-… key here" autocomplete="off"></div></div>
-    <div class="dx-row"><div class="tx"><b>Connection</b><small id="aikeymsg">Not connected yet</small></div>
+    <div class="dx-row"><div class="tx"><b>Connection</b><small id="aikeymsg" role="status"></small></div>
       <div class="ctl"><button class="btn ghost" id="aikeyopen">Get a free key</button><button class="btn primary" id="aisave">Save &amp; test</button><button class="btn ghost" id="aiclear">Remove key</button></div></div>
     <div class="dx-row"><div class="tx"><b>Model</b><small id="aimodelsub">Loads from NVIDIA when you connect</small></div>
       <div class="ctl"><select id="aimodel" aria-label="Model" style="min-width:300px" disabled></select><button class="btn ghost" id="aimodels">Refresh models</button><input id="aimodel-custom" type="text" aria-label="Custom model ID" placeholder="Or enter a custom model ID" style="min-width:200px;margin-left:8px" disabled></div></div>
@@ -764,12 +766,15 @@ initDownloadRule();
   }
   function fillAi(st, testOk){
     const dot=document.getElementById('aistat-dot');
-    dot.className='statusdot '+(st.hasKey?'on':'off');
-    document.getElementById('aistate').textContent=st.hasKey?('Connected ✓ '+st.keyMasked):'Not connected';
-    if(st.hasKey)document.getElementById('aisub').textContent=testOk===false
+    dot.className='statusdot '+(st.hasKey && testOk===true?'on':'off');
+    document.getElementById('aistate').textContent=!st.hasKey?'Not connected':
+      testOk===true?'Connected · '+st.keyMasked:'Key saved · '+st.keyMasked;
+    const details=document.getElementById('aisub');
+    details.hidden=!st.hasKey;
+    document.getElementById('aikey-help').hidden=st.hasKey;
+    if(st.hasKey)details.textContent=testOk===false
       ? 'Key stored, but the last test failed — check the key, then Save & test again.'
-      : 'Using NVIDIA NIM · model '+modelName(st);
-    // When not connected the static 1-2-3 steps in the markup stay put.
+      : 'Model: '+modelName(st);
     if(!aikey.dataset.touched)aikey.placeholder=st.hasKey?('Saved '+st.keyMasked):'Paste key';
     fillModels(st);
     // Base URL and custom model ID — populated from provider summary
@@ -800,13 +805,17 @@ initDownloadRule();
   document.getElementById('aisave').onclick=async()=>{
     const btn=document.getElementById('aisave');btn.disabled=true;btn.textContent='Testing…';
     const msg=document.getElementById('aikeymsg');
+    msg.textContent='Testing the provider connection…';
     try{
       const typed=aikey.value.trim();
       // Commit the endpoint first. A detached onchange can otherwise land
       // after Save & test has already loaded the catalogue and sent the test
       // probe to the previous host — the custom-provider connect failure.
       const baseInput=document.getElementById('aibaseurl');
-      if(baseInput)await window.dexerion.invoke('dex:ai-baseurl-set',baseInput.value).catch(()=>{});
+      if(baseInput && !baseInput.disabled){
+        const endpoint=await window.dexerion.invoke('dex:ai-baseurl-set',baseInput.value);
+        if(endpoint?.ok===false)throw Error(endpoint.error || 'Could not save the endpoint.');
+      }
       if(typed)await window.dexerion.invoke('dex:ai-key-set',typed);
       const cat=await window.dexerion.invoke('dex:ai-models-refresh').catch(e=>({ok:false,error:e.message}));
       const r=await window.dexerion.invoke('dex:ai-test');
@@ -823,7 +832,7 @@ initDownloadRule();
       fillAi(await window.dexerion.invoke('dex:ai-status'), true);
       toast();
     }catch(err){msg.textContent='Could not save: '+err.message;}
-    btn.disabled=false;btn.textContent='Save & test';
+    finally{btn.disabled=false;btn.textContent='Save & test';}
   };
   document.getElementById('aimodels').onclick=async()=>{
     const b=document.getElementById('aimodels');b.disabled=true;b.textContent='Loading…';
@@ -837,13 +846,16 @@ initDownloadRule();
     try{
       const st=await window.dexerion.invoke('dex:ai-key-clear');
       aikey.value='';aikey.dataset.touched='';
+      document.getElementById('aikeymsg').textContent='';
       fillAi(st);toast();
     }catch(err){await window.dexerion.invoke('dex:notice', 'Could not remove the key: '+err.message).catch(()=>{});}
   };
   document.getElementById('aimemclear').onclick=async()=>{
     if(!await window.dexerion.invoke('dex:confirm',{message:'Forget everything the assistant remembers about this account?',action:'Forget memory'}).catch(()=>false))return;
-    await window.dexerion.invoke('dex:ai-memory-clear').catch(()=>{});
-    fillMem();toast();
+    try{
+      await window.dexerion.invoke('dex:ai-memory-clear');
+      await fillMem();toast();
+    }catch(err){toast(err.message||'Could not clear memory',true);}
   };
   // The pick is verified against the live key before it sticks; an
   // unprovisioned model reverts to the previous choice with the reason shown.
@@ -861,7 +873,13 @@ initDownloadRule();
   };
   aimodel.onchange=async()=>{await applyModel(aimodel.value);};
   const aibase=document.getElementById('aibaseurl');
-  if(aibase)aibase.onchange=async()=>{await window.dexerion.invoke('dex:ai-baseurl-set',aibase.value).catch(()=>{});toast();};
+  if(aibase)aibase.onchange=async()=>{
+    try{
+      const r=await window.dexerion.invoke('dex:ai-baseurl-set',aibase.value);
+      if(r?.ok===false)throw Error(r.error || 'Could not save the endpoint.');
+      toast();
+    }catch(err){toast(err.message||'Could not save the endpoint.',true);}
+  };
   const aimodelCustom=document.getElementById('aimodel-custom');
   if(aimodelCustom)aimodelCustom.onchange=async()=>{await applyModel(aimodelCustom.value);};
   // The catalogue lives in the main process and resets on restart, so a
