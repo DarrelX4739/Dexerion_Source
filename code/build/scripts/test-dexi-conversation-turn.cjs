@@ -484,6 +484,13 @@ test('an explicit Bookmark Library request recovers from the wrong library schem
   f.allow(true);
   assert.match((await run({text:'I can help with bookmarks.'})).text,/Opened your Bookmarks library/);
   assert.equal(opened,1);
+  assert.match((await run(response('manage_bookmarks',{action:'open_saved',name:'Bookmarks Library'}))).text,/Opened your Bookmarks library/);
+  assert.equal(opened,2);
+  assert.match((await run(response('open_browser_library',{section:'downloads'}))).text,/Opened your Bookmarks library/);
+  assert.equal(opened,3);
+  const cards=f.cards.length;
+  await run({toolCalls:[{name:'manage_bookmarks',parseError:true}]});
+  assert.equal(f.cards.length,cards);
 });
 
 test('a date answer preserves a verified context-inferred time, never an altered clock',async()=>{

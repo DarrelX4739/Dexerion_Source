@@ -21,12 +21,15 @@ const directFocus = require('./dexi-focus-session');
 const bookmarkLibraryRequest=/^(?:please\s+)?(?:open|show(?: me)?|bring up|go to|take me to)\s+(?:(?:my|the)\s+)?bookmarks? library(?: in (?:this browser|dexerion))?[.!?]?$/i;
 
 function localFallback(text, calls) {
-  if (bookmarkLibraryRequest.test(text.trim()) && (calls.length===0 || calls.length===1 &&
-      !calls[0]?.parseError && calls[0]?.name==='open_browser_library' &&
-      calls[0].input?.section==='bookmarks' && Object.keys(calls[0].input).length===1))
+  const proposed = calls[0];
+  const requestedTool = skillOf(proposed?.name)?.id;
+  const oneUsableProposal = calls.length===1 && !proposed?.parseError;
+  // An explicit library request points to the built-in view, even when
+  // the provider confuses the library with an individual saved bookmark.
+  if (bookmarkLibraryRequest.test(text.trim()) && (calls.length===0 || oneUsableProposal &&
+      ['open_browser_library','manage_bookmarks'].includes(requestedTool)))
     return [{name:'manage_bookmarks',input:{action:'show_library'}}];
-  if (calls.length && (calls.length!==1 || calls[0]?.parseError ||
-      skillOf(calls[0]?.name)?.id!=='control_pomodoro')) return calls;
+  if (calls.length && (!oneUsableProposal || requestedTool!=='control_pomodoro')) return calls;
   // A complete, directly stated session can recover from a mismatched
   // timer proposal. The normal grounding and approval checks still run.
   const focus=directFocus.parse(text,{conversational:true,explicitSessionOnly:calls.length>0});
