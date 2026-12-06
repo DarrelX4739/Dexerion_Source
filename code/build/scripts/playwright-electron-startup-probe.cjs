@@ -74,6 +74,22 @@ const frameCommit = 'this._page.frameManager.frameCommittedNewDocumentNavigation
 const initialGate = 'const isInitialEmptyPage = this._isMainFrame() && (this._page.mainFrame().url() === ":" || this._page.mainFrame().url() === "");';
 const waitNav = 'promises2.push(this._firstNonInitialNavigationCommittedPromise);';
 
+// On Windows an already-created Electron shell target can be attached while
+// its first frame is still empty. A commit between the initial frame-tree
+// snapshot and listener registration is invisible to the first-navigation
+// gate. Read Chromium's current committed frame once after listeners exist.
+async function reconcileInitialShellFrame(session, shellTarget) {
+  const empty = url => url === '' || url === ':';
+  if (!shellTarget || !empty(session._page.mainFrame().url())) return false;
+  const { frameTree } = await session._client.send('Page.getFrameTree').catch(() => ({}));
+  const frame = frameTree?.frame;
+  const current = session._page.mainFrame();
+  if (!frame?.loaderId || frame.parentId || frame.id !== current._id || !empty(current.url()) ||
+      initialPageCategory(frame.url) !== 'shell') return false;
+  session._onFrameNavigated(frame, false);
+  return true;
+}
+
 function instrument(source) {
   const anchors = [...points.map(([anchor]) => anchor), initialWait, pageCreated, pageDetached, frameCommit, initialGate, waitNav];
   if (!anchors.every(anchor => source.indexOf(anchor) >= 0 && source.indexOf(anchor) === source.lastIndexOf(anchor))) return null;
@@ -94,8 +110,14 @@ function instrument(source) {
         () => __dexStartupPage(crPage,'rejected'));
       return idle;
     }));`);
-  return source + '\n' + initialPageCategory.toString() + '\n' + pageDetail.toString() +
-    '\nconst __dexStartupPageState=new WeakMap();function __dexStartupPage(...args) {pageDetail(__dexStartupPageState,...args);}\n';
+  // CRPage is associated with its original target before its asynchronous
+  // FrameSession initialization reaches the wait above.
+  source = source.replace(pageCreated, pageCreated + '__dexStartupShellTargets.set(crPage,initialPageCategory(targetInfo.url)==="shell");')
+    .replace(waitNav, `if(this._isMainFrame()&&this._crPage._browserContext._browser.options.name==="electron"){
+      void Promise.all(promises2).then(()=>reconcileInitialShellFrame(this,__dexStartupShellTargets.get(this._crPage))).catch(()=>{});
+    }` + waitNav);
+  return source + '\n' + initialPageCategory.toString() + '\n' + pageDetail.toString() + '\n' + reconcileInitialShellFrame.toString() +
+    '\nconst __dexStartupShellTargets=new WeakMap();const __dexStartupPageState=new WeakMap();function __dexStartupPage(...args) {pageDetail(__dexStartupPageState,...args);}\n';
 }
 
 function install() {
@@ -124,4 +146,4 @@ function install() {
 }
 
 if (process.env.DEX_E2E_STARTUP_DETAIL === '1') install();
-module.exports = { instrument, initialPageCategory };
+module.exports = { instrument, initialPageCategory, reconcileInitialShellFrame };

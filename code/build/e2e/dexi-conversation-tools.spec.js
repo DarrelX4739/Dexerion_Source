@@ -211,6 +211,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     await allow('Start the Focus Timer?');
     await expect.poll(()=>rpc('dex:pomo-state')).toMatchObject({phase:'work',running:true,workMin:40,breakMin:10,
       blocklist:expect.arrayContaining(['youtube.com','facebook.com'])});
+    expect(mock.requests.some(({body})=>body.messages?.at(-1)?.content===messages.explicitFocus)).toBe(false);
     await say(messages.history);
     await expect(card).toContainText('Clear all browsing history?');
     await win.click('#ai-ask-no');

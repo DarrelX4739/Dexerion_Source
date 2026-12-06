@@ -162,6 +162,16 @@ test('switching accounts while create is in flight never forwards the old draft'
 });
 
 const reportFixture = { kind: 'report', title: 'Fixture report', blocks: [{ type: 'paragraph', text: 'Fixture body.' }] };
+test('an empty provider reply saves a plain retry message instead of attempting an empty append',async t=>{
+  const h=await setup(t);
+  h.events.get('dex:ai-open')();
+  await tick();
+  h.control.send=async()=>({ok:true,text:'  '});
+  h.el('ai-input').value='Ask the fixture a question';
+  h.enter();
+  await until(()=>h.forKey('dex:ai-chat-append').length===2);
+  assert.equal(h.forKey('dex:ai-chat-append').at(-1).args.message.text,'The provider returned an empty reply. Please try again.');
+});
 async function finishToolReply(h, { name = 'make_report', outcome = true, artifact = reportFixture,
   otherRequest = false, early = false, cancelled = false } = {}) {
   let request;

@@ -2,6 +2,40 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { initialBarrierEvidence } = require('./run-startup-repeat.cjs');
+const { reconcileInitialShellFrame, instrument } = require('./playwright-electron-startup-probe.cjs');
+
+test('the locked Playwright probe reconciles only the current committed Electron shell', async () => {
+  const shell={id:'frame',url:'file:///synthetic/shell.html',loaderId:'loader'};
+  let url='', snapshot=shell, queries=0;
+  const recovered=[];
+  const shim={
+    _page:{mainFrame:()=>({_id:'frame',url:()=>url})},
+    _client:{send:async method=>{
+      assert.equal(method,'Page.getFrameTree');
+      queries++;
+      return {frameTree:{frame:snapshot}};
+    }},
+    _onFrameNavigated:(frame,initial)=>recovered.push({frame,initial}),
+  };
+  assert.equal(await reconcileInitialShellFrame(shim,false),false);
+  assert.equal(queries,0);
+  snapshot={...shell,id:'other-frame'};
+  assert.equal(await reconcileInitialShellFrame(shim,true),false);
+  snapshot={...shell,url:'about:blank'};
+  assert.equal(await reconcileInitialShellFrame(shim,true),false);
+  snapshot=shell;
+  const inFlight=reconcileInitialShellFrame(shim,true);
+  url=shell.url;
+  assert.equal(await inFlight,false);
+  url='';
+  assert.equal(await reconcileInitialShellFrame(shim,true),true);
+  assert.deepEqual(recovered,[{frame:shell,initial:false}]);
+  const fs=require('node:fs'),path=require('node:path');
+  const fromPlaywright=require('node:module').createRequire(require.resolve('playwright/package.json'));
+  const locked=path.join(path.dirname(fromPlaywright.resolve('playwright-core/package.json')),'lib','coreBundle.js');
+  const source=instrument(fs.readFileSync(locked,'utf8'));
+  assert.ok(source?.includes('reconcileInitialShellFrame(this,__dexStartupShellTargets.get(this._crPage))'));
+});
 
 const attempt = () => ({
   boundaries:[{ name:'chromium:initial-pages:begin', atMs:10 }], phases:[{ phase:'attach:failed' }],

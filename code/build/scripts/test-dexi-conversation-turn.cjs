@@ -493,6 +493,22 @@ test('an explicit Bookmark Library request recovers from the wrong library schem
   assert.equal(f.cards.length,cards);
 });
 
+test('a source-only report prefers authored items and recovers one unambiguous provider list',()=>{
+  const {sourceOnlyChecklistCount,fitSourceOnlyChecklist}=require('../../code/src/main/report-intent');
+  const brief='Create a report titled Release checklist. Include a summary and a three-item checklist. Use only the information in this prompt.';
+  assert.equal(sourceOnlyChecklistCount(brief),3);
+  assert.equal(sourceOnlyChecklistCount(brief.replace('Use only','Do not use only')),0);
+  const authored=brief.replace('checklist. Use','checklist: inspect the housing, test the keys, and check the cable. Use');
+  const report=fitSourceOnlyChecklist(null,3,authored);
+  assert.equal(report.title,'Release checklist');
+  assert.deepEqual(report.blocks[0].items,[
+    {text:'inspect the housing',done:false},{text:'test the keys',done:false},{text:'check the cable',done:false},
+  ]);
+  const list={type:'list',ordered:true,items:['Inspect the housing','Test the keys','Check the cable']};
+  assert.deepEqual(fitSourceOnlyChecklist({blocks:[list]},3,brief).blocks[0].items.map(item=>item.text),list.items);
+  assert.equal(fitSourceOnlyChecklist({blocks:[list,list]},3,brief),null);
+});
+
 test('a date answer preserves a verified context-inferred time, never an altered clock',async()=>{
   for(const [reply,time,marker,approve,cards] of [
     ['Tomorrow','23:15','pm',true,1],

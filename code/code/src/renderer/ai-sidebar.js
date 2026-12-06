@@ -3822,6 +3822,9 @@ function sanitizeInput(text) {
         if (result.metrics) modelMessage.metrics = result.metrics;
         if (result.model) modelMessage.model = result.model;
         if (result.artifact) modelMessage.artifact = result.artifact;
+        if (!String(modelMessage.text || '').trim() && !modelMessage.artifact) {
+          modelMessage.text = result.artifactError || 'The provider returned an empty reply. Please try again.';
+        }
         activeChat = await window.dexerion.invoke('dex:ai-chat-append', { id: activeChat.id, message: modelMessage });
         await loadChats(activeChat.id);
         // loadChats can't reopen while busy, so repaint explicitly: the

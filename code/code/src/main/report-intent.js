@@ -54,13 +54,30 @@ function sourceOnlyChecklistCount(text) {
   return total>=1 && total<=50 ? total : 0;
 }
 
-function fitSourceOnlyChecklist(artifact, count) {
-  const items=artifact.blocks.filter(block=>block.type==='checklist').flatMap(block=>block.items);
-  if (!artifact.summary || items.length!==count) return null;
+function suppliedChecklist(text, count) {
+  const line=/\bitem checklist[^.:\n]{0,120}:\s*([^.!?\n]+)/i.exec(text)?.[1];
+  if (!line) return null;
+  const items=line.split(/,\s*(?:and\s+)?|\s+and\s+/i).map(item=>item.trim());
+  return items.length===count && items.every(item=>item.length>=3 && item.length<=200) ? items : null;
+}
+
+function checklistTitle(text) {
+  return /\b(?:titled|called|named)\s+([^.!?\n]{1,160})(?=[.!?\n]|$)/i.exec(text)?.[1]?.trim() || '';
+}
+
+function fitSourceOnlyChecklist(artifact, count, brief) {
+  const blocks=artifact?.blocks || [];
+  const checklists=blocks.filter(block=>block.type==='checklist');
+  const lists=blocks.filter(block=>block.type==='list' && block.items.length===count);
+  const proposed=checklists.length ? checklists.flatMap(block=>block.items.map(item=>item.text)) :
+    lists.length===1 ? lists[0].items : null;
+  const items=suppliedChecklist(brief,count) || proposed;
+  if (!items || items.length!==count || !items.every(item=>typeof item==='string' && item.trim())) return null;
   return {
-    kind:'report',title:artifact.title,summary:artifact.summary,theme:artifact.theme,paper:artifact.paper,
-    pattern:artifact.pattern,font:artifact.font,
-    blocks:[{type:'checklist',items:items.map(({text})=>({text,done:false}))}],
+    kind:'report',title:checklistTitle(brief) || artifact?.title || 'Checklist',
+    summary:'Use this checklist to complete the proposed checks and record your observations.',
+    theme:artifact?.theme,paper:artifact?.paper,pattern:artifact?.pattern,font:artifact?.font,
+    blocks:[{type:'checklist',items:items.map(text=>({text,done:false}))}],
   };
 }
 

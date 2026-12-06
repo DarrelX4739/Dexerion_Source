@@ -9640,6 +9640,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try {
       // The skill loop wraps the stream: proposals become consent cards,
       // executors run, results ride back, and the final reply streams on.
+      const local=await nativeTurn.runDirect();
+      if (local) return {ok:true,reqId:id,model:'dexi-local',...local};
       const shownCreationRuns = new Set();
       const checklistCount=lastUser && !pageContext && !lastUser.context && !lastUser.images?.length &&
         !lastUser.attachments?.length && reportIntent.sourceOnlyChecklistCount(lastUser.text);
@@ -9702,15 +9704,43 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         record: (row) => approvals.record(naturalNative.isNativeTool(row.skill) ? {...row, args:''} : row),
       });
       const r = await loop.run(streamMessages, { onDelta: (delta, full) => { chunks.push(delta, full); } });
-      if (checklistCount && r?.last?.artifact?.kind==='report') {
-        const scoped=reportIntent.fitSourceOnlyChecklist(r.last.artifact,checklistCount);
-        r.last.artifact=scoped ? aiArtifacts.normalizeArtifact(scoped).artifact : null;
-        if (!r.last.artifact) {
-          r.last.artifactError='The provider did not return the requested summary and checklist. Try generating the report again.';
-          r.text=r.last.artifactError;
+      const reportApproved=r.skills?.some(outcome=>outcome.skill==='make_report' && outcome.ok);
+      if (checklistCount && !r.cancelled && !reportApproved && r.last?.artifact) {
+        r.last.artifact=null;
+        r.text='The checklist was not approved, so no report was saved.';
+      }
+      if (checklistCount && !r.cancelled && reportApproved) {
+        const last=r.last ||= {};
+        const brief=lastUser.text;
+        let scoped=reportIntent.fitSourceOnlyChecklist(last.artifact?.kind==='report' ? last.artifact : null,checklistCount,brief);
+        if (!scoped && tabReadLive()) {
+          try {
+            // Retry once with the small checklist schema rather than the
+            // general Report template that produced the unusable artifact.
+            const retry=await ai.stream(id,[{role:'user',text:brief}],()=>{},{
+              artifact:true,
+              systemOverride:'Use only the request. Return one JSON object with kind "report", a title and blocks containing exactly one checklist block. '+
+                'The block is {"type":"checklist","items":[{"text":"A check to perform","done":false}]}. Include exactly '+
+                checklistCount+' distinct actionable checks. Describe steps to perform. Omit specifications, results and references. No prose outside the JSON.',
+              difficulty:difficultyOf(A),
+            });
+            if (retry.cancelled || !tabReadLive()) return {ok:true,reqId:id,cancelled:true};
+            const parsed=aiArtifacts.parseJsonLoose(retry.text);
+            const report=retry.artifact?.kind==='report' ? retry.artifact :
+              parsed?.kind==='report' ? aiArtifacts.normalizeArtifact(parsed).artifact : null;
+            scoped=reportIntent.fitSourceOnlyChecklist(report,checklistCount,brief);
+          } catch {
+            if (!tabReadLive()) return {ok:true,reqId:id,cancelled:true};
+          }
+        }
+        last.artifact=scoped ? aiArtifacts.normalizeArtifact(scoped).artifact : null;
+        if (!last.artifact) {
+          last.artifactError='The provider did not return the requested checklist. Try again or include the items in your brief.';
+          r.text=last.artifactError;
         } else {
           r.text='';
-          r.last.artifactWarnings=[];
+          last.artifactError='';
+          last.artifactWarnings=[];
         }
       }
       // The skill-loop report path (make_report after web research) produces

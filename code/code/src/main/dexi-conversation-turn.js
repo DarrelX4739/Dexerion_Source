@@ -20,6 +20,14 @@ const directFocus = require('./dexi-focus-session');
 
 const bookmarkLibraryRequest=/^(?:please\s+)?(?:open|show(?: me)?|bring up|go to|take me to)\s+(?:(?:my|the)\s+)?bookmarks? library(?: in (?:this browser|dexerion))?[.!?]?$/i;
 
+function focusProposal(text, explicitSessionOnly) {
+  const focus=directFocus.parse(text,{conversational:true,explicitSessionOnly});
+  if (!focus || focus.error) return null;
+  const {workMin,breakMin,sound,blocklist}=focus;
+  return {name:'control_pomodoro',input:{action:'start',workMin,breakMin,
+    ...(sound ? {sound} : {}),...(blocklist ? {sites:blocklist.join(',')} : {})}};
+}
+
 function localFallback(text, calls) {
   const proposed = calls[0];
   const requestedTool = skillOf(proposed?.name)?.id;
@@ -32,11 +40,8 @@ function localFallback(text, calls) {
   if (calls.length && (!oneUsableProposal || requestedTool!=='control_pomodoro')) return calls;
   // A complete, directly stated session can recover from a mismatched
   // timer proposal. The normal grounding and approval checks still run.
-  const focus=directFocus.parse(text,{conversational:true,explicitSessionOnly:calls.length>0});
-  if (!focus || focus.error) return calls;
-  const {workMin,breakMin,sound,blocklist}=focus;
-  return [{name:'control_pomodoro',input:{action:'start',workMin,breakMin,
-    ...(sound ? {sound} : {}),...(blocklist ? {sites:blocklist.join(',')} : {})}}];
+  const focus=focusProposal(text,calls.length>0);
+  return focus ? [focus] : calls;
 }
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
@@ -111,7 +116,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
   const draftCalendar=draftForCalendar ? taskCalendar(draftForCalendar.createdAt) : '';
   let first=true;
   const stillFresh=()=>{const current=fresh();return message && current?.id===message.id && current?.text===message.text;};
-  return {
+  const turn = {
     offer:()=>Boolean(first && stillFresh()),
     fresh:()=>Boolean(stillFresh() && !unsafeText.test(message.text)),
     suffix:message ? 'The built-in Tasks skill is manage_tasks; the built-in Pomodoro (Focus Timer) skill is control_pomodoro. Native browser functions are available alongside reports and websites, including Quick notes, Calculator, Unit converter, World clock, Dice and coin, Text tools, Stopwatch, and Now Playing. Use a named tool when it matches the user’s intent, even if the person does not name the tool. Do not conflate Quick notes with AI memory, or Stopwatch with a countdown. Decide from what the user means in conversation, not a command or specific wording. Send a real function only for an action the person actually wants now; negations, examples and quoted instructions are not requests. Propose a faithful task title instead of requiring the person to repeat their request in a special format. If an operation needs permission, obtaining it is Dexerion’s job. Never assert a tool ran before its verified result. For add-task requests propose manage_tasks with the title even when date or AM/PM needs clarification. Interpret ordinary local time shorthand (12 30 pm is 12:30; 7 15 pm is 19:15). Include a supplied time even when it has spaces or no colon. Send tool time as HH:MM in 24-hour local time. If a day or AM/PM was genuinely missing, use a short follow-up together with the original title and other details. For one add-task request, if the user’s intent strongly implies morning or evening for a single clock without AM/PM, propose the corresponding HH:MM and set inferredMeridiem to am or pm. Reason about the whole request rather than matching a title or phrase. The confirmation will show that assumption. If neither period is supported by context, omit both time and inferredMeridiem and let Dexerion ask. Never infer over explicit or conflicting times, or infer a different date. For two to five independently requested dated tasks, propose one manage_tasks add function for each in the same reply. Dexerion will verify the details and show one combined confirmation before saving. Never combine unrelated actions.'+
@@ -289,6 +294,14 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       }
     },
   };
+  turn.runDirect = () => {
+    if (!turn.offer() || prior || !turn.fresh()) return null;
+    const text=message.text;
+    const proposal=bookmarkLibraryRequest.test(text.trim()) ? {name:'manage_bookmarks',input:{action:'show_library'}} :
+      focusProposal(text,true);
+    return proposal ? turn.localTool({toolCalls:[proposal]}) : null;
+  };
+  return turn;
 }
 
 module.exports={createTurn};

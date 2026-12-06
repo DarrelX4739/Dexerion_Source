@@ -172,3 +172,39 @@ test('an empty model turn on an explicit report request still builds one report'
     await mock.close();
   }
 });
+
+test('an approved source-only report repairs a malformed checklist from the same brief', async () => {
+  const brief='Create a short report titled Retry report. Include a summary and a three-item checklist. Use only the information in this prompt.';
+  const items=[{text:'Check the controls'},{text:'Inspect the housing'},{text:'Record observations'}];
+  let repaired=0;
+  const mock=await startAiMock({replyFor(body){
+    const messages=body.messages || [];
+    if (messages.some(m=>m.role==='system' && String(m.content).includes('A check to perform'))) {
+      repaired++;
+      return JSON.stringify({kind:'report',title:ARTIFACT.title,blocks:[{type:'checklist',items}]});
+    }
+    if (messages.some(m=>String(m.content).includes('<skill-result skill="make_report"')))
+      return '```dex-artifact\n'+JSON.stringify(ARTIFACT)+'\n```';
+    return '```dex-skill\n'+JSON.stringify({skill:'make_report',args:{preset:'standard'}})+'\n```';
+  }});
+  const {app,win}=await launchDexerion({aiBase:mock.url});
+  try {
+    await win.evaluate(async ()=>{
+      await window.dexerion.invoke('dex:ai-key-set','nvapi-e2e-scope-repair');
+      await window.dexerion.invoke('dex:ai-open');
+    });
+    await win.fill('#ai-input',brief);
+    await win.press('#ai-input','Enter');
+    await expect(win.locator('#ai-ask')).toBeVisible();
+    await win.click('#ai-ask-yes');
+    await waitForCompletedReport(win);
+    expect(repaired).toBe(1);
+    await expect(win.locator('#ai-ask')).toBeHidden();
+    const report=win.locator('#ai-messages .dxa-card[data-kind="report"]');
+    await expect(report.getByRole('checkbox')).toHaveCount(3);
+    await expect(report).not.toContainText('Written after the nudge.');
+  } finally {
+    await app.close().catch(()=>{});
+    await mock.close();
+  }
+});
