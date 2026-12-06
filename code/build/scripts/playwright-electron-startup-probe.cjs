@@ -73,25 +73,48 @@ const pageDetached = 'const crPage = this._crPages.get(targetId);\n        if (c
 const frameCommit = 'this._page.frameManager.frameCommittedNewDocumentNavigation(framePayload.id, framePayload.url + (framePayload.urlFragment || ""), framePayload.name || "", framePayload.loaderId, initial);';
 const initialGate = 'const isInitialEmptyPage = this._isMainFrame() && (this._page.mainFrame().url() === ":" || this._page.mainFrame().url() === "");';
 const waitNav = 'promises2.push(this._firstNonInitialNavigationCommittedPromise);';
+const beforeFrameTree = 'let lifecycleEventsEnabled;';
+const rendererListeners = 'this._addRendererListeners();';
 
-// On Windows an already-created Electron shell target can be attached while
-// its first frame is still empty. A commit between the initial frame-tree
-// snapshot and listener registration is invisible to the first-navigation
-// gate. Read Chromium's current committed frame once after listeners exist.
-async function reconcileInitialShellFrame(session, shellTarget) {
-  const empty = url => url === '' || url === ':';
-  if (!shellTarget || !empty(session._page.mainFrame().url())) return false;
-  const { frameTree } = await session._client.send('Page.getFrameTree').catch(() => ({}));
-  const frame = frameTree?.frame;
+function applyInitialShellCommit(session, targetUrl, frame, fromSnapshot = false) {
   const current = session._page.mainFrame();
-  if (!frame?.loaderId || frame.parentId || frame.id !== current._id || !empty(current.url()) ||
-      initialPageCategory(frame.url) !== 'shell') return false;
+  if (!frame?.loaderId || !frame.id || frame.parentId || initialPageCategory(current.url()) !== 'initial-empty' ||
+      initialPageCategory(targetUrl) !== 'shell' || frame.url !== targetUrl) return false;
+  if (frame.id !== current._id) {
+    // Only an authoritative root snapshot from the original CDP session can
+    // repair a provisional frame ID. A buffered event alone cannot do that.
+    if (!fromSnapshot || frame.id !== session._targetId) return false;
+    session._onFrameAttached(frame.id, null);
+  }
   session._onFrameNavigated(frame, false);
-  return true;
+  return session._page.mainFrame().url() === targetUrl;
+}
+
+// Chromium can emit the shell commit after it snapshots the initial empty
+// document and before Playwright registers Page.frameNavigated. Keep that
+// event on the same session long enough to hand it to Playwright's listener.
+function bufferInitialShellCommit(session) {
+  let frame;
+  const record = event => {
+    if (!event.frame.parentId && initialPageCategory(event.frame.url) === 'shell') frame = event.frame;
+  };
+  session._client.on('Page.frameNavigated', record);
+  return targetUrl => {
+    session._client.removeListener('Page.frameNavigated', record);
+    return applyInitialShellCommit(session, targetUrl, frame);
+  };
+}
+
+async function reconcileInitialShellFrame(session, targetUrl) {
+  if (initialPageCategory(targetUrl) !== 'shell' ||
+      initialPageCategory(session._page.mainFrame().url()) !== 'initial-empty') return false;
+  const { frameTree } = await session._client.send('Page.getFrameTree').catch(() => ({}));
+  return applyInitialShellCommit(session, targetUrl, frameTree?.frame, true);
 }
 
 function instrument(source) {
-  const anchors = [...points.map(([anchor]) => anchor), initialWait, pageCreated, pageDetached, frameCommit, initialGate, waitNav];
+  const anchors = [...points.map(([anchor]) => anchor), initialWait, pageCreated, pageDetached,
+    frameCommit, initialGate, waitNav, beforeFrameTree, rendererListeners];
   if (!anchors.every(anchor => source.indexOf(anchor) >= 0 && source.indexOf(anchor) === source.lastIndexOf(anchor))) return null;
   for (const [anchor, begin, end] of points) source = source.replace(anchor, marker(begin) + anchor + marker(end));
   source = source
@@ -112,11 +135,15 @@ function instrument(source) {
     }));`);
   // CRPage is associated with its original target before its asynchronous
   // FrameSession initialization reaches the wait above.
-  source = source.replace(pageCreated, pageCreated + '__dexStartupShellTargets.set(crPage,initialPageCategory(targetInfo.url)==="shell");')
-    .replace(waitNav, `if(this._isMainFrame()&&this._crPage._browserContext._browser.options.name==="electron"){
+  source = source.replace(pageCreated, pageCreated + '__dexStartupShellTargets.set(crPage,targetInfo.url);')
+    .replace(beforeFrameTree, beforeFrameTree + `const __dexApplyCommit = process.platform==="win32" &&
+      this._isMainFrame() && browserOptions.name==="electron" ? bufferInitialShellCommit(this) : null;`)
+    .replace(rendererListeners, rendererListeners + '__dexApplyCommit?.(__dexStartupShellTargets.get(this._crPage));')
+    .replace(waitNav, `if(__dexApplyCommit){
       void Promise.all(promises2).then(()=>reconcileInitialShellFrame(this,__dexStartupShellTargets.get(this._crPage))).catch(()=>{});
     }` + waitNav);
-  return source + '\n' + initialPageCategory.toString() + '\n' + pageDetail.toString() + '\n' + reconcileInitialShellFrame.toString() +
+  return source + '\n' + initialPageCategory.toString() + '\n' + pageDetail.toString() + '\n' +
+    [applyInitialShellCommit, bufferInitialShellCommit, reconcileInitialShellFrame].map(String).join('\n') +
     '\nconst __dexStartupShellTargets=new WeakMap();const __dexStartupPageState=new WeakMap();function __dexStartupPage(...args) {pageDetail(__dexStartupPageState,...args);}\n';
 }
 
@@ -146,4 +173,4 @@ function install() {
 }
 
 if (process.env.DEX_E2E_STARTUP_DETAIL === '1') install();
-module.exports = { instrument, initialPageCategory, reconcileInitialShellFrame };
+module.exports = { instrument, initialPageCategory, bufferInitialShellCommit, reconcileInitialShellFrame };

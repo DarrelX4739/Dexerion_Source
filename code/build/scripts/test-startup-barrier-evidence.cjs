@@ -1,40 +1,74 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const { initialBarrierEvidence } = require('./run-startup-repeat.cjs');
-const { reconcileInitialShellFrame, instrument } = require('./playwright-electron-startup-probe.cjs');
+const { bufferInitialShellCommit, reconcileInitialShellFrame, instrument } = require('./playwright-electron-startup-probe.cjs');
+
+test('a shell commit delivered before Playwright attaches its listener is retained on its own session', () => {
+  const shell = { id: 'root', loaderId: 'committed', url: 'file:///synthetic/shell.html' };
+  const client = new EventEmitter();
+  let url = '';
+  const session = {
+    _client: client,
+    _page: { mainFrame: () => ({ _id: 'root', url: () => url }) },
+    _onFrameNavigated: (frame, initial) => {
+      assert.equal(initial, false);
+      url = frame.url;
+    },
+  };
+  const replay = bufferInitialShellCommit(session);
+  client.emit('Page.frameNavigated', { frame: shell });
+  client.emit('Page.frameNavigated', { frame: { ...shell, id: 'child', parentId: 'root' } });
+  assert.equal(replay(shell.url), true);
+  assert.equal(client.listenerCount('Page.frameNavigated'), 0);
+  assert.equal(replay(shell.url), false);
+  const wrongRetry = bufferInitialShellCommit(session);
+  url = '';
+  client.emit('Page.frameNavigated', { frame: { ...shell, id: 'wrong-root' } });
+  assert.equal(wrongRetry(shell.url), false);
+});
 
 test('the locked Playwright probe reconciles only the current committed Electron shell', async () => {
   const shell={id:'frame',url:'file:///synthetic/shell.html',loaderId:'loader'};
-  let url='', snapshot=shell, queries=0;
+  let url='', snapshot=shell, queries=0, frameId='frame';
   const recovered=[];
   const shim={
-    _page:{mainFrame:()=>({_id:'frame',url:()=>url})},
+    _targetId:'native-frame',
+    _page:{mainFrame:()=>({_id:frameId,url:()=>url})},
     _client:{send:async method=>{
       assert.equal(method,'Page.getFrameTree');
       queries++;
       return {frameTree:{frame:snapshot}};
     }},
-    _onFrameNavigated:(frame,initial)=>recovered.push({frame,initial}),
+    _onFrameAttached:(frame,parent)=>{ assert.equal(parent,null); frameId=frame; },
+    _onFrameNavigated:(frame,initial)=>{ recovered.push({frame,initial}); url=frame.url; },
   };
   assert.equal(await reconcileInitialShellFrame(shim,false),false);
   assert.equal(queries,0);
   snapshot={...shell,id:'other-frame'};
-  assert.equal(await reconcileInitialShellFrame(shim,true),false);
+  assert.equal(await reconcileInitialShellFrame(shim,shell.url),false);
   snapshot={...shell,url:'about:blank'};
-  assert.equal(await reconcileInitialShellFrame(shim,true),false);
+  assert.equal(await reconcileInitialShellFrame(shim,shell.url),false);
+  snapshot={...shell,url:'file:///another/shell.html'};
+  assert.equal(await reconcileInitialShellFrame(shim,shell.url),false);
   snapshot=shell;
-  const inFlight=reconcileInitialShellFrame(shim,true);
+  const inFlight=reconcileInitialShellFrame(shim,shell.url);
   url=shell.url;
   assert.equal(await inFlight,false);
   url='';
-  assert.equal(await reconcileInitialShellFrame(shim,true),true);
+  assert.equal(await reconcileInitialShellFrame(shim,shell.url),true);
   assert.deepEqual(recovered,[{frame:shell,initial:false}]);
+  url='';
+  snapshot={...shell,id:'native-frame'};
+  assert.equal(await reconcileInitialShellFrame(shim,shell.url),true);
+  assert.equal(frameId,'native-frame');
   const fs=require('node:fs'),path=require('node:path');
   const fromPlaywright=require('node:module').createRequire(require.resolve('playwright/package.json'));
   const locked=path.join(path.dirname(fromPlaywright.resolve('playwright-core/package.json')),'lib','coreBundle.js');
   const source=instrument(fs.readFileSync(locked,'utf8'));
   assert.ok(source?.includes('reconcileInitialShellFrame(this,__dexStartupShellTargets.get(this._crPage))'));
+  assert.ok(source?.includes('bufferInitialShellCommit(this)'));
 });
 
 const attempt = () => ({
