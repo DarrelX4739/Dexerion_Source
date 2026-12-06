@@ -45,4 +45,23 @@ function detectReportIntent(messages, currentArtifact) {
   };
 }
 
-module.exports = { detectReportIntent, ownText };
+function sourceOnlyChecklistCount(text) {
+  if (!detectReportIntent([{role:'user',text}], null) ||
+      !/(?:^|[.!?;])\s*(?:please\s+)?use only (?:the information in )?this prompt\b/i.test(text)) return 0;
+  const count=/\b(?:include|with) (?:a )?summary and (?:a )?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)[ -]item checklist\b/i.exec(text)?.[1];
+  if (!count) return 0;
+  const total=Number(count) || ['one','two','three','four','five','six','seven','eight','nine','ten'].indexOf(count.toLowerCase())+1;
+  return total>=1 && total<=50 ? total : 0;
+}
+
+function fitSourceOnlyChecklist(artifact, count) {
+  const items=artifact.blocks.filter(block=>block.type==='checklist').flatMap(block=>block.items);
+  if (!artifact.summary || items.length!==count) return null;
+  return {
+    kind:'report',title:artifact.title,summary:artifact.summary,theme:artifact.theme,paper:artifact.paper,
+    pattern:artifact.pattern,font:artifact.font,
+    blocks:[{type:'checklist',items:items.map(({text})=>({text,done:false}))}],
+  };
+}
+
+module.exports = { detectReportIntent, ownText, sourceOnlyChecklistCount, fitSourceOnlyChecklist };

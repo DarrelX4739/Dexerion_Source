@@ -9641,22 +9641,33 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // The skill loop wraps the stream: proposals become consent cards,
       // executors run, results ride back, and the final reply streams on.
       const shownCreationRuns = new Set();
+      const checklistCount=lastUser && !pageContext && !lastUser.context && !lastUser.images?.length &&
+        !lastUser.attachments?.length && reportIntent.sourceOnlyChecklistCount(lastUser.text);
       const loop = aiSkillLoop.createSkillLoop({
         localTool:nativeTurn.localTool,
         turn: (chatMsgs, paint, hints) => {
           const offerNative=nativeTurn.offer();
           return ai.stream(id, chatMsgs, paint || (() => {}), {
             memory: A.memory,
-            systemSuffix:[focusSuffix,offerNative && nativeTurn.suffix].filter(Boolean).join('\n'),
-            tools: hints && hints.final ? undefined : skills.toolDefinitions().filter(t=>!naturalNative.isNativeTool(t.function.name) || offerNative),
+            systemSuffix:[focusSuffix,offerNative && nativeTurn.suffix,checklistCount &&
+              'For this source-only report, use the requested title, a short summary, and one checklist block with exactly '+
+              checklistCount+' unchecked items. Omit other sections, assumed specifications, test outcomes and references.'].filter(Boolean).join('\n'),
+            tools: hints && hints.final ? undefined : skills.toolDefinitions().filter(t=>
+              checklistCount ? t.function.name==='make_report' : !naturalNative.isNativeTool(t.function.name) || offerNative),
             difficulty: difficultyOf(A),
             // A report skill ran in this message: the turns that follow are
             // writing the deliverable, so they carry the artifact treatment.
             artifact: Boolean(hints && hints.artifact),
           });
         },
-        ask: (entry) => naturalNative.isNativeTool(entry.skill) ? {allow:false,scope:'deny'} : entry.skill === 'read_tabs' ? askTabRead(entry) : entry.skill==='close_tabs' ? askClose(entry) : askSkill(st, entry),
-        dispatch: (entry) => naturalNative.isNativeTool(entry.skill) ? {ok:false,error:'Use a fresh direct sidebar request.'} : runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined,entry.skill==='close_tabs' ? closeConfirmed(entry.args?.scope) : undefined),
+        ask: (entry) => (checklistCount && entry.skill!=='make_report') || naturalNative.isNativeTool(entry.skill)
+          ? {allow:false,scope:'deny'} : entry.skill === 'read_tabs' ? askTabRead(entry) : entry.skill==='close_tabs' ? askClose(entry) : askSkill(st, entry),
+        dispatch: (entry) => {
+          if (checklistCount && entry.skill!=='make_report') return {ok:false,error:'This report uses only the supplied brief.'};
+          if (naturalNative.isNativeTool(entry.skill)) return {ok:false,error:'Use a fresh direct sidebar request.'};
+          return runSkill(st, A, entry.skill, entry.args, entry.skill === 'read_tabs' ? tabRead() : undefined,
+            entry.skill==='close_tabs' ? closeConfirmed(entry.args?.scope) : undefined);
+        },
         // A raw tool call can carry a complete artifact payload; validate it
         // with the same normalizer the fence path uses.
         normalizeArtifact: (artifact) => aiArtifacts.normalizeArtifact(artifact),
@@ -9691,6 +9702,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         record: (row) => approvals.record(naturalNative.isNativeTool(row.skill) ? {...row, args:''} : row),
       });
       const r = await loop.run(streamMessages, { onDelta: (delta, full) => { chunks.push(delta, full); } });
+      if (checklistCount && r?.last?.artifact?.kind==='report') {
+        const scoped=reportIntent.fitSourceOnlyChecklist(r.last.artifact,checklistCount);
+        r.last.artifact=scoped ? aiArtifacts.normalizeArtifact(scoped).artifact : null;
+        if (!r.last.artifact) {
+          r.last.artifactError='The provider did not return the requested summary and checklist. Try generating the report again.';
+          r.text=r.last.artifactError;
+        } else {
+          r.text='';
+          r.last.artifactWarnings=[];
+        }
+      }
       // The skill-loop report path (make_report after web research) produces
       // the same offline document. Embed any remote image the model referenced
       // before the preview card is stored — the report CSP cannot load http(s).

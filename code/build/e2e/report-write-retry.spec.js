@@ -85,6 +85,43 @@ test('a missing report artifact is retried inside the same single run', async ()
   }
 });
 
+test('a source-only summary and checklist omits extra provider claims and unchecks the proposed work', async () => {
+  const brief='Create a short report titled Retry report. Include a summary and a three-item checklist. Use only the information in this prompt.';
+  const checklist={type:'checklist',items:['Inspect the housing','Check the controls','Record observations']
+    .map(text=>({text,done:true}))};
+  const mock=await startAiMock({replyFor(body){
+    if (body.messages?.some(m=>String(m.content).includes('<skill-result skill="make_report"'))) {
+      return '```dex-artifact\n'+JSON.stringify({...ARTIFACT,blocks:[
+        {type:'paragraph',text:'Assumed specification: 317 controls.'},checklist,
+      ],references:[{title:'Unrequested source',url:'https://example.com/'}]})+'\n```';
+    }
+    return '```dex-skill\n'+JSON.stringify({skill:'make_report',args:{preset:'standard'}})+'\n```';
+  }});
+  const {app,win}=await launchDexerion({aiBase:mock.url});
+  try {
+    await win.evaluate(async ()=>{
+      await window.dexerion.invoke('dex:ai-key-set','nvapi-e2e-scope-key');
+      await window.dexerion.invoke('dex:ai-open');
+    });
+    await win.fill('#ai-input',brief);
+    await win.press('#ai-input','Enter');
+    await expect(win.locator('#ai-ask')).toBeVisible();
+    await win.click('#ai-ask-yes');
+    await waitForCompletedReport(win);
+    const report=win.locator('#ai-messages .dxa-card[data-kind="report"]');
+    await expect(report).not.toContainText('317 controls');
+    await expect(report).not.toContainText('Unrequested source');
+    const checks=report.getByRole('checkbox');
+    await expect(checks).toHaveCount(3);
+    for (const check of await checks.all()) await expect(check).not.toBeChecked();
+    const proposal=mock.requests.find(({body})=>body.tools?.some(tool=>tool.function.name==='make_report'));
+    expect(proposal.body.tools.map(tool=>tool.function.name)).toEqual(['make_report']);
+  } finally {
+    await app.close().catch(()=>{});
+    await mock.close();
+  }
+});
+
 test('an empty model turn on an explicit report request still builds one report', async () => {
   const mock = await startAiMock({});
   mock.replyFor = (body) => {
