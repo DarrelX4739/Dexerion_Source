@@ -655,12 +655,13 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       return {
         visible:node.previousElementSibling.matches(':focus-visible'), outline:s.outlineStyle,
         width:parseFloat(s.outlineWidth), offset:parseFloat(s.outlineOffset), foreground:s.borderTopColor,
+        scale:devicePixelRatio,
         clearance:Math.min(r.left-body.left, body.right-r.right, r.top-body.top, body.bottom-r.bottom),
       };
     });
     expect(style).toMatchObject({ visible:true, outline:'solid' });
-    expect(style.width).toBeGreaterThanOrEqual(2);
-    expect(style.offset).toBeGreaterThanOrEqual(1);
+    expect(Math.round(style.width * style.scale)).toBeGreaterThanOrEqual(2);
+    expect(Math.round(style.offset * style.scale)).toBeGreaterThanOrEqual(1);
     expect(style.clearance).toBeGreaterThanOrEqual(style.width + style.offset);
     expect(await track.boundingBox()).toEqual(bounds); // focus must not resize the switch or move its row
     await expect(input).toBeChecked({ checked });
@@ -908,7 +909,8 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
           const interior = labelRange ? lines.length > 0 && lines.every(r => fits(r)) : true;
           const labelCSS = label ? getComputedStyle(label) : null;
           return {
-            indicator:focus.matches(':focus-visible') && s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 2,
+            indicator:focus.matches(':focus-visible') && s.outlineStyle === 'solid' &&
+              Math.round(parseFloat(s.outlineWidth) * devicePixelRatio) >= 2,
             indicatorFits:fits(box,ring),
             labelFits:interior && labelCSS?.textOverflow !== 'ellipsis' && labelCSS?.visibility !== 'hidden',
             thumbPosition:isSwitch ? (() => {
@@ -1046,7 +1048,11 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       });
     const resize = async target => {
       await nativeWindow.evaluate((w,args) => w.setSize(...args), [width,target]);
-      await expect.poll(() => nativeWindow.evaluate(w => w.getSize())).toEqual([width,target]);
+      // Windows can round the DIP size by one when a display uses 125% scale.
+      await expect.poll(async () => {
+        const [actualWidth,actualHeight]=await nativeWindow.evaluate(w=>w.getSize());
+        return Math.max(Math.abs(actualWidth-width),Math.abs(actualHeight-target));
+      }).toBeLessThanOrEqual(1);
     };
     await thread.evaluate(node => {
       const filler = document.createElement('div');
@@ -1062,7 +1068,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
         const kinds = theme === 'light' ? ['eligible','middle','tiny'] : ['eligible','tiny'];
         for (const kind of kinds) {
           await resize(height);
-          await expect.poll(async () => (await geometry()).panel.height).toBe(standardPanelHeight);
+          await expect.poll(async () => Math.abs((await geometry()).panel.height-standardPanelHeight)).toBeLessThanOrEqual(1);
           await thread.evaluate(node => { node.scrollTop = 0; });
           await thread.hover();
           await page.mouse.wheel(0,220);

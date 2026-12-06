@@ -119,17 +119,12 @@ async function waitIdle(win) {
   }, { timeout: 120000 });
 }
 
-async function sendAndWait(win, text) {
+async function sendAndWait(win, text, expectedReply) {
   await win.fill('#ai-input', text);
   await win.press('#ai-input', 'Enter');
-  // A run normally shows the runbar. An immediate refusal has no start event,
-  // so the taskbar line is the other live surface. Waiting for both to clear
-  // covers normal completion, refusal, failure and stop alike.
-  await win.waitForFunction(() => {
-    const bar = document.getElementById('ai-runbar');
-    const status = document.getElementById('ai-taskbar-status');
-    return (bar && !bar.hidden) || (status && !status.hidden);
-  }, { timeout: 30000 });
+  // Quick failures can finish between polling frames. Wait for the
+  // actual reply before checking that both busy indicators cleared.
+  await expect(win.locator('#ai-messages')).toContainText(expectedReply, {timeout:30000});
   await waitIdle(win);
 }
 
@@ -150,10 +145,9 @@ test('agent can search from the new tab page', async () => {
   };
   const { app, win, errors } = await boot(mock);
   try {
-    await sendAndWait(win, SEARCH_MARKER);
+    await sendAndWait(win, SEARCH_MARKER, 'Searched from the new tab');
     const calls = await navCalls(app);
     expect(calls.some((args) => String(args && args[1] || '').includes(SEARCH_TEXT))).toBe(true);
-    await expect(win.locator('#ai-messages')).toContainText('Searched from the new tab');
     expect(errors).toEqual([]);
     console.log('AGENT NEWTAB SEARCH PASS');
   } finally {
@@ -186,10 +180,9 @@ test('agent can open a starred tile from the new tab page', async () => {
         .find((w) => /^dexerion:\/\/newtab/.test(w.getURL() || ''));
       return wc ? wc.executeJavaScript('!!document.querySelector("#starred .tile")') : false;
     });
-    await sendAndWait(win, STAR_MARKER);
+    await sendAndWait(win, STAR_MARKER, 'Opened your starred Ookla speed test');
     const calls = await navCalls(app);
     expect(calls.some((args) => String(args && args[1] || '') === SPEEDTEST)).toBe(true);
-    await expect(win.locator('#ai-messages')).toContainText('Opened your starred Ookla speed test');
     expect(errors).toEqual([]);
     console.log('AGENT NEWTAB STARRED PASS');
   } finally {
@@ -210,9 +203,8 @@ test('a failed agent run clears the Working status', async () => {
   };
   const { app, win, errors } = await boot(mock, { bookmark: false });
   try {
-    await sendAndWait(win, FAIL_MARKER);
+    await sendAndWait(win, FAIL_MARKER, 'stopped');
     await expect(win.locator('#ai-messages')).not.toContainText('ReferenceError');
-    await expect(win.locator('#ai-messages')).toContainText('stopped');
     expect(errors).toEqual([]);
     console.log('AGENT FAILURE CLEARS STATUS PASS');
   } finally {

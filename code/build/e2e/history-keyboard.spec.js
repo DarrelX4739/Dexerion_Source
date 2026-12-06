@@ -36,7 +36,8 @@ for (const theme of ['dark', 'light']) {
         const style=getComputedStyle(active);
         return {
           label:active.id==='q' ? 'Search' : active.closest('.dx-item')?.querySelector('b')?.textContent ?? '',
-          visible:active.id==='q' ? style.boxShadow!=='none' : active.matches(':focus-visible')&&parseFloat(style.outlineWidth)>=2&&style.outlineStyle!=='none',
+          visible:active.id==='q' ? style.boxShadow!=='none' : active.matches(':focus-visible')&&
+            Math.round(parseFloat(style.outlineWidth)*devicePixelRatio)>=2&&style.outlineStyle!=='none',
         };
       })()`);
       const snapshot = `(() => {

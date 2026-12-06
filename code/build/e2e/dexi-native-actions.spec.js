@@ -677,6 +677,7 @@ test('single Task approval identifies the repeated hour in light and dark at nar
               ink:css.color, fill:css.backgroundColor, border:css.borderTopColor,
               borderWidth:Number.parseFloat(css.borderTopWidth),
               outline:css.outlineColor, outlineWidth:Number.parseFloat(css.outlineWidth),
+              scale:devicePixelRatio,
               transition:css.transitionDuration,
             };
           });
@@ -689,8 +690,8 @@ test('single Task approval identifies the repeated hour in light and dark at nar
                 active:last.active,
                 textVisible:last.ink!==last.fill,
                 borderUsesInk:last.border===last.ink,
-                borderVisible:last.border!==last.fill && last.borderWidth>=1,
-                focusVisible:last.outline!==last.fill && last.outlineWidth>=2,
+                borderVisible:last.border!==last.fill && Math.round(last.borderWidth*last.scale)>=1,
+                focusVisible:last.outline!==last.fill && Math.round(last.outlineWidth*last.scale)>=2,
                 immediatePalette:last.transition==='0s',
               };
             },{message:'System palette and keyboard focus on forced-colors approval'})

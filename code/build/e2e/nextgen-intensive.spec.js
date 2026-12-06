@@ -740,6 +740,10 @@ async function areaScreenshots(ctx) {
   await win.click('#snip-btn');
   await expect.poll(async () => win.evaluate(() => document.querySelector('#snip-btn').classList.contains('live')),
     { timeout: 15000 }).toBe(true);
+  await expect.poll(()=>app.evaluate(async ({webContents})=>{
+    const overlay=webContents.getAllWebContents().find(w=>/snip\.html/.test(w.getURL()||''));
+    return overlay?.mainFrame.executeJavaScript(`Boolean(document.getElementById('close')?.matches(':enabled'))`).catch(()=>false) ?? false;
+  })).toBe(true);
   const snap = await app.evaluate(async ({ webContents }) => {
     const overlay = webContents.getAllWebContents().filter((wc) => /snip\.html/.test(wc.getURL() || ''));
     return {
