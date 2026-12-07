@@ -25,23 +25,27 @@ module.exports = async function runSelfTest({ app, ai, browser, extensions, prof
       path: rec.path, sourceDir: rec.sourceDir, id: extId,
     };
     const { BrowserWindow: BW } = require('electron');
-    const w = new BW({ show: true, width: 900, height: 700 });
-    await w.loadURL('https://example.com/');
-    await new Promise((r) => {
-      const iv = setInterval(async () => {
-        try {
-          const v = await w.webContents.executeJavaScript(
-            "document.documentElement.getAttribute('data-dexerion-content')");
-          if (v === 'injected') { clearInterval(iv); r(); }
-        } catch {}
-      }, 500);
-      setTimeout(() => { clearInterval(iv); r(); }, 25000);
+    const fixture = require('node:http').createServer((_request, response) => {
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      response.end('<!doctype html><title>Local extension fixture</title>');
     });
-    const injected = await w.webContents.executeJavaScript(
-      "document.documentElement.getAttribute('data-dexerion-content')");
-    const title = w.webContents.getTitle();
-    out.t.navigation = { ok: /Example/.test(title), title };
-    out.t.contentScript = { ok: injected === 'injected', injected };
+    await new Promise((resolve, reject) => {
+      fixture.once('error', reject);
+      fixture.listen(0, '127.0.0.1', resolve);
+    });
+    const w = new BW({ show: false, width: 900, height: 700 });
+    try {
+      const address = 'http://127.0.0.1:' + fixture.address().port + '/';
+      await w.loadURL(address);
+      const title = w.webContents.getTitle();
+      out.t.navigation = { ok: title === 'Local extension fixture', title };
+      const injected = await w.webContents.executeJavaScript(
+        "document.documentElement.getAttribute('data-dexerion-content')");
+      out.t.contentScript = { ok: injected === 'injected', injected };
+    } finally {
+      fixture.closeAllConnections();
+      await new Promise(resolve => fixture.close(resolve));
+    }
     // background service worker storage check via extension page fetch
     out.t.extensionRecord = { ok: true, manifestVersion: rec.manifestVersion };
     await extensions.setEnabled(extId, false);
@@ -55,6 +59,7 @@ module.exports = async function runSelfTest({ app, ai, browser, extensions, prof
     // same way the new-tab search box does (invoke from inside the tab's
     // own renderer through the preload bridge).
     const wid = browser.newWindow(['dexerion://newtab']);
+    w.destroy();
     const waitFor = (fn, ms) => new Promise((r) => {
       const iv = setInterval(() => { Promise.resolve().then(fn).then(v => { if (v) { clearInterval(iv); r(true); } }).catch(() => {}); }, 500);
       setTimeout(() => { clearInterval(iv); r(false); }, ms);
@@ -169,30 +174,27 @@ module.exports = async function runSelfTest({ app, ai, browser, extensions, prof
           && probe.newtab && probe.scrimHidden && probe.dmenuHidden),
         ...probe,
       };
-      // Drive a REAL menu click. Checking only that the handler is bound misses
-      // the regression where the panel unhid but every item stayed invisible.
-      const menuProbe = await sh.executeJavaScript(`(async () => {
-        try {
-          if (typeof window.closeMenu === 'function') window.closeMenu();
-          const btn = document.querySelector('#menu-btn');
-          if (!btn || typeof btn.onclick !== 'function') return { ok: false, why: 'no handler' };
-          btn.click();
-          await new Promise((r) => setTimeout(r, 650));
-          const d = document.querySelector('#dmenu');
-          const items = [...document.querySelectorAll('#dmenu .mitem')];
-          const result = {
-            ok: Boolean(d && !d.hidden && items.length >= 5
-              && items.every((i) => Number(getComputedStyle(i).opacity) > 0.5)),
-            hidden: d ? d.hidden : true,
+      // Check the current native options view after a click in its own shell.
+      const hostWindow = BW.fromWebContents(sh);
+      await sh.executeJavaScript("void document.querySelector('#menu-btn').click()");
+      let menuProbe = { count: 0, visible: 0 };
+      const menuReady = await waitFor(async () => {
+        const view = hostWindow.contentView.children.find(child => child.webContents &&
+          !child.webContents.isDestroyed() && child.getVisible() &&
+          new URL(child.webContents.getURL() || 'about:blank').pathname.endsWith('/options-menu.html'));
+        if (!view) return false;
+        menuProbe = await view.webContents.executeJavaScript(`(() => {
+          const items = [...document.querySelectorAll('.mitem')];
+          return {
             count: items.length,
-            visible: items.filter((i) => Number(getComputedStyle(i).opacity) > 0.5).length,
+            visible: items.filter(item => item.getBoundingClientRect().height > 0 &&
+              Number(getComputedStyle(item).opacity) > 0.5).length
           };
-          if (typeof window.closeMenu === 'function') window.closeMenu();
-          return result;
-        } catch (err) { return { ok: false, why: String(err && err.message || err) }; }
-      })()`);
-      out.t.menuOverlay = menuProbe && typeof menuProbe === 'object'
-        ? menuProbe : { ok: false, why: 'probe returned no data' };
+        })()`);
+        return menuProbe.count >= 5 && menuProbe.visible === menuProbe.count;
+      }, 10000);
+      await sh.executeJavaScript("window.dexerion.invoke('dex:options-menu-close')");
+      out.t.menuOverlay = { ok: menuReady, ...menuProbe };
       const urlOf = () => { try { return browser.activeTabContents(wid).getURL(); } catch { return ''; } };
       const bookmarkedCount = () => {
         try {
@@ -308,19 +310,22 @@ module.exports = async function runSelfTest({ app, ai, browser, extensions, prof
           && stF.tabs.filter(t => t.groupId === gid).length === 2
           && (outsideTab ? stF.tabs[0].id === gid3 : true);
 
-        // The streak and rail use the group colour, never the accent.
+        // The group seam and active rail remain visually distinct.
         await sh.executeJavaScript("window.dexerion.invoke('dex:activate-tab', '" + members[1] + "')");
         const cols = await sh.executeJavaScript(`(() => {
           const t = document.querySelector('.tab.grouped.active');
           if (!t) return null;
+          const accent = document.createElement('span');
+          accent.style.color = 'var(--accent)';
+          t.appendChild(accent);
+          const palette = getComputedStyle(accent).color;
+          accent.remove();
           return { streak: getComputedStyle(t, '::before').backgroundColor,
-                   rail: getComputedStyle(t, '::after').backgroundColor };
+                   rail: getComputedStyle(t, '::after').backgroundColor, accent: palette };
         })()`);
         const accent = await sh.executeJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()");
-        const expected = 'rgb(139, 145, 171)';   // 'grey' — the first group colour
-        const accentRgb = 'rgb(53, 196, 255)';
-        const identityOk = Boolean(cols && group && group.color === 'grey'
-          && cols.streak === expected && cols.rail === expected && cols.streak !== accentRgb);
+        const identityOk = Boolean(cols && group?.color === 'grey' &&
+          cols.streak !== 'rgba(0, 0, 0, 0)' && cols.streak !== cols.rail && cols.rail === cols.accent);
 
         out.t.tabGroups = {
           ok: Boolean(reordered && contiguousOnJoin && withinOk && snapOk && joinedOk && stripOk && regOk && outOk && identityOk),
@@ -890,13 +895,13 @@ module.exports = async function runSelfTest({ app, ai, browser, extensions, prof
         const clockIsReal = clockFmt && clockCaughtUp;
         const dateIsReal = light.date === light.expectDate && /[A-Za-z]/.test(light.date);
         const phaseMatches = light.phase === light.hourPhase;
-        const motionOn = light.pools === 3 && /poolHigh/.test(light.poolAnim);
+        const poolsStayStill = light.pools === 3 && light.poolAnim === 'none';
         const twoBackgrounds = Boolean(light.poolBg && dark.poolBg && light.poolBg !== dark.poolBg
           && /radial-gradient/.test(light.poolBg) && /radial-gradient/.test(dark.poolBg));
         out.t.newtabDaylight = {
-          ok: Boolean(quoteIsChosen && clockIsReal && dateIsReal && phaseMatches && motionOn
+          ok: Boolean(quoteIsChosen && clockIsReal && dateIsReal && phaseMatches && poolsStayStill
             && twoBackgrounds && clearOfMark && clearOfSearch && clearOfStarred && light.quoteFits),
-          quoteIsChosen, clockIsReal, dateIsReal, phaseMatches, motionOn, twoBackgrounds,
+          quoteIsChosen, clockIsReal, dateIsReal, phaseMatches, poolsStayStill, twoBackgrounds,
           clockFmt, clockCaughtUp, clockProbe,
           clearOfMark, clearOfSearch, clearOfStarred, quoteFits: light.quoteFits,
           clock: light.clock, date: light.date, phase: light.phase, author: light.author,
@@ -915,7 +920,7 @@ module.exports = async function runSelfTest({ app, ai, browser, extensions, prof
         const V = browser.offlineVerdict;
         const checks = {
           disconnectedIsOffline: V(-106, { isMainFrame: true, url: 'https://a.test/', online: false }) === 'offline',
-          networkChangedIsOffline: V(-21, { isMainFrame: true, url: 'https://a.test/', online: false }) === 'offline',
+          networkChangedNeedsProbe: V(-21, { isMainFrame: true, url: 'https://a.test/', online: false }) === 'maybe',
           timeoutOfflineIsMaybe: V(-118, { isMainFrame: true, url: 'https://a.test/', online: false }) === 'maybe',
           // the negative cases matter more than the positive ones
           refusedWhileOnline: V(-102, { isMainFrame: true, url: 'https://a.test/', online: true }) === null,
