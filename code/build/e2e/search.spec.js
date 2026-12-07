@@ -114,6 +114,36 @@ test('search reads result pages, cites them, and shows difficulty only', async (
   }
 });
 
+// Measure actual rasterized strokes, not only the declared SVG color:
+// narrow antialiased glyphs can have no 3:1 pixels even with a dark CSS ink.
+async function expectVisibleSearchGlyph(button) {
+  const png=await button.screenshot({animations:'disabled'});
+  const measured=await button.evaluate(async (el, encoded)=>{
+    const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:'image/png'}));
+    const cvs=document.createElement('canvas');cvs.width=bitmap.width;cvs.height=bitmap.height;
+    const ctx=cvs.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+    const {width,height}=el.getBoundingClientRect(), scale=cvs.width/width;
+    const data=ctx.getImageData(0,0,cvs.width,cvs.height).data;
+    const rgb=(x,y)=>{const i=(y*cvs.width+x)*4;return (data[i]<<16)|(data[i+1]<<8)|data[i+2];};
+    const lum=rgb=>{const f=v=>(v/=255)<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+      return .2126*f(rgb>>16)+.7152*f((rgb>>8)&255)+.0722*f(rgb&255);};
+    const insets=Math.ceil(4*scale),hist=new Map();
+    for(let y=insets;y<cvs.height-insets;y++)for(let x=insets;x<cvs.width-insets;x++){
+      const color=rgb(x,y);hist.set(color,(hist.get(color)||0)+1);
+    }
+    const bg=lum([...hist].sort((a,b)=>b[1]-a[1])[0][0]);
+    let xmin=Infinity,ymin=Infinity,xmax=-1,ymax=-1;
+    for(let y=insets;y<cvs.height-insets;y++)for(let x=insets;x<cvs.width-insets;x++){
+      const fg=lum(rgb(x,y));if((Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)<3) continue;
+      xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y);
+    }
+    return {width,height,inkWidth:xmax<0?0:(xmax-xmin+1)/scale,inkHeight:ymax<0?0:(ymax-ymin+1)/scale};
+  },png.toString('base64'));
+  expect(measured.width).toBe(30);expect(measured.height).toBe(30);
+  expect(measured.inkWidth).toBeGreaterThanOrEqual(8);
+  expect(measured.inkHeight).toBeGreaterThanOrEqual(8);
+}
+
 test('AI Search stays beside the full tab rail and below the address bar', async ({}, info) => {
   const fixture=http.createServer((req,res)=>{
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
@@ -178,6 +208,8 @@ test('AI Search stays beside the full tab rail and below the address bar', async
       await expect(panel.locator('#ais-connect')).toBeHidden();
       await expect(input).toBeVisible();
       await expect(input).toBeFocused();
+      for (const label of ['New chat','Close'])
+        await expectVisibleSearchGlyph(panel.getByRole('button',{name:label,exact:true}));
       const geometry=await readGeometry();
       await info.attach('ai-search-geometry-'+layout.mode,{body:JSON.stringify(geometry),contentType:'application/json'});
       // Capture the exact shell and panel together, even if the old bug crops the rail.
@@ -209,6 +241,15 @@ test('AI Search stays beside the full tab rail and below the address bar', async
       await readPage('true',true);
       await expect.poll(async()=>(await readPage(`document.querySelector('#receipt').textContent`))?.value)
         .toBe('trusted');
+      await rpc('dex:aisearch-open');
+      await input.fill('unsent search fixture');
+      await panel.getByRole('button',{name:'New chat',exact:true}).press('Enter');
+      await expect(input).toHaveValue('');
+      await expect(input).toBeFocused();
+      await panel.getByRole('button',{name:'Close',exact:true}).press('Space');
+      await expect(panel).toBeHidden();
+      await expect.poll(()=>readPage(`document.querySelector('#draft').value`))
+        .toEqual({id:original.id,focused:true,value:'keep this draft'});
     }
   } finally {
     if (run) await run.app.close().catch(()=>{});

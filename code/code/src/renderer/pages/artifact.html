@@ -29,6 +29,11 @@ body { margin: 0; display: flex; flex-direction: column; min-height: 100vh; }
 /* Long report titles may truncate, but narrow split panes must never
    put the report's hide/reopen control off the edge of its own viewport. */
 .dxa-page-bar:has(#hidePreviewMenu:not([hidden])) { flex-wrap: wrap; }
+/* Give the report heading room for words before the buttons wrap, using
+   the actual type size rather than a layout breakpoint. */
+:root:not([data-skin]) body:not(.dxa-site-preview) .dxa-page-bar:has(#hidePreviewMenu:not([hidden])) .dxa-page-title {
+  min-inline-size: min(19ch, 70%);
+}
 /* Print the artifact, not the toolbar. */
 @media print {
   .dxa-page-bar { display: none; }
@@ -144,6 +149,7 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
 
     document.title = (artifact.title || 'Artifact') + ' — Dexerion';
     titleEl.textContent = artifact.title || 'Artifact';
+    if (artifact.kind === 'report') titleEl.title = titleEl.textContent;
     kindEl.textContent = artifact.kind || 'artifact';
     window.DexArtifacts.renderBody(body, artifact, { document });
 

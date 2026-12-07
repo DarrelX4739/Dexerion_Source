@@ -407,7 +407,7 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       expect(requested).toBeTruthy();
       // Constrain only the exact owned native report view, not the outer
       // browser window. This exercises its real CSS inside a narrow pane.
-      for (const [width,theme] of [[320,'light'],[360,'dark']]) {
+      for (const [width,theme] of [[320,'light'],[360,'dark'],[521,'light'],[600,'dark'],[980,'light']]) {
         await win.evaluate(theme=>window.dexerion.invoke('dex:settings-save',{theme}),theme);
         await expect.poll(() => inMain(app,'measure narrow report controls',async ({BrowserWindow}, {requested,width,theme}) => {
           const exact = new URL(requested);
@@ -426,6 +426,8 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
             return await wc.executeJavaScript(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
               const hide=document.getElementById('hidePreviewMenu'), download=document.getElementById('btnDownload');
               const r=hide.getBoundingClientRect(), button=download.getBoundingClientRect(), scroll=document.documentElement.scrollWidth, represented=innerWidth;
+              const heading=document.getElementById('title');
+              const named=heading.getBoundingClientRect().width>=150 && heading.title===heading.textContent;
               const hit=node=>{const r=node.getBoundingClientRect();return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));};
               const distinct=hit(hide) && hit(download) && button.width>0 && button.left>=0 && button.right<=represented+1;
               const ctx=document.createElement('canvas').getContext('2d');
@@ -439,7 +441,7 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
               const content=document.querySelector('.dxa-report'); hide.click();
               const show=document.getElementById('showPreviewMenu'), collapsed=show===document.activeElement && show.getClientRects().length>0;
               show.click();
-              resolve({width:represented, fits:distinct && scroll<=represented+1 && r.left>=0 && r.right<=represented+1,
+              resolve({width:represented, fits:named && distinct && scroll<=represented+1 && r.left>=0 && r.right<=represented+1,
                 restored:collapsed && hide===document.activeElement && content===document.querySelector('.dxa-report'),
                 readable:(Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)>=4.5});
             })))`);

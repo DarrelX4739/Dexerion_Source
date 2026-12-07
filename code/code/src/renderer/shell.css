@@ -2597,6 +2597,10 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   background: var(--hover);
   box-shadow: inset 0 -2px var(--assistant-key);
 }
+/* Search window actions are active controls, not decorative marks. Keep
+   the 30px targets and give each stroke room to read at normal scale. */
+:where(:root:not([data-skin])) #ais .ais-icon { padding: 0; color: var(--fg2); }
+:where(:root:not([data-skin])) #ais .ais-icon svg { width: 20px; height: 20px; flex: none; }
 :where(:root:not([data-skin])) #ais :is(.ais-mode:hover,.ais-diff:hover,.ais-icon:hover) {
   color: var(--fg);
 }
@@ -2625,7 +2629,7 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
   outline: none; /* The containing composer owns the visible focus rule. */
 }
 
-:where(:root[data-theme="light"]:not([data-skin])) #ais :is(.ais-icon,.ais-work-now,.ais-step-label,.ais-adapt .chip,.ais-work-stop,.ais-suggest .mark,.ais-msg.model .text blockquote,.ais-msg.model .text .md-math-block) { color: var(--assistant-subtle); }
+:where(:root[data-theme="light"]:not([data-skin])) #ais :is(.ais-work-now,.ais-step-label,.ais-adapt .chip,.ais-work-stop,.ais-suggest .mark,.ais-msg.model .text blockquote,.ais-msg.model .text .md-math-block) { color: var(--assistant-subtle); }
 /* AI Search has legacy dark controls. Use the light canvas foregrounds when the window switches themes. */
 :where(:root[data-theme="light"]:not([data-skin])) #ais .ais-connect-row input {
   color: var(--fg);
