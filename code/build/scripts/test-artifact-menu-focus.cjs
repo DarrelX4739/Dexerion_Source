@@ -123,3 +123,38 @@ test('scroll threshold, outside click, Escape focus restoration, and Tab dismiss
   assert.equal(f.menu.hidden, true);
   assert.equal(f.opener.getAttribute('aria-expanded'), 'false');
 });
+
+
+test('the standalone report download suggests a meaningful, portable Unicode filename', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/artifact.html'), 'utf8');
+  const { safeDownloadName } = require('../../code/src/main/download-routing');
+  const cases = [
+    ['A Report 2.0','A-Report-2.0.html'],
+    ['研究報告','研究報告.html'],
+    ['Café 日誌','Café-日誌.html'],
+    ['... // :???','dexerion-report.html'],
+    ['aux.txt','_aux.txt.html'],
+    ['LPT²','_LPT².html'],
+    ['../A:B\\C','-A-B-C.html'],
+    ['研'.repeat(100),'研'.repeat(80)+'.html'],
+    ['x'.repeat(79)+'𠀀and','x'.repeat(79)+'.html'],
+  ];
+  for (const [title, expected] of cases) {
+    const dom = new JSDOM(html,{runScripts:'outside-only',url:'https://fixture.test/artifact.html?chat=sample&i=0'});
+    const {window}=dom, {document}=window;
+    try {
+      window.DexArtifacts={renderBody(){}};
+      window.dexerion={invoke:async topic=>topic==='dex:ai-chat-open'
+        ? {messages:[{artifact:{kind:'report',title}}]}
+        : {ok:true,html:'<!doctype html><p>Report body</p>'}};
+      window.URL.createObjectURL=()=> 'blob:https://fixture.test/sample';
+      window.URL.revokeObjectURL=()=> {};
+      let suggested;
+      window.HTMLAnchorElement.prototype.click=function() { suggested=this.download; };
+      await window.eval(document.querySelector('script:not([src])').textContent);
+      await document.getElementById('btnDownload').onclick();
+      assert.equal(suggested,expected,title);
+      assert.equal(safeDownloadName(suggested),expected,'the native path guard accepts the same safe name');
+    } finally { window.close(); }
+  }
+});

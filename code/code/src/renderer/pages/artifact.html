@@ -120,6 +120,21 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
   const titleEl = document.getElementById('title');
   const kindEl = document.getElementById('kind');
 
+  function reportHtmlFilename(title) {
+    let safe = String(title || '').normalize('NFC')
+      .replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-').replace(/^\.+/, '');
+    // Keep the download suggestion portable even before the native save-path
+    // guard checks it. An 80-unit stem plus .html fits its UTF-8 name budget.
+    if (/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(safe)) safe = '_' + safe;
+    let stem = '';
+    for (const point of safe) {
+      if (stem.length + point.length > 80) break;
+      stem += point;
+    }
+    stem = stem.replace(/\.+$/, '');
+    return (/[\p{L}\p{N}_]/u.test(stem) ? stem : 'dexerion-report') + '.html';
+  }
+
   function empty(message) {
     body.replaceChildren();
     const p = document.createElement('div');
@@ -219,7 +234,8 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = String(artifact.title || 'dexerion-artifact').replace(/[^\w.-]+/g, '-').slice(0, 80) + '.html';
+      a.download = artifact.kind === 'report' ? reportHtmlFilename(artifact.title)
+        : String(artifact.title || 'dexerion-artifact').replace(/[^\w.-]+/g, '-').slice(0, 80) + '.html';
       document.body.appendChild(a);
       a.click();
       a.remove();
