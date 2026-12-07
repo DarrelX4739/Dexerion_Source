@@ -102,7 +102,10 @@ async function downloadRuleFixture(t) {
     return new Promise((resolve,reject)=>pending.push({resolve,reject}));
   }};
   w.eval(src);
-  w.eval(html.match(/async function initDownloadRule\(\) \{[\s\S]*?\n\}\ninitDownloadRule\(\);/)[0]);
+  // Windows can check out Settings HTML with CRLF.
+  const initializer=html.match(/async function initDownloadRule\(\) \{[\s\S]*?\r?\n\}\r?\ninitDownloadRule\(\);/)?.[0];
+  assert.ok(initializer,'expected inline Download Rule initializer');
+  w.eval(initializer);
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
   await settle();
   const byId=id=>d.getElementById(id);
