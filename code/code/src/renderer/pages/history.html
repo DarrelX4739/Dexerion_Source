@@ -102,6 +102,11 @@ async function load(restoreFocus){
 
     const del=document.createElement('button');del.className='btn ghost';del.textContent='Delete';
     const index=deleteButtons.push({url:x.url,button:del})-1;
+    // The next row gets focus after deletion. Holding a key must not
+    // turn that same gesture into permission to delete the next row.
+    del.addEventListener('keydown',e=>{
+      if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
+    });
     del.onclick=async(e)=>{
       e.stopPropagation();
       if(e.detail!==0||document.activeElement!==del||!document.hasFocus()){

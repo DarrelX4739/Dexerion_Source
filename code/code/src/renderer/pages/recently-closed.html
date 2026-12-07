@@ -286,6 +286,13 @@ function resetSearch(){
   input.focus();
 }
 latest.addEventListener('click',()=>{if(!latest.hidden&&visible.length)mutate('restore',visible[0],latest);});
+// Restoring or removing advances the selected row (or changes the row
+// represented by Reopen latest). One held key must activate it only once.
+document.querySelector('.recent-page').addEventListener('keydown',event=>{
+  if(event.repeat&&(event.key==='Enter'||event.key===' ')&&
+    event.target.closest?.('#reopen-latest, button[data-action="restore"], button[data-action="remove"]'))
+    event.preventDefault();
+});
 input.addEventListener('input',render);
 clearSearch.addEventListener('click',resetSearch);
 input.addEventListener('keydown',event=>{

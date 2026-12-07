@@ -187,7 +187,7 @@ test('the Dexi sidebar keeps explicit site, Reading List and workspace requests 
   const site='Make me a website that can show bookmarks';
   const reading='Could you save this to the reading list?';
   const workspace='Make a study workspace for me';
-  const explicitSave='Could you stash this article in my Reading List?';
+  const explicitSave='I’d like this page saved to my Reading List for later.';
   const title='Bookmark Display Fixture';
   const fixtureSite={kind:'site',title,description:'An example display with no saved bookmarks.',
     files:[{path:'index.html',content:'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>'+title+'</title></head><body><main><h1>Bookmarks</h1><p>No private records are included.</p></main></body></html>'}]};
@@ -256,7 +256,7 @@ test('the Dexi sidebar keeps explicit site, Reading List and workspace requests 
 });
 
 test('Dexi saves only the requested active article to Reading List after confirmation',async()=>{
-  const typed='Could you stash this article in my Reading List?';
+  const typed='Could you save the page I’m on to my Reading List for later?';
   const skill='save_to_reading_list';
   const server=http.createServer((_req,res)=>{res.setHeader('content-type','text/html');res.end('<title>Private reading fixture</title><article>Sample article</article>');});
   const mock=await startAiMock({replyFor:body=>

@@ -9341,8 +9341,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // Connected chat never routes Tasks through the offline phrase parser.
     // The provider sees the capabilities and decides whether to propose one.
     if (preview === true && conversation === true && !st.private && ai.status().hasKey) {
+      // With an explicit page target, let the provider decide whether to
+      // propose Reading List. A bare "this" still gets the existing local help.
       if (directAction==='workspace_create_help' ||
-          (directAction==='reading_list_save_help' && !require('./dexi-reading-tool').topic(text)))
+          (directAction==='reading_list_save_help' && !require('./dexi-reading-tool').namesCurrentPage(text)))
         return directSidebar.preview(st,e.senderFrame,text,directAction);
       return null;
     }

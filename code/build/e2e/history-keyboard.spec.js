@@ -31,6 +31,10 @@ for (const theme of ['dark', 'light']) {
         wc.sendInputEvent({ type: 'keyDown', keyCode });
         wc.sendInputEvent({ type: 'keyUp', keyCode });
       }, [url, keyCode]);
+      const enter = (type, repeat = false) => run.app.evaluate(({ webContents }, [url, type, repeat]) => {
+        const wc = webContents.getAllWebContents().find(wc => wc.getURL() === url);
+        wc.sendInputEvent({ type, keyCode: 'Enter', modifiers: repeat ? ['isautorepeat'] : [] });
+      }, [url, type, repeat]);
       const focused = () => read(`(() => {
         const active=document.activeElement;
         const style=getComputedStyle(active);
@@ -73,7 +77,23 @@ for (const theme of ['dark', 'light']) {
       await expect.poll(() => read(`document.activeElement.textContent`)).toBe('Delete');
       const before = await capture('before-delete', ['First', 'Middle', 'Last'], 'Middle');
       for (const [label, count] of [['Last', 2], ['First', 1], ['Search', 0]]) {
-        await key('Space');
+        if (count === 2) {
+          // The next row really receives both trusted repeat keydowns, but
+          // one held Enter owns just one deletion even after focus moves.
+          await read(`window.historyRepeatFixture=[];document.addEventListener('keydown',e=>{
+            if(e.key==='Enter')window.historyRepeatFixture.push([e.repeat,e.isTrusted]);
+          },true)`);
+          await enter('keyDown');
+          await expect.poll(() => read("document.querySelectorAll('.dx-item').length")).toBe(2);
+          await expect.poll(focused).toEqual({ label: 'Last', visible: true });
+          await enter('keyDown', true);
+          await enter('keyDown', true);
+          await expect.poll(() => read('window.historyRepeatFixture')).toEqual([[false,true],[true,true],[true,true]]);
+          await enter('keyUp');
+        } else {
+          // A separate press still explicitly deletes each selected row.
+          await key('Space');
+        }
         await expect.poll(() => read(`document.querySelectorAll('.dx-item').length`)).toBe(count);
         await expect.poll(focused).toEqual({ label, visible: true });
         if (count === 2 && before) await capture('after-delete', ['First', 'Last'], 'Last', before.titles[2]);

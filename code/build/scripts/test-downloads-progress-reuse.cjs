@@ -113,6 +113,38 @@ if (process.argv.includes('--bench')) {
     assert.equal(f.hooks.has('dex:downloads-updated'), true);
   });
 
+  test('a displayed download list recovers after a failed refresh with the same IDs', async (t) => {
+    const f=fixture(html,t);
+    const same=[active(),complete(1)];
+    // Use the shipped recovery card, which removes the rendered row nodes.
+    f.window.eval(fs.readFileSync(path.join(__dirname,'../../code/assets/page-theme.js'),'utf8'));
+    await f.update(same);
+    const before=[...f.list.children];
+    f.invoke.set('dex:downloads',async()=>{throw Error('Synthetic transient refresh failure');});
+    await f.update(same);
+    assert.ok(before.every(row=>!row.isConnected));
+    const retry=f.list.querySelector('button');
+    assert.equal(retry?.textContent,'Try again');
+    f.invoke.delete('dex:downloads');
+    retry.click();
+    await settle();
+    const recovered=[...f.list.children];
+    assert.deepEqual(recovered.map(row=>row.querySelector('.dl-title').textContent),
+      ['slow-transfer.bin','finished-1.txt']);
+    assert.notEqual(recovered[1],before[1]);
+    assert.equal(f.list.querySelector('.dx-error'),null);
+
+    let reject;
+    f.invoke.set('dex:downloads',()=>new Promise((_resolve,fail)=>{reject=fail;}));
+    const obsolete=f.update(same);
+    f.invoke.delete('dex:downloads');
+    await f.update(same);
+    reject(Error('An older request completed out of order'));
+    await obsolete;
+    assert.equal(f.list.children[1],recovered[1],'the old failure must not clear the live list');
+    assert.deepEqual(f.calls.filter(([channel])=>channel.startsWith('dex:download-')),[]);
+  });
+
   test('progress refresh keeps the focused action on the same active or finished download', async (t) => {
     const f = fixture(html, t);
     const finished = complete(1);

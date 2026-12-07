@@ -58,3 +58,60 @@ test('Library saves only the selected workspace without waking hidden tabs, and 
     fs.rmSync(profile,{recursive:true,force:true});
   }
 });
+
+test('Reading List keyboard mutations keep the visible row control and the stored list aligned',async()=>{
+  const profile=fs.mkdtempSync(path.join(os.tmpdir(),'dex-reading-keyboard-'));
+  const account=path.join(profile,'Accounts','default');
+  const file=path.join(account,'readingList.json');
+  const url='dexerion://reading';
+  let run;
+  try{
+    fs.mkdirSync(account,{recursive:true});
+    fs.writeFileSync(path.join(profile,'settings.json'),JSON.stringify({
+      onboardingDecision:'finished',restoreSession:false,welcomeDaily:false,
+    }));
+    fs.writeFileSync(file,JSON.stringify(['Coastal guide','Trail plan'].map((title,i)=>({
+      id:'record-'+i,title,url:'https://reading.example.test/'+i,read:false,addedAt:1795924800000-i,
+    }))));
+    run=await launchDexerion({profile,chromiumSandbox:true,attempts:2});
+    const {app,win}=run;
+    await win.evaluate(url=>window.dexerion.invoke('dex:new-tab',url,false),url);
+    const read=code=>app.evaluate(({webContents},[url,code])=>
+      webContents.getAllWebContents().find(wc=>wc.getURL()===url)?.executeJavaScript(code)??null,[url,code]);
+    const focus=()=>read("document.activeElement.getAttribute('aria-label')||document.activeElement.id");
+    const activate=async label=>{
+      const moved=await read('(() => { const b=[...document.querySelectorAll("#list button")]'+
+        '.find(b=>b.getAttribute("aria-label")==='+JSON.stringify(label)+'); b?.focus(); return b===document.activeElement; })()');
+      expect(moved).toBe(true);
+      await app.evaluate(({webContents},url)=>{
+        const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
+        wc.sendInputEvent({type:'keyDown',keyCode:'Enter'});
+        wc.sendInputEvent({type:'keyUp',keyCode:'Enter'});
+      },url);
+    };
+    const saved=()=>JSON.parse(fs.readFileSync(file,'utf8')).map(row=>[row.id,row.read]);
+    await expect.poll(()=>read("document.querySelectorAll('#list .dx-item').length")).toBe(2);
+    await expect.poll(async()=>{
+      await app.evaluate(({BrowserWindow,webContents},[shell,url])=>{
+        const owner=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()===shell);
+        if(owner?.isMinimized())owner.restore();
+        if(owner&&!owner.isVisible())owner.show();
+        if(owner&&!owner.isFocused())owner.focus();
+        webContents.getAllWebContents().find(w=>w.getURL()===url)?.focus();
+      },[win.url(),url]);
+      return read('document.hasFocus()');
+    }).toBe(true);
+    await activate('Mark read: Coastal guide');
+    await expect.poll(focus).toBe('Mark unread: Coastal guide');
+    expect(saved()).toEqual([['record-0',true],['record-1',false]]);
+    await activate('Remove: Coastal guide');
+    await expect.poll(focus).toBe('Remove: Trail plan');
+    expect(saved()).toEqual([['record-1',false]]);
+    await activate('Remove: Trail plan');
+    await expect.poll(focus).toBe('filter');
+    expect(saved()).toEqual([]);
+  }finally{
+    try{if(run)await run.app.close();}
+    finally{fs.rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});}
+  }
+});

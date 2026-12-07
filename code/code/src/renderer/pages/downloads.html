@@ -303,7 +303,13 @@ async function load(){
     allDownloads=downloads;
     filteredDownloads(true);
   }catch(error){
-    if(request===latestRequest){announceSearchStatus('');window.DexPage.fail(error,load,list);}
+    if(request===latestRequest){
+      // The error card replaces the list children. Same-ID retries need
+      // fresh rows, not the cached nodes that were just detached.
+      paintedDownloads=[];
+      announceSearchStatus('');
+      window.DexPage.fail(error,load,list);
+    }
   }
 }
 function scheduleLoad(){

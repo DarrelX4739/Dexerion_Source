@@ -39,7 +39,12 @@ function workspaceCreation(text) {
 }
 
 function targetsArtifact(text) { return siteTarget.test(head(text)); }
-function readingListMutation(text) { return readingWrite.test(head(text)) && !targetsArtifact(text); }
+function readingListMutation(text) {
+  // Block a competing site revision/Reading List view even when the person
+  // uses passive wording. The model still has to select the current-page save.
+  return (readingWrite.test(head(text)) || require('./dexi-reading-tool').conversationalSave(text)) &&
+    !targetsArtifact(text);
+}
 
 function readingListSave(text) { return readingSave.test(head(text)) && !targetsArtifact(text); }
 

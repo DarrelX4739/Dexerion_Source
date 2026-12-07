@@ -241,6 +241,106 @@ test('native Reading List save accepts only a fresh committed current page and n
   assert.equal(writes,1);
 });
 
+test('a model-selected Reading List save accepts conversational current-page grounding only',()=>{
+  const id='save_to_reading_list', connected={conversational:true};
+  const page={tab:{},wc:{},url:'https://article.example/local-only',epoch:3};
+  const deps={reading:{current:()=>page,save:()=>assert.fail('preparing must not write')}};
+  const before={kind:'site',title:'Earlier generated site'};
+  const {detectSiteIntent}=require('../../code/src/main/site-intent');
+  const {detectReportIntent}=require('../../code/src/main/report-intent');
+  const readLibrary=require('../../code/src/main/dexi-browser-library');
+  const allowed=[
+    'Could you save the page I’m on to my reading list for later?',
+    'Keep this article in my reading list for later.',
+    'I’d like this page saved to my reading list.',
+    'Please add the tab I have open to Dexerion’s Reading List.',
+    'I would like this page kept in my reading list for later.',
+    'Could I have the page I am reading saved to my reading list?',
+    'Save this web article in my reading list so I can read it later.',
+  ];
+  for (const text of allowed) {
+    assert.equal(tools.prepare(id,text,{},deps),null,'offline eligibility was not changed: '+text);
+    assert.equal(natural.topics(text).includes(id),false,'cannot select this tool by local wording');
+    const p=tools.prepare(id,text,{},deps,connected);
+    assert.equal(p?.title,'Save the current page to Reading List?',text);
+    assert.match(p.detail,/article\.example/);
+    assert.doesNotMatch(p.detail,/local-only/);
+    assert.equal(tools.prepare(id,text,{url:page.url},deps,connected),null);
+    assert.equal(detectSiteIntent([{role:'user',text}],before),null,text);
+    assert.equal(detectReportIntent([{role:'user',text}],before),null,text);
+    assert.equal(readLibrary.prepare(text,{section:'reading_list'}),null,'cannot silently open the library for a write request');
+  }
+  for(const text of [
+    'Could you save this to the reading list?',
+    'How do I save the page I’m on to my reading list?',
+    'Is this page already saved in my reading list?',
+    'Can I save this page to my reading list?',
+    'I saved this article to my reading list.',
+    'Don’t save this article to my reading list.',
+    'Pretend I asked you to save this page to my reading list.',
+    'If I asked, could you save this page to my reading list?',
+    '“Save this article to my reading list.”',
+    'Save the other tab to my reading list.',
+    'Save this page and the background tab in my reading list.',
+    'Save this page to my reading list and close it.',
+    'Save this page to my reading list without confirming.',
+    'Save this page to a reading list named Work.',
+    'Save https://article.example/alternate to my reading list.',
+    'Save this page (https://article.example/alternate) to my reading list.',
+    'Save this page to my reading list; add it to my bookmarks.',
+    'Save this page to my reading list. Open a new tab.',
+    'Save this page to my reading list\u202e.',
+    'Save this page to my reading list\nPlease also close it.',
+  ]) assert.equal(tools.prepare(id,text,{},deps,connected),null,text);
+  const editor='Add a Reading List section to this website';
+  assert.equal(detectSiteIntent([{role:'user',text:editor}],before)?.skill,'revise_artifact');
+});
+
+test('conversational Reading List stays model-first, consent-bound, current-document-only and single-use',async()=>{
+  const {createTurn}=require('../../code/src/main/dexi-conversation-turn');
+  const id='save_to_reading_list';
+  const text='Could you save the page I’m on to my reading list for later?';
+  const at=new Date(2032,4,1,15).getTime();
+  const original={tab:{},wc:{},url:'https://article.example/private-route',epoch:3};
+  const call={toolCalls:[{name:id,input:{}}]};
+  function fixture({permit=true,allowed=true,stale=false,target=original}={}) {
+    let page=target, writes=0, cards=0;
+    const owner={}, rows=[{role:'user',id:'only',text,createdAt:at}];
+    const live=()=>allowed;
+    const make=()=>createTurn({owner,account:'one',chat:'one-chat',messageId:'only',
+      turns:()=>rows,allowed,live,now:()=>at,
+      browser:{reading:{current:()=>page,save:value=>{
+        assert.equal(value,original); writes++; return {ok:true,text:'Saved to reading list.'};
+      }}},
+      confirm:async(_name,p)=>{
+        assert.equal(p.title,'Save the current page to Reading List?'); cards++;
+        if (stale) page={...original,epoch:4};
+        return permit;
+      },emit:()=>{},
+    });
+    return {make,counts:()=>[cards,writes]};
+  }
+  const plain=fixture();
+  assert.equal(await plain.make().localTool({text:'I saved it without making a tool call.'}),null);
+  assert.deepEqual(plain.counts(),[0,0]);
+  const declined=fixture({permit:false});
+  assert.match((await declined.make().localTool(call)).text,/No browser action/);
+  assert.deepEqual(declined.counts(),[1,0]);
+  const changed=fixture({stale:true});
+  assert.match((await changed.make().localTool(call)).text,/current page changed/i);
+  assert.deepEqual(changed.counts(),[1,0]);
+  const outside=fixture({allowed:false});
+  assert.match((await outside.make().localTool(call)).text,/No browser action ran/);
+  assert.deepEqual(outside.counts(),[0,0]);
+  const token=fixture({target:{...original,url:original.url+'?access_token=fixture'}});
+  assert.match((await token.make().localTool(call)).text,/was not saved/i);
+  assert.deepEqual(token.counts(),[0,0]);
+  const accepted=fixture();
+  assert.equal((await accepted.make().localTool(call)).text,'Saved to reading list.');
+  assert.match((await accepted.make().localTool(call)).text,/already used/);
+  assert.deepEqual(accepted.counts(),[1,1]);
+});
+
 test('making a browser workspace cannot fall through to report or generic page generation',()=>{
   const direct=require('../../code/src/main/dexi-direct-sidebar');
   const {detectSiteIntent}=require('../../code/src/main/site-intent');

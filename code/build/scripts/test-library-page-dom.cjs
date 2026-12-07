@@ -111,3 +111,68 @@ test('open New Tab shows fresh stars and removed bookmarks on the account-scoped
   assert.equal(tile(),null);
   assert.match(d.getElementById('starred').textContent,/Nothing starred/);
 });
+
+test('Reading List restores the same control, then the following or preceding visible row, then Show',async t=>{
+  let items=['Coastal guide','Trail plan','Band timetable'].map((title,i)=>({
+    id:'reading-'+i,title,url:'https://reading.test/'+i,read:false,
+  }));
+  const writes=[];
+  const d=await page(t,'reading',async(channel,action,id,expected)=>{
+    assert.equal(channel,'dex:reading-list');
+    if(action==='toggle'||action==='remove'){
+      const row=items.find(row=>row.id===id);
+      assert.equal(expected.url,row.url);
+      assert.equal(expected.read,row.read);
+      writes.push([action,id]);
+      if(action==='toggle')row.read=!row.read;
+      else items=items.filter(row=>row.id!==id);
+    }
+    return items.map(item=>({...item}));
+  });
+  const label=()=>d.activeElement.getAttribute('aria-label');
+  async function activate(name) {
+    const button=[...d.querySelectorAll('#list button')].find(b=>b.getAttribute('aria-label')===name);
+    assert.ok(button,name);
+    button.focus();button.click();await flush();
+  }
+  await activate('Mark read: Coastal guide');
+  assert.equal(label(),'Mark unread: Coastal guide');
+  await activate('Remove: Trail plan');
+  assert.equal(label(),'Remove: Band timetable','following visible row');
+  await activate('Remove: Band timetable');
+  assert.equal(label(),'Remove: Coastal guide','preceding visible row');
+  const repeat=new d.defaultView.KeyboardEvent('keydown',{key:'Enter',repeat:true,cancelable:true});
+  d.activeElement.dispatchEvent(repeat);
+  assert.equal(repeat.defaultPrevented,true,'one held key cannot cascade to the next page');
+  await activate('Remove: Coastal guide');
+  assert.equal(d.activeElement,d.getElementById('filter'));
+  assert.deepEqual(writes,[['toggle','reading-0'],['remove','reading-1'],['remove','reading-2'],['remove','reading-0']]);
+});
+
+test('a pending Reading List save keeps newer focus and uses the filtered result',async t=>{
+  const items=['Coastal guide','Trail plan'].map((title,i)=>({id:'reading-'+i,title,url:'https://reading.test/'+i,read:false}));
+  let finish=null;
+  const d=await page(t,'reading',async(channel,action,id)=>{
+    assert.equal(channel,'dex:reading-list');
+    if(action==='toggle')await new Promise(resolve=>{finish=()=>{
+      const item=items.find(row=>row.id===id);
+      item.read=!item.read;resolve();
+    };});
+    return items.map(row=>({...row}));
+  });
+  const filter=d.getElementById('filter');
+  const byLabel=name=>[...d.querySelectorAll('#list button')].find(b=>b.getAttribute('aria-label')===name);
+  byLabel('Mark read: Coastal guide').focus();
+  d.activeElement.click();
+  byLabel('Remove: Trail plan').focus();
+  finish();await flush();
+  assert.equal(d.activeElement,byLabel('Remove: Trail plan'),'the newer list control owns focus');
+
+  filter.value='unread';filter.focus();filter.dispatchEvent(new d.defaultView.Event('change'));
+  assert.equal(byLabel('Mark unread: Coastal guide'),undefined);
+  byLabel('Mark read: Trail plan').focus();d.activeElement.click();
+  filter.focus();finish();await flush();
+  assert.equal(d.activeElement,filter);
+  assert.equal(d.querySelector('#list .dx-item'),null);
+  assert.match(d.getElementById('list').textContent,/No pages to show/);
+});

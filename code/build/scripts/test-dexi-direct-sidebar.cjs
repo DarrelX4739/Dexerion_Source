@@ -120,7 +120,16 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
   env.ai.status=()=>({hasKey:true});
   assert.match((await submit('Could you save this to the reading list?','ambiguous',{},true)).text,/Nothing was saved/);
   assert.match((await submit('Make a study workspace for me','unsupported',{},true)).text,/Nothing was created/);
-  assert.equal(await handler(event,{text:'Could you stash this article in my Reading List?',preview:true,conversation:true}),null);
+  for(const text of [
+    'Could you stash this article in my Reading List?',
+    'Could you save the page I’m on to my reading list for later?',
+    'Keep this article in my reading list for later.',
+    'I’d like this page saved to my reading list.',
+  ]) assert.equal(await handler(event,{text,preview:true,conversation:true}),null,text);
+  env.ai.status=()=>({hasKey:false});
+  assert.match((await submit('Could you save the page I’m on to my reading list for later?','offline-reading',{},true)).text,
+    /Nothing was saved/);
+  env.ai.status=()=>({hasKey:true});
   assert.equal(await handler(event,{text:'Add a Reading List section to this website',preview:true,conversation:true}),null);
   assert.deepEqual(writes,[url]);
   assert.deepEqual(opens,['dexerion://bookmarks']);
