@@ -335,6 +335,14 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
       dialog.showOpenDialog = async (owner, options) => {
         globalThis.routingFixtureDialogs.push({ owner: owner.webContents.getURL(), options });
         if (options.title.endsWith('.txt')) return { canceled: true, filePaths: [] };
+        if (options.title.endsWith('.md')) {
+          return new Promise(resolve => {
+            globalThis.routingFixtureMarkdownDone = () => {
+              delete globalThis.routingFixtureMarkdownDone;
+              resolve({ canceled: true, filePaths: [] });
+            };
+          });
+        }
         return { canceled: false, filePaths: [location] };
       };
     }, approved);
@@ -354,6 +362,47 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
     const dialogs = await run.app.evaluate(() => globalThis.routingFixtureDialogs);
     expect(dialogs.map(d => d.options.title)).toEqual(['Choose a download folder for .pdf', 'Choose a download folder for .txt']);
     expect(dialogs.every(d => d.owner.includes('shell.html') && d.options.properties.join() === 'openDirectory')).toBe(true);
+
+    if (destination === 'baseline') {
+      await test.step('A canceled owned folder selection does not take newer Settings Search focus', async () => {
+        // The existing disposable dialog mock only delays its cancellation
+        // result. The actual Settings renderer and guarded handler still run.
+        try {
+          expect(await setting(`(() => {
+            const query = document.querySelector('#settings-query');
+            query.value = 'route a file type to another folder';
+            query.dispatchEvent(new Event('input',{bubbles:true}));
+            document.querySelector('#download-rule-ext').value = 'md';
+            const choose = document.querySelector('#download-rule-choose');
+            choose.focus();
+            const ready = document.activeElement === choose && !choose.closest('[data-settings-inactive]');
+            if (ready) choose.click();
+            return ready;
+          })()`)).toBe(true);
+          await expect.poll(() => run.app.evaluate(() => typeof globalThis.routingFixtureMarkdownDone === 'function')).toBe(true);
+          expect(await setting(`(() => {
+            const query = document.querySelector('#settings-query');
+            query.focus(); query.value='download';
+            query.dispatchEvent(new Event('input',{bubbles:true}));
+            return [document.activeElement.id, document.querySelector('#download-rule-choose').disabled];
+          })()`)).toEqual(['settings-query', true]);
+          await run.app.evaluate(() => globalThis.routingFixtureMarkdownDone());
+          await expect.poll(() => setting(`[
+            document.querySelector('#download-rule-status').textContent,
+            document.activeElement.id,
+            document.querySelector('#settings-query').value,
+            document.querySelector('#download-rule-choose').disabled
+          ]`)).toEqual(['No change.', 'settings-query', 'download', false]);
+          expect(await setting('window.dexerion.invoke("dex:download-rule")')).toEqual({ extension: 'pdf', folder: approved });
+          await setting(`(() => {
+            const query = document.querySelector('#settings-query');
+            query.value=''; query.dispatchEvent(new Event('input',{bubbles:true}));
+          })()`);
+        } finally {
+          await run.app.evaluate(() => globalThis.routingFixtureMarkdownDone?.());
+        }
+      });
+    }
 
     await invoke(win, 'dex:new-tab', base + '/page', false);
     await expect.poll(() => page(base + '/page', 'document.readyState')).toBe('complete');

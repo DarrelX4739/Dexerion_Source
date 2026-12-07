@@ -88,3 +88,133 @@ test('Finder status remains in the accessibility tree while idle and announces o
   input('qzx new miss');await settle();
   assert.equal(texts.filter(x=>x.startsWith('No settings match')).length,2);
 });
+
+async function downloadRuleFixture(t) {
+  const dom=new JSDOM(html,{url:'https://dexerion.example/settings#downloads',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window,d=w.document;
+  t.after(()=>w.close());
+  w.scrollTo=()=>{};
+  const calls=[],pending=[];
+  w.dexerion={invoke(channel,...args){
+    if(channel==='dex:download-rule')return Promise.resolve({extension:'pdf',folder:'/owned-fixture/mail'});
+    assert.ok(['dex:download-rule-choose','dex:download-rule-remove'].includes(channel));
+    calls.push([channel,...args]);
+    return new Promise((resolve,reject)=>pending.push({resolve,reject}));
+  }};
+  w.eval(src);
+  w.eval(html.match(/async function initDownloadRule\(\) \{[\s\S]*?\n\}\ninitDownloadRule\(\);/)[0]);
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  await settle();
+  const byId=id=>d.getElementById(id);
+  return {w,d,calls,pending,settle,choose:byId('download-rule-choose'),remove:byId('download-rule-remove'),
+    input:byId('download-rule-ext'),finder:byId('settings-query'),status:byId('download-rule-status'),
+    card:byId('downloads'),current:byId('download-rule-current')};
+}
+
+test('a slow Download Rule result never takes a newer Finder focus or a newer focus that has since blurred',async t=>{
+  for (const [op,failed,blurred] of [['choose',false,false],['choose',true,true],['remove',false,false],['remove',true,true]]) {
+    const f=await downloadRuleFixture(t);
+    f.d.hasFocus=()=>true; // Chromium keeps document focus after the current element is detached or blurred.
+    const start=f[op];
+    start.focus();start.click();
+    assert.equal(f.pending.length,1);
+    assert.ok(f.input.disabled&&f.choose.disabled&&f.remove.disabled);
+    f.finder.focus();f.finder.value='download';
+    f.finder.dispatchEvent(new f.w.Event('input'));
+    f.finder.setSelectionRange(3,3);
+    if(blurred)f.finder.blur();
+    if(failed)f.pending[0].reject(Error('Owned action failed'));
+    else f.pending[0].resolve(op==='choose'?{extension:'pdf',folder:'/owned-fixture/reports'}:null);
+    await f.settle();
+    assert.equal(f.d.activeElement,blurred?f.d.body:f.finder);
+    assert.equal(f.finder.value,'download');
+    assert.equal(f.finder.selectionStart,3);
+    assert.deepEqual(f.calls,op==='choose'?[['dex:download-rule-choose','pdf']]:[['dex:download-rule-remove']]);
+    assert.equal(f.status.hasAttribute('data-error'),failed);
+    assert.equal(f.input.disabled,false);
+  }
+});
+
+test('the owned Download Rule action retains its original focus fallback on success, cancel, and error',async t=>{
+  for (const [op,outcome] of [['choose','save'],['choose','cancel'],['choose','error'],['remove','save'],['remove','error']]) {
+    const f=await downloadRuleFixture(t);
+    let foreground=true;
+    f.d.hasFocus=()=>foreground;
+    if(op==='choose'&&outcome==='save'){
+      f.input.focus();f.input.form.requestSubmit(f.choose);
+    }else{f[op].focus();f[op].click();}
+    assert.equal(f.pending.length,1);
+    f.d.activeElement.blur();
+    if(op==='choose'){
+      foreground=false;f.w.dispatchEvent(new f.w.Event('blur'));
+      foreground=true;f.w.dispatchEvent(new f.w.Event('focus'));
+    }
+    if(outcome==='error')f.pending[0].reject(Error('Owned action failed'));
+    else f.pending[0].resolve(op==='choose'&&outcome==='save'?{extension:'pdf',folder:'/owned-fixture/reports'}:null);
+    await f.settle();
+    assert.equal(f.d.activeElement,op==='choose'?f.choose:outcome==='save'?f.input:f.remove);
+    assert.equal(f.remove.hidden,op==='remove'&&outcome==='save');
+    assert.equal(f.status.hasAttribute('data-error'),outcome==='error');
+    assert.equal(f.status.textContent,outcome==='cancel'?'No change.':outcome==='error'?(op==='choose'?'Owned action failed':'Could not remove the download rule.'):
+      op==='choose'?'Download rule saved.':'Download rule removed.');
+    assert.equal(f.current.textContent,op==='choose'&&outcome==='save'?'.pdf → /owned-fixture/reports':
+      op==='remove'&&outcome==='save'?'No file type rule set.':'.pdf → /owned-fixture/mail');
+  }
+});
+
+test('Download Rule completion does not focus an inactive, re-entered, or background Settings view',async t=>{
+  for (const caseName of ['inactive','away-and-back','hidden-tab','unfocused-choose','blurred-remove']) {
+    const f=await downloadRuleFixture(t);
+    let foreground=true,hidden=false;
+    f.d.hasFocus=()=>foreground;
+    Object.defineProperty(f.d,'hidden',{get:()=>hidden});
+    const changed=caseName==='blurred-remove'?f.remove:f.choose;
+    changed.focus();changed.click();
+    // Model Chromium dropping the disabled control rather than JSDOM keeping it active.
+    f.d.body.tabIndex=-1;f.d.body.focus();f.d.body.removeAttribute('tabindex');
+    assert.equal(f.d.activeElement,f.d.body,caseName);
+    if(caseName==='inactive'||caseName==='away-and-back'){
+      f.w.location.hash='#appearance';f.w.dispatchEvent(new f.w.Event('hashchange'));
+      assert.equal(f.card.hasAttribute('data-settings-inactive'),true);
+      if(caseName==='away-and-back'){
+        f.w.location.hash='#downloads';f.w.dispatchEvent(new f.w.Event('hashchange'));
+        assert.equal(f.card.hasAttribute('data-settings-inactive'),false);
+      }
+    }else if(caseName==='hidden-tab'){
+      hidden=true;f.d.dispatchEvent(new f.w.Event('visibilitychange'));
+      hidden=false;f.d.dispatchEvent(new f.w.Event('visibilitychange'));
+    }else{
+      foreground=false;f.w.dispatchEvent(new f.w.Event('blur'));
+      if(caseName==='blurred-remove')foreground=true;
+    }
+    f.pending[0].resolve(caseName==='blurred-remove'?null:{extension:'pdf',folder:'/owned-fixture/reports'});
+    await f.settle();
+    assert.equal(f.d.activeElement,f.d.body,caseName);
+    foreground=true;f.w.dispatchEvent(new f.w.Event('focus'));
+    assert.equal(f.d.activeElement,f.d.body,'no later window-focus callback may retake focus');
+    assert.equal(f.choose.disabled,false);
+    assert.equal(f.calls.length,1);
+  }
+});
+
+test('Download Rule blocks only repeated activation keys on its own controls, not a new gesture',async t=>{
+  const f=await downloadRuleFixture(t);
+  const key=(target,key,repeat,isComposing=false)=>target.dispatchEvent(new f.w.KeyboardEvent('keydown',
+    {key,repeat,isComposing,bubbles:true,cancelable:true}));
+  for(const target of [f.choose,f.remove]){
+    assert.equal(key(target,'Enter',true),false);
+    assert.equal(key(target,' ',true),false);
+    assert.equal(key(target,'Enter',false),true);
+    assert.equal(key(target,' ',false),true);
+  }
+  assert.equal(key(f.input,'Enter',true),false,'a repeated Enter must not submit the form');
+  assert.equal(key(f.input,'Enter',true,true),true,'leave composing text alone');
+  assert.equal(key(f.input,' ',true),true,'Space in the text field is editing, not activation');
+  assert.equal(key(f.input,'Backspace',true),true);
+  assert.equal(key(f.finder,' ',true),true);
+  assert.deepEqual(f.calls,[]);
+  f.choose.focus();f.choose.click();
+  assert.deepEqual(f.calls,[['dex:download-rule-choose','pdf']]);
+  f.pending[0].resolve(null);await f.settle();
+  assert.equal(f.status.textContent,'No change.');
+});

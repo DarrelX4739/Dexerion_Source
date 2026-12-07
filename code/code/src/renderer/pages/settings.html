@@ -489,6 +489,29 @@ async function initDownloadRule() {
     remove.hidden=!rule;
   }
   function busy(active) { ext.disabled=choose.disabled=remove.disabled=active; }
+  function beginRuleChange(control) {
+    const origin=document.activeElement, section=location.hash;
+    let restore=document.hasFocus()&&!document.hidden&&(origin===control||(control===choose&&origin===ext));
+    const watching=restore?new AbortController():null;
+    if(watching){
+      const options={signal:watching.signal};
+      const release=()=>{restore=false;};
+      document.addEventListener('focusin',e=>{if(e.target!==document.body&&e.target!==origin)release();},options);
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)release();},options);
+      window.addEventListener('hashchange',release,options);
+      // The owned folder picker can briefly blur Settings; only restore once
+      // Settings already has focus again, and never grab window focus.
+      if(control===remove)window.addEventListener('blur',release,options);
+    }
+    busy(true);
+    return target=>{
+      watching?.abort();
+      busy(false);
+      const focused=document.activeElement;
+      if(restore&&document.hasFocus()&&!document.hidden&&location.hash===section&&
+        (focused===document.body||focused===origin)&&target.isConnected&&!target.closest('[hidden],[data-settings-inactive]'))target.focus();
+    };
+  }
   function say(text, error=false) {
     status.textContent=text;
     status.toggleAttribute('data-error',error);
@@ -497,25 +520,30 @@ async function initDownloadRule() {
     render(await window.dexerion.invoke('dex:download-rule'));
     busy(false);
   } catch { say('Could not load the download rule.',true); return; }
+  form.addEventListener('keydown',e=>{
+    if(!e.repeat||e.isComposing)return;
+    const button=e.target===choose||e.target===remove;
+    if((e.key==='Enter'&&(button||e.target===ext))||(e.key===' '&&button))e.preventDefault();
+  });
   form.onsubmit=async e=>{
     e.preventDefault();
     const input=ext.value.trim();
     if(!/^\.?[a-z0-9]{1,12}$/i.test(input)){say('Enter one file extension, such as pdf.',true);ext.focus();return;}
-    busy(true);
+    const finish=beginRuleChange(choose);
     say('');
     try{
       const next=await window.dexerion.invoke('dex:download-rule-choose',input);
       if(next){render(next);say('Download rule saved.');}
       else {say('No change.');}
     }catch(err){say(String(err.message||err).replace(/^.*Error: /,''),true);}
-    finally{busy(false);choose.focus();}
+    finally{finish(choose);}
   };
   remove.onclick=async()=>{
-    busy(true);
+    const finish=beginRuleChange(remove);
     say('');
     try{await window.dexerion.invoke('dex:download-rule-remove');render(null);say('Download rule removed.');}
     catch{say('Could not remove the download rule.',true);}
-    finally{busy(false);(rule?remove:ext).focus();}
+    finally{finish(rule?remove:ext);}
   };
 }
 initDownloadRule();
