@@ -6,6 +6,18 @@
   color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);
   border:1px solid color-mix(in srgb,var(--accent) 26%,transparent);border-radius:var(--r-xs);padding:3px 8px;flex:none}
 .file-kind.chat{color:var(--pmuted);background:var(--pbtn);border-color:var(--pborder)}
+/* On engines without contrast-color(), select white or black at the WCAG
+   luminance crossover for the live sRGB accent. Keep system colors intact. */
+@supports (not (color: contrast-color(white))) and (color: color(from #000 srgb-linear round(down, r, 1) 0 0)) {
+  @media (forced-colors: none) {
+    :is(#reports,#chats) .btn.primary {
+      --files-open-ink-channel: round(down, calc(1.179 - r * 0.2126 - g * 0.7152 - b * 0.0722), 1);
+      color: color(from var(--accent) srgb-linear var(--files-open-ink-channel) var(--files-open-ink-channel) var(--files-open-ink-channel));
+      transition-property: border-color, transform, box-shadow;
+    }
+    :is(#reports,#chats) .btn.primary:hover { filter: none; }
+  }
+}
 </style>
 </head><body><div class="dx-page">
 <div class="dx-head">
@@ -61,7 +73,7 @@ function empty(box, title, sub) {
 
 function action(label, primary, fn) {
   const button = document.createElement('button');
-  button.className = 'btn ghost' + (primary ? ' primary' : '');
+  button.className = primary ? 'btn primary' : 'btn ghost';
   button.textContent = label;
   button.onclick = (event) => { event.stopPropagation(); fn(); };
   return button;
@@ -188,7 +200,9 @@ async function runSearch(revision) {
   }
   if (revision !== searchRevision) return;
   lastHits = Array.isArray(hits) ? hits : [];
-  render();
+  // Only the artifact results changed. Keep the existing chat controls and
+  // their focus while this response settles.
+  renderReports(search.value.trim().toLowerCase(), lastHits);
 }
 
 // (one render() only: the search-aware one above. A second declaration here

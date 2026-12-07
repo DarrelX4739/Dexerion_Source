@@ -543,6 +543,31 @@ initDownloadRule();
   const autoUpdate=document.getElementById('update-auto');
   const checkUpdate=document.getElementById('update-check');
   const updateStatus=document.getElementById('update-status');
+  function disableUpdateControl(control){
+    const wasFocused=document.hasFocus()&&document.activeElement===control;
+    let keepFocus=wasFocused;
+    const giveUp=()=>{keepFocus=false;};
+    const moved=event=>{if(event.target!==document.body)giveUp();};
+    if(wasFocused){
+      document.addEventListener('focusin',moved);
+      window.addEventListener('blur',giveUp);
+    }
+    control.disabled=true;
+    return ()=>{
+      if(wasFocused){
+        document.removeEventListener('focusin',moved);
+        window.removeEventListener('blur',giveUp);
+      }
+      control.disabled=false;
+      if(keepFocus&&document.hasFocus()&&document.activeElement===document.body&&
+        control.isConnected&&!control.closest('[hidden]'))control.focus({preventScroll:true});
+    };
+  }
+  for(const control of [autoUpdate,checkUpdate]){
+    control.addEventListener('keydown',event=>{
+      if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault();
+    });
+  }
   autoUpdate.checked=s.autoUpdate!==false;
   Promise.all([window.dexerion.invoke('dex:update-status'),release]).then(([info,local])=>{
     autoUpdate.disabled=checkUpdate.disabled=!info.supported;
@@ -550,13 +575,13 @@ initDownloadRule();
   }).catch(()=>{updateStatus.textContent='Update settings are unavailable.';});
   autoUpdate.onchange=async()=>{
     const next=autoUpdate.checked;
-    autoUpdate.disabled=true;
+    const finish=disableUpdateControl(autoUpdate);
     try{await window.dexerion.invoke('dex:update-preference',next);toast();}
     catch(err){autoUpdate.checked=!next;toast(err.message,true);}
-    finally{autoUpdate.disabled=false;}
+    finally{finish();}
   };
   checkUpdate.onclick=async()=>{
-    checkUpdate.disabled=true;
+    const finish=disableUpdateControl(checkUpdate);
     updateStatus.textContent='Checking for updates…';
     try{
       const {state}=await window.dexerion.invoke('dex:update-check');
@@ -567,7 +592,7 @@ initDownloadRule();
         error:'Could not check for or download the update. Try again later.',
       })[state]||'Update status unavailable.';
     }catch{updateStatus.textContent='Could not check for updates. Try again later.';}
-    finally{checkUpdate.disabled=false;}
+    finally{finish();}
   };
   document.getElementById('se').value=s.searchEngine;
   document.getElementById('bar').checked=!!s.showBookmarksBar;

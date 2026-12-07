@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { launchDexerion } = require('./app');
+const { trustedViewEnter } = require('./trusted-view-input');
 const { readSearchStatusAX } = require('./search-status-ax');
 const { captureKeyboardState, keyboardPixelProbe } = require('./capture-keyboard-state');
 
@@ -141,6 +142,69 @@ for (const theme of ['dark', 'light']) {
       await state(`document.querySelector('.dl-row .st')?.textContent`, 'Downloading');
       await focused('slow.txt', 'Pause');
       await expect.poll(async () => (await record()).received).toBe(4 * step);
+
+      await test.step('A held Enter cannot activate Resume after Pause replaces its control', async () => {
+        // The same owned loopback item has received four chunks and its
+        // server is holding the rest. There is no new download or OS key.
+        const original = await record();
+        const enter = (phase, repeat = false) => run.app.evaluate(trustedViewEnter, { url, phase, repeat });
+        const probe = 'window.__dexDownloadHold';
+        const trace = () => read(probe + '?.events');
+        await read(`(() => {
+          const controller=new AbortController(), events=[];
+          ${probe}={controller,events};
+          const observe=event=>{
+            if (event.type!=='click' && (event.key!=='Enter' || event.code!=='Enter')) return;
+            const b=event.target.closest?.('button');
+            events.push([event.type,event.repeat===true,event.isTrusted,
+              b?.closest('.dl-row')?.querySelector('.dl-title')?.textContent,b?.textContent]);
+          };
+          for (const type of ['keydown','keyup','click'])
+            document.addEventListener(type,observe,{capture:true,signal:controller.signal});
+        })()`);
+        const oneGesture = [
+          ['keydown', false, true, 'slow.txt', 'Pause'],
+          ['click', false, true, 'slow.txt', 'Pause'],
+          ['keydown', true, true, 'slow.txt', 'Resume'],
+          ['keyup', false, true, 'slow.txt', 'Resume'],
+        ];
+        try {
+          let held = false, failure;
+          try {
+            await enter('down');
+            held = true;
+            await state("document.querySelector('.dl-row .st')?.textContent", 'Paused');
+            await focused('slow.txt', 'Resume');
+            // A still-pending IPC lock must not make the test pass by itself.
+            await state("!document.activeElement.disabled && document.activeElement.getAttribute('aria-disabled')!=='true'", true);
+            await enter('down', true);
+          } catch (error) {
+            failure = error;
+            throw error;
+          } finally {
+            if (held) await enter('up').catch(error => { if (!failure) throw error; });
+          }
+          await expect.poll(trace).toEqual(oneGesture);
+          expect(await record()).toMatchObject({ id: original.id, received: 4 * step, state: 'paused', canResume: true });
+          await focused('slow.txt', 'Resume');
+
+          await enter('press');
+          await state("document.querySelector('.dl-row .st')?.textContent", 'Downloading');
+          await focused('slow.txt', 'Pause');
+          expect(await record()).toMatchObject({ id: original.id, received: 4 * step, state: 'progressing' });
+          expect((await trace()).slice(oneGesture.length).filter(event => event[0] === 'click'))
+            .toEqual([['click', false, true, 'slow.txt', 'Resume']]);
+        } finally {
+          const events=await read(`(() => {
+            const witness=${probe};
+            if (!witness) return [];
+            witness.controller.abort(); delete ${probe};
+            return witness.events;
+          })()`).catch(()=>[]);
+          await info.attach('downloads-held-enter-'+theme+'.json',
+            {body:Buffer.from(JSON.stringify(events)),contentType:'application/json'});
+        }
+      });
 
       await read(`document.querySelector('#download-query').focus()`);
       sendThrough(payload.length, true);

@@ -223,6 +223,38 @@ if (process.argv.includes('--bench')) {
     assert.equal(f.document.activeElement.getAttribute('aria-disabled'), null);
   });
 
+  test('a held transfer key cannot repeat onto its replacement action after a repaint', async (t) => {
+    const f = fixture(html, t);
+    const trigger = (target, type, key, code, repeat = false) => target.dispatchEvent(
+      new f.window.KeyboardEvent(type, { key, code, repeat, bubbles: true, cancelable: true }));
+    const progressing = active({ canResume: false });
+    const paused = active({ state: 'paused' });
+    const finished = complete(1, { id: progressing.id, fileName: progressing.fileName });
+    for (const [start, result, action, next, key, code] of [
+      [progressing, paused, 'Pause', 'Resume', 'Enter', 'Enter'],
+      [paused, progressing, 'Resume', 'Pause', 'Enter', 'NumpadEnter'],
+      [progressing, paused, 'Pause', 'Resume', ' ', 'Space'],
+    ]) {
+      await f.update([start]);
+      const old = button(f.list.children[0], action);
+      old.focus();
+      assert.equal(trigger(old, 'keydown', key, code, true), false);
+      assert.equal(trigger(old, 'keydown', key, code), true, 'a deliberate transfer can activate');
+      await f.update([result]);
+      const replacement = button(f.list.children[0], next);
+      assert.equal(f.document.activeElement, replacement);
+      assert.equal(trigger(replacement, 'keydown', key, code, true), false);
+      await f.update([finished]);
+      const open = button(f.list.children[0], 'Open');
+      assert.equal(f.document.activeElement, open);
+      assert.equal(trigger(open, 'keydown', key, code, true), false, 'do not open on the transfer key repeat');
+      const query = f.document.getElementById('download-query');
+      assert.equal(trigger(query, 'keyup', key, code), true, 'release may take place outside the list');
+      assert.equal(trigger(open, 'keydown', key, code), true);
+      assert.equal(trigger(open, 'keydown', key, code, true), true, 'an unrelated repeat is not captured');
+    }
+  });
+
   test('Downloads announces a committed empty filter once, not on repeated progress or IME edits', async (t) => {
     const f = fixture(html, t);
     const status = f.document.getElementById('search-status');

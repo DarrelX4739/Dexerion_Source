@@ -137,7 +137,7 @@ test('shipped Sessions page submits, inspects, opens and confirms removal of a s
 async function filesSearchFixture(t) {
   const harbour={title:'Harbour report',kind:'report',chatId:'one',index:0,version:1};
   const robotics={title:'Robotics site',kind:'site',chatId:'two',index:1,version:1};
-  const requests=[];
+  const requests=[],openedChats=[];
   const d=await page(t,'files',async(channel,arg)=>{
     if(channel==='dex:ai-reports-list')return [harbour,robotics];
     if(channel==='dex:ai-chats-list')return [{id:'one',title:'Harbour briefing',messageCount:2},{id:'two',title:'Robotics chat',messageCount:3}];
@@ -145,6 +145,7 @@ async function filesSearchFixture(t) {
       assert.equal(arg.limit,30);
       return new Promise((resolve,reject)=>requests.push({term:arg.q,resolve,reject}));
     }
+    if(channel==='dex:ai-open-chat'){openedChats.push(arg);return true;}
     throw Error(channel);
   });
   let serial=0, scheduled=new Map();
@@ -157,7 +158,7 @@ async function filesSearchFixture(t) {
     return serial;
   };
   w.clearTimeout=id=>scheduled.delete(id);
-  return {d,q,requests,harbour,robotics,
+  return {d,q,requests,harbour,robotics,openedChats,
     type(term){q.value=term;q.dispatchEvent(new w.InputEvent('input',{bubbles:true}));},
     async debounce(){
       assert.equal(scheduled.size,1);
@@ -209,6 +210,31 @@ test('Files keeps only the newest artifact hits or failure across clear, duplica
   f.requests[5].reject(Error('the only current failure'));await flush();
   assert.match(f.d.getElementById('reports').textContent,/Nothing matches/);
   assert.deepEqual(f.titles('chats'),['Harbour briefing']);
+});
+
+test('an artifact-only search result keeps the focused chat button and exclusive action styles',async t=>{
+  const f=await filesSearchFixture(t);
+  for(const success of [true,false]){
+    f.type(success?'robotics':'robot');await f.debounce();
+    const chat=f.d.querySelector('#chats button');
+    assert.equal(chat.className,'btn primary');
+    chat.focus();
+    const reply=f.requests.at(-1);
+    if(success)reply.resolve([{...f.robotics,snippet:'match from within the site'}]);
+    else reply.reject(Error('Owned artifact search failure'));
+    await flush();
+    assert.equal(f.d.querySelector('#chats button'),chat);
+    assert.equal(f.d.activeElement,chat);
+    assert.deepEqual(f.titles('chats'),['Robotics chat']);
+    if(success){
+      assert.match(f.d.getElementById('reports').textContent,/match from within the site/);
+      assert.deepEqual([...f.d.querySelectorAll('#reports button')].map(b=>[b.textContent,b.className]),
+        [['Open','btn primary'],['Chat','btn ghost']]);
+    }else assert.match(f.d.getElementById('reports').textContent,/Nothing matches/);
+    chat.click();
+    await flush();
+  }
+  assert.deepEqual(f.openedChats,['two','two']);
 });
 
 test('New Tab removes only the chosen duplicate tile and leaves the tile intact on a failed save',async t=>{
