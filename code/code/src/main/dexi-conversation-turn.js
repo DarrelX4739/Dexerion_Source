@@ -21,27 +21,25 @@ const directFocus = require('./dexi-focus-session');
 
 const bookmarkLibraryRequest=/^(?:please\s+)?(?:open|show(?: me)?|bring up|go to|take me to)\s+(?:(?:my|the)\s+)?bookmarks? library(?: in (?:this browser|dexerion))?[.!?]?$/i;
 
-function focusProposal(text, explicitSessionOnly) {
-  const focus=directFocus.parse(text,{conversational:true,explicitSessionOnly});
+function focusProposal(text) {
+  const focus=directFocus.parse(text,{conversational:true,explicitSessionOnly:true});
   if (!focus || focus.error) return null;
   const {workMin,breakMin,sound,blocklist}=focus;
   return {name:'control_pomodoro',input:{action:'start',workMin,breakMin,
     ...(sound ? {sound} : {}),...(blocklist ? {sites:blocklist.join(',')} : {})}};
 }
 
-function localFallback(text, calls) {
-  const proposed = calls[0];
-  const requestedTool = skillOf(proposed?.name)?.id;
-  const oneUsableProposal = calls.length===1 && !proposed?.parseError;
-  // An explicit library request points to the built-in view, even when
-  // the provider confuses the library with an individual saved bookmark.
-  if (bookmarkLibraryRequest.test(text.trim()) && (calls.length===0 || oneUsableProposal &&
-      ['open_browser_library','manage_bookmarks'].includes(requestedTool)))
+function groundSelectedCall(text, calls) {
+  // No native action from prose, a refusal, or a malformed/mixed response.
+  // Only ground the parameters of a real provider-selected function.
+  if (calls.length!==1 || calls[0]?.parseError || !calls[0]?.input ||
+      typeof calls[0].input!=='object' || Array.isArray(calls[0].input)) return calls;
+  const proposed=calls[0], requestedTool=skillOf(proposed.name)?.id;
+  if (['open_browser_library','manage_bookmarks'].includes(requestedTool) &&
+      bookmarkLibraryRequest.test(text.trim()))
     return [{name:'manage_bookmarks',input:{action:'show_library'}}];
-  if (calls.length && (!oneUsableProposal || requestedTool!=='control_pomodoro')) return calls;
-  // A complete, directly stated session can recover from a mismatched
-  // timer proposal. The normal grounding and approval checks still run.
-  const focus=focusProposal(text,calls.length>0);
+  if (requestedTool!=='control_pomodoro' || proposed.input.action!=='start') return calls;
+  const focus=focusProposal(text);
   return focus ? [focus] : calls;
 }
 
@@ -152,9 +150,10 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         (prior.inferredClock ? ' The inferred local due time was already verified; provide the missing date without changing the time.' : '') : '') : '',
     localTool:async reply=>{
       const initial=first;first=false;
+      if (!reply || reply.ok===false || reply.error) return null;
       let calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
-      if (initial && !prior && reply && !reply.artifact && stillFresh() && !unsafeText.test(message.text))
-        calls=localFallback(message.text,calls);
+      if (initial && !prior && !reply.artifact && stillFresh() && !unsafeText.test(message.text))
+        calls=groundSelectedCall(message.text,calls);
       const local=calls.filter(c=>native.isNativeTool(skillOf(c?.name)?.id));
       if (!local.length) return null;
       if (!initial || !stillFresh() || local.length!==calls.length || local.some(c=>c.parseError)) return {text:denied};
@@ -353,13 +352,6 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         return {text:'Dexerion couldn’t verify the browser action. Check its current state before retrying.'};
       }
     },
-  };
-  turn.runDirect = () => {
-    if (!turn.offer() || prior || !turn.fresh()) return null;
-    const text=message.text;
-    const proposal=bookmarkLibraryRequest.test(text.trim()) ? {name:'manage_bookmarks',input:{action:'show_library'}} :
-      focusProposal(text,true);
-    return proposal ? turn.localTool({toolCalls:[proposal]}) : null;
   };
   return turn;
 }

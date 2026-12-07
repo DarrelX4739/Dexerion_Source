@@ -37,7 +37,7 @@
     { "ext": "xhtml", "name": "Dexerion HTML", "role": "Browser" }
   ],
   "files": [
-    { "from": "../code", "to": ".", "filter": ["**/*", "!dev/**"] },
+    { "from": "../code", "to": ".", "filter": ["**/*", "!dev/**", "!TESTLOG.md"] },
     "package.json"
   ],
   "extraMetadata": {

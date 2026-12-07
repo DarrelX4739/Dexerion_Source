@@ -9734,8 +9734,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try {
       // The skill loop wraps the stream: proposals become consent cards,
       // executors run, results ride back, and the final reply streams on.
-      const local=await nativeTurn.runDirect();
-      if (local) return {ok:true,reqId:id,model:'dexi-local',...local};
+      // Keyless shortcuts have their own dex:ai-native-action route. This chat
+      // goes to the provider before any timer or bookmark action is proposed.
       const shownCreationRuns = new Set();
       const checklistCount=lastUser && !pageContext && !lastUser.context && !lastUser.images?.length &&
         !lastUser.attachments?.length && reportIntent.sourceOnlyChecklistCount(lastUser.text);

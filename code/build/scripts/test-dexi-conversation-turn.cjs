@@ -52,7 +52,6 @@ test('the model chooses whether to complete the last confirmed add; local contex
     assert.equal(f.tasks[0].time,'14:30');
     f.rows.push({role:'model',model:'dexi-local',text:saved.text});
     const turn=f.make(f.user(follow));
-    assert.equal(await turn.runDirect(),null,'referential language is interpreted by the chat model');
     assert.match(turn.suffix,/last_added/);
     assert.doesNotMatch(turn.suffix,/Added test|Complete task: test/,'do not export local result text');
     let requests=0;
@@ -599,21 +598,18 @@ test('redundant provider meridiem markers do not reject a matching explicit cloc
   }
 });
 
-test('a complete Focus Timer request can offer one local fallback when the provider replies in prose',async t=>{
-  const f=fixture();
+test('connected Focus and Bookmark requests require an actual provider call, never acting on prose or errors', async t=>{
+  const f=fixture(), text='Start a 40-minute Focus Timer work session with a 10-minute break. Block YouTube and Facebook during focus.';
   t.after(()=>f.timer.reset());
-  const text='Start a 40-minute Focus Timer work session with a 10-minute break. Block YouTube and Facebook during focus.';
-  const run=()=>f.make(f.user(text)).localTool({text:'I cannot start a timer.',toolCalls:[]});
-  f.allow(false);
-  assert.equal((await run()).text,'Timer unchanged.');
+  for(const prompt of [text,'Open the Bookmarks Library in this browser.']) {
+    for(const reply of [{text:'I cannot do that.',toolCalls:[]}, {text:'Here are the steps.'},
+      {error:'provider unavailable',...response('control_pomodoro',{action:'start'})}]) {
+      const turn=f.make(f.user(prompt),{browser:{bookmarks:{library:()=>assert.fail('Unexpected bookmark action')}}});
+      assert.equal(await turn.localTool(reply),null);
+    }
+  }
+  assert.equal(f.cards.length,0);
   assert.equal(f.timer.state().phase,'idle');
-  assert.match(f.cards[0].detail,/40 min work, 10 min break.*youtube\.com, facebook\.com/);
-  f.allow(true);
-  assert.match((await run()).text,/work phase is running/);
-  assert.deepEqual(f.timer.state().blocklist,['youtube.com','facebook.com']);
-  assert.equal(f.timer.state().workMin,40);
-  assert.equal(f.timer.state().breakMin,10);
-  assert.equal(await f.make(f.user('How do I '+text)).localTool({text:'Instructions'}),null);
 });
 
 test('an explicit compound session keeps the typed durations and sites when the timer proposal disagrees',async t=>{
@@ -645,12 +641,12 @@ test('an explicit Bookmark Library request recovers from the wrong library schem
   assert.match((await run(response('open_browser_library',{section:'bookmarks'}))).text,/No browser action/);
   assert.equal(opened,0);
   f.allow(true);
-  assert.match((await run({text:'I can help with bookmarks.'})).text,/Opened your Bookmarks library/);
-  assert.equal(opened,1);
+  assert.equal(await run({text:'I can help with bookmarks.'}),null);
+  assert.equal(opened,0);
   assert.match((await run(response('manage_bookmarks',{action:'open_saved',name:'Bookmarks Library'}))).text,/Opened your Bookmarks library/);
-  assert.equal(opened,2);
+  assert.equal(opened,1);
   assert.match((await run(response('open_browser_library',{section:'downloads'}))).text,/Opened your Bookmarks library/);
-  assert.equal(opened,3);
+  assert.equal(opened,2);
   const cards=f.cards.length;
   await run({toolCalls:[{name:'manage_bookmarks',parseError:true}]});
   assert.equal(f.cards.length,cards);

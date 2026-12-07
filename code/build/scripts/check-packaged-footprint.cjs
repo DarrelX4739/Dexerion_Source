@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { getRawHeader } = require('@electron/asar');
+const { getRawHeader, listPackage, extractFile } = require('@electron/asar');
 
 // Windows post-prune 29,918,687 B; dev-V 2443d9f0 Linux 29,858,705 B.
 // Intentionally leave about 3.5 MiB for growth; review/update when planned
@@ -44,7 +44,7 @@ function checkPackagedFootprint(archive) {
         'unexpected or invalid packaged member: '+loc);
       files++;
       missing.delete(loc);
-      if(next[0]==='dev') developerFiles.push(loc);
+      if(next[0]==='dev' || loc==='TESTLOG.md') developerFiles.push(loc);
       if(next[0]!=='node_modules')continue;
       npmFiles++;
       npmBytes+=entry.size;
@@ -62,16 +62,34 @@ function checkPackagedFootprint(archive) {
   budget('bundled npm payload',npmBytes,BUDGET.bundledNpm);
   if(forbidden.size)issues.push('previously pruned duplicate npm packages returned: '+[...forbidden].sort().join(', '));
   if(missing.size)issues.push('expected packaged runtime members are missing: '+[...missing].sort().join(', '));
-  if(developerFiles.length)issues.push('developer launch files in the package: '+developerFiles.join(', '));
+  if(developerFiles.length)issues.push('developer-only files in the package: '+developerFiles.sort().join(', '));
   return { appAsarBytes:file.size, appAsarBudgetBytes:BUDGET.appAsar,
     appAsarHeadroomBytes:BUDGET.appAsar-file.size, files, bundledNpmBytes:npmBytes,
     bundledNpmBudgetBytes:BUDGET.bundledNpm,bundledNpmHeadroomBytes:BUDGET.bundledNpm-npmBytes,
     bundledNpmFiles:npmFiles, issues };
 }
+// Review-only, paired check against the specified immediate predecessor. Keep
+// all other baseline paths, including the app's help, legal and attribution
+// text. Test results stay in the repository, not in the installed browser.
+function compareReviewFootprint(previous, candidate) {
+  const inventory = archive => new Set(listPackage(archive).map(n => n.replace(/\\/g, '/').replace(/^\/+/, '')));
+  const before = inventory(previous), after = inventory(candidate);
+  const removed = [...before].filter(n => !after.has(n)).sort();
+  assert.deepEqual(removed, ['TESTLOG.md'], 'only the historical developer QA log may be removed');
+  const docs = [...before].filter(n => n !== 'TESTLOG.md' &&
+    (/\.md$/i.test(n) || /(?:^|\/)(?:licenses?|notices?|copying)(?:[. -]|$)/i.test(n)));
+  for (const name of docs) {
+    assert(extractFile(previous,name).equals(extractFile(candidate,name)), 'packaged notice or documentation changed: '+name);
+  }
+  const deltaBytes = fs.statSync(candidate).size - fs.statSync(previous).size;
+  assert(deltaBytes <= 0, 'packaged archive grew by '+deltaBytes+' bytes');
+  return {removed, unchangedDocuments:docs.length, deltaBytes};
+}
 if(require.main===module){
   try {
-    assert.equal(process.argv.length,3,'usage: node check-packaged-footprint.cjs <.../resources/app.asar>');
+    assert([3,4].includes(process.argv.length),'usage: node check-packaged-footprint.cjs candidate-app.asar [predecessor-app.asar]');
     const result=checkPackagedFootprint(path.resolve(process.argv[2]));
+    if(process.argv[3]) result.comparison=compareReviewFootprint(path.resolve(process.argv[3]),path.resolve(process.argv[2]));
     console.log(JSON.stringify(result));
     if(result.issues.length) {
       console.error('Packaged footprint guard failed:\n- '+result.issues.join('\n- ')+
@@ -83,4 +101,4 @@ if(require.main===module){
     process.exitCode=1;
   }
 }
-module.exports={ BUDGET, REQUIRED, checkPackagedFootprint };
+module.exports={ BUDGET, REQUIRED, checkPackagedFootprint, compareReviewFootprint };

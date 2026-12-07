@@ -79,6 +79,12 @@ jobs:
             )
             echo '::endgroup::'
           done
+      - name: Verify the paired installed archive manifests and notice files
+        if: github.ref == 'refs/heads/review/dec07-native-qa'
+        shell: bash
+        run: |
+          archive='code/build/dist/${{ matrix.target }}-unpacked/resources/app.asar'
+          node candidate/code/build/scripts/check-packaged-footprint.cjs "candidate/$archive" "baseline/$archive"
       - name: Measure both Linux packages on the same runner
         if: runner.os == 'Linux'
         run: xvfb-run -a node candidate/code/build/scripts/bench-resources.cjs

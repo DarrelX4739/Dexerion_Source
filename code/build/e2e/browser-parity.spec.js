@@ -288,8 +288,10 @@ test('Bookmark all tabs saves unique pages from only the invoking window and acc
     expect(await pageEval('dexerion://bookmarks', 'document.querySelectorAll("#tab-folders .bookmark-link").length')).toBe(2);
   }));
 
-test('live tab remains rendered while the options menu is open, and after tab switches and reload', () =>
-  withArticle(async ({ app, win, url, pageEval, invoke, sendMenu, visits }) => {
+function verifyLiveTabPaint(gpu) {
+  return withArticle(async ({ app, win, url, pageEval, invoke, sendMenu, visits }) => {
+    // Verify the launch policy, not the presence of a physical GPU on the runner.
+    expect(await app.evaluate(({ app }) => app.commandLine.hasSwitch('disable-gpu'))).toBe(gpu === 'off');
     const otherUrl = new URL('/second-paint', url).href;
     const original = (await invoke('dex:get-state')).active;
     const other = await invoke('dex:new-tab', otherUrl, true);
@@ -501,7 +503,13 @@ test('live tab remains rendered while the options menu is open, and after tab sw
     await win.locator('#command-query').press('Escape');
     await expect(win.locator('#command-dialog')).toBeHidden();
     await expect.poll(paintsGreen).toBe(true);
-  }, { gpu: 'adaptive' }));
+  }, { gpu });
+}
+
+test('live tab remains rendered while the options menu is open, and after tab switches and reload', () =>
+  verifyLiveTabPaint('adaptive'));
+test('software compositing paints the same live tab through menu, switching, sleeping and detached reload', () =>
+  verifyLiveTabPaint('off'));
 
 test('Adaptive GPU paints a main document that completed while its tab was detached', () =>
   checkBackgroundPaint());

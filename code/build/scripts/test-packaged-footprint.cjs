@@ -5,7 +5,7 @@ const os=require('node:os');
 const path=require('node:path');
 const test=require('node:test');
 const {createPackage}=require('@electron/asar');
-const {BUDGET,REQUIRED,checkPackagedFootprint}=require('./check-packaged-footprint.cjs');
+const {BUDGET,REQUIRED,checkPackagedFootprint,compareReviewFootprint}=require('./check-packaged-footprint.cjs');
 
 async function fixture(t,extend){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'dex-footprint-control-'));
@@ -36,14 +36,15 @@ test('accepts a lean built archive and reports exact npm bytes and headroom',asy
   assert.equal(result.files,REQUIRED.length);
   assert.equal(result.bundledNpmFiles,1);
 });
-test('flags a missing feature asset or shipped developer entrypoint',async t=>{
+test('flags a missing feature asset, shipped developer entrypoint or archived QA log',async t=>{
   const archive=await fixture(t,put=>{
     fs.unlinkSync(put('assets/pdf/pdf.worker.min.mjs',''));
     put('dev/self-test.js','/* development only */');
+    put('TESTLOG.md','historical developer QA log');
   });
   assert.deepEqual(checkPackagedFootprint(archive).issues,[
     'expected packaged runtime members are missing: assets/pdf/pdf.worker.min.mjs',
-    'developer launch files in the package: dev/self-test.js',
+    'developer-only files in the package: TESTLOG.md, dev/self-test.js',
   ]);
 });
 test('detects known nested duplicates even below both budgets',async t=>{
@@ -68,4 +69,17 @@ test('refuses a secondary unpacked payload that would escape either budget',asyn
   const a=await fixture(t);
   fs.mkdirSync(a+'.unpacked');
   assert.throws(()=>checkPackagedFootprint(a),/unexpected unpacked payload/);
+});
+
+test('paired review drops only the developer log, keeps docs intact and cannot grow the archive', async t => {
+  const before = await fixture(t, put => { put('TESTLOG.md','historical QA '.repeat(400)); put('LICENSE.txt','notice'); });
+  const after = await fixture(t, put => put('LICENSE.txt','notice'));
+  const result = compareReviewFootprint(before, after);
+  assert.deepEqual(result.removed, ['TESTLOG.md']);
+  assert.equal(result.unchangedDocuments, 1);
+  assert(result.deltaBytes < 0);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t)), /only the historical/);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => put('LICENSE.txt','different'))), /notice or documentation changed/);
+  const large = await fixture(t, put => { put('LICENSE.txt','notice'); put('extra.bin',Buffer.alloc(8192)); });
+  assert.throws(() => compareReviewFootprint(before, large), /archive grew/);
 });

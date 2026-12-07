@@ -26,10 +26,13 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     explicitFocus:'Start a 40-minute Focus Timer work session with a 10-minute break. Block YouTube and Facebook during focus.',
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
+    explicitBookmarks:'Open the Bookmarks Library in this browser.',
+    bookmarksProse:'Show me the Bookmarks Library in Dexerion.',
     next:'Thanks, what can you help with now?',
   };
   const mock=await startAiMock({replyFor(body){
     const input=body.messages?.findLast(x=>x.role==='user')?.content || '';
+    if (input===messages.bookmarksProse) return 'I did not open a page.';
     const calls={
       [messages.incident]:['manage_tasks',{action:'add',title:'attend music info session at e39'}],
       [messages.complete]:['manage_tasks',{action:'complete',title:'attend music info session at e39'}],
@@ -50,6 +53,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       [messages.history]:['manage_browsing_history',{action:'clear_all'}],
       [messages.theme]:['manage_browser_settings',{action:'set_theme',theme:'dark'}],
       [messages.library]:['open_browser_library',{section:'downloads'}],
+      [messages.explicitBookmarks]:['manage_bookmarks',{action:'show_library'}],
     };
     const row=calls[input];
     if (!row) return 'I can help in Dexerion.';
@@ -211,7 +215,22 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     await allow('Start the Focus Timer?');
     await expect.poll(()=>rpc('dex:pomo-state')).toMatchObject({phase:'work',running:true,workMin:40,breakMin:10,
       blocklist:expect.arrayContaining(['youtube.com','facebook.com'])});
-    expect(mock.requests.some(({body})=>body.messages?.at(-1)?.content===messages.explicitFocus)).toBe(false);
+    const selectedRequests=prompt=>mock.requests.filter(({body})=>body.messages?.at(-1)?.content===prompt);
+    expect(selectedRequests(messages.explicitFocus)).toHaveLength(1);
+    expect(selectedRequests(messages.explicitFocus)[0].body.tools.map(t=>t.function.name)).toEqual(
+      expect.arrayContaining(['control_pomodoro','manage_bookmarks','make_report','make_site']));
+    const tabsBefore=(await rpc('dex:get-state')).tabs.length;
+    await say(messages.bookmarksProse);
+    await expect(thread).toContainText('I did not open a page.');
+    await expect(card).toBeHidden();
+    expect((await rpc('dex:get-state')).tabs).toHaveLength(tabsBefore);
+    expect(selectedRequests(messages.bookmarksProse)).toHaveLength(1);
+    await say(messages.explicitBookmarks);
+    await expect(card).toContainText(/Bookmarks library/i);
+    expect(selectedRequests(messages.explicitBookmarks)).toHaveLength(1);
+    await win.locator('#ai-ask-no').click();
+    await expect(card).toBeHidden();
+    expect((await rpc('dex:get-state')).tabs).toHaveLength(tabsBefore);
     await say(messages.history);
     await expect(card).toContainText('Clear all browsing history?');
     await win.click('#ai-ask-no');
