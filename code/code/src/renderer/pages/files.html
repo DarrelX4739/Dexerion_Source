@@ -6,6 +6,53 @@
   color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);
   border:1px solid color-mix(in srgb,var(--accent) 26%,transparent);border-radius:var(--r-xs);padding:3px 8px;flex:none}
 .file-kind.chat{color:var(--pmuted);background:var(--pbtn);border-color:var(--pborder)}
+/* Default Library styling: searchable rows, readable types, and actions
+   that do not disappear until the user guesses where to point. */
+:root[data-theme]:not([data-skin]) .dx-page { padding-block-start: 32px; }
+:root[data-theme]:not([data-skin]) .dx-head { margin-block-end: 22px; }
+:root[data-theme]:not([data-skin]) .dx-section { margin-block: 20px 8px; }
+:root[data-theme]:not([data-skin]) .dx-section h2 { text-transform: none; letter-spacing: .01em; }
+:root[data-theme]:not([data-skin]) .dx-list {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+:root[data-theme]:not([data-skin]) .dx-item { padding: 11px 0; }
+:root[data-theme]:not([data-skin]) .file-kind {
+  inline-size: 7.2em;
+  overflow-wrap: anywhere;
+  color: var(--pfg-2);
+  background: transparent;
+  border-color: var(--pborder);
+  text-align: center;
+}
+:root[data-theme]:not([data-skin]) .dx-item .actions { opacity: 1; }
+:root[data-theme]:not([data-skin]) .dx-item .actions .btn {
+  padding-inline: 11px;
+  color: var(--pfg);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme]:not([data-skin]) .dx-item .actions .btn.primary { border-color: var(--pborder); }
+:root[data-theme]:not([data-skin]) .dx-item .actions .btn:hover {
+  background: var(--phover-btn);
+  border-color: var(--pborder-2);
+  transform: none;
+}
+:root[data-theme]:not([data-skin]) .dx-empty { padding: 14px 0 18px; text-align: start; }
+@media (max-width: 480px) {
+  :root[data-theme]:not([data-skin]) .dx-page { padding-inline: clamp(16px, 5vw, 24px); }
+  :root[data-theme]:not([data-skin]) .dx-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 10px;
+  }
+  :root[data-theme]:not([data-skin]) .file-kind { justify-self: start; }
+  :root[data-theme]:not([data-skin]) .dx-item .actions { grid-column: 2; flex-wrap: wrap; }
+}
 </style>
 </head><body><div class="dx-page">
 <div class="dx-head">

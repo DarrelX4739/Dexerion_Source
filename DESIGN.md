@@ -102,6 +102,8 @@ text and dividing rules; AI Search follows the current browser theme.
 Extensions brings installed items forward by shortening the setup sections,
 keeps disabled names legible, and reserves the filled accent for the main
 Store entry point without hiding permissions or recovery actions.
+Files uses the same flat Library rows, with readable artifact types and
+visible Open/Chat actions; the report document's own design is unchanged.
 These are presentation changes, not new browser or assistant actions.
 
 Reference principles: [Dia](https://www.diabrowser.com/changelog/windows)
