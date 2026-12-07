@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { getRawHeader, listPackage, extractFile } = require('@electron/asar');
+const { getRawHeader, extractFile } = require('@electron/asar');
 
 // Windows post-prune 29,918,687 B; dev-V 2443d9f0 Linux 29,858,705 B.
 // Intentionally leave about 3.5 MiB for growth; review/update when planned
@@ -72,14 +72,27 @@ function checkPackagedFootprint(archive) {
 // all other baseline paths, including the app's help, legal and attribution
 // text. Test results stay in the repository, not in the installed browser.
 function compareReviewFootprint(previous, candidate) {
-  const inventory = archive => new Set(listPackage(archive).map(n => n.replace(/\\/g, '/').replace(/^\/+/, '')));
+  const inventory = archive => {
+    const files = new Set();
+    function walk(entries, prefix) {
+      for (const [name, entry] of Object.entries(entries)) {
+        const member = prefix ? prefix + '/' + name : name;
+        if (entry.files) walk(entry.files, member); else files.add(member);
+      }
+    }
+    walk(getRawHeader(archive).header.files, '');
+    return files;
+  };
   const before = inventory(previous), after = inventory(candidate);
   const removed = [...before].filter(n => !after.has(n)).sort();
   assert.deepEqual(removed, ['TESTLOG.md'], 'only the historical developer QA log may be removed');
   const docs = [...before].filter(n => n !== 'TESTLOG.md' &&
     (/\.md$/i.test(n) || /(?:^|\/)(?:licenses?|notices?|copying)(?:[. -]|$)/i.test(n)));
   for (const name of docs) {
-    assert(extractFile(previous,name).equals(extractFile(candidate,name)), 'packaged notice or documentation changed: '+name);
+    // Compare slash-stable names, but @electron/asar's directory lookup
+    // splits on the host separator (not both separators on Windows).
+    const member = name.split('/').join(path.sep);
+    assert(extractFile(previous,member).equals(extractFile(candidate,member)), 'packaged notice or documentation changed: '+name);
   }
   const deltaBytes = fs.statSync(candidate).size - fs.statSync(previous).size;
   assert(deltaBytes <= 0, 'packaged archive grew by '+deltaBytes+' bytes');

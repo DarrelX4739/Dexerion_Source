@@ -72,14 +72,19 @@ test('refuses a secondary unpacked payload that would escape either budget',asyn
 });
 
 test('paired review drops only the developer log, keeps docs intact and cannot grow the archive', async t => {
-  const before = await fixture(t, put => { put('TESTLOG.md','historical QA '.repeat(400)); put('LICENSE.txt','notice'); });
-  const after = await fixture(t, put => put('LICENSE.txt','notice'));
+  const docs = (put, nestedNotice='nested dependency notice') => {
+    put('LICENSE.txt', 'notice');
+    put('node_modules/adm-zip/LICENSE', nestedNotice);
+    put('vendor/licenses/COPYING', 'attribution');
+  };
+  const before = await fixture(t, put => { put('TESTLOG.md','historical QA '.repeat(400)); docs(put); });
+  const after = await fixture(t, put => docs(put));
   const result = compareReviewFootprint(before, after);
   assert.deepEqual(result.removed, ['TESTLOG.md']);
-  assert.equal(result.unchangedDocuments, 1);
+  assert.equal(result.unchangedDocuments, 3);
   assert(result.deltaBytes < 0);
   await assert.rejects(async () => compareReviewFootprint(before, await fixture(t)), /only the historical/);
-  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => put('LICENSE.txt','different'))), /notice or documentation changed/);
-  const large = await fixture(t, put => { put('LICENSE.txt','notice'); put('extra.bin',Buffer.alloc(8192)); });
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => docs(put,'different'))), /notice or documentation changed: node_modules\/adm-zip\/LICENSE/);
+  const large = await fixture(t, put => { docs(put); put('extra.bin',Buffer.alloc(8192)); });
   assert.throws(() => compareReviewFootprint(before, large), /archive grew/);
 });
