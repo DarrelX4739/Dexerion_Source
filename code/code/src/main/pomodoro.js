@@ -35,7 +35,7 @@ function createPomodoro({ profile, notify, onChange }) {
   const state = {
     phase: 'idle', // idle | work | break
     running: false,
-    remainMs: DEFAULTS.workMin * 60000,
+    remainMs: savedConfig().workMin * 60000,
     endsAt: 0,
     timer: null,
   };

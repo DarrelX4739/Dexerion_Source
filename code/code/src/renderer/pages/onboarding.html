@@ -163,6 +163,16 @@
   async function complete(action) {
     if (saving) return;
     const patch = action === 'finish' ? choicePatch() : null;
+    const invoked = action === 'finish' ? next : skip;
+    const recovery = document.activeElement === invoked ? new AbortController() : null;
+    let restoreFocus = Boolean(recovery);
+    if (recovery) {
+      const signal = recovery.signal;
+      document.addEventListener('focusin', event => {
+        if (event.target !== invoked && event.target !== document.body) restoreFocus = false;
+      }, { signal });
+      window.addEventListener('blur', () => { restoreFocus = false; }, { signal });
+    }
     saving = true;
     status.textContent = '';
     skip.disabled = back.disabled = next.disabled = true;
@@ -176,9 +186,21 @@
       next.disabled = !loaded;
       appearance.disabled = !loaded;
       toolInputs.disabled = !initial.toolsAvailable;
+      if (restoreFocus && document.hasFocus() && document.activeElement === document.body && !invoked.disabled) {
+        invoked.focus({ preventScroll: true });
+      }
+    } finally {
+      recovery?.abort();
     }
   }
 
+  const ignoreHeldActivation = event => {
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+  };
+  skip.addEventListener('keydown', ignoreHeldActivation);
+  next.addEventListener('keydown', event => {
+    if (index === steps.length - 1) ignoreHeldActivation(event);
+  });
   skip.onclick = () => complete('skip');
   back.onclick = () => { index--; render(true); };
   next.onclick = () => {

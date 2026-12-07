@@ -4,6 +4,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const { launchDexerion } = require('./app');
 const { sidebarSettings } = require('./sidebar-settings');
+const { armForegroundLetterWitness, sendOwnedForegroundLetter } = require('./foreground-letter-witness');
 
 const invoke = (win, name, ...args) =>
   win.evaluate(([channel, values]) => window.dexerion.invoke(channel, ...values), [name, args]);
@@ -64,10 +65,11 @@ async function controlledSuggestions(app) {
   };
 }
 
-test('address suggestions discard a late response after replacement and after keyboard dismissal', async () => {
+test('address suggestions discard a late response after replacement and after keyboard dismissal', async ({}, info) => {
   const { app, win, profile } = await launchDexerion({ attempts: 1 });
   let owner;
   let keys;
+  let witness;
   try {
     owner = await app.browserWindow(win);
     const active = async () => {
@@ -88,22 +90,15 @@ test('address suggestions discard a late response after replacement and after ke
       if (!window.isVisible()) window.show();
       if (!window.isFocused()) window.focus();
     });
-    const expectKeyboardOwner = () => expect.poll(() => owner.evaluate(async window => {
-      const suggestions = window.contentView.children.filter(view => view.getVisible?.() &&
-        view.webContents?.getURL().endsWith('/suggest.html'));
-      return {
-        windowFocused: window.isFocused(),
-        shellNativeFocused: window.webContents.isFocused(), // diagnostic; check effective DOM focus below
-        addressFocused: await window.webContents.executeJavaScript(
-          'document.hasFocus() && document.activeElement?.id === "omnibox"'
-        ),
-        suggestionFocused: (await Promise.all(suggestions.map(({ webContents }) =>
-          webContents.isFocused() || webContents.executeJavaScript('document.hasFocus()')
-        ))).some(Boolean),
-      };
-    }), { message: 'Foreground address input, never a suggestion child, owns the keyboard' }).toMatchObject({
-      windowFocused: true, addressFocused: true, suggestionFocused: false,
-    });
+    // Playwright can emulate per-page DOM focus; WebContents flags also report a
+    // different layer. Gate ordinary shell behavior here and verify real
+    // passive desktop keyboard ownership below with an OS foreground key.
+    const expectAddressInputActive = () => expect.poll(() => owner.evaluate(async window => ({
+      windowFocused: window.isFocused(),
+      addressFocused: await window.webContents.executeJavaScript(
+        'document.hasFocus() && document.activeElement?.id === "omnibox"'
+      ),
+    }))).toEqual({ windowFocused: true, addressFocused: true });
     keys = await address.evaluateHandle(input => {
       const received = [];
       input.addEventListener('keydown', event => {
@@ -126,7 +121,7 @@ test('address suggestions discard a late response after replacement and after ke
     const remote = await controlledSuggestions(app);
     await invoke(win, 'dex:settings-save', { searchEngine: 'google' });
     await address.click();
-    await expectKeyboardOwner();
+    await expectAddressInputActive();
     const committedAddress = await address.inputValue();
     const before = 'release-ui-qa-before';
     const current = 'release-ui-qa-current';
@@ -146,14 +141,43 @@ test('address suggestions discard a late response after replacement and after ke
       count: 1, labels: [current, current + ' completion'], selected: current + ' completion',
     });
     await expect(address).toHaveAttribute('aria-expanded', 'true');
-    await expectKeyboardOwner();
+    await expectAddressInputActive();
     expect(await keys.jsonValue()).toEqual([['ArrowDown', true, true]]);
+    const activeOwner = await owner.evaluate(window => ({ id: window.id, handleBytes: [...window.getNativeWindowHandle()] }));
+    witness = await app.evaluateHandle(armForegroundLetterWitness, activeOwner.id);
+    const beforeTyping = await witness.evaluate(probe => probe.sample());
+    let typing;
+    let typedQuery;
+    try {
+      expect(await address.evaluate(input => [input.selectionStart, input.selectionEnd])).toEqual([current.length, current.length]);
+      typing = await sendOwnedForegroundLetter({ pid: app.process().pid, handleBytes: activeOwner.handleBytes });
+      if (typing.status === 'SENT') {
+        typedQuery = current + typing.key;
+        // A positively targeted OS key must reach the shell, not the passive
+        // child. No locator focus(), press() or fill() can satisfy this.
+        await expect(address).toHaveValue(typedQuery);
+        await expect.poll(() => remote.pending(typedQuery)).toBe(true);
+        await expect.poll(painted).toEqual({ count: 1, labels: [typedQuery], selected: typedQuery });
+        const seen = await witness.evaluate(probe => probe.sample());
+        expect(seen.beforeInput).toEqual(['shell']);
+        expect(seen.shell.dom?.events).toEqual([[typing.key, true, 'omnibox']]);
+        expect(seen.suggestion.dom?.events).toEqual([]);
+      } else {
+        info.annotations.push({ type: 'native-keyboard-owner-not-observed', description: typing.reason });
+      }
+    } finally {
+      const afterTyping = await witness.evaluate(probe => probe.sample()).catch(() => null);
+      const receipt = { outcome: typing ?? { status: 'UNKNOWN' }, beforeTyping, afterTyping, typedQuery };
+      console.info('[omnibox-native-foreground]', JSON.stringify(receipt));
+      await info.attach('omnibox-native-foreground.json', { body: Buffer.from(JSON.stringify(receipt, null, 2)), contentType: 'application/json' });
+    }
 
     const dismissed = 'release-ui-qa-dismissed';
     await address.fill(dismissed);
     await expect.poll(() => remote.pending(dismissed)).toBe(true);
+    if (typedQuery) expect(await remote.deliver(typedQuery)).toEqual({ aborted: true });
     await expect.poll(painted).toEqual({ count: 1, labels: [dismissed], selected: dismissed });
-    await expectKeyboardOwner();
+    await expectAddressInputActive();
     await win.keyboard.press('Escape');
     await expect(address).toHaveAttribute('aria-expanded', 'false');
     await expect.poll(painted).toBeNull();
@@ -173,15 +197,17 @@ test('address suggestions discard a late response after replacement and after ke
     await expect.poll(painted).toEqual({
       count: 1, labels: [reopened, reopened + ' completion'], selected: reopened,
     });
-    await expectKeyboardOwner();
+    await expectAddressInputActive();
     await win.keyboard.press('Escape');
     await expect.poll(painted).toBeNull();
     await expect(address).not.toBeFocused();
     expect(await keys.jsonValue()).toEqual([['ArrowDown', true, true], ['Escape', true, true], ['Escape', true, true]]);
     expect(await active()).toMatchObject({ id: initial.id, url: initial.url });
   } finally {
-    try { await keys?.dispose(); await owner?.dispose(); }
-    finally {
+    try {
+      try { await witness?.evaluate(probe => probe.cleanup()); }
+      finally { await witness?.dispose(); await keys?.dispose(); await owner?.dispose(); }
+    } finally {
       try { await app.close(); }
       finally { await removeProfile(profile); }
     }

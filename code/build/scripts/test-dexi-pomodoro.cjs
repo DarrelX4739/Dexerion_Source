@@ -269,3 +269,23 @@ test('Focus cancels old ticks on pause and skips missed ticks after a late wake'
   assert.equal(updates.some(([kind]) => kind === 'tick'), false);
   assert.equal(timer.state().running, false);
 });
+
+test('a brand-new idle Focus Timer and Dexi status reflect the same clamped saved work duration without writing', () => {
+  for (const [saved,expected] of [[42,42],['75.9',75],[1000,180],[0,1],['not a duration',25],[undefined,25]]) {
+    const settings={pomoWorkMin:saved,pomoBreakMin:9,pomoSound:'rain',pomoVolume:33,pomoBlocklist:['fixture.test']};
+    const before=structuredClone(settings);
+    let saves=0,changes=0;
+    const timer=createPomodoro({profile:{data:{settings},saveSoon(){saves++;}},onChange(){changes++;}});
+    const ready=timer.state(), fromDexi=createDexiPomodoro(timer)('status').state;
+    assert.deepEqual([ready.phase,ready.remainMs,ready.workMin,ready.breakMin,ready.running,ready.endsAt],
+      ['idle',expected*60000,expected,9,false,0]);
+    assert.deepEqual(fromDexi,{phase:'idle',running:false,remainMs:expected*60000,endsAt:0});
+    assert.equal(timer.blocks('https://fixture.test/'),false);
+    assert.deepEqual(settings,before);
+    assert.deepEqual([saves,changes],[0,0],'reading cold state never starts a timer, notifies or persists');
+    assert.equal(timer.toggle().remainMs,ready.remainMs,'the first Start uses the duration Ready displayed');
+    assert.equal(timer.reset().remainMs,ready.remainMs);
+    assert.deepEqual(settings,before);
+    assert.equal(saves,0);
+  }
+});

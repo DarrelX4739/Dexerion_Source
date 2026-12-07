@@ -35,6 +35,20 @@
 .newbox input{width:100%;margin-bottom:8px}
 .newbox .row{display:flex;gap:10px;margin-top:6px}
 
+/* Preserve a usable name field before letting profile actions claim a row.
+   The minimum follows the text metrics, so larger text wraps earlier without
+   changing the wide light layout or the existing dark design. */
+[data-theme="light"] .acct { flex-wrap: wrap; }
+[data-theme="light"] .acct .info {
+  --account-edit-width: min(max(0px, calc(100% - 64px)), calc(10ch + 88px));
+  flex-basis: var(--account-edit-width);
+  min-inline-size: var(--account-edit-width);
+}
+[data-theme="light"] .acct .info b { overflow-wrap: anywhere; }
+[data-theme="light"] .acct .acts { max-inline-size: 100%; }
+[data-theme="light"] .rename { flex-wrap: wrap; }
+[data-theme="light"] .rename input { min-inline-size: min(100%, 96px); }
+
 /* Keep profile information and its existing actions on separate lines when
    the window is too narrow for both. Only the dark presentation changes. */
 [data-theme="dark"] #list.dx-card {
@@ -106,6 +120,8 @@ function mkBtn(label,cls,fn){
   const b=document.createElement('button');b.className='btn '+(cls||'');b.textContent=label;b.onclick=fn;return b;
 }
 
+const renamingAccounts=new Set();
+const accountNameViews=new Map();
 async function load(){
   // A failed load must not look like "no accounts yet": DexPage.guard shows
   // what went wrong and offers a retry.
@@ -113,6 +129,7 @@ async function load(){
   if(!d)return;
   const l=document.getElementById('list');
   l.innerHTML='';
+  accountNameViews.clear();
   if(!d.accounts.length){
     const e=document.createElement('div');e.className='dx-empty';
     e.innerHTML='<b>No accounts yet</b><span>Add one below to keep work and personal browsing separate.</span>';
@@ -160,14 +177,42 @@ async function load(){
     const rn=document.createElement('div');rn.className='rename';
     const rin=document.createElement('input');rin.type='text';rin.maxLength=40;rin.value=a.name;
     rin.placeholder='Account name';
-    rin.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();saveName();}});
+    let revision=0;
+    rin.addEventListener('input',()=>revision++);
+    accountNameViews.set(a.id,(name,submittedField,submittedValue,submittedRevision)=>{
+      const unchanged=rin===submittedField
+        ? revision===submittedRevision&&rin.value===submittedValue
+        : revision===0&&rin.value===a.name;
+      a.name=name;
+      nm.textContent=name;
+      if(!av.querySelector('img'))av.textContent=name.trim().charAt(0).toUpperCase();
+      // Update the saved label without remounting the current editor or using
+      // the earlier submit to overwrite text the user entered afterwards.
+      if(unchanged)rin.value=name;
+    });
     const saveName=async()=>{
-      const v=rin.value.trim();
+      if(renamingAccounts.has(a.id))return;
+      const submitted=rin.value, submittedRevision=revision;
+      const v=submitted.trim();
       if(!v||v===a.name){rin.value=a.name;return;}
-      try{await window.dexerion.invoke('dex:account-rename',{id:a.id,name:v});load();}
-      catch(err){await window.dexerion.invoke('dex:notice', 'Could not rename: '+err.message).catch(()=>{});rin.value=a.name;}
+      renamingAccounts.add(a.id);
+      try{
+        const saved=await window.dexerion.invoke('dex:account-rename',{id:a.id,name:v});
+        if(saved?.id!==a.id||typeof saved.name!=='string'||!saved.name.trim())throw new Error('The browser did not confirm the name.');
+        accountNameViews.get(a.id)?.(saved.name,rin,submitted,submittedRevision);
+      }catch(err){
+        void window.dexerion.invoke('dex:notice', 'Could not rename: '+err.message).catch(()=>{});
+      }finally{
+        renamingAccounts.delete(a.id);
+      }
     };
+    rin.addEventListener('keydown',e=>{
+      if(e.key==='Enter'){e.preventDefault();if(!e.repeat)void saveName();}
+    });
     const rbtn=document.createElement('button');rbtn.className='btn ghost';rbtn.textContent='Rename';
+    rbtn.addEventListener('keydown',e=>{
+      if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
+    });
     rbtn.onclick=saveName;
     rn.append(rin,rbtn);
     if(a.avatar){
@@ -278,12 +323,30 @@ async function renderGoogle(box,a){
   }
 }
 
-document.getElementById('add').onclick=async()=>{
-  const nm=document.getElementById('nm').value.trim()||'Account';
+const addAccount=document.getElementById('add');
+const accountDraft=['nm','em','gm'].map(id=>document.getElementById(id));
+let addingAccount=false, draftRevision=0;
+for(const field of accountDraft)field.addEventListener('input',()=>draftRevision++);
+addAccount.addEventListener('keydown',event=>{
+  if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault();
+});
+addAccount.onclick=async()=>{
+  if(addingAccount)return;
+  const revision=draftRevision;
+  const submitted=accountDraft.map(field=>field.value);
+  const [name,email,googleEmail]=submitted.map(value=>value.trim());
+  addingAccount=true;
   try{
-    await window.dexerion.invoke('dex:account-create',{name:nm,email:document.getElementById('em').value.trim(),googleEmail:document.getElementById('gm').value.trim()});
-  }catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});return;}
-  document.getElementById('nm').value='';document.getElementById('em').value='';document.getElementById('gm').value='';
+    await window.dexerion.invoke('dex:account-create',{name:name||'Account',email,googleEmail});
+  }catch(err){
+    await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});return;
+  }finally{
+    addingAccount=false;
+  }
+  // This receipt acknowledges the snapshot submitted, not any newer draft.
+  if(revision===draftRevision&&accountDraft.every((field,i)=>field.value===submitted[i])){
+    for(const field of accountDraft)field.value='';
+  }
   load();
 };
 load();

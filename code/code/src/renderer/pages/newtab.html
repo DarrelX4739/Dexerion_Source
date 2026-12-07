@@ -660,7 +660,7 @@ body.ai .daylight{display:none}
   <div id="ai-note">Enter sends · Shift+Enter for a new line · Ctrl+V attaches images · AI can make mistakes — check important details.</div>
 </div>
 
-<div class="sect" id="starred-title"><h2>Starred</h2><span class="ln"></span><span class="n" id="starred-n"></span></div>
+<div class="sect" id="starred-title"><h2 tabindex="-1">Starred</h2><span class="ln"></span><span class="n" id="starred-n"></span></div>
 <div id="starred"></div>
 
 <div id="tasks-panel">
@@ -701,6 +701,10 @@ function paintFav(favEl,dataUrl){
 
 (()=>{
   const s=document.getElementById('starred');
+  const starredHeading=document.querySelector('#starred-title h2');
+  const pendingRemovals=new Set();
+  const tiles=()=>[...s.querySelectorAll('.tile')];
+  const tileFor=key=>tiles().find(tile=>tile.dataset.bookmarkKey===key);
   let epoch=0,iconTimer;
   // A late icon changes only its avatar. It must not rebuild the cards,
   // move focus or queue a second round of network fetches.
@@ -763,25 +767,51 @@ function paintFav(favEl,dataUrl){
     const x=document.createElement('button');
     x.className='x';x.type='button';x.title='Remove bookmark';x.setAttribute('aria-label','Remove bookmark');
     x.textContent='✕';
+    const key=d.dataset.bookmarkKey;
+    x.disabled=pendingRemovals.has(key);
+    x.addEventListener('keydown',event=>{
+      if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault();
+    });
     x.onclick=async(ev)=>{
       ev.stopPropagation();ev.preventDefault();
-      if(x.disabled)return;
-      x.disabled=true;
+      if(pendingRemovals.has(key)||!d.isConnected)return;
+      const index=tiles().indexOf(d);
+      const recovery=document.activeElement===x?new AbortController():null;
+      let restoreFocus=Boolean(recovery);
+      const recover=control=>{
+        if(restoreFocus&&document.hasFocus()&&document.activeElement===document.body)control?.focus();
+      };
+      if(recovery){
+        const signal=recovery.signal;
+        document.addEventListener('focusin',event=>{
+          if(event.target!==x&&event.target!==document.body)restoreFocus=false;
+        },{signal});
+        window.addEventListener('blur',()=>{restoreFocus=false;},{signal});
+      }
+      pendingRemovals.add(key);x.disabled=true;
       try{
         await window.dexerion.invoke('dex:bookmark-entry-remove',{id:b.id,url:b.url,root,folderId:b.tabFolderId??null});
+        // The bookmark notification can already have repainted the grid.
+        s.querySelector('[data-bookmark-error]')?.remove();
+        tileFor(key)?.remove();
+        const available=tiles(),left=available.length;
+        document.getElementById('starred-n').textContent=left?String(left):'';
+        if(!left)s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Star or pin any web page to see it here.</div>';
+        const following=[...available.slice(index),...available.slice(0,index).reverse()]
+          .map(tile=>tile.querySelector('.x')).find(button=>button&&!button.disabled);
+        recover(following||starredHeading);
       }catch(error){
-        x.disabled=false;
-        x.title=error.message||'Could not remove this bookmark.';
+        const retry=tileFor(key)?.querySelector('.x');
+        const message=error.message||'Could not remove this bookmark.';
+        if(retry){retry.disabled=false;retry.title=message;}
         let status=s.querySelector('[data-bookmark-error]');
         if(!status){status=document.createElement('div');status.setAttribute('role','alert');status.dataset.bookmarkError='';s.append(status);}
-        status.textContent=x.title;
-        return;
+        status.textContent=message;
+        recover(retry);
+      }finally{
+        pendingRemovals.delete(key);
+        recovery?.abort();
       }
-      s.querySelector('[data-bookmark-error]')?.remove();
-      d.remove();
-      const left=s.querySelectorAll('.tile').length;
-      document.getElementById('starred-n').textContent=left?String(left):'';
-      if(!left)s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Star or pin any web page to see it here.</div>';
     };
     d.append(fav,tx,x);
     s.appendChild(d);

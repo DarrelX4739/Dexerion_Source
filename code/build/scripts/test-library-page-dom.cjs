@@ -20,6 +20,69 @@ async function page(t,name,invoke,state={ui:{}}) {
   await flush();
   return document;
 }
+async function accountCreateFixture(t) {
+  const accounts=[{id:'default',name:'Fixture profile',color:'#1f6f6b'}],calls=[],notices=[];
+  const d=await page(t,'accounts',async(channel,data)=>{
+    if(channel==='dex:account-list')return {accounts:accounts.map(a=>({...a})),defaultAccountId:'default'};
+    if(channel==='dex:notice'){notices.push(data);return;}
+    assert.equal(channel,'dex:account-create');
+    return new Promise((resolve,reject)=>calls.push({data,reject,accept(){
+      const row={id:'new-'+accounts.length,name:data.name,email:data.email,color:'#1f6f6b'};
+      accounts.push(row);resolve({...row});
+    }}));
+  });
+  const button=d.getElementById('add');
+  const fields=['nm','em','gm'].map(id=>d.getElementById(id));
+  const type=values=>values.forEach((value,i)=>{
+    fields[i].value=value;
+    fields[i].dispatchEvent(new d.defaultView.InputEvent('input',{bubbles:true}));
+  });
+  const key=(key,repeat)=>button.dispatchEvent(new d.defaultView.KeyboardEvent('keydown',
+    {key,repeat,bubbles:true,cancelable:true}));
+  const draft=()=>fields.map(field=>field.value);
+  return {d,button,fields,type,key,draft,calls,notices,accounts};
+}
+
+test('Accounts Create ignores held and concurrent requests and never erases a later three-field draft',async t=>{
+  const f=await accountCreateFixture(t);
+  const first=['  First fixture  ',' first@example.test ',' '];
+  const newer=['Later fixture','later@example.test','later-google@example.test'];
+  f.type(first);
+  f.button.focus();f.button.click();
+  assert.equal(f.key('Enter',true),false);
+  assert.equal(f.key(' ',true),false);
+  f.type(newer);f.fields[2].focus();f.button.click();
+  assert.equal(f.calls.length,1);
+  assert.deepEqual({...f.calls[0].data},{name:'First fixture',email:'first@example.test',googleEmail:''});
+  f.calls[0].accept();await flush();
+  assert.equal(f.accounts.length,2);
+  assert.equal(f.d.querySelectorAll('#list .acct').length,2);
+  assert.deepEqual(f.draft(),newer);
+  assert.equal(f.d.activeElement,f.fields[2]);
+  assert.equal(f.key('Enter',false),true);
+  f.button.click();
+  assert.deepEqual({...f.calls[1].data},{name:newer[0],email:newer[1],googleEmail:newer[2]});
+  f.calls[1].accept();await flush();
+  assert.deepEqual(f.draft(),['','','']);
+  assert.equal(f.accounts.length,3);
+});
+
+test('Accounts Create keeps the validated draft on failure and permits a separate retry with the normal default',async t=>{
+  const f=await accountCreateFixture(t);
+  const invalid=['','optional@example.test','not a Google address'];
+  f.type(invalid);f.button.click();
+  assert.equal(f.calls[0].data.name,'Account');
+  f.calls[0].reject(Error('Enter a valid Google email.'));await flush();
+  assert.deepEqual(f.notices,['Enter a valid Google email.']);
+  assert.deepEqual(f.draft(),invalid);
+  assert.equal(f.accounts.length,1);
+  f.type(['','optional@example.test','']);
+  f.button.click();
+  f.calls[1].accept();await flush();
+  assert.equal(f.accounts[1].name,'Account');
+  assert.deepEqual(f.draft(),['','','']);
+});
+
 test('shipped Recently Closed page distinguishes repeated exact long URLs, removes one, and restores the other',async t=>{
   const url='https://journal.test/notes#'+'z'.repeat(8500);
   let rows=closed.appendClosedTab([], {url,title:'<strong>Journal</strong>'});
@@ -189,6 +252,80 @@ test('open New Tab shows fresh stars and removed bookmarks on the account-scoped
   assert.match(d.getElementById('starred').textContent,/Nothing starred/);
 });
 
+test('keyboard Starred removal keeps retry focus, advances once after account notification, and falls back on empty',async t=>{
+  const starred=['Field guide','Music notes','Lab plans'].map((title,i)=>({id:String(i),title,url:'https://star.test/'+i}));
+  const state={ui:{},bookmarks:{roots:{bar:starred,other:[]}}};
+  const requests=[];
+  const d=await page(t,'newtab',async(channel,...args)=>{
+    if(channel==='dex:bookmark-entry-remove')return new Promise((resolve,reject)=>requests.push({target:args[0],resolve,reject}));
+    if(channel==='dex:tasks-list')return [];
+    return {};
+  },state);
+  const buttons=()=>[...d.querySelectorAll('#starred .tile .x')];
+  const title=()=>d.activeElement.closest('.tile')?.querySelector('b')?.textContent;
+  const key=(button,repeat,key='Enter')=>button.dispatchEvent(new d.defaultView.KeyboardEvent('keydown',
+    {key,repeat,bubbles:true,cancelable:true}));
+  const loseDisabledFocus=()=>{d.body.tabIndex=-1;d.body.focus();d.body.removeAttribute('tabindex');};
+  const remove=button=>{button.focus();button.click();loseDisabledFocus();};
+  const succeed=async (index,notification)=>{
+    const request=requests[index];
+    const found=starred.findIndex(b=>b.id===request.target.id);
+    assert.ok(found>=0);
+    starred.splice(found,1);
+    if(notification==='before'){await d.sendFixtureEvent('dex:bookmarks-changed');await flush();}
+    request.resolve(true);await flush();
+    if(notification==='after'){
+      const activeTitle=title();
+      await d.sendFixtureEvent('dex:bookmarks-changed');await flush();
+      assert.equal(title(),activeTitle,'a notification after the reply retains the same focus');
+    }
+  };
+  remove(buttons()[0]);requests[0].reject(Error('Synthetic retry'));await flush();
+  assert.equal(d.activeElement,buttons()[0]);assert.equal(title(),'Field guide');
+  assert.equal(key(d.activeElement,true),false);
+  assert.equal(key(d.activeElement,true,' '),false);
+  assert.equal(requests.length,1);
+  remove(buttons()[0]);await succeed(1,'before');
+  assert.equal(title(),'Music notes');
+  assert.equal(key(d.activeElement,true),false);
+  assert.equal(key(d.activeElement,false),true);
+  assert.equal(requests.length,2);
+  remove(buttons()[1]);await succeed(2,'after');
+  assert.equal(title(),'Music notes','when the last visible slot is removed, choose the preceding slot');
+  remove(buttons()[0]);await succeed(3,'before');
+  assert.equal(d.activeElement,d.querySelector('#starred-title h2'));
+  assert.equal(d.activeElement.tabIndex,-1);
+  assert.match(d.getElementById('starred').textContent,/Nothing starred/);
+  assert.deepEqual(requests.map(r=>r.target.id),['0','0','2','1']);
+  assert.equal(d.querySelector('[data-bookmark-error]'),null);
+});
+
+test('Starred does not repeat a pending write after repaint or take newer omnibox focus',async t=>{
+  const star={id:'fixture',title:'Field guide',url:'https://star.test/'};
+  const state={ui:{},bookmarks:{roots:{bar:[star],other:[]}}};
+  const requests=[];
+  const d=await page(t,'newtab',async(channel,...args)=>{
+    if(channel==='dex:bookmark-entry-remove')return new Promise((resolve,reject)=>requests.push({target:args[0],resolve,reject}));
+    if(channel==='dex:tasks-list')return [];
+    return {};
+  },state);
+  const btn=()=>d.querySelector('#starred .tile .x');
+  const q=d.getElementById('q');
+  const first=btn();first.focus();first.click();q.focus();
+  await d.sendFixtureEvent('dex:bookmarks-changed');await flush();
+  assert.notEqual(btn(),first);
+  assert.equal(btn().disabled,true);
+  btn().click();
+  assert.equal(requests.length,1);
+  requests[0].reject(Error('Synthetic retry'));await flush();
+  assert.equal(btn().disabled,false);
+  assert.equal(d.activeElement,q);
+  btn().focus();btn().click();q.focus();q.blur();
+  requests[1].resolve(true);await flush();
+  assert.equal(d.activeElement,d.body,'do not take focus back after the user moves away');
+  assert.equal(btn(),null);
+});
+
 test('Reading List restores the same control, then the following or preceding visible row, then Show',async t=>{
   let items=['Coastal guide','Trail plan','Band timetable'].map((title,i)=>({
     id:'reading-'+i,title,url:'https://reading.test/'+i,read:false,
@@ -252,4 +389,111 @@ test('a pending Reading List save keeps newer focus and uses the filtered result
   assert.equal(d.activeElement,filter);
   assert.equal(d.querySelector('#list .dx-item'),null);
   assert.match(d.getElementById('list').textContent,/No pages to show/);
+});
+
+async function accountsRenameFixture(t) {
+  const accounts=['Default fixture','Side fixture'].map((name,i)=>({id:i?'other':'default',name,color:'#1f6f6b'}));
+  const calls=[], notices=[];
+  let lists=0;
+  const d=await page(t,'accounts',async(channel,arg)=>{
+    if(channel==='dex:account-list'){
+      lists++;
+      return {accounts:accounts.map(a=>({...a})),defaultAccountId:'default'};
+    }
+    if(channel==='dex:notice'){notices.push(arg);return true;}
+    assert.equal(channel,'dex:account-rename');
+    return new Promise((resolve,reject)=>calls.push({arg,reject,accept(name=arg.name){
+      const account=accounts.find(a=>a.id===arg.id);
+      assert.ok(account);
+      account.name=name;
+      resolve({...account});
+    }}));
+  });
+  const w=d.defaultView;
+  const row=(i=0)=>d.querySelectorAll('.acct')[i];
+  const field=(i=0)=>row(i).querySelector('.rename input');
+  const named=(i=0)=>row(i).querySelector('.info b span').textContent;
+  const submit=(control,repeat=false,key='Enter')=>control.dispatchEvent(
+    new w.KeyboardEvent('keydown',{key,repeat,bubbles:true,cancelable:true}),
+  );
+  const type=(value,control=field())=>{
+    control.value=value;
+    control.dispatchEvent(new w.InputEvent('input',{bubbles:true}));
+  };
+  return {d,w,row,field,named,submit,type,calls,notices,listCount:()=>lists};
+}
+test('Accounts fixes held and pending Rename, preserves a newer draft and keeps the saved label canonical',async t=>{
+  const f=await accountsRenameFixture(t);
+  const input=f.field(),button=f.row().querySelector('.rename button');
+  input.focus();
+  f.type('  First submitted  ');
+  f.submit(input);
+  f.submit(input,true);f.submit(input,true);
+  button.click();
+  assert.equal(f.submit(button,true),false);
+  assert.equal(f.submit(button,true,' '),false);
+  assert.equal(f.submit(button,false),true,'a separate Enter retains ordinary activation');
+  assert.deepEqual(f.calls.map(c=>c.arg.name),['First submitted']);
+  f.type('Unsubmitted local draft');
+  f.submit(input); // An overlapping explicit request does not save the draft implicitly.
+  f.calls[0].accept('Canonical saved name');
+  await flush();
+  assert.equal(f.field(),input);
+  assert.equal(f.d.activeElement,input);
+  assert.equal(f.named(),'Canonical saved name');
+  assert.equal(f.row().querySelector('.av').textContent,'C');
+  assert.equal(input.value,'Unsubmitted local draft');
+  assert.equal(f.listCount(),1,'renaming must not rebuild the account list');
+  assert.equal(f.calls.length,1);
+  f.submit(input);
+  f.calls[1].accept();
+  await flush();
+  assert.deepEqual(f.calls.map(c=>c.arg.name),['First submitted','Unsubmitted local draft']);
+  assert.equal(f.named(),'Unsubmitted local draft');
+  assert.equal(f.d.activeElement,input);
+});
+test('Accounts rename failure keeps the newer draft for a deliberate retry and never takes newer focus',async t=>{
+  const f=await accountsRenameFixture(t);
+  const input=f.field(),other=f.d.getElementById('nm');
+  f.type('First candidate');
+  f.submit(input);
+  f.type('Leave my newer draft');
+  other.focus();
+  f.calls[0].reject(Error('owned synthetic write error'));
+  await flush();
+  assert.match(f.notices[0],/Could not rename: owned synthetic write error/);
+  assert.equal(f.named(),'Default fixture');
+  assert.equal(f.field(),input);
+  assert.equal(input.value,'Leave my newer draft');
+  assert.equal(f.d.activeElement,other);
+  assert.equal(f.calls.length,1);
+  const button=f.row().querySelector('.rename button');
+  button.focus();
+  button.click();
+  f.calls[1].accept();
+  await flush();
+  assert.equal(f.named(),'Leave my newer draft');
+  assert.equal(f.d.activeElement,button);
+  assert.equal(f.listCount(),1);
+});
+test('Accounts treats pending renames per profile and settles an acknowledged name into the current row',async t=>{
+  const f=await accountsRenameFixture(t);
+  const original=f.field();
+  f.type('New default name');
+  f.submit(original);
+  await f.w.load(); // Another account action may refresh the list while Rename was in flight.
+  const now=f.field(),other=f.field(1);
+  assert.notEqual(original,now);
+  f.type('Draft on current row',now);now.focus();
+  f.submit(now);
+  f.type('Other independent rename',other);f.submit(other);
+  assert.deepEqual(f.calls.map(c=>c.arg.id),['default','other']);
+  f.calls[0].accept();
+  f.calls[1].accept();
+  await flush();
+  assert.equal(f.named(),'New default name');
+  assert.equal(now.value,'Draft on current row');
+  assert.equal(f.d.activeElement,now);
+  assert.equal(f.named(1),'Other independent rename');
+  assert.equal(f.listCount(),2);
 });

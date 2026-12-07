@@ -79,3 +79,74 @@ test('Skip never saves preview edits and stays available when choices cannot loa
     assert.deepEqual(calls.at(-1), ['dex:onboarding-complete', 'skip', null]);
   } finally { dom.window.close(); }
 });
+
+test('failed Finish and Skip restore only their own retry focus and require a fresh activation', async () => {
+  for (const action of ['finish','skip']) {
+    const calls=[];
+    const dom=await launchPage(async (channel,...args)=>{
+      if(channel==='dex:onboarding-state')return {appearance:{theme:'dark',accent:'#1f6f6b'},tools:{},toolsAvailable:true};
+      assert.equal(channel,'dex:onboarding-complete');
+      return new Promise((resolve,reject)=>calls.push({args,resolve,reject}));
+    });
+    try {
+      const w=dom.window,d=w.document,$=id=>d.getElementById(id);
+      const chosen=action==='finish'?$('tour-next'):$('tour-skip');
+      if(action==='finish'){
+        d.querySelector('[name=theme][value=light]').click();
+        chosen.click();$('tour-timer').value='inline';chosen.click();
+      }
+      chosen.focus();chosen.click();
+      assert.equal(chosen.disabled,true);
+      // The real Chromium check sees BODY when disabling a focused button.
+      // Model that automatic transfer in jsdom, where a disabled button's blur is inert.
+      d.body.tabIndex=-1;d.body.focus();d.body.removeAttribute('tabindex');
+      assert.equal(d.activeElement,d.body);
+      const disabled=d.activeElement;
+      calls[0].reject(Error('Temporary write failure'));
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.notEqual(d.activeElement,disabled);
+      assert.equal(d.activeElement,chosen);
+      assert.equal(chosen.disabled,false);
+      assert.equal($('tour-status').textContent,'Temporary write failure');
+      const input=(key,repeat)=>chosen.dispatchEvent(new w.KeyboardEvent('keydown',
+        {key,repeat,bubbles:true,cancelable:true}));
+      assert.equal(input('Enter',true),false);
+      assert.equal(input(' ',true),false);
+      assert.equal(calls.length,1);
+      assert.equal(input('Enter',false),true);
+      chosen.click();
+      const expected=action==='finish'?[action,{appearance:{theme:'light'},tools:{timer:'inline'}}]:[action,null];
+      assert.deepEqual(JSON.parse(JSON.stringify(calls.map(c=>c.args))),[expected,expected]);
+      calls[1].resolve(true);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal($('tour-status').textContent,'');
+    } finally { dom.window.close(); }
+  }
+});
+test('onboarding leaves newer focus alone even if it returns to the body before a rejected save', async () => {
+  const calls=[];
+  const dom=await launchPage(async (channel,...args)=>{
+    if(channel==='dex:onboarding-state')return {appearance:{theme:'dark',accent:'#1f6f6b'},tools:{},toolsAvailable:true};
+    assert.equal(channel,'dex:onboarding-complete');
+    return new Promise((resolve,reject)=>calls.push({resolve,reject}));
+  });
+  try {
+    const w=dom.window,d=w.document,$=id=>d.getElementById(id),next=$('tour-next'),skip=$('tour-skip');
+    next.click();next.click();
+    next.focus();next.click();
+    next.blur();
+    $('shortcuts-title').focus();
+    assert.equal(d.activeElement,$('shortcuts-title'));
+    calls[0].reject(Error('Temporary write failure'));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(d.activeElement,$('shortcuts-title'));
+    skip.focus();skip.click();
+    skip.blur();
+    $('shortcuts-title').focus();$('shortcuts-title').blur();
+    calls[1].resolve(false);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(d.activeElement,d.body);
+    assert.equal(skip.disabled,false);
+    assert.match($('tour-status').textContent,/already saving/);
+  } finally { dom.window.close(); }
+});
