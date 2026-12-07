@@ -30,6 +30,33 @@
 @keyframes dl-pulse{50%{opacity:.35;transform:scale(.75)}}
 @keyframes dl-indeterminate{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
 @media(max-width:720px){.dl-row{flex-wrap:wrap}.dl-actions{max-width:none;width:100%;justify-content:flex-start;margin-left:43px}}
+/* The file name and controls lead; readable text names the transfer state.
+   Preserve the semantic dot and progress behavior without badge outlines. */
+:root:not([data-skin]) .dl-row .st {
+  --download-status-ink: var(--pfg-2);
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--pfg-2);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+:root:not([data-skin]) .dl-row .st::before {
+  background: color-mix(in srgb, var(--download-status-ink) 65%, var(--pfg));
+}
+:root:not([data-skin]) .dl-row .st.progress { --download-status-ink: var(--accent); }
+:root:not([data-skin]) .dl-row .st.done { --download-status-ink: var(--ok); }
+:root:not([data-skin]) .dl-row .st.paused { --download-status-ink: var(--warn); }
+:root:not([data-skin]) .dl-row .st.interrupted { --download-status-ink: var(--err); }
+:root:not([data-skin]) .dl-row :is(.dl-meta small, .dl-path) { color: var(--pfg-2); }
+:root:not([data-skin]) .dl-progress span { background: var(--accent); box-shadow: none; }
+@media (forced-colors: active) {
+  :root:not([data-skin]) .dl-row .st::before { background: CanvasText; }
+  :root:not([data-skin]) .dl-progress span { background: Highlight; forced-color-adjust: none; }
+}
 /* Available to assistive technology without changing the visible layout. */
 .search-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>

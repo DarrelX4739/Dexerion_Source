@@ -20,6 +20,17 @@
 #bookmarks-organizer-status:empty{display:none}
 .dx-item .bookmark-link{font:inherit;color:inherit;text-align:start;background:none;border:0;padding:0;cursor:pointer}
 .dx-item .bookmark-link:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+/* An empty Bar should not take priority over the saved bookmarks below. */
+:root:not([data-skin]) :is(#bar, #other) > .dx-empty {
+  padding: 22px 8px;
+  text-align: start;
+}
+:root:not([data-skin]) #bookmark-transfer-status {
+  color: var(--pfg-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin-block-start: 8px;
+}
 </style>
 </head><body><div class="dx-page">
 <div class="dx-head">
