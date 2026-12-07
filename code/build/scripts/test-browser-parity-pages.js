@@ -63,6 +63,74 @@ it('privacy controls show stored settings and submit exact hostname exceptions',
   } finally { dom.window.close(); }
 });
 
+async function privacySaveFixture() {
+  const stored={trackingMode:'standard',httpsOnly:true,trackingExceptions:[],httpsExceptions:[],
+    autoplayDefault:'allow',autoplayAllowedHosts:[],autoplayBlockedHosts:[],blockedTrackers:65};
+  const pending=[];
+  const dom=await startPage('privacy.html',async(channel,patch)=>{
+    if(channel==='dex:popup-site-settings')return [];
+    assert.equal(channel,'dex:privacy-settings');
+    if(!patch)return structuredClone(stored);
+    const snapshot=structuredClone({...stored,...patch});
+    return new Promise((resolve,reject)=>pending.push({patch,resolve:(data=snapshot)=>resolve(data),reject}));
+  });
+  const d=dom.window.document;
+  const $=id=>d.getElementById(id);
+  return {dom,d,$,pending,
+    save(){$('privacy').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));},
+    status:()=>$('status').textContent,
+  };
+}
+
+it('a privacy Save response keeps later draft text, selection and focus until a new explicit Save',async()=>{
+  const f=await privacySaveFixture();
+  const {$,d,pending}=f;
+  try{
+    $('tracking').value='strict';
+    f.save();
+    assert.equal(pending.length,1);
+    assert.equal(pending[0].patch.trackingMode,'strict');
+    assert.deepEqual(Array.from(pending[0].patch.trackingExceptions),[]);
+    const hosts=$('tracking-exceptions');
+    const typed='  owned-draft.example.test  \n';
+    hosts.focus();hosts.value=typed;hosts.setSelectionRange(3,14);
+    pending[0].resolve();await flush();
+    assert.equal(d.activeElement,hosts);
+    assert.equal(hosts.value,typed);
+    assert.deepEqual([hosts.selectionStart,hosts.selectionEnd],[3,14]);
+    assert.equal(pending.length,1,'a later edit must not be saved automatically');
+    assert.match(f.status(),/newer edits are still unsaved/);
+    f.save();
+    assert.deepEqual(Array.from(pending[1].patch.trackingExceptions),['owned-draft.example.test']);
+    pending[1].resolve();await flush();
+    assert.equal(f.status(),'Privacy settings saved. Reload open pages to apply changes.');
+    assert.equal(hosts.value,'owned-draft.example.test','a current successful Save still displays the canonical saved setting');
+  }finally{f.dom.window.close();}
+});
+
+it('older privacy Save successes or failures cannot replace the latest draft or status',async()=>{
+  const f=await privacySaveFixture();
+  const {$,pending}=f;
+  try{
+    $('tracking').value='strict';f.save();
+    $('tracking').value='off';$('https').checked=false;f.save();
+    pending[1].resolve();await flush();
+    const mostRecent=f.status();
+    assert.match(mostRecent,/Privacy settings saved/);
+    pending[0].resolve();await flush();
+    assert.equal($('tracking').value,'off');assert.equal($('https').checked,false);
+    assert.equal(f.status(),mostRecent);
+    $('tracking').value='standard';f.save();
+    $('tracking').value='strict';f.save();
+    pending[3].reject(new Error('Synthetic latest validation failure'));await flush();
+    assert.equal(f.status(),'Synthetic latest validation failure');
+    pending[2].reject(new Error('Older failure'));await flush();
+    assert.equal(f.status(),'Synthetic latest validation failure');
+    assert.equal($('tracking').value,'strict');
+    assert.equal(pending.length,4);
+  }finally{f.dom.window.close();}
+});
+
 it('the vendored Readability extraction produces bounded article blocks', () => {
   const main = fs.readFileSync(path.join(source, 'src/main/browser.js'), 'utf8');
   const vendor = fs.readFileSync(path.join(source, 'assets/vendor/readability.js'), 'utf8');

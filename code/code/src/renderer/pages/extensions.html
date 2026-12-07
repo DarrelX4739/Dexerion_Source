@@ -43,6 +43,25 @@
   overflow-wrap: anywhere;
 }
 [data-theme="dark"] .ext .dx-chip { display: block; }
+/* Larger glyphs can outrun the card's contents at more than one width.
+   Wrap the metadata only where its own available inline space runs out;
+   keep the standard text size and the dark card rules unchanged. */
+[data-theme="light"]:is([data-text-size="medium"],[data-text-size="large"]) .ext .dx-chip {
+  display: block;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+/* Keep the exact ID readable inside the compact light card, without
+   changing the normal-width card or its action controls. */
+@media (max-width: 389px) {
+  [data-theme="light"] .ext .ext-id {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
 @media (max-width: 520px) {
   [data-theme="dark"] .dx-page { padding-inline: clamp(18px, 5vw, 32px); }
   [data-theme="dark"] .ext { gap: 12px; }
@@ -129,7 +148,7 @@ async function load(){
     const meta=document.createElement('div');meta.className='dx-chip-row';
     const mv=document.createElement('span');mv.className='dx-chip';mv.textContent='MV'+(x.manifestVersion||'?');meta.appendChild(mv);
     const kind=document.createElement('span');kind.className='dx-chip';kind.textContent=x.unpacked?'unpacked':'packaged';meta.appendChild(kind);
-    const idc=document.createElement('span');idc.className='dx-chip';idc.textContent=x.id||'';meta.appendChild(idc);
+    const idc=document.createElement('span');idc.className='dx-chip ext-id';idc.textContent=x.id||'';meta.appendChild(idc);
     for(const p of (x.permissions||[])){const c=document.createElement('span');c.className='dx-chip';c.textContent=p;meta.appendChild(c);}
     body.appendChild(meta);
 

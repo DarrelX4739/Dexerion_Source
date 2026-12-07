@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
+const { trustedViewEnter } = require('./trusted-view-input');
 const { readSearchStatusAX } = require('./search-status-ax');
 const { captureKeyboardState, keyboardPixelProbe } = require('./capture-keyboard-state');
 
@@ -31,10 +32,7 @@ for (const theme of ['dark', 'light']) {
         wc.sendInputEvent({ type: 'keyDown', keyCode });
         wc.sendInputEvent({ type: 'keyUp', keyCode });
       }, [url, keyCode]);
-      const enter = (type, repeat = false) => run.app.evaluate(({ webContents }, [url, type, repeat]) => {
-        const wc = webContents.getAllWebContents().find(wc => wc.getURL() === url);
-        wc.sendInputEvent({ type, keyCode: 'Enter', modifiers: repeat ? ['isautorepeat'] : [] });
-      }, [url, type, repeat]);
+      const enter = (phase, repeat = false) => run.app.evaluate(trustedViewEnter, { url, phase, repeat });
       const focused = () => read(`(() => {
         const active=document.activeElement;
         const style=getComputedStyle(active);
@@ -81,15 +79,19 @@ for (const theme of ['dark', 'light']) {
           // The next row really receives both trusted repeat keydowns, but
           // one held Enter owns just one deletion even after focus moves.
           await read(`window.historyRepeatFixture=[];document.addEventListener('keydown',e=>{
-            if(e.key==='Enter')window.historyRepeatFixture.push([e.repeat,e.isTrusted]);
+            if(e.key==='Enter')window.historyRepeatFixture.push([
+              e.repeat,e.isTrusted,e.target.closest('.dx-item')?.querySelector('b')?.textContent,
+            ]);
           },true)`);
-          await enter('keyDown');
+          await enter('down');
           await expect.poll(() => read("document.querySelectorAll('.dx-item').length")).toBe(2);
           await expect.poll(focused).toEqual({ label: 'Last', visible: true });
-          await enter('keyDown', true);
-          await enter('keyDown', true);
-          await expect.poll(() => read('window.historyRepeatFixture')).toEqual([[false,true],[true,true],[true,true]]);
-          await enter('keyUp');
+          await enter('down', true);
+          await enter('down', true);
+          await expect.poll(() => read('window.historyRepeatFixture')).toEqual([
+            [false,true,'Middle'],[true,true,'Last'],[true,true,'Last'],
+          ]);
+          await enter('up');
         } else {
           // A separate press still explicitly deletes each selected row.
           await key('Space');

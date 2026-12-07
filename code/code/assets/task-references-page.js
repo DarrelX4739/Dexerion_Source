@@ -323,6 +323,12 @@
   });
   $attach.addEventListener('click', () => action('attach'));
   $retry.addEventListener('click', () => read('', { initial: true, retry: true }));
+  $list.addEventListener('keydown', event => {
+    // Focus can advance to another Remove button while a key is still held.
+    // Only the initial key press or a new press can remove a reference.
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ') &&
+        event.target.closest?.('button[data-action="remove"]')) event.preventDefault();
+  });
   $list.addEventListener('click', event => {
     const button = event.target.closest('button[data-action]');
     if(!button||!$list.contains(button))return;

@@ -1,6 +1,7 @@
 'use strict';
 const {test,expect}=require('@playwright/test');
 const {launchDexerion}=require('./app');
+const {trustedViewEnter}=require('./trusted-view-input');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 test('Library saves only the selected workspace without waking hidden tabs, and keeps exact long closed URLs',async()=>{
   const profile=fs.mkdtempSync(path.join(os.tmpdir(),'dex-library-native-'));
@@ -83,11 +84,7 @@ test('Reading List keyboard mutations keep the visible row control and the store
       const moved=await read('(() => { const b=[...document.querySelectorAll("#list button")]'+
         '.find(b=>b.getAttribute("aria-label")==='+JSON.stringify(label)+'); b?.focus(); return b===document.activeElement; })()');
       expect(moved).toBe(true);
-      await app.evaluate(({webContents},url)=>{
-        const wc=webContents.getAllWebContents().find(w=>w.getURL()===url);
-        wc.sendInputEvent({type:'keyDown',keyCode:'Enter'});
-        wc.sendInputEvent({type:'keyUp',keyCode:'Enter'});
-      },url);
+      await app.evaluate(trustedViewEnter,{url});
     };
     const saved=()=>JSON.parse(fs.readFileSync(file,'utf8')).map(row=>[row.id,row.read]);
     await expect.poll(()=>read("document.querySelectorAll('#list .dx-item').length")).toBe(2);
@@ -101,6 +98,11 @@ test('Reading List keyboard mutations keep the visible row control and the store
       },[win.url(),url]);
       return read('document.hasFocus()');
     }).toBe(true);
+    await read(`window.readingEnterFixture=[];document.addEventListener('keydown',e=>{
+      if(e.key==='Enter')window.readingEnterFixture.push([
+        e.target.getAttribute('aria-label'),e.repeat,e.isTrusted,
+      ]);
+    },true)`);
     await activate('Mark read: Coastal guide');
     await expect.poll(focus).toBe('Mark unread: Coastal guide');
     expect(saved()).toEqual([['record-0',true],['record-1',false]]);
@@ -110,6 +112,9 @@ test('Reading List keyboard mutations keep the visible row control and the store
     await activate('Remove: Trail plan');
     await expect.poll(focus).toBe('filter');
     expect(saved()).toEqual([]);
+    await expect.poll(()=>read('window.readingEnterFixture')).toEqual([
+      ['Mark read: Coastal guide',false,true],['Remove: Coastal guide',false,true],['Remove: Trail plan',false,true],
+    ]);
   }finally{
     try{if(run)await run.app.close();}
     finally{fs.rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});}

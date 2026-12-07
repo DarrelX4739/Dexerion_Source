@@ -71,6 +71,83 @@ test('shipped Sessions page submits, inspects, opens and confirms removal of a s
   confirmed=true;find('Remove').click();await flush();assert.deepEqual(rows,[]);
   assert.equal(d.querySelector('.session-toggle'),null);
 });
+async function filesSearchFixture(t) {
+  const harbour={title:'Harbour report',kind:'report',chatId:'one',index:0,version:1};
+  const robotics={title:'Robotics site',kind:'site',chatId:'two',index:1,version:1};
+  const requests=[];
+  const d=await page(t,'files',async(channel,arg)=>{
+    if(channel==='dex:ai-reports-list')return [harbour,robotics];
+    if(channel==='dex:ai-chats-list')return [{id:'one',title:'Harbour briefing',messageCount:2},{id:'two',title:'Robotics chat',messageCount:3}];
+    if(channel==='dex:ai-artifacts-search'){
+      assert.equal(arg.limit,30);
+      return new Promise((resolve,reject)=>requests.push({term:arg.q,resolve,reject}));
+    }
+    throw Error(channel);
+  });
+  let serial=0, scheduled=new Map();
+  const w=d.defaultView, q=d.getElementById('q');
+  // Advance only the existing 180 ms debounce by hand; reply order is
+  // independent of the timer, including before another request is sent.
+  w.setTimeout=(callback,delay)=>{
+    assert.equal(delay,180);
+    scheduled.set(++serial,callback);
+    return serial;
+  };
+  w.clearTimeout=id=>scheduled.delete(id);
+  return {d,q,requests,harbour,robotics,
+    type(term){q.value=term;q.dispatchEvent(new w.InputEvent('input',{bubbles:true}));},
+    async debounce(){
+      assert.equal(scheduled.size,1);
+      const callback=scheduled.values().next().value;
+      scheduled=new Map();
+      callback();
+      await flush();
+    },
+    titles(section='reports'){return [...d.querySelectorAll('#'+section+' .dx-item b')].map(b=>b.textContent);},
+  };
+}
+test('Files invalidates the old artifact response during the new query debounce',async t=>{
+  const f=await filesSearchFixture(t);
+  f.q.focus();
+  f.type('harbour');await f.debounce();
+  f.type('robotics');
+  assert.deepEqual(f.requests.map(r=>r.term),['harbour'],'the newer request has not started');
+  f.requests[0].resolve([{...f.harbour,snippet:'old result'}]);await flush();
+  assert.deepEqual(f.titles(),[],'a stale success cannot appear under the new text');
+  assert.deepEqual(f.titles('chats'),['Robotics chat']);
+  assert.equal(f.d.activeElement,f.q);
+  await f.debounce();
+  assert.deepEqual(f.requests.map(r=>r.term),['harbour','robotics']);
+  f.requests[1].resolve([{...f.robotics,snippet:'index hit'}]);await flush();
+  assert.deepEqual(f.titles(),['Robotics site']);
+  assert.match(f.d.getElementById('reports').textContent,/index hit/);
+});
+test('Files keeps only the newest artifact hits or failure across clear, duplicate text and late completion',async t=>{
+  const f=await filesSearchFixture(t);
+  f.type('harbour');await f.debounce();
+  f.type('');
+  f.requests[0].resolve([{...f.harbour,snippet:'expired after clear'}]);await flush();
+  assert.deepEqual(f.titles(),['Harbour report','Robotics site']);
+  await f.debounce();
+  assert.equal(f.requests.length,1,'clearing search does not hit the index');
+  f.type('harbour');await f.debounce();
+  f.type('harbour');await f.debounce();
+  assert.deepEqual(f.requests.map(r=>r.term),['harbour','harbour','harbour']);
+  f.requests[2].resolve([{...f.harbour,snippet:'newest identical query'}]);await flush();
+  f.requests[1].reject(Error('older request failed'));await flush();
+  assert.match(f.d.getElementById('reports').textContent,/newest identical query/);
+  assert.deepEqual(f.titles(),['Harbour report']);
+  f.type('harbour');await f.debounce();
+  f.type('robotics');await f.debounce();
+  f.requests[4].resolve([{...f.robotics,snippet:'latest robotics result'}]);await flush();
+  f.requests[3].resolve([{...f.harbour,snippet:'late success'}]);await flush();
+  assert.deepEqual(f.titles(),['Robotics site']);
+  f.type('harbour');await f.debounce();
+  f.requests[5].reject(Error('the only current failure'));await flush();
+  assert.match(f.d.getElementById('reports').textContent,/Nothing matches/);
+  assert.deepEqual(f.titles('chats'),['Harbour briefing']);
+});
+
 test('New Tab removes only the chosen duplicate tile and leaves the tile intact on a failed save',async t=>{
   const url='https://duplicates.test/', target={id:'same',url,tabFolderId:'subfolder',title:'One copy'};
   const state={ui:{},bookmarks:{roots:{bar:[{...target,tabFolderId:undefined}],other:[target]}}};

@@ -67,6 +67,7 @@ async function controlledSuggestions(app) {
 test('address suggestions discard a late response after replacement and after keyboard dismissal', async () => {
   const { app, win, profile } = await launchDexerion({ attempts: 1 });
   let owner;
+  let keys;
   try {
     owner = await app.browserWindow(win);
     const active = async () => {
@@ -76,6 +77,42 @@ test('address suggestions discard a late response after replacement and after ke
     await expect.poll(async () => Boolean(await active())).toBe(true);
     const initial = await active();
     const address = win.locator('#omnibox');
+    // As in search-suggestions.spec.js, a cold child can still be finishing
+    // its startup focus transition after the active-tab state arrives.
+    await expect.poll(() => owner.evaluate((window, url) => {
+      const page = window.contentView.children.find(view => view.webContents?.getURL() === url);
+      return page?.webContents.executeJavaScript('document.readyState') ?? null;
+    }, initial.url)).toBe('complete');
+    await owner.evaluate(window => {
+      if (window.isMinimized()) window.restore();
+      if (!window.isVisible()) window.show();
+      if (!window.isFocused()) window.focus();
+    });
+    const expectKeyboardOwner = () => expect.poll(() => owner.evaluate(async window => {
+      const suggestions = window.contentView.children.filter(view => view.getVisible?.() &&
+        view.webContents?.getURL().endsWith('/suggest.html'));
+      return {
+        windowFocused: window.isFocused(),
+        shellNativeFocused: window.webContents.isFocused(), // diagnostic; check effective DOM focus below
+        addressFocused: await window.webContents.executeJavaScript(
+          'document.hasFocus() && document.activeElement?.id === "omnibox"'
+        ),
+        suggestionFocused: (await Promise.all(suggestions.map(({ webContents }) =>
+          webContents.isFocused() || webContents.executeJavaScript('document.hasFocus()')
+        ))).some(Boolean),
+      };
+    }), { message: 'Foreground address input, never a suggestion child, owns the keyboard' }).toMatchObject({
+      windowFocused: true, addressFocused: true, suggestionFocused: false,
+    });
+    keys = await address.evaluateHandle(input => {
+      const received = [];
+      input.addEventListener('keydown', event => {
+        if (event.key === 'ArrowDown' || event.key === 'Escape') {
+          received.push([event.key, event.isTrusted, event.target === input && input.ownerDocument.hasFocus()]);
+        }
+      }, { capture: true, passive: true });
+      return received;
+    });
     const painted = () => owner.evaluate(async window => {
       const views = window.contentView.children.filter(v => v.getVisible?.() &&
         v.webContents?.getURL().endsWith('/suggest.html'));
@@ -89,6 +126,8 @@ test('address suggestions discard a late response after replacement and after ke
     const remote = await controlledSuggestions(app);
     await invoke(win, 'dex:settings-save', { searchEngine: 'google' });
     await address.click();
+    await expectKeyboardOwner();
+    const committedAddress = await address.inputValue();
     const before = 'release-ui-qa-before';
     const current = 'release-ui-qa-current';
     await address.fill(before);
@@ -107,34 +146,41 @@ test('address suggestions discard a late response after replacement and after ke
       count: 1, labels: [current, current + ' completion'], selected: current + ' completion',
     });
     await expect(address).toHaveAttribute('aria-expanded', 'true');
-    await expect(address).toBeFocused();
-    await expect.poll(() => owner.evaluate(window => window.webContents.isFocused())).toBe(true);
+    await expectKeyboardOwner();
+    expect(await keys.jsonValue()).toEqual([['ArrowDown', true, true]]);
 
     const dismissed = 'release-ui-qa-dismissed';
     await address.fill(dismissed);
     await expect.poll(() => remote.pending(dismissed)).toBe(true);
     await expect.poll(painted).toEqual({ count: 1, labels: [dismissed], selected: dismissed });
+    await expectKeyboardOwner();
     await win.keyboard.press('Escape');
     await expect(address).toHaveAttribute('aria-expanded', 'false');
     await expect.poll(painted).toBeNull();
     expect(await remote.deliver(dismissed)).toEqual({ aborted: true });
-    await expect(address).toBeFocused();
-    await expect.poll(() => owner.evaluate(window => window.webContents.isFocused())).toBe(true);
+    // The address's Escape callback intentionally blurs and restores the
+    // committed URL. A response that finally arrives must not undo either.
+    await expect(address).not.toBeFocused();
+    await expect(address).toHaveValue(committedAddress);
     await expect.poll(painted).toBeNull();
 
-    // Move on to a fresh query; a stale view cannot own focus or selection.
+    // Start a new edit by deliberately clicking after the previous panel closed.
     const reopened = 'release-ui-qa-reopened';
+    await address.click();
     await address.fill(reopened);
     await expect.poll(() => remote.pending(reopened)).toBe(true);
     expect(await remote.deliver(reopened)).toEqual({ aborted: false });
     await expect.poll(painted).toEqual({
       count: 1, labels: [reopened, reopened + ' completion'], selected: reopened,
     });
+    await expectKeyboardOwner();
     await win.keyboard.press('Escape');
     await expect.poll(painted).toBeNull();
+    await expect(address).not.toBeFocused();
+    expect(await keys.jsonValue()).toEqual([['ArrowDown', true, true], ['Escape', true, true], ['Escape', true, true]]);
     expect(await active()).toMatchObject({ id: initial.id, url: initial.url });
   } finally {
-    try { await owner?.dispose(); }
+    try { await keys?.dispose(); await owner?.dispose(); }
     finally {
       try { await app.close(); }
       finally { await removeProfile(profile); }

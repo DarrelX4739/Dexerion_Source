@@ -169,6 +169,7 @@ function openChat(id) {
 }
 
 let searchTimer = 0;
+let searchRevision = 0;
 let lastHits = [];
 
 function render() {
@@ -177,12 +178,17 @@ function render() {
   renderChats(term);
 }
 
-function runSearch() {
+async function runSearch(revision) {
+  if (revision !== searchRevision) return;
   const term = search.value.trim();
-  if (term.length < 2) { lastHits = []; render(); return; }
-  window.dexerion.invoke('dex:ai-artifacts-search', { q: term, limit: 30 })
-    .then((hits) => { lastHits = Array.isArray(hits) ? hits : []; render(); })
-    .catch(() => { lastHits = []; render(); });
+  let hits = [];
+  if (term.length >= 2) {
+    try { hits = await window.dexerion.invoke('dex:ai-artifacts-search', { q: term, limit: 30 }); }
+    catch { hits = []; }
+  }
+  if (revision !== searchRevision) return;
+  lastHits = Array.isArray(hits) ? hits : [];
+  render();
 }
 
 // (one render() only: the search-aware one above. A second declaration here
@@ -199,10 +205,13 @@ async function load() {
 }
 
 search.oninput = () => {
+  // Reject an old reply as soon as the user edits, even before the
+  // next search is sent or when the new value repeats an earlier query.
+  const revision = ++searchRevision;
   lastHits = [];
   render();
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(runSearch, 180);
+  searchTimer = setTimeout(() => runSearch(revision), 180);
 };
 load();
 </script></body></html>

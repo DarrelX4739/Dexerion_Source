@@ -156,4 +156,39 @@ async function trustedViewInput({ BrowserWindow }, { url, click, fields, observe
   }
 }
 
-module.exports = { trustedViewInput };
+// Serialized by ElectronApplication.evaluate. Only address the exact, active
+// child view. Leave its focus alone so held Enter tests can observe row handoff.
+async function trustedViewEnter({ BrowserWindow }, { url, phase = 'press', repeat = false }) {
+  if (!['press', 'down', 'up'].includes(phase) || (repeat && phase !== 'down')) {
+    throw new Error('Invalid Enter fixture phase');
+  }
+  const owner = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.isVisible() &&
+    w.contentView.children.some(v => v.getVisible() && v.webContents &&
+      !v.webContents.isDestroyed() && v.webContents.getURL() === url));
+  const view = owner?.contentView.children.find(v => v.getVisible() && v.webContents &&
+    !v.webContents.isDestroyed() && v.webContents.getURL() === url);
+  const wc = view?.webContents;
+  if (!wc || !await wc.executeJavaScript('document.hasFocus() && document.visibilityState === "visible"')) {
+    throw new Error('No focused visible child document at the fixture URL');
+  }
+  const attachedHere = !wc.debugger.isAttached();
+  if (attachedHere) wc.debugger.attach('1.3');
+  const dispatch = (type, detail = {}) => {
+    if (owner.isDestroyed() || wc.isDestroyed() || !owner.contentView.children.includes(view) ||
+        !view.getVisible() || wc.getURL() !== url) throw new Error('Child document changed during fixture input');
+    return wc.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, ...detail,
+    });
+  };
+  try {
+    // A raw keyDown without the translated carriage return emits keydown but
+    // does not activate a native Chromium button. Use the same text-bearing
+    // sequence as the existing owned child-view fixtures.
+    if (phase !== 'up') await dispatch('keyDown', { text: '\r', unmodifiedText: '\r', autoRepeat: repeat });
+    if (phase !== 'down') await dispatch('keyUp');
+  } finally {
+    if (attachedHere && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+  }
+}
+
+module.exports = { trustedViewInput, trustedViewEnter };

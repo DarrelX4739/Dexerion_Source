@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
+const { trustedViewEnter } = require('./trusted-view-input');
 
 test('one held Enter removes only one Recently Closed entry even after focus advances', async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-recent-held-key-'));
@@ -26,10 +27,7 @@ test('one held Enter removes only one Recently Closed entry even after focus adv
     await win.evaluate(url => window.dexerion.invoke('dex:new-tab', url, false), url);
     const read = code => app.evaluate(({ webContents }, [url, code]) =>
       webContents.getAllWebContents().find(wc => wc.getURL() === url)?.executeJavaScript(code) ?? null, [url, code]);
-    const input = (type, repeat = false) => app.evaluate(({ webContents }, [url, type, repeat]) => {
-      const wc = webContents.getAllWebContents().find(wc => wc.getURL() === url);
-      wc.sendInputEvent({ type, keyCode: 'Enter', modifiers: repeat ? ['isautorepeat'] : [] });
-    }, [url, type, repeat]);
+    const input = (phase, repeat = false) => app.evaluate(trustedViewEnter, { url, phase, repeat });
     const focused = () => read(
       "({ row: document.activeElement.closest('[data-entry-id]')?.dataset.entryId, action: document.activeElement.dataset.action })"
     );
@@ -49,23 +47,24 @@ test('one held Enter removes only one Recently Closed entry even after focus adv
     await read(
       "document.querySelector('#list [data-action=remove]').focus();" +
       "window.recentHeldFixture=[];document.addEventListener('keydown',e=>{" +
-      "if(e.key==='Enter')window.recentHeldFixture.push([e.repeat,e.isTrusted]);},true);"
+      "if(e.key==='Enter')window.recentHeldFixture.push([e.repeat,e.isTrusted,e.target.closest('[data-entry-id]')?.dataset.entryId]);},true);"
     );
     await expect.poll(focused).toEqual({ row: ids[2], action: 'remove' });
-    await input('keyDown');
+    await input('down');
     await expect.poll(visible).toEqual([ids[1], ids[0]]);
     await expect.poll(focused).toEqual({ row: ids[1], action: 'remove' });
-    await input('keyDown', true);
-    await input('keyDown', true);
-    await expect.poll(() => read('window.recentHeldFixture')).toEqual([[false, true], [true, true], [true, true]]);
-    await input('keyUp');
+    await input('down', true);
+    await input('down', true);
+    await expect.poll(() => read('window.recentHeldFixture')).toEqual([
+      [false, true, ids[2]], [true, true, ids[1]], [true, true, ids[1]],
+    ]);
+    await input('up');
     await new Promise(resolve => setImmediate(resolve));
     expect(await visible()).toEqual([ids[1], ids[0]]);
     expect(stored()).toEqual([ids[0], ids[1]]);
     expect(await focused()).toEqual({ row: ids[1], action: 'remove' });
 
-    await input('keyDown');
-    await input('keyUp');
+    await input('press');
     await expect.poll(visible).toEqual([ids[0]]);
     expect(stored()).toEqual([ids[0]]);
   } finally {

@@ -848,6 +848,10 @@ function paintFav(favEl,dataUrl){
       const c=document.createElement('button');
       c.className='tk-box';c.type='button';c.title='Mark done';
       c.setAttribute('aria-label','Mark done: '+t.title);
+      // One held key completes only its first task, even when focus advances.
+      c.onkeydown=e=>{
+        if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
+      };
       c.onclick=()=>completeTask(t.id);
       const tx=document.createElement('span');tx.className='tx';
       const b=document.createElement('b');b.textContent=t.title;

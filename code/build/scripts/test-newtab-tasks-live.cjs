@@ -137,3 +137,55 @@ test('New Tab reports failed task completion and keeps the task and keyboard foc
   assert.match(d.querySelector('#tasks-nt').textContent, /No open tasks/);
   assert.equal(d.activeElement, d.querySelector('#tasks-sect h2'));
 });
+
+test('holding a completion key cannot mark the new focused task done', async t => {
+  const dom = new JSDOM(section(html, '<div id="tasks-panel">', '<script src="dexerion://assets/page-theme.js">'),
+    { runScripts: 'outside-only' });
+  t.after(() => dom.window.close());
+  const { window: w } = dom;
+  const d = w.document;
+  const rows = ['First', 'Second', 'Third'].map((title, i) => ({
+    id: String(i), title, notes: 'An owned fixture description', dueMs: 1900000000000, priority: 'normal', done: false,
+  }));
+  const completed = [];
+  w.dexerion = {
+    on() {},
+    async invoke(name, id, done) {
+      if (name === 'dex:tasks-list') return structuredClone(rows);
+      assert.equal(name, 'dex:tasks-toggle');
+      assert.equal(done, true);
+      const row = rows.find(item => item.id === id);
+      assert.ok(row && !row.done);
+      row.done = true;
+      completed.push(id);
+    },
+  };
+  w.eval(section(html, '(async function tasksNt(){', '/* ================= Dexerion AI'));
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const allowed = (el, key, repeat = false) => el.dispatchEvent(
+    new w.KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }),
+  );
+  const enter = repeat => {
+    const el = d.activeElement;
+    if (allowed(el, 'Enter', repeat)) el.click(); // jsdom has no browser default button activation.
+  };
+
+  await settle();
+  d.querySelector('.tk-box').focus();
+  enter(false);
+  await settle();
+  assert.equal(d.activeElement.getAttribute('aria-label'), 'Mark done: Second');
+  enter(true);
+  enter(true);
+  assert.equal(allowed(d.activeElement, ' ', true), false);
+  assert.equal(allowed(d.activeElement, ' ', false), true);
+  assert.equal(allowed(d.activeElement, 'Tab', true), true);
+  assert.equal(allowed(d.activeElement.closest('.tk-todo').querySelector('.tk-exp'), 'Enter', true), true);
+  await settle();
+  assert.deepEqual(completed, ['0']);
+  assert.equal(d.activeElement.getAttribute('aria-label'), 'Mark done: Second');
+  enter(false);
+  await settle();
+  assert.deepEqual(completed, ['0', '1']);
+  assert.equal(d.activeElement.getAttribute('aria-label'), 'Mark done: Third');
+});
