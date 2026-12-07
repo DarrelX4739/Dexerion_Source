@@ -20,7 +20,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness')) && 85 || 35 }}
+    timeout-minutes: ${{ (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa'))) && 85 || 35 }}
     defaults:
       run:
         working-directory: code/build
@@ -73,14 +73,14 @@ jobs:
           sudo chown root:root "$helper"
           sudo chmod 4755 "$helper"
       - name: Verify native shell, documents and Dexi on Linux
-        if: (github.ref != 'refs/heads/beta' && (github.ref != 'refs/heads/alpha' && github.ref != 'refs/heads/release/public-readiness')) && runner.os == 'Linux'
+        if: (github.ref != 'refs/heads/beta' && (github.ref != 'refs/heads/alpha' && (github.ref != 'refs/heads/release/public-readiness' && github.ref != 'refs/heads/review/dec07-native-qa'))) && runner.os == 'Linux'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/bookmark-bar.spec.js e2e/bookmark-sidebar-grid.spec.js e2e/dia-tab-rail.spec.js e2e/appearance.spec.js e2e/onboarding.spec.js e2e/session-restore-setting.spec.js e2e/large-session-restore.spec.js e2e/search-keywords.spec.js e2e/download-routing.spec.js e2e/workspaces.spec.js e2e/split-view.spec.js e2e/credential-profile.spec.js e2e/dexi-native-actions.spec.js e2e/dexi-bookmarks.spec.js e2e/dexi-theme.spec.js e2e/dexi-focus-session.spec.js e2e/dexi-history.spec.js e2e/dexi-bookmark-tools.spec.js e2e/dexi-extensions.spec.js e2e/dexi-browser-tools.spec.js e2e/ai-read-tabs.spec.js e2e/pdf-first-chat.spec.js e2e/draft-sleep.spec.js e2e/window-chrome.spec.js e2e/extension-compat.spec.js e2e/sidebar-tools.spec.js e2e/private-window.spec.js e2e/library-pages.spec.js e2e/release-about.spec.js e2e/update-quit-ownership.spec.js e2e/task-references.spec.js e2e/s1-populated-profile.spec.js e2e/reader-appearance.spec.js e2e/web-renderer-sandbox.spec.js --workers=1 --reporter=list,github'
           xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
       - name: Verify native shell, documents and Dexi on Windows
-        if: (github.ref != 'refs/heads/beta' && (github.ref != 'refs/heads/alpha' && github.ref != 'refs/heads/release/public-readiness')) && runner.os == 'Windows'
+        if: (github.ref != 'refs/heads/beta' && (github.ref != 'refs/heads/alpha' && (github.ref != 'refs/heads/release/public-readiness' && github.ref != 'refs/heads/review/dec07-native-qa'))) && runner.os == 'Windows'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
@@ -88,29 +88,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-text-size-electron.cjs
       - name: Audit navigation, tab actions, permissions and keychain on Linux
-        if: (github.ref != 'refs/heads/beta' && (github.ref != 'refs/heads/alpha' && github.ref != 'refs/heads/release/public-readiness')) && runner.os == 'Linux'
+        if: (github.ref != 'refs/heads/beta' && (github.ref != 'refs/heads/alpha' && (github.ref != 'refs/heads/release/public-readiness' && github.ref != 'refs/heads/review/dec07-native-qa'))) && runner.os == 'Linux'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/browser-parity.spec.js e2e/pinned-tabs.spec.js e2e/tab-selection.spec.js e2e/tab-recovery.spec.js e2e/sidebar-menu.spec.js e2e/search-suggestions.spec.js e2e/secure-storage.spec.js e2e/site-permissions.spec.js e2e/site-privacy.spec.js --output=test-results-extended --workers=1 --reporter=list,github'
       - name: Audit navigation, tab actions, permissions and keychain on Windows
-        if: (github.ref != 'refs/heads/beta' && (github.ref != 'refs/heads/alpha' && github.ref != 'refs/heads/release/public-readiness')) && runner.os == 'Windows'
+        if: (github.ref != 'refs/heads/beta' && (github.ref != 'refs/heads/alpha' && (github.ref != 'refs/heads/release/public-readiness' && github.ref != 'refs/heads/review/dec07-native-qa'))) && runner.os == 'Windows'
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
         run: npm run test:e2e -- e2e/browser-parity.spec.js e2e/pinned-tabs.spec.js e2e/tab-selection.spec.js e2e/tab-recovery.spec.js e2e/sidebar-menu.spec.js e2e/search-suggestions.spec.js e2e/secure-storage.spec.js e2e/site-permissions.spec.js e2e/site-privacy.spec.js --output=test-results-extended --workers=1 --reporter=list,github
       - name: Verify all source Electron E2E specs on Linux Beta
-        if: runner.os == 'Linux' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness'))
+        if: runner.os == 'Linux' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')))
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: beta-e2e-results.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- --workers=1 --reporter=list,github,json'
       - name: Verify Beta text sizing on Linux separately
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness')) }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa'))) }}
         run: xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
       - name: Verify all source Electron E2E specs on Windows Beta
         id: windows_beta_e2e
-        if: runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness'))
+        if: runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')))
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: beta-e2e-results.json
@@ -120,7 +120,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Final standalone calibration; no pending-launch witness this turn.
       - name: Calibrate passive Windows window observer on Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == '9e864cd68b671cbaeb2faa36828de742acb0f370' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '9e864cd68b671cbaeb2faa36828de742acb0f370' }}
         continue-on-error: true
         env:
           DEX_E2E_WITNESS_CONTROL: '1'
@@ -130,15 +130,15 @@ jobs:
           npm run test:e2e -- e2e/windows-witness-control.spec.js --output=test-results-window-witness-control --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Repeat Windows bookmark and search startup for qualification
-        if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || ((github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && steps.windows_beta_e2e.outcome == 'success')) }}
+        if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || ((github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && steps.windows_beta_e2e.outcome == 'success')) }}
         env:
           DEX_E2E_STARTUP_TRACE: '1'
-          DEX_E2E_FOCUSED_BOOKMARK_LIFECYCLE: ${{ (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == 'e9c904501570d3e221fc3306815efc3af2e17a5b' && '1' || '0' }}
+          DEX_E2E_FOCUSED_BOOKMARK_LIFECYCLE: ${{ (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == 'e9c904501570d3e221fc3306815efc3af2e17a5b' && '1' || '0' }}
         run: |
           node scripts/run-startup-repeat.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Repeat generated preview pointer and keyboard on Windows
-        if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || ((github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && steps.windows_beta_e2e.outcome == 'success')) }}
+        if: ${{ !cancelled() && runner.os == 'Windows' && (steps.windows_beta_e2e.outcome == 'failure' || ((github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && steps.windows_beta_e2e.outcome == 'success')) }}
         env:
           DEX_E2E_DESKTOP_PIXELS: '1'
           DEX_E2E_PREVIEW_MATCHED: '1'
@@ -147,7 +147,7 @@ jobs:
           npm run test:e2e -- e2e/site-runtime-controls.spec.js --output=test-results-preview-repeat --workers=1 --repeat-each=2 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare short and nested routed PDF destinations on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         env:
           DEX_E2E_DOWNLOAD_PATH_MATRIX: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-download-matrix/download-results.json
@@ -155,7 +155,7 @@ jobs:
           npm run test:e2e -- e2e/download-routing.spec.js --grep 'routed filename path matrix' --output=test-results-download-matrix --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare prewritten and untouched routed PDFs once on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == '7243ac477a9f1c1a48c07fd8e0ddb0b49a89ab1e' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '7243ac477a9f1c1a48c07fd8e0ddb0b49a89ab1e' }}
         continue-on-error: true
         timeout-minutes: 6
         env:
@@ -165,26 +165,26 @@ jobs:
           npm run test:e2e -- e2e/download-routing.spec.js --grep "matched routed PDF" --output=test-results-download-matched --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare short and nested routed PDF destinations on Linux Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         env:
           DEX_E2E_DOWNLOAD_PATH_MATRIX: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-download-matrix/download-results.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/download-routing.spec.js --grep "routed filename path matrix" --output=test-results-download-matrix --workers=1 --reporter=list,github,json'
       - name: Repeat detached-view reload with adaptive GPU on Linux Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-reload-repeat/reload-results.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/browser-parity.spec.js --grep "live tab remains rendered" --output=test-results-reload-repeat --workers=1 --repeat-each=2 --reporter=list,github,json'
       - name: Check independent restored-window readiness on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         run: node scripts/run-native-startup-control.cjs
       - name: Check same-profile graceful restart without debugger on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         run: node scripts/run-native-startup-control.cjs --graceful
       - name: Compare one attach and one passive Bookmark restart on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == 'd28608e32b8a7d63d24d70ae6824ad039e5f7a41' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == 'd28608e32b8a7d63d24d70ae6824ad039e5f7a41' }}
         continue-on-error: true
         timeout-minutes: 6
         env:
@@ -193,7 +193,7 @@ jobs:
           node scripts/run-startup-repeat.cjs --bookmark-one-pair
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Observe a matched Bookmark restart while Windows attachment is pending
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == 'af479100bf721a8c7101275ce02f7942bff93711' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == 'af479100bf721a8c7101275ce02f7942bff93711' }}
         continue-on-error: true
         timeout-minutes: 6
         env:
@@ -208,7 +208,7 @@ jobs:
           node scripts/run-startup-repeat.cjs --bookmark-restart-witness
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Time only Windows window observer calibration on Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == '75a2042dfcaac153c7a515b6907b8bf9c24473a8' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '75a2042dfcaac153c7a515b6907b8bf9c24473a8' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -218,7 +218,7 @@ jobs:
           npm run test:e2e -- e2e/windows-witness-control.spec.js --output=test-results-window-witness-control --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare one matched Search restart pair on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == '5f8b2dc4680e253d3894783c9029a7c71976e8a3' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '5f8b2dc4680e253d3894783c9029a7c71976e8a3' }}
         continue-on-error: true
         timeout-minutes: 7
         env:
@@ -230,7 +230,7 @@ jobs:
           npm run test:e2e -- e2e/search-keywords.spec.js --output=test-results-search-restart-pair --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare one matched Reader restart pair on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == '2e26f9ed268c00496edf030f3759cf416483e1d3' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '2e26f9ed268c00496edf030f3759cf416483e1d3' }}
         continue-on-error: true
         timeout-minutes: 4
         env:
@@ -244,7 +244,7 @@ jobs:
       # Scoped to the preceding Alpha snapshot: observe one comparable
       # restart on the same runner without touching the required repeat.
       - name: Check one Bookmark Library restart without debugger on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && (github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' || github.event.before == '84314e2c07b027989f314411691033f9adc00184' || github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && (github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' || github.event.before == '84314e2c07b027989f314411691033f9adc00184' || github.event.before == 'afa908b53084abaf436435dfbca1c6f2a09d1eea' || github.event.before == '90e077711dad4a7f3d0f1b897cc8996af1e63ba5') }}
         continue-on-error: true
         timeout-minutes: 4
         env:
@@ -299,7 +299,7 @@ jobs:
           if ($witnessExit -ne 0) { exit $witnessExit }
           exit 0
       - name: Verify Code File actions keyboard path on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -308,7 +308,7 @@ jobs:
           npm run test:e2e -- e2e/artifacts.spec.js --grep 'Code File actions keyboard disclosure' --output=test-results-code-keyboard --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Code File actions keyboard path on Linux Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == 'd69b178e3cf87427e8bf1aa5d9a4b97a15ffbb9d' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -316,7 +316,7 @@ jobs:
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/artifacts.spec.js --grep "Code File actions keyboard disclosure" --output=test-results-code-keyboard --workers=1 --reporter=list,github'
       - name: Check cold and live Code Light field parity on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == '3905c3ea1c8947567077ef6c389fdfcaf651d4ef' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '3905c3ea1c8947567077ef6c389fdfcaf651d4ef' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -326,7 +326,7 @@ jobs:
           npm run test:e2e -- e2e/artifacts.spec.js --grep 'Code File actions keyboard disclosure' --output=test-results-code-keyboard --workers=1 --reporter=list,github
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check cold and live Code Light field parity on Linux Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == '3905c3ea1c8947567077ef6c389fdfcaf651d4ef' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '3905c3ea1c8947567077ef6c389fdfcaf651d4ef' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -335,11 +335,11 @@ jobs:
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/artifacts.spec.js --grep "Code File actions keyboard disclosure" --output=test-results-code-keyboard --workers=1 --reporter=list,github'
       - name: Check one native Reader user path without debugger on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') && github.event.before == 'cd02a5d55aefdf6f88ccff75148e96952e89a2fb' }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == 'cd02a5d55aefdf6f88ccff75148e96952e89a2fb' }}
         continue-on-error: true
         run: node scripts/run-native-reader-control.cjs
       - name: Verify compact and expanded sidebar contrast on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         env:
           DEX_E2E_RAIL_CONTRAST: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-rail-contrast/rail-contrast.json
@@ -347,14 +347,14 @@ jobs:
           npm run test:e2e -- e2e/pinned-tabs.spec.js --grep 'sidebar contrast keeps|keyboard Unpin' --output=test-results-rail-contrast --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify compact and expanded sidebar contrast on Linux Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         env:
           DEX_E2E_RAIL_CONTRAST: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results-rail-contrast/rail-contrast.json
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/pinned-tabs.spec.js --grep "sidebar contrast keeps|keyboard Unpin" --output=test-results-rail-contrast --workers=1 --reporter=list,github,json'
       - name: Check sidebar at simulated 125 percent device scale on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         continue-on-error: true
         env:
           DEX_E2E_RAIL_CONTRAST: '1'
@@ -364,7 +364,7 @@ jobs:
           npm run test:e2e -- e2e/pinned-tabs.spec.js --grep 'sidebar contrast keeps|keyboard Unpin' --output=test-results-rail-125 --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check keyboard traversal in a short sidebar on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         continue-on-error: true
         env:
           DEX_E2E_SHORT_RAIL: '1'
@@ -373,7 +373,7 @@ jobs:
           npm run test:e2e -- e2e/short-rail-keyboard.spec.js --output=test-results-short-rail --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check keyboard traversal in a short sidebar on Linux Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         continue-on-error: true
         env:
           DEX_E2E_SHORT_RAIL: '1'
@@ -381,7 +381,7 @@ jobs:
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/short-rail-keyboard.spec.js --output=test-results-short-rail --workers=1 --reporter=list,github,json'
       - name: Check nested Starred grid keyboard overflow on Windows Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         continue-on-error: true
         env:
           DEX_E2E_SHORT_STARRED_GRID: '1'
@@ -390,7 +390,7 @@ jobs:
           npm run test:e2e -- e2e/short-starred-grid-keyboard.spec.js --output=test-results-short-starred-grid --workers=1 --reporter=list,github,json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check nested Starred grid keyboard overflow on Linux Alpha
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness') }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) }}
         continue-on-error: true
         env:
           DEX_E2E_SHORT_STARRED_GRID: '1'
@@ -398,10 +398,10 @@ jobs:
         run: |
           xvfb-run -a bash scripts/test-linux-keyring.sh bash -euc 'openbox & npm run test:e2e -- e2e/short-starred-grid-keyboard.spec.js --output=test-results-short-starred-grid --workers=1 --reporter=list,github,json'
       - name: Verify Beta text sizing on Windows separately
-        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness')) }}
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa'))) }}
         run: node scripts/test-text-size-electron.cjs
       - name: Keep Beta desktop test results and synthetic appearance evidence
-        if: always() && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness'))
+        if: always() && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dexerion-beta-e2e-${{ matrix.os }}-${{ github.run_attempt }}
@@ -454,7 +454,7 @@ jobs:
           npm run test:task-references:ui
   stable-profile:
     name: Exact S-Release profile migration (${{ matrix.os }})
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/release/public-readiness'))
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')))
     strategy:
       fail-fast: false
       matrix:

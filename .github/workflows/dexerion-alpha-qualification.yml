@@ -3,7 +3,7 @@ name: Dexerion exact Alpha qualification
 on:
   # Snapshot commits may have an identical source tree. Do not filter by paths.
   push:
-    branches: [alpha, release/public-readiness]
+    branches: [alpha, release/public-readiness, review/dec07-native-qa]
 
 permissions:
   contents: read
@@ -14,5 +14,5 @@ jobs:
   staged-update:
     uses: ./.github/workflows/dexerion-mock-updates.yml
   resources:
-    if: github.ref == 'refs/heads/release/public-readiness'
+    if: (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')
     uses: ./.github/workflows/resource-benchmark.yml
