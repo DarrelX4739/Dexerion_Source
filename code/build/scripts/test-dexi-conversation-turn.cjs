@@ -52,7 +52,7 @@ test('a saved task can be ticked off by reference even if the provider proposes 
   f.rows.push({role:'model',model:'dexi-local',text:saved.text});
   const turn=f.make(f.user('tick it off'));
   assert.doesNotMatch(turn.suffix,/waiting for the day or time/);
-  assert.match((await turn.runDirect()).text,/Completed.*test/);
+  assert.match((await turn.localTool(add)).text,/Completed.*test/);
   assert.equal(f.cards[1].title,'Complete task: test?');
   assert.equal(f.tasks.length,1);
   assert.equal(f.tasks[0].done,true);

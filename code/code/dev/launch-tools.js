@@ -6,10 +6,11 @@ const path = require('node:path');
 // test run rewrote the user's own accounts.json (losing their accounts), so
 // point it at a throwaway profile first — before ProfileStore resolves its dir.
 function prepareProfile(app) {
-  if (!process.argv.includes('--run-selftest')) return;
+  const selfTest = process.argv.includes('--run-selftest');
+  if (!selfTest && process.argv.some(arg => arg.startsWith('--user-data-dir='))) return;
   const os = require('os');
   const fs = require('node:fs');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-selftest-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), selfTest ? 'dexerion-selftest-' : 'dexerion-preview-'));
   app.setPath('userData', dir);
 }
 

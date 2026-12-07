@@ -2,8 +2,8 @@
 const path = require('node:path');
 
 // Automated V1 verification: loads the MV3 fixture, checks background
-// storage + content-script injection + tab navigation. Used by `npm test`
-// style runs; writes dex-selftest.json into userData and stdout.
+// storage + content-script injection + tab navigation. Run with npm run
+// test:self. Writes dex-selftest.json into disposable userData and stdout.
 module.exports = async function runSelfTest({ app, ai, browser, extensions, profile }) {
   const fs = require('fs');
   const out = { t: {}, ok: false };

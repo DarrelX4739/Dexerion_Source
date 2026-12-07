@@ -79,7 +79,7 @@ test('Autoplay follows the committed hostname even in a reused tab and preserves
     await pageEval(privacy, 'const s=document.querySelector("#autoplay-site-rule");s.value="block";s.dispatchEvent(new Event("change"));document.querySelector("#privacy").requestSubmit()');
     await expect.poll(() => pageEval(privacy, saved)).toContain('Privacy settings saved');
     await navigate(named + '/redirect', numbered + '/after-redirect', ['NotAllowedError', [true, true]]);
-    expect(await pageEval(numbered + '/after-redirect', 'window.dexerion.invoke("dex:privacy-settings").then(()=>false,()=>true)')).toBe(true);
+    expect(await pageEval(numbered + '/after-redirect', 'typeof window.dexerion')).toBe('undefined');
     await expect.poll(() => pageEval(numbered + '/after-redirect', "tone.muted=true;tone.play().then(()=>{tone.muted=false;return tone.paused})")).toBe(true);
 
     await app.evaluate(async ({ webContents }, url) => {

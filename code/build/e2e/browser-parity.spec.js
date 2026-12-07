@@ -212,7 +212,7 @@ test('Privacy preferences are saved and denied to web pages', () =>
     await pageEval('dexerion://privacy', 'document.querySelector("#tracking").value = "strict"; document.querySelector("#https").checked = true; document.querySelector("#privacy").requestSubmit()');
     await expect.poll(() => pageEval('dexerion://privacy', 'document.querySelector("#status").textContent')).toContain('Privacy settings saved');
     expect(await pageEval('dexerion://privacy', 'window.dexerion.invoke("dex:privacy-settings")')).toMatchObject({ trackingMode: 'strict', httpsOnly: true });
-    expect(await pageEval(url, 'Promise.resolve().then(() => window.dexerion.invoke("dex:privacy-settings")).then(() => false, () => true)')).toBe(true);
+    expect(await pageEval(url, 'typeof window.dexerion')).toBe('undefined');
   }));
 
 test('Bookmark all tabs saves unique pages from only the invoking window and account', () =>
@@ -256,7 +256,7 @@ test('Bookmark all tabs saves unique pages from only the invoking window and acc
 
     const expected = [url, second, saved].sort();
     const initialTabCount = (await invoke('dex:get-state')).tabs.length;
-    expect(await pageEval(second, 'window.dexerion.invoke("dex:browser-command", "bookmark-all-tabs").then(()=>false,()=>true)')).toBe(true);
+    expect(await pageEval(second, 'typeof window.dexerion')).toBe('undefined');
     const firstWindow = await app.browserWindow(win);
     await firstWindow.evaluate(window => window.focus());
     await firstWindow.dispose();

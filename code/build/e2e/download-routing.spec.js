@@ -357,7 +357,7 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
 
     await invoke(win, 'dex:new-tab', base + '/page', false);
     await expect.poll(() => page(base + '/page', 'document.readyState')).toBe('complete');
-    expect(await page(base + '/page', 'window.dexerion.invoke("dex:download-rule").then(()=>false,()=>true)')).toBe(true);
+    expect(await page(base + '/page', 'typeof window.dexerion')).toBe('undefined');
     expect(await invoke(win, 'dex:download-rule').then(() => false, () => true)).toBe(true);
     await download(win, '/held-1');
     await records(win, ['/held-1'], 'progressing');
