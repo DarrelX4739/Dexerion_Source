@@ -7,14 +7,38 @@ const invalid = 'I couldn’t match that to a safe browser action. Nothing was c
 const formatDate = date => [date.getFullYear(),date.getMonth()+1,date.getDate()].map((v,i)=>String(v).padStart(i ? 2 : 4,'0')).join('-');
 const formatTime = date => [date.getHours(),date.getMinutes()].map(v=>String(v).padStart(2,'0')).join(':');
 const {readDate}=require('./dexi-calendar-date');
+const localZoneOnly = 'Tasks use this device’s timezone. Please restate the due date and time in local time. Nothing was added.';
+const zoneNames = 'UTC|GMT|AEST|AEDT|ACST|ACDT|AWST|NZST|NZDT|PST|PDT|MST|MDT|CST|CDT|EST|EDT|BST|CET|CEST|IST|JST|SGT';
+const zoneToken = new RegExp('\\b(?:'+zoneNames+')\\b');
+const zoneAfterClock = new RegExp('^\\s+(?:in\\s+)?(?:\\(\\s*)?(?:'+zoneNames+')\\b','i');
+// Named wall clocks qualify an adjacent deadline, not arbitrary prose elsewhere.
+const namedZoneAfterClock = /^(?:\s*[,–—]\s*|\s+)(?:in\s+)?(?:\(\s*)?(?:(?:(?:Australian|North American|U\.S\.)\s+)?(?:Pacific|Eastern|Central|Mountain|Atlantic|Alaska|Hawaii)(?:\s+(?:Standard|Daylight|Summer))?|(?:British|London|New York|Los Angeles|Sydney|Melbourne|Perth|Adelaide|Brisbane|Singapore|Tokyo|Auckland|India)(?:\s+(?:Standard|Daylight|Summer))?)\s+time\b/i;
+const region = /\b(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc|US|Canada|Brazil|Chile|Mexico)\/[A-Z0-9_.+-]+/i;
+const offset = /^\s*(?:[+-]\d\d:?\d\d(?!\d)|Z\b)/i;
+const clockToken = /\b(?:\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?|\d{1,2}(?:\s*\d{2})?\s*[ap]\.?m\.?|(?:noon|midnight)\b)/gi;
+const localQualifier = /^(?:\s*[,–—]\s*|\s+)(?:in\s+)?(?:local time|my time|device time)\b/i;
+function qualifierAfterTaskClock(tail) {
+  const local = localQualifier.exec(tail);
+  if (local) return {localLength:local[0].length};
+  const first = /^\s+(?:in\s+)?([^\s]+)/i.exec(tail)?.[1];
+  if (offset.test(tail) || zoneAfterClock.test(tail) || namedZoneAfterClock.test(tail) || (first && region.test(first))) return {nonLocal:true};
+  return null;
+}
+function explicitTaskZone(text) {
+  if (zoneToken.test(text) || region.test(text)) return true;
+  const parts=[...text.matchAll(clockToken)];
+  return parts.some(m=>qualifierAfterTaskClock(text.slice(m.index+m[0].length))?.nonLocal) ||
+    (parts.length>0 && [...text.matchAll(/\b(?:today|tomorrow|tonight|yesterday)\b/gi)]
+      .some(m=>qualifierAfterTaskClock(text.slice(m.index+m[0].length))?.nonLocal));
+}
+
 // Ground computed offsets against the words actually supplied, not a clock or
 // due date the provider invented. This does not select the tool.
 function relativeDue(text, now) {
   const m = /\b(\d{1,3})[ -]*(minutes?|mins?|hours?|hrs?)\s+(before|after)\s+(\d{1,2}(?::|\s+)\d{2}|\d{3,4}|\d{1,2})(?:\s*([ap])\.?m\.?)?(?!\d)/i.exec(text);
   if (!m) return null;
   const offset = Number(m[1]) * (/^(?:hour|hr)/i.test(m[2]) ? 60 : 1);
-  if (/\b(?:UTC|GMT|AEST|AEDT|PST|PDT|CST|CDT|EST|EDT)\b|\b[A-Za-z]+\/[A-Za-z_]+\b/.test(text))
-    return {text:'The task uses your device’s local time. Please give the due date and time in that timezone.'};
+  if (explicitTaskZone(text)) return {text:localZoneOnly};
   if (!offset || offset > 1440) return { text:invalid };
   const raw = m[4], digits = raw.replace(/[:\s]/g,'');
   const hour = Number(digits.length > 2 ? digits.slice(0,-2) : digits);
@@ -40,4 +64,4 @@ function relativeDue(text, now) {
   } catch { return { text:invalid }; }
 }
 
-module.exports = {relativeDue};
+module.exports = {relativeDue,explicitTaskZone,qualifierAfterTaskClock,localZoneOnly};

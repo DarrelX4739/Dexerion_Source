@@ -1,13 +1,15 @@
 'use strict';
 
 const { dueMsFromParts } = require('./tasks');
+const { qualifierAfterTaskClock,localZoneOnly } = require('./dexi-relative-due');
+const { repeatedTaskOffset } = require('./local-clock');
 const MAX_TASKS = 5;
 const disallowed = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:do not|don['’]t|never|if|suppose|pretend|instead of|and then|or instead)\b/i;
 const followup = /^(?:please )?(?:add|create|save) (?:them|those tasks|these tasks) (?:in dexerion|to (?:my |dexerion(?:'s)? )?tasks)[.!?]?$/i;
 const splitTask = /(?:\s*[,;.]\s*|\s+)(?:and\s+(?:also\s+)?|also\s+)(?=(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a)\s+task\b)/i;
 const action = /^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:help me\s+)?(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a|the)\s+task\b(?:\s*:\s*|\s+)/i;
 const datePattern = /\b(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/gi;
-const timePattern = /\bat\s+(noon|midnight|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d{3,4}(?:\s*[ap]m)?|\d{1,2}\s*[ap]m)\b/gi;
+const timePattern = /\bat\s+(noon|midnight|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d{3,4}(?:\s*[ap]m)?|\d{1,2}\s*[ap]m)(?=\b|Z\b)/gi;
 const priorityPattern = /\b(high|medium|low)\s+priority\b/gi;
 
 function dateFor(token, now) {
@@ -26,6 +28,7 @@ function timeFor(token) {
   if (m > 59 || (period ? h < 1 || h > 12 : !clock[2] || h > 23)) return null;
   return String(period ? (h % 12) + (period === 'pm' ? 12 : 0) : h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
 }
+const nonLocalZone=Symbol('non-local task time zone');
 function parseItem(clause, now) {
   const head = action.exec(clause);
   if (!head) return null;
@@ -34,11 +37,15 @@ function parseItem(clause, now) {
   if (dates.length !== 1 || times.length > 1 || priorities.length > 1) return null;
   const date = dateFor(dates[0][0], now), time = times.length ? timeFor(times[0][1]) : undefined;
   if (times.length && !time) return null;
+  const rawTime=times[0];
+  const qualifier=rawTime && qualifierAfterTaskClock(rest.slice(rawTime.index+rawTime[0].length));
+  if (qualifier?.nonLocal) return nonLocalZone;
+
   // Blank out known fields without assembling words from either side of a
   // field into a title that the person never typed.
   const fields = [...dates, ...times, ...priorities].map(m => {
     const lead = /\b(?:due(?:\s+(?:on|by|for|with))?|on|by|with)\s*$/i.exec(rest.slice(0, m.index));
-    return [lead?.index ?? m.index, m.index + m[0].length];
+    return [lead?.index ?? m.index, m.index + m[0].length + (m===rawTime ? qualifier?.localLength || 0 : 0)];
   }).sort((a,b) => a[0] - b[0]);
   const parts = [];
   let end = 0;
@@ -62,6 +69,7 @@ function parseBatch(text, now = Date.now()) {
   if (clauses.length < 2 || !action.test(clauses[0])) return null;
   if (disallowed.test(text) || /\b(?:and|also) (?:start|stop|pause|reset|delete|clear|complete)\b/i.test(text)) return {incomplete:true};
   const items = clauses.length <= MAX_TASKS && clauses.map(c => parseItem(c.trim(), now));
+  if (items && items.includes(nonLocalZone)) return {nonLocalZone:true};
   return items && items.every(Boolean) ? { items } : { incomplete:true };
 }
 function isPlainTyped(message) {
@@ -79,24 +87,36 @@ function priorBatch(messages, now = Date.now()) {
       !Number.isFinite(age) || age < 0 || age > 900000 || !isPlainTyped(typed)) return null;
   return parseBatch(typed.text, typed.createdAt)?.items || null;
 }
-function prettyItem({title,date,time,priority}) {
-  return title + ' · ' + date + (time ? ' at ' + time : '') + (priority ? ' · ' + priority + ' priority' : '');
+function prettyItem({title,date,time,priority}, epoch) {
+  const offset = time && Number.isFinite(epoch) ? repeatedTaskOffset(epoch) : '';
+  const occurrence = offset ? ', first occurrence (' + offset + ')' : '';
+  return title + ' · ' + date + (time ? ' at ' + time + occurrence : '') + (priority ? ' · ' + priority + ' priority' : '');
 }
+const timedEpochs = items => items.map(item=>item.time ? dueMsFromParts(item.date,item.time).dueMs : null);
 async function executeBatch({batch,messages,live,confirm,tasks}) {
   if (!live()) return {cancelled:true};
+  if (batch.nonLocalZone) return {text:localZoneOnly};
   const noDraft = 'Dexi can add tasks to Dexerion, but there’s no recent unsubmitted task list to add. Send the task titles and due dates together.';
   if (batch.incomplete) return {text:'No tasks were added. Please give each task a title and a due date. You can add up to five together.'};
   const items = batch.items || priorBatch(messages());
   if (!items) return {text:noDraft};
   const title = 'Add these ' + items.length + ' tasks?';
-  const detail = items.map((item,i) => (i+1)+'. '+prettyItem(item)).join('  •  ');
+  let offered;
+  try { offered=timedEpochs(items); } catch {
+    return {text:'One of those local due times does not exist. Nothing was added.'};
+  }
+  const detail = items.map((item,i) => (i+1)+'. '+prettyItem(item,offered[i])).join('  •  ');
   const accepted = await confirm(title,detail);
   if (!live()) return {cancelled:true};
   if (batch.followup && JSON.stringify(priorBatch(messages())) !== JSON.stringify(items)) return {cancelled:true};
   if (!accepted) return {text:'No tasks were added.'};
+  let current;
+  try { current=timedEpochs(items); } catch { current=[]; }
+  if (current.length!==offered.length || current.some((epoch,i)=>epoch!==offered[i]))
+    return {text:'Your device time zone changed before approval. Nothing was added. Ask again to confirm the due times.'};
   const created = tasks('add-many',{items});
   if (!Array.isArray(created) || created.length !== items.length) throw new Error('Could not verify the saved tasks.');
   const escaped = s => s.replace(/[\\`*_{}\[\]<>~|]/g,'\\$&');
-  return {text:'Added ' + created.length + ' tasks to Dexerion:\n\n' + created.map((t,i) => '- ' + escaped(prettyItem({...items[i],title:t.title}))).join('\n')};
+  return {text:'Added ' + created.length + ' tasks to Dexerion:\n\n' + created.map((t,i) => '- ' + escaped(prettyItem({...items[i],title:t.title}, t.dueMs))).join('\n')};
 }
 module.exports = { MAX_TASKS, parseBatch, priorBatch, executeBatch, isPlainTyped };

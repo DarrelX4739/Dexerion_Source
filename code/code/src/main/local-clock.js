@@ -17,4 +17,16 @@ function deviceClockLine(now) {
     ', from the person’s computer). Interpret “today”, “tomorrow” and times in this local calendar unless the person specifies another time zone. Do not look up the device’s local date or time or guess ambiguous times.';
 }
 
-module.exports={localClock,deviceClockLine};
+// A backward offset transition can repeat a wall time without being an
+// hour long. Confirm the later instant actually displays the same local time.
+function repeatedTaskOffset(epoch) {
+  const first=new Date(epoch);
+  const nextDay=new Date(epoch+86400000);
+  const repeatedMinutes=nextDay.getTimezoneOffset()-first.getTimezoneOffset();
+  if (!(repeatedMinutes>0)) return '';
+  const here=localClock(first);
+  const later=localClock(new Date(epoch+repeatedMinutes*60000));
+  return here.date===later.date && here.time===later.time ? here.offset : '';
+}
+
+module.exports={localClock,deviceClockLine,repeatedTaskOffset};

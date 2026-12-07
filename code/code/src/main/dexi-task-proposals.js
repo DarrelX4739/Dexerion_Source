@@ -5,7 +5,8 @@
 // single consent card. No cross-clause borrowing of dates, times or priority.
 const { validateTaskSkill }=require('./dexi-native-intents');
 const { MAX_TASKS }=require('./dexi-task-batch');
-const { relativeDue }=require('./dexi-relative-due');
+const { relativeDue,explicitTaskZone }=require('./dexi-relative-due');
+const nonLocalZone=Symbol('non-local task time zone');
 const {readDate}=require('./dexi-calendar-date');
 const COMMON_DATE=/\b(?:both|all(?: (?:of )?(?:them|these|those|my tasks))?|each)(?:\s+(?:are|due|for|by|on|on the|need to be done))*\s+(today|tonight|tomorrow|yesterday|\d{4}-\d{2}-\d{2})\b/i;
 const PUNCT=/[;\n]|\b(?:and|plus|also)\b|,/ig;
@@ -45,6 +46,7 @@ function itemsFromCalls(calls,text,at) {
   for (let i=0;i<items.length;i++) {
     const {item,start,end}=items[i];
     const clause=text.slice(slices[i],start)+' '+text.slice(end,slices[i+1]);
+    if (explicitTaskZone(clause)) return nonLocalZone;
     const rel=relativeDue(clause,at);
     if (rel) {
       if (!rel.date || rel.date!==item.date || rel.time!==item.time) return null;
@@ -58,4 +60,4 @@ function itemsFromCalls(calls,text,at) {
   }
   return items.map(({item})=>item);
 }
-module.exports={itemsFromCalls,typedClock,typedSpan};
+module.exports={itemsFromCalls,typedClock,typedSpan,nonLocalZone};

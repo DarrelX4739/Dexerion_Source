@@ -1336,3 +1336,83 @@ test('model-selected Saved Sessions verifies the exact typed name rather than a 
     if(cards) assert.doesNotMatch(f.cards[0].detail,/owned-fixture/);
   }
 });
+
+
+test('connected Focus Timer distinguishes scheduling from starting immediately', async t => {
+  const selected = response('control_pomodoro', {action:'start', workMin:20});
+  for (const [name,text] of [
+    ['explicit date and clock','Start a 20-minute Focus Timer tomorrow at 7am.'],
+    ['clock before the action','Tomorrow at 7am, start a 20-minute Focus Timer.'],
+  ]) {
+    await t.test(name, async child => {
+      const f=fixture(), before=f.timer.state();
+      child.after(()=>f.timer.reset());
+      const reply=await f.make(f.user(text)).localTool(selected);
+      assert.deepEqual({cards:f.cards.length, state:f.timer.state(), events:f.events},
+        {cards:0, state:before, events:[]}, 'an immediate provider action does not fulfill a later start');
+      assert.match(reply.text, /(?:schedul|future|later|only start|start\b.*\bnow)/i,
+        'tell the person that the Focus Timer does not support their requested start schedule');
+    });
+  }
+  for (const [name,text] of [
+    ['explicit immediate start','Start a 20-minute Focus Timer now.'],
+    ['tomorrow describes the purpose, not the start','For tomorrow’s rehearsal, start a 20-minute Focus Timer now.'],
+  ]) {
+    await t.test(name, async child => {
+      const f=fixture(), before=f.timer.state();
+      child.after(()=>f.timer.reset());
+      f.before(()=>assert.deepEqual(f.timer.state(),before,'confirmation comes before any change'));
+      const reply=await f.make(f.user(text)).localTool(selected);
+      assert.equal(f.cards.length,1);
+      assert.deepEqual([f.timer.state().phase,f.timer.state().running,f.timer.state().workMin],['work',true,20]);
+      assert.match(reply.text,/work phase is running/);
+      assert.deepEqual(f.events,[['control_pomodoro','skill-run'],['control_pomodoro','skill-result',true]]);
+    });
+  }
+});
+
+test('connected Tasks batches do not discard time zones or guess an ambiguous hour', async t => {
+  const add=(title,date,time)=>({name:'manage_tasks',input:{action:'add',title,date,time}});
+  const first=add('pack reeds','2032-05-02','09:00');
+  const second=add('check bus schedule','2032-05-01','12:00');
+  const observe=async (text,calls,f,commits)=>f.make(f.user(text),{
+    tasks:(action,params)=>{
+      assert.equal(action,'add-many');
+      commits.push(params.items);
+      return params.items.map((row,i)=>({...row,id:'owned-task-'+i}));
+    },
+  }).localTool({toolCalls:calls,text:'Unverified provider success prose.'});
+  for (const [name,text,calls,needsTimezoneNotice] of [
+    ['explicit UTC in the first clause',
+      'Put pack reeds on my list tomorrow at 9am UTC; also check bus schedule today at noon.',
+      [second,first],true],
+    ['explicit EST in the second clause',
+      'Put pack reeds on my list tomorrow at 9am; also check bus schedule today at noon EST.',
+      [first,second],true],
+    ['no AM or PM supplied for the first clause',
+      'Put pack reeds on my list tomorrow at 7; also check bus schedule today at noon.',
+      [add('pack reeds','2032-05-02','19:00'),second],false],
+  ]) {
+    await t.test(name,async()=>{
+      const f=fixture(),commits=[];
+      const reply=await observe(text,calls,f,commits);
+      assert.deepEqual({cards:f.cards.length, writes:commits.length, events:f.events},
+        {cards:0, writes:0, events:[]},'do not offer a local batch when a deadline was not grounded');
+      assert.doesNotMatch(reply.text,/Added 2 tasks|provider success/i);
+      if(needsTimezoneNotice) assert.match(reply.text,/(?:time\s?zone|local time|local clock)/i,
+        'explain why the typed timezone cannot be silently treated as device time');
+    });
+  }
+  await t.test('time zone text belongs to a title and both deadlines are local',async()=>{
+    const f=fixture(),commits=[];
+    const title='check UTC converter';
+    f.before(()=>assert.equal(commits.length,0,'confirmation comes before the batch write'));
+    const reply=await observe('Put '+title+' on my list tomorrow at 9am local time; also check bus schedule today at noon.',
+      [second,add(title,'2032-05-02','09:00')],f,commits);
+    assert.equal(f.cards.length,1);
+    assert.equal(commits.length,1);
+    assert.deepEqual(commits[0].map(row=>[row.title,row.date,row.time]),
+      [[title,'2032-05-02','09:00'],['check bus schedule','2032-05-01','12:00']]);
+    assert.match(reply.text,/Added 2 tasks to Dexerion/);
+  });
+});

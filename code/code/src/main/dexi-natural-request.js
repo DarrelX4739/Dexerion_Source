@@ -8,7 +8,8 @@ const {deviceClockLine} = require('./local-clock');
 const { explicitArtifact, workspaceCreation, readingListSave } = require('./dexi-route-intents');
 const readingTool=require('./dexi-reading-tool');
 const { validateTaskSkill, runNativeIntent } = require('./dexi-native-intents');
-const { validatePomodoroSkill, describePomodoroSkill, bindPomodoroApproval, staleTimerApproval, executePomodoroSkill } = require('./dexi-pomodoro-skill');
+const { validatePomodoroSkill, describePomodoroSkill, bindPomodoroApproval, staleTimerApproval, executePomodoroSkill, startTimingProblem, noScheduledStart } = require('./dexi-pomodoro-skill');
+const { settingsMatch, explicitDelayedStart } = require('./dexi-timer-grounding');
 
 const TASK = 'manage_tasks', TIMER = 'control_pomodoro';
 const nativeToolNames = [TASK,TIMER,...browserTools.names,'sidebar_utility','manage_quick_notes','control_stopwatch','manage_now_playing'];
@@ -116,7 +117,10 @@ function decision(text, response, now=new Date(), options={}) {
   // whitelist. The proposed operation is still shown for local confirmation.
   if (options.conversational && !['start','status','pause','resume'].includes(command.action) && !cues[command.action].test(text))
     return {text:clarifications.timer};
-  if (!require('./dexi-timer-grounding').settingsMatch(text,command))
+  const timingProblem = command.action==='start' && explicitDelayedStart(text) ?
+    noScheduledStart : startTimingProblem(command);
+  if (timingProblem) return {text:timingProblem};
+  if (!settingsMatch(text,command))
     return {text:'I couldn’t match the proposed timer settings to your request. Nothing changed. Please clarify the durations, sound or blocked sites you want.'};
   return {name,command,...describePomodoroSkill(command)};
 }

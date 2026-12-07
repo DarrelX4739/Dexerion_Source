@@ -198,10 +198,11 @@ const SKILLS = [
   // ----- Tier 2: mutations, acting, spending --------------------------------
   {
     id: 'control_pomodoro', name: 'Use Dexerion Focus Timer', tier: 2, availability: 'ready', executor: 'pomodoro',
-    description: 'Control the built-in Pomodoro focus timer. Start with optional work and break minutes, sound, volume percent and comma-separated blocked domains; start applies temporary settings and preserves saved defaults. Configure changes only the specified saved controls. Use block or unblock to add or remove specific sites from saved settings. Status, pause, resume, skip and reset take no other fields. For common sites resolve the name to its domain (YouTube = youtube.com, Facebook = facebook.com).',
+    description: 'Control the built-in Pomodoro focus timer. Start applies temporary settings and preserves saved defaults. For start, set startTiming to now for an immediate countdown, scheduled for a specific future time or trigger, or unclear if the requested start time is uncertain. Read the start intent in context: preparing now for a future event does not schedule the timer. Dexerion cannot schedule a start; never convert a future or uncertain request to now. Work and break minutes, sound, volume percent and comma-separated blocked domains are optional. Configure changes only the specified saved controls. Use block or unblock to add or remove specific sites from saved settings. Status, pause, resume, skip and reset take no other fields. For common sites resolve the name to its domain (YouTube = youtube.com, Facebook = facebook.com).',
     params: {
       action: { type:'string', enum:['status','start','pause','resume','skip','reset','configure','block','unblock'], required:true },
       phase: { type:'string', enum:['work','break'] },
+      startTiming: { type:'string', enum:['now','scheduled','unclear'] },
       workMin: { type:'number' }, breakMin: { type:'number' }, volume: { type:'number' },
       sound: { type:'string', enum:require('./pomodoro').SOUNDS },
       sites: { type:'string', max:500 },

@@ -122,7 +122,13 @@ test('Pomodoro skill refuses malformed controls before showing approval or start
 });
 test('saved timer edits do not copy temporary settings into defaults',t=>{
   let saves=0;
-  const profile={data:{settings:{pomoBlocklist:['example.test']}},saveSoon(){saves++;}};
+  const profile={data:{settings:{pomoBlocklist:['example.test']}},
+    saveSoon(){assert.fail('use the acknowledged Settings write for saved Dexi edits');},
+    saveSettingsPatch(patch,options){
+      assert.deepEqual(options,{requireFlush:true});
+      Object.assign(this.data.settings,patch);saves++;return true;
+    },
+  };
   const timer=createPomodoro({profile}), basic=createDexiPomodoro(timer);
   const {validatePomodoroSkill:validate,executePomodoroSkill:run}=require('../../code/src/main/dexi-pomodoro-skill');
   t.after(()=>timer.reset());
@@ -137,6 +143,7 @@ test('saved timer edits do not copy temporary settings into defaults',t=>{
   assert.equal(timer.state().remainMs,2400000);
   assert.equal(timer.state().breakMin,10);
   timer.reset();
+  assert.equal(saves,3); // Multi-site removal commits once, along with one configure and one block.
   assert.deepEqual(timer.savedConfig(),{workMin:45,breakMin:5,sound:'white',volume:35,blocklist:['example.test']});
 });
 
@@ -288,4 +295,198 @@ test('a brand-new idle Focus Timer and Dexi status reflect the same clamped save
     assert.deepEqual(settings,before);
     assert.equal(saves,0);
   }
+});
+
+test('a connected Focus Timer proposal never starts immediately for a deferred start', async t=>{
+  const {createTurn}=require('../../code/src/main/dexi-conversation-turn');
+  const {decision}=require('../../code/src/main/dexi-natural-request');
+  const {toolDefinitions}=require('../../code/src/main/ai-skills');
+  const schema=toolDefinitions().find(tool=>tool.function.name==='control_pomodoro').function;
+  assert.deepEqual(schema.parameters.properties.startTiming.enum,['now','scheduled','unclear']);
+  assert.equal(schema.parameters.required.includes('startTiming'),false,'older providers still work with typed grounding');
+  assert.match(schema.description,/does not schedule the timer|cannot schedule a start/i);
+  const {validatePomodoroSkill:validate,executePomodoroSkill:execute}=require('../../code/src/main/dexi-pomodoro-skill');
+  const request=(input)=>({toolCalls:[{name:'control_pomodoro',input}],text:'Unverified model claim: countdown started.'});
+  const at=new Date(2032,4,1,20).getTime();
+  let changes=0,saves=0;
+  const timer=createPomodoro({profile:{data:{settings:{}},saveSoon(){saves++;}},onChange(){changes++;}});
+  const basic=createDexiPomodoro(timer);
+  t.after(()=>timer.reset());
+  const start=(config={})=>({action:'start',workMin:20,...config});
+  const prompts=[
+    'Start a 20-minute Focus Timer tomorrow at 7am.',
+    'Start a 20-minute Focus Timer whenever I get home.',
+    'Could you start the 20-minute timer at 7 a.m. tomorrow?',
+    'Tomorrow at seven, please start my 20-minute timer.',
+    'Tomorrow at seven please start my 20-minute timer.',
+    'In two hours I want a 20-minute study session.',
+    'At 7pm I’d like 20 minutes of focus.',
+    'Start a 20-minute focus timer at the end of lunch.',
+    'Start a 20-minute Focus Timer, but not until tomorrow.',
+    'Not until tomorrow, please start a 20-minute Focus Timer.',
+    'At the end of lunch, could I get a 20-minute work session?',
+    'On 8 December at midday, start a 20-minute Focus Timer.',
+    'Start a 20-minute Focus Timer on Friday.',
+    'Start a 20-minute Focus Timer on 2032-05-02.',
+    'Start a 20-minute Focus Timer in half an hour.',
+    'After rehearsal, start my timer for 20 minutes.',
+    'Start a 20-minute Focus Timer during tomorrow’s rehearsal.',
+    'At our next rehearsal, start a 20-minute Focus Timer.',
+    'Start a 20-minute Focus Timer in 2 hours.',
+    'Start a 20-minute Focus Timer in a few minutes.',
+    'Start a 20-minute Focus Timer this evening.',
+    'Start a 20-minute Focus Timer tonight, maybe.',
+    'Could I get a 20-minute focus session when I get home?',
+    'Start a 20-minute Focus Timer later please.',
+    'Start the Focus Timer for 20 minutes at 19:30.',
+    'Start a 20-minute Focus Timer now, tomorrow at 7am.',
+  ];
+  for (const [text, input, isUnclear] of [
+    ...prompts.flatMap(text=>[undefined,'now','scheduled'].map(timing=>[
+      text,start(timing===undefined?{}:{startTiming:timing}),false])),
+    ['I’ll need to focus for 20 minutes around the next rehearsal',start({startTiming:'scheduled'}),false],
+    ['I’m not sure when I need the 20-minute session',start({startTiming:'unclear'}),true],
+    // Explicit compound grounding may correct durations and domains, but not
+    // silently discard a scheduled/unclear marker from the selected tool.
+    ['Start a 40-minute Focus Timer with a 10-minute break',start({startTiming:'scheduled'}),false],
+    ['Start a 40-minute Focus Timer with a 10-minute break',start({startTiming:'unclear'}),true],
+    ['Start a 40-minute Focus Timer with a 10-minute break, but not until tomorrow.',
+      start({workMin:40,breakMin:10,startTiming:'now'}),false],
+  ]) {
+    const message={id:'owned',role:'user',text,createdAt:at};
+    let cards=0,events=0;
+    const turn=createTurn({
+      owner:{},account:'fixture',chat:'scope',messageId:message.id,allowed:true,live:()=>true,
+      now:()=>at,turns:()=>[message],timer,basic,browser:{},confirm:async()=>{cards++;return true;},
+      tasks:()=>assert.fail('a timer rejection is not permission to add a task or reminder'),
+      emit:()=>{events++;},
+    });
+    const r=await turn.localTool(request(input));
+    assert.match(r.text,isUnclear ? /Should I start.*now\?.*No timer was started/i : /can’t schedule.*No timer was started/i,text);
+    assert.deepEqual([cards,events,changes,saves],[0,0,0,0],text);
+    assert.deepEqual([timer.state().phase,timer.state().running,timer.state().endsAt],['idle',false,0],text);
+  }
+  const conservative=decision(prompts[0],request(start()),new Date(at));
+  assert.equal(conservative.command,undefined);
+  assert.match(conservative.text,/can’t schedule/);
+  for(const startTiming of ['scheduled','unclear']) assert.equal(execute(validate(start({startTiming})),timer,basic).ok,false);
+  for(const startTiming of ['',null,{},20,'in the morning']) assert.equal(validate(start({startTiming})),null);
+  assert.equal(validate({action:'pause',startTiming:'now'}),null);
+  assert.deepEqual([changes,saves],[0,0]);
+});
+
+test('an immediate connected Focus Timer keeps its settings, purpose and explicit approval',async t=>{
+  const {createTurn}=require('../../code/src/main/dexi-conversation-turn');
+  const at=new Date(2032,4,1,20).getTime();
+  const options=[
+    ['I have twenty minutes to concentrate',{workMin:20},20,5],
+    ['Start a 20-minute Focus Timer now.',{workMin:20,startTiming:'now'},20,5],
+    ['For tomorrow’s rehearsal, start now.',{startTiming:'now'},25,5],
+    ['Start my twenty-minute Focus Timer now for tomorrow’s rehearsal at 7am.',{workMin:20},20,5],
+    ['Start my 20-minute Focus Timer now. At 7am my rehearsal begins.',{workMin:20,startTiming:'now'},20,5],
+    ['I have a rehearsal at 7am tomorrow. Could I get a 20-minute focus session now?',{workMin:20},20,5],
+    ['Start a 20-minute Focus Timer now so I can prepare tomorrow.',{workMin:20},20,5],
+    ['Start a 20-minute Focus Timer now so I can relax whenever I get home.',{workMin:20},20,5],
+    ['At 7pm I’d like to plan rehearsals for our focus session. Start the 20-minute Focus Timer now.',{workMin:20},20,5],
+    ['At 7pm I’d like to pack. Start the 20-minute Focus Timer now.',{workMin:20},20,5],
+    ['Start the 20-minute Focus Timer. Block tomorrow.test during work.',{workMin:20,sites:'tomorrow.test'},20,5],
+    ['Start a 20-minute Focus Timer while I read about our next rehearsal at noon.',{workMin:20},20,5],
+    ['Start the 20-minute Focus Timer and play Drizzlo at 25% volume.',{workMin:20,sound:'drizzlo',volume:25},20,5],
+    ['Start a 20-minute Focus Timer now to work until my rehearsal at 7pm.',{workMin:20,startTiming:'now'},20,5],
+    ['can you start my timer for 40 min work 10 min break block facebook isntagram and youtube play drizzlo or gidelo',
+      {workMin:40,breakMin:10,sound:'drizzlo',sites:'facebook.com,instagram.com,youtube.com',startTiming:'now'},40,10],
+  ];
+  for (const [text,input,work,rest] of options) {
+    for (const approved of [true,false]) {
+      let saves=0,changed=0;
+      const timer=createPomodoro({profile:{data:{settings:{}},saveSoon(){saves++;}},
+        onChange(kind){if (kind==='event') changed++;}});
+      t.after(()=>timer.reset());
+      const cards=[],events=[], msg={id:'owned',role:'user',text,createdAt:at};
+      const turn=createTurn({owner:{},account:'fixture',chat:'scope',messageId:msg.id,allowed:true,
+        live:()=>true,now:()=>at,turns:()=>[msg],timer,basic:createDexiPomodoro(timer),browser:{},
+        confirm:async(name,proposal)=>{
+          assert.equal(timer.state().phase,'idle','confirmation precedes start');
+          assert.equal(changed,0);
+          cards.push([name,proposal.title,proposal.detail]);return approved;
+        },
+        emit:(...e)=>events.push(e),
+        tasks:()=>assert.fail('unrelated task action'),
+      });
+      const reply=await turn.localTool({toolCalls:[{name:'control_pomodoro',input:{action:'start',...input}}]});
+      assert.equal(saves,0);
+      assert.equal(cards.length,1,text);
+      assert.deepEqual(cards[0].slice(0,2),['control_pomodoro','Start the Focus Timer?']);
+      assert.match(cards[0][2],/starts now when you approve, not on a schedule/i);
+      const state=timer.state();
+      if (!approved) {
+        assert.equal(reply.text,'Timer unchanged.');
+        assert.deepEqual([changed,events.length,state.phase,state.running],[0,0,'idle',false]);
+      } else {
+        assert.match(reply.text,/work phase is running/);
+        assert.deepEqual([changed,events.length,state.phase,state.running,state.workMin,state.breakMin],[1,2,'work',true,work,rest]);
+        if(input.sound) assert.equal(state.sound,input.sound);
+        if(input.volume) assert.equal(state.volume,input.volume);
+        if(input.sites) assert.deepEqual(state.blocklist,input.sites.split(','));
+      }
+    }
+  }
+});
+
+test('Dexi saved Focus preferences acknowledge a real settings commit before publishing changes',t=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const {createRequire}=require('node:module');
+  const source=path.resolve(__dirname,'../../code/src/main/profile.js');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-focus-explicit-settings-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const disk=path.join(dir,'settings.json');
+  const original={pomoWorkMin:25,pomoBlocklist:['existing.test'],showBookmarksBar:true};
+  fs.writeFileSync(disk,JSON.stringify(original));
+  let fails=true, confirms=0, changes=0;
+  const realRequire=createRequire(source), module={exports:{}};
+  const injected={...fs,fsyncSync(fd){
+    if(fails) throw Error('Owned fixture refused settings flush');
+    return fs.fsyncSync(fd);
+  }};
+  Function('require','module','__dirname',fs.readFileSync(source,'utf8'))(name=>{
+    if(name==='fs' || name==='node:fs') return injected;
+    if(name==='electron') return {app:{getPath:()=>dir}};
+    return realRequire(name);
+  },module,path.dirname(source));
+  const profile=new module.exports.ProfileStore();
+  profile.dir=dir;
+  Object.assign(profile.data.settings,original);
+  const commit=profile.saveSettingsPatch.bind(profile);
+  profile.saveSettingsPatch=(patch,options)=>{confirms++;return commit(patch,options);};
+  profile.saveSoon=()=>assert.fail('saved Dexi changes should not use the deferred profile flush');
+  const timer=createPomodoro({profile,onChange:()=>changes++}),basic=createDexiPomodoro(timer);
+  const {validatePomodoroSkill:validate,executePomodoroSkill:run}=require('../../code/src/main/dexi-pomodoro-skill');
+  const apply=input=>run(validate(input),timer,basic);
+  t.after(()=>timer.reset());
+  assert.equal(apply({action:'start',workMin:40,breakMin:10,sound:'rain',sites:'temporary.test'}).ok,true);
+  assert.equal(confirms,0);
+  const before=timer.state(), beforeChanges=changes;
+  for(const proposal of [
+    {action:'configure',workMin:35,volume:15},
+    {action:'block',sites:'target.test,second.test'},
+    {action:'unblock',sites:'existing.test,temporary.test'},
+  ]) {
+    const result=apply(proposal);
+    assert.equal(result.ok,false,JSON.stringify(proposal));
+    assert.match(result.error,/couldn’t save.*Nothing changed/);
+    assert.deepEqual(timer.state(),before);
+    assert.equal(changes,beforeChanges);
+    assert.deepEqual(JSON.parse(fs.readFileSync(disk,'utf8')),original);
+    assert.deepEqual(fs.readdirSync(dir),['settings.json'],'failed owned temporary settings write is cleaned up');
+  }
+  assert.equal(confirms,3);
+  fails=false;
+  const blocking=apply({action:'block',sites:'target.test,second.test'});
+  assert.equal(blocking.ok,true);
+  assert.equal(confirms,4,'multi-site command writes once');
+  assert.deepEqual(JSON.parse(fs.readFileSync(disk,'utf8')),
+    {...original,pomoBlocklist:['existing.test','target.test','second.test']});
+  assert.deepEqual(timer.state().blocklist,['existing.test','temporary.test','target.test','second.test']);
+  assert.equal(timer.state().endsAt,before.endsAt);
+  assert.equal(timer.state().sound,'rain');
 });

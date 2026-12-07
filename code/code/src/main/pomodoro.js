@@ -61,6 +61,35 @@ function createPomodoro({ profile, notify, onChange }) {
   function emit(kind) { try { onChange && onChange(kind || 'event', publicState()); } catch {} }
   function persist() { try { profile.saveSoon && profile.saveSoon(); } catch {} }
 
+  function commitSettings(change) {
+    try {
+      return typeof profile.saveSettingsPatch === 'function' && profile.saveSettingsPatch(change,{requireFlush:true}) === true;
+    } catch { return false; }
+  }
+  function applyConfig(patch, durable) {
+    const p = patch || {}, change = {};
+    if (p.workMin !== undefined) change.pomoWorkMin = clampInt(p.workMin, 1, 180, cfg().workMin);
+    if (p.breakMin !== undefined) change.pomoBreakMin = clampInt(p.breakMin, 1, 60, cfg().breakMin);
+    if (p.sound !== undefined && SOUNDS.includes(String(p.sound))) change.pomoSound = String(p.sound);
+    if (p.volume !== undefined) change.pomoVolume = clampInt(p.volume, 0, 100, cfg().volume);
+    if (p.blocklist !== undefined) change.pomoBlocklist = normalizeAllowlist(p.blocklist);
+    if (durable) {
+      // Do not publish an in-memory preference, reset any temporary override,
+      // or confirm a save until just the approved Settings keys are committed.
+      if (!commitSettings(change)) return null;
+    } else {
+      Object.assign(profile.data.settings || (profile.data.settings = {}), change);
+    }
+    if (session) for (const key of ['workMin','breakMin','sound','volume','blocklist']) {
+      if (p[key] !== undefined) delete session[key];
+    }
+    if (state.phase === 'idle') state.remainMs = cfg().workMin * 60000;
+    if (!durable) persist();
+    emit();
+    return publicState();
+  }
+
+
   function publicState() {
     const c = cfg();
     return {
@@ -147,19 +176,16 @@ function createPomodoro({ profile, notify, onChange }) {
       begin(phase, phase === 'break' ? breakMs() : workMs());
       return publicState();
     },
-    configure(patch) {
-      const s = profile.data.settings || (profile.data.settings = {});
-      const p = patch || {};
-      if (p.workMin !== undefined) s.pomoWorkMin = clampInt(p.workMin, 1, 180, cfg().workMin);
-      if (p.breakMin !== undefined) s.pomoBreakMin = clampInt(p.breakMin, 1, 60, cfg().breakMin);
-      if (p.sound !== undefined && SOUNDS.includes(String(p.sound))) s.pomoSound = String(p.sound);
-      if (p.volume !== undefined) s.pomoVolume = clampInt(p.volume, 0, 100, cfg().volume);
-      if (p.blocklist !== undefined) s.pomoBlocklist = normalizeAllowlist(p.blocklist);
-      if (session) for (const key of ['workMin','breakMin','sound','volume','blocklist']) {
-        if (p[key] !== undefined) delete session[key];
-      }
-      if (state.phase === 'idle') state.remainMs = cfg().workMin * 60000;
-      persist();
+    configure(patch) { return applyConfig(patch,false); },
+    configureSaved(patch) { return applyConfig(patch,true); },
+    changeSavedBlocklist(action, inputs) {
+      if (!['block','unblock'].includes(action)) return null;
+      const sites = normalizeAllowlist(inputs);
+      const revise = list => action === 'block' ? normalizeAllowlist(list.concat(sites)) :
+        list.filter(site => !sites.includes(site));
+      const saved = revise(savedConfig().blocklist);
+      if (!commitSettings({pomoBlocklist:saved})) return null;
+      if (session?.blocklist) session.blocklist = revise(session.blocklist);
       emit();
       return publicState();
     },

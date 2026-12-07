@@ -221,3 +221,27 @@ test('batch draft errors and task file failures never leave a partially added ta
   assert.deepEqual(batch.parseBatch('Add a task to buy milk tomorrow and add another task pack tools'),{incomplete:true});
   assert.equal(batch.parseBatch('Do not add a task to buy milk tomorrow and add another task pack tools today'),null);
 });
+
+test('offline task batches never consume a deadline time zone as a task title', async () => {
+  const {parseBatch,executeBatch} = require('../../code/src/main/dexi-task-batch');
+  const now = new Date(2026, 10, 30, 14, 45).getTime();
+  const suffix = ', and add another task called check bus schedule due today at noon.';
+  for (const qualifier of ['UTC','utc','in UTC','PST','Australia/Sydney','GMT+11:00','+0200','+02:00','-0500','est','Z','(gmt)','Pacific time','London time','in Eastern time',', Pacific time','— London time']) {
+    const request = 'Add a task due tomorrow at 9am' + (/^[,–—]/.test(qualifier)?'':' ') + qualifier + ' called pack reeds' + suffix;
+    const batch = parseBatch(request,now);
+    assert.deepEqual(batch, {nonLocalZone:true}, qualifier);
+    const result=await executeBatch({batch,live:()=>true,
+      confirm:()=>assert.fail('no approval should be requested for a guessed zone'),
+      tasks:()=>assert.fail('no tasks should be saved for a guessed zone')});
+    assert.match(result.text,/timezone.*local time.*Nothing was added/);
+  }
+  const local = parseBatch('Add a task due tomorrow at 9am local time called pack reeds' + suffix, now);
+  assert.equal(local.items[0].title,'pack reeds');
+  const iso = parseBatch('Add a task due tomorrow at 09:00Z called pack reeds' + suffix, now);
+  assert.deepEqual(iso,{nonLocalZone:true});
+  const control = parseBatch('Add a task due tomorrow at 9am called UTC club notes' + suffix, now);
+  assert.deepEqual(control.items.map(({title,date,time})=>[title,date,time]), [
+    ['UTC club notes','2026-12-01','09:00'],
+    ['check bus schedule','2026-11-30','12:00'],
+  ]);
+});

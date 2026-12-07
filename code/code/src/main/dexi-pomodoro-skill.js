@@ -6,6 +6,13 @@ const { SOUNDS } = require('./pomodoro');
 const { normalizeDomain } = require('./site-policy');
 
 const LIMITS = { workMin:[1,180], breakMin:[1,60], volume:[0,100] };
+const startTimings=['now','scheduled','unclear'];
+const noScheduledStart='I can’t schedule the Focus Timer to start later. No timer was started. Ask me to start it when you’re ready.';
+function startTimingProblem({action,startTiming}) {
+  if (action!=='start' || startTiming===undefined || startTiming==='now') return '';
+  return startTiming==='scheduled' ? noScheduledStart :
+    'Should I start the Focus Timer now? Dexerion can’t schedule it for later. No timer was started.';
+}
 const labels = { drizzlo:'Drizzlo', cuphaze:'Cuphaze', nodland:'Nodland', glidelo:'Glidelo',
   white:'White noise', rain:'Rain', brown:'Deep hum', pad:'Ambient pad', off:'Silent' };
 const verbs = { status:'Check', start:'Start', pause:'Pause', resume:'Resume', skip:'Skip a phase of',
@@ -15,9 +22,10 @@ function validatePomodoroSkill(params) {
   if (!params || !Object.hasOwn(verbs, params.action)) return null;
   const {action} = params;
   const config = ['workMin','breakMin','sound','volume'];
-  const allowed = action === 'start' ? [...config,'phase','sites'] :
+  const allowed = action === 'start' ? [...config,'phase','sites','startTiming'] :
     action === 'configure' ? config : ['block','unblock'].includes(action) ? ['sites'] : [];
   if (Object.keys(params).some(key => key !== 'action' && !allowed.includes(key))) return null;
+  if (Object.hasOwn(params,'startTiming') && !startTimings.includes(params.startTiming)) return null;
   const patch = {};
   for (const key of config) if (params[key] !== undefined) {
     const value = params[key];
@@ -37,7 +45,7 @@ function validatePomodoroSkill(params) {
     if (sites.some(d => !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(d) || d.length > 253)) return null;
   }
   if (['block','unblock'].includes(action) && !sites.length) return null;
-  return {action,phase,patch,sites};
+  return {action,phase,patch,sites,...(params.startTiming===undefined ? {} : {startTiming:params.startTiming})};
 }
 
 function controls(patch) {
@@ -52,7 +60,7 @@ function describePomodoroSkill(command) {
   const settings = controls(patch);
   const domains = sites.join(', ');
   let detail = 'This affects the shared Focus Timer across Dexerion windows.';
-  if (action === 'start') detail = 'Start ' + phase + (settings ? ': ' + settings : '') +
+  if (action === 'start') detail = 'Starts now when you approve, not on a schedule. Start ' + phase + (settings ? ': ' + settings : '') +
     (domains ? '. Also block during work: ' + domains : '') + '. Applies across Dexerion windows. Saved defaults stay unchanged.';
   if (action === 'configure') detail = 'Save these defaults: ' + settings + '. This does not restart the current countdown.';
   if (action === 'block' || action === 'unblock') detail = (action === 'block' ? 'Add ' : 'Remove ') + domains + ' in the saved work-phase blocklist for Dexerion.';
@@ -68,14 +76,15 @@ function bindPomodoroApproval(command, timer) {
 
 function executePomodoroSkill(command, timer, basic) {
   const {action,phase,patch,sites} = command;
+  const timingProblem=startTimingProblem(command);
+  if (timingProblem) return {ok:false,error:timingProblem};
   let current = timer.state();
   if (action === 'start') {
     if (current.phase !== 'idle') return {ok:false,error:'A focus phase is already active or queued. Resume or reset it before starting another.'};
     current = timer.startSession(phase, {...patch,...(sites.length ? {blocklist:[...new Set([...current.blocklist,...sites])]} : {})});
-  } else if (action === 'configure') current = timer.configure(patch);
-  else if (action === 'block' || action === 'unblock') {
-    for (const site of sites) action === 'block' ? timer.addBlock(site) : timer.removeBlock(site);
-    current = timer.state();
+  } else if (action === 'configure' || action === 'block' || action === 'unblock') {
+    current = action === 'configure' ? timer.configureSaved(patch) : timer.changeSavedBlocklist(action,sites);
+    if (!current) return {ok:false,error:'Dexerion couldn’t save the Focus Timer settings. Nothing changed.'};
   } else if (action !== 'status') {
     const result = basic(action);
     if (!result.ok) return result;
@@ -91,4 +100,4 @@ function executePomodoroSkill(command, timer, basic) {
   if (action === 'block' || action === 'unblock') result += ' ' + (action === 'block' ? 'Added ' : 'Removed ') + sites.join(', ') + ' in the saved work blocklist.';
   return {ok:true,result,summary: action === 'start' ? 'Started the Focus Timer' : action === 'status' ? 'Checked the Focus Timer' : 'Updated the Focus Timer'};
 }
-module.exports = {validatePomodoroSkill, describePomodoroSkill, bindPomodoroApproval, staleTimerApproval, executePomodoroSkill};
+module.exports = {validatePomodoroSkill, describePomodoroSkill, bindPomodoroApproval, staleTimerApproval, executePomodoroSkill, startTimingProblem, noScheduledStart};

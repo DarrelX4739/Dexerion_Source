@@ -691,7 +691,7 @@ class ProfileStore {
 
   // Settings controls write only their approved fields. Unrelated tab or
   // history failures must not turn a committed preference into a false error.
-  saveSettingsPatch(change) {
+  saveSettingsPatch(change,{requireFlush=false}={}) {
     if (this._unreadableSettings || !change || typeof change !== 'object' || Array.isArray(change)) return false;
     if (!Object.keys(change).length) return true;
     const file = this._path('settings');
@@ -705,7 +705,7 @@ class ProfileStore {
     }
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      writeJsonAtomic(file, { ...current, ...change });
+      writeJsonAtomic(file, { ...current, ...change },{requireFlush});
       Object.assign(this.data.settings, change);
       return true;
     } catch {

@@ -6,16 +6,16 @@
 const native = require('./dexi-natural-request');
 const utilities=require('./dexi-sidebar-utilities');
 const {prepare:prepareBrowser} = require('./dexi-browser-tools');
-const {relativeDue} = require('./dexi-relative-due');
+const {relativeDue,explicitTaskZone,localZoneOnly} = require('./dexi-relative-due');
 const {runNativeIntent} = require('./dexi-native-intents');
 const {bindPomodoroApproval,staleTimerApproval,executePomodoroSkill} = require('./dexi-pomodoro-skill');
 const {skillOf} = require('./ai-skills');
 const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
-const {itemsFromCalls,typedClock,typedSpan} = require('./dexi-task-proposals');
+const {itemsFromCalls,typedClock,typedSpan,nonLocalZone} = require('./dexi-task-proposals');
 const {clarifiedClock,inferredClock,nightPeriodReply,nightAtTwelve} = require('./dexi-clock-input');
 const {readDate} = require('./dexi-calendar-date');
 const {explicitArtifact} = require('./dexi-route-intents');
-const {localClock} = require('./local-clock');
+const {localClock,repeatedTaskOffset} = require('./local-clock');
 const {dueMsFromParts} = require('./tasks');
 const directFocus = require('./dexi-focus-session');
 
@@ -40,7 +40,11 @@ function groundSelectedCall(text, calls) {
     return [{name:'manage_bookmarks',input:{action:'show_library'}}];
   if (requestedTool!=='control_pomodoro' || proposed.input.action!=='start') return calls;
   const focus=focusProposal(text);
-  return focus ? [focus] : calls;
+  if (!focus) return calls;
+  // Ground duration, sound and sites without dropping a provider's timing
+  // qualifier. It must not turn a scheduled or unclear start into 'now'.
+  if (Object.hasOwn(proposed.input,'startTiming')) focus.input.startTiming=proposed.input.startTiming;
+  return [focus];
 }
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
@@ -91,18 +95,6 @@ function answersDeadline(pending,text) {
 function taskCalendar(at) {
   const {date,weekday,offset}=localClock(new Date(at));
   return date+' ('+weekday+', '+offset+')';
-}
-
-// A backward offset transition can repeat a wall time without being an
-// hour long. Confirm the later instant actually displays the same local time.
-function repeatedTaskOffset(epoch) {
-  const first=new Date(epoch);
-  const nextDay=new Date(epoch+86400000);
-  const repeatedMinutes=nextDay.getTimezoneOffset()-first.getTimezoneOffset();
-  if (!(repeatedMinutes>0)) return '';
-  const here=localClock(first);
-  const later=localClock(new Date(epoch+repeatedMinutes*60000));
-  return here.date===later.date && here.time===later.time ? here.offset : '';
 }
 
 function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,utilityDeps,tasks,timer,basic,confirm,emit,now=Date.now}) {
@@ -215,6 +207,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           if (local.some(c=>c.input && Object.hasOwn(c.input,'inferredMeridiem'))) return {text:denied};
           const normalized=local.map(c=>({...c,name:skillOf(c.name).id,input:stripDraftFlag(c.input)}));
           const items=!prior && itemsFromCalls(normalized,text,at);
+          if (items===nonLocalZone) return {text:localZoneOnly};
           if (!items) return {text:'I couldn’t verify each requested action. Nothing changed. Please give each task its own title and due date, or ask for one browser action at a time.'};
           const result=await executeBatch({batch:{items},live:stillFresh,confirm:(title,detail)=>confirm('manage_tasks',{title,detail}),
             tasks:(action,args)=>{
@@ -269,8 +262,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
             // clarification can still use the original typed title and date.
             input=args;
           }
-          if (name==='manage_tasks' && input.action==='add' && !rel && /\b(?:UTC|GMT|AEST|AEDT|PST|PDT|CST|CDT|EST|EDT)\b|\b[A-Z][a-z]+\/[A-Z][A-Za-z_]+\b/.test(outsideTitle))
-            proposal={text:'Tasks use this device’s timezone. Please restate the due date and time in local time. Nothing was added.'};
+          if (addingTask && !rel && explicitTaskZone(outsideTitle))
+            proposal={text:localZoneOnly};
           else if (rel?.text) proposal=rel;
           else if (rel && ((input.time!==undefined && rel.time!==input.time) || (input.date!==undefined && rel.date!==input.date))) proposal={text:'I couldn’t verify the proposed date and time against your request. Nothing has been added.'};
           else if (clock===null) proposal={text:'What local time should I use for that task? Include AM or PM, or use 24-hour time. Nothing has been added yet.',clarification:true,field:'time'};
@@ -332,7 +325,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         if (timedTask) {
           let currentEpoch;
           try { currentEpoch=taskEpoch(); } catch { currentEpoch=null; }
-          if (currentEpoch!==offeredEpoch && (occurrence || (currentEpoch!==null && repeatedTaskOffset(currentEpoch))))
+          if (currentEpoch!==offeredEpoch)
             return {text:'Your device time zone changed before approval. Nothing was added. Ask again to confirm the due time.'};
         }
         emit(name,'skill-run'); ran=true;

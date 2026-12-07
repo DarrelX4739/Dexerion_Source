@@ -24,6 +24,9 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     initial:'create  a new task scheduled 30 minute before 630 called get ready to go high priority',
     follow:'Today, PM.', focus:'Could I get a 40 minute focus session with a ten minute break? Keep me off YouTube and Isntagram while I work, and play Drizzlo.',
     explicitFocus:'Start a 40-minute Focus Timer work session with a 10-minute break. Block YouTube and Facebook during focus.',
+    futureFocus:'Start a 20-minute Focus Timer tomorrow at 7 am.',
+    zoneTasks:'Put pack reeds on my list due 2032-06-10 at 09:00Z; also check bus schedule due 2032-06-10 at noon.',
+
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
     explicitBookmarks:'Open the Bookmarks Library in this browser.',
@@ -33,6 +36,12 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
   const mock=await startAiMock({replyFor(body){
     const input=body.messages?.findLast(x=>x.role==='user')?.content || '';
     if (input===messages.bookmarksProse) return 'I did not open a page.';
+    if (input===messages.zoneTasks) return body.tools?.some(t=>t.function?.name==='manage_tasks')
+      ? {toolCalls:[
+        {name:'manage_tasks',args:{action:'add',title:'pack reeds',date:'2032-06-10'}},
+        {name:'manage_tasks',args:{action:'add',title:'check bus schedule',date:'2032-06-10',time:'12:00'}},
+      ]} : 'Tool schema absent';
+
     const calls={
       [messages.incident]:['manage_tasks',{action:'add',title:'attend music info session at e39'}],
       [messages.complete]:['manage_tasks',{action:'complete',title:'attend music info session at e39'}],
@@ -48,6 +57,8 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       [messages.initial]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high'}],
       [messages.follow]:['manage_tasks',{action:'add',title:'get ready to go',priority:'high',date:today,time:'18:00'}],
       [messages.focus]:['control_pomodoro',{action:'start',workMin:40,breakMin:10,sound:'drizzlo',sites:'youtube.com,instagram.com'}],
+      [messages.futureFocus]:['control_pomodoro',{action:'start',workMin:20,startTiming:'now'}],
+
       [messages.explicitFocus]:['control_pomodoro',{action:'start',phase:'break',workMin:10,breakMin:40,sites:'youtube.com,reddit.com'}],
       [messages.list]:['manage_tasks',{action:'list'}],
       [messages.history]:['manage_browsing_history',{action:'clear_all'}],
@@ -200,6 +211,31 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     await expect(send).toHaveAttribute('aria-label','Send');
     await checkWidget(await watch());
     expect(await rpc('dex:pomo-state')).toEqual(focusBefore);
+    await test.step('Reject a model-selected immediate start for a requested future timer', async()=>{
+      const replies=thread.locator('.ai-message.model');
+      const previous=await replies.count();
+      await say(messages.futureFocus);
+      await expect(replies).toHaveCount(previous+1);
+      await expect(replies.last()).toContainText('schedule the Focus Timer to start later');
+      await expect(replies.last()).toContainText('No timer was started.');
+      await expect(send).toHaveAttribute('aria-label','Send');
+      await expect(card).toBeHidden();
+      expect(await rpc('dex:pomo-state')).toEqual(focusBefore);
+      expect(mock.requests.filter(({body})=>body.messages?.at(-1)?.content===messages.futureFocus)).toHaveLength(1);
+    });
+    await test.step('Reject a connected task batch that would silently drop the typed time zone', async()=>{
+      const before=await rpc('dex:tasks-list');
+      const replies=thread.locator('.ai-message.model');
+      const previous=await replies.count();
+      await say(messages.zoneTasks);
+      await expect(replies).toHaveCount(previous+1);
+      await expect(replies.last()).toContainText('Nothing was added.');
+      await expect(replies.last()).toContainText('Please restate the due date and time in local time.');
+      await expect(send).toHaveAttribute('aria-label','Send');
+      await expect(card).toBeHidden();
+      expect(await rpc('dex:tasks-list')).toEqual(before);
+      expect(mock.requests.filter(({body})=>body.messages?.at(-1)?.content===messages.zoneTasks)).toHaveLength(1);
+    });
     await say(messages.focus);
     await expect(card).toContainText('40 min work, 10 min break, Drizzlo');
     await expect(card).toContainText('youtube.com, instagram.com');
