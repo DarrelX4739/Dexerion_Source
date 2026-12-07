@@ -145,32 +145,100 @@
       t.rows = 5; t.maxLength = 20000; t.placeholder = 'Write a note…';
       const feedback = output(body, 'Notes status');
       feedback.textContent = 'Stored on this browser profile.';
-      let baseline=null, revision=0;
+      let baseline=null, revision=0, edits=0, cleanEdit=0;
+      let pending=null, loading=false, checkingSave=false, conflict=false, shown=false;
+      const hasDraft=()=>t.value!==baseline || edits!==cleanEdit;
+      function showSaved(extra='') {
+        feedback.textContent=(t.value===baseline?'Note saved.':'Earlier note saved. Your newer edits are not saved yet.')+
+          (extra?' '+extra:'');
+      }
+      t.addEventListener('input',()=>{
+        edits++;
+        if(pending || conflict || baseline===null)return;
+        if(t.value===baseline)cleanEdit=edits;
+        feedback.textContent=hasDraft()?'Unsaved changes.':'Stored on this browser profile.';
+      });
       async function load() {
+        // Main broadcasts its writes before resolving Save. Read once the
+        // exact write settles, so an echo can't repaint a newer local edit
+        // and a later peer append isn't replaced by the save's older reply.
+        if(pending){pending.refresh=true;return;}
         const id=++revision;
+        loading=true;
         try {
           await legacyImport;
+          if(id!==revision)return;
           const saved=await bridge.invoke('dex:quick-notes','read');
-          if (id!==revision) return;
-          if (baseline!==null && t.value!==baseline) {
-            if (baseline!==saved) feedback.textContent='Quick notes changed elsewhere. Copy your edits before reloading.';
+          if(id!==revision)return;
+          const initial=baseline===null, changed=!initial && baseline!==saved;
+          if(baseline!==null && hasDraft()){
+            if(changed){
+              conflict=true;
+              feedback.textContent='Quick notes changed elsewhere. Your edits are still here. Copy them before reloading.';
+            }else if(checkingSave)showSaved();
             return;
           }
-          baseline=saved;t.value=saved;t.disabled=false;
-        } catch { feedback.textContent='Could not load Quick notes.'; }
+          baseline=saved;
+          cleanEdit=edits;
+          conflict=false;
+          if(t.value!==saved)t.value=saved;
+          t.disabled=false;
+          if(initial)feedback.textContent='Stored on this browser profile.';
+          else if(changed)feedback.textContent='Quick notes updated elsewhere.';
+          else if(checkingSave)showSaved();
+        }catch{
+          if(id!==revision)return;
+          if(checkingSave)showSaved('Could not check for other changes.');
+          else if(baseline===null)feedback.textContent='Could not load Quick notes.';
+          else if(!hasDraft())feedback.textContent='Could not refresh Quick notes.';
+        }finally{
+          if(id===revision){loading=false;checkingSave=false;}
+        }
       }
       t.disabled=true;
-      load().finally(()=>{t.disabled=baseline===null;});
-      bridge?.on('dex:quick-notes-changed',load);
-      button(body, 'Save note', async () => {
-        if (baseline===null) return;
-        const text=t.value;
+      const save=button(body,'Save note',async()=>{
+        if(baseline===null || pending)return;
+        const text=t.value, expected=baseline;
+        const request={edit:edits,refresh:loading};
+        pending=request;
+        revision++;loading=false;checkingSave=false;
+        save.setAttribute('aria-disabled','true');
+        feedback.textContent='Saving note…';
         try {
-          revision++;
-          baseline=await bridge.invoke('dex:quick-notes','save',text,baseline);
-          feedback.textContent='Note saved.';
-        } catch { feedback.textContent='Could not save the note. Your edits are still here.'; }
+          baseline=await bridge.invoke('dex:quick-notes','save',text,expected);
+          // Do not adopt an external baseline for any later unsaved draft.
+          // Even a user edit back to the old saved values is an edit.
+          cleanEdit=request.edit;
+          conflict=false;
+          if(request.refresh){
+            checkingSave=true;
+            feedback.textContent='Checking Quick notes for other changes…';
+          }else showSaved();
+        }catch(error){
+          const stale=/Quick notes changed before saving\./.test(String(error?.message||error));
+          if(stale)conflict=true;
+          feedback.textContent=stale?'Quick notes changed before saving. Your edits are still here.':
+            'Could not save the note. Your edits are still here.';
+        }finally{
+          pending=null;
+          save.removeAttribute('aria-disabled');
+        }
+        if(request.refresh)await load();
       });
+      save.addEventListener('keydown',event=>{
+        if(event.repeat && (event.key==='Enter'||event.key===' '))event.preventDefault();
+      });
+      bridge?.on('dex:quick-notes-changed',load);
+      return visible=>{
+        if(visible===shown)return;
+        shown=visible;
+        // Only opening an uninitialized editor can retry its initial read.
+        // Layout/visibility repeats or reopening a loaded draft never reload it.
+        if(visible && baseline===null && !loading){
+          feedback.textContent='Loading Quick notes…';
+          load();
+        }
+      };
     }
     function calculatorBody(body) {
       const a = numeric(body, 'First number', '0');
