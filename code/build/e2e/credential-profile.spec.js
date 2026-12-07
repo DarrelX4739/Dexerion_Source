@@ -135,9 +135,7 @@ test('explicit permission protects saved passwords, with origin, profile and pri
     const loginUrl = origin + '/login';
     await navigate(win, loginUrl);
     await expect.poll(() => fields(loginUrl)).toEqual(['', '']);
-    const bridge = await active(loginUrl, 'eval', `Promise.all(['dex:login-query', 'dex:credential-suggest', 'dex:login-save'].map(
-      channel => window.dexerion.invoke(channel, {}).then(() => false, () => true)))`);
-    expect(bridge).toEqual([true, true, true]);
+    expect(await active(loginUrl, 'eval', 'typeof window.dexerion')).toBe('undefined');
 
     for (const [route, result] of [['/fail', '/denied'], ['/again', '/rejected']]) {
       await navigate(win, origin + route);
@@ -209,17 +207,11 @@ test('explicit permission protects saved passwords, with origin, profile and pri
     expect(await fields(origin + '/newsletter')).toEqual(['', null]);
 
     await navigate(win, first);
-    expect(await active(first, 'eval', `(async () => {
-      window.leakedStep = false;
-      window.dexerion.on('dex:credential-choice-fill', () => { window.leakedStep = true; });
-      window.dexerion.on('dex:login-choice', () => { window.leakedStep = true; });
-      document.querySelector('#user').click();
-      const denied = await window.dexerion.invoke('dex:login-choice-pick', {index: 0}).then(() => false, () => true);
-      return denied && !window.leakedStep;
-    })()`)).toBe(true);
+    expect(await active(first, 'eval', 'typeof window.dexerion')).toBe('undefined');
+    await active(first, 'eval', 'void document.querySelector("#user").click()');
     await expect(choice).toBeHidden();
     await explicitFirst(first);
-    expect(await active(first, 'eval', 'window.leakedStep')).toBe(false);
+    expect(await active(first, 'eval', 'typeof window.dexerion')).toBe('undefined');
     expect(stagePosts).toEqual([]); // clicking Fill username never submits
     await finishFirst(first);
     expect(stagePosts).toEqual([[['email', USER]]]); // no password ever sent from the first form
@@ -350,13 +342,8 @@ test('explicit permission protects saved passwords, with origin, profile and pri
     };
     await navigate(win, loginUrl);
     await expect.poll(() => fields(loginUrl)).toEqual(['', '']);
-    expect(await active(loginUrl, 'eval', `(async () => {
-      const denied = await window.dexerion.invoke('dex:login-choice-pick', {index: 1}).then(() => false, () => true);
-      window.leakedChoice = false;
-      window.dexerion.on('dex:credential-choice-fill', () => { window.leakedChoice = true; });
-      document.querySelector('#pass').click();
-      return denied;
-    })()`)).toBe(true);
+    expect(await active(loginUrl, 'eval', 'typeof window.dexerion')).toBe('undefined');
+    await active(loginUrl, 'eval', 'void document.querySelector("#pass").click()');
     await expect(choice).toBeHidden();
     await offer(loginUrl);
     await expect.poll(() => fields(loginUrl)).toEqual(['', '']);
@@ -369,7 +356,7 @@ test('explicit permission protects saved passwords, with origin, profile and pri
     await expect.poll(() => fields(loginUrl)).toEqual(['', '']);
     const retryUrl = loginUrl + '?retry=1';
     await navigate(win, retryUrl); // a new document; do not reinstate the old form
-    await active(retryUrl, 'eval', `void (window.leakedChoice = false, window.dexerion.on('dex:credential-choice-fill', () => { window.leakedChoice = true; }))`);
+    expect(await active(retryUrl, 'eval', 'typeof window.dexerion')).toBe('undefined');
     const tabId = (await invoke(win, 'dex:get-state')).active;
     await offer(retryUrl);
     const background = await invoke(win, 'dex:new-tab', 'about:blank', false);
@@ -385,7 +372,7 @@ test('explicit permission protects saved passwords, with origin, profile and pri
     await offer(moved);
     await chooseAlternate();
     await expect.poll(() => fields(moved)).toEqual([ALTERNATE_USER, ALTERNATE_SECRET]);
-    expect(await active(moved, 'eval', 'window.leakedChoice')).toBe(false);
+    expect(await active(moved, 'eval', 'typeof window.dexerion')).toBe('undefined');
     expect((await invoke(win, 'dex:get-state')).tabs.find(t => t.id === tabId).url).toBe(moved); // never auto-submit
 
     await navigate(win, other.origin + '/login');

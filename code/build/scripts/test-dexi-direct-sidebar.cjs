@@ -75,7 +75,7 @@ test('a failed save is not reported as success and a later replacement preview i
 test('real main-process IPC route requires the live shell and fresh typed turn; star and library use the native stores',async()=>{
   const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),{pathToFileURL}=require('node:url');
   const filename=require.resolve('../../code/src/main/browser'),source=fs.readFileSync(filename,'utf8');
-  const lo=source.indexOf('  const nativeShellUrl = '),hi=source.indexOf('  // Streams the reply',lo);
+  const lo=source.indexOf('  function isTabReadShell('),hi=source.indexOf('  // Streams the reply',lo);
   assert.ok(lo>0 && hi>lo);
   const url='https://example.test/visible',other='https://example.test/not-selected',writes=[],opens=[],chat={messages:[]};
   const data={bookmarks:{roots:{bar:[],other:[]}}},frame={url:pathToFileURL(path.join(path.dirname(filename),'../renderer/shell.html')).href};
@@ -83,7 +83,7 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
   const tab={id:'active',title:'Visible',view:{webContents:{getURL:()=>url,isDestroyed:()=>false,isLoadingMainFrame:()=>false}}};
   const st={id:'window',accountId:'one',active:'active',order:['active'],tabs:new Map([['active',tab]]),win:{webContents:sender}};
   let handler;
-  const env={pathToFileURL,path,__dirname:path.dirname(filename),require:require('node:module').createRequire(filename),
+  const env={nativeShellUrl:frame.url,pathToFileURL,path,__dirname:path.dirname(filename),require:require('node:module').createRequire(filename),
     ipcMain:{handle:(name,fn)=>{assert.equal(name,'dex:ai-native-action');handler=fn;}},
     needChrome:()=>({st,shell:true}),tabReadDocumentEpoch:new WeakMap(),getAccountMeta:id=>id===st.accountId,
     accData:id=>{assert.equal(id,'one');return data;},chatStore:()=>({find:id=>id==='chat'?chat:null}),

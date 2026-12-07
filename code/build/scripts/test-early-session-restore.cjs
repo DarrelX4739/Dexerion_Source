@@ -22,7 +22,10 @@ function between(first, last) {
 }
 function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {}) {
   class Window extends EventEmitter {
-    constructor() { super(); this.webContents = new EventEmitter(); }
+    constructor() {
+      super();
+      this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
+    }
     loadFile() {} // Tests deliberately control shell-ready.
     isFullScreen() { return false; }
     close() {
@@ -39,6 +42,7 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
   let tabNo = 0;
   const context = vm.createContext({
     BrowserWindow:Window, windows, winSeq:0, S, BRAND:{name:'Dexerion'}, path, process, __dirname,
+    nativeShellUrl:'file:///fixture/shell.html', localUiPages:new WeakMap(),
     customWindowFrame:false, workspaceTabs, pinnedTabs, isOnboardingUrl:()=>false,
     APP_ICON:null, sesFor(){}, getAccountMeta:id=>registered.has(id), pushState(){}, flushAccounts(){},
     GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(id){timerCallbacks.delete(id);},

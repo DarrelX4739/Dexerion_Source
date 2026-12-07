@@ -9,7 +9,7 @@ const { requireHostedRehearsal } = require('./hosted-ref.cjs');
 
 const hosted = { CI: 'true', GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/heads/alpha' };
 test('only the five exact non-publishing hosted branch refs can run the rehearsal', () => {
-  for (const branch of ['mock', 'S1', 'beta', 'alpha', 's1-github-update-rehearsal']) {
+  for (const branch of ['mock', 'S1', 'beta', 'alpha', 's1-github-update-rehearsal', 'release/public-readiness']) {
     assert.doesNotThrow(() => requireHostedRehearsal({ ...hosted, GITHUB_REF: 'refs/heads/' + branch }));
   }
   for (const ref of ['refs/heads/main', 'refs/heads/S-Release', 'refs/heads/beta-preview',

@@ -43,6 +43,51 @@ test('ordinary skill loop lets the model call Tasks without a keyword and keeps 
   assert.match(result.text,/private fixture/);
   assert.doesNotMatch(result.text,/Unverified/);assert.equal(turn.offer(),false);
 });
+test('a saved task can be ticked off by reference even if the provider proposes a second add', async()=>{
+  const f=fixture();
+  const add=response('manage_tasks',{action:'add',title:'test'});
+  const saved=await f.make(f.user('make me a task called test due today at 230pm')).localTool(add);
+  assert.match(saved.text,/Added.*test/);
+  assert.equal(f.tasks[0].time,'14:30');
+  f.rows.push({role:'model',model:'dexi-local',text:saved.text});
+  const turn=f.make(f.user('tick it off'));
+  assert.doesNotMatch(turn.suffix,/waiting for the day or time/);
+  assert.match((await turn.runDirect()).text,/Completed.*test/);
+  assert.equal(f.cards[1].title,'Complete task: test?');
+  assert.equal(f.tasks.length,1);
+  assert.equal(f.tasks[0].done,true);
+});
+
+test('an unrelated message after saving or after a missing date does not repeat the date question', async()=>{
+  for (const request of ['make me a task called test due today at 230pm','make me a task called test']) {
+    const f=fixture();
+    const add=response('manage_tasks',{action:'add',title:'test'});
+    const first=await f.make(f.user(request)).localTool(add);
+    f.rows.push({role:'model',model:'dexi-local',text:first.text});
+    const hello=f.make(f.user('hi'));
+    assert.doesNotMatch(hello.suffix,/waiting for the day or time/);
+    assert.deepEqual(await hello.localTool({...add,text:'Hi!'}),{text:'Hi!'});
+    f.rows.push({role:'model',model:'dexi-local',text:'Hi!'});
+    const next=f.make(f.user('turn it off'));
+    assert.doesNotMatch(next.suffix,/waiting for the day or time/);
+    assert.equal(await next.localTool({text:'What should I turn off?'}),null);
+    assert.equal(f.tasks.length,Number(request.includes('today')));
+  }
+});
+
+test('an incomplete deadline answer clears the clarification after one attempt', async()=>{
+  const f=fixture();
+  const add=response('manage_tasks',{action:'add',title:'test'});
+  const question=await f.make(f.user('make me a task called test due at 230')).localTool(add);
+  assert.match(question.text,/What local time/);
+  f.rows.push({role:'model',model:'dexi-local',text:question.text});
+  const follow=f.make(f.user('PM'));
+  const answer=await follow.localTool(add);
+  assert.match(answer.text,/full due date and time together/);
+  f.rows.push({role:'model',model:'dexi-local',text:answer.text});
+  assert.doesNotMatch(f.make(f.user('tomorrow')).suffix,/waiting for the day or time/);
+  assert.equal(f.tasks.length,0);
+});
 test('relative task clarification is bound to the immediately preceding local question, account, chat and original clock', async()=>{
   const f=fixture();
   const prompt='create a new task scheduled 30 minute before 630 called get ready to go high priority';

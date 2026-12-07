@@ -13,6 +13,7 @@ const {skillOf} = require('./ai-skills');
 const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
 const {itemsFromCalls,typedClock,typedSpan} = require('./dexi-task-proposals');
 const {clarifiedClock,inferredClock} = require('./dexi-clock-input');
+const {readDate} = require('./dexi-calendar-date');
 const {explicitArtifact} = require('./dexi-route-intents');
 const {localClock} = require('./local-clock');
 const {dueMsFromParts} = require('./tasks');
@@ -46,7 +47,8 @@ function localFallback(text, calls) {
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
 const unsafeText=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
-const attempts=new WeakMap(), clarification=new WeakMap();
+const attempts=new WeakMap(), clarification=new WeakMap(), addedTasks=new WeakMap();
+const completeLastTask=/^(?:please\s+)?(?:(?:tick|check|cross) (?:it|that) off|mark (?:it|that) (?:as )?(?:done|complete)|complete (?:it|that))[.!]?$/i;
 const namedTaskTitle=/\b(?:called|named|call it|name it)\s+([^;\r\n]+?)(?=\s+(?:(?:with\s+)?(?:high|medium|low)\s+priority|due\b|for (?:today|tomorrow)\b|(?:on|in|to) (?:my|the) (?:task list|checklist|to[ -]?do list)\b)|[.!?]?$)/i;
 // Wording is not a capability or routing signal. After the provider selects
 // a real tool, withhold known negations/examples and quoted instructions.
@@ -72,6 +74,15 @@ function previousDraft(rows,now) {
   return response?.role==='model' && response.model!=='dexi-local' && isPlainTyped(draft) &&
     draft.model!=='dexi-local' && typeof draft.text==='string' && draft.text.length<=1400 &&
     Number.isFinite(age) && age>=0 && age<=900000 && !unsafeText.test(draft.text) ? draft : null;
+}
+
+function answersDeadline(pending,text) {
+  if (unsafeText.test(text)) return false;
+  const date=readDate(text,new Date(pending.at));
+  if (pending.field==='date') return Boolean(date);
+  const period=/\b(?:[ap]\.?m\.?|morning|afternoon|evening)\b/i.test(text);
+  const time=typedClock(text);
+  return Boolean(time || period || !pending.field && date);
 }
 
 function taskCalendar(at) {
@@ -102,14 +113,20 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
   };
   const message=fresh();
   let prior=null;
+  let recentTask=null;
   if (message) {
+    const rows=turns(), previous=rows.at(-2);
     const pending=clarification.get(owner);
     clarification.delete(owner);
     if (pending && pending.account===account && pending.chat===chat && now()-pending.at<=300000) {
-      const rows=turns(), question=rows.at(-2);
-      if (rows.at(-3)?.id===pending.messageId && question?.role==='model' && question.model==='dexi-local' &&
-          question.text===pending.question) prior=pending;
+      if (rows.at(-3)?.id===pending.messageId && previous?.role==='model' && previous.model==='dexi-local' &&
+          previous.text===pending.question && answersDeadline(pending,message.text)) prior=pending;
     }
+    const added=addedTasks.get(owner);
+    if (added?.account===account && added.chat===chat && now()-added.at<=300000 &&
+        rows.at(-3)?.id===added.messageId && previous?.role==='model' &&
+        previous.model==='dexi-local' && previous.text===added.text &&
+        completeLastTask.test(message.text.trim())) recentTask=added.task;
   }
   const calendar=message ? taskCalendar(prior?.at ?? message.createdAt) : '';
   const draftForCalendar=message && !prior ? previousDraft(turns(),now()) : null;
@@ -128,6 +145,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
     localTool:async reply=>{
       const initial=first;first=false;
       let calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
+      if (initial && recentTask && stillFresh())
+        calls=[{name:'manage_tasks',input:{action:'complete',title:recentTask.title}}];
       if (initial && !prior && reply && !reply.artifact && stillFresh() && !unsafeText.test(message.text))
         calls=localFallback(message.text,calls);
       const local=calls.filter(c=>native.isNativeTool(skillOf(c?.name)?.id));
@@ -135,8 +154,10 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       if (!initial || !stillFresh() || local.length!==calls.length || local.some(c=>c.parseError)) return {text:denied};
       const name=skillOf(local[0].name).id;
       let input=local[0].input;
-      if (!input || typeof input!=='object' || Array.isArray(input) || prior && name!=='manage_tasks' ||
+      if (!input || typeof input!=='object' || Array.isArray(input) ||
           unsafeText.test(executionText(message.text,name==='manage_tasks'?input:null))) return {text:denied};
+      if (prior && (local.length!==1 || name!=='manage_tasks' || input.action!=='add' ||
+          typeof input.title!=='string' || input.title.trim().toLowerCase()!==prior.title)) prior=null;
       let seen=attempts.get(owner);
       if (!seen) attempts.set(owner,seen=new Map());
       for (const [key,when] of seen) if (now()-when>=120000) seen.delete(key);
@@ -157,8 +178,6 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       if (name==='manage_tasks') input=stripDraftFlag(input);
       const text=prior ? prior.text+' '+message.text : draft?.text??message.text;
       const at=prior?.at ?? draft?.createdAt ?? message.createdAt;
-      if (prior && (input.action!=='add' || typeof input.title!=='string' ||
-          input.title.trim().toLowerCase()!==prior.title)) return {text:denied};
       let ran=false;
       try {
         if (local.length>1) {
@@ -221,7 +240,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           else {
             if (rel) input={...input,date:rel.date,time:rel.time};
             else if (clock) input={...input,time:clock};
-            proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel,clock,fieldsText:outsideTitle,dateFields:prior?.field==='date'?message.text:outsideTitle});
+            proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel,clock,fieldsText:outsideTitle,dateFields:prior?.field==='date'?message.text:outsideTitle,referencedTask:recentTask?.title});
           }
           // A computed deadline is not authority to substitute a different
           // task or turn an explicit high priority into an invented one.
@@ -231,6 +250,12 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
             if ((rel && literal && literal[1].trim().replace(/^["“']|["”']$/g,'').toLowerCase()!==input.title.toLowerCase()) ||
                 priorities.some(p=>p!==input.priority)) return {text:'I couldn’t verify the proposed task title or priority. Nothing has been added.'};
           }
+          if (prior && proposal.clarification)
+            return {text:'Please send the task title and its full due date and time together. Nothing was added.'};
+          if (proposal.clarification && !draft &&
+              !(typeof input.title==='string' && input.title && typedSpan(message.text,input.title)) &&
+              !native.topics(message.text).includes('manage_tasks'))
+            return {text:reply?.text?.trim() || 'What can I help you with?'};
           if (proposal.clarification && !draft && typeof input.title==='string' && input.title.trim() && input.title.length<=200) {
             clarification.set(owner,{account,chat,messageId,text,at,title:input.title.trim().toLowerCase(),
               question:proposal.text,field:proposal.field,
@@ -255,7 +280,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           ' This is the first occurrence of '+cmd.input.time+' ('+occurrence+').'};
         const match=()=>tasks('list').filter(t=>t.title.trim().toLowerCase()===cmd.input.title.toLowerCase());
         const target=isTask && ['complete','reopen'].includes(cmd.action) ? match() : null;
-        if (target && target.length!==1) return {text:'I couldn’t identify one task with that title. Nothing changed.'};
+        if (target && (target.length!==1 || recentTask && target[0].id!==recentTask.id))
+          return {text:'I couldn’t identify one task with that title. Nothing changed.'};
         const timerStillMatches=name==='control_pomodoro' ? bindPomodoroApproval(cmd,timer) : null;
         const ok=proposal.approval===false || await confirm(name,proposal);
         if (!stillFresh()) return {cancelled:true};
@@ -272,9 +298,13 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
             return {text:'Your device time zone changed before approval. Nothing was added. Ask again to confirm the due time.'};
         }
         emit(name,'skill-run'); ran=true;
-        let result;
+        let result, createdTask;
         if (isTask) result={ok:true,text:runNativeIntent(cmd,{
-          tasks,
+          tasks:(action,args)=>{
+            const value=tasks(action,args);
+            if (action==='add') createdTask=value;
+            return value;
+          },
           formatTaskDue:timedTask ? created=>{
             if (!Number.isFinite(created.dueMs)) return null;
             const actual=localClock(new Date(created.dueMs));
@@ -286,6 +316,10 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           const r=executePomodoroSkill(cmd,timer,basic);
           result={ok:r.ok,text:r.result||r.error};
         } else result=await proposal.run();
+        if (createdTask?.id && createdTask.title) {
+          clarification.delete(owner);
+          addedTasks.set(owner,{account,chat,messageId,at:now(),text:result.text,task:{id:createdTask.id,title:createdTask.title}});
+        }
         emit(name,'skill-result',result.ok===true);
         return {text:result.text || result.error || 'Could not verify the local browser action.'};
       } catch {
@@ -297,6 +331,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
   turn.runDirect = () => {
     if (!turn.offer() || prior || !turn.fresh()) return null;
     const text=message.text;
+    if (recentTask) return turn.localTool({});
     const proposal=bookmarkLibraryRequest.test(text.trim()) ? {name:'manage_bookmarks',input:{action:'show_library'}} :
       focusProposal(text,true);
     return proposal ? turn.localTool({toolCalls:[proposal]}) : null;

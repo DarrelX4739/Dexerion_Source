@@ -1,5 +1,6 @@
 name: Dexerion paired resource benchmark
 on:
+  workflow_call:
   push:
     branches: [beta]
     paths:
@@ -35,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref == 'refs/heads/beta' && '7da7a775c7d618dfc6bd5ba8793943c91f8499de' || '716a4529b601f26f81b91448c74f0707c5fe46a5' }}
+          ref: ${{ github.ref == 'refs/heads/release/public-readiness' && '0017c680b45d87b2fabf720ec4efda6d9460fdf2' || github.ref == 'refs/heads/beta' && '7da7a775c7d618dfc6bd5ba8793943c91f8499de' || '716a4529b601f26f81b91448c74f0707c5fe46a5' }}
           path: baseline
           persist-credentials: false
       - uses: actions/setup-node@v4

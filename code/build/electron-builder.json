@@ -1,7 +1,7 @@
 {
   "appId": "com.dexerion.browser",
   "productName": "Dexerion",
-  "copyright": "Copyright © 2026 Dexerion",
+  "copyright": "Copyright © 2026 scSpace",
   "win": {
     "target": [
       {
@@ -37,7 +37,7 @@
     { "ext": "xhtml", "name": "Dexerion HTML", "role": "Browser" }
   ],
   "files": [
-    { "from": "../code", "to": "." },
+    { "from": "../code", "to": ".", "filter": ["**/*", "!dev/**"] },
     "package.json"
   ],
   "extraMetadata": {
@@ -45,6 +45,6 @@
   },
   "extraResources": [],
   "directories": {
-    "output": "C:/Users/Darre/AppData/Local/Temp/dex-build"
+    "output": "dist"
   }
 }

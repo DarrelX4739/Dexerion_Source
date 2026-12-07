@@ -12,7 +12,15 @@ const BUDGET = Object.freeze({ appAsar:32*1024*1024, bundledNpm:256*1024 });
 const DUPLICATE_PACKAGES = Object.freeze([
   'framer-motion','lucide','motion','motion-dom','motion-utils','open-props','tslib',
 ]);
-const REQUIRED = new Set(['main.js','package.json','node_modules/adm-zip/adm-zip.js']);
+const REQUIRED = Object.freeze([
+  'main.js', 'package.json', 'node_modules/adm-zip/adm-zip.js',
+  'assets/pdf/pdf.min.mjs', 'assets/pdf/pdf.worker.min.mjs',
+  'assets/vendor/readability.js', 'assets/vendor/tesseract.min.js',
+  'assets/ocr/worker.min.js', 'assets/ocr/eng.traineddata.gz',
+  'assets/ocr/tesseract-core-lstm.wasm.js', 'assets/ocr/tesseract-core-simd-lstm.wasm.js',
+  'assets/ocr/tesseract-core-relaxedsimd-lstm.wasm.js',
+  'assets/vendor/lucide.min.js', 'assets/vendor/lucide-shell.js', 'assets/vendor/motion.js',
+]);
 
 function checkPackagedFootprint(archive) {
   assert.equal(path.basename(archive),'app.asar','supply the built resources/app.asar');
@@ -21,7 +29,7 @@ function checkPackagedFootprint(archive) {
   assert(!fs.existsSync(archive+'.unpacked'),'unexpected unpacked payload; audit and update the footprint budget deliberately');
   const { header, headerSize } = getRawHeader(archive);
   let files=0, npmFiles=0, npmBytes=0;
-  const forbidden=new Set(), missing=new Set(REQUIRED);
+  const forbidden=new Set(), missing=new Set(REQUIRED), developerFiles=[];
   function walk(entries, parent=[]) {
     for(const [name,entry] of Object.entries(entries)) {
       assert(name!=='.' && name!=='..' && !/[\\/]/.test(name),'unexpected archive path segment');
@@ -35,6 +43,7 @@ function checkPackagedFootprint(archive) {
         'unexpected or invalid packaged member: '+loc);
       files++;
       missing.delete(loc);
+      if(next[0]==='dev') developerFiles.push(loc);
       if(next[0]!=='node_modules')continue;
       npmFiles++;
       npmBytes+=entry.size;
@@ -52,6 +61,7 @@ function checkPackagedFootprint(archive) {
   budget('bundled npm payload',npmBytes,BUDGET.bundledNpm);
   if(forbidden.size)issues.push('previously pruned duplicate npm packages returned: '+[...forbidden].sort().join(', '));
   if(missing.size)issues.push('expected packaged runtime members are missing: '+[...missing].sort().join(', '));
+  if(developerFiles.length)issues.push('developer launch files in the package: '+developerFiles.join(', '));
   return { appAsarBytes:file.size, appAsarBudgetBytes:BUDGET.appAsar,
     appAsarHeadroomBytes:BUDGET.appAsar-file.size, files, bundledNpmBytes:npmBytes,
     bundledNpmBudgetBytes:BUDGET.bundledNpm,bundledNpmHeadroomBytes:BUDGET.bundledNpm-npmBytes,
@@ -72,4 +82,4 @@ if(require.main===module){
     process.exitCode=1;
   }
 }
-module.exports={ BUDGET, checkPackagedFootprint };
+module.exports={ BUDGET, REQUIRED, checkPackagedFootprint };

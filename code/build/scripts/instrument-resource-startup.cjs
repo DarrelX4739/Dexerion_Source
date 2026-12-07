@@ -80,6 +80,7 @@ function instrument(checkout) {
   const browserCreate = chooseAnchor(main, 'browser initialization', [
     "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai });",
     "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater });",
+    "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater,\n    configureBrowserSession });",
   ]);
   main = insert(main, entry, 'const dexResourceStartupProbe = (' + makeProbe.toString() + ')(' +
     JSON.stringify(REPORT) + ', ' + JSON.stringify(MARKS) + ');\n');
@@ -107,6 +108,7 @@ function instrument(checkout) {
   const signature = chooseAnchor(browser, 'browser creation signature', [
     'function createBrowser({ profile, extensions, permissions, sessionModule, ai }) {',
     'function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater }) {',
+    'function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater, configureBrowserSession }) {',
   ]);
   browser = replaceOnce(browser, signature, signature.replace(' })', ', dexResourceStartupProbe })'));
   browser = insert(browser, "    win.loadFile(\n      path.join(__dirname, '../renderer/shell.html'),",

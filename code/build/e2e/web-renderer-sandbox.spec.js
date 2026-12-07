@@ -5,6 +5,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
+const { pathToFileURL } = require('node:url');
 const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
 
@@ -17,7 +18,9 @@ async function listen(server) {
 test('sandboxed website tabs and sign-in popups retain opener, account and extension behaviour', async () => {
   // Both sites and the MV3 extension are disposable local fixtures. The two
   // ports give the callback different origins without contacting a provider.
-  const site = http.createServer((_req, res) => {
+  const requestHeaders = new Map();
+  const site = http.createServer((req, res) => {
+    requestHeaders.set(req.url, req.headers);
     res.setHeader('content-type', 'text/html; charset=utf-8');
     res.end('<!doctype html><title>Dex fixture site</title><button id="signin">Sign in</button>');
   });
@@ -62,14 +65,18 @@ test('sandboxed website tabs and sign-in popups retain opener, account and exten
       app.commandLine.hasSwitch('disable-setuid-sandbox') || Boolean(process.env.ELECTRON_DISABLE_SANDBOX))).toBe(false);
     const extId = await app.evaluate(async ({ session }, dir) =>
       (await session.defaultSession.extensions.loadExtension(dir)).id, extension);
+    const expectedPlatform = { win32: '"Windows"', linux: '"Linux"', darwin: '"macOS"' }[process.platform];
+    const checkHeaders = pathname => {
+      expect(requestHeaders.get(pathname)?.['sec-ch-ua-platform']).toBe(expectedPlatform);
+      expect(requestHeaders.get(pathname)?.['sec-ch-ua']).toContain('Chromium');
+      expect(requestHeaders.get(pathname)?.['user-agent']).not.toMatch(/Electron|Dexerion/i);
+    };
     await invoke(win, 'dex:new-tab', url, false);
     await expect.poll(() => inPage(url, 'document.documentElement.dataset.fixtureExtension')).toBe(extId);
     await expect.poll(() => prefs(url)).toEqual(expected);
-    expect(await inPage(url, '[typeof require,typeof process,typeof window.dexerion?.invoke]'))
-      .toEqual(['undefined', 'undefined', 'function']);
-    const shellStateDenied = `window.dexerion.invoke('dex:get-state')
-      .then(() => false, error => error.message.includes('is not available to this page'))`;
-    expect(await inPage(url, shellStateDenied)).toBe(true);
+    expect(await inPage(url, '[typeof require,typeof process,typeof window.dexerion]'))
+      .toEqual(['undefined', 'undefined', 'undefined']);
+    checkHeaders('/start');
     expect(await inPage(url, `document.cookie = 'fixture=default; path=/';
       window.addEventListener('message', e => {
         if (e.origin === ${JSON.stringify(providerOrigin)} && e.source === window.fixturePopup) document.title = e.data;
@@ -80,7 +87,7 @@ test('sandboxed website tabs and sign-in popups retain opener, account and exten
       document.querySelector('#signin').click(); Boolean(window.fixturePopup)`)).toBe(true);
     await expect.poll(() => inPage(authUrl, 'document.documentElement.dataset.fixtureExtension')).toBe(extId);
     await expect.poll(() => prefs(authUrl)).toEqual(expected);
-    expect(await inPage(authUrl, shellStateDenied)).toBe(true);
+    expect(await inPage(authUrl, 'typeof window.dexerion')).toBe('undefined');
     expect(await inPage(authUrl, "Boolean(window.opener) && document.cookie.includes('fixture=default')")).toBe(true);
     await inPage(authUrl, `document.querySelector('#finish').onclick = () => {
       window.opener.postMessage('Dex fixture complete', ${JSON.stringify(origin)}); window.close();
@@ -102,6 +109,14 @@ test('sandboxed website tabs and sign-in popups retain opener, account and exten
     await expect.poll(() => inPage(secondUrl, 'document.title')).toBe('Dex fixture site');
     await expect.poll(() => prefs(secondUrl, account.id)).toEqual(expected);
     expect(await inPage(secondUrl, 'document.cookie')).toBe('');
+    checkHeaders('/other-account');
+
+    const file = path.join(extension, 'local-document.html');
+    await fs.writeFile(file, '<!doctype html><title>Local document fixture</title>');
+    const fileUrl = pathToFileURL(file).href;
+    await invoke(other, 'dex:new-tab', fileUrl, false);
+    await expect.poll(() => inPage(fileUrl, 'document.title')).toBe('Local document fixture');
+    expect(await inPage(fileUrl, 'typeof window.dexerion')).toBe('undefined');
   } finally {
     try { if (launched) await launched.app.close(); }
     finally {

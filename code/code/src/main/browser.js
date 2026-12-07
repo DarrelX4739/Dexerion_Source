@@ -226,6 +226,12 @@ function classifyWindowOpen({ url, frameName, features, disposition, openerUrl }
   return 'tab-foreground';
 }
 
+function canOpenWebWindow(value) {
+  if (value === 'about:blank') return true;
+  try { return ['http:', 'https:'].includes(new URL(value).protocol); }
+  catch { return false; }
+}
+
 // Size/position for a popup from its window.open features string. Pure (no
 // Electron): parentBounds is { x, y, width, height } or null. Keeps the
 // opener-linked allow path and the manual openPopup fallback in agreement.
@@ -272,7 +278,7 @@ function resolvePopupSize(m, bounds) {
   return { ...b, width: s.width, height: s.height, x: b.x + b.width - s.width };
 }
 
-function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater }) {
+function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater, configureBrowserSession }) {
   // main.js applies the app-wide theme after createBrowser returns. Capture
   // Electron's unoverridden system preference before that, for Reader only.
   const readerSystemDark = Boolean(nativeTheme.shouldUseDarkColors);
@@ -596,7 +602,21 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
 
   const ses = sessionModule.session.defaultSession;
 
+  const nativeShellUrl = pathToFileURL(path.join(__dirname, '../renderer/shell.html')).href;
   const snipPage = pathToFileURL(path.join(__dirname, '../renderer/snip.html')).href;
+  const contextMenuUrl = pathToFileURL(path.join(__dirname, '../renderer/ctxmenu.html')).href;
+  const suggestUrl = pathToFileURL(path.join(__dirname, '../renderer/suggest.html')).href;
+  const localUiPages = new WeakMap();
+  const pageWithoutQuery = (url) => String(url || '').split(/[?#]/, 1)[0];
+  ipcMain.on('dex:local-ui-bridge', (event) => {
+    const page = localUiPages.get(event.sender);
+    const frame = event.senderFrame;
+    event.returnValue = Boolean(page && frame && frame === event.sender.mainFrame &&
+      pageWithoutQuery(frame.url) === page);
+  });
+  const debugNavigation = !app.isPackaged && process.env.DEX_DEBUG_NAVIGATION === '1'
+    ? (stage, code) => console.warn('[dexerion:navigation]', stage, code || '')
+    : null;
   function protectBrowsingSession(session) {
     installSitePermissions(session, {
       currentWindow(wc) {
@@ -693,10 +713,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (id === 'default') return ses;
     if (!accountSessions.has(id)) {
       const s = sessionModule.session.fromPartition('persist:dexacc-' + id);
-      try {
-        const ua = cleanUaString(s.getUserAgent() || app.userAgentFallback || '');
-        if (ua) { s.setUserAgent(ua); try { app.userAgentFallback = ua; } catch {} }
-      } catch {}
+      configureBrowserSession?.(s);
       protectBrowsingSession(s);
       accountSessions.set(id, s);
       // A fresh partition has no dexerion:// handler of its own; without this
@@ -1089,7 +1106,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         disableHtmlFullscreenWindowResize: true,
       },
     });
+    localUiPages.set(win.webContents, nativeShellUrl);
     opts.traceRestore?.('allocated');
+    win.webContents.on('will-navigate', (event) => event.preventDefault());
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.loadFile(
       path.join(__dirname, '../renderer/shell.html'),
       (() => {
@@ -1482,12 +1502,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // null in the page, which is exactly what sites report as "popup blocked".
   function handleWindowOpen(winId, details, opener) {
     const st = windows.get(winId);
+    const url = details?.url || 'about:blank';
+    if (!st || !canOpenWebWindow(url)) return { action: 'deny' };
     let openerUrl = '';
-    try { if (opener && !opener.isDestroyed()) openerUrl = opener.getURL(); } catch {}
+    try { if (opener && !opener.isDestroyed()) openerUrl = opener.getURL(); }
+    catch (error) { debugNavigation?.('popup opener unavailable', error.code); }
     if (!openerUrl) openerUrl = String((details && details.referrer) || '');
     const d = { ...(details || {}), openerUrl };
     const kind = classifyWindowOpen(d);
-    if (!st) return { action: 'deny' };
     if (kind === 'ignore') return { action: 'deny' };
     // The browser's top-level committed opener identifies this rule (even
     // when the open originates in an embedded frame). The target/referrer
@@ -1502,11 +1524,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       } catch { /* spent opener or unavailable account data: keep the prior default */ }
     }
     if (kind === 'tab-background') {
-      try { newTab(winId, (details && details.url) || 'dexerion://newtab', true); } catch {}
+      try { newTab(winId, url, true); } catch (error) { debugNavigation?.('background tab open', error.code); }
       return { action: 'deny' };
     }
     if (kind === 'tab-foreground') {
-      try { newTab(winId, (details && details.url) || 'dexerion://newtab', false); } catch {}
+      try { newTab(winId, url, false); } catch (error) { debugNavigation?.('foreground tab open', error.code); }
       return { action: 'deny' };
     }
     try {
@@ -1523,7 +1545,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       try { openPopup(st, details || {}); } catch {
         // A popup that fails to open must never wedge the opener: fall back
         // to the legacy behaviour (foreground tab) so the URL is reachable.
-        try { newTab(winId, (details && details.url) || 'dexerion://newtab', false); } catch {}
+        try { newTab(winId, url, false); } catch (error) { debugNavigation?.('popup fallback', error.code); }
       }
       return { action: 'deny' };
     }
@@ -1596,6 +1618,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // Extension pages can open here too (and content scripts match by URL in
     // any frame), so bridge storage the same way tabs and popups are bridged.
     try { attachSyncBridge(pop.webContents); } catch {}
+    const guard = (event) => {
+      if (event.isMainFrame !== false && !canOpenWebWindow(event.url)) event.preventDefault();
+    };
+    pop.webContents.on('will-frame-navigate', guard);
+    pop.webContents.on('will-redirect', guard);
     // Nested popups (a popup opening its own popup) behave the same way.
     try {
       pop.webContents.setWindowOpenHandler((nested) => handleWindowOpen(st.id, nested, pop.webContents));
@@ -1625,7 +1652,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     let converted = false;
     const convert = (url) => {
       const u = String(url || '');
-      if (converted || !u || pop.isDestroyed()) return;
+      if (converted || !canOpenWebWindow(u) || pop.isDestroyed()) return;
       converted = true;
       try {
         if (st && st.win && !st.win.isDestroyed() && windows.has(st.id)) {
@@ -1641,6 +1668,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       pop.webContents.on('will-navigate', (e, url) => {
         const u = String(url || '');
         if (!u || /^about:blank$/i.test(u)) return;
+        if (!canOpenWebWindow(u)) { e.preventDefault(); return; }
         // A sign-in navigation needs the live opener: show the window and let
         // it load as the popup the flow was built for (no conversion).
         if (isSignInNav(u)) {
@@ -1688,10 +1716,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const attempt = !st.preview && !st.private ? firstNoDocument.begin(wc, target) : null;
     let load;
     try { load = wc.loadURL(target); }
-    catch { firstNoDocument.finish(wc, attempt, false); return false; }
+    catch (error) {
+      debugNavigation?.('explicit load start', error.code);
+      firstNoDocument.finish(wc, attempt, false);
+      return false;
+    }
     void load.then(
       () => firstNoDocument.finish(wc, attempt, false),
-      () => {
+      (error) => {
+        debugNavigation?.('explicit load rejected', error.code);
         const retry = firstNoDocument.finish(wc, attempt, true);
         if (!retry || st.win.isDestroyed() || st.tabs.get(tab.id) !== tab || tab.view?.webContents !== wc || tab.failure) return;
         // This is a server response with no document, not a network failure.
@@ -1719,7 +1752,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (view) {
       view.setVisible(false);
       if (opts.explicitAddress) loadExplicitTabAddress(st, st.tabs.get(tabId), target);
-      else view.webContents.loadURL(target).catch(() => {});
+      else view.webContents.loadURL(target).catch(error => debugNavigation?.('new tab load rejected', error.code));
     }
     if (opts.restoring) return tabId;
     if (!background) activateTab(winId, tabId);
@@ -1771,10 +1804,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const u = cur.pendingUrl || cur.url;
       delete cur.pendingUrl;
       cur.loading = true;
-      try { cur.view.webContents.loadURL(u).catch(() => {}); } catch {}
+      try { cur.view.webContents.loadURL(u).catch(error => debugNavigation?.('restored tab load rejected', error.code)); }
+      catch (error) { debugNavigation?.('restored tab load start', error.code); }
     } else if (cur && needLoad && cur.view && !cur.failure) {
       cur.loading = true;
-      try { cur.view.webContents.loadURL(cur.url).catch(() => {}); } catch {}
+      try { cur.view.webContents.loadURL(cur.url).catch(error => debugNavigation?.('woken tab load rejected', error.code)); }
+      catch (error) { debugNavigation?.('woken tab load start', error.code); }
     }
     nowPlaying.sync(st);
     pushState(winId);
@@ -3382,6 +3417,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       clearTabCredentials(windows.get(winId), wc);
       const tab = currentTab();
       if (!tab || wc.isDestroyed() || details.reason === 'clean-exit') return;
+      debugNavigation?.('renderer exit', details.reason);
       // Do not infer that this was a network failure (or auto-reload a tab).
       // Capture a safe retry address without surfacing process details.
       const target = retryTarget(tabNet(tab)?.target || wc.getURL() || tab.url, true);
@@ -3397,6 +3433,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // (ERR_ABORTED). None is a failed tab navigation.
       if (isMainFrame && code !== -3) clearTabCredentials(windows.get(winId), wc);
       if (!isMainFrame || code === -3 || !currentTab()) return;
+      debugNavigation?.('main frame load failed', code);
       const target = failedUrl || wc.getURL();
       const safeTarget = retryTarget(target);
       const requested = retryTarget(requestedUrl);
@@ -3468,7 +3505,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         const st = windows.get(winId);
         if (st) st.win.webContents.send('dex:store-detected', { tabId, url });
       }
-      installGoogleDetect(wc, url);
     });
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       // A fragment or SPA route changes the current address without loading
@@ -3477,7 +3513,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         clearTabIdentifier(wc);
         clearCredentialChoice(windows.get(winId), wc);
         tabPatch(winId, tabId, { url });
-        installGoogleDetect(wc, url || wc.getURL());
       }
     });
     textSize.bindTabDocuments(wc, () => S.settings.fontSize);
@@ -3851,6 +3886,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // resolve somebody else's menu (the id is a timestamp plus a 6-digit
   // random number, which is brute-forceable).
   function ctxSender(e) {
+    if (!e.senderFrame || e.senderFrame !== e.sender.mainFrame || e.senderFrame.url !== contextMenuUrl) return false;
     const w = BrowserWindow.fromWebContents(e.sender);
     if (!w) return false;
     // ctxWindows holds the context-menu BrowserWindows themselves.
@@ -3926,6 +3962,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           contextIsolation: true, nodeIntegration: false, sandbox: true,
         },
       });
+      localUiPages.set(win.webContents, contextMenuUrl);
       let settled = false;
       const done = (v) => {
         if (settled) return; settled = true;
@@ -3961,8 +3998,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const add = (label, fn, o = {}) => { items.push({ label, icon: o.icon, kbd: o.kbd, disabled: o.disabled, danger: o.danger, actionIdx: actions.length }); actions.push(fn); };
     const sep = () => items.push({ separator: true });
     if (p.linkURL) {
-      add('Open link in new tab', () => newTab(winId, p.linkURL, true), { icon: '＋' });
-      add('Open link in new window', () => newWindow([p.linkURL]), { icon: '❐' });
+      if (canOpenWebWindow(p.linkURL)) {
+        add('Open link in new tab', () => newTab(winId, p.linkURL, true), { icon: '＋' });
+        add('Open link in new window', () => newWindow([p.linkURL]), { icon: '❐' });
+      }
       add('Copy link address', () => require('electron').clipboard.writeText(p.linkURL), { icon: '⧉' });
       sep();
     }
@@ -4283,13 +4322,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // (history, bookmarks, extensions, settings, other tabs) is denied.
   function chromeSender(e) {
     const wc = e.sender;
+    const frame = e.senderFrame;
+    if (!frame || frame !== wc.mainFrame) return { st: null, shell: false, internal: false, tab: null };
+    const url = frame.url;
+    const internalPage = url.startsWith('dexerion://');
     for (const st of windows.values()) {
-      if (st.win.webContents === wc) return { st, shell: true, internal: true, tab: null };
+      if (st.win.webContents === wc && pageWithoutQuery(url) === nativeShellUrl)
+        return { st, shell: true, internal: true, tab: null };
       for (const [id, t] of st.tabs) {
         if (!t.view) continue;
         if (t.view.webContents === wc) {
-          const internal = (wc.getURL() || '').startsWith('dexerion://');
-          return { st, shell: false, internal, tab: id };
+          return { st, shell: false, internal: internalPage, tab: id };
         }
       }
     }
@@ -4297,7 +4340,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const [wid, rec] of snipState) {
       if (rec.view && !rec.view.webContents.isDestroyed() && rec.view.webContents === wc) {
         const st = windows.get(wid);
-        if (st) return { st, shell: false, internal: true, tab: null, snip: true };
+        if (st && url === snipPage) return { st, shell: false, internal: true, tab: null, snip: true };
       }
     }
     // The report viewer is Dexerion UI too: its own × and "open in tab"
@@ -4305,7 +4348,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const [wid, rec] of reportOverlayState) {
       if (rec.view && !rec.view.webContents.isDestroyed() && rec.view.webContents === wc) {
         const st = windows.get(wid);
-        if (st) return { st, shell: false, internal: true, tab: null, reportOverlay: true };
+        if (st && /^dexerion:\/\/report(?:[/?#]|$)/.test(url)) return { st, shell: false, internal: true, tab: null, reportOverlay: true };
       }
     }
     // The Focus preview (site overlay) is Dexerion UI too. Without this branch
@@ -4326,7 +4369,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const [win, winId] of inspectorWindows) {
       if (!win.isDestroyed() && win.webContents === wc) {
         const st = windows.get(winId);
-        if (st) return { st, shell: false, internal: true, tab: null, panel: true };
+        if (st && /^dexerion:\/\/inspector(?:[/?#]|$)/.test(url)) return { st, shell: false, internal: true, tab: null, panel: true };
       }
     }
     return { st: null, shell: false, internal: false, tab: null };
@@ -5545,6 +5588,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     });
     const overlay = st.suggestView = { view, ready: false, attached: false, painted: 0, revision: 0, paintedRevision: 0, published: 0, idle: null, startup: null };
     const wc = view.webContents;
+    localUiPages.set(wc, suggestUrl);
     view.setBackgroundColor((S.settings.theme || 'dark') === 'light' ? '#ffffff' : '#202020');
     view.setVisible(false);
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -5564,7 +5608,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     wc.loadFile(path.join(__dirname, '../renderer/suggest.html')).catch(fail);
   }
   function suggestOverlaySender(e) {
-    if (e.senderFrame !== e.sender.mainFrame) return null;
+    if (!e.senderFrame || e.senderFrame !== e.sender.mainFrame || e.senderFrame.url !== suggestUrl) return null;
     for (const st of windows.values()) {
       if (st.suggestView?.view.webContents === e.sender) return st;
     }
@@ -5651,7 +5695,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (current) closeSuggest(current.st.id);
   });
   ipcMain.handle('dex:suggest-overlay-command', (e, id, command, index) => {
-    if (e.senderFrame !== e.sender.mainFrame) return;
+    if (!suggestOverlaySender(e)) return;
     for (const [winId, request] of suggestRequests) {
       const st = windows.get(winId);
       if (!request.anchor || request.id !== id || st?.suggestView?.view.webContents !== e.sender) continue;
@@ -7066,9 +7110,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // The fallback panel's "Try again". It is not a chrome sender (it is a plain
   // inspector window we opened), so it is recognised by registration instead.
   ipcMain.handle('dex:inspector-retry', (e) => {
-    const w = BrowserWindow.fromWebContents(e.sender);
-    const winId = w ? inspectorWindows.get(w) : null;
-    const st = winId ? windows.get(winId) : null;
+    const { st, panel } = needChrome(e);
+    if (!panel) throw new Error('denied');
+    const winId = st.id;
     const ins = st && st.inspector;
     if (!st || !ins || !ins.open) throw new Error('denied');
     const tabId = ins.tabId;
@@ -7608,47 +7652,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Detector: runs on real Google pages, reads the signed-in account email
   // from Google's own profile chip and reports it — "Continue with Google"
   // opens the genuine chooser, Dexerion links whatever you sign in with.
-  const GOOGLE_DETECT = `(function(){
-    if (window.__dexG) return; window.__dexG = true;
-    let last = '';
-    function findEmail(){
-      try {
-        const a = document.querySelector('a[aria-label^="Google Account:"]');
-        if (a) {
-          const m = (a.getAttribute('aria-label') || '').match(/[\\w.%+-]+@[\\w.-]+\\.[a-z]{2,}/i);
-          if (m) return m[0];
-        }
-        const banner = document.querySelector('header') || document.body;
-        const t = ((banner && banner.innerText) || '').slice(0, 4000);
-        const m2 = t.match(/[\\w.%+-]+@[\\w.-]+\\.[a-z]{2,}/i);
-        if (m2) return m2[0];
-      } catch {}
-      return '';
-    }
-    function report(){
-      const em = findEmail();
-      if (em && em !== last) {
-        last = em;
-        try { window.dexerion.invoke('dex:google-detected', { email: em }).catch(() => {}); } catch {}
-      }
-    }
-    report();
-    new MutationObserver(() => report()).observe(document.documentElement, { childList: true, subtree: true });
-  })();`;
-  function installGoogleDetect(wc, url) {
-    try {
-      const { hostname, protocol } = new URL(url);
-      if (!['http:', 'https:'].includes(protocol) || !hostname.endsWith('.google.com')) return;
-      if (wc.isDestroyed()) return;
-      wc.executeJavaScript(GOOGLE_DETECT).catch(() => {});
-    } catch {}
-  }
   ipcMain.handle('dex:google-detected', (e, { email } = {}) => {
     const k = chromeSender(e);
-    if (!k.st || k.shell || k.internal || profile.accountRegistryNeedsRecovery) return false;
-    let host = '';
-    try { host = new URL(e.sender.getURL()).hostname; } catch {}
-    if (!host.endsWith('.google.com')) return false;
+    if (!k.st || !k.tab || k.internal || profile.accountRegistryNeedsRecovery) return false;
+    const source = new URL(e.senderFrame.url);
+    if (!['http:', 'https:'].includes(source.protocol) || !source.hostname.endsWith('.google.com')) return false;
     const em = String(email || '').trim().slice(0, 120);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return false;
     const m = getAccountMeta(k.st.accountId);
@@ -9135,7 +9143,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Fresh, direct Dexi sidebar commands only. This route is not a provider
   // tool, agent action, or part of a chat-history retry. Match the account
   // across the side-effect-free preview and the later explicit submission.
-  const nativeShellUrl = pathToFileURL(path.join(__dirname, '../renderer/shell.html')).href;
   function isTabReadShell(e, st) {
     return !st.preview && e.sender === st.win.webContents && e.senderFrame === e.sender.mainFrame &&
       e.senderFrame?.url.split(/[?#]/, 1)[0] === nativeShellUrl;
@@ -11831,6 +11838,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // drags to select. Area snips crop the frozen frame (WYSIWYG).
   function snipCtx(e) {
     const wc = e.sender;
+    if (!e.senderFrame || e.senderFrame !== wc.mainFrame || e.senderFrame.url !== snipPage) return {};
     for (const [wid, rec] of snipState) {
       if (rec.view && !rec.view.webContents.isDestroyed() && rec.view.webContents === wc) {
         const st = windows.get(wid);
@@ -11932,6 +11940,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         contextIsolation: true, nodeIntegration: false, sandbox: true,
       },
     });
+    localUiPages.set(view.webContents, snipPage);
     try { view.setBackgroundColor((S.settings.theme || 'dark') === 'light' ? '#f6f6f4' : '#171614'); } catch {}
     // Exact capture id for THIS window: the overlay pins recording to it by
     // id instead of guessing from window titles (guessing could land on a

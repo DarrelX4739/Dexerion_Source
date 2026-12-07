@@ -372,14 +372,12 @@ main process, so a page can never read it.
   add/delete a file, version history with Restore) through
   `dex:ai-artifact-source-save` / `dex:ai-artifact-restore`, and the preview
   reports runtime errors from inside its own sandbox.
-- `npm run test:ai` covers the provider, memory and the agent runner with
-  stubbed network and keychain; `npm run test:agent` the agent loop;
-  `npm run test:artifacts` the renderer + quiz engine; `test:export-html`,
-  `test:project`, `test:edit` the artifact engine; `npm run verify` runs every
-  suite plus the repo audit and writes `build/test-results/verify.json`;
-  `node scripts/shots.js` captures the UI for visual review;
-  `node scripts/perf.js` prints boot/tab memory. `npm run test:ai-live` needs
-  `NIM_TEST_KEY` and spends real quota.
+- Run `npm test` from `code/build` for offline source and unit checks,
+  `npm run test:e2e` for native Electron UI tests with a mocked provider, and
+  `npm run test:ai-live` for an opt-in provider check that uses real quota and
+  requires `NIM_TEST_KEY`. The hosted qualification also builds and tests the
+  installers and stages updates on disposable profiles.
+
 
 ## Agent, browser-wide research and missions
 
@@ -468,9 +466,5 @@ confirmations.
   the chat message), and the Missions/Projects sheets. Settings → Acting on
   pages gains the cross-tab reading toggle; the allowed-sites list still
   gates where reads and acts happen.
-- Coverage: `smoke.js` holds the pure research/citation checks and the
-  all-tabs inspection workflow (ids, order, failures, duplicates, report);
-  `test:ai` drives the runner headlessly (plan verification, pause/resume,
-  cancellation, outage retry, budgets, ref freshness, `inspect_tabs` report +
-  budget); `test:sidebar` covers the sheets, pause wiring and the Read
-  button's full sweep (progress rows, saved report).
+- Coverage: `npm test` exercises tab scope, lifecycle, deadlines, and cancellation.
+  The native Electron suite exercises the sidebar and its approval flow.

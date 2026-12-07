@@ -5,7 +5,7 @@ const os=require('node:os');
 const path=require('node:path');
 const test=require('node:test');
 const {createPackage}=require('@electron/asar');
-const {BUDGET,checkPackagedFootprint}=require('./check-packaged-footprint.cjs');
+const {BUDGET,REQUIRED,checkPackagedFootprint}=require('./check-packaged-footprint.cjs');
 
 async function fixture(t,extend){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'dex-footprint-control-'));
@@ -20,6 +20,7 @@ async function fixture(t,extend){
   put('main.js','require("adm-zip");');
   put('package.json','{"main":"main.js"}');
   put('node_modules/adm-zip/adm-zip.js','/* fixture */');
+  for (const asset of REQUIRED.filter(loc=>loc.startsWith('assets/'))) put(asset,'fixture asset');
   if(extend)extend(put);
   const archive=path.join(root,'app.asar');
   await createPackage(source,archive);
@@ -32,8 +33,18 @@ test('accepts a lean built archive and reports exact npm bytes and headroom',asy
   assert.equal(result.appAsarBytes,fs.statSync(archive).size);
   assert.equal(result.appAsarHeadroomBytes,BUDGET.appAsar-result.appAsarBytes);
   assert.equal(result.bundledNpmBytes,Buffer.byteLength('/* fixture */'));
-  assert.equal(result.files,3);
+  assert.equal(result.files,REQUIRED.length);
   assert.equal(result.bundledNpmFiles,1);
+});
+test('flags a missing feature asset or shipped developer entrypoint',async t=>{
+  const archive=await fixture(t,put=>{
+    fs.unlinkSync(put('assets/pdf/pdf.worker.min.mjs',''));
+    put('dev/self-test.js','/* development only */');
+  });
+  assert.deepEqual(checkPackagedFootprint(archive).issues,[
+    'expected packaged runtime members are missing: assets/pdf/pdf.worker.min.mjs',
+    'developer launch files in the package: dev/self-test.js',
+  ]);
 });
 test('detects known nested duplicates even below both budgets',async t=>{
   const a=await fixture(t,put=>{

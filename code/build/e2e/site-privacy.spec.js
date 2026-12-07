@@ -107,10 +107,7 @@ test('site pop-up settings only block separate windows from one origin and profi
     await expect.poll(popupCount).toBe(1); // unchanged default
     await closePopup();
 
-    const denied = await page(primary, `window.dexerion.invoke('dex:popup-site-settings', {
-      action: 'block', origin: location.origin
-    }).then(() => false, () => true)`);
-    expect(denied).toBe(true);
+    expect(await page(primary, 'typeof window.dexerion')).toBe('undefined');
     await win.getByRole('button', { name: 'Open menu' }).click();
     await expect.poll(() => clickOption(run.app, 'privacy')).toBe(true);
     await ready(sitePrivacy);

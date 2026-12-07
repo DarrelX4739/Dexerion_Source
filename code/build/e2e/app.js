@@ -91,7 +91,8 @@ async function launchOnce(options, record, recordNative) {
           ...(process.platform === 'win32' ? ['-r', path.join(__dirname, 'windows-electron-ready.cjs')] : []),
           '.',
         ]), '--user-data-dir=' + profile,
-          ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']), ...keyringArgs(options), ...(options.args || [])],
+          ...((options.gpu || process.env.DEX_E2E_GPU) === 'adaptive' ? [] : ['--gpu=off']),
+          ...keyringArgs(options), ...(options.args || [])],
         env,
         timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
       });

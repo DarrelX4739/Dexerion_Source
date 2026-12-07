@@ -102,6 +102,7 @@ function decision(text, response, now=new Date(), options={}) {
     }
     const command = validateTaskSkill(candidate);
     if (!command || (command.input.title && !(options.conversational && command.action==='add') &&
+        !(options.conversational && command.action==='complete' && command.input.title===options.referencedTask) &&
         !text.toLowerCase().includes(command.input.title.toLowerCase()))) return {text:clarifications.title};
     const {action,input:p} = command;
     const title = action === 'list' ? 'Show your open tasks?' : ({add:'Add',complete:'Complete',reopen:'Reopen'}[action]+' task: '+p.title+'?');

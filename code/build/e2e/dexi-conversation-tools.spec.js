@@ -254,11 +254,15 @@ test('Dexi accepts a repeated compact PM clock and offers a model-inferred time 
   const question='help me set a task called '+title+' make it due at 1115 today';
   const inferredTitle='wind down for bed';
   const inferredRequest='Add a task called '+inferredTitle+' due at 1115';
+  const reportedRequest='make me a task called test due today at 230pm';
   let taskDate;
   const mock=await startAiMock({replyFor(body){
     const names=body.tools?.map(t=>t.function?.name) ?? [];
     if (!['manage_tasks','make_report','make_site'].every(n=>names.includes(n))) return 'Tool schema absent';
     const input=body.messages?.findLast(m=>m.role==='user')?.content;
+    if(input===reportedRequest) return {toolCalls:[{name:'manage_tasks',args:{action:'add',title:'test'}}]};
+    if(input==='hi') return 'Hi! How can I help?';
+    if(input==='turn it off') return 'What would you like me to turn off?';
     if(input===question){
       taskDate=/Current date: (\d{4}-\d{2}-\d{2})/.exec(body.messages[0]?.content)?.[1];
       return {toolCalls:[{name:'manage_tasks',args:{action:'add',title}}]};
@@ -323,6 +327,23 @@ test('Dexi accepts a repeated compact PM clock and offers a model-inferred time 
     await win.click('#ai-ask-no');
     await expect(thread).toContainText('No task was changed or shared.');
     expect((await rpc('dex:tasks-list')).filter(t=>t.title===inferredTitle)).toHaveLength(0);
+
+    await say(reportedRequest);
+    await expect(card).toContainText('14:30');
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Added test to your tasks');
+    const requestsBeforeComplete=mock.requests.length;
+    await say('tick it off');
+    await expect(card).toContainText('Complete task: test?');
+    await win.click('#ai-ask-yes');
+    await expect(thread).toContainText('Completed test.');
+    expect(mock.requests).toHaveLength(requestsBeforeComplete);
+    expect((await rpc('dex:tasks-list')).filter(t=>t.title==='test').map(t=>t.done)).toEqual([true]);
+    await say('turn it off');
+    await expect(thread).toContainText('What would you like me to turn off?');
+    await say('hi');
+    await expect(thread).toContainText('Hi! How can I help?');
+    await expect(card).toBeHidden();
   } finally {
     try { if(fx) await fx.app.close(); }
     finally {

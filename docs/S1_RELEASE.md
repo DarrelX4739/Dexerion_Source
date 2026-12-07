@@ -71,6 +71,8 @@ Windows signatures. For this route:
 
 ## Browser behavior and limits
 
+- Dexerion has no Safe Browsing reputation service for phishing sites, malware
+  URLs, or downloads.
 - Chromium extension compatibility is not identical to Chrome. See the
   [extension support notes](../code/code/EXTENSIONS.md) for supported APIs and
   known limits. Test extensions you rely on before switching.
