@@ -563,6 +563,23 @@ body.ai .daylight{display:none}
   :root[data-theme]:not([data-skin]) body:not(.ai) > :is(.sect, #starred, #tasks-panel) { order: 2; }
   :root[data-theme]:not([data-skin]) body:not(.ai) #starred { grid-template-columns: repeat(auto-fill, minmax(min(176px, 100%), 1fr)); }
 }
+/* Browser windows with a compact content pane use one left reading edge.
+   Keep the desktop composition unchanged and keep the search near the top. */
+@media (max-width: 900px) {
+  :root[data-theme]:not([data-skin]) body:not(.ai) {
+    align-items: start;
+    padding-inline: clamp(16px, 4vw, 32px);
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) > .mark {
+    align-items: start;
+    text-align: start;
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .acts #ai-btn {
+    padding-inline-start: 0;
+    text-align: start;
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) > #tasks-panel { margin-inline: 0; }
+}
 @media (max-width: 460px) {
   :root[data-theme]:not([data-skin]) body:not(.ai) .cmd .go { display: none; }
   :root[data-theme]:not([data-skin]) body:not(.ai) .cmd #q { padding-inline-end: 12px; }

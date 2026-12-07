@@ -91,7 +91,8 @@ skin choices. The options menu keeps the original command order, shortcuts
 and control names.
 
 New Tab keeps Search primary without sacrificing the daily quote or the
-three-row Tasks viewport. When the corner reading rail cannot fit, Today
+three-row Tasks viewport. The compact default page uses a shared left edge
+for the masthead, search and lists. The wide desktop page stays centered. When the corner reading rail cannot fit, Today
 moves below Search as one block. Opening Dexi should not move the primary
 search field vertically. Settings and library pages use the same muted
 text and dividing rules; AI Search follows the current browser theme.
