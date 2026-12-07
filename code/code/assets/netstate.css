@@ -86,6 +86,13 @@
   .bars.done i { transform: scaleY(1); }
 }
 
+/* At compact widths reserve the existing 24px gutters before sizing
+   the light content, rather than letting its viewport width grow the grid. */
+@media (max-width: 608px) {
+  [data-theme="light"] .state { grid-template-columns: minmax(0, 1fr); }
+  [data-theme="light"] .state .wrap { max-inline-size: 100%; }
+}
+
 /* On dark status pages, put the host in readable neutral ink. The accent is
    still used by the network indicator and primary action. */
 [data-theme="dark"] .state {

@@ -103,21 +103,54 @@
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 const list=document.getElementById('list');
+const pendingChanges=new Set();
+const rowFor=key=>[...list.children].find(row=>row.dataset.extensionKey===key);
+function showPending(row,key){
+  for(const button of row?.querySelectorAll('[data-extension-operation]')||[]){
+    if(pendingChanges.has(key))button.setAttribute('aria-disabled','true');
+    else button.removeAttribute('aria-disabled');
+  }
+}
 function mkBtn(label,cls,fn){
   const b=document.createElement('button');b.className='btn '+(cls||'ghost');b.textContent=label;b.onclick=fn;return b;
 }
-async function changeExtension(channel,...args){
-  try { await window.dexerion.invoke(channel,...args); }
-  catch(err){ console.warn('Extension update failed',err); }
-  // Even a failed native load updates the record's error and recovery handle.
-  // Refresh the row rather than leaving its old state and an unhandled promise.
-  await load();
+function operationButton(label,cls,fn){
+  const button=mkBtn(label,cls,fn);
+  button.dataset.extensionOperation='';
+  button.addEventListener('keydown',event=>{
+    if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault();
+  });
+  return button;
 }
-async function load(){
+async function changeExtension(key,channel,...args){
+  if(pendingChanges.has(key))return;
+  pendingChanges.add(key);
+  showPending(rowFor(key),key);
+  try {
+    try { await window.dexerion.invoke(channel,...args); }
+    catch(err){ console.warn('Extension update failed',err); }
+    // Even a failed native load updates the record's error and recovery handle.
+    // Refresh the row rather than leaving its old state and an unhandled promise.
+    await load(true);
+  } finally {
+    pendingChanges.delete(key);
+    showPending(rowFor(key),key);
+  }
+}
+async function load(keepActionFocus=false){
   // A failed load must not look like "no extensions installed": DexPage.guard
   // shows what went wrong and offers a retry.
-  const xs=await window.DexPage.guard(()=>window.dexerion.invoke('dex:ext-list'),()=>load());
+  const xs=await window.DexPage.guard(()=>window.dexerion.invoke('dex:ext-list'),()=>load(keepActionFocus));
   if(!xs)return;
+  // Read current focus after the list reply, not when the operation began.
+  // Preserve that same action if it is still present, never pull focus back.
+  const active=document.activeElement;
+  const actionBar=keepActionFocus&&list.contains(active)?active?.closest('.acts'):null;
+  const focusKey=actionBar?.closest('.ext')?.dataset.extensionKey;
+  const focusIndex=actionBar?[...actionBar.children].indexOf(active):-1;
+  const before=focusIndex>=0?active.getBoundingClientRect():null;
+  const focusWasVisible=before&&before.width&&before.height&&
+    before.top+before.height/2>=0&&before.top+before.height/2<innerHeight;
   list.innerHTML='';
   if(!xs.length){
     const e=document.createElement('div');e.className='dx-empty';
@@ -127,6 +160,8 @@ async function load(){
   for(const x of xs){
     const row=document.createElement('div');
     row.className='ext'+(x.enabled?'':' off');
+    const key=x.managementId||x.id;
+    row.dataset.extensionKey=key;
 
     const ic=document.createElement('span');ic.className='ic';
     ic.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M10 4.5a2 2 0 1 1 4 0V6h2.5a2 2 0 1 1 0 4H16v3.5a2 2 0 1 1-4 0V13H9.5a2 2 0 1 1 0-4H10z"/></svg>';
@@ -160,15 +195,19 @@ async function load(){
 
     const acts=document.createElement('div');acts.className='acts';
     acts.append(
-      mkBtn(x.enabled?'Disable':'Enable',x.enabled?'':'primary',()=>changeExtension('dex:ext-toggle',x.id,!x.enabled)),
-      mkBtn('Reload','',()=>changeExtension('dex:ext-reload',x.id)),
+      operationButton(x.enabled?'Disable':'Enable',x.enabled?'':'primary',()=>changeExtension(key,'dex:ext-toggle',x.id,!x.enabled)),
+      operationButton('Reload','',()=>changeExtension(key,'dex:ext-reload',x.id)),
       mkBtn('Popup','',()=>window.dexerion.invoke('dex:ext-popup',x.id)),
       mkBtn('Remove','danger',async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Remove '+x.name+'?',action:'Remove'})){await window.dexerion.invoke('dex:ext-remove',x.id);}}catch(err){await window.dexerion.invoke('dex:notice', 'Remove failed: '+err.message).catch(()=>{});}load();}),
     );
     body.appendChild(acts);
 
     row.append(ic,body);
+    showPending(row,key);
     list.appendChild(row);
+  }
+  if(focusKey&&focusIndex>=0&&document.hasFocus()){
+    rowFor(focusKey)?.querySelector('.acts')?.children[focusIndex]?.focus({preventScroll:!focusWasVisible});
   }
 }
 document.getElementById('load').onclick=async()=>{try{await window.dexerion.invoke('dex:ext-load-unpacked');load();}catch(e){await window.dexerion.invoke('dex:notice', 'Load failed: '+e.message).catch(()=>{});}};

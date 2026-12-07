@@ -35,6 +35,13 @@ h1 { font-family: var(--font-display); font-size: 24px; letter-spacing: -.01em; 
 .chip:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); transform: translateY(-1px); }
 .none { color: var(--pfaint); font-size: 12.5px; }
 
+/* At compact widths reserve the existing 24px gutters before sizing
+   the light content, rather than letting its viewport width grow the grid. */
+@media (max-width: 608px) {
+  [data-theme="light"] body { grid-template-columns: minmax(0, 1fr); }
+  [data-theme="light"] .wrap { max-inline-size: 100%; }
+}
+
 /* Keep the active site's address readable with any chosen dark accent. */
 [data-theme="dark"] body {
   grid-template-columns: minmax(0, 1fr);

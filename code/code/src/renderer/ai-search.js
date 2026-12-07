@@ -52,9 +52,22 @@
     el.input.style.height = Math.min(170, el.input.scrollHeight) + 'px';
   }
 
+  let inputFocusTimer = null;
+  function cancelInputFocus() {
+    if (inputFocusTimer === null) return;
+    clearTimeout(inputFocusTimer);
+    inputFocusTimer = null;
+  }
+
   function focusInput() {
-    if (!el.input || !state.open) return;
-    setTimeout(() => { try { el.input.focus(); } catch {} }, 30);
+    cancelInputFocus();
+    if (!el.input || !state.open || document.activeElement === el.input) return;
+    const origin = document.activeElement;
+    inputFocusTimer = setTimeout(() => {
+      inputFocusTimer = null;
+      if (!state.open || document.activeElement !== origin) return;
+      try { el.input.focus(); } catch {}
+    }, 30);
   }
 
   function renderMarkdown(node, text) {
@@ -681,6 +694,7 @@
   function close(notifyMain = true) {
     if (!state.open) return;
     state.open = false;
+    cancelInputFocus();
     closeSuggest();
     el.root.hidden = true;
     document.body.classList.remove('ais-open');
@@ -705,7 +719,6 @@
     setMode('search');
     if (el.input) { el.input.value = ''; autosize(); }
     paintHero();
-    focusInput();
   }
 
   function onKeydown(event) {
@@ -758,6 +771,15 @@
     $('#ais-new').onclick = () => fresh();
     $('#ais-close').onclick = () => close();
     document.addEventListener('keydown', onKeydown);
+    // A deferred composer transfer belongs to the triggering action, not to
+    // a subsequent focus move or an activation still in progress (e.g. Space).
+    document.addEventListener('focusin', cancelInputFocus);
+    const keepInteractionFocus = (event) => {
+      if (event.isTrusted && event.target !== el.input) cancelInputFocus();
+    };
+    document.addEventListener('keydown', keepInteractionFocus, true);
+    document.addEventListener('pointerdown', keepInteractionFocus, true);
+    window.addEventListener('blur', cancelInputFocus);
     if (el.difficulty) {
       el.difficulty.addEventListener('click', (event) => {
         const btn = event.target && event.target.closest ? event.target.closest('.ais-diff') : null;

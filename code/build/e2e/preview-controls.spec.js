@@ -7,6 +7,7 @@
 const { test, expect } = require('@playwright/test');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
+const { observeCommittedPreview } = require('./committed-preview-frame');
 
 const SITE_HTML = [
   '<!doctype html><html lang="en"><head><meta charset="utf-8">',
@@ -93,6 +94,10 @@ function viewDom(app, product, expression, frame = false) {
 }
 function overlayDom(app, product, expression) { return viewDom(app, product, expression); }
 function standaloneArtifactDom(app, expression) { return viewDom(app, 'standalone', expression); }
+function standaloneServedDocument(app, viewerUrl, requestedUrl, selector) {
+  return inMain(app, 'observe the requested standalone document', observeCommittedPreview,
+    { viewerUrl, requestedUrl, selector });
+}
 function clickOverlayButton(app, product, id) {
   return overlayDom(app, product, '(function(){var b=document.getElementById('
     + JSON.stringify(id) + ');if(!b || b.hidden || b.disabled)return null;'
@@ -298,7 +303,7 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
     await phase('The floating menu keeps all registered pages reachable and preserves the selected document', async () => {
       await expect.poll(() => standaloneArtifactDom(app,
         "document.querySelectorAll('#sitePages:not([hidden]) button').length")).toBe(CHAPTERS.length + 1);
-      const change = await standaloneArtifactDom(app, `(() => {
+      const { viewerUrl, chapterUrl, ...change } = await standaloneArtifactDom(app, `(() => {
         const pages=document.getElementById('sitePages'), last=pages.lastElementChild;
         last.focus();
         const digit=new KeyboardEvent('keydown',{key:'6',bubbles:true,cancelable:true});
@@ -306,20 +311,33 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
         const r=last.getBoundingClientRect(), bounds=pages.getBoundingClientRect();
         return {consumed:digit.defaultPrevented,current:last.getAttribute('aria-current'),
           visible:r.left>=bounds.left-1 && r.right<=bounds.right+1,
-          oneSet:document.querySelectorAll('.dxa-page-btn').length===pages.children.length};
+          oneSet:document.querySelectorAll('.dxa-page-btn').length===pages.children.length,
+          viewerUrl:location.href, chapterUrl:document.querySelector('iframe.dxa-frame').getAttribute('src')};
       })()`);
       expect(change).toEqual({consumed:true,current:'page',visible:true,oneSet:true});
-      await expect.poll(() => viewDom(app,'standalone',"document.querySelector('h1')?.textContent",true)).toBe(CHAPTERS.at(-1));
+      expect(chapterUrl).toMatch(/^dexsite:\/\/[0-9a-f]{8}\/chapter-5\.html\?v=\d+$/);
+      await test.step('Read the newly committed last chapter', async () => {
+        await expect.poll(() => standaloneServedDocument(app, viewerUrl, chapterUrl, 'h1')).toEqual(
+          { state: 'read', document: { url: chapterUrl, text: CHAPTERS.at(-1) } });
+      });
       expect(await standaloneArtifactDom(app, `(() => {
-        const frame=document.querySelector('.dxa-frame'), path=document.querySelector('.dxa-site').__dxaPage();
+        const frame=document.querySelector('.dxa-frame'), src=frame.getAttribute('src'), viewer=document.querySelector('.dxa-site');
         document.getElementById('hidePreviewMenu').click();
         const hidden=!document.getElementById('sitePages').getClientRects().length;
         document.getElementById('showPreviewMenu').click();
-        return hidden && document.querySelector('.dxa-frame')===frame && document.querySelector('.dxa-site').__dxaPage()===path &&
-          document.activeElement.id==='hidePreviewMenu';
+        return hidden && document.querySelector('.dxa-frame')===frame && frame.getAttribute('src')===src &&
+          viewer.__dxaPage()==='chapter-5.html' && document.activeElement.id==='hidePreviewMenu';
       })()`)).toBe(true);
-      await standaloneArtifactDom(app, "document.querySelector('#sitePages button').click();true");
-      await expect.poll(() => viewDom(app,'standalone',"document.querySelector('[data-testid=head]')?.textContent",true)).toBe('Preview heading');
+      const entryUrl = await standaloneArtifactDom(app, `(() => {
+        document.querySelector('#sitePages button').click();
+        return document.querySelector('iframe.dxa-frame').getAttribute('src');
+      })()`);
+      expect(entryUrl).toMatch(/^dexsite:\/\/[0-9a-f]{8}\/index\.html\?v=\d+$/);
+      expect(new URL(entryUrl).hostname).toBe(new URL(chapterUrl).hostname);
+      await test.step('Read the newly committed return to the entry page', async () => {
+        await expect.poll(() => standaloneServedDocument(app, viewerUrl, entryUrl, '[data-testid=head]')).toEqual(
+          { state: 'read', document: { url: entryUrl, text: 'Preview heading' } });
+      });
     });
 
     await phase('Measure the real standalone frame and guarded page geometry', async () => {

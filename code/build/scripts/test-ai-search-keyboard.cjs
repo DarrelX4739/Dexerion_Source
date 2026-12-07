@@ -149,3 +149,65 @@ test('only a matching accepted navigation dismisses Search, keeping the draft', 
   assert.equal(f.panel.hidden, true);
   assert.equal(f.calls.filter(([name]) => name === 'dex:aisearch-close').length, 1);
 });
+
+test('new chat does not steal keyboard focus from the next Close button', async t => {
+  const f = await fixture(t);
+  const newChat = f.panel.querySelector('#ais-new');
+  const close = f.panel.querySelector('#ais-close');
+  newChat.focus();
+  newChat.click();
+  assert.equal(f.composer.value, '');
+  close.focus();
+  await delay(70);
+  assert.equal(f.panel.ownerDocument.activeElement, close);
+  assert.equal(f.calls.some(([name]) => name === 'dex:aisearch-close'), false);
+  close.click();
+  assert.equal(f.panel.hidden, true);
+  assert.equal(f.calls.filter(([name]) => name === 'dex:aisearch-close').length, 1);
+});
+
+test('a new focus choice is not reversed even when it returns to the old origin', async t => {
+  const f = await fixture(t);
+  const mode = f.panel.querySelector('.ais-mode[data-mode="chat"]');
+  mode.focus();
+  mode.click();
+  f.address.focus();
+  mode.focus();
+  await delay(70);
+  assert.equal(f.panel.ownerDocument.activeElement, mode);
+  assert.equal(mode.getAttribute('aria-selected'), 'true');
+  assert.equal(f.composer.value, 'keep this Search draft');
+});
+
+test('ordinary reopen, mode change and new chat retain one composer transfer', async t => {
+  const f = await fixture(t);
+  const newChat = f.panel.querySelector('#ais-new');
+  const mode = f.panel.querySelector('.ais-mode[data-mode="chat"]');
+  const focus = f.composer.focus.bind(f.composer);
+  let transfers = 0;
+  f.composer.focus = () => { transfers++; focus(); };
+  mode.focus();
+  mode.click(); // Queue for old open.
+  f.search.close(false);
+  f.address.focus();
+  f.search.open({ navigationSession: 2 });
+  await eventually(() => f.panel.ownerDocument.activeElement === f.composer);
+  await delay(55);
+  assert.equal(transfers, 1, 'closed request did not focus a new session');
+  assert.equal(f.composer.value, 'keep this Search draft');
+
+  mode.focus();
+  mode.click();
+  await eventually(() => transfers === 2);
+  assert.equal(f.panel.ownerDocument.activeElement, f.composer);
+  assert.equal(mode.getAttribute('aria-selected'), 'true');
+
+  newChat.focus();
+  newChat.click();
+  await eventually(() => transfers === 3);
+  await delay(55);
+  assert.equal(transfers, 3, 'the New chat transfer was not queued twice');
+  assert.equal(f.composer.value, '');
+  assert.equal(f.panel.ownerDocument.activeElement, f.composer);
+  assert.equal(f.panel.querySelector('.ais-mode[data-mode="search"]').getAttribute('aria-selected'), 'true');
+});

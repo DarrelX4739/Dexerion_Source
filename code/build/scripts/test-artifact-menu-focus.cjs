@@ -158,3 +158,74 @@ test('the standalone report download suggests a meaningful, portable Unicode fil
     } finally { window.close(); }
   }
 });
+
+const { observeCommittedPreview } = require('../e2e/committed-preview-frame');
+
+function committedPreviewFixture() {
+  const viewerUrl = 'dexerion://artifact?chat=owned-test&i=0';
+  const requestedUrl = 'dexsite://3c53dda3/chapter-5.html?v=2';
+  const oldUrl = 'dexsite://3c53dda3/index.html?v=1';
+  const request = { viewerUrl, requestedUrl, selector: 'h1', readLimit: 30 };
+  const answer = { url: requestedUrl, text: 'Survey credits' };
+  let oldReads = 0;
+  const old = { url: oldUrl, frameToken: 'old', processId: 21, isDestroyed: () => false,
+    executeJavaScript: () => { oldReads++; return new Promise(() => {}); } };
+  const current = { url: requestedUrl, frameToken: 'new', processId: 22, isDestroyed: () => false,
+    executeJavaScript: async () => answer };
+  let src = requestedUrl;
+  const viewer = { getURL: () => viewerUrl, isDestroyed: () => false,
+    mainFrame: { frames: [old] }, executeJavaScript: async () => src };
+  return {
+    viewer, current, old, oldUrl, request, answer, get oldReads() { return oldReads; },
+    changeSrc: value => { src = value; },
+    read: () => observeCommittedPreview({ webContents: { getAllWebContents: () => [viewer] } }, request),
+  };
+}
+
+test('standalone preview probes wait for the visible requested generation, not an old scheme match', async () => {
+  const f = committedPreviewFixture();
+  assert.deepEqual(await f.read(), { state: 'frame-not-unique', committedUrls: [f.oldUrl] });
+  const samePageOldVersion = { ...f.old, url: f.request.requestedUrl.replace('v=2','v=1') };
+  const retiredSameUrl = { ...f.old, url: f.request.requestedUrl, detached: true };
+  f.viewer.mainFrame.frames = [f.old, samePageOldVersion, retiredSameUrl, f.current];
+  assert.deepEqual(await f.read(), { state: 'read', document: f.answer });
+  assert.equal(f.oldReads, 0, 'never executed in wrong, retired or off-generation documents');
+  f.viewer.mainFrame.frames.push({ ...f.current, frameToken: 'ambiguous' });
+  assert.equal((await f.read()).state, 'frame-not-unique');
+});
+
+test('standalone preview probes discard responses if the iframe source or frame identity changes', async () => {
+  const f = committedPreviewFixture();
+  f.viewer.mainFrame.frames = [f.current];
+  f.current.executeJavaScript = async () => ({ url: f.oldUrl, text: f.answer.text });
+  assert.equal((await f.read()).state, 'stale-document');
+  f.current.executeJavaScript = async () => {
+    f.viewer.mainFrame.frames = [{ ...f.current, frameToken: 'replacement' }];
+    return f.answer;
+  };
+  assert.equal((await f.read()).state, 'stale-frame');
+  f.viewer.mainFrame.frames = [f.current];
+  f.current.executeJavaScript = async () => {
+    f.viewer.mainFrame.frames = [{ ...f.current, processId: 23 }];
+    return f.answer;
+  };
+  assert.equal((await f.read()).state, 'stale-frame', 'tokens are only unique within one renderer');
+  f.viewer.mainFrame.frames = [f.current];
+  f.current.executeJavaScript = async () => { f.changeSrc(f.oldUrl); return f.answer; };
+  assert.deepEqual(await f.read(), { state: 'view-changed', src: f.oldUrl });
+  assert.deepEqual(await f.read(), { state: 'unexpected-visible-src', src: f.oldUrl });
+});
+
+test('only a timed-out or disposed standalone frame is retryable; other errors propagate', async () => {
+  const f = committedPreviewFixture();
+  f.viewer.mainFrame.frames = [f.current];
+  f.current.executeJavaScript = () => new Promise(() => {});
+  assert.deepEqual(await f.read(), { state: 'child-no-reply', requestedUrl: f.request.requestedUrl });
+  f.current.executeJavaScript = async () => { throw new Error('Render frame was disposed before WebFrameMain could be accessed'); };
+  assert.equal((await f.read()).state, 'child-disposed');
+  const failure = new Error('Navigation script has a bad selector');
+  f.current.executeJavaScript = async () => { throw failure; };
+  await assert.rejects(f.read(), error => error === failure);
+  f.current.executeJavaScript = async () => f.answer;
+  assert.deepEqual(await f.read(), { state: 'read', document: f.answer });
+});
