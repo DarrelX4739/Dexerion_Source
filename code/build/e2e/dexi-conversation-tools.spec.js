@@ -26,6 +26,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     explicitFocus:'Start a 40-minute Focus Timer work session with a 10-minute break. Block YouTube and Facebook during focus.',
     futureFocus:'Start a 20-minute Focus Timer tomorrow at 7 am.',
     zoneTasks:'Put pack reeds on my list due 2032-06-10 at 09:00Z; also check bus schedule due 2032-06-10 at noon.',
+    cityTasks:'Review checklist due on 2032-06-10 at 7 pm Toronto time; Pack notebook due on 2032-06-10 at 8 pm.',
 
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
@@ -40,6 +41,12 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       ? {toolCalls:[
         {name:'manage_tasks',args:{action:'add',title:'pack reeds',date:'2032-06-10'}},
         {name:'manage_tasks',args:{action:'add',title:'check bus schedule',date:'2032-06-10',time:'12:00'}},
+      ]} : 'Tool schema absent';
+
+    if (input===messages.cityTasks) return body.tools?.some(t=>t.function?.name==='manage_tasks')
+      ? {toolCalls:[
+        {name:'manage_tasks',args:{action:'add',title:'Review checklist',date:'2032-06-10',time:'19:00'}},
+        {name:'manage_tasks',args:{action:'add',title:'Pack notebook',date:'2032-06-10',time:'20:00'}},
       ]} : 'Tool schema absent';
 
     const calls={
@@ -235,6 +242,19 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       await expect(card).toBeHidden();
       expect(await rpc('dex:tasks-list')).toEqual(before);
       expect(mock.requests.filter(({body})=>body.messages?.at(-1)?.content===messages.zoneTasks)).toHaveLength(1);
+    });
+    await test.step('Reject a connected task batch that would silently drop its named city time zone', async()=>{
+      const before=await rpc('dex:tasks-list');
+      const replies=thread.locator('.ai-message.model');
+      const previous=await replies.count();
+      await say(messages.cityTasks);
+      await expect(replies).toHaveCount(previous+1);
+      await expect(replies.last()).toContainText('Nothing was added.');
+      await expect(replies.last()).toContainText('Please restate the due date and time in local time.');
+      await expect(send).toHaveAttribute('aria-label','Send');
+      await expect(card).toBeHidden();
+      expect(await rpc('dex:tasks-list')).toEqual(before);
+      expect(mock.requests.filter(({body})=>body.messages?.at(-1)?.content===messages.cityTasks)).toHaveLength(1);
     });
     await say(messages.focus);
     await expect(card).toContainText('40 min work, 10 min break, Drizzlo');

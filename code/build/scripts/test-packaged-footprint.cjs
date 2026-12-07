@@ -5,6 +5,7 @@ const os=require('node:os');
 const path=require('node:path');
 const test=require('node:test');
 const {createPackage}=require('@electron/asar');
+const {finished}=require('node:stream/promises');
 const {BUDGET,REQUIRED,checkPackagedFootprint,compareReviewFootprint}=require('./check-packaged-footprint.cjs');
 
 async function fixture(t,extend){
@@ -23,7 +24,9 @@ async function fixture(t,extend){
   for (const asset of REQUIRED.filter(loc=>loc.startsWith('assets/'))) put(asset,'fixture asset');
   if(extend)extend(put);
   const archive=path.join(root,'app.asar');
-  await createPackage(source,archive);
+  // The pinned ASAR packer returns the Writable after end() is requested.
+  // Inspect the archive only after all fixture bytes have been written.
+  await finished(await createPackage(source,archive));
   return archive;
 }
 test('accepts a lean built archive and reports exact npm bytes and headroom',async t=>{

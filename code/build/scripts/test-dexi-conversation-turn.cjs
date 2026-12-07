@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createTurn}=require('../../code/src/main/dexi-conversation-turn');
 const {createSkillLoop}=require('../../code/src/main/ai-skill-loop');
-const {relativeDue}=require('../../code/src/main/dexi-relative-due');
+const {relativeDue,explicitTaskZone}=require('../../code/src/main/dexi-relative-due');
 const {createPomodoro, createDexiPomodoro}=require('../../code/src/main/pomodoro');
 
 const at=new Date(2032,4,1,20).getTime();
@@ -1371,10 +1371,22 @@ test('connected Focus Timer distinguishes scheduling from starting immediately',
   }
 });
 
+test('extra Task zone markers qualify the clock, not a nearby duration or ordinary prose',()=>{
+  for (const tail of [' +01 minute',' +01min',' +012',' +01.5 hours',' today +01',
+    ' while reviewing Toronto time charts',' local time',' (local time)'])
+    assert.equal(explicitTaskZone('due at 7 pm'+tail),false,tail);
+  for (const tail of ['+01',' -05',' +01.',' +01 called practice',' Toronto time',' +01:30'])
+    assert.equal(explicitTaskZone('due at 7 pm'+tail),true,tail);
+  assert.match(relativeDue('30 minutes before 7 pm Toronto time tomorrow',at).text,/timezone.*Nothing was added/);
+});
+
 test('connected Tasks batches do not discard time zones or guess an ambiguous hour', async t => {
   const add=(title,date,time)=>({name:'manage_tasks',input:{action:'add',title,date,time}});
   const first=add('pack reeds','2032-05-02','09:00');
   const second=add('check bus schedule','2032-05-01','12:00');
+  const cityDay='2026-12-08';
+  const checklist=add('Review checklist',cityDay,'19:00');
+  const notebook=add('Pack notebook',cityDay,'20:00');
   const observe=async (text,calls,f,commits)=>f.make(f.user(text),{
     tasks:(action,params)=>{
       assert.equal(action,'add-many');
@@ -1389,6 +1401,15 @@ test('connected Tasks batches do not discard time zones or guess an ambiguous ho
     ['explicit EST in the second clause',
       'Put pack reeds on my list tomorrow at 9am; also check bus schedule today at noon EST.',
       [first,second],true],
+    ...[
+      ['Toronto location at a wall clock','7 pm Toronto time'],
+      ['Berlin with a preposition','7 pm in Berlin time'],
+      ['Paris in parentheses','19:00 (Paris time)'],
+      ['standalone signed hours','7 pm +01'],
+      ['Toronto after unambiguous packed hours','1900 Toronto time'],
+    ].map(([name,clock])=>[name,
+      'Review checklist due on '+cityDay+' at '+clock+'; Pack notebook due on '+cityDay+' at 8 pm',
+      [notebook,checklist],true]),
     ['no AM or PM supplied for the first clause',
       'Put pack reeds on my list tomorrow at 7; also check bus schedule today at noon.',
       [add('pack reeds','2032-05-02','19:00'),second],false],
@@ -1403,6 +1424,16 @@ test('connected Tasks batches do not discard time zones or guess an ambiguous ho
         'explain why the typed timezone cannot be silently treated as device time');
     });
   }
+  await t.test('a city-time phrase or a duration in a title does not qualify either local deadline',async()=>{
+    const f=fixture(),commits=[];
+    const title='Review Toronto time charts', drill='+01 minute drill';
+    const reply=await observe(title+' due on '+cityDay+' at 7 pm; '+drill+' due on '+cityDay+' at 8 pm local time',
+      [add(drill,cityDay,'20:00'),add(title,cityDay,'19:00')],f,commits);
+    assert.equal(f.cards.length,1);
+    assert.equal(commits.length,1);
+    assert.deepEqual(commits[0].map(row=>[row.title,row.time]),[[title,'19:00'],[drill,'20:00']]);
+    assert.match(reply.text,/Added 2 tasks to Dexerion/);
+  });
   await t.test('time zone text belongs to a title and both deadlines are local',async()=>{
     const f=fixture(),commits=[];
     const title='check UTC converter';

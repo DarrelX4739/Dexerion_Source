@@ -17,19 +17,31 @@ const region = /\b(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Eu
 const offset = /^\s*(?:[+-]\d\d:?\d\d(?!\d)|Z\b)/i;
 const clockToken = /\b(?:\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?|\d{1,2}(?:\s*\d{2})?\s*[ap]\.?m\.?|(?:noon|midnight)\b)/gi;
 const localQualifier = /^(?:\s*[,–—]\s*|\s+)(?:in\s+)?(?:local time|my time|device time)\b/i;
-function qualifierAfterTaskClock(tail) {
+// IANA location labels serve only as a warning, never as a conversion table.
+const clockCities = new Set((Intl.supportedValuesOf?.('timeZone') || []).map(zone =>
+  zone.split('/').at(-1).replaceAll('_', ' ').toLowerCase()));
+const cityTimeAfterClock = /^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:in[ \t]+)?(?:\([ \t]*)?([a-z]+(?:[- \t]+[a-z]+){0,3}?)[ \t]+time\b/i;
+const bareHourOffset = /^[ \t]*(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?=[ \t]*(?:$|[;!?)]|[,.](?!\d))|[ \t]+(?:today|tomorrow|tonight|yesterday|called|named)\b)/i;
+const packedDeadlineClock = /\b(?:at|by|before|after)[ \t]+(?:[01]\d|2[0-3])[0-5]\d\b/gi;
+function extraClockZone(tail) {
+  const city = cityTimeAfterClock.exec(tail)?.[1].toLowerCase().replace(/[ \t]+/g, ' ');
+  return bareHourOffset.test(tail) || clockCities.has(city);
+}
+function qualifierAfterTaskClock(tail, directClock = true) {
   const local = localQualifier.exec(tail);
   if (local) return {localLength:local[0].length};
   const first = /^\s+(?:in\s+)?([^\s]+)/i.exec(tail)?.[1];
-  if (offset.test(tail) || zoneAfterClock.test(tail) || namedZoneAfterClock.test(tail) || (first && region.test(first))) return {nonLocal:true};
+  if (offset.test(tail) || zoneAfterClock.test(tail) || namedZoneAfterClock.test(tail) || (first && region.test(first)) ||
+      (directClock && extraClockZone(tail))) return {nonLocal:true};
   return null;
 }
 function explicitTaskZone(text) {
   if (zoneToken.test(text) || region.test(text)) return true;
   const parts=[...text.matchAll(clockToken)];
   return parts.some(m=>qualifierAfterTaskClock(text.slice(m.index+m[0].length))?.nonLocal) ||
+    [...text.matchAll(packedDeadlineClock)].some(m=>extraClockZone(text.slice(m.index+m[0].length))) ||
     (parts.length>0 && [...text.matchAll(/\b(?:today|tomorrow|tonight|yesterday)\b/gi)]
-      .some(m=>qualifierAfterTaskClock(text.slice(m.index+m[0].length))?.nonLocal));
+      .some(m=>qualifierAfterTaskClock(text.slice(m.index+m[0].length),false)?.nonLocal));
 }
 
 // Ground computed offsets against the words actually supplied, not a clock or
