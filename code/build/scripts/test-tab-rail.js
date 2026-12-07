@@ -85,6 +85,25 @@ it('respects compact, expanded and explicit dismissal', () => {
   assert.deepEqual(changes, [true, false, true]);
 });
 
+it('keeps a disclosed compact pin tray from triggering a queued Auto expansion', () => {
+  const { rail, advance, changes, timers } = setup();
+  rail.pointerOver(true);
+  assert.equal(timers.size, 1);
+  rail.setCompactPinTray(true);
+  assert.equal(timers.size, 0);
+  rail.keyboardFocus(true);
+  advance(1000);
+  assert.deepEqual(changes, []);
+  rail.setCompactPinTray(false);
+  advance(1000);
+  assert.deepEqual(changes, []);
+  rail.keyboardFocus(false);
+  rail.pointerOver(false);
+  rail.pointerOver(true);
+  advance(defaults.railHoverDelay);
+  assert.deepEqual(changes, [true]);
+});
+
 it('validates preference patches and supports intentional zero delays', () => {
   const base = preferences({ railMode: 'compact' });
   const result = preferences({ railMode: 'bad', railWidth: 2000, railHoverDelay: 0, railCloseDelay: -1, railShowTasks: 'true' }, base);

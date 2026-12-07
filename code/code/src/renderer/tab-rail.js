@@ -14,6 +14,7 @@
   }
   function createRailController(onChange, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
     let prefs = defaults, open = false, pointer = false, focus = false, dragging = false, suppressed = false;
+    let compactPinTray = false;
     let timer = null, pending = null;
     function cancel() { if (timer !== null) clearTimer(timer); timer = null; pending = null; }
     function transition(next) {
@@ -24,7 +25,7 @@
     }
     function reconcile(immediate = false) {
       if (prefs.railMode !== 'auto') { transition(prefs.railMode === 'expanded'); return; }
-      if (suppressed) { transition(false); return; }
+      if (suppressed || compactPinTray) { transition(false); return; }
       const next = pointer || focus || dragging;
       if (next === open) { cancel(); return; }
       const delay = next ? (focus || dragging ? 0 : prefs.railHoverDelay) : prefs.railCloseDelay;
@@ -53,6 +54,12 @@
         reconcile();
       },
       drag(value) { dragging = value; reconcile(); },
+      setCompactPinTray(value) {
+        if (compactPinTray === value) return;
+        compactPinTray = value;
+        if (!value && prefs.railMode === 'auto') suppressed = pointer || focus;
+        reconcile(true);
+      },
       dismiss() { suppressed = pointer || focus; reconcile(true); },
     };
   }
@@ -66,10 +73,13 @@
     const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
     function applyWidth() {
       const open = policyOpen || toolPopup || groupEditor;
+      const previousFocus = rail.classList.contains('rail-open') !== open ? doc.activeElement : null;
       rail.classList.toggle('rail-open', open);
       rail.classList.toggle('rail-collapsed', !open);
       reportWidth();
-      rail.dispatchEvent(new win.CustomEvent('dexerion:rail-layout', { detail: { expanded: policyOpen } }));
+      rail.dispatchEvent(new win.CustomEvent('dexerion:rail-layout', {
+        detail: { expanded: policyOpen, previousFocus },
+      }));
     }
     function stopMotion() {
       if (!motion) return;
@@ -163,7 +173,8 @@
       stopMotion();
       applyWidth();
     });
-    return { isExpanded: () => policyOpen, read: () => ({ ...prefs }), apply: save, setToolPopup(open) {
+    return { isExpanded: () => policyOpen, read: () => ({ ...prefs }), apply: save,
+      setCompactPinTray: policy.setCompactPinTray, setToolPopup(open) {
       if (toolPopup === open) return;
       toolPopup = open;
       stopMotion();

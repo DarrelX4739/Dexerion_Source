@@ -104,3 +104,13 @@ Before the left-alignment change, search was at (266, 296) at 1152×970.
 At 712×419 the dark-theme search moved from y=383 to y=160. At 161px
 the bookmark grid fit the page without horizontal scrolling. Keyboard
 activation of the Settings finder continued to move focus to its heading.
+
+
+### Compact pinned pages
+
+At 48px, saved items share one pin button instead of individual rail rows.
+The button shows the active pin's icon, pin mark and existing accent, and still
+opens the vertical list. The list stays inside the native rail, with pins before
+saved-only stars. Opening and moving focus do not load pages. Unpin returns
+the same tab to the normal list without deleting its saved bookmark. The
+expanded grid and the browser's guarded sleeping policy are unchanged.

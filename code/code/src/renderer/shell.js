@@ -177,7 +177,9 @@ function render(s) {
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
   reconcileTabSelection(s);
+  updateCompactPins(s);
   updateTabRail(s);
+  restoreCompactUnpinFocus(s);
   updateStarredShortcuts(s);
   updateTabFailure(s.tabFailure, s.navigationWaiting);
   updateChromeRest(s);
@@ -411,10 +413,13 @@ function tabClick(event, tab) {
   }
   clearTabSelection();
   selectionAnchor = tab.pinned ? null : tab.id;
+  activateRailTab(tab.id).catch(() => {});
+}
+function activateRailTab(id) {
   const searchSession = window.dexAiSearch?.navigationSession?.();
-  window.dexerion.invoke('dex:activate-tab', tab.id, searchSession).then(result => {
+  return window.dexerion.invoke('dex:activate-tab', id, searchSession).then(result => {
     window.dexAiSearch?.dismissAcceptedNavigation?.(result?.searchDismissed);
-  }).catch(() => {});
+  });
 }
 async function runBulk(action, destination) {
   if (bulkBusy || !selectedTabs.size) return;
@@ -463,7 +468,7 @@ function buildTabs(s) {
   const focusPart = focused?.dataset.tabPart;
   railActivePin.replaceChildren();
   railActivePin.hidden = true;
-  for (const node of [...tabsEl.children]) if (node !== railPins && node !== plus) node.remove();
+  for (const node of [...tabsEl.children]) if (node !== compactPins && node !== railPins && node !== plus) node.remove();
   const groups = new Map((s.groups || []).map(g => [g.id, g]));
   if (geditFor && !groups.has(geditFor)) closeGroupEditor();
   for (const id of collapsedGroups) if (!groups.has(id)) collapsedGroups.delete(id);
@@ -492,8 +497,10 @@ function buildTabs(s) {
   } else if (focusRow && focusPart) {
     const row = [...tabsEl.querySelectorAll('.tab')].find(el => el.dataset.tabId === focusRow.dataset.tabId);
     const nextPart = focusPart === 'pin' && row?.classList.contains('pinned') ? 'unpin' : focusPart;
-    (row?.querySelector('[data-tab-part="' + nextPart + '"]') || row?.querySelector('.tab-select')
-      || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });
+    const compact = row?.classList.contains('pinned') && !compactPins.hidden;
+    (compact ? (nextPart === 'unpin' ? compactPinRemove : compactPinToggle)
+      : row?.querySelector('[data-tab-part="' + nextPart + '"]') || row?.querySelector('.tab-select')
+        || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });
   }
   if (geditFor) positionGroupEditor();
 }
@@ -577,6 +584,247 @@ function updateStarredShortcuts(s) {
     }
   }
 }
+
+// Compact pins stay inside the 48px shell rail: a flyout over the page would
+// sit behind its native WebContentsView. Materialize this list only on demand.
+const compactPins = $('#compact-pins'), compactPinToggle = $('#compact-pin-toggle');
+const compactPinRemove = $('#compact-pin-unpin'), compactPinList = $('#compact-pin-items');
+const compactPinLabel = 'Pinned pages and starred bookmarks';
+const pinGlyph = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
+let compactPinEntries = [], compactPinSlot = null, compactUnpinRequest = null;
+let compactPinPointer = null;
+compactPinRemove.innerHTML = ICONS.x;
+
+function compactPinIcon(button, entry) {
+  const icon = document.createElement('span');
+  icon.className = 'compact-pin-icon'; icon.setAttribute('aria-hidden', 'true');
+  if (!entry) icon.innerHTML = pinGlyph;
+  else if (entry.kind === 'all') icon.textContent = '⋯';
+  else if (entry.favicon) {
+    const img = document.createElement('img');
+    img.src = entry.favicon; img.alt = ''; img.draggable = false;
+    icon.append(img);
+  } else {
+    icon.classList.add('compact-pin-monogram');
+    icon.textContent = entry.title.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() || '○';
+  }
+  button.replaceChildren(icon);
+  if (entry?.kind === 'pin' || entry?.kind === 'bookmark') {
+    const mark = document.createElement('span');
+    mark.className = 'compact-pin-mark'; mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = entry.kind === 'pin' ? pinGlyph : ICONS.star;
+    button.append(mark);
+  }
+}
+function cachedCompactIcon(...values) {
+  // Opening the tray is not a reason to fetch even a remote favicon.
+  return values.find(value => typeof value === 'string' && /^data:image\//i.test(value));
+}
+function compactPinEntriesFor(s) {
+  const saved = s.starredShortcuts?.rows || [];
+  const bookmarkIcons = new Map(saved.map(row => [row.url, row.favicon]));
+  const represented = new Set(), entries = [];
+  for (const tab of s.tabs) {
+    if (!tab.pinned) continue;
+    represented.add(tab.url); represented.add(tab.sidebarBookmarkUrl);
+    entries.push({kind:'pin', key:tab.id, id:tab.id, current:tab.id === s.active, asleep:tab.sleeping || tab.lazy,
+      title:tab.title || tab.url || 'New Tab', favicon:cachedCompactIcon(tab.favicon, bookmarkIcons.get(tab.url), bookmarkIcons.get(tab.sidebarBookmarkUrl))});
+  }
+  for (const row of saved) if (!represented.has(row.url)) {
+    entries.push({kind:'bookmark', key:row.url, url:row.url,
+      title:row.title || row.url, favicon:cachedCompactIcon(row.favicon)});
+  }
+  if (s.starredShortcuts?.more) entries.push({kind:'all', key:'all-bookmarks', title:'All bookmarks'});
+  return entries;
+}
+function sameCompactEntry(a, b) {
+  return a?.key === b?.key && a?.kind === b?.kind && a?.title === b?.title && a?.favicon === b?.favicon &&
+    a?.current === b?.current && a?.asleep === b?.asleep;
+}
+function paintCompactPinEntries(s) {
+  const entries = compactPinEntriesFor(s);
+  if (entries.length === compactPinEntries.length && entries.every((entry,i) => sameCompactEntry(entry,compactPinEntries[i]))) return;
+  const focus = compactPinList.contains(document.activeElement) ? document.activeElement : null;
+  const key = focus?.closest('li')?.dataset.key;
+  const scroll = compactPinList.scrollTop;
+  const nodes = entries.map(entry => {
+    const li = document.createElement('li');
+    li.dataset.key = entry.key; li.dataset.kind = entry.kind;
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'compact-pin-button';
+    const title = entry.kind === 'pin' ? (entry.asleep ? 'Wake pinned tab: ' : 'Open pinned tab: ') + entry.title
+      : entry.kind === 'bookmark' ? 'Open starred bookmark: ' + entry.title : entry.title;
+    button.title = title; button.setAttribute('aria-label', title);
+    if (entry.current) button.setAttribute('aria-current','page');
+    compactPinIcon(button, entry);
+    button.onclick = e => selectCompactPin(entry, e);
+    li.append(button);
+    if (entry.kind === 'pin') {
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'compact-pin-remove';
+      remove.title = 'Unpin tab: ' + entry.title; remove.setAttribute('aria-label', remove.title);
+      remove.innerHTML = ICONS.x;
+      remove.onclick = e => unpinCompactTab(entry.id, e);
+      li.append(remove);
+    }
+    return li;
+  });
+  compactPinEntries = entries;
+  compactPinList.replaceChildren(...nodes);
+  compactPinList.scrollTop = scroll;
+  if (focus) {
+    const replacement = nodes.find(li => li.dataset.key === key);
+    (replacement?.querySelector(focus.classList.contains('compact-pin-remove') ? '.compact-pin-remove' : '.compact-pin-button')
+      || compactPinToggle).focus({preventScroll:true});
+  }
+}
+function updateCompactPins(s) {
+  const compact = tabsEl.parentElement.classList.contains('rail-collapsed');
+  const saved = s.starredShortcuts;
+  const hidden = !compact || !(saved?.rows?.length || saved?.more || s.tabs.some(tab => tab.pinned));
+  if (hidden) { compactPins.hidden = true; closeCompactPins(); return; }
+  compactPins.hidden = false;
+  const current = activePinnedTab(s);
+  const favorite = current && saved?.rows?.find(row => row.url === current.url || row.url === current.sidebarBookmarkUrl);
+  const slot = current && {kind:'pin', key:current.id, title:current.title || current.url || 'New Tab',
+    favicon:cachedCompactIcon(current.favicon, favorite?.favicon)};
+  if (!compactPinToggle.firstChild || !sameCompactEntry(compactPinSlot, slot)) {
+    compactPinSlot = slot;
+    compactPinIcon(compactPinToggle, slot);
+    compactPinToggle.title = slot ? slot.title + ' · Pinned tab · Show pinned pages' : compactPinLabel;
+    compactPinToggle.setAttribute('aria-label', slot ? compactPinLabel + ' · Current pinned tab: ' + slot.title : compactPinLabel);
+  }
+  compactPinRemove.hidden = !slot;
+  compactPins.toggleAttribute('data-current-pin', Boolean(slot));
+  if (slot && compactPinList.hidden) compactPinToggle.setAttribute('aria-current','page');
+  else compactPinToggle.removeAttribute('aria-current');
+  if (!compactPinList.hidden) paintCompactPinEntries(s);
+}
+function closeCompactPins(returnFocus = false) {
+  if (compactPinList.hidden) return;
+  if (returnFocus && !compactPins.hidden) compactPinToggle.focus({preventScroll:true});
+  compactPinToggle.setAttribute('aria-expanded','false');
+  compactPinList.hidden = true;
+  compactPinList.replaceChildren(); compactPinEntries = [];
+  if (compactPinSlot) compactPinToggle.setAttribute('aria-current','page');
+  if (returnFocus && !compactPins.hidden) revealKeyboardPin(compactPinToggle);
+  tabRailController?.setCompactPinTray(false);
+}
+function rememberCompactPinPointer(e) {
+  if (e.detail > 0 && e.button === 0) compactPinPointer = {x:e.clientX, y:e.clientY, at:e.timeStamp};
+}
+function preventCompactPinClickThrough(e) {
+  if (!compactPinPointer || e.button !== 0) return;
+  const {x,y,at} = compactPinPointer;
+  // Closing the list moves the ordinary rows below it. Consume only the
+  // continuation of this mouse gesture at the old spot, not the next click.
+  if (e.timeStamp - at > 1300 || Math.abs(e.clientX-x) > 4 || Math.abs(e.clientY-y) > 4 ||
+      (e.type === 'mousedown' && e.detail === 1)) { compactPinPointer = null; return; }
+  if (e.detail < 2) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}
+for (const type of ['mousedown','click','dblclick']) document.addEventListener(type,preventCompactPinClickThrough,true);
+function selectCompactPin(entry, event) {
+  if (compactPinList.hidden) return;
+  rememberCompactPinPointer(event);
+  closeCompactPins(event.detail === 0);
+  if (entry.kind === 'pin') {
+    clearTabSelection(); selectionAnchor = null;
+    activateRailTab(entry.id).catch(() => commandStatus('Could not open this pinned tab.'));
+  } else if (entry.kind === 'bookmark') {
+    window.dexerion.invoke('dex:activate-sidebar-bookmark', entry.url).then(id => {
+      if (!id) commandStatus('Could not open this bookmark.');
+    }).catch(() => commandStatus('Could not open this bookmark.'));
+  } else window.dexerion.invoke('dex:new-tab','dexerion://bookmarks',false).catch(() => {});
+}
+function unpinCompactTab(id, event) {
+  if (!id || compactUnpinRequest) return;
+  rememberCompactPinPointer(event);
+  const focus = compactPins.contains(document.activeElement);
+  closeCompactPins(focus);
+  if (focus) compactPinToggle.focus({preventScroll:true});
+  const request = compactUnpinRequest = {id, focus};
+  const failed = () => {
+    if (compactUnpinRequest === request) compactUnpinRequest = null;
+    commandStatus('Could not unpin this tab.');
+  };
+  window.dexerion.invoke('dex:tab-pin', id, false).then(changed => {
+    if (!changed) failed();
+  }).catch(failed);
+}
+function restoreCompactUnpinFocus(s) {
+  const request = compactUnpinRequest;
+  if (!request) return;
+  const tab = s.tabs.find(tab => tab.id === request.id);
+  if (tab?.pinned) return;
+  compactUnpinRequest = null;
+  if (!request.focus) return;
+  const row = [...tabsEl.children].find(el => el.dataset.tabId === request.id);
+  const target = row?.querySelector('.tab-select');
+  if (target) {
+    // Normal keyboard traversal still expands Auto. This focus transfer merely
+    // identifies the row Unpin moved; don't resize the page to announce it.
+    target.dataset.compactSidebarTool = '';
+    target.addEventListener('blur', () => { delete target.dataset.compactSidebarTool; }, {once:true});
+    target.focus({preventScroll:true});
+    revealKeyboardPin(target);
+  } else if (compactPins.hidden) $('#newtab-btn').focus({preventScroll:true});
+}
+function openCompactPins() {
+  if (!S || compactPins.hidden) return;
+  paintCompactPinEntries(S);
+  compactPinList.hidden = false;
+  compactPinToggle.setAttribute('aria-expanded','true');
+  compactPinToggle.removeAttribute('aria-current');
+  tabRailController?.setCompactPinTray(true);
+}
+compactPinToggle.onclick = () => compactPinList.hidden ? openCompactPins() : closeCompactPins();
+compactPinRemove.onclick = e => unpinCompactTab(compactPinSlot?.key,e);
+compactPins.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !compactPinList.hidden) {
+    e.preventDefault(); e.stopPropagation(); closeCompactPins(true);
+  } else if (['ArrowDown','ArrowUp'].includes(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey &&
+      (e.target === compactPinToggle || compactPinList.contains(e.target))) {
+    e.preventDefault(); e.stopPropagation();
+    if (compactPinList.hidden) openCompactPins();
+    const controls = [...compactPinList.querySelectorAll('.compact-pin-button')];
+    const index = controls.indexOf(e.target.closest('li')?.firstElementChild);
+    const offset = e.key === 'ArrowDown' ? 1 : -1;
+    const next = index < 0 ? (offset > 0 ? 0 : controls.length - 1)
+      : (controls.length + index + offset) % controls.length;
+    controls[next]?.focus();
+  }
+}, true);
+compactPins.addEventListener('pointerleave', e => {
+  // Do not dismiss a keyboard user's list merely because their mouse moved.
+  if (e.pointerType !== 'touch' &&
+      !(compactPins.contains(document.activeElement) && document.activeElement.matches(':focus-visible'))) closeCompactPins();
+});
+function leaveCompactPins() {
+  if (compactUnpinRequest) compactUnpinRequest.focus = false;
+  closeCompactPins();
+}
+document.addEventListener('focusin', e => { if (!compactPins.contains(e.target)) leaveCompactPins(); });
+document.addEventListener('pointerdown', e => { if (!compactPins.contains(e.target)) leaveCompactPins(); }, true);
+window.addEventListener('blur', leaveCompactPins);
+// The webpage is a native sibling, so its clicks can miss shell DOM events.
+window.dexerion.on('dex:omnibox-release', leaveCompactPins);
+$('#tabstrip').addEventListener('dexerion:rail-layout', e => {
+  if (!S) return;
+  const previous = e.detail?.previousFocus;
+  const fromCompact = previous && compactPins.contains(previous);
+  const activeCompact = previous === compactPinRemove;
+  const fromExpanded = previous && railPins.contains(previous);
+  updateCompactPins(S);
+  if (fromExpanded && !compactPins.hidden) {
+    const next = previous.classList.contains('tab-unpin-btn') && !compactPinRemove.hidden ? compactPinRemove : compactPinToggle;
+    next.focus({preventScroll:true});
+  } else if (fromCompact && compactPins.hidden) {
+    const active = railActivePin.querySelector(activeCompact ? '.tab-unpin-btn' : '.tab-select');
+    const next = active || railStars.querySelector('.starred-shortcut') || $('#newtab-btn');
+    next.focus({preventScroll:true});
+  }
+});
 
 function groupChip(g, s) {
   const count = s.tabs.filter(t => t.groupId === g.id).length;

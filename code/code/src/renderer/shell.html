@@ -11,7 +11,15 @@
 </head>
 <body>
 <div id="tabstrip" class="rail-collapsed" aria-label="Tab sidebar">
-  <div id="tabs"><div id="rail-pins" role="region" aria-label="Pinned tabs and starred bookmarks" hidden><div id="rail-active-pin" role="group" aria-label="Active pinned tab" hidden></div><div id="rail-stars"></div></div><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
+  <div id="tabs">
+    <div id="compact-pins" data-compact-sidebar-tool hidden>
+      <div class="compact-pin-slot">
+        <button type="button" id="compact-pin-toggle" class="compact-pin-button" aria-controls="compact-pin-items" aria-expanded="false" aria-label="Pinned pages and starred bookmarks"></button>
+        <button type="button" id="compact-pin-unpin" class="compact-pin-remove" title="Unpin tab" aria-label="Unpin tab" hidden></button>
+      </div>
+      <ul id="compact-pin-items" aria-label="Pinned pages and starred bookmarks" hidden></ul>
+    </div>
+    <div id="rail-pins" role="region" aria-label="Pinned tabs and starred bookmarks" hidden><div id="rail-active-pin" role="group" aria-label="Active pinned tab" hidden></div><div id="rail-stars"></div></div><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
   <div id="sidebar-tool-inline" hidden></div>
   <div id="sidebar-tool-dock" hidden>
     <div id="sidebar-tool-icons" aria-label="Sidebar tools"></div>

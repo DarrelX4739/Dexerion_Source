@@ -4089,6 +4089,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         let canBack = false, canForward = false;
         try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
         return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping),
+          ...(t.pinned && t.lazy ? { lazy:true } : {}),
           ...(t.pinned && t.sidebarBookmarkUrl ? { sidebarBookmarkUrl:t.sidebarBookmarkUrl } : {}) };
       }),
       groups: [...st.groups.values()].filter(group => groupIds.has(group.id)),
@@ -5136,6 +5137,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
     }
     if (!pinnedTabs.setPinned(st, id, pinned)) return false;
+    // Direct pins and stars retain the same saved-page identity after navigation.
+    if (pinned && parity.webUrl(url)) tab.sidebarBookmarkUrl = url;
     if (!pinned) { tab.workspaceId = st.activeWorkspace; delete tab.sidebarBookmarkUrl; }
     sweepGroups(st);
     if (saved) publishBookmarks(st.accountId);

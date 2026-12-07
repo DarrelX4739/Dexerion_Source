@@ -213,7 +213,67 @@ body.vertical #tabstrip.rail-open #rail-pins {
   body.vertical #tabstrip.rail-open #tabs:has(#rail-pins:not([hidden])) { scroll-padding-block-end:0; }
   body.vertical #tabstrip.rail-open #tabs:has(#rail-pins:not([hidden])) > #newtab-btn { position:static; }
 }
-body.vertical #tabstrip.rail-collapsed #rail-pins { display:contents; }
+body.vertical #tabstrip.rail-collapsed #rail-pins { display:none; }
+
+/* The compact disclosure opens vertically in the existing scroll column.
+   All hit areas stay inside the shell, and no native page width changes. */
+#compact-pins { display:none; min-width:0; }
+body.vertical #tabstrip.rail-collapsed #compact-pins:not([hidden]) {
+  display:grid; justify-items:center; align-content:start; gap:4px;
+  width:100%; margin-block:1px 4px;
+}
+#compact-pin-items {
+  list-style:none; margin:0; padding:1px 2px; width:min(46px, 100%);
+  max-height:min(190px, 36vh); overflow:auto; overscroll-behavior:contain;
+  scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--fg2) 60%,transparent) transparent;
+}
+#compact-pin-items:not([hidden]) { display:grid; gap:3px; }
+.compact-pin-slot, #compact-pin-items > li { position:relative; }
+.compact-pin-slot { width:min(40px, 100%); }
+#compact-pin-items > li[data-kind="pin"] + li:not([data-kind="pin"]) { border-top:1px solid var(--hair2); padding-top:4px; }
+.compact-pin-button {
+  display:grid; place-items:center; position:relative; width:100%; min-width:0; height:32px;
+  padding:0; border:1px solid var(--hair); border-radius:var(--r-sm);
+  background:var(--field); color:var(--fg2); cursor:pointer;
+}
+#compact-pin-toggle { height:36px; }
+.compact-pin-button:hover, .compact-pin-button[aria-expanded="true"] { color:var(--fg); background:var(--hover); }
+#compact-pins[data-current-pin] #compact-pin-toggle, .compact-pin-button[aria-current="page"] {
+  color:var(--fg); background:var(--dx-rail-selected,var(--active));
+}
+/* Retain the user's teal/accent hue with a readable edge on the dark tile. */
+:root[data-theme="dark"]:not([data-skin]) #compact-pins {
+  --compact-pin-edge:color-mix(in srgb,var(--accent) 78%,var(--fg));
+}
+#compact-pins[data-current-pin] #compact-pin-toggle::after, #compact-pins .compact-pin-button[aria-current="page"]::after {
+  content:""; position:absolute; inset-block:7px; inset-inline-end:0; width:2px;
+  border-radius:1px; background:var(--compact-pin-edge,var(--accent)); pointer-events:none;
+}
+.compact-pin-icon { width:16px; height:16px; display:grid; place-items:center; }
+.compact-pin-icon img { width:16px; height:16px; border-radius:4px; }
+.compact-pin-monogram { font-size:12px; line-height:1; font-weight:700; color:var(--fg); }
+.compact-pin-mark { position:absolute; inset-block-end:1px; inset-inline-end:2px; display:grid; place-items:center; color:var(--fg2); }
+.compact-pin-mark svg { width:11px; height:11px; }
+#compact-pins[data-current-pin] #compact-pin-toggle .compact-pin-icon,
+#compact-pin-items [data-kind="pin"] .compact-pin-icon { margin-inline-end:6px; }
+#compact-pins[data-current-pin] #compact-pin-toggle .compact-pin-mark { color:var(--fg); }
+.compact-pin-remove {
+  position:absolute; inset-block-start:1px; inset-inline-end:1px; z-index:1;
+  display:grid; place-items:center; width:17px; height:17px; padding:0;
+  border:1px solid transparent; border-radius:var(--r-xs);
+  background:var(--field); color:var(--fg2); cursor:pointer;
+}
+.compact-pin-remove[hidden] { display:none; }
+.compact-pin-remove:hover { background:var(--hover); color:var(--fg); }
+.compact-pin-remove svg { width:11px; height:11px; }
+#compact-pins button:focus-visible { outline:2px solid var(--dx-rail-focus,var(--accent)); outline-offset:-2px; }
+#compact-pins .compact-pin-button:focus-visible { outline-offset:-4px; }
+@media (forced-colors:active) {
+  #compact-pins button:focus-visible { outline-color:Highlight; }
+  #compact-pins[data-current-pin] #compact-pin-toggle::after, #compact-pins .compact-pin-button[aria-current="page"]::after {
+    background:Highlight; forced-color-adjust:none;
+  }
+}
 body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned { width:100%; height:40px; padding:0; }
 .starred-shortcut {
   display:grid; place-items:center; min-width:0; min-height:0; padding:0;

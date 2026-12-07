@@ -49,6 +49,7 @@ async function shell(t, railMode = 'expanded', gate = null) {
     if (key === 'dex:tasks-list') return structuredClone(state.tasks);
     if (key === 'dex:quick-notes' && args[0]==='read') return '';
     if (key === 'dex:ai-status') return {hasKey:false};
+    if (key === 'dex:tab-pin') return true;
     return null;
   }};
   w.localStorage.setItem('dexerion.tabSidebar.v1', JSON.stringify({railMode}));
@@ -278,6 +279,93 @@ test('pinned rows and bookmarks share the rail without duplicate URLs or unsolic
   assert.equal($('#rail-pins').hidden,true,'an unused section has no empty grid');
 
 });
+
+test('compact pins disclose on demand without waking, keep focus and unpin the same dormant tab', async t => {
+  const {w,doc,$,state,calls,emit}=await shell(t,'compact');
+  const root=$('#compact-pins'), toggle=$('#compact-pin-toggle'), tray=$('#compact-pin-items');
+  const send=()=>emit('dex:state',state);
+  const press=(target,key)=>target.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  const list=()=>[...tray.querySelectorAll('.compact-pin-button')].map(button=>button.getAttribute('aria-label'));
+  assert.equal(root.hidden,true);
+  assert.equal(tray.childElementCount,0);
+  state.tabs.unshift({id:'dormant',url:'https://example.test/deep',sidebarBookmarkUrl:'https://example.test/start',
+    title:'Notes',pinned:true,sleeping:true,favicon:'https://example.test/favicon.ico'});
+  send();
+  assert.equal(root.hidden,false);
+  assert.equal(tray.hidden,true);
+  assert.equal(tray.childElementCount,0);
+  toggle.focus(); press(toggle,'ArrowDown');
+  assert.deepEqual(list(),['Wake pinned tab: Notes']);
+  assert.equal(doc.activeElement.getAttribute('aria-label'),'Wake pinned tab: Notes');
+  press(doc.activeElement,'Escape');
+  assert.equal(doc.activeElement,toggle);
+  assert.equal(tray.childElementCount,0);
+
+  state.tabs.unshift({id:'also',url:'https://example.test/deep',title:'Other retained tab',pinned:true},
+    {id:'internal',url:'dexerion://settings',title:'Settings',pinned:true,lazy:true});
+  state.starredShortcuts={rows:[
+    {url:'https://example.test/start',title:'Pin alias'}, {url:'https://example.test/deep',title:'Pin destination'},
+    {url:'https://saved.test/',title:'Only saved',favicon:'https://saved.test/favicon.ico'},
+  ],more:false};
+  send();
+  calls.length=0;
+  toggle.click();
+  const focus=tray.querySelector('[data-key="dormant"] .compact-pin-button');
+  focus.focus();
+  assert.equal(tray.querySelector('img'),null);
+  assert.deepEqual(list(),['Open pinned tab: Other retained tab','Wake pinned tab: Settings','Wake pinned tab: Notes',
+    'Open starred bookmark: Only saved']);
+  assert.equal(calls.some(([topic])=>/^(dex:activate|dex:new-tab|dex:tab-pin)/.test(topic)),false);
+  state.tabs.find(t=>t.id==='dormant').title='New notes';send();
+  assert.equal(doc.activeElement.getAttribute('aria-label'),'Wake pinned tab: New notes');
+  doc.activeElement.click();
+  assert.deepEqual(calls.at(-1),['dex:activate-tab','dormant',null]);
+  assert.equal(tray.hidden,true);
+  assert.equal(doc.activeElement,toggle);
+  state.active='dormant';state.tabs.find(t=>t.id==='dormant').sleeping=false;send();
+  assert.equal(toggle.getAttribute('aria-current'),'page');
+  assert.equal(root.hasAttribute('data-current-pin'),true);
+  assert.equal(doc.activeElement,toggle);
+  toggle.click();
+  $('#newtab-btn').focus();
+  assert.equal(tray.hidden,true);
+  assert.equal(doc.activeElement,$('#newtab-btn'));
+  toggle.focus(); toggle.click();
+  emit('dex:omnibox-release',state.active);
+  assert.equal(tray.hidden,true);
+
+  toggle.focus(); toggle.click();
+  const remove=tray.querySelector('[data-key="internal"] .compact-pin-remove');
+  remove.focus(); remove.click();
+  assert.deepEqual(calls.at(-1),['dex:tab-pin','internal',false]);
+  assert.equal(tray.hidden,true);
+  state.tabs.find(t=>t.id==='internal').pinned=false;send();
+  assert.equal(doc.activeElement,$('#tabs > .tab[data-tab-id="internal"] .tab-select'));
+  assert.equal(state.active,'dormant');
+  assert.deepEqual(calls.filter(([key])=>key==='dex:activate-tab'),[['dex:activate-tab','dormant',null]]);
+  toggle.focus(); toggle.click();
+  const click=(node,type,detail,x=21,y=68)=>node.dispatchEvent(new w.MouseEvent(type,{
+    detail, clientX:x,clientY:y,bubbles:true,cancelable:true,
+  }));
+  const pick=tray.querySelector('[data-key="dormant"] .compact-pin-button');
+  click(pick,'click',1);
+  const newTab=$('#newtab-btn');
+  click(newTab,'mousedown',2);
+  click(newTab,'click',2);
+  click(newTab,'dblclick',2);
+  click(newTab,'mousedown',3);
+  click(newTab,'click',3);
+  assert.equal(calls.filter(([topic])=>topic==='dex:new-tab').length,0);
+  click(newTab,'mousedown',1,21,93);
+  click(newTab,'click',1,21,93);
+  assert.deepEqual(calls.at(-1).slice(0,2),['dex:new-tab','dexerion://newtab']);
+  toggle.focus(); w.DexSidebarRailSettings.apply({railMode:'expanded'});
+  assert.equal(doc.activeElement,$('#rail-active-pin [aria-current="page"]'));
+  assert.equal(root.hidden,true);
+  w.DexSidebarRailSettings.apply({railMode:'compact'});
+  assert.equal(doc.activeElement,toggle);
+});
+
 
 test('window chrome takes a committed theme without waiting for a full tab redraw', async t => {
   const {doc, $, emit} = await shell(t);
