@@ -83,12 +83,16 @@ test('Settings changes the actual rail and address palette and preserves custom 
       ctx.drawImage(bitmap, 3, 3, 1, 1, 0, 0, 1, 1); // inside the banner's empty padding
       bitmap.close();
       const bg = lum();
-      ctx.fillStyle = getComputedStyle(button).color;
-      ctx.fillRect(0,0,1,1);
-      const fg = lum();
-      return (Math.max(bg,fg) + .05) / (Math.min(bg,fg) + .05);
+      const ratioFor = node => {
+        ctx.fillStyle = getComputedStyle(node).color;
+        ctx.fillRect(0,0,1,1);
+        const fg = lum();
+        return (Math.max(bg,fg) + .05) / (Math.min(bg,fg) + .05);
+      };
+      return { connect: ratioFor(button), explanation: ratioFor(document.getElementById('ai-keywarn-text')) };
     }, banner.toString('base64'));
-    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    expect(contrast.connect).toBeGreaterThanOrEqual(4.5);
+    expect(contrast.explanation).toBeGreaterThanOrEqual(4.5);
     await panel.screenshot({ path: testInfo.outputPath('appearance-' + theme + '-dexi.png'),
       animations: 'disabled', caret: 'hide' });
     const assertReadable = (field, placeholder, state) => expect.poll(() =>

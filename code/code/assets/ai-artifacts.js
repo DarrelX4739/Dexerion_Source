@@ -2488,6 +2488,7 @@
       Array.from(pagesRow.children).forEach((b) => {
         const on = b.title === page;
         b.classList.toggle('on', on);
+        if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
     };
@@ -2687,16 +2688,21 @@
     };
     wrap.append(bar, frameBox);
     frameBox.appendChild(frame);
-    // Number keys 1-9 switch preview pages (multi-page sites only).
-    wrap.addEventListener('keydown', (e) => {
-      if (!siteInfo || !arr(siteInfo.pages).length) return;
-      const n = Number(e.key);
-      if (n < 1 || n > 9) return;
-      const pages = arr(siteInfo.pages);
-      if (n > pages.length) return;
+    // Leave normal Tab, editing and browser shortcuts intact. Hosted page
+    // paths are strings; pageInfo is the separate title/path object list.
+    const pageShortcut = (e) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+          !/^[1-9]$/.test(e.key) || e.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      const pages = arr(siteInfo && siteInfo.pages);
+      const path = pages[Number(e.key) - 1];
+      if (pages.length < 2 || typeof path !== 'string' || !path) return;
       e.preventDefault();
-      navigatePage(pages[n - 1].path);
-    }, true);
+      if (path !== currentPage) navigatePage(path);
+    };
+    wrap.addEventListener('keydown', pageShortcut);
+    // On a standalone preview the same group lives in the outer menu. When
+    // still inline, the handled event bubbles to wrap already prevented.
+    pagesRow.addEventListener('keydown', pageShortcut);
     if (siteFiles.length) {
       if (!serveAndLoad(artifact)) frame.srcdoc = safeSiteHtml(artifact.html, { files: siteFiles });
     } else {

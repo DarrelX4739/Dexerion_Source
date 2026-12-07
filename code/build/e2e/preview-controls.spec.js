@@ -24,11 +24,15 @@ const SITE_HTML = [
   '});console.error("polish-preview-probe");</script></body></html>',
 ].join('\n');
 
+const CHAPTERS = ['Wetlands and waterways', 'Community observations', 'Night-time field records', 'Species index', 'Survey credits'];
 const SITE_REPLY = '```dex-artifact\n' + JSON.stringify({
   kind: 'site',
   title: 'Preview Fixture',
   description: 'A fixture for preview chrome.',
-  files: [{ path: 'index.html', content: SITE_HTML }],
+  files: [{ path: 'index.html', content: SITE_HTML }, ...CHAPTERS.map((title, i) => ({
+    path: 'chapter-' + (i + 1) + '.html',
+    content: '<!doctype html><title>' + title + '</title><h1>' + title + '</h1>',
+  }))],
 }) + '\n```';
 
 const REPORT_REPLY = '```dex-artifact\n' + JSON.stringify({
@@ -162,6 +166,20 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       await expect(inner.locator('[data-testid="head"]')).toHaveText('Preview heading', { timeout: 15000 });
     });
 
+    await phase('Use normal keyboard traversal and a numbered page shortcut in the inline website', async () => {
+      const pages = bar.locator('.dxa-page-btn');
+      await expect(pages).toHaveCount(CHAPTERS.length + 1);
+      await pages.first().focus();
+      await win.keyboard.press('Tab');
+      await expect(pages.nth(1)).toBeFocused();
+      await win.keyboard.press('2');
+      await expect(inner.locator('h1')).toHaveText(CHAPTERS[0]);
+      await expect(pages.nth(1)).toHaveAttribute('aria-current', 'page');
+      await expect(pages.first()).not.toHaveAttribute('aria-current', 'page');
+      await pages.first().press('Enter');
+      await expect(inner.locator('[data-testid="head"]')).toHaveText('Preview heading');
+    });
+
     await phase('Apply phone, tablet and desktop presets', async () => {
       // 1. Device presets: three buttons, each updates the frame and ARIA state.
       const widths = bar.locator('.dxa-width-btn');
@@ -277,6 +295,33 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       expect(await standaloneArtifactDom(app, 'getComputedStyle(document.querySelector(".dxa-issues") || document.body).display')).toBe('none');
     });
 
+    await phase('The floating menu keeps all registered pages reachable and preserves the selected document', async () => {
+      await expect.poll(() => standaloneArtifactDom(app,
+        "document.querySelectorAll('#sitePages:not([hidden]) button').length")).toBe(CHAPTERS.length + 1);
+      const change = await standaloneArtifactDom(app, `(() => {
+        const pages=document.getElementById('sitePages'), last=pages.lastElementChild;
+        last.focus();
+        const digit=new KeyboardEvent('keydown',{key:'6',bubbles:true,cancelable:true});
+        last.dispatchEvent(digit);
+        const r=last.getBoundingClientRect(), bounds=pages.getBoundingClientRect();
+        return {consumed:digit.defaultPrevented,current:last.getAttribute('aria-current'),
+          visible:r.left>=bounds.left-1 && r.right<=bounds.right+1,
+          oneSet:document.querySelectorAll('.dxa-page-btn').length===pages.children.length};
+      })()`);
+      expect(change).toEqual({consumed:true,current:'page',visible:true,oneSet:true});
+      await expect.poll(() => viewDom(app,'standalone',"document.querySelector('h1')?.textContent",true)).toBe(CHAPTERS.at(-1));
+      expect(await standaloneArtifactDom(app, `(() => {
+        const frame=document.querySelector('.dxa-frame'), path=document.querySelector('.dxa-site').__dxaPage();
+        document.getElementById('hidePreviewMenu').click();
+        const hidden=!document.getElementById('sitePages').getClientRects().length;
+        document.getElementById('showPreviewMenu').click();
+        return hidden && document.querySelector('.dxa-frame')===frame && document.querySelector('.dxa-site').__dxaPage()===path &&
+          document.activeElement.id==='hidePreviewMenu';
+      })()`)).toBe(true);
+      await standaloneArtifactDom(app, "document.querySelector('#sitePages button').click();true");
+      await expect.poll(() => viewDom(app,'standalone',"document.querySelector('[data-testid=head]')?.textContent",true)).toBe('Preview heading');
+    });
+
     await phase('Measure the real standalone frame and guarded page geometry', async () => {
       // 6c. The preview itself wins over a "tiny box" site. The fixture above
       // centres a 520px card with a 40px body margin; the renderer's injected
@@ -347,6 +392,61 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       await expect.poll(async () => (await overlayUrls(app)).some((u) => /report\?/.test(u)), { timeout: 10000 }).toBe(false);
     });
 
+    await phase('Standalone report keeps Hide menu and a readable download at narrow pane widths', async () => {
+      const requested = await win.evaluate(async () => {
+        for (const item of await window.dexerion.invoke('dex:ai-chats-list')) {
+          const chat = await window.dexerion.invoke('dex:ai-chat-open', item.id);
+          const index = chat.messages?.findIndex(m => m.artifact?.kind==='report');
+          if (!(index >= 0)) continue;
+          const url='dexerion://artifact?chat='+encodeURIComponent(item.id)+'&i='+index;
+          await window.dexerion.invoke('dex:new-tab',url,false);
+          return url;
+        }
+        return null;
+      });
+      expect(requested).toBeTruthy();
+      // Constrain only the exact owned native report view, not the outer
+      // browser window. This exercises its real CSS inside a narrow pane.
+      for (const [width,theme] of [[320,'light'],[360,'dark']]) {
+        await win.evaluate(theme=>window.dexerion.invoke('dex:settings-save',{theme}),theme);
+        await expect.poll(() => inMain(app,'measure narrow report controls',async ({BrowserWindow}, {requested,width,theme}) => {
+          const exact = new URL(requested);
+          const view = BrowserWindow.getAllWindows().flatMap(w=>w.contentView.children).find(v=>{
+            if (!v.getVisible() || !v.webContents || v.webContents.isDestroyed()) return false;
+            const current = v.webContents.getURL();
+            if (!current.startsWith('dexerion://artifact')) return false;
+            const url = new URL(current);
+            return url.hostname===exact.hostname && url.search===exact.search;
+          });
+          if (!view) return null;
+          const wc=view.webContents, old=view.getBounds();
+          if (!await wc.executeJavaScript("Boolean(document.querySelector('.dxa-report')) && document.documentElement.dataset.theme==="+JSON.stringify(theme))) return null;
+          try {
+            view.setBounds({...old,width});
+            return await wc.executeJavaScript(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+              const hide=document.getElementById('hidePreviewMenu'), download=document.getElementById('btnDownload');
+              const r=hide.getBoundingClientRect(), button=download.getBoundingClientRect(), scroll=document.documentElement.scrollWidth, represented=innerWidth;
+              const hit=node=>{const r=node.getBoundingClientRect();return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));};
+              const distinct=hit(hide) && hit(download) && button.width>0 && button.left>=0 && button.right<=represented+1;
+              const ctx=document.createElement('canvas').getContext('2d');
+              const luminance=color=>{
+                ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+                const [r,g,b,a]=ctx.getImageData(0,0,1,1).data;
+                const lin=v=>(v=v/255)<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+                return a===255 ? .2126*lin(r)+.7152*lin(g)+.0722*lin(b) : NaN;
+              };
+              const style=getComputedStyle(download), fg=luminance(style.color), bg=luminance(style.backgroundColor);
+              const content=document.querySelector('.dxa-report'); hide.click();
+              const show=document.getElementById('showPreviewMenu'), collapsed=show===document.activeElement && show.getClientRects().length>0;
+              show.click();
+              resolve({width:represented, fits:distinct && scroll<=represented+1 && r.left>=0 && r.right<=represented+1,
+                restored:collapsed && hide===document.activeElement && content===document.querySelector('.dxa-report'),
+                readable:(Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)>=4.5});
+            })))`);
+          } finally { if(!wc.isDestroyed()) view.setBounds(old); }
+        },{requested,width,theme}),{timeout:12000}).toEqual({width,fits:true,restored:true,readable:true});
+      }
+    });
     expect(pageErrors).toEqual([]);
   } catch (error) {
     failed = error;
