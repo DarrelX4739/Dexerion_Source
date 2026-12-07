@@ -89,6 +89,87 @@ test('Now Playing observes only open tools, only their own awake tabs, and safel
   assert.equal(foreign.listenerCount('audio-state-changed'), 0);
 });
 
+function controlledMediaFocus(t) {
+  const fs=require('node:fs');
+  const { JSDOM }=require('jsdom');
+  const { mount }=require('../../code/src/renderer/sidebar-tools');
+  const shell=fs.readFileSync(require.resolve('../../code/src/renderer/shell.html'),'utf8');
+  const dom=new JSDOM(shell,{url:'https://fixture.test/',pretendToBeVisual:true});
+  t.after(()=>dom.window.close());
+  const {window:win}=dom, {document:doc}=win;
+  const subscribers=new Map(), calls=[];
+  win.localStorage.setItem('dexerion.sidebarTools.v1','{"nowPlaying":"popup"}');
+  win.dexerion={
+    on:(name,callback)=>subscribers.set(name,callback),
+    invoke:async(...args)=>{calls.push(args);return true;},
+  };
+  mount(doc,win,{isExpanded:()=>false,setToolPopup(){}});
+  const launcher=doc.querySelector('[data-tool-id="nowPlaying"]');
+  launcher.click();
+  const control=label=>doc.querySelector('[data-sidebar-tool="nowPlaying"] button[aria-label="'+label+'"]');
+  return {
+    win,doc,calls,control,launcher,
+    panel:doc.querySelector('[data-sidebar-tool="nowPlaying"]'),
+    close:doc.getElementById('sidebar-tool-close'),
+    snapshot:items=>subscribers.get('dex:now-playing-state')(items),
+  };
+}
+const audioRow=(id,active=false,muted=false)=>({id,title:id,active,muted});
+
+test('Now Playing replaces only a removed focus owner with the closest enabled equivalent',async t=>{
+  const {win,doc,calls,control,close,snapshot}=controlledMediaFocus(t);
+  snapshot([audioRow('North'),audioRow('Centre'),audioRow('Live',true),audioRow('South')]);
+  const old=control('Switch to Centre');
+  old.focus();
+  snapshot([audioRow('North'),audioRow('Live',true),audioRow('South')]);
+  assert.equal(old.isConnected,false);
+  assert.equal(control('Switch to Live').disabled,true);
+  const next=control('Switch to South');
+  assert.equal(doc.activeElement,next);
+  for(const key of ['Enter',' ']){
+    const repeated=new win.KeyboardEvent('keydown',{key,repeat:true,bubbles:true,cancelable:true});
+    assert.equal(next.dispatchEvent(repeated),false);
+  }
+  assert.deepEqual(calls,[['dex:now-playing-watch',true]]);
+  snapshot([audioRow('North'),audioRow('Live',true)]);
+  const previous=control('Switch to North');
+  assert.equal(doc.activeElement,previous);
+  snapshot([audioRow('North',false,true),audioRow('Live',true),audioRow('Peer')]);
+  assert.equal(doc.activeElement,previous,'unrelated metadata changes keep the same control');
+  close.focus();
+  snapshot([audioRow('Live',true),audioRow('Peer')]);
+  assert.equal(doc.activeElement,close,'a newer control belongs to the user');
+  assert.deepEqual(calls,[['dex:now-playing-watch',true]]);
+});
+
+test('Now Playing has a non-activating fallback and does not wake or operate another row',async t=>{
+  const {win,doc,calls,control,panel,launcher,snapshot}=controlledMediaFocus(t);
+  snapshot([audioRow('Old'),audioRow('Current',true)]);
+  control('Switch to Old').focus();
+  snapshot([audioRow('Current',true)]);
+  assert.equal(doc.activeElement,panel);
+  assert.equal(panel.getAttribute('aria-label'),'Now Playing');
+  assert.equal(panel.tabIndex,-1);
+  assert.equal(panel.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})),true);
+  snapshot([]);
+  assert.equal(doc.activeElement,panel);
+  assert.match(panel.querySelector('[role="status"]').textContent,/No tabs are playing audio/);
+  snapshot([audioRow('Fresh')]);
+  assert.equal(doc.activeElement,panel,'the fallback survives a later non-empty snapshot');
+  control('Mute Fresh').focus();
+  snapshot([audioRow('Added',false,true)]);
+  assert.equal(doc.activeElement,control('Unmute Added'));
+  assert.deepEqual(calls,[['dex:now-playing-watch',true]]);
+  control('Unmute Added').click();
+  await Promise.resolve();
+  assert.deepEqual(calls.at(-1),['dex:now-playing-action','Added','unmute']);
+  doc.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert.equal(doc.activeElement,launcher);
+  assert.deepEqual(calls.at(-1),['dex:now-playing-watch',false]);
+  snapshot([audioRow('Late')]);
+  assert.equal(control('Mute Late'),null);
+});
+
 test('an approved Dexi Quick notes append cannot overwrite a dirty editor or be erased by its stale Save', async t => {
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
   const { JSDOM }=require('jsdom');

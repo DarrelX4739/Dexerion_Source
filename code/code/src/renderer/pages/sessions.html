@@ -190,6 +190,17 @@ function dateElement(timestamp) {
   return el;
 }
 const composing = event => event.isComposing || event.keyCode === 229;
+// Disabling a submitted control drops its focus. A newer focus target or an
+// exit from this page takes precedence over that form's eventual fallback.
+let focusVersion = 0;
+document.addEventListener('focusin', event => {
+  if (event.target !== document.body) focusVersion++;
+});
+window.addEventListener('blur', () => { focusVersion++; });
+function restoreFormFocus(target, version) {
+  if (version === focusVersion && target?.isConnected && !target.closest('[hidden]')) target.focus();
+}
+
 function saveMode(value, returnFocus = false) {
   openSave.setAttribute('aria-expanded', String(value));
   saveForm.hidden = !value;
@@ -230,17 +241,19 @@ async function runMutation(fn, fallback, controls) {
 }
 saveForm.addEventListener('submit', async event => {
   event.preventDefault();
+  if (state.busy) return;
   const name = saveName.value.trim();
   if (!name) { errorMessage({code:'invalid-name'}); saveName.focus(); return; }
+  const focus = focusVersion;
   const controls = Array.from(saveForm.querySelectorAll('button,input'));
   const result = await runMutation(() => bridge.invoke('dex:sessions-save', name), 'Could not save this workspace.', controls);
-  if (!result) { if (!state.busy) saveName.focus(); return; }
+  if (!result) { restoreFormFocus(saveName, focus); return; }
   saveName.value = '';
   saveMode(false);
-  const refreshed = await refresh();
+  const refreshed = await refresh({preserveRowFocus:true});
   const row = state.rows.get(result.id || result.session?.id);
   const hiddenBySearch = row?.row.hidden;
-  (hiddenBySearch ? shelfQuery : row?.toggle || (refreshed ? openSave : retryButton)).focus();
+  restoreFormFocus(hiddenBySearch ? shelfQuery : row?.toggle || (refreshed ? openSave : retryButton), focus);
   feedback.textContent = !refreshed ? 'Session saved. Retry to refresh the list.'
     : hiddenBySearch ? 'Session saved. Clear the search to see it.' : 'Session saved.';
 });
@@ -337,7 +350,7 @@ shelfQuery.addEventListener('keydown',event=>{
     clearShelf();
   }
 });
-async function refresh() {
+async function refresh({preserveRowFocus = false} = {}) {
   const request = ++state.listRequest;
   list.setAttribute('aria-busy','true');
   clearError();
@@ -348,10 +361,17 @@ async function refresh() {
       errorMessage(response,'Saved sessions could not be loaded.',true);
       return false;
     }
+    const focusedId = preserveRowFocus && document.hasFocus()
+      ? document.activeElement?.closest('#session-list .session-row')?.dataset.sessionId : null;
     closeDetail();
     state.rows.clear();
     list.replaceChildren(...response.sessions.map(listEntry));
     syncListSummary();
+    if (focusedId) {
+      const current = state.rows.get(focusedId);
+      const fallback = byId('session-tools').hidden ? openSave : shelfQuery;
+      (current && !current.row.hidden ? current.toggle : fallback).focus({preventScroll:true});
+    }
     return true;
   } catch {
     if (request === state.listRequest) errorMessage(null,'Saved sessions could not be loaded.',true);
@@ -432,14 +452,14 @@ function renderDetail(item, snapshot) {
   restore.setAttribute('aria-describedby',restoreHint.id);
   item.detail.replaceChildren(tabs,restoreHint,actions,renameForm);
 
-  function editName(show) {
+  function editName(show, returnFocus = true) {
     rename.setAttribute('aria-expanded',String(show));
     renameForm.hidden = !show;
     if (show) {
       input.value = item.model.name;
       input.focus();
       input.select();
-    } else rename.focus();
+    } else if (returnFocus) rename.focus();
   }
   rename.addEventListener('click', () => { if (!state.busy) editName(renameForm.hidden); });
   cancel.addEventListener('click', () => { if (!state.busy) editName(false); });
@@ -448,17 +468,23 @@ function renderDetail(item, snapshot) {
   });
   renameForm.addEventListener('submit', async event => {
     event.preventDefault();
+    if (state.busy) return;
     const value = input.value.trim();
     if (!value) { errorMessage({code:'invalid-name'}); input.focus(); return; }
+    const focus = focusVersion;
     const result = await runMutation(() => bridge.invoke('dex:sessions-rename', item.model.id, value),
       'Could not rename this session.', [input,commit,cancel,restore,rename,remove]);
-    if (!result) { if (!state.busy) input.focus(); return; }
+    if (!result) { restoreFormFocus(input, focus); return; }
     const newName = result.session?.name || value;
+    const rowHadFocus = document.hasFocus() && item.row.contains(document.activeElement);
     item.model.name = newName;
     item.toggle.querySelector('.session-name').textContent = newName;
-    editName(false);
+    editName(false, false);
     syncListSummary();
-    if(item.row.hidden)shelfQuery.focus();
+    // If the new name removes the user's chosen row from the current filter,
+    // the filter itself is the nearest surviving control.
+    if (item.row.hidden && rowHadFocus) shelfQuery.focus({preventScroll:true});
+    else restoreFormFocus(item.row.hidden ? shelfQuery : rename, focus);
     feedback.textContent = 'Session renamed.';
   });
 

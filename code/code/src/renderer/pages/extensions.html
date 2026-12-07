@@ -104,19 +104,21 @@
 <script>
 const list=document.getElementById('list');
 const pendingChanges=new Set();
+const pendingRemovals=new Set();
 const rowFor=key=>[...list.children].find(row=>row.dataset.extensionKey===key);
 function showPending(row,key){
   for(const button of row?.querySelectorAll('[data-extension-operation]')||[]){
-    if(pendingChanges.has(key))button.setAttribute('aria-disabled','true');
+    const pending=button.dataset.extensionOperation==='remove'?pendingRemovals:pendingChanges;
+    if(pending.has(key))button.setAttribute('aria-disabled','true');
     else button.removeAttribute('aria-disabled');
   }
 }
 function mkBtn(label,cls,fn){
   const b=document.createElement('button');b.className='btn '+(cls||'ghost');b.textContent=label;b.onclick=fn;return b;
 }
-function operationButton(label,cls,fn){
+function operationButton(label,cls,fn,operation=''){
   const button=mkBtn(label,cls,fn);
-  button.dataset.extensionOperation='';
+  button.dataset.extensionOperation=operation;
   button.addEventListener('keydown',event=>{
     if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault();
   });
@@ -134,6 +136,27 @@ async function changeExtension(key,channel,...args){
     await load(true);
   } finally {
     pendingChanges.delete(key);
+    showPending(rowFor(key),key);
+  }
+}
+async function removeExtension(key,id,name){
+  if(pendingRemovals.has(key))return;
+  pendingRemovals.add(key);
+  showPending(rowFor(key),key);
+  let confirmed=false;
+  try {
+    try {
+      confirmed=await window.dexerion.invoke('dex:confirm',{message:'Remove '+name+'?',action:'Remove'})===true;
+      if(!confirmed)return;
+      await window.dexerion.invoke('dex:ext-remove',id);
+    } catch(err){
+      await window.dexerion.invoke('dex:notice','Remove failed: '+err.message).catch(()=>{});
+    }
+    // Only an accepted removal may have changed this list. On Cancel, leave
+    // the exact row and its keyboard anchor mounted for a deliberate retry.
+    if(confirmed)await load();
+  } finally {
+    pendingRemovals.delete(key);
     showPending(rowFor(key),key);
   }
 }
@@ -198,7 +221,7 @@ async function load(keepActionFocus=false){
       operationButton(x.enabled?'Disable':'Enable',x.enabled?'':'primary',()=>changeExtension(key,'dex:ext-toggle',x.id,!x.enabled)),
       operationButton('Reload','',()=>changeExtension(key,'dex:ext-reload',x.id)),
       mkBtn('Popup','',()=>window.dexerion.invoke('dex:ext-popup',x.id)),
-      mkBtn('Remove','danger',async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Remove '+x.name+'?',action:'Remove'})){await window.dexerion.invoke('dex:ext-remove',x.id);}}catch(err){await window.dexerion.invoke('dex:notice', 'Remove failed: '+err.message).catch(()=>{});}load();}),
+      operationButton('Remove','danger',()=>removeExtension(key,x.id,x.name),'remove'),
     );
     body.appendChild(acts);
 

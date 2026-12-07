@@ -79,6 +79,77 @@ test('extension management buttons keep disabled extensions stopped and recover 
   assert.ok(fs.existsSync(manifestPath), 'remove only the browser copy');
 });
 
+test('extension Remove keeps a cancelled row and asks only once while confirmation is pending', async (t) => {
+  const html = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/extensions.html'), 'utf8');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
+  t.after(() => dom.window.close());
+  const { window } = dom, doc = window.document;
+  let records = [
+    { id:'owned', managementId:'owned-record', name:'Owned extension', enabled:true },
+    { id:'peer', managementId:'peer-record', name:'Separate extension', enabled:true },
+  ];
+  const calls = [], dialogs = [];
+  window.DexPage = { guard: read => read() };
+  window.dexerion = { async invoke(channel,...args) {
+    calls.push([channel,structuredClone(args)]);
+    if (channel === 'dex:ext-list') return records;
+    if (channel === 'dex:ext-icon' || channel === 'dex:notice') return null;
+    if (channel === 'dex:confirm') {
+      const dialog = Promise.withResolvers();
+      dialogs.push(dialog);
+      return dialog.promise;
+    }
+    if (channel === 'dex:ext-remove') {
+      records = records.filter(record => record.id !== args[0]);
+      return true;
+    }
+    throw new Error('Unexpected extension fixture call: '+channel);
+  } };
+  const called = channel => calls.filter(call => call[0] === channel).map(call => call[1]);
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  window.eval(Array.from(doc.scripts).find(script => !script.src).textContent);
+  await settled();
+  const row = doc.querySelector('[data-extension-key="owned-record"]');
+  const remove = row.querySelector('[data-extension-operation="remove"]');
+  remove.focus();
+  remove.click();
+  for (const key of ['Enter',' ']) {
+    const repeated = new window.KeyboardEvent('keydown',{key,repeat:true,bubbles:true,cancelable:true});
+    remove.dispatchEvent(repeated);
+    assert.equal(repeated.defaultPrevented,true);
+  }
+  remove.click(); // A second pointer activation while the first still owns the target.
+  assert.equal(dialogs.length,1);
+  assert.deepEqual(called('dex:confirm'),[[{message:'Remove Owned extension?',action:'Remove'}]]);
+  assert.equal(remove.getAttribute('aria-disabled'),'true');
+  assert.equal(row.querySelector('.acts button').hasAttribute('aria-disabled'),false);
+  assert.equal(called('dex:ext-remove').length,0);
+  dialogs[0].resolve(false);
+  await settled();
+  assert.equal(doc.querySelector('[data-extension-key="owned-record"]'),row);
+  assert.equal(doc.activeElement,remove);
+  assert.equal(remove.hasAttribute('aria-disabled'),false);
+  assert.equal(called('dex:ext-list').length,1);
+  assert.equal(called('dex:ext-remove').length,0);
+
+  remove.click();
+  dialogs[1].reject(new Error('Owned dialog unavailable'));
+  await settled();
+  assert.deepEqual(called('dex:notice'),[['Remove failed: Owned dialog unavailable']]);
+  assert.equal(doc.activeElement,remove);
+  assert.equal(called('dex:ext-list').length,1);
+
+  remove.click();
+  assert.equal(dialogs.length,3);
+  assert.equal(called('dex:ext-remove').length,0);
+  dialogs[2].resolve(true);
+  await settled();
+  assert.deepEqual(called('dex:ext-remove'),[['owned']]);
+  assert.equal(called('dex:ext-list').length,2);
+  assert.equal(doc.querySelector('[data-extension-key="owned-record"]'),null);
+  assert.ok(doc.querySelector('[data-extension-key="peer-record"]'));
+});
+
 test('legacy record with no remaining Chromium IDs keeps a management handle across restarts', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-extension-legacy-'));
   try {

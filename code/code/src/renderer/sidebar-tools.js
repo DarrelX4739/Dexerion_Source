@@ -334,6 +334,11 @@
       status.setAttribute('role', 'status');
       const list = make('ul');
       list.className = 'sidebar-media-list';
+      list.addEventListener('keydown', event => {
+        // A held key must not activate a different track if its first
+        // focused row is replaced by a later audio snapshot.
+        if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+      });
       body.append(status, list);
       const rows = new Map();
       let watching = false;
@@ -343,6 +348,9 @@
         .catch(() => {});
       bridge.on('dex:now-playing-state', items => {
         if (!watching) return;
+        const focused = doc.activeElement;
+        const order = list.contains(focused) && doc.hasFocus() ? [...rows.values()] : [];
+        const index = order.findIndex(row => row.go === focused || row.mute === focused);
         const keep = new Set(items.map(item => item.id));
         for (const [id, row] of rows) {
           if (!keep.has(id)) { row.root.remove(); rows.delete(id); }
@@ -371,6 +379,14 @@
         }
         status.textContent = items.length ? '' : 'No tabs are playing audio in this window.';
         status.hidden = items.length > 0;
+        if (index >= 0 && !focused.isConnected && doc.activeElement === doc.body && doc.hasFocus()) {
+          const action = order[index].go === focused ? 'go' : 'mute';
+          const nearby = [...order.slice(index + 1), ...order.slice(0, index).reverse(), ...rows.values()];
+          const replacement = nearby.find(row => row[action].isConnected && !row[action].disabled);
+          // The existing named panel is a stable, non-activating anchor if
+          // there is no matching action or another snapshot changes status.
+          (replacement?.[action] || body.parentElement)?.focus();
+        }
       });
       return show => {
         const next = show && !doc.hidden;

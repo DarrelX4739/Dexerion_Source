@@ -129,6 +129,222 @@ async function checkMenuRoundTrip(app, product) {
     expect(await viewDom(app, 'site', 'document.documentElement.dataset.menuTest', true)).toBe('unchanged');
 }
 
+// Predict a useful BrowserWindow size from the existing side-by-side dock
+// breakpoint. The test still requires the actual native and DOM measurements.
+function compactReportWindowWidth(rail, savedChatWidth) {
+  const pane = 314;
+  const uncapped = pane + rail + savedChatWidth;
+  return Math.round(savedChatWidth <= Math.round(uncapped * 0.52) ? uncapped : (pane + rail) / 0.48);
+}
+
+// Serialized into Electron's main process. This is the dedicated reader, not
+// the standalone artifact route or an iframe selected only by its scheme.
+async function armCompactReport({ BrowserWindow }, { ownerId, chatId, index }) {
+  const owner = BrowserWindow.fromId(ownerId);
+  const matching = (owner?.contentView.children || []).filter(view => {
+    const wc = view.webContents;
+    if (!view.getVisible() || !wc || wc.isDestroyed() || !wc.getURL().startsWith('dexerion://report')) return false;
+    const url = new URL(wc.getURL());
+    return url.protocol === 'dexerion:' && url.hostname === 'report' &&
+      url.searchParams.get('overlay') === '1' && url.searchParams.get('chat') === chatId &&
+      url.searchParams.get('i') === String(index);
+  });
+  if (!owner || matching.length !== 1) throw new Error('Expected one exact visible native Report reader');
+  const view = matching[0], wc = view.webContents;
+  const url = wc.getURL(), token = wc.mainFrame.frameToken;
+  const live = () => !owner.isDestroyed() && !wc.isDestroyed() && owner.isVisible() &&
+    owner.contentView.children.includes(view) && view.getVisible() && wc.getURL() === url &&
+    wc.mainFrame.frameToken === token;
+  const name = '__dexCompactReportFixture';
+  await wc.executeJavaScript(`(() => {
+    const wrap = document.getElementById('wrap');
+    const body = wrap.querySelector('.dxa-report');
+    const title = wrap.querySelector('h1.dxa-report-title');
+    if (!body || !title) throw new Error('Expected the mounted native Report');
+    const inputs = [], controller = new AbortController();
+    window.${name} = { wrap, body, title, text: body.textContent, origin:performance.timeOrigin, inputs, controller };
+    for (const type of ['click','keydown']) document.addEventListener(type, event => {
+      if (inputs.length < 12 && (type === 'click' || event.key === 'Escape'))
+        inputs.push([type, event.target?.id || '', event.isTrusted]);
+    }, {capture:true,signal:controller.signal});
+  })()`);
+  const page = (action = null) => wc.executeJavaScript(`(() => {
+    const probe = window.${name};
+    const rect = r => r ? {left:r.left,top:r.top,right:r.right,bottom:r.bottom} : null;
+    const target = id => {
+      const el = document.getElementById(id), r = el.getBoundingClientRect();
+      const x = Math.floor((r.left+r.right)/2), y = Math.floor((r.top+r.bottom)/2);
+      const inside = r.width>0 && r.height>0 && r.left>=0 && r.top>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1;
+      return {box:rect(r), point:{x,y}, hit:inside && el.contains(document.elementFromPoint(x,y))};
+    };
+    if (${JSON.stringify(action)}) return target(${JSON.stringify(action)});
+    const range=document.createRange();
+    range.selectNodeContents(probe.title);
+    const first = Array.from(range.getClientRects()).find(r=>r.width>0 && r.height>0);
+    const bar=document.getElementById('bar'), show=document.getElementById('showPreviewMenu');
+    const hide=document.getElementById('hidePreviewMenu'), drawer=document.getElementById('panelSearch');
+    return {
+      width:innerWidth, height:innerHeight, focused:document.hasFocus(), visible:document.visibilityState==='visible',
+      focus:document.activeElement?.id, bar:!!bar.getClientRects().length, show:!show.hidden,
+      expanded:hide.getAttribute('aria-expanded'), shownExpanded:show.getAttribute('aria-expanded'),
+      drawer:{inert:drawer.inert,hidden:drawer.getAttribute('aria-hidden'),left:drawer.getBoundingClientRect().left},
+      firstText:rect(first), showButton:target('showPreviewMenu'), drawerClose:target('closeSearch'),
+      sameContent:probe.wrap===document.getElementById('wrap') && probe.body===probe.wrap.querySelector('.dxa-report') &&
+        probe.title===probe.wrap.querySelector('h1.dxa-report-title') && probe.body.textContent===probe.text &&
+        performance.timeOrigin===probe.origin,
+      events:probe.inputs,
+    };
+  })()`);
+  return {
+    observe: async () => live() ? {bounds:view.getBounds(), ...await page()} : null,
+    activate: () => { // One initial activation of the owned window; never refocus after input.
+      if (!live()) throw new Error('The fixture reader changed before activation');
+      owner.focus();
+      wc.focus();
+    },
+    input: async name => {
+      if (!live() || !owner.isFocused()) throw new Error('The fixture reader lost native ownership');
+      const state = await page();
+      if (!state.visible || !state.focused || state.width < 300 || state.width > 320)
+        throw new Error('The exact compact report is not a focused visible input target');
+      if (!['hidePreviewMenu','showPreviewMenu','btnSearch','closeSearch','Escape'].includes(name))
+        throw new Error('Unexpected Report fixture input');
+      let point;
+      if (name === 'Escape') {
+        if (state.focus !== 'searchInput' || state.drawer.inert || state.drawer.hidden !== 'false')
+          throw new Error('Search input did not own Escape');
+      } else {
+        const target = await page(name);
+        if (!target.hit) throw new Error('Compact Report control did not hit-test: ' + name);
+        point = target.point;
+        const {x,y,width,height} = view.getBounds();
+        if (Math.abs(width-state.width)>1 || point.x>=width || point.y>=height)
+          throw new Error('Report viewport and native hit rectangle disagree');
+        const z = owner.contentView.children;
+        if (z.slice(z.indexOf(view)+1).some(other => {
+          if (!other.getVisible()) return false;
+          const b = other.getBounds();
+          return x+point.x>=b.x && x+point.x<b.x+b.width && y+point.y>=b.y && y+point.y<b.y+b.height;
+        })) throw new Error('Another native view covers the report control');
+      }
+      const attachedHere = !wc.debugger.isAttached();
+      if (attachedHere) wc.debugger.attach('1.3');
+      const dispatch = (method,data) => {
+        if (!live() || !owner.isFocused()) throw new Error('Report ownership changed during input');
+        return wc.debugger.sendCommand(method,data);
+      };
+      try {
+        if (name === 'Escape') {
+          const key = {key:'Escape',code:'Escape',windowsVirtualKeyCode:27,nativeVirtualKeyCode:27};
+          await dispatch('Input.dispatchKeyEvent',{...key,type:'rawKeyDown'});
+          await dispatch('Input.dispatchKeyEvent',{...key,type:'keyUp'});
+        } else {
+          await dispatch('Input.dispatchMouseEvent',{...point,type:'mouseMoved'});
+          await dispatch('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',buttons:1,clickCount:1});
+          await dispatch('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',buttons:0,clickCount:1});
+        }
+      } finally {
+        if (attachedHere && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+      }
+    },
+    dispose: async () => {
+      if (live()) await wc.executeJavaScript(`window.${name}.controller.abort(); delete window.${name}`);
+    },
+  };
+}
+
+async function checkCompactReport(app, win, {chatId,index}, info) {
+  const owner = await app.browserWindow(win);
+  const {ownerId, size} = await owner.evaluate(w => ({ownerId:w.id,size:w.getContentSize()}));
+  const shellDock = () => win.evaluate(() => ({
+    rail:document.getElementById('tabstrip').getBoundingClientRect().right,
+    sidebar:document.getElementById('ai-sidebar').getBoundingClientRect().left,
+    sidebarOpen:!document.getElementById('ai-sidebar').hidden,
+  }));
+  const dock = await shellDock();
+  expect(dock.sidebarOpen).toBe(true);
+  const prefs = await win.evaluate(() => window.dexerion.invoke('dex:ai-ui-get'));
+  const width = compactReportWindowWidth(dock.rail, prefs.width);
+  expect(width).toBeGreaterThan(650);
+  expect(width).toBeLessThanOrEqual(1100);
+  let probe, prior, failed;
+  const measure = () => bounded('read the owned compact Report', () => probe.evaluate(p=>p.observe()), 7000);
+  const input = name => bounded('trusted Report input: '+name, () => probe.evaluate((p,n)=>p.input(n),name),7000);
+  const receipt = {};
+  try {
+    probe = await bounded('arm exact Report viewer', () => app.evaluateHandle(armCompactReport,{ownerId,chatId,index}),7000);
+    prior = await measure();
+    expect(prior?.sameContent).toBe(true);
+
+    // Resize only the owned BrowserWindow; no view overrides or persistent
+    // settings changes. Its existing visible rail and Dexi bound the reader.
+    await owner.evaluate((w,s)=>w.setContentSize(...s),[width,size[1]]);
+    await expect.poll(async () => {
+      const [native, shell] = await Promise.all([measure(),shellDock()]);
+      receipt.narrow = native && {bounds:native.bounds,width:native.width,rail:shell.rail,sidebar:shell.sidebar};
+      return !!native && native.width>=300 && native.width<=320 && shell.sidebarOpen &&
+        Math.abs(native.bounds.width-native.width)<=1 && Math.abs(native.bounds.x-shell.rail)<=2 &&
+        Math.abs(native.bounds.x+native.bounds.width-shell.sidebar)<=2;
+    }).toBe(true);
+    await probe.evaluate(p=>p.activate());
+    await expect.poll(async()=>{const state=await measure();return !!state?.focused && state.visible;}).toBe(true);
+    await input('hidePreviewMenu');
+    let hidden;
+    await expect.poll(async()=>{hidden=await measure();return hidden;}).toMatchObject({bar:false,show:true,expanded:'false',shownExpanded:'false',
+      focus:'showPreviewMenu',sameContent:true,showButton:{hit:true},
+      events:[['click','hidePreviewMenu',true]]});
+    expect(hidden.firstText).not.toBeNull();
+    expect(hidden.showButton.box.bottom).toBeLessThanOrEqual(hidden.firstText.top+1);
+    expect(hidden.firstText.bottom).toBeLessThanOrEqual(hidden.height+1);
+    receipt.disclosure={show:hidden.showButton.box,firstText:hidden.firstText};
+
+    await input('showPreviewMenu');
+    await expect.poll(measure).toMatchObject({bar:true,show:false,expanded:'true',shownExpanded:'true',focus:'hidePreviewMenu',sameContent:true});
+    const drawerOpen = async () => {
+      await input('btnSearch');
+      await expect.poll(async()=>{
+        const s=await measure();
+        return s?{inert:s.drawer.inert,hidden:s.drawer.hidden,focus:s.focus,hit:s.drawerClose.hit,
+          settled:Math.abs(s.drawer.left)<=1}:null;
+      }).toEqual({inert:false,hidden:'false',focus:'searchInput',hit:true,settled:true});
+    };
+    const drawerClosed = async () => {
+      await expect.poll(measure).toMatchObject({drawer:{inert:true,hidden:'true'},focus:'btnSearch',sameContent:true});
+    };
+    await drawerOpen();
+    await input('Escape');
+    await drawerClosed();
+    await drawerOpen();
+    receipt.close=(await measure()).drawerClose.box;
+    await input('closeSearch');
+    await drawerClosed();
+    const trustedEvents = [
+      ['click','hidePreviewMenu',true],['click','showPreviewMenu',true],['click','btnSearch',true],
+      ['keydown','searchInput',true],['click','btnSearch',true],['click','closeSearch',true],
+    ];
+    await expect.poll(async()=>(await measure())?.events).toEqual(trustedEvents);
+    receipt.events=trustedEvents;
+  } catch(error) {
+    failed=error;
+    throw error;
+  } finally {
+    try {
+      await owner.evaluate((w,s)=>{ if (!w.isDestroyed()) w.setContentSize(...s); },size);
+      if (probe && !failed) await expect.poll(measure).toMatchObject({bounds:prior.bounds,sameContent:true});
+    } catch(error) {
+      if (!failed) throw error;
+      console.warn('Compact Report fixture restore also failed: '+error.message);
+    } finally {
+      if (probe) {
+        await bounded('clean Report fixture listeners', () => probe.evaluate(p=>p.dispose()), 2000).catch(()=>{});
+        await probe.dispose();
+      }
+      await owner.dispose();
+      await info.attach('dedicated-compact-report', {body:JSON.stringify(receipt),contentType:'application/json'});
+    }
+  }
+}
+
 test('site and report preview chrome: widths, expand, reload, console, edit, fullscreen', async () => {
   const mock = await startAiMock();
   mock.replyFor = (body) => {
@@ -378,18 +594,22 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       await expect(reportCard).toBeVisible({ timeout: 30000 });
     });
     await phase('Open the report reader and verify fullscreen, exit and tab controls', async () => {
-      const opened = await win.evaluate(async () => {
+      const report = await win.evaluate(async () => {
         const list = await window.dexerion.invoke('dex:ai-chats-list');
         for (const item of list) {
           const chat = await window.dexerion.invoke('dex:ai-chat-open', item.id);
           const index = (chat.messages || []).findIndex((m) => m && m.artifact && m.artifact.kind === 'report');
-          if (index >= 0) return window.dexerion.invoke('dex:report-overlay-open', { chatId: item.id, index });
+          if (index >= 0) {
+            const chatId=item.id;
+            const opened=await window.dexerion.invoke('dex:report-overlay-open', {chatId,index});
+            return {opened,chatId,index};
+          }
         }
-        return { ok: false };
+        return {opened:false};
       });
       // dex:report-overlay-open resolves to a boolean (true once the preview
       // view exists), not an { ok } envelope like the overlay fullscreen IPC.
-      expect(opened).toBe(true);
+      expect(report.opened).toBe(true);
       await expect.poll(async () => (await overlayUrls(app)).some((u) => /report\?/.test(u)), { timeout: 20000 }).toBe(true);
       let chrome = null;
       await expect.poll(async () => {
@@ -400,6 +620,8 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       expect(chrome.exit).toBe(true);
       expect(chrome.tab).toBe(true);
       await checkMenuRoundTrip(app, 'report');
+      await test.step('Dedicated compact Report keeps its title, menu and drawer reachable',
+        () => checkCompactReport(app, win, report, test.info()));
 
       expect(await clickOverlayButton(app, 'report', 'btnFullscreen')).toBe('Fullscreen');
       await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'report' })), { timeout: 15000 }).toBe(true);

@@ -4,7 +4,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const { launchDexerion } = require('./app');
 const { sidebarSettings } = require('./sidebar-settings');
-const { armForegroundLetterWitness, sendOwnedForegroundLetter } = require('./foreground-letter-witness');
+const { armForegroundLetterWitness, sendOwnedForegroundLetter, describeUnobservedForeground } = require('./foreground-letter-witness');
 
 const invoke = (win, name, ...args) =>
   win.evaluate(([channel, values]) => window.dexerion.invoke(channel, ...values), [name, args]);
@@ -70,6 +70,7 @@ test('address suggestions discard a late response after replacement and after ke
   let owner;
   let keys;
   let witness;
+  let pendingPassiveForeground;
   try {
     owner = await app.browserWindow(win);
     const active = async () => {
@@ -146,11 +147,12 @@ test('address suggestions discard a late response after replacement and after ke
     const activeOwner = await owner.evaluate(window => ({ id: window.id, handleBytes: [...window.getNativeWindowHandle()] }));
     witness = await app.evaluateHandle(armForegroundLetterWitness, activeOwner.id);
     const beforeTyping = await witness.evaluate(probe => probe.sample());
+    const launchedPid = app.process().pid;
     let typing;
     let typedQuery;
     try {
       expect(await address.evaluate(input => [input.selectionStart, input.selectionEnd])).toEqual([current.length, current.length]);
-      typing = await sendOwnedForegroundLetter({ pid: app.process().pid, handleBytes: activeOwner.handleBytes });
+      typing = await sendOwnedForegroundLetter({ pid: launchedPid, handleBytes: activeOwner.handleBytes });
       if (typing.status === 'SENT') {
         typedQuery = current + typing.key;
         // A positively targeted OS key must reach the shell, not the passive
@@ -169,7 +171,15 @@ test('address suggestions discard a late response after replacement and after ke
       const afterTyping = await witness.evaluate(probe => probe.sample()).catch(() => null);
       const receipt = { outcome: typing ?? { status: 'UNKNOWN' }, beforeTyping, afterTyping, typedQuery };
       console.info('[omnibox-native-foreground]', JSON.stringify(receipt));
-      await info.attach('omnibox-native-foreground.json', { body: Buffer.from(JSON.stringify(receipt, null, 2)), contentType: 'application/json' });
+      const originalReceipt = info.attach('omnibox-native-foreground.json', { body: Buffer.from(JSON.stringify(receipt, null, 2)), contentType: 'application/json' });
+      if (typing?.status === 'NOT_OBSERVED') {
+        // Keep the original receiver receipt independent. Only the exact
+        // pre-send refusal can start this passive snapshot; never await it
+        // before the ordinary Escape, late-response and no-navigation checks.
+        pendingPassiveForeground = describeUnobservedForeground({outcome:typing,before:activeOwner,
+          readCurrent:()=>witness.evaluate(probe=>probe.passiveOwner()),launchedPid}).catch(()=>null);
+      }
+      await originalReceipt;
     }
 
     const dismissed = 'release-ui-qa-dismissed';
@@ -204,6 +214,18 @@ test('address suggestions discard a late response after replacement and after ke
     expect(await keys.jsonValue()).toEqual([['ArrowDown', true, true], ['Escape', true, true], ['Escape', true, true]]);
     expect(await active()).toMatchObject({ id: initial.id, url: initial.url });
   } finally {
+    try {
+      const passive = await pendingPassiveForeground;
+      if (passive) {
+        console.info('[omnibox-native-foreground-passive]', JSON.stringify(passive));
+        await info.attach('omnibox-native-foreground-passive.json', {
+          body: Buffer.from(JSON.stringify(passive, null, 2)), contentType: 'application/json',
+        });
+      }
+    } catch {
+      // Optional evidence cannot mask a behavior failure or skip teardown.
+      console.info('[omnibox-native-foreground-passive] attachment unavailable');
+    }
     try {
       try { await witness?.evaluate(probe => probe.cleanup()); }
       finally { await witness?.dispose(); await keys?.dispose(); await owner?.dispose(); }
