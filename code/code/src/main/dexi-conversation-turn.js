@@ -12,7 +12,7 @@ const {bindPomodoroApproval,staleTimerApproval,executePomodoroSkill} = require('
 const {skillOf} = require('./ai-skills');
 const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
 const {itemsFromCalls,typedClock,typedSpan} = require('./dexi-task-proposals');
-const {clarifiedClock,inferredClock} = require('./dexi-clock-input');
+const {clarifiedClock,inferredClock,nightPeriodReply,nightAtTwelve} = require('./dexi-clock-input');
 const {readDate} = require('./dexi-calendar-date');
 const {explicitArtifact} = require('./dexi-route-intents');
 const {localClock} = require('./local-clock');
@@ -44,17 +44,23 @@ function groundSelectedCall(text, calls) {
 }
 
 const denied='No browser action ran. Ask for the action directly in this chat.';
+const midnightQuestion='A time around midnight can fall on a different date. Please resend the task with the exact local date and a 24-hour time, such as 00:30. Nothing was added.';
 const unsafeText=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
+const unsafeNoteControls=/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
 const attempts=new WeakMap(), clarification=new WeakMap(), addedTasks=new WeakMap();
 const namedTaskTitle=/\b(?:called|named|call it|name it)\s+([^;\r\n]+?)(?=\s+(?:(?:with\s+)?(?:high|medium|low)\s+priority|due\b|for (?:today|tomorrow)\b|(?:on|in|to) (?:my|the) (?:task list|checklist|to[ -]?do list)\b)|[.!?]?$)/i;
 // Wording is not a capability or routing signal. After the provider selects
 // a real tool, withhold known negations/examples and quoted instructions.
-// An explicitly named, matching literal title is data, not an instruction.
-function executionText(text,input) {
-  if(input?.action!=='add' || typeof input.title!=='string') return text;
+// A matching literal title or verbatim quoted note body is data, not intent.
+function executionText(text,name,input) {
+  const note=name==='manage_quick_notes' && input.action==='append';
+  const task=name==='manage_tasks' && input.action==='add';
+  const literal=note ? input.text : task ? input.title : null;
+  if (typeof literal!=='string' || (note && unsafeNoteControls.test(literal))) return text;
   const quoted=[...text.matchAll(/"([^"\n]+)"|“([^”\n]+)”/g)]
-    .find(m=>(m[1]??m[2]).toLowerCase()===input.title.toLowerCase());
+    .find(m=>note ? (m[1]??m[2])===literal : (m[1]??m[2]).toLowerCase()===literal.toLowerCase());
   if (quoted && quoted.index>0) return text.slice(0,quoted.index)+' '+text.slice(quoted.index+quoted[0].length);
+  if (note) return text;
   const named=namedTaskTitle.exec(text);
   if (!named || named[1].trim().toLowerCase()!==input.title.trim().toLowerCase() ||
       /[.!?,:;]|\b(?:and|but|or|then)\b/i.test(named[1])) return text;
@@ -79,7 +85,7 @@ function answersDeadline(pending,text) {
   if (pending.field==='date') return Boolean(date);
   const period=/\b(?:[ap]\.?m\.?|morning|afternoon|evening)\b/i.test(text);
   const time=typedClock(text);
-  return Boolean(time || period || !pending.field && date);
+  return Boolean(time || period || (pending.field==='time' && nightPeriodReply(text)) || !pending.field && date);
 }
 
 function taskCalendar(at) {
@@ -160,7 +166,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       const name=skillOf(local[0].name).id;
       let input=local[0].input;
       if (!input || typeof input!=='object' || Array.isArray(input) ||
-          unsafeText.test(executionText(message.text,name==='manage_tasks'?input:null))) return {text:denied};
+          unsafeText.test(executionText(message.text,name,input))) return {text:denied};
       if (prior && (local.length!==1 || name!=='manage_tasks' || input.action!=='add' ||
           typeof input.title!=='string' || input.title.trim().toLowerCase()!==prior.title)) prior=null;
       // An opaque reference is scoped to one immediately preceding verified
@@ -221,10 +227,15 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         let proposal, inference;
         if (name==='manage_tasks' || name==='control_pomodoro') {
           const outsideTitle=outsideTaskTitle(text,input.title);
-          const rel=name==='manage_tasks' && input.action==='add' && relativeDue(outsideTitle,at);
-          let clock=name==='manage_tasks' && input.action==='add' && !rel ? typedClock(outsideTitle) : '';
-          if (clock===null && prior?.field==='time') {
-            clock=clarifiedClock(outsideTaskTitle(prior.text,input.title),message.text);
+          const addingTask=name==='manage_tasks' && input.action==='add';
+          if (addingTask && nightAtTwelve(outsideTitle)) return {text:midnightQuestion};
+          const rel=addingTask && relativeDue(outsideTitle,at);
+          let clock=addingTask && !rel ? typedClock(outsideTitle) : '';
+          if (addingTask && !rel && prior?.field==='time') {
+            const nightReply=nightPeriodReply(message.text);
+            if (nightReply || clock===null)
+              clock=clarifiedClock(outsideTaskTitle(prior.text,input.title),message.text);
+            if (nightReply && clock===null) return {text:midnightQuestion};
           }
           const timeMismatch={text:'I couldn’t verify that time assumption. Nothing has been added.'};
           if (prior?.inferredClock) {
@@ -245,7 +256,9 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
             const explicitPeriod=explicit && (Number(explicit.slice(0,2))<12 ? 'am' : 'pm');
             // Some providers label a supplied clock as inferred even when
             // they return the same time. Strip that redundant marker.
-            const redundant=eligible && explicit && args.time===explicit && inferredMeridiem===explicitPeriod;
+            const matchedAnswer=input.action==='add' && prior?.field==='time' && !rel;
+            const redundant=(eligible || matchedAnswer) && explicit &&
+              args.time===explicit && inferredMeridiem===explicitPeriod;
             if (grounded && grounded===args.time) {
               inference=inferredMeridiem;
               clock=grounded;

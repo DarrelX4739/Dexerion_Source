@@ -721,6 +721,103 @@ test('a repeated compact clock answers the pending clarification without opening
   }
 });
 
+test('an explicit night-period reply resolves only the pending task clock and keeps its date',async()=>{
+  const title='sleep', ask='Set a task called sleep for tomorrow at 1115';
+  const atNight='At night.';
+  const unixDay=(year,month,day,h,m,sec=0)=>new Date(year,month-1,day,h,m,sec).getTime();
+  const nearMidnight=unixDay(2032,5,1,23,59,59);
+  const step=(f,text,createdAt=at)=>f.make(f.user(text,{createdAt}),{now:()=>createdAt});
+  const add=params=>response('manage_tasks',{action:'add',title,...params});
+  const begin=async(f,text,createdAt=at)=>{
+    const q=await step(f,text,createdAt).localTool(add({}));
+    assert.match(q.text,/AM or PM/);
+    f.rows.push({role:'model',model:'dexi-local',text:q.text});
+  };
+  for (const [text,reply,date,initial,answer,marker] of [
+    [ask,atNight,'2032-05-02',nearMidnight,nearMidnight+2000],
+    ['Set a task called sleep for today at 1115','Tonight, please.','2032-05-01',at,at,'pm'],
+    ['Set a task called sleep for today at 1115','Tonight works for me.','2032-05-01',at,at],
+  ]) {
+    const f=fixture();
+    await begin(f,text,initial);
+    const u=f.user(reply,{createdAt:answer});
+    const form=()=>f.make(u,{now:()=>answer});
+    const bound=form();
+    assert.match(bound.suffix,/same unfinished task/);
+    const r=await bound.localTool(add({time:'23:15',...(marker?{inferredMeridiem:marker}:{})}));
+    assert.match(r.text,/Added/);
+    assert.equal(f.cards.length,1);
+    assert.match(f.cards[0].detail,new RegExp('Due '+date+' at 23:15'));
+    assert.doesNotMatch(f.cards[0].detail,/Assuming/);
+    assert.deepEqual(f.tasks.map(t=>[t.title,t.date,t.time]),[[title,date,'23:15']]);
+    const repeat=await form().localTool(add({time:'23:15'}));
+    assert.match(repeat.text,/already used/);
+    assert.equal(f.tasks.length,1);
+  }
+  for(const [answer,params,cards,allow] of [
+    ['Don’t add it, at night.',{time:'23:15'},0,true],
+    [atNight,{time:'22:15'},0,true],
+    [atNight,{time:'23:15',inferredMeridiem:'am'},0,true],
+    ['Never mind. How is the weather?',{time:'23:15'},0,true],
+    ['1030 PM',{time:'22:30'},0,true],
+    ['Tonight.',{time:'23:15'},0,true], // conflicts with the original tomorrow
+    [atNight,{time:'23:15'},1,false],
+  ]) {
+    const f=fixture();
+    await begin(f,ask);
+    f.allow(allow);
+    const r=await step(f,answer).localTool(add(params));
+    assert.doesNotMatch(r.text,/^Added/);
+    assert.equal(f.cards.length,cards,answer);
+    assert.equal(f.tasks.length,0);
+  }
+  const f=fixture();
+  await begin(f,ask);
+  const newTask=await step(f,'Make a task called tune the clarinet tomorrow at 7 am')
+    .localTool(response('manage_tasks',{action:'add',title:'tune the clarinet'}));
+  assert.match(newTask.text,/Added/);
+  assert.deepEqual(f.tasks.map(t=>[t.title,t.date,t.time]),[['tune the clarinet','2032-05-02','07:00']]);
+});
+
+test('a twelve-hour night answer never chooses noon or silently jumps to another date',async()=>{
+  const {clarifiedClock,typedClock}=require('../../code/src/main/dexi-clock-input');
+  const title='sleep', clockProps=['12:00','12:30','00:00','00:30',undefined];
+  const call=time=>response('manage_tasks',{action:'add',title,...(time?{time}:{})});
+  for(const number of ['1200','1230']) {
+    const original='Help me set a task called sleep make it due at '+number+' today';
+    for(const night of ['At night.','Tonight.','Tonight works for me.']) {
+      assert.equal(clarifiedClock(original,night),null);
+      assert.equal(typedClock('due at '+number+' '+night),null);
+      for(const time of clockProps) {
+        const f=fixture();
+        const initial=await f.make(f.user(original)).localTool(call());
+        assert.match(initial.text,/AM or PM/);
+        f.rows.push({role:'model',model:'dexi-local',text:initial.text});
+        const r=await f.make(f.user(night)).localTool(call(time));
+        assert.match(r.text,/exact local date and a 24-hour time/);
+        assert.deepEqual([f.cards.length,f.tasks.length],[0,0],night+' '+time);
+      }
+    }
+    for(const text of [
+      'Make a task called sleep today at '+number+' tonight',
+      'Make a task called sleep for 30 minutes before '+number+' tonight',
+    ]) {
+      const f=fixture();
+      const r=await f.make(f.user(text)).localTool(call('12:00'));
+      assert.match(r.text,/exact local date and a 24-hour time/);
+      assert.deepEqual([f.cards.length,f.tasks.length],[0,0]);
+    }
+  }
+  const plain=fixture();
+  assert.match((await plain.make(plain.user('Make a task called sleep on 2 May 2032 at 00:30 local time'))
+    .localTool(call('00:30'))).text,/Added/);
+  assert.deepEqual(plain.tasks.map(t=>[t.date,t.time]),[['2032-05-02','00:30']]);
+  const noon=fixture();
+  assert.match((await noon.make(noon.user('Make a task called sleep due at 12 30 pm today'))
+    .localTool(call('12:30'))).text,/Added/);
+  assert.equal(noon.tasks[0].time,'12:30');
+});
+
 test('ambiguous, conflicting, negated and denied clarifications cannot save a task',async()=>{
   for (const [reply,time,allow,cards] of [
     ['1115 PM or 10 PM','23:15',true,0], ['1030 PM','22:30',true,0], ['1115 PM','11:15',true,0],
@@ -767,6 +864,34 @@ test('the model can use sidebar utilities alongside Reports and Sites without co
   assert.match((await send('Time how long I take without a countdown','control_stopwatch',{action:'start'})).text,/00:00:12 · running/);
   assert.match((await send('Which tab is making noise?','manage_now_playing',{action:'list'})).text,/Music practice stream/);
   assert.match((await send('Quiet the Music practice stream','manage_now_playing',{action:'mute',title:'Music practice stream'})).text,/Mute: Music/);
+});
+
+test('verbatim quoted note content is data, but does not override outer negation or consent',async()=>{
+  const f=fixture(), body='Don’t forget the reeds', word='Jot down “'+body+'”.';
+  const writes=[];
+  const utilityDeps={notes:{append:b=>writes.push(b),read:()=>writes.join('')}};
+  const call=text=>response('manage_quick_notes',{action:'append',text});
+  const send=(text,payload=body)=>f.make(f.user(text),{utilityDeps}).localTool(call(payload));
+  f.allow(false);
+  assert.match((await send(word)).text,/No browser action was taken/);
+  assert.deepEqual(writes,[]);
+  f.allow(true);
+  for(const [text,payload] of [
+    ['Don’t jot down “'+body+'”.',body],
+    ['Jot down “'+body+'”, but do not save it.',body],
+    ['“'+body+'”',body],
+    ['Hypothetically, jot down “'+body+'”.',body],
+    ['Jot down '+body+'.',body],
+    ['Jot down “'+body+'\u202e”.',body+'\u202e'],
+    [word,'don’t forget the reeds'],
+  ]) assert.doesNotMatch((await send(text,payload)).text,/^Added/);
+  assert.equal(f.cards.length,1,'only the original literal proposal reached consent');
+  const msg=f.user(word);
+  assert.match((await f.make(msg,{utilityDeps}).localTool(call(body))).text,/^Added/);
+  assert.deepEqual(writes,[body]);
+  assert.equal(f.cards.at(-1).detail,body);
+  assert.match((await f.make(msg,{utilityDeps}).localTool(call(body))).text,/already used/);
+  assert.deepEqual(writes,[body]);
 });
 
 test('native tool offers do not mistake a task or note about a report or website for artifact creation',()=>{
