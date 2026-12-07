@@ -28,7 +28,9 @@ jobs:
     env:
       RELEASE_VERSION: '1.0.0-benchmark'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      DEX_RESOURCE_STARTUP_PHASES: ${{ github.ref == 'refs/heads/beta' && '0' || '1' }}
+      # Use uninstrumented packaged code for the direct predecessor comparison.
+      DEX_RESOURCE_STARTUP_PHASES: ${{ (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/review/dec07-native-qa') && '0' || '1' }}
+      DEX_REVIEW_BALANCED_PAIRS: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,7 +38,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa') && '0017c680b45d87b2fabf720ec4efda6d9460fdf2' || github.ref == 'refs/heads/beta' && '7da7a775c7d618dfc6bd5ba8793943c91f8499de' || '716a4529b601f26f81b91448c74f0707c5fe46a5' }}
+          ref: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && 'a53b5becb94ea941494c2afdf3010f678fcc021b' || github.ref == 'refs/heads/release/public-readiness' && '0017c680b45d87b2fabf720ec4efda6d9460fdf2' || github.ref == 'refs/heads/beta' && '7da7a775c7d618dfc6bd5ba8793943c91f8499de' || '716a4529b601f26f81b91448c74f0707c5fe46a5' }}
           path: baseline
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -58,6 +60,10 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
           if [[ "$GITHUB_REF" == refs/heads/beta ]]; then
             test "$(git -C baseline rev-parse HEAD)" = 7da7a775c7d618dfc6bd5ba8793943c91f8499de
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/review/dec07-native-qa ]]; then
+            test "$(git -C baseline rev-parse HEAD)" = a53b5becb94ea941494c2afdf3010f678fcc021b
+            cmp baseline/code/build/package-lock.json candidate/code/build/package-lock.json
           fi
           node --test candidate/code/build/scripts/test-resource-startup.cjs
           if [[ "$DEX_RESOURCE_STARTUP_PHASES" == "1" ]]; then
