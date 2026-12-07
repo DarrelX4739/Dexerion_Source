@@ -84,9 +84,11 @@ test('extension Remove keeps a cancelled row and asks only once while confirmati
   const dom = new JSDOM(html, { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
   t.after(() => dom.window.close());
   const { window } = dom, doc = window.document;
+  // In this isolated DOM only, model the owned foreground document.
+  doc.hasFocus=()=>true;
   let records = [
     { id:'owned', managementId:'owned-record', name:'Owned extension', enabled:true },
-    { id:'peer', managementId:'peer-record', name:'Separate extension', enabled:true },
+    { id:'peer', managementId:'peer-record', name:'Separate extension', enabled:true, hostPermissions:['<all_urls>','https://fixture.invalid/*'] },
   ];
   const calls = [], dialogs = [];
   window.DexPage = { guard: read => read() };
@@ -147,7 +149,18 @@ test('extension Remove keeps a cancelled row and asks only once while confirmati
   assert.deepEqual(called('dex:ext-remove'),[['owned']]);
   assert.equal(called('dex:ext-list').length,2);
   assert.equal(doc.querySelector('[data-extension-key="owned-record"]'),null);
-  assert.ok(doc.querySelector('[data-extension-key="peer-record"]'));
+  const peer = doc.querySelector('[data-extension-key="peer-record"]');
+  assert.ok(peer);
+  const heading = doc.querySelector('#installed-extensions');
+  assert.equal(doc.activeElement,heading,'a successful removal lands on a non-action target');
+  assert.equal(heading.tagName,'H2');
+  assert.equal(heading.tabIndex,-1);
+  const declarations = peer.querySelector('.ext-hosts');
+  assert.equal(declarations.querySelector('h4').textContent,'Declared site access');
+  assert.deepEqual([...declarations.querySelectorAll('.dx-chip')].map(el=>el.textContent),['<all_urls>','https://fixture.invalid/*']);
+  assert.equal(declarations.querySelector('all_urls'),null,'manifest markers remain text');
+  assert.equal(called('dex:ext-remove').length,1);
+
 });
 
 test('legacy record with no remaining Chromium IDs keeps a management handle across restarts', async () => {

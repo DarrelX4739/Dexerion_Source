@@ -11,6 +11,10 @@
 .ext .ver{font-family:var(--font-mono);font-size:11px;color:var(--pfaint);font-weight:400}
 .ext .desc{color:var(--muted);font-size:12.5px;margin-top:5px;line-height:1.6}
 .ext .acts{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+.ext-hosts{margin-top:9px}
+.ext-hosts h4{font-family:var(--font);font-size:12px;color:var(--pfg-2)}
+.ext-hosts .dx-chip-row{margin-top:5px}
+.ext-hosts .dx-chip{display:block;max-inline-size:100%;min-inline-size:0;overflow-wrap:anywhere;color:var(--pfg-2)}
 .ext .err{margin-top:9px;font-size:12px;color:var(--err);
   background:color-mix(in srgb,var(--err) 10%,transparent);
   border:1px solid color-mix(in srgb,var(--err) 26%,transparent);
@@ -97,7 +101,7 @@
   </div>
 </div>
 
-<div class="dx-section"><h2>Installed</h2></div>
+<div class="dx-section"><h2 id="installed-extensions" tabindex="-1">Installed</h2></div>
 <div class="dx-list" id="list"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
@@ -143,27 +147,27 @@ async function removeExtension(key,id,name){
   if(pendingRemovals.has(key))return;
   pendingRemovals.add(key);
   showPending(rowFor(key),key);
-  let confirmed=false;
+  let confirmed=false,removed=false;
   try {
     try {
       confirmed=await window.dexerion.invoke('dex:confirm',{message:'Remove '+name+'?',action:'Remove'})===true;
       if(!confirmed)return;
-      await window.dexerion.invoke('dex:ext-remove',id);
+      removed=await window.dexerion.invoke('dex:ext-remove',id)===true;
     } catch(err){
       await window.dexerion.invoke('dex:notice','Remove failed: '+err.message).catch(()=>{});
     }
     // Only an accepted removal may have changed this list. On Cancel, leave
     // the exact row and its keyboard anchor mounted for a deliberate retry.
-    if(confirmed)await load();
+    if(confirmed)await load(removed,removed?key:null);
   } finally {
     pendingRemovals.delete(key);
     showPending(rowFor(key),key);
   }
 }
-async function load(keepActionFocus=false){
+async function load(keepActionFocus=false,removedKey=null){
   // A failed load must not look like "no extensions installed": DexPage.guard
   // shows what went wrong and offers a retry.
-  const xs=await window.DexPage.guard(()=>window.dexerion.invoke('dex:ext-list'),()=>load(keepActionFocus));
+  const xs=await window.DexPage.guard(()=>window.dexerion.invoke('dex:ext-list'),()=>load(keepActionFocus,removedKey));
   if(!xs)return;
   // Read current focus after the list reply, not when the operation began.
   // Preserve that same action if it is still present, never pull focus back.
@@ -174,11 +178,22 @@ async function load(keepActionFocus=false){
   const before=focusIndex>=0?active.getBoundingClientRect():null;
   const focusWasVisible=before&&before.width&&before.height&&
     before.top+before.height/2>=0&&before.top+before.height/2<innerHeight;
+  function restoreActionFocus(){
+    if(!focusKey||focusIndex<0||!document.hasFocus())return;
+    if(removedKey&&document.activeElement!==document.body)return;
+    const row=rowFor(focusKey);
+    if(row){
+      row.querySelector('.acts')?.children[focusIndex]?.focus({preventScroll:!focusWasVisible});
+    }else if(focusKey===removedKey){
+      // Never move a held key from a removed row onto another live action.
+      document.getElementById('installed-extensions').focus();
+    }
+  }
   list.innerHTML='';
   if(!xs.length){
     const e=document.createElement('div');e.className='dx-empty';
     e.innerHTML='<b>No extensions installed</b><span>Install one from the Web Store above, or load your own from a folder.</span>';
-    list.appendChild(e);return;
+    list.appendChild(e);restoreActionFocus();return;
   }
   for(const x of xs){
     const row=document.createElement('div');
@@ -210,6 +225,18 @@ async function load(keepActionFocus=false){
     for(const p of (x.permissions||[])){const c=document.createElement('span');c.className='dx-chip';c.textContent=p;meta.appendChild(c);}
     body.appendChild(meta);
 
+    // These are host patterns declared in the manifest, not live grants.
+    const hosts=Array.isArray(x.hostPermissions)?x.hostPermissions.filter(p=>typeof p==='string'&&p.trim()):[];
+    if(hosts.length){
+      const section=document.createElement('div');section.className='ext-hosts';
+      const title=document.createElement('h4');title.textContent='Declared site access';
+      const patterns=document.createElement('div');patterns.className='dx-chip-row';
+      for(const host of hosts){
+        const chip=document.createElement('span');chip.className='dx-chip';chip.textContent=host;patterns.appendChild(chip);
+      }
+      section.append(title,patterns);body.appendChild(section);
+    }
+
     if(x.loadError){
       const er=document.createElement('div');er.className='err';
       er.textContent='Error: '+x.loadError+(x.loadError.includes('not found')?' — remove and reinstall.':'');
@@ -229,9 +256,7 @@ async function load(keepActionFocus=false){
     showPending(row,key);
     list.appendChild(row);
   }
-  if(focusKey&&focusIndex>=0&&document.hasFocus()){
-    rowFor(focusKey)?.querySelector('.acts')?.children[focusIndex]?.focus({preventScroll:!focusWasVisible});
-  }
+  restoreActionFocus();
 }
 document.getElementById('load').onclick=async()=>{try{await window.dexerion.invoke('dex:ext-load-unpacked');load();}catch(e){await window.dexerion.invoke('dex:notice', 'Load failed: '+e.message).catch(()=>{});}};
 document.getElementById('browsestore').onclick=()=>window.dexerion.invoke('dex:navigate',null,'https://chromewebstore.google.com/');

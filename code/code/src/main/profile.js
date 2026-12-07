@@ -26,6 +26,13 @@ function validChatList(rows) {
   return Array.isArray(rows) && rows.every(row => row && typeof row.id === 'string' && row.id.trim());
 }
 
+function validReadingList(rows) {
+  return Array.isArray(rows) && rows.every(row => {
+    if (!row || typeof row.id !== 'string' || !row.id || typeof row.url !== 'string') return false;
+    try { return ['http:', 'https:'].includes(new URL(row.url).protocol); } catch { return false; }
+  });
+}
+
 // Atomic write: a crash or power loss mid-write must never truncate a store —
 // a torn file loads as DEFAULTS, which reads as "Dexerion reset my data". The
 // temp file is written and flushed first, then renamed over the real one, so
@@ -264,16 +271,14 @@ class ProfileStore {
         data[key] = readJson(file);
         if ((key === 'closedTabs' && !Array.isArray(data[key])) ||
             (key === 'chats' && !validChatList(data[key])) ||
-            (key === 'readingList' && (!Array.isArray(data[key]) || data[key].some(row => {
-              if (!row || typeof row.id !== 'string' || !row.id || typeof row.url !== 'string') return true;
-              try { return !['http:', 'https:'].includes(new URL(row.url).protocol); } catch { return true; }
-            })))) {
+            (key === 'readingList' && !validReadingList(data[key]))) {
           data[key] = [];
           unreadable.add(key);
         }
       } catch (e) {
         // Defaults can still be displayed, but must never replace data that
-        // wasn't successfully read. Only a later account load clears this.
+        // wasn't successfully read. Account reload or successful scoped
+        // Reading List recovery can clear the corresponding read failure.
         if (e.code !== 'ENOENT' || !isMissingFile(file)) unreadable.add(key);
       }
     }
@@ -309,6 +314,22 @@ class ProfileStore {
 
   canReadReadingList(id) {
     return !this._unreadableAccountFiles.get(id)?.has('readingList');
+  }
+
+  retryReadingList(id) {
+    const unreadable = this._unreadableAccountFiles.get(id);
+    if (!unreadable?.has('readingList')) return null;
+    // Only valid bytes from this account's Reading List can clear this latch.
+    // A missing file after a read error is not proof that the list is empty.
+    try {
+      const file = path.join(this.accountDir(id), ACCOUNT_FILES.readingList);
+      if (!fs.lstatSync(file).isFile()) return null;
+      const rows = readJson(file);
+      if (!validReadingList(rows)) return null;
+      unreadable.delete('readingList');
+      if (!unreadable.size) this._unreadableAccountFiles.delete(id);
+      return rows;
+    } catch { return null; }
   }
 
   saveReadingList(id, entries) {

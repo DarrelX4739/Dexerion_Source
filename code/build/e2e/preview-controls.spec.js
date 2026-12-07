@@ -7,6 +7,7 @@
 const { test, expect } = require('@playwright/test');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
+const { trustedViewEnter } = require('./trusted-view-input');
 const { observeCommittedPreview } = require('./committed-preview-frame');
 
 const SITE_HTML = [
@@ -161,11 +162,17 @@ async function armCompactReport({ BrowserWindow }, { ownerId, chatId, index }) {
     const body = wrap.querySelector('.dxa-report');
     const title = wrap.querySelector('h1.dxa-report-title');
     if (!body || !title) throw new Error('Expected the mounted native Report');
-    const inputs = [], controller = new AbortController();
-    window.${name} = { wrap, body, title, text: body.textContent, origin:performance.timeOrigin, inputs, controller };
-    for (const type of ['click','keydown']) document.addEventListener(type, event => {
-      if (inputs.length < 12 && (type === 'click' || event.key === 'Escape'))
-        inputs.push([type, event.target?.id || '', event.isTrusted]);
+    const inputs = [], menuInputs = [], controller = new AbortController();
+    const probe = window.${name} = { wrap, body, title, text: body.textContent, origin:performance.timeOrigin,
+      inputs, menuInputs, traceMenu:false, controller };
+    for (const type of ['click','keydown','keyup']) document.addEventListener(type, event => {
+      const id=event.target?.id || '';
+      if (probe.traceMenu && (type === 'click' || event.key === 'Enter')) {
+        if(menuInputs.length < 16) menuInputs.push([type,id,event.isTrusted,type==='click'?null:event.repeat]);
+        return;
+      }
+      if (inputs.length < 12 && (type === 'click' || type === 'keydown' && event.key === 'Escape'))
+        inputs.push([type,id,event.isTrusted]);
     }, {capture:true,signal:controller.signal});
   })()`);
   const page = (action = null) => wc.executeJavaScript(`(() => {
@@ -192,21 +199,35 @@ async function armCompactReport({ BrowserWindow }, { ownerId, chatId, index }) {
       sameContent:probe.wrap===document.getElementById('wrap') && probe.body===probe.wrap.querySelector('.dxa-report') &&
         probe.title===probe.wrap.querySelector('h1.dxa-report-title') && probe.body.textContent===probe.text &&
         performance.timeOrigin===probe.origin,
-      events:probe.inputs,
+      events:probe.inputs, menuEvents:probe.menuInputs,
     };
   })()`);
+  const focusedPage=async()=>{
+    if (!live() || !owner.isFocused()) throw new Error('The fixture reader lost native ownership');
+    const state = await page();
+    if (!state.visible || !state.focused || state.width < 300 || state.width > 320)
+      throw new Error('The exact compact report is not a focused visible input target');
+    return state;
+  };
   return {
     observe: async () => live() ? {bounds:view.getBounds(), ...await page()} : null,
+    menuKeyUrl: async()=>{
+      const state=await focusedPage();
+      if (!['hidePreviewMenu','showPreviewMenu'].includes(state.focus))
+        throw new Error('The Report menu did not own the Enter key');
+      return url;
+    },
+    traceMenu: async enabled=>{
+      if (!live()) throw new Error('The fixture reader changed during the menu trace');
+      await wc.executeJavaScript('window.'+name+'.traceMenu='+JSON.stringify(enabled));
+    },
     activate: () => { // One initial activation of the owned window; never refocus after input.
       if (!live()) throw new Error('The fixture reader changed before activation');
       owner.focus();
       wc.focus();
     },
     input: async name => {
-      if (!live() || !owner.isFocused()) throw new Error('The fixture reader lost native ownership');
-      const state = await page();
-      if (!state.visible || !state.focused || state.width < 300 || state.width > 320)
-        throw new Error('The exact compact report is not a focused visible input target');
+      const state = await focusedPage();
       if (!['hidePreviewMenu','showPreviewMenu','btnSearch','closeSearch','Escape'].includes(name))
         throw new Error('Unexpected Report fixture input');
       let point;
@@ -251,6 +272,47 @@ async function armCompactReport({ BrowserWindow }, { ownerId, chatId, index }) {
       if (live()) await wc.executeJavaScript(`window.${name}.controller.abort(); delete window.${name}`);
     },
   };
+}
+
+// Compact Report and Website menus share the same retained disclosure code.
+// Test its keyboard gesture on the existing native Report target.
+async function checkHeldReportMenu(app,probe,measure,receipt) {
+  const enter=(phase,repeat=false)=>bounded('Report menu Enter '+phase+(repeat?' repeat':''),async()=>{
+    const url=await probe.evaluate(p=>p.menuKeyUrl());
+    await app.evaluate(trustedViewEnter,{url,phase,repeat});
+  },7000);
+  const hide='hidePreviewMenu', show='showPreviewMenu';
+  const closed={bar:false,show:true,expanded:'false',shownExpanded:'false',focus:show,sameContent:true};
+  const open={bar:true,show:false,expanded:'true',shownExpanded:'true',focus:hide,sameContent:true};
+  const pressed=[['keydown',hide,true,false],['click',hide,true,null]];
+  const repeated=[...pressed,['keydown',show,true,true],['keydown',show,true,true]];
+  const released=[...repeated,['keyup',show,true,false]];
+  const fresh=[...released,['keydown',show,true,false],['click',show,true,null],['keyup',hide,true,false]];
+  const observed=async()=>{
+    const state=await measure();
+    if(state)receipt.heldMenu={events:state.menuEvents,focus:state.focus,bar:state.bar,sameContent:state.sameContent};
+    return state;
+  };
+  let held=false;
+  await probe.evaluate(p=>p.traceMenu(true));
+  try{
+    held=true;
+    await enter('down');
+    await expect.poll(observed).toMatchObject({...closed,menuEvents:pressed});
+    await enter('down',true);
+    await enter('down',true);
+    // The inverse button receives real repeats but neither a click nor a
+    // keyup. A net-hidden result alone could have flipped twice.
+    await expect.poll(observed).toMatchObject({...closed,menuEvents:repeated});
+    await enter('up');
+    held=false;
+    await expect.poll(observed).toMatchObject({...closed,menuEvents:released});
+    await enter('press');
+    await expect.poll(observed).toMatchObject({...open,menuEvents:fresh});
+  }finally{
+    if(held)await enter('up').catch(()=>{});
+    await probe.evaluate(p=>p.traceMenu(false)).catch(()=>{});
+  }
 }
 
 async function checkCompactReport(app, win, {chatId,index}, info) {
@@ -300,6 +362,8 @@ async function checkCompactReport(app, win, {chatId,index}, info) {
 
     await input('showPreviewMenu');
     await expect.poll(measure).toMatchObject({bar:true,show:false,expanded:'true',shownExpanded:'true',focus:'hidePreviewMenu',sameContent:true});
+    await test.step('Held Enter leaves the inverse Report menu action for a fresh press',
+      ()=>checkHeldReportMenu(app,probe,measure,receipt));
     const drawerOpen = async () => {
       await input('btnSearch');
       await expect.poll(async()=>{

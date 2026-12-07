@@ -466,6 +466,86 @@ test('a pending Reading List save keeps newer focus and uses the filtered result
   assert.match(d.getElementById('list').textContent,/No pages to show/);
 });
 
+async function readingRetryFixture(t) {
+  const calls = [];
+  const d = await page(t, 'reading', (channel, action) => {
+    assert.deepEqual([channel, action], ['dex:reading-list', 'list']);
+    return new Promise((resolve, reject) => calls.push({resolve, reject}));
+  });
+  const filter = d.getElementById('filter');
+  const list = d.getElementById('list');
+  const retry = d.getElementById('retry-reading-list');
+  const status = d.getElementById('status');
+  const choose = value => {
+    filter.value = value;
+    filter.dispatchEvent(new d.defaultView.Event('change'));
+  };
+  return {d, calls, list, status, filter, retry, choose};
+}
+
+test('Reading List keeps an honest error through filter changes and a deliberate retry until a valid read', async t => {
+  const f = await readingRetryFixture(t);
+  const problem = 'Could not read your reading list. It was not changed.';
+  f.choose('unread');
+  assert.equal(f.list.hidden, true);
+  assert.equal(f.retry.hidden, true);
+  assert.doesNotMatch(f.list.textContent, /No pages/);
+  assert.equal(f.calls.length, 1, 'filter must not request another list');
+  f.calls[0].reject(Error(problem));
+  await flush();
+  f.choose('all');f.choose('unread');
+  assert.equal(f.status.textContent, problem);
+  assert.equal(f.retry.hidden, false);
+  assert.equal(f.list.hidden, true);
+  assert.equal(f.list.querySelectorAll('button').length, 0);
+  assert.doesNotMatch(f.list.textContent, /No pages/);
+  assert.equal(f.calls.length, 1);
+  f.retry.focus();f.retry.click();f.retry.click();
+  assert.equal(f.retry.getAttribute('aria-disabled'), 'true');
+  assert.equal(f.calls.length, 2, 'allow only one in-flight read');
+  const repeat = new f.d.defaultView.KeyboardEvent('keydown', {key:'Enter', repeat:true, cancelable:true});
+  assert.equal(f.retry.dispatchEvent(repeat), false, 'a held Enter must not start another retry');
+  f.calls[1].reject(Error(problem));
+  await flush();
+  assert.equal(f.retry.hidden, false);
+  assert.equal(f.retry.hasAttribute('aria-disabled'), false);
+  assert.equal(f.d.activeElement, f.retry);
+  assert.equal(f.status.textContent, problem);
+  assert.doesNotMatch(f.list.textContent, /No pages/);
+  f.retry.click();
+  f.calls[2].resolve([
+    {id:'old', title:'Already read', url:'https://reading.test/old', read:true},
+    {id:'new', title:'Found unread', url:'https://reading.test/new', read:false},
+  ]);
+  await flush();
+  assert.equal(f.filter.value, 'unread');
+  assert.equal(f.list.hidden, false);
+  assert.deepEqual([...f.list.querySelectorAll('.dx-item')].map(row=>row.dataset.readingId), ['new']);
+  assert.equal(f.retry.hidden, true);
+  assert.equal(f.d.activeElement, f.filter);
+  assert.equal(f.status.textContent, '');
+  assert.equal(f.calls.length, 3);
+});
+
+test('Reading List shows a real empty result and leaves newer keyboard focus alone after recovery', async t => {
+  const f = await readingRetryFixture(t);
+  f.calls[0].reject(Error('Synthetic failed read'));
+  await flush();
+  f.retry.focus();f.retry.click();
+  const back = f.d.querySelector('.dx-back');
+  back.focus();
+  f.choose('read');
+  f.calls[1].resolve([]);
+  await flush();
+  assert.equal(f.d.activeElement, back);
+  assert.equal(f.filter.value, 'read');
+  assert.equal(f.list.hidden, false);
+  assert.match(f.list.textContent, /No pages to show/);
+  assert.equal(f.status.textContent, '');
+  assert.equal(f.retry.hidden, true);
+  assert.equal(f.calls.length, 2);
+});
+
 async function accountsRenameFixture(t) {
   const accounts=['Default fixture','Side fixture'].map((name,i)=>({id:i?'other':'default',name,color:'#1f6f6b'}));
   const calls=[], notices=[];

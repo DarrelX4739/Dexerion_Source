@@ -10,6 +10,13 @@
     for (const control of [show, hide]) control.setAttribute('aria-expanded', String(open));
     (open ? hide : show).focus({ preventScroll: true });
   }
+  for (const control of [show, hide]) {
+    control.addEventListener('keydown', event => {
+      // A held Enter follows focus to the inverse control. Require a new
+      // press so one key gesture cannot hide and then immediately reopen.
+      if (event.key === 'Enter' && event.repeat) event.preventDefault();
+    });
+  }
   hide.addEventListener('click', () => setOpen(false));
   show.addEventListener('click', () => setOpen(true));
 })();

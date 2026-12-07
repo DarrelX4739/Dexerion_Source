@@ -4727,8 +4727,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:reading-list', (e, action = 'list', value, expected) => {
     const st = parityPage(e, 'reading');
     if (st.private || st.preview || !getAccountMeta(st.accountId)) throw new Error('denied');
+    const retry = action === 'list' && !profile.canReadReadingList(st.accountId);
     const data = accData(st.accountId);
-    if (!profile.canReadReadingList(st.accountId)) throw new Error('Could not read your reading list. It was not changed.');
+    if (!profile.canReadReadingList(st.accountId)) {
+      const rows = retry ? profile.retryReadingList(st.accountId) : null;
+      if (rows === null) throw new Error('Could not read your reading list. It was not changed.');
+      data.readingList = rows;
+    }
     const prev = data.readingList;
     if (action === 'list') return Array.isArray(prev) ? prev : [];
     if (!['toggle', 'remove'].includes(action)) throw new Error('Invalid reading-list action.');

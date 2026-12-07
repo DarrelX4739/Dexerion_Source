@@ -2,11 +2,16 @@
 <link rel="stylesheet" href="dexerion://assets/page-theme.css"></head><body><main class="dx-page">
 <div class="dx-head"><div class="eyebrow">Library</div><h1>Reading list</h1><p>Use “Save to reading list” in the browser menu to keep a page for later. Lists are separate for each account.</p></div>
 <label for="filter">Show</label> <select id="filter"><option value="all">All pages</option><option value="unread">Unread</option><option value="read">Read</option></select>
-<p id="status" role="status"></p><div id="list" class="dx-list"></div>
+<p id="status" role="status"></p><button id="retry-reading-list" class="btn" type="button" hidden>Try again</button>
+<div id="list" class="dx-list" hidden></div>
 </main><script src="dexerion://assets/page-theme.js"></script><script>
 const list = document.querySelector('#list'), filter = document.querySelector('#filter'), status = document.querySelector('#status');
-let items = [], painted = [];
+const retry = document.querySelector('#retry-reading-list');
+let items = null, painted = [], loading = false;
 function render() {
+  // Filtering is safe before load, but cannot turn unavailable data into an
+  // empty-list claim or display controls for rows that were never read.
+  if (items === null) return;
   // Read focus at paint time, not at the start of the async request. A
   // newer focus choice (or focus outside this window/list) owns the result.
   const active = document.hasFocus() ? document.activeElement : null;
@@ -59,6 +64,31 @@ async function change(action, id, expected) {
   try { items = await window.dexerion.invoke('dex:reading-list', action, id, expected); status.textContent = ''; render(); }
   catch (err) { status.textContent = err.message; }
 }
+async function loadReadingList() {
+  if (loading) return;
+  loading = true;
+  if (!retry.hidden) retry.setAttribute('aria-disabled', 'true');
+  try {
+    const rows = await window.dexerion.invoke('dex:reading-list', 'list');
+    if (!Array.isArray(rows)) throw new Error('Could not read your reading list. It was not changed.');
+    items = rows;
+    status.textContent = '';
+    list.hidden = false;
+    render();
+    if (document.hasFocus() && document.activeElement === retry) filter.focus();
+    retry.hidden = true;
+  } catch (err) {
+    status.textContent = err.message;
+    retry.hidden = false;
+  } finally {
+    loading = false;
+    retry.removeAttribute('aria-disabled');
+  }
+}
+retry.addEventListener('keydown', e => {
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+});
+retry.onclick = () => { if (!retry.hidden) void loadReadingList(); };
 filter.onchange = render;
-change('list');
+void loadReadingList();
 </script></body></html>

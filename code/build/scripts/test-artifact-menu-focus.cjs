@@ -229,3 +229,29 @@ test('only a timed-out or disposed standalone frame is retryable; other errors p
   f.current.executeJavaScript = async () => f.answer;
   assert.deepEqual(await f.read(), { state: 'read', document: f.answer });
 });
+
+test('preview disclosure accepts a fresh Enter but not a held Enter across inverse controls', t=>{
+  const dom=new JSDOM('<section id="bar"><button id="hidePreviewMenu">Hide</button></section><button id="showPreviewMenu" hidden>Show</button>',{runScripts:'outside-only',pretendToBeVisual:true});
+  t.after(()=>dom.window.close());
+  const {window}=dom,doc=window.document;
+  const {bar,hide,show}=Object.fromEntries(Object.entries({bar:'bar',hide:'hidePreviewMenu',show:'showPreviewMenu'}).map(([k,id])=>[k,doc.getElementById(id)]));
+  window.eval(fs.readFileSync(path.join(__dirname,'../../code/assets/preview-menu.js'),'utf8'));
+  const dispatch=(control,key,repeat)=>{
+    const event=new window.KeyboardEvent('keydown',{key,repeat,cancelable:true,bubbles:true});
+    if(control.dispatchEvent(event)&&key==='Enter')control.click(); // Model the browser’s native button default.
+    return event.defaultPrevented;
+  };
+  hide.focus();
+  assert.equal(dispatch(hide,'Enter',false),false);
+  assert.equal(bar.hasAttribute('data-menu-collapsed'),true);
+  assert.equal(doc.activeElement,show);
+  assert.equal(dispatch(show,'Enter',true),true);
+  assert.equal(bar.hasAttribute('data-menu-collapsed'),true);
+  assert.equal(dispatch(show,'Enter',false),false);
+  assert.equal(doc.activeElement,hide);
+  assert.equal(bar.hasAttribute('data-menu-collapsed'),false);
+  assert.equal(dispatch(hide,'Enter',true),true);
+  assert.equal(dispatch(hide,' ',true),false);
+  hide.click();
+  assert.equal(bar.hasAttribute('data-menu-collapsed'),true);
+});
