@@ -92,9 +92,12 @@ and control names.
 
 New Tab keeps Search primary without sacrificing the daily quote or the
 three-row Tasks viewport. The compact default page uses a shared left edge
-for the masthead, search and lists. The wide desktop page stays centered. When the corner reading rail cannot fit, Today
-moves below Search as one block. Opening Dexi should not move the primary
-search field vertically. Settings and library pages use the same muted
+for the masthead, search and lists. The wide desktop page stays centered.
+When the corner reading rail cannot fit, Today sits between the masthead
+and Search with the full clock, date and quote. Search remains the primary
+action and stays above the fold at normal compact sizes; if the quote wraps
+in a very narrow pane, the page can scroll rather than cutting it off.
+Settings and library pages use the same muted
 text and dividing rules; AI Search follows the current browser theme.
 These are presentation changes, not new browser or assistant actions.
 

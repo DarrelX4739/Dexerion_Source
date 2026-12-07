@@ -533,26 +533,24 @@ body.ai .daylight{display:none}
   display: block;
   overflow-wrap: break-word;
 }
-/* If the reading rail cannot fit, wrap Today *after* search, not above
-   it. A wrapped quote must not push the primary action out of reach as
-   Dexi opens. The aside stays intact and contains no focusable controls. */
+/* Bring the time and full quote into the launch column above Search when
+   the corner rail cannot fit. Keep the larger field as the primary action. */
 @media (max-width: 1100px) {
   :root[data-theme]:not([data-skin]) body:not(.ai) > :is(.daylight, .cmd, .sect, #starred, #tasks-panel) {
     width: min(620px, 100%);
     min-width: 0;
   }
   :root[data-theme]:not([data-skin]) body:not(.ai) .daylight {
-    order: 1;
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
     grid-template-areas: "time quote" "date quote";
     align-content: start;
     column-gap: clamp(16px, 3vw, 24px);
-    margin: 24px 0 0;
-    padding-block-start: 14px;
-    border-block-start: 1px solid var(--pborder);
+    margin: 14px 0 0;
     text-align: start;
   }
+  :root[data-theme]:not([data-skin]) body:not(.ai) > .mark { order: -1; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) > .cmd { margin-block-start: 16px; }
   :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .clock { grid-area: time; align-self: end; font-size: 20px; }
   :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .date { grid-area: date; }
   :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .qline { grid-area: quote; min-inline-size: 0; }
@@ -624,8 +622,8 @@ body.ai .daylight{display:none}
   }
   :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .date { overflow-wrap: anywhere; }
 }
-/* Keep the hero's y anchor tied to height, not to the live page width.
-   Opening/closing Dexi changes width but leaves logo and search in place. */
+/* Keep the masthead anchored by height. The search may move when the
+   full daily quote wraps, but still follows the clock in the reading order. */
 :root[data-theme]:not([data-skin]) body:not(.ai) { padding-block-start: clamp(18px, 10vh, 82px); }
 @media (max-height: 540px) {
   :root[data-theme]:not([data-skin]) body:not(.ai) { padding-block-start: clamp(14px, 5vh, 26px); }
