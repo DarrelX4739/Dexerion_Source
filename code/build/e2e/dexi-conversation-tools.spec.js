@@ -260,6 +260,12 @@ test('Dexi accepts a repeated compact PM clock and offers a model-inferred time 
     const names=body.tools?.map(t=>t.function?.name) ?? [];
     if (!['manage_tasks','make_report','make_site'].every(n=>names.includes(n))) return 'Tool schema absent';
     const input=body.messages?.findLast(m=>m.role==='user')?.content;
+    if(input==='tick it off') {
+      const schema=body.tools.find(t=>t.function?.name==='manage_tasks')?.function.parameters;
+      if(!schema?.properties?.target?.enum?.includes('last_added') ||
+          !body.messages.some(m=>m.role==='system' && /previous task was already added/.test(m.content))) return 'No verified task reference.';
+      return {toolCalls:[{name:'manage_tasks',args:{action:'complete',target:'last_added'}}]};
+    }
     if(input===reportedRequest) return {toolCalls:[{name:'manage_tasks',args:{action:'add',title:'test'}}]};
     if(input==='hi') return 'Hi! How can I help?';
     if(input==='turn it off') return 'What would you like me to turn off?';
@@ -337,7 +343,7 @@ test('Dexi accepts a repeated compact PM clock and offers a model-inferred time 
     await expect(card).toContainText('Complete task: test?');
     await win.click('#ai-ask-yes');
     await expect(thread).toContainText('Completed test.');
-    expect(mock.requests).toHaveLength(requestsBeforeComplete);
+    expect(mock.requests).toHaveLength(requestsBeforeComplete+1);
     expect((await rpc('dex:tasks-list')).filter(t=>t.title==='test').map(t=>t.done)).toEqual([true]);
     await say('turn it off');
     await expect(thread).toContainText('What would you like me to turn off?');

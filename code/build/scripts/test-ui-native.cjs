@@ -544,6 +544,10 @@ async function newtabAcceptance(){
  await wait(600);
  const counts=await js(nt,`(() => {const b=document.querySelector('#tasks-nt').getBoundingClientRect();const items=[...document.querySelectorAll('#tasks-nt .tk-todo')];const fit=items.filter(e=>e.getBoundingClientRect().bottom<=b.bottom+.1);return {fit:fit.length,tiles:document.querySelectorAll('#starred .tile').length,tasks:items.length,quote:document.querySelector('#quote').textContent}})()`);
  assert.equal(counts.fit,3);assert.equal(counts.tiles,6);assert.equal(counts.tasks,8);assert(counts.quote.length>10);
+ if(!isBaseline){
+  const anchors=await js(nt,`['.mark .crest','.cmd','.acts','#starred'].map(s=>document.querySelector(s).getBoundingClientRect().left)`);
+  assert(Math.max(...anchors)-Math.min(...anchors)<1 && anchors[0]<=48,'desktop launch controls share the leading gutter');
+ }
  await capture(nt,'newtab-og');logCase(nt,'newtab-og',counts);
  note('Original New Tab renders the daily quote, all six synthetic Starred entries and exactly the three top tasks above fold, with eight retained.');
  close(nt);
@@ -610,6 +614,8 @@ async function newtabAcceptance(){
    await size(w);
    await wait(120);
    const taskFit=await js(narrow,`(() => {const box=document.querySelector('#tasks-nt');const {bottom}=box.getBoundingClientRect();const rows=[...box.children];return {fits:rows.filter(e=>e.getBoundingClientRect().bottom<=bottom+.1).map(e=>e.querySelector('b').textContent),count:rows.length,scrollWidth:document.documentElement.scrollWidth,clientWidth:document.documentElement.clientWidth};})()`);
+   const anchors=await js(narrow,`['.mark .crest','.cmd','.acts','.daylight','#starred','#tasks-panel'].map(s=>document.querySelector(s).getBoundingClientRect().left)`);
+   assert(Math.max(...anchors)-Math.min(...anchors)<1,'narrow launch controls, Today and Tasks share the leading gutter');
    assert.equal(taskFit.count,8);
    assert.deepEqual(taskFit.fits,['Draft a complete field observation record','Field task 2','Field task 3']);
    assert.equal(taskFit.scrollWidth,taskFit.clientWidth);

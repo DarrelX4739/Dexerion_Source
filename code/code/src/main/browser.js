@@ -4326,8 +4326,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
 
   // ---------- IPC ----------
   // Sender trust: the shell and dexerion:// pages are privileged ("chrome").
-  // Ordinary https pages can only navigate their OWN tab; everything else
-  // (history, bookmarks, extensions, settings, other tabs) is denied.
+  // Websites use ordinary Chromium navigation, not privileged browser IPC.
   function chromeSender(e) {
     const wc = e.sender;
     const frame = e.senderFrame;
@@ -5362,11 +5361,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return true;
   });
   ipcMain.handle('dex:navigate', (e, tabId, input, address = null) => {
-    const k = chromeSender(e); if (!k.st) return;
+    const k = needChrome(e);
     closeAllCtx();
-    // Untrusted pages may only navigate their own tab (equivalent to
-    // window.location, which they already have). Shell/internal may target any.
-    const target = (k.shell || k.internal) ? (tabId || senderTabId(e) || k.st.active) : k.tab;
+    const target = tabId || senderTabId(e) || k.st.active;
     const t = k.st.tabs.get(target); if (!t) return;
     const shortcutIntent = address?.source === 'keyword';
     const fromAddress = address?.source === 'typed' || shortcutIntent;
@@ -7753,7 +7750,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return true;
   });
   // Future-AI capability requests (deny-by-default; see permissions.js).
-  ipcMain.handle('dex:ai-request', (e, perm) => permissions.request('assist', perm));
+  ipcMain.handle('dex:ai-request', (e, perm) => {
+    needChrome(e);
+    return permissions.request('assist', perm);
+  });
   // The page and the three-dot menu are two siblings in the same window.
   // Only the menu rectangle sits above the active page; no tab is hidden or
   // resized to paint the menu. Create the little renderer on demand and close

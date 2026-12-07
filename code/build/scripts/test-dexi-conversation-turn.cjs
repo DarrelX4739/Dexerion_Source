@@ -43,19 +43,71 @@ test('ordinary skill loop lets the model call Tasks without a keyword and keeps 
   assert.match(result.text,/private fixture/);
   assert.doesNotMatch(result.text,/Unverified/);assert.equal(turn.offer(),false);
 });
-test('a saved task can be ticked off by reference even if the provider proposes a second add', async()=>{
-  const f=fixture();
-  const add=response('manage_tasks',{action:'add',title:'test'});
-  const saved=await f.make(f.user('make me a task called test due today at 230pm')).localTool(add);
-  assert.match(saved.text,/Added.*test/);
-  assert.equal(f.tasks[0].time,'14:30');
-  f.rows.push({role:'model',model:'dexi-local',text:saved.text});
-  const turn=f.make(f.user('tick it off'));
-  assert.doesNotMatch(turn.suffix,/waiting for the day or time/);
-  assert.match((await turn.localTool(add)).text,/Completed.*test/);
-  assert.equal(f.cards[1].title,'Complete task: test?');
-  assert.equal(f.tasks.length,1);
-  assert.equal(f.tasks[0].done,true);
+test('the model chooses whether to complete the last confirmed add; local context alone is not an instruction',async()=>{
+  for (const follow of ['tick it off','All done with that one. Can you reflect that in my list?']) {
+    const f=fixture();
+    const add=response('manage_tasks',{action:'add',title:'test'});
+    const saved=await f.make(f.user('make me a task called test due today at 230pm')).localTool(add);
+    assert.match(saved.text,/Added.*test/);
+    assert.equal(f.tasks[0].time,'14:30');
+    f.rows.push({role:'model',model:'dexi-local',text:saved.text});
+    const turn=f.make(f.user(follow));
+    assert.equal(await turn.runDirect(),null,'referential language is interpreted by the chat model');
+    assert.match(turn.suffix,/last_added/);
+    assert.doesNotMatch(turn.suffix,/Added test|Complete task: test/,'do not export local result text');
+    let requests=0;
+    const call=follow==='tick it off'?{action:'complete',target:'last_added'}:{action:'complete',title:'test'};
+    const loop=createSkillLoop({turn:async()=>{requests++;return response('manage_tasks',call);},
+      localTool:turn.localTool,dispatch:()=>assert.fail('must stay local')});
+    assert.match((await loop.run(f.rows)).text,/Completed.*test/);
+    assert.equal(requests,1);
+    assert.equal(f.cards[1].title,'Complete task: test?');
+    assert.deepEqual(f.tasks.map(t=>t.done),[true]);
+  }
+});
+
+test('a recent task cannot override a newer tool choice, a normal chat answer, or an approval decision',async()=>{
+  const complete=response('manage_tasks',{action:'complete',target:'last_added'});
+  async function afterAdd() {
+    const f=fixture(),result=await f.make(f.user('Add a task called music due today')).localTool(response('manage_tasks',{action:'add',title:'music'}));
+    f.rows.push({role:'model',model:'dexi-local',text:result.text});
+    return f;
+  }
+  const chat=await afterAdd();
+  assert.equal(await chat.make(chat.user('How did rehearsal go?')).localTool({text:'How was it?'}),null);
+  const next=await afterAdd();
+  assert.match((await next.make(next.user('Start a 20 minute work sprint')).localTool(response('control_pomodoro',{action:'start',workMin:20}))).text,/20/);
+  assert.equal(next.tasks[0].done,false);
+  const denied=await afterAdd();denied.allow(false);
+  assert.match((await denied.make(denied.user('All done with that one')).localTool(complete)).text,/No task was changed/);
+  assert.equal(denied.tasks[0].done,false);
+  for(const scenario of ['different-chat','changed-id','ambiguous-title','wrong-title','stale','wrong-action']) {
+    const f=await afterAdd(),scope={};
+    if(scenario==='different-chat')scope.chat='B';
+    if(scenario==='stale')scope.now=()=>at+310000;
+    if(scenario==='changed-id')f.tasks[0].id='replacement';
+    if(scenario==='ambiguous-title')f.tasks.push({...f.tasks[0],id:'other'});
+    const turn=f.make(f.user('That one is done',{createdAt:scope.now?.()??at}),scope);
+    const call=scenario==='wrong-title'?response('manage_tasks',{action:'complete',target:'last_added',title:'different'}):
+      scenario==='wrong-action'?response('manage_tasks',{action:'add',target:'last_added',title:'music'}):complete;
+    await turn.localTool(call);
+    assert.equal(f.cards.length,1,scenario);
+    assert.ok(f.tasks.every(t=>!t.done),scenario);
+  }
+});
+
+test('a recent reference uses the saved spelling even when the model changes capitalization',async()=>{
+  for (const target of [undefined, 'last_added']) {
+    const f=fixture();
+    const add=await f.make(f.user('Add a task called Band Practice due today')).localTool(
+      response('manage_tasks',{action:'add',title:'Band Practice'}));
+    f.rows.push({role:'model',model:'dexi-local',text:add.text});
+    const outcome=await f.make(f.user('That one is all finished. Can you reflect that on my list?')).localTool(
+      response('manage_tasks',{action:'complete',title:'band practice',...(target?{target}:{})}));
+    assert.match(outcome.text,/Completed.*Band Practice/);
+    assert.equal(f.cards.at(-1).title,'Complete task: Band Practice?');
+    assert.equal(f.tasks[0].done,true);
+  }
 });
 
 test('an unrelated message after saving or after a missing date does not repeat the date question', async()=>{
@@ -65,13 +117,79 @@ test('an unrelated message after saving or after a missing date does not repeat 
     const first=await f.make(f.user(request)).localTool(add);
     f.rows.push({role:'model',model:'dexi-local',text:first.text});
     const hello=f.make(f.user('hi'));
-    assert.doesNotMatch(hello.suffix,/waiting for the day or time/);
+    assert.doesNotMatch(hello.suffix,/same unfinished task/);
     assert.deepEqual(await hello.localTool({...add,text:'Hi!'}),{text:'Hi!'});
     f.rows.push({role:'model',model:'dexi-local',text:'Hi!'});
     const next=f.make(f.user('turn it off'));
-    assert.doesNotMatch(next.suffix,/waiting for the day or time/);
+    assert.doesNotMatch(next.suffix,/same unfinished task/);
     assert.equal(await next.localTool({text:'What should I turn off?'}),null);
     assert.equal(f.tasks.length,Number(request.includes('today')));
+  }
+});
+
+test('a new model-selected action wins even when it contains a pending task’s missing field',async()=>{
+  const f=fixture();
+  const q=await f.make(f.user('Add a task called practice')).localTool(response('manage_tasks',{action:'add',title:'practice'}));
+  f.rows.push({role:'model',model:'dexi-local',text:q.text});
+  const t=f.make(f.user('Start a 20 minute work sprint today instead'));
+  assert.match(t.suffix,/Only if the newest message supplies the missing deadline/);
+  assert.match((await t.localTool(response('control_pomodoro',{action:'start',workMin:20}))).text,/20/);
+  assert.equal(f.tasks.length,0);
+  assert.deepEqual(f.cards.map(c=>c.name),['control_pomodoro']);
+});
+
+test('a new request after midnight gets that day even if an older task was waiting for a date',async()=>{
+  const before=new Date(2032,4,1,23,59,59).getTime(), after=before+2000;
+  const f=fixture();
+  const q=await f.make(f.user('Add a task called Practice',{createdAt:before}),{now:()=>before})
+    .localTool(response('manage_tasks',{action:'add',title:'Practice'}));
+  assert.match(q.text,/What day/);
+  f.rows.push({role:'model',model:'dexi-local',text:q.text});
+  const t=f.make(f.user('Add a task called Laundry due today',{createdAt:after}),{now:()=>after});
+  assert.match(t.suffix,/Task request calendar: 2032-05-02/);
+  assert.match(t.suffix,/newly supplied date uses the latest message/);
+  const date=/Task request calendar: (\d{4}-\d{2}-\d{2})/.exec(t.suffix)[1];
+  const result=await t.localTool(response('manage_tasks',{action:'add',title:'Laundry',date}));
+  assert.match(result.text,/Added.*Laundry/);
+  assert.deepEqual(f.tasks.map(row=>[row.title,row.date]),[['Laundry','2032-05-02']]);
+});
+
+test('a relative date supplied for the first time after midnight uses the answer’s local day',async()=>{
+  const before=new Date(2032,4,1,23,59,59).getTime(), after=before+2000;
+  for (const date of ['2032-05-01','2032-05-02']) {
+    const f=fixture();
+    const q=await f.make(f.user('Add a task called Practice',{createdAt:before}),{now:()=>before})
+      .localTool(response('manage_tasks',{action:'add',title:'Practice'}));
+    f.rows.push({role:'model',model:'dexi-local',text:q.text});
+    const answer=f.make(f.user('Due today',{createdAt:after}),{now:()=>after});
+    const result=await answer.localTool(response('manage_tasks',{action:'add',title:'Practice',date}));
+    if (date==='2032-05-02') {
+      assert.match(result.text,/Added.*Practice/);
+      assert.deepEqual(f.tasks.map(row=>row.date),['2032-05-02']);
+    } else {
+      assert.match(result.text,/couldn’t verify the requested due date/);
+      assert.equal(f.cards.length,0);
+      assert.equal(f.tasks.length,0);
+    }
+  }
+});
+
+test('a time clarification can provide the first due date without carrying yesterday into today',async()=>{
+  const before=new Date(2032,4,1,23,59,59).getTime(), after=before+2000;
+  for (const [request,reply,expected] of [
+    ['Add a task called Practice due at 4','Today at 4 AM','2032-05-02'],
+    ['Add a task called Practice due today at 4','AM','2032-05-01'],
+  ]) {
+    const f=fixture();
+    const q=await f.make(f.user(request,{createdAt:before}),{now:()=>before})
+      .localTool(response('manage_tasks',{action:'add',title:'Practice'}));
+    assert.match(q.text,/Include AM or PM/);
+    f.rows.push({role:'model',model:'dexi-local',text:q.text});
+    const answer=f.make(f.user(reply,{createdAt:after}),{now:()=>after});
+    assert.match(answer.suffix,/Task request calendar: 2032-05-02/);
+    const result=await answer.localTool(response('manage_tasks',{action:'add',title:'Practice',date:expected,time:'04:00'}));
+    assert.match(result.text,/Added.*Practice/);
+    assert.deepEqual(f.tasks.map(row=>[row.date,row.time]),[[expected,'04:00']]);
   }
 });
 
@@ -85,7 +203,7 @@ test('an incomplete deadline answer clears the clarification after one attempt',
   const answer=await follow.localTool(add);
   assert.match(answer.text,/full due date and time together/);
   f.rows.push({role:'model',model:'dexi-local',text:answer.text});
-  assert.doesNotMatch(f.make(f.user('tomorrow')).suffix,/waiting for the day or time/);
+  assert.doesNotMatch(f.make(f.user('tomorrow')).suffix,/same unfinished task/);
   assert.equal(f.tasks.length,0);
 });
 test('relative task clarification is bound to the immediately preceding local question, account, chat and original clock', async()=>{
@@ -899,7 +1017,8 @@ test('a bound clarification and explicit earlier draft have their own local cale
   assert.match(question.text,/Include AM or PM/);
   f.rows.push({role:'model',model:'dexi-local',text:question.text});
   const bound=read(f,'1115 PM',after);
-  assert.match(bound.suffix,/Task request calendar: 2032-05-01/);
+  assert.match(bound.suffix,/Task request calendar: 2032-05-02/);
+  assert.match(bound.suffix,/original request calendar only for the unfinished task: 2032-05-01/);
   assert.match((await bound.localTool(response('manage_tasks',{action:'add',title:'pack reeds',time:'23:15',date:'2032-05-02'}))).text,/Added/);
   assert.equal(f.tasks.length,1);
   assert.deepEqual([f.tasks[0].date,f.tasks[0].time],['2032-05-02','23:15']);

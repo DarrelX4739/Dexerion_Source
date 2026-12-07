@@ -495,19 +495,33 @@ body.ai .daylight{display:none}
   }
 }
 
-/* The 620px desktop column keeps the installed build's geometry. In a
-   narrower native page, place Today below the launch controls so opening
-   Dexi does not push search past the first screen. */
+/* One leading edge ties the crest, address field and Starred shelf together.
+   Keep the artwork and search width; don't realign AI chat or custom skins. */
 @scope (:root:not([data-skin]) body:not(.ai)) {
+  :scope { align-items: flex-start; }
+  .mark { align-items: flex-start; }
+  .acts #ai-btn { padding-inline-start: 0; }
+  .empty { text-align: start; }
+  @media (min-width:1101px) and (min-height:541px) {
+    :scope { padding-block-start: clamp(20px,3vh,32px); padding-inline: clamp(24px,3vw,48px); }
+    /* Keep Today in the upper-left, in flow so a long quote can't cover search. */
+    .daylight { position: static; width: min(620px,100%); display: grid;
+      grid-template: "clock quote" auto "date quote" auto / max-content minmax(0,1fr);
+      align-content: start; gap: 0 18px; margin: 0 0 clamp(24px,4vh,44px); }
+    .daylight .clock { grid-area: clock; align-self: end; }
+    .daylight .date { grid-area: date; }
+    .daylight .qline { grid-area: quote; border-inline-start: 1px solid var(--pborder); padding-inline-start: 18px; }
+    .daylight .quote { border: 0; padding: 0; margin: 0; font-size: 13px; }
+  }
   :scope > :is(.daylight,.mark,.cmd,.acts), .mark .sub { animation: none; }
   :is(.mark .sub,.daylight .date,.daylight .author,.sect .n,.cmd .go,.empty,.empty b) {
     color: var(--launch-secondary);
   }
   .daylight :is(.quote,.author):not(:empty) { display: block; overflow-wrap: anywhere; }
-  @media (max-width:1100px) {
+  @media (max-width:1100px), (max-height:540px) {
     :scope > :is(.cmd,.sect,#starred,#tasks-panel,.daylight) { width: min(620px,100%); }
     .daylight {
-      order: 1; display: grid; grid-template-columns: auto minmax(0,1fr);
+      position: static; order: 1; display: grid; grid-template-columns: auto minmax(0,1fr);
       grid-template-areas: "clock quote" "date quote"; align-content: start;
       gap: 0 18px; text-align: start; margin: 20px 0 0;
       padding-block-start: 12px; border-block-start: 1px solid var(--pborder);
@@ -519,6 +533,7 @@ body.ai .daylight{display:none}
     .daylight .author { margin-top: 3px; }
     :scope > :is(.sect,#starred,#tasks-panel) { order: 2; }
     :scope > .sect { margin-top: 22px; }
+    #tasks-panel { margin-inline: 0; }
     #starred { grid-template-columns: repeat(auto-fill,minmax(min(176px,100%),1fr)); }
   }
   @media (max-width:460px) {
@@ -534,14 +549,14 @@ body.ai .daylight{display:none}
     .mark h1 { margin-block-start: 8px; }
     .cmd { margin-block-start: 14px; }
     .acts { margin-block-start: 6px; }
-    #tasks-panel { position: static; width: min(620px,100%); margin: 24px auto 0; max-height: none; overflow: visible; }
+    #tasks-panel { position: static; width: min(620px,100%); margin: 24px 0 0; max-height: none; overflow: visible; }
   }
   @media (max-width:260px) {
     :scope { padding-inline: clamp(4px,3vw,8px); }
-    .mark,.acts { max-width: 100%; text-align: center; }
+    .mark,.acts { max-width: 100%; text-align: start; }
     .mark h1 { font-size: clamp(12px,7vw,20px); }
     .mark .sub,.acts #ai-btn { overflow-wrap: anywhere; }
-    .acts #ai-btn { max-width: 100%; padding-inline: 4px; white-space: normal; }
+    .acts #ai-btn { max-width: 100%; padding-inline: 4px; white-space: normal; text-align: start; }
     .cmd .lead { display: none; }
     .cmd #q { padding-inline: 8px; }
     .cmd #q::placeholder { opacity: 0; }

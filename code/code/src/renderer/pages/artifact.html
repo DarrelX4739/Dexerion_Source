@@ -50,7 +50,7 @@ body.dxa-site-preview .dxa-page-bar {
 }
 body.dxa-site-preview .dxa-page-bar:hover,
 body.dxa-site-preview .dxa-page-bar:focus-within { opacity: 1; }
-body.dxa-site-preview .dxa-page-bar > :not(.dxa-page-title):not(#overlayStatus):not(#sitePages):not(#btnCopyHtml):not(#btnReload):not(#btnFullscreen):not(#btnOpenTab):not(#btnCloseOverlay) { display: none !important; }
+body.dxa-site-preview .dxa-page-bar > :not(.dxa-page-title):not(#overlayStatus):not(#sitePages):not(#btnCopyHtml):not(#btnReload):not(#btnFullscreen):not(#btnOpenTab):not(#btnCloseOverlay):not(#hidePreviewMenu) { display: none !important; }
 body.dxa-site-preview .dxa-page-title { flex: 0 1 auto; max-width: 220px; }
 body.dxa-site-preview .dxa-page-body { margin: 0; width: 100%; padding: 0; max-width: none; height: 100vh; height: 100dvh; }
 body.dxa-site-preview .dxa-site { position: relative; height: 100%; min-height: 0; border: 0; border-radius: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -72,9 +72,16 @@ body.dxa-site-preview .dxa-page-pick { font-size: 11.5px; }
 body.dxa-site-preview .dxa-issues,
 body.dxa-site-preview .dxa-preview-issues { display: none !important; }
 @media print { body.dxa-site-preview .dxa-page-bar { position: static; opacity: 1; } }
+/* The return control belongs to viewer chrome, not to the report or site. */
+#bar[data-menu-collapsed], #showPreviewMenu[hidden] { display: none; }
+#showPreviewMenu { position: fixed; inset-block-start: 8px; inset-inline-end: 8px;
+  z-index: 6; min-height: 32px; padding-inline: 11px; background: var(--pbg);
+  color: var(--pfg); border: 1px solid var(--pborder-2); border-radius: 8px; }
+#showPreviewMenu:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media print { #showPreviewMenu { display: none !important; } }
 </style>
 </head><body>
-<div class="dxa-page-bar">
+<div class="dxa-page-bar" id="bar">
   <span class="dxa-page-kind" id="kind">Artifact</span>
   <h1 class="dxa-page-title" id="title">Artifact</h1>
   <span class="dxa-overlay-status" id="overlayStatus" role="status" aria-live="polite" hidden></span>
@@ -86,9 +93,12 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
   <button class="btn ghost" id="btnReload" type="button" title="Reload the preview">Reload</button>
   <button class="btn ghost" id="btnFullscreen" type="button" hidden title="Fill the whole window (Esc to exit)">Fullscreen</button>
   <button class="btn ghost" id="btnOpenTab" type="button" hidden>Open in a tab</button>
+  <button class="btn ghost" id="hidePreviewMenu" type="button" aria-controls="bar" aria-expanded="true" hidden>Hide menu</button>
   <button class="btn ghost" id="btnCloseOverlay" type="button" hidden title="Close (Esc)" aria-label="Close the preview">✕</button>
 </div>
+<button type="button" class="btn" id="showPreviewMenu" aria-controls="bar" aria-expanded="false" hidden>Show menu</button>
 <div class="dxa-page-body" id="body"></div>
+<script src="dexerion://assets/preview-menu.js"></script>
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/ai-markdown.js"></script>
 <script src="dexerion://assets/ai-artifacts.js"></script>
@@ -133,9 +143,16 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
     kindEl.textContent = artifact.kind || 'artifact';
     window.DexArtifacts.renderBody(body, artifact, { document });
 
+    // Reports can open either in their dedicated viewer or in this full tab.
+    if (artifact.kind === 'site' || artifact.kind === 'report')
+      document.getElementById('hidePreviewMenu').hidden = false;
     if (artifact.kind === 'site') {
       document.body.classList.add('dxa-site-preview');
       const siteEl = body.querySelector('.dxa-site');
+      // The outer toolbar owns standalone navigation; its invisible duplicate
+      // inside the site card must not intercept Tab when the menu is closed.
+      const cardBar = siteEl?.querySelector('.dxa-sitebar');
+      if (cardBar) cardBar.inert = true;
       const sitePages = document.getElementById('sitePages');
       const btnCopyHtml = document.getElementById('btnCopyHtml');
       btnCopyHtml.hidden = false;

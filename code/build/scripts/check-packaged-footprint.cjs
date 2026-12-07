@@ -20,6 +20,7 @@ const REQUIRED = Object.freeze([
   'assets/ocr/tesseract-core-lstm.wasm.js', 'assets/ocr/tesseract-core-simd-lstm.wasm.js',
   'assets/ocr/tesseract-core-relaxedsimd-lstm.wasm.js',
   'assets/vendor/lucide.min.js', 'assets/vendor/lucide-shell.js', 'assets/vendor/motion.js',
+  'assets/preview-menu.js',
 ]);
 
 function checkPackagedFootprint(archive) {

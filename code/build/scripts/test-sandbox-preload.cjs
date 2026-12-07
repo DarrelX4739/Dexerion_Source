@@ -66,6 +66,56 @@ test('only explicitly assigned application documents and internal main frames ge
   ]) assert.equal(Boolean(fixture(t, url, '', main, confirmedLocalPage).exposed.dexerion), trusted, url);
 });
 
+test('navigation and AI permission handlers check the registered top-level sender before side effects', () => {
+  const browser = fs.readFileSync(path.join(__dirname, '../../code/src/main/browser.js'), 'utf8');
+  const between = (start, end) => {
+    const from = browser.indexOf(start), to = browser.indexOf(end, from + 1);
+    assert.ok(from >= 0 && to > from, 'Expected the real browser handler source');
+    return browser.slice(from, to);
+  };
+  const calls = [], handlers = new Map();
+  const nativeShellUrl = 'file:///app/src/renderer/shell.html';
+  const wc = url => ({
+    mainFrame: {url},
+    loadURL: url => { calls.push(['navigate', url]); return Promise.resolve(); },
+  });
+  const shell = wc(nativeShellUrl), page = wc('dexerion://newtab'),
+    website = wc('https://fixture.example/'), localFile = wc('file:///fixture.html');
+  const tabs = new Map([['internal', page], ['website', website], ['file', localFile]]
+    .map(([id, webContents]) => [id, {view: {webContents}}]));
+  const st = {win: {webContents: shell}, active: 'internal', tabs};
+  const deps = {
+    ipcMain: {handle: (name, fn) => handlers.set(name, fn)},
+    windows: new Map([['fixture', st]]), nativeShellUrl,
+    pageWithoutQuery: url => url.split(/[?#]/, 1)[0],
+    snipState: new Map(), reportOverlayState: new Map(),
+    siteOverlayState: new Map(), inspectorWindows: new Map(),
+    closeAllCtx: () => calls.push(['dismiss']),
+    senderTabId: e => [...tabs].find(([, t]) => t.view.webContents === e.sender)?.[0],
+    resolveInput: input => input,
+    permissions: {request: (actor, perm) => { calls.push(['permission', actor, perm]); return {granted:false}; }},
+  };
+  new Function(...Object.keys(deps), [
+    between('  function chromeSender(e)', '  // Unlike generic internal-page handlers'),
+    between("  ipcMain.handle('dex:navigate',", "  ipcMain.handle('dex:nav',"),
+    between("  ipcMain.handle('dex:ai-request',", '  // The page and the three-dot menu'),
+  ].join('\n'))(...Object.values(deps));
+
+  const navigate = handlers.get('dex:navigate'), permission = handlers.get('dex:ai-request');
+  const event = (sender, senderFrame = sender.mainFrame) => ({sender, senderFrame});
+  for (const denied of [event(website), event(localFile), event(page, {url:'dexerion://settings'}),
+    event(shell, {url:nativeShellUrl}), event(wc('dexerion://settings'))]) {
+    assert.throws(() => navigate(denied, 'internal', 'https://fixture.example/'), /denied/);
+    assert.throws(() => permission(denied, 'page.read'), /denied/);
+  }
+  assert.deepEqual(calls, []);
+  navigate(event(shell), 'internal', 'https://fixture.example/explicit');
+  navigate(event(page), null, 'https://fixture.example/own-page');
+  assert.deepEqual(permission(event(shell), 'page.read'), {granted:false});
+  assert.deepEqual(calls, [['dismiss'], ['navigate','https://fixture.example/explicit'],
+    ['dismiss'], ['navigate','https://fixture.example/own-page'], ['permission','assist','page.read']]);
+});
+
 test('Google account linking sends the isolated report without a public bridge', async t => {
   const f = fixture(t, 'https://accounts.google.com/', '<a aria-label="Google Account: demo@example.test">Profile</a>');
   await settle();

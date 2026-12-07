@@ -95,6 +95,31 @@ function clickOverlayButton(app, product, id) {
     + 'var label=b.textContent||"";b.click();return label;})()');
 }
 
+// Collapsing chrome must not rebuild either the live site frame or report.
+async function checkMenuRoundTrip(app, product) {
+  const selector = product === 'site' ? 'iframe.dxa-frame' : '#wrap .dxa-report';
+  if (product === 'site') {
+    await expect.poll(() => viewDom(app, 'site', "Boolean(document.querySelector('#ping'))", true)).toBe(true);
+    await viewDom(app, 'site', "document.documentElement.dataset.menuTest = 'unchanged'", true);
+  }
+  const result = await overlayDom(app, product, `(() => {
+    const menu = document.getElementById('bar');
+    const hide = document.getElementById('hidePreviewMenu');
+    const show = document.getElementById('showPreviewMenu');
+    const before = document.querySelector(${JSON.stringify(selector)});
+    const visible = el => !!el.getClientRects().length;
+    hide.focus(); hide.click();
+    const hidden = !visible(menu) && visible(show) && show === document.activeElement &&
+      show.getAttribute('aria-expanded') === 'false';
+    show.click();
+    return {hidden, reopened: visible(menu) && !visible(show) && hide === document.activeElement &&
+      hide.getAttribute('aria-expanded') === 'true', sameContent: !!before && before === document.querySelector(${JSON.stringify(selector)})};
+  })()`);
+  expect(result).toEqual({hidden:true, reopened:true, sameContent:true});
+  if (product === 'site')
+    expect(await viewDom(app, 'site', 'document.documentElement.dataset.menuTest', true)).toBe('unchanged');
+}
+
 test('site and report preview chrome: widths, expand, reload, console, edit, fullscreen', async () => {
   const mock = await startAiMock();
   mock.replyFor = (body) => {
@@ -205,6 +230,7 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       await card.getByRole('button', { name: 'Preview', exact: true }).click();
       await expect.poll(async () => (await overlayUrls(app)).some((u) => /artifact\?/.test(u)), { timeout: 20000 }).toBe(true);
       await expect.poll(async () => overlayDom(app, 'site', '!!document.getElementById("btnFullscreen") && !document.getElementById("btnFullscreen").hidden'), { timeout: 15000 }).toBe(true);
+      await checkMenuRoundTrip(app, 'site');
       expect(await clickOverlayButton(app, 'site', 'btnFullscreen')).toBe('Fullscreen');
       await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'site' })), { timeout: 15000 }).toBe(true);
       await expect.poll(async () => overlayDom(app, 'site', 'document.getElementById("btnFullscreen").textContent'), { timeout: 15000 }).toBe('Exit fullscreen');
@@ -241,6 +267,7 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       await expect.poll(async () => standaloneArtifactDom(app, '!document.querySelector(".dxa-page-bar .dxa-width-btn")'), { timeout: 15000 }).toBe(true);
       await expect.poll(async () => standaloneArtifactDom(app, '!document.querySelector(".dxa-frame").classList.contains("dxa-frame-phone") && !document.querySelector(".dxa-frame").classList.contains("dxa-frame-tablet")'), { timeout: 15000 }).toBe(true);
       const topButtons = await standaloneArtifactDom(app, 'Array.from(document.querySelectorAll(".dxa-page-bar button")).filter(function(b){return !b.hidden && getComputedStyle(b).display!=="none";}).map(function(b){return b.id;})');
+      expect(topButtons).toContain('hidePreviewMenu');
       expect(topButtons).toContain('btnCopyHtml');
       expect(topButtons).toContain('btnFullscreen');
       expect(topButtons).not.toContain('btnPhone');
@@ -309,6 +336,7 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       expect(chrome.fs).toBe(true);
       expect(chrome.exit).toBe(true);
       expect(chrome.tab).toBe(true);
+      await checkMenuRoundTrip(app, 'report');
 
       expect(await clickOverlayButton(app, 'report', 'btnFullscreen')).toBe('Fullscreen');
       await expect.poll(async () => win.evaluate(() => window.dexerion.invoke('dex:overlay-fullscreen-state', { kind: 'report' })), { timeout: 15000 }).toBe(true);

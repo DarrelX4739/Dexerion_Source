@@ -48,7 +48,6 @@ function localFallback(text, calls) {
 const denied='No browser action ran. Ask for the action directly in this chat.';
 const unsafeText=/(?:^\s*["'“‘`>]|[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:hypothetical(?:ly)?|pretend|simulate|suppose|forwarded|translate|explain|summari[sz]e|just an example|if I (?:were|said|asked)|do not|don['’]?t|never|instead of|how (?:do|can|would) i)\b)/i;
 const attempts=new WeakMap(), clarification=new WeakMap(), addedTasks=new WeakMap();
-const completeLastTask=/^(?:please\s+)?(?:(?:tick|check|cross) (?:it|that) off|mark (?:it|that) (?:as )?(?:done|complete)|complete (?:it|that))[.!]?$/i;
 const namedTaskTitle=/\b(?:called|named|call it|name it)\s+([^;\r\n]+?)(?=\s+(?:(?:with\s+)?(?:high|medium|low)\s+priority|due\b|for (?:today|tomorrow)\b|(?:on|in|to) (?:my|the) (?:task list|checklist|to[ -]?do list)\b)|[.!?]?$)/i;
 // Wording is not a capability or routing signal. After the provider selects
 // a real tool, withhold known negations/examples and quoted instructions.
@@ -123,12 +122,16 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           previous.text===pending.question && answersDeadline(pending,message.text)) prior=pending;
     }
     const added=addedTasks.get(owner);
-    if (added?.account===account && added.chat===chat && now()-added.at<=300000 &&
+    if (added?.account===account && added.chat===chat && now()>=added.at && now()-added.at<=300000 &&
         rows.at(-3)?.id===added.messageId && previous?.role==='model' &&
-        previous.model==='dexi-local' && previous.text===added.text &&
-        completeLastTask.test(message.text.trim())) recentTask=added.task;
+        previous.model==='dexi-local' && previous.text===added.text) recentTask=added.task;
   }
-  const calendar=message ? taskCalendar(prior?.at ?? message.createdAt) : '';
+  const calendar=message ? taskCalendar(message.createdAt) : '';
+  const pendingCalendar=prior ? taskCalendar(prior.at) : '';
+  const dateSuppliedNow=Boolean(prior && (prior.field==='date' ||
+    prior.field==='time' &&
+      !readDate(outsideTaskTitle(prior.text,prior.title),new Date(prior.at)) &&
+      readDate(outsideTaskTitle(message.text,prior.title),new Date(message.createdAt))));
   const draftForCalendar=message && !prior ? previousDraft(turns(),now()) : null;
   const draftCalendar=draftForCalendar ? taskCalendar(draftForCalendar.createdAt) : '';
   let first=true;
@@ -140,13 +143,16 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       ' Task request calendar: '+calendar+
       '. For a Tasks due date, interpret relative calendar words using this request calendar, even if the current device date shown elsewhere is different. Other questions use the current device clock.'+
       (draftCalendar && draftCalendar!==calendar ? ' Only if this request explicitly confirms the earlier task draft, use that draft’s calendar instead: '+draftCalendar+'.' : '')+
-      (prior ? ' The last task request is waiting for the day or time; combine the latest reply with that request. A reply can repeat the same clock with AM/PM or restate it in 24-hour time (1115 PM means 23:15); do not ask for AM/PM again once given.'+
+      ' The newest user message takes precedence for every tool. If it is a new request, respond to that request; if it is just conversation, answer normally without a tool. Use the conversation, device calendar, and available tools before asking for a detail. Ask only if missing information would change the action or its target. Never guess the target of a destructive change.'+
+      (recentTask ? ' The previous task was already added. If the latest message asks to complete that same task, call manage_tasks with action complete and target last_added. Do not add it again. No title or other private task data is needed.' : '')+
+      (prior ? ' Only if the newest message supplies the missing deadline for the same unfinished task, combine the latest reply with that request.'+
+        (dateSuppliedNow ? ' A newly supplied date uses the latest message’s calendar.' :
+          pendingCalendar && pendingCalendar!==calendar ? ' Use this original request calendar only for the unfinished task: '+pendingCalendar+'.' : '')+
+        ' A reply can repeat the same clock with AM/PM or restate it in 24-hour time (1115 PM means 23:15); do not ask for AM/PM again once given.'+
         (prior.inferredClock ? ' The inferred local due time was already verified; provide the missing date without changing the time.' : '') : '') : '',
     localTool:async reply=>{
       const initial=first;first=false;
       let calls=Array.isArray(reply?.toolCalls)?reply.toolCalls:[];
-      if (initial && recentTask && stillFresh())
-        calls=[{name:'manage_tasks',input:{action:'complete',title:recentTask.title}}];
       if (initial && !prior && reply && !reply.artifact && stillFresh() && !unsafeText.test(message.text))
         calls=localFallback(message.text,calls);
       const local=calls.filter(c=>native.isNativeTool(skillOf(c?.name)?.id));
@@ -158,6 +164,24 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           unsafeText.test(executionText(message.text,name==='manage_tasks'?input:null))) return {text:denied};
       if (prior && (local.length!==1 || name!=='manage_tasks' || input.action!=='add' ||
           typeof input.title!=='string' || input.title.trim().toLowerCase()!==prior.title)) prior=null;
+      // An opaque reference is scoped to one immediately preceding verified
+      // add, never a guessed task-list position or a provider-supplied ID.
+      let boundTask=null;
+      const matchesRecentTitle=title=>recentTask && typeof title==='string' &&
+        title.trim().toLowerCase()===recentTask.title.trim().toLowerCase();
+      if (name==='manage_tasks' && Object.hasOwn(input,'target')) {
+        const {target,...args}=input;
+        if (local.length!==1 || args.action!=='complete' || target!=='last_added' || !recentTask ||
+            (args.title!==undefined && !matchesRecentTitle(args.title)))
+          return {text:'I couldn’t verify which task you meant. Nothing changed.'};
+        boundTask=recentTask;
+        input={...args,title:boundTask.title};
+      } else if (name==='manage_tasks' && input.action==='complete' && matchesRecentTitle(input.title)) {
+        // Some providers name the task from the user's previous message.
+        // Keep the same local ID check rather than resolving an old title anew.
+        boundTask=recentTask;
+        input={...input,title:boundTask.title};
+      }
       let seen=attempts.get(owner);
       if (!seen) attempts.set(owner,seen=new Map());
       for (const [key,when] of seen) if (now()-when>=120000) seen.delete(key);
@@ -177,7 +201,9 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       };
       if (name==='manage_tasks') input=stripDraftFlag(input);
       const text=prior ? prior.text+' '+message.text : draft?.text??message.text;
-      const at=prior?.at ?? draft?.createdAt ?? message.createdAt;
+      // A time-only reply preserves the previously given date. A date first
+      // supplied in this turn belongs to this turn's local calendar.
+      const at=prior && !dateSuppliedNow ? prior.at : draft?.createdAt ?? message.createdAt;
       let ran=false;
       try {
         if (local.length>1) {
@@ -240,7 +266,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           else {
             if (rel) input={...input,date:rel.date,time:rel.time};
             else if (clock) input={...input,time:clock};
-            proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel,clock,fieldsText:outsideTitle,dateFields:prior?.field==='date'?message.text:outsideTitle,referencedTask:recentTask?.title});
+            proposal=native.decision(text,{toolCalls:[{name,input}]},new Date(at),{conversational:true,relative:rel,clock,fieldsText:outsideTitle,dateFields:prior && dateSuppliedNow?outsideTaskTitle(message.text,input.title):outsideTitle,referencedTask:boundTask?.title});
           }
           // A computed deadline is not authority to substitute a different
           // task or turn an explicit high priority into an invented one.
@@ -280,7 +306,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
           ' This is the first occurrence of '+cmd.input.time+' ('+occurrence+').'};
         const match=()=>tasks('list').filter(t=>t.title.trim().toLowerCase()===cmd.input.title.toLowerCase());
         const target=isTask && ['complete','reopen'].includes(cmd.action) ? match() : null;
-        if (target && (target.length!==1 || recentTask && target[0].id!==recentTask.id))
+        if (target && (target.length!==1 || boundTask && target[0].id!==boundTask.id))
           return {text:'I couldn’t identify one task with that title. Nothing changed.'};
         const timerStillMatches=name==='control_pomodoro' ? bindPomodoroApproval(cmd,timer) : null;
         const ok=proposal.approval===false || await confirm(name,proposal);
@@ -331,7 +357,6 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
   turn.runDirect = () => {
     if (!turn.offer() || prior || !turn.fresh()) return null;
     const text=message.text;
-    if (recentTask) return turn.localTool({});
     const proposal=bookmarkLibraryRequest.test(text.trim()) ? {name:'manage_bookmarks',input:{action:'show_library'}} :
       focusProposal(text,true);
     return proposal ? turn.localTool({toolCalls:[proposal]}) : null;

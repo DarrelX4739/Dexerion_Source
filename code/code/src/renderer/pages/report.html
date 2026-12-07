@@ -273,8 +273,16 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   .dxa-report a[href^="http"]::after{content:" (" attr(href) ")";font-size:8pt;color:#555}
 }
 .print-only,.dxa-print-only{display:none}
+/* The return control belongs to viewer chrome, not to the report or site. */
+#bar[data-menu-collapsed], #showPreviewMenu[hidden] { display: none; }
+#showPreviewMenu { position: fixed; inset-block-start: 8px; inset-inline-end: 8px;
+  z-index: 6; min-height: 32px; padding-inline: 11px; background: var(--pbg);
+  color: var(--pfg); border: 1px solid var(--pborder-2); border-radius: 8px; }
+#showPreviewMenu:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media print { #showPreviewMenu { display: none !important; } }
 </style></head><body>
 <div class="bar" id="bar" hidden>
+  <button type="button" class="btn" id="hidePreviewMenu" aria-controls="bar" aria-expanded="true">Hide menu</button>
   <button type="button" class="btn" id="btnCloseOverlay" title="Close (Esc)" aria-label="Close this report" hidden>✕</button>
   <label for="theme">Design</label>
   <select id="theme" aria-label="Design"></select>
@@ -310,6 +318,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   <button type="button" class="btn" id="btnFullscreen" title="Fill the whole window (Esc to exit)" hidden>Fullscreen</button>
   <button type="button" class="btn" id="btnOpenTab" title="Open in a new tab" hidden>Open in tab</button>
 </div>
+<button type="button" class="btn" id="showPreviewMenu" aria-controls="bar" aria-expanded="false" hidden>Show menu</button>
 <div class="wrap" id="wrap"><p class="err">Loading…</p></div>
 <button type="button" class="top-btn" id="btnTop" hidden aria-label="Back to top" title="Back to top">↑</button>
 
@@ -365,6 +374,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   </div>
 </div>
 
+<script src="dexerion://assets/preview-menu.js"></script>
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/ai-markdown.js"></script>
 <script src="dexerion://assets/ai-artifacts.js"></script>
