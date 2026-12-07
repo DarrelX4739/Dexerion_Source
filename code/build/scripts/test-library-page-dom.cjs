@@ -16,6 +16,7 @@ async function page(t,name,invoke,state={ui:{}}) {
   dom.window.dexerion={invoke:(channel,...args)=>channel==='dex:get-state'?Promise.resolve(state):invoke(channel,...args),
     on:(name,handler)=>listeners.set(name,handler)};
   dom.window.eval(fs.readFileSync(path.join(dir,'assets/page-theme.js'),'utf8'));
+  if(name==='files')dom.window.eval(fs.readFileSync(path.join(dir,'assets/ai-artifacts.js'),'utf8'));
   for(const script of document.querySelectorAll('script:not([src])'))dom.window.eval(script.textContent);
   await flush();
   return document;
@@ -134,18 +135,21 @@ test('shipped Sessions page submits, inspects, opens and confirms removal of a s
   confirmed=true;find('Remove').click();await flush();assert.deepEqual(rows,[]);
   assert.equal(d.querySelector('.session-toggle'),null);
 });
-async function filesSearchFixture(t) {
+async function filesSearchFixture(t,{deferInventory=false}={}) {
   const harbour={title:'Harbour report',kind:'report',chatId:'one',index:0,version:1};
   const robotics={title:'Robotics site',kind:'site',chatId:'two',index:1,version:1};
-  const requests=[],openedChats=[];
-  const d=await page(t,'files',async(channel,arg)=>{
-    if(channel==='dex:ai-reports-list')return [harbour,robotics];
+  const requests=[],openedChats=[],openedReports=[];
+  let completeInventory;
+  const d=await page(t,'files',async(channel,arg,second)=>{
+    if(channel==='dex:ai-reports-list')return deferInventory
+      ? new Promise(resolve=>completeInventory=()=>resolve([harbour,robotics])) : [harbour,robotics];
     if(channel==='dex:ai-chats-list')return [{id:'one',title:'Harbour briefing',messageCount:2},{id:'two',title:'Robotics chat',messageCount:3}];
     if(channel==='dex:ai-artifacts-search'){
       assert.equal(arg.limit,30);
       return new Promise((resolve,reject)=>requests.push({term:arg.q,resolve,reject}));
     }
     if(channel==='dex:ai-open-chat'){openedChats.push(arg);return true;}
+    if(channel==='dex:new-tab'){openedReports.push([arg,second]);return true;}
     throw Error(channel);
   });
   let serial=0, scheduled=new Map();
@@ -158,8 +162,9 @@ async function filesSearchFixture(t) {
     return serial;
   };
   w.clearTimeout=id=>scheduled.delete(id);
-  return {d,q,requests,harbour,robotics,openedChats,
+  return {d,q,requests,harbour,robotics,openedChats,openedReports,
     type(term){q.value=term;q.dispatchEvent(new w.InputEvent('input',{bubbles:true}));},
+    async releaseInventory(){assert.ok(completeInventory);completeInventory();await flush();},
     async debounce(){
       assert.equal(scheduled.size,1);
       const callback=scheduled.values().next().value;
@@ -235,6 +240,50 @@ test('an artifact-only search result keeps the focused chat button and exclusive
     await flush();
   }
   assert.deepEqual(f.openedChats,['two','two']);
+});
+
+test('late Files startup inventory leaves an accepted artifact result mounted and opens the same matched block once',async t=>{
+  const f=await filesSearchFixture(t,{deferInventory:true});
+  f.type('harbour');await f.debounce();
+  const hit={...f.harbour,title:'Field guide',snippet:'Harbour reference',blockIndex:3};
+  f.requests[0].resolve([hit]);await flush();
+  assert.deepEqual(f.titles(),['Field guide']);
+  assert.deepEqual(f.titles('chats'),[]);
+  const open=f.d.querySelector('#reports button');
+  open.focus();
+  await f.releaseInventory();
+  assert.equal(f.d.querySelector('#reports button'),open);
+  assert.equal(f.d.activeElement,open);
+  assert.match(f.d.getElementById('reports').textContent,/Harbour reference/);
+  assert.deepEqual(f.titles('chats'),['Harbour briefing']);
+  assert.deepEqual(f.openedReports,[]);
+  open.click();await flush();
+  assert.deepEqual(f.openedReports,[['dexerion://report?chat=one&i=0&b=3',false]]);
+  assert.deepEqual(f.openedChats,[]);
+  f.q.focus();f.type('');await f.debounce();
+  assert.deepEqual(f.titles(),['Harbour report','Robotics site']);
+  assert.deepEqual(f.titles('chats'),['Harbour briefing','Robotics chat']);
+  assert.equal(f.requests.length,1);
+});
+
+test('Files startup inventory still settles an empty query or the newest query waiting on lookup',async t=>{
+  for(const nextTerm of ['','robotics']){
+    const f=await filesSearchFixture(t,{deferInventory:true});
+    f.q.focus();f.type('harbour');await f.debounce();
+    f.requests[0].resolve([{...f.harbour,title:'Only the first query',snippet:'Old hit'}]);await flush();
+    f.type(nextTerm);
+    await f.releaseInventory();
+    assert.equal(f.d.activeElement,f.q);
+    assert.deepEqual(f.titles(),nextTerm?[]:['Harbour report','Robotics site']);
+    assert.deepEqual(f.titles('chats'),nextTerm?['Robotics chat']:['Harbour briefing','Robotics chat']);
+    await f.debounce();
+    if(nextTerm){
+      f.requests[1].resolve([{...f.robotics,title:'Newest result',snippet:'New hit'}]);await flush();
+      assert.deepEqual(f.titles(),['Newest result']);
+    }
+    assert.deepEqual(f.requests.map(r=>r.term),nextTerm?['harbour','robotics']:['harbour']);
+    assert.deepEqual(f.openedReports,[]);
+  }
 });
 
 test('New Tab removes only the chosen duplicate tile and leaves the tile intact on a failed save',async t=>{

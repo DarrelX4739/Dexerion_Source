@@ -2,8 +2,9 @@
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
 /* Files: the home for what the assistant made and where you talked about it. */
+.dx-head .eyebrow{color:var(--pfg-2)}
 .file-kind{font-family:var(--font-display);font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
-  color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);
+  color:var(--pfg-2);background:color-mix(in srgb,var(--accent) 13%,transparent);
   border:1px solid color-mix(in srgb,var(--accent) 26%,transparent);border-radius:var(--r-xs);padding:3px 8px;flex:none}
 .file-kind.chat{color:var(--pmuted);background:var(--pbtn);border-color:var(--pborder)}
 /* On engines without contrast-color(), select white or black at the WCAG
@@ -182,27 +183,27 @@ function openChat(id) {
 
 let searchTimer = 0;
 let searchRevision = 0;
-let lastHits = [];
+let lastHits = null; // No accepted full-text result for this input yet.
 
 function render() {
   const term = search.value.trim().toLowerCase();
-  renderReports(term, lastHits);
+  renderReports(term, lastHits ?? []);
   renderChats(term);
 }
 
 async function runSearch(revision) {
   if (revision !== searchRevision) return;
   const term = search.value.trim();
-  let hits = [];
+  let hits = null;
   if (term.length >= 2) {
     try { hits = await window.dexerion.invoke('dex:ai-artifacts-search', { q: term, limit: 30 }); }
-    catch { hits = []; }
+    catch { hits = null; }
   }
   if (revision !== searchRevision) return;
-  lastHits = Array.isArray(hits) ? hits : [];
+  lastHits = Array.isArray(hits) ? hits : null;
   // Only the artifact results changed. Keep the existing chat controls and
   // their focus while this response settles.
-  renderReports(search.value.trim().toLowerCase(), lastHits);
+  renderReports(search.value.trim().toLowerCase(), lastHits ?? []);
 }
 
 // (one render() only: the search-aware one above. A second declaration here
@@ -215,14 +216,17 @@ async function load() {
   ]);
   reports = Array.isArray(reportList) ? reportList : [];
   chats = Array.isArray(chatList) ? chatList : [];
-  render();
+  // A startup inventory is not a replacement for already-painted search
+  // hits. Keep their controls (and any focus) while filling in Chats.
+  if (lastHits === null) render();
+  else renderChats(search.value.trim().toLowerCase());
 }
 
 search.oninput = () => {
   // Reject an old reply as soon as the user edits, even before the
   // next search is sent or when the new value repeats an earlier query.
   const revision = ++searchRevision;
-  lastHits = [];
+  lastHits = null;
   render();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => runSearch(revision), 180);

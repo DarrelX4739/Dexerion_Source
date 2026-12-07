@@ -18,6 +18,8 @@
 .dl-percent{color:var(--pfg-2);font-family:var(--font-mono);font-size:11px;flex:none}
 .dl-path{display:block;color:var(--pfaint);font-family:var(--font-mono);font-size:10.5px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl-error{display:block;color:var(--err);font-size:11px;margin-top:6px}
+#download-transfer-status{margin:0;overflow-wrap:anywhere}
+#download-transfer-status:not(:empty){margin-bottom:10px}
 .dl-progress{height:5px;margin-top:10px;overflow:hidden;background:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-pill)}
 .dl-progress span{display:block;width:0;height:100%;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 65%,var(--pfg)),var(--accent));border-radius:inherit;box-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent);transition:width 160ms var(--ease)}
 .dl-progress.indeterminate span{width:34%;animation:dl-indeterminate 1.25s var(--ease) infinite}
@@ -52,25 +54,28 @@
   </select></label>
 </div>
 <div class="search-status" id="search-status" role="status" aria-atomic="true"></div>
+<p class="dl-error" id="download-transfer-status" role="status" aria-atomic="true"></p>
 <div class="dx-list" id="list"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 const list=document.getElementById('list');
 const searchStatus=document.getElementById('search-status');
+const transferStatus=document.getElementById('download-transfer-status');
 function announceSearchStatus(message){
   if(searchStatus.textContent!==message)searchStatus.textContent=message;
 }
-const actionChannels=new WeakMap(), pendingTransferActions=new Set();
+const actionChannels=new WeakMap(), pendingTransferActions=new Set(), pendingCancels=new Set();
 const heldTransferKeys=new Set();
-const transferChannel=channel=>channel==='dex:download-pause'||channel==='dex:download-resume';
+const pendingForTransfer=channel=>channel==='dex:download-cancel'?pendingCancels:
+  channel==='dex:download-pause'||channel==='dex:download-resume'?pendingTransferActions:null;
 const activationKey=event=>(event.key==='Enter'||event.key===' ')?event.code||event.key:null;
 list.addEventListener('keydown',event=>{
   const key=activationKey(event);
   if(!key)return;
-  const transfer=transferChannel(actionChannels.get(event.target));
+  const transfer=pendingForTransfer(actionChannels.get(event.target));
   if(event.repeat){
-    // The authoritative repaint can move focus to Resume, Pause, or Open.
+    // The authoritative repaint can move focus to Resume, Pause, Open, or Retry.
     // A repeat still belongs to the original transfer gesture, not that action.
     if(transfer||heldTransferKeys.has(key))event.preventDefault();
   }else if(transfer)heldTransferKeys.add(key);
@@ -79,7 +84,8 @@ list.addEventListener('keydown',event=>{
 document.addEventListener('keyup',event=>heldTransferKeys.delete(activationKey(event)),true);
 window.addEventListener('blur',()=>heldTransferKeys.clear());
 let refreshTimer=null;
-let paintedDownloads=[], allDownloads=[], latestRequest=0;
+let paintedDownloads=[], allDownloads=[], latestRequest=0, latestTransferIntent=0;
+let listReadFailed=false;
 const downloadQuery=document.getElementById('download-query');
 const statusFilter=document.getElementById('download-filter');
 let committedQuery=downloadQuery.value;
@@ -92,6 +98,8 @@ function matchesDownloadStatus(download,status){
   return download.state===status;
 }
 function filteredDownloads(preserveFocus=false){
+  // Filter edits must not replace the recovery card with stale transfer controls.
+  if(listReadFailed)return;
   const terms=normalizeSearch(committedQuery).split(/\s+/u).filter(Boolean), status=statusFilter.value;
   const visible=allDownloads.filter(d=>{
     if(!matchesDownloadStatus(d,status))return false;
@@ -154,23 +162,36 @@ function actionButton(label,channel,id,danger){
   button.className='btn ghost'+(danger?' danger':'');
   button.textContent=label;
   actionChannels.set(button,channel);
-  const transfer=transferChannel(channel);
-  if(transfer&&pendingTransferActions.has(id))button.setAttribute('aria-disabled','true');
+  const pending=pendingForTransfer(channel);
+  if(pending?.has(id))button.setAttribute('aria-disabled','true');
   button.onclick=async()=>{
-    if(transfer){
-      if(button.disabled||pendingTransferActions.has(id))return;
+    if(pending){
+      if(button.disabled||pending.has(id))return;
       // Native disabled moves focus to BODY before the resulting repaint.
       // Keep the control focused but reject repeat activation during the IPC.
-      pendingTransferActions.add(id);
+      pending.add(id);
       button.setAttribute('aria-disabled','true');
-      try{await window.dexerion.invoke(channel,id);await load();}
+      const intent=++latestTransferIntent;
+      const title=button.closest('.dl-row')?.querySelector('.dl-title')?.textContent;
+      transferStatus.textContent='';
+      try{
+        try{await window.dexerion.invoke(channel,id);}
+        catch{
+          if(intent===latestTransferIntent){
+            transferStatus.textContent='Could not '+label.toLowerCase()+' '+(title?'“'+title+'”':'this download')+'.';
+          }
+        }
+        // A false result can mean the native item already finished. Read
+        // the current row after either a reply or a rejection; never guess.
+        await load();
+      }
       finally{
-        pendingTransferActions.delete(id);
+        pending.delete(id);
         button.removeAttribute('aria-disabled');
         const current=paintedDownloads.find(r=>r.download.id===id)?.row;
         for(const control of current?.querySelectorAll('.dl-actions button')||[]){
           const action=actionChannels.get(control);
-          if(transferChannel(action))control.removeAttribute('aria-disabled');
+          if(pendingForTransfer(action)===pending)control.removeAttribute('aria-disabled');
         }
       }
       return;
@@ -317,9 +338,11 @@ async function load(){
     if(request!==latestRequest)return;
     if(!Array.isArray(downloads))throw Error('Download data is unavailable.');
     allDownloads=downloads;
+    listReadFailed=false;
     filteredDownloads(true);
   }catch(error){
     if(request===latestRequest){
+      listReadFailed=true;
       // The error card replaces the list children. Same-ID retries need
       // fresh rows, not the cached nodes that were just detached.
       paintedDownloads=[];
@@ -333,6 +356,11 @@ function scheduleLoad(){
   refreshTimer=setTimeout(load,50);
 }
 document.getElementById('folder').onclick=()=>window.dexerion.invoke('dex:download-folder');
+list.addEventListener('click',event=>{
+  const retry=event.target.closest?.('.dx-error > button');
+  // Move keyboard focus before Retry removes its own button, not after the read.
+  if(listReadFailed&&event.detail===0&&retry&&document.hasFocus()&&document.activeElement===retry)downloadQuery.focus();
+},true);
 function commitSearch(e){
   if(e.isComposing || downloadQuery.value===committedQuery)return;
   committedQuery=downloadQuery.value;

@@ -19,14 +19,14 @@ const complete = (i, changes = {}) => ({
   percent: 1, bytesPerSecond: 0, canResume: false, state: 'completed', active: false, error: '', ...changes,
 });
 
-function fixture(source = html, t) {
+function fixture(source = html, t, initialRead) {
   const dom = new JSDOM(source, { runScripts: 'outside-only' });
   const { window } = dom;
   const { document } = window;
   if (t) t.after(() => window.close());
   const calls = [];
   const hooks = new Map();
-  const invoke = new Map();
+  const invoke = new Map(initialRead ? [['dex:downloads', initialRead]] : []);
   let downloads = [];
   let additions = 0;
   const list = document.getElementById('list');
@@ -145,6 +145,153 @@ if (process.argv.includes('--bench')) {
     assert.deepEqual(f.calls.filter(([channel])=>channel.startsWith('dex:download-')),[]);
   });
 
+  function updateFilters(f, term, status) {
+    const query=f.document.getElementById('download-query');
+    const filter=f.document.getElementById('download-filter');
+    query.value=term;
+    query.dispatchEvent(new f.window.InputEvent('input'));
+    filter.value=status;
+    filter.dispatchEvent(new f.window.Event('change'));
+    return [query,filter];
+  }
+  const showRecoveryCard=f=>f.window.eval(fs.readFileSync(path.join(__dirname,'../../code/assets/page-theme.js'),'utf8'));
+
+  test('Downloads keeps the initial error and retry available while filters change, even after another failed read', async t=>{
+    const f=fixture(html,t,async()=>{throw Error('Owned initial read failure');});
+    showRecoveryCard(f);
+    await settle();
+    const retry=f.list.querySelector('.dx-error button');
+    assert.equal(retry?.textContent,'Try again');
+    const [query,filter]=updateFilters(f,'slow','active');
+    assert.equal(f.list.querySelector('.dx-error button'),retry);
+    assert.equal(f.document.getElementById('search-status').textContent,'');
+
+    f.invoke.set('dex:downloads',async()=>null);
+    retry.click();await settle();
+    assert.equal(query.value,'slow');assert.equal(filter.value,'active');
+    const again=f.list.querySelector('.dx-error button');
+    assert.equal(again?.textContent,'Try again');
+    assert.notEqual(again,retry);
+    assert.equal(f.list.querySelector('.dl-actions'),null);
+    f.invoke.set('dex:downloads',async()=>[active(),complete(1)]);
+    again.click();await settle();
+    assert.equal(f.list.querySelector('.dx-error'),null);
+    assert.equal(f.list.querySelector('.dl-title').textContent,'slow-transfer.bin');
+    assert.equal(f.list.querySelectorAll('.dl-row').length,1);
+    assert.equal(query.value,'slow');assert.equal(filter.value,'active');
+    assert.deepEqual(f.calls.filter(([ch])=>ch.startsWith('dex:download-')),[]);
+  });
+
+  test('editing the filters after Cancel then a failed refresh cannot restore stale active controls', async t=>{
+    const f=fixture(html,t);
+    showRecoveryCard(f);
+    const owner=active();
+    const peer=active({id:'peer',fileName:'peer-transfer.bin'});
+    await f.update([owner,peer]);
+    updateFilters(f,'','active');
+    let snapshot=[owner,peer];
+    f.invoke.set('dex:download-cancel',async id=>{
+      assert.equal(id,owner.id);
+      snapshot=[{...owner,state:'cancelled',active:false},peer];
+      return true;
+    });
+    f.invoke.set('dex:downloads',async()=>{throw Error('Owned authoritative read failed');});
+    await button(f.list.children[0],'Cancel').onclick();
+    const retry=f.list.querySelector('.dx-error button');
+    assert.equal(retry?.textContent,'Try again');
+    updateFilters(f,'slow','active');
+    assert.equal(f.list.querySelector('.dx-error button'),retry);
+    assert.equal(f.list.querySelector('.dl-actions'),null);
+    assert.equal(f.document.getElementById('search-status').textContent,'');
+    f.invoke.set('dex:downloads',async()=>snapshot);
+    retry.click();await settle();
+    assert.equal(f.list.querySelector('.dx-empty b').textContent,'No downloads match');
+    assert.equal(f.document.getElementById('search-status').textContent,'No downloads match');
+    updateFilters(f,'','active');
+    assert.equal(f.list.querySelector('.dl-title').textContent,'peer-transfer.bin');
+    updateFilters(f,'slow','retryable');
+    assert.equal(f.list.querySelector('.st').textContent,'Cancelled');
+    assert.ok(button(f.list.children[0],'Retry'));
+    assert.equal(button(f.list.children[0],'Cancel'),undefined);
+    assert.deepEqual(f.calls.filter(([ch])=>ch.startsWith('dex:download-')),[['dex:download-cancel',owner.id]]);
+  });
+
+  test('a stale read cannot clear the Downloads error; the newest successful subscription can', async t=>{
+    const f=fixture(html,t);
+    showRecoveryCard(f);
+    await f.update([active()]);
+    let resolveOld;
+    f.invoke.set('dex:downloads',()=>new Promise(resolve=>{resolveOld=resolve;}));
+    const older=f.update([]);
+    f.invoke.set('dex:downloads',async()=>{throw Error('Owned newest read failed');});
+    await f.update([]);
+    const repair=f.list.querySelector('.dx-error button');
+    assert.equal(repair?.textContent,'Try again');
+    resolveOld([active({fileName:'obsolete-transfer.bin'})]);await older;
+    updateFilters(f,'latest','completed');
+    assert.equal(f.list.querySelector('.dx-error button'),repair);
+    assert.equal(f.list.querySelector('.dl-row'),null);
+
+    f.invoke.set('dex:downloads',async()=>[complete(1,{fileName:'latest-fixture.txt'}),active()]);
+    let scheduled;
+    f.window.setTimeout=(callback,delay)=>{assert.equal(delay,50);scheduled=callback;return 1;};
+    f.hooks.get('dex:downloads-updated')();
+    assert.ok(scheduled);
+    await scheduled();
+    assert.equal(f.list.querySelector('.dx-error'),null);
+    assert.equal(f.list.querySelector('.dl-title').textContent,'latest-fixture.txt');
+    assert.equal(f.list.querySelector('.st').textContent,'Complete');
+    assert.equal(f.list.querySelectorAll('.dl-row').length,1);
+    assert.equal(f.document.getElementById('search-status').textContent,'');
+    assert.deepEqual(f.calls.filter(([ch])=>ch.startsWith('dex:download-')),[]);
+  });
+
+  test('the focused Downloads keyboard retry hands off to Search before the error card unmounts', async t=>{
+    const f=fixture(html,t,async()=>{throw Error('Owned read failure');});
+    showRecoveryCard(f);await settle();
+    const [query,filter]=updateFilters(f,'slow','active');
+    const retry=f.list.querySelector('.dx-error button');
+    let resolve;
+    f.invoke.set('dex:downloads',()=>new Promise(r=>{resolve=r;}));
+    retry.focus();retry.click();
+    assert.ok(resolve);
+    assert.equal(retry.isConnected,false);
+    assert.equal(f.document.activeElement,query);
+    filter.focus();
+    resolve(null);await settle();
+    assert.equal(f.document.activeElement,filter,'a later failure must not retake focus');
+    const again=f.list.querySelector('.dx-error button');
+    assert.equal(again?.textContent,'Try again');
+    f.invoke.set('dex:downloads',async()=>[active(),complete(1)]);
+    again.focus();again.click();await settle();
+    assert.equal(f.document.activeElement,query);
+    assert.equal(query.value,'slow');
+    assert.equal(filter.value,'active');
+    assert.equal(f.list.querySelectorAll('.dl-row').length,1);
+    assert.deepEqual(f.calls.filter(([ch])=>ch.startsWith('dex:download-')),[]);
+  });
+
+  test('Downloads does not redirect focus from pointer retry, another control, or a passive refresh', async t=>{
+    const f=fixture(html,t,async()=>{throw Error('Owned read failure');});
+    showRecoveryCard(f);await settle();
+    let retry=f.list.querySelector('.dx-error button');
+    const query=f.document.getElementById('download-query');
+    const filter=f.document.getElementById('download-filter');
+    retry.focus();
+    retry.dispatchEvent(new f.window.MouseEvent('click',{bubbles:true,detail:1}));
+    await settle();
+    assert.equal(f.document.activeElement,f.document.body);
+    retry=f.list.querySelector('.dx-error button');
+    filter.focus();retry.click();await settle();
+    assert.equal(f.document.activeElement,filter);
+    retry=f.list.querySelector('.dx-error button');
+    retry.focus();
+    f.invoke.delete('dex:downloads');
+    await f.update([active()]);
+    assert.notEqual(f.document.activeElement,query);
+    assert.equal(f.list.querySelectorAll('.dl-row').length,1);
+  });
+
   test('progress refresh keeps the focused action on the same active or finished download', async (t) => {
     const f = fixture(html, t);
     const finished = complete(1);
@@ -253,6 +400,89 @@ if (process.argv.includes('--bench')) {
       assert.equal(trigger(open, 'keydown', key, code), true);
       assert.equal(trigger(open, 'keydown', key, code, true), true, 'an unrelated repeat is not captured');
     }
+  });
+
+  test('rejected live commands show a named failure and retry against the authoritative row', async (t) => {
+    const f = fixture(html, t);
+    const status = f.document.getElementById('download-transfer-status');
+    const peer = complete(2);
+    for (const [label, changes] of [
+      ['Pause', {canResume:false}], ['Resume', {state:'paused'}], ['Cancel', {canResume:false}],
+    ]) {
+      const channel = 'dex:download-' + label.toLowerCase();
+      const initial = active(changes);
+      f.invoke.delete('dex:downloads');
+      await f.update([initial, peer]);
+      const stablePeer = f.list.children[1];
+      const control = button(f.list.children[0], label);
+      const priorReads = f.calls.filter(([name])=>name==='dex:downloads').length;
+      f.invoke.set(channel,async () => {throw Error('Private fixture path not for display');});
+      control.focus();
+      await control.onclick();
+      assert.equal(f.calls.filter(([name])=>name==='dex:downloads').length, priorReads+1);
+      assert.equal(status.textContent, 'Could not '+label.toLowerCase()+' “slow-transfer.bin”.');
+      assert.equal(status.getAttribute('role'),'status');
+      assert.equal(f.document.activeElement,button(f.list.children[0], label));
+      assert.equal(f.list.children[1],stablePeer);
+
+      // A separate retry can be refused because the item already completed.
+      // The authoritative model, not an optimistic success/error, decides.
+      f.invoke.set(channel,async () => false);
+      f.invoke.set('dex:downloads',async () => [complete(1,{id:initial.id,fileName:initial.fileName}),peer]);
+      await button(f.list.children[0],label).onclick();
+      assert.equal(status.textContent,'');
+      assert.equal(f.list.children[0].querySelector('.st').textContent,'Complete');
+      assert.equal(f.document.activeElement,button(f.list.children[0],'Open'));
+      assert.equal(f.list.children[1],stablePeer);
+      assert.deepEqual(f.calls.filter(([name])=>name===channel),[[channel,initial.id],[channel,initial.id]]);
+    }
+  });
+
+  test('Cancel keeps focus and its own pending target across progress redraws', async (t) => {
+    const f = fixture(html, t);
+    const status = f.document.getElementById('download-transfer-status');
+    const running = active({canResume:false});
+    const peer = active({id:'peer',fileName:'peer.bin',canResume:false});
+    const pause = Promise.withResolvers(), cancel = Promise.withResolvers();
+    await f.update([running,peer]);
+    f.invoke.set('dex:download-pause',()=>pause.promise);
+    f.invoke.set('dex:download-cancel',()=>cancel.promise);
+    const pauseIntent = button(f.list.children[0],'Pause').onclick();
+    const origin = button(f.list.children[0],'Cancel');
+    assert.equal(origin.hasAttribute('aria-disabled'),false,'Cancel is separate from Pause/Resume');
+    origin.focus();
+    const key = (target,type,repeat=false) => target.dispatchEvent(new f.window.KeyboardEvent(
+      type,{key:'Enter',code:'Enter',repeat,bubbles:true,cancelable:true}));
+    assert.equal(key(origin,'keydown'),true);
+    const cancelIntent = origin.onclick();
+    assert.equal(f.document.activeElement,origin);
+    assert.equal(origin.disabled,false);
+    assert.equal(origin.getAttribute('aria-disabled'),'true');
+
+    await f.update([active({received:2300,canResume:false}),peer]);
+    const rebuilt = button(f.list.children[0],'Cancel');
+    assert.notEqual(rebuilt,origin);
+    assert.equal(f.document.activeElement,rebuilt);
+    assert.equal(rebuilt.getAttribute('aria-disabled'),'true');
+    assert.equal(button(f.list.children[1],'Cancel').hasAttribute('aria-disabled'),false);
+    await rebuilt.onclick();
+    assert.deepEqual(f.calls.filter(([name])=>name==='dex:download-cancel'),[['dex:download-cancel',running.id]]);
+    pause.reject(Error('Older pause failed'));
+    await pauseIntent;
+    assert.equal(status.textContent,'','older error does not supersede the newer Cancel');
+    assert.equal(button(f.list.children[0],'Cancel').getAttribute('aria-disabled'),'true');
+    f.invoke.set('dex:downloads',async () => [active({active:false,canResume:false,state:'cancelled'}),peer]);
+    cancel.resolve(true);
+    await cancelIntent;
+
+    assert.equal(f.list.children[0].querySelector('.st').textContent,'Cancelled');
+    const retry = button(f.list.children[0],'Retry');
+    assert.equal(f.document.activeElement,retry);
+    assert.equal(key(retry,'keydown',true),false,'a held Cancel cannot start a retry');
+    assert.equal(key(retry,'keyup'),true);
+    assert.equal(key(retry,'keydown'),true,'a separate deliberate action is not prevented');
+    assert.equal(status.textContent,'');
+    assert.equal(f.list.children[1].querySelector('.st').textContent,'Downloading');
   });
 
   test('Downloads announces a committed empty filter once, not on repeated progress or IME edits', async (t) => {
