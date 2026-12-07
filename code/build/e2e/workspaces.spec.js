@@ -123,16 +123,23 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
     expect((await state()).tabs.map(t => [t.url, t.pinned])).toEqual([
       [base + '/pin', true], [base + '/work', false], [base + '/move', false],
     ]);
-    const pinButton=run.win.getByRole('button',{name:'Pinned fixture (pinned)'});
-    await expect(pinButton).toHaveCount(0);
+    await run.win.evaluate(()=>window.DexSidebarRailSettings.apply({railMode:'compact'}));
+    await expect(run.win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
+    const pinButton=run.win.locator('#compact-pin-toggle');
+    await expect(pinButton).toHaveAccessibleName('Pinned pages and starred bookmarks');
+    await expect(pinButton).not.toHaveAttribute('aria-current','page');
+    await expect(run.win.locator('#compact-pin-items')).toBeHidden();
 
     // Closing the last ordinary tab stays in Projects, first on the shared
     // pin, then on a local blank tab once there are no visible tabs left.
     const project = await state();
     for (const other of project.tabs.filter(t => !t.pinned)) await invoke('dex:close-tab', other.id);
     await expect.poll(active).toBe(base + '/pin');
-    await expect(pinButton).toBeVisible();
+    await expect(pinButton).toHaveAccessibleName(/Current pinned tab: Pinned fixture$/);
+    await expect(pinButton).toHaveAttribute('aria-current','page');
     const pin = (await state()).active;
+    expect(pin).toBe(project.tabs.find(t=>t.pinned).id);
+    await expect(run.win.locator('#tabs > .tab[data-tab-id="'+pin+'"]')).toHaveCount(0);
     await invoke('dex:tab-pin', pin, false);
     await invoke('dex:close-tab', pin);
     await expect.poll(active).toBe('dexerion://newtab');

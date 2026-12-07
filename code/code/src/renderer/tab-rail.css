@@ -229,7 +229,8 @@ body.vertical #tabstrip.rail-collapsed #compact-pins:not([hidden]) {
 }
 #compact-pin-items:not([hidden]) { display:grid; gap:3px; }
 .compact-pin-slot, #compact-pin-items > li { position:relative; }
-.compact-pin-slot { width:min(40px, 100%); }
+/* Whole-pixel insets keep the thin mark crisp in odd and even rail layouts. */
+.compact-pin-slot { justify-self:stretch; margin-inline:3px; }
 #compact-pin-items > li[data-kind="pin"] + li:not([data-kind="pin"]) { border-top:1px solid var(--hair2); padding-top:4px; }
 .compact-pin-button {
   display:grid; place-items:center; position:relative; width:100%; min-width:0; height:32px;
@@ -246,8 +247,9 @@ body.vertical #tabstrip.rail-collapsed #compact-pins:not([hidden]) {
   --compact-pin-edge:color-mix(in srgb,var(--accent) 78%,var(--fg));
 }
 #compact-pins[data-current-pin] #compact-pin-toggle::after, #compact-pins .compact-pin-button[aria-current="page"]::after {
-  content:""; position:absolute; inset-block:7px; inset-inline-end:0; width:2px;
-  border-radius:1px; background:var(--compact-pin-edge,var(--accent)); pointer-events:none;
+  /* The opposite edge keeps the whole mark clear of Unpin and the focus ring. */
+  content:""; position:absolute; inset-block:7px; inset-inline-start:0; width:2px;
+  background:var(--compact-pin-edge,var(--accent)); pointer-events:none;
 }
 .compact-pin-icon { width:16px; height:16px; display:grid; place-items:center; }
 .compact-pin-icon img { width:16px; height:16px; border-radius:4px; }
