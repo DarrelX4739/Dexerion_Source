@@ -22,31 +22,80 @@
 
 /* Keep the Store and developer controls in their existing order; give long
    extension names and permission strings room to wrap in small windows. */
-[data-theme="dark"] .dx-page > :is(.dx-card, .dx-list) {
+html:is([data-theme="dark"], [data-theme]:not([data-skin])) .dx-page > :is(.dx-card, .dx-list) {
   background: transparent;
   border: 0;
   border-block-start: 1px solid var(--pborder);
   border-radius: 0;
   box-shadow: none;
 }
-[data-theme="dark"] :is(.dx-card-head, .dx-card-body, .ext) { padding-inline: 0; }
-[data-theme="dark"] .dx-card-head h3 {
+html:is([data-theme="dark"], [data-theme]:not([data-skin])) :is(.dx-card-head, .dx-card-body, .ext) { padding-inline: 0; }
+html:is([data-theme="dark"], [data-theme]:not([data-skin])) .dx-card-head h3 {
   color: var(--pfg);
   font-size: 14px;
   letter-spacing: 0;
   text-transform: none;
 }
-[data-theme="dark"] .store-row input { min-width: 0; flex-basis: 220px; }
-[data-theme="dark"] .ext :is(h3 span, .err, .dx-chip) {
+html:is([data-theme="dark"], [data-theme]:not([data-skin])) .store-row input { min-width: 0; flex-basis: 220px; }
+html:is([data-theme="dark"], [data-theme]:not([data-skin])) .ext :is(h3 span, .err, .dx-chip) {
   max-width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-[data-theme="dark"] .ext .dx-chip { display: block; }
+html:is([data-theme="dark"], [data-theme]:not([data-skin])) .ext .dx-chip { display: block; }
 @media (max-width: 520px) {
-  [data-theme="dark"] .dx-page { padding-inline: clamp(18px, 5vw, 32px); }
-  [data-theme="dark"] .ext { gap: 12px; }
-  [data-theme="dark"] .ext .ic { width: 32px; height: 32px; }
+  html:is([data-theme="dark"], [data-theme]:not([data-skin])) .dx-page { padding-inline: clamp(18px, 5vw, 32px); }
+  html:is([data-theme="dark"], [data-theme]:not([data-skin])) .ext { gap: 12px; }
+  html:is([data-theme="dark"], [data-theme]:not([data-skin])) .ext .ic { width: 32px; height: 32px; }
+}
+/* Match the default Library treatment in both themes. Installation controls
+   keep their original order; permissions and recovery actions stay visible. */
+:root[data-theme]:not([data-skin]) .dx-page { padding-block-start: 32px; }
+:root[data-theme]:not([data-skin]) .dx-head { margin-block-end: 24px; }
+:root[data-theme]:not([data-skin]) .dx-page > :is(.dx-card,.dx-list) {
+  overflow: visible;
+}
+:root[data-theme]:not([data-skin]) .dx-page > .dx-list { border-block-start: 0; }
+:root[data-theme]:not([data-skin]) .dx-card { margin-block-end: 12px; }
+:root[data-theme]:not([data-skin]) .dx-card-head { padding: 15px 0 0; }
+:root[data-theme]:not([data-skin]) .dx-card-head p { max-inline-size: 76ch; margin-block-start: 5px; }
+:root[data-theme]:not([data-skin]) .dx-card-body { padding: 10px 0 12px; }
+:root[data-theme]:not([data-skin]) #stormsg:empty { margin: 0; min-block-size: 0; }
+:root[data-theme]:not([data-skin]) #load {
+  background: var(--pbtn);
+  color: var(--pbtnfg);
+  border-color: var(--pborder);
+  box-shadow: none;
+}
+:root[data-theme]:not([data-skin]) #load:hover { background: var(--phover-btn); border-color: var(--pborder-2); }
+:root[data-theme]:not([data-skin]) .dx-section { margin-block: 15px 8px; }
+:root[data-theme]:not([data-skin]) .dx-section h2 { text-transform: none; letter-spacing: .01em; }
+:root[data-theme]:not([data-skin]) :is(.ext,.dx-empty) { padding: 14px 0; }
+:root[data-theme]:not([data-skin]) .dx-empty { text-align: start; }
+:root[data-theme]:not([data-skin]) .ext { gap: 12px; }
+:root[data-theme]:not([data-skin]) .ext .ic { width: 36px; height: 36px; color: var(--pfg-2); }
+:root[data-theme]:not([data-skin]) .ext.off h3 { opacity: 1; }
+:root[data-theme]:not([data-skin]) .ext :is(.ver,.desc,.dx-chip) { color: var(--pfg-2); }
+:root[data-theme]:not([data-skin]) :is(.store-row,.ext .acts) button {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+@media (max-width: 675px) {
+  :root[data-theme]:not([data-skin]) .store-row:has(#storeurl) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  :root[data-theme]:not([data-skin]) #browsestore { grid-column: 1 / -1; justify-self: start; }
+}
+@media (max-width: 380px) {
+  :root[data-theme]:not([data-skin]) .store-row:has(#storeurl) { grid-template-columns: minmax(0, 1fr); }
+  :root[data-theme]:not([data-skin]) #storego { justify-self: start; }
+}
+@media (max-width: 520px) {
+  :root[data-theme]:not([data-skin]) .dx-page { padding: 22px clamp(18px, 5vw, 32px) 52px; }
+  :root[data-theme]:not([data-skin]) .ext .ic { width: 28px; height: 28px; }
 }
 </style>
 </head><body><div class="dx-page wide">

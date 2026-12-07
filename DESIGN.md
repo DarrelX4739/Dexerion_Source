@@ -99,6 +99,9 @@ action and stays above the fold at normal compact sizes; if the quote wraps
 in a very narrow pane, the page can scroll rather than cutting it off.
 Settings and library pages use the same muted
 text and dividing rules; AI Search follows the current browser theme.
+Extensions brings installed items forward by shortening the setup sections,
+keeps disabled names legible, and reserves the filled accent for the main
+Store entry point without hiding permissions or recovery actions.
 These are presentation changes, not new browser or assistant actions.
 
 Reference principles: [Dia](https://www.diabrowser.com/changelog/windows)
