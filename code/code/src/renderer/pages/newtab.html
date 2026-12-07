@@ -53,7 +53,7 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
 .sect{display:flex;align-items:center;gap:14px;width:min(620px,92vw);margin:40px 0 14px;
   animation:dx-rise .4s .22s var(--ease) both}
 .sect h2{font-family:var(--font-display);font-size:10.5px;font-weight:600;letter-spacing:.2em;
-  text-transform:uppercase;color:var(--muted);white-space:nowrap}
+  text-transform:uppercase;color:var(--muted, var(--pfg-2));white-space:nowrap}
 .sect .ln{flex:1;height:1px;background:var(--pborder)}
 .sect .n{font-family:var(--font-mono);font-size:11px;color:var(--pfaint)}
 #starred{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:9px;
@@ -76,7 +76,7 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
 .tile .fav.has-icon{background:none;border:0}
 .tile .tx{min-width:0;flex:1}
 .tile b{display:block;font-size:13px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile small{display:block;color:var(--muted);font-size:11px;margin-top:2px;font-family:var(--font-mono);
+.tile small{display:block;color:var(--muted, var(--pfg-2));font-size:11px;margin-top:2px;font-family:var(--font-mono);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile .pin{color:var(--warn);font-size:10px;flex:none}
 .tile{position:relative}
@@ -89,7 +89,7 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
 
 .empty{grid-column:1/-1;text-align:center;padding:34px 20px;color:var(--pfaint);
   border:1px dashed var(--pborder-2);border-radius:var(--r-lg);font-size:12.5px;line-height:1.7}
-.empty b{color:var(--muted);font-weight:600}
+.empty b{color:var(--muted, var(--pfg-2));font-weight:600}
 
 /* ---------- tasks: bottom-right panel, starting where Starred ends ----------
    The Starred column is min(620px,92vw) centered, so its right edge sits at
@@ -115,7 +115,7 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
    the due line stays visible underneath. */
 .tk-todo .tk-desc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;
   overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap;
-  color:var(--muted);font-size:11.5px;line-height:1.45;margin-top:2px}
+  color:var(--muted, var(--pfg-2));font-size:11.5px;line-height:1.45;margin-top:2px}
 .tk-todo.expanded .tk-desc{display:block;overflow:visible}
 .tk-todo .tk-exp{flex:none;width:22px;height:22px;padding:0;display:grid;place-items:center;
   color:var(--pmuted);background:var(--pfield);border:1px solid var(--pborder);border-radius:6px;
@@ -128,7 +128,7 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
   border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
 .tk-todo .tk-exp:focus-visible{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
 .tk-todo b{display:block;font-size:13px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tk-todo small{display:block;color:var(--muted);font-size:11px;margin-top:2px;font-family:var(--font-mono);
+.tk-todo small{display:block;color:var(--muted, var(--pfg-2));font-size:11px;margin-top:2px;font-family:var(--font-mono);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tk-todo small.overdue{color:var(--err)}
 .tk-todo .tk-dot{flex:none;width:8px;height:8px;border-radius:50%}
@@ -155,7 +155,7 @@ body.ai{padding-top:4vh}
 #ai-head .ai-av img{width:100%;height:100%;object-fit:cover}
 #ai-head .tx{flex:1;min-width:0}
 #ai-head b{font-family:var(--font-display);font-size:15px;font-weight:600;letter-spacing:-.012em;display:block}
-#ai-head small{color:var(--muted);font-size:10.5px;letter-spacing:.015em;display:block;margin-top:3px;
+#ai-head small{color:var(--muted, var(--pfg-2));font-size:10.5px;letter-spacing:.015em;display:block;margin-top:3px;
   font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8}
 .hbtn{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;font-size:12px;font-weight:550;
   color:var(--pbtnfg);background:var(--pbtn);border:1px solid var(--pborder);
@@ -181,7 +181,7 @@ body.ai{padding-top:4vh}
 #ai-log::-webkit-scrollbar-track{background:transparent}
 #ai-log::-webkit-scrollbar-thumb{background:var(--pborder-2);border-radius:99px;
   border:3px solid transparent;background-clip:content-box}
-#ai-log::-webkit-scrollbar-thumb:hover{background:var(--muted);background-clip:content-box}
+#ai-log::-webkit-scrollbar-thumb:hover{background:var(--muted, var(--pfg-2));background-clip:content-box}
 .msg{display:flex;gap:13px;align-items:flex-start;max-width:100%;
   animation:ai-in .34s cubic-bezier(.2,.8,.25,1) both}
 @keyframes ai-in{from{opacity:0;transform:translateY(9px) scale(.986)}to{opacity:1;transform:none}}
@@ -289,14 +289,14 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
   border-radius:var(--r-md);border:1px solid var(--pborder-2);box-shadow:var(--sh-1)}
 .ai-remove{position:absolute;top:-5px;right:-5px;width:20px;height:20px;padding:0;
   display:grid;place-items:center;border-radius:50%;border:1px solid var(--pborder-2);
-  background:var(--pcard);color:var(--muted);font:700 14px/1 var(--font-mono);cursor:pointer;
+  background:var(--pcard);color:var(--muted, var(--pfg-2));font:700 14px/1 var(--font-mono);cursor:pointer;
   box-shadow:var(--sh-1);transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease),transform var(--dur) var(--ease)}
 .ai-remove:hover{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent);transform:scale(1.06)}
 #ai-attach-msg{font-size:10.5px;line-height:1.4;color:var(--pfaint)}
 #ai-attach-msg.err{color:var(--err)}
 #ai-files{display:none}
 #ai-attach{width:auto;min-width:48px;height:48px;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 13px;
-  border-radius:var(--r-lg);color:var(--muted);background:var(--pfield);
+  border-radius:var(--r-lg);color:var(--muted, var(--pfg-2));background:var(--pfield);
   border:1px solid var(--pborder);box-shadow:var(--sh-1),inset 0 1px 0 var(--phl);cursor:pointer;
   font:600 12px/1 var(--font-ui);white-space:nowrap;
   transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease),background var(--dur) var(--ease),transform var(--dur) var(--ease)}
@@ -341,7 +341,7 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
 #ai-key-card[hidden]{display:none}
 #ai-key-card h3{font-family:var(--font-display);font-size:11px;letter-spacing:.18em;
   text-transform:uppercase;color:var(--accent);margin:0 0 8px}
-#ai-key-card>p{margin:0 0 16px;color:var(--muted);font-size:12.5px;line-height:1.6}
+#ai-key-card>p{margin:0 0 16px;color:var(--muted, var(--pfg-2));font-size:12.5px;line-height:1.6}
 .ai-row{display:flex;gap:8px}
 .ai-row input{flex:1}
 .ai-help{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:13px;
@@ -354,7 +354,7 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
 #ai-key-msg{margin-top:13px;font-size:12px;min-height:17px;font-weight:550}
 #ai-key-msg.err{color:var(--err)}
 #ai-key-msg.ok{color:var(--ok)}
-#ai-key-msg:not(.err):not(.ok):not(:empty){color:var(--muted);font-weight:400}
+#ai-key-msg:not(.err):not(.ok):not(:empty){color:var(--muted, var(--pfg-2));font-weight:400}
 
 @media (max-width:600px){
   body{padding:7vh 16px 40px}
@@ -450,6 +450,212 @@ body.ai .daylight{display:none}
 }
 @media (max-width:900px){
   .daylight .quote,.daylight .author{display:none}
+}
+/* Default launch page: an open masthead, a single recessed search field and
+   two compact indexes. Keep the saved theme, Starred grid, task viewport
+   and AI layout independent. The logo and phase remain the original assets. */
+:root[data-theme]:not([data-skin]) body:not(.ai) {
+  --launch-focus: color-mix(in srgb, var(--pfg) 64%, var(--accent));
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) .mark .crest {
+  box-shadow: none;
+  border: 0;
+  background: none;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) .cmd #q {
+  background: var(--pfield);
+  border-color: var(--pborder-2);
+  box-shadow: none;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) .cmd #q:focus,
+:root[data-theme]:not([data-skin]) body:not(.ai) .cmd #q:focus-visible {
+  outline: 2px solid var(--launch-focus);
+  outline-offset: -2px;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) #q::placeholder {
+  color: var(--pfg-2);
+  opacity: 1;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) .acts #ai-btn {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--pfg-2);
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) .acts #ai-btn:hover {
+  transform: none;
+  color: var(--pfg);
+}
+/* The hostname, priority and due date provide structure. One flat row per
+   item avoids outlines inside outlines, while each existing target keeps
+   its full box (including the remove and expand controls). */
+:root[data-theme]:not([data-skin]) body:not(.ai) :is(#starred .tile, #tasks-nt .tk-todo) {
+  border-color: transparent;
+  border-block-end-color: var(--pborder);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) #starred .tile:is(:hover,:focus-within),
+:root[data-theme]:not([data-skin]) body:not(.ai) #tasks-nt .tk-todo:focus-within {
+  background: var(--phover);
+  border-block-end-color: var(--pborder-2);
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) .sect h2 {
+  color: var(--pfg-2);
+  font-size: var(--dx-text-xs);
+  font-weight: var(--dx-weight-semibold);
+  letter-spacing: .01em;
+  text-transform: none;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) :is(.sect .n, .cmd .lead, .cmd .go, .mark .sub, .daylight .author, .daylight .date) { color: var(--pfg-2); }
+:root[data-theme]:not([data-skin]) body:not(.ai) .cmd .go { letter-spacing: .04em; }
+:root[data-theme]:not([data-skin]) body:not(.ai) .mark h1 { letter-spacing: .09em; }
+:root[data-theme]:not([data-skin]) body:not(.ai) :is(#starred,#tasks-nt) .empty {
+  padding-block: var(--dx-space-4);
+  border: 0;
+  border-block-end: 1px solid var(--pborder);
+  border-radius: 0;
+  text-align: start;
+  color: var(--pfg-2);
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) #tasks-nt .tk-exp:not(:hover,:focus-visible) { background: transparent; border-color: transparent; color: var(--pfg-2); }
+:root[data-theme]:not([data-skin]) body:not(.ai) #starred .tile { padding-inline-end: 32px; }
+:root[data-theme]:not([data-skin]) body:not(.ai) #starred .tile .x { width: 24px; height: 24px; }
+:root[data-theme]:not([data-skin]) body:not(.ai) #starred .tile:hover {
+  transform: none;
+  background: var(--phover);
+  box-shadow: none;
+}
+
+/* Preserve the daily quote on narrow windows where the old layout hid it. */
+:root[data-theme]:not([data-skin]) body:not(.ai) .daylight :is(.quote, .author):not(:empty) {
+  display: block;
+  overflow-wrap: break-word;
+}
+/* If the reading rail cannot fit, wrap Today *after* search, not above
+   it. A wrapped quote must not push the primary action out of reach as
+   Dexi opens. The aside stays intact and contains no focusable controls. */
+@media (max-width: 1100px) {
+  :root[data-theme]:not([data-skin]) body:not(.ai) > :is(.daylight, .cmd, .sect, #starred, #tasks-panel) {
+    width: min(620px, 100%);
+    min-width: 0;
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight {
+    order: 1;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-areas: "time quote" "date quote";
+    align-content: start;
+    column-gap: clamp(16px, 3vw, 24px);
+    margin: 24px 0 0;
+    padding-block-start: 14px;
+    border-block-start: 1px solid var(--pborder);
+    text-align: start;
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .clock { grid-area: time; align-self: end; font-size: 20px; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .date { grid-area: date; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .qline { grid-area: quote; min-inline-size: 0; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .quote {
+    max-width: none; margin: 0; padding: 0; border: 0; font-size: 13px; line-height: 1.5;
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .author { margin-block-start: 3px; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) > :is(.sect, #starred, #tasks-panel) { order: 2; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) #starred { grid-template-columns: repeat(auto-fill, minmax(min(176px, 100%), 1fr)); }
+}
+@media (max-width: 460px) {
+  :root[data-theme]:not([data-skin]) body:not(.ai) .cmd .go { display: none; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .cmd #q { padding-inline-end: 12px; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight {
+    grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "time date" "quote quote";
+    align-items: baseline; gap: 4px 10px;
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .clock { font-size: 16px; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .date { margin: 0; }
+}
+/* A short window with the assistant open can leave only a sliver of the
+   native page. Keep that pane scrollable vertically without a fixed-width
+   control forcing the whole page wider than the space it actually has. */
+@media (max-width: 260px) {
+  :root[data-theme]:not([data-skin]) body:not(.ai) { padding-inline: clamp(4px, 3vw, 12px); }
+  :root[data-theme]:not([data-skin]) body:not(.ai) > :is(.mark, .acts) { max-inline-size: 100%; text-align: center; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .mark h1 { font-size: clamp(9px, 5.5vw, 23px); }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .mark .sub { overflow-wrap: anywhere; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .acts #ai-btn {
+    max-inline-size: 100%;
+    padding-inline: 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) :is(.sect h2, .tk-main small) { white-space: normal; overflow-wrap: anywhere; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) :is(#starred .tile, #tasks-nt .tk-todo) { min-inline-size: 0; }
+}
+@media (max-width: 130px) {
+  :root[data-theme]:not([data-skin]) body:not(.ai) .mark h1 { min-block-size: 34px; align-content: center; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .mark .sub { display: none; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .acts #ai-btn {
+    display: block;
+    padding: 5px 1px;
+    font-size: 10px;
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .acts #ai-btn img { display: none; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .cmd .lead { display: none; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .cmd #q { padding-inline: 4px; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "time" "date" "quote";
+  }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .daylight .date { overflow-wrap: anywhere; }
+}
+/* Keep the hero's y anchor tied to height, not to the live page width.
+   Opening/closing Dexi changes width but leaves logo and search in place. */
+:root[data-theme]:not([data-skin]) body:not(.ai) { padding-block-start: clamp(18px, 10vh, 82px); }
+@media (max-height: 540px) {
+  :root[data-theme]:not([data-skin]) body:not(.ai) { padding-block-start: clamp(14px, 5vh, 26px); }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .mark .crest { width: 54px; height: 54px; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .mark h1 { margin-block-start: 8px; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .cmd { margin-block-start: 16px; }
+  :root[data-theme]:not([data-skin]) body:not(.ai) .acts { margin-block-start: 6px; }
+}
+@media (min-width: 1101px) and (max-height: 540px) {
+  :root[data-theme]:not([data-skin]) body:not(.ai) > #tasks-panel {
+    position: static;
+    width: min(620px, 92vw);
+    margin: 34px auto 0;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* Keep the three-row resting task viewport and the existing expanded
+   disclosure, while preserving full titles and visible keyboard focus. */
+:root[data-theme]:not([data-skin]) body:not(.ai) #tasks-nt .tk-todo.expanded b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) #tasks-nt .tk-todo.expanded :is(.tk-box, .tk-exp, .tk-dot) {
+  align-self: flex-start;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) #tasks-nt .tk-todo.expanded .tk-dot {
+  margin-block-start: 7px;
+}
+:root[data-theme]:not([data-skin]) body:not(.ai) #tasks-nt :is(.tk-box, .tk-exp):focus-visible {
+  color: var(--pfg);
+  outline: 2px solid var(--launch-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* Keep the launch controls readable immediately. Preserve the established
+   sky/phase treatment and the assistant page's motion, without staggering
+   the primary wordmark, clock and search controls on every New Tab. */
+:root[data-theme]:not([data-skin]) body:not(.ai) > :is(.daylight, .mark, .cmd, .acts),
+:root[data-theme]:not([data-skin]) body:not(.ai) .mark .sub {
+  animation: none;
+}
+
+@media (forced-colors: active) {
+  :root[data-theme]:not([data-skin]) body:not(.ai) { --launch-focus: Highlight; }
 }
 </style>
 </head><body>

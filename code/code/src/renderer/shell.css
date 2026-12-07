@@ -2463,172 +2463,230 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
 /* The idle pose replaces the empty-thread illustration within its existing footprint. */
 .dexi-idle { object-fit: contain; margin-bottom: 4px; flex: none; }
 
-/* Default dark assistant surfaces: one boundary for the composer, a ruled
-   prompt list, and a quiet search canvas. Paint only: the default controls,
-   visibility rules, scroll geometry, and alternate layouts stay owned above. */
-:where(:root:not([data-skin]):not([data-theme="light"])) :is(#ai-sidebar[data-ai-layout="a"], #ais) {
-  --assistant-key: color-mix(in srgb, var(--fg) 56%, var(--accent));
+/* The default assistant belongs to the same window in either theme. A
+   single composer boundary, an editorial masthead and a flat prompt index
+   keep the browser in view. Custom skins and alternate sidebar layouts
+   retain their original paint and geometry. */
+:where(:root:not([data-skin])) :is(#ai-sidebar[data-ai-layout="a"], #ais) {
+  --assistant-key: var(--index-focus);
   --assistant-rule: var(--hair);
   --assistant-subtle: var(--fg2);
   --assistant-raised: color-mix(in srgb, var(--fg) 5%, var(--bg2));
-  --assistant-action: color-mix(in srgb, var(--accent) 39%, var(--bg2));
+  --assistant-action: color-mix(in srgb, var(--fg) 8%, var(--bg2));
 }
 
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] {
   box-shadow: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-taskbar {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-taskbar {
   background: var(--bg2);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] :is(.ai-taskbar-new, .ai-attach-btn) {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] :is(.ai-taskbar-new, .ai-attach-btn) {
   color: var(--assistant-subtle);
-  border-radius: 4px;
+  border-radius: var(--dx-radius-sm);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-taskbar-new[aria-pressed="true"] {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-taskbar-new[aria-pressed="true"] {
   color: var(--assistant-key);
   border-color: var(--assistant-key);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-suggestions button {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-empty:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--dx-space-3);
+  row-gap: 0;
+  text-align: start;
+}
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-empty > .dexi-idle { margin: 0; }
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-empty-title { line-height: var(--dx-leading-tight); }
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-suggestions {
+  grid-column: 1 / -1;
+  gap: 0;
+  margin-block-start: var(--dx-space-4);
+  border-block-start: 1px solid var(--assistant-rule);
+}
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-suggestions:empty { border: 0; }
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-suggestions button {
   border-color: transparent;
   border-bottom-color: var(--assistant-rule);
-  border-radius: 3px;
+  border-radius: 0;
   color: var(--fg);
   background: transparent;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-suggestions button:is(:hover,:focus-visible) {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-suggestions button:is(:hover,:focus-visible) {
   background: var(--hover);
-  border-color: var(--assistant-rule);
+  border-color: transparent;
+  border-block-end-color: var(--assistant-rule);
 }
 /* Keep the conversation just as readable once the first prompt is sent. */
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] :is(.ai-message.user,.ai-message.model) .text {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] :is(.ai-message.user,.ai-message.model) .text {
   border-color: var(--assistant-rule);
   box-shadow: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-message.user .text {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-message.user .text {
   background: var(--assistant-raised);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-message.model .text {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-message.model .text {
   color: var(--fg);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-composer {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-composer {
   border-color: var(--hair2);
   background: var(--assistant-raised);
   box-shadow: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-composer:focus-within {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-composer:focus-within {
   border-color: var(--assistant-key);
   box-shadow: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] textarea.ai-prompt:is(:focus,:hover) {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] textarea.ai-prompt:is(:focus,:hover) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] textarea.ai-prompt {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] textarea.ai-prompt {
   border-color: transparent;
   background: transparent;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] textarea.ai-prompt::placeholder {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] textarea.ai-prompt::placeholder {
   color: var(--assistant-subtle);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] :is(#ai-model-select, #ai-effort-select) {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] :is(#ai-model-select, #ai-effort-select) {
   color: var(--assistant-subtle);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-send {
-  border-radius: 5px;
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-send {
+  border-radius: var(--dx-radius-md);
   box-shadow: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-send:not(.is-stop) {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-send:not(.is-stop) {
   background: var(--assistant-action);
   color: var(--fg);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ai-sidebar[data-ai-layout="a"] .ai-send:hover:not(:disabled) {
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] .ai-send:hover:not(:disabled) {
   transform: none;
 }
 
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais {
+:where(:root:not([data-skin])) #ais {
   background: var(--bg2);
   color: var(--fg);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais .ais-top {
+:where(:root:not([data-skin])) #ais .ais-top {
   box-shadow: inset 0 -1px var(--assistant-rule);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais .ais-aura {
+:where(:root:not([data-skin])) #ais .ais-aura {
   background: none;
   animation: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais .ais-msg.user .bubble {
+:where(:root:not([data-skin])) #ais .ais-msg.user .bubble {
   border-color: var(--assistant-rule);
-  border-radius: 5px;
+  border-radius: var(--dx-radius-md);
   color: var(--fg);
   background: var(--assistant-raised);
   box-shadow: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-composer,.ais-connect,.ais-suggest,.ais-modes,.ais-icon) {
+:where(:root:not([data-skin])) #ais :is(.ais-composer,.ais-connect,.ais-suggest,.ais-modes,.ais-icon) {
   border-color: var(--hair2);
-  border-radius: 6px;
+  border-radius: var(--dx-radius-md);
   background: var(--assistant-raised);
   box-shadow: none;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais .ais-composer:focus-within {
+:where(:root:not([data-skin])) #ais .ais-composer:focus-within {
   border-color: var(--assistant-key);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-hero h1,.ais-input-row textarea,.ais-msg.model .text,.ais-msg.model .text .md-h,.ais-source .t) {
+:where(:root:not([data-skin])) #ais :is(.ais-hero h1,.ais-input-row textarea,.ais-msg.model .text,.ais-msg.model .text .md-h,.ais-source .t) {
   color: var(--fg);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-hero p,.ais-connect p,.ais-connect small,.ais-source .d,.ais-hint,.ais-work-detail,.ais-step-detail,.ais-actions summary,.ais-adapt summary,.ais-sources h4,.ais-mode,.ais-diff) {
+:where(:root:not([data-skin])) #ais :is(.ais-hero p,.ais-connect code,.ais-connect p,.ais-connect small,.ais-source .d,.ais-hint,.ais-work-detail,.ais-step-detail,.ais-actions summary,.ais-adapt summary,.ais-sources h4,.ais-icon,.ais-mode,.ais-diff,.ais-work-now,.ais-step-label,.ais-adapt .chip,.ais-work-stop,.ais-suggest .mark,.ais-msg.model .text blockquote,.ais-msg.model .text .md-math-block) {
   color: var(--assistant-subtle);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais .ais-input-row textarea::placeholder {
+:where(:root:not([data-skin])) #ais .ais-input-row textarea::placeholder {
   color: var(--assistant-subtle);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-source .n,.ais-source:hover .t,.ais-msg.model .text a,.ais-step-ico,.ais-suggest .row.sel .mark) {
+:where(:root:not([data-skin])) #ais :is(.ais-source .n,.ais-source:hover .t,.ais-msg.model .text a,.ais-step-ico,.ais-suggest .row.sel .mark) {
   color: var(--assistant-key);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-mode.on,.ais-diff.on,.ais-suggest .row.sel) {
+:where(:root:not([data-skin])) #ais :is(.ais-mode.on,.ais-diff.on,.ais-suggest .row.sel) {
   border-color: transparent;
-  border-radius: 4px;
+  border-radius: var(--dx-radius-sm);
   color: var(--fg);
   background: var(--hover);
   box-shadow: inset 0 -2px var(--assistant-key);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-mode:hover,.ais-diff:hover,.ais-icon:hover) {
+:where(:root:not([data-skin])) #ais :is(.ais-mode:hover,.ais-diff:hover,.ais-icon:hover) {
   color: var(--fg);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-send,.ais-connect-row button) {
+:where(:root:not([data-skin])) #ais :is(.ais-send,.ais-connect-row button) {
   border-color: var(--assistant-key);
-  border-radius: 5px;
+  border-radius: var(--dx-radius-md);
   color: var(--fg);
   background: var(--assistant-action);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-send:hover,.ais-connect-row button:hover):not(:disabled) {
+:where(:root:not([data-skin])) #ais :is(.ais-send:hover,.ais-connect-row button:hover):not(:disabled) {
   background: color-mix(in srgb, var(--assistant-action) 90%, var(--fg));
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais .ais-to-report {
-  border-radius: 5px;
+:where(:root:not([data-skin])) #ais .ais-to-report {
+  border-radius: var(--dx-radius-md);
   background: var(--assistant-raised);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais .ais-to-report:hover:not(:disabled) {
+:where(:root:not([data-skin])) #ais .ais-to-report:hover:not(:disabled) {
   border-color: var(--assistant-key);
   background: var(--hover);
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(button,summary,a,input,textarea):focus-visible {
+:where(:root:not([data-skin])) #ais :is(button,summary,a,input,textarea):focus-visible {
   outline: 2px solid var(--assistant-key);
   outline-offset: 1px;
 }
-:where(:root:not([data-skin]):not([data-theme="light"])) #ais textarea:focus-visible {
+:where(:root:not([data-skin])) #ais textarea:focus-visible {
   outline: none; /* The containing composer owns the visible focus rule. */
 }
 
+/* Children must inherit the same semantic palette as the canvas. Leaving
+   old warm-on-black text on these controls made the connection and results
+   views disappear against the Light field surface. */
+:where(:root:not([data-skin])) #ais .ais-connect-row input {
+  color: var(--fg);
+  background: var(--field);
+  border-color: var(--hair2);
+  border-radius: var(--dx-radius-md);
+}
+:where(:root:not([data-skin])) #ais .ais-connect-row input::placeholder { color: var(--assistant-subtle); }
+:where(:root:not([data-skin])) #ais .ais-suggest .row { color: var(--fg); }
+:where(:root:not([data-skin])) #ais :is(.ais-suggest .row, .ais-work-stop):hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+:where(:root:not([data-skin])) #ais :is(.ais-work-stop,.ais-adapt .chip,.ais-msg.model .text pre) {
+  border-color: var(--assistant-rule);
+  background: var(--assistant-raised);
+}
+:where(:root:not([data-skin])) #ais .ais-dots i { background: var(--fg); }
+:where(:root:not([data-skin])) #ais .ais-status { color: var(--err); }
+:where(:root:not([data-skin])) #ais :is(.ais-source, .ais-msg.model .text hr, .ais-msg.model .text th, .ais-msg.model .text td) { border-color: var(--assistant-rule); }
+:where(:root:not([data-skin])) #ais .ais-msg.model .text :not(pre) > code { background: var(--assistant-raised); }
+:where(:root:not([data-skin])) #ais .ais-msg.model .text blockquote { border-inline-start-color: var(--assistant-key); }
+:where(:root:not([data-skin])) #ai-sidebar[data-ai-layout="a"] :is(.ai-suggestions button, .ai-taskbar-new, .ai-send):focus-visible {
+  outline: 2px solid var(--assistant-key);
+  outline-offset: -2px;
+}
+
+/* A 510px-high browser loses another row to the wrapped address bar.
+   Spend the remaining height on the query/connection field, not the hero. */
+@media (max-height: 600px) {
+  :where(:root:not([data-skin])) #ais.hero .ais-body { padding-block: 10px 18px; }
+  :where(:root:not([data-skin])) #ais.hero .ais-hero { padding-block-end: 16px; }
+  :where(:root:not([data-skin])) #ais.hero .ais-hero-mark,
+  :where(:root:not([data-skin])) #ais.hero .ais-hero-mark img { width: 38px; height: 38px; }
+  :where(:root:not([data-skin])) #ais.hero .ais-hero h1 { margin: 7px 0 5px; font-size: 27px; }
+}
+
 @media (forced-colors: active) {
-  :where(:root:not([data-skin]):not([data-theme="light"])) :is(#ai-sidebar[data-ai-layout="a"],#ais) {
+  :where(:root:not([data-skin])) :is(#ai-sidebar[data-ai-layout="a"],#ais) {
     --assistant-key: Highlight;
   }
-  :where(:root:not([data-skin]):not([data-theme="light"])) :is(#ai-sidebar[data-ai-layout="a"] .ai-composer, #ais .ais-composer):focus-within {
+  :where(:root:not([data-skin])) :is(#ai-sidebar[data-ai-layout="a"] .ai-composer, #ais .ais-composer):focus-within {
     outline: 3px solid Highlight;
     outline-offset: -3px;
   }
-  :where(:root:not([data-skin]):not([data-theme="light"])) #ais :is(.ais-mode.on,.ais-diff.on,.ais-suggest .row.sel) {
+  :where(:root:not([data-skin])) #ais :is(.ais-mode.on,.ais-diff.on,.ais-suggest .row.sel) {
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }

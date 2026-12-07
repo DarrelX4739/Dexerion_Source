@@ -80,3 +80,34 @@ disclosure. Links jump within the existing page, preserve back navigation and
 focus the heading. The Beta settings finder filters both the cards and the
 index; it does not replace controls, hide other sections permanently or
 require a reload. Keep old S-Release section links and Beta fragment links.
+
+## UI_Test: a common visual language for Light and Dark
+
+Alpha `0017c68` is the read-only baseline. Prefer a single recessed primary
+field, ruled lists instead of a card per item, and consistent outline icons.
+Keep selected, focused and hovered states distinguishable. Retain the
+Dexerion logo, original type, SC Teal, native toolbar geometry, and existing
+skin choices. The options menu keeps the original command order, shortcuts
+and control names.
+
+New Tab keeps Search primary without sacrificing the daily quote or the
+three-row Tasks viewport. When the corner reading rail cannot fit, Today
+moves below Search as one block. Opening Dexi should not move the primary
+search field vertically. Settings and library pages use the same muted
+text and dividing rules; AI Search follows the current browser theme.
+These are presentation changes, not new browser or assistant actions.
+
+Reference principles: [Dia](https://www.diabrowser.com/changelog/windows)
+for precise field alignment and visible focus; [Zen](https://docs.zen-browser.app/user-manual/compact-mode)
+for space without hidden controls; [Arc](https://resources.arc.net/hc/en-us/articles/20498417809815-Arc-for-macOS-2022-Release-Notes)
+for a clear pin boundary; [Safari](https://support.apple.com/guide/safari/ibrw1012/mac)
+for familiar toolbar hierarchy; [Linear](https://linear.app/now/behind-the-latest-design-refresh)
+for fewer ornamental layers and shared tokens.
+
+Matched Light and Dark captures use the pinned Electron 44.11.6 Linux
+source runtime, disposable profiles and synthetic content. The cloud
+capture runner provides an external, test-only singleton shim. This evidence
+does not qualify installed Windows, live providers, or release performance.
+At an unusually narrow native page width, a compact fallback keeps both
+search actions reachable even when the existing sidebar uses most of the
+window. The full desktop layout is not intended for that remaining width.
