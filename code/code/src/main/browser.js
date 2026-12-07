@@ -1139,6 +1139,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       groups: Array.isArray(saved.groups) ? saved.groups : [],
     };
     windows.set(id, state);
+    watchOptionsMenuKeys(state, win.webContents);
     win.on('resize', () => layoutSoon(id));
     // A fullscreen transition resizes the window: re-layout so the tab view
     // tracks the new content area. Also heals the reverse case — the OS window
@@ -3309,6 +3310,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         }
       }
     });
+    watchOptionsMenuKeys(windows.get(winId), wc);
     wc.on('found-in-page', (_event, result) => {
       const st = windows.get(winId);
       if (st && st.active === tabId) st.win.webContents.send('dex:find-result', { ...result, tabId });
@@ -4035,8 +4037,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const built = contextMenuFor(winId, tabId, wc, p);
     if (!built) return;
     const { items, actions } = built;
-    const pt = screen.getCursorScreenPoint();
-    popupMenu(items, { x: pt.x + 2, y: pt.y + 2 }).then((idx) => {
+    const st = windows.get(winId);
+    let pt = screen.getCursorScreenPoint();
+    if (p.menuSourceType === 'keyboard' && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      const bounds = st.win.getContentBounds();
+      const view = st.tabs.get(tabId)?.view?.getBounds();
+      if (view) pt = { x: bounds.x + view.x + p.x, y: bounds.y + view.y + p.y };
+    }
+    popupMenu(items, { x: pt.x + 2, y: pt.y + 2 }, { parent: st.win, menuLabel: 'Page actions' }).then((idx) => {
       if (idx == null || idx < 0) return;
       const item = items[idx];
       if (item && !item.separator && !item.disabled && actions[item.actionIdx]) {
@@ -4475,6 +4483,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
   ipcMain.handle('dex:browser-command', async (e, action) => {
     const st = parityShell(e);
+    if (action === 'minimize-window') { st.win.minimize(); return { ok: true }; }
+    if (action === 'maximize-restore-window') {
+      if (st.win.isMaximizable() && !st.win.isFullScreen()) {
+        if (st.win.isMaximized()) st.win.unmaximize();
+        else st.win.maximize();
+      }
+      return { ok: true };
+    }
+    if (action === 'close-window') { st.win.close(); return { ok: true }; }
+    if (action === 'quit') { app.quit(); return { ok: true }; }
     if (action === 'bookmark-all-tabs') return bookmarkAllTabs(st);
     if (action === 'fullscreen') {
       if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
@@ -7740,12 +7758,31 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Only the menu rectangle sits above the active page; no tab is hidden or
   // resized to paint the menu. Create the little renderer on demand and close
   // it when dismissed so it costs no idle renderer or compositing work.
+  function watchOptionsMenuKeys(st, contents) {
+    if (process.platform === 'darwin') return;
+    let altPressed = false;
+    contents.on('blur', () => { altPressed = false; });
+    contents.on('before-input-event', (event, input) => {
+      const plain = !input.shift && !input.control && !input.meta;
+      let toggle = false;
+      if (input.type === 'keyDown' && !input.isAutoRepeat) {
+        altPressed = plain && input.key === 'Alt';
+        toggle = plain && !input.alt && input.key === 'F10';
+      } else if (input.type === 'keyUp' && input.key === 'Alt') {
+        toggle = plain && altPressed;
+        altPressed = false;
+      }
+      if (!toggle) return;
+      event.preventDefault();
+      if (!st.win.webContents.isDestroyed()) st.win.webContents.send('dex:menu', 'toggle-options-menu');
+    });
+  }
   function optionsMenuShell(e) {
     const st = needChrome(e).st;
     if (e.sender !== st.win.webContents || e.senderFrame !== e.sender.mainFrame) throw new Error('denied');
     return st;
   }
-  function closeOptionsMenu(st, restoreFocus = false) {
+  function closeOptionsMenu(st, restoreFocus = false, restoreInvoker = false) {
     const rec = st?.optionsMenu;
     if (!rec) return;
     st.optionsMenu = null;
@@ -7753,8 +7790,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try { st.win.contentView.removeChildView(rec.view); } catch {}
     try { rec.view.webContents.close(); } catch {}
     try {
+      if (restoreInvoker && rec.invokerContents && !rec.invokerContents.isDestroyed() &&
+          (st.split || [st.active]).some(id => {
+            const view = st.tabs.get(id)?.view;
+            return view?.webContents === rec.invokerContents && view.getVisible();
+          })) {
+        rec.invokerContents.focus();
+        restoreFocus = false;
+      }
       if (restoreFocus) st.win.webContents.focus();
-      st.win.webContents.send('dex:options-menu-state', { open: false, restoreFocus });
+      st.win.webContents.send('dex:options-menu-state', { open: false, restoreFocus, restoreInvoker });
     } catch {}
   }
   function positionOptionsMenu(st, b = st.win.getContentBounds()) {
@@ -7771,7 +7816,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
   ipcMain.handle('dex:options-menu-toggle', async (e, anchor = {}) => {
     const st = optionsMenuShell(e);
-    if (st.optionsMenu) { closeOptionsMenu(st, true); return false; }
+    if (st.optionsMenu) { closeOptionsMenu(st, true, anchor?.fromShortcut === true); return false; }
     if (st.htmlFullscreen || st.commandPaletteOpen || !Number.isFinite(anchor?.x) || !Number.isFinite(anchor?.y)) return false;
     closeSuggest(st.id);
     const b = st.win.getContentBounds();
@@ -7782,11 +7827,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       },
     });
     const wc = view.webContents;
+    watchOptionsMenuKeys(st, wc);
     view.setBackgroundColor('#00000000');
     view.setVisible(false);
+    const pageContents = (st.split || [st.active]).map(id => st.tabs.get(id)?.view?.webContents).filter(Boolean);
     const rec = {
       view, ready: false,
-      pageContents: (st.split || [st.active]).map(id => st.tabs.get(id)?.view?.webContents).filter(Boolean),
+      pageContents,
+      invokerContents: anchor.fromShortcut === true ? pageContents.find(page => page.isFocused()) : null,
       // Add listeners only to the pages actually beneath an open menu.
       onPagePress: (_event, input) => { if (input.type === 'mouseDown') closeOptionsMenu(st); },
       right: Math.max(6, b.width - Math.round(anchor.x)),
@@ -7831,7 +7879,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!st || e.senderFrame !== e.sender.mainFrame) return;
     const picked = typeof action === 'string' && /^[a-z-]{1,30}$/.test(action);
     if (action !== null && !picked) return;
-    closeOptionsMenu(st, true);
+    closeOptionsMenu(st, true, action === null);
     if (picked) st.win.webContents.send('dex:menu', action);
   });
   ipcMain.handle('dex:command-palette-visible', (e, visible) => {
@@ -12222,6 +12270,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // developer mode): Reload / Enable-Disable / Manage / Remove, plus any
   // error. The current tab is never hijacked.
   function openExtensionActions(st, rec, failReason) {
+    if (st?.win.isDestroyed()) return;
     const id = extensions.displayId(rec);
     const items = [];
     const actions = [];
@@ -12256,7 +12305,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       } catch {}
     }, { icon: '🗑', danger: true });
     const pt = screen.getCursorScreenPoint();
-    popupMenu(items, { x: pt.x + 2, y: pt.y + 2 }, { width: 320 }).then((idx) => {
+    popupMenu(items, { x: pt.x + 2, y: pt.y + 2 }, { parent: st?.win, width: 320, menuLabel: 'Extension actions' }).then((idx) => {
       if (idx == null || idx < 0) return;
       const item = items[idx];
       if (item && !item.separator && !item.disabled && actions[item.actionIdx]) {

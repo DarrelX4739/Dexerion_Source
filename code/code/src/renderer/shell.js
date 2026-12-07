@@ -1437,17 +1437,28 @@ function toggleBookmark() {
     .finally(() => { savingBookmark.delete(url); });
 }
 const menuButton = $('#menu-btn');
-window.dexerion.on('dex:options-menu-state', ({ open, restoreFocus }) => {
+let optionsMenuInvoker = null;
+window.dexerion.on('dex:options-menu-state', ({ open, restoreFocus, restoreInvoker }) => {
   menuButton.classList.toggle('open', open);
   menuButton.setAttribute('aria-expanded', String(open));
-  if (restoreFocus) menuButton.focus({ preventScroll: true });
+  if (restoreFocus) {
+    const invoker = restoreInvoker && optionsMenuInvoker?.isConnected ? optionsMenuInvoker : menuButton;
+    invoker.focus({ preventScroll: true });
+    if (document.activeElement !== invoker) menuButton.focus({ preventScroll: true });
+  }
+  if (!open) optionsMenuInvoker = null;
 });
-menuButton.onclick = (event) => {
+function toggleOptionsMenu(keyboard, fromShortcut = false) {
   const r = menuButton.getBoundingClientRect();
+  if (!menuButton.classList.contains('open')) {
+    const active = document.activeElement;
+    optionsMenuInvoker = fromShortcut && active !== document.body && active !== document.documentElement ? active : null;
+  }
   window.dexerion.invoke('dex:options-menu-toggle', {
-    x: r.right, y: r.bottom, keyboard: event.detail === 0,
+    x: r.right, y: r.bottom, keyboard, fromShortcut,
   }).catch(() => {});
-};
+}
+menuButton.onclick = (event) => toggleOptionsMenu(event.detail === 0);
 // The menu's native view has its own focus. A click on the shell (except its
 // toggle button) dismisses it without swallowing the target control's click.
 document.addEventListener('pointerdown', (event) => {
@@ -1798,7 +1809,11 @@ const commandQuery = $('#command-query');
 const commandResults = $('#command-results');
 let commandActions, commandComposing = false;
 let commandTabsOnly = false, commandTabs = [], commandFetch = 0, commandItems = [], commandIndex = 0, commandStatusTimer, commandReturnFocus;
-const browserCommands = new Set(['bookmark-all-tabs', 'reader', 'save-reading', 'json-view', 'print', 'save-page', 'fullscreen', 'picture-in-picture', 'zoom-in', 'zoom-out', 'zoom-reset']);
+const browserCommands = new Set([
+  'bookmark-all-tabs', 'reader', 'save-reading', 'json-view', 'print', 'save-page',
+  'fullscreen', 'picture-in-picture', 'zoom-in', 'zoom-out', 'zoom-reset',
+  'minimize-window', 'maximize-restore-window', 'close-window', 'quit',
+]);
 
 function commandStatus(text) {
   if (!text) return;
@@ -1902,6 +1917,7 @@ commandDialog.addEventListener('keydown', e => {
 
 let lastAct = '', lastActT = 0;
 function menuAction(m) {
+  if (m === 'toggle-options-menu') return toggleOptionsMenu(true, true);
   // Shortcuts can arrive twice (shell key handler + app-menu accelerator);
   // collapse duplicates so one press never opens two tabs etc.
   const now = Date.now();

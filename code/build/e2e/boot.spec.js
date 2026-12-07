@@ -611,6 +611,23 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
   let run, profile;
   const invoke = (name, args = [], page = run.win) =>
     page.evaluate(([channel, values]) => window.dexerion.invoke(channel, ...values), [name, args]);
+  async function openAccountWindow(account) {
+    const winId = await invoke('dex:account-switch', [account]);
+    let peer;
+    await expect.poll(async () => {
+      for (const page of run.app.windows()) {
+        if (page.isClosed() || !page.url().startsWith('file:') ||
+            !new URL(page.url()).pathname.endsWith('/shell.html')) continue;
+        const state = await invoke('dex:get-state', [], page).catch(() => null);
+        if (state?.winId === winId && state.account?.id === account && state.active) {
+          peer = page;
+          return true;
+        }
+      }
+      return false;
+    }, { timeout: 30000, message: 'Wait for the shell of the newly requested account window' }).toBe(true);
+    return peer;
+  }
   const toggle = (page = run.win) => page.locator('#ai-set-site');
   const check = async (host, off, page = run.win, { renderOnly = false } = {}) => {
     if (!renderOnly) await expect.poll(() => invoke('dex:ai-site-get', [], page)).toMatchObject({ host, off });
@@ -1231,11 +1248,8 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
       .toEqual({usePage:before.usePage,fullPage:before.fullPage,useSelection:before.useSelection});
   async function checkVisibleCapPeer(isolated, isolatedPrefs, ownerPrefs) {
     const account = (await invoke('dex:get-state')).account.id;
-    const nextWindow = run.app.waitForEvent('window');
-    await invoke('dex:account-switch',[account]);
-    const peer = await nextWindow;
+    const peer = await openAccountWindow(account);
     try {
-      await peer.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/shell.html'));
       await navigate(control,peer);
       await openSiteSettings(peer);
       expect((await invoke('dex:get-state',[],peer)).account.id).toBe(account);
@@ -1292,12 +1306,9 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
   async function checkCapIsolationAndFailure() {
     const other = await invoke('dex:account-create', [{name:'Isolated text limit fixture'}]);
     expect(other.id).toMatch(/^[A-Za-z0-9_-]+$/);
-    const opened = run.app.waitForEvent('window');
-    await invoke('dex:account-switch', [other.id]);
-    const peer = await opened;
+    const peer = await openAccountWindow(other.id);
     const file = path.join(profile,'Accounts',other.id,'ai-context-chars.json');
     try {
-      await peer.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/shell.html'));
       await navigate(control,peer);
       await openSiteSettings(peer);
       expect((await invoke('dex:get-state',[],peer)).account.id).toBe(other.id);
@@ -1363,10 +1374,7 @@ test('per-site AI switches agree across windows and persist pause and re-enable'
     await focusNeighbors('dark');
     await focusPaint('site-switch-dark-checked',true);
     const account = (await invoke('dex:get-state')).account.id;
-    const opened = run.app.waitForEvent('window');
-    await invoke('dex:account-switch', [account]);
-    const peer = await opened;
-    await peer.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/shell.html'));
+    const peer = await openAccountWindow(account);
     await navigate(paused, peer);
     await openSiteSettings(peer);
     await check(paused, false, peer);

@@ -1,5 +1,5 @@
-// Application menu with Chrome-familiar accelerators.
-const { BrowserWindow, Menu } = require('electron');
+// Application accelerators, plus the macOS system app menu.
+const { app, BrowserWindow, Menu } = require('electron');
 
 function buildAppMenu({ browser }) {
   const activeTab = (fn) => {
@@ -55,24 +55,17 @@ function buildAppMenu({ browser }) {
       ],
     },
   ];
-  if (process.platform === 'win32' || process.platform === 'linux') {
-    // Some Linux desktops hide Minimize and Maximize in their caption layout.
-    // Keep all three actions available through the keyboard-accessible menu.
-    tpl.push({
-      label: '&Window',
-      submenu: [
-        { label: 'Minimize Window', role: 'minimize' },
-        { label: 'Maximize or Restore Window', click: (_item, win) => {
-          if (!win || !win.isMaximizable() || win.isFullScreen()) return;
-          if (win.isMaximized()) win.unmaximize();
-          else win.maximize();
-        } },
-        // The close role binds Ctrl+W, which belongs to Close Tab here.
-        { label: 'Close Window', click: (_item, win) => win?.close() },
-      ],
-    });
-  }
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    // Keep the installed accelerators. Disable auto-hide before hiding the
+    // bar so Electron can't reveal it on Alt, including in auxiliary windows.
+    const hideMenuBar = win => {
+      win.setAutoHideMenuBar(false);
+      win.setMenuBarVisibility(false);
+    };
+    for (const win of BrowserWindow.getAllWindows()) hideMenuBar(win);
+    app.on('browser-window-created', (_event, win) => hideMenuBar(win));
+  }
 }
 
 module.exports = { buildAppMenu };

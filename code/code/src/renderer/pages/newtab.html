@@ -451,6 +451,130 @@ body.ai .daylight{display:none}
 @media (max-width:900px){
   .daylight .quote,.daylight .author{display:none}
 }
+/* Supporting text sits over the daylight gradient and the recessed field. */
+:root { --launch-secondary: var(--pfg-2); }
+:root[data-theme="dark"] { --launch-secondary: color-mix(in srgb,var(--pmuted) 60%,var(--pfg-2)); }
+.cmd .compact-hint { display: none; }
+
+@scope (:root:not([data-skin]) body:not(.ai)) {
+  :scope .mark .crest {
+    box-shadow: none;
+    border-color: var(--pborder);
+  }
+  .cmd #q {
+    background: var(--phover);
+    border-color: var(--pborder-2);
+    box-shadow: none;
+  }
+  .cmd #q:focus,
+  .cmd #q:focus-visible {
+    outline: 2px solid var(--pfg-2);
+    outline-offset: -2px;
+  }
+  #q::placeholder {
+    color: var(--pfg-2);
+    opacity: 1;
+  }
+  .acts #ai-btn {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--pfg-2);
+  }
+  .acts #ai-btn:hover {
+    transform: none;
+    color: var(--pfg);
+  }
+  :is(#starred .tile, #tasks-nt .tk-todo) { box-shadow: none; }
+  #starred .tile { padding-inline-end: 32px; }
+  #starred .tile .x { width: 24px; height: 24px; }
+  #starred .tile:hover {
+    transform: none;
+    background: var(--phover);
+    box-shadow: none;
+  }
+}
+
+/* The 620px desktop column keeps the installed build's geometry. In a
+   narrower native page, place Today below the launch controls so opening
+   Dexi does not push search past the first screen. */
+@scope (:root:not([data-skin]) body:not(.ai)) {
+  :scope > :is(.daylight,.mark,.cmd,.acts), .mark .sub { animation: none; }
+  :is(.mark .sub,.daylight .date,.daylight .author,.sect .n,.cmd .go,.empty,.empty b) {
+    color: var(--launch-secondary);
+  }
+  .daylight :is(.quote,.author):not(:empty) { display: block; overflow-wrap: anywhere; }
+  @media (max-width:1100px) {
+    :scope > :is(.cmd,.sect,#starred,#tasks-panel,.daylight) { width: min(620px,100%); }
+    .daylight {
+      order: 1; display: grid; grid-template-columns: auto minmax(0,1fr);
+      grid-template-areas: "clock quote" "date quote"; align-content: start;
+      gap: 0 18px; text-align: start; margin: 20px 0 0;
+      padding-block-start: 12px; border-block-start: 1px solid var(--pborder);
+    }
+    .daylight .clock { grid-area: clock; align-self: end; font-size: 20px; }
+    .daylight .date { grid-area: date; }
+    .daylight .qline { grid-area: quote; min-width: 0; }
+    .daylight .quote { margin: 0; padding: 0; border: 0; font-size: 13px; line-height: 1.45; }
+    .daylight .author { margin-top: 3px; }
+    :scope > :is(.sect,#starred,#tasks-panel) { order: 2; }
+    :scope > .sect { margin-top: 22px; }
+    #starred { grid-template-columns: repeat(auto-fill,minmax(min(176px,100%),1fr)); }
+  }
+  @media (max-width:460px) {
+    .daylight { grid-template-columns: auto 1fr; grid-template-areas: "clock date" "quote quote"; gap: 5px 10px; align-items: baseline; }
+    .daylight .clock { font-size: 16px; }
+    .daylight .date { margin: 0; }
+    .cmd .go { display: none; }
+    .cmd #q { padding-inline-end: 12px; }
+  }
+  @media (max-height:540px) {
+    :scope { padding-block-start: clamp(12px,4vh,22px); }
+    .mark .crest { width: 52px; height: 52px; }
+    .mark h1 { margin-block-start: 8px; }
+    .cmd { margin-block-start: 14px; }
+    .acts { margin-block-start: 6px; }
+    #tasks-panel { position: static; width: min(620px,100%); margin: 24px auto 0; max-height: none; overflow: visible; }
+  }
+  @media (max-width:260px) {
+    :scope { padding-inline: clamp(4px,3vw,8px); }
+    .mark,.acts { max-width: 100%; text-align: center; }
+    .mark h1 { font-size: clamp(12px,7vw,20px); }
+    .mark .sub,.acts #ai-btn { overflow-wrap: anywhere; }
+    .acts #ai-btn { max-width: 100%; padding-inline: 4px; white-space: normal; }
+    .cmd .lead { display: none; }
+    .cmd #q { padding-inline: 8px; }
+    .cmd #q::placeholder { opacity: 0; }
+    #q:placeholder-shown ~ .compact-hint {
+      display: block; position: absolute; inset-inline-start: 9px; top: 50%;
+      transform: translateY(-50%); pointer-events: none; color: var(--pfg-2);
+      font-size: 14.5px;
+    }
+    .daylight { grid-template-columns: minmax(0,1fr); grid-template-areas: "clock" "date" "quote"; }
+    .empty { padding-inline: 6px; }
+  }
+}
+
+@scope (:root:not([data-skin]) body:not(.ai)) {
+  /* Keep the three-row resting task viewport and the existing expanded
+     disclosure, while preserving full titles and visible keyboard focus. */
+  #tasks-nt .tk-todo.expanded b {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #tasks-nt .tk-todo.expanded :is(.tk-box, .tk-exp, .tk-dot) {
+    align-self: flex-start;
+  }
+  #tasks-nt .tk-todo.expanded .tk-dot {
+    margin-block-start: 7px;
+  }
+  #tasks-nt :is(.tk-box, .tk-exp):focus-visible {
+    color: var(--pfg);
+    outline: 2px solid var(--pfg-2);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+}
 </style>
 </head><body>
 
@@ -479,6 +603,7 @@ body.ai .daylight{display:none}
 <div class="cmd">
   <input id="q" aria-label="Search Dexerion or type a URL" placeholder="Search Dexerion or type a URL" autocomplete="off" spellcheck="false">
   <span class="lead" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
+  <span class="compact-hint" aria-hidden="true">Search</span>
   <span class="go">Enter</span>
   <div id="newtab-suggestions" class="dex-suggestions" hidden></div>
 </div>

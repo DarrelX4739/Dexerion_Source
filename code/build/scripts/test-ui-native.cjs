@@ -83,6 +83,7 @@ const wait=(ms=80)=>new Promise(r=>setTimeout(r,ms));
 const pageDir=path.join(root,'src/renderer/pages');
 const assetDir=path.join(root,'assets');
 const renderer=path.join(root,'src/renderer');
+const shellPage=pathToFileURL(path.join(renderer,'shell.html')).href;
 const report={fixture:'native offscreen Electron/WebContentsView; real sandboxed preload and renderer; fake IPC and local synthetic article',
  electron:process.versions.electron, chrome:process.versions.chrome, ref: process.env.DX_NATIVE_SOURCE_REF || '', assertions:[], cases:[], rendererLogs:[]};
 const article=`<!doctype html><meta charset="utf-8"><title>Tidal pools</title><style>*{box-sizing:border-box}body{background:#f5f3eb;color:#292b29;margin:0;font:17px/1.55 Georgia,serif}main{max-width:790px;margin:auto;padding:clamp(20px,5vw,65px)}header{font:600 13px/1.4 Arial,sans-serif;letter-spacing:.08em;border-bottom:2px solid;padding-bottom:14px;margin-bottom:clamp(30px,6vw,84px)}h1{font-size:clamp(36px,7vw,82px);line-height:.98;letter-spacing:-.05em;font-weight:400;margin:.16em 0 .25em}small,figcaption{font:12px/1.6 Arial,sans-serif;color:#555b55}h2{font-size:26px;font-weight:normal}p{max-width:55ch}figure{margin:32px 0 24px;padding:20px 0;border-block:1px solid #91968b}svg{width:100%;height:90px;display:block}figcaption{margin-top:10px}</style><main><header>North Coast Field Notes</header><small>Coastal ecology &nbsp; / &nbsp; Field observations</small><h1>Tidal pools</h1><p>Between high and low water, each hollow in the shore keeps a different record of the tide.</p><figure><svg viewBox="0 0 600 90" preserveAspectRatio="none" aria-label="Shore cross section"><path d="M0 15 Q38 10 64 36 T117 32 T172 48 T241 41 T297 60 T365 48 T421 68 T488 59 T548 76 T600 70 V90 H0Z" fill="#c4c7b6" stroke="#535c54" stroke-width="2"/><path d="M0 28H600 M0 65H600" fill="none" stroke="#617875" stroke-dasharray="4 5"/></svg><figcaption>Fig. 1 &nbsp; The intertidal shore in profile</figcaption></figure><h2>Reading the shore</h2><p>Rock pools shelter small communities as the water recedes. Their depth, shade and distance from the open sea influence how quickly the water warms.</p></main>`;
@@ -153,6 +154,10 @@ function handle(name,fn){
  });
 }
 function installIpc(){
+ ipcMain.on('dex:local-ui-bridge',e=>{
+  const rec=views.get(e.sender.id), frame=e.senderFrame;
+  e.returnValue=Boolean(rec?.shell && frame && frame===e.sender.mainFrame && frame.url===shellPage);
+ });
  handle('dex:get-state',r=>r.state);
  handle('dex:settings',()=>({...cfg}));
  handle('dex:settings-save',(r,patch)=>{
@@ -235,7 +240,7 @@ async function newView(url,opt={}){
  const [width,height]=opt.size||[1200,800];
  const view=new WebContentsView({webPreferences:{session:session.defaultSession,sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true,backgroundThrottling:false,preload:path.join(root,'preload.js')}});
  const wc=view.webContents;
- const rec={id:++seq.count,wc,view,width,height,state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),aiWidth:opt.aiWidth,errors:[]};
+ const rec={id:++seq.count,wc,view,width,height,shell:url==='shell',state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),aiWidth:opt.aiWidth,errors:[]};
  Object.assign(rec.state.ui,cfg.fontSize?{fontSize:cfg.fontSize}:{},opt.ui||{});
  if(opt.launcherItems){
   rec.state.bookmarks.roots.bar=Array.from({length:opt.launcherItems},(_,i)=>({id:'bm'+i,title:'Reference '+(i+1),url:'https://reference-'+(i+1)+'.example/'}));

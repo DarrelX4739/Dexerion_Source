@@ -141,6 +141,20 @@
   .settings-links { grid-template-columns:1fr; }
   .settings-cards { grid-column:2; }
 }
+/* Wrap the finder beside the title where both fit; narrow windows keep
+   the same Sections disclosure and full-width search field. */
+@scope (:root:not([data-skin]) .settings-workbench) {
+  .settings-links a[aria-current="page"] { background: var(--pactive); }
+  @media (min-width:980px) {
+    :scope > .dx-head {
+      display: grid; grid-template-columns: minmax(0,1fr) minmax(232px,34%);
+      align-items: end; gap: 0 var(--dx-space-4);
+    }
+    .dx-head .dx-back, .dx-head .eyebrow { grid-column: 1 / -1; justify-self: start; }
+    #settings-find { margin: 0; }
+    #settings-query { flex: 1 1 0; min-inline-size: 0; }
+  }
+}
 </style>
 </head><body><div class="dx-page settings-workbench">
 

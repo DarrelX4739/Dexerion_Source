@@ -43,5 +43,11 @@ const optionsMenuMarkup = `<div id="dmenu" role="menu" aria-label="Dexerion opti
     <button role="menuitem" tabindex="-1" class="mitem" data-m="zoom-reset"><span class="ic" aria-hidden="true">◎</span><span class="tx">Reset zoom</span><kbd>Ctrl 0</kbd></button>
     <button role="menuitem" tabindex="-1" class="mitem" data-m="fullscreen"><span class="ic" aria-hidden="true">⛶</span><span class="tx">Toggle full screen</span><kbd>F11</kbd></button>
   </div>
+  <div class="mgroup"><div class="mlabel">Window</div>
+    <button role="menuitem" tabindex="-1" class="mitem" data-m="minimize-window"><span class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 16h14"/></svg></span><span class="tx">Minimize window</span></button>
+    <button role="menuitem" tabindex="-1" class="mitem" data-m="maximize-restore-window"><span class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4.5" y="4.5" width="15" height="15" rx="1.5"/></svg></span><span class="tx">Maximize or restore window</span></button>
+    <button role="menuitem" tabindex="-1" class="mitem" data-m="close-window"><span class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span><span class="tx">Close window</span></button>
+    <button role="menuitem" tabindex="-1" class="mitem" data-m="quit"><span class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 4v8M7.5 6.8a7.5 7.5 0 1 0 9 0"/></svg></span><span class="tx">Quit Dexerion</span></button>
+  </div>
   <div class="mfoot"><span class="mdot"></span><span id="menu-release">Dexerion</span><button type="button" role="menuitem" tabindex="-1" data-m="about" class="about-link">About</button></div>
 </div>`;

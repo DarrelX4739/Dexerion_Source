@@ -80,3 +80,26 @@ disclosure. Links jump within the existing page, preserve back navigation and
 focus the heading. The Beta settings finder filters both the cards and the
 index; it does not replace controls, hide other sections permanently or
 require a reload. Keep old S-Release section links and Beta fragment links.
+
+## Installed-build New Tab and responsive layout
+
+The December 7 reference shows the compact 48px rail, a single 52px toolbar
+and Dexi open alongside a 1152px-wide New Tab. Keep its centered 74px logo,
+620×54px search field, three-column Starred cards, upper-left clock and
+lower-right Tasks. The desktop spacing, card borders and centered Dexi
+mascot come from the installed build. A saved rail width, text size, theme
+or Dexi width still applies when a window opens.
+
+When the native page becomes 1100px wide or narrower, place Today after
+search and its AI action. The quote can then wrap without moving search
+below the fold. At heights up to 540px use a shorter masthead. Below 261px,
+show “Search” in the empty field and keep its full accessible name. The
+responsive layout and wide Settings finder draw on UI_Test at `788515a`.
+The default light theme uses the same launch, Library, Settings and Dexi
+component geometry as the dark theme.
+
+The Windows Electron check used disposable profiles and synthetic bookmarks.
+At 1152×970, search was at (266, 296) in page coordinates on both builds.
+At 712×419 the dark-theme search moved from y=383 to y=160. At 161px
+the bookmark grid fit the page without horizontal scrolling. Keyboard
+activation of the Settings finder continued to move focus to its heading.

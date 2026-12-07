@@ -49,7 +49,7 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
     setTimeout(fn){const id=++timerNo;timerCallbacks.set(id,fn);return id;},
     snipState:new Map(),reportOverlayState:new Map(),siteOverlayState:new Map(),siteActiveHostByWin:new Map(),
     agentInstance:null,searchInstance:null,clearNet(){},clearSkillAsks(){},
-    clearCredentialChoice(){},nowPlaying:{setVisible(){}},closeOptionsMenu(){},
+    clearCredentialChoice(){},nowPlaying:{setVisible(){}},closeOptionsMenu(){},watchOptionsMenuKeys(){},
     closeSuggest(){},disposeSuggestView(){},readerPages:new Map(),
     profile:{accountRegistryNeedsRecovery:registryNeedsRecovery,save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
     newTab(winId,url,_quiet,{workspaceId}){
