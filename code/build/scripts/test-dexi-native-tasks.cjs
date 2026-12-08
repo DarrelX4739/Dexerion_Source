@@ -259,7 +259,7 @@ function reminderFixture(accounts, { legacy = false, unreadable = [] } = {}) {
   const start = Date.UTC(2030, 6, 13), timers = new Map();
   const notifications = [], saves = [], broadcasts = [];
   const store = new Map(Object.entries(accounts));
-  let now = start;
+  let now = start, wallOffset = 0;
   const enqueue = (fn, delay, interval = false) => {
     const token = { unref() {} };
     timers.set(token, { fn, at: now + delay, delay, interval });
@@ -271,7 +271,8 @@ function reminderFixture(accounts, { legacy = false, unreadable = [] } = {}) {
     source('  function notifyTask(t, atDue)', '  // ---------- snip tool'),
     '({ taskChanged });',
   ].join('\n'), {
-    tasks, BUDGETS: OPTIMIZED, Date: { now: () => now },
+    tasks, BUDGETS: OPTIMIZED, Date: { now: () => now + wallOffset },
+    performance: { now: () => now - start },
     process: { env: legacy ? { DEX_TASK_HEARTBEAT: 'legacy' } : {} },
     listAccounts: () => [...store.keys()].map(id => ({ id })),
     accData(id) {
@@ -290,6 +291,7 @@ function reminderFixture(accounts, { legacy = false, unreadable = [] } = {}) {
   });
   return {
     start, store, notifications, saves, broadcasts, taskChanged,
+    shiftWall: (ms) => { wallOffset += ms; },
     pending: () => [...timers.values()].map(x => x.at - now).sort((a, b) => a - b),
     advanceTo(elapsed) {
       const target = start + elapsed;
@@ -397,6 +399,55 @@ test('task change replaces the idle timer, picks up an owed reminder once and le
   f.advanceTo(400000);
   assert.equal(f.notifications.length, 1);
   assert.deepEqual(f.saves, ['local']);
+});
+
+test('repeated peer edits cannot postpone an already scheduled near reminder', () => {
+  for (const legacy of [false, true]) {
+    const f = reminderFixture({
+      target: { tasks: [reminderRow(15000, { title: 'Target task' })] },
+      peer: { tasks: [reminderRow(10800000)] },
+    }, { legacy });
+    for (const elapsed of [20000, 40000, 60000, 80000, 100000, 120000]) {
+      f.advanceTo(elapsed);
+      f.store.get('peer').tasks[0].title = 'Peer edit ' + elapsed;
+      f.taskChanged('peer');
+    }
+    f.advanceTo(500000);
+    assert.deepEqual(f.notifications, [{
+      title: 'Dexerion Tasks — due now', body: 'Target task', at: legacy ? 30000 : 35000,
+    }]);
+    assert.deepEqual(f.saves, ['target']);
+    assert.equal(f.store.get('peer').tasks[0].remindedDue, false);
+  }
+});
+
+test('editing far tasks keeps the earlier idle checkpoint; adding a near task advances it', () => {
+  const f = reminderFixture({ local: { tasks: [reminderRow(10800000)] } });
+  f.advanceTo(60000);
+  f.taskChanged('local');
+  assert.deepEqual(f.pending(), [245000]);
+  f.advanceTo(75000);
+  f.store.get('local').tasks = [reminderRow(90000)];
+  f.taskChanged('local');
+  assert.deepEqual(f.pending(), [30000]);
+  f.advanceTo(104999);
+  assert.deepEqual(f.notifications, []);
+  f.advanceTo(105000);
+  assert.deepEqual(f.notifications.map(n => n.at), [105000]);
+  assert.deepEqual(f.pending(), [300000]);
+});
+
+test('a wall clock rollback does not let an edit replace an earlier monotonic check', () => {
+  const f = reminderFixture({ target: { tasks: [reminderRow(15000)] }, peer: { tasks: [] } });
+  f.advanceTo(20000);
+  f.shiftWall(-1000 * 60);
+  f.taskChanged('peer');
+  assert.deepEqual(f.pending(), [15000]);
+  f.shiftWall(1000 * 60);
+  f.advanceTo(35000);
+  assert.deepEqual(f.notifications.map(n => n.at), [35000]);
+  f.advanceTo(350000);
+  assert.deepEqual(f.saves, ['target']);
 });
 
 test('the legacy heartbeat keeps its fixed timer and initial sweep', () => {

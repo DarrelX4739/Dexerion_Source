@@ -11874,12 +11874,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // 30s setInterval exactly; the legacy budget profile (DEX_DEBLOAT_BASELINE=1)
   // pins the same cadence through the taskHeartbeat* budgets.
   let taskHeartbeatTimer = null;
+  let taskHeartbeatAt = Infinity;
   let taskHeartbeatLegacy = process.env.DEX_TASK_HEARTBEAT === 'legacy';
   function armTaskHeartbeat() {
     if (taskHeartbeatLegacy) return;
-    if (taskHeartbeatTimer) clearTimeout(taskHeartbeatTimer);
     const tick = () => {
       taskHeartbeatTimer = null;
+      taskHeartbeatAt = Infinity;
       try { checkTaskReminders(); } catch {}
       armTaskHeartbeat();
     };
@@ -11896,10 +11897,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }
       delay = cadence;
     } catch {}
+    // Edits can bring a sweep forward, but must never postpone one already
+    // scheduled. Match setTimeout with a monotonic clock, independent of dates.
+    const nextAt = performance.now() + delay;
+    if (taskHeartbeatTimer && taskHeartbeatAt <= nextAt) return;
+    if (taskHeartbeatTimer) clearTimeout(taskHeartbeatTimer);
     if (process.env.DEX_TIMER_DEBUG) {
       console.log('[dex-timer] task-reminder heartbeat ' + delay + 'ms');
     }
     taskHeartbeatTimer = setTimeout(tick, delay);
+    taskHeartbeatAt = nextAt;
     if (taskHeartbeatTimer.unref) taskHeartbeatTimer.unref();
   }
   if (taskHeartbeatLegacy) {
