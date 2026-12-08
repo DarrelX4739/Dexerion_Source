@@ -1,12 +1,12 @@
 'use strict';
 
 const { dueMsFromParts } = require('./tasks');
-const { qualifierAfterTaskClock,localZoneOnly } = require('./dexi-relative-due');
+const { qualifierAfterTaskClock,localZoneOnly,maskTaskQuotes,unquoteTaskTitle } = require('./dexi-relative-due');
 const { repeatedTaskOffset } = require('./local-clock');
 const MAX_TASKS = 5;
 const disallowed = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:do not|don['’]t|never|if|suppose|pretend|instead of|and then|or instead)\b/i;
 const followup = /^(?:please )?(?:add|create|save) (?:them|those tasks|these tasks) (?:in dexerion|to (?:my |dexerion(?:'s)? )?tasks)[.!?]?$/i;
-const splitTask = /(?:\s*[,;.]\s*|\s+)(?:and\s+(?:also\s+)?|also\s+)(?=(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a)\s+task\b)/i;
+const splitTask = /(?:\s*[,;.]\s*|\s+)(?:and\s+(?:also\s+)?|also\s+)(?=(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a)\s+task\b)/gi;
 const action = /^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:help me\s+)?(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a|the)\s+task\b(?:\s*:\s*|\s+)/i;
 const datePattern = /\b(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/gi;
 const timePattern = /\bat\s+(noon|midnight|\d{1,2}:\d{2}(?:\s*[ap]m)?|\d{3,4}(?:\s*[ap]m)?|\d{1,2}\s*[ap]m)(?=\b|Z\b)/gi;
@@ -33,18 +33,19 @@ function parseItem(clause, now) {
   const head = action.exec(clause);
   if (!head) return null;
   const rest = clause.slice(head[0].length).replace(/\s+(?:as well|please)[.!?]*$/i, '').replace(/[.!?]+$/, '');
-  const dates = [...rest.matchAll(datePattern)], times = [...rest.matchAll(timePattern)], priorities = [...rest.matchAll(priorityPattern)];
+  const syntax = maskTaskQuotes(rest);
+  const dates = [...syntax.matchAll(datePattern)], times = [...syntax.matchAll(timePattern)], priorities = [...syntax.matchAll(priorityPattern)];
   if (dates.length !== 1 || times.length > 1 || priorities.length > 1) return null;
   const date = dateFor(dates[0][0], now), time = times.length ? timeFor(times[0][1]) : undefined;
   if (times.length && !time) return null;
   const rawTime=times[0];
-  const qualifier=rawTime && qualifierAfterTaskClock(rest.slice(rawTime.index+rawTime[0].length));
+  const qualifier=rawTime && qualifierAfterTaskClock(syntax.slice(rawTime.index+rawTime[0].length));
   if (qualifier?.nonLocal) return nonLocalZone;
 
   // Blank out known fields without assembling words from either side of a
   // field into a title that the person never typed.
   const fields = [...dates, ...times, ...priorities].map(m => {
-    const lead = /\b(?:due(?:\s+(?:on|by|for|with))?|on|by|with)\s*$/i.exec(rest.slice(0, m.index));
+    const lead = /\b(?:due(?:\s+(?:on|by|for|with))?|on|by|with)\s*$/i.exec(syntax.slice(0, m.index));
     return [lead?.index ?? m.index, m.index + m[0].length + (m===rawTime ? qualifier?.localLength || 0 : 0)];
   }).sort((a,b) => a[0] - b[0]);
   const parts = [];
@@ -55,8 +56,8 @@ function parseItem(clause, now) {
   }
   parts.push(rest.slice(end));
   const titles = parts.map(s => s.trim().replace(/^(?:(?:named|called|to|for)\s+)/i, '').replace(/[\s,;]+$/, '')).filter(Boolean);
-  if (titles.length !== 1 || /^(?:due|at|with|by)\b|\b(?:due|at)\s+\d|\b(?:due|priority)\s*$/i.test(titles[0])) return null;
-  const title = titles[0].replace(/^(?:"([^"]+)"|“([^”]+)”|'([^']+)')$/, (_m,a,b,c) => a || b || c);
+  if (titles.length !== 1 || /^(?:due|at|with|by)\b|\b(?:due|at)\s+\d|\b(?:due|priority)\s*$/i.test(maskTaskQuotes(titles[0]))) return null;
+  const title = unquoteTaskTitle(titles[0]);
   if (!title || title.length > 200 || disallowed.test(title)) return null;
   try { dueMsFromParts(date, time); } catch { return null; }
   return {title,date,...(time ? {time} : {}),...(priorities.length ? {priority:priorities[0][1].toLowerCase()} : {})};
@@ -65,7 +66,13 @@ function parseBatch(text, now = Date.now()) {
   if (typeof text !== 'string' || text.length > 700) return null;
   const written = text.trim();
   if (followup.test(written)) return { followup:true };
-  const clauses = written.split(splitTask);
+  const clauses = [];
+  let start = 0;
+  for (const separator of maskTaskQuotes(written).matchAll(splitTask)) {
+    clauses.push(written.slice(start,separator.index));
+    start = separator.index + separator[0].length;
+  }
+  clauses.push(written.slice(start));
   if (clauses.length < 2 || !action.test(clauses[0])) return null;
   if (disallowed.test(text) || /\b(?:and|also) (?:start|stop|pause|reset|delete|clear|complete)\b/i.test(text)) return {incomplete:true};
   const items = clauses.length <= MAX_TASKS && clauses.map(c => parseItem(c.trim(), now));

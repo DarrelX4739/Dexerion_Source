@@ -20,30 +20,50 @@ const localQualifier = /^(?:\s*[,–—]\s*|\s+)(?:in\s+)?(?:local time|my time|
 // IANA location labels serve only as a warning, never as a conversion table.
 const clockCities = new Set((Intl.supportedValuesOf?.('timeZone') || []).map(zone =>
   zone.split('/').at(-1).replaceAll('_', ' ').toLowerCase()));
+// Other common places in deadline labels aren't necessarily IANA exemplars.
+// Treat these whole names as unsupported only beside a real, unquoted clock.
+const clockPlaceAliases = new Set(['boston','portland','québec','san francisco','seattle']);
 const locationName = String.raw`[\p{L}\p{M}]+(?:[-’' \t]+[\p{L}\p{M}]+){0,3}?`;
+const locationGap = String.raw`(?:[ \t]*[,–—][ \t]*|[ \t]+|(?=\())`;
 const labelEnd = String.raw`[ \t]*(?:$|[,.!?;)]|[–—])|[ \t]+(?:called|named|please|today|tomorrow|tonight|yesterday|on[ \t]+\d{4}-\d{2}-\d{2})\b`;
 const cityTimeAfterClock = new RegExp(String.raw`^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:in[ \t]+)?(?:\([ \t]*)?(${locationName})[ \t]+time\b`,'iu');
 const bareHourOffset = /^[ \t]*(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?=[ \t]*(?:$|[;!?)]|[,.](?!\d))|[ \t]+(?:today|tomorrow|tonight|yesterday|called|named)\b)/i;
 const packedDeadlineClock = /\b(?:at|by|before|after)[ \t]+(?:[01]\d|2[0-3])[0-5]\d\b/gi;
 const deadlineDayAfterClock = /^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:today|tomorrow|tonight|yesterday|(?:on[ \t]+)?\d{4}-\d{2}-\d{2})\b/i;
 const cityQualifierEnds = new RegExp('^(?:'+labelEnd+')','i');
-const cityLocationAfterClock = new RegExp(String.raw`^(?:[ \t]*[,–—][ \t]*|[ \t]+|(?=\())(?:\([ \t]*)?in[ \t]+(?:\([ \t]*)?(${locationName})(?=${labelEnd})`,'iu');
+const cityLocationAfterClock = new RegExp(String.raw`^${locationGap}(?:\([ \t]*)?in[ \t]+(?:\([ \t]*)?(${locationName})(?=${labelEnd})`,'iu');
+const parenthesizedPlace = new RegExp(String.raw`^${locationGap}\([ \t]*(${locationName})[ \t]*\)(?=${labelEnd})`,'iu');
 const properPlace = /^\p{Lu}[\p{L}\p{M}]*(?:[-’'][\p{L}\p{M}]+|[ \t]+(?:(?:of|de|del|la|el)[ \t]+)?\p{Lu}[\p{L}\p{M}]*)*$/u;
 const calendarWord = /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)$/i;
-const ordinaryQualifier = /^(?:a|an|the|my|your|our|their|his|her|this|that|its|person|practice|writing|time|advance|progress|class|school|bed|office|meeting|room|workshop|work|public|private|local|device)\b/i;
+const ordinaryQualifier = /^(?:a|an|the|my|your|our|their|his|her|this|that|its|person|practice|writing|silence|costume|time|advance|progress|class|school|bed|office|meeting|room|workshop|work|public|private|local|device)\b/i;
+const ordinaryDeadlineNote = /^(?:sharp|tentative|optional|approx(?:imate(?:ly)?)?|tba|tbc|tbd|online|remote|virtual|classroom|lab|laboratory|studio|hall|auditorium|home|campus|library|gym)\b/i;
+const taskQuotes = /(?<![\p{L}\p{M}\p{N}_])"[^"\r\n]*"(?![\p{L}\p{M}\p{N}_])|“[^”\r\n]*”|(?<![\p{L}\p{M}\p{N}_])'(?:[^'\r\n]|(?<=[\p{L}\p{M}\p{N}_])'(?=[\p{L}\p{M}\p{N}_]))*'(?![\p{L}\p{M}\p{N}_])|(?<![\p{L}\p{M}\p{N}_])‘(?:[^’\r\n]|(?<=[\p{L}\p{M}\p{N}_])’(?=[\p{L}\p{M}\p{N}_]))*’(?![\p{L}\p{M}\p{N}_])/gu;
+// Keep original UTF-16 offsets without letting whitespace or delimiters
+// inside a literal join or split typed task fields.
+const maskTaskQuotes = text => text.replace(taskQuotes, quote=>'\ufffc'.repeat(quote.length));
+function unquoteTaskTitle(text) {
+  const [quoted] = text.matchAll(taskQuotes);
+  return quoted?.[0]===text ? text.slice(1,-1) : text;
+}
 function namedLocation(label,allowNamedPlace,explicitLabel = false) {
   const name=label.toLowerCase().replace(/[ \t]+/g,' ');
   // IANA lists exemplars, not every place sharing a clock. An adjacent
   // standalone place can specify an unsupported clock without being listed.
-  // For lowercase unknown words, require a time label or the start of a
-  // separate, explicitly named title; don't turn ordinary prose into a zone.
+  // For lowercase unknown words, require a time label or bounded place
+  // syntax; don't turn ordinary prose into a zone.
   return clockCities.has(name) || (allowNamedPlace && !calendarWord.test(name) && !ordinaryQualifier.test(name) &&
-    (properPlace.test(label) || explicitLabel));
+    (properPlace.test(label) || clockPlaceAliases.has(name) || explicitLabel));
 }
 function knownCityLocation(tail,allowNamedPlace) {
-  const found = cityLocationAfterClock.exec(tail);
-  return Boolean(found && namedLocation(found[1],allowNamedPlace,
-    /^[ \t]*\)?[ \t]+(?:called|named)\b/i.test(tail.slice(found[0].length))));
+  const named = cityLocationAfterClock.exec(tail);
+  if (named) {
+    const after = tail.slice(named[0].length);
+    if (namedLocation(named[1],allowNamedPlace,
+      /^[ \t]*\)?[ \t]+(?:called|named)\b/i.test(after))) return true;
+  }
+  const paren = allowNamedPlace && parenthesizedPlace.exec(tail);
+  return Boolean(paren && !ordinaryDeadlineNote.test(paren[1]) &&
+    namedLocation(paren[1],true));
 }
 function knownCityTime(tail,allowNamedPlace) {
   const found = cityTimeAfterClock.exec(tail);
@@ -77,7 +97,7 @@ function explicitTaskZone(text) {
   const parts=[...text.matchAll(clockToken)];
   // A clock inside a quoted literal isn't evidence that adjacent unknown
   // proper words establish the due time. Keep the original string offsets.
-  const outsideQuotes=text.replace(/"[^"\r\n]*"|“[^”\r\n]*”|(?<![\p{L}\p{N}])'[^'\r\n]*'(?![\p{L}\p{N}])/gu,q=>' '.repeat(q.length));
+  const outsideQuotes=maskTaskQuotes(text);
   return parts.some(m=>qualifierAfterTaskClock(text.slice(m.index+m[0].length),true,
     outsideQuotes[m.index]===text[m.index] && validWallClockToken(m[0]))?.nonLocal) ||
     [...text.matchAll(packedDeadlineClock)].some(m=>extraClockZone(text.slice(m.index+m[0].length),
@@ -118,4 +138,4 @@ function relativeDue(text, now) {
   } catch { return { text:invalid }; }
 }
 
-module.exports = {relativeDue,explicitTaskZone,qualifierAfterTaskClock,localZoneOnly};
+module.exports = {relativeDue,explicitTaskZone,qualifierAfterTaskClock,localZoneOnly,maskTaskQuotes,unquoteTaskTitle};

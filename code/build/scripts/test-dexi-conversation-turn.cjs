@@ -1526,6 +1526,11 @@ test('a standalone proper place cannot be silently dropped from a model-selected
   for (const [text,calls] of [
     [exact,[handoff,notes]],
     [exact.replace('Seattle','seattle'),[handoff,notes]],
+    [exact.replace('in Seattle','(Seattle)'),[handoff,notes]],
+    [exact.replace('in Seattle','(seattle)'),[handoff,notes]],
+    ['Add a task called Review handoff due 2032-05-03 at 09:30 in seattle',[handoff]],
+    ['Add a task called Review handoff due at 09:30 on 2032-05-03 in san francisco.',[handoff]],
+    ['Add a task called Review handoff due 2032-05-03 at 09:30; add a task called Send notes due 2032-05-04 at 19:00 in boston',[notes,handoff]],
     ['Add a task called Review handoff due 2032-05-03 at 9:30 am in San Francisco',[handoff]],
     ['Add a task called Review handoff due at 09:30 on 2032-05-03 (in Boston)',[handoff]],
     ['Add a task called Review handoff due at 0930 on 2032-05-03 seattle time',[handoff]],
@@ -1536,8 +1541,14 @@ test('a standalone proper place cannot be silently dropped from a model-selected
     assert.match(result.text,/timezone.*Nothing was added/);
     assert.deepEqual([f.cards.length,writes.length,f.events.length],[0,0,0]);
   });
-  for (const title of ['Review handoff in Seattle','Review Seattle time charts','Review at 09:30 in Seattle']) await t.test(title,async()=>{
-    const {f,writes,result}=await run('Add a task called "'+title+'" due on 2032-05-03 at 09:30 in my time',[add(title)]);
+  for (const [title,text] of [
+    ...['Review handoff in Seattle','Review Seattle time charts','Review at 09:30 in Seattle'].map(title=>
+      [title,'Add a task called "'+title+'" due on 2032-05-03 at 09:30 in my time']),
+    ['Review tomorrow at 19:00 (Seattle)','Add a task due on 2032-05-03 at 09:30 local time called “Review tomorrow at 19:00 (Seattle)”'],
+    ...['in silence','in costume','in person','in Room 39','(Room Blue)','(Lab)','(tentative)'].map(tail=>
+      ['Review handoff','Add a task called Review handoff due on 2032-05-03 at 09:30 '+tail]),
+  ]) await t.test(text,async()=>{
+    const {f,writes,result}=await run(text,[add(title)]);
     assert.match(result.text,/Added/);
     assert.equal(f.cards.length,1);
     assert.equal(writes.length,1);
@@ -1548,6 +1559,9 @@ test('a standalone proper place cannot be silently dropped from a model-selected
   assert.deepEqual([justProse.f.cards.length,justProse.writes.length],[0,0]);
   for (const phrase of [
     'due at 09:30 in person','due at 09:30 in practice called review',
+    'due at 09:30 in silence','due at 09:30 in costume called review',
+    'due at 09:30 (Room Blue)','due at 09:30 (sharp)','due at 09:30 (remote)',
+    'called “Review at 09:30 (Seattle).”','called "Review at 09:30 in seattle."',
     'due at 09:30 in the Workshop','due at 09:30 in Room 39',
     'due at 09:30 in May','due at 09:30 in Seattle workshops', 'due at 09:30 while in Seattle',
     'due at 09:30, seattle time charts are helpful', 'due at 09:30 this is about Seattle',

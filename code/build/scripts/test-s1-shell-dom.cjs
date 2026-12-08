@@ -12,6 +12,118 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 
 const root = path.join(__dirname, '../../code/src/renderer');
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('native Address accelerator transfers real keyboard ownership before selecting the field', () => {
+  const main = path.join(__dirname, '../../code/src/main');
+  const menuSource = fs.readFileSync(path.join(main, 'menu.js'), 'utf8');
+  const browserSource = fs.readFileSync(path.join(main, 'browser.js'), 'utf8');
+  const begin = browserSource.indexOf('  function focusAddressBar(');
+  const end = begin < 0 ? -1 : browserSource.indexOf('  // Default-browser /', begin);
+  const nativeShellUrl = 'file:///owned-fixture/renderer/shell.html';
+  const windows = new Map(), reportOverlayState = new Map(), siteOverlayState = new Map(), snipState = new Map();
+  const nativeSteps = [];
+  let owner, focused, menu, afterFocus, afterMenuClose;
+  const BrowserWindow = { getFocusedWindow: () => owner, getAllWindows: () => [] };
+  const pageWithoutQuery = url => String(url || '').split(/[?#]/, 1)[0];
+  function windowFixture(id) {
+    const shell = {
+      mainFrame: { url: nativeShellUrl + '?fixture=yes' },
+      isDestroyed: () => false,
+      focus() { focused = shell; nativeSteps.push([id, 'transfer']); afterFocus?.(); },
+      send(channel, action) { nativeSteps.push([id, channel, action, focused === shell]); },
+    };
+    const win = {
+      webContents: shell, isDestroyed: () => false, isVisible: () => true,
+      isMinimized: () => false, isFocused: () => owner === win,
+    };
+    const st = { id, win };
+    windows.set(id, st);
+    return st;
+  }
+  const first = windowFixture(71), second = windowFixture(82);
+  const browser = {};
+  if (begin >= 0 && end > begin) {
+    browser.focusAddressBar = vm.runInNewContext(browserSource.slice(begin, end) + '\nfocusAddressBar', {
+      BrowserWindow, windows, nativeShellUrl, pageWithoutQuery, reportOverlayState, siteOverlayState, snipState,
+      closeOptionsMenu(st) {
+        if (st.optionsMenu) { st.optionsMenu = null; nativeSteps.push([st.id, 'close-menu']); afterMenuClose?.(); }
+      },
+      syncArtifactPreviewCoverage(st) { st.artifactFocusPending = null; nativeSteps.push([st.id, 'publish-coverage']); },
+    });
+  }
+  const module = { exports: {} };
+  vm.runInNewContext(menuSource, {
+    module, process: { platform: 'linux' },
+    require(name) {
+      assert.equal(name, 'electron');
+      return { app: { on() {} }, BrowserWindow,
+        Menu: { buildFromTemplate(items) { return items; }, setApplicationMenu(items) { menu = items; } } };
+    },
+  });
+  module.exports.buildAppMenu({ browser });
+  const shortcut = menu.flatMap(group => group.submenu).find(item => item.label === 'Focus address bar');
+  assert.equal(shortcut.accelerator, 'CmdOrCtrl+L');
+  const press = (st, child) => {
+    owner = st.win; focused = child; nativeSteps.length = 0;
+    shortcut.click(shortcut, st.win, {});
+  };
+  for (const source of ['page', 'report', 'website']) {
+    const view = { webContents: {} };
+    reportOverlayState.clear(); siteOverlayState.clear();
+    if (source === 'report') reportOverlayState.set(first.id, { view });
+    if (source === 'website') siteOverlayState.set(first.id, { view });
+    press(first, view.webContents);
+    assert.equal(focused, first.win.webContents, source + ': a caret alone is not native keyboard ownership');
+    assert.deepEqual(nativeSteps, [[71, 'transfer'], [71, 'dex:menu', 'focus-url', true]], source);
+  }
+  press(second, {});
+  assert.deepEqual(nativeSteps, [[82, 'transfer'], [82, 'dex:menu', 'focus-url', true]]);
+  // A pending resize handoff must not reclaim the keyboard from this explicit
+  // action. The coverage still gets published before moving to Address.
+  first.artifactFocusPending = {};
+  first.optionsMenu = {};
+  press(first, {});
+  assert.equal(first.artifactFocusPending, null);
+  assert.equal(first.optionsMenu, null);
+  assert.deepEqual(nativeSteps, [[71, 'close-menu'], [71, 'publish-coverage'],
+    [71, 'transfer'], [71, 'dex:menu', 'focus-url', true]]);
+  reportOverlayState.clear(); siteOverlayState.clear();
+  for (const flag of ['preview', 'htmlFullscreen', 'commandPaletteOpen']) {
+    first[flag] = true;
+    press(first, {});
+    assert.deepEqual(nativeSteps, [], flag);
+    first[flag] = false;
+  }
+  snipState.set(first.id, {});
+  press(first, {});
+  assert.deepEqual(nativeSteps, []);
+  snipState.clear();
+  siteOverlayState.set(first.id, { fullscreen: true });
+  press(first, {});
+  assert.deepEqual(nativeSteps, []);
+  siteOverlayState.clear();
+  first.win.isMinimized = () => true;
+  press(first, {});
+  assert.deepEqual(nativeSteps, []);
+  first.win.isMinimized = () => false;
+  first.win.webContents.mainFrame = { url: 'https://not-the-registered-shell.invalid' };
+  press(first, {});
+  assert.deepEqual(nativeSteps, []);
+  first.win.webContents.mainFrame = { url: nativeShellUrl };
+  const unregistered = { win: { ...first.win } };
+  press(unregistered, {});
+  assert.deepEqual(nativeSteps, [], 'another surface must not fall back to a registered browser');
+  first.optionsMenu = {};
+  afterMenuClose = () => { first.win.webContents.mainFrame.url = 'https://not-the-registered-shell.invalid'; };
+  press(first, {});
+  assert.deepEqual(nativeSteps, [[71, 'close-menu']], 'same-frame navigation must not move keyboard ownership');
+  afterMenuClose = null;
+  first.win.webContents.mainFrame.url = nativeShellUrl;
+  afterFocus = () => { owner = second.win; };
+  press(first, {});
+  assert.deepEqual(nativeSteps, [[71, 'transfer']], 'a focus change must not send to the departed window');
+});
+
 function task(id) {
   return { id, title:'Task '+id, notes:'', priority:'medium', done:false, dueMs:2e12, hasTime:false };
 }

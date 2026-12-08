@@ -1449,6 +1449,34 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const st of windows.values()) if (st.win === w) return st;
     return windows.values().next().value || null;
   }
+  // The browser shell and its native child views have separate keyboard
+  // ownership. Focusing the input DOM alone can paint a caret while the next
+  // keystroke goes to a page or preview. This is a native menu action, never
+  // a renderer IPC, and must not fall back to another browser window.
+  function focusAddressBar(win) {
+    const st = [...windows.values()].find(state => state.win === win);
+    if (!st || st.preview || st.htmlFullscreen || st.commandPaletteOpen || snipState.has(st.id) ||
+        reportOverlayState.get(st.id)?.fullscreen || siteOverlayState.get(st.id)?.fullscreen) return false;
+    try {
+      const stillOwnsWindow = () => windows.get(st.id) === st && !win.isDestroyed() &&
+        win.isVisible() && !win.isMinimized() && win.isFocused() && BrowserWindow.getFocusedWindow() === win;
+      if (!stillOwnsWindow()) return false;
+      const shell = win.webContents;
+      const frame = !shell.isDestroyed() && shell.mainFrame;
+      if (!frame || pageWithoutQuery(frame.url) !== nativeShellUrl) return false;
+      const stillOwnsShell = () => stillOwnsWindow() && !shell.isDestroyed() &&
+        shell.mainFrame === frame && pageWithoutQuery(frame.url) === nativeShellUrl;
+      closeOptionsMenu(st);
+      // A resize may have sampled the formerly focused composer. The
+      // explicit shortcut wins while still publishing the new layout.
+      if (st.artifactFocusPending) syncArtifactPreviewCoverage(st);
+      if (!stillOwnsShell()) return false;
+      shell.focus();
+      if (!stillOwnsShell()) return false;
+      shell.send('dex:menu', 'focus-url');
+      return true;
+    } catch { return false; }
+  }
   // Default-browser / "open with" entry: a link or .html file arriving via
   // CLI or second-instance lands in the focused window (or a new one).
   function openExternalUrl(url) {
@@ -12888,7 +12916,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
 
   return {
-    newWindow, newPrivateWindow, newTab, openExternalUrl, windowCount, closeWindow, focusWindow, registerInternalProtocol, openSkinPreview, capturePreviewShots, skinDirections: () => SKIN_DIRECTIONS.map(d => ({ ...d })),
+    newWindow, newPrivateWindow, newTab, openExternalUrl, windowCount, closeWindow, focusWindow, focusAddressBar, registerInternalProtocol, openSkinPreview, capturePreviewShots, skinDirections: () => SKIN_DIRECTIONS.map(d => ({ ...d })),
     setupDownloadHandling, restoreSessionOrNewTab, persistAll, syncTheme, openExtensionPopup,
     openPopup, handleWindowOpen, popupCount() { return popupWindows.size; },
     closePopups() { for (const w of [...popupWindows]) { try { if (!w.isDestroyed()) w.close(); } catch {} } },

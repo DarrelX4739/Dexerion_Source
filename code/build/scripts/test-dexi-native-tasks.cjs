@@ -275,6 +275,10 @@ test('offline task batches do not reinterpret a standalone non-exemplar place as
     '2032-05-03 at 9:30am São Paulo time',
     '2032-05-03 at 09:30 seattle time',
     '2032-05-03 at 0930 in Portland',
+    '2032-05-03 at 09:30 (Seattle)',
+    '2032-05-03 at 09:30(seattle)',
+    'at 09:30 on 2032-05-03 (San Francisco)',
+    '2032-05-03 at 0930 (portland)',
   ]) {
     const parsed=batch.parseBatch('Add a task due '+deadline+' called Review handoff'+suffix,now);
     assert.deepEqual(parsed,{nonLocalZone:true},deadline);
@@ -288,6 +292,61 @@ test('offline task batches do not reinterpret a standalone non-exemplar place as
     assert.deepEqual(out.items?.map(row=>row.time),['09:30','19:00'],title);
   }
 });
+
+test('offline task batches use only unquoted deadlines and keep quoted titles and delimiters verbatim',async()=>{
+  const now = new Date(2032,4,1,20).getTime();
+  const suffix = ' and add another task called Send notes due 2032-05-04 at 19:00';
+  const clock = 'due 2032-05-03 at 19:00 local time';
+  for (const [clause,title] of [
+    [clock+' called “Review at 09:30 in Seattle”','Review at 09:30 in Seattle'],
+    ['called "Review tomorrow at 09:30 (Seattle)" '+clock,'Review tomorrow at 09:30 (Seattle)'],
+    [clock+' called "Préparer 🎵 on 2032-05-09; and add another task at noon high priority"',
+      'Préparer 🎵 on 2032-05-09; and add another task at noon high priority'],
+    ["called 'Review O'Reilly's notes at 09:30 in seattle' "+clock,"Review O'Reilly's notes at 09:30 in seattle"],
+    ['called ‘Review O’Reilly’s notes at noon’ '+clock,'Review O’Reilly’s notes at noon'],
+    ["called Check O'Reilly's notes "+clock,"Check O'Reilly's notes"],
+  ]) {
+    const text = 'Add a task '+clause+suffix;
+    const request = batch.parseBatch(text,now);
+    const items = [{title,date:'2032-05-03',time:'19:00'}, {title:'Send notes',date:'2032-05-04',time:'19:00'}];
+    assert.deepEqual(request,{items},clause);
+    let consent=0,writes=0;
+    const result = await batch.executeBatch({batch:request,live:()=>true,
+      confirm:(heading,detail)=>{
+        assert.equal(++consent,1);
+        assert.equal(writes,0);
+        assert.match(heading,/Add these 2 tasks/);
+        assert.ok(detail.includes(title+' · 2032-05-03 at 19:00'));
+        return true;
+      },
+      tasks:(action,args)=>{
+        assert.equal(consent,1);
+        assert.equal(++writes,1);
+        assert.equal(action,'add-many');
+        assert.deepEqual(args,{items});
+        return args.items;
+      },
+    });
+    assert.match(result.text,/Added 2 tasks/);
+    assert.deepEqual([consent,writes],[1,1]);
+  }
+  const measurements = batch.parseBatch('Add a task called Check 24" screen '+clock+
+    ' and add another task called "Send notes" due 2032-05-04 at 19:00',now);
+  assert.deepEqual(measurements.items?.map(item=>item.title),['Check 24" screen','Send notes']);
+  const missing = batch.parseBatch('Add a task called “Review tomorrow at 09:30 (Seattle)”'+suffix,now);
+  assert.deepEqual(missing,{incomplete:true});
+  assert.match((await batch.executeBatch({batch:missing,live:()=>true,
+    confirm:()=>assert.fail('a quoted clock is not consent authority'),
+    tasks:()=>assert.fail('a quoted date does not supply a missing due date')})).text,/No tasks were added/);
+  const dateOnly = batch.parseBatch('Add a task called “Review tomorrow at 09:30 (Seattle)” due 2032-05-03'+suffix,now);
+  assert.deepEqual(dateOnly.items?.[0],{title:'Review tomorrow at 09:30 (Seattle)',date:'2032-05-03'});
+  const secondPlace = batch.parseBatch('Add a task '+clock+' called “Review at noon”'+suffix+' in seattle.',now);
+  assert.deepEqual(secondPlace,{nonLocalZone:true});
+  assert.match((await batch.executeBatch({batch:secondPlace,live:()=>true,
+    confirm:()=>assert.fail('no clean part of a foreign batch may be offered'),
+    tasks:()=>assert.fail('no partial local batch write')})).text,/timezone.*Nothing was added/);
+});
+
 
 // Execute the real scheduler, including its first sweep and task-change rearm,
 // with only timers, account access and notification delivery replaced.

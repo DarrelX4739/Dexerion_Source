@@ -35,7 +35,7 @@ function buildAppMenu({ browser }) {
         { label: 'Command palette', accelerator: 'CmdOrCtrl+K', click: () => activeTab('command-palette') },
         { label: 'Search tabs', accelerator: 'CmdOrCtrl+Shift+E', click: () => activeTab('tab-search') },
         { label: 'Full screen', accelerator: 'F11', click: () => activeTab('fullscreen') },
-        { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => activeTab('focus-url') },
+        { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => browser.focusAddressBar(BrowserWindow.getFocusedWindow()) },
     { label: 'Dexerion AI', accelerator: 'CmdOrCtrl+Shift+A', click: () => activeTab('ai-panel') },
         { label: 'New AI chat', accelerator: 'CmdOrCtrl+Shift+O', click: () => activeTab('ai-new-chat') },
         { label: 'Assistant settings', click: () => activeTab('ai-settings') },

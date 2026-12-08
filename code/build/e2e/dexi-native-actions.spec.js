@@ -24,14 +24,18 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     await ask('/help','Local commands (no provider needed)');
     await expect(thread).toContainText('Dexi asks you to confirm before clearing it.');
     expect(await rpc('dex:tasks-list')).toHaveLength(0);
-    await test.step('Ask for device-local time rather than offering the Seattle batch without a provider', async () => {
-      const request = 'Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00';
+    const taskFile = path.join(profile, 'Accounts', 'default', 'tasks.json');
+    for (const [stepName, attachment, request] of [
+      ['Ask for device-local time rather than offering the Seattle batch without a provider', 'dexi-seattle-keyless-task-refusal',
+        'Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
+      ['Reject a parenthesized Seattle deadline without a provider', 'dexi-seattle-keyless-parentheses-refusal',
+        'Add a task due 2032-05-03 at 09:30 (Seattle) called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
+    ]) await test.step(stepName, async () => {
       const replies = thread.locator('.ai-message.model'), count = await replies.count();
       const card = win.locator('#ai-ask');
       await expect(card).toBeHidden();
       expect((await rpc('dex:get-state')).account?.id).toBe('default');
-      const file = path.join(profile, 'Accounts', 'default', 'tasks.json');
-      const taskBytes = () => fs.readFile(file, 'utf8').catch(error => {
+      const taskBytes = () => fs.readFile(taskFile, 'utf8').catch(error => {
         if (error.code === 'ENOENT') return null;
         throw error;
       });
@@ -57,7 +61,7 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
         expect(consentShown).toBe(false);
         expect(taskAfter).toEqual(taskBefore);
         expect(bytesAfter).toBe(bytesBefore);
-        await test.info().attach('dexi-seattle-keyless-task-refusal', {
+        await test.info().attach(attachment, {
           contentType: 'application/json', body: JSON.stringify({ route: 'keyless', providerConfigured: status.hasKey,
             newModelRows: await replies.count() - count, consentShown, taskCounts: [taskBefore.length, taskAfter.length],
             savedTaskMutations: 0, taskStoreBytesUnchanged: bytesAfter === bytesBefore }),
@@ -112,6 +116,53 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     expect((await rpc('dex:pomo-state')).running).toBe(true);
     await ask('Stop my Pomodoro','The Pomodoro timer is idle.');
     expect(await rpc('dex:pomo-state')).toMatchObject({phase:'idle',running:false});
+
+    await test.step('A quoted title clock does not override its explicitly local keyless batch deadlines', async () => {
+      const title = 'Review at 09:30 in Seattle';
+      const request = 'Add a task due 2032-05-03 at 19:00 local time called “' + title +
+        '” and add another task called Send notes due 2032-05-04 at 19:00';
+      const replies = thread.locator('.ai-message.model'), count = await replies.count();
+      const old = await rpc('dex:tasks-list'), ids = new Set(old.map(task => task.id));
+      const beforeBytes = await fs.readFile(taskFile, 'utf8');
+      const businessFields = rows => rows.map(({ id, title, dueMs, priority, done }) => ({ id, title, dueMs, priority, done }));
+      const newTasks = rows => rows.filter(task => !ids.has(task.id))
+        .map(({title,dueMs,hasTime,done}) => ({title,dueMs,hasTime,done})).sort((a,b) => a.dueMs - b.dueMs);
+      const expected = [
+        { title, dueMs: new Date(2032, 4, 3, 19).getTime(), hasTime: true, done: false },
+        { title: 'Send notes', dueMs: new Date(2032, 4, 4, 19).getTime(), hasTime: true, done: false },
+      ];
+      await expect(card).toBeHidden();
+      await input.fill(request);
+      await input.press('Enter');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('Add these 2 tasks?');
+      await expect(card).toContainText(title + ' · 2032-05-03 at 19:00');
+      await expect(card).toContainText('Send notes · 2032-05-04 at 19:00');
+      const beforeConsent = await rpc('dex:tasks-list');
+      expect(businessFields(beforeConsent)).toEqual(businessFields(old));
+      // An earlier, unrelated reminder may transition while the fixture runs.
+      // Require complete task-field equality except the two delivery bits.
+      const withoutReminderDelivery = rows => rows.map(({remindedDue,remindedPre,...task}) => task);
+      expect(withoutReminderDelivery(JSON.parse(await fs.readFile(taskFile,'utf8')))).toEqual(withoutReminderDelivery(JSON.parse(beforeBytes)));
+      await win.click('#ai-ask-yes');
+      await expect(replies).toHaveCount(count + 1);
+      await expect(replies.last()).toContainText('Added 2 tasks to Dexerion');
+      await expect(replies.last()).toContainText(title);
+      await expect(card).toBeHidden();
+      await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+      const after = await rpc('dex:tasks-list'), saved = JSON.parse(await fs.readFile(taskFile,'utf8'));
+      expect(after).toHaveLength(old.length + 2);
+      expect(businessFields(after.filter(task => ids.has(task.id)))).toEqual(businessFields(old));
+      expect(newTasks(after)).toEqual(expected);
+      expect(newTasks(saved)).toEqual(expected);
+      expect(businessFields(saved.filter(task => ids.has(task.id)))).toEqual(businessFields(JSON.parse(beforeBytes)));
+      expect((await rpc('dex:ai-status')).hasKey).toBe(false);
+      await test.info().attach('dexi-quoted-title-keyless-task-batch', {
+        contentType: 'application/json', body: JSON.stringify({ route:'keyless', providerConfigured:false, consentShown:true,
+          tasksBeforeConsent:beforeConsent.length, taskCounts:[old.length, after.length], newModelRows:await replies.count() - count,
+          exactlyTwoNewRows:true, taskStoreMatches:true, titles:[title,'Send notes'], localTimes:['19:00','19:00'] }),
+      });
+    });
 
     // Privileged internal pages are not the top-level chat composer.
     await rpc('dex:new-tab','dexerion://settings',false);
