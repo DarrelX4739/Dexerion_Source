@@ -11862,11 +11862,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     };
     let delay = 30000;
     try {
-      const lists = [];
+      const now = Date.now();
+      let cadence = tasks.reminderHeartbeatMs([], now, BUDGETS);
       for (const m of listAccounts()) {
-        try { lists.push(ensureTasks(accData(m && m.id))); } catch {}
+        try {
+          // Task IDs belong to one account. Check each list independently
+          // so a same-ID task in another account cannot hide a near reminder.
+          cadence = Math.min(cadence, tasks.reminderHeartbeatMs(ensureTasks(accData(m && m.id)), now, BUDGETS));
+        } catch {}
       }
-      delay = tasks.reminderHeartbeatMs(lists, Date.now(), BUDGETS);
+      delay = cadence;
     } catch {}
     if (process.env.DEX_TIMER_DEBUG) {
       console.log('[dex-timer] task-reminder heartbeat ' + delay + 'ms');

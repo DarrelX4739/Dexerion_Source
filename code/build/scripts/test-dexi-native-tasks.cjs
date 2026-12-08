@@ -245,3 +245,215 @@ test('offline task batches never consume a deadline time zone as a task title', 
     ['check bus schedule','2026-11-30','12:00'],
   ]);
 });
+
+
+// Execute the real scheduler, including its first sweep and task-change rearm,
+// with only timers, account access and notification delivery replaced.
+function reminderFixture(accounts, { legacy = false, unreadable = [] } = {}) {
+  const { OPTIMIZED } = require(path.join(main, 'debloat-budgets.js'));
+  const source = (start, end) => {
+    const first = browser.indexOf(start), last = browser.indexOf(end, first);
+    assert.ok(first >= 0 && last > first, start);
+    return browser.slice(first, last);
+  };
+  const start = Date.UTC(2030, 6, 13), timers = new Map();
+  const notifications = [], saves = [], broadcasts = [];
+  const store = new Map(Object.entries(accounts));
+  let now = start;
+  const enqueue = (fn, delay, interval = false) => {
+    const token = { unref() {} };
+    timers.set(token, { fn, at: now + delay, delay, interval });
+    return token;
+  };
+  const { taskChanged } = vm.runInNewContext([
+    source('  function ensureTasks(A)', '  function tasksPublic(accountId)'),
+    source('  function taskChanged(accountId)', '  // Directly requested Dexi actions'),
+    source('  function notifyTask(t, atDue)', '  // ---------- snip tool'),
+    '({ taskChanged });',
+  ].join('\n'), {
+    tasks, BUDGETS: OPTIMIZED, Date: { now: () => now },
+    process: { env: legacy ? { DEX_TASK_HEARTBEAT: 'legacy' } : {} },
+    listAccounts: () => [...store.keys()].map(id => ({ id })),
+    accData(id) {
+      if (unreadable.includes(id)) throw Error('owned unreadable account');
+      return store.get(id);
+    },
+    broadcastTasks: account => broadcasts.push(account),
+    saveAcc: id => saves.push(id),
+    Notification: class {
+      constructor({ title, body }) { this.notice = { title, body, at: now - start }; }
+      show() { notifications.push(this.notice); }
+    },
+    setTimeout: enqueue,
+    setInterval: (fn, delay) => enqueue(fn, delay, true),
+    clearTimeout: token => timers.delete(token),
+  });
+  return {
+    start, store, notifications, saves, broadcasts, taskChanged,
+    pending: () => [...timers.values()].map(x => x.at - now).sort((a, b) => a - b),
+    advanceTo(elapsed) {
+      const target = start + elapsed;
+      assert.ok(target >= now);
+      for (;;) {
+        const next = [...timers.entries()].filter(([, timer]) => timer.at <= target)
+          .sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        const [token, timer] = next;
+        now = timer.at;
+        if (timer.interval) timer.at += timer.delay;
+        else timers.delete(token);
+        timer.fn();
+      }
+      now = target;
+    },
+  };
+}
+
+function reminderRow(inMs, overrides = {}) {
+  const base = Date.UTC(2030, 6, 13);
+  return { id: 'same-per-account', title: 'Owned local task', dueMs: base + inMs,
+    createdAt: base - 1, remindedPre: true, ...overrides };
+}
+
+test('the closest task controls actual scheduling regardless of account order or duplicate local IDs', () => {
+  for (const order of [['near', 'far'], ['far', 'near']]) {
+    const f = reminderFixture(Object.fromEntries(order.map(id => [id, {
+      tasks: [id === 'near' ? reminderRow(90000, { title: 'Near task' }) : reminderRow(10800000)],
+    }])));
+    f.advanceTo(5000);
+    assert.deepEqual(f.pending(), [30000]);
+    f.advanceTo(94000);
+    assert.deepEqual(f.notifications, []);
+    f.advanceTo(95000);
+    assert.deepEqual(f.notifications, [{ title: 'Dexerion Tasks — due now', body: 'Near task', at: 95000 }]);
+    assert.equal(f.store.get('near').tasks[0].remindedDue, true);
+    assert.equal(f.store.get('far').tasks[0].remindedDue, false);
+    assert.deepEqual(f.saves, ['near']);
+    f.advanceTo(700000);
+    assert.equal(f.notifications.length, 1);
+    assert.deepEqual(f.saves, ['near']);
+  }
+});
+
+test('an unreadable account does not mask a second account’s pre-notice or due notice', () => {
+  const f = reminderFixture({
+    unreadable: { tasks: [] },
+    remaining: { tasks: [reminderRow(1890000, { remindedPre: false })] },
+  }, { unreadable: ['unreadable'] });
+  f.advanceTo(5000);
+  assert.deepEqual(f.pending(), [30000]);
+  f.advanceTo(95000);
+  assert.deepEqual(f.notifications.map(n => n.title), ['Dexerion Tasks — due in 30 minutes']);
+  assert.equal(f.store.get('remaining').tasks[0].remindedPre, true);
+  assert.equal(f.store.get('remaining').tasks[0].remindedDue, false);
+  f.advanceTo(1940000);
+  assert.deepEqual(f.notifications.map(n => n.title), ['Dexerion Tasks — due in 30 minutes', 'Dexerion Tasks — due now']);
+  assert.ok(f.notifications[1].at >= 1890000 && f.notifications[1].at < 1930000);
+  f.advanceTo(2300000);
+  assert.equal(f.notifications.length, 2);
+  assert.deepEqual(f.saves, ['remaining', 'remaining']);
+});
+
+test('idle cadence is unchanged for no accounts and for far, done or delivered tasks', () => {
+  for (const accounts of [{}, {
+    empty: { tasks: [] },
+    far: { tasks: [reminderRow(10800000)] },
+    done: { tasks: [reminderRow(6000, { done: true })] },
+    delivered: { tasks: [reminderRow(1000, { remindedDue: true })] },
+  }]) {
+    const f = reminderFixture(accounts);
+    f.advanceTo(5000);
+    assert.deepEqual(f.pending(), [300000]);
+    f.advanceTo(605000);
+    assert.deepEqual(f.pending(), [300000]);
+    assert.deepEqual(f.notifications, []);
+    assert.deepEqual(f.saves, []);
+  }
+});
+
+test('the existing inclusive 10-minute near boundary still decides the next real sweep', () => {
+  for (const [due, delay] of [[605000, 30000], [605001, 300000]]) {
+    const f = reminderFixture({ local: { tasks: [reminderRow(due)] } });
+    f.advanceTo(5000);
+    assert.deepEqual(f.pending(), [delay]);
+  }
+});
+
+test('task change replaces the idle timer, picks up an owed reminder once and leaves the peer untouched', () => {
+  const f = reminderFixture({ local: { tasks: [] }, peer: { tasks: [reminderRow(10800000)] } });
+  f.advanceTo(5000);
+  assert.deepEqual(f.pending(), [300000]);
+  f.advanceTo(20000);
+  f.store.get('local').tasks = [reminderRow(19000)];
+  f.taskChanged('local');
+  assert.deepEqual(f.pending(), [30000]);
+  assert.deepEqual(f.broadcasts, ['local']);
+  f.advanceTo(49999);
+  assert.deepEqual(f.notifications, []);
+  f.advanceTo(50000);
+  assert.equal(f.notifications.length, 1);
+  assert.equal(f.store.get('local').tasks[0].remindedDue, true);
+  assert.equal(f.store.get('peer').tasks[0].remindedDue, false);
+  f.advanceTo(400000);
+  assert.equal(f.notifications.length, 1);
+  assert.deepEqual(f.saves, ['local']);
+});
+
+test('the legacy heartbeat keeps its fixed timer and initial sweep', () => {
+  const f = reminderFixture({ local: { tasks: [reminderRow(2000)] } }, { legacy: true });
+  assert.deepEqual(f.pending(), [5000, 30000]);
+  f.advanceTo(5000);
+  assert.equal(f.notifications.length, 1);
+  f.taskChanged('local');
+  assert.deepEqual(f.pending(), [25000]);
+  f.advanceTo(65000);
+  assert.equal(f.notifications.length, 1);
+  assert.deepEqual(f.saves, ['local']);
+});
+
+test('a pre-notice already missed at boot does not keep a fast timer after Due is delivered once', () => {
+  const f = reminderFixture({ local: { tasks: [reminderRow(4000, { remindedPre: false })] } });
+  f.advanceTo(5000);
+  assert.deepEqual(f.notifications, [{ title: 'Dexerion Tasks — due now', body: 'Owned local task', at: 5000 }]);
+  assert.equal(f.store.get('local').tasks[0].remindedDue, true);
+  assert.equal(f.store.get('local').tasks[0].remindedPre, false);
+  assert.deepEqual(f.pending(), [300000]);
+  f.advanceTo(40000);
+  assert.deepEqual(f.pending(), [265000]);
+  f.advanceTo(305000);
+  assert.deepEqual(f.pending(), [300000]);
+  assert.equal(f.notifications.length, 1);
+  assert.deepEqual(f.saves, ['local']);
+  assert.equal(f.store.get('local').tasks[0].remindedPre, false);
+});
+
+test('an already delivered Due flag stays idle when its pre-notice has expired, including at the deadline', () => {
+  for (const due of [-1800000, 5000]) {
+    const f = reminderFixture({ local: { tasks: [reminderRow(due, { remindedDue: true, remindedPre: false })] } });
+    f.advanceTo(5000);
+    assert.deepEqual(f.pending(), [300000]);
+    f.advanceTo(305000);
+    assert.deepEqual(f.pending(), [300000]);
+    assert.deepEqual(f.notifications, []);
+    assert.deepEqual(f.saves, []);
+    assert.equal(f.store.get('local').tasks[0].remindedPre, false);
+  }
+});
+
+test('a still-eligible pre-notice remains pending before due even with a restored Due flag', () => {
+  // Models the same persistent flags viewed after the local clock moved
+  // before the deadline; never change the actual system clock for this test.
+  const row = reminderRow(90000, { remindedDue: true, remindedPre: false });
+  const { OPTIMIZED } = require(path.join(main, 'debloat-budgets.js'));
+  assert.equal(tasks.reminderHeartbeatMs([row], row.dueMs, OPTIMIZED), 300000);
+  assert.equal(tasks.reminderHeartbeatMs([row], row.dueMs - 1000, OPTIMIZED), 30000);
+  const f = reminderFixture({ local: { tasks: [row] } });
+  f.advanceTo(5000);
+  assert.deepEqual(f.notifications, [{ title: 'Dexerion Tasks — due in 30 minutes', body: 'Owned local task', at: 5000 }]);
+  assert.equal(f.store.get('local').tasks[0].remindedPre, true);
+  assert.equal(f.store.get('local').tasks[0].remindedDue, true);
+  assert.deepEqual(f.pending(), [300000]);
+  f.advanceTo(305000);
+  assert.equal(f.notifications.length, 1);
+  assert.deepEqual(f.saves, ['local']);
+});
