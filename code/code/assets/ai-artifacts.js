@@ -2462,6 +2462,19 @@
     let currentPage = '';
     const pagesRow = node(doc, 'div', 'dxa-pages');
     pagesRow.hidden = true;
+    function revealCurrentPage() {
+      const selected = pagesRow.querySelector('[aria-current="page"]');
+      const width = pagesRow.clientWidth;
+      if (!selected || !width) return;
+      const left = pagesRow.getBoundingClientRect().left + pagesRow.clientLeft;
+      const right = left + width;
+      const button = selected.getBoundingClientRect();
+      // Scroll just this strip. A shortcut or a link inside the iframe must
+      // not move keyboard focus, the outer viewport, or the chat history.
+      if (button.left < left) pagesRow.scrollLeft += button.left - left;
+      else if (button.right > right) pagesRow.scrollLeft += Math.min(button.left - left, button.right - right);
+    }
+    wrap.__dxaRevealPage = revealCurrentPage;
     const paintPages = (info, entry) => {
       const list = arr(info);
       pagesRow.replaceChildren();
@@ -2483,6 +2496,7 @@
         b.onclick = () => navigatePage(path);
         pagesRow.appendChild(b);
       }
+      revealCurrentPage();
     };
     const paintActive = (page) => {
       Array.from(pagesRow.children).forEach((b) => {
@@ -2491,6 +2505,7 @@
         if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
+      revealCurrentPage();
     };
     const paintPageLabel = (path) => {
       const info = siteInfo && arr(siteInfo.pageInfo).find((p) => p && p.path === path);

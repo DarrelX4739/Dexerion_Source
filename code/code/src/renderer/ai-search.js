@@ -759,6 +759,9 @@
         moveSuggest(event.key === 'ArrowDown' ? 1 : -1);
       } else if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
+        // Reopening can move focus here before the launcher's Enter is released.
+        // Only a distinct press may submit or choose a suggestion.
+        if (event.repeat) return;
         if (hasSuggestions && state.suggestIndex >= 0) pickSuggest(state.suggestIndex);
         else submit();
       }

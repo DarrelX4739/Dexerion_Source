@@ -25,6 +25,13 @@ const bareHourOffset = /^[ \t]*(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?=[ \t]*(?:$
 const packedDeadlineClock = /\b(?:at|by|before|after)[ \t]+(?:[01]\d|2[0-3])[0-5]\d\b/gi;
 const deadlineDayAfterClock = /^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:today|tomorrow|tonight|yesterday|(?:on[ \t]+)?\d{4}-\d{2}-\d{2})\b/i;
 const cityQualifierEnds = /^(?:[ \t]*(?:$|[,.!?;)]|[–—])|[ \t]+(?:called|named|please)\b)/i;
+// “At 09:30 in London” is also a wall clock, when the known location ends
+// at the clause, date, punctuation, or explicit title boundary.
+const cityLocationAfterClock = /^(?:[ \t]*[,–—][ \t]*|[ \t]+|(?=\())(?:\([ \t]*)?in[ \t]+(?:\([ \t]*)?([a-z]+(?:[- \t]+[a-z]+){0,3}?)(?=[ \t]*(?:$|[,.!?;)]|[–—])|[ \t]+(?:called|named|please|today|tomorrow|tonight|yesterday|on[ \t]+\d{4}-\d{2}-\d{2})\b)/i;
+function knownCityLocation(tail) {
+  const found = cityLocationAfterClock.exec(tail);
+  return Boolean(found && clockCities.has(found[1].toLowerCase().replace(/[ \t]+/g, ' ')));
+}
 function knownCityTime(tail) {
   const found = cityTimeAfterClock.exec(tail);
   if (!found) return 0;
@@ -33,14 +40,14 @@ function knownCityTime(tail) {
   return clockCities.has(phrase) || clockCities.has(city) ? found[0].length : 0;
 }
 function extraClockZone(tail) {
-  if (bareHourOffset.test(tail) || knownCityTime(tail)) return true;
+  if (bareHourOffset.test(tail) || knownCityTime(tail) || knownCityLocation(tail)) return true;
   // One adjacent relative or ISO day can separate the clock and the typed
   // qualifier. Do not scan the rest of the request for possible city names.
   const day = deadlineDayAfterClock.exec(tail);
   if (!day) return false;
   const afterDay = tail.slice(day[0].length);
   const end = knownCityTime(afterDay);
-  return end > 0 && cityQualifierEnds.test(afterDay.slice(end));
+  return knownCityLocation(afterDay) || (end > 0 && cityQualifierEnds.test(afterDay.slice(end)));
 }
 function qualifierAfterTaskClock(tail, directClock = true) {
   const local = localQualifier.exec(tail);

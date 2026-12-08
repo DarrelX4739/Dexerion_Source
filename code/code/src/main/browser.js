@@ -1240,6 +1240,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // state yet: replay the flag so the chrome stays out of the video's way.
       const st = windows.get(id);
       if (st && st.htmlFullscreen) sendHtmlFullscreen(st, true);
+      if (st?.artifactPreviewCoversChat) syncArtifactPreviewCoverage(st, false, true);
     });
     // Multi-page previews: an in-frame navigation inside a served site (a
     // link click, or the frame's own back/forward) tells the shell which page
@@ -2296,6 +2297,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
         } catch {}
       }
+      if (rv || sv || st.artifactPreviewCoversChat) syncArtifactPreviewCoverage(st);
       repositionSuggest(st);
       positionOptionsMenu(st, b);
       if (endedSplit) pushState(winId);
@@ -2342,15 +2344,48 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
   }
 
-  // Fullscreen preview: the overlay takes every pixel of the window's content
-  // area — no rail, browser chrome, or chat gutter. Everything that isn't in
-  // fullscreen keeps the page-area contract above.
+  // The default narrow Chat dock may occupy the whole page. Keep a usable
+  // Report or Website preview over the body until there is room to dock it
+  // again. Code, ordinary tabs and explicit fullscreen have their own layout.
+  const MIN_DOCKED_PREVIEW_W = 300;
+  const isCompactPreview = (st, dock) => st.aiOpen && dock.width < MIN_DOCKED_PREVIEW_W;
   function overlayViewBounds(st, rec) {
-    if (rec && rec.fullscreen) {
+    if (rec?.fullscreen) {
       const b = st.win.getContentBounds();
       return { x: 0, y: 0, width: b.width, height: b.height };
     }
-    return reportOverlayBounds(st);
+    const dock = reportOverlayBounds(st);
+    if (!isCompactPreview(st, dock)) return dock;
+    return { ...dock, width: Math.max(0, st.win.getContentBounds().width - dock.x) };
+  }
+
+  function syncArtifactPreviewCoverage(st, restoreFocus = false, replay = false) {
+    const hasPreview = [reportOverlayState.get(st.id), siteOverlayState.get(st.id)].some(
+      rec => rec?.view && !rec.editorOwner && !rec.view.webContents.isDestroyed());
+    const coversChat = Boolean(st.aiOpen && hasPreview && isCompactPreview(st, reportOverlayBounds(st)));
+    if (!replay && coversChat === Boolean(st.artifactPreviewCoversChat)) return;
+    st.artifactPreviewCoversChat = coversChat;
+    const focusChat = restoreFocus && !coversChat && st.aiOpen && st.win.isFocused();
+    try {
+      if (focusChat) st.win.webContents.focus();
+      st.win.webContents.send('dex:artifact-preview-coverage', { coversChat, focusChat });
+    } catch {}
+  }
+
+  function focusOpenedArtifactPreview(st, rec) {
+    syncArtifactPreviewCoverage(st);
+    try {
+      if (st.artifactPreviewCoversChat && !rec.fullscreen && st.win.isFocused() && st.win.isVisible() && !st.win.isMinimized()) {
+        rec.view.webContents.focus();
+      }
+    } catch {}
+  }
+
+  function restoreCoveredChatFocus(st, rec) {
+    try {
+      return Boolean(st.artifactPreviewCoversChat && !rec.editorOwner && !rec.view.webContents.isDestroyed() &&
+        rec.view.webContents.isFocused());
+    } catch { return false; }
   }
 
   // Tell the overlay page that fullscreen changed. Every exit path funnels
@@ -2497,6 +2532,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         cur.view.setBounds(overlayViewBounds(st, cur));
         cur.url = url;
         cur.view.webContents.loadURL(url).catch(() => {});
+        focusOpenedArtifactPreview(st, cur);
       } catch {}
       return true;
     }
@@ -2526,8 +2562,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     });
     try {
       st.win.contentView.addChildView(view);
-      view.setBounds(overlayViewBounds(st, reportOverlayState.get(st.id)));
+      const rec = reportOverlayState.get(st.id);
+      view.setBounds(overlayViewBounds(st, rec));
       view.webContents.loadURL(url).catch(() => {});
+      focusOpenedArtifactPreview(st, rec);
     } catch {
       closeReportOverlay(st);
       return false;
@@ -2538,10 +2576,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function closeReportOverlay(st) {
     const rec = reportOverlayState.get(st.id);
     if (!rec) return false;
+    const restoreFocus = restoreCoveredChatFocus(st, rec);
     exitOverlayFullscreen(st, rec);
     reportOverlayState.delete(st.id);
     try { st.win.contentView.removeChildView(rec.view); } catch {}
     try { rec.view.webContents.close(); } catch {}
+    syncArtifactPreviewCoverage(st, restoreFocus);
     return true;
   }
 
@@ -2583,6 +2623,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         cur.view.setBounds(overlayViewBounds(st, cur));
         Object.assign(cur, { url, chatId, index });
         cur.view.webContents.loadURL(url).catch(() => {});
+        focusOpenedArtifactPreview(st, cur);
       } catch {}
       return true;
     }
@@ -2637,12 +2678,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       view.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(errHtml)).catch(() => {});
     });
     try {
-      if (editing) layoutSiteEditor(st, siteOverlayState.get(st.id));
+      const rec = siteOverlayState.get(st.id);
+      if (editing) layoutSiteEditor(st, rec);
       else {
         st.win.contentView.addChildView(view);
-        view.setBounds(overlayViewBounds(st, siteOverlayState.get(st.id)));
+        view.setBounds(overlayViewBounds(st, rec));
       }
       view.webContents.loadURL(url).catch(() => {});
+      if (!editing) focusOpenedArtifactPreview(st, rec);
     } catch {
       closeSiteOverlay(st);
       return false;
@@ -2664,6 +2707,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function closeSiteOverlay(st) {
     const rec = siteOverlayState.get(st.id);
     if (!rec) return false;
+    const restoreFocus = restoreCoveredChatFocus(st, rec);
     exitOverlayFullscreen(st, rec);
     siteOverlayState.delete(st.id);
     try { st.win.contentView.removeChildView(rec.view); } catch {}
@@ -2674,6 +2718,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         if (rec.presentation?.coversChat) st.win.webContents.focus();
       } catch {}
     }
+    syncArtifactPreviewCoverage(st, restoreFocus);
     return true;
   }
 
@@ -4986,6 +5031,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // Maximize can settle asynchronously on Windows; layout()/the resize event
     // correct this, but set it now so the change is immediate.
     try { rec.view.setBounds(overlayViewBounds(st, rec)); } catch {}
+    syncArtifactPreviewCoverage(st);
     broadcastOverlayFullscreen(st, rec);
     return { ok: true, fullscreen: rec.fullscreen };
   });
@@ -11834,33 +11880,136 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return next;
   }));
   ipcMain.handle('dex:tasks-clear-done', e => editSidebarTasks(e, list => list.filter(x => !x.done)));
-  // Reminder sweep: 30 minutes before due + at due, once each per task.
-  // Flags persist on the task, so a restart can never double-fire.
-  function notifyTask(t, atDue) {
+  // Reminder flags mean that the OS accepted a notice, not just that show()
+  // was called. Retry a refusal or an absent acknowledgement at a bounded
+  // rate, without issuing concurrent notices for the same account/task/phase.
+  const REMINDER_ACK_MS = 30000;
+  const REMINDER_RETRY_MS = 120000;
+  const reminderAttempts = new Map();
+  const sameReminderTask = (task, attempt) => task && !task.done && task.id === attempt.id &&
+    task.createdAt === attempt.createdAt && task.dueMs === attempt.dueMs;
+
+  function forgetReminder(attempts, key) {
+    attempts.get(key)?.release?.();
+    attempts.delete(key);
+  }
+
+  function saveShownReminders(accountId, attempts) {
+    if (reminderAttempts.get(accountId) !== attempts || !getAccountMeta(accountId)) return;
+    const now = performance.now();
+    const ready = [...attempts].filter(([, row]) => row.state === 'shown' && row.retryAt <= now);
+    if (!ready.length) return;
+    const defer = () => { for (const [, row] of ready) row.retryAt = now + REMINDER_RETRY_MS; };
     try {
-      new Notification({
-        title: atDue ? 'Dexerion Tasks — due now' : 'Dexerion Tasks — due in 30 minutes',
-        body: String((t && t.title) || 'Task').slice(0, 200),
-      }).show();
-    } catch {}
+      // ensureTasks and any peer edit may have replaced the former array and
+      // every row in it. Only modify the current, matching task and its flag.
+      const A = accData(accountId);
+      const next = A.tasks.slice();
+      const byId = new Map(next.map((task, index) => [task.id, index]));
+      const saved = [];
+      for (const [key, row] of ready) {
+        const index = byId.get(row.id);
+        if (!sameReminderTask(next[index], row) || next[index][row.flag]) { forgetReminder(attempts, key); continue; }
+        next[index] = { ...next[index], [row.flag]: true };
+        saved.push(key);
+      }
+      if (!saved.length) return;
+      if (!profile.saveTasks(accountId, next)) { defer(); return; }
+      A.tasks = next;
+      for (const key of saved) forgetReminder(attempts, key);
+    } catch { defer(); }
+  }
+
+  function notifyTask(accountId, task, kind, attempts, monotonicNow) {
+    const { id, createdAt, dueMs } = task;
+    const flag = kind === 'pre' ? 'remindedPre' : 'remindedDue';
+    const key = JSON.stringify([id, createdAt, dueMs, kind]);
+    const prior = attempts.get(key);
+    if (prior && (prior.state !== 'retry' || monotonicNow < prior.retryAt)) return;
+    const attempt = { id, createdAt, dueMs, kind, flag, state: 'pending', retryAt: monotonicNow + REMINDER_ACK_MS };
+    attempts.set(key, attempt);
+    let notification;
+    let starting = true;
+    const live = () => attempts.get(key) === attempt && attempt.state === 'pending';
+    const release = () => {
+      notification?.removeListener('show', shown);
+      notification?.removeListener('failed', failed);
+      notification = null;
+    };
+    function failed() {
+      if (!live()) return;
+      release();
+      attempt.state = 'retry';
+      attempt.retryAt = performance.now() + REMINDER_RETRY_MS;
+    }
+    function shown() {
+      if (!live()) return;
+      try {
+        const current = getAccountMeta(accountId) &&
+          accData(accountId).tasks.find(row => sameReminderTask(row, attempt));
+        // Wall time can be corrected while a toast is in flight. A receipt
+        // outside this still-current phase or monotonic window cannot settle it.
+        if (performance.now() >= attempt.retryAt || tasks.reminderKind(current, Date.now()) !== kind) {
+          failed();
+          return;
+        }
+      } catch { failed(); return; }
+      release();
+      attempt.state = 'shown';
+      attempt.retryAt = 0;
+      // Synchronous OS replies from the sweep share a single Tasks file write.
+      // Asynchronous replies re-resolve the owned task before committing.
+      if (!starting) saveShownReminders(accountId, attempts);
+    }
+    attempt.release = release;
+    attempt.fail = failed;
+    try {
+      notification = new Notification({
+        title: kind === 'due' ? 'Dexerion Tasks — due now' : 'Dexerion Tasks — due in 30 minutes',
+        body: task.title.slice(0, 200),
+      });
+      notification.once('show', shown);
+      notification.once('failed', failed);
+      notification.show();
+    } catch { failed(); }
+    finally { starting = false; }
   }
   function checkTaskReminders() {
-    const now = Date.now();
+    const now = Date.now(), monotonicNow = performance.now();
+    for (const [id, attempts] of reminderAttempts) {
+      if (getAccountMeta(id)) continue;
+      for (const key of attempts.keys()) forgetReminder(attempts, key);
+      reminderAttempts.delete(id);
+    }
     for (const m of listAccounts()) {
+      const id = m?.id;
+      if (!id) continue;
       let A;
-      try { A = accData(m && m.id); } catch { continue; }
+      try { A = accData(id); } catch { continue; }
       const list = ensureTasks(A);
-      let changed = false;
-      for (const t of list) {
-        if (!t || t.done) continue;
-        const kind = tasks.reminderKind(t, now);
-        if (kind === 'pre' && !t.remindedPre) {
-          t.remindedPre = true; changed = true; notifyTask(t, false);
-        } else if (kind === 'due' && !t.remindedDue) {
-          t.remindedDue = true; changed = true; notifyTask(t, true);
+      let attempts = reminderAttempts.get(id);
+      for (const task of list) {
+        const kind = tasks.reminderKind(task, now);
+        if (!kind) continue;
+        if (!attempts) reminderAttempts.set(id, attempts = new Map());
+        notifyTask(id, task, kind, attempts, monotonicNow);
+      }
+      if (!attempts) continue;
+      saveShownReminders(id, attempts);
+      // Drop obsolete records, or an unacknowledged pre-notice that can no
+      // longer be retried. A due notice still waiting on the OS stays distinct.
+      if (attempts.size) {
+        const rows = new Map(A.tasks.map(task => [task.id, task]));
+        for (const [key, attempt] of attempts) {
+          const row = rows.get(attempt.id);
+          if (attempt.state === 'pending' && monotonicNow >= attempt.retryAt) attempt.fail();
+          if (!sameReminderTask(row, attempt) || row[attempt.flag] ||
+              (attempt.kind === 'pre' && now >= row.dueMs && monotonicNow >= attempt.retryAt)) {
+            forgetReminder(attempts, key);
+          }
         }
       }
-      if (changed && m && m.id) saveAcc(m.id);
+      if (!attempts.size) reminderAttempts.delete(id);
     }
   }
   // B2 — adaptive task-reminder heartbeat. The sweep used to wake the main

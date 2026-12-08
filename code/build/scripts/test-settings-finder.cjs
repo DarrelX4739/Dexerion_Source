@@ -228,6 +228,16 @@ test('Settings memory labels refresh with compact reads at mount, every 10 secon
   t.after(()=>w.close());
   t.mock.timers.enable({apis:['setTimeout','setInterval']});
   Object.assign(w,{setTimeout,clearTimeout,setInterval,clearInterval});
+  let nativeFrames=true,frameId=0;
+  const frames=new Map();
+  w.requestAnimationFrame=fn=>{frames.set(++frameId,fn);return frameId;};
+  w.cancelAnimationFrame=id=>frames.delete(id);
+  const presentFrame=()=>{
+    if(!nativeFrames)return;
+    const pending=[...frames.values()];
+    frames.clear();
+    for(const fn of pending)fn(0);
+  };
   w.scrollTo=()=>{};
 
   const settings={searchEngine:'google',theme:'light',accent:'#1f6f6b',memorySaver:true,memoryCapMB:1536};
@@ -251,7 +261,7 @@ test('Settings memory labels refresh with compact reads at mount, every 10 secon
 
   const labels=()=>[byId('memstat').textContent,byId('memline').textContent];
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
-  const tick=async ms=>{t.mock.timers.tick(ms);await settle();};
+  const tick=async ms=>{t.mock.timers.tick(ms);presentFrame();await settle();};
   const show=async (workingSetMB,processes,capMB,asleep,saverOn,line)=>{
     reads.at(-1).resolve({workingSetMB,processes,capMB,asleep,saverOn});
     await settle();
@@ -313,9 +323,22 @@ test('Settings memory labels refresh with compact reads at mount, every 10 secon
   assert.equal(reads.length,6);
   reads[5].resolve(null);await settle();
   assert.deepEqual(labels(),last,'an absent snapshot leaves the latest visible text intact');
+  // Electron's detached child can still report visible. Only the frame
+  // scheduler (not a mocked visibility flag) distinguishes this interval.
+  nativeFrames=false;
+  Object.defineProperty(d,'visibilityState',{configurable:true,value:'visible'});
+  for(let i=0;i<3;i++) await tick(10000);
+  assert.equal(reads.length,6,'no hidden periodic IPC even with stale-visible DOM');
+  assert.equal(frames.size,1,'only one deferred render, with no timer rearm while hidden');
+  nativeFrames=true;
+  presentFrame();await settle();
+  assert.equal(reads.length,7,'returning to Settings samples once without catching up');
+  nativeFrames=false;
   await tick(10000);
-  assert.equal(reads.length,7,'an absent snapshot does not stop the clock');
+  assert.equal(frames.size,1);
   reads[6].reject(Error('Owned view closed'));await settle();
+  assert.equal(frames.size,0,'a rejection cancels even a pending hidden frame');
+  nativeFrames=true;
   await tick(30000);
   assert.equal(reads.length,7,'a rejected snapshot stops subsequent scheduled calls');
   assert.deepEqual(labels(),last);
@@ -323,4 +346,8 @@ test('Settings memory labels refresh with compact reads at mount, every 10 secon
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(reads.map(x=>x.args),Array.from({length:7},()=>['summary']),
     'every Settings read opts in to the compact wire result, never full details');
+  assert.equal(byId('memsaver').getAttribute('aria-label'),'Memory Saver','both checkbox states have the same name');
+  assert.equal(byId('memsaver').checked,false);
+  byId('memsaver').checked=true;
+  assert.equal(byId('memsaver').getAttribute('aria-label'),'Memory Saver');
 });

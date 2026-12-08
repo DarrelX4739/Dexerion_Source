@@ -96,12 +96,49 @@ test('only the Search composer moves suggestions or submits; Escape remains two-
 test('composer Enter sends the selected Search suggestion once', async t => {
   const f = await fixture(t);
   f.key(f.composer, 'ArrowDown');
+  assert.equal(f.key(f.composer, 'Enter', { repeat: true }), false);
+  assert.equal(f.composer.value, 'keep this Search draft');
+  assert.equal(f.suggestions.querySelector('[aria-selected=true]')?.textContent, 'second Search suggestion');
+  assert.equal(f.calls.some(([name]) => name === 'dex:ai-chat-create'), false);
   f.key(f.composer, 'Enter');
   await eventually(() => f.calls.some(([name]) => name === 'dex:ai-search-run'));
   const run = f.calls.filter(([name]) => name === 'dex:ai-search-run');
   assert.equal(run.length, 1);
   assert.equal(run[0][1].query, 'second Search suggestion');
   assert.deepEqual(f.navigations, []);
+});
+
+test('held launcher Enter cannot send a retained Chat draft after reopening', async t => {
+  const f = await fixture(t);
+  const document = f.panel.ownerDocument;
+  const window = document.defaultView;
+  const mode = f.panel.querySelector('.ais-mode[data-mode="chat"]');
+  mode.click();
+  f.edit('retained unsent draft');
+  f.key(f.composer, 'Escape');
+  assert.equal(f.panel.hidden, true);
+
+  const launcher = document.createElement('button');
+  document.body.appendChild(launcher);
+  launcher.onclick = () => f.search.open({ navigationSession: 2 });
+  launcher.focus();
+  if (f.key(launcher, 'Enter')) launcher.click(); // jsdom does not activate buttons on keydown.
+  await eventually(() => document.activeElement === f.composer);
+  assert.equal(mode.getAttribute('aria-selected'), 'true');
+  for (let i = 0; i < 3; i++) assert.equal(f.key(f.composer, 'Enter', { repeat: true }), false);
+  assert.equal(f.composer.value, 'retained unsent draft');
+  const sendChannels = new Set(['dex:ai-chat-create', 'dex:ai-chat-append', 'dex:ai-send']);
+  assert.equal(f.calls.some(([name]) => sendChannels.has(name)), false);
+
+  f.composer.dispatchEvent(new window.KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  assert.equal(f.key(f.composer, 'Enter', { shiftKey: true, repeat: true }), true);
+  assert.equal(f.key(f.composer, 'Enter', { isComposing: true }), true);
+  assert.equal(f.calls.some(([name]) => sendChannels.has(name)), false);
+  f.key(f.composer, 'Enter');
+  await eventually(() => f.calls.some(([name]) => name === 'dex:ai-send'));
+  assert.deepEqual(f.calls.filter(([name]) => name === 'dex:ai-send')
+    .map(([, run]) => run.messages[0].text), ['retained unsent draft']);
+  assert.equal(f.composer.value, '');
 });
 
 test('editing before a new lookup cannot submit the previous Search suggestion', async t => {

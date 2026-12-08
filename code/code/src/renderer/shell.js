@@ -780,6 +780,16 @@ function openCompactPins() {
 }
 compactPinToggle.onclick = () => compactPinList.hidden ? openCompactPins() : closeCompactPins();
 compactPinRemove.onclick = e => unpinCompactTab(compactPinSlot?.key,e);
+tabsEl.addEventListener('keydown', e => {
+  if (!e.repeat || e.isComposing || (e.key !== 'Enter' && e.key !== ' ')) return;
+  const button = e.target?.closest?.('button');
+  // Unpin moves focus to the same tab outside the tray, not a second action
+  // to wake it. Guard that one focus handoff, not ordinary tab navigation.
+  if (button && (compactPins.contains(button) || button.matches('.tab-select[data-compact-sidebar-tool]'))) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
 compactPins.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !compactPinList.hidden) {
     e.preventDefault(); e.stopPropagation(); closeCompactPins(true);

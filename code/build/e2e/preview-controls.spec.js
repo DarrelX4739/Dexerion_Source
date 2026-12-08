@@ -583,18 +583,10 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
     await phase('The floating menu keeps all registered pages reachable and preserves the selected document', async () => {
       await expect.poll(() => standaloneArtifactDom(app,
         "document.querySelectorAll('#sitePages:not([hidden]) button').length")).toBe(CHAPTERS.length + 1);
-      const { viewerUrl, chapterUrl, ...change } = await standaloneArtifactDom(app, `(() => {
-        const pages=document.getElementById('sitePages'), last=pages.lastElementChild;
-        last.focus();
-        const digit=new KeyboardEvent('keydown',{key:'6',bubbles:true,cancelable:true});
-        last.dispatchEvent(digit);
-        const r=last.getBoundingClientRect(), bounds=pages.getBoundingClientRect();
-        return {consumed:digit.defaultPrevented,current:last.getAttribute('aria-current'),
-          visible:r.left>=bounds.left-1 && r.right<=bounds.right+1,
-          oneSet:document.querySelectorAll('.dxa-page-btn').length===pages.children.length,
-          viewerUrl:location.href, chapterUrl:document.querySelector('iframe.dxa-frame').getAttribute('src')};
-      })()`);
-      expect(change).toEqual({consumed:true,current:'page',visible:true,oneSet:true});
+      const viewerUrl = await standaloneArtifactDom(app, 'location.href');
+      expect(viewerUrl).toMatch(/^dexerion:\/\/artifact/);
+      const chapterUrl = await test.step('Trusted page six reveals the selection without moving first-button focus',
+        () => chooseClippedPageSix(app, win, viewerUrl));
       expect(chapterUrl).toMatch(/^dexsite:\/\/[0-9a-f]{8}\/chapter-5\.html\?v=\d+$/);
       await test.step('Read the newly committed last chapter', async () => {
         await expect.poll(() => standaloneServedDocument(app, viewerUrl, chapterUrl, 'h1')).toEqual(
@@ -774,5 +766,270 @@ test('site and report preview chrome: widths, expand, reload, console, edit, ful
       if (!failed) throw cleanupError;
       console.warn('Additional teardown failure: ' + cleanupError.message);
     }
+  }
+});
+
+// The standalone guide had a genuine horizontal-overflow regression. Arm an
+// exact owned Chromium view at the observed 602px width without changing
+// app CSS, and use one trusted digit rather than focusing the chosen button.
+async function armStandalonePageSix({ BrowserWindow }, { ownerId, viewerUrl }) {
+  const owner = BrowserWindow.fromId(ownerId);
+  const url = new URL(viewerUrl);
+  if (!owner || url.protocol !== 'dexerion:' || url.hostname !== 'artifact' || url.searchParams.has('overlay'))
+    throw new Error('Expected the owned standalone artifact');
+  const matches = owner.contentView.children.filter(view => view.getVisible() && view.webContents &&
+    !view.webContents.isDestroyed() && view.webContents.getURL() === viewerUrl);
+  if (matches.length !== 1) throw new Error('Expected one matching active standalone view');
+  const view = matches[0], wc = view.webContents, original = view.getBounds(), frame = wc.mainFrame.frameToken;
+  const current = () => !owner.isDestroyed() && owner.isVisible() && !wc.isDestroyed() && view.getVisible() &&
+    owner.contentView.children.includes(view) && wc.getURL() === viewerUrl && wc.mainFrame.frameToken === frame;
+  const probe = '__dexStandaloneDigitFixture';
+  const state = () => wc.executeJavaScript('(() => {' +
+    'const p=window.' + probe + ';if(!p)return null;' +
+    'const strip=p.strip.getBoundingClientRect(), selected=p.last.getBoundingClientRect();' +
+    'return {width:innerWidth,focus:document.activeElement===p.first,documentFocused:document.hasFocus(),' +
+      'visible:selected.left>=strip.left-1&&selected.right<=strip.right+1,' +
+      'page:p.last.getAttribute("aria-current"),scrollLeft:p.strip.scrollLeft,' +
+      'outer:[scrollX,scrollY,document.querySelector(".dxa-page-body")?.scrollTop||0],' +
+      'count:p.strip.children.length,oneSet:document.querySelectorAll(".dxa-page-btn").length===p.strip.children.length,' +
+      'events:p.events,chapterUrl:document.querySelector("iframe.dxa-frame").getAttribute("src")};})()');
+  return {
+    async arm() {
+      if (!current()) throw new Error('The standalone page changed before preparation');
+      owner.focus();
+      wc.focus();
+      view.setBounds({ ...original, width: 602 });
+      if (!current()) throw new Error('The standalone page changed during preparation');
+      await wc.executeJavaScript('(() => {' +
+        'const strip=document.getElementById("sitePages"),first=strip?.firstElementChild,last=strip?.lastElementChild;' +
+        'if(!first||!last||first===last)throw new Error("The page list is not mounted");' +
+        'const controller=new AbortController(),events=[];window.' + probe + '={strip,first,last,controller,events};' +
+        'first.focus({preventScroll:true});strip.scrollLeft=0;' +
+        'document.addEventListener("keydown",e=>{' +
+          'if(e.key==="6")events.push({target:e.target===first,trusted:e.isTrusted,repeat:e.repeat});' +
+        '},{capture:true,signal:controller.signal});})()');
+    },
+    observe: () => current() ? state() : null,
+    async press() {
+      const ready = current() && await state();
+      if (!ready || ready.width !== 602 || !ready.focus || !ready.documentFocused || ready.visible)
+        throw new Error('The expected clipped sixth button and focused first button were not observed');
+      const attached = !wc.debugger.isAttached();
+      if (attached) wc.debugger.attach('1.3');
+      const key = { key: '6', code: 'Digit6', windowsVirtualKeyCode: 54, nativeVirtualKeyCode: 54 };
+      try {
+        if (!current()) throw new Error('The standalone page changed before number input');
+        await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: '6', unmodifiedText: '6' });
+        if (!current()) throw new Error('The standalone page changed while releasing number input');
+        await wc.debugger.sendCommand('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+      } finally {
+        if (attached && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+      }
+    },
+    async dispose() {
+      if (!current()) return;
+      try { await wc.executeJavaScript('window.' + probe + '?.controller.abort();delete window.' + probe); }
+      finally { if (current()) view.setBounds(original); }
+    },
+  };
+}
+
+async function chooseClippedPageSix(app, win, viewerUrl) {
+  const owner = await app.browserWindow(win);
+  const ownerId = await owner.evaluate(w => w.id);
+  let probe;
+  try {
+    probe = await bounded('arm exact standalone page six', () => app.evaluateHandle(armStandalonePageSix, { ownerId, viewerUrl }), 7000);
+    await bounded('prepare clipped page strip', () => probe.evaluate(p => p.arm()), 7000);
+    const observe = () => bounded('read owned page strip', () => probe.evaluate(p => p.observe()), 7000);
+    let before;
+    await expect.poll(async () => {
+      before = await observe();
+      return before && { width: before.width, focus: before.focus, documentFocused: before.documentFocused,
+        visible: before.visible, scrollLeft: before.scrollLeft, count: before.count, oneSet: before.oneSet };
+    }).toEqual({ width: 602, focus: true, documentFocused: true, visible: false, scrollLeft: 0, count: 6, oneSet: true });
+    await bounded('deliver one trusted digit to first page control', () => probe.evaluate(p => p.press()), 7000);
+    let after;
+    await expect.poll(async () => { after = await observe(); return after; }).toMatchObject({
+      width: 602, focus: true, documentFocused: true, visible: true, page: 'page', outer: before.outer,
+      count: 6, oneSet: true, events: [{ target: true, trusted: true, repeat: false }],
+    });
+    expect(after.scrollLeft).toBeGreaterThan(before.scrollLeft);
+    await test.info().attach('site-selected-page-visible', {
+      contentType: 'application/json', body: JSON.stringify({
+        viewport: before.width, stripStart: before.scrollLeft, stripEnd: after.scrollLeft,
+        documentScrollUnchanged: true, keptFirstButtonFocus: true, selected: after.page, events: after.events,
+      }),
+    });
+    return after.chapterUrl;
+  } finally {
+    if (probe) {
+      await bounded('restore standalone viewport', () => probe.evaluate(p => p.dispose()), 2500).catch(() => {});
+      await probe.dispose().catch(() => {});
+    }
+    await owner.dispose();
+  }
+}
+
+// Read only the exact fixture owner's attached preview, including the current
+// generated-site frame. This never retargets an arbitrary panel or web page.
+async function readOwnedNarrowPreview({ BrowserWindow }, { ownerId, kind, chatId, index, action }) {
+  const owner = BrowserWindow.fromId(ownerId);
+  if (!owner || owner.isDestroyed() || !owner.isVisible()) return null;
+  const views = owner.contentView.children.filter(view => {
+    const wc = view.webContents;
+    if (!view.getVisible() || !wc || wc.isDestroyed() || !wc.getURL().startsWith('dexerion://')) return false;
+    const url = new URL(wc.getURL());
+    return url.hostname === (kind === 'report' ? 'report' : 'artifact') &&
+      url.searchParams.get('overlay') === '1' && !url.searchParams.has('edit') &&
+      url.searchParams.get('chat') === chatId && url.searchParams.get('i') === String(index);
+  });
+  if (views.length !== 1) return null;
+  const view = views[0], wc = view.webContents, frame = wc.mainFrame;
+  const bounds = view.getBounds(), token = frame.frameToken, url = wc.getURL();
+  const live = () => !owner.isDestroyed() && owner.isVisible() && !wc.isDestroyed() && view.getVisible() &&
+    owner.contentView.children.includes(view) && wc.getURL() === url && wc.mainFrame.frameToken === token;
+  const dom = await wc.executeJavaScript('(() => {' +
+    'const report=' + (kind === 'report') + ', seed=' + (action === 'seed') + ';' +
+    'const node=document.querySelector(report?"#wrap .dxa-report-title":"iframe.dxa-frame");' +
+    'const input=document.getElementById("searchInput"), exit=document.getElementById("btnCloseOverlay");' +
+    'if(!node||!exit||(report&&!input))return null;' +
+    'if(report&&seed)input.value="Owned report search";' +
+    'const r=exit.getBoundingClientRect(), x=(r.left+r.right)/2, y=(r.top+r.bottom)/2;' +
+    'const hit=Boolean(r.width&&r.height&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1&&' +
+      'exit.contains(document.elementFromPoint(x,y))&&!exit.hidden&&!exit.disabled);' +
+    'return {width:innerWidth,origin:performance.timeOrigin,focused:document.hasFocus(),' +
+      'exit:hit,title:report?node.textContent:null, text:report?input.value:null,' +
+      'served:report?null:node.getAttribute("src")};})()');
+  if (!dom || !live()) return null;
+  let served = null;
+  if (kind === 'site') {
+    if (!dom.served?.startsWith('dexsite://')) return null;
+    const current = frame.frames.filter(child => child.url === dom.served);
+    if (current.length !== 1) return null;
+    const child = current[0], token = child.frameToken;
+    const content = await child.executeJavaScript('(() => {' +
+      'const output=document.getElementById("out");if(!output)return null;' +
+      'if(' + (action === 'seed') + ')document.getElementById("ping").click();' +
+      'return {origin:performance.timeOrigin,title:document.querySelector("h1")?.textContent,text:output.textContent};})()');
+    if (!content || child.url !== dom.served || child.frameToken !== token) return null;
+    served = { ...content, token, url: dom.served };
+  }
+  if (!live()) return null;
+  const focused = wc.isFocused() && dom.focused;
+  if (action === 'exit') {
+    if (!focused || !dom.exit) throw new Error('Expected a focused, reachable preview Exit');
+    // The renderer can be disposed before its click promise resolves. This is
+    // the real Exit handler on the owned view, not a physical-pointer claim.
+    void wc.executeJavaScript('document.getElementById("btnCloseOverlay").click()').catch(() => {});
+  }
+  return { bounds, width: dom.width, exit: dom.exit, focused, id: wc.id, token, url,
+    origin: dom.origin, title: dom.title, text: dom.text, served };
+}
+
+test('Report and Website previews survive the narrow Chat breakpoint and restore the same draft', async ({}, info) => {
+  const mock = await startAiMock();
+  let run, owner, originalSize;
+  const receipt = {};
+  try {
+    run = await launchDexerion({ aiBase: mock.url, attempts: 2 });
+    const { app, win } = run;
+    owner = await app.browserWindow(win);
+    const { ownerId, size } = await owner.evaluate(w => ({ ownerId: w.id, size: w.getContentSize() }));
+    originalSize = size;
+    const rpc = (channel, ...args) => win.evaluate(([name, values]) => window.dexerion.invoke(name, ...values), [channel, args]);
+    const draft = 'Owned unsent Chat draft through preview resize.';
+    const sidebar = win.locator('#ai-sidebar'), composer = sidebar.locator('#ai-input'), address = win.locator('#omnibox');
+    const resize = (width) => owner.evaluate((w, width) => w.setContentSize(width, 640), width);
+    const shell = () => win.evaluate(() => {
+      const panel = document.getElementById('ai-sidebar'), box = panel.getBoundingClientRect();
+      const rail = document.getElementById('tabstrip').getBoundingClientRect();
+      return { width: innerWidth, rail: Math.round(rail.right), sidebar: Math.round(box.left),
+        covered: panel.hasAttribute('data-artifact-preview-covered'), inert: panel.inert,
+        open: !panel.hidden, visible: getComputedStyle(panel).visibility === 'visible',
+        draft: document.getElementById('ai-input').value };
+    });
+    await resize(920);
+    expect(await win.evaluate(() => window.DexSidebarRailSettings.apply({ railMode: 'compact', railAnimate: false }))).toBe(true);
+    await expect(win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
+    await rpc('dex:ai-key-set', 'nvapi-e2e-narrow-preview-fixture');
+    await rpc('dex:ai-open');
+    await expect(composer).toBeEditable();
+    const { width: saved } = await rpc('dex:ai-ui-get');
+    const chat = await rpc('dex:ai-chat-create', { title: 'Owned narrow preview fixtures' });
+    for (const source of [REPORT_REPLY, SITE_REPLY]) {
+      const artifact = JSON.parse(source.split('\n')[1]);
+      await rpc('dex:ai-chat-append', { id: chat.id, message: { role: 'model', text: artifact.title, artifact } });
+    }
+    const messages = (await rpc('dex:ai-chat-open', chat.id)).messages;
+    await composer.fill(draft);
+    await expect.poll(async () => { const state = await shell();
+      return state.width === 920 && state.open && state.visible && state.rail > 30 && state.rail < 90;
+    }).toBe(true);
+    const preset = await shell(), paired = compactReportWindowWidth(preset.rail, saved);
+
+    for (const kind of ['report', 'site']) await test.step('Restore dock and Chat through narrow widths: ' + kind, async () => {
+      const index = messages.findIndex(message => message.artifact?.kind === kind);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const scope = { ownerId, kind, chatId: chat.id, index };
+      const preview = (action) => inMain(app, 'inspect owned ' + kind + ' preview', readOwnedNarrowPreview, { ...scope, action });
+      const entry = { chatId: chat.id, index };
+      const show = () => rpc(kind === 'report' ? 'dex:report-overlay-open' : 'dex:site-overlay-open', entry);
+      const measure = async (host, covered, expected) => {
+        let result;
+        await expect.poll(async () => {
+          const [ui, pane] = await Promise.all([shell(), preview()]);
+          result = { ui, pane };
+          const target = covered ? ui.width : ui.sidebar;
+          return ui.width === host && ui.open && ui.covered === covered && ui.inert === covered &&
+            ui.visible === !covered && ui.draft === draft && !!pane?.exit &&
+            Math.abs(pane.bounds.x - ui.rail) <= 2 &&
+            Math.abs(pane.bounds.x + pane.bounds.width - target) <= 2 &&
+            Math.abs(pane.width - pane.bounds.width) <= 1 &&
+            (expected === undefined || Math.abs(pane.width - expected) <= 1);
+        }).toBe(true);
+        return result.pane;
+      };
+      await resize(920);
+      expect(await show()).toBe(true);
+      await measure(920, false);
+      const before = await preview('seed');
+      expect(kind === 'report' ? [before.title, before.text] : [before.served.title, before.served.text]).toEqual(
+        kind === 'report' ? ['Preview Parity Report', 'Owned report search'] : ['Preview heading', 'Pong']);
+      const identity = ({ id, token, url, origin, title, text, served }) => ({ id, token, url, origin, title, text, served });
+      const checks = [];
+      for (const [host, covered, pixels] of [[paired, false, 314], [651, true], [650, true], [520, true], [920, false]]) {
+        if (host === 920) { await address.focus(); await expect(address).toBeFocused(); }
+        await resize(host);
+        const after = await measure(host, covered, pixels);
+        expect(identity(after)).toEqual(identity(before));
+        if (host === 920) await expect(address).toBeFocused();
+        checks.push({ host, width: after.width, covered, sameDocument: true, reachableExit: true });
+      }
+      await rpc(kind === 'report' ? 'dex:report-overlay-close' : 'dex:site-overlay-close');
+      await expect.poll(() => preview()).toBeNull();
+
+      await resize(520);
+      await expect(sidebar).toBeVisible();
+      await composer.focus();
+      await expect(composer).toBeFocused();
+      expect(await show()).toBe(true);
+      await measure(520, true);
+      await expect.poll(async () => (await preview())?.focused).toBe(true);
+      await preview('exit');
+      await expect.poll(() => preview()).toBeNull();
+      await expect(sidebar).toBeVisible();
+      await expect(composer).toHaveValue(draft);
+      await expect(composer).toBeFocused();
+      receipt[kind] = { checks, openedNarrow: true, returnedDraft: true };
+    });
+    expect(mock.requests).toHaveLength(0);
+    await info.attach('narrow-artifact-dock-and-chat', { contentType: 'application/json', body: JSON.stringify(receipt) });
+  } finally {
+    try {
+      if (owner && originalSize) await owner.evaluate((w, size) => w.setContentSize(...size), originalSize).catch(() => {});
+      if (owner) await owner.dispose().catch(() => {});
+      if (run) await run.app.close().catch(() => {});
+    } finally { await mock.close(); }
   }
 });

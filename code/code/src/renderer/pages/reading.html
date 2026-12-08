@@ -41,7 +41,7 @@ function render() {
       button.addEventListener('keydown', e => {
         if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
       });
-      button.onclick = () => change(action, item.id, {url:item.url, read:item.read});
+      button.onclick = () => change(action, item.id, {url:item.url, read:item.read}, button);
       actions.append(button);
     }
     row.append(main, actions); content.append(row);
@@ -60,9 +60,26 @@ function render() {
     (target || filter).focus();
   }
 }
-async function change(action, id, expected) {
-  try { items = await window.dexerion.invoke('dex:reading-list', action, id, expected); status.textContent = ''; render(); }
-  catch (err) { status.textContent = err.message; }
+function paintReadingRows(rows) {
+  items = rows;
+  status.textContent = '';
+  list.hidden = false;
+  render();
+  if (document.hasFocus() && document.activeElement === retry) filter.focus();
+  retry.hidden = true;
+}
+async function change(action, id, expected, source) {
+  try { paintReadingRows(await window.dexerion.invoke('dex:reading-list', action, id, expected)); }
+  catch (err) {
+    const message = String(err?.message || err || 'Could not change the reading list.');
+    status.textContent = message;
+    // The main process still rejects a stale target. Offer only a fresh read,
+    // never replay the old mutation, and don't take a newer focus choice.
+    if (message.endsWith('This reading-list item changed. Refresh and try again.')) {
+      retry.hidden = false;
+      if (document.hasFocus() && document.activeElement === source) retry.focus();
+    }
+  }
 }
 async function loadReadingList() {
   if (loading) return;
@@ -71,12 +88,7 @@ async function loadReadingList() {
   try {
     const rows = await window.dexerion.invoke('dex:reading-list', 'list');
     if (!Array.isArray(rows)) throw new Error('Could not read your reading list. It was not changed.');
-    items = rows;
-    status.textContent = '';
-    list.hidden = false;
-    render();
-    if (document.hasFocus() && document.activeElement === retry) filter.focus();
-    retry.hidden = true;
+    paintReadingRows(rows);
   } catch (err) {
     status.textContent = err.message;
     retry.hidden = false;

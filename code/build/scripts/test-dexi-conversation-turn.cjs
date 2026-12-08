@@ -1470,6 +1470,10 @@ test('a city clock immediately after the deadline day is still explicit in norma
   };
   for(const [text,calls] of [
     ['Add a task called prepare slides due 7 pm tomorrow Toronto time',[slides]],
+    ['Add a task due tomorrow at 19:00 in London called prepare slides',[slides]],
+    ['Add a task due tomorrow at 19:00 (in London) called prepare slides',[slides]],
+    ['Prepare slides due at 19:00 tomorrow in London; pack notebook tomorrow at 8 pm',[notebook,slides]],
+    ['Prepare slides due tomorrow at 7 pm; pack notebook due at 20:00 in London tomorrow',[slides,notebook]],
     ['Prepare slides due 7 pm tomorrow in Toronto time; pack notebook tomorrow at 8 pm',[notebook,slides]],
     ['Add a task called prepare slides due 7 pm, tomorrow, Berlin time.',[slides]],
     ['Add a task called prepare slides due at 1900 tomorrow Toronto time',[slides]],
@@ -1484,6 +1488,8 @@ test('a city clock immediately after the deadline day is still explicit in norma
   for(const [text,calls] of [
     ['Add a task called prepare slides due 7 pm tomorrow local time',[slides]],
     ['Add a task due at 7 pm tomorrow called Toronto time',[add('Toronto time','19:00')]],
+    ['Add a task due at 7 pm tomorrow called "Review in London"',[add('Review in London','19:00')]],
+    ['Add a task called "Review in London" due at 7 pm tomorrow in my time',[add('Review in London','19:00')]],
     ['Prepare slides due 7 pm tomorrow; pack notebook tomorrow at 8 pm',[notebook,slides]],
   ]) await t.test(text,async()=>{
     const {f,writes,result}=await run(text,calls);
@@ -1492,5 +1498,9 @@ test('a city clock immediately after the deadline day is still explicit in norma
   });
   assert.equal(explicitTaskZone('due 7 pm tomorrow while reviewing Toronto time charts'),false);
   assert.equal(explicitTaskZone('due 7 pm tomorrow Toronto time charts are helpful'),false);
+  assert.equal(explicitTaskZone('due 7 pm tomorrow in London offices'),false);
+  assert.equal(explicitTaskZone('due 7 pm in practice'),false);
+  assert.equal(explicitTaskZone('due at 7 pm, in New York'),true);
+  assert.match(relativeDue('30 minutes before 7 pm in London tomorrow',at).text,/timezone.*Nothing was added/);
   assert.match(relativeDue('30 minutes before 7 pm tomorrow Toronto time',at).text,/timezone.*Nothing was added/);
 });

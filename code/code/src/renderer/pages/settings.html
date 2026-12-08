@@ -294,7 +294,7 @@
   <div class="dx-card-head"><h3>Performance</h3><p>Memory Saver keeps Dexerion inside a memory budget by putting background tabs to sleep. A slept tab reloads when you click it.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Memory Saver</b><small>Sleep background tabs while the browser is over its memory budget</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="memsaver"><i></i></label></div></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="memsaver" aria-label="Memory Saver"><i></i></label></div></div>
     <div class="dx-row"><div class="tx"><b>Memory cap</b><small>Keep total memory under this budget when possible</small></div>
       <div class="ctl"><select id="memcap" aria-label="Memory cap"><option value="1024">1 GB</option><option value="1536">1.5 GB</option><option value="2048">2 GB</option><option value="3072">3 GB</option><option value="4096">4 GB</option></select></div></div>
     <div class="dx-row"><div class="tx"><b>Adaptive GPU</b><small>Rendering runs in software to keep power draw low, while the adaptive controller manages background work automatically. Restart to apply.</small></div>
@@ -964,11 +964,29 @@ initDownloadRule();
   }).catch(()=>{});
   fillMem();
   if (window.dexerion.on) window.dexerion.on('dex:ai-memory-updated', () => fillMem());
-  // Memory figures: the About line (one number) and the Performance card
-  // (budget, pressure hint, asleep count). Live while the page is open. A
-  // rejected call means this page lost its window (preview/closed tab) — stop
-  // the loop instead of retrying into the rejection.
-  let memTimer=null;
+  // These display samples are useful only while Settings can paint. Detached
+  // Electron views may still report document.visibilityState === 'visible';
+  // their animation frames stop. Keep at most one pending frame, not an
+  // interval that takes fresh measurements from hidden or minimized views.
+  let memTimer=null,memFrame=null,memPolling=true;
+  function stopMemPoll(){
+    memPolling=false;
+    if(memTimer!==null)clearTimeout(memTimer);
+    if(memFrame!==null)cancelAnimationFrame(memFrame);
+    memTimer=memFrame=null;
+  }
+  function armMemPoll(){
+    if(!memPolling)return;
+    memTimer=setTimeout(()=>{
+      memTimer=null;
+      memFrame=requestAnimationFrame(()=>{
+        memFrame=null;
+        if(!memPolling)return;
+        paintMem();
+        armMemPoll();
+      });
+    },10000);
+  }
   function paintMem(){
     window.dexerion.invoke('dex:memory','summary').then(m=>{
       if(!m)return;
@@ -984,9 +1002,9 @@ initDownloadRule();
         if(m.workingSetMB>(m.capMB||0)&&!m.asleep)text+=' · This cap is below what Dexerion needs — try a higher value.';
       }
       line.textContent=text;
-    }).catch(()=>{if(memTimer){clearInterval(memTimer);memTimer=null;}});
+    }).catch(stopMemPoll);
   }
-  memTimer=setInterval(paintMem,10000);
+  armMemPoll();
   paintMem();
 })();
 </script></body></html>

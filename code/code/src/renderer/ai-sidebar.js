@@ -3910,11 +3910,22 @@ function sanitizeInput(text) {
   backToCode.onclick = () => {
     window.dexerion.invoke('dex:site-editor-show-code').catch(() => hintNote('Could not return to Code.'));
   };
-  window.dexerion.on('dex:site-editor-presentation', ({ chatVisible, coversChat }) => {
+  let editorCoversChat = false;
+  let artifactPreviewCoversChat = false;
+  function paintChatCoverage(restoreFocus) {
     const wasCovered = panel.inert;
-    panel.inert = coversChat === true;
+    panel.inert = editorCoversChat || artifactPreviewCoversChat;
+    panel.toggleAttribute('data-artifact-preview-covered', artifactPreviewCoversChat);
+    if (restoreFocus && wasCovered && !panel.inert && !panel.hidden) input.focus();
+  }
+  window.dexerion.on('dex:site-editor-presentation', ({ chatVisible, coversChat }) => {
+    editorCoversChat = coversChat === true;
     backToCode.hidden = chatVisible !== true;
-    if (wasCovered && !coversChat && !panel.hidden) input.focus();
+    paintChatCoverage(true);
+  });
+  window.dexerion.on('dex:artifact-preview-coverage', ({ coversChat, focusChat }) => {
+    artifactPreviewCoversChat = coversChat === true;
+    paintChatCoverage(focusChat === true);
   });
   window.dexerion.on('dex:site-editor-open-failed', () => hintNote('Code could not be opened. Your saved website is unchanged.'));
   window.dexerion.on('dex:site-editor-saved', update => {
@@ -4160,13 +4171,18 @@ function sanitizeInput(text) {
   if (moreBtn && moreMenu) {
     moreBtn.addEventListener('click', () => setMoreMenu(moreMenu.hidden));
     moreBtn.addEventListener('keydown', (ev) => {
-      if (!['ArrowDown','ArrowUp','Enter',' '].includes(ev.key)) return;
+      if (ev.isComposing || !['ArrowDown','ArrowUp','Enter',' '].includes(ev.key)) return;
       ev.preventDefault();
+      if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ')) return;
       setMoreMenu(true);
       const items = [...moreMenu.querySelectorAll('.ai-overflow-item')];
       items.at(ev.key === 'ArrowUp' ? -1 : 0)?.focus();
     });
     moreMenu.addEventListener('keydown', (ev) => {
+      if (ev.repeat && !ev.isComposing && (ev.key === 'Enter' || ev.key === ' ')) {
+        ev.preventDefault();
+        return;
+      }
       const items = Array.from(moreMenu.querySelectorAll('.ai-overflow-item'));
       if (!items.length) return;
       const i = items.indexOf(document.activeElement);

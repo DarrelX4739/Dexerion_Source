@@ -466,6 +466,55 @@ test('a pending Reading List save keeps newer focus and uses the filtered result
   assert.match(d.getElementById('list').textContent,/No pages to show/);
 });
 
+test('a same-account Reading List conflict offers a read-only retry without stealing newer focus', async t => {
+  for(const moveFocus of [false,true]) {
+    const rows=[{id:'one',title:'Coastal guide',url:'https://reading.test/one',read:false}];
+    const attempts=[],deferred=[];
+    const copy=()=>rows.map(row=>({...row}));
+    const open=who=>page(t,'reading',async(channel,op,id,expected)=>{
+      assert.equal(channel,'dex:reading-list');
+      attempts.push([who,op]);
+      if(op==='list')return copy();
+      assert.equal(op,'toggle');
+      assert.equal(id,rows[0].id);
+      assert.equal(expected.url,rows[0].url);
+      if(rows[0].read!==expected.read){
+        await new Promise(resolve=>deferred.push(resolve));
+        throw Error("Error invoking remote method 'dex:reading-list': Error: This reading-list item changed. Refresh and try again.");
+      }
+      rows[0].read=!rows[0].read;
+      return copy();
+    });
+    const first=await open('first'),second=await open('second');
+    const stale=second.querySelector('[data-reading-control="toggle"]');
+    assert.equal(stale.textContent,'Mark read');
+    first.querySelector('[data-reading-control="toggle"]').click();
+    await flush();
+    assert.equal(rows[0].read,true);
+    stale.focus();stale.click();
+    const filter=second.getElementById('filter'),retry=second.getElementById('retry-reading-list');
+    if(moveFocus)filter.focus();
+    deferred[0]();await flush();
+    assert.equal(retry.hidden,false);
+    assert.equal(second.activeElement,moveFocus?filter:retry);
+    assert.match(second.getElementById('status').textContent,/Refresh and try again/);
+    assert.deepEqual(attempts,[['first','list'],['second','list'],['first','toggle'],['second','toggle']]);
+    assert.equal(retry.dispatchEvent(new second.defaultView.KeyboardEvent('keydown',
+      {key:'Enter',repeat:true,cancelable:true})),false);
+    filter.value='unread';
+    filter.dispatchEvent(new second.defaultView.Event('change'));
+    retry.click();await flush();
+    assert.deepEqual(attempts.at(-1),['second','list']);
+    assert.equal(attempts.length,5,'retry only reloads, never repeats the stale action');
+    assert.equal(filter.value,'unread');
+    assert.equal(second.querySelector('#list .dx-item'),null);
+    assert.equal(second.activeElement,filter);
+    assert.equal(retry.hidden,true);
+    assert.equal(second.getElementById('status').textContent,'');
+    assert.equal(rows[0].read,true);
+  }
+});
+
 async function readingRetryFixture(t) {
   const calls = [];
   const d = await page(t, 'reading', (channel, action) => {

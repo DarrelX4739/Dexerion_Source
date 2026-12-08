@@ -198,6 +198,9 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
         pages.setAttribute('role', 'group');
         pages.setAttribute('aria-label', 'Website pages');
         sitePages.replaceWith(pages);
+        // An in-frame link can change the current button while the menu is
+        // hidden. Reveal it when the strip has a layout again.
+        document.getElementById('showPreviewMenu').addEventListener('click', () => siteEl.__dxaRevealPage?.());
       }
 
       btnCopyHtml.onclick = async () => {

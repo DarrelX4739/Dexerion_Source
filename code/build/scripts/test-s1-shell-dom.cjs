@@ -367,6 +367,59 @@ test('compact pins disclose on demand without waking, keep focus and unpin the s
 });
 
 
+test('held activation in Compact Pins opens once and cannot wake a dormant tab moved by Unpin', async t => {
+  const {w,doc,$,state,calls,emit}=await shell(t,'compact');
+  const toggle=$('#compact-pin-toggle'), tray=$('#compact-pin-items');
+  const pin={id:'idle',url:'https://pin.test/owned',title:'Unopened',pinned:true,lazy:true};
+  state.tabs.unshift(pin); emit('dex:state',state);
+  const key=(target,name,repeat=false)=>target.dispatchEvent(new w.KeyboardEvent('keydown',
+    {key:name,repeat,bubbles:true,cancelable:true}));
+  const activate=(target,repeat)=>{ if(key(target,'Enter',repeat)) target.click(); };
+  toggle.focus(); activate(toggle,false);
+  for(let n=0;n<3;n++) activate(toggle,true);
+  assert.equal(tray.hidden,false);
+  assert.equal(toggle.getAttribute('aria-expanded'),'true');
+  const remove=tray.querySelector('.compact-pin-remove');
+  remove.focus(); activate(remove,false);
+  pin.pinned=false; emit('dex:state',state);
+  const moved=$('#tabs > .tab[data-tab-id="idle"] .tab-select');
+  assert.equal(doc.activeElement,moved);
+  for(let n=0;n<3;n++) activate(moved,true);
+  assert.deepEqual(calls.filter(([name])=>name==='dex:tab-pin'),[['dex:tab-pin','idle',false]]);
+  assert.equal(calls.some(([name])=>name==='dex:activate-tab'),false);
+  assert.equal(state.active,'one');
+  assert.equal(pin.lazy,true);
+  moved.dispatchEvent(new w.KeyboardEvent('keyup',{key:'Enter',bubbles:true}));
+  activate(moved,false);
+  assert.deepEqual(calls.filter(([name])=>name==='dex:activate-tab'),[['dex:activate-tab','idle',null]]);
+});
+
+test('held Enter does not choose a Dexi overflow action automatically', async t => {
+  const {w,doc,$,emit}=await shell(t);
+  emit('dex:ai-open'); await tick();
+  const toggle=$('#ai-more'), menu=$('#ai-more-menu'), draft=$('#ai-input');
+  const items=[...menu.querySelectorAll('.ai-overflow-item')];
+  draft.value='Keep this unsent';
+  const press=(key,repeat=false)=>{
+    const target=doc.activeElement;
+    if(target.dispatchEvent(new w.KeyboardEvent('keydown',{key,repeat,bubbles:true,cancelable:true})))
+      if(key==='Enter')target.click();
+  };
+  toggle.focus(); press('Enter');
+  assert.equal(doc.activeElement,items[0]);
+  for(let n=0;n<3;n++) press('Enter',true);
+  assert.equal(menu.hidden,false);
+  assert.equal(doc.activeElement,items[0]);
+  press('ArrowDown',true);
+  assert.equal(doc.activeElement,items[1],'normal repeat arrow traversal still works');
+  press('Escape');
+  assert.equal(doc.activeElement,toggle);
+  assert.equal(menu.hidden,true);
+  press('Enter'); press('Enter');
+  assert.equal(menu.hidden,true,'the next deliberate press chooses the focused action');
+  assert.equal(draft.value,'Keep this unsent');
+});
+
 test('window chrome takes a committed theme without waiting for a full tab redraw', async t => {
   const {doc, $, emit} = await shell(t);
   const controls = [$('#tabstrip'), $('#toolbar'), $('#omnibox')];

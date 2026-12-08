@@ -11,6 +11,7 @@ const { test, expect } = require('@playwright/test');
 const http = require('node:http');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
+const { trustedViewInput, trustedViewEnter } = require('./trusted-view-input');
 
 test('search reads result pages, cites them, and shows difficulty only', async () => {
   const mock = await startAiMock({});
@@ -368,5 +369,131 @@ test('visible tab and address controls act on the expected page while AI Search 
     if (run) await run.app.close().catch(() => {});
     if (mock) await mock.close();
     await new Promise(resolve => fixture.close(resolve));
+  }
+});
+
+test('holding Enter to reopen Chat from New Tab does not send its retained draft', async ({}, info) => {
+  const mock = await startAiMock({ reply: 'Owned held-Enter reply.' });
+  const draft = 'Keep this owned Chat draft until the next deliberate Enter.';
+  let run, session, release = false;
+  const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+  const up = () => session.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+  try {
+    run = await launchDexerion({ aiBase: mock.url, attempts: 2 });
+    const { app, win } = run;
+    const rpc = (channel, ...args) => win.evaluate(([name, values]) => window.dexerion.invoke(name, ...values), [channel, args]);
+    const chats = async () => (await rpc('dex:ai-chats-list')).map(row => row.id).sort();
+    const native = await app.browserWindow(win);
+    const ownerId = await native.evaluate(owner => { owner.setContentSize(620, 640); return owner.id; });
+    const shellUrl = win.url();
+    await expect.poll(() => native.evaluate(owner => owner.getContentBounds().width)).toBe(620);
+    await rpc('dex:ai-key-set', 'nvapi-e2e-search-held-enter-fixture');
+    await expect.poll(async () => Boolean((await rpc('dex:ai-status'))?.hasKey)).toBe(true);
+    const id = await rpc('dex:new-tab', 'dexerion://newtab', false);
+    await expect.poll(async () => (await rpc('dex:get-state')).active).toBe(id);
+
+    const launcherState = () => app.evaluate(async ({ BrowserWindow }, ownerId) => {
+      const owner = BrowserWindow.fromId(ownerId);
+      if (!owner || owner.isDestroyed() || !owner.isVisible()) return null;
+      const choices = owner.contentView.children.filter(view => view.getVisible() && view.webContents &&
+        !view.webContents.isDestroyed() && /^dexerion:\/\/newtab\/?$/.test(view.webContents.getURL()) &&
+        view.getBounds().width > 0 && view.getBounds().height > 0);
+      if (choices.length !== 1) return null;
+      const view = choices[0], wc = view.webContents;
+      const state = await wc.executeJavaScript('(() => {' +
+        'const b=document.getElementById("ai-btn");' +
+        'return {ready:Boolean(b&&b.getClientRects().length&&!b.disabled)&&document.visibilityState==="visible",' +
+        'focused:document.hasFocus()&&document.activeElement===b};})()');
+      return { ...state, url: wc.getURL(), view: wc.id, frame: wc.mainFrame.frameToken };
+    }, ownerId);
+    let initial;
+    await expect.poll(async () => Boolean((initial = await launcherState())?.ready)).toBe(true);
+
+    // Establish the normal mouse-opened Chat draft; only the reopening below
+    // uses held Enter. Both gestures go through the real New Tab launcher.
+    await app.evaluate(trustedViewInput, { url: initial.url, click: '#ai-btn' });
+    const panel = win.locator('#ais'), composer = panel.locator('#ais-input');
+    await expect(composer).toBeVisible();
+    await panel.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await composer.fill(draft);
+    const opening = () => win.evaluate(() => window.dexAiSearch.navigationSession());
+    const firstSession = await opening();
+    expect(Number.isSafeInteger(firstSession)).toBe(true);
+    const beforeChats = await chats(), beforeRequests = mock.requests.length;
+
+    await composer.press('Escape');
+    await expect(panel).toBeHidden();
+    // A focus repair here would hide regressions. Require the real returning
+    // window, attached child, document and launcher to be ready on their own.
+    await expect.poll(launcherState).toEqual({ ...initial, focused: true });
+    session = await win.context().newCDPSession(win);
+    release = true;
+    await app.evaluate(trustedViewEnter, { url: initial.url, phase: 'down' });
+
+    await expect(composer).toBeVisible();
+    await expect(composer).toBeFocused();
+    const reopened = await opening();
+    expect(Number.isSafeInteger(reopened) && reopened > firstSession).toBe(true);
+    await expect(panel.getByRole('tab', { name: 'Chat', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(composer).toHaveValue(draft);
+    expect(await native.evaluate((owner, url) => !owner.isDestroyed() && owner.isVisible() &&
+      owner.webContents.getURL() === url, shellUrl)).toBe(true);
+    expect(await composer.evaluate(input => document.hasFocus() && document.visibilityState === 'visible' &&
+      document.activeElement === input)).toBe(true);
+    await win.evaluate(() => {
+      const input = document.getElementById('ais-input');
+      const controller = new AbortController(), events = [];
+      window.__dexSearchHeldEnterFixture = { controller, events };
+      for (const type of ['keydown', 'keyup']) document.addEventListener(type, event => {
+        if (event.key === 'Enter' && events.length < 8) {
+          events.push([type, event.target === input, event.isTrusted, event.repeat]);
+        }
+      }, { capture: true, signal: controller.signal });
+    });
+    const down = (autoRepeat = false) => session.send('Input.dispatchKeyEvent', {
+      ...key, type: 'keyDown', text: '\r', unmodifiedText: '\r', autoRepeat,
+    });
+    const seen = () => win.evaluate(() => window.__dexSearchHeldEnterFixture.events);
+    const repeated = ['keydown', true, true, true], keyup = ['keyup', true, true, false];
+
+    // Test-only Chromium input to this exact shell, not an OS key. No locator
+    // focusing is performed between launcher keydown and composer delivery.
+    await down(true);
+    await down(true);
+    await expect.poll(seen).toEqual([repeated, repeated]);
+    await expect(composer).toHaveValue(draft);
+    expect(await chats()).toEqual(beforeChats);
+    expect(mock.requests).toHaveLength(beforeRequests);
+
+    await up();
+    release = false;
+    await expect.poll(seen).toEqual([repeated, repeated, keyup]);
+    release = true;
+    await down();
+    await up();
+    release = false;
+    await expect.poll(seen).toEqual([repeated, repeated, keyup, ['keydown', true, true, false], keyup]);
+    await expect(composer).toHaveValue('');
+    await expect(panel.locator('#ais-msgs')).toContainText('Owned held-Enter reply.');
+    expect(await chats()).toHaveLength(beforeChats.length + 1);
+    const sent = mock.requests.slice(beforeRequests);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.messages.some(row => row.role === 'user' && row.content === draft)).toBe(true);
+    await info.attach('search-retained-draft-held-enter', {
+      contentType: 'application/json',
+      body: JSON.stringify({ input: 'Chromium CDP', repeatAtComposer: 2, untouchedDraft: true,
+        providerRequestsDuringHold: 0, providerRequestsAfterNewGesture: 1, events: await seen() }),
+    });
+  } finally {
+    if (session && release) await up().catch(() => {});
+    if (session) await session.detach().catch(() => {});
+    if (run) {
+      await run.win.evaluate(() => {
+        window.__dexSearchHeldEnterFixture?.controller.abort();
+        delete window.__dexSearchHeldEnterFixture;
+      }).catch(() => {});
+      await run.app.close().catch(() => {});
+    }
+    await mock.close();
   }
 });

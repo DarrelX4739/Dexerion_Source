@@ -13,7 +13,7 @@ const main = path.resolve(__dirname, '../../code/src/main');
 const tasks = require(path.join(main, 'tasks.js'));
 const browser = fs.readFileSync(path.join(main, 'browser.js'), 'utf8');
 const taskSource = browser.slice(browser.indexOf('  // ---------- Tasks (per account, persisted)'),
-  browser.indexOf('  // Reminder sweep: 30 minutes before due'));
+  browser.indexOf('  // Reminder flags mean that the OS accepted a notice'));
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dexi-task-fixture-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
@@ -235,6 +235,23 @@ test('offline task batches never consume a deadline time zone as a task title', 
       tasks:()=>assert.fail('no tasks should be saved for a guessed zone')});
     assert.match(result.text,/timezone.*local time.*Nothing was added/);
   }
+  for (const deadline of [
+    'tomorrow at 09:30 in London',
+    'tomorrow at 09:30 (in London)',
+    'at 09:30 tomorrow in London',
+    'at 09:30 in London tomorrow',
+    'tomorrow at 09:30 in New York',
+  ]) {
+    const request = 'Add a task due ' + deadline + ' called Review handoff and add another task called Send notes due today at 19:00';
+    const batch = parseBatch(request,now);
+    assert.deepEqual(batch, {nonLocalZone:true}, deadline);
+    const result=await executeBatch({batch,live:()=>true,
+      confirm:()=>assert.fail('no approval should be requested for a guessed zone'),
+      tasks:()=>assert.fail('no tasks should be saved for a guessed zone')});
+    assert.match(result.text,/timezone.*local time.*Nothing was added/);
+  }
+  const title = parseBatch('Add a task due tomorrow at 09:30 called "Review in London"' + suffix, now);
+  assert.equal(title.items[0].title,'Review in London');
   const local = parseBatch('Add a task due tomorrow at 9am local time called pack reeds' + suffix, now);
   assert.equal(local.items[0].title,'pack reeds');
   const iso = parseBatch('Add a task due tomorrow at 09:00Z called pack reeds' + suffix, now);
@@ -249,7 +266,7 @@ test('offline task batches never consume a deadline time zone as a task title', 
 
 // Execute the real scheduler, including its first sweep and task-change rearm,
 // with only timers, account access and notification delivery replaced.
-function reminderFixture(accounts, { legacy = false, unreadable = [] } = {}) {
+function reminderFixture(accounts, { legacy = false, unreadable = [], notify, persist } = {}) {
   const { OPTIMIZED } = require(path.join(main, 'debloat-budgets.js'));
   const source = (start, end) => {
     const first = browser.indexOf(start), last = browser.indexOf(end, first);
@@ -257,7 +274,9 @@ function reminderFixture(accounts, { legacy = false, unreadable = [] } = {}) {
     return browser.slice(first, last);
   };
   const start = Date.UTC(2030, 6, 13), timers = new Map();
-  const notifications = [], saves = [], broadcasts = [];
+  const notifications = [], saves = [], broadcasts = [], attempts = [];
+  const written = new Map();
+  const { EventEmitter } = require('node:events');
   const store = new Map(Object.entries(accounts));
   let now = start, wallOffset = 0;
   const enqueue = (fn, delay, interval = false) => {
@@ -268,29 +287,44 @@ function reminderFixture(accounts, { legacy = false, unreadable = [] } = {}) {
   const { taskChanged } = vm.runInNewContext([
     source('  function ensureTasks(A)', '  function tasksPublic(accountId)'),
     source('  function taskChanged(accountId)', '  // Directly requested Dexi actions'),
-    source('  function notifyTask(t, atDue)', '  // ---------- snip tool'),
+    source('  // Reminder ', '  // ---------- snip tool'),
     '({ taskChanged });',
   ].join('\n'), {
     tasks, BUDGETS: OPTIMIZED, Date: { now: () => now + wallOffset },
     performance: { now: () => now - start },
     process: { env: legacy ? { DEX_TASK_HEARTBEAT: 'legacy' } : {} },
     listAccounts: () => [...store.keys()].map(id => ({ id })),
+    getAccountMeta: id => store.has(id),
     accData(id) {
       if (unreadable.includes(id)) throw Error('owned unreadable account');
       return store.get(id);
     },
     broadcastTasks: account => broadcasts.push(account),
     saveAcc: id => saves.push(id),
-    Notification: class {
-      constructor({ title, body }) { this.notice = { title, body, at: now - start }; }
-      show() { notifications.push(this.notice); }
+    profile: { saveTasks(id, rows) {
+      if (persist && !persist(id, rows)) return false;
+      saves.push(id);
+      written.set(id, structuredClone(rows));
+      return true;
+    } },
+    Notification: class extends EventEmitter {
+      constructor({ title, body }) { super(); this.notice = { title, body, at: now - start }; }
+      show() {
+        attempts.push(this.notice);
+        const accept = () => {
+          notifications.push(this.notice);
+          this.emit('show');
+        };
+        if (notify) return notify(this.notice, { accept, fail: () => this.emit('failed'), enqueue });
+        accept();
+      }
     },
     setTimeout: enqueue,
     setInterval: (fn, delay) => enqueue(fn, delay, true),
     clearTimeout: token => timers.delete(token),
   });
   return {
-    start, store, notifications, saves, broadcasts, taskChanged,
+    start, store, notifications, attempts, saves, written, broadcasts, taskChanged,
     shiftWall: (ms) => { wallOffset += ms; },
     pending: () => [...timers.values()].map(x => x.at - now).sort((a, b) => a - b),
     advanceTo(elapsed) {
@@ -460,6 +494,112 @@ test('the legacy heartbeat keeps its fixed timer and initial sweep', () => {
   f.advanceTo(65000);
   assert.equal(f.notifications.length, 1);
   assert.deepEqual(f.saves, ['local']);
+});
+
+test('refused and unacknowledged OS task notices never save a flag before a bounded, successful retry', () => {
+  for (const cause of ['throw', 'async fail', 'no acknowledgement']) {
+    let tries = 0, stale;
+    const f = reminderFixture({
+      one: {tasks:[reminderRow(1000,{title:'Retry me'})]},
+      peer:{tasks:[reminderRow(1000,{title:'The peer'})]},
+    }, {notify(notice, events) {
+      if (notice.body === 'The peer' || ++tries > 1) { events.accept(); return; }
+      stale = events;
+      if (cause === 'throw') throw Error('Owned synthetic OS refusal');
+      if (cause === 'async fail') events.enqueue(events.fail, 5000);
+    }});
+    f.advanceTo(5000);
+    assert.deepEqual(f.notifications.map(n=>n.body),['The peer']);
+    assert.deepEqual(f.saves,['peer']);
+    assert.equal(f.store.get('one').tasks[0].remindedDue,false,cause);
+    f.advanceTo(95000);
+    assert.equal(f.attempts.filter(n=>n.body==='Retry me').length,1,'no early retry: '+cause);
+    f.advanceTo(155000);
+    assert.deepEqual(f.notifications.map(n=>n.body),['The peer','Retry me']);
+    assert.deepEqual(f.saves,['peer','one']);
+    assert.equal(f.written.get('one')[0].remindedDue,true);
+    stale.fail(); // a superseded OS callback cannot change the successful flag
+    f.advanceTo(800000);
+    assert.deepEqual(f.saves,['peer','one']);
+    const restarted = reminderFixture({one:{tasks:f.written.get('one')},peer:{tasks:f.written.get('peer')}});
+    restarted.advanceTo(400000);
+    assert.deepEqual(restarted.attempts,[]);
+  }
+});
+
+test('an async OS acknowledgement follows the current task and retries persistence but not the displayed notice', () => {
+  let allowWrite = false, events;
+  const f = reminderFixture({one:{tasks:[reminderRow(1000)]}}, {
+    notify(_notice, callbacks) { events=callbacks; },
+    persist() { return allowWrite; },
+  });
+  f.advanceTo(5000);
+  f.store.get('one').tasks = [reminderRow(1000,{notes:'Newer edit'})];
+  f.taskChanged('one');
+  f.advanceTo(20000);
+  events.accept();
+  assert.deepEqual(f.saves,[]);
+  assert.equal(f.store.get('one').tasks[0].remindedDue,false);
+  f.advanceTo(95000);
+  assert.equal(f.attempts.length,1);
+  allowWrite=true;
+  f.shiftWall(-25*60*60*1000);
+  f.advanceTo(450000);
+  assert.equal(f.written.get('one')[0].notes,'Newer edit','a previously accepted receipt survives a later correction');
+  assert.equal(f.written.get('one')[0].remindedDue,true);
+  assert.equal(f.attempts.length,1,'a save retry must not show the reminder again');
+});
+
+test('a delayed acceptance cannot mutate a changed deadline or a removed account', () => {
+  for(const remove of [false,true]) {
+    let events;
+    const f=reminderFixture({one:{tasks:[reminderRow(1000)]}}, {
+      notify(_notice,callbacks) { events=callbacks; },
+    });
+    f.advanceTo(5000);
+    if (remove) f.store.delete('one');
+    else f.store.get('one').tasks = [reminderRow(900000)];
+    events.accept();
+    f.advanceTo(35000);
+    assert.equal(f.attempts.length,1);
+    assert.deepEqual(f.saves,[]);
+    if(!remove) assert.equal(f.store.get('one').tasks[0].remindedDue,false);
+  }
+});
+
+test('rollback prevents a stale in-flight pre or due receipt from settling the corrected deadline', () => {
+  for (const kind of ['pre','due']) for (const when of [15000,185000]) {
+    let stale;
+    const pre=kind==='pre', row=reminderRow(pre?900000:1000,{remindedPre:!pre});
+    const f=reminderFixture({one:{tasks:[row]}},{
+      notify(_notice, callbacks) {
+        if (!stale) stale=callbacks;
+        else callbacks.accept();
+      },
+    });
+    f.advanceTo(5000);
+    assert.equal(f.attempts.length,1);
+    f.shiftWall(-25*60*60*1000);
+    f.advanceTo(when);
+    stale.accept();
+    const field=pre?'remindedPre':'remindedDue';
+    assert.equal(f.store.get('one').tasks[0][field],false,kind+' at '+when);
+    assert.deepEqual(f.saves,[]);
+    f.shiftWall(25*60*60*1000);
+    f.taskChanged('one');
+    f.advanceTo(420000);
+    assert.equal(f.attempts.length,2);
+    assert.deepEqual(f.saves,['one']);
+    assert.equal(f.written.get('one')[0][field],true);
+  }
+});
+
+test('multiple synchronous acknowledgements commit one task-only snapshot for their account', () => {
+  const f = reminderFixture({one:{tasks:[reminderRow(1000),reminderRow(1000,{id:'different',title:'Second'})]}});
+  f.advanceTo(5000);
+  assert.deepEqual(f.notifications.map(n=>n.body),['Owned local task','Second']);
+  assert.deepEqual(f.saves,['one']);
+  assert.deepEqual(f.written.get('one').map(row=>row.remindedDue),[true,true]);
 });
 
 test('a pre-notice already missed at boot does not keep a fast timer after Due is delivered once', () => {

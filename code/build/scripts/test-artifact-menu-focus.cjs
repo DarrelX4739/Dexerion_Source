@@ -159,6 +159,64 @@ test('the standalone report download suggests a meaningful, portable Unicode fil
   }
 });
 
+test('a numbered or in-frame Website choice reveals only the selected button in its moved page strip', async t => {
+  const html = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/artifact.html'), 'utf8');
+  const menuCode = fs.readFileSync(path.join(__dirname,'../../code/assets/preview-menu.js'),'utf8');
+  const dom = new JSDOM(html,{runScripts:'outside-only',url:'https://fixture.test/artifact.html?chat=review&i=0'});
+  t.after(()=>dom.window.close());
+  const {window:w} = dom, d=w.document;
+  const pages=['index.html','one.html','two.html','three.html','four.html','five.html'];
+  const artifact={kind:'site',title:'Owned fixture',files:pages.map(path=>({path,content:'<!doctype html><h1>Fixture</h1>'}))};
+  const frameReg={ok:true,id:'owned-site',entry:'index.html',pages,pageInfo:pages.map(path=>({path,title:path}))};
+  const box=d.getElementById('bar');
+  // jsdom has no pixel layout. Supply only the strip's clipped geometry;
+  // navigation, focus, DOM movement, and the scrolling logic are real.
+  const proto=w.HTMLElement.prototype, nativeRect=proto.getBoundingClientRect;
+  Object.defineProperty(proto,'clientWidth',{configurable:true,get() {
+    return this.matches('.dxa-pages') && !box.hasAttribute('data-menu-collapsed') ? 110 : 0;
+  }});
+  proto.getBoundingClientRect=function() {
+    if (this.matches('.dxa-pages')) return {left:10,right:120};
+    const row=this.closest('.dxa-pages');
+    if (row) {
+      const left=10+[...row.children].indexOf(this)*80-row.scrollLeft;
+      return {left,right:left+76};
+    }
+    return nativeRect.call(this);
+  };
+  w.dexerion={async invoke(ch) {
+    if(ch==='dex:ai-chat-open')return {messages:[{artifact}]};
+    if(ch==='dex:ai-site-serve')return frameReg;
+    throw Error('Unexpected fixture request: '+ch);
+  }};
+  w.eval(menuCode);
+  w.eval(source);
+  await w.eval(d.querySelector('script:not([src])').textContent);
+  await Promise.resolve();
+  const row=box.querySelector('#sitePages'), buttons=[...row.children];
+  const frame=d.querySelector('.dxa-frame'), site=d.querySelector('.dxa-site');
+  assert.equal(buttons.length,6);
+  d.documentElement.scrollTop=37;
+  buttons[0].focus();
+  buttons[0].dispatchEvent(new w.KeyboardEvent('keydown',{key:'6',bubbles:true,cancelable:true}));
+  assert.equal(row.scrollLeft,366);
+  assert.deepEqual([...row.querySelectorAll('[aria-current="page"]')],[buttons[5]]);
+  assert.equal(d.activeElement,buttons[0]);
+  assert.match(frame.src,/\/five\.html\?/);
+  assert.equal(d.documentElement.scrollTop,37);
+  const sourceBefore=frame.src;
+  d.getElementById('hidePreviewMenu').click();
+  site.__dxaSetPage('index.html'); // observed frame navigation should not reload it
+  assert.equal(row.scrollLeft,366);
+  d.getElementById('showPreviewMenu').click();
+  assert.equal(row.scrollLeft,0);
+  assert.equal(row.querySelector('[aria-current="page"]'),buttons[0]);
+  assert.equal(d.activeElement,d.getElementById('hidePreviewMenu'));
+  assert.equal(frame.src,sourceBefore);
+  assert.equal(d.querySelector('.dxa-frame'),frame);
+  assert.equal(d.documentElement.scrollTop,37);
+});
+
 const { observeCommittedPreview } = require('../e2e/committed-preview-frame');
 
 function committedPreviewFixture() {
