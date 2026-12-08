@@ -224,6 +224,7 @@ if (r.stats.expected !== 1 || r.stats.skipped !== 0 || r.stats.unexpected !== 0 
             $checks = @(
                 @{ File='onboarding.spec.js'; Title='disabling the recurring welcome page from Settings survives a packaged restart' }
                 @{ File='windows-registration.spec.js'; Title='installed registration leaves UserChoice intact and still handles first and later links' }
+                @{ File='extension-compat.spec.js'; Title='Extensions can install a mixed-case, wrapped local CRX into the real MV3 runtime' }
             )
             $env:DEX_E2E_PACKAGED_EXECUTABLE = $exe
             $env:E2E_LAUNCH_TIMEOUT_MS = '55000'
