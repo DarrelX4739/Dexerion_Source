@@ -612,11 +612,11 @@ test('one lazy Linux reminder broker retains its sender and isolates scoped outc
   const { EventEmitter }=require('node:events');
   const { PassThrough }=require('node:stream');
   const app=new EventEmitter(), children=[], removed=[], completion=[], starts=[], timers=new Set();
-  const socket='unix:path=/owned-fixture/bus';
+  const socket='unix:path=/owned-fixture/bus', temp='/owned-fixture/temp';
   let dirs=0;
   app.isPackaged=true;
   app.getAppPath=()=>assert.fail('packaged child must use the installed executable');
-  const post=createNotifier({app,executable:'/owned-fixture/squashfs-root/dexerion-bin',temp:'/owned-fixture/temp',
+  const post=createNotifier({app,executable:'/owned-fixture/squashfs-root/dexerion-bin',temp,
     env:{DBUS_SESSION_BUS_ADDRESS:socket,LD_LIBRARY_PATH:'/owned-fixture/squashfs-root/lib',
       GSETTINGS_SCHEMA_DIR:'/owned-fixture/squashfs-root/schemas',XDG_DATA_DIRS:'/owned-fixture/squashfs-root/share',
       CHROME_DESKTOP:'owned-real-install-entry.desktop',
@@ -656,7 +656,8 @@ test('one lazy Linux reminder broker retains its sender and isolates scoped outc
   await flush();
   assert.deepEqual(starts,[],'no dispatch until worker is ready');
   assert.equal(children.length,1);
-  const record=children[0], home='/owned-fixture/temp/dexerion-notification-000001';
+  // The broker uses Node's host path semantics even when a Linux child is mocked.
+  const record=children[0], home=path.join(temp,'dexerion-notification-000001');
   assert.equal(record.executable,'/owned-fixture/squashfs-root/dexerion-bin');
   assert.deepEqual(record.args,['--user-data-dir='+home,'--dexerion-task-notification-worker']);
   assert.equal(record.options.shell,false);
@@ -718,7 +719,7 @@ test('one lazy Linux reminder broker retains its sender and isolates scoped outc
   await flush();
   assert.equal(children.length,2);
   assert.deepEqual(newChild.kills,[],'healthy idle broker exits normally through stdin EOF');
-  assert.equal(removed.length,2);
+  assert.deepEqual(removed,[home,path.join(temp,'dexerion-notification-000002')]);
   assert.equal(timers.size,0);
   assert.equal(resumed,1);
 });
