@@ -23,9 +23,24 @@ const clockCities = new Set((Intl.supportedValuesOf?.('timeZone') || []).map(zon
 const cityTimeAfterClock = /^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:in[ \t]+)?(?:\([ \t]*)?([a-z]+(?:[- \t]+[a-z]+){0,3}?)[ \t]+time\b/i;
 const bareHourOffset = /^[ \t]*(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?=[ \t]*(?:$|[;!?)]|[,.](?!\d))|[ \t]+(?:today|tomorrow|tonight|yesterday|called|named)\b)/i;
 const packedDeadlineClock = /\b(?:at|by|before|after)[ \t]+(?:[01]\d|2[0-3])[0-5]\d\b/gi;
+const deadlineDayAfterClock = /^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:today|tomorrow|tonight|yesterday|(?:on[ \t]+)?\d{4}-\d{2}-\d{2})\b/i;
+const cityQualifierEnds = /^(?:[ \t]*(?:$|[,.!?;)]|[–—])|[ \t]+(?:called|named|please)\b)/i;
+function knownCityTime(tail) {
+  const found = cityTimeAfterClock.exec(tail);
+  if (!found) return 0;
+  const phrase = found[1].toLowerCase().replace(/[ \t]+/g, ' ');
+  const city = phrase.replace(/ (?:standard|daylight|summer)$/, '');
+  return clockCities.has(phrase) || clockCities.has(city) ? found[0].length : 0;
+}
 function extraClockZone(tail) {
-  const city = cityTimeAfterClock.exec(tail)?.[1].toLowerCase().replace(/[ \t]+/g, ' ');
-  return bareHourOffset.test(tail) || clockCities.has(city);
+  if (bareHourOffset.test(tail) || knownCityTime(tail)) return true;
+  // One adjacent relative or ISO day can separate the clock and the typed
+  // qualifier. Do not scan the rest of the request for possible city names.
+  const day = deadlineDayAfterClock.exec(tail);
+  if (!day) return false;
+  const afterDay = tail.slice(day[0].length);
+  const end = knownCityTime(afterDay);
+  return end > 0 && cityQualifierEnds.test(afterDay.slice(end));
 }
 function qualifierAfterTaskClock(tail, directClock = true) {
   const local = localQualifier.exec(tail);

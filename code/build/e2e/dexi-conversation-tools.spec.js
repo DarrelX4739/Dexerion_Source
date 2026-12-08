@@ -5,6 +5,31 @@ const path=require('node:path');
 const {launchDexerion}=require('./app');
 const {startAiMock}=require('./ai-mock');
 const {sidebarSettings}=require('./sidebar-settings');
+const {PRE_NOTIFY_MS}=require('../../code/src/main/tasks');
+
+function expectSameTasksApartFromReminderDelivery(before,after) {
+  expect(after).toHaveLength(before.length);
+  const observedAt=Date.now();
+  for (let i=0;i<before.length;i++) {
+    // An already-due fixture can receive a reminder while chat is in flight.
+    // All task fields stay exact except monotonic delivery flags.
+    const {remindedDue:dueBefore,remindedPre:preBefore,...oldTask}=before[i];
+    const {remindedDue:dueAfter,remindedPre:preAfter,...newTask}=after[i];
+    expect(newTask).toEqual(oldTask);
+    for (const [was,is,earliest] of [
+      [dueBefore,dueAfter,oldTask.dueMs],
+      [preBefore,preAfter,oldTask.dueMs-PRE_NOTIFY_MS],
+    ]) {
+      expect(typeof was).toBe('boolean');
+      expect(typeof is).toBe('boolean');
+      if (was) expect(is).toBe(true);
+      if (!was && is) {
+        expect(oldTask.done).toBe(false);
+        expect(earliest).toBeLessThanOrEqual(observedAt);
+      }
+    }
+  }
+}
 
 test('Dexi chooses native tools during a normal chat and clarifies a relative task time',async()=>{
   const date=new Date();
@@ -27,6 +52,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     futureFocus:'Start a 20-minute Focus Timer tomorrow at 7 am.',
     zoneTasks:'Put pack reeds on my list due 2032-06-10 at 09:00Z; also check bus schedule due 2032-06-10 at noon.',
     cityTasks:'Review checklist due on 2032-06-10 at 7 pm Toronto time; Pack notebook due on 2032-06-10 at 8 pm.',
+    cityTasksAfterDay:'Review checklist due at 7 pm on 2032-06-10 in Toronto time; Pack notebook due on 2032-06-10 at 8 pm.',
 
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
@@ -43,7 +69,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
         {name:'manage_tasks',args:{action:'add',title:'check bus schedule',date:'2032-06-10',time:'12:00'}},
       ]} : 'Tool schema absent';
 
-    if (input===messages.cityTasks) return body.tools?.some(t=>t.function?.name==='manage_tasks')
+    if (input===messages.cityTasks || input===messages.cityTasksAfterDay) return body.tools?.some(t=>t.function?.name==='manage_tasks')
       ? {toolCalls:[
         {name:'manage_tasks',args:{action:'add',title:'Review checklist',date:'2032-06-10',time:'19:00'}},
         {name:'manage_tasks',args:{action:'add',title:'Pack notebook',date:'2032-06-10',time:'20:00'}},
@@ -145,7 +171,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     await allow('Reopen task: '+incident.title+'?');
     await expect(thread).toContainText('Reopened '+incident.title+'.');
     expect(await task(incident.id)).toMatchObject(originalTask);
-    expect(await task(unrelated.id)).toEqual(unrelated);
+    expectSameTasksApartFromReminderDelivery([unrelated],[await task(unrelated.id)]);
 
     const notes=path.join(fixture.profile,'Accounts','default','quick-notes.json');
     const originalNote='private migrated scratchpad';
@@ -240,22 +266,27 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       await expect(replies.last()).toContainText('Please restate the due date and time in local time.');
       await expect(send).toHaveAttribute('aria-label','Send');
       await expect(card).toBeHidden();
-      expect(await rpc('dex:tasks-list')).toEqual(before);
+      expectSameTasksApartFromReminderDelivery(before,await rpc('dex:tasks-list'));
       expect(mock.requests.filter(({body})=>body.messages?.at(-1)?.content===messages.zoneTasks)).toHaveLength(1);
     });
-    await test.step('Reject a connected task batch that would silently drop its named city time zone', async()=>{
-      const before=await rpc('dex:tasks-list');
-      const replies=thread.locator('.ai-message.model');
-      const previous=await replies.count();
-      await say(messages.cityTasks);
-      await expect(replies).toHaveCount(previous+1);
-      await expect(replies.last()).toContainText('Nothing was added.');
-      await expect(replies.last()).toContainText('Please restate the due date and time in local time.');
-      await expect(send).toHaveAttribute('aria-label','Send');
-      await expect(card).toBeHidden();
-      expect(await rpc('dex:tasks-list')).toEqual(before);
-      expect(mock.requests.filter(({body})=>body.messages?.at(-1)?.content===messages.cityTasks)).toHaveLength(1);
-    });
+    for (const [stepName,request] of [
+      ['Reject a connected task batch that would silently drop its named city time zone',messages.cityTasks],
+      ['Reject a connected task batch that would silently drop its named city time zone after the deadline day',messages.cityTasksAfterDay],
+    ]) {
+      await test.step(stepName, async()=>{
+        const before=await rpc('dex:tasks-list');
+        const replies=thread.locator('.ai-message.model');
+        const previous=await replies.count();
+        await say(request);
+        await expect(replies).toHaveCount(previous+1);
+        await expect(replies.last()).toContainText('Nothing was added.');
+        await expect(replies.last()).toContainText('Please restate the due date and time in local time.');
+        await expect(send).toHaveAttribute('aria-label','Send');
+        await expect(card).toBeHidden();
+        expectSameTasksApartFromReminderDelivery(before,await rpc('dex:tasks-list'));
+        expect(mock.requests.filter(({body})=>body.messages?.at(-1)?.content===request)).toHaveLength(1);
+      });
+    }
     await say(messages.focus);
     await expect(card).toContainText('40 min work, 10 min break, Drizzlo');
     await expect(card).toContainText('youtube.com, instagram.com');

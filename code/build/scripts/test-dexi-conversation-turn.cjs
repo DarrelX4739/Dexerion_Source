@@ -1447,3 +1447,50 @@ test('connected Tasks batches do not discard time zones or guess an ambiguous ho
     assert.match(reply.text,/Added 2 tasks to Dexerion/);
   });
 });
+
+test('a city clock immediately after the deadline day is still explicit in normal chat', async t => {
+  const date='2032-05-02';
+  const add=(title,time)=>({name:'manage_tasks',input:{action:'add',title,date,time}});
+  const slides=add('prepare slides','19:00'), notebook=add('pack notebook','20:00');
+  const run=async (text,toolCalls)=>{
+    const f=fixture(),writes=[];
+    let providerCalls=0;
+    const u=f.user(text), turn=f.make(u,{tasks:(action,input)=>{
+      writes.push({action,input});
+      if(action==='add') return {...input,id:'owned-task'};
+      assert.equal(action,'add-many');
+      return input.items.map((row,i)=>({...row,id:'owned-task-'+i}));
+    }});
+    const result=await createSkillLoop({
+      turn:async()=>{providerCalls++;return {toolCalls,text:'Unverified provider prose'};},
+      localTool:turn.localTool,dispatch:()=>assert.fail('private actions do not go to another dispatcher'),
+    }).run([u]);
+    assert.equal(providerCalls,1,'the model selects the tool in an ordinary conversation');
+    return {f,writes,result};
+  };
+  for(const [text,calls] of [
+    ['Add a task called prepare slides due 7 pm tomorrow Toronto time',[slides]],
+    ['Prepare slides due 7 pm tomorrow in Toronto time; pack notebook tomorrow at 8 pm',[notebook,slides]],
+    ['Add a task called prepare slides due 7 pm, tomorrow, Berlin time.',[slides]],
+    ['Add a task called prepare slides due at 1900 tomorrow Toronto time',[slides]],
+    ['Add a task called prepare slides due 7 pm on 2032-05-02 Toronto time',[slides]],
+    ['Add a task called prepare slides due 7 pm tomorrow Toronto Daylight Time',[slides]],
+    ['Add a task called prepare slides due 7 pm Toronto Standard Time tomorrow',[slides]],
+  ]) await t.test(text,async()=>{
+    const {f,writes,result}=await run(text,calls);
+    assert.match(result.text,/timezone.*Nothing was added/);
+    assert.deepEqual([f.cards.length,writes.length,f.events.length],[0,0,0]);
+  });
+  for(const [text,calls] of [
+    ['Add a task called prepare slides due 7 pm tomorrow local time',[slides]],
+    ['Add a task due at 7 pm tomorrow called Toronto time',[add('Toronto time','19:00')]],
+    ['Prepare slides due 7 pm tomorrow; pack notebook tomorrow at 8 pm',[notebook,slides]],
+  ]) await t.test(text,async()=>{
+    const {f,writes,result}=await run(text,calls);
+    assert.match(result.text,/Added /);
+    assert.deepEqual([f.cards.length,writes.length],[1,1]);
+  });
+  assert.equal(explicitTaskZone('due 7 pm tomorrow while reviewing Toronto time charts'),false);
+  assert.equal(explicitTaskZone('due 7 pm tomorrow Toronto time charts are helpful'),false);
+  assert.match(relativeDue('30 minutes before 7 pm tomorrow Toronto time',at).text,/timezone.*Nothing was added/);
+});
