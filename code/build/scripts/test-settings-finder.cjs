@@ -221,3 +221,106 @@ test('Download Rule blocks only repeated activation keys on its own controls, no
   f.pending[0].resolve(null);await f.settle();
   assert.equal(f.status.textContent,'No change.');
 });
+
+test('Settings memory labels refresh with compact reads at mount, every 10 seconds and after saves, then stop on rejection',async t=>{
+  const dom=new JSDOM(html,{url:'https://dexerion.example/settings#performance',runScripts:'outside-only'});
+  const w=dom.window,d=w.document,byId=id=>d.getElementById(id);
+  t.after(()=>w.close());
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  Object.assign(w,{setTimeout,clearTimeout,setInterval,clearInterval});
+  w.scrollTo=()=>{};
+
+  const settings={searchEngine:'google',theme:'light',accent:'#1f6f6b',memorySaver:true,memoryCapMB:1536};
+  const startup=new Map([
+    ['dex:download-rule',null],['dex:release-info',null],['dex:update-status',{supported:false}],
+    ['dex:logins',[]],['dex:default-status',{supported:false}],['dex:ai-status',{hasKey:false}],['dex:ai-memory-list',[]],
+  ]);
+  const reads=[],saves=[],unexpected=[];
+  let settingsReads=0;
+  w.dexerion={on(){},invoke(channel,...args){
+    if(channel==='dex:memory')return new Promise((resolve,reject)=>reads.push({args,resolve,reject}));
+    if(channel==='dex:settings') { settingsReads++;return Promise.resolve({...settings}); }
+    if(channel==='dex:settings-save')return new Promise((resolve,reject)=>{
+      const patch=structuredClone(args[0]);
+      saves.push({patch,resolve:()=>resolve({...Object.assign(settings,patch)}),reject});
+    });
+    if(startup.has(channel))return Promise.resolve(startup.get(channel));
+    unexpected.push(channel);
+    return Promise.reject(Error('Unexpected fixture IPC: '+channel));
+  }};
+
+  const labels=()=>[byId('memstat').textContent,byId('memline').textContent];
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const tick=async ms=>{t.mock.timers.tick(ms);await settle();};
+  const show=async (workingSetMB,processes,capMB,asleep,saverOn,line)=>{
+    reads.at(-1).resolve({workingSetMB,processes,capMB,asleep,saverOn});
+    await settle();
+    assert.deepEqual(labels(),['Using ~'+workingSetMB+' MB across '+processes+' processes',line]);
+  };
+  const setCap=value=>{
+    byId('memcap').value=value;byId('memcap').dispatchEvent(new w.Event('change',{bubbles:true}));
+  };
+
+  // Run the actual Settings entry point, not an extracted poller or test copy.
+  w.eval(src);
+  for(const script of d.querySelectorAll('script:not([src])'))w.eval(script.textContent);
+  await settle();
+  assert.equal(d.querySelector('.settings-links a[aria-current=page]').hash,'#performance');
+  assert.deepEqual(labels(),['Measuring memory…','Measuring…']);
+  assert.equal(settingsReads,1);
+  assert.equal(reads.length,1,'opening the page reads once immediately');
+  await show(1535,5,1536,1,true,'Using 1535 MB of 1.5 GB — 1 tab asleep');
+  await tick(9999);
+  assert.equal(reads.length,1);
+  await tick(1);
+  assert.equal(reads.length,2);
+  await show(1600,11,1536,0,true,
+    'Using 1.6 GB of 1.5 GB — 0 tabs asleep · This cap is below what Dexerion needs — try a higher value.');
+
+  await tick(100);
+  setCap('1024');
+  assert.deepEqual(saves.map(x=>x.patch),[{memoryCapMB:1024}]);
+  assert.equal(reads.length,2,'cap refresh waits for its save');
+  saves[0].resolve();await settle();
+  assert.equal(reads.length,3);
+  await show(1800,10,1024,2,true,'Using 1.8 GB of 1024 MB — 2 tabs asleep');
+
+  await tick(100);
+  byId('memsaver').click();
+  assert.deepEqual(saves[1]?.patch,{memorySaver:false});
+  assert.equal(reads.length,3,'Memory Saver refresh waits for its save');
+  saves[1].resolve();await settle();
+  assert.equal(reads.length,4);
+  await show(1536,8,1024,2,false,'Using 1.5 GB — Memory Saver is off');
+
+  await tick(100);
+  setCap('2048');
+  assert.deepEqual(saves[2]?.patch,{memoryCapMB:2048});
+  assert.equal(reads.length,4,'a pending save does not preempt the measurement');
+  saves[2].reject(Error('Owned write refused'));await settle();
+  assert.equal(reads.length,5,'an explicit refresh uses the committed settings even after a save error');
+  assert.equal(settingsReads,2);
+  assert.equal(byId('memcap').value,'1024');
+  assert.equal(byId('saved').textContent,'Owned write refused');
+  await show(1420,6,1024,0,false,'Using 1420 MB — Memory Saver is off');
+
+  w.location.hash='#about';w.dispatchEvent(new w.Event('hashchange'));
+  assert.equal(d.querySelector('.settings-links a[aria-current=page]').hash,'#about');
+  const last=labels();
+  await tick(9699);
+  assert.equal(reads.length,5,'manual refreshes do not move the next scheduled tick');
+  await tick(1);
+  assert.equal(reads.length,6);
+  reads[5].resolve(null);await settle();
+  assert.deepEqual(labels(),last,'an absent snapshot leaves the latest visible text intact');
+  await tick(10000);
+  assert.equal(reads.length,7,'an absent snapshot does not stop the clock');
+  reads[6].reject(Error('Owned view closed'));await settle();
+  await tick(30000);
+  assert.equal(reads.length,7,'a rejected snapshot stops subsequent scheduled calls');
+  assert.deepEqual(labels(),last);
+  assert.equal(saves.length,3);
+  assert.deepEqual(unexpected,[]);
+  assert.deepEqual(reads.map(x=>x.args),Array.from({length:7},()=>['summary']),
+    'every Settings read opts in to the compact wire result, never full details');
+});

@@ -970,7 +970,7 @@ initDownloadRule();
   // the loop instead of retrying into the rejection.
   let memTimer=null;
   function paintMem(){
-    window.dexerion.invoke('dex:memory').then(m=>{
+    window.dexerion.invoke('dex:memory','summary').then(m=>{
       if(!m)return;
       const about=document.getElementById('memstat');
       if(about)about.textContent='Using ~'+m.workingSetMB+' MB across '+m.processes+' processes';

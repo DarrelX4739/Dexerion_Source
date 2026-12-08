@@ -1935,6 +1935,29 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     };
   }
 
+  function buildMemorySummary() {
+    let workingSetKB = 0, processes = 0;
+    try {
+      for (const m of require('electron').app.getAppMetrics()) {
+        // Keep the full report's prefix if a metric row is absent.
+        if (m == null) break;
+        workingSetKB += (m.memory || {}).workingSetSize || 0;
+        processes += 1;
+      }
+    } catch {}
+    let asleep = 0;
+    for (const st of windows.values()) {
+      for (const tab of st.tabs.values()) {
+        if (tab && tab.sleeping) asleep += 1;
+      }
+    }
+    return {
+      workingSetMB: Math.round(workingSetKB / 1024), processes, asleep,
+      capMB: clampCapMB(S.settings.memoryCapMB),
+      saverOn: S.settings.memorySaver !== false,
+    };
+  }
+
   function collectTabSnaps(snap) {
     const out = [];
     for (const st of windows.values()) {
@@ -7205,9 +7228,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
 
   // ---------- process memory (Task Manager-style figures) ----------
   // Whole-app total, per-process breakdown and the Memory Saver state.
-  ipcMain.handle('dex:memory', (e) => {
+  ipcMain.handle('dex:memory', (e, mode) => {
     needChrome(e);
-    return buildMemoryReport();
+    return mode === 'summary' ? buildMemorySummary() : buildMemoryReport();
   });
 
   // Adaptive GPU / power diagnostics (internal; used by the power benchmark
