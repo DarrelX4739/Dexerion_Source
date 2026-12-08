@@ -369,6 +369,12 @@ test('both actual Website reporters keep native modal Escape inside the generate
     w.setTimeout = callback => { flush.push(callback); return flush.length; };
     const script = [...doc.scripts].find(node => node.textContent.includes('dexEscape'));
     assert.ok(script);
+    const originalListener = w.addEventListener.bind(w);
+    let onTrustedInput;
+    w.addEventListener = (name,listener,options) => {
+      if(name==='input')onTrustedInput=listener;
+      return originalListener(name,listener,options);
+    };
     w.eval(script.textContent);
     const press = (target, params = {}) => {
       const ev = new w.KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true, ...params });
@@ -414,6 +420,48 @@ test('both actual Website reporters keep native modal Escape inside the generate
     assert.deepEqual(forwarded, ['escape']);
     press(outside);
     assert.deepEqual(forwarded, ['escape', 'escape'], 'separate Escape presses are not debounced');
+    forwarded.length=0;
+
+    const pop=doc.createElement('div');
+    pop.setAttribute('popover','auto');
+    Object.defineProperty(pop,'popover',{value:'auto',writable:true});
+    const popMatches=pop.matches.bind(pop);
+    pop.matches=sel=>sel===':popover-open'||popMatches(sel);
+    doc.body.append(pop);
+    assert.equal(press(outside).defaultPrevented,false);
+    assert.deepEqual(forwarded,[],'native auto popover owns its first key');
+    pop.popover='manual';
+    press(outside);
+    assert.deepEqual(forwarded,['escape'],'manual popovers do not capture Escape');
+    forwarded.length=0;pop.remove();
+
+    // jsdom cannot deliver trusted retargeted input. Model the observable
+    // outside a closed root without accessing its private content.
+    const opaque=doc.createElement('div'); opaque.tabIndex=0; doc.body.append(opaque);opaque.focus();
+    const matches=opaque.matches.bind(opaque);
+    opaque.matches=sel=>sel===':focus-within'||matches(sel);
+    onTrustedInput({target:opaque,composedPath:()=>[opaque],composed:true,isTrusted:true});
+    assert.equal(press(opaque).defaultPrevented,false);
+    assert.equal(press(opaque,{repeat:true}).defaultPrevented,false,'unknown native defaults remain untouched');
+    assert.deepEqual(forwarded,[],'retain the edited opaque host');
+    outside.focus();opaque.focus();press(opaque);
+    assert.deepEqual(forwarded,['escape'],'moving outside clears the conservative edit guard');
+
+    forwarded.length=0;
+    const editable=doc.createElement('div');editable.tabIndex=0;doc.body.append(editable);editable.focus();
+    Object.defineProperty(editable,'isContentEditable',{value:true});
+    onTrustedInput({target:editable,composedPath:()=>[editable],composed:true,isTrusted:true});
+    press(editable);
+    assert.deepEqual(forwarded,['escape'],'a normal rich-text control keeps the existing deliberate shortcut');
+    forwarded.length=0;
+    const visibleHost=doc.createElement('div');doc.body.append(visibleHost);
+    const visibleRoot=visibleHost.attachShadow({mode:'open'});
+    const visibleField=doc.createElement('input');visibleRoot.append(visibleField);visibleField.focus();
+    assert.equal(doc.activeElement,visibleHost);
+    assert.equal(visibleRoot.activeElement,visibleField);
+    onTrustedInput({target:visibleHost,composedPath:()=>[visibleField,visibleRoot,visibleHost],composed:true,isTrusted:true});
+    press(visibleField,{composed:true});
+    assert.deepEqual(forwarded,['escape'],'an ordinary control in a visible open root is not an opaque frame');
   });
 });
 

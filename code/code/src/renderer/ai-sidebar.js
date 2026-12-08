@@ -1725,6 +1725,7 @@
   let skillSteps = null; // step rows collected during the current send
   let uiAsk = null; // { run } — a local confirmation (clear/delete) in the card
   let localDecisionRunning = false;
+  let askSpaceTarget = null;
   function localAskPending() { return Boolean(uiAsk || localDecisionRunning); }
 
   function dismissLocalAsk() {
@@ -1733,6 +1734,7 @@
     closeAsk();
   }
   function closeAsk() {
+    askSpaceTarget = null;
     const box = document.getElementById('ai-ask');
     if (box) {
       const focused = box.contains(document.activeElement);
@@ -1759,6 +1761,9 @@
     if (no) no.textContent = noText;
   }
   function showAsk(box, label, focusId, destructive = false) {
+    // A newly shown decision must not inherit the keyboard gesture of a
+    // replaced card, even when it uses the same focused button.
+    askSpaceTarget = null;
     box.querySelector('.ai-ask-head span').textContent = label;
     box.classList.toggle('is-destructive', destructive);
     box.hidden = false;
@@ -4245,14 +4250,43 @@ function sanitizeInput(text) {
   }
   on('ai-runbar-stop', 'click', () => stopAgentRun());
   on('ai-runbar-pause', 'click', () => togglePauseRun());
-  // Enter in the question box sends the answer.
-  {
-    const askField = document.getElementById('ai-ask-text');
-    if (askField) {
-      askField.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') { event.preventDefault(); answerAskStatic(true); }
-      });
-    }
+  const askBox = document.getElementById('ai-ask');
+  if (askBox) {
+    const decisionButtons = ['ai-ask-yes', 'ai-ask-no', 'ai-ask-always'];
+    const isDecisionButton = target => target && decisionButtons.includes(target.id);
+    const hasVisibleAsk = () => !askBox.hidden && !panel.hidden && !panel.inert && (uiAsk || skillAsk || capAsk || agentAsk);
+    const composing = event => event.isComposing || event.keyCode === 229;
+    const isSpace = event => event.key === ' ' || event.key === 'Spacebar';
+    const eligible = (event, target) => hasVisibleAsk() && !target.hidden && !target.disabled &&
+      document.activeElement === target && !composing(event) && !event.altKey && !event.ctrlKey && !event.metaKey;
+    const consume = event => { event.preventDefault(); event.stopPropagation(); };
+    askBox.addEventListener('keydown', event => {
+      const target = event.target;
+      if (!target || event.defaultPrevented) return;
+      // A key held in the composer can continue repeating after focus moves
+      // to Allow once. Explicitly consume the browser's default button click,
+      // and only activate for a new press delivered to this decision.
+      if (isDecisionButton(target) && (event.key === 'Enter' || isSpace(event))) {
+        consume(event);
+        if (!eligible(event, target) || event.repeat) return;
+        askSpaceTarget = null;
+        if (isSpace(event)) askSpaceTarget = target;
+        else target.click();
+      } else if (target.id === 'ai-ask-text' && event.key === 'Enter' && !composing(event)) {
+        consume(event);
+        if (eligible(event, target) && !event.repeat) void answerAskStatic(true);
+      }
+    }, true);
+    askBox.addEventListener('keyup', event => {
+      if (!isSpace(event) || !isDecisionButton(event.target)) return;
+      const target = askSpaceTarget;
+      askSpaceTarget = null;
+      if (event.defaultPrevented) return;
+      consume(event);
+      if (event.target === target && eligible(event, target)) target.click();
+    }, true);
+    askBox.addEventListener('focusout', () => { askSpaceTarget = null; });
+    window.addEventListener('blur', () => { askSpaceTarget = null; });
   }
   on('ai-ask-yes', 'click', () => answerAskStatic(true));
   on('ai-ask-no', 'click', () => answerAskStatic(false));
@@ -4261,7 +4295,7 @@ function sanitizeInput(text) {
     if (event.key !== 'Escape' || event.isComposing || !(uiAsk || skillAsk || capAsk || agentAsk)) return;
     event.preventDefault();
     event.stopPropagation();
-    void answerAskStatic(false);
+    if (!event.repeat) void answerAskStatic(false);
   });
   on('ai-settings-close', 'click', () => hideAllSheets(true));
   on('ai-setup-open', 'click', () => {
@@ -4286,8 +4320,11 @@ function sanitizeInput(text) {
     maybePop().catch(() => {});
   };
   input.onkeydown = event => {
-    // Focus can return from a closing preview while Escape is still held.
-    if (event.key === 'Escape' && event.repeat) {
+    if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) return;
+    // Focus can return after answering a prompt or closing a preview while
+    // its key is still held. Neither repeat should start another action.
+    if (event.repeat && (event.key === 'Escape' || (event.key === 'Enter' &&
+        (!event.shiftKey || event.ctrlKey || event.metaKey || (popMenu && !popMenu.hidden))))) {
       event.preventDefault();
       event.stopPropagation();
       return;

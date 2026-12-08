@@ -35,13 +35,21 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
   const date=new Date();
   const today=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
   const pacificTasks = [['Pacific', 'pacific'], ['PT', 'pt'], ['in Seattle (WA)', 'seattle-wa'], ['(Seattle, U.S.)', 'seattle-us'],
-    ['P.T.', 'dotted-pt'], ['PT (Seattle)', 'pt-with-place'], ['Pacific (Seattle, WA)', 'pacific-with-place']]
+    ['P.T.', 'dotted-pt'], ['PT (Seattle)', 'pt-with-place'], ['Pacific (Seattle, WA)', 'pacific-with-place'],
+    ['PT / Seattle','pt-slash-place']]
     .map(([qualifier, key]) => ({ qualifier, key,
       request: 'Add a task due 2032-05-03 at 09:30 ' + qualifier + ' called Review handoff and add another task called Send notes due 2032-05-04 at 19:00' }));
-  const conditionalTasks = [['only when','only-when'],['provided','provided']]
-    .map(([qualifier,key])=>({qualifier,key,request:
-      'Add a task due 2032-05-03 at 09:30 local time called “Inspect the pump” '+qualifier+
-      ' the pump is shut down and add another task called Send notes due 2032-05-04 at 19:00'}));
+  const secondDeadline = ' and add another task called Send notes due 2032-05-04 at 19:00';
+  const pumpTitle = 'called “Inspect the pump”';
+  const pumpDeadline = 'Add a task due 2032-05-03 at 09:30 ';
+  const conditionalTasks = [
+    ...[['only when','only-when'],['provided','provided']].map(([qualifier,key])=>({qualifier,key,request:
+      pumpDeadline+'local time '+pumpTitle+' '+qualifier+' the pump is shut down'+secondDeadline})),
+    {qualifier:'semicolon before provided',key:'semicolon-provided',request:
+      pumpDeadline+'local time '+pumpTitle+'; provided the supervisor approves'+secondDeadline},
+    {qualifier:'provided between clock and title',key:'clock-provided',request:
+      pumpDeadline+'provided the supervisor approves '+pumpTitle+secondDeadline},
+  ];
   const literalTitles = ['Check if the pump is off', 'Never leave the gate open'];
   const messages={
     incident:'make me a task due at 12 30 pm today call it attend music info session at e39',

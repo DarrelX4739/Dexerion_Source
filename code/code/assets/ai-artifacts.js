@@ -1232,16 +1232,27 @@
     + 'window.addEventListener("unhandledrejection",function(e){'
     + 'var r=e&&e.reason;send("error","Unhandled promise rejection: "+(r&&r.message?r.message:r),0);'
     + '});'
-    // Mirror the served reporter: a native modal owns its initial Escape
-    // even when Chromium or a page handler closes it without canceling keydown.
-    // Only an unhandled, deliberate press can leave the generated document.
-    + 'var modalEscapes=new WeakSet();'
-    + 'var nativeModal=function(e){return document.querySelector("dialog:modal")||'
-    + 'e.composedPath().some(function(n){return n.localName==="dialog"&&n.matches("dialog:modal");});};'
-    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing||!nativeModal(e))return;'
-    + 'if(e.repeat)e.preventDefault();else modalEscapes.add(e);},true);'
-    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||modalEscapes.has(e)||nativeModal(e))return;'
-    + 'setTimeout(function(){try{if(!e.defaultPrevented&&!document.querySelector("dialog:modal"))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
+    // Mirror the served reporter. Native top layers keep their own Escape;
+    // opaque focus and retargeted draft edits favor retaining the document.
+    // No generated-page prototype or private shadow content is accessed.
+    + 'var pageEscapes=new WeakSet(),opaqueEditHost=null;'
+    + 'var isClosablePopover=function(n){return (n.popover==="auto"||n.popover==="hint")&&n.matches(":popover-open");};'
+    + 'var visibleNativeLayer=function(e){return document.querySelector("dialog:modal")||'
+    + 'Array.from(document.querySelectorAll("[popover]")).some(isClosablePopover)||'
+    + 'e.composedPath().some(function(n){return (n.localName==="dialog"&&n.matches("dialog:modal"))||isClosablePopover(n);});};'
+    + 'var guestFocus=function(){var a=document.activeElement,child;'
+    + 'while(a&&a.shadowRoot&&(child=a.shadowRoot.activeElement))a=child;return a;};'
+    + 'var opaqueFocus=function(){var a=guestFocus();return a&&!a.shadowRoot&&(a===opaqueEditHost||'
+    + '(a.matches(":focus-within")&&!a.matches(":focus")));};'
+    + 'var pageOwnsEscape=function(e){return visibleNativeLayer(e)||opaqueFocus();};'
+    + 'window.addEventListener("input",function(e){var source=e.composedPath()[0];'
+    + 'if(e.isTrusted&&e.composed&&source&&source===guestFocus()&&!source.shadowRoot&&'
+    + '!source.isContentEditable&&document.designMode!=="on"&&!/^(input|textarea|select|body|html)$/.test(source.localName))opaqueEditHost=source;},true);'
+    + 'window.addEventListener("focusin",function(){if(opaqueEditHost&&opaqueEditHost!==guestFocus())opaqueEditHost=null;},true);'
+    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing)return;'
+    + 'if(e.repeat){if(visibleNativeLayer(e))e.preventDefault();}else if(pageOwnsEscape(e))pageEscapes.add(e);},true);'
+    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||pageEscapes.has(e)||pageOwnsEscape(e))return;'
+    + 'setTimeout(function(){try{if(!e.defaultPrevented&&!pageOwnsEscape(e))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
     // The fit probe (/*dexFit*/): a page wider than its slot explains itself
     // once per width change. Deliberately soft — a scrollable table is often
     // intentional — and it never spams on every resize tick.

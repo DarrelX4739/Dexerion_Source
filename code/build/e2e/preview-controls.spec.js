@@ -1344,7 +1344,7 @@ test('Closing a focused stacked preview keeps the exposed preview keyboard-acces
 // Do not use Electron sendInputEvent on the iframe: it can target the
 // outer WebContents widget. Chromium's top-page Input domain follows its
 // focused renderer; sample it before input, then require actual DOM receipts.
-async function ownedEscapeLayers({ BrowserWindow, webContents }, { ownerId, which, expected, step, witness }) {
+async function ownedEscapeLayers({ BrowserWindow, webContents }, { ownerId, which, expected, step, witness, surface }) {
   const owner = BrowserWindow.fromId(ownerId);
   if (!owner || owner.isDestroyed() || !owner.isVisible() || owner.isMinimized() ||
       !owner.isFocused() || BrowserWindow.getFocusedWindow() !== owner) return null;
@@ -1372,6 +1372,11 @@ async function ownedEscapeLayers({ BrowserWindow, webContents }, { ownerId, whic
   const frameToken = frame.frameToken, frameProcess = frame.processId, url = frame.url;
   const focusedFrame = () => which !== 'site' || (wc.focusedFrame?.frameToken === frameToken &&
     wc.focusedFrame?.processId === frameProcess && frame.url === url);
+  if (which === 'site' && (step === 'surface-arm' || step === 'surface-sample')) {
+    const data = await frame.executeJavaScript(`window.__dexOwnedTopLayerFixture?.[
+      ${JSON.stringify(step === 'surface-arm' ? 'focusOpener' : 'state')}](${JSON.stringify(surface)}) ?? null`);
+    return step === 'surface-arm' ? data : data && { ...data, owns:owns() && focusedFrame(), frameToken, url };
+  }
   if (step === 'arm' || step === 'arm-report-find') {
     return frame.executeJavaScript(`(() => {
       const which=${JSON.stringify(which)},find=${step === 'arm-report-find'}, events=[];
@@ -1575,6 +1580,120 @@ test('native Website dialog and held Escape preserve the next preview and unsent
     } finally {
       await mock.close();
       await info.attach('website-native-dialog-held-escape',{contentType:'application/json',body:JSON.stringify(results)});
+    }
+  }
+});
+
+test('Website Escape retains drafts for native popovers and closed shadow dialog controls', async ({}, info) => {
+  const mock=await startAiMock();
+  let run,owner;
+  const checks=[];
+  const html=`<!doctype html><html><head><title>Owned native controls</title></head><body>
+    <main><button id="plain">Ordinary Website control</button>
+    <button id="popover-opener">Open popover</button>
+    <button id="closed-opener">Open closed shadow dialog</button>
+    <button id="delegated-opener">Open delegated closed shadow dialog</button>
+    <div id="closed-host"></div><div id="delegated-host"></div></main>
+    <script>
+    (()=>{
+      const fixtures={}; let plain=document.getElementById('plain');
+      for (const kind of ['popover','closed','delegated']) {
+        const host=kind==='popover'?null:document.getElementById(kind+'-host');
+        const parent=host?host.attachShadow({mode:'closed',delegatesFocus:kind==='delegated'}):document.querySelector('main');
+        const external=document.getElementById(kind+'-opener');
+        const trigger=host?document.createElement('button'):external;
+        if(host){trigger.textContent=external.textContent;external.remove();parent.append(trigger);}
+        const layer=document.createElement(host?'dialog':'div');
+        if(!host)layer.setAttribute('popover','auto');
+        const input=document.createElement('input');
+        input.setAttribute('aria-label','Draft for '+kind);
+        input.autofocus=true;
+        layer.append(input);parent.append(layer);
+        let keys=[], inputs=[];
+        input.addEventListener('keydown',e=>{if(e.key==='Escape')keys.push([e.isTrusted,e.repeat]);});
+        input.addEventListener('input',e=>inputs.push([e.isTrusted,input.value]));
+        trigger.onclick=()=>{if(host)layer.showModal();else layer.showPopover({source:trigger});input.focus();};
+        fixtures[kind]={trigger,host,parent,layer,input,keys,inputs};
+      }
+      // Only this owned test document exposes guest-side observations. The
+      // shipped bridge never traverses or modifies a site's closed root.
+      window.__dexOwnedTopLayerFixture={
+        focusOpener(k){let f=fixtures[k],el=f?.trigger||(k==='plain'?plain:null);if(!el)return false;el.focus();
+          return (f?.host?f.parent:document).activeElement===el;},
+        state(k){
+          const d=fixtures[k];if(!d)return null;
+          return {open:d.host?d.layer.open:d.layer.matches(':popover-open'),
+            openerFocused:(d.host?d.parent:document).activeElement===d.trigger,
+            value:d.input.value,keys:d.keys,inputs:d.inputs,origin:performance.timeOrigin};
+        }
+      };
+    })();
+    </script></body></html>`;
+  try {
+    run=await launchDexerion({aiBase:mock.url,attempts:2,chromiumSandbox:true});
+    const {app,win}=run;
+    owner=await app.browserWindow(win);
+    const ownerId=await owner.evaluate(w=>{w.setContentSize(520,640);return w.id;});
+    const rpc=(channel,...args)=>win.evaluate(([name,values])=>window.dexerion.invoke(name,...values),[channel,args]);
+    expect(await win.evaluate(()=>window.DexSidebarRailSettings.apply({railMode:'compact',railAnimate:false}))).toBe(true);
+    await expect(win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
+    await rpc('dex:ai-key-set','nvapi-e2e-opaque-top-layer-fixture');
+    await rpc('dex:ai-open');
+    const chat=await rpc('dex:ai-chat-create',{title:'Owned native top layer fixtures'});
+    const artifact={kind:'site',title:'Owned native controls',files:[{path:'index.html',content:html}]};
+    await rpc('dex:ai-chat-append',{id:chat.id,message:{role:'model',text:artifact.title,artifact}});
+    const msgs=(await rpc('dex:ai-chat-open',chat.id)).messages;
+    const indices={report:-1,site:msgs.findIndex(m=>m.artifact?.kind==='site')};
+    expect(indices.site).toBeGreaterThanOrEqual(0);
+    expect(await rpc('dex:site-overlay-open',{chatId:chat.id,index:indices.site})).toBe(true);
+    const stack=(closedId)=>inMain(app,'owned Website fixture state',ownedStackState,{ownerId,chatId:chat.id,indices,closedId});
+    let expected;
+    await expect.poll(async()=>{
+      const s=await stack();if(s?.owner!=='site'||s.front!=='site')return false;
+      expected=s.site;return !!expected;
+    }).toBe(true);
+    await expect.poll(()=>win.evaluate(()=>innerWidth)).toBe(520);
+    await expect.poll(()=>viewDom(app,'site','Boolean(window.__dexOwnedTopLayerFixture)',true)).toBe(true);
+    const action=(step,surface)=>inMain(app,'native Website top layer '+surface+': '+step,ownedEscapeLayers,
+      {ownerId,which:'site',expected,step,surface,witness:step==='close'?randomUUID():null});
+    const doIt=async(step,surface)=>expect(await action(step,surface)).toBe(true);
+    const sample=(surface)=>action('surface-sample',surface);
+    const identity=({origin,frameToken,url})=>({origin,frameToken,url});
+    for(const surface of ['popover','closed','delegated']) await test.step('Native '+surface+' does not discard the Website draft',async()=>{
+      await doIt('surface-arm',surface);
+      await expect.poll(()=>sample(surface)).toMatchObject({open:false,owns:true});
+      await doIt('enter',surface);
+      await expect.poll(()=>sample(surface)).toMatchObject({open:true,owns:true});
+      await doIt('text',surface);
+      await expect.poll(()=>sample(surface)).toMatchObject({value:'q',inputs:[[true,'q']]});
+      const before=await sample(surface);
+      await doIt('down',surface);
+      await expect.poll(()=>sample(surface)).toMatchObject({...identity(before),open:false,owns:true,value:'q',keys:[[true,false]],
+        ...(surface==='popover'?{}:{openerFocused:true})});
+      await doIt('up',surface);
+      await doIt('surface-arm',surface);
+      await doIt('enter',surface);
+      await expect.poll(()=>sample(surface)).toMatchObject({...identity(before),open:true,value:'q',owns:true});
+      await doIt('down',surface);
+      await expect.poll(()=>sample(surface)).toMatchObject({...identity(before),open:false,value:'q',owns:true,
+        keys:[[true,false],[true,false]]});
+      await doIt('up',surface);
+      checks.push({surface,retainedOriginalFrameAndDraft:true,trustedEscapeClosedOnlyGuestControl:true,draftRetainedAfterReopen:true});
+    });
+    await test.step('A deliberate Escape from the ordinary Website button still closes the preview',async()=>{
+      await doIt('surface-arm','plain');
+      await doIt('close','plain');
+      await expect.poll(()=>stack(expected.id)).toMatchObject({site:null,destroyed:true});
+      checks.push({surface:'plain',trustedEscapeStillClosesWebsite:true});
+    });
+    expect(mock.requests.filter(request=>!isNarrowPreviewFixtureWarmup(request))).toEqual([]);
+  } finally {
+    try{
+      if(owner)await owner.dispose().catch(()=>{});
+      if(run)await run.app.close().catch(()=>{});
+    }finally{
+      await mock.close();
+      await info.attach('website-native-opaque-top-layer-escape',{contentType:'application/json',body:JSON.stringify(checks)});
     }
   }
 });

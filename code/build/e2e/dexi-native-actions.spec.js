@@ -41,6 +41,14 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
         'Add a task due 2032-05-03 at 09:30 local time called “Inspect the pump” '+qualifier+
           ' the pump is shut down and add another task called Send notes due 2032-05-04 at 19:00',
         'No tasks were added.']),
+      ['Slash-delimited zone metadata is not a device-local Tasks deadline', 'dexi-sixth-keyless-pt-slash-place',
+        'Add a task due 2032-05-03 at 09:30 PT / Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
+      ['A semicolon after a quoted title does not erase an external condition', 'dexi-sixth-keyless-semicolon-provided',
+        'Add a task due 2032-05-03 at 09:30 local time called “Inspect the pump”; provided the supervisor approves and add another task called Send notes due 2032-05-04 at 19:00',
+        'No tasks were added.'],
+      ['An external condition between the clock and title does not become unconditional', 'dexi-sixth-keyless-clock-provided',
+        'Add a task due 2032-05-03 at 09:30 provided the supervisor approves called “Inspect the pump” and add another task called Send notes due 2032-05-04 at 19:00',
+        'No tasks were added.'],
     ]) await test.step(stepName, async () => {
       const replies = thread.locator('.ai-message.model'), count = await replies.count();
       const card = win.locator('#ai-ask');

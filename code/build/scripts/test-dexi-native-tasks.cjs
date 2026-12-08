@@ -380,6 +380,10 @@ test('composed offline Task clock labels cannot silently use the device timezone
     '2032-05-03 at 09:30 p.d.t. (Seattle, U.S.)',
     '2032-05-03 at 0930 local time P.T. (Seattle)',
     'at 09:30 on 2032-05-03 ET in Boston',
+    '2032-05-03 at 09:30 PT / Seattle',
+    '2032-05-03 at 09:30 pt/seattle',
+    '2032-05-03 at 09:30 P.T. / (Seattle, WA)',
+    'at 09:30 on 2032-05-03 local time ET / Boston',
   ]) await t.test(when,async()=>{
     const parsed = batch.parseBatch('Add a task due '+when+' called Review handoff'+suffix,now);
     assert.deepEqual(parsed,{nonLocalZone:true});
@@ -407,7 +411,10 @@ test('offline Task batches keep exact title data but not conditional instruction
     [`'Check if O'Reilly called'`,"Check if O'Reilly called"],
     ['PT clinic roster','PT clinic roster'],
     ['P.T. clinic roster','P.T. clinic roster'],
+    ['PT / Seattle flight notes','PT / Seattle flight notes'],
+    ['Review 09:30 provided records','Review 09:30 provided records'],
     ['“Pacific (Seattle, WA)”','Pacific (Seattle, WA)'],
+    ['“PT / Seattle”','PT / Seattle'],
     ['“Send only when the handoff is complete”','Send only when the handoff is complete'],
     ['“Never stop unless the backup is ready”','Never stop unless the backup is ready'],
     ['Review the notes provided by Mia','Review the notes provided by Mia'],
@@ -463,10 +470,15 @@ test('offline Task batches never make a condition after the quoted title part of
   const now=new Date(2032,4,1,20).getTime();
   const next=' and add another task called Send notes due 2032-05-04 at 19:00';
   const prefix='Add a task due 2032-05-03 at 09:30 local time called “Inspect the pump”';
-  for (const suffix of [' unless the pump is shut down',' only when the pump is shut down',
-    ' provided the pump is shut down',', provided the pump is shut down',' provided that the pump is shut down',
-    ' as long as the pump is shut down']) await t.test(suffix,async()=>{
-    const text=prefix+suffix+next;
+  for (const text of [
+    ...[' unless the pump is shut down',' only when the pump is shut down',' provided the pump is shut down',
+      ', provided the pump is shut down','; provided the supervisor approves',': provided the supervisor approves',
+      ' provided that the pump is shut down',' as long as the pump is shut down'].map(suffix=>prefix+suffix+next),
+    'Add a task due 2032-05-03 at 09:30 provided the supervisor approves called “Inspect the pump”'+next,
+    'Add a task due 2032-05-03 at 09:30 local time provided the supervisor approves called “Inspect the pump”'+next,
+    'Add a task due at 09:30 on 2032-05-03 (local time); provided the supervisor approves called “Inspect the pump”'+next,
+    'Add a task due 2032-05-03 at 0930 provided the supervisor approves called “Inspect the pump”'+next,
+  ]) await t.test(text,async()=>{
     const parsed=batch.parseBatch(text,now);
     assert.deepEqual(parsed,{incomplete:true});
     assert.match((await batch.executeBatch({batch:parsed,live:()=>true,
@@ -479,10 +491,45 @@ test('offline Task batches never make a condition after the quoted title part of
   const controls=batch.parseBatch(
     'Add a task called “Inspect provided parts unless labeled damaged” due 2032-05-03 at 09:30 local time'+next,now);
   assert.deepEqual(controls.items?.map(item=>item.title),['Inspect provided parts unless labeled damaged','Send notes']);
-  const attribution=batch.parseBatch(prefix+' provided by Mia'+next,now);
-  assert.deepEqual(attribution.items?.map(item=>item.title),['“Inspect the pump” provided by Mia','Send notes']);
+  for (const gap of [' ','; ']){
+    const attribution=batch.parseBatch(prefix+gap+'provided by Mia'+next,now);
+    assert.deepEqual(attribution.items?.map(item=>item.title),['“Inspect the pump”'+gap+'provided by Mia','Send notes']);
+  }
+  const quotedClock=batch.parseBatch('Add a task called “Inspect readings at 09:30 provided on request” due 2032-05-03 at 12:30'+next,now);
+  assert.deepEqual(quotedClock.items?.[0],{title:'Inspect readings at 09:30 provided on request',date:'2032-05-03',time:'12:30'});
   const apostrophe=batch.parseBatch("Add a task called Check the schools' provided instructions due 2032-05-03 at 09:30"+next,now);
   assert.equal(apostrophe.items?.[0].title,"Check the schools' provided instructions");
+});
+
+test('a keyless follow-up explains the non-local time of only its immediately bound draft',async()=>{
+  const now=Date.now(), next=' and add another task called Send notes due 2032-05-04 at 19:00';
+  const earlier='Add a task due 2032-05-03 at 09:30 PT (Seattle) called Review handoff'+next;
+  const prior={role:'user',text:earlier,createdAt:now-1000};
+  const ack={role:'model',text:'Two possible tasks.'};
+  const current={role:'user',text:'Add them in Dexerion',model:'dexi-local'};
+  const request=batch.parseBatch(current.text,now);
+  const older={role:'user',get text(){assert.fail('must not inspect unrelated older drafts');}};
+  const run=(messages,live=()=>true)=>batch.executeBatch({
+    batch:request,messages,live,confirm:()=>assert.fail('must not offer without a safe local clock'),
+    tasks:()=>assert.fail('must not send either task')});
+  const exact=await run(()=>[older,prior,ack,current]);
+  assert.match(exact.text,/timezone.*local time.*Nothing was added/);
+  assert.doesNotMatch(exact.text,/no recent|Review handoff/i);
+  assert.equal(batch.priorBatch([prior,ack,current],now),null,'an unsupported draft still has no executable items');
+  for (const rows of [
+    [older,{...prior,createdAt:now-900001},ack,current],
+    [older,{...prior,createdAt:now+60_000},ack,current],
+    [older,{...prior,model:'dexi-local'},ack,current],
+    [older,prior,{...ack,model:'dexi-local'},current],
+    [older,{...prior,context:{text:earlier}},ack,current],
+    [older,{...prior,forwardedFrom:{id:'another-chat'}},ack,current],
+    [older,prior,ack,{...current,text:'Something unrelated'}],
+    [older,prior,ack,{...current,context:{text:current.text}}],
+    [older,prior,ack,{role:'user',text:'A different task draft'},ack,current],
+  ]) assert.match((await run(()=>rows)).text,/no recent unsubmitted task list/);
+  assert.deepEqual(await run(()=>assert.fail('stale turn must not read drafts'),()=>false),{cancelled:true});
+  assert.match((await batch.executeBatch({batch:{},live:()=>true,
+    messages:()=>assert.fail('only an explicit follow-up can look at prior drafts')})).text,/no recent unsubmitted task list/);
 });
 
 // Execute the real scheduler, including its first sweep and task-change rearm,

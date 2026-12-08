@@ -768,3 +768,52 @@ test('all Inline launchers stay compact until used, with one cancelable one-seco
   assert.deepEqual([...inline.children].map(el => el.dataset.sidebarTool), ['calculator']);
   assert($('#sidebar-tool-popup').hidden);
 });
+
+test('Dexi consent waits for a separate keyboard gesture and accepts deliberate actions', async t => {
+  const {w,doc,$,calls,emit} = await shell(t);
+  emit('dex:ai-open');
+  await tick();
+  const ask = $('#ai-ask'), yes = $('#ai-ask-yes'), no = $('#ai-ask-no'), always = $('#ai-ask-always');
+  const decisions = () => calls.filter(([key])=>key==='dex:ai-skill-decide').map(([,body])=>structuredClone(body));
+  const prompt = id => emit('dex:ai-skill',{type:'skill-ask',reqId:null,id,tier:1,skill:'manage_tasks',what:'Add two fixture notes?'});
+  const key = (target,name,type='keydown',opts={}) => {
+    const e = new w.KeyboardEvent(type,{key:name,bubbles:true,cancelable:true,...opts});
+    target.dispatchEvent(e);
+    return e;
+  };
+  prompt('first');
+  assert.equal(doc.activeElement,yes);
+  // In Chromium Enter's default on a focused button is its click. The
+  // renderer must cancel this event; jsdom does not generate that click.
+  assert.equal(key(yes,'Enter','keydown',{repeat:true}).defaultPrevented,true);
+  assert.equal(key(yes,' ','keydown',{repeat:true}).defaultPrevented,true);
+  assert.equal(key(yes,' ','keyup').defaultPrevented,true);
+  assert.equal(ask.hidden,false);
+  assert.deepEqual(decisions(),[]);
+  key(yes,'Enter','keyup');
+  key(yes,'Enter');
+  assert.deepEqual(decisions(),[{id:'first',allow:true,scope:'once'}]);
+
+  prompt('replace-a');
+  key(yes,' ');
+  prompt('replace-b'); // same DOM button now refers to a different decision
+  key(yes,' ','keyup');
+  assert.deepEqual(decisions(),[{id:'first',allow:true,scope:'once'}]);
+  key(yes,' ');
+  key(yes,' ','keydown',{repeat:true});
+  key(yes,' ','keyup');
+  assert.deepEqual(decisions().at(-1),{id:'replace-b',allow:true,scope:'once'});
+  assert.equal(decisions().length,2);
+
+  prompt('escape-control');
+  key(yes,'Escape','keydown',{repeat:true});
+  assert.equal(ask.hidden,false);
+  assert.equal(decisions().length,2);
+  no.focus();
+  key(no,'Enter');
+  assert.deepEqual(decisions().at(-1),{id:'escape-control',allow:false,scope:'deny'});
+
+  prompt('explicit-click');
+  always.click(); // Native button semantics still support mouse and accessibility clicks.
+  assert.deepEqual(decisions().at(-1),{id:'explicit-click',allow:true,scope:'always'});
+});

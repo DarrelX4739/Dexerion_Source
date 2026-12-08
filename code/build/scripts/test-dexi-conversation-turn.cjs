@@ -1563,6 +1563,10 @@ test('composed model-selected Task deadlines validate both the local label and a
     [prefix+date+' at 09:30 p.d.t. (Seattle, U.S.)',[first]],
     [prefix+date+' at 0930 local time P.T. (Seattle)',[first]],
     [prefix+'at 09:30 on '+date+' ET in Boston',[first]],
+    [prefix+date+' at 09:30 PT / Seattle'+next,[second,first]],
+    [prefix+date+' at 09:30 pt/seattle',[first]],
+    [prefix+date+' at 09:30 P.T. / (Seattle, WA)',[first]],
+    [prefix+'at 09:30 on '+date+' local time ET / Boston',[first]],
   ]) await t.test(phrase,async()=>{
     const {result,f,writes}=await run(phrase,calls);
     assert.deepEqual({cards:f.cards.length, writes:writes.length,events:f.events},{cards:0,writes:0,events:[]});
@@ -1635,6 +1639,9 @@ test('model-selected Task batches ground exact quoted titles without treating th
     ['“Never leave the gate open”','Never leave the gate open','"Check if the pump is off"','Check if the pump is off'],
     ['PT clinic roster','PT clinic roster','“Pacific”','Pacific'],
     ['P.T. clinic roster','P.T. clinic roster','“Pacific (Seattle, WA)”','Pacific (Seattle, WA)'],
+    ['P.T. / Seattle flight notes','P.T. / Seattle flight notes','“PT / Seattle”','PT / Seattle'],
+    ['Review 09:30 provided records','Review 09:30 provided records',
+      '“Inspect at 09:30 provided by Mia”','Inspect at 09:30 provided by Mia'],
     ['“Inspect provided parts unless labeled damaged”','Inspect provided parts unless labeled damaged',
       '“Send only when the handoff is complete”','Send only when the handoff is complete'],
     ['Review the notes provided by Mia','Review the notes provided by Mia','PT','PT'],
@@ -1670,8 +1677,12 @@ test('model-selected Task batches ground exact quoted titles without treating th
   for(const [label,text,proposed,source] of [
     ['genuinely negated','Do not '+normal,calls],
     ['genuinely conditional',normal+' if the gate is still open',calls],
-    ...['unless it is shut down','only when it is shut down','provided it is shut down','provided that it is shut down'].map(condition=>[
-      condition,'Add a task due '+date+' at '+time+' called '+quoted+' '+condition+' and add another task called Send notes'+tail,calls]),
+    ...[' unless it is shut down',' only when it is shut down',' provided it is shut down',' provided that it is shut down',
+      '; provided the supervisor approves'].map(condition=>[
+      condition,'Add a task due '+date+' at '+time+' called '+quoted+condition+' and add another task called Send notes'+tail,calls]),
+    ...['',' local time',' (local time);'].map(marker=>['provided before title'+marker,
+      'Add a task due '+date+' at '+time+marker+' provided the supervisor approves called '+quoted+
+        ' and add another task called Send notes'+tail,calls]),
     ['unbound extra quotation',request('“Review”','Send notes')+' “if the pump is off”',[add('Review'),calls[1]]],
     ['unmarked residual quotation','Add a task due '+date+' at '+time+' “if the pump is off” and add another task called Send notes'+tail,
       [add('if the pump is off'),calls[1]]],
@@ -1689,7 +1700,8 @@ test('model-selected Task batches ground exact quoted titles without treating th
   });
   assert.match(relativeDue('30 minutes before 09:30 PT tomorrow',at).text,/timezone.*Nothing was added/);
   for (const text of ['called “Check at 09:30 PT.”','due at 09:30 in Room Blue (WA)',
-    'due at 12:30 in person','due at 12:30 local time +01 minute','due at 12:30 while reviewing Pacific notes'])
+    'due at 12:30 in person','due at 12:30 local time +01 minute','due at 12:30 while reviewing Pacific notes',
+    'due at 12:30 PT / Room 39','due at 12:30 PT / Seattle workshop notes','called “Review at 12:30 PT / Seattle”'])
     assert.equal(explicitTaskZone(text),false,text);
 });
 

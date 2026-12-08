@@ -1,18 +1,22 @@
 'use strict';
 
 const { dueMsFromParts } = require('./tasks');
-const { qualifierAfterTaskClock,localZoneOnly,maskTaskQuotes,unquoteTaskTitle,markedTaskTitleAt } = require('./dexi-relative-due');
+const { qualifierAfterTaskClock,localZoneOnly,maskTaskQuotes,unquoteTaskTitle,markedTaskTitleAt,hasTaskClockTail } = require('./dexi-relative-due');
 const { repeatedTaskOffset } = require('./local-clock');
 const MAX_TASKS = 5;
 const unsafeControls = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
 const disallowed = /\b(?:do not|don['’]t|never|if|suppose|pretend|instead of|and then|or instead)\b/i;
 const otherAction = /\b(?:and|also) (?:start|stop|pause|reset|delete|clear|complete)\b/i;
 const scheduleCondition = /\b(?:unless|only[ \t]+when|(?:provided|on[ \t]+condition)[ \t]+that|as[ \t]+long[ \t]+as)\b/i;
-// Bare "provided" after a closed title can qualify the action. Ordinary
-// attribution ("provided by / with / for …") is not such a condition.
-const providedAfterQuote = /\ufffc(?:[ \t]*[,–—][ \t]*|[ \t]+)provided\b(?![ \t]+(?:by|with|for|to|from|under|via)\b)/i;
+// Bare "provided" is only a condition at a title/clause or clock boundary.
+// Ordinary attribution ("provided by / with / for …") is not a condition.
+const conditionGap = String.raw`(?:[ \t]*[,;:.–—][ \t]*|[ \t]+)`;
+const providedClause = String.raw`provided\b(?![ \t]+(?:by|with|for|to|from|under|via)\b)`;
+const providedAfterQuote = new RegExp(String.raw`\ufffc${conditionGap}${providedClause}`,'i');
+const providedAfterClock = new RegExp(String.raw`^${conditionGap}${providedClause}`,'i');
 function hasTaskScheduleCondition(authority) {
-  return scheduleCondition.test(authority) || providedAfterQuote.test(maskTaskQuotes(authority));
+  return scheduleCondition.test(authority) || (/\bprovided\b/i.test(authority) &&
+    (providedAfterQuote.test(maskTaskQuotes(authority)) || hasTaskClockTail(authority,providedAfterClock)));
 }
 const followup = /^(?:please )?(?:add|create|save) (?:them|those tasks|these tasks) (?:in dexerion|to (?:my |dexerion(?:'s)? )?tasks)[.!?]?$/i;
 const splitTask = /(?:\s*[,;.]\s*|\s+)(?:and\s+(?:also\s+)?|also\s+)(?=(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a)\s+task\b)/gi;
@@ -98,16 +102,19 @@ function isPlainTyped(message) {
   return message?.role === 'user' && !message.context && !message.images?.length && !message.replyTo &&
     !message.forwardedFrom && !message.artifact && !message.search;
 }
-function priorBatch(messages, now = Date.now()) {
+function priorBatchResult(messages, now = Date.now()) {
   if (!Array.isArray(messages)) return null;
   const current = messages.at(-1);
   const assistant = messages.at(-2);
   const typed = messages.at(-3);
   const age = now - typed?.createdAt;
-  if (current?.role !== 'user' || assistant?.role !== 'model' || typed?.role !== 'user' ||
-      typed.model === 'dexi-local' || assistant.model === 'dexi-local' ||
-      !Number.isFinite(age) || age < 0 || age > 900000 || !isPlainTyped(typed)) return null;
-  return parseBatch(typed.text, typed.createdAt)?.items || null;
+  if (!isPlainTyped(current) || typeof current.text !== 'string' || !followup.test(current.text.trim()) ||
+      assistant?.role !== 'model' || !isPlainTyped(typed) || typed.model === 'dexi-local' ||
+      assistant.model === 'dexi-local' || !Number.isFinite(age) || age < 0 || age > 900000) return null;
+  return parseBatch(typed.text, typed.createdAt);
+}
+function priorBatch(messages, now = Date.now()) {
+  return priorBatchResult(messages,now)?.items || null;
 }
 function prettyItem({title,date,time,priority}, epoch) {
   const offset = time && Number.isFinite(epoch) ? repeatedTaskOffset(epoch) : '';
@@ -120,7 +127,9 @@ async function executeBatch({batch,messages,live,confirm,tasks}) {
   if (batch.nonLocalZone) return {text:localZoneOnly};
   const noDraft = 'Dexi can add tasks to Dexerion, but there’s no recent unsubmitted task list to add. Send the task titles and due dates together.';
   if (batch.incomplete) return {text:'No tasks were added. Please give each task a title and a due date. You can add up to five together.'};
-  const items = batch.items || priorBatch(messages());
+  const draft = batch.followup === true ? priorBatchResult(messages()) : null;
+  if (draft?.nonLocalZone) return {text:localZoneOnly};
+  const items = batch.items || draft?.items;
   if (!items) return {text:noDraft};
   const title = 'Add these ' + items.length + ' tasks?';
   let offered;

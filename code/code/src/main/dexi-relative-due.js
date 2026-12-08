@@ -88,8 +88,13 @@ function clockAliasZone(tail) {
   const alias = clockAliasPrefix.exec(tail);
   if (!alias) return false;
   const remainder = tail.slice(alias[0].length);
-  // An alias can end the qualifier or be followed by independently valid
-  // place metadata, not by arbitrary parenthetical title/context text.
+  // A single slash can join an already-known zone to structured place
+  // metadata, not an arbitrary second clock, title or room annotation.
+  const separator = /^[ \t]*\/[ \t]*/.exec(remainder);
+  if (separator) {
+    const place = remainder.slice(separator[0].length);
+    return knownCityLocation(place.startsWith('(') ? place : ' in '+place,true,true);
+  }
   return cityQualifierEnds.test(remainder) || knownCityLocation(remainder,true,true);
 }
 function knownCityTime(tail,allowNamedPlace,strict = false) {
@@ -135,6 +140,23 @@ function validWallClockToken(raw) {
   if (/^(?:noon|midnight)$/i.test(raw)) return true;
   const m = /^(\d{1,2})(\d{2})?([ap]m)?$/i.exec(raw.replace(/[ \t.:]/g,''));
   return Boolean(m && Number(m[2] || 0)<=59 && (m[3] ? Number(m[1])>=1 && Number(m[1])<=12 : Number(m[1])<=23));
+}
+// Validate immediate schedule syntax without taking clocks from literal
+// titles or treating a free-floating word elsewhere in the prompt as a due field.
+function hasTaskClockTail(text,pattern) {
+  const syntax = maskTaskQuotes(text);
+  const deadlineLead = /\b(?:at|by|before|after|due|today|tomorrow|tonight|yesterday|\d{4}-\d{2}-\d{2})[ \t]+$/i;
+  const clocks = [...syntax.matchAll(clockToken)].filter(m=>
+    validWallClockToken(m[0]) && deadlineLead.test(syntax.slice(0,m.index)));
+  clocks.push(...syntax.matchAll(packedDeadlineClock));
+  return clocks.some(clock=>{
+    let tail = syntax.slice(clock.index+clock[0].length);
+    const day = deadlineDayAfterClock.exec(tail);
+    if (day) tail = tail.slice(day[0].length);
+    const local = localAfterClock(tail,false);
+    if (local?.localLength) tail = tail.slice(local.localLength);
+    return pattern.test(tail);
+  });
 }
 function explicitTaskZone(text) {
   if (zoneToken.test(text) || region.test(text)) return true;
@@ -182,4 +204,4 @@ function relativeDue(text, now) {
   } catch { return { text:invalid }; }
 }
 
-module.exports = {relativeDue,explicitTaskZone,qualifierAfterTaskClock,localZoneOnly,maskTaskQuotes,unquoteTaskTitle,markedTaskTitleAt};
+module.exports = {relativeDue,explicitTaskZone,qualifierAfterTaskClock,localZoneOnly,maskTaskQuotes,unquoteTaskTitle,markedTaskTitleAt,hasTaskClockTail};
