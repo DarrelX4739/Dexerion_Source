@@ -55,7 +55,7 @@ mode is on, Dexerion enforces it across all tabs and accounts and shows a brande
 - `EXTENSIONS.md` — extension support, Web Store flow, honest limitations
 - `TESTLOG.md` — V1 verification record
 
-Copyright (c) 2026 DarrelX4739 and Chibbit-99. All Rights Reserved.
+No Rights Reserved.
 
 This software and its source code are proprietary. No part of it may be copied,
 modified, distributed, sublicensed or used to build other works without prior
