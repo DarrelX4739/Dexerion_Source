@@ -34,6 +34,10 @@ function expectSameTasksApartFromReminderDelivery(before,after) {
 test('Dexi chooses native tools during a normal chat and clarifies a relative task time',async()=>{
   const date=new Date();
   const today=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+  const pacificTasks = [['Pacific', 'pacific'], ['PT', 'pt'], ['in Seattle (WA)', 'seattle-wa'], ['(Seattle, U.S.)', 'seattle-us']]
+    .map(([qualifier, key]) => ({ qualifier, key,
+      request: 'Add a task due 2032-05-03 at 09:30 ' + qualifier + ' called Review handoff and add another task called Send notes due 2032-05-04 at 19:00' }));
+  const literalTitles = ['Check if the pump is off', 'Never leave the gate open'];
   const messages={
     incident:'make me a task due at 12 30 pm today call it attend music info session at e39',
     complete:'I finished attend music info session at e39; check that one off.',
@@ -58,6 +62,8 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     seattleTerminal:'Add a task called Review handoff due 2032-05-03 at 09:30 in seattle',
     seattleNamedLocal:'Add a task called Review handoff due 2032-05-03 at 09:30 local time in Seattle',
     seattleCityState:'Add a task called Review handoff due 2032-05-03 at 09:30 (Seattle, WA)',
+    literalBatch:'Add a task due 2032-05-03 at 19:00 local time called “' + literalTitles[0] +
+      '” and add another task called “' + literalTitles[1] + '” due 2032-05-04 at 19:00',
 
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
@@ -80,10 +86,17 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
         {name:'manage_tasks',args:{action:'add',title:'Pack notebook',date:'2032-06-10',time:'20:00'}},
       ]} : 'Tool schema absent';
 
-    if (input===messages.seattleTasks || input===messages.seattleParentheses) return body.tools?.some(t=>t.function?.name==='manage_tasks')
+    if (input===messages.seattleTasks || input===messages.seattleParentheses || pacificTasks.some(row=>row.request===input))
+      return body.tools?.some(t=>t.function?.name==='manage_tasks')
       ? {toolCalls:[
         {name:'manage_tasks',args:{action:'add',title:'Review handoff',date:'2032-05-03',time:'09:30'}},
         {name:'manage_tasks',args:{action:'add',title:'Send notes',date:'2032-05-04',time:'19:00'}},
+      ]} : 'Tool schema absent';
+
+    if (input===messages.literalBatch) return body.tools?.some(t=>t.function?.name==='manage_tasks')
+      ? {toolCalls:[
+        {name:'manage_tasks',args:{action:'add',title:literalTitles[1],date:'2032-05-04',time:'19:00'}},
+        {name:'manage_tasks',args:{action:'add',title:literalTitles[0],date:'2032-05-03',time:'19:00'}},
       ]} : 'Tool schema absent';
 
     const calls={
@@ -307,6 +320,8 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       ['Reject lowercase terminal in seattle after a scripted single Tasks selection', 'dexi-seattle-connected-terminal-refusal', messages.seattleTerminal],
       ['Reject local time explicitly qualified as Seattle after scripted Tasks selection', 'dexi-seattle-connected-named-local-refusal', messages.seattleNamedLocal],
       ['Reject a parenthesized Seattle city and state after scripted Tasks selection', 'dexi-seattle-connected-city-state-refusal', messages.seattleCityState],
+      ...pacificTasks.map(({ qualifier, key, request }) => ['Ask for device-local wording after scripted Tasks selection: ' + qualifier,
+        'dexi-pacific-connected-' + key + '-refusal', request]),
     ]) await test.step(stepName, async () => {
       const before = await rpc('dex:tasks-list');
       const replies = thread.locator('.ai-message.model'), count = await replies.count();
@@ -341,6 +356,50 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
         try { await consent.evaluate(probe => probe.stop()); }
         finally { await consent.dispose(); }
       }
+    });
+    await test.step('Literal quoted if and never titles are data after scripted Tasks selection', async () => {
+      const replies = thread.locator('.ai-message.model'), count = await replies.count();
+      const before = await rpc('dex:tasks-list'), ids = new Set(before.map(task => task.id));
+      const taskFile = path.join(fixture.profile, 'Accounts', 'default', 'tasks.json');
+      const storedBefore = JSON.parse(await fs.readFile(taskFile,'utf8'));
+      const expected = literalTitles.map((title,i) => ({title,dueMs:new Date(2032,4,3+i,19).getTime(),hasTime:true,done:false}));
+      const snapshotNew = rows => rows.filter(task => !ids.has(task.id))
+        .map(({title,dueMs,hasTime,done}) => ({title,dueMs,hasTime,done})).sort((a,b) => a.dueMs-b.dueMs);
+      const offer = async () => {
+        await expect(card).toBeHidden();
+        await say(messages.literalBatch);
+        await expect(card).toBeVisible();
+        await expect(card).toContainText('Add these 2 tasks?');
+        await expect(card).toContainText(literalTitles[0] + ' · 2032-05-03 at 19:00');
+        await expect(card).toContainText(literalTitles[1] + ' · 2032-05-04 at 19:00');
+        expectSameTasksApartFromReminderDelivery(before, await rpc('dex:tasks-list'));
+        expectSameTasksApartFromReminderDelivery(storedBefore, JSON.parse(await fs.readFile(taskFile,'utf8')));
+      };
+      await offer();
+      await win.locator('#ai-ask-no').click();
+      await expect(replies).toHaveCount(count + 1);
+      await expect(replies.last()).toContainText('No tasks were added.');
+      await expect(send).toHaveAttribute('aria-label','Send');
+      expectSameTasksApartFromReminderDelivery(before, await rpc('dex:tasks-list'));
+      expectSameTasksApartFromReminderDelivery(storedBefore, JSON.parse(await fs.readFile(taskFile,'utf8')));
+      await offer();
+      await allow('Add these 2 tasks?');
+      await expect(replies).toHaveCount(count + 2);
+      await expect(replies.last()).toContainText('Added 2 tasks to Dexerion');
+      await expect(card).toBeHidden();
+      await expect(send).toHaveAttribute('aria-label','Send');
+      const after = await rpc('dex:tasks-list'), saved = JSON.parse(await fs.readFile(taskFile,'utf8'));
+      expectSameTasksApartFromReminderDelivery(before, after.filter(task => ids.has(task.id)));
+      expectSameTasksApartFromReminderDelivery(storedBefore, saved.filter(task => ids.has(task.id)));
+      expect(snapshotNew(after)).toEqual(expected);
+      expect(snapshotNew(saved)).toEqual(expected);
+      const requests = mock.requests.filter(({body}) => body.messages?.at(-1)?.content === messages.literalBatch);
+      expect(requests).toHaveLength(2);
+      expect(requests.every(({body}) => body.tools.some(tool => tool.function?.name === 'manage_tasks'))).toBe(true);
+      await test.info().attach('dexi-literal-if-never-connected-batch', {contentType:'application/json',
+        body:JSON.stringify({route:'connected-tool-selection', providerRequests:requests.length, reversedProviderOrder:true,
+          writtenBeforeConsent:0, writtenOnDecline:0, writtenOnConsent:2, taskStoreMatches:true,
+          titles:literalTitles, localTimes:['19:00','19:00']})});
     });
     await say(messages.focus);
     await expect(card).toContainText('40 min work, 10 min break, Drizzlo');

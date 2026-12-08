@@ -1139,3 +1139,118 @@ test('Report and Website previews survive the narrow Chat breakpoint and restore
     } finally { await mock.close(); }
   }
 });
+
+test('Closing a focused stacked preview keeps the exposed preview keyboard-accessible', async ({}, info) => {
+  const mock = await startAiMock();
+  const checks = [];
+  let run, owner;
+  try {
+    run = await launchDexerion({ aiBase: mock.url, attempts: 2, chromiumSandbox: true });
+    const { app, win } = run;
+    owner = await app.browserWindow(win);
+    const ownerId = await owner.evaluate(w => w.id);
+    const rpc = (channel, ...args) => win.evaluate(([name, values]) => window.dexerion.invoke(name, ...values), [channel, args]);
+    const resize = width => owner.evaluate((w, width) => w.setContentSize(width, 640), width);
+    const sidebar = win.locator('#ai-sidebar'), composer = sidebar.locator('#ai-input'), address = win.locator('#omnibox');
+    const draft = 'Unsent draft across stacked previews.';
+    const shell = () => win.evaluate(() => {
+      const panel = document.getElementById('ai-sidebar'), input = document.getElementById('ai-input');
+      const address = document.getElementById('omnibox');
+      const rail = document.getElementById('tabstrip').getBoundingClientRect();
+      return { width: innerWidth, rail: Math.round(rail.right), covered: panel.hasAttribute('data-artifact-preview-covered'),
+        inert: panel.inert, composerFocus: document.hasFocus() && document.activeElement === input,
+        addressFocus: document.hasFocus() && document.activeElement === address, draft: input.value };
+    });
+    await resize(1200);
+    expect(await win.evaluate(() => window.DexSidebarRailSettings.apply({ railMode: 'compact', railAnimate: false }))).toBe(true);
+    await expect(win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
+    await rpc('dex:ai-key-set', 'nvapi-e2e-stacked-preview-fixture');
+    await rpc('dex:ai-open');
+    await expect(composer).toBeEditable();
+    const chat = await rpc('dex:ai-chat-create', { title: 'Owned stacked preview fixtures' });
+    for (const source of [REPORT_REPLY, SITE_REPLY]) {
+      const artifact = JSON.parse(source.split('\n')[1]);
+      await rpc('dex:ai-chat-append', { id: chat.id, message: { role: 'model', text: artifact.title, artifact } });
+    }
+    const messages = (await rpc('dex:ai-chat-open', chat.id)).messages;
+    const indices = Object.fromEntries(['report', 'site'].map(kind => [kind, messages.findIndex(m => m.artifact?.kind === kind)]));
+    expect(Object.values(indices).every(index => index >= 0)).toBe(true);
+    const preview = (kind, action, witness) => inMain(app, 'inspect owned stacked ' + kind, readOwnedNarrowPreview,
+      { ownerId, kind, chatId: chat.id, index: indices[kind], action, witness });
+    const show = kind => rpc(`dex:${kind}-overlay-open`, { chatId: chat.id, index: indices[kind] });
+    const close = kind => rpc(`dex:${kind}-overlay-close`);
+    const escape = kind => preview(kind, 'escape', 'stacked-preview-escape-' + randomUUID());
+    const keep = ({ id, token, url, origin, title, text, served }) => ({ id, token, url, origin, title, text, served });
+    const openBoth = async order => {
+      await resize(1200);
+      await expect.poll(shell).toMatchObject({ width: 1200, covered: false, inert: false });
+      for (const kind of order) {
+        expect(await show(kind)).toBe(true);
+        await expect.poll(async () => !!(await preview(kind))?.exit).toBe(true);
+      }
+    };
+    const observeStack = async width => {
+      for (const [kind, focused] of [['site', true], ['report', false]]) {
+        await expect.poll(async () => {
+          const [ui, pane] = await Promise.all([shell(), preview(kind)]);
+          return ui.width === width && ui.covered && ui.inert && ui.draft === draft && pane?.exit &&
+            pane.focused === focused && Math.abs(pane.bounds.x - ui.rail) <= 2 &&
+            Math.abs(pane.bounds.width + ui.rail - width) <= 2 && Math.abs(pane.width - pane.bounds.width) <= 1;
+        }).toBe(true);
+      }
+    };
+    await composer.fill(draft);
+    for (const order of [['report', 'site'], ['site', 'report']]) for (const width of [650, 520]) {
+      await test.step(`Transfer from Website to Report at ${width}px, opened ${order.join(' first, then ')}`, async () => {
+        await openBoth(order);
+        const report = keep(await preview('report', 'seed'));
+        const site = keep(await preview('site', 'seed'));
+        expect(report.text).toBe('Owned report search');
+        expect(site.served.text).toBe('Pong');
+        await composer.focus();
+        await expect.poll(shell).toMatchObject({ composerFocus: true, draft });
+        await resize(width);
+        await observeStack(width);
+        expect(keep(await preview('site'))).toEqual(site);
+        expect(keep(await preview('report'))).toEqual(report);
+        // Both Escapes are sent only to the naturally focused native view;
+        // the helper attests trusted renderer input and never focuses it.
+        expect(await escape('site')).toEqual({ trusted: true, crashed: false });
+        await expect.poll(() => preview('site')).toBeNull();
+        await expect.poll(async () => {
+          const pane = await preview('report');
+          return pane && { focus: pane.focused, exit: pane.exit, sameDocument: isDeepStrictEqual(keep(pane), report) };
+        }).toEqual({ focus: true, exit: true, sameDocument: true });
+        await expect.poll(shell).toMatchObject({ width, covered: true, inert: true, composerFocus: false, draft });
+        expect(await escape('report')).toEqual({ trusted: true, crashed: false });
+        await expect.poll(() => preview('report')).toBeNull();
+        await expect.poll(shell).toMatchObject({ width, covered: false, inert: false, composerFocus: true, draft });
+        checks.push({ order, width, sameWebsiteBeforeClose: true, sameReportAfterHandoff: true,
+          trustedEscapeInBoth: true, chatCoveredBetweenCloses: true, composerRestored: true });
+      });
+    }
+    await test.step('Closing an unfocused compact preview does not steal Address focus', async () => {
+      await openBoth(['report', 'site']);
+      await address.focus();
+      await expect.poll(shell).toMatchObject({ addressFocus: true });
+      await resize(520);
+      await expect.poll(shell).toMatchObject({ width: 520, covered: true, inert: true, addressFocus: true, draft });
+      expect(await close('site')).toBe(true);
+      await expect.poll(() => preview('site')).toBeNull();
+      expect((await preview('report'))?.focused).toBe(false);
+      await expect.poll(shell).toMatchObject({ covered: true, inert: true, addressFocus: true, draft });
+      expect(await close('report')).toBe(true);
+      await expect.poll(shell).toMatchObject({ covered: false, inert: false, addressFocus: true, draft });
+      checks.push({ width: 520, unfocusedClosesPreserveAddressFocus: true });
+    });
+    expect(mock.requests.filter(request => !isNarrowPreviewFixtureWarmup(request))).toEqual([]);
+  } finally {
+    try {
+      if (owner) await owner.dispose().catch(() => {});
+      if (run) await run.app.close().catch(() => {});
+    } finally {
+      await mock.close();
+      await info.attach('stacked-compact-preview-keyboard', { contentType: 'application/json', body: JSON.stringify(checks) });
+    }
+  }
+});

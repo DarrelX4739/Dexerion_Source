@@ -25,11 +25,15 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     await expect(thread).toContainText('Dexi asks you to confirm before clearing it.');
     expect(await rpc('dex:tasks-list')).toHaveLength(0);
     const taskFile = path.join(profile, 'Accounts', 'default', 'tasks.json');
+    const zoneCases = [['Pacific', 'pacific'], ['PT', 'pt'], ['in Seattle (WA)', 'seattle-wa'], ['(Seattle, U.S.)', 'seattle-us']];
     for (const [stepName, attachment, request] of [
       ['Ask for device-local time rather than offering the Seattle batch without a provider', 'dexi-seattle-keyless-task-refusal',
         'Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
       ['Reject a parenthesized Seattle deadline without a provider', 'dexi-seattle-keyless-parentheses-refusal',
         'Add a task due 2032-05-03 at 09:30 (Seattle) called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
+      ...zoneCases.map(([qualifier, key]) => ['Ask for device-local wording without a provider: ' + qualifier,
+        'dexi-pacific-keyless-' + key + '-refusal',
+        'Add a task due 2032-05-03 at 09:30 ' + qualifier + ' called Review handoff and add another task called Send notes due 2032-05-04 at 19:00']),
     ]) await test.step(stepName, async () => {
       const replies = thread.locator('.ai-message.model'), count = await replies.count();
       const card = win.locator('#ai-ask');
@@ -117,10 +121,14 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     await ask('Stop my Pomodoro','The Pomodoro timer is idle.');
     expect(await rpc('dex:pomo-state')).toMatchObject({phase:'idle',running:false});
 
-    await test.step('A quoted title clock does not override its explicitly local keyless batch deadlines', async () => {
-      const title = 'Review at 09:30 in Seattle';
+    for (const [phase, attachment, title, nextTitle, nextPhrase] of [
+      ['A quoted title clock does not override its explicitly local keyless batch deadlines',
+        'dexi-quoted-title-keyless-task-batch', 'Review at 09:30 in Seattle', 'Send notes', 'Send notes'],
+      ['Literal quoted if and never titles do not block a local keyless batch',
+        'dexi-literal-if-never-keyless-batch', 'Check if the pump is off', 'Never leave the gate open', '“Never leave the gate open”'],
+    ]) await test.step(phase, async () => {
       const request = 'Add a task due 2032-05-03 at 19:00 local time called “' + title +
-        '” and add another task called Send notes due 2032-05-04 at 19:00';
+        '” and add another task called ' + nextPhrase + ' due 2032-05-04 at 19:00';
       const replies = thread.locator('.ai-message.model'), count = await replies.count();
       const old = await rpc('dex:tasks-list'), ids = new Set(old.map(task => task.id));
       const beforeBytes = await fs.readFile(taskFile, 'utf8');
@@ -129,7 +137,7 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
         .map(({title,dueMs,hasTime,done}) => ({title,dueMs,hasTime,done})).sort((a,b) => a.dueMs - b.dueMs);
       const expected = [
         { title, dueMs: new Date(2032, 4, 3, 19).getTime(), hasTime: true, done: false },
-        { title: 'Send notes', dueMs: new Date(2032, 4, 4, 19).getTime(), hasTime: true, done: false },
+        { title: nextTitle, dueMs: new Date(2032, 4, 4, 19).getTime(), hasTime: true, done: false },
       ];
       await expect(card).toBeHidden();
       await input.fill(request);
@@ -137,7 +145,7 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
       await expect(card).toBeVisible();
       await expect(card).toContainText('Add these 2 tasks?');
       await expect(card).toContainText(title + ' · 2032-05-03 at 19:00');
-      await expect(card).toContainText('Send notes · 2032-05-04 at 19:00');
+      await expect(card).toContainText(nextTitle + ' · 2032-05-04 at 19:00');
       const beforeConsent = await rpc('dex:tasks-list');
       expect(businessFields(beforeConsent)).toEqual(businessFields(old));
       // An earlier, unrelated reminder may transition while the fixture runs.
@@ -157,10 +165,10 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
       expect(newTasks(saved)).toEqual(expected);
       expect(businessFields(saved.filter(task => ids.has(task.id)))).toEqual(businessFields(JSON.parse(beforeBytes)));
       expect((await rpc('dex:ai-status')).hasKey).toBe(false);
-      await test.info().attach('dexi-quoted-title-keyless-task-batch', {
+      await test.info().attach(attachment, {
         contentType: 'application/json', body: JSON.stringify({ route:'keyless', providerConfigured:false, consentShown:true,
           tasksBeforeConsent:beforeConsent.length, taskCounts:[old.length, after.length], newModelRows:await replies.count() - count,
-          exactlyTwoNewRows:true, taskStoreMatches:true, titles:[title,'Send notes'], localTimes:['19:00','19:00'] }),
+          exactlyTwoNewRows:true, taskStoreMatches:true, titles:[title,nextTitle], localTimes:['19:00','19:00'] }),
       });
     });
 

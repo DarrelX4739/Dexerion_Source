@@ -366,6 +366,14 @@ test('composed offline Task clock labels cannot silently use the device timezone
     '2032-05-03 at 09:30 (local time in gmt)',
     '2032-05-03 at 09:30 (Seattle, Washington, USA)',
     '2032-05-03 at 09:30 local time (+01:00)',
+    '2032-05-03 at 09:30 in Seattle (WA)',
+    '2032-05-03 at 09:30 in Seattle (Washington, U.S.)',
+    '2032-05-03 at 09:30 (Seattle, U.S.)',
+    '2032-05-03 at 09:30 Pacific',
+    '2032-05-03 at 09:30 PT',
+    '2032-05-03 at 09:30 (Pacific time)',
+    '2032-05-03 at 0930 local time (PT)',
+    'at 09:30 on 2032-05-03 in Pacific Daylight',
   ]) await t.test(when,async()=>{
     const parsed = batch.parseBatch('Add a task due '+when+' called Review handoff'+suffix,now);
     assert.deepEqual(parsed,{nonLocalZone:true});
@@ -379,6 +387,64 @@ test('composed offline Task clock labels cannot silently use the device timezone
     const parsed = batch.parseBatch('Add a task due 2032-05-03 at 09:30 '+marker+' called “'+title+'”'+suffix,now);
     assert.deepEqual(parsed.items?.map(({title,date,time})=>[title,date,time]),
       [[title,'2032-05-03','09:30'],['Send notes','2032-05-04','19:00']],marker);
+  }
+});
+
+
+test('offline Task batches keep exact title data but not conditional instructions or imported context',async()=>{
+  const now=new Date(2032,4,1,20).getTime();
+  const local=' due 2032-05-03 at 12:30 local time';
+  const next=' and add another task called Send notes due 2032-05-04 at 19:00';
+  for(const [literal,title] of [
+    ['“Check if the pump is off”','Check if the pump is off'],
+    ['“Never leave the gate open”','Never leave the gate open'],
+    [`'Check if O'Reilly called'`,"Check if O'Reilly called"],
+    ['PT clinic roster','PT clinic roster'],
+    ['“Pacific”','Pacific'],
+  ]){
+    const parsed=batch.parseBatch('Add a task called '+literal+local+next,now);
+    const items=[{title,date:'2032-05-03',time:'12:30'},{title:'Send notes',date:'2032-05-04',time:'19:00'}];
+    assert.deepEqual(parsed,{items});
+    for(const allow of [false,true]){
+      let cards=0,writes=0;
+      const result=await batch.executeBatch({batch:parsed,live:()=>true,
+        confirm:(label,detail)=>{
+          assert.match(label,/Add these 2 tasks/);
+          assert.ok(detail.includes(title+' · 2032-05-03 at 12:30'));
+          assert.equal(writes,0); cards++; return allow;
+        },
+        tasks:(action,args)=>{writes++;assert.equal(action,'add-many');assert.deepEqual(args,{items});return args.items;}});
+      assert.deepEqual([cards,writes],[1,Number(allow)]);
+      assert.match(result.text,allow?/Added 2 tasks/:/No tasks were added/);
+    }
+  }
+  const direct=batch.parseBatch('Add a task “Check if the pump is off”'+local+next,now);
+  assert.equal(direct.items?.[0].title,'Check if the pump is off');
+  const exact=batch.parseBatch('Add a task due 2032-05-03 at 19:00 local time called “Check if the pump is off” and add another task called “Never leave the gate open” due 2032-05-04 at 19:00',now);
+  assert.deepEqual(exact.items,[
+    {title:'Check if the pump is off',date:'2032-05-03',time:'19:00'},
+    {title:'Never leave the gate open',date:'2032-05-04',time:'19:00'},
+  ]);
+  for(const text of [
+    'Do not add a task called “Check if the pump is off”'+local+next,
+    'Add a task due 2032-05-03 at 12:30 “if the pump is off”'+next,
+    'Add a task called “Check if the pump is off”'+local+' if it is needed'+next,
+    'Add a task called “Check if the pump is off” due 2032-02-31 at 12:30'+next,
+    'Add a task called “Check if both are due tomorrow”'+next,
+    'Add a task called “Review”'+local+' “if the pump is off”'+next,
+    'Add a task called “Check if the pump is off”'+local+' and also delete the list'+next,
+    'Add a task called “Never \u202eleave the gate open”'+local+next,
+  ]){
+    const parsed=batch.parseBatch(text,now);
+    if (!parsed) continue;
+    await batch.executeBatch({batch:parsed,live:()=>true,
+      confirm:()=>assert.fail(text),tasks:()=>assert.fail(text)});
+  }
+  const copied='Add a task called “Check if the pump is off”'+local+next;
+  for(const imported of [{context:{text:copied}},{forwardedFrom:{id:'other'}}]){
+    const rows=[{role:'user',text:copied,createdAt:now,...imported},
+      {role:'model',text:'Here are two tasks'}, {role:'user',text:'Add them in Dexerion'}];
+    assert.equal(batch.priorBatch(rows,now+1000),null);
   }
 });
 

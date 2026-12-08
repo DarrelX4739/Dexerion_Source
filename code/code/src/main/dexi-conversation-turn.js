@@ -11,7 +11,7 @@ const {runNativeIntent} = require('./dexi-native-intents');
 const {bindPomodoroApproval,staleTimerApproval,executePomodoroSkill} = require('./dexi-pomodoro-skill');
 const {skillOf} = require('./ai-skills');
 const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
-const {itemsFromCalls,typedClock,typedSpan,nonLocalZone} = require('./dexi-task-proposals');
+const {itemsFromCalls,typedClock,typedSpan,nonLocalZone,batchAuthorityText} = require('./dexi-task-proposals');
 const {clarifiedClock,inferredClock,nightPeriodReply,nightAtTwelve} = require('./dexi-clock-input');
 const {readDate} = require('./dexi-calendar-date');
 const {explicitArtifact} = require('./dexi-route-intents');
@@ -157,8 +157,12 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       if (!initial || !stillFresh() || local.length!==calls.length || local.some(c=>c.parseError)) return {text:denied};
       const name=skillOf(local[0].name).id;
       let input=local[0].input;
-      if (!input || typeof input!=='object' || Array.isArray(input) ||
-          unsafeText.test(executionText(message.text,name,input))) return {text:denied};
+      if (!input || typeof input!=='object' || Array.isArray(input)) return {text:denied};
+      const authority = local.length>1 && local.every(call=>
+        skillOf(call.name).id==='manage_tasks' && call.input?.action==='add')
+        ? batchAuthorityText(message.text,local.map(call=>call.input.title))
+        : executionText(message.text,name,input);
+      if (unsafeText.test(authority)) return {text:denied};
       if (prior && (local.length!==1 || name!=='manage_tasks' || input.action!=='add' ||
           typeof input.title!=='string' || input.title.trim().toLowerCase()!==prior.title)) prior=null;
       // An opaque reference is scoped to one immediately preceding verified

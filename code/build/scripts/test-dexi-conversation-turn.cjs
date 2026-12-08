@@ -1546,6 +1546,13 @@ test('composed model-selected Task deadlines validate both the local label and a
     [prefix+date+' at 09:30 local time(utc)',[first]],
     [prefix+date+' at 09:30 (Seattle, Washington, USA)',[first]],
     [prefix+date+' at 09:30 local time (+01:00)',[first]],
+    [prefix+date+' at 09:30 in Seattle (WA)',[first]],
+    [prefix+date+' at 09:30 (Seattle, U.S.)',[first]],
+    [prefix+date+' at 09:30 Pacific',[first]],
+    [prefix+date+' at 09:30 PT',[first]],
+    [prefix+date+' at 09:30 in Seattle (Washington, U.S.)'+next,[second,first]],
+    [prefix+date+' at 0930 local time (PT)'+next,[first,second]],
+    [prefix+'at 09:30 on '+date+' in Pacific Daylight',[first]],
   ]) await t.test(phrase,async()=>{
     const {result,f,writes}=await run(phrase,calls);
     assert.deepEqual({cards:f.cards.length, writes:writes.length,events:f.events},{cards:0,writes:0,events:[]});
@@ -1556,6 +1563,7 @@ test('composed model-selected Task deadlines validate both the local label and a
     'local time in Room 39','(local time in Lab)','local time in silence','(Room Blue, WA)',
     'local time while reviewing Seattle notes','local time in the Seattle office',
     'local time +01 minute','(Seattle, Room Blue, USA)','(Seattle, Washington, Room Blue)',
+    'in Room Blue (WA)','while preparing PT exercises','for the Pacific team','(Room Blue, U.S.)',
   ]) await t.test(suffix,async()=>{
     const {result,f,writes}=await run(prefix+date+' at 09:30 '+suffix,[first]);
     assert.match(result.text,/Added/);
@@ -1574,6 +1582,87 @@ test('composed model-selected Task deadlines validate both the local label and a
   assert.match(relativeDue('30 minutes before 09:30 local time in Seattle tomorrow',at).text,/timezone.*Nothing was added/);
   assert.equal(explicitTaskZone('due at 09:30 (Room Blue, WA)'),false);
   assert.equal(explicitTaskZone('due at 09:30 (local time in the workshop)'),false);
+});
+
+
+test('model-selected Task batches ground exact quoted titles without treating them as instructions',async t=>{
+  const date='2032-05-03',time='12:30',day2='2032-05-04',clock2='19:00';
+  const add=(title,day=date,clock=time)=>({name:'manage_tasks',input:{action:'add',title,date:day,time:clock}});
+  const local=' due '+date+' at '+time+' local time';
+  const tail=' due '+day2+' at '+clock2;
+  const request=(first,second)=>'Add a task called '+first+local+' and add another task called '+second+tail;
+  async function run(text,calls,{allow=true,source={}}={}){
+    const f=fixture(),writes=[];f.allow(allow);
+    f.before(()=>assert.equal(writes.length,0));
+    const u=f.user(text,source),turn=f.make(u,{tasks:(action,args)=>{
+      assert.equal(action,'add-many');
+      assert.equal(f.cards.length,1);
+      writes.push(args.items);
+      return args.items.map((item,i)=>({...item,id:'owned-'+i}));
+    }});
+    let provider=0;
+    const result=await createSkillLoop({
+      turn:async()=>{provider++;return {toolCalls:calls,text:'Synthetic proposal only'};},
+      localTool:turn.localTool,dispatch:()=>assert.fail('must use the local Task skill only'),
+    }).run([u]);
+    assert.equal(provider,1);
+    return {f,writes,result};
+  }
+  for(const [raw1,title1,raw2,title2] of [
+    ['“Check if the pump is off”','Check if the pump is off','“Never leave the gate open”','Never leave the gate open'],
+    ['“Never leave the gate open”','Never leave the gate open','"Check if the pump is off"','Check if the pump is off'],
+    ['PT clinic roster','PT clinic roster','“Pacific”','Pacific'],
+    [`'Check if O'Reilly called'`,"Check if O'Reilly called",'PT','PT'],
+  ]) await t.test(title1+' / '+title2,async()=>{
+    for(const allow of [false,true]){
+      // Tool order differs from typed order; both verified title spans matter.
+      const {f,writes,result}=await run(request(raw1,raw2),[add(title2,day2,clock2),add(title1)],{allow});
+      assert.equal(f.cards.length,1);
+      assert.equal(writes.length,Number(allow));
+      assert.ok(f.cards[0].detail.includes(title1+' · '+date+' at '+time));
+      assert.ok(f.cards[0].detail.includes(title2+' · '+day2+' at '+clock2));
+      if (allow) assert.deepEqual(writes[0].map(({title,date,time})=>[title,date,time]),[[title1,date,time],[title2,day2,clock2]]);
+      assert.match(result.text,allow?/Added 2 tasks/:/No tasks were added/);
+    }
+  });
+  await t.test('exact date-first request with both literal descriptions',async()=>{
+    const exact='Add a task due 2032-05-03 at 19:00 local time called “Check if the pump is off” and add another task called “Never leave the gate open” due 2032-05-04 at 19:00';
+    const {f,writes,result}=await run(exact,[add('Never leave the gate open',day2,clock2),add('Check if the pump is off',date,'19:00')]);
+    assert.equal(f.cards.length,1);
+    assert.deepEqual(writes[0].map(({title,date,time})=>[title,date,time]),
+      [['Check if the pump is off',date,'19:00'],['Never leave the gate open',day2,'19:00']]);
+    assert.match(result.text,/Added 2 tasks/);
+  });
+  await t.test('quoted title directly follows an explicit add-task noun',async()=>{
+    const exact='Add a task “Check if the pump is off”'+local+' and add another task “Never leave the gate open”'+tail;
+    const {f,writes}=await run(exact,[add('Never leave the gate open',day2,clock2),add('Check if the pump is off')]);
+    assert.equal(f.cards.length,1);
+    assert.deepEqual(writes[0].map(item=>item.title),['Check if the pump is off','Never leave the gate open']);
+  });
+  const quoted='“Check if the pump is off”', normal=request(quoted,'Send notes');
+  const calls=[add('Check if the pump is off'),add('Send notes',day2,clock2)];
+  for(const [label,text,proposed,source] of [
+    ['genuinely negated','Do not '+normal,calls],
+    ['genuinely conditional',normal+' if the gate is still open',calls],
+    ['unbound extra quotation',request('“Review”','Send notes')+' “if the pump is off”',[add('Review'),calls[1]]],
+    ['unmarked residual quotation','Add a task due '+date+' at '+time+' “if the pump is off” and add another task called Send notes'+tail,
+      [add('if the pump is off'),calls[1]]],
+    ['invented provider title',normal,[add('Report pressure'),calls[1]]],
+    ['partial quote is not a grounded title',normal,[add('if the pump is off'),calls[1]]],
+    ['quoted deadline is not a missing due date','Add a task called “Check if both are due tomorrow” and add another task called Send notes'+tail,
+      [add('Check if both are due tomorrow','2032-05-02'),calls[1]]],
+    ['invalid date',normal.replace(date,'2032-02-31'),[add('Check if the pump is off','2032-02-31'),calls[1]]],
+    ['imported same bytes',normal,calls,{context:{text:normal}}],
+    ['forwarded same bytes',normal,calls,{forwardedFrom:{id:'another-conversation'}}],
+    ['raw directional control',normal.replace('pump','\u202epump'),[add('Check if the \u202epump is off'),calls[1]]],
+  ]) await t.test(label,async()=>{
+    const {f,writes}=await run(text,proposed,{source});
+    assert.deepEqual([f.cards.length,writes.length,f.events.length],[0,0,0]);
+  });
+  assert.match(relativeDue('30 minutes before 09:30 PT tomorrow',at).text,/timezone.*Nothing was added/);
+  for (const text of ['called “Check at 09:30 PT.”','due at 09:30 in Room Blue (WA)',
+    'due at 12:30 in person','due at 12:30 local time +01 minute','due at 12:30 while reviewing Pacific notes'])
+    assert.equal(explicitTaskZone(text),false,text);
 });
 
 test('a standalone proper place cannot be silently dropped from a model-selected deadline', async t => {

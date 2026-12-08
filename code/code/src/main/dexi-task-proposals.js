@@ -5,7 +5,7 @@
 // single consent card. No cross-clause borrowing of dates, times or priority.
 const { validateTaskSkill }=require('./dexi-native-intents');
 const { MAX_TASKS }=require('./dexi-task-batch');
-const { relativeDue,explicitTaskZone }=require('./dexi-relative-due');
+const { relativeDue,explicitTaskZone,maskTaskQuotes,markedTaskTitleAt }=require('./dexi-relative-due');
 const nonLocalZone=Symbol('non-local task time zone');
 const {readDate}=require('./dexi-calendar-date');
 const COMMON_DATE=/\b(?:both|all(?: (?:of )?(?:them|these|those|my tasks))?|each)(?:\s+(?:are|due|for|by|on|on the|need to be done))*\s+(today|tonight|tomorrow|yesterday|\d{4}-\d{2}-\d{2})\b/i;
@@ -18,10 +18,26 @@ function typedSpan(text,title) {
   if (found.length!==1) return null;
   return {start:found[0].index,end:found[0].index+found[0][0].length};
 }
+const unsafeControls = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
+function batchAuthorityText(text,titles) {
+  if (!Array.isArray(titles) || titles.length<2 || titles.length>MAX_TASKS ||
+      titles.some(title=>typeof title!=='string' || !title || title.length>200)) return text;
+  const spans=new Map();
+  for (const title of titles) {
+    const span=typedSpan(text,title);
+    if (span) spans.set(span.start,{...span,title});
+  }
+  // Only an exact, uniquely grounded, explicitly marked title can supply
+  // literal data. Other quotes, modifiers and controls stay visible.
+  return maskTaskQuotes(text,(quote,start)=>{
+    const span=spans.get(start+1);
+    return Boolean(span && span.end===start+quote.length-1 && quote.slice(1,-1)===span.title &&
+      !unsafeControls.test(quote) && markedTaskTitleAt(text,start));
+  });
+}
 const {typedClock}=require('./dexi-clock-input');
 function itemsFromCalls(calls,text,at) {
-  if (!Array.isArray(calls) || calls.length<2 || calls.length>MAX_TASKS || typeof text!=='string' ||
-    /\b(?:instead|rather than|or maybe|not|except|if|unless)\b/i.test(text)) return null;
+  if (!Array.isArray(calls) || calls.length<2 || calls.length>MAX_TASKS || typeof text!=='string') return null;
   const items=[];
   for (const call of calls) {
     const cmd=validateTaskSkill(call.input);
@@ -30,6 +46,8 @@ function itemsFromCalls(calls,text,at) {
     if (!span) return null;
     items.push({...span,item:cmd.input});
   }
+  const authority=batchAuthorityText(text,items.map(({item})=>item.title));
+  if (/\b(?:instead|rather than|or maybe|not|except|if|unless)\b/i.test(authority)) return null;
   items.sort((a,b)=>a.start-b.start);
   const slices=[0];
   for (let i=1;i<items.length;i++) {
@@ -42,7 +60,7 @@ function itemsFromCalls(calls,text,at) {
     slices.push(prev.end+sep.index);
   }
   slices.push(text.length);
-  const common=COMMON_DATE.exec(text)?.[1];
+  const common=COMMON_DATE.exec(authority)?.[1];
   for (let i=0;i<items.length;i++) {
     const {item,start,end}=items[i];
     const clause=text.slice(slices[i],start)+' '+text.slice(end,slices[i+1]);
@@ -60,4 +78,4 @@ function itemsFromCalls(calls,text,at) {
   }
   return items.map(({item})=>item);
 }
-module.exports={itemsFromCalls,typedClock,typedSpan,nonLocalZone};
+module.exports={itemsFromCalls,typedClock,typedSpan,nonLocalZone,batchAuthorityText};

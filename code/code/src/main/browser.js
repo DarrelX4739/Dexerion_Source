@@ -2408,6 +2408,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       rec => rec?.view && !rec.editorOwner && !rec.view.webContents.isDestroyed());
     const coversChat = Boolean(st.aiOpen && hasPreview && isCompactPreview(st, reportOverlayBounds(st)));
     const wasCovered = Boolean(st.artifactPreviewCoversChat);
+    // If the closing compact preview owned the keyboard, hand it to the
+    // newly exposed preview without uncovering inert Chat or reloading it.
+    if (restoreFocus && coversChat) {
+      try { artifactHandoffTarget(st)?.view.webContents.focus(); } catch {}
+    }
     if (!replay && coversChat === wasCovered && (fromLayout || !st.artifactFocusPending)) return;
     st.artifactPreviewCoversChat = coversChat;
     st.artifactFocusPending = null;

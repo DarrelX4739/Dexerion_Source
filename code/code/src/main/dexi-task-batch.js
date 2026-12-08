@@ -1,10 +1,12 @@
 'use strict';
 
 const { dueMsFromParts } = require('./tasks');
-const { qualifierAfterTaskClock,localZoneOnly,maskTaskQuotes,unquoteTaskTitle } = require('./dexi-relative-due');
+const { qualifierAfterTaskClock,localZoneOnly,maskTaskQuotes,unquoteTaskTitle,markedTaskTitleAt } = require('./dexi-relative-due');
 const { repeatedTaskOffset } = require('./local-clock');
 const MAX_TASKS = 5;
-const disallowed = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|\b(?:do not|don['’]t|never|if|suppose|pretend|instead of|and then|or instead)\b/i;
+const unsafeControls = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
+const disallowed = /\b(?:do not|don['’]t|never|if|suppose|pretend|instead of|and then|or instead)\b/i;
+const otherAction = /\b(?:and|also) (?:start|stop|pause|reset|delete|clear|complete)\b/i;
 const followup = /^(?:please )?(?:add|create|save) (?:them|those tasks|these tasks) (?:in dexerion|to (?:my |dexerion(?:'s)? )?tasks)[.!?]?$/i;
 const splitTask = /(?:\s*[,;.]\s*|\s+)(?:and\s+(?:also\s+)?|also\s+)(?=(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a)\s+task\b)/gi;
 const action = /^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:help me\s+)?(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a|the)\s+task\b(?:\s*:\s*|\s+)/i;
@@ -57,8 +59,13 @@ function parseItem(clause, now) {
   parts.push(rest.slice(end));
   const titles = parts.map(s => s.trim().replace(/^(?:(?:named|called|to|for)\s+)/i, '').replace(/[\s,;]+$/, '')).filter(Boolean);
   if (titles.length !== 1 || /^(?:due|at|with|by)\b|\b(?:due|at)\s+\d|\b(?:due|priority)\s*$/i.test(maskTaskQuotes(titles[0]))) return null;
-  const title = unquoteTaskTitle(titles[0]);
-  if (!title || title.length > 200 || disallowed.test(title)) return null;
+  const literal = titles[0], title = unquoteTaskTitle(literal);
+  // Only a unique whole quoted title with an explicit title marker is
+  // literal data. An unmarked conditional quote must remain visible.
+  const start = clause.indexOf(literal);
+  const authority = title !== literal && markedTaskTitleAt(clause,start) && start === clause.lastIndexOf(literal)
+    ? clause.replace(literal,()=>maskTaskQuotes(literal)) : clause;
+  if (!title || title.length > 200 || disallowed.test(authority) || otherAction.test(authority)) return null;
   try { dueMsFromParts(date, time); } catch { return null; }
   return {title,date,...(time ? {time} : {}),...(priorities.length ? {priority:priorities[0][1].toLowerCase()} : {})};
 }
@@ -74,7 +81,7 @@ function parseBatch(text, now = Date.now()) {
   }
   clauses.push(written.slice(start));
   if (clauses.length < 2 || !action.test(clauses[0])) return null;
-  if (disallowed.test(text) || /\b(?:and|also) (?:start|stop|pause|reset|delete|clear|complete)\b/i.test(text)) return {incomplete:true};
+  if (unsafeControls.test(text)) return {incomplete:true};
   const items = clauses.length <= MAX_TASKS && clauses.map(c => parseItem(c.trim(), now));
   if (items && items.includes(nonLocalZone)) return {nonLocalZone:true};
   return items && items.every(Boolean) ? { items } : { incomplete:true };
