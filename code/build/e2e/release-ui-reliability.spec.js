@@ -296,6 +296,7 @@ async function armOwnedAddressShortcut({ BrowserWindow, Menu, webContents }, { o
     return [wc, listener];
   });
   const frames = [[shellFrame, 'omnibox'], [inputFrame, selector]];
+  if (kind === 'site') frames.push([top, null]);
   async function cleanup() {
     for (const [wc, listener] of bindings) if (!wc.isDestroyed()) wc.removeListener('before-input-event', listener);
     await Promise.all(frames.map(([frame]) => frame.executeJavaScript(
@@ -303,16 +304,25 @@ async function armOwnedAddressShortcut({ BrowserWindow, Menu, webContents }, { o
   }
   try {
     for (const [frame, id] of frames) await frame.executeJavaScript('(() => {' +
-      'const control=document.getElementById(' + JSON.stringify(id) + '),controller=new AbortController(),events=[];' +
+      'const id=' + JSON.stringify(id) + ',control=id?document.getElementById(id):document.querySelector("iframe.dxa-frame"),' +
+      'controller=new AbortController(),events=[],inputEvents=[];' +
       'if(!control || window.__dexOwnedAddressShortcut)throw new Error("Invalid shortcut test control");' +
-      'window.__dexOwnedAddressShortcut={control,controller,events};' +
+      'window.__dexOwnedAddressShortcut={control,controller,events,inputEvents};' +
       'document.addEventListener("keydown",e=>{if(/^[xz]$/i.test(e.key))events.push([' +
-      'e.key.toLowerCase(),e.isTrusted,e.target===control,e.repeat]);},{capture:true,signal:controller.signal});})()');
+      'e.key.toLowerCase(),e.isTrusted,e.target===control,e.repeat]);},{capture:true,signal:controller.signal});' +
+      'document.addEventListener("input",e=>inputEvents.push([e.data,e.isTrusted,e.target===control]),' +
+      '{capture:true,signal:controller.signal});})()');
   } catch(e) { await cleanup(); throw e; }
   const report = frame => frame.executeJavaScript('(() => {const p=window.__dexOwnedAddressShortcut;if(!p)return null;' +
     'const e=p.control;return {active:document.activeElement===e,focused:document.hasFocus(),' +
     'value:typeof e.value==="string"?e.value:e.textContent,selected:typeof e.selectionStart==="number"&&' +
-    'e.value.length>0&&e.selectionStart===0&&e.selectionEnd===e.value.length,events:p.events};})()');
+    'e.value.length>0&&e.selectionStart===0&&e.selectionEnd===e.value.length,events:p.events,inputEvents:p.inputEvents};})()');
+  const inputToken = inputFrame.frameToken, inputProcess = inputFrame.processId;
+  const siteOwnsFrame = () => {
+    if (kind !== 'site' || !inputToken || !Number.isInteger(inputProcess)) return false;
+    const selected = child.focusedFrame;
+    return selected?.frameToken === inputToken && selected.processId === inputProcess;
+  };
   return {
     async seedChildFocus() {
       if (!current()) throw new Error('Fixture BrowserWindow is not foreground');
@@ -321,23 +331,49 @@ async function armOwnedAddressShortcut({ BrowserWindow, Menu, webContents }, { o
     },
     async sample() {
       if (!current()) return null;
-      const [address, content] = await Promise.all([report(shellFrame), report(inputFrame)]);
+      const [address, content, siteParent] = await Promise.all([
+        report(shellFrame), report(inputFrame), kind === 'site' ? report(top) : null,
+      ]);
       const focused = nativeOwner();
       return { owner: focused === shell ? 'shell' : focused === child ? 'child' : 'unattested',
-        nativeShell: shell.isFocused(), nativeChild: child.isFocused(), address, content, receivers: [...receivers] };
+        nativeShell: shell.isFocused(), nativeChild: child.isFocused(), address, content, siteParent,
+        siteOwnsFrame: siteOwnsFrame(), receivers: [...receivers] };
     },
     invokeRegisteredShortcut() {
-      if (nativeOwner() !== child) throw new Error('Expected the owned child before invoking the real menu action');
+      if (nativeOwner() !== child || (kind === 'site' && !siteOwnsFrame()))
+        throw new Error('Expected the owned child before invoking the real menu action');
       const item = Menu.getApplicationMenu()?.items.flatMap(group => group.submenu?.items || [])
         .find(entry => entry.label === 'Focus address bar');
       if (!item?.enabled || !/^(?:CmdOrCtrl|CommandOrControl)\+L$/i.test(item.accelerator || ''))
         throw new Error('The real CmdOrCtrl+L menu accelerator is no longer registered');
       item.click({ triggeredByAccelerator: true }, owner, child);
     },
-    send(expectedOwner, key) {
+    async send(expectedOwner, key) {
       const target = nativeOwner();
       if (!target || target !== (expectedOwner === 'child' ? child : expectedOwner === 'shell' ? shell : null) ||
           !['x','z'].includes(key)) return false;
+      if (kind === 'site' && target === child) {
+        // Electron's raw sendInputEvent forwards to the outer widget. In a
+        // sandboxed, cross-origin preview the focused input can be in another
+        // renderer. Chromium's top-page Input domain follows its focused
+        // widget; never attach to the iframe or focus it again to type the key.
+        const [parentState, frameState] = await Promise.all([report(top), report(inputFrame)]);
+        if (!parentState?.active || !parentState.focused || !frameState?.active || !frameState.focused ||
+            nativeOwner() !== target || !siteOwnsFrame()) return false;
+        const attachedHere = !target.debugger.isAttached();
+        if (attachedHere) target.debugger.attach('1.3');
+        try {
+          const spec = { key, code: 'Key' + key.toUpperCase(),
+            windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
+          for (const [type, fields] of [['keyDown', { text: key, unmodifiedText: key }], ['keyUp', {}]]) {
+            if (nativeOwner() !== target || !siteOwnsFrame()) throw new Error('Website fixture lost native frame ownership');
+            await target.debugger.sendCommand('Input.dispatchKeyEvent', { ...spec, type, ...fields });
+          }
+        } finally {
+          if (attachedHere && !target.isDestroyed() && target.debugger.isAttached()) target.debugger.detach();
+        }
+        return true;
+      }
       // Electron's raw keydown is not the text packet. Keep one complete,
       // harmless key with both native receipt and trusted DOM receipt.
       target.sendInputEvent({ type: 'keyDown', keyCode: key });
@@ -402,16 +438,34 @@ test('Ctrl+L menu action transfers real Address input ownership from a tab and b
         await expect.poll(async () => { baseline = await sample(); return baseline; }).toMatchObject({
           owner: 'child', nativeShell: false, nativeChild: true, receivers: [],
           content: { active: true, focused: true, events: [] }, address: { events: [] },
+          ...(kind === 'site' ? { siteOwnsFrame: true, siteParent: { active: true, focused: true, events: [], inputEvents: [] } } : {}),
         });
         receipt.phase = 'child-control';
         expect(await probe.evaluate(p => p.send('shell','x'))).toBe(false); // never pick the shell just to make the test pass
         expect(await probe.evaluate(p => p.send('child','x'))).toBe(true);
         const trusted = key => [[key, true, true, false]];
-        await expect.poll(sample).toMatchObject({
-          owner: 'child', receivers: [['child','x']], address: { value: baseline.address.value, events: [] },
-          content: { value: kind === 'report' ? baseline.content.value : baseline.content.value + 'x', events: trusted('x') },
+        const trustedEdit = key => [[key, true, true]];
+        const site = kind === 'site';
+        const previewParentUntouched = { events: [], inputEvents: [] };
+        let beforeShortcut;
+        await expect.poll(async () => { beforeShortcut = await sample(); return beforeShortcut; }).toMatchObject({
+          owner: 'child', address: { value: baseline.address.value, events: [], ...(site ? { inputEvents: [] } : {}) },
+          content: { value: kind === 'report' ? baseline.content.value : baseline.content.value + 'x', events: trusted('x'),
+            ...(site ? { inputEvents: trustedEdit('x') } : {}) },
+          ...(site ? { siteOwnsFrame: true, siteParent: { active: true, focused: true, ...previewParentUntouched } }
+            : { receivers: [['child','x']] }),
         });
-        const unchangedChild = (await sample()).content.value;
+        const unchangedChild = beforeShortcut.content.value;
+        // The CDP key has no OS event, so it need not visit Electron's
+        // before-input-event hook. The exact child widget is attested by the
+        // native owner and trusted DOM input, not by synthesising an observer.
+        const priorReceivers = beforeShortcut.receivers;
+        if (site) {
+          if (priorReceivers.length) expect(priorReceivers).toEqual([['child','x']]);
+          receipt.siteChildInput = { transport: 'Chromium focused widget through owned Website preview',
+            parentWasFocusedOnFrame: true, nativeFocusedFrameMatched: true, parentReceivedNoKey: true,
+            trustedChildKey: true, trustedChildEdit: true, childValueChanged: true, nativeBeforeInput: priorReceivers };
+        }
         receipt.childOnlyBefore = true;
         receipt.phase = 'shortcut';
         await probe.evaluate(p => p.invokeRegisteredShortcut());
@@ -421,15 +475,18 @@ test('Ctrl+L menu action transfers real Address input ownership from a tab and b
             wantedAddress: switched.address?.active && switched.address?.selected };
           return switched;
         }).toMatchObject({ owner: 'shell', nativeShell: true, nativeChild: false,
-          address: { active: true, focused: true, selected: true, value: baseline.address.value, events: [] },
-          content: { value: unchangedChild, events: trusted('x') }, receivers: [['child','x']] });
+          address: { active: true, focused: true, selected: true, value: baseline.address.value,
+            events: [], ...(site ? { inputEvents: [] } : {}) },
+          content: { value: unchangedChild, events: trusted('x'), ...(site ? { inputEvents: trustedEdit('x') } : {}) },
+          receivers: priorReceivers, ...(site ? { siteParent: previewParentUntouched } : {}) });
         receipt.phase = 'trusted-letter';
         expect(await probe.evaluate(p => p.send('child','z'))).toBe(false);
         expect(await probe.evaluate(p => p.send('shell','z'))).toBe(true);
         await expect.poll(async () => { typed = await sample(); return typed; }).toMatchObject({
-          address: { active: true, value: 'z', events: trusted('z') },
-          content: { value: unchangedChild, events: trusted('x') },
-          receivers: [['child','x'], ['shell','z']],
+          address: { active: true, value: 'z', events: trusted('z'), ...(site ? { inputEvents: trustedEdit('z') } : {}) },
+          content: { value: unchangedChild, events: trusted('x'), ...(site ? { inputEvents: trustedEdit('x') } : {}) },
+          receivers: [...priorReceivers, ['shell','z']],
+          ...(site ? { siteParent: previewParentUntouched } : {}),
         });
         expect(await active()).toMatchObject({ id: tabId, url });
         receipt.exactAddressEdit = true;
