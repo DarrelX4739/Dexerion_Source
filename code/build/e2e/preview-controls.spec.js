@@ -1140,6 +1140,56 @@ test('Report and Website previews survive the narrow Chat breakpoint and restore
   }
 });
 
+// Main-process observations do not execute script in a covered renderer.
+// On a stacked preview its script may not run until the front view closes.
+async function ownedStackState({ BrowserWindow, Menu, webContents }, { ownerId, chatId, indices, action, closedId }) {
+  const owner = BrowserWindow.fromId(ownerId);
+  if (!owner || owner.isDestroyed() || !owner.isVisible() || owner.isMinimized()) return null;
+  const shell = owner.webContents, children = owner.contentView.children;
+  const visible = children.filter(v => v.getVisible() && v.webContents && !v.webContents.isDestroyed() &&
+    v.getBounds().width > 0 && v.getBounds().height > 0);
+  const exact = Object.fromEntries(['report', 'site'].map(kind => {
+    const matching = visible.filter(v => {
+      const raw = v.webContents.getURL();
+      if (!raw.startsWith('dexerion://')) return false;
+      const url = new URL(raw);
+      return url.hostname === (kind === 'report' ? 'report' : 'artifact') &&
+        url.searchParams.get('overlay') === '1' && !url.searchParams.has('edit') &&
+        url.searchParams.get('chat') === chatId && url.searchParams.get('i') === String(indices[kind]);
+    });
+    return [kind, matching.length === 1 ? matching[0] : null];
+  }));
+  const foreground = () => !owner.isDestroyed() && owner.isVisible() && !owner.isMinimized() &&
+    owner.isFocused() && BrowserWindow.getFocusedWindow() === owner;
+  const focusOwner = () => {
+    if (!foreground()) return null;
+    const focused = [...new Set([shell, ...visible.map(v => v.webContents)])].filter(wc => wc.isFocused());
+    return focused.length === 1 && focused[0] === webContents.getFocusedWebContents() ? focused[0] : null;
+  };
+  if (action === 'address-menu') {
+    if (!foreground() || !exact.report || !exact.site) return false;
+    const item = Menu.getApplicationMenu()?.items.flatMap(group => group.submenu?.items || [])
+      .find(entry => entry.label === 'Focus address bar');
+    if (!item?.enabled || !/^(?:CmdOrCtrl|CommandOrControl)\+L$/i.test(item.accelerator || '')) return false;
+    item.click({triggeredByAccelerator:true}, owner, focusOwner() || shell);
+    return true;
+  }
+  if (action === 'address-end') {
+    if (focusOwner() !== shell) return false;
+    shell.sendInputEvent({type:'keyDown',keyCode:'End'});
+    shell.sendInputEvent({type:'keyUp',keyCode:'End'});
+    return true;
+  }
+  const record = v => v && ({id:v.webContents.id, token:v.webContents.mainFrame.frameToken,
+    url:v.webContents.getURL(), bounds:v.getBounds()});
+  const current = focusOwner(), past = Number.isInteger(closedId) ? webContents.fromId(closedId) : null;
+  return { report:record(exact.report), site:record(exact.site),
+    destroyed:Number.isInteger(closedId) && (!past || past.isDestroyed()),
+    front:exact.site && children.indexOf(exact.site)>children.indexOf(exact.report) ? 'site' : exact.report ? 'report' : null,
+    owner:!current ? 'unattested' : current===shell ? 'shell' : current===exact.site?.webContents ? 'site' :
+      current===exact.report?.webContents ? 'report' : 'other' };
+}
+
 test('Closing a focused stacked preview keeps the exposed preview keyboard-accessible', async ({}, info) => {
   const mock = await startAiMock();
   const checks = [];
@@ -1151,7 +1201,7 @@ test('Closing a focused stacked preview keeps the exposed preview keyboard-acces
     const ownerId = await owner.evaluate(w => w.id);
     const rpc = (channel, ...args) => win.evaluate(([name, values]) => window.dexerion.invoke(name, ...values), [channel, args]);
     const resize = width => owner.evaluate((w, width) => w.setContentSize(width, 640), width);
-    const sidebar = win.locator('#ai-sidebar'), composer = sidebar.locator('#ai-input'), address = win.locator('#omnibox');
+    const sidebar = win.locator('#ai-sidebar'), composer = sidebar.locator('#ai-input');
     const draft = 'Unsent draft across stacked previews.';
     const shell = () => win.evaluate(() => {
       const panel = document.getElementById('ai-sidebar'), input = document.getElementById('ai-input');
@@ -1175,72 +1225,108 @@ test('Closing a focused stacked preview keeps the exposed preview keyboard-acces
     const messages = (await rpc('dex:ai-chat-open', chat.id)).messages;
     const indices = Object.fromEntries(['report', 'site'].map(kind => [kind, messages.findIndex(m => m.artifact?.kind === kind)]));
     expect(Object.values(indices).every(index => index >= 0)).toBe(true);
-    const preview = (kind, action, witness) => inMain(app, 'inspect owned stacked ' + kind, readOwnedNarrowPreview,
+    const preview = (kind, phase, action, witness) => inMain(app, phase + ': owned ' + kind, readOwnedNarrowPreview,
       { ownerId, kind, chatId: chat.id, index: indices[kind], action, witness });
+    const native = (phase, action, closedId) => inMain(app, phase + ': native stack', ownedStackState,
+      { ownerId, chatId: chat.id, indices, action, closedId });
     const show = kind => rpc(`dex:${kind}-overlay-open`, { chatId: chat.id, index: indices[kind] });
     const close = kind => rpc(`dex:${kind}-overlay-close`);
-    const escape = kind => preview(kind, 'escape', 'stacked-preview-escape-' + randomUUID());
+    const escape = kind => preview(kind, 'trusted Escape', 'escape', 'stacked-preview-escape-' + randomUUID());
     const keep = ({ id, token, url, origin, title, text, served }) => ({ id, token, url, origin, title, text, served });
-    const openBoth = async order => {
+    const nativeIdentity = ({id,token,url}) => ({id,token,url});
+    const openBoth = async (order, seed) => {
       await resize(1200);
       await expect.poll(shell).toMatchObject({ width: 1200, covered: false, inert: false });
+      const initial = {};
       for (const kind of order) {
         expect(await show(kind)).toBe(true);
-        await expect.poll(async () => !!(await preview(kind))?.exit).toBe(true);
+        if (seed) {
+          // Sample/seed the view just opened, before another preview covers it.
+          let pane;
+          await expect.poll(async () => {
+            pane = await preview(kind, 'seed newly opened preview', 'seed');
+            return pane?.exit && (kind === 'site' ? pane.served?.text === 'Pong' : pane.text === 'Owned report search');
+          }).toBe(true);
+          initial[kind] = keep(pane);
+        } else await expect.poll(async () => !!(await native('open for Address control'))?.[kind]).toBe(true);
       }
-    };
-    const observeStack = async width => {
-      for (const [kind, focused] of [['site', true], ['report', false]]) {
-        await expect.poll(async () => {
-          const [ui, pane] = await Promise.all([shell(), preview(kind)]);
-          return ui.width === width && ui.covered && ui.inert && ui.draft === draft && pane?.exit &&
-            pane.focused === focused && Math.abs(pane.bounds.x - ui.rail) <= 2 &&
-            Math.abs(pane.bounds.width + ui.rail - width) <= 2 && Math.abs(pane.width - pane.bounds.width) <= 1;
-        }).toBe(true);
-      }
+      return initial;
     };
     await composer.fill(draft);
     for (const order of [['report', 'site'], ['site', 'report']]) for (const width of [650, 520]) {
       await test.step(`Transfer from Website to Report at ${width}px, opened ${order.join(' first, then ')}`, async () => {
-        await openBoth(order);
-        const report = keep(await preview('report', 'seed'));
-        const site = keep(await preview('site', 'seed'));
-        expect(report.text).toBe('Owned report search');
-        expect(site.served.text).toBe('Pong');
+        const {report,site} = await openBoth(order, true);
+        // Acquire the shell through a real native command before activating
+        // its composer; DOM focus alone can be emulated by Playwright.
+        expect(await native('activate shell before focusing Chat', 'address-menu')).toBe(true);
+        await expect.poll(shell).toMatchObject({ addressFocus: true });
         await composer.focus();
         await expect.poll(shell).toMatchObject({ composerFocus: true, draft });
+        await expect.poll(() => native('Chat owns before shrink')).toMatchObject({owner:'shell'});
         await resize(width);
-        await observeStack(width);
-        expect(keep(await preview('site'))).toEqual(site);
-        expect(keep(await preview('report'))).toEqual(report);
-        // Both Escapes are sent only to the naturally focused native view;
-        // the helper attests trusted renderer input and never focuses it.
-        expect(await escape('site')).toEqual({ trusted: true, crashed: false });
-        await expect.poll(() => preview('site')).toBeNull();
+        await expect.poll(shell).toMatchObject({ width, covered: true, inert: true, composerFocus: false, draft });
+        const {rail} = await shell();
         await expect.poll(async () => {
-          const pane = await preview('report');
+          const stack = await native('both previews after shrink');
+          if (!stack?.report || !stack.site) return null;
+          const fills = pane => Math.abs(pane.bounds.x - rail) <= 2 &&
+            Math.abs(pane.bounds.x + pane.bounds.width - width) <= 2;
+          return {front:stack.front, owner:stack.owner, report:nativeIdentity(stack.report), site:nativeIdentity(stack.site),
+            bothFill:fills(stack.report) && fills(stack.site)};
+        }).toEqual({front:'site', owner:'site', report:nativeIdentity(report), site:nativeIdentity(site), bothFill:true});
+        const top = await preview('site', 'Website before the first Escape');
+        expect(top?.exit && top.focused && Math.abs(top.width - top.bounds.width) <= 1).toBe(true);
+        expect(keep(top)).toEqual(site);
+        // Both Escapes go to app-selected owners. The Report was not queried
+        // or focused by the harness while it was underneath the Website.
+        expect(await escape('site')).toEqual({ trusted: true, crashed: false });
+        await expect.poll(() => native('after first Escape', null, site.id)).toMatchObject({
+          site:null, report:nativeIdentity(report), front:'report', owner:'report', destroyed:true });
+        await expect.poll(async () => {
+          const pane = await preview('report', 'exposed Report after first Escape');
           return pane && { focus: pane.focused, exit: pane.exit, sameDocument: isDeepStrictEqual(keep(pane), report) };
         }).toEqual({ focus: true, exit: true, sameDocument: true });
         await expect.poll(shell).toMatchObject({ width, covered: true, inert: true, composerFocus: false, draft });
         expect(await escape('report')).toEqual({ trusted: true, crashed: false });
-        await expect.poll(() => preview('report')).toBeNull();
+        await expect.poll(() => native('after second Escape', null, report.id)).toMatchObject({
+          site:null, report:null, owner:'shell', destroyed:true });
         await expect.poll(shell).toMatchObject({ width, covered: false, inert: false, composerFocus: true, draft });
         checks.push({ order, width, sameWebsiteBeforeClose: true, sameReportAfterHandoff: true,
           trustedEscapeInBoth: true, chatCoveredBetweenCloses: true, composerRestored: true });
       });
     }
     await test.step('Closing an unfocused compact preview does not steal Address focus', async () => {
-      await openBoth(['report', 'site']);
-      await address.focus();
+      await openBoth(['report', 'site'], false);
+      // Use the registered address command, not a Playwright caret that
+      // could leave the Website as the real Electron keyboard owner.
+      expect(await native('enter Address via registered accelerator', 'address-menu')).toBe(true);
+      await expect.poll(() => native('Address owns before resize')).toMatchObject({owner:'shell'});
       await expect.poll(shell).toMatchObject({ addressFocus: true });
       await resize(520);
       await expect.poll(shell).toMatchObject({ width: 520, covered: true, inert: true, addressFocus: true, draft });
+      let before;
+      await expect.poll(async () => {
+        before = await native('Address owns before closing Website');
+        return before?.report && before.site ? {owner:before.owner,front:before.front} : null;
+      }).toEqual({owner:'shell',front:'site'});
       expect(await close('site')).toBe(true);
-      await expect.poll(() => preview('site')).toBeNull();
-      expect((await preview('report'))?.focused).toBe(false);
+      await expect.poll(() => native('Address owns after closing Website', null, before.site.id)).toMatchObject({
+        site:null,report:nativeIdentity(before.report),owner:'shell',front:'report',destroyed:true });
       await expect.poll(shell).toMatchObject({ covered: true, inert: true, addressFocus: true, draft });
       expect(await close('report')).toBe(true);
+      await expect.poll(() => native('Address owns after closing Report', null, before.report.id)).toMatchObject({
+        site:null,report:null,owner:'shell',destroyed:true });
       await expect.poll(shell).toMatchObject({ covered: false, inert: false, addressFocus: true, draft });
+      const witness = await win.evaluateHandle(() => {
+        const field = document.getElementById('omnibox');
+        const hits = [];
+        field.addEventListener('keydown', event => hits.push([event.key, event.isTrusted]), {once:true});
+        return hits;
+      });
+      try {
+        expect(await native('Address key without refocus', 'address-end')).toBe(true);
+        await expect.poll(() => witness.jsonValue()).toEqual([['End',true]]);
+      } finally { await witness.dispose(); }
       checks.push({ width: 520, unfocusedClosesPreserveAddressFocus: true });
     });
     expect(mock.requests.filter(request => !isNarrowPreviewFixtureWarmup(request))).toEqual([]);
