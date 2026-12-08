@@ -1505,6 +1505,77 @@ test('a city clock immediately after the deadline day is still explicit in norma
   assert.match(relativeDue('30 minutes before 7 pm tomorrow Toronto time',at).text,/timezone.*Nothing was added/);
 });
 
+
+test('composed model-selected Task deadlines validate both the local label and attached place',async t=>{
+  const date='2032-05-03', time='09:30';
+  const add=(title,day=date,clock=time)=>({name:'manage_tasks',input:{action:'add',title,date:day,time:clock}});
+  const first=add('Review handoff'),second=add('Send notes','2032-05-04','19:00');
+  async function run(text,toolCalls){
+    const f=fixture(),writes=[];
+    let providerCalls=0;
+    const u=f.user(text),turn=f.make(u,{tasks:(action,input)=>{
+      assert.equal(f.cards.length,1,'exactly one consent before either write');
+      writes.push({action,input});
+      if(action==='add') return {...input,id:'owned-task'};
+      assert.equal(action,'add-many');
+      return input.items.map((item,i)=>({...item,id:'owned-'+i}));
+    }});
+    const result=await createSkillLoop({
+      turn:async()=>{providerCalls++;return {toolCalls,text:'Unverified provider prose'};},
+      localTool:turn.localTool,
+      dispatch:()=>assert.fail('the model proposal must stay in the selected local tool'),
+    }).run([u]);
+    assert.equal(providerCalls,1);
+    return {result,f,writes};
+  }
+  const prefix='Add a task called Review handoff due ';
+  const next='; add a task called Send notes due 2032-05-04 at 19:00';
+  for(const [phrase,calls] of [
+    [prefix+date+' at 09:30 local time in Seattle',[first]],
+    [prefix+date+' at 09:30 (local time in Seattle)',[first]],
+    [prefix+date+' at 09:30 (Seattle, WA)',[first]],
+    [prefix+date+' at 09:30 (Seattle, Washington)',[first]],
+    [prefix+date+' at 09:30 (Seattle, USA)',[first]],
+    [prefix+date+' at 09:30 (seattle, wa)',[first]],
+    [prefix+'at 09:30 on '+date+' my local time in seattle',[first]],
+    [prefix+date+' at 0930 local time in San Francisco'+next,[second,first]],
+    [prefix+date+' at 09:30 local time (Seattle, WA)',[first]],
+    [prefix+date+' at 09:30 local time in utc',[first]],
+    [prefix+date+' at 09:30 local time (uTc)',[first]],
+    [prefix+date+' at 09:30 (local time in gmt)',[first]],
+    [prefix+date+' at 09:30 local time(utc)',[first]],
+    [prefix+date+' at 09:30 (Seattle, Washington, USA)',[first]],
+    [prefix+date+' at 09:30 local time (+01:00)',[first]],
+  ]) await t.test(phrase,async()=>{
+    const {result,f,writes}=await run(phrase,calls);
+    assert.deepEqual({cards:f.cards.length, writes:writes.length,events:f.events},{cards:0,writes:0,events:[]});
+    assert.match(result.text,/timezone.*Nothing was added/);
+  });
+  for (const suffix of [
+    'local time','my time','device time','(local time)','(my local time)',
+    'local time in Room 39','(local time in Lab)','local time in silence','(Room Blue, WA)',
+    'local time while reviewing Seattle notes','local time in the Seattle office',
+    'local time +01 minute','(Seattle, Room Blue, USA)','(Seattle, Washington, Room Blue)',
+  ]) await t.test(suffix,async()=>{
+    const {result,f,writes}=await run(prefix+date+' at 09:30 '+suffix,[first]);
+    assert.match(result.text,/Added/);
+    assert.equal(f.cards.length,1);
+    assert.deepEqual(writes,[{action:'add',input:{title:'Review handoff',date,time}}]);
+  });
+  for (const [title,text] of [
+    ['Compare 12:30 (Seattle, WA)','Add a task called "Compare 12:30 (Seattle, WA)" due '+date+' at 09:30 device time'],
+    ['Compare 12:30 local time in Seattle','Add a task due '+date+' at 09:30 local time called “Compare 12:30 local time in Seattle”'],
+  ]) await t.test(title,async()=>{
+    const {result,f,writes}=await run(text,[add(title)]);
+    assert.match(result.text,/Added/);
+    assert.equal(f.cards.length,1);
+    assert.deepEqual(writes,[{action:'add',input:{title,date,time}}]);
+  });
+  assert.match(relativeDue('30 minutes before 09:30 local time in Seattle tomorrow',at).text,/timezone.*Nothing was added/);
+  assert.equal(explicitTaskZone('due at 09:30 (Room Blue, WA)'),false);
+  assert.equal(explicitTaskZone('due at 09:30 (local time in the workshop)'),false);
+});
+
 test('a standalone proper place cannot be silently dropped from a model-selected deadline', async t => {
   const add=(title,date='2032-05-03',time='09:30')=>({name:'manage_tasks',input:{action:'add',title,date,time}});
   const handoff=add('Review handoff'), notes=add('Send notes','2032-05-04','19:00');

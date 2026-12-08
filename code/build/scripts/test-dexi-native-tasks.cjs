@@ -348,6 +348,40 @@ test('offline task batches use only unquoted deadlines and keep quoted titles an
 });
 
 
+
+test('composed offline Task clock labels cannot silently use the device timezone', async t=>{
+  const now = new Date(2032,4,1,20).getTime();
+  const suffix = ' and add another task called Send notes due 2032-05-04 at 19:00';
+  for (const when of [
+    '2032-05-03 at 09:30 local time in Seattle',
+    '2032-05-03 at 09:30 (local time in seattle)',
+    '2032-05-03 at 09:30 (Seattle, WA)',
+    '2032-05-03 at 09:30 my local time in San Francisco',
+    'at 09:30 on 2032-05-03 local time in Seattle',
+    '2032-05-03 at 0930 local time (seattle, wa)',
+    '2032-05-03 at 09:30 (Seattle, Washington)',
+    '2032-05-03 at 09:30 (Seattle, USA)',
+    '2032-05-03 at 09:30 local time in utc',
+    '2032-05-03 at 09:30 local time (utc)',
+    '2032-05-03 at 09:30 (local time in gmt)',
+    '2032-05-03 at 09:30 (Seattle, Washington, USA)',
+    '2032-05-03 at 09:30 local time (+01:00)',
+  ]) await t.test(when,async()=>{
+    const parsed = batch.parseBatch('Add a task due '+when+' called Review handoff'+suffix,now);
+    assert.deepEqual(parsed,{nonLocalZone:true});
+    const result = await batch.executeBatch({batch:parsed,live:()=>true,
+      confirm:()=>assert.fail('no consent before a supported deadline'),
+      tasks:()=>assert.fail('no partial or device-local batch write')});
+    assert.match(result.text,/timezone.*Nothing was added/);
+  });
+  for (const marker of ['local time','my time','device time','(local time)','(my local time)']) {
+    const title='Compare 12:30 (Seattle, WA) with Sydney notes';
+    const parsed = batch.parseBatch('Add a task due 2032-05-03 at 09:30 '+marker+' called “'+title+'”'+suffix,now);
+    assert.deepEqual(parsed.items?.map(({title,date,time})=>[title,date,time]),
+      [[title,'2032-05-03','09:30'],['Send notes','2032-05-04','19:00']],marker);
+  }
+});
+
 // Execute the real scheduler, including its first sweep and task-change rearm,
 // with only timers, account access and notification delivery replaced.
 function reminderFixture(accounts, { legacy = false, unreadable = [], notify, persist, linuxTransport } = {}) {

@@ -183,6 +183,45 @@ async function shell(t, railMode = 'expanded', gate = null) {
   return {w, doc, $, state, calls, emit, overlay};
 }
 
+test('a second legitimate Address shortcut may regain the field within the menu dedupe interval', async t => {
+  const {w, doc, $, calls, emit} = await shell(t);
+  const address = $('#omnibox'), chat = $('#ai-input');
+  let now = 1000;
+  w.Date.now = () => now;
+  const selected = () => {
+    assert.equal(doc.activeElement, address);
+    assert.ok(address.value.length > 0);
+    assert.equal(address.selectionStart, 0);
+    assert.equal(address.selectionEnd, address.value.length);
+  };
+  emit('dex:menu', 'focus-url');
+  selected();
+
+  // A user can leave Address and make a new request well before duplicate
+  // non-idempotent menu deliveries stop being suppressed.
+  emit('dex:ai-open');
+  await tick();
+  chat.value = 'Preserved draft';
+  assert.equal(doc.activeElement, chat);
+  now = 1040;
+  emit('dex:menu', 'focus-url');
+  selected();
+  assert.equal(chat.value, 'Preserved draft');
+
+  // Ctrl+L also reselects when the caret is already in the address.
+  address.setSelectionRange(3, 3);
+  now = 1080;
+  address.dispatchEvent(new w.KeyboardEvent('keydown',{key:'l',ctrlKey:true,bubbles:true,cancelable:true}));
+  selected();
+
+  // The dedupe remains in force for actual side effects.
+  now = 1120;
+  emit('dex:menu', 'new-tab');
+  now = 1160;
+  emit('dex:menu', 'new-tab');
+  assert.deepEqual(calls.filter(([id]) => id === 'dex:new-tab'), [['dex:new-tab','dexerion://newtab',false]]);
+});
+
 test('Dexi header closes through its own control and gives keyboard focus back to the launcher', async t => {
   const {doc,$,calls,emit} = await shell(t);
   const panel = $('#ai-sidebar');

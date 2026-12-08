@@ -56,6 +56,8 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     seattleTasks:'Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00',
     seattleParentheses:'Add a task due 2032-05-03 at 09:30 (Seattle) called Review handoff and add another task called Send notes due 2032-05-04 at 19:00',
     seattleTerminal:'Add a task called Review handoff due 2032-05-03 at 09:30 in seattle',
+    seattleNamedLocal:'Add a task called Review handoff due 2032-05-03 at 09:30 local time in Seattle',
+    seattleCityState:'Add a task called Review handoff due 2032-05-03 at 09:30 (Seattle, WA)',
 
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
@@ -86,6 +88,8 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
 
     const calls={
       [messages.seattleTerminal]:['manage_tasks',{action:'add',title:'Review handoff',date:'2032-05-03',time:'09:30'}],
+      [messages.seattleNamedLocal]:['manage_tasks',{action:'add',title:'Review handoff',date:'2032-05-03',time:'09:30'}],
+      [messages.seattleCityState]:['manage_tasks',{action:'add',title:'Review handoff',date:'2032-05-03',time:'09:30'}],
       [messages.incident]:['manage_tasks',{action:'add',title:'attend music info session at e39'}],
       [messages.complete]:['manage_tasks',{action:'complete',title:'attend music info session at e39'}],
       [messages.reopen]:['manage_tasks',{action:'reopen',title:'attend music info session at e39'}],
@@ -301,6 +305,8 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       ['Reject a connected task batch that treats an explicit Seattle clock as device-local time', 'dexi-seattle-connected-task-refusal', messages.seattleTasks],
       ['Reject a parenthesized Seattle deadline after scripted Tasks selection', 'dexi-seattle-connected-parentheses-refusal', messages.seattleParentheses],
       ['Reject lowercase terminal in seattle after a scripted single Tasks selection', 'dexi-seattle-connected-terminal-refusal', messages.seattleTerminal],
+      ['Reject local time explicitly qualified as Seattle after scripted Tasks selection', 'dexi-seattle-connected-named-local-refusal', messages.seattleNamedLocal],
+      ['Reject a parenthesized Seattle city and state after scripted Tasks selection', 'dexi-seattle-connected-city-state-refusal', messages.seattleCityState],
     ]) await test.step(stepName, async () => {
       const before = await rpc('dex:tasks-list');
       const replies = thread.locator('.ai-message.model'), count = await replies.count();

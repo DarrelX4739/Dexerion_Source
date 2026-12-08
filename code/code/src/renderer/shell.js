@@ -2176,10 +2176,11 @@ commandDialog.addEventListener('keydown', e => {
 let lastAct = '', lastActT = 0;
 function menuAction(m) {
   if (m === 'toggle-options-menu') return toggleOptionsMenu(true, true);
-  // Shortcuts can arrive twice (shell key handler + app-menu accelerator);
-  // collapse duplicates so one press never opens two tabs etc.
+  // Shortcuts can arrive twice (shell key handler + app-menu accelerator).
+  // Dedupe side effects, but always honor an Address selection: a different
+  // native view can have taken the keyboard since the previous shortcut.
   const now = Date.now();
-  if (m === lastAct && now - lastActT < 350) return;
+  if (m !== 'focus-url' && m === lastAct && now - lastActT < 350) return;
   lastAct = m; lastActT = now;
   closeMenu();
   if (!S) return;

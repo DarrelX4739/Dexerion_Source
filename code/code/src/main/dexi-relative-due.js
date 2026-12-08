@@ -16,7 +16,8 @@ const namedZoneAfterClock = /^(?:\s*[,–—]\s*|\s+)(?:in\s+)?(?:\(\s*)?(?:(?:(
 const region = /\b(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc|US|Canada|Brazil|Chile|Mexico)\/[A-Z0-9_.+-]+/i;
 const offset = /^\s*(?:[+-]\d\d:?\d\d(?!\d)|Z\b)/i;
 const clockToken = /\b(?:\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?|\d{1,2}(?:\s*\d{2})?\s*[ap]\.?m\.?|(?:noon|midnight)\b)/gi;
-const localQualifier = /^(?:\s*[,–—]\s*|\s+)(?:in\s+)?(?:local time|my time|device time)\b/i;
+const localClockWords = String.raw`(?:local|my(?:[ \t]+local)?|device)[ \t]+time\b`;
+const localQualifier = new RegExp(String.raw`^(?:\s*[,–—]\s*|\s+)(?:in\s+)?${localClockWords}`,'i');
 // IANA location labels serve only as a warning, never as a conversion table.
 const clockCities = new Set((Intl.supportedValuesOf?.('timeZone') || []).map(zone =>
   zone.split('/').at(-1).replaceAll('_', ' ').toLowerCase()));
@@ -32,7 +33,9 @@ const packedDeadlineClock = /\b(?:at|by|before|after)[ \t]+(?:[01]\d|2[0-3])[0-5
 const deadlineDayAfterClock = /^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:today|tomorrow|tonight|yesterday|(?:on[ \t]+)?\d{4}-\d{2}-\d{2})\b/i;
 const cityQualifierEnds = new RegExp('^(?:'+labelEnd+')','i');
 const cityLocationAfterClock = new RegExp(String.raw`^${locationGap}(?:\([ \t]*)?in[ \t]+(?:\([ \t]*)?(${locationName})(?=${labelEnd})`,'iu');
-const parenthesizedPlace = new RegExp(String.raw`^${locationGap}\([ \t]*(${locationName})[ \t]*\)(?=${labelEnd})`,'iu');
+const jurisdictionSuffix = String.raw`[ \t]*,[ \t]*(${locationName})`;
+const parenthesizedPlace = new RegExp(String.raw`^${locationGap}\([ \t]*(${locationName})(?:${jurisdictionSuffix})?(?:${jurisdictionSuffix})?[ \t]*\)(?=${labelEnd})`,'iu');
+const parenthesizedLocal = new RegExp(String.raw`^${locationGap}\([ \t]*(?:in[ \t]+)?${localClockWords}([^()\r\n]*)\)(?=${labelEnd})`,'iu');
 const properPlace = /^\p{Lu}[\p{L}\p{M}]*(?:[-’'][\p{L}\p{M}]+|[ \t]+(?:(?:of|de|del|la|el)[ \t]+)?\p{Lu}[\p{L}\p{M}]*)*$/u;
 const calendarWord = /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)$/i;
 const ordinaryQualifier = /^(?:a|an|the|my|your|our|their|his|her|this|that|its|person|practice|writing|silence|costume|time|advance|progress|class|school|bed|office|meeting|room|workshop|work|public|private|local|device)\b/i;
@@ -54,21 +57,41 @@ function namedLocation(label,allowNamedPlace,explicitLabel = false) {
   return clockCities.has(name) || (allowNamedPlace && !calendarWord.test(name) && !ordinaryQualifier.test(name) &&
     (properPlace.test(label) || clockPlaceAliases.has(name) || explicitLabel));
 }
-function knownCityLocation(tail,allowNamedPlace) {
+function knownCityLocation(tail,allowNamedPlace,strict = false) {
   const named = cityLocationAfterClock.exec(tail);
-  if (named) {
+  if (named && (!strict || !ordinaryDeadlineNote.test(named[1]))) {
     const after = tail.slice(named[0].length);
     if (namedLocation(named[1],allowNamedPlace,
-      /^[ \t]*\)?[ \t]+(?:called|named)\b/i.test(after))) return true;
+      !strict && /^[ \t]*\)?[ \t]+(?:called|named)\b/i.test(after))) return true;
   }
   const paren = allowNamedPlace && parenthesizedPlace.exec(tail);
-  return Boolean(paren && !ordinaryDeadlineNote.test(paren[1]) &&
-    namedLocation(paren[1],true));
+  if (!paren || ordinaryDeadlineNote.test(paren[1]) || !namedLocation(paren[1],true)) return false;
+  // A paired city can have a region and country, but no arbitrary prose.
+  return paren.slice(2).filter(Boolean).every(jurisdiction=>
+    !ordinaryQualifier.test(jurisdiction) && !ordinaryDeadlineNote.test(jurisdiction) &&
+    (/^(?:[A-Za-z]{2}|[A-Z]{3})$/.test(jurisdiction) || properPlace.test(jurisdiction)));
 }
-function knownCityTime(tail,allowNamedPlace) {
+function knownCityTime(tail,allowNamedPlace,strict = false) {
   const found = cityTimeAfterClock.exec(tail);
   if (!found || !cityQualifierEnds.test(tail.slice(found[0].length))) return false;
-  return namedLocation(found[1].replace(/ (?:standard|daylight|summer)$/i,''),allowNamedPlace,true);
+  const name = found[1].replace(/ (?:standard|daylight|summer)$/i,'');
+  return (!strict || !ordinaryDeadlineNote.test(name)) && namedLocation(name,allowNamedPlace,!strict);
+}
+function strongZoneAfterClock(tail) {
+  const first = /^\s+(?:in\s+)?([^\s]+)/i.exec(tail)?.[1];
+  return offset.test(tail) || zoneAfterClock.test(tail) || namedZoneAfterClock.test(tail) ||
+    Boolean(first && region.test(first));
+}
+function localAfterClock(tail,allowNamedPlace) {
+  const plain = localQualifier.exec(tail);
+  const wrapped = !plain && parenthesizedLocal.exec(tail);
+  if (!plain && !wrapped) return null;
+  const after = plain ? tail.slice(plain[0].length) : wrapped[1];
+  // An immediate explicit zone outranks a generic local label. Reuse
+  // the strong zone tokens, not bare hours or a title boundary alone.
+  if (allowNamedPlace && (strongZoneAfterClock(after.replace(/^[ \t]*\([ \t]*/, ' ')) ||
+      knownCityLocation(after,true,true) || knownCityTime(after,true,true))) return {nonLocal:true};
+  return plain || !after.trim() ? {localLength:(plain || wrapped)[0].length} : null;
 }
 function extraClockZone(tail,allowNamedPlace) {
   if (bareHourOffset.test(tail)) return true;
@@ -76,15 +99,14 @@ function extraClockZone(tail,allowNamedPlace) {
   // qualifier. Treat that date as syntax, never as part of a place name.
   const day = deadlineDayAfterClock.exec(tail);
   const zone = day ? tail.slice(day[0].length) : tail;
-  if (localQualifier.test(zone)) return false;
+  const local = localAfterClock(zone,allowNamedPlace);
+  if (local) return Boolean(local.nonLocal);
   return knownCityLocation(zone,allowNamedPlace) || knownCityTime(zone,allowNamedPlace);
 }
 function qualifierAfterTaskClock(tail, directClock = true, allowNamedPlace = directClock) {
-  const local = localQualifier.exec(tail);
-  if (local) return {localLength:local[0].length};
-  const first = /^\s+(?:in\s+)?([^\s]+)/i.exec(tail)?.[1];
-  if (offset.test(tail) || zoneAfterClock.test(tail) || namedZoneAfterClock.test(tail) || (first && region.test(first)) ||
-      (directClock && extraClockZone(tail,allowNamedPlace))) return {nonLocal:true};
+  const local = localAfterClock(tail,directClock && allowNamedPlace);
+  if (local) return local;
+  if (strongZoneAfterClock(tail) || (directClock && extraClockZone(tail,allowNamedPlace))) return {nonLocal:true};
   return null;
 }
 function validWallClockToken(raw) {
