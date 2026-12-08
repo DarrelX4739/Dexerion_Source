@@ -5,6 +5,7 @@
 // and exit contract with its own viewer chrome.
 
 const { test, expect } = require('@playwright/test');
+const { isDeepStrictEqual } = require('node:util');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
 const { trustedViewEnter } = require('./trusted-view-input');
@@ -927,6 +928,14 @@ async function readOwnedNarrowPreview({ BrowserWindow }, { ownerId, kind, chatId
     origin: dom.origin, title: dom.title, text: dom.text, served };
 }
 
+function isNarrowPreviewFixtureWarmup({ url, body }) {
+  return url === '/v1/chat/completions' && typeof body?.model === 'string' && body.model.length > 0 &&
+    isDeepStrictEqual(body, {
+      model: body.model, stream: false, temperature: 0, max_tokens: 1,
+      messages: [{ role: 'system', content: '' }, { role: 'user', content: 'hi' }],
+    });
+}
+
 test('Report and Website previews survive the narrow Chat breakpoint and restore the same draft', async ({}, info) => {
   const mock = await startAiMock();
   let run, owner, originalSize;
@@ -1023,7 +1032,9 @@ test('Report and Website previews survive the narrow Chat breakpoint and restore
       await expect(composer).toBeFocused();
       receipt[kind] = { checks, openedNarrow: true, returnedDraft: true };
     });
-    expect(mock.requests).toHaveLength(0);
+    // Configuring and opening the sidebar can prewarm the loopback model.
+    // The exact one-token "hi" POST contains no Chat or preview content.
+    expect(mock.requests.filter(request => !isNarrowPreviewFixtureWarmup(request))).toEqual([]);
     await info.attach('narrow-artifact-dock-and-chat', { contentType: 'application/json', body: JSON.stringify(receipt) });
   } finally {
     try {

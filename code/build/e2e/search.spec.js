@@ -9,6 +9,7 @@
 
 const { test, expect } = require('@playwright/test');
 const http = require('node:http');
+const { isDeepStrictEqual } = require('node:util');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
 const { trustedViewInput, trustedViewEnter } = require('./trusted-view-input');
@@ -372,10 +373,74 @@ test('visible tab and address controls act on the expected page while AI Search 
   }
 });
 
+// Only exact, wholly known fixture POSTs can be classified as auxiliary
+// traffic. Their user messages are not normal Chat messages.
+const heldChatCompletionsPath = '/v1/chat/completions';
+const heldChatMemorySystem = 'You maintain persistent memory for a browser assistant. '
+  + 'From the conversation below, list durable facts about the USER '
+  + '(name, preferences, work, projects, goals, constraints). Ignore '
+  + 'one-off questions, chit-chat, and anything already listed under '
+  + 'CURRENT MEMORY. Reply with ONLY these line shapes, nothing else:\n'
+  + '- <new fact, one short sentence>\n'
+  + 'FORGET: <an existing fact the user just contradicted or retracted>\n'
+  + 'If there is nothing worth keeping, reply with exactly: NONE';
+
+function matchesHeldChatFixturePost({ url, body }, maxTokens, messages) {
+  return url === heldChatCompletionsPath && typeof body?.model === 'string' && body.model.length > 0 &&
+    isDeepStrictEqual(body, { model: body.model, stream: false, temperature: 0, max_tokens: maxTokens, messages });
+}
+
+function isHeldChatWarmup(request) {
+  return matchesHeldChatFixturePost(request, 1, [{ role: 'system', content: '' }, { role: 'user', content: 'hi' }]);
+}
+
+function isHeldChatMemory(request, draft, reply) {
+  return matchesHeldChatFixturePost(request, 256, [
+    { role: 'system', content: heldChatMemorySystem },
+    { role: 'user', content: 'CURRENT MEMORY:\n(empty)\n\nCONVERSATION:\nUser: ' + draft + '\nAssistant: ' + reply },
+  ]);
+}
+
+function observeOwnedSearchChat({ BrowserWindow, ipcMain }, { ownerId, shellUrl }) {
+  const channel = 'dex:ai-send', handlers = ipcMain._invokeHandlers;
+  const original = handlers?.get(channel), owner = BrowserWindow.fromId(ownerId);
+  if (!owner || owner.isDestroyed() || !owner.isVisible() || typeof original !== 'function')
+    throw new Error('No owned Search Chat fixture');
+  const wc = owner.webContents, frame = wc.mainFrame, token = frame.frameToken;
+  const sameShell = () => !owner.isDestroyed() && !wc.isDestroyed() && owner.webContents === wc &&
+    wc.getURL() === shellUrl && wc.mainFrame === frame && wc.mainFrame.frameToken === token;
+  if (!sameShell() || !/^file:\/\//.test(shellUrl) || !/\/renderer\/shell\.html$/.test(new URL(shellUrl).pathname))
+    throw new Error('Expected the exact owned shell document');
+  const sent = [];
+  function wrapped(event, ...args) {
+    if (event.sender === wc && event.senderFrame === frame && sameShell()) {
+      const value = args[0];
+      sent.push({ reqId: value?.reqId, chatId: value?.chatId, messages: Array.isArray(value?.messages) ?
+        value.messages.map(row => ({ role: row?.role, text: row?.text })) : null });
+    }
+    return Reflect.apply(original, this, [event, ...args]);
+  }
+  handlers.set(channel, wrapped);
+  return {
+    reads() {
+      if (!sameShell() || handlers.get(channel) !== wrapped) throw new Error('Owned Search Chat listener changed');
+      return sent;
+    },
+    restore() {
+      if (handlers.get(channel) !== wrapped) throw new Error('Owned Search Chat listener no longer owns its hook');
+      handlers.set(channel, original);
+    },
+  };
+}
+
 test('holding Enter to reopen Chat from New Tab does not send its retained draft', async ({}, info) => {
-  const mock = await startAiMock({ reply: 'Owned held-Enter reply.' });
   const draft = 'Keep this owned Chat draft until the next deliberate Enter.';
-  let run, session, release = false;
+  const reply = 'Owned held-Enter reply.';
+  const mock = await startAiMock({ reply, replyFor: body =>
+    isHeldChatMemory({ url: heldChatCompletionsPath, body }, draft, reply) ? 'NONE' : null,
+  });
+  const nonWarmup = () => mock.requests.filter(request => !isHeldChatWarmup(request));
+  let run, session, observer, release = false;
   const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
   const up = () => session.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
   try {
@@ -408,6 +473,8 @@ test('holding Enter to reopen Chat from New Tab does not send its retained draft
     }, ownerId);
     let initial;
     await expect.poll(async () => Boolean((initial = await launcherState())?.ready)).toBe(true);
+    observer = await app.evaluateHandle(observeOwnedSearchChat, { ownerId, shellUrl });
+    const sends = () => observer.evaluate(trace => trace.reads());
 
     // Establish the normal mouse-opened Chat draft; only the reopening below
     // uses held Enter. Both gestures go through the real New Tab launcher.
@@ -419,7 +486,9 @@ test('holding Enter to reopen Chat from New Tab does not send its retained draft
     const opening = () => win.evaluate(() => window.dexAiSearch.navigationSession());
     const firstSession = await opening();
     expect(Number.isSafeInteger(firstSession)).toBe(true);
-    const beforeChats = await chats(), beforeRequests = mock.requests.length;
+    const beforeChats = await chats();
+    expect(await sends()).toEqual([]);
+    expect(nonWarmup()).toEqual([]);
 
     await composer.press('Escape');
     await expect(panel).toBeHidden();
@@ -463,37 +532,66 @@ test('holding Enter to reopen Chat from New Tab does not send its retained draft
     await expect.poll(seen).toEqual([repeated, repeated]);
     await expect(composer).toHaveValue(draft);
     expect(await chats()).toEqual(beforeChats);
-    expect(mock.requests).toHaveLength(beforeRequests);
+    expect(await sends()).toEqual([]);
+    expect(nonWarmup()).toEqual([]);
 
     await up();
     release = false;
     await expect.poll(seen).toEqual([repeated, repeated, keyup]);
+    await expect(composer).toHaveValue(draft);
+    expect(await sends()).toEqual([]);
+    expect(nonWarmup()).toEqual([]);
     release = true;
     await down();
     await up();
     release = false;
     await expect.poll(seen).toEqual([repeated, repeated, keyup, ['keydown', true, true, false], keyup]);
     await expect(composer).toHaveValue('');
-    await expect(panel.locator('#ais-msgs')).toContainText('Owned held-Enter reply.');
-    expect(await chats()).toHaveLength(beforeChats.length + 1);
-    const sent = mock.requests.slice(beforeRequests);
-    expect(sent).toHaveLength(1);
-    expect(sent[0].body.messages.some(row => row.role === 'user' && row.content === draft)).toBe(true);
+    await expect(panel.locator('#ais-msgs')).toContainText(reply);
+    const afterChats = await chats();
+    const freshChats = afterChats.filter(id => !beforeChats.includes(id));
+    expect(freshChats).toHaveLength(1);
+    const [chatId] = freshChats;
+    expect(afterChats).toEqual([...beforeChats, chatId].sort());
+    const user = { role: 'user', text: draft };
+    await expect.poll(async () => (await rpc('dex:ai-chat-open', chatId)).messages.map(({ role, text }) => ({ role, text })))
+      .toEqual([user, { role: 'model', text: reply }]);
+    // The real successful turn schedules one separate automatic-memory POST.
+    // Count neither that nor an exact startup warm-up as a second Chat send;
+    // reject every unexpected request and every additional shell send IPC.
+    await expect.poll(() => nonWarmup().length).toBeGreaterThanOrEqual(2);
+    const sent = nonWarmup();
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatchObject({ url: heldChatCompletionsPath, body: {
+      stream: true, temperature: 0.7, max_tokens: expect.any(Number), stream_options: { include_usage: true },
+      messages: [{ role: 'system', content: expect.stringMatching(/\S/) }, { role: 'user', content: draft }],
+    } });
+    expect(sent[0].body.max_tokens).toBeGreaterThan(1);
+    expect(isHeldChatMemory(sent[1], draft, reply)).toBe(true);
+    expect(await sends()).toEqual([{ reqId: expect.stringMatching(/^aischat-[a-z0-9]+$/), chatId, messages: [user] }]);
     await info.attach('search-retained-draft-held-enter', {
       contentType: 'application/json',
       body: JSON.stringify({ input: 'Chromium CDP', repeatAtComposer: 2, untouchedDraft: true,
-        providerRequestsDuringHold: 0, providerRequestsAfterNewGesture: 1, events: await seen() }),
+        providerRequestsDuringHold: 0, providerRequestsAfterNewGesture: 1, backgroundMemoryRequestsAfterNewGesture: 1,
+        shellSendIpcDuringHold: 0, shellSendIpcAfterNewGesture: 1, events: await seen() }),
     });
   } finally {
-    if (session && release) await up().catch(() => {});
-    if (session) await session.detach().catch(() => {});
-    if (run) {
-      await run.win.evaluate(() => {
-        window.__dexSearchHeldEnterFixture?.controller.abort();
-        delete window.__dexSearchHeldEnterFixture;
-      }).catch(() => {});
-      await run.app.close().catch(() => {});
+    try {
+      if (session && release) await up().catch(() => {});
+      if (session) await session.detach().catch(() => {});
+      if (observer) {
+        try { await observer.evaluate(trace => trace.restore()); }
+        finally { await observer.dispose(); }
+      }
+    } finally {
+      if (run) {
+        await run.win.evaluate(() => {
+          window.__dexSearchHeldEnterFixture?.controller.abort();
+          delete window.__dexSearchHeldEnterFixture;
+        }).catch(() => {});
+        await run.app.close().catch(() => {});
+      }
+      await mock.close();
     }
-    await mock.close();
   }
 });
