@@ -194,6 +194,78 @@ try {
         Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
         Write-Host 'Installed Windows browser opens no automatic setup, keeps Welcome optional and preserves the existing profile.'
     }
+    # Extra installed evidence on the exact review push only. The hosted-ref
+    # guard above already restricts this ref to the owning repo and push event.
+    $reviewCheckError = $null
+    if ($WrapperMode -ceq 'manifest-only' -and $env:GITHUB_REF -ceq 'refs/heads/review/dec07-native-qa') {
+        $reviewStage = 'candidate identity'
+        try {
+            if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
+                throw 'Installed review checks require the disposable hosted Windows runner.'
+            }
+            $source = Join-Path $env:GITHUB_WORKSPACE 'a'
+            $head = & git -C $source rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or
+                $a.sourceCommit -cne $head -or $a.toolingCommit -cne $head) {
+                throw 'Installed review fixture source or tooling mismatch.'
+            }
+            $setupSha = (Get-FileHash -LiteralPath $older -Algorithm SHA256).Hash
+            if ($setupSha -ne $a.artifactSha256) { throw 'Installed review fixture Setup checksum mismatch.' }
+            $verifyPass = @'
+const fs = require('node:fs');
+const [report, file, title] = process.argv.slice(2);
+const r = JSON.parse(fs.readFileSync(report, 'utf8'));
+const [suite] = r.suites, [spec] = suite?.specs || [], [test] = spec?.tests || [];
+if (r.stats.expected !== 1 || r.stats.skipped !== 0 || r.stats.unexpected !== 0 || r.stats.flaky !== 0 ||
+    r.suites.length !== 1 || suite?.file !== file || suite.specs.length !== 1 || spec?.title !== title ||
+    spec.tests.length !== 1 || test?.status !== 'expected' || test.results.length !== 1 ||
+    test.results[0].status !== 'passed' || test.results[0].retry !== 0) process.exitCode = 1;
+'@
+            $checks = @(
+                @{ File='onboarding.spec.js'; Title='disabling the recurring welcome page from Settings survives a packaged restart' }
+                @{ File='windows-registration.spec.js'; Title='installed registration leaves UserChoice intact and still handles first and later links' }
+            )
+            $env:DEX_E2E_PACKAGED_EXECUTABLE = $exe
+            $env:E2E_LAUNCH_TIMEOUT_MS = '55000'
+            Push-Location -LiteralPath (Join-Path $source 'code/build')
+            try {
+                foreach ($check in $checks) {
+                    $reviewStage = $check.File
+                    Assert-Installed $a.appAsarSha256
+                    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $a.appExeSha256) {
+                        throw 'Installed review executable checksum mismatch.'
+                    }
+                    $report = Join-Path $Root ("installed-review-" + $check.File + ".json")
+                    if (Test-Path -LiteralPath $report) { throw 'Refusing a pre-existing installed review test report.' }
+                    try {
+                        $env:PLAYWRIGHT_JSON_OUTPUT_FILE = $report
+                        & npm run test:e2e -- ("e2e/" + $check.File) --grep ($check.Title + '$') --workers=1 --reporter=json
+                        if ($LASTEXITCODE -ne 0) { throw "Installed review check failed: $($check.File)." }
+                        $verifyPass | & node - $report $check.File $check.Title
+                        if ($LASTEXITCODE -ne 0) { throw "Expected one unskipped first-attempt pass: $($check.File)." }
+                        Write-Host "Installed review passed: $($check.File)."
+                    } finally {
+                        Remove-Item -LiteralPath $report -ErrorAction SilentlyContinue
+                        Remove-Item Env:\PLAYWRIGHT_JSON_OUTPUT_FILE -ErrorAction SilentlyContinue
+                    }
+                    Assert-Installed $a.appAsarSha256
+                }
+            } finally {
+                Pop-Location
+                Remove-Item Env:\DEX_E2E_PACKAGED_EXECUTABLE,Env:\E2E_LAUNCH_TIMEOUT_MS -ErrorAction SilentlyContinue
+                Close-Browser
+            }
+            $reviewStage = 'final candidate identity'
+            if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $a.appExeSha256) {
+                throw 'The installed review checks changed the candidate executable.'
+            }
+            Write-Host "Installed review identity: source $head, Setup SHA-256 $setupSha, app.exe SHA-256 $($a.appExeSha256), app.asar SHA-256 $($a.appAsarSha256)."
+        } catch {
+            # Surface the gate failure only after the existing owned uninstall.
+            $reviewCheckError = $_
+            Write-Warning "Installed review gate failed at $reviewStage. Continuing the owned uninstall."
+        }
+    }
     $uninstall = Join-Path $folder 'Uninstall Dexerion.exe'
     if (!(Test-Path -LiteralPath $uninstall)) { throw 'Expected the install-owned uninstaller.' }
     Wait-Completed (Start-Process -PassThru -FilePath $uninstall -ArgumentList '/S /currentuser') 'Disposable uninstall'
@@ -203,6 +275,7 @@ try {
     if (Test-Path -LiteralPath $exe) { throw 'The executable remained after waiting for the native uninstall.' }
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Uninstall removed the installed app but not the profile.'
+    if ($null -ne $reviewCheckError) { throw $reviewCheckError }
 } finally {
     if ($null -ne $cert) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue }
 }

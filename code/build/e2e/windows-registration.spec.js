@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
@@ -83,7 +84,7 @@ test('installed registration leaves UserChoice intact and still handles first an
     response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
     response.end('<title>Local launch fixture</title><main>Ready</main>');
   });
-  let run;
+  let run, profile;
   try {
     await new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -92,8 +93,13 @@ test('installed registration leaves UserChoice intact and still handles first an
     const origin = 'http://127.0.0.1:' + server.address().port;
     const first = '/first?q=a%20b&src=windows';
     const second = '/second';
-    run = await launchDexerion({ attempts: 1, args: [origin + first] });
-    const { app, win, profile } = run;
+    // Only this throwaway profile opts out of update checking and release UI.
+    profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-registration-'));
+    fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
+      autoUpdate: false, whatsNewSeenVersion: '999.0.0',
+    }), { flag: 'wx' });
+    run = await launchDexerion({ attempts: 1, profile, chromiumSandbox: true, args: [origin + first] });
+    const { app, win } = run;
     const invoke = channel => win.evaluate(name => window.dexerion.invoke(name), channel);
     const active = async () => {
       const state = await invoke('dex:get-state');
@@ -101,8 +107,16 @@ test('installed registration leaves UserChoice intact and still handles first an
     };
     await expect.poll(() => seen.has(first)).toBe(true);
     await expect.poll(active).toBe(origin + first);
-    const actualExe = await app.evaluate(({ app }) => app.getPath('exe'));
-    assert.equal(path.resolve(actualExe).toLowerCase(), path.resolve(executable).toLowerCase());
+    const { actualExe, appPath, packaged, noSandbox, userData } = await app.evaluate(({ app }) => ({
+      actualExe: app.getPath('exe'), appPath: app.getAppPath(), packaged: app.isPackaged,
+      noSandbox: app.commandLine.hasSwitch('no-sandbox'), userData: app.getPath('userData'),
+    }));
+    assert.equal(packaged, true);
+    assert.equal(noSandbox, false);
+    const canonical = text => path.resolve(text).toLowerCase();
+    assert.equal(canonical(actualExe), canonical(executable));
+    assert.equal(canonical(appPath), canonical(path.join(path.dirname(executable), 'resources', 'app.asar')));
+    assert.equal(canonical(userData), canonical(profile));
     const entries = expectedRegistration(actualExe);
     expect(entries).toHaveLength(16);
     const registered = await readValues(entries);
@@ -151,11 +165,13 @@ test('installed registration leaves UserChoice intact and still handles first an
     expect(await readValues(choices)).toEqual(before);
     expect(await readValues(entries)).toEqual(registered);
   } finally {
-    if (run) {
-      try { await run.app.close(); }
-      finally { fs.rmSync(run.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    try { if (run) await run.app.close(); }
+    finally {
+      try { if (profile) fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+      finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
     }
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
   }
 });
