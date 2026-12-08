@@ -3,6 +3,7 @@
 <style>
 /* Settings: grouped bands inside hairline cards, controls right-aligned. */
 .dx-head .eyebrow{color:var(--pfaint)}
+:root[data-theme="light"] .settings-subtitle{color:var(--pfg-2)}
 
 /* theme picker — real miniature of the chrome, not a generic gradient */
 .themes{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px 0 4px}
@@ -161,7 +162,7 @@
 <div class="dx-head">
   <div class="eyebrow">Dexerion</div>
   <div class="dx-head-row">
-    <div><h1>Settings</h1><p>Every change applies immediately and is saved to this profile.</p></div>
+    <div><h1>Settings</h1><p class="settings-subtitle">Every change applies immediately and is saved to this profile.</p></div>
   </div>
   <form id="settings-find" role="search" aria-label="Find a setting">
     <input id="settings-query" type="search" aria-label="Find a setting" placeholder="Find a setting…" maxlength="96" autocomplete="off">

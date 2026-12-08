@@ -7,6 +7,34 @@ const path = require('node:path');
 const { launchDexerion } = require('./app');
 const { readSearchStatusAX } = require('./search-status-ax');
 
+const subtitleContrast = `(() => {
+  const subtitle = document.querySelector('.settings-subtitle');
+  if (!subtitle?.getClientRects().length) return null;
+  const layers = [];
+  for (let node = subtitle; node; node = node.parentElement) layers.unshift(getComputedStyle(node));
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d', { willReadFrequently:true });
+  // Resolve the actual flat background through the transparent ancestors.
+  for (const layer of layers) {
+    if (layer.backgroundImage !== 'none' || Number(layer.opacity) !== 1) return null;
+    ctx.fillStyle = layer.backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+  }
+  const bg = ctx.getImageData(0, 0, 1, 1).data;
+  if (bg[3] !== 255) return null;
+  ctx.fillStyle = layers.at(-1).color;
+  ctx.fillRect(0, 0, 1, 1);
+  const fg = ctx.getImageData(0, 0, 1, 1).data;
+  const linear = byte => {
+    const c = byte / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const light = ([r, g, b]) => .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
+  const [a, b] = [light(fg), light(bg)].sort((x, y) => x - y);
+  return (b + .05) / (a + .05);
+})()`;
+
 for (const theme of ['dark', 'light']) {
   test(`Settings Finder keeps its status registered before keyboard searches in ${theme} mode`, async ({}, info) => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-finder-ax-'));
@@ -71,6 +99,9 @@ for (const theme of ['dark', 'light']) {
           }, [run.win.url(),url,width]);
           return read(`document.hasFocus()&&matchMedia('(min-width:980px)').matches===${widthName==='wide'}`);
         }).toBe(true);
+        await expect.poll(() => read(subtitleContrast), {
+          message:`Settings subtitle contrast in ${theme} ${widthName}`,
+        }).toBeGreaterThanOrEqual(4.5);
         await read(`document.getElementById('settings-query').focus()`);
         await focusQuery();
         await status('');
