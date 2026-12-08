@@ -408,10 +408,22 @@ jobs:
         env:
           DEX_E2E_PRIVATE_NOTIFICATIONS: '1'
         run: |
+          needs=()
+          has_notify() { /usr/bin/python3 -c 'import ctypes; ctypes.CDLL("libnotify.so.4")' 2>/dev/null; }
           if ! /usr/bin/python3 -c 'from gi.repository import Gio'; then
-            sudo apt-get install -y --no-install-recommends python3-gi gir1.2-glib-2.0
+            needs+=(python3-gi gir1.2-glib-2.0)
+          fi
+          if has_notify; then
+            echo '[private-notification] libnotify runtime already loadable'
+          else
+            echo '[private-notification] libnotify runtime provisioning required'
+            needs+=(libnotify4)
+          fi
+          if ((${#needs[@]})); then
+            sudo apt-get install -y --no-install-recommends "${needs[@]}"
           fi
           /usr/bin/python3 -c 'from gi.repository import Gio'
+          has_notify
           command -v dbus-run-session
           xvfb-run -a node scripts/test-task-notifications-linux.cjs
           test -s task-notifications-linux.json
