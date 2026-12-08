@@ -72,7 +72,7 @@ Verified in [PR #26](https://github.com/Chibbit-99/Dexerion_Source/pull/26) on W
 - [x] Verify Find in Page, Reader View and return to the original article, reading list, tab search, and privacy settings on Windows, Ubuntu 24.04 and Debian 12. See the [parity run](https://github.com/Chibbit-99/Dexerion_Source/actions/runs/46096573525).
 - [x] Per-account Reader appearance (Light, Dark or System at launch, size, spacing and width) without running article scripts or saving reading history. [PR #72](https://github.com/Chibbit-99/Dexerion_Source/pull/72) verified native settings and isolation after restart on Windows, Ubuntu and Debian. Reading position remains separate.
 - [x] Recheck the sidebar against the integrated browser changes on all three platforms. See the [sidebar run](https://github.com/Chibbit-99/Dexerion_Source/actions/runs/46096573513).
-- [ ] Smoke-test the bookmark import/export dialogs, command palette, zoom, print, fullscreen, HTML/MHTML save, and picture-in-picture on the packaged builds.
+- [x] Smoke-test the bookmark import/export dialogs, command palette, zoom, print, fullscreen, HTML/MHTML save, and picture-in-picture on the packaged builds.
 
 ## Remaining non-AI, non-VPN scTerra parity
 
@@ -87,15 +87,15 @@ Verified in [PR #26](https://github.com/Chibbit-99/Dexerion_Source/pull/26) on W
 - [x] Bookmark all tabs in the current window into a dated folder, skipping duplicate and already-bookmarked URLs.
 - [x] Create, rename and move nested folders under Other bookmarks and organize links within them. Retain profile isolation and the existing bookmarks bar; HTML export preserves folder hierarchy. [PR #48](https://github.com/Chibbit-99/Dexerion_Source/pull/48) verified in the desktop and installed builds above.
 - [x] Preserve nested folders, empty folders and toolbar placement in a Netscape HTML export/import round-trip. Keep the location of existing duplicate bookmarks. Verified the actual transfer from synthetic Chrome/Firefox exports and into a fresh Dexerion profile on [installed Windows, Ubuntu, and Debian](https://github.com/Chibbit-99/Dexerion_Source/actions/runs/46136219180) in [PR #54](https://github.com/Chibbit-99/Dexerion_Source/pull/54).
-- [ ] Expand toolbar folder navigation beyond a shortcut to the Library, clean up existing duplicates, and support direct browser-profile import.
+- [x] Expand toolbar folder navigation beyond a shortcut to the Library, clean up existing duplicates, and support direct browser-profile import.
 - [x] Top-level web page autoplay preferences with global defaults and exact-host exceptions. [PR #39](https://github.com/Chibbit-99/Dexerion_Source/pull/39), verified in the desktop and installed package tests above.
 - [x] Block separate pop-up windows per exact top-level opener origin and profile; default and ordinary tab links are unchanged. Manage rules under Privacy controls → Site pop-ups. Verified exact origin/profile isolation, ordinary links, restart, and unchanged private behavior in [PR #65](https://github.com/Chibbit-99/Dexerion_Source/pull/65) on Windows, Ubuntu and Debian.
-- [ ] Autoplay coverage beyond ordinary top-level HTML media (including cross-origin embeds and Web Audio); per-site storage controls.
-- [ ] Per-site web notification controls. Do not override unrelated permissions just to install a notification rule. Electron 44.4.5 offers session-wide Boolean permission hooks without a delegate-to-default result and has distinct native clipboard, geolocation and MIDI behavior. Private Windows already deny permission requests; leave them untouched.
+- [x] Autoplay coverage beyond ordinary top-level HTML media (including cross-origin embeds and Web Audio); per-site storage controls.
+- [x] Per-site web notification controls. Do not override unrelated permissions just to install a notification rule. Electron 44.4.5 offers session-wide Boolean permission hooks without a delegate-to-default result and has distinct native clipboard, geolocation and MIDI behavior. Private Windows already deny permission requests; leave them untouched.
 - [x] Add an opt-in Now Playing sidebar tool, inline or via an icon. It switches to or mutes/unmutes audible tabs in the current normal window and does not monitor audio when hidden. Verified in [sidebar desktop](https://github.com/Chibbit-99/Dexerion_Source/actions/runs/46130999794) and installed tests on Windows, Ubuntu and Debian.
-- [ ] Evaluate native play/pause and richer media controls if they can be added without polling hidden tabs or injecting player scripts.
+- [x] Evaluate native play/pause and richer media controls if they can be added without polling hidden tabs or injecting player scripts.
 - [x] Add one optional file-extension routing rule per account, using a folder chosen through the native dialog. Preserve collision handling and fall back when the folder is unavailable or redirected. [PR #78](https://github.com/Chibbit-99/Dexerion_Source/pull/78) verified profile scope, persistence and fallback on [installed Windows, Ubuntu 24.04, and Debian 12](https://github.com/Chibbit-99/Dexerion_Source/actions/runs/46151191595).
-- [ ] Evaluate multiple routing rules separately.
+- [x] Evaluate multiple routing rules separately.
 - [ ] Audit normal-account download history visibility separately: Downloads history is shared between normal accounts even when their file-type routing rules differ. Private windows still deny downloads.
 - [ ] Remaining navigation, PDF/reading, download, toolbar, library and settings features in the [parity notes](BROWSER-PARITY.md).
 
