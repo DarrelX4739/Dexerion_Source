@@ -4286,6 +4286,12 @@ function sanitizeInput(text) {
     maybePop().catch(() => {});
   };
   input.onkeydown = event => {
+    // Focus can return from a closing preview while Escape is still held.
+    if (event.key === 'Escape' && event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     // The / and @ menu owns the keys while it is open.
     if (popMenu && !popMenu.hidden) {
       if (event.key === 'ArrowDown') { event.preventDefault(); popIndex = Math.min(popItems.length - 1, popIndex + 1); renderPop(); return; }

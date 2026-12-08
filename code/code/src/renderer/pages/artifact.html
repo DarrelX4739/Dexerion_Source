@@ -386,6 +386,7 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
         }
         if (ev.key !== 'Escape') return;
         ev.preventDefault();
+        if (ev.repeat) return;
         // Escape first leaves fullscreen, then closes the preview.
         leaveFullscreenOrClose();
       });

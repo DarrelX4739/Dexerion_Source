@@ -1510,9 +1510,13 @@ test('composed model-selected Task deadlines validate both the local label and a
   const date='2032-05-03', time='09:30';
   const add=(title,day=date,clock=time)=>({name:'manage_tasks',input:{action:'add',title,date:day,time:clock}});
   const first=add('Review handoff'),second=add('Send notes','2032-05-04','19:00');
-  async function run(text,toolCalls){
+  async function run(text,toolCalls,{draft}={}){
     const f=fixture(),writes=[];
     let providerCalls=0;
+    if(draft){
+      f.user(draft,{createdAt:at-5000});
+      f.rows.push({role:'model',model:'fixture',text:'Two possible tasks.'});
+    }
     const u=f.user(text),turn=f.make(u,{tasks:(action,input)=>{
       assert.equal(f.cards.length,1,'exactly one consent before either write');
       writes.push({action,input});
@@ -1524,7 +1528,7 @@ test('composed model-selected Task deadlines validate both the local label and a
       turn:async()=>{providerCalls++;return {toolCalls,text:'Unverified provider prose'};},
       localTool:turn.localTool,
       dispatch:()=>assert.fail('the model proposal must stay in the selected local tool'),
-    }).run([u]);
+    }).run(draft ? f.rows : [u]);
     assert.equal(providerCalls,1);
     return {result,f,writes};
   }
@@ -1553,17 +1557,31 @@ test('composed model-selected Task deadlines validate both the local label and a
     [prefix+date+' at 09:30 in Seattle (Washington, U.S.)'+next,[second,first]],
     [prefix+date+' at 0930 local time (PT)'+next,[first,second]],
     [prefix+'at 09:30 on '+date+' in Pacific Daylight',[first]],
+    [prefix+date+' at 09:30 P.T.'+next,[second,first]],
+    [prefix+date+' at 09:30 PT (Seattle)'+next,[first,second]],
+    [prefix+date+' at 09:30 Pacific (Seattle, WA)'+next,[second,first]],
+    [prefix+date+' at 09:30 p.d.t. (Seattle, U.S.)',[first]],
+    [prefix+date+' at 0930 local time P.T. (Seattle)',[first]],
+    [prefix+'at 09:30 on '+date+' ET in Boston',[first]],
   ]) await t.test(phrase,async()=>{
     const {result,f,writes}=await run(phrase,calls);
     assert.deepEqual({cards:f.cards.length, writes:writes.length,events:f.events},{cards:0,writes:0,events:[]});
     assert.match(result.text,/timezone.*Nothing was added/);
+  });
+  await t.test('a provider-selected earlier draft cannot flatten PT with place metadata',async()=>{
+    const draft=prefix+date+' at 09:30 PT (Seattle)'+next;
+    const calls=[second,first].map(call=>({...call,input:{...call.input,usePreviousDraft:true}}));
+    const {result,f,writes}=await run('Add those tasks to my list.',calls,{draft});
+    assert.match(result.text,/timezone.*Nothing was added/);
+    assert.deepEqual([f.cards.length,writes.length,f.events.length],[0,0,0]);
   });
   for (const suffix of [
     'local time','my time','device time','(local time)','(my local time)',
     'local time in Room 39','(local time in Lab)','local time in silence','(Room Blue, WA)',
     'local time while reviewing Seattle notes','local time in the Seattle office',
     'local time +01 minute','(Seattle, Room Blue, USA)','(Seattle, Washington, Room Blue)',
-    'in Room Blue (WA)','while preparing PT exercises','for the Pacific team','(Room Blue, U.S.)',
+    'in Room Blue (WA)','while preparing PT exercises','while preparing P.T. exercises','for the Pacific team','(Room Blue, U.S.)',
+    'while I’m in Seattle','local time (Room Blue, WA)',
   ]) await t.test(suffix,async()=>{
     const {result,f,writes}=await run(prefix+date+' at 09:30 '+suffix,[first]);
     assert.match(result.text,/Added/);
@@ -1580,6 +1598,10 @@ test('composed model-selected Task deadlines validate both the local label and a
     assert.deepEqual(writes,[{action:'add',input:{title,date,time}}]);
   });
   assert.match(relativeDue('30 minutes before 09:30 local time in Seattle tomorrow',at).text,/timezone.*Nothing was added/);
+  assert.match(relativeDue('30 minutes before 09:30 P.T. tomorrow',at).text,/timezone.*Nothing was added/);
+  assert.equal(explicitTaskZone('due at 09:30 P.T. evaluation notes are helpful'),false);
+  assert.equal(explicitTaskZone('called “Review at 09:30 P.T.”'),false);
+  assert.equal(explicitTaskZone('due at 09:30 Pacific (room notes)'),false);
   assert.equal(explicitTaskZone('due at 09:30 (Room Blue, WA)'),false);
   assert.equal(explicitTaskZone('due at 09:30 (local time in the workshop)'),false);
 });
@@ -1612,6 +1634,10 @@ test('model-selected Task batches ground exact quoted titles without treating th
     ['“Check if the pump is off”','Check if the pump is off','“Never leave the gate open”','Never leave the gate open'],
     ['“Never leave the gate open”','Never leave the gate open','"Check if the pump is off"','Check if the pump is off'],
     ['PT clinic roster','PT clinic roster','“Pacific”','Pacific'],
+    ['P.T. clinic roster','P.T. clinic roster','“Pacific (Seattle, WA)”','Pacific (Seattle, WA)'],
+    ['“Inspect provided parts unless labeled damaged”','Inspect provided parts unless labeled damaged',
+      '“Send only when the handoff is complete”','Send only when the handoff is complete'],
+    ['Review the notes provided by Mia','Review the notes provided by Mia','PT','PT'],
     [`'Check if O'Reilly called'`,"Check if O'Reilly called",'PT','PT'],
   ]) await t.test(title1+' / '+title2,async()=>{
     for(const allow of [false,true]){
@@ -1644,6 +1670,8 @@ test('model-selected Task batches ground exact quoted titles without treating th
   for(const [label,text,proposed,source] of [
     ['genuinely negated','Do not '+normal,calls],
     ['genuinely conditional',normal+' if the gate is still open',calls],
+    ...['unless it is shut down','only when it is shut down','provided it is shut down','provided that it is shut down'].map(condition=>[
+      condition,'Add a task due '+date+' at '+time+' called '+quoted+' '+condition+' and add another task called Send notes'+tail,calls]),
     ['unbound extra quotation',request('“Review”','Send notes')+' “if the pump is off”',[add('Review'),calls[1]]],
     ['unmarked residual quotation','Add a task due '+date+' at '+time+' “if the pump is off” and add another task called Send notes'+tail,
       [add('if the pump is off'),calls[1]]],

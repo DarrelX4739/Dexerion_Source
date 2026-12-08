@@ -4,7 +4,7 @@
 // proposed record back to a separate clause in the user's own words before a
 // single consent card. No cross-clause borrowing of dates, times or priority.
 const { validateTaskSkill }=require('./dexi-native-intents');
-const { MAX_TASKS }=require('./dexi-task-batch');
+const { MAX_TASKS,hasTaskScheduleCondition }=require('./dexi-task-batch');
 const { relativeDue,explicitTaskZone,maskTaskQuotes,markedTaskTitleAt }=require('./dexi-relative-due');
 const nonLocalZone=Symbol('non-local task time zone');
 const {readDate}=require('./dexi-calendar-date');
@@ -47,7 +47,7 @@ function itemsFromCalls(calls,text,at) {
     items.push({...span,item:cmd.input});
   }
   const authority=batchAuthorityText(text,items.map(({item})=>item.title));
-  if (/\b(?:instead|rather than|or maybe|not|except|if|unless)\b/i.test(authority)) return null;
+  if (/\b(?:instead|rather than|or maybe|not|except|if)\b/i.test(authority) || hasTaskScheduleCondition(authority)) return null;
   items.sort((a,b)=>a.start-b.start);
   const slices=[0];
   for (let i=1;i<items.length;i++) {

@@ -110,11 +110,17 @@ const DEX_PREVIEW_REPORTER = '<script>(function(){'
   + 'window.addEventListener("unhandledrejection",function(e){'
   + 'var r=e&&e.reason;send("error","Unhandled promise rejection: "+(r&&r.message?r.message:r),0);'
   + '});'
-  // An Escape the generated page did not handle belongs to the overlay. The
-  // check runs after the event has finished propagating, so a dialog/menu that
-  // calls preventDefault() keeps its own Escape. /*dexEscape*/
-  + 'window.addEventListener("keydown",function(e){if(!e||e.key!=="Escape"||e.defaultPrevented)return;'
-  + 'setTimeout(function(){try{if(!e.defaultPrevented)post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
+  // Snapshot native modal ownership before page handlers or the browser
+  // dismiss the dialog. Its initial Escape must reach Chromium unchanged.
+  // Keep the later bubble/defaultPrevented test for page-owned controls;
+  // only an unhandled, deliberate press can leave the generated document.
+  + 'var modalEscapes=new WeakSet();'
+  + 'var nativeModal=function(e){return document.querySelector("dialog:modal")||'
+  + 'e.composedPath().some(function(n){return n.localName==="dialog"&&n.matches("dialog:modal");});};'
+  + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing||!nativeModal(e))return;'
+  + 'if(e.repeat)e.preventDefault();else modalEscapes.add(e);},true);'
+  + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||modalEscapes.has(e)||nativeModal(e))return;'
+  + 'setTimeout(function(){try{if(!e.defaultPrevented&&!document.querySelector("dialog:modal"))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
   // The fit probe (/*dexFit*/): a page wider than its slot explains itself
   // once per width change. Deliberately soft — a scrollable table is often
   // intentional — and it never spams on every resize tick. (Renderer keeps a

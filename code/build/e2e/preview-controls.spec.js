@@ -1340,3 +1340,241 @@ test('Closing a focused stacked preview keeps the exposed preview keyboard-acces
     }
   }
 });
+
+// Do not use Electron sendInputEvent on the iframe: it can target the
+// outer WebContents widget. Chromium's top-page Input domain follows its
+// focused renderer; sample it before input, then require actual DOM receipts.
+async function ownedEscapeLayers({ BrowserWindow, webContents }, { ownerId, which, expected, step, witness }) {
+  const owner = BrowserWindow.fromId(ownerId);
+  if (!owner || owner.isDestroyed() || !owner.isVisible() || owner.isMinimized() ||
+      !owner.isFocused() || BrowserWindow.getFocusedWindow() !== owner) return null;
+  const shell = owner.webContents;
+  const visible = owner.contentView.children.filter(view => view.getVisible() &&
+    view.getBounds().width > 0 && view.getBounds().height > 0 && view.webContents && !view.webContents.isDestroyed());
+  const wc = which === 'shell' ? shell : visible.find(view => view.webContents.id === expected.id)?.webContents;
+  if (!wc || (which !== 'shell' && (wc.getURL() !== expected.url || wc.mainFrame.frameToken !== expected.token))) return null;
+  const owns = () => {
+    if (owner.isDestroyed() || wc.isDestroyed() || !owner.isFocused() || BrowserWindow.getFocusedWindow() !== owner) return false;
+    const xs = owner.contentView.children.filter(view => view.getVisible() && view.getBounds().width > 0 &&
+      view.getBounds().height > 0 && view.webContents && !view.webContents.isDestroyed());
+    if (which !== 'shell' && !xs.some(view => view.webContents === wc)) return false;
+    const focused = [...new Set([shell, ...xs.map(v => v.webContents)])].filter(w => !w.isDestroyed() && w.isFocused());
+    return focused.length === 1 && focused[0] === wc && webContents.getFocusedWebContents() === wc;
+  };
+  let frame = wc.mainFrame;
+  if (which === 'site') {
+    const url = await frame.executeJavaScript('document.querySelector("iframe.dxa-frame")?.getAttribute("src") || ""');
+    if (!url.startsWith('dexsite://') || wc.isDestroyed()) return null;
+    const frames = frame.frames.filter(f => f.url === url);
+    if (frames.length !== 1) return null;
+    frame = frames[0];
+  }
+  const frameToken = frame.frameToken, frameProcess = frame.processId, url = frame.url;
+  const focusedFrame = () => which !== 'site' || (wc.focusedFrame?.frameToken === frameToken &&
+    wc.focusedFrame?.processId === frameProcess && frame.url === url);
+  if (step === 'arm' || step === 'arm-report-find') {
+    return frame.executeJavaScript(`(() => {
+      const which=${JSON.stringify(which)},find=${step === 'arm-report-find'}, events=[];
+      const input = document.getElementById(which==='site'?'owned-modal-draft':which==='report'?'searchInput':'ai-input');
+      const modal = document.getElementById('owned-site-modal'), opener = document.getElementById('open-owned-modal');
+      if (!input || (which==='site' && (!opener || !modal)) ||
+          (which==='report' && !document.querySelector('#wrap h1.dxa-report-title'))) return false;
+      window.__dexEscapeRegression = {input,modal,events};
+      window.addEventListener('keydown', e => {
+        if (['Escape','Enter','q'].includes(e.key) && events.length < 40)
+          events.push(['key',e.key,e.isTrusted,e.repeat,e.target?.id||'']);
+      },true);
+      if (modal) {
+        modal.addEventListener('cancel', e => events.push(['cancel',e.isTrusted]));
+        modal.addEventListener('close', e => events.push(['close',e.isTrusted]));
+        input.addEventListener('input', e => events.push(['input',e.isTrusted,input.value]));
+        opener.focus({preventScroll:true});
+      }
+      if (find) document.getElementById('btnSearch').click();
+      return true;
+    })()`);
+  }
+  if (step === 'sample') {
+    const dom = await frame.executeJavaScript(`(() => {
+      const p=window.__dexEscapeRegression;
+      if (!p?.input.isConnected || (p.modal && !p.modal.isConnected)) return null;
+      return {origin:performance.timeOrigin,value:p.input.value,active:document.activeElement?.id||'',
+        visible:document.visibilityState==='visible',events:p.events,
+        modal:p.modal?.matches('dialog:modal')??null,
+        find:document.getElementById('panelSearch')?.getAttribute('aria-hidden')??null,
+        chatHidden:document.getElementById('ai-sidebar')?.hidden??null};
+    })()`);
+    return dom && { ...dom, frameToken, url, owns:owns() && focusedFrame() };
+  }
+  const actions = { enter:['keyDown','Enter',13,false,'\r'], text:['keyDown','q',81,false,'q'],
+    down:['keyDown','Escape',27,false], close:['keyDown','Escape',27,false],
+    repeat:['keyDown','Escape',27,true], up:['keyUp','Escape',27,false] };
+  const a = actions[step];
+  if (!a || !owns() || !focusedFrame()) return false;
+  const attach = !wc.debugger.isAttached();
+  if (attach) wc.debugger.attach('1.3');
+  const [type,key,keyCode,autoRepeat,text] = a;
+  const input = {type,key,code:key==='q'?'KeyQ':key,windowsVirtualKeyCode:keyCode,nativeVirtualKeyCode:keyCode,autoRepeat,
+    ...(text === undefined ? {} : {text,unmodifiedText:text})};
+  let timer, consoleWitness, trusted;
+  try {
+    if (step === 'close') {
+      if (!/^[0-9a-f-]{36}$/.test(witness || '')) return false;
+      trusted = new Promise(resolve => {
+        consoleWitness = event => { if (event.message === witness) resolve(true); };
+        wc.on('console-message', consoleWitness);
+        timer = setTimeout(() => resolve(false), 3500);
+      });
+      await frame.executeJavaScript(`(() => {
+        window.addEventListener('keydown', e => {
+          if (e.key === 'Escape' && e.isTrusted && !e.repeat) console.info(${JSON.stringify(witness)});
+        }, { once:true, capture:true });
+      })()`);
+    }
+    if (!owns() || !focusedFrame()) return false;
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent', input).catch(err => {
+      // A legitimate close can destroy the debugger's target before its
+      // response. Every destructive first-down is followed by a check of
+      // that exact lifetime and observed next focus; never retry the event.
+      if (step !== 'close' || !wc.isDestroyed()) throw err;
+    });
+    if (text !== undefined && !wc.isDestroyed() && owns() && focusedFrame()) {
+      const {text,unmodifiedText,...rest} = input;
+      await wc.debugger.sendCommand('Input.dispatchKeyEvent', {...rest,type:'keyUp'});
+    }
+    return trusted ? await trusted : true;
+  } finally {
+    clearTimeout(timer);
+    if (consoleWitness && !wc.isDestroyed()) wc.removeListener('console-message',consoleWitness);
+    if (attach && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+  }
+}
+
+test('native Website dialog and held Escape preserve the next preview and unsent input', async ({}, info) => {
+  const mock = await startAiMock();
+  let run, owner;
+  const results = {};
+  try {
+    run = await launchDexerion({ aiBase:mock.url, attempts:2, chromiumSandbox:true });
+    const {app,win} = run;
+    owner = await app.browserWindow(win);
+    const ownerId = await owner.evaluate(w => { w.setContentSize(1200,640); return w.id; });
+    const composer = win.locator('#ai-input'), draft = 'Unsent Chat draft through Escape layers';
+    const rpc = (channel,...args) => win.evaluate(([name,values])=>window.dexerion.invoke(name,...values),[channel,args]);
+    expect(await win.evaluate(()=>window.DexSidebarRailSettings.apply({railMode:'compact',railAnimate:false}))).toBe(true);
+    await expect(win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
+    await rpc('dex:ai-key-set','nvapi-e2e-escape-layer-fixture');
+    await rpc('dex:ai-open');
+    await expect(composer).toBeEditable();
+    const chat = await rpc('dex:ai-chat-create',{title:'Owned Escape layers'});
+    const dialogSite = { kind:'site',title:'Owned Escape dialog',files:[{path:'index.html',content:
+      '<!doctype html><html><head><title>Owned Escape dialog</title></head><body>' +
+      '<button id="open-owned-modal">Open form</button><dialog id="owned-site-modal">' +
+      '<label>Draft<input id="owned-modal-draft" autofocus></label></dialog>' +
+      '<script>document.getElementById("open-owned-modal").onclick=()=>document.getElementById("owned-site-modal").showModal();</script></body></html>' }] };
+    const reportArtifact = JSON.parse(REPORT_REPLY.split('\n')[1]);
+    for (const artifact of [reportArtifact,dialogSite]) await rpc('dex:ai-chat-append',{
+      id:chat.id,message:{role:'model',text:artifact.title,artifact}
+    });
+    const messages = (await rpc('dex:ai-chat-open',chat.id)).messages;
+    const indices = Object.fromEntries(['report','site'].map(kind=>[kind,messages.findIndex(m=>m.artifact?.kind===kind)]));
+    expect(Object.values(indices).every(index=>index>=0)).toBe(true);
+    const stack = (phase,action,closedId)=>inMain(app,phase,ownedStackState,{ownerId,chatId:chat.id,indices,action,closedId});
+    const ids = {};
+    const route = (which,step)=>inMain(app,which+' Escape layer: '+step,ownedEscapeLayers,{ownerId,which,expected:ids[which],step,witness:step==='close'?randomUUID():null});
+    const sample = which=>route(which,'sample');
+    const fire = async (which,step)=>expect(await route(which,step)).toBe(true);
+    const sameFrame = ({origin,frameToken,url})=>({origin,frameToken,url});
+    const observeKeys = value=>value?.events?.filter(x=>x[0]==='key'&&x[1]==='Escape')??[];
+    for (const which of ['report','site']) {
+      expect(await rpc(`dex:${which}-overlay-open`,{chatId:chat.id,index:indices[which]})).toBe(true);
+      await expect.poll(async()=>{ ids[which]=(await stack('locate owned '+which))?.[which]; return !!ids[which]; }).toBe(true);
+      if (which==='report') {
+        await expect.poll(()=>route('report','arm-report-find')).toBe(true);
+        await expect.poll(sample.bind(null,'report')).toMatchObject({find:'false'});
+      }
+    }
+    expect(await stack('activate shell for Chat prior to shrink','address-menu')).toBe(true);
+    await expect(win.locator('#omnibox')).toBeFocused();
+    await composer.fill(draft);
+    await composer.focus();
+    await expect.poll(()=>stack('Chat owns keys before shrink')).toMatchObject({owner:'shell'});
+    expect(await route('shell','arm')).toBe(true);
+    await owner.evaluate(w=>w.setContentSize(520,640));
+    await expect.poll(()=>win.evaluate(()=>{
+      const panel=document.getElementById('ai-sidebar');
+      return {width:innerWidth,covered:panel.hasAttribute('data-artifact-preview-covered'),inert:panel.inert};
+    })).toEqual({width:520,covered:true,inert:true});
+    await expect.poll(()=>stack('Website owns keys with Chat covered')).toMatchObject({owner:'site',front:'site'});
+    await expect.poll(async()=>{
+      const ready=await viewDom(app,'site','Boolean(document.getElementById("open-owned-modal"))',true);
+      return ready===true;
+    }).toBe(true);
+    expect(await route('site','arm')).toBe(true);
+    await expect.poll(sample.bind(null,'site')).toMatchObject({modal:false,active:'open-owned-modal',owns:true,visible:true});
+    await test.step('Native modal consumes a trusted Escape without replacing Website or its draft',async()=>{
+      await fire('site','enter');
+      await expect.poll(sample.bind(null,'site')).toMatchObject({modal:true,active:'owned-modal-draft',owns:true});
+      await fire('site','text');
+      await expect.poll(sample.bind(null,'site')).toMatchObject({value:'q',events:expect.arrayContaining([['input',true,'q']])});
+      const before=await sample('site');
+      await fire('site','down');
+      await expect.poll(sample.bind(null,'site')).toMatchObject({...sameFrame(before),modal:false,owns:true,active:'open-owned-modal',value:'q',
+        events:expect.arrayContaining([['key','Escape',true,false,'owned-modal-draft'],['cancel',true],['close',true]])});
+      await fire('site','repeat');
+      await fire('site','up');
+      await expect.poll(async()=>observeKeys(await sample('site')).map(x=>x.slice(0,4))).toEqual([
+        ['key','Escape',true,false],['key','Escape',true,true]]);
+      await expect.poll(()=>stack('still same Website after modal and repeat')).toMatchObject({site:{id:ids.site.id,token:ids.site.token,url:ids.site.url},front:'site',owner:'site'});
+      await fire('site','enter');
+      await expect.poll(sample.bind(null,'site')).toMatchObject({...sameFrame(before),modal:true,owns:true,
+        active:'owned-modal-draft',value:'q'});
+      await fire('site','down');
+      await fire('site','up');
+      await expect.poll(sample.bind(null,'site')).toMatchObject({...sameFrame(before),modal:false,owns:true,
+        active:'open-owned-modal',value:'q'});
+      results.modal={trustedCancel:true,sameServedFrame:true,draftRetainedAfterReopening:true,repeatObserved:true};
+    });
+    await test.step('Held Escape does not consume Report, its Find drawer or restored Chat',async()=>{
+      await fire('site','close');
+      await expect.poll(()=>stack('separate Website Escape reveals Report',null,ids.site.id)).toMatchObject({
+        report:expect.objectContaining({id:ids.report.id,token:ids.report.token}),site:null,owner:'report',destroyed:true
+      });
+      await expect.poll(sample.bind(null,'report')).toMatchObject({find:'false',owns:true});
+      await fire('report','repeat');
+      await fire('report','up');
+      await expect.poll(sample.bind(null,'report')).toMatchObject({find:'false',owns:true,
+        events:expect.arrayContaining([expect.arrayContaining(['key','Escape',true])])});
+      expect(observeKeys(await sample('report')).map(x=>x.slice(0,4))).toEqual([['key','Escape',true,true]]);
+      await fire('report','down');
+      await expect.poll(sample.bind(null,'report')).toMatchObject({find:'true',owns:true});
+      await fire('report','repeat');
+      await fire('report','up');
+      await expect.poll(async()=>observeKeys(await sample('report')).map(x=>x.slice(0,4))).toEqual([
+        ['key','Escape',true,true],['key','Escape',true,false],['key','Escape',true,true]]);
+      await fire('report','close');
+      await expect.poll(()=>stack('separate Report Escape reveals Chat',null,ids.report.id)).toMatchObject({
+        report:null,site:null,owner:'shell',destroyed:true
+      });
+      await expect.poll(sample.bind(null,'shell')).toMatchObject({chatHidden:false,owns:true,active:'ai-input',value:draft});
+      await fire('shell','repeat');
+      await fire('shell','up');
+      await expect.poll(sample.bind(null,'shell')).toMatchObject({chatHidden:false,owns:true,active:'ai-input',value:draft,
+        events:expect.arrayContaining([['key','Escape',true,true,'ai-input']])});
+      await fire('shell','down');
+      await expect.poll(sample.bind(null,'shell')).toMatchObject({chatHidden:true,value:draft});
+      await fire('shell','up');
+      results.repeat={trustedRepeatsAcrossNativeHandoffs:true,findRemainedOpenOnRepeat:true,chatDraftRetained:true,
+        freshPressesCloseExactlyOneLayer:true};
+    });
+    expect(mock.requests.filter(request=>!isNarrowPreviewFixtureWarmup(request))).toEqual([]);
+  } finally {
+    try {
+      if (owner) await owner.dispose().catch(()=>{});
+      if (run) await run.app.close().catch(()=>{});
+    } finally {
+      await mock.close();
+      await info.attach('website-native-dialog-held-escape',{contentType:'application/json',body:JSON.stringify(results)});
+    }
+  }
+});

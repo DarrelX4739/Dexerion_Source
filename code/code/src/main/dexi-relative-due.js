@@ -27,9 +27,11 @@ const clockPlaceAliases = new Set(['boston','portland','québec','san francisco'
 const locationName = String.raw`[\p{L}\p{M}]+(?:[-’' \t]+[\p{L}\p{M}]+){0,3}?`;
 const locationGap = String.raw`(?:[ \t]*[,–—][ \t]*|[ \t]+|(?=\())`;
 const labelEnd = String.raw`[ \t]*(?:$|[,.!?;)]|[–—])|[ \t]+(?:called|named|please|today|tomorrow|tonight|yesterday|on[ \t]+\d{4}-\d{2}-\d{2})\b`;
-// Short wall-clock aliases are meaningful only beside an unquoted clock
-// and at a qualifier boundary. They are not global words or title filters.
-const clockAliasAfterClock = new RegExp(String.raw`^${locationGap}(?:in[ \t]+)?(?:\([ \t]*)?(?:[PMCE]T|(?:Pacific|Mountain|Central|Eastern)(?:[ \t]+(?:Standard|Daylight))?)(?=${labelEnd})`,'iu');
+// Treat a whole known zone designator as metadata only in clock position.
+// Conventional dotted designators use the same abbreviation inventory.
+const zoneAbbreviations = zoneNames+'|PT|MT|CT|ET';
+const dottedZoneAbbreviations = zoneAbbreviations.split('|').map(label=>[...label].join('\\.')).join('|');
+const clockAliasPrefix = new RegExp(String.raw`^${locationGap}(?:in[ \t]+)?(?:\([ \t]*)?(?:(?:${zoneAbbreviations}|${dottedZoneAbbreviations})(?:\.|(?!\.))|(?:Pacific|Mountain|Central|Eastern)(?:[ \t]+(?:Standard|Daylight))?)(?![\p{L}\p{M}\p{N}_])`,'iu');
 const cityTimeAfterClock = new RegExp(String.raw`^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:in[ \t]+)?(?:\([ \t]*)?(${locationName})[ \t]+time\b`,'iu');
 const bareHourOffset = /^[ \t]*(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?=[ \t]*(?:$|[;!?)]|[,.](?!\d))|[ \t]+(?:today|tomorrow|tonight|yesterday|called|named)\b)/i;
 const packedDeadlineClock = /\b(?:at|by|before|after)[ \t]+(?:[01]\d|2[0-3])[0-5]\d\b/gi;
@@ -82,6 +84,14 @@ function knownCityLocation(tail,allowNamedPlace,strict = false) {
   // A city label can have a region and country, but no arbitrary prose.
   return namedJurisdictions(paren.slice(2));
 }
+function clockAliasZone(tail) {
+  const alias = clockAliasPrefix.exec(tail);
+  if (!alias) return false;
+  const remainder = tail.slice(alias[0].length);
+  // An alias can end the qualifier or be followed by independently valid
+  // place metadata, not by arbitrary parenthetical title/context text.
+  return cityQualifierEnds.test(remainder) || knownCityLocation(remainder,true,true);
+}
 function knownCityTime(tail,allowNamedPlace,strict = false) {
   const found = cityTimeAfterClock.exec(tail);
   if (!found || !cityQualifierEnds.test(tail.slice(found[0].length))) return false;
@@ -101,7 +111,7 @@ function localAfterClock(tail,allowNamedPlace) {
   // An immediate explicit zone outranks a generic local label. Reuse
   // the strong zone tokens, not bare hours or a title boundary alone.
   if (allowNamedPlace && (strongZoneAfterClock(after.replace(/^[ \t]*\([ \t]*/, ' ')) ||
-      clockAliasAfterClock.test(after) || knownCityLocation(after,true,true) || knownCityTime(after,true,true))) return {nonLocal:true};
+      clockAliasZone(after) || knownCityLocation(after,true,true) || knownCityTime(after,true,true))) return {nonLocal:true};
   return plain || !after.trim() ? {localLength:(plain || wrapped)[0].length} : null;
 }
 function extraClockZone(tail,allowNamedPlace) {
@@ -112,7 +122,7 @@ function extraClockZone(tail,allowNamedPlace) {
   const zone = day ? tail.slice(day[0].length) : tail;
   const local = localAfterClock(zone,allowNamedPlace);
   if (local) return Boolean(local.nonLocal);
-  return (allowNamedPlace && clockAliasAfterClock.test(zone)) ||
+  return (allowNamedPlace && clockAliasZone(zone)) ||
     knownCityLocation(zone,allowNamedPlace) || knownCityTime(zone,allowNamedPlace);
 }
 function qualifierAfterTaskClock(tail, directClock = true, allowNamedPlace = directClock) {

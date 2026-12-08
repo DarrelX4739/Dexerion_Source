@@ -7,6 +7,13 @@ const MAX_TASKS = 5;
 const unsafeControls = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
 const disallowed = /\b(?:do not|don['’]t|never|if|suppose|pretend|instead of|and then|or instead)\b/i;
 const otherAction = /\b(?:and|also) (?:start|stop|pause|reset|delete|clear|complete)\b/i;
+const scheduleCondition = /\b(?:unless|only[ \t]+when|(?:provided|on[ \t]+condition)[ \t]+that|as[ \t]+long[ \t]+as)\b/i;
+// Bare "provided" after a closed title can qualify the action. Ordinary
+// attribution ("provided by / with / for …") is not such a condition.
+const providedAfterQuote = /\ufffc(?:[ \t]*[,–—][ \t]*|[ \t]+)provided\b(?![ \t]+(?:by|with|for|to|from|under|via)\b)/i;
+function hasTaskScheduleCondition(authority) {
+  return scheduleCondition.test(authority) || providedAfterQuote.test(maskTaskQuotes(authority));
+}
 const followup = /^(?:please )?(?:add|create|save) (?:them|those tasks|these tasks) (?:in dexerion|to (?:my |dexerion(?:'s)? )?tasks)[.!?]?$/i;
 const splitTask = /(?:\s*[,;.]\s*|\s+)(?:and\s+(?:also\s+)?|also\s+)(?=(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a)\s+task\b)/gi;
 const action = /^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:help me\s+)?(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a|the)\s+task\b(?:\s*:\s*|\s+)/i;
@@ -65,7 +72,8 @@ function parseItem(clause, now) {
   const start = clause.indexOf(literal);
   const authority = title !== literal && markedTaskTitleAt(clause,start) && start === clause.lastIndexOf(literal)
     ? clause.replace(literal,()=>maskTaskQuotes(literal)) : clause;
-  if (!title || title.length > 200 || disallowed.test(authority) || otherAction.test(authority)) return null;
+  if (!title || title.length > 200 || disallowed.test(authority) || otherAction.test(authority) ||
+      hasTaskScheduleCondition(authority)) return null;
   try { dueMsFromParts(date, time); } catch { return null; }
   return {title,date,...(time ? {time} : {}),...(priorities.length ? {priority:priorities[0][1].toLowerCase()} : {})};
 }
@@ -133,4 +141,4 @@ async function executeBatch({batch,messages,live,confirm,tasks}) {
   const escaped = s => s.replace(/[\\`*_{}\[\]<>~|]/g,'\\$&');
   return {text:'Added ' + created.length + ' tasks to Dexerion:\n\n' + created.map((t,i) => '- ' + escaped(prettyItem({...items[i],title:t.title}, t.dueMs))).join('\n')};
 }
-module.exports = { MAX_TASKS, parseBatch, priorBatch, executeBatch, isPlainTyped };
+module.exports = { MAX_TASKS, parseBatch, priorBatch, executeBatch, isPlainTyped, hasTaskScheduleCondition };

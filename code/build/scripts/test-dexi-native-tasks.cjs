@@ -374,6 +374,12 @@ test('composed offline Task clock labels cannot silently use the device timezone
     '2032-05-03 at 09:30 (Pacific time)',
     '2032-05-03 at 0930 local time (PT)',
     'at 09:30 on 2032-05-03 in Pacific Daylight',
+    '2032-05-03 at 09:30 P.T.',
+    '2032-05-03 at 09:30 PT (Seattle)',
+    '2032-05-03 at 09:30 Pacific (Seattle, WA)',
+    '2032-05-03 at 09:30 p.d.t. (Seattle, U.S.)',
+    '2032-05-03 at 0930 local time P.T. (Seattle)',
+    'at 09:30 on 2032-05-03 ET in Boston',
   ]) await t.test(when,async()=>{
     const parsed = batch.parseBatch('Add a task due '+when+' called Review handoff'+suffix,now);
     assert.deepEqual(parsed,{nonLocalZone:true});
@@ -400,6 +406,11 @@ test('offline Task batches keep exact title data but not conditional instruction
     ['“Never leave the gate open”','Never leave the gate open'],
     [`'Check if O'Reilly called'`,"Check if O'Reilly called"],
     ['PT clinic roster','PT clinic roster'],
+    ['P.T. clinic roster','P.T. clinic roster'],
+    ['“Pacific (Seattle, WA)”','Pacific (Seattle, WA)'],
+    ['“Send only when the handoff is complete”','Send only when the handoff is complete'],
+    ['“Never stop unless the backup is ready”','Never stop unless the backup is ready'],
+    ['Review the notes provided by Mia','Review the notes provided by Mia'],
     ['“Pacific”','Pacific'],
   ]){
     const parsed=batch.parseBatch('Add a task called '+literal+local+next,now);
@@ -446,6 +457,32 @@ test('offline Task batches keep exact title data but not conditional instruction
       {role:'model',text:'Here are two tasks'}, {role:'user',text:'Add them in Dexerion'}];
     assert.equal(batch.priorBatch(rows,now+1000),null);
   }
+});
+
+test('offline Task batches never make a condition after the quoted title part of the record',async t=>{
+  const now=new Date(2032,4,1,20).getTime();
+  const next=' and add another task called Send notes due 2032-05-04 at 19:00';
+  const prefix='Add a task due 2032-05-03 at 09:30 local time called “Inspect the pump”';
+  for (const suffix of [' unless the pump is shut down',' only when the pump is shut down',
+    ' provided the pump is shut down',', provided the pump is shut down',' provided that the pump is shut down',
+    ' as long as the pump is shut down']) await t.test(suffix,async()=>{
+    const text=prefix+suffix+next;
+    const parsed=batch.parseBatch(text,now);
+    assert.deepEqual(parsed,{incomplete:true});
+    assert.match((await batch.executeBatch({batch:parsed,live:()=>true,
+      confirm:()=>assert.fail('condition is not consent authority'),
+      tasks:()=>assert.fail('the condition must not become a task title')})).text,/No tasks were added/);
+    const rows=[{role:'user',text,createdAt:now},{role:'model',text:'Two tasks proposed'},
+      {role:'user',text:'Add them in Dexerion'}];
+    assert.equal(batch.priorBatch(rows,now+1000),null);
+  });
+  const controls=batch.parseBatch(
+    'Add a task called “Inspect provided parts unless labeled damaged” due 2032-05-03 at 09:30 local time'+next,now);
+  assert.deepEqual(controls.items?.map(item=>item.title),['Inspect provided parts unless labeled damaged','Send notes']);
+  const attribution=batch.parseBatch(prefix+' provided by Mia'+next,now);
+  assert.deepEqual(attribution.items?.map(item=>item.title),['“Inspect the pump” provided by Mia','Send notes']);
+  const apostrophe=batch.parseBatch("Add a task called Check the schools' provided instructions due 2032-05-03 at 09:30"+next,now);
+  assert.equal(apostrophe.items?.[0].title,"Check the schools' provided instructions");
 });
 
 // Execute the real scheduler, including its first sweep and task-change rearm,

@@ -346,3 +346,115 @@ test('preview disclosure accepts a fresh Enter but not a held Enter across inver
   hide.click();
   assert.equal(bar.hasAttribute('data-menu-collapsed'),true);
 });
+
+test('both actual Website reporters keep native modal Escape inside the generated document', async (t) => {
+  const { DEX_PREVIEW_REPORTER } = require('../../code/src/main/ai-site-host');
+  const { safeSiteHtml } = require('../../code/assets/ai-artifacts');
+  for (const [transport, html] of [
+    ['served', DEX_PREVIEW_REPORTER],
+    ['srcdoc', safeSiteHtml('<!doctype html><html><head></head><body><p>Owned fixture</p></body></html>')],
+  ]) await t.test(transport, async (t) => {
+    const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'https://fixture.test/preview' });
+    t.after(() => dom.window.close());
+    const w = dom.window, doc = w.document;
+    doc.body.replaceChildren();
+    doc.body.insertAdjacentHTML('beforeend', '<button id="outside">Open</button><dialog open><input value="Unsent draft"></dialog>');
+    const outside = doc.getElementById('outside'), dialog = doc.querySelector('dialog'), field = dialog.querySelector('input');
+    const nativeQuery = doc.querySelector.bind(doc), forwarded = [], flush = [];
+    // jsdom does not implement the native modal top layer. Model exactly its
+    // state at dispatch, not the UA's actual trusted key or cancel behavior.
+    let modal = true;
+    doc.querySelector = sel => sel === 'dialog:modal' ? (modal ? dialog : null) : nativeQuery(sel);
+    w.postMessage = data => { if (data.kind === 'escape') forwarded.push(data.kind); };
+    w.setTimeout = callback => { flush.push(callback); return flush.length; };
+    const script = [...doc.scripts].find(node => node.textContent.includes('dexEscape'));
+    assert.ok(script);
+    w.eval(script.textContent);
+    const press = (target, params = {}) => {
+      const ev = new w.KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true, ...params });
+      target.dispatchEvent(ev);
+      while (flush.length) flush.shift()();
+      return ev;
+    };
+    assert.equal(press(field, { repeat:true }).defaultPrevented, true, 'native modal defaults cannot repeat');
+    assert.equal(press(field, { repeat:true, isComposing:true }).defaultPrevented, false, 'leave IME alone');
+    assert.deepEqual(forwarded, []);
+    // A generated page can dismiss its native modal during the same key event
+    // without setting preventDefault on that original event.
+    doc.addEventListener('keydown', () => { modal = false; dialog.removeAttribute('open'); }, { once:true });
+    assert.equal(press(field).defaultPrevented, false, 'first press is left to Chromium/the page');
+    assert.deepEqual(forwarded, [], 'a modal present at capture takes the press even when gone by bubble');
+    assert.equal(field.value, 'Unsent draft');
+    assert.equal(press(outside, { repeat:true }).defaultPrevented, false);
+    assert.deepEqual(forwarded, [], 'held repeats cannot leave the document or trigger a second native close');
+
+    const eat = ev => ev.preventDefault();
+    outside.addEventListener('keydown', eat, { once:true });
+    press(outside);
+    outside.addEventListener('keydown', ev => ev.stopPropagation(), { once:true });
+    press(outside);
+    // A regular <dialog open> without showModal is modeless and must not
+    // override Escape on its own. An idle iframe can still exit its preview.
+    dialog.setAttribute('open', '');
+    assert.equal(press(outside, { isComposing:true }).defaultPrevented, false);
+    const host = doc.createElement('div');
+    doc.body.append(host);
+    const shadow = host.attachShadow({mode:'open'});
+    shadow.innerHTML = '<dialog><button>Owned shadow modal</button></dialog>';
+    const shadowDialog = shadow.querySelector('dialog');
+    const original = shadowDialog.matches.bind(shadowDialog);
+    shadowDialog.matches = sel => sel === 'dialog:modal' ? true : original(sel);
+    assert.equal(press(shadowDialog.firstElementChild, { composed:true }).defaultPrevented, false);
+    assert.deepEqual(forwarded, [], 'an open shadow path can establish native ownership');
+    w.addEventListener('keydown', () => { modal = true; }, { once:true });
+    press(outside);
+    assert.deepEqual(forwarded, [], 'a modal opened late in this key event stays open');
+    modal = false;
+    press(outside);
+    assert.deepEqual(forwarded, ['escape']);
+    press(outside);
+    assert.deepEqual(forwarded, ['escape', 'escape'], 'separate Escape presses are not debounced');
+  });
+});
+
+test('a repeated Escape cannot dismiss the Report Find drawer or close the Report after it', async (t) => {
+  const html = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/report.html'), 'utf8');
+  const dom = new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,
+    url:'https://fixture.test/report.html?overlay=1&chat=sample&i=0'});
+  const w=dom.window,d=w.document;
+  t.after(()=>w.close());
+  const calls=[];
+  w.dexerion={invoke:async name=>{
+    if(name==='dex:ai-chat-open')return {id:'sample',messages:[{artifact:{kind:'report',title:'Escape fixture',
+      blocks:[{type:'paragraph',text:'Keep the original report'}]}}]};
+    calls.push(name);
+    if(name==='dex:overlay-fullscreen-state')return false;
+    if(name==='dex:report-overlay-close')return true;
+    throw Error('Unexpected Report fixture IPC: '+name);
+  }};
+  for(const name of ['preview-menu.js','ai-markdown.js','ai-artifacts.js','report-editor.js']){
+    w.eval(fs.readFileSync(path.join(__dirname,'../../code/assets',name),'utf8'));
+  }
+  await w.eval(d.querySelector('script:not([src])').textContent);
+  assert.equal(d.querySelector('#wrap .dxa-report-title')?.textContent,'Escape fixture');
+  const drawer=d.getElementById('panelSearch'), search=d.getElementById('searchInput');
+  d.getElementById('btnSearch').click();
+  assert.equal(d.activeElement,search);
+  assert.equal(drawer.getAttribute('aria-hidden'),'false');
+  const escape=async repeat=>{
+    const e=new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true,repeat});
+    d.activeElement.dispatchEvent(e);
+    await new Promise(resolve=>setImmediate(resolve));
+    return e;
+  };
+  assert.equal((await escape(true)).defaultPrevented,true);
+  assert.equal(drawer.getAttribute('aria-hidden'),'false');
+  assert.deepEqual(calls,[]);
+  await escape(false);
+  assert.equal(drawer.getAttribute('aria-hidden'),'true');
+  assert.deepEqual(calls,[],'a first intentional press only closes Find');
+  await escape(true);
+  assert.deepEqual(calls,[],'additional repeat packets cannot close the Report');
+  await escape(false);
+  assert.deepEqual(calls,['dex:overlay-fullscreen-state','dex:report-overlay-close']);
+});

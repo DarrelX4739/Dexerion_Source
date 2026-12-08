@@ -1232,10 +1232,16 @@
     + 'window.addEventListener("unhandledrejection",function(e){'
     + 'var r=e&&e.reason;send("error","Unhandled promise rejection: "+(r&&r.message?r.message:r),0);'
     + '});'
-    // Escape the generated page did not handle belongs to the overlay; checks
-    // after propagation so dialogs/menus that preventDefault keep their Escape.
-    + 'window.addEventListener("keydown",function(e){if(!e||e.key!=="Escape"||e.defaultPrevented)return;'
-    + 'setTimeout(function(){try{if(!e.defaultPrevented)post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
+    // Mirror the served reporter: a native modal owns its initial Escape
+    // even when Chromium or a page handler closes it without canceling keydown.
+    // Only an unhandled, deliberate press can leave the generated document.
+    + 'var modalEscapes=new WeakSet();'
+    + 'var nativeModal=function(e){return document.querySelector("dialog:modal")||'
+    + 'e.composedPath().some(function(n){return n.localName==="dialog"&&n.matches("dialog:modal");});};'
+    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing||!nativeModal(e))return;'
+    + 'if(e.repeat)e.preventDefault();else modalEscapes.add(e);},true);'
+    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||modalEscapes.has(e)||nativeModal(e))return;'
+    + 'setTimeout(function(){try{if(!e.defaultPrevented&&!document.querySelector("dialog:modal"))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
     // The fit probe (/*dexFit*/): a page wider than its slot explains itself
     // once per width change. Deliberately soft — a scrollable table is often
     // intentional — and it never spams on every resize tick.
@@ -2973,8 +2979,8 @@
           openEditBar(ev.data);
           return;
         }
-        // The generated page's reporter only forwards Escape that the page
-        // itself did not preventDefault (dialogs/menus keep their own). Relay
+        // The reporter only forwards a deliberate Escape unclaimed by a
+        // native modal or page handler. Relay
         // it as a namespaced DOM event: an overlay listens, a chat card does
         // not, so the chat sidebar is never closed by a preview's Escape.
         if (ev.data.kind === 'escape') {

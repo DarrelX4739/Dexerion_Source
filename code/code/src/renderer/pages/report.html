@@ -494,6 +494,13 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
     else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
   });
+  // A held key can keep repeating after focus hands off from a Website.
+  // Do not treat those repeats as separate requests to close Report layers.
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !ev.repeat) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
   // Escape works even from the search field, where the input-safe shortcut
   // handler deliberately stands down. Stop here so overlay mode cannot also
   // tear down the whole preview on the same keypress.

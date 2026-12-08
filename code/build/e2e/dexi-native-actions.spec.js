@@ -25,8 +25,10 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     await expect(thread).toContainText('Dexi asks you to confirm before clearing it.');
     expect(await rpc('dex:tasks-list')).toHaveLength(0);
     const taskFile = path.join(profile, 'Accounts', 'default', 'tasks.json');
-    const zoneCases = [['Pacific', 'pacific'], ['PT', 'pt'], ['in Seattle (WA)', 'seattle-wa'], ['(Seattle, U.S.)', 'seattle-us']];
-    for (const [stepName, attachment, request] of [
+    const zoneCases = [['Pacific', 'pacific'], ['PT', 'pt'], ['in Seattle (WA)', 'seattle-wa'], ['(Seattle, U.S.)', 'seattle-us'],
+      ['P.T.', 'dotted-pt'], ['PT (Seattle)', 'pt-with-place'], ['Pacific (Seattle, WA)', 'pacific-with-place']];
+    const conditionalCases = [['unless','unless'], ['only when','only-when'], ['provided','provided']];
+    for (const [stepName, attachment, request, expected = 'Please restate the due date and time in local time. Nothing was added.'] of [
       ['Ask for device-local time rather than offering the Seattle batch without a provider', 'dexi-seattle-keyless-task-refusal',
         'Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
       ['Reject a parenthesized Seattle deadline without a provider', 'dexi-seattle-keyless-parentheses-refusal',
@@ -34,6 +36,11 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
       ...zoneCases.map(([qualifier, key]) => ['Ask for device-local wording without a provider: ' + qualifier,
         'dexi-pacific-keyless-' + key + '-refusal',
         'Add a task due 2032-05-03 at 09:30 ' + qualifier + ' called Review handoff and add another task called Send notes due 2032-05-04 at 19:00']),
+      ...conditionalCases.map(([qualifier,key])=>['Do not turn a keyless scheduling condition into a task title: '+qualifier,
+        'dexi-conditional-keyless-'+key+'-refusal',
+        'Add a task due 2032-05-03 at 09:30 local time called “Inspect the pump” '+qualifier+
+          ' the pump is shut down and add another task called Send notes due 2032-05-04 at 19:00',
+        'No tasks were added.']),
     ]) await test.step(stepName, async () => {
       const replies = thread.locator('.ai-message.model'), count = await replies.count();
       const card = win.locator('#ai-ask');
@@ -56,7 +63,7 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
         await input.fill(request);
         await input.press('Enter');
         await expect(replies).toHaveCount(count + 1);
-        await expect(replies.last()).toContainText('Please restate the due date and time in local time. Nothing was added.');
+        await expect(replies.last()).toContainText(expected);
         await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
         await expect(card).toBeHidden();
         const status = await rpc('dex:ai-status'), taskAfter = await rpc('dex:tasks-list'), bytesAfter = await taskBytes();
@@ -126,6 +133,9 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
         'dexi-quoted-title-keyless-task-batch', 'Review at 09:30 in Seattle', 'Send notes', 'Send notes'],
       ['Literal quoted if and never titles do not block a local keyless batch',
         'dexi-literal-if-never-keyless-batch', 'Check if the pump is off', 'Never leave the gate open', '“Never leave the gate open”'],
+      ['Literal unless and only when stay within explicitly quoted keyless titles',
+        'dexi-conditional-literal-keyless-batch', 'Inspect provided parts unless labeled damaged',
+        'Send only when the handoff is complete','“Send only when the handoff is complete”'],
     ]) await test.step(phase, async () => {
       const request = 'Add a task due 2032-05-03 at 19:00 local time called “' + title +
         '” and add another task called ' + nextPhrase + ' due 2032-05-04 at 19:00';
