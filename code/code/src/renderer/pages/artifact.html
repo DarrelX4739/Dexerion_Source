@@ -201,6 +201,23 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
         // An in-frame link can change the current button while the menu is
         // hidden. Reveal it when the strip has a layout again.
         document.getElementById('showPreviewMenu').addEventListener('click', () => siteEl.__dxaRevealPage?.());
+        // A standalone preview's scrollbar can reset when it briefly fits
+        // all pages. Reveal the same selection when this strip narrows again.
+        // Observe only this document's moved strip, never every chat card.
+        if (typeof ResizeObserver === 'function') {
+          let width = 0;
+          const observer = new ResizeObserver(() => {
+            const next = pages.clientWidth;
+            if (next === width) return;
+            width = next;
+            if (width) siteEl.__dxaRevealPage?.();
+          });
+          observer.observe(pages);
+          window.addEventListener('pagehide', () => { observer.disconnect(); width = 0; });
+          window.addEventListener('pageshow', ev => {
+            if (ev.persisted && pages.isConnected) observer.observe(pages);
+          });
+        }
       }
 
       btnCopyHtml.onclick = async () => {

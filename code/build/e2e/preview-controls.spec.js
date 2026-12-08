@@ -6,6 +6,7 @@
 
 const { test, expect } = require('@playwright/test');
 const { isDeepStrictEqual } = require('node:util');
+const { randomUUID } = require('node:crypto');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
 const { trustedViewEnter } = require('./trusted-view-input');
@@ -789,6 +790,8 @@ async function armStandalonePageSix({ BrowserWindow }, { ownerId, viewerUrl }) {
     'const p=window.' + probe + ';if(!p)return null;' +
     'const strip=p.strip.getBoundingClientRect(), selected=p.last.getBoundingClientRect();' +
     'return {width:innerWidth,focus:document.activeElement===p.first,documentFocused:document.hasFocus(),' +
+      'selectionFocused:document.activeElement===p.last,sameFrame:document.querySelector("iframe.dxa-frame")===p.frame,' +
+      'stripSize:[p.strip.clientWidth,p.strip.scrollWidth],' +
       'visible:selected.left>=strip.left-1&&selected.right<=strip.right+1,' +
       'page:p.last.getAttribute("aria-current"),scrollLeft:p.strip.scrollLeft,' +
       'outer:[scrollX,scrollY,document.querySelector(".dxa-page-body")?.scrollTop||0],' +
@@ -804,7 +807,8 @@ async function armStandalonePageSix({ BrowserWindow }, { ownerId, viewerUrl }) {
       await wc.executeJavaScript('(() => {' +
         'const strip=document.getElementById("sitePages"),first=strip?.firstElementChild,last=strip?.lastElementChild;' +
         'if(!first||!last||first===last)throw new Error("The page list is not mounted");' +
-        'const controller=new AbortController(),events=[];window.' + probe + '={strip,first,last,controller,events};' +
+        'const controller=new AbortController(),events=[],frame=document.querySelector("iframe.dxa-frame");' +
+        'window.' + probe + '={strip,first,last,controller,events,frame};' +
         'first.focus({preventScroll:true});strip.scrollLeft=0;' +
         'document.addEventListener("keydown",e=>{' +
           'if(e.key==="6")events.push({target:e.target===first,trusted:e.isTrusted,repeat:e.repeat});' +
@@ -826,6 +830,17 @@ async function armStandalonePageSix({ BrowserWindow }, { ownerId, viewerUrl }) {
       } finally {
         if (attached && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
       }
+    },
+    async resizeStrip(width, seedSelectionFocus = false) {
+      if (!current() || ![602, 1182].includes(width)) throw new Error('Invalid standalone resize fixture');
+      if (seedSelectionFocus) {
+        const before = await state();
+        if (!current() || !before.documentFocused || !before.visible || before.page !== 'page')
+          throw new Error('No visible selected button before the resize');
+        await wc.executeJavaScript('window.' + probe + '.last.focus({preventScroll:true})');
+      }
+      if (!current()) throw new Error('The standalone view changed while preparing the resize');
+      view.setBounds({ ...original, width });
     },
     async dispose() {
       if (!current()) return;
@@ -862,6 +877,26 @@ async function chooseClippedPageSix(app, win, viewerUrl) {
         documentScrollUnchanged: true, keptFirstButtonFocus: true, selected: after.page, events: after.events,
       }),
     });
+    await test.step('The selected website page stays visible and focused after the strip shrinks', async () => {
+      // This only seeds the initially selected control once. No menu toggle,
+      // refocus or scroll adjustment is performed after the viewport shrinks.
+      await bounded('widen owned standalone viewport', () => probe.evaluate(p => p.resizeStrip(1182, true)), 7000);
+      const retained = { selectionFocused: true, documentFocused: true, visible: true, sameFrame: true,
+        page: 'page', outer: before.outer, chapterUrl: after.chapterUrl, count: 6, oneSet: true };
+      let wide, narrow;
+      await expect.poll(async () => { wide = await observe(); return wide; })
+        .toMatchObject({ ...retained, width: 1182, scrollLeft: 0 });
+      await bounded('shrink owned standalone viewport', () => probe.evaluate(p => p.resizeStrip(602)), 7000);
+      await expect.poll(async () => { narrow = await observe(); return narrow; })
+        .toMatchObject({ ...retained, width: 602 });
+      expect(narrow.stripSize[1]).toBeGreaterThan(narrow.stripSize[0]);
+      expect(narrow.scrollLeft).toBeGreaterThan(wide.scrollLeft);
+      await test.info().attach('site-selected-page-visible-after-resize', {
+        contentType: 'application/json', body: JSON.stringify({ width: [wide.width, narrow.width],
+          stripLeft: [wide.scrollLeft, narrow.scrollLeft], focused: narrow.selectionFocused,
+          visible: narrow.visible, sameFrame: narrow.sameFrame, selected: narrow.page }),
+      });
+    });
     return after.chapterUrl;
   } finally {
     if (probe) {
@@ -874,7 +909,7 @@ async function chooseClippedPageSix(app, win, viewerUrl) {
 
 // Read only the exact fixture owner's attached preview, including the current
 // generated-site frame. This never retargets an arbitrary panel or web page.
-async function readOwnedNarrowPreview({ BrowserWindow }, { ownerId, kind, chatId, index, action }) {
+async function readOwnedNarrowPreview({ BrowserWindow }, { ownerId, kind, chatId, index, action, witness }) {
   const owner = BrowserWindow.fromId(ownerId);
   if (!owner || owner.isDestroyed() || !owner.isVisible()) return null;
   const views = owner.contentView.children.filter(view => {
@@ -924,6 +959,36 @@ async function readOwnedNarrowPreview({ BrowserWindow }, { ownerId, kind, chatId
     // the real Exit handler on the owned view, not a physical-pointer claim.
     void wc.executeJavaScript('document.getElementById("btnCloseOverlay").click()').catch(() => {});
   }
+  if (action === 'escape') {
+    if (!focused || !dom.exit || !owner.isFocused()) throw new Error('Resize did not focus the reachable preview');
+    // Retain a trusted DOM receipt in the test process; the successful Escape
+    // destroys this renderer. This does not focus the child or send an OS key.
+    let received, crashed = false, timer;
+    const trusted = new Promise(resolve => { received = resolve; });
+    const consoleWitness = event => { if (event.message === witness) received(true); };
+    const noticeCrash = () => { crashed = true; received(false); };
+    wc.on('console-message', consoleWitness);
+    wc.once('render-process-gone', noticeCrash);
+    try {
+      const armed = await frame.executeJavaScript('(() => {' +
+        'if(!document.hasFocus()||document.visibilityState!=="visible")return false;' +
+        'document.addEventListener("keydown",e=>{' +
+          'if(e.key==="Escape"&&e.isTrusted&&!e.repeat&&!e.isComposing)console.info(' + JSON.stringify(witness) + ');' +
+        '},{once:true,capture:true});return true;})()');
+      if (!armed || !live() || !owner.isFocused() || !wc.isFocused())
+        throw new Error('Owned preview lost natural focus before Escape');
+      timer = setTimeout(() => received(false), 3500);
+      wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      if (live()) wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      return { trusted: await trusted, crashed };
+    } finally {
+      clearTimeout(timer);
+      if (!wc.isDestroyed()) {
+        wc.removeListener('console-message', consoleWitness);
+        wc.removeListener('render-process-gone', noticeCrash);
+      }
+    }
+  }
   return { bounds, width: dom.width, exit: dom.exit, focused, id: wc.id, token, url,
     origin: dom.origin, title: dom.title, text: dom.text, served };
 }
@@ -939,7 +1004,7 @@ function isNarrowPreviewFixtureWarmup({ url, body }) {
 test('Report and Website previews survive the narrow Chat breakpoint and restore the same draft', async ({}, info) => {
   const mock = await startAiMock();
   let run, owner, originalSize;
-  const receipt = {};
+  const receipt = {}, resizeFocus = {};
   try {
     run = await launchDexerion({ aiBase: mock.url, attempts: 2 });
     const { app, win } = run;
@@ -981,7 +1046,7 @@ test('Report and Website previews survive the narrow Chat breakpoint and restore
       const index = messages.findIndex(message => message.artifact?.kind === kind);
       expect(index).toBeGreaterThanOrEqual(0);
       const scope = { ownerId, kind, chatId: chat.id, index };
-      const preview = (action) => inMain(app, 'inspect owned ' + kind + ' preview', readOwnedNarrowPreview, { ...scope, action });
+      const preview = (action, witness) => inMain(app, 'inspect owned ' + kind + ' preview', readOwnedNarrowPreview, { ...scope, action, witness });
       const entry = { chatId: chat.id, index };
       const show = () => rpc(kind === 'report' ? 'dex:report-overlay-open' : 'dex:site-overlay-open', entry);
       const measure = async (host, covered, expected) => {
@@ -1031,11 +1096,41 @@ test('Report and Website previews survive the narrow Chat breakpoint and restore
       await expect(composer).toHaveValue(draft);
       await expect(composer).toBeFocused();
       receipt[kind] = { checks, openedNarrow: true, returnedDraft: true };
+      await test.step('Only newly covered Chat hands keyboard focus to the ' + kind + ' preview', async () => {
+        await resize(1200);
+        expect(await show()).toBe(true);
+        await measure(1200, false);
+        const original = await preview('seed');
+        await address.focus();
+        await expect(address).toBeFocused();
+        await resize(520);
+        await measure(520, true);
+        await expect(address).toBeFocused();
+        await resize(1200);
+        await measure(1200, false);
+
+        // Establish the real wide composer focus only before the shrink.
+        await composer.focus();
+        expect(await composer.evaluate(input => document.hasFocus() && document.activeElement === input)).toBe(true);
+        await resize(520);
+        const narrow = await measure(520, true);
+        expect(identity(narrow)).toEqual(identity(original));
+        await expect.poll(async () => (await preview())?.focused).toBe(true);
+        const result = await preview('escape', 'narrow-resize-escape-fixture-' + randomUUID());
+        expect(result).toEqual({ trusted: true, crashed: false });
+        await expect.poll(() => preview()).toBeNull();
+        await expect(sidebar).toBeVisible();
+        await expect(composer).toBeFocused();
+        await expect(composer).toHaveValue(draft);
+        resizeFocus[kind] = { host: [1200, 520], keptAddressFocus: true, naturalPreviewFocus: true,
+          sameDocument: true, trustedEscape: true, restoredComposer: true, retainedDraft: true, input: 'Electron child view' };
+      });
     });
     // Configuring and opening the sidebar can prewarm the loopback model.
     // The exact one-token "hi" POST contains no Chat or preview content.
     expect(mock.requests.filter(request => !isNarrowPreviewFixtureWarmup(request))).toEqual([]);
     await info.attach('narrow-artifact-dock-and-chat', { contentType: 'application/json', body: JSON.stringify(receipt) });
+    await info.attach('narrow-artifact-resize-focus', { contentType: 'application/json', body: JSON.stringify(resizeFocus) });
   } finally {
     try {
       if (owner && originalSize) await owner.evaluate((w, size) => w.setContentSize(...size), originalSize).catch(() => {});

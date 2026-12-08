@@ -1504,3 +1504,56 @@ test('a city clock immediately after the deadline day is still explicit in norma
   assert.match(relativeDue('30 minutes before 7 pm in London tomorrow',at).text,/timezone.*Nothing was added/);
   assert.match(relativeDue('30 minutes before 7 pm tomorrow Toronto time',at).text,/timezone.*Nothing was added/);
 });
+
+test('a standalone proper place cannot be silently dropped from a model-selected deadline', async t => {
+  const add=(title,date='2032-05-03',time='09:30')=>({name:'manage_tasks',input:{action:'add',title,date,time}});
+  const handoff=add('Review handoff'), notes=add('Send notes','2032-05-04','19:00');
+  const run=async(text,calls)=>{
+    const f=fixture(),writes=[];
+    let provider=0;
+    const u=f.user(text), turn=f.make(u,{tasks:(action,input)=>{
+      writes.push({action,input});
+      if(action==='add') return {...input,id:'synthetic-task'};
+      assert.equal(action,'add-many');
+      return input.items.map((row,i)=>({...row,id:'synthetic-'+i}));
+    }});
+    const result=await createSkillLoop({turn:async()=>{provider++;return {toolCalls:calls,text:'Owned model text'};},
+      localTool:turn.localTool,dispatch:()=>assert.fail('not an external action')}).run([u]);
+    assert.equal(provider,1,'only the model chooses whether there is a Tasks action');
+    return {f,writes,result};
+  };
+  const exact='Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00';
+  for (const [text,calls] of [
+    [exact,[handoff,notes]],
+    [exact.replace('Seattle','seattle'),[handoff,notes]],
+    ['Add a task called Review handoff due 2032-05-03 at 9:30 am in San Francisco',[handoff]],
+    ['Add a task called Review handoff due at 09:30 on 2032-05-03 (in Boston)',[handoff]],
+    ['Add a task called Review handoff due at 0930 on 2032-05-03 seattle time',[handoff]],
+    ['Add a task called Review handoff due 2032-05-03 at 09:30; add a task called Send notes due 2032-05-04 at 19:00 in Portland',[notes,handoff]],
+    ['Add a task called Review handoff due 2032-05-03 at 09:30 in Québec',[handoff]],
+  ]) await t.test(text,async()=>{
+    const {f,writes,result}=await run(text,calls);
+    assert.match(result.text,/timezone.*Nothing was added/);
+    assert.deepEqual([f.cards.length,writes.length,f.events.length],[0,0,0]);
+  });
+  for (const title of ['Review handoff in Seattle','Review Seattle time charts','Review at 09:30 in Seattle']) await t.test(title,async()=>{
+    const {f,writes,result}=await run('Add a task called "'+title+'" due on 2032-05-03 at 09:30 in my time',[add(title)]);
+    assert.match(result.text,/Added/);
+    assert.equal(f.cards.length,1);
+    assert.equal(writes.length,1);
+    const {title:savedTitle,date,time}=writes[0].input;
+    assert.deepEqual({title:savedTitle,date,time},{title,date:'2032-05-03',time:'09:30'});
+  });
+  const justProse=await run(exact,[]);
+  assert.deepEqual([justProse.f.cards.length,justProse.writes.length],[0,0]);
+  for (const phrase of [
+    'due at 09:30 in person','due at 09:30 in practice called review',
+    'due at 09:30 in the Workshop','due at 09:30 in Room 39',
+    'due at 09:30 in May','due at 09:30 in Seattle workshops', 'due at 09:30 while in Seattle',
+    'due at 09:30, seattle time charts are helpful', 'due at 09:30 this is about Seattle',
+    'due at 09:30 tomorrow in Local Time',
+    'called "Review at 09:30 in Seattle."','called “Review at 09:30 in Seattle.”',
+    "called 'Review at 0930 in Seattle.'",'due at 29:72 in Seattle',
+  ]) assert.equal(explicitTaskZone(phrase),false,phrase);
+  assert.match(relativeDue('30 minutes before 9:30 am in Seattle tomorrow',at).text,/timezone.*Nothing was added/);
+});

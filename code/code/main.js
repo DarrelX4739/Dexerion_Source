@@ -4,6 +4,14 @@
 const { app, session, protocol } = require('electron');
 const path = require('path');
 
+// An owned Linux reminder broker only. It never reaches the normal app's
+// profile, protocol handlers, networking, or singleton lock.
+if (process.platform === 'linux' && process.argv.at(-1) === '--dexerion-task-notification-worker') {
+  const worker = require('./src/main/linux-task-notification');
+  if (worker.workerRequested()) void worker.runWorker(app, require('electron').Notification);
+  else app.exit(1);
+} else {
+
 // E2E dependency seam. Playwright launches the source tree through
 // code/build, whose node_modules is a sibling of code/code. Electron's main
 // process does not apply NODE_PATH from the launcher env, so without this the
@@ -421,4 +429,5 @@ if (!app.requestSingleInstanceLock()) {
   });
   startup();
 }
+} // Normal browser bootstrap
 

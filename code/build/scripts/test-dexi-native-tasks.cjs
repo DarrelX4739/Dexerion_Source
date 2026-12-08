@@ -264,9 +264,34 @@ test('offline task batches never consume a deadline time zone as a task title', 
 });
 
 
+test('offline task batches do not reinterpret a standalone non-exemplar place as a local deadline or title',async()=>{
+  const now = new Date(2032,4,1,20).getTime();
+  const suffix = ' and add another task called Send notes due 2032-05-04 at 19:00';
+  for (const deadline of [
+    '2032-05-03 at 09:30 in Seattle',
+    '2032-05-03 at 09:30 in seattle',
+    '2032-05-03 at 09:30 (in Boston)',
+    'at 09:30 on 2032-05-03 in San Francisco',
+    '2032-05-03 at 9:30am São Paulo time',
+    '2032-05-03 at 09:30 seattle time',
+    '2032-05-03 at 0930 in Portland',
+  ]) {
+    const parsed=batch.parseBatch('Add a task due '+deadline+' called Review handoff'+suffix,now);
+    assert.deepEqual(parsed,{nonLocalZone:true},deadline);
+    const out=await batch.executeBatch({batch:parsed,live:()=>true,confirm:()=>assert.fail('must not ask for consent'),
+      tasks:()=>assert.fail('must not write a local appointment')});
+    assert.match(out.text,/timezone.*local time.*Nothing was added/);
+  }
+  for (const title of ['Review handoff in Seattle','"Seattle handoff"','"Review Seattle time charts"']) {
+    const out=batch.parseBatch('Add a task due 2032-05-03 at 09:30 in my time called '+title+suffix,now);
+    assert.deepEqual(out.items?.map(row=>row.title),[title.replaceAll('"',''),'Send notes'],title);
+    assert.deepEqual(out.items?.map(row=>row.time),['09:30','19:00'],title);
+  }
+});
+
 // Execute the real scheduler, including its first sweep and task-change rearm,
 // with only timers, account access and notification delivery replaced.
-function reminderFixture(accounts, { legacy = false, unreadable = [], notify, persist } = {}) {
+function reminderFixture(accounts, { legacy = false, unreadable = [], notify, persist, linuxTransport } = {}) {
   const { OPTIMIZED } = require(path.join(main, 'debloat-budgets.js'));
   const source = (start, end) => {
     const first = browser.indexOf(start), last = browser.indexOf(end, first);
@@ -278,21 +303,26 @@ function reminderFixture(accounts, { legacy = false, unreadable = [], notify, pe
   const written = new Map();
   const { EventEmitter } = require('node:events');
   const store = new Map(Object.entries(accounts));
-  let now = start, wallOffset = 0;
+  let now = start, wallOffset = 0, transportElapsed = 0;
   const enqueue = (fn, delay, interval = false) => {
     const token = { unref() {} };
     timers.set(token, { fn, at: now + delay, delay, interval });
     return token;
   };
-  const { taskChanged } = vm.runInNewContext([
+  const { taskChanged, dexiTasks } = vm.runInNewContext([
     source('  function ensureTasks(A)', '  function tasksPublic(accountId)'),
-    source('  function taskChanged(accountId)', '  // Directly requested Dexi actions'),
+    source('  function addTask(list, input)', "  ipcMain.handle('dex:tasks-list'"),
     source('  // Reminder ', '  // ---------- snip tool'),
-    '({ taskChanged });',
+    '({ taskChanged, dexiTasks });',
   ].join('\n'), {
     tasks, BUDGETS: OPTIMIZED, Date: { now: () => now + wallOffset },
-    performance: { now: () => now - start },
-    process: { env: legacy ? { DEX_TASK_HEARTBEAT: 'legacy' } : {} },
+    performance: { now: () => now - start + transportElapsed },
+    process: { platform: linuxTransport ? 'linux' : 'win32', env: legacy ? { DEX_TASK_HEARTBEAT: 'legacy' } : {} },
+    app: {},
+    require(name) {
+      assert.equal(name,'./linux-task-notification');
+      return { createNotifier:()=>linuxTransport };
+    },
     listAccounts: () => [...store.keys()].map(id => ({ id })),
     getAccountMeta: id => store.has(id),
     accData(id) {
@@ -308,14 +338,15 @@ function reminderFixture(accounts, { legacy = false, unreadable = [], notify, pe
       return true;
     } },
     Notification: class extends EventEmitter {
-      constructor({ title, body }) { super(); this.notice = { title, body, at: now - start }; }
+      constructor({ title, body }) { super(); this.notice = { title, body, at: now - start + transportElapsed }; }
       show() {
         attempts.push(this.notice);
         const accept = () => {
           notifications.push(this.notice);
           this.emit('show');
         };
-        if (notify) return notify(this.notice, { accept, fail: () => this.emit('failed'), enqueue });
+        if (notify) return notify(this.notice, { accept, fail: () => this.emit('failed'), enqueue,
+          spend: ms => { transportElapsed += ms; } });
         accept();
       }
     },
@@ -324,7 +355,7 @@ function reminderFixture(accounts, { legacy = false, unreadable = [], notify, pe
     clearTimeout: token => timers.delete(token),
   });
   return {
-    start, store, notifications, attempts, saves, written, broadcasts, taskChanged,
+    start, store, notifications, attempts, saves, written, broadcasts, taskChanged, dexiTasks,
     shiftWall: (ms) => { wallOffset += ms; },
     pending: () => [...timers.values()].map(x => x.at - now).sort((a, b) => a - b),
     advanceTo(elapsed) {
@@ -494,6 +525,303 @@ test('the legacy heartbeat keeps its fixed timer and initial sweep', () => {
   f.advanceTo(65000);
   assert.equal(f.notifications.length, 1);
   assert.deepEqual(f.saves, ['local']);
+});
+
+test('each actual delivery has its own acknowledgement time after a slow earlier notice', () => {
+  const f=reminderFixture({
+    first:{tasks:[reminderRow(1000,{title:'Owned refusal'})]},
+    second:{tasks:[reminderRow(1000,{title:'Owned delayed acceptance'})]},
+    third:{tasks:[reminderRow(1000,{title:'Owned instant acceptance'})]},
+  }, {notify(notice,{accept,fail,spend}) {
+    if (notice.body==='Owned refusal') {spend(33000);fail();return;}
+    if (notice.body==='Owned delayed acceptance') spend(8500);
+    accept();
+  }});
+  f.advanceTo(5000);
+  assert.deepEqual(f.attempts.map(n=>[n.body,n.at]),
+    [['Owned refusal',5000],['Owned delayed acceptance',38000],['Owned instant acceptance',46500]]);
+  assert.equal(f.store.get('first').tasks[0].remindedDue,false);
+  assert.equal(f.store.get('second').tasks[0].remindedDue,true);
+  assert.equal(f.store.get('third').tasks[0].remindedDue,true);
+  assert.deepEqual(f.saves,['second','third']);
+  f.advanceTo(300000);
+  assert.deepEqual(f.notifications.map(n=>n.body),['Owned delayed acceptance','Owned instant acceptance']);
+  assert.deepEqual(f.saves,['second','third']);
+});
+
+test('Linux Tasks storage remains responsive while scoped native reminder deliveries wait', () => {
+  const jobs=[];
+  const f=reminderFixture({
+    first:{tasks:[reminderRow(1000,{title:'Owned slow notice'})]},
+    second:{tasks:[reminderRow(1000,{title:'Owned accepted notice'})]},
+    third:{tasks:[reminderRow(1000,{title:'Owned later dispatch'})]},
+    peer:{tasks:[]},
+  }, {linuxTransport(begin,settle) {
+    const row={begin,settle,cancelled:false};
+    jobs.push(row);
+    return () => { row.cancelled=true; };
+  }});
+  f.advanceTo(5000);
+  assert.equal(jobs.length,3);
+  assert.deepEqual(f.attempts,[],'Linux never calls blocking Electron Notification in the browser');
+  assert.equal(jobs[0].begin().body,'Owned slow notice');
+  f.advanceTo(6000);
+  const peer=f.dexiTasks('peer','add',{title:'Owned peer edit',date:'2030-07-16',time:'10:00'});
+  assert.equal(f.written.get('peer')[0].id,peer.id,'actual task write finished before any acknowledgement');
+  assert.deepEqual(f.saves,['peer']);
+  f.advanceTo(36000);
+  assert.equal(jobs[0].cancelled,true,'missing owner receipt expired');
+  jobs[0].settle(true);
+  assert.equal(f.store.get('first').tasks[0].remindedDue,false);
+  assert.equal(jobs[1].begin().body,'Owned accepted notice','serialized dispatch gets its own window after a slow first notice');
+  f.advanceTo(44500);
+  jobs[1].settle(true);
+  assert.deepEqual(f.saves,['peer','second']);
+  assert.equal(jobs[2].begin().body,'Owned later dispatch');
+  jobs[2].settle(true);
+  assert.deepEqual(f.saves,['peer','second','third']);
+  f.advanceTo(200000);
+  assert.equal(jobs.length,4,'only the unacknowledged first task can retry');
+  assert.equal(f.store.get('second').tasks[0].remindedDue,true);
+  assert.equal(f.store.get('third').tasks[0].remindedDue,true);
+  assert.equal(f.written.get('peer')[0].id,peer.id);
+});
+
+test('retired account/task/phase cannot start a queued Linux reminder', () => {
+  for (const invalid of ['account','task','wall time']) {
+    const jobs=[];
+    const f=reminderFixture({one:{tasks:[reminderRow(1000)]}}, {linuxTransport(begin,settle) {
+      const row={begin,settle,cancelled:false};
+      jobs.push(row);
+      return ()=>{row.cancelled=true;};
+    }});
+    f.advanceTo(5000);
+    assert.equal(jobs.length,1);
+    if(invalid==='account') f.store.delete('one');
+    if(invalid==='task') f.store.get('one').tasks[0].createdAt++;
+    if(invalid==='wall time') f.shiftWall(-60000);
+    assert.equal(jobs[0].begin(),null,invalid);
+    assert.equal(jobs[0].cancelled,true,invalid);
+    jobs[0].settle(true);
+    assert.deepEqual(f.saves,[],invalid);
+  }
+});
+
+test('one lazy Linux reminder broker retains its sender and isolates scoped outcomes', async () => {
+  const { createNotifier }=require(path.join(main,'linux-task-notification.js'));
+  const { EventEmitter }=require('node:events');
+  const { PassThrough }=require('node:stream');
+  const app=new EventEmitter(), children=[], removed=[], completion=[], starts=[], timers=new Set();
+  const socket='unix:path=/owned-fixture/bus';
+  let dirs=0;
+  app.isPackaged=true;
+  app.getAppPath=()=>assert.fail('packaged child must use the installed executable');
+  const post=createNotifier({app,executable:'/owned-fixture/squashfs-root/dexerion-bin',temp:'/owned-fixture/temp',
+    env:{DBUS_SESSION_BUS_ADDRESS:socket,LD_LIBRARY_PATH:'/owned-fixture/squashfs-root/lib',
+      GSETTINGS_SCHEMA_DIR:'/owned-fixture/squashfs-root/schemas',XDG_DATA_DIRS:'/owned-fixture/squashfs-root/share',
+      CHROME_DESKTOP:'owned-real-install-entry.desktop',
+      DEX_AI_BASE:'https://unrelated.invalid',FAKE_PROVIDER_SECRET:'discard-me',NODE_OPTIONS:'discard-me'},
+    makeTemp:async prefix=>prefix+String(++dirs).padStart(6,'0'),
+    remove:async (dir,opts)=>{assert.deepEqual(opts,{recursive:true,force:true});removed.push(dir);},
+    launch(executable,args,options) {
+      const child=new EventEmitter(), stdin=new PassThrough(), stdout=new PassThrough(), packets=[], kills=[];
+      stdin.setEncoding('utf8');
+      stdin.on('data', data=>packets.push(JSON.parse(data)));
+      stdin.on('end',()=>{stdout.end();child.emit('close',0);});
+      child.stdin=stdin; child.stdout=stdout;
+      child.kill=signal=>{
+        kills.push(signal);
+        setImmediate(()=>{stdout.end();child.emit('close',null,signal);});
+      };
+      children.push({executable,args,options,child,stdout,packets,kills});
+      return child;
+    },
+    schedule:(run,ms)=>{
+      assert.ok(ms===30000||ms===1500);
+      const timer={run,ms,unref(){}};
+      timers.add(timer);
+      return timer;
+    },
+    clear:timer=>timers.delete(timer),
+  });
+  const flush=async()=>{await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve));};
+  assert.equal(children.length,0);
+  const stops=[1,2,3,4,5,6].map(i=>post(()=>{
+    starts.push(i);
+    return {kind:'due',body:'Owned note '+i+' & --literal'};
+  },ok=>completion.push([i,ok])));
+  const extra=Array.from({length:18},()=>post(()=>assert.fail('queued work was canceled'),()=>{}));
+  assert.equal(post(()=>assert.fail('queue is bounded'),()=>{}),null);
+  for(const cancel of extra) cancel();
+  await flush();
+  assert.deepEqual(starts,[],'no dispatch until worker is ready');
+  assert.equal(children.length,1);
+  const record=children[0], home='/owned-fixture/temp/dexerion-notification-000001';
+  assert.equal(record.executable,'/owned-fixture/squashfs-root/dexerion-bin');
+  assert.deepEqual(record.args,['--user-data-dir='+home,'--dexerion-task-notification-worker']);
+  assert.equal(record.options.shell,false);
+  assert.deepEqual(record.options.stdio,['pipe','pipe','ignore']);
+  assert.equal(record.options.env.HOME,home);
+  assert.equal(record.options.env.XDG_CACHE_HOME,home);
+  assert.equal(record.options.env.DBUS_SESSION_BUS_ADDRESS,socket);
+  assert.equal(record.options.env.CHROME_DESKTOP,'owned-real-install-entry.desktop','preserve parent desktop-entry metadata');
+  for(const key of ['LD_LIBRARY_PATH','GSETTINGS_SCHEMA_DIR','XDG_DATA_DIRS']) assert.ok(record.options.env[key]);
+  for(const key of ['DEX_AI_BASE','FAKE_PROVIDER_SECRET','NODE_OPTIONS']) assert.ok(!(key in record.options.env));
+
+  stops[3](); // Canceled before the daemon even has a packet.
+  record.stdout.write('ready\n');
+  await flush();
+  assert.deepEqual(starts,[1]);
+  assert.deepEqual(record.packets,[{kind:'due',body:'Owned note 1 & --literal',ticket:1}]);
+  record.stdout.write('1:1\n');
+  await flush();
+  assert.deepEqual(starts,[1,2]);
+  assert.deepEqual(completion,[[1,true]]);
+  record.stdout.write('2:0\n');
+  await flush();
+  assert.deepEqual(starts,[1,2,3]);
+  assert.deepEqual(completion,[[1,true],[2,false]]);
+  assert.equal(children.length,1,'normal success and refusal keep the original OS sender');
+  assert.deepEqual(record.kills,[]);
+  assert.deepEqual(removed,[]);
+  assert.equal(timers.size,1);
+
+  [...timers][0].run(); // A genuine missing result, not an ordinary refusal.
+  record.stdout.write('3:1\n'); // Cannot revive a timed-out transport.
+  await flush();
+  assert.deepEqual(completion,[[1,true],[2,false],[3,false]]);
+  assert.deepEqual(record.kills,['SIGKILL']);
+  assert.deepEqual(removed,[home]);
+  assert.equal(children.length,2,'restart only after the previous process closes');
+  const newChild=children[1];
+  newChild.stdout.write('ready\n');
+  await flush();
+  assert.deepEqual(starts,[1,2,3,5]);
+  assert.equal(newChild.packets[0].ticket,4);
+  stops[4](); // No ack write for canceled work, but let the same sender finish.
+  newChild.stdout.write('4:1\n');
+  await flush();
+  assert.deepEqual(starts,[1,2,3,5,6]);
+  assert.deepEqual(newChild.kills,[]);
+  newChild.stdout.write('5:1\n');
+  await flush();
+  assert.deepEqual(completion,[[1,true],[2,false],[3,false],[6,true]]);
+  assert.equal(timers.size,0,'quiescent broker has no poll or watchdog timer');
+  assert.equal(children.length,2);
+
+  let wait=false, resumed=0;
+  app.quit=()=>{ assert.equal(removed.length,2,'temp cleanup completes before resuming host quit'); resumed++; };
+  app.emit('will-quit',{preventDefault(){wait=true;}});
+  assert.equal(wait,true);
+  assert.equal(resumed,0);
+  assert.equal(post(()=>assert.fail('quit rejects new work'),()=>{}),null);
+  await flush();
+  assert.equal(children.length,2);
+  assert.deepEqual(newChild.kills,[],'healthy idle broker exits normally through stdin EOF');
+  assert.equal(removed.length,2);
+  assert.equal(timers.size,0);
+  assert.equal(resumed,1);
+});
+
+test('the private reminder broker only accepts its exact worker mode and validates each native reply', async () => {
+  const {runWorker,workerRequested}=require(path.join(main,'linux-task-notification.js'));
+  const {EventEmitter}=require('node:events');
+  const {Readable}=require('node:stream');
+  const home='/owned-fixture/tmp/dexerion-notification-abc123';
+  const flag='--dexerion-task-notification-worker';
+  const argv=['/owned-fixture/electron','/owned-fixture/app','--user-data-dir='+home,flag];
+  const env={DEXERION_TASK_NOTIFICATION_HOME:home};
+  assert.equal(workerRequested(argv,env,'linux'),true);
+  assert.equal(workerRequested(argv,env,'win32'),false);
+  assert.equal(workerRequested(argv,{},'linux'),false);
+  assert.equal(workerRequested(argv,{DEXERION_TASK_NOTIFICATION_HOME:'/owned-fixture/live-profile'},'linux'),false);
+  assert.equal(workerRequested(argv.slice(0,2).concat(flag),env,'linux'),false);
+  const line=(ticket,kind,body)=>JSON.stringify({ticket,kind,body})+'\n';
+  for(const [name,raw,wanted,exit,expected] of [
+    ['two replies',line(1,'pre','Owned & literal task')+line(2,'due','Refused'),['ready\n','1:1\n','2:0\n'],0,2],
+    ['repeated ticket',line(1,'due','Owned')+line(1,'due','No duplicate'),['ready\n','1:1\n'],1,1],
+    ['malformed','{\n',['ready\n'],1,0],
+    ['oversized','z'.repeat(2049)+'\n',['ready\n'],1,0],
+  ]) {
+    const created=[], writes=[], exits=[];
+    let ready=false;
+    const app={setPath:(key,value)=>{assert.equal(key,'userData');assert.equal(value,home);},
+      setName:value=>assert.equal(value,'Dexerion'),disableHardwareAcceleration(){},
+      whenReady:async()=>{ready=true;},exit:code=>exits.push(code)};
+    const Native=class extends EventEmitter {
+      constructor(notice){super();assert.equal(ready,true);created.push(notice);this.body=notice.body;}
+      show(){this.emit(this.body==='Refused'?'failed':'show');this.emit('failed');}
+    };
+    const bytes=Buffer.from(raw);
+    await runWorker(app,Native,{env,input:Readable.from([bytes.subarray(0,7),bytes.subarray(7)]),
+      output:{write(value,finish){writes.push(value);finish();}}});
+    assert.deepEqual(exits,[exit],name);
+    assert.deepEqual(writes,wanted,name);
+    assert.equal(created.length,expected,name);
+    if(expected===2) assert.deepEqual(created,[{title:'Dexerion Tasks — due in 30 minutes',body:'Owned & literal task'},
+      {title:'Dexerion Tasks — due now',body:'Refused'}]);
+  }
+});
+
+test('a second will-quit owner is never bypassed by broker cleanup', async () => {
+  const { createNotifier }=require(path.join(main,'linux-task-notification.js'));
+  const { EventEmitter }=require('node:events');
+  const { PassThrough }=require('node:stream');
+  const app=new EventEmitter(), child=new EventEmitter(), removed=[];
+  const home='/owned-fixture/temp/dexerion-notification-123abc';
+  app.isPackaged=false;
+  app.getAppPath=()=>'/owned-fixture/code/build';
+  app.quit=()=>assert.fail('the updater owns the next quit');
+  child.stdin=new PassThrough();
+  child.stdout=new PassThrough();
+  child.stdin.resume();
+  child.stdin.on('end',()=>{child.stdout.end();child.emit('close',0);});
+  child.kill=()=>assert.fail('idle broker can exit cleanly');
+  const post=createNotifier({app, executable:'/owned-fixture/electron', temp:'/owned-fixture/temp', env:{},
+    makeTemp:async()=>home,remove:async dir=>removed.push(dir),launch(executable,args,opts){
+      assert.equal(executable,'/owned-fixture/electron');
+      assert.deepEqual(args,['/owned-fixture/code/build','--user-data-dir='+home,'--dexerion-task-notification-worker']);
+      assert.equal(opts.shell,false);
+      assert.ok(!Object.hasOwn(opts.env,'CHROME_DESKTOP'),'do not invent a desktop entry');
+      return child;
+    }});
+  let blocked=0;
+  app.on('will-quit',ev=>ev.preventDefault());
+  post(()=>({kind:'due',body:'Owned task'}),()=>{});
+  const flush=async()=>{for(let i=0;i<3;i++) await new Promise(resolve=>setImmediate(resolve));};
+  await flush();
+  child.stdout.write('ready\n');
+  await flush();
+  child.stdout.write('1:1\n');
+  await flush();
+  app.emit('will-quit',{preventDefault(){blocked++;}});
+  await flush();
+  assert.equal(blocked,1,'only the other owner asked to delay quit');
+  assert.deepEqual(removed,[home]);
+});
+
+test('the source reminder worker entry stays before normal app startup and routing', () => {
+  const {workerRequested}=require(path.join(main,'linux-task-notification.js'));
+  const source=fs.readFileSync(path.join(main,'../../main.js'),'utf8');
+  const home='/owned-fixture/dexerion-notification-123abc';
+  const args=['/owned-fixture/electron','/owned-fixture/code/build','--user-data-dir='+home,'--dexerion-task-notification-worker'];
+  const env={DEXERION_TASK_NOTIFICATION_HOME:home};
+  for(const childEnv of [env,{}]) {
+    const calls=[], app={exit:code=>calls.push(code)}, Notification=function(){};
+    vm.runInNewContext('(function(){\n'+source+'\n})()',{
+      process:{platform:'linux',argv:args,env:childEnv},
+      require(name) {
+        if(name==='electron') return {app,Notification};
+        if(name==='path') return path;
+        if(name==='./src/main/linux-task-notification') return {
+          workerRequested:()=>workerRequested(args,childEnv,'linux'),
+          runWorker:(owner,notify)=>{calls.push('worker');assert.equal(owner,app);assert.equal(notify,Notification);},
+        };
+        assert.fail('worker reached normal main entry: '+name);
+      },
+    });
+    assert.deepEqual(calls,childEnv===env?['worker']:[1]);
+  }
 });
 
 test('refused and unacknowledged OS task notices never save a flag before a bounded, successful retry', () => {

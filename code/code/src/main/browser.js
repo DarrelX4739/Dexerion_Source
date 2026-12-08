@@ -2297,7 +2297,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           }
         } catch {}
       }
-      if (rv || sv || st.artifactPreviewCoversChat) syncArtifactPreviewCoverage(st);
+      if (rv || sv || st.artifactPreviewCoversChat) syncArtifactPreviewCoverage(st, false, false, true);
       repositionSuggest(st);
       positionOptionsMenu(st, b);
       if (endedSplit) pushState(winId);
@@ -2359,17 +2359,68 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return { ...dock, width: Math.max(0, st.win.getContentBounds().width - dock.x) };
   }
 
-  function syncArtifactPreviewCoverage(st, restoreFocus = false, replay = false) {
+  function artifactHandoffTarget(st) {
+    try {
+      const { win } = st;
+      if (windows.get(st.id) !== st || st.preview || st.htmlFullscreen || st.searchOpen || st.commandPaletteOpen ||
+          snipState.has(st.id) || win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocused()) return null;
+      const view = win.contentView.children.at(-1), wc = view?.webContents;
+      const rec = [siteOverlayState.get(st.id), reportOverlayState.get(st.id)].find(item => item?.view === view);
+      if (!rec || rec.editorOwner || rec.fullscreen || !wc || wc.isDestroyed() || !view.getVisible()) return null;
+      const { width, height } = view.getBounds();
+      if (width <= 0 || height <= 0) return null;
+      const normal = url => String(url ?? '').replace(/^dexerion:\/\/(report|artifact)\/(?=\?)/, 'dexerion://$1');
+      const frame = wc.mainFrame;
+      return frame && normal(frame.url) === normal(rec.url) ? rec : null;
+    } catch { return null; }
+  }
+
+  function syncArtifactPreviewCoverage(st, restoreFocus = false, replay = false, fromLayout = false) {
     const hasPreview = [reportOverlayState.get(st.id), siteOverlayState.get(st.id)].some(
       rec => rec?.view && !rec.editorOwner && !rec.view.webContents.isDestroyed());
     const coversChat = Boolean(st.aiOpen && hasPreview && isCompactPreview(st, reportOverlayBounds(st)));
-    if (!replay && coversChat === Boolean(st.artifactPreviewCoversChat)) return;
+    const wasCovered = Boolean(st.artifactPreviewCoversChat);
+    if (!replay && coversChat === wasCovered && (fromLayout || !st.artifactFocusPending)) return;
     st.artifactPreviewCoversChat = coversChat;
-    const focusChat = restoreFocus && !coversChat && st.aiOpen && st.win.isFocused();
-    try {
-      if (focusChat) st.win.webContents.focus();
-      st.win.webContents.send('dex:artifact-preview-coverage', { coversChat, focusChat });
-    } catch {}
+    st.artifactFocusPending = null;
+    const publish = () => {
+      try {
+        const focusChat = restoreFocus && !coversChat && st.aiOpen && st.win.isFocused();
+        if (focusChat) st.win.webContents.focus();
+        st.win.webContents.send('dex:artifact-preview-coverage', { coversChat, focusChat });
+      } catch {}
+    };
+    // A resize, not an explicit preview open, can strand keyboard focus in a
+    // composer about to become inert. Only transfer from that exact focused
+    // shell panel. Widening, explicit opens, replays and other owners don't ask.
+    const rec = fromLayout && coversChat && !wasCovered && !replay && artifactHandoffTarget(st);
+    if (rec) try {
+      const shell = st.win.webContents, shellFrame = shell.mainFrame;
+      if (shellFrame?.url.split(/[?#]/, 1)[0] === nativeShellUrl) {
+        const wc = rec.view.webContents, targetFrame = wc.mainFrame;
+        const url = targetFrame.url, shellUrl = shellFrame.url, account = st.accountId;
+        const pending = st.artifactFocusPending = {};
+        // Only a Boolean about focus leaves our own top-level document. The
+        // short deadline also makes a slow or closing shell fail closed.
+        const check = shellFrame.executeJavaScript(`(() => {
+          const panel = document.getElementById('ai-sidebar');
+          return document.hasFocus() && document.visibilityState === 'visible' &&
+            !!panel && !panel.hidden && !panel.inert && panel.contains(document.activeElement);
+        })()`);
+        execTimeout(check, 300, 'preview focus check timed out').then(owned => {
+          if (owned === true && st.artifactFocusPending === pending && st.accountId === account &&
+              artifactHandoffTarget(st) === rec && st.aiOpen && isCompactPreview(st, reportOverlayBounds(st)) &&
+              shell.mainFrame === shellFrame && shellFrame.url === shellUrl &&
+              wc.mainFrame === targetFrame && targetFrame.url === url) wc.focus();
+        }).catch(() => {}).finally(() => {
+          if (st.artifactFocusPending !== pending) return;
+          st.artifactFocusPending = null;
+          if (windows.get(st.id) === st) publish();
+        });
+        return;
+      }
+    } catch { st.artifactFocusPending = null; }
+    publish();
   }
 
   function focusOpenedArtifactPreview(st, rec) {
@@ -11885,6 +11936,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // rate, without issuing concurrent notices for the same account/task/phase.
   const REMINDER_ACK_MS = 30000;
   const REMINDER_RETRY_MS = 120000;
+  const linuxTaskNotice = process.platform === 'linux'
+    ? require('./linux-task-notification').createNotifier({ app }) : null;
   const reminderAttempts = new Map();
   const sameReminderTask = (task, attempt) => task && !task.done && task.id === attempt.id &&
     task.createdAt === attempt.createdAt && task.dueMs === attempt.dueMs;
@@ -11920,24 +11973,28 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     } catch { defer(); }
   }
 
-  function notifyTask(accountId, task, kind, attempts, monotonicNow) {
+  function notifyTask(accountId, task, kind, attempts) {
     const { id, createdAt, dueMs } = task;
     const flag = kind === 'pre' ? 'remindedPre' : 'remindedDue';
     const key = JSON.stringify([id, createdAt, dueMs, kind]);
     const prior = attempts.get(key);
-    if (prior && (prior.state !== 'retry' || monotonicNow < prior.retryAt)) return;
-    const attempt = { id, createdAt, dueMs, kind, flag, state: 'pending', retryAt: monotonicNow + REMINDER_ACK_MS };
+    if (prior && (prior.state !== 'retry' || performance.now() < prior.retryAt)) return;
+    const attempt = { id, createdAt, dueMs, kind, flag, state: 'pending', retryAt: 0 };
     attempts.set(key, attempt);
-    let notification;
+    let notification, cancelWorker;
     let starting = true;
     const live = () => attempts.get(key) === attempt && attempt.state === 'pending';
+    const boundTask = () => getAccountMeta(accountId) &&
+      accData(accountId).tasks.find(row => sameReminderTask(row, attempt));
     const release = () => {
+      cancelWorker?.();
+      cancelWorker = null;
       notification?.removeListener('show', shown);
       notification?.removeListener('failed', failed);
       notification = null;
     };
     function failed() {
-      if (!live()) return;
+      if (!live() && !(attempts.get(key) === attempt && attempt.state === 'queued')) return;
       release();
       attempt.state = 'retry';
       attempt.retryAt = performance.now() + REMINDER_RETRY_MS;
@@ -11945,8 +12002,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     function shown() {
       if (!live()) return;
       try {
-        const current = getAccountMeta(accountId) &&
-          accData(accountId).tasks.find(row => sameReminderTask(row, attempt));
+        const current = boundTask();
         // Wall time can be corrected while a toast is in flight. A receipt
         // outside this still-current phase or monotonic window cannot settle it.
         if (performance.now() >= attempt.retryAt || tasks.reminderKind(current, Date.now()) !== kind) {
@@ -11963,6 +12019,23 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     attempt.release = release;
     attempt.fail = failed;
+    if (linuxTaskNotice) {
+      starting = false;
+      attempt.state = 'queued';
+      cancelWorker = linuxTaskNotice(() => {
+        if (attempts.get(key) !== attempt || attempt.state !== 'queued') return null;
+        const current = boundTask();
+        if (tasks.reminderKind(current, Date.now()) !== kind) {
+          forgetReminder(attempts, key);
+          return null;
+        }
+        attempt.state = 'pending';
+        attempt.retryAt = performance.now() + REMINDER_ACK_MS;
+        return { kind, body: current.title.slice(0, 200) };
+      }, accepted => { if (accepted) shown(); else failed(); });
+      if (!cancelWorker) forgetReminder(attempts, key); // bounded capacity; next sweep can try
+      return;
+    }
     try {
       notification = new Notification({
         title: kind === 'due' ? 'Dexerion Tasks — due now' : 'Dexerion Tasks — due in 30 minutes',
@@ -11970,12 +12043,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       });
       notification.once('show', shown);
       notification.once('failed', failed);
+      // A prior account or OS call may have taken time inside this sweep.
+      // Give each actual delivery its own monotonic acknowledgement window.
+      attempt.retryAt = performance.now() + REMINDER_ACK_MS;
       notification.show();
     } catch { failed(); }
     finally { starting = false; }
   }
   function checkTaskReminders() {
-    const now = Date.now(), monotonicNow = performance.now();
+    const now = Date.now();
     for (const [id, attempts] of reminderAttempts) {
       if (getAccountMeta(id)) continue;
       for (const key of attempts.keys()) forgetReminder(attempts, key);
@@ -11992,13 +12068,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         const kind = tasks.reminderKind(task, now);
         if (!kind) continue;
         if (!attempts) reminderAttempts.set(id, attempts = new Map());
-        notifyTask(id, task, kind, attempts, monotonicNow);
+        notifyTask(id, task, kind, attempts);
       }
       if (!attempts) continue;
       saveShownReminders(id, attempts);
       // Drop obsolete records, or an unacknowledged pre-notice that can no
       // longer be retried. A due notice still waiting on the OS stays distinct.
       if (attempts.size) {
+        const monotonicNow = performance.now();
         const rows = new Map(A.tasks.map(task => [task.id, task]));
         for (const [key, attempt] of attempts) {
           const row = rows.get(attempt.id);

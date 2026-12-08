@@ -161,6 +161,114 @@ test('narrow Report or Website retains the native work surface and temporarily e
   assert.equal(events.at(-1).coversChat,false);
   assert.equal(overlayViewBounds(st,live).width,472);
 });
+test('a compact resize transfers from actual Chat focus once, not address or a replaced preview', async t => {
+  const browser = readFileSync(path.join(folder,'src/main/browser.js'),'utf8');
+  const at=(start,end)=>{
+    const i=browser.indexOf(start), j=browser.indexOf(end,i);
+    assert.ok(i>=0&&j>i,start);
+    return browser.slice(i,j);
+  };
+  const winMap = new Map(), reports = new Map(), sites = new Map(), snips = new Map();
+  const shellUrl='file:///owned-fixture/shell.html';
+  const {syncArtifactPreviewCoverage,restoreCoveredChatFocus}=new Function(
+    'windows','reportOverlayState','siteOverlayState','snipState','nativeShellUrl','chromeH','railW','aiSidebarWidth','execTimeout',[
+      at('  function reportOverlayBounds(st)', '  function editorPresentation'),
+      at('  const MIN_DOCKED_PREVIEW_W', '  // Tell the overlay page that fullscreen changed.'),
+      'return {syncArtifactPreviewCoverage,restoreCoveredChatFocus};',
+    ].join('\n'))(winMap,reports,sites,snips,shellUrl,()=>52,()=>48,()=>480,(p,ms)=>{
+      assert.equal(ms,300);
+      return p;
+    });
+  const dom=new JSDOM('<input id="address"><aside id="ai-sidebar"><textarea></textarea></aside>',{pretendToBeVisual:true});
+  t.after(()=>dom.window.close());
+  const doc=dom.window.document, panel=doc.getElementById('ai-sidebar'), input=panel.querySelector('textarea'), address=doc.getElementById('address');
+  input.value='same unsent draft';
+  let width=920, front=true, minimized=false, shown=true, focused='', children=[];
+  const pending=[], paints=[], moves=[];
+  const owner={id:1,accountId:'one',aiOpen:true,win:{
+    isDestroyed:()=>false,isVisible:()=>shown,isMinimized:()=>minimized,isFocused:()=>front,
+    contentView:{get children(){return children;}},
+    getContentBounds:()=>({width,height:640}),
+    webContents:{focus:()=>{focused='shell';},send:(_,payload)=>{
+      paints.push(payload); panel.inert=payload.coversChat;
+      if(payload.focusChat) input.focus();
+    },mainFrame:{url:shellUrl,executeJavaScript:source=>new Promise((resolve,reject)=>pending.push({
+      eval:()=>resolve(new Function('document','return '+source)(doc)), reject,
+    }))}},
+  }};
+  winMap.set(owner.id,owner);
+  const add=(kind,{fullscreen=false,editorOwner=null}={})=>{
+    const records=kind==='Report'?reports:sites, page=kind==='Report'?'report':'artifact';
+    const url='dexerion://'+page+'?chat=owned-fixture&overlay=1';
+    const rec={url,fullscreen,editorOwner,view:{getVisible:()=>shown,getBounds:()=>({width:width-48,height:588}),
+      webContents:{isDestroyed:()=>false,isFocused:()=>focused===kind,mainFrame:{url},
+        focus:()=>{focused=kind;moves.push(kind);},
+      },
+    }};
+    records.set(owner.id,rec);
+    children=[rec.view];
+    return rec;
+  };
+  const layout=w=>{width=w;syncArtifactPreviewCoverage(owner,false,false,true);};
+  const finish=async action=>{
+    assert.equal(pending.length,1);
+    action(pending.shift());
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  for(const kind of ['Report','Website']) {
+    const rec=add(kind);
+    input.focus();
+    const paintCount=paints.length,movesBefore=moves.length;
+    layout(520); layout(518); // a second small resize cannot try again
+    assert.equal(paints.length,paintCount,'do not make the focused Chat inert before its focus proof');
+    await finish(proof=>proof.eval());
+    assert.equal(focused,kind);
+    assert.equal(paints.length,paintCount+1);
+    assert.equal(moves.length,movesBefore+1);
+    assert.equal(panel.inert,true);
+    assert.equal(input.value,'same unsent draft');
+    layout(920);
+    assert.equal(focused,kind,'widening never hands focus back to Chat');
+    assert.equal(panel.inert,false);
+    input.focus(); layout(520);
+    await finish(proof=>proof.eval());
+    const restore=restoreCoveredChatFocus(owner,rec);
+    reports.clear(); sites.clear(); children=[];
+    syncArtifactPreviewCoverage(owner,restore);
+    assert.equal(doc.activeElement,input,'explicit Exit restores the existing composer');
+    assert.equal(input.value,'same unsent draft');
+    layout(920);
+  }
+  for(const negative of ['address','later address','widened','replaced','renavigated','lost window','minimized','rejected','Code','fullscreen','behind menu']) {
+    const before=moves.length;
+    const rec=add('Report');
+    (negative==='address'?address:input).focus();
+    if(negative==='Code') add('Website',{editorOwner:{}});
+    if(negative==='fullscreen') rec.fullscreen=true;
+    if(negative==='behind menu') children.push({webContents:{}});
+    layout(520);
+    if(['Code','fullscreen','behind menu'].includes(negative)) assert.equal(pending.length,0);
+    else await finish(proof=>{
+      if(negative==='later address') address.focus();
+      if(negative==='widened') layout(920);
+      if(negative==='replaced') add('Website');
+      if(negative==='renavigated') rec.view.webContents.mainFrame={url:rec.url};
+      if(negative==='lost window') front=false;
+      if(negative==='minimized') minimized=true;
+      if(negative==='rejected') proof.reject(new Error('shell not available'));
+      else proof.eval();
+    });
+    assert.equal(moves.length,before,negative);
+    if(negative==='address'||negative==='later address') assert.equal(doc.activeElement,address);
+    front=true; minimized=false; reports.clear(); sites.clear(); children=[]; layout(920);
+    assert.equal(panel.inert,false);
+  }
+  add('Report'); input.focus();
+  width=520;
+  syncArtifactPreviewCoverage(owner,false,true);
+  assert.equal(pending.length,0,'shell replay publishes coverage but never steers focus');
+});
+
 const html=readFileSync(path.join(folder,'src/renderer/pages/site-editor.html'),'utf8'), script=readFileSync(path.join(folder,'assets/site-editor.js'),'utf8');
 async function mount(t, state) {
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.invalid/'});

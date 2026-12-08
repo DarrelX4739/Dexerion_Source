@@ -244,3 +244,29 @@ jobs:
           DEX_VERIFY_INSTALLED_DESKTOP_LINKS: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '7ae61d4577a26db0361a4baa609706925276467e' }}
         run: |
           xvfb-run -a -s '-screen 0 1280x900x24' bash rehearsal/.github/rehearsal/linux.sh "$RUNNER_TEMP/dex-rehearsal"
+      - name: Verify the retained notification sender in the exact review AppImage
+        id: review_appimage_notifications
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/review/dec07-native-qa' }}
+        working-directory: a/code/build
+        shell: bash
+        timeout-minutes: 8
+        env:
+          DEX_E2E_PRIVATE_NOTIFICATIONS: '1'
+          DEX_E2E_PRIVATE_NOTIFICATIONS_PACKAGED: '1'
+        run: |
+          if ! /usr/bin/python3 -c 'from gi.repository import Gio' || ! command -v dbus-run-session >/dev/null; then
+            sudo apt-get install -y --no-install-recommends python3-gi gir1.2-glib-2.0 dbus
+          fi
+          /usr/bin/python3 -c 'from gi.repository import Gio'
+          command -v dbus-run-session
+          export DEX_E2E_PACKAGED_EXECUTABLE="$RUNNER_TEMP/dex-rehearsal/a/browser.AppImage"
+          xvfb-run -a -s '-screen 0 1280x900x24' node scripts/test-task-notifications-linux.cjs
+          test -s task-notifications-linux-appimage.json
+      - name: Keep the exact review AppImage notification receipt
+        if: ${{ !cancelled() && steps.review_appimage_notifications.outcome == 'success' && github.ref == 'refs/heads/review/dec07-native-qa' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dexerion-review-linux-appimage-task-notifications
+          path: a/code/build/task-notifications-linux-appimage.json
+          if-no-files-found: error
+          retention-days: 7

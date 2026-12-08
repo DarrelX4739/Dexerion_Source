@@ -1,6 +1,7 @@
 'use strict';
 const { test, expect }=require('@playwright/test');
 const fs=require('node:fs/promises');
+const path=require('node:path');
 const { launchDexerion }=require('./app');
 
 test('Dexi chat directly controls native account tasks and the focus timer without a provider',async()=>{
@@ -23,6 +24,49 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     await ask('/help','Local commands (no provider needed)');
     await expect(thread).toContainText('Dexi asks you to confirm before clearing it.');
     expect(await rpc('dex:tasks-list')).toHaveLength(0);
+    await test.step('Ask for device-local time rather than offering the Seattle batch without a provider', async () => {
+      const request = 'Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00';
+      const replies = thread.locator('.ai-message.model'), count = await replies.count();
+      const card = win.locator('#ai-ask');
+      await expect(card).toBeHidden();
+      expect((await rpc('dex:get-state')).account?.id).toBe('default');
+      const file = path.join(profile, 'Accounts', 'default', 'tasks.json');
+      const taskBytes = () => fs.readFile(file, 'utf8').catch(error => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      const taskBefore = await rpc('dex:tasks-list'), bytesBefore = await taskBytes();
+      const consent = await card.evaluateHandle(box => {
+        if (!box.hidden) throw new Error('Expected a hidden Tasks approval card before the owned turn');
+        let shown = false;
+        const observe = records => { shown ||= !box.hidden || records.some(record => record.oldValue === null); };
+        const observer = new MutationObserver(observe);
+        observer.observe(box, { attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+        return { seen() { observe(observer.takeRecords()); return shown; }, stop: () => observer.disconnect() };
+      });
+      try {
+        await input.fill(request);
+        await input.press('Enter');
+        await expect(replies).toHaveCount(count + 1);
+        await expect(replies.last()).toContainText('Please restate the due date and time in local time. Nothing was added.');
+        await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+        await expect(card).toBeHidden();
+        const status = await rpc('dex:ai-status'), taskAfter = await rpc('dex:tasks-list'), bytesAfter = await taskBytes();
+        const consentShown = await consent.evaluate(probe => probe.seen());
+        expect(status.hasKey).toBe(false);
+        expect(consentShown).toBe(false);
+        expect(taskAfter).toEqual(taskBefore);
+        expect(bytesAfter).toBe(bytesBefore);
+        await test.info().attach('dexi-seattle-keyless-task-refusal', {
+          contentType: 'application/json', body: JSON.stringify({ route: 'keyless', providerConfigured: status.hasKey,
+            newModelRows: await replies.count() - count, consentShown, taskCounts: [taskBefore.length, taskAfter.length],
+            savedTaskMutations: 0, taskStoreBytesUnchanged: bytesAfter === bytesBefore }),
+        });
+      } finally {
+        try { await consent.evaluate(probe => probe.stop()); }
+        finally { await consent.dispose(); }
+      }
+    });
     await ask('Add a task to pack my bag due 2030-01-01 at 09:30 with high priority','Added pack my bag to your tasks for 2030-01-01 at 09:30.');
     let tasks=await rpc('dex:tasks-list');
     expect(tasks).toHaveLength(1);

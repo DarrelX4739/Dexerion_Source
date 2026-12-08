@@ -400,6 +400,29 @@ jobs:
       - name: Verify Beta text sizing on Windows separately
         if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Windows' && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa'))) }}
         run: node scripts/test-text-size-electron.cjs
+      - name: Verify private Linux task notification delivery on the review branch
+        id: linux_review_notifications
+        if: ${{ !cancelled() && steps.candidate_install.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/review/dec07-native-qa' }}
+        shell: bash
+        timeout-minutes: 6
+        env:
+          DEX_E2E_PRIVATE_NOTIFICATIONS: '1'
+        run: |
+          if ! /usr/bin/python3 -c 'from gi.repository import Gio'; then
+            sudo apt-get install -y --no-install-recommends python3-gi gir1.2-glib-2.0
+          fi
+          /usr/bin/python3 -c 'from gi.repository import Gio'
+          command -v dbus-run-session
+          xvfb-run -a node scripts/test-task-notifications-linux.cjs
+          test -s task-notifications-linux.json
+      - name: Keep the Linux notification review receipt
+        if: ${{ !cancelled() && steps.linux_review_notifications.outcome == 'success' && runner.os == 'Linux' && github.ref == 'refs/heads/review/dec07-native-qa' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dexerion-review-linux-task-notifications
+          path: code/build/task-notifications-linux.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Keep Beta desktop test results and synthetic appearance evidence
         if: always() && (github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

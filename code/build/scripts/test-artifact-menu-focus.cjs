@@ -169,14 +169,21 @@ test('a numbered or in-frame Website choice reveals only the selected button in 
   const artifact={kind:'site',title:'Owned fixture',files:pages.map(path=>({path,content:'<!doctype html><h1>Fixture</h1>'}))};
   const frameReg={ok:true,id:'owned-site',entry:'index.html',pages,pageInfo:pages.map(path=>({path,title:path}))};
   const box=d.getElementById('bar');
+  let width=110, disconnected=0, observes=0;
+  const observed=new Map();
+  w.ResizeObserver=class {
+    constructor(callback) { this.callback=callback; }
+    observe(el) { observed.set(el,this.callback); observes++; }
+    disconnect() { observed.clear(); disconnected++; }
+  };
   // jsdom has no pixel layout. Supply only the strip's clipped geometry;
   // navigation, focus, DOM movement, and the scrolling logic are real.
   const proto=w.HTMLElement.prototype, nativeRect=proto.getBoundingClientRect;
   Object.defineProperty(proto,'clientWidth',{configurable:true,get() {
-    return this.matches('.dxa-pages') && !box.hasAttribute('data-menu-collapsed') ? 110 : 0;
+    return this.matches('.dxa-pages') && !box.hasAttribute('data-menu-collapsed') ? width : 0;
   }});
   proto.getBoundingClientRect=function() {
-    if (this.matches('.dxa-pages')) return {left:10,right:120};
+    if (this.matches('.dxa-pages')) return {left:10,right:10+width};
     const row=this.closest('.dxa-pages');
     if (row) {
       const left=10+[...row.children].indexOf(this)*80-row.scrollLeft;
@@ -205,6 +212,26 @@ test('a numbered or in-frame Website choice reveals only the selected button in 
   assert.match(frame.src,/\/five\.html\?/);
   assert.equal(d.documentElement.scrollTop,37);
   const sourceBefore=frame.src;
+  const resize=(next)=>{
+    width=next;
+    observed.get(row)?.();
+  };
+  buttons[5].focus();
+  // Widen enough to fit all pages; the real scroll position is clamped to 0.
+  row.scrollLeft=0;
+  resize(600);
+  assert.equal(row.scrollLeft,0);
+  resize(110);
+  assert.equal(row.scrollLeft,366,'shrinking reveals the same selected button');
+  assert.equal(observed.size,1,'only the actual standalone strip is watched');
+  assert.equal(d.activeElement,buttons[5], 'never move focused page selection');
+  assert.equal(row.querySelector('[aria-current="page"]'),buttons[5]);
+  assert.equal(frame.src,sourceBefore);
+  assert.equal(d.querySelector('.dxa-frame'),frame);
+  assert.equal(d.documentElement.scrollTop,37);
+  row.scrollLeft=340; resize(110);
+  assert.equal(row.scrollLeft,340,'unchanged width does not undo a manual scroll');
+  row.scrollLeft=366;
   d.getElementById('hidePreviewMenu').click();
   site.__dxaSetPage('index.html'); // observed frame navigation should not reload it
   assert.equal(row.scrollLeft,366);
@@ -215,6 +242,12 @@ test('a numbered or in-frame Website choice reveals only the selected button in 
   assert.equal(frame.src,sourceBefore);
   assert.equal(d.querySelector('.dxa-frame'),frame);
   assert.equal(d.documentElement.scrollTop,37);
+  w.dispatchEvent(new w.PageTransitionEvent('pagehide',{persisted:true}));
+  assert.equal(disconnected,1);
+  assert.equal(observed.size,0);
+  w.dispatchEvent(new w.PageTransitionEvent('pageshow',{persisted:true}));
+  assert.equal(observed.size,1);
+  assert.equal(observes,2,'back-forward restore resumes the one observer');
 });
 
 const { observeCommittedPreview } = require('../e2e/committed-preview-frame');

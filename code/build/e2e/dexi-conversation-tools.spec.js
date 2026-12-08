@@ -53,6 +53,7 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
     zoneTasks:'Put pack reeds on my list due 2032-06-10 at 09:00Z; also check bus schedule due 2032-06-10 at noon.',
     cityTasks:'Review checklist due on 2032-06-10 at 7 pm Toronto time; Pack notebook due on 2032-06-10 at 8 pm.',
     cityTasksAfterDay:'Review checklist due at 7 pm on 2032-06-10 in Toronto time; Pack notebook due on 2032-06-10 at 8 pm.',
+    seattleTasks:'Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00',
 
     list:'What is still on my plate?', history:'I want my entire browsing history wiped.',
     theme:'The browser is too bright. Could we use dark mode?', library:'Where did the things I grabbed from the web go?',
@@ -73,6 +74,12 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
       ? {toolCalls:[
         {name:'manage_tasks',args:{action:'add',title:'Review checklist',date:'2032-06-10',time:'19:00'}},
         {name:'manage_tasks',args:{action:'add',title:'Pack notebook',date:'2032-06-10',time:'20:00'}},
+      ]} : 'Tool schema absent';
+
+    if (input===messages.seattleTasks) return body.tools?.some(t=>t.function?.name==='manage_tasks')
+      ? {toolCalls:[
+        {name:'manage_tasks',args:{action:'add',title:'Review handoff',date:'2032-05-03',time:'09:30'}},
+        {name:'manage_tasks',args:{action:'add',title:'Send notes',date:'2032-05-04',time:'19:00'}},
       ]} : 'Tool schema absent';
 
     const calls={
@@ -287,6 +294,41 @@ test('Dexi chooses native tools during a normal chat and clarifies a relative ta
         expect(mock.requests.filter(({body})=>body.messages?.at(-1)?.content===request)).toHaveLength(1);
       });
     }
+    await test.step('Reject a connected task batch that treats an explicit Seattle clock as device-local time', async () => {
+      const before = await rpc('dex:tasks-list');
+      const replies = thread.locator('.ai-message.model'), count = await replies.count();
+      await expect(card).toBeHidden();
+      const consent = await card.evaluateHandle(box => {
+          if (!box.hidden) throw new Error('Expected a hidden Tasks approval card before the owned turn');
+          let shown = false;
+          const observe = records => { shown ||= !box.hidden || records.some(record => record.oldValue === null); };
+          const observer = new MutationObserver(observe);
+          observer.observe(box, { attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+          return { seen() { observe(observer.takeRecords()); return shown; }, stop: () => observer.disconnect() };
+        });
+      try {
+        await say(messages.seattleTasks);
+        await expect(replies).toHaveCount(count + 1);
+        await expect(replies.last()).toContainText('Please restate the due date and time in local time. Nothing was added.');
+        await expect(send).toHaveAttribute('aria-label','Send');
+        await expect(card).toBeHidden();
+        const after = await rpc('dex:tasks-list');
+        const requests = mock.requests.filter(({body}) => body.messages?.at(-1)?.content === messages.seattleTasks);
+        const consentShown = await consent.evaluate(probe => probe.seen());
+        expect(consentShown).toBe(false);
+        expectSameTasksApartFromReminderDelivery(before, after);
+        expect(requests).toHaveLength(1);
+        expect(requests[0].body.tools.some(tool => tool.function?.name === 'manage_tasks')).toBe(true);
+        await test.info().attach('dexi-seattle-connected-task-refusal', {
+          contentType: 'application/json', body: JSON.stringify({ route: 'connected-tool-selection', providerRequests: requests.length,
+            newModelRows: await replies.count() - count, consentShown, taskCounts: [before.length, after.length],
+            savedTaskMutations: 0, allowedIndependentChanges: 'only timing-eligible monotonic reminder flags' }),
+        });
+      } finally {
+        try { await consent.evaluate(probe => probe.stop()); }
+        finally { await consent.dispose(); }
+      }
+    });
     await say(messages.focus);
     await expect(card).toContainText('40 min work, 10 min break, Drizzlo');
     await expect(card).toContainText('youtube.com, instagram.com');
