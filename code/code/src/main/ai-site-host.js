@@ -115,24 +115,28 @@ const DEX_PREVIEW_REPORTER = '<script>(function(){'
   // focus or trusted non-native edit events indicate opaque content, prefer
   // keeping the preview over losing a draft. The outer Close button remains.
   // Leave the initial press to Chromium and keep the later default check.
-  + 'var pageEscapes=new WeakSet(),opaqueEditHost=null;'
+  + 'var exitFocus=new WeakMap(),opaqueEditHost=null;'
   + 'var isClosablePopover=function(n){return (n.popover==="auto"||n.popover==="hint")&&n.matches(":popover-open");};'
   + 'var visibleNativeLayer=function(e){return document.querySelector("dialog:modal")||'
   + 'Array.from(document.querySelectorAll("[popover]")).some(isClosablePopover)||'
   + 'e.composedPath().some(function(n){return (n.localName==="dialog"&&n.matches("dialog:modal"))||isClosablePopover(n);});};'
   + 'var guestFocus=function(){var a=document.activeElement,child;'
   + 'while(a&&a.shadowRoot&&(child=a.shadowRoot.activeElement))a=child;return a;};'
+  // Opaque top-layer focus can match either focus selector on its host independently.
   + 'var opaqueFocus=function(){var a=guestFocus();return a&&!a.shadowRoot&&(a===opaqueEditHost||'
-  + '(a.matches(":focus-within")&&!a.matches(":focus")));};'
+  + '(a.matches(":focus-within")!==a.matches(":focus")));};'
   + 'var pageOwnsEscape=function(e){return visibleNativeLayer(e)||opaqueFocus();};'
   + 'window.addEventListener("input",function(e){var source=e.composedPath()[0];'
   + 'if(e.isTrusted&&e.composed&&source&&source===guestFocus()&&!source.shadowRoot&&'
   + '!source.isContentEditable&&document.designMode!=="on"&&!/^(input|textarea|select|body|html)$/.test(source.localName))opaqueEditHost=source;},true);'
   + 'window.addEventListener("focusin",function(){if(opaqueEditHost&&opaqueEditHost!==guestFocus())opaqueEditHost=null;},true);'
+  // A repeat can reach another native layer, even when neither is visible here.
   + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing)return;'
-  + 'if(e.repeat){if(visibleNativeLayer(e))e.preventDefault();}else if(pageOwnsEscape(e))pageEscapes.add(e);},true);'
-  + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||pageEscapes.has(e)||pageOwnsEscape(e))return;'
-  + 'setTimeout(function(){try{if(!e.defaultPrevented&&!pageOwnsEscape(e))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
+  + 'if(e.repeat)e.preventDefault();else if(!pageOwnsEscape(e))exitFocus.set(e,guestFocus());},true);'
+  + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||!exitFocus.has(e)||pageOwnsEscape(e))return;'
+  // Native dismissal can restore focus after dispatch. Keep the page in that case.
+  + 'var focused=exitFocus.get(e);setTimeout(function(){try{if(!e.defaultPrevented&&'
+   + 'focused===guestFocus()&&!pageOwnsEscape(e))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
   // The fit probe (/*dexFit*/): a page wider than its slot explains itself
   // once per width change. Deliberately soft — a scrollable table is often
   // intentional — and it never spams on every resize tick. (Renderer keeps a

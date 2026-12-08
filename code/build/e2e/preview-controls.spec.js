@@ -1589,14 +1589,15 @@ test('Website Escape retains drafts for native popovers and closed shadow dialog
   let run,owner;
   const checks=[];
   const html=`<!doctype html><html><head><title>Owned native controls</title></head><body>
-    <main><button id="plain">Ordinary Website control</button>
+    <main><button id="plain">Ordinary Website control</button><label>Sibling draft<input id="sibling"></label>
     <button id="popover-opener">Open popover</button>
     <button id="closed-opener">Open closed shadow dialog</button>
     <button id="delegated-opener">Open delegated closed shadow dialog</button>
     <div id="closed-host"></div><div id="delegated-host"></div></main>
     <script>
     (()=>{
-      const fixtures={}; let plain=document.getElementById('plain');
+      const fixtures={}, plain=document.getElementById('plain'), sibling=document.getElementById('sibling');
+      sibling.addEventListener('input', e => { sibling.lastEditTrusted=e.isTrusted; });
       for (const kind of ['popover','closed','delegated']) {
         const host=kind==='popover'?null:document.getElementById(kind+'-host');
         const parent=host?host.attachShadow({mode:'closed',delegatesFocus:kind==='delegated'}):document.querySelector('main');
@@ -1613,18 +1614,39 @@ test('Website Escape retains drafts for native popovers and closed shadow dialog
         input.addEventListener('keydown',e=>{if(e.key==='Escape')keys.push([e.isTrusted,e.repeat]);});
         input.addEventListener('input',e=>inputs.push([e.isTrusted,input.value]));
         trigger.onclick=()=>{if(host)layer.showModal();else layer.showPopover({source:trigger});input.focus();};
-        fixtures[kind]={trigger,host,parent,layer,input,keys,inputs};
+        const cancels=[];
+        layer.addEventListener('cancel',e=>cancels.push(e.isTrusted));
+        let second, secondOpener, secondCancels=[];
+        if (kind==='closed') {
+          second=document.createElement('dialog');
+          second.innerHTML='<p>Second owned layer</p><button autofocus>Second layer control</button>';
+          parent.append(second);
+          secondOpener=document.createElement('button');
+          secondOpener.textContent='Open second layer';
+          secondOpener.onclick=()=>second.showModal();
+          second.addEventListener('cancel',e=>secondCancels.push(e.isTrusted));
+          layer.append(secondOpener);
+        }
+        fixtures[kind]={trigger,host,parent,layer,input,keys,inputs,cancels,second,secondOpener,secondCancels};
       }
       // Only this owned test document exposes guest-side observations. The
       // shipped bridge never traverses or modifies a site's closed root.
       window.__dexOwnedTopLayerFixture={
-        focusOpener(k){let f=fixtures[k],el=f?.trigger||(k==='plain'?plain:null);if(!el)return false;el.focus();
-          return (f?.host?f.parent:document).activeElement===el;},
+        focusOpener(k){
+          const f=k==='second'?fixtures.closed:fixtures[k];
+          const el=k==='second'?f.secondOpener:f?.trigger||(k==='plain'?plain:k==='sibling'?sibling:null);
+          if(!el)return false;el.focus();
+          return (f?.host?f.parent:document).activeElement===el;
+        },
         state(k){
-          const d=fixtures[k];if(!d)return null;
-          return {open:d.host?d.layer.open:d.layer.matches(':popover-open'),
+          const d=fixtures[k];
+          const draft={sibling:sibling.value,siblingEditTrusted:sibling.lastEditTrusted,origin:performance.timeOrigin};
+          if(k==='sibling')return draft;
+          if(!d)return null;
+          return {...draft,open:d.host?d.layer.open:d.layer.matches(':popover-open'),
             openerFocused:(d.host?d.parent:document).activeElement===d.trigger,
-            value:d.input.value,keys:d.keys,inputs:d.inputs,origin:performance.timeOrigin};
+            value:d.input.value,keys:d.keys,inputs:d.inputs,cancels:d.cancels,
+            secondOpen:d.second?.open,secondCancels:d.secondCancels};
         }
       };
     })();
@@ -1659,6 +1681,38 @@ test('Website Escape retains drafts for native popovers and closed shadow dialog
     const doIt=async(step,surface)=>expect(await action(step,surface)).toBe(true);
     const sample=(surface)=>action('surface-sample',surface);
     const identity=({origin,frameToken,url})=>({origin,frameToken,url});
+    await doIt('surface-arm','sibling');
+    await doIt('text','sibling');
+    await expect.poll(()=>sample('sibling')).toMatchObject({sibling:'q',siblingEditTrusted:true});
+    for(const surface of ['closed','delegated']) await test.step('Untouched '+surface+' preserves a sibling draft',async()=>{
+      await doIt('surface-arm',surface);
+      await doIt('enter',surface);
+      const before=await sample(surface);
+      expect(before).toMatchObject({open:true,value:'',sibling:'q'});
+      await doIt('down',surface);
+      await expect.poll(()=>sample(surface)).toMatchObject({...identity(before),open:false,sibling:'q',
+        openerFocused:true,cancels:[true],keys:[[true,false]]});
+      await doIt('up',surface);
+      checks.push({surface,untouchedLayer:true,retainedSiblingDraft:true,trustedCancel:true});
+    });
+    await test.step('A held Escape cannot dismiss a second layer in the same opaque root',async()=>{
+      await doIt('surface-arm','closed');
+      await doIt('enter','closed');
+      await doIt('surface-arm','second');
+      await doIt('enter','second');
+      const before=await sample('closed');
+      expect(before).toMatchObject({open:true,secondOpen:true,sibling:'q'});
+      await doIt('down','closed');
+      await expect.poll(()=>sample('closed')).toMatchObject({open:true,secondOpen:false,secondCancels:[true]});
+      await doIt('repeat','closed');
+      await doIt('repeat','closed');
+      await doIt('up','closed');
+      await expect.poll(()=>sample('closed')).toMatchObject({...identity(before),open:true,secondOpen:false,cancels:[true]});
+      await doIt('down','closed');
+      await expect.poll(()=>sample('closed')).toMatchObject({...identity(before),open:false,sibling:'q',cancels:[true,true]});
+      await doIt('up','closed');
+      checks.push({surface:'closed',heldEscapeDismissedOnlyTopLayer:true,freshEscapeDismissedRemainingLayer:true});
+    });
     for(const surface of ['popover','closed','delegated']) await test.step('Native '+surface+' does not discard the Website draft',async()=>{
       await doIt('surface-arm',surface);
       await expect.poll(()=>sample(surface)).toMatchObject({open:false,owns:true});
@@ -1668,7 +1722,7 @@ test('Website Escape retains drafts for native popovers and closed shadow dialog
       await expect.poll(()=>sample(surface)).toMatchObject({value:'q',inputs:[[true,'q']]});
       const before=await sample(surface);
       await doIt('down',surface);
-      await expect.poll(()=>sample(surface)).toMatchObject({...identity(before),open:false,owns:true,value:'q',keys:[[true,false]],
+      await expect.poll(()=>sample(surface)).toMatchObject({...identity(before),open:false,owns:true,value:'q',keys:[...before.keys,[true,false]],
         ...(surface==='popover'?{}:{openerFocused:true})});
       await doIt('up',surface);
       await doIt('surface-arm',surface);
@@ -1676,7 +1730,7 @@ test('Website Escape retains drafts for native popovers and closed shadow dialog
       await expect.poll(()=>sample(surface)).toMatchObject({...identity(before),open:true,value:'q',owns:true});
       await doIt('down',surface);
       await expect.poll(()=>sample(surface)).toMatchObject({...identity(before),open:false,value:'q',owns:true,
-        keys:[[true,false],[true,false]]});
+        keys:[...before.keys,[true,false],[true,false]]});
       await doIt('up',surface);
       checks.push({surface,retainedOriginalFrameAndDraft:true,trustedEscapeClosedOnlyGuestControl:true,draftRetainedAfterReopen:true});
     });

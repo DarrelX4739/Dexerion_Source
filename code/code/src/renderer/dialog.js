@@ -26,6 +26,12 @@ window.browserDialog.receive(data => {
   });
   buttons[data.defaultId].focus({ preventScroll: true });
   document.addEventListener('keydown', event => {
+    // A held Enter can cross from the opener into this window after Cancel
+    // receives focus. Leave a fresh key and normal button activation intact.
+    if (event.key === 'Enter' && event.repeat) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       choose(data.cancelId);

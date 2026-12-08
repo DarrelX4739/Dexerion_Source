@@ -7,16 +7,22 @@ const MAX_TASKS = 5;
 const unsafeControls = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
 const disallowed = /\b(?:do not|don['’]t|never|if|suppose|pretend|instead of|and then|or instead)\b/i;
 const otherAction = /\b(?:and|also) (?:start|stop|pause|reset|delete|clear|complete)\b/i;
+const conditionalSchedule = 'Dexerion Tasks needs a definite due date. Restate the task without a scheduling condition. Nothing was added.';
 const scheduleCondition = /\b(?:unless|only[ \t]+when|(?:provided|on[ \t]+condition)[ \t]+that|as[ \t]+long[ \t]+as)\b/i;
 // Bare "provided" is only a condition at a title/clause or clock boundary.
 // Ordinary attribution ("provided by / with / for …") is not a condition.
 const conditionGap = String.raw`(?:[ \t]*[,;:.–—][ \t]*|[ \t]+)`;
 const providedClause = String.raw`provided\b(?![ \t]+(?:by|with|for|to|from|under|via)\b)`;
-const providedAfterQuote = new RegExp(String.raw`\ufffc${conditionGap}${providedClause}`,'i');
-const providedAfterClock = new RegExp(String.raw`^${conditionGap}${providedClause}`,'i');
+// Approval dependencies can follow an unquoted task name. Bound title
+// quotes have already been masked by the caller.
+const approvalEvent = String.raw`(?:[\p{L}\p{M}][\p{L}\p{M}'’.-]*[ \t]+){0,4}(?:approval|approv(?:e|es|ed)|clearance|consent|permission|authori[sz](?:ation|e|es|ed)|confirmation|confirm(?:s|ed)?|sign(?:s|ed)?[ \t-]+off)\b`;
+const approvalDependency = new RegExp(String.raw`\b(?:pending|after|upon|once|subject[ \t]+to)[ \t]+${approvalEvent}`,'iu');
+const boundaryClause = String.raw`(?:${providedClause}|(?:(?:and|but)[ \t]+)?(?:only[ \t]+)?(?:when|assuming|subject[ \t]+to|once)\b)`;
+const conditionAfterQuote = new RegExp(String.raw`\ufffc${conditionGap}${boundaryClause}`,'i');
+const conditionAfterClock = new RegExp(String.raw`^${conditionGap}${boundaryClause}`,'i');
 function hasTaskScheduleCondition(authority) {
-  return scheduleCondition.test(authority) || (/\bprovided\b/i.test(authority) &&
-    (providedAfterQuote.test(maskTaskQuotes(authority)) || hasTaskClockTail(authority,providedAfterClock)));
+  return scheduleCondition.test(authority) || approvalDependency.test(authority) ||
+    conditionAfterQuote.test(maskTaskQuotes(authority)) || hasTaskClockTail(authority,conditionAfterClock);
 }
 const followup = /^(?:please )?(?:add|create|save) (?:them|those tasks|these tasks) (?:in dexerion|to (?:my |dexerion(?:'s)? )?tasks)[.!?]?$/i;
 const splitTask = /(?:\s*[,;.]\s*|\s+)(?:and\s+(?:also\s+)?|also\s+)(?=(?:add|make|create)\s+(?:me\s+)?(?:another|a new|one more|an additional|a)\s+task\b)/gi;
@@ -150,4 +156,4 @@ async function executeBatch({batch,messages,live,confirm,tasks}) {
   const escaped = s => s.replace(/[\\`*_{}\[\]<>~|]/g,'\\$&');
   return {text:'Added ' + created.length + ' tasks to Dexerion:\n\n' + created.map((t,i) => '- ' + escaped(prettyItem({...items[i],title:t.title}, t.dueMs))).join('\n')};
 }
-module.exports = { MAX_TASKS, parseBatch, priorBatch, executeBatch, isPlainTyped, hasTaskScheduleCondition };
+module.exports = { MAX_TASKS, parseBatch, priorBatch, executeBatch, isPlainTyped, hasTaskScheduleCondition, conditionalSchedule };

@@ -31,7 +31,10 @@ const labelEnd = String.raw`[ \t]*(?:$|[,.!?;)]|[–—])|[ \t]+(?:called|named|
 // Conventional dotted designators use the same abbreviation inventory.
 const zoneAbbreviations = zoneNames+'|PT|MT|CT|ET';
 const dottedZoneAbbreviations = zoneAbbreviations.split('|').map(label=>[...label].join('\\.')).join('|');
-const clockAliasPrefix = new RegExp(String.raw`^${locationGap}(?:in[ \t]+)?(?:\([ \t]*)?(?:(?:${zoneAbbreviations}|${dottedZoneAbbreviations})(?:\.|(?!\.))|(?:Pacific|Mountain|Central|Eastern)(?:[ \t]+(?:Standard|Daylight))?)(?![\p{L}\p{M}\p{N}_])`,'iu');
+const clockAlias = String.raw`(?:(?:${zoneAbbreviations}|${dottedZoneAbbreviations})(?:\.|(?!\.))|(?:Pacific|Mountain|Central|Eastern)(?:[ \t]+(?:Standard|Daylight))?)(?![\p{L}\p{M}\p{N}_])`;
+const clockAliasPrefix = new RegExp(String.raw`^${locationGap}(?:in[ \t]+)?(?:\([ \t]*)?${clockAlias}`,'iu');
+const slashAlias = new RegExp(String.raw`^[ \t]*\/[ \t]*(?:\([ \t]*)?${clockAlias}(?:[ \t]+time)?(?=${labelEnd})`,'iu');
+const localClockLabel = new RegExp(String.raw`^(?:\([ \t]*)?(?:in[ \t]+)?${localClockWords}(?=${labelEnd})`,'iu');
 const cityTimeAfterClock = new RegExp(String.raw`^(?:[ \t]*[,–—][ \t]*|[ \t]+)(?:in[ \t]+)?(?:\([ \t]*)?(${locationName})[ \t]+time\b`,'iu');
 const bareHourOffset = /^[ \t]*(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?=[ \t]*(?:$|[;!?)]|[,.](?!\d))|[ \t]+(?:today|tomorrow|tonight|yesterday|called|named)\b)/i;
 const packedDeadlineClock = /\b(?:at|by|before|after)[ \t]+(?:[01]\d|2[0-3])[0-5]\d\b/gi;
@@ -41,6 +44,7 @@ const jurisdictionName = String.raw`(?:(?:[A-Za-z]\.){2,3}|${locationName})`;
 const jurisdictionSuffix = String.raw`[ \t]*,[ \t]*(${jurisdictionName})`;
 const cityLocationAfterClock = new RegExp(String.raw`^${locationGap}(?:\([ \t]*)?in[ \t]+(?:\([ \t]*)?(${locationName})(?:[ \t]*\([ \t]*(${jurisdictionName})(?:${jurisdictionSuffix})?[ \t]*\))?(?=${labelEnd})`,'iu');
 const parenthesizedPlace = new RegExp(String.raw`^${locationGap}\([ \t]*(${locationName})(?:${jurisdictionSuffix})?(?:${jurisdictionSuffix})?[ \t]*\)(?=${labelEnd})`,'iu');
+const placeBeforeSlash = new RegExp(String.raw`^${locationGap}(?:in[ \t]+)?(?:\([ \t]*)?(?!(?:called|named|call[ \t]+it|name[ \t]+it)\b)(${locationName})(?:[ \t]*\([ \t]*(${jurisdictionName})(?:${jurisdictionSuffix})?[ \t]*\)|${jurisdictionSuffix}(?:${jurisdictionSuffix})?)?[ \t]*\)?(?=[ \t]*\/)`,'iu');
 const parenthesizedLocal = new RegExp(String.raw`^${locationGap}\([ \t]*(?:in[ \t]+)?${localClockWords}([^()\r\n]*)\)(?=${labelEnd})`,'iu');
 const properPlace = /^\p{Lu}[\p{L}\p{M}]*(?:[-’'][\p{L}\p{M}]+|[ \t]+(?:(?:of|de|del|la|el)[ \t]+)?\p{Lu}[\p{L}\p{M}]*)*$/u;
 const calendarWord = /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)$/i;
@@ -86,14 +90,18 @@ function knownCityLocation(tail,allowNamedPlace,strict = false) {
 }
 function clockAliasZone(tail) {
   const alias = clockAliasPrefix.exec(tail);
-  if (!alias) return false;
+  if (!alias) {
+    const place = placeBeforeSlash.exec(tail);
+    if (!place || !slashAlias.test(tail.slice(place[0].length))) return false;
+    const name = place[1].replace(/ +time$/i,'');
+    return !ordinaryDeadlineNote.test(name) && namedJurisdictions(place.slice(2)) && namedLocation(name,true);
+  }
   const remainder = tail.slice(alias[0].length);
-  // A single slash can join an already-known zone to structured place
-  // metadata, not an arbitrary second clock, title or room annotation.
+  // A single slash can join a known zone and structured place metadata.
   const separator = /^[ \t]*\/[ \t]*/.exec(remainder);
   if (separator) {
     const place = remainder.slice(separator[0].length);
-    return knownCityLocation(place.startsWith('(') ? place : ' in '+place,true,true);
+    return localClockLabel.test(place) || knownCityLocation(place.startsWith('(') ? place : ' in '+place,true,true);
   }
   return cityQualifierEnds.test(remainder) || knownCityLocation(remainder,true,true);
 }
@@ -116,7 +124,7 @@ function localAfterClock(tail,allowNamedPlace) {
   // An immediate explicit zone outranks a generic local label. Reuse
   // the strong zone tokens, not bare hours or a title boundary alone.
   if (allowNamedPlace && (strongZoneAfterClock(after.replace(/^[ \t]*\([ \t]*/, ' ')) ||
-      clockAliasZone(after) || knownCityLocation(after,true,true) || knownCityTime(after,true,true))) return {nonLocal:true};
+      slashAlias.test(after) || clockAliasZone(after) || knownCityLocation(after,true,true) || knownCityTime(after,true,true))) return {nonLocal:true};
   return plain || !after.trim() ? {localLength:(plain || wrapped)[0].length} : null;
 }
 function extraClockZone(tail,allowNamedPlace) {

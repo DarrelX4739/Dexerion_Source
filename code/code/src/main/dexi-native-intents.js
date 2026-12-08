@@ -1,5 +1,8 @@
 'use strict';
 
+const { hasTaskScheduleCondition, conditionalSchedule } = require('./dexi-task-batch');
+const { unquoteTaskTitle } = require('./dexi-relative-due');
+
 // Only the fresh, direct sidebar submission is eligible. No provider tool,
 // attachment, page text, forwarded message, chat history or agent can call
 // this direct route. The separate Tasks skill uses in-sidebar confirmation.
@@ -33,8 +36,10 @@ function parseNativeIntent(text, now = Date.now()) {
     const tail = add[1] || '';
     const due = dueSuffix.exec(tail);
     if (!due) return tasks('help');
-    const title = cleanTitle(tail.slice(0,due.index));
+    const named = tail.slice(0,due.index).trim();
+    const title = cleanTitle(named);
     if (!title) return tasks('help');
+    if (unquoteTaskTitle(named)===named && hasTaskScheduleCondition(named)) return tasks('conditional');
     return tasks('add',{ title, date:localDate(due[1],now),
       ...(due[2] ? {time:due[2].padStart(2,'0')+':'+due[3]} : {}),
       ...(due[4] ? {priority:due[4].toLowerCase()} : {}) });
@@ -81,6 +86,7 @@ function runNativeIntent(command, { tasks, pomodoro, formatTaskDue }) {
     '- **Tasks:** Try “List my tasks”, “Add a task to buy groceries tomorrow”, “Complete task buy groceries”, or “Reopen task buy groceries”.\n'+
     '- **Pomodoro:** Try “Start a 25-minute Pomodoro”, “Check my Pomodoro”, or “Pause my Pomodoro”.\n\n'+
     'These examples run locally. With your AI provider connected, you can use your own words, like “Pencil in buy oranges on my to-do list for tomorrow” or “Kick off a half-hour work sprint”. Normal connected chat includes its conversation context; native task lists and timer results stay on your device. Dexi shows the proposed action before using your account’s tasks or the shared timer.';
+  if (action === 'conditional') return conditionalSchedule;
   if (action === 'help') return 'A task needs a title and due date. Try “Add a task to buy groceries tomorrow at 15:30”.';
   if (action === 'add') {
     const created=tasks('add',input);

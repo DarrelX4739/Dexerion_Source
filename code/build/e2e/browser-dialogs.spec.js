@@ -104,3 +104,66 @@ test('the tab context menu supports pointer and keyboard without selecting a can
     try { await app.close(); } finally { await fs.rm(profile, { recursive: true, force: true }); }
   }
 });
+
+test('Clear chat keeps the Cancel-first browser dialog open across a repeated Enter', async ({}, info) => {
+  const { app, win, profile } = await launchDexerion({ attempts: 1, chromiumSandbox: true });
+  try {
+    await win.evaluate(() => window.dexerion.invoke('dex:ai-open'));
+    const composer = win.locator('#ai-input');
+    const message = win.locator('#ai-messages .ai-message.user');
+    await composer.fill('List my tasks');
+    await composer.press('Enter');
+    await expect(win.locator('#ai-messages .ai-message.model')).toContainText('no open tasks');
+    await expect(message).toHaveCount(1);
+
+    async function openConfirmation() {
+      await composer.fill('Clear this chat');
+      await composer.press('Enter');
+      const card = win.locator('#ai-ask');
+      await expect(card).toContainText('Clear this chat?');
+      await expect(card.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await card.getByRole('button', { name: 'OK' }).click();
+      const dialog = await popupWindow(app, 'dialog.html');
+      await expect(dialog.getByText('Clear all messages from this chat?')).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      return dialog;
+    }
+
+    const dialog = await openConfirmation();
+    await dialog.evaluate(() => {
+      window.ownedEnterReceipts = [];
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Enter') window.ownedEnterReceipts.push([event.isTrusted, event.repeat, event.target.textContent]);
+      }, true);
+    });
+    const input = await dialog.context().newCDPSession(dialog);
+    try {
+      for (let i = 0; i < 2; i++) {
+        await input.send('Input.dispatchKeyEvent', {
+          type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, autoRepeat: true,
+        });
+      }
+      const receipts = await dialog.evaluate(() => window.ownedEnterReceipts);
+      expect(receipts).toEqual([[true, true, 'Cancel'], [true, true, 'Cancel']]);
+      await info.attach('repeat-receipts', { body: JSON.stringify(receipts), contentType: 'application/json' });
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await expect(message).toHaveCount(1);
+      await input.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    } finally {
+      await input.detach().catch(() => {});
+    }
+    const cancelledByKey = dialog.waitForEvent('close');
+    await dialog.keyboard.press('Enter').catch(err => { if (!dialog.isClosed()) throw err; });
+    await cancelledByKey;
+    await expect(message).toHaveCount(1);
+
+    const deliberate = await openConfirmation();
+    const confirmedByPointer = deliberate.waitForEvent('close');
+    await activatePopup(app, deliberate, deliberate.getByRole('button', { name: 'Confirm' }));
+    await confirmedByPointer;
+    await expect(message).toHaveCount(0);
+  } finally {
+    try { await app.close(); }
+    finally { await fs.rm(profile, { recursive: true, force: true }); }
+  }
+});

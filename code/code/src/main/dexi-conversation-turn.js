@@ -10,8 +10,8 @@ const {relativeDue,explicitTaskZone,localZoneOnly} = require('./dexi-relative-du
 const {runNativeIntent} = require('./dexi-native-intents');
 const {bindPomodoroApproval,staleTimerApproval,executePomodoroSkill} = require('./dexi-pomodoro-skill');
 const {skillOf} = require('./ai-skills');
-const {isPlainTyped, executeBatch} = require('./dexi-task-batch');
-const {itemsFromCalls,typedClock,typedSpan,nonLocalZone,batchAuthorityText} = require('./dexi-task-proposals');
+const {isPlainTyped, executeBatch, hasTaskScheduleCondition, conditionalSchedule} = require('./dexi-task-batch');
+const {itemsFromCalls,typedClock,typedSpan,nonLocalZone,taskAuthorityText} = require('./dexi-task-proposals');
 const {clarifiedClock,inferredClock,nightPeriodReply,nightAtTwelve} = require('./dexi-clock-input');
 const {readDate} = require('./dexi-calendar-date');
 const {explicitArtifact} = require('./dexi-route-intents');
@@ -160,7 +160,7 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
       if (!input || typeof input!=='object' || Array.isArray(input)) return {text:denied};
       const authority = local.length>1 && local.every(call=>
         skillOf(call.name).id==='manage_tasks' && call.input?.action==='add')
-        ? batchAuthorityText(message.text,local.map(call=>call.input.title))
+        ? taskAuthorityText(message.text,local.map(call=>call.input.title))
         : executionText(message.text,name,input);
       if (unsafeText.test(authority)) return {text:denied};
       if (prior && (local.length!==1 || name!=='manage_tasks' || input.action!=='add' ||
@@ -225,6 +225,8 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         if (name==='manage_tasks' || name==='control_pomodoro') {
           const outsideTitle=outsideTaskTitle(text,input.title);
           const addingTask=name==='manage_tasks' && input.action==='add';
+          if (addingTask && hasTaskScheduleCondition(taskAuthorityText(text,[input.title])))
+            return {text:conditionalSchedule};
           if (addingTask && nightAtTwelve(outsideTitle)) return {text:midnightQuestion};
           const rel=addingTask && relativeDue(outsideTitle,at);
           let clock=addingTask && !rel ? typedClock(outsideTitle) : '';

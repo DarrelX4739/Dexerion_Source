@@ -412,6 +412,8 @@ test('offline Task batches keep exact title data but not conditional instruction
     ['PT clinic roster','PT clinic roster'],
     ['P.T. clinic roster','P.T. clinic roster'],
     ['PT / Seattle flight notes','PT / Seattle flight notes'],
+    ['Seattle / PT handout','Seattle / PT handout'],
+    ['“Proceed after supervisor approval”','Proceed after supervisor approval'],
     ['Review 09:30 provided records','Review 09:30 provided records'],
     ['“Pacific (Seattle, WA)”','Pacific (Seattle, WA)'],
     ['“PT / Seattle”','PT / Seattle'],
@@ -473,7 +475,11 @@ test('offline Task batches never make a condition after the quoted title part of
   for (const text of [
     ...[' unless the pump is shut down',' only when the pump is shut down',' provided the pump is shut down',
       ', provided the pump is shut down','; provided the supervisor approves',': provided the supervisor approves',
-      ' provided that the pump is shut down',' as long as the pump is shut down'].map(suffix=>prefix+suffix+next),
+      ' provided that the pump is shut down',' as long as the pump is shut down',' pending supervisor approval',
+      ' after supervisor approval',' subject to site clearance',' but only after the supervisor approves',
+      ' when the line is clear'].map(suffix=>prefix+suffix+next),
+    'Add a task called Inspect the pump after supervisor approval due 2032-05-03 at 09:30'+next,
+    'Add a task due 2032-05-03 at 09:30 after the operator signs off called “Inspect the pump”'+next,
     'Add a task due 2032-05-03 at 09:30 provided the supervisor approves called “Inspect the pump”'+next,
     'Add a task due 2032-05-03 at 09:30 local time provided the supervisor approves called “Inspect the pump”'+next,
     'Add a task due at 09:30 on 2032-05-03 (local time); provided the supervisor approves called “Inspect the pump”'+next,
@@ -1219,4 +1225,32 @@ test('a still-eligible pre-notice remains pending before due even with a restore
   f.advanceTo(305000);
   assert.equal(f.notifications.length, 1);
   assert.deepEqual(f.saves, ['local']);
+});
+
+
+test('device-local Task batches reject reversed and contradictory slash qualifiers', async () => {
+  const next = ' and add another task called Send notes due 2032-05-04 at 19:00';
+  for (const label of [
+    'Seattle / PT', '(Seattle / P.T.)', 'local time / PT', 'PT / local time',
+    'Seattle / Pacific Time', '(device time / ET)', 'Toronto time / ET',
+  ]) {
+    const text = 'Add a task due 2032-05-03 at 09:30 '+label+' called Review handoff'+next;
+    const parsed = batch.parseBatch(text);
+    assert.deepEqual(parsed, {nonLocalZone:true}, label);
+    const reply = await batch.executeBatch({batch:parsed, live:()=>true,
+      confirm:()=>assert.fail(label), tasks:()=>assert.fail(label)});
+    assert.match(reply.text, /timezone.*Nothing was added/i);
+  }
+});
+
+
+test('a direct single-task command preserves literal titles and refuses dependencies', () => {
+  const {parseNativeIntent,runNativeIntent}=require(path.join(main,'dexi-native-intents.js'));
+  const date='2032-05-03', next=' due '+date+' at 09:30';
+  const command=parseNativeIntent('Add a task called Inspect the pump pending county clearance'+next);
+  assert.match(runNativeIntent(command,{tasks:()=>assert.fail('unsupported schedule cannot write')}),/Nothing was added/);
+  for(const [raw,title] of [['“Proceed after supervisor approval”','Proceed after supervisor approval'],
+    ['Review the procedures provided by Mia','Review the procedures provided by Mia']]){
+    assert.deepEqual(parseNativeIntent('Add a task called '+raw+next),{kind:'tasks',action:'add',input:{title,date,time:'09:30'}});
+  }
 });

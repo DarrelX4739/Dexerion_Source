@@ -391,7 +391,7 @@ test('both actual Website reporters keep native modal Escape inside the generate
     assert.equal(press(field).defaultPrevented, false, 'first press is left to Chromium/the page');
     assert.deepEqual(forwarded, [], 'a modal present at capture takes the press even when gone by bubble');
     assert.equal(field.value, 'Unsent draft');
-    assert.equal(press(outside, { repeat:true }).defaultPrevented, false);
+    assert.equal(press(outside, { repeat:true }).defaultPrevented, true);
     assert.deepEqual(forwarded, [], 'held repeats cannot leave the document or trigger a second native close');
 
     const eat = ev => ev.preventDefault();
@@ -442,11 +442,27 @@ test('both actual Website reporters keep native modal Escape inside the generate
     opaque.matches=sel=>sel===':focus-within'||matches(sel);
     onTrustedInput({target:opaque,composedPath:()=>[opaque],composed:true,isTrusted:true});
     assert.equal(press(opaque).defaultPrevented,false);
-    assert.equal(press(opaque,{repeat:true}).defaultPrevented,false,'unknown native defaults remain untouched');
+    assert.equal(press(opaque,{repeat:true}).defaultPrevented,true,'a second opaque native layer cannot consume a repeat');
     assert.deepEqual(forwarded,[],'retain the edited opaque host');
     outside.focus();opaque.focus();press(opaque);
     assert.deepEqual(forwarded,['escape'],'moving outside clears the conservative edit guard');
 
+    forwarded.length=0;
+    // Opaque native top-layer focus can match :focus without :focus-within.
+    // A fresh key belongs to the layer even before any edit reaches its host.
+    opaque.matches=sel=>sel===':focus-within'?false:matches(sel);
+    assert.equal(press(opaque).defaultPrevented,false);
+    assert.deepEqual(forwarded,[],'untouched opaque top layer owns its first Escape');
+    opaque.matches=matches;
+
+    // A native default may restore focus to a trigger elsewhere in the
+    // document. This key was used by the page even when its layer is opaque.
+    outside.focus();opaque.focus();
+    opaque.addEventListener('keydown',()=>outside.focus(),{once:true});
+    press(opaque);
+    assert.deepEqual(forwarded,[],'focus restoration preserves the original document');
+    press(outside);
+    assert.deepEqual(forwarded,['escape'],'a new press on the exposed ordinary control exits');
     forwarded.length=0;
     const editable=doc.createElement('div');editable.tabIndex=0;doc.body.append(editable);editable.focus();
     Object.defineProperty(editable,'isContentEditable',{value:true});

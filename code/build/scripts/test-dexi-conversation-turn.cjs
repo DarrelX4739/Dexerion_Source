@@ -1564,6 +1564,13 @@ test('composed model-selected Task deadlines validate both the local label and a
     [prefix+date+' at 0930 local time P.T. (Seattle)',[first]],
     [prefix+'at 09:30 on '+date+' ET in Boston',[first]],
     [prefix+date+' at 09:30 PT / Seattle'+next,[second,first]],
+    [prefix+date+' at 09:30 Seattle / PT'+next,[second,first]],
+    [prefix+date+' at 09:30 (Seattle / P.T.)'+next,[first,second]],
+    [prefix+date+' at 09:30 local time / PT'+next,[first,second]],
+    [prefix+date+' at 09:30 PT / local time'+next,[second,first]],
+    [prefix+date+' at 09:30 Seattle / Pacific Time'+next,[first,second]],
+    [prefix+date+' at 09:30 Toronto time / ET',[first]],
+    [prefix+date+' at 09:30 (device time / E.T.)',[first]],
     [prefix+date+' at 09:30 pt/seattle',[first]],
     [prefix+date+' at 09:30 P.T. / (Seattle, WA)',[first]],
     [prefix+'at 09:30 on '+date+' local time ET / Boston',[first]],
@@ -1645,6 +1652,8 @@ test('model-selected Task batches ground exact quoted titles without treating th
     ['“Inspect provided parts unless labeled damaged”','Inspect provided parts unless labeled damaged',
       '“Send only when the handoff is complete”','Send only when the handoff is complete'],
     ['Review the notes provided by Mia','Review the notes provided by Mia','PT','PT'],
+    ['“Proceed after supervisor approval”','Proceed after supervisor approval',
+      'Seattle / PT handout','Seattle / PT handout'],
     [`'Check if O'Reilly called'`,"Check if O'Reilly called",'PT','PT'],
   ]) await t.test(title1+' / '+title2,async()=>{
     for(const allow of [false,true]){
@@ -1678,11 +1687,15 @@ test('model-selected Task batches ground exact quoted titles without treating th
     ['genuinely negated','Do not '+normal,calls],
     ['genuinely conditional',normal+' if the gate is still open',calls],
     ...[' unless it is shut down',' only when it is shut down',' provided it is shut down',' provided that it is shut down',
-      '; provided the supervisor approves'].map(condition=>[
+      '; provided the supervisor approves',' pending supervisor approval',' after supervisor approval',
+      ' subject to site clearance',' but only after the supervisor approves',' when the line is clear'].map(condition=>[
       condition,'Add a task due '+date+' at '+time+' called '+quoted+condition+' and add another task called Send notes'+tail,calls]),
     ...['',' local time',' (local time);'].map(marker=>['provided before title'+marker,
       'Add a task due '+date+' at '+time+marker+' provided the supervisor approves called '+quoted+
         ' and add another task called Send notes'+tail,calls]),
+    ['dependency within an unquoted task clause',
+      'Add a task called Inspect the pump pending district approval'+local+' and add another task called Send notes'+tail,
+      [add('Inspect the pump pending district approval'),calls[1]]],
     ['unbound extra quotation',request('“Review”','Send notes')+' “if the pump is off”',[add('Review'),calls[1]]],
     ['unmarked residual quotation','Add a task due '+date+' at '+time+' “if the pump is off” and add another task called Send notes'+tail,
       [add('if the pump is off'),calls[1]]],
@@ -1701,7 +1714,9 @@ test('model-selected Task batches ground exact quoted titles without treating th
   assert.match(relativeDue('30 minutes before 09:30 PT tomorrow',at).text,/timezone.*Nothing was added/);
   for (const text of ['called “Check at 09:30 PT.”','due at 09:30 in Room Blue (WA)',
     'due at 12:30 in person','due at 12:30 local time +01 minute','due at 12:30 while reviewing Pacific notes',
-    'due at 12:30 PT / Room 39','due at 12:30 PT / Seattle workshop notes','called “Review at 12:30 PT / Seattle”'])
+    'due at 12:30 PT / Room 39','due at 12:30 PT / Seattle workshop notes',
+    'due at 12:30 (Room Blue / ET)','due at 12:30 called Seattle / PT',
+    'called “Review at 12:30 PT / Seattle”'])
     assert.equal(explicitTaskZone(text),false,text);
 });
 
@@ -1770,4 +1785,20 @@ test('a standalone proper place cannot be silently dropped from a model-selected
     "called 'Review at 0930 in Seattle.'",'due at 29:72 in Seattle',
   ]) assert.equal(explicitTaskZone(phrase),false,phrase);
   assert.match(relativeDue('30 minutes before 9:30 am in Seattle tomorrow',at).text,/timezone.*Nothing was added/);
+});
+
+
+test('a model-selected single task must not absorb or drop a scheduling dependency', async () => {
+  const f=fixture();
+  const title='Inspect the pump', date='2032-05-03', time='09:30';
+  const action=inputTitle=>response('manage_tasks',{action:'add',title:inputTitle,date,time});
+  for(const proposedTitle of [title,title+' pending county clearance']){
+    const u=f.user('Add a task called '+title+' pending county clearance due '+date+' at '+time);
+    assert.match((await f.make(u).localTool(action(proposedTitle))).text,/Nothing was added/);
+  }
+  assert.deepEqual([f.cards.length,f.tasks.length,f.events.length],[0,0,0]);
+  const literal='Proceed after supervisor approval';
+  const u=f.user('Add a task called “'+literal+'” due '+date+' at '+time);
+  assert.match((await f.make(u).localTool(action(literal))).text,/Added/);
+  assert.deepEqual(f.tasks.map(t=>[t.title,t.date,t.time]),[[literal,date,time]]);
 });

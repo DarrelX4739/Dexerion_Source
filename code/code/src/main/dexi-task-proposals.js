@@ -19,8 +19,8 @@ function typedSpan(text,title) {
   return {start:found[0].index,end:found[0].index+found[0][0].length};
 }
 const unsafeControls = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
-function batchAuthorityText(text,titles) {
-  if (!Array.isArray(titles) || titles.length<2 || titles.length>MAX_TASKS ||
+function taskAuthorityText(text,titles) {
+  if (!Array.isArray(titles) || titles.length<1 || titles.length>MAX_TASKS ||
       titles.some(title=>typeof title!=='string' || !title || title.length>200)) return text;
   const spans=new Map();
   for (const title of titles) {
@@ -46,7 +46,7 @@ function itemsFromCalls(calls,text,at) {
     if (!span) return null;
     items.push({...span,item:cmd.input});
   }
-  const authority=batchAuthorityText(text,items.map(({item})=>item.title));
+  const authority=taskAuthorityText(text,items.map(({item})=>item.title));
   if (/\b(?:instead|rather than|or maybe|not|except|if)\b/i.test(authority) || hasTaskScheduleCondition(authority)) return null;
   items.sort((a,b)=>a.start-b.start);
   const slices=[0];
@@ -78,4 +78,4 @@ function itemsFromCalls(calls,text,at) {
   }
   return items.map(({item})=>item);
 }
-module.exports={itemsFromCalls,typedClock,typedSpan,nonLocalZone,batchAuthorityText};
+module.exports={itemsFromCalls,typedClock,typedSpan,nonLocalZone,taskAuthorityText};
