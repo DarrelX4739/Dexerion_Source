@@ -483,8 +483,8 @@ async function runArm(kind,executable,asar,fixture) {
   return result;
 }
 async function main(){
-  assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_REF==='refs/heads/dev-V'&&
-    /^[a-f0-9]{40}$/.test(SHA||''),'hosted Windows dev-V only');
+  assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&['refs/heads/dev-V','refs/heads/review/dec07-native-qa'].includes(process.env.GITHUB_REF)&&
+    /^[a-f0-9]{40}$/.test(SHA||''),'hosted Windows dev-V or exact Orbit review only');
   assert(!Object.keys(process.env).some(x=>/^DEX_/i.test(x)),'non-default environment override present');
   const [dex,out,...extra]=process.argv.slice(2);
   assert(dex&&out&&!extra.length&&path.isAbsolute(dex)&&path.isAbsolute(out)&&path.basename(dex).toLowerCase()==='dexerion.exe');

@@ -1,7 +1,7 @@
 name: Dexerion and Edge Windows long-idle exploratory pair
 on:
   push:
-    branches: [dev-V]
+    branches: [dev-V, review/dec07-native-qa]
     paths:
       - '.github/workflows/dexerion-quiet-five-minute-pair.yml'
       - 'code/build/scripts/measure-long-idle.cjs'
@@ -11,9 +11,9 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/dev-V'
+    if: github.ref == 'refs/heads/dev-V' || (github.ref == 'refs/heads/review/dec07-native-qa' && contains(github.event.head_commit.message, '[orbit-quiet-pair]'))
     runs-on: windows-latest
-    timeout-minutes: 16
+    timeout-minutes: 22
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     defaults:
@@ -38,6 +38,7 @@ jobs:
       - name: Build the exact Windows product without publishing
         shell: pwsh
         run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected source' }
           $package = Join-Path $env:RUNNER_TEMP 'dex-long-idle'
           node node_modules/electron-builder/cli.js --win --dir --x64 --config electron-builder.json "--config.directories.output=$package" --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
