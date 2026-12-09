@@ -1,3 +1,6 @@
 # The generated Lucide registry is checked byte-for-byte against its generator.
 /code/code/assets/vendor/lucide-shell.js text eol=lf
 code/build/package-lock.json text eol=lf
+
+# Keep the reviewed Orbit notice identical in the Windows and Linux packages.
+/code/code/assets/fonts/Dexerion-Sans-Orbit-NOTICE.txt text eol=lf
