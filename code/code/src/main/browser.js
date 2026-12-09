@@ -2247,6 +2247,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     pageCornerRadii.set(view, radius);
   }
 
+  const writeTabBounds = splitView.createTabBoundsWriter();
+
   function layout(winId) {
     const st = windows.get(winId); if (!st) return;
     try {
@@ -2271,15 +2273,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const radius = !fs && !ins && (st.skin || uiSkin()) === 'dexerion' ? 10 : 0;
       // A slept tab has no view (and a destroyed one throws): skip it per-tab so
       // one dead entry can never abort positioning for the tabs after it.
+      const parkedBounds = { x: 0, y: top, width: 0, height: 0 };
       for (const [id, t] of st.tabs) {
         if (!t || !t.view) continue;
         try {
           const pane = panes && panes[pair.indexOf(id)];
           const bounds = pane || (id === st.active ? page : null);
           if (bounds) {
-            t.view.setBounds(bounds);
+            writeTabBounds(t.view, bounds);
             updatePageCornerRadius(t.view, radius);
-          } else t.view.setBounds({ x: 0, y: top, width: 0, height: 0 });
+          } else writeTabBounds(t.view, parkedBounds);
         } catch {}
       }
       const visible = st.win.isVisible() && !st.win.isMinimized();
