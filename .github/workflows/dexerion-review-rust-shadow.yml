@@ -266,8 +266,8 @@ jobs:
     if: >-
       github.repository == 'DarrelX4739/Dexerion_Source' &&
       github.ref == 'refs/heads/review/dec07-native-qa' &&
-      github.event.before == '7f8e65d517516c2a2e5e8085220c1e8d6b747b8e' &&
-      contains(github.event.head_commit.message, '[rust-bookmark-span-parity]')
+      github.event.before == 'c664dbbdc1d1fd097f3e9c3c45515b58bcf983bb' &&
+      contains(github.event.head_commit.message, '[rust-bookmark-explicit-fallback-parity]')
     strategy:
       fail-fast: false
       matrix:
@@ -300,6 +300,7 @@ jobs:
           cargo test --manifest-path "$root/Cargo.toml" --locked --offline
           cargo build --manifest-path "$root/Cargo.toml" --locked --offline --release --bin scan-bookmark-structure
           node "$root/verify-bookmark-structure.cjs" "$root/target/release/scan-bookmark-structure${{ matrix.suffix }}" bookmark-structure-evidence.json
+          node "$root/bookmark-independent.cjs" "$PWD" "$root/target/release/scan-bookmark-structure${{ matrix.suffix }}" > bookmark-independent.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -307,5 +308,6 @@ jobs:
           path: |
             bookmark-structure-fixtures.json
             bookmark-structure-evidence.json
+            bookmark-independent.json
           if-no-files-found: warn
           retention-days: 14

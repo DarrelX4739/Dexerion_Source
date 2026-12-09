@@ -19,8 +19,10 @@ const boundary = canonical.indexOf('function parseBookmarkFile(');
 assert.ok(boundary > 0);
 // Evaluate shipped *source*, never bookmark text. This keeps private JS
 // helpers byte-identical without changing any shipping module/export.
-const { attributes, decode, MAX_NAME, RAW_LINK_LIMIT } = new Function('require',
-  canonical.slice(0, boundary) + '\nreturn { attributes, decode, MAX_NAME, RAW_LINK_LIMIT };')(createRequire(STOCK));
+const { attributes, decode, MAX_NAME, RAW_LINK_LIMIT, tagAt, rawNames, rawEnds } = new Function('require',
+  canonical.slice(0, boundary) + '\nreturn { attributes, decode, MAX_NAME, RAW_LINK_LIMIT, tagAt, rawNames, rawEnds };')(createRequire(STOCK));
+
+const stockTagOracle = { tagAt, rawNames, rawEnds };
 
 const HEADER = 32, RECORD = 36, SPAN = 8;
 const MAX_RECORDS = 177_004, MAX_SPANS = 700_000, MAX_FOLDERS = 2_004;
@@ -149,12 +151,50 @@ const lexemes = ['<a hrEF=x>', '</a>', '<H3>', '</h3>', '<DL>', '</DL>', '<DT>',
   "<A HrEF='x>/' HREF='dup'>", '🚀&#38;', '&nb<!-- split -->sp;', '\ud800', 'A\0B', '< 2',
   '<script>', '</script\u00a0>', '<svg>', '<template>', '</svg>', '</template>', '<p>', '</p>',
   '<object/>', '</object>', '<!-- a -->', '<a', '\t \r\n', '<p title="x>y">'];
-for (let i = 0; i < 128; i++) {
-  let input = '';
-  const length = 10 + random(55);
-  for (let j = 0; j < length; j++) input += lexemes[random(lexemes.length)];
-  scenarios.push({ name: 'grammar-' + i, input });
+// Independently classify unsupported original inputs using the exact stock
+// lexer/raw closing routine, before any native/WasM actor is started.
+function shortNonAsciiTag(input, { tagAt, rawNames, rawEnds }) {
+  let cursor = 0;
+  while (cursor < input.length) {
+    const at = input.indexOf('<', cursor);
+    if (at < 0) break;
+    if (input.startsWith('<!--', at)) {
+      const end = input.indexOf('-->', at + 4);
+      cursor = end < 0 ? input.length : end + 3;
+      continue;
+    }
+    const tag = tagAt(input, at);
+    if (!tag) { cursor = at + 1; continue; }
+    cursor = tag.end;
+    const spelling = input.slice(at + 1 + Number(tag.closing), tag.attrsAt);
+    if (tag.attrsEnd < input.length && spelling.length <= 32 && /[^\u0000-\u007f]/u.test(spelling)) return true;
+    if (!tag.closing && tag.name === 'plaintext') break;
+    if (!tag.closing && rawNames.has(tag.name)) {
+      const ending = rawEnds.get(tag.name);
+      ending.lastIndex = cursor;
+      const found = ending.exec(input);
+      cursor = found ? tagAt(input, found.index).end : input.length;
+    }
+  }
+  return false;
 }
+const requiredFallback = new Set([0,5,7,11,15,16,18,19,20,21,23,24,25,28,29,30,32,33,35,36,37,40,42,
+  43,45,48,49,50,52,53,54,56,58,60,61,62,68,69,71,73,76,78,79,81,85,88,90,94,98,
+  105,109,110,112,113,114,115,116,117,118,119,121,123,124,125,127]);
+const conservative = lexemes.map(s => s === '</script\u00a0>' ? '</script>' : s === '<a' ? '<a >' : s);
+for (const [prefix, alphabet] of [['grammar-', lexemes], ['grammar-supported-', conservative]]) {
+  prng = 0x783345a1;
+  for (let i = 0; i < 128; i++) {
+    let input = '';
+    const length = 10 + random(55);
+    for (let j = 0; j < length; j++) input += alphabet[random(alphabet.length)];
+    const declared = prefix === 'grammar-' && requiredFallback.has(i);
+    const name = prefix + i;
+    assert.equal(shortNonAsciiTag(input, stockTagOracle), declared, name + ': independent fallback classification');
+    scenarios.push({ name, input, fallback: declared ? 'scanner' : undefined });
+  }
+}
+
 
 function selectPacket(input, obtain, onFallback = parseBookmarkFile) {
   const fallback = route => ({ route, result: onFallback(input) });
@@ -227,9 +267,9 @@ for (const f of scenarios) {
     if (f.folders !== undefined) assert.equal(reference.folders.length, f.folders);
     if (binary !== '--source-only') {
       const finding = selectPacket(f.input, original => nativePacket(binary, original));
-      assert.equal(finding.route, f.fallback || 'rust', 'wrong route (including native process failure/invalid bytes)');
+      assert.deepEqual(finding.result, reference, `${f.name}: output differs from exact stock`);
+      assert.equal(finding.route, f.fallback || 'rust', `${f.name}: wrong route (including native process failure/invalid bytes)`);
       counts[finding.route]++;
-      assert.deepEqual(finding.result, reference);
     }
   } catch (error) {
     error.message = f.name + ': ' + error.message;
@@ -237,7 +277,9 @@ for (const f of scenarios) {
   }
 }
 const receipt = { schema: 1, platform: process.platform, node: process.version, stockGitBlob: gitBlob, ...counts,
-  grammarCases: 128, malformedPacketControls: negatives.corrupt, fallbackRoutingControls: negatives.routes, scope: binary === '--source-only'
+  grammarCases: 256, adversarialGrammarFallbackCases: requiredFallback.size,
+  expectedRoutes: { rust: scenarios.filter(f => !f.fallback).length, scanner: scenarios.filter(f => f.fallback === 'scanner').length, input: scenarios.filter(f => f.fallback === 'input').length },
+  malformedPacketControls: negatives.corrupt, fallbackRoutingControls: negatives.routes, scope: binary === '--source-only'
     ? 'stock-source and packet reader controls only; Rust not executed'
     : 'synthetic standalone native structure + exact stock materializer only; not Wasm, a packaged browser or performance' };
 if (binary !== '--source-only') receipt.binarySha256 = createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
