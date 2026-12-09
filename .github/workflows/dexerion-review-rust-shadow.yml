@@ -107,8 +107,8 @@ jobs:
     if: >-
       github.repository == 'DarrelX4739/Dexerion_Source' &&
       github.ref == 'refs/heads/review/dec07-native-qa' &&
-      github.event.before == 'd0347e227231262967b62c6aad5d21433fb47368' &&
-      contains(github.event.head_commit.message, '[rust-private-source-pressure]')
+      github.event.before == '27796cea0bf4637101621fab6950ca599a773ac7' &&
+      contains(github.event.head_commit.message, '[rust-source-harness-checked]')
     strategy:
       fail-fast: false
       matrix:
@@ -138,8 +138,15 @@ jobs:
           test "$(git -C definition rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C candidate rev-parse HEAD)" = b26df5ef855c84f5270993b54bdaa23571e1e2d3
           test "$(git -C candidate rev-parse 'HEAD^{tree}')" = b8d291fb327026cbf165f07bf6d66cfcc35653ee
-          patch="$PWD/definition/experiments/rust-memory-planner/native-qa/source-pressure.patch"
+          patch="$(mktemp)"
+          trap 'rm -f "$patch"' EXIT
+          # Extract the canonical blob, not the Windows CRLF working copy.
+          git -C definition show HEAD:experiments/rust-memory-planner/native-qa/source-pressure.patch > "$patch"
           echo "c8db0a75b018d6c99bfc88bb9159b20562cacc5e78fe660998abf1e09343987c  $patch" | sha256sum -c -
+          # These are fresh, disposable checkouts; force only their tracked
+          # candidate files into canonical checkout form before git apply.
+          git -C candidate config --local core.autocrlf false
+          git -C candidate checkout-index --force --all
           git -C candidate apply --index "$patch"
           test "$(git -C candidate write-tree)" = 2bf3e9eab1845e7ec2982701b3754a6de6c2bd74
           test "$(git -C candidate hash-object code/code/src/main/memsaver.js)" = d538a07feb276e34afb47792a99e2bb502f5be03
@@ -150,6 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-fund --no-audit
+          node -p 'require("electron")'
           node --test scripts/test-rust-memory-planner.cjs scripts/test-memory-sweep-fastpath.cjs
       - name: Keep the stock Chromium sandbox enabled on Linux
         if: runner.os == 'Linux'
@@ -159,7 +167,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends openbox dbus gnome-keyring libsecret-tools
-          test -f node_modules/electron/dist/chrome-sandbox && test ! -L node_modules/electron/dist/chrome-sandbox
+          [[ -f node_modules/electron/dist/chrome-sandbox && ! -L node_modules/electron/dist/chrome-sandbox ]]
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
       - name: Verify missing payload and active Rust in fresh disposable profiles
