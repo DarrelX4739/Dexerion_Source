@@ -30,7 +30,7 @@ test('compact pin rail discloses without widening or waking, reuses tabs and saf
   const liveWebContents = path => run.app.evaluate(({webContents},url)=>webContents.getAllWebContents().filter(w=>w.getURL()===url).map(w=>w.id),base+path);
   const mode = async railMode => {
     await run.win.evaluate(railMode=>window.DexSidebarRailSettings.apply({railMode}),railMode);
-    await expect(rail()).toHaveCSS('width','48px');
+    await expect(rail()).toHaveCSS('width','60px');
   };
   const theme = async theme => {
     await invoke('dex:settings-save',{theme});
@@ -45,7 +45,7 @@ test('compact pin rail discloses without widening or waking, reuses tabs and saf
     await toggle().press('Enter');
     await expect(tray()).toBeVisible();
     await expect(toggle()).toHaveAttribute('aria-expanded','true');
-    await expect(rail()).toHaveCSS('width','48px');
+    await expect(rail()).toHaveCSS('width','60px');
   };
   const captureRail = name => rail().screenshot({path:info.outputPath('appearance-compact-pins-'+name+'.png'),
     animations:'disabled',caret:'hide',timeout:5000});
@@ -97,9 +97,13 @@ test('compact pin rail discloses without widening or waking, reuses tabs and saf
     await run.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/shell.html')).setContentSize(640,420));
     await run.win.mouse.move(380,200);
     await mode('auto');
-    // Auto still expands for ordinary tabs, but not for this compact control.
+    // Any area now expands Auto, including the pin. Explicit Compact still
+    // gives the same vertical tray without activating a sleeping item.
     await toggle().hover();
-    await expect(rail()).toHaveCSS('width','48px');
+    await expect(rail()).toHaveClass(/rail-open/);
+    await run.win.mouse.move(380,200);
+    await expect(rail()).toHaveCSS('width','60px');
+    await mode('compact');
     await toggle().click();
     await expect(tray()).toBeVisible();
     await expect(tray().locator('[data-kind=pin]')).toHaveCount(3);

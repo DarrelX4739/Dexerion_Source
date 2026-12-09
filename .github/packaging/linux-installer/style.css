@@ -74,7 +74,7 @@ svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width:
 #primary:focus-visible .action-glyph { background: var(--on-accent); color: var(--accent); }
 #page { overflow: auto; margin: 25px 28px 10px 38px; padding-right: 10px; scrollbar-color: var(--focused) transparent; scrollbar-width: thin; }
 #page:focus { outline: none; }
-body[data-stage="welcome"] #page { padding-top: 86px; }
+body[data-stage="welcome"] #page { padding-top: 65px; }
 body[data-stage="installing"] #page, body[data-stage="ready"] #page { padding-top: 41px; }
 .lockup { display: flex; align-items: center; gap: 27px; }
 .hero-logo { width: 124px; height: 124px; object-fit: contain; }
@@ -120,3 +120,13 @@ input:not(:checked) + .indicator svg { visibility: hidden; }
 
 /* The progress heading is focused for screen readers, not a keyboard control. */
 #heading[tabindex="-1"]:focus { outline: none; }
+
+.stage-label { margin: 0 0 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
+.install-note, .install-scope {
+  margin: 0 0 12px; padding: 9px 12px; width: fit-content;
+  border: 1px solid var(--line); border-radius: 7px;
+  background: var(--panel); font-size: 13px;
+}
+.install-note { max-width: 400px; margin-bottom: 0; }
+.status:empty { margin: 0; }
+@media (max-width: 540px) { body[data-stage="welcome"] #page { padding-top: 30px; } }

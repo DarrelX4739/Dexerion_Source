@@ -1,10 +1,12 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createRailController, preferences, defaults } = require('../../code/src/renderer/tab-rail');
+const { createRailController, preferences, storedPreferences, defaults } = require('../../code/src/renderer/tab-rail');
 
-it('starts at the S-Release width but keeps a saved Beta width', () => {
-  assert.equal(preferences({}).railWidth, 204);
-  assert.equal(preferences({ railWidth: 220 }).railWidth, 220);
+it('enlarges the default rail and preserves explicitly selected widths', () => {
+  assert.equal(preferences({}).railWidth, 256);
+  assert.equal(storedPreferences({ railWidth: 204 }).railWidth, 256);
+  assert.equal(storedPreferences({ railWidth: 204, railSizeVersion: 2 }).railWidth, 204);
+  assert.equal(storedPreferences({ railWidth: 220 }).railWidth, 220);
 });
 
 function setup() {

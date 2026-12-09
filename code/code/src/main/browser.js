@@ -100,7 +100,7 @@ const CHROME_TOP_NO_BOOKMARKS = 84;
 // 204 — every vertical-tabs window had a 34px dead column of chrome between the
 // rail and the page. The shell now measures it (dex:rail-w, same pattern as
 // chrome-h), so this is a starting guess rather than a second source of truth.
-const VERTICAL_RAIL = 204;
+const VERTICAL_RAIL = 256;
 const AI_SIDEBAR_W = 480;      // default open width
 const AI_SIDEBAR_MIN_W = 320;  // resize floor
 const AI_SIDEBAR_MAX_W = 720;  // resize ceiling

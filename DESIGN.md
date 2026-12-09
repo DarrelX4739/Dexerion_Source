@@ -180,3 +180,16 @@ still leaves the rest of the window interactive, with a compact Stop strip.
 New Tab shows the local weekday/date alongside the time, on the same baseline
 and in the same display font. An unobtrusive middle dot separates the two.
 The quote stays top-left, now in the same display family at a readable size.
+
+The scaled New Tab keeps the same center column and upper-left quote. At
+desktop sizes the wordmark is 38px, stamp 78px, date and clock 21px, quote
+21.5px, attribution 15px, and search 768 × 67px when room permits. Task rows
+and their controls scale with search. Short and very narrow windows still
+use smaller, matching typography rather than clipping. The tab rail is
+60px compact and 256px by default expanded, with larger visible labels,
+favicons, Pin, New Tab and tool controls. Existing custom drawer widths
+continue to be literal settings; the legacy 204px default opens at 256px.
+
+In Auto, hovering over the pin area or any other rail area expands it.
+A pointer-down already in progress completes before an Auto transition; a
+deliberately open compact pin tray and the explicit Compact mode are stable.

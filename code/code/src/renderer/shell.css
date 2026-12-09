@@ -488,7 +488,7 @@ body.vertical { display:flex; }
 body.vertical #tabstrip {
   position:relative;
   flex-direction:column; align-items:stretch;
-  width:204px; min-width:204px; height:100vh; padding:8px 7px;
+  width:256px; min-width:256px; height:100vh; padding:8px 7px;
   background:var(--bg2); border-right:1px solid var(--hair);
 }
 /* Stop #tabs from claiming the whole rail, or the + button gets pushed to the
@@ -548,7 +548,7 @@ body.vertical #newtab-btn { width:100%; height:28px; margin:5px 0 0; flex:none; 
 .rt-empty { font-size:10px; color:var(--faint); }
 /* ---------- rail auto-collapse (tabs + focus timer stow to ~1/4 width) ---------- */
 body.vertical #tabstrip { transition:width var(--dur-slow) var(--ease), min-width var(--dur-slow) var(--ease); will-change:width; }
-body.vertical #tabstrip.rail-collapsed { width:48px; min-width:48px; padding-left:4px; padding-right:4px; }
+body.vertical #tabstrip.rail-collapsed { width:60px; min-width:60px; padding-left:4px; padding-right:4px; }
 body.vertical #tabstrip.rail-collapsed #tabs { overflow:hidden; align-items:center; }
 body.vertical #tabstrip.rail-collapsed .tab { justify-content:center; padding:0; }
 body.vertical #tabstrip.rail-collapsed .tab .t,
@@ -573,7 +573,7 @@ body.vertical #tabstrip.rail-open .gchip .gstate { opacity:1; transition-delay:1
 /* Full timer UI appears only once the expand animation has landed (.rail-open);
    the mini shows at every other width so nothing pops in while narrow. */
 body.vertical #tabstrip:not(.rail-open) #rail-timer > :not(#rail-mini) { display:none; }
-/* 48px collapsed: no side padding at all — the sections' flex centering then
+/* Compact rail: no side padding at all — the sections' flex centering then
    owns every pixel, so the 38px controls, the count badge and the readout are
    centered at any zoom with nothing to clip (the old padding left the readout
    a 31px box it overflowed). The mini clusters also center vertically in
@@ -1220,7 +1220,7 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
 @media (max-width:650px) {
   /* Same reserve as main: avoid squeezing the page to a sliver while
      keeping the stored Dexi width and its resize floor intact. */
-  #ai-sidebar { width:min(var(--ai-w,480px),100vw,max(320px,calc(100vw - var(--rail-w,48px) - 176px))); }
+  #ai-sidebar { width:min(var(--ai-w,480px),100vw,max(320px,calc(100vw - var(--rail-w,60px) - 176px))); }
 }
 #ai-sidebar {
   background:linear-gradient(180deg,var(--bg2) 0%,color-mix(in srgb,var(--bg2) 94%,var(--bg)) 100%);
@@ -2337,7 +2337,7 @@ textarea.ai-input { height:auto; min-height:78px; resize:vertical; }
    even when the content locale or window decorations are right-to-left. */
 :root[data-window-overlay] body.vertical:not(.html-fs) #toolbar {
   min-height:var(--window-caption-height);
-  padding-left:max(var(--toolbar-inset, 12px), calc(var(--window-caption-x) - var(--rail-w, 48px) + 4px));
+  padding-left:max(var(--toolbar-inset, 12px), calc(var(--window-caption-x) - var(--rail-w, 60px) + 4px));
   padding-right:max(var(--toolbar-inset, 12px), calc(var(--window-caption-right) + 4px));
 }
 

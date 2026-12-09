@@ -125,7 +125,10 @@ async function checkNewTabGutter(app, { theme, accent, compact, output }) {
       const quoteStyle = getComputedStyle(document.querySelector('#quote'));
       return { datesTogether: timeBounds.right < dateBounds.left && Math.abs(timeBounds.top - dateBounds.top) <= 1 &&
         Boolean(date.textContent.trim()) && timeStyle.fontFamily === dateStyle.fontFamily && timeStyle.fontSize === dateStyle.fontSize,
-        quoteFont: quoteStyle.fontFamily, quoteSize: parseFloat(quoteStyle.fontSize), font: type.fontFamily, wordmark: type.textTransform,
+        quoteFont: quoteStyle.fontFamily, quoteSize: parseFloat(quoteStyle.fontSize),
+        authorSize: parseFloat(getComputedStyle(document.querySelector('#author')).fontSize),
+        logoWidth: crest.width, timeSize: parseFloat(timeStyle.fontSize), searchHeight: search.height,
+        markSize: parseFloat(type.fontSize), font: type.fontFamily, wordmark: type.textTransform,
         tracking: parseFloat(type.letterSpacing) / parseFloat(type.fontSize),
         backdrop: backdrop.backgroundImage, backgroundAnimation: backdrop.animationName,
         accent: backdrop.getPropertyValue('--accent').trim(),
@@ -157,7 +160,9 @@ async function checkNewTabGutter(app, { theme, accent, compact, output }) {
   expect(visual.wordmark).toBe('uppercase');
   expect(visual.datesTogether).toBe(true);
   expect(visual.quoteFont).toContain('Geist Variable');
-  expect(visual.quoteSize).toBe(16);
+  expect(visual).toMatchObject(compact
+    ? { quoteSize:18, authorSize:13, markSize:30, logoWidth:57, timeSize:18.5, searchHeight:67 }
+    : { quoteSize:21.5, authorSize:15, markSize:38, logoWidth:78, timeSize:21, searchHeight:67 });
   expect(visual.tracking).toBeCloseTo(.14, 3);
   expect(visual.backdrop.match(/radial-gradient/g)).toHaveLength(2);
   expect(visual.backgroundAnimation).toBe('none');
@@ -174,6 +179,12 @@ test('native caption controls leave room for the address and page at wide and co
     const drag = win.locator('#window-drag-handle');
     await expect(win.locator('#window-titlebar')).toHaveCount(0);
     await expect(drag).toBeVisible();
+    const rail = win.locator('#tabstrip');
+    const setRail = railMode => win.evaluate(mode => window.DexSidebarRailSettings.apply({ railMode:mode }),railMode);
+    await setRail('compact');
+    await expect(rail).toHaveCSS('width','60px');
+    await expect(win.locator('#tabs .tab .fav').first()).toHaveCSS('width','21px');
+    await expect(win.locator('#newtab-btn svg')).toHaveCSS('width','20px');
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html')).setContentSize(1040, 650);
     });
@@ -183,6 +194,10 @@ test('native caption controls leave room for the address and page at wide and co
     await expectPageBelowChrome(app, win);
     await checkNewTabGutter(app, { theme:'dark', compact:false,
       output:testInfo.outputPath('appearance-dark-newtab-centered.png') });
+    await setRail('expanded');
+    await expect(rail).toHaveCSS('width','256px');
+    await expect(win.locator('#tabs .tab .t').first()).toHaveCSS('font-size','15.5px');
+    await setRail('compact');
 
     await win.evaluate(() => window.dexerion.invoke('dex:settings-save', { theme: 'light', accent: '#28516a' }));
     await expect(root).toHaveAttribute('data-theme', 'light');

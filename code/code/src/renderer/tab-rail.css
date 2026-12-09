@@ -1,22 +1,23 @@
 /* Keep native page viewport resizing discrete. The rail does not animate widths. */
 body.vertical #tabstrip {
-  width:min(var(--tab-rail-width,204px),44vw);
-  min-width:min(var(--tab-rail-width,204px),44vw);
+  --tab-compact-width:60px;
+  width:min(var(--tab-rail-width,256px),44vw);
+  min-width:min(var(--tab-rail-width,256px),44vw);
   transition:none;
   will-change:auto;
 }
-body.vertical #tabstrip.rail-collapsed { width:48px; min-width:48px; padding-inline:4px; }
+body.vertical #tabstrip.rail-collapsed { width:var(--tab-compact-width); min-width:var(--tab-compact-width); padding-inline:4px; }
 body.vertical #tabstrip #tabs {
   flex:1 1 0; min-height:0; overflow:auto; scrollbar-width:thin;
   container: regular-tabs / inline-size;
-  /* Reveal keyboard focus above the sticky 28px New Tab, with room for its ring. */
-  scroll-padding-block-end:32px;
+  /* Keep focused rows above the sticky New Tab and its focus ring. */
+  scroll-padding-block-end:40px;
 }
 body.vertical #tabstrip.rail-collapsed #tabs { overflow-x:hidden; overflow-y:auto; align-items:center; scrollbar-width:none; }
 body.vertical #tabstrip.rail-open .tab .t,
 body.vertical #tabstrip.rail-open .gchip :is(.gnm,.gct,.gstate) { transition:none; opacity:1; }
 #rail-head { display:flex; flex:0 0 auto; align-items:center; min-height:38px; gap:4px; padding:0 3px 5px; }
-#rail-head button { display:grid; place-items:center; width:29px; height:29px; padding:0; color:var(--fg2); background:transparent; border:1px solid transparent; }
+#rail-head button { display:grid; place-items:center; width:36px; height:36px; padding:0; color:var(--fg2); background:transparent; border:1px solid transparent; }
 #rail-head button:hover, #rail-head button[aria-pressed="true"], #rail-head button[aria-expanded="true"] { color:var(--fg); background:var(--hover); border-color:var(--hair); }
 body.vertical #tabstrip.rail-collapsed #rail-head { justify-content:center; padding-inline:0; }
 /* Fixed rail button; the shared menu and shortcut also work when width is constrained. */
@@ -60,12 +61,12 @@ body.vertical #tabstrip.rail-collapsed .tab .tab-pin-btn:not(.tab-unpin-btn) { d
 /* Keep the same large, keyboard-accessible workspace target in compact mode. */
 #rail-head #workspace-btn {
   display:flex; align-items:center; gap:8px; justify-content:flex-start;
-  min-width:0; width:auto; flex:1 1 0; height:29px; padding:0 8px;
+  min-width:0; width:auto; flex:1 1 0; height:36px; padding:0 8px;
   color:var(--fg2); background:var(--field); text-align:left;
 }
 #workspace-btn svg { flex:none; color:var(--accent); }
 #workspace-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-body.vertical #tabstrip.rail-collapsed #workspace-btn { flex:none; width:29px; padding:0; justify-content:center; }
+body.vertical #tabstrip.rail-collapsed #workspace-btn { flex:none; width:36px; padding:0; justify-content:center; }
 body.vertical #tabstrip.rail-collapsed #workspace-name { display:none; }
 
 #workspace-dialog {
@@ -134,12 +135,12 @@ body.vertical .tab[data-multi-selected] {
   border-inline-end:1px solid var(--dx-rail-edge);
 }
 :root:not([data-skin]) body.vertical #tabstrip #rail-head {
-  min-height:32px; gap:2px; padding:2px 5px 0;
+  min-height:40px; gap:3px; padding:2px 5px 0;
   border-top:1px solid var(--hair);
 }
 :root:not([data-skin]) #tabstrip #rail-head button { border-radius:4px; }
 :root:not([data-skin]) #tabstrip #workspace-btn {
-  color:var(--fg2); background:transparent; font-size:12px;
+  color:var(--fg2); background:transparent; font-size:15px;
 }
 :root:not([data-skin]) #tabstrip :is(#workspace-btn,#rail-head button):hover {
   border-color:transparent;
@@ -155,8 +156,9 @@ body.vertical .tab[data-multi-selected] {
   animation:none;
 }
 :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab {
-  height:32px;
-  padding-inline:14px 5px;
+  height:40px;
+  font-size:15.5px;
+  padding-inline:16px 5px;
   gap:3px;
 }
 :root:not([data-skin]) body.vertical #tabstrip.rail-collapsed :is(#tabs,#rail-active-pin) > .tab { padding:0; }
@@ -186,7 +188,8 @@ body.vertical .tab[data-multi-selected] {
 :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab.sleeping:not(.dragging) { opacity:1; }
 :root:not([data-skin]) body.vertical #tabstrip :is(#tabs,#rail-active-pin) > .tab .zzz { color:var(--fg2); }
 :root:not([data-skin]) body.vertical #tabstrip #tabs > .gchip {
-  height:28px;
+  height:35px;
+  font-size:15px;
   margin:1px 0;
   font-weight:650;
 }
@@ -210,15 +213,15 @@ body.vertical .tab[data-multi-selected] {
 }
 
 /* Keep real pins and saved shortcuts together in one scroll viewport.
-   Three columns and two full 40px rows (plus one gap) fit without clipping. */
+   Three columns and two full 50px rows (plus one gap) fit without clipping. */
 :is(#rail-pins,#rail-active-pin)[hidden] { display:none !important; }
 :is(#rail-stars,#rail-active-pin) { display:contents; }
 body.vertical #tabstrip.rail-open :is(#tabs,#rail-pins) {
   scrollbar-color:color-mix(in srgb,var(--fg2) 60%,transparent) transparent;
 }
 body.vertical #tabstrip.rail-open #rail-pins {
-  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:40px;
-  align-content:start; gap:4px; width:calc(100% - 4px); max-height:84px; min-height:0;
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:50px;
+  align-content:start; gap:4px; width:calc(100% - 4px); max-height:104px; min-height:0;
   overflow-x:hidden; overflow-y:auto; scrollbar-width:thin; overscroll-behavior:contain;
   margin-block-end:5px;
 }
@@ -238,8 +241,8 @@ body.vertical #tabstrip.rail-collapsed #compact-pins:not([hidden]) {
   width:100%; margin-block:1px 4px;
 }
 #compact-pin-items {
-  list-style:none; margin:0; padding:1px 2px; width:min(46px, 100%);
-  max-height:min(190px, 36vh); overflow:auto; overscroll-behavior:contain;
+  list-style:none; margin:0; padding:1px 2px; width:min(57px, 100%);
+  max-height:min(234px, 36vh); overflow:auto; overscroll-behavior:contain;
   scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--fg2) 60%,transparent) transparent;
 }
 #compact-pin-items:not([hidden]) { display:grid; gap:3px; }
@@ -248,11 +251,11 @@ body.vertical #tabstrip.rail-collapsed #compact-pins:not([hidden]) {
 .compact-pin-slot { justify-self:stretch; margin-inline:3px; }
 #compact-pin-items > li[data-kind="pin"] + li:not([data-kind="pin"]) { border-top:1px solid var(--hair2); padding-top:4px; }
 .compact-pin-button {
-  display:grid; place-items:center; position:relative; width:100%; min-width:0; height:32px;
+  display:grid; place-items:center; position:relative; width:100%; min-width:0; height:40px;
   padding:0; border:1px solid var(--hair); border-radius:var(--r-sm);
   background:var(--field); color:var(--fg2); cursor:pointer;
 }
-#compact-pin-toggle { height:36px; }
+#compact-pin-toggle { height:45px; }
 .compact-pin-button:hover, .compact-pin-button[aria-expanded="true"] { color:var(--fg); background:var(--hover); }
 #compact-pins[data-current-pin] #compact-pin-toggle, .compact-pin-button[aria-current="page"] {
   color:var(--fg); background:var(--dx-rail-selected,var(--active));
@@ -266,23 +269,23 @@ body.vertical #tabstrip.rail-collapsed #compact-pins:not([hidden]) {
   content:""; position:absolute; inset-block:7px; inset-inline-start:0; width:2px;
   background:var(--compact-pin-edge,var(--accent)); pointer-events:none;
 }
-.compact-pin-icon { width:16px; height:16px; display:grid; place-items:center; }
-.compact-pin-icon img { width:16px; height:16px; border-radius:4px; }
-.compact-pin-monogram { font-size:12px; line-height:1; font-weight:700; color:var(--fg); }
+.compact-pin-icon { width:20px; height:20px; display:grid; place-items:center; }
+.compact-pin-icon img { width:20px; height:20px; border-radius:4px; }
+.compact-pin-monogram { font-size:15px; line-height:1; font-weight:700; color:var(--fg); }
 .compact-pin-mark { position:absolute; inset-block-end:1px; inset-inline-end:2px; display:grid; place-items:center; color:var(--fg2); }
-.compact-pin-mark svg { width:11px; height:11px; }
+.compact-pin-mark svg { width:14px; height:14px; }
 #compact-pins[data-current-pin] #compact-pin-toggle .compact-pin-icon,
 #compact-pin-items [data-kind="pin"] .compact-pin-icon { margin-inline-end:6px; }
 #compact-pins[data-current-pin] #compact-pin-toggle .compact-pin-mark { color:var(--fg); }
 .compact-pin-remove {
   position:absolute; inset-block-start:1px; inset-inline-end:1px; z-index:1;
-  display:grid; place-items:center; width:17px; height:17px; padding:0;
+  display:grid; place-items:center; width:21px; height:21px; padding:0;
   border:1px solid transparent; border-radius:var(--r-xs);
   background:var(--field); color:var(--fg2); cursor:pointer;
 }
 .compact-pin-remove[hidden] { display:none; }
 .compact-pin-remove:hover { background:var(--hover); color:var(--fg); }
-.compact-pin-remove svg { width:11px; height:11px; }
+.compact-pin-remove svg { width:14px; height:14px; }
 #compact-pins button:focus-visible { outline:2px solid var(--dx-rail-focus,var(--accent)); outline-offset:-2px; }
 #compact-pins .compact-pin-button:focus-visible { outline-offset:-4px; }
 @media (forced-colors:active) {
@@ -291,7 +294,7 @@ body.vertical #tabstrip.rail-collapsed #compact-pins:not([hidden]) {
     background:Highlight; forced-color-adjust:none;
   }
 }
-body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned { width:100%; height:40px; padding:0; }
+body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned { width:100%; height:50px; padding:0; }
 .starred-shortcut {
   display:grid; place-items:center; min-width:0; min-height:0; padding:0;
   border:1px solid var(--hair); border-radius:var(--r-sm);
@@ -299,13 +302,13 @@ body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned { width:100%; h
 }
 .starred-shortcut:hover { color:var(--fg); background:var(--hover); }
 .starred-shortcut:focus-visible { outline:2px solid var(--dx-rail-focus,var(--accent)); outline-offset:-2px; }
-.starred-shortcut-icon { width:18px; height:18px; display:grid; place-items:center; }
+.starred-shortcut-icon { width:22px; height:22px; display:grid; place-items:center; }
 .starred-shortcut-monogram {
   color:var(--fg); background:color-mix(in srgb,var(--accent) 16%,var(--bg2));
   border-radius:4px; font-size:10px; font-weight:700;
 }
-.starred-shortcut-icon img { width:16px; height:16px; border-radius:4px; }
-body.vertical #tabstrip.rail-collapsed .starred-shortcut { width:32px; height:32px; flex:none; }
+.starred-shortcut-icon img { width:20px; height:20px; border-radius:4px; }
+body.vertical #tabstrip.rail-collapsed .starred-shortcut { width:40px; height:40px; flex:none; }
 @media (forced-colors:active) {
   .starred-shortcut:focus-visible { outline-color:Highlight; }
 }
@@ -339,20 +342,20 @@ body.vertical #tabstrip #rail-active-pin .tab-unpin-btn {
   position:absolute;
   inset-block-start:1px;
   inset-inline-end:1px;
-  width:18px;
-  height:18px;
+  width:22px;
+  height:22px;
   padding:0;
   border-radius:var(--r-xs);
   color:var(--fg2);
   background:var(--hover);
   z-index:2;
 }
-body.vertical #tabstrip.rail-collapsed #rail-active-pin .tab-unpin-btn { width:16px; height:16px; }
+body.vertical #tabstrip.rail-collapsed #rail-active-pin .tab-unpin-btn { width:20px; height:20px; }
 body.vertical #tabstrip #rail-active-pin .tab-unpin-btn:hover {
   color:var(--fg);
   background:var(--active);
 }
-body.vertical #tabstrip #rail-active-pin .tab-unpin-btn svg { width:10px; height:10px; }
+body.vertical #tabstrip #rail-active-pin .tab-unpin-btn svg { width:13px; height:13px; }
 body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned .zzz {
   inset-block: auto 3px;
   inset-inline: auto 3px;
@@ -383,3 +386,15 @@ body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned.drop-after {
 :root[dir="rtl"] body.vertical #tabstrip.rail-open #rail-active-pin > .tab.pinned.drop-after {
   box-shadow: inset 2px 0 var(--dx-rail-focus);
 }
+
+/* Scale the controls without changing their routes, grouping or rail modes. */
+body.vertical #tabstrip #rail-head button svg { width:18px; height:18px; }
+body.vertical #tabstrip .tab :is(.fav,.lat) { width:21px; height:21px; }
+body.vertical #tabstrip .tab :is(.favimg,.fav > svg) { width:20px; height:20px; }
+body.vertical #tabstrip .tab .lat { font-size:12px; }
+body.vertical #tabstrip .tab :is(.x,.tab-pin-btn) svg { width:15px; height:15px; }
+body.vertical #tabstrip #tabs > #newtab-btn { height:35px; }
+body.vertical #tabstrip #tabs > #newtab-btn svg { width:20px; height:20px; }
+body.vertical #tabstrip.rail-open #newtab-btn .newtab-label { font-size:15px; }
+body.vertical #tabstrip .gchip .gct { font-size:12px; }
+body.vertical #tabstrip .tab .zzz { font-size:10px; }

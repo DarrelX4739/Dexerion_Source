@@ -25,28 +25,29 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
 
 /* ---------- identity and local time ---------- */
 .mark{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:100%}
-.mark .crest{width:62px;height:62px;border-radius:17px;display:grid;place-items:center}
+.mark .crest{width:78px;height:78px;border-radius:21px;display:grid;place-items:center}
 .mark .crest img{width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block}
-.mark h1{margin:12px 0 0;font-family:var(--font-display);font-size:30px;font-weight:600;
+.mark h1{margin:12px 0 0;font-family:var(--font-display);font-size:38px;font-weight:600;
   letter-spacing:.14em;text-transform:uppercase;line-height:1.2;color:var(--pfg)}
 .mark .clockline{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;
   column-gap:.55em;row-gap:.1em;margin:6px 0 0;line-height:1.25;font-family:var(--font-display);
-  font-size:17px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--pfg-2)}
+  font-size:21px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--pfg-2)}
 .clockline .clock{white-space:nowrap}
 .clockline .date-separator{color:var(--pfaint)}
 
 /* ---------- web search ---------- */
-.cmd{position:relative;width:min(620px,100%);margin-top:23px}
-#q{width:100%;height:54px;padding:0 74px 0 42px;border-radius:var(--r-lg);
-  font-size:14.5px;background:var(--pfield);border:1px solid var(--pborder-2);box-shadow:none}
+.cmd{position:relative;width:min(768px,100%);margin-top:23px}
+#q{width:100%;height:67px;padding:0 86px 0 51px;border-radius:var(--r-lg);
+  font-size:18px;background:var(--pfield);border:1px solid var(--pborder-2);box-shadow:none}
 #q:hover{border-color:color-mix(in srgb,var(--pfg) 19%,transparent)}
 #q:focus{outline:2px solid var(--launch-focus);outline-offset:-2px}
 #q::placeholder{color:var(--pfg-2);opacity:1}
-.cmd .lead{position:absolute;left:15px;top:50%;transform:translateY(-50%);
+.cmd .lead{position:absolute;left:18px;top:50%;transform:translateY(-50%);
   color:var(--pfg-2);pointer-events:none}
+.cmd .lead svg{width:21px;height:21px}
 #q:focus ~ .lead{color:var(--launch-focus)}
-.cmd .go{position:absolute;right:12px;top:50%;transform:translateY(-50%);
-  font-size:10px;color:var(--pfg-2);border:1px solid var(--pborder);
+.cmd .go{position:absolute;right:15px;top:50%;transform:translateY(-50%);
+  font-size:12px;color:var(--pfg-2);border:1px solid var(--pborder);
   border-radius:var(--r-xs);padding:3px 6px;pointer-events:none}
 .cmd .compact-hint{display:none}
 .cmd:has(.dex-suggestions:not([hidden])){z-index:3}
@@ -61,19 +62,19 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
 .empty{text-align:start;padding:10px 0;color:var(--pfg-2);font-size:12px;line-height:1.5}
 .empty b{font-weight:600}
 .sect{display:flex;align-items:center;gap:10px}
-.sect h2{font-size:13px;font-weight:600;color:var(--pfg);margin:0}
+#tasks-panel .sect h2{font-size:16px;font-weight:600;color:var(--pfg);margin:0}
 .sect .ln{flex:1;height:1px;background:var(--pborder)}
-.sect .n{font-size:11px;color:var(--pfg-2);font-variant-numeric:tabular-nums}
+#tasks-panel .sect .n{font-size:14px;color:var(--pfg-2);font-variant-numeric:tabular-nums}
 
 /* ---------- tasks, directly below Search ---------- */
-#tasks-panel{width:min(620px,100%);margin-top:21px;min-width:0}
+#tasks-panel{width:min(768px,100%);margin-top:21px;min-width:0}
 #tasks-panel .sect{width:100%;margin:0 0 7px}
 #tasks-feedback{margin:0;color:var(--err);font-size:12px}
 #tasks-feedback:not(:empty){margin-bottom:9px}
 #tasks-nt{display:flex;flex-direction:column;gap:7px;width:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
-.tk-todo{display:flex;align-items:center;gap:12px;padding:11px 13px;text-align:left;
+.tk-todo{display:flex;align-items:center;gap:15px;padding:14px 16px;text-align:left;
   background:transparent;border-block-end:1px solid var(--pborder);min-width:0}
-.tk-todo .tk-box{flex:none;width:18px;height:18px;padding:0;display:grid;place-items:center;
+.tk-todo .tk-box{flex:none;width:22px;height:22px;padding:0;display:grid;place-items:center;
   color:transparent;background:var(--pfield);border:1px solid var(--pborder-2);
   border-radius:5px;font-size:11px;cursor:pointer}
 .tk-todo .tk-box:hover{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
@@ -83,9 +84,9 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
    the due line stays visible underneath. */
 .tk-todo .tk-desc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;
   overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap;
-  color:var(--muted);font-size:11.5px;line-height:1.45;margin-top:2px}
+  color:var(--muted);font-size:14px;line-height:1.45;margin-top:2px}
 .tk-todo.expanded .tk-desc{display:block;overflow:visible}
-.tk-todo .tk-exp{flex:none;width:22px;height:22px;padding:0;display:grid;place-items:center;
+.tk-todo .tk-exp{flex:none;width:27px;height:27px;padding:0;display:grid;place-items:center;
   color:var(--pmuted);background:var(--pfield);border:1px solid var(--pborder);border-radius:6px;
   cursor:pointer;transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease)}
 .tk-todo .tk-exp::before{content:'';width:0;height:0;
@@ -95,11 +96,11 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
 .tk-todo .tk-exp:hover,.tk-todo .tk-exp:focus-visible{color:var(--accent);outline:none;
   border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
 .tk-todo .tk-exp:focus-visible{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
-.tk-todo b{display:block;font-size:13px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tk-todo small{display:block;color:var(--muted);font-size:11px;margin-top:2px;font-family:var(--font-mono);
+.tk-todo b{display:block;font-size:16px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-todo small{display:block;color:var(--muted);font-size:14px;margin-top:2px;font-family:var(--font-mono);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tk-todo small.overdue{color:var(--err)}
-.tk-todo .tk-dot{flex:none;width:8px;height:8px;border-radius:50%}
+.tk-todo .tk-dot{flex:none;width:10px;height:10px;border-radius:50%}
 .tk-todo .tk-dot.high{background:var(--err)}
 .tk-todo .tk-dot.medium{background:var(--warn)}
 .tk-todo .tk-dot.low{background:var(--ok)}
@@ -334,24 +335,26 @@ html{background:var(--pbg)}
 body.ai{background:transparent}
 /* ---------- the daily quote, separate from the centered local time ---------- */
 .daylight{position:absolute;inset:24px auto auto 24px;line-height:1.4;min-width:0;
-  width:min(265px,calc((100% - 620px)/2 - 42px));text-align:start}
-.daylight .quote{font-family:var(--font-display);font-size:16px;font-weight:500;line-height:1.38;
+  width:min(330px,calc((100% - 768px)/2 - 42px));text-align:start}
+.daylight .quote{font-family:var(--font-display);font-size:21.5px;font-weight:500;line-height:1.38;
   color:var(--pfg-2);margin:0;overflow-wrap:anywhere}
-.daylight .author{font-size:11px;color:var(--pfg-2);margin:4px 0 0}
+.daylight .author{font-size:15px;color:var(--pfg-2);margin:4px 0 0}
 .daylight .author::before{content:'— '}
 .daylight :is(.quote,.author):empty{display:none}
 body.ai .daylight{display:none}
 
-@media (max-width:1040px){
+@media (max-width:1180px){
   body:not(.ai){padding-block-start:17px}
   .daylight{position:static;align-self:flex-start;width:min(480px,100%);margin-bottom:clamp(16px,5vh,42px)}
 }
 @media (max-height:540px){
   body:not(.ai){padding-block-start:14px}
   .daylight{margin-bottom:12px}
-  .mark .crest{width:45px;height:45px;border-radius:12px}
-  .mark h1{margin-top:7px;font-size:24px}
-  .mark .clockline{margin-top:4px;font-size:15px}
+  .daylight .quote{font-size:18px}
+  .daylight .author{font-size:13px}
+  .mark .crest{width:57px;height:57px;border-radius:14px}
+  .mark h1{margin-top:7px;font-size:30px}
+  .mark .clockline{margin-top:4px;font-size:18.5px}
   .cmd{margin-top:14px}
   #tasks-panel{margin-top:13px}
 }
@@ -362,18 +365,18 @@ body.ai .daylight{display:none}
 }
 @media (max-width:260px){
   body:not(.ai){padding-inline:7px}
-  .mark h1{font-size:19px}
-  .mark .crest{width:34px;height:34px;border-radius:10px}
+  .mark h1{font-size:23px}
+  .mark .crest{width:42px;height:42px;border-radius:11px}
   .daylight{margin-bottom:9px}
   .daylight .quote{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
-    overflow:hidden;font-size:11px}
-  .daylight .author{font-size:10px;margin-top:1px}
-  .mark .clockline{font-size:12px}
+    overflow:hidden;font-size:14px}
+  .daylight .author{font-size:12px;margin-top:1px}
+  .mark .clockline{font-size:14px}
   .cmd .lead{display:none}
-  #q{padding-inline:8px;height:47px}
+  #q{padding-inline:8px;height:57px;font-size:16px}
   #q::placeholder{opacity:0}
   #q:placeholder-shown ~ .compact-hint{display:block;position:absolute;inset:50% auto auto 9px;
-    transform:translateY(-50%);pointer-events:none;color:var(--pfg-2);font-size:14px}
+    transform:translateY(-50%);pointer-events:none;color:var(--pfg-2);font-size:16px}
 }
 @media (forced-colors:active){
   #q:focus{outline-color:Highlight}

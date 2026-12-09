@@ -2,7 +2,7 @@ name: Build branded Windows and Linux installers
 
 on:
   push:
-    branches: [main, dev-T]
+    branches: [main, dev-T, review/dec07-native-qa]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,11 @@ env:
 jobs:
   plan:
     name: Identify the exact commit to build
-    if: github.event.deleted != true
+    if: >-
+      github.event.deleted != true &&
+      (github.ref != 'refs/heads/review/dec07-native-qa' ||
+       github.event_name == 'workflow_dispatch' ||
+       contains(github.event.head_commit.message, '[installer-review]'))
     runs-on: ubuntu-24.04
     outputs:
       commits: ${{ steps.matrix.outputs.commits }}

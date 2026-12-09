@@ -1,7 +1,7 @@
 'use strict';
 
 (function expose(root) {
-  const defaults = Object.freeze({ railMode: 'auto', railWidth: 204, railHoverDelay: 280, railCloseDelay: 380, railAnimate: false });
+  const defaults = Object.freeze({ railMode: 'auto', railWidth: 256, railHoverDelay: 280, railCloseDelay: 380, railAnimate: false });
   function preferences(input = {}, base = defaults) {
     const result = { ...defaults };
     for (const [key, min, max] of [['railWidth', 176, 300], ['railHoverDelay', 0, 900], ['railCloseDelay', 0, 1500]]) {
@@ -11,6 +11,13 @@
     result.railMode = ['auto', 'expanded', 'compact'].includes(input.railMode) ? input.railMode : base.railMode;
     result.railAnimate = typeof input.railAnimate === 'boolean' ? input.railAnimate : base.railAnimate;
     return result;
+  }
+  function storedPreferences(input) {
+    // Promote only the old default; a width chosen in the new Settings is
+    // still its literal pixel value, including a deliberate choice of 204px.
+    if (input?.railWidth === 204 && input.railSizeVersion !== 2)
+      return preferences({ ...input, railWidth: defaults.railWidth });
+    return preferences(input && typeof input === 'object' ? input : {});
   }
   function createRailController(onChange, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
     let prefs = defaults, open = false, pointer = false, focus = false, dragging = false, suppressed = false;
@@ -128,7 +135,8 @@
       // Resize the native page only at the transition boundary. The optional
       // motion is a compositor reveal of the rail, not a stream of JS resizes.
       if (open) applyWidth();
-      const cut = Math.max(0, Math.round(rail.getBoundingClientRect().width) - 48);
+      const compactWidth = Number.parseInt(win.getComputedStyle(rail).getPropertyValue('--tab-compact-width'), 10) || 60;
+      const cut = Math.max(0, Math.round(rail.getBoundingClientRect().width) - compactWidth);
       if (!cut || (open && wasAnimating)) { applyWidth(); return; }
       const full = 'inset(0 0 0 0)', compact = 'inset(0 ' + cut + 'px 0 0)';
       motion = rail.animate(
@@ -157,13 +165,13 @@
     function read() {
       try {
         const value = JSON.parse(win.localStorage.getItem(storageKey) || '{}');
-        return preferences(value && typeof value === 'object' ? value : {});
+        return storedPreferences(value);
       } catch { return prefs; }
     }
     function save(patch) {
       const next = preferences(patch, read());
       try {
-        win.localStorage.setItem(storageKey, JSON.stringify(next));
+        win.localStorage.setItem(storageKey, JSON.stringify({ ...next, railSizeVersion: 2 }));
       } catch { return false; }
       show(next);
       return true;
@@ -172,12 +180,33 @@
     win.addEventListener('storage', e => { if (e.key === storageKey || e.key === null) show(read()); });
     const compactTool = el => rail.classList.contains('rail-collapsed') &&
       Boolean(el?.closest?.('[data-compact-sidebar-tool]'));
-    // Sidebar mini controls must not vanish from underneath the pointer or
-    // keyboard focus as the enclosed rail's auto-expand timer elapses.
-    rail.addEventListener('pointerover', e => {
-      if (e.pointerType !== 'touch') policy.pointerOver(!compactTool(e.target));
-    });
-    rail.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') policy.pointerOver(false); });
+    // Hover the entire rail, even the pinned area. Delay only while a
+    // pointer is held down on a compact target, so it can finish its click.
+    let overRail = false, press = null;
+    function pointerOver(value) {
+      overRail = value;
+      if (!press) policy.pointerOver(value);
+    }
+    rail.addEventListener('pointerover', e => { if (e.pointerType !== 'touch') pointerOver(true); });
+    rail.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') pointerOver(false); });
+    rail.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || e.pointerType === 'touch' || !rail.classList.contains('rail-collapsed')) return;
+      press = { id:e.pointerId };
+      policy.pointerOver(false);
+    }, true);
+    function release(e) {
+      const owned = press;
+      if (!owned || owned.id !== e.pointerId) return;
+      // Click runs after pointerup. Let it open the explicit compact pin tray
+      // before Auto can replace the compact button with the expanded grid.
+      win.setTimeout(() => {
+        if (press !== owned) return;
+        press = null;
+        policy.pointerOver(overRail);
+      }, 0);
+    }
+    doc.addEventListener('pointerup', release, true);
+    doc.addEventListener('pointercancel', release, true);
     const reportFocus = () => {
       const active = doc.activeElement;
       policy.keyboardFocus(Boolean(active && rail.contains(active) && !compactTool(active) &&
@@ -192,7 +221,7 @@
       if (e.defaultPrevented || e.key !== 'Escape' || !rail.contains(doc.activeElement)) return;
       policy.dismiss();
     });
-    win.addEventListener('blur', () => { policy.pointerOver(false); policy.keyboardFocus(false); policy.drag(false); });
+    win.addEventListener('blur', () => { press = null; pointerOver(false); policy.keyboardFocus(false); policy.drag(false); });
     pin.addEventListener('click', () => save({ railMode: prefs.railMode === 'expanded' ? lastUnpinned : 'expanded' }));
     settingsButton.addEventListener('click', () => {
       win.dexerion.invoke('dex:new-tab', 'dexerion://settings#sidebar', false).catch(() => {});
@@ -216,7 +245,7 @@
     } };
   }
 
-  const api = { defaults, preferences, createRailController, duplicateTabContext, mount };
+  const api = { defaults, preferences, storedPreferences, createRailController, duplicateTabContext, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DexTabRail = api;
 })(globalThis);

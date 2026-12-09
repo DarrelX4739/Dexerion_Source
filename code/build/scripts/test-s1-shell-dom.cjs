@@ -634,17 +634,24 @@ test('compact focus timer starts directly and its clock opens the same running t
   assert.equal($('#sidebar-tool-inline #tk-title').value,'Keep this draft');
 });
 
-test('auto rail does not replace a hovered or focused compact control before activation', async t=>{
-  const {w,doc,$}=await shell(t,'auto');
+test('auto rail expands over compact controls but does not replace a pressed target', async t=>{
+  const {w,$}=await shell(t,'auto');
   w.DexSidebarRailSettings.apply({railHoverDelay:0,railCloseDelay:0});
   const start=$('#rm-start'), rail=$('#tabstrip');
-  start.dispatchEvent(new w.PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+  const mouse = (el,type) => el.dispatchEvent(new w.PointerEvent(type,{bubbles:true,pointerType:'mouse',pointerId:8,button:0}));
+  mouse(start,'pointerdown');
+  mouse(start,'pointerover');
   assert.equal(rail.classList.contains('rail-collapsed'),true);
-  start.focus();
-  assert.equal(doc.activeElement,start);
+  mouse(start,'pointerup');
+  await new Promise(r=>w.setTimeout(r,5));
+  assert.equal(rail.classList.contains('rail-open'),true);
+  mouse(rail,'pointerleave');
   assert.equal(rail.classList.contains('rail-collapsed'),true);
-  $('#newtab-btn').dispatchEvent(new w.PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
-  assert.equal(rail.classList.contains('rail-open'),true,'ordinary tab hover still expands the rail');
+  mouse($('#compact-pin-toggle'),'pointerover');
+  assert.equal(rail.classList.contains('rail-open'),true,'pin-area hover expands the auto rail');
+  w.DexSidebarRailSettings.apply({railMode:'compact'});
+  mouse(rail,'pointerover');
+  assert.equal(rail.classList.contains('rail-collapsed'),true,'explicit Compact ignores hover');
 });
 
 test('a late boot snapshot does not repaint dark after a Light save', async t => {

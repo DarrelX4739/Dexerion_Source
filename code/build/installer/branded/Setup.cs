@@ -68,7 +68,7 @@ internal sealed class Wizard
     private bool allUsers;
     private string path, shownDefault, browsePath, installedExe;
     private TextBox location;
-    private TextBlock status;
+    private TextBlock status, readyStatus;
     private ListBox folders;
     private CheckBox launch;
     private SetupProgress installProgress;
@@ -187,6 +187,26 @@ internal sealed class Wizard
         container.Children.Add(description);
     }
 
+    private void StepLabel(string caption, Panel destination = null)
+    {
+        var label = Text(caption, 12, "Muted", true);
+        label.Margin = new Thickness(0, 0, 0, 6);
+        (destination ?? pages).Children.Add(label);
+    }
+
+    private void InstallNote(Panel destination, string text)
+    {
+        var hint = Text(text, 13, "Ink", false);
+        hint.MaxWidth = 400;
+        destination.Children.Add(new Border
+        {
+            Background = BrushFor("Panel"), BorderBrush = BrushFor("Line"),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(12, 9, 12, 9), Child = hint,
+            HorizontalAlignment = HorizontalAlignment.Left
+        });
+    }
+
     private void Welcome()
     {
         var lockup = new DockPanel { LastChildFill = true };
@@ -200,9 +220,13 @@ internal sealed class Wizard
         lockup.Children.Add(mark);
 
         var intro = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        StepLabel("Step 1 of 2  ·  Welcome", intro);
         Lead("Install Dexerion",
             preview ? "Walk through Setup without installing Dexerion or changing this PC."
-            : "Set up the Dexerion desktop browser. Your existing browser profile stays in place.", 43, intro);
+            : "A focused desktop browser for your tabs, tasks and projects.", 43, intro);
+        InstallNote(intro, preview
+            ? "Preview only. You can try the same steps without changing your apps or files."
+            : "Next, review the install folder and who can use it. Setup keeps your existing Dexerion profile.");
         lockup.Children.Add(intro);
         pages.Children.Add(lockup);
     }
@@ -213,7 +237,7 @@ internal sealed class Wizard
         pages.Children.Clear();
         installProgress = null;
         scroller.ScrollToTop();
-        pages.Margin = new Thickness(0, next == Stage.Welcome ? 86 : next == Stage.Installing || next == Stage.Ready ? 41 : 0, 10, 0);
+        pages.Margin = new Thickness(0, next == Stage.Welcome ? 65 : next == Stage.Installing || next == Stage.Ready ? 41 : 0, 10, 0);
         primary.Tag = next == Stage.Ready ? "finish" : next == Stage.Error ? "back" : null;
         primary.IsEnabled = true;
         primary.Visibility = next == Stage.Installing ? Visibility.Collapsed : Visibility.Visible;
@@ -236,16 +260,23 @@ internal sealed class Wizard
                 Browse();
                 break;
             case Stage.Installing:
+                StepLabel(updateExe == null ? "Setup in progress" : "Update in progress");
                 Lead(updateExe == null ? "Installing Dexerion" : "Updating Dexerion", updateExe == null ?
                     "Keep this window open until Setup finishes." : "Keep this window open. Your browser will reopen automatically.");
                 installProgress = new SetupProgress(window, updateExe != null);
                 pages.Children.Add(installProgress);
                 break;
             case Stage.Ready:
+                StepLabel("Complete");
                 Lead(preview ? "Preview complete" : "Dexerion is installed",
-                    preview ? "Nothing was installed or changed on this PC." : "Open it now or finish Setup.");
-                launch = new CheckBox { Content = "_Launch Dexerion", IsChecked = true, Style = (Style)window.FindResource("Toggle") };
+                    preview ? "Nothing was installed or changed on this PC."
+                      : "Finish to open Dexerion now, or find it later in the Start menu.");
+                launch = new CheckBox { Content = "_Launch Dexerion", IsChecked = !preview, IsEnabled = !preview,
+                    Style = (Style)window.FindResource("Toggle") };
                 pages.Children.Add(launch);
+                readyStatus = Text("", 13, "Muted", false);
+                AutomationProperties.SetLiveSetting(readyStatus, AutomationLiveSetting.Polite);
+                pages.Children.Add(readyStatus);
                 primary.Content = "_Finish";
                 primary.Focus();
                 break;
@@ -291,7 +322,8 @@ internal sealed class Wizard
 
     private void Options()
     {
-        Lead("Install options", "Choose who can use Dexerion and where Setup puts it.");
+        StepLabel("Step 2 of 2  ·  Review");
+        Lead("Install options", "Review who can use Dexerion and where Setup puts it. Installation starts only when you choose Install.");
         var scopeRow = new StackPanel { Margin = new Thickness(0, 0, 0, 17) };
         RadioButton user = Choice("Just _me", !allUsers), machine = Choice("_Everyone on this PC", allUsers);
         machine.IsEnabled = engine.CanInstallForAll;
@@ -460,7 +492,7 @@ internal sealed class Wizard
                 catch (Exception exception)
                 {
                     if (!(exception is IOException || exception is Win32Exception)) throw;
-                    pages.Children.Add(Text("Dexerion is installed but couldn't be opened. Open it from the Start menu.", 13, "Accent", false));
+                    readyStatus.Text = "Dexerion is installed but couldn't be opened. Open it from the Start menu.";
                     launch.IsChecked = false;
                 }
                 return;
