@@ -6,6 +6,10 @@ const os=require('node:os');
 const path=require('node:path');
 const { inspectPersistedFixture, bookmarkContentReady, nestedEvidence, NESTED_OBSERVER }=require('../e2e/native-bookmark-restart.cjs');
 
+// Allow a cold Windows runner to start PowerShell and load System.Drawing.
+// Keep the fixture bounded; all observer and sequencing assertions still apply.
+const FIXTURE_POWERSHELL_TIMEOUT_MS = 30_000;
+
 test('post-quit match requires both Library selections plus the nested app-written and isolated data', t => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'dex-bookmark-admission-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -100,7 +104,7 @@ $all.split=ReadNestedBookmark (Window @((Folder @((Node 'Alpha' 'ControlType.But
 $all | ConvertTo-Json -Compress -Depth 4
 `;
     const out=JSON.parse(execFileSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',
-      setup+NESTED_OBSERVER+cases],{encoding:'utf8',timeout:12000,maxBuffer:8192}));
+      setup+NESTED_OBSERVER+cases],{encoding:'utf8',timeout:FIXTURE_POWERSHELL_TIMEOUT_MS,maxBuffer:8192}));
     assert.deepEqual(out.ok,complete);
     assert.equal(out.sibling.descendantNamed,true); assert.equal(out.sibling.descendantButton,false);
     assert.equal(out.ambiguous.hasEdit,true); assert.equal(out.ambiguous.uniqueRegion,false);
@@ -193,7 +197,7 @@ foreach($mode in @('ok','missing','already-visible','unsupported','act-error','l
 $all | ConvertTo-Json -Compress -Depth 4
 `;
     const results=JSON.parse(execFileSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',
-      mocks+ASSISTED_SEQUENCE+cases],{encoding:'utf8',timeout:12000,maxBuffer:8192}));
+      mocks+ASSISTED_SEQUENCE+cases],{encoding:'utf8',timeout:FIXTURE_POWERSHELL_TIMEOUT_MS,maxBuffer:8192}));
     const outcomes={ok:'visible-after-scroll',missing:'owned-target-unavailable','already-visible':'already-visible',
       unsupported:'unsupported','act-error':'scroll-rejected',lost:'target-changed',replaced:'target-changed',
       'zero-area':'not-visible-at-recheck',touch:'not-visible-at-recheck',outside:'not-visible-at-recheck',

@@ -22,8 +22,8 @@ function reference(s,url){
   if(roots)for(const k of Object.keys(roots))for(const b of roots[k]||[])set.add(b.url);
   return set.has(url);
 }
-function loadBookmarkCommand(file) {
-  const shell = fs.readFileSync(file, 'utf8');
+function loadBookmarkCommand(file, text = fs.readFileSync(file, 'utf8')) {
+  const shell = text.replace(/\r\n/g, '\n');
   const action = shell.match(/^let lastAct = .*\nfunction menuAction\(m, invocation\) \{[\s\S]*?^\}/m);
   assert(action, 'Could not find the menu dispatcher');
   const calls = [];
@@ -58,6 +58,15 @@ function lookupControls(){
     f.advance(350);
     f.dispatch('bookmark');
     assert.deepEqual(f.calls, ['first','first','first']);
+  });
+  test('bookmark command regression accepts a Windows-style CRLF checkout',()=>{
+    const checkout = fs.readFileSync(source,'utf8').replace(/\r?\n/g, '\r\n');
+    const f = loadBookmarkCommand(source,checkout);
+    f.dispatch('bookmark', 'explicit-bookmark-choice');
+    f.advance(50);
+    f.select('second');
+    f.dispatch('bookmark', 'explicit-bookmark-choice');
+    assert.deepEqual(f.calls, ['first','second']);
   });
   test('matches old all-roots whole-URL membership including duplicate, exact spelling and odd persisted values',()=>{
     const f=load(source);
