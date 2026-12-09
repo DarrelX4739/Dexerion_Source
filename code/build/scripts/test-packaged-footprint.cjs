@@ -74,7 +74,7 @@ test('refuses a secondary unpacked payload that would escape either budget',asyn
   assert.throws(()=>checkPackagedFootprint(a),/unexpected unpacked payload/);
 });
 
-test('paired review drops only the developer log, keeps docs intact and cannot grow the archive', async t => {
+test('paired review keeps unrelated files and docs intact and cannot grow the archive', async t => {
   const docs = (put, nestedNotice='nested dependency notice') => {
     put('LICENSE.txt', 'notice');
     put('node_modules/adm-zip/LICENSE', nestedNotice);
@@ -86,8 +86,31 @@ test('paired review drops only the developer log, keeps docs intact and cannot g
   assert.deepEqual(result.removed, ['TESTLOG.md']);
   assert.equal(result.unchangedDocuments, 3);
   assert(result.deltaBytes < 0);
-  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t)), /only the historical/);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t)), /unexpected packaged paths removed: LICENSE.txt/);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => {
+    docs(put);
+    put('TESTLOG.md','the developer log must not ship');
+  })), /historical developer QA log is required to be removed/);
   await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => docs(put,'different'))), /notice or documentation changed: node_modules\/adm-zip\/LICENSE/);
   const large = await fixture(t, put => { docs(put); put('extra.bin',Buffer.alloc(8192)); });
   assert.throws(() => compareReviewFootprint(before, large), /archive grew/);
+});
+
+test('paired review permits retiring only the standalone AI Search renderer', async t => {
+  const retired = 'src/renderer/ai-search.js';
+  const sidebar = 'src/renderer/ai-sidebar.js';
+  const before = await fixture(t, put => {
+    put('TESTLOG.md', 'historical QA '.repeat(400));
+    put(retired, 'retired full-window search');
+    put(sidebar, 'Dexi chat stays');
+    put('LICENSE.txt', 'original notice');
+  });
+  const candidate = await fixture(t, put => {
+    put(sidebar, 'Dexi chat stays');
+    put('LICENSE.txt', 'original notice');
+  });
+  assert.deepEqual(compareReviewFootprint(before,candidate).removed, ['TESTLOG.md', retired]);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => {
+    put('LICENSE.txt', 'original notice');
+  })), /unexpected packaged paths removed: src\/renderer\/ai-sidebar\.js/);
 });

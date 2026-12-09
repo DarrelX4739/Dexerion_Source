@@ -142,11 +142,15 @@ for (const theme of ['dark', 'light']) {
         await key('Escape');
         await status('');
         await focusQuery();
-        await type('search');
-        await expect.poll(() => read(`{
-          const visible=[...document.querySelectorAll('.settings-links a:not([hidden])')];
-          document.querySelector('.settings-index details').open && visible.length > 1;
-        }`)).toBe(true);
+        // Match both the ordinary search engine and Default browser without
+        // relying on a provider setting or retired standalone AI Search.
+        await type('default');
+        await expect.poll(() => read(`[...document.querySelectorAll(
+          '.settings-links a:not([hidden])'
+        )].map(link => link.hash)`)).toEqual(expect.arrayContaining(['#search', '#default-browser']));
+        await expect.poll(() => read(`document.querySelector('.settings-index details').open`)).toBe(true);
+        const matchCount = await read(`document.querySelectorAll('.settings-links a:not([hidden])').length`);
+        await status(matchCount + ' matching sections');
         await key('Enter');
         await expect.poll(() => read(`[document.activeElement.tagName,location.hash]`)).toEqual(['H3','#search']);
         await read(`document.getElementById('settings-query').focus()`);

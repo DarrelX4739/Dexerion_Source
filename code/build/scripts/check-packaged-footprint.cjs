@@ -68,7 +68,7 @@ function checkPackagedFootprint(archive) {
     bundledNpmBudgetBytes:BUDGET.bundledNpm,bundledNpmHeadroomBytes:BUDGET.bundledNpm-npmBytes,
     bundledNpmFiles:npmFiles, issues };
 }
-// Review-only, paired check against the specified immediate predecessor. Keep
+// Review-only, paired check against the specified baseline. Keep
 // all other baseline paths, including the app's help, legal and attribution
 // text. Test results stay in the repository, not in the installed browser.
 function compareReviewFootprint(previous, candidate) {
@@ -85,7 +85,11 @@ function compareReviewFootprint(previous, candidate) {
   };
   const before = inventory(previous), after = inventory(candidate);
   const removed = [...before].filter(n => !after.has(n)).sort();
-  assert.deepEqual(removed, ['TESTLOG.md'], 'only the historical developer QA log may be removed');
+  assert(removed.includes('TESTLOG.md'), 'only the historical developer QA log is required to be removed');
+  // The standalone Search with Dexerion AI surface was deliberately retired.
+  // This exception does not include the Dexi sidebar or the shared Web Search engine.
+  const unexpected = removed.filter(name => name !== 'TESTLOG.md' && name !== 'src/renderer/ai-search.js');
+  assert.equal(unexpected.length, 0, 'unexpected packaged paths removed: '+unexpected.join(', '));
   const docs = [...before].filter(n => n !== 'TESTLOG.md' &&
     (/\.md$/i.test(n) || /(?:^|\/)(?:licenses?|notices?|copying)(?:[. -]|$)/i.test(n)));
   for (const name of docs) {
