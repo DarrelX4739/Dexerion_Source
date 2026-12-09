@@ -244,7 +244,19 @@ async function cleanup(track,profile,allPids) {
  await waitFor(()=>Number(execFileSync('powershell.exe',['-NoProfile','-NoLogo','-Command',command],{env:vars,encoding:'utf8',windowsHide:true,timeout:7000}).trim())===0,'disposable profile and measured descendants fully exited',12000);
  fs.rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:250});
 }
-async function arm(kind,exe,scene,timing){
+function privateByRole(sample) {
+ const roleNames=['browser','renderer','gpu-process','utility','crashpad-handler','other'];
+ const rows=Object.fromEntries(roleNames.map(k=>[k,{bytes:0,count:0}]));
+ for(const value of sample.scopeOfGenerations.values()){
+  assert(Object.hasOwn(rows,value.role),'unclassified process in role diagnostic');
+  rows[value.role].bytes+=value.bytes;rows[value.role].count++;
+ }
+ assert.equal(rows.browser.count,1,'exactly one browser root required');
+ assert.equal(Object.values(rows).reduce((total,r)=>total+r.bytes,0),sample.privateResidentBytes,'role totals must reconcile');
+ return rows;
+}
+const selectedScenes=mode=>mode?['one-live-animated','nine-live-animated']:Object.keys(SCENES);
+async function arm(kind,exe,scene,timing,roles=false){
  const profile=fs.mkdtempSync(path.join(os.tmpdir(),'dex-native-'+kind+'-')),track={},generations=new Map();
  let site,reader;
  const r={kind,scene,valid:false};
@@ -255,7 +267,7 @@ async function arm(kind,exe,scene,timing){
   await browser.setup(site.urls);
   await waitFor(()=>site.loads.every(x=>x===1),'every matching fixture loaded exactly once',12000);
   const stamp=performance.now(),wall=Date.now();
-  reader=await Collector.launch(kind,{processId:browser.root,profileDir:profile},{cpu:true});
+  reader=await Collector.launch(kind,{processId:browser.root,profileDir:profile},{cpu:true,roles});
   function record(sample){for(const [pid,row] of sample.scopeOfGenerations)generations.set(pid,row.birth);}
   const rejected=r.rejectedAcquisitions=[];
   record(await collectAt(()=>reader.sample(browser.root),{target:'warmup',willFit:()=>performance.now()-stamp<timing.before-4000,
@@ -277,7 +289,7 @@ async function arm(kind,exe,scene,timing){
   assert(points[0].sample.rootBirth===points[1].sample.rootBirth,'native root generation changed');
   r.front=frontProof(pre,post,scene,postT-preT);
   r.cpu=cpuSpan(points[0].sample,points[1].sample);
-  r.samples=points.map(({sample:s,relativeMs})=>({privateMiB:s.privateResidentBytes/1048576,relativeMs,processCount:s.scopeOfGenerations.size}));
+  r.samples=points.map(({sample:s,relativeMs})=>({privateMiB:s.privateResidentBytes/1048576,relativeMs,processCount:s.scopeOfGenerations.size,...(roles?{roles:privateByRole(s)}:{})}));
   r.valid=true;
  }catch(e){r.missing=msg(e);}
  finally{
@@ -287,9 +299,9 @@ async function arm(kind,exe,scene,timing){
  }
  return r;
 }
-function summarize(rows) {
+function summarize(rows,scenes=Object.keys(SCENES)) {
  const out={};
- for(const scene of Object.keys(SCENES)){
+ for(const scene of scenes){
   const run=rows.filter(r=>r.scene===scene),pairs=run.filter(r=>r.pair).map(r=>r.pair);
   const stats=(a)=>a.length?{median:median(a),range:[Math.min(...a),Math.max(...a)],n:a.length}:null;
   // Preserve raw successes/errors but withhold published medians if a pair is missing (selection bias).
@@ -314,17 +326,21 @@ async function main() {
  assert(path.isAbsolute(dex)&&path.isAbsolute(out)&&path.basename(dex).toLowerCase()===FILENAME.dexerion);
  assert(!Object.keys(process.env).some(k=>k.startsWith('DEX_')),'app runtime environment must be unmodified');
  const timing=process.env.GITHUB_REF==='refs/heads/review/dec07-native-qa'?ORBIT_TIMING:HISTORICAL_TIMING;
- const comparator=installed(kind),report={schema:2,timing,sourceSha:source,harnessSha:process.env.GITHUB_SHA,kind,host:os.release(),runnerImage:process.env.ImageVersion,
+ const roles=process.env.ORBIT_PROFILE_PROCESS_ROLES==='1';
+ assert(!roles||process.env.GITHUB_REF==='refs/heads/review/dec07-native-qa','diagnostic only on review');
+ const measured=selectedScenes(roles);
+
+ const comparator=installed(kind),report={schema:2,timing,mode:roles?'owned-roles':'full',sourceSha:source,harnessSha:process.env.GITHUB_SHA,kind,host:os.release(),runnerImage:process.env.ImageVersion,
   packagedExeSha256:sha(dex),asarSha256:sha(path.join(path.dirname(dex),'resources','app.asar')),comparatorExeSha256:sha(comparator),
   protocol:'Fresh synthetic profiles. Four alternating pairs per workload per comparator on its own same Windows VM. Equivalent visible fixed 480x280 CSS fixture; full window viewports reported (not forced equal). Early live tabs, no sustained idle/discard or wake-performance claim. Chrome/Edge/Dex controlled through loopback CDP, installed release Firefox through loopback GeckoDriver and its recommended automation preferences; observer idle during OS samples. Private working-set MiB over exact browser-owned tree; optional cumulative CPU counter expressed as percent of one core, no value for zero or churn. No GPU or physical-power comparison. Synthetic workloads on VMs, not ordinary-use or marketing estimates.',
   scenes:SCENES,rows:[]};
- const save=()=>{report.summary=summarize(report.rows);fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');};
+ const save=()=>{report.summary=summarize(report.rows,measured);fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');};
  let stop=false;
  try{
-  for(let round=0;round<TRIALS&&!stop;round++)for(const scene of Object.keys(SCENES)){
+  for(let round=0;round<TRIALS&&!stop;round++)for(const scene of measured){
    const sequence=order(kind,round,scene),row={scene,round:round+1,order:sequence,arms:{}};report.rows.push(row);
    for(const b of sequence){
-    row.arms[b]=await arm(b,b==='dexerion'?dex:comparator,scene,timing);const got=row.arms[b];
+    row.arms[b]=await arm(b,b==='dexerion'?dex:comparator,scene,timing,roles);const got=row.arms[b];
     console.log(scene,round+1,b,got.valid?'valid':got.missing,got.cleanupMissing||'');save();
     if(got.cleanupMissing){stop=true;break;}
     // A transient system-counter rejection is not proof the next scene
@@ -341,4 +357,4 @@ async function main() {
  save();if(!report.complete)process.exitCode=1;
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={SCENES,TRIALS,PRODUCT,benchmarkSource,fixtureReady,collectAt,order,cpuSpan,frontProof,qualifyPair,summarize,serve,median};
+module.exports={SCENES,TRIALS,PRODUCT,benchmarkSource,fixtureReady,collectAt,order,cpuSpan,frontProof,qualifyPair,summarize,serve,median,privateByRole,selectedScenes};

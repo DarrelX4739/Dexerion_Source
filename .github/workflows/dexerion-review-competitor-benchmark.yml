@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   compare:
-    if: github.ref == 'refs/heads/review/dec07-native-qa' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[orbit-browser-bench]'))
+    if: github.ref == 'refs/heads/review/dec07-native-qa' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[orbit-browser-bench]') || contains(github.event.head_commit.message, '[orbit-role-profile]'))
     runs-on: windows-2025
     timeout-minutes: 55
     strategy:
@@ -48,6 +48,7 @@ jobs:
       - name: Measure official installed browser against the exact packaged build
         env:
           COMPARATOR: ${{ matrix.browser }}
+          ORBIT_PROFILE_PROCESS_ROLES: ${{ contains(github.event.head_commit.message, '[orbit-role-profile]') && '1' || '0' }}
         run: |
           $app = (Resolve-Path 'review-competitor-dist/win-unpacked/Dexerion.exe').Path
           $out = Join-Path $env:RUNNER_TEMP "dex-orbit-$env:COMPARATOR.json"

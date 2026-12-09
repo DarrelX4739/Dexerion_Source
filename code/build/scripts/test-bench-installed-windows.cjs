@@ -89,3 +89,16 @@ test('only matched provider anomalies can retry, inside the original checkpoint'
  await a.rejects(collectAt(()=>{throw firstFailure();},target),/counts disagree/);
  a.equal(rejected.length,5);
 });
+test('opt-in process role subtotals reconcile and retain unchanged default workloads',()=>{
+ const {privateByRole,selectedScenes}=require('./bench-installed-windows.cjs');
+ const proof={scopeOfGenerations:new Map([[10,{role:'browser',bytes:40}],[11,{role:'renderer',bytes:91}],[12,{role:'renderer',bytes:65}],[13,{role:'gpu-process',bytes:10}],[14,{role:'other',bytes:11}]]),privateResidentBytes:217};
+ const r=privateByRole(proof);
+ a.deepEqual(r.browser,{bytes:40,count:1});a.deepEqual(r.renderer,{bytes:156,count:2});
+ a.deepEqual(r['gpu-process'],{bytes:10,count:1});a.deepEqual(r.other,{bytes:11,count:1});
+ a.throws(()=>privateByRole({...proof,privateResidentBytes:215}),/reconcile/);
+ const invalid=new Map(proof.scopeOfGenerations);
+ invalid.set(12,{role:'renderer for arbitrary input',bytes:65});a.throws(()=>privateByRole({...proof,scopeOfGenerations:invalid}),/unclassified/);
+ a.deepEqual(selectedScenes(true),['one-live-animated','nine-live-animated']);
+ a.deepEqual(selectedScenes(false),Object.keys(SCENES));
+ a.deepEqual(Object.keys(summarize([],selectedScenes(true))),selectedScenes(true));
+});

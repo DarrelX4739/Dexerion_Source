@@ -56,3 +56,14 @@ test('rejects wall-clock steps, delayed/mismatched frames and expensive wrappers
   slow.acquisition.afterInventoryUtcMs=now+2810;
   assert.throws(()=>verify(slow,11,now,now+3200),/not narrowly bounded or timely/);
 });
+test('exports only bounded certified process roles and does not alter memory attribution',()=>{
+  const m=raw();m.rows[0].role='browser';m.rows[1].role='renderer';m.rows[2].role='other';
+  const r=read(m);
+  assert.equal(r.privateResidentBytes,30000);
+  assert.deepEqual([...r.scopeOfGenerations.values()].map(x=>x.role),['browser','renderer','other']);
+  assert(!Object.hasOwn(read(raw()).scopeOfGenerations.get(11),'role'));
+  for(const marker of ['Browser','http://example.test/browser','browser',null]){
+    const b=raw();b.rows[1].role=marker;assert.throws(()=>read(b),/invalid owned browser role/);
+  }
+  const bad=raw();bad.rows[0].role='renderer';assert.throws(()=>read(bad),/invalid owned browser role/);
+});
