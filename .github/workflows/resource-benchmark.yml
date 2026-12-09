@@ -92,7 +92,9 @@ jobs:
         shell: bash
         run: |
           archive='code/build/dist/${{ matrix.target }}-unpacked/resources/app.asar'
-          node candidate/code/build/scripts/check-packaged-footprint.cjs "candidate/$archive" "baseline/$archive"
+          mode=()
+          if [[ "$ORBIT_RESOURCE_BASELINE" == 1 ]]; then mode=(--orbit-pair); fi
+          node candidate/code/build/scripts/check-packaged-footprint.cjs "candidate/$archive" "baseline/$archive" "${mode[@]}"
       - name: Measure both Linux packages on the same runner
         if: runner.os == 'Linux'
         run: xvfb-run -a node candidate/code/build/scripts/bench-resources.cjs
