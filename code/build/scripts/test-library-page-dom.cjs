@@ -16,6 +16,7 @@ async function page(t,name,invoke,state={ui:{}}) {
   dom.window.dexerion={invoke:(channel,...args)=>channel==='dex:get-state'?Promise.resolve(state):invoke(channel,...args),
     on:(name,handler)=>listeners.set(name,handler)};
   dom.window.eval(fs.readFileSync(path.join(dir,'assets/page-theme.js'),'utf8'));
+  if(name==='newtab')dom.window.eval(fs.readFileSync(path.join(dir,'assets/quotes.js'),'utf8'));
   if(name==='files')dom.window.eval(fs.readFileSync(path.join(dir,'assets/ai-artifacts.js'),'utf8'));
   for(const script of document.querySelectorAll('script:not([src])'))dom.window.eval(script.textContent);
   await flush();
@@ -286,119 +287,69 @@ test('Files startup inventory still settles an empty query or the newest query w
   }
 });
 
-test('New Tab removes only the chosen duplicate tile and leaves the tile intact on a failed save',async t=>{
-  const url='https://duplicates.test/', target={id:'same',url,tabFolderId:'subfolder',title:'One copy'};
-  const state={ui:{},bookmarks:{roots:{bar:[{...target,tabFolderId:undefined}],other:[target]}}};
-  const calls=[];let reject=true;
-  const d=await page(t,'newtab',async(channel,...args)=>{
-    if(channel==='dex:bookmark-entry-remove'){
-      calls.push(JSON.parse(JSON.stringify(args[0])));
-      if(reject)throw Error('Could not save your bookmarks.');
-      return true;
-    }
-    assert.notEqual(channel,'dex:bookmark-remove');
+test('New Tab puts the single local clock under Dexerion and the daily quote outside that column',async t=>{
+  const d=await page(t,'newtab',async channel=>channel==='dex:tasks-list'?[]:{});
+  assert.equal(d.querySelectorAll('#clock').length,1);
+  const clock=d.querySelector('.mark h1 + #clock');
+  assert.ok(clock);
+  assert.equal(clock.previousElementSibling.textContent,'Dexerion');
+  assert.match(clock.textContent,/\d/);
+  assert.notEqual(clock.textContent,'--:--');
+  assert.doesNotMatch(d.querySelector('.mark').textContent,/Search the web, or type any address/);
+  assert.equal(d.body.firstElementChild.querySelector('#quote'),d.getElementById('quote'));
+  assert.match(d.getElementById('quote').textContent,/^“.+”$/);
+  assert(d.getElementById('author').textContent);
+});
+
+test('New Tab does not render or mutate a saved bookmark to fill the removed shelf',async t=>{
+  const row={id:'fixture',title:'Saved reading',url:'https://saved.test/'};
+  const state={ui:{},bookmarks:{roots:{bar:[row],other:[]}}};
+  const before=structuredClone(state.bookmarks), requests=[];
+  const d=await page(t,'newtab',async (channel,...args)=>{
+    requests.push([channel,...args]);
     if(channel==='dex:tasks-list')return [];
     return {};
   },state);
-  const tiles=()=>d.querySelectorAll('#starred .tile');
-  assert.equal(tiles().length,2);
-  const x=tiles()[1].querySelector('button.x');
-  x.click();await flush();
-  assert.equal(tiles().length,2);assert.equal(x.disabled,false);
-  assert.match(d.querySelector('[data-bookmark-error]').textContent,/Could not save/);
-  assert.deepEqual(calls[0],{id:target.id,url,root:'other',folderId:'subfolder'});
-  reject=false;x.click();await flush();
-  assert.equal(tiles().length,1);assert.equal(d.getElementById('starred-n').textContent,'1');
-  assert.equal(d.querySelector('[data-bookmark-error]'),null);
+  assert.equal(d.querySelector('#starred, #starred-title, .starred-shortcut'),null);
+  await d.sendFixtureEvent('dex:bookmarks-changed');
+  await d.sendFixtureEvent('dex:bookmark-icons-changed');
+  assert.equal(requests.filter(([key])=>key.startsWith('dex:bookmark')).length,0);
+  assert.deepEqual(state.bookmarks,before);
 });
 
-test('open New Tab shows fresh stars and removed bookmarks on the account-scoped notification',async t=>{
-  const state={ui:{},bookmarks:{roots:{bar:[],other:[]}}};
-  const d=await page(t,'newtab',async channel=>channel==='dex:tasks-list'?[]:{},state);
-  const tile=()=>d.querySelector('#starred .tile');
-  assert.equal(tile(),null);
-  state.bookmarks.roots.other=[{url:'https://later.test/',id:'later',title:'Starred after opening'}];
-  d.sendFixtureEvent('dex:bookmarks-changed');await flush();
-  assert.equal(tile().dataset.url,'https://later.test/');
-  assert.match(tile().textContent,/Starred after opening/);
-  state.bookmarks.roots.other=[];
-  d.sendFixtureEvent('dex:bookmarks-changed');await flush();
-  assert.equal(tile(),null);
-  assert.match(d.getElementById('starred').textContent,/Nothing starred/);
-});
-
-test('keyboard Starred removal keeps retry focus, advances once after account notification, and falls back on empty',async t=>{
-  const starred=['Field guide','Music notes','Lab plans'].map((title,i)=>({id:String(i),title,url:'https://star.test/'+i}));
-  const state={ui:{},bookmarks:{roots:{bar:starred,other:[]}}};
-  const requests=[];
-  const d=await page(t,'newtab',async(channel,...args)=>{
-    if(channel==='dex:bookmark-entry-remove')return new Promise((resolve,reject)=>requests.push({target:args[0],resolve,reject}));
-    if(channel==='dex:tasks-list')return [];
+test('Tasks follow Search and the existing task action keeps its saved-state contract',async t=>{
+  const requests=[], item={id:'notebook',title:'Pack notebook',notes:'Put it in the bag',dueMs:1796799000000,done:false};
+  const d=await page(t,'newtab',async (channel,...args)=>{
+    if(channel==='dex:tasks-list')return item.done?[]:[item];
+    if(channel==='dex:tasks-toggle'){requests.push(args);item.done=true;return true;}
     return {};
-  },state);
-  const buttons=()=>[...d.querySelectorAll('#starred .tile .x')];
-  const title=()=>d.activeElement.closest('.tile')?.querySelector('b')?.textContent;
-  const key=(button,repeat,key='Enter')=>button.dispatchEvent(new d.defaultView.KeyboardEvent('keydown',
-    {key,repeat,bubbles:true,cancelable:true}));
-  const loseDisabledFocus=()=>{d.body.tabIndex=-1;d.body.focus();d.body.removeAttribute('tabindex');};
-  const remove=button=>{button.focus();button.click();loseDisabledFocus();};
-  const succeed=async (index,notification)=>{
-    const request=requests[index];
-    const found=starred.findIndex(b=>b.id===request.target.id);
-    assert.ok(found>=0);
-    starred.splice(found,1);
-    if(notification==='before'){await d.sendFixtureEvent('dex:bookmarks-changed');await flush();}
-    request.resolve(true);await flush();
-    if(notification==='after'){
-      const activeTitle=title();
-      await d.sendFixtureEvent('dex:bookmarks-changed');await flush();
-      assert.equal(title(),activeTitle,'a notification after the reply retains the same focus');
-    }
-  };
-  remove(buttons()[0]);requests[0].reject(Error('Synthetic retry'));await flush();
-  assert.equal(d.activeElement,buttons()[0]);assert.equal(title(),'Field guide');
-  assert.equal(key(d.activeElement,true),false);
-  assert.equal(key(d.activeElement,true,' '),false);
-  assert.equal(requests.length,1);
-  remove(buttons()[0]);await succeed(1,'before');
-  assert.equal(title(),'Music notes');
-  assert.equal(key(d.activeElement,true),false);
-  assert.equal(key(d.activeElement,false),true);
-  assert.equal(requests.length,2);
-  remove(buttons()[1]);await succeed(2,'after');
-  assert.equal(title(),'Music notes','when the last visible slot is removed, choose the preceding slot');
-  remove(buttons()[0]);await succeed(3,'before');
-  assert.equal(d.activeElement,d.querySelector('#starred-title h2'));
-  assert.equal(d.activeElement.tabIndex,-1);
-  assert.match(d.getElementById('starred').textContent,/Nothing starred/);
-  assert.deepEqual(requests.map(r=>r.target.id),['0','0','2','1']);
-  assert.equal(d.querySelector('[data-bookmark-error]'),null);
+  });
+  assert.equal(d.querySelector('.cmd + #tasks-panel')?.id,'tasks-panel');
+  assert(d.querySelector('#tasks-panel + .acts #ai-btn'));
+  assert.match(d.querySelector('.tk-desc').textContent,/Put it in the bag/);
+  d.querySelector('.tk-exp').click();
+  assert.equal(d.querySelector('.tk-exp').getAttribute('aria-expanded'),'true');
+  d.querySelector('.tk-box').click();await flush();
+  assert.deepEqual(requests,[['notebook',true]]);
+  assert.match(d.getElementById('tasks-nt').textContent,/No open tasks/);
 });
 
-test('Starred does not repeat a pending write after repaint or take newer omnibox focus',async t=>{
-  const star={id:'fixture',title:'Field guide',url:'https://star.test/'};
-  const state={ui:{},bookmarks:{roots:{bar:[star],other:[]}}};
-  const requests=[];
-  const d=await page(t,'newtab',async(channel,...args)=>{
-    if(channel==='dex:bookmark-entry-remove')return new Promise((resolve,reject)=>requests.push({target:args[0],resolve,reject}));
-    if(channel==='dex:tasks-list')return [];
-    return {};
-  },state);
-  const btn=()=>d.querySelector('#starred .tile .x');
-  const q=d.getElementById('q');
-  const first=btn();first.focus();first.click();q.focus();
-  await d.sendFixtureEvent('dex:bookmarks-changed');await flush();
-  assert.notEqual(btn(),first);
-  assert.equal(btn().disabled,true);
-  btn().click();
-  assert.equal(requests.length,1);
-  requests[0].reject(Error('Synthetic retry'));await flush();
-  assert.equal(btn().disabled,false);
-  assert.equal(d.activeElement,q);
-  btn().focus();btn().click();q.focus();q.blur();
-  requests[1].resolve(true);await flush();
-  assert.equal(d.activeElement,d.body,'do not take focus back after the user moves away');
-  assert.equal(btn(),null);
+test('the browser toolbar has a distinct right-side profile and the existing bookmark action remains in its menu',()=>{
+  const renderer=path.resolve(__dirname,'../../code/src/renderer');
+  const shell=new JSDOM(fs.readFileSync(path.join(renderer,'shell.html'),'utf8'));
+  try{
+    const d=shell.window.document;
+    assert.equal(d.getElementById('bookmark-btn'),null);
+    const account=d.querySelector('#toolbar > #menu-btn + #account-btn');
+    assert.equal(account.getAttribute('aria-label'),'Dexerion account');
+    assert.equal(account.nextElementSibling.id,'window-drag-handle');
+    const menu=fs.readFileSync(path.join(renderer,'options-menu-content.js'),'utf8');
+    assert.match(menu,/data-m="bookmark"[\s\S]*?<kbd>Ctrl D<\/kbd>/);
+    assert.match(menu,/data-m="bookmarks"[\s\S]*?>Bookmarks<\/span>/);
+    const handler=fs.readFileSync(path.join(renderer,'shell.js'),'utf8');
+    assert.match(handler,/if \(m === 'bookmark'\) toggleBookmark\(\)/);
+    assert.match(handler,/\$\('#account-btn'\)\.onclick = \(\) => window.dexerion.invoke\('dex:navigate', S && S.active, 'dexerion:\/\/accounts'\)/);
+  }finally{shell.window.close()}
 });
 
 test('Reading List restores the same control, then the following or preceding visible row, then Show',async t=>{

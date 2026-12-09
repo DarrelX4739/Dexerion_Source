@@ -49,9 +49,12 @@ test('Library saves only the selected workspace without waking hidden tabs, and 
     await shell('dex:bookmark-add',{url:duplicate,title:'Bar copy',folder:'bar',favicon});
     await shell('dex:bookmark-add',{url:duplicate,title:'Other copy',folder:'other',favicon});
     await shell('dex:new-tab','dexerion://newtab',false);
-    await expect.poll(()=>page('dexerion://newtab','document.querySelectorAll("#starred .tile").length')).toBe(2);
-    await page('dexerion://newtab',`[...document.querySelectorAll("#starred .tile")]
-      .find(t=>t.textContent.includes('Other copy')).querySelector('button.x').click()`);
+    await expect.poll(()=>page('dexerion://newtab','!!document.querySelector("#starred, #starred-title")')).toBe(false);
+    const bookmarks='dexerion://bookmarks';
+    await shell('dex:new-tab',bookmarks,false);
+    const rows='[...document.querySelectorAll(".dx-item")].filter(t=>t.textContent.includes("Bar copy")||t.textContent.includes("Other copy"))';
+    await expect.poll(()=>page(bookmarks,rows+'.length')).toBe(2);
+    await page(bookmarks,`${rows}.find(t=>t.textContent.includes('Other copy')).querySelector('[data-bookmark-action="remove"]').click()`);
     await expect.poll(async()=>(await shell('dex:get-state')).bookmarks.roots.other.length).toBe(0);
     expect((await shell('dex:get-state')).bookmarks.roots.bar.map(r=>r.title)).toEqual(['Bar copy']);
   } finally {

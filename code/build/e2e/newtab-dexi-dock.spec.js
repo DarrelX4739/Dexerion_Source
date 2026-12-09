@@ -27,8 +27,12 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
             const field = document.getElementById('q'), crest = document.querySelector('.crest');
             if (!field || !crest) return null;
             const q = field.getBoundingClientRect(), c = crest.getBoundingClientRect();
-            return { width: innerWidth, height: innerHeight, x:q.x, y:q.y, w:q.width, h:q.height,
-              crestX:c.x, scrollY, fieldFocus:document.activeElement===field,
+            return { width: innerWidth, layoutWidth:document.documentElement.clientWidth, height: innerHeight, x:q.x, y:q.y, w:q.width, h:q.height,
+              crestCenter:c.x+c.width/2, titleCenter:document.querySelector('.mark h1').getBoundingClientRect().x+document.querySelector('.mark h1').offsetWidth/2,
+              timeBelow:document.querySelector('.mark h1 + #clock')?.getBoundingClientRect().top>=document.querySelector('.mark h1').getBoundingClientRect().bottom,
+              tasksBelow:document.querySelector('.cmd + #tasks-panel')?.getBoundingClientRect().top>=q.bottom,
+              hasStarredShelf:!!document.querySelector('#starred, #starred-title'),
+              scrollY, fieldFocus:document.activeElement===field,
               hit:document.elementFromPoint(q.x+q.width/2,q.y+q.height/2)===field };
           })()`),
         };
@@ -77,7 +81,10 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
       expect(state.page).toMatchObject({ scrollY:0, hit:true });
       expect(state.page.y).toBeGreaterThanOrEqual(0);
       expect(state.page.y+state.page.h).toBeLessThanOrEqual(state.page.height);
-      expect(Math.abs(state.page.x-state.page.crestX)).toBeLessThanOrEqual(1);
+      expect(Math.abs(state.page.x+state.page.w/2-state.page.layoutWidth/2)).toBeLessThanOrEqual(1);
+      expect(Math.abs(state.page.crestCenter-state.page.layoutWidth/2)).toBeLessThanOrEqual(1);
+      expect(Math.abs(state.page.titleCenter-state.page.layoutWidth/2)).toBeLessThanOrEqual(1);
+      expect(state.page).toMatchObject({timeBelow:true,tasksBelow:true,hasStarredShelf:false});
       await expect(composer).toBeFocused();
       await expect(composer).toHaveValue(draft);
       expect(await composer.evaluate(input => [input.selectionStart,input.selectionEnd])).toEqual([4,11]);

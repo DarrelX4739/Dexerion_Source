@@ -64,7 +64,7 @@ function lookupControls(){
     f.set({bookmarks:{roots:{bar:[],other:[]}}});
     assert(!f.has(a));
     assert.equal(allocations,0);
-    assert.equal((f.source.match(/isBookmarked\(url\)/g)||[]).length,3);
+    assert.equal((f.source.match(/isBookmarked\(url\)/g)||[]).length,f.source.includes('function updateBookmarkStar(')?3:2);
     assert.equal((f.source.match(/bookmarkSet\(/g)||[]).length,0);
   });
 }

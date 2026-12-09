@@ -14,6 +14,7 @@ const optionsMenuMarkup = `<div id="dmenu" role="menu" aria-label="Dexerion opti
   </div>
   <div class="mgroup">
     <div class="mlabel">Library</div>
+    <button role="menuitem" tabindex="-1" class="mitem" data-m="bookmark"><span class="ic" aria-hidden="true">☆</span><span class="tx">Toggle bookmark for this page</span><kbd>Ctrl D</kbd></button>
     <button role="menuitem" tabindex="-1" class="mitem" data-m="bookmarks"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8z"/></svg></span><span class="tx">Bookmarks</span></button>
     <button role="menuitem" tabindex="-1" class="mitem" data-m="task-references"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m10 14 4-4m-7 5-1 1a3 3 0 0 0 4 4l3-3m4-8 1-1a3 3 0 0 0-4-4l-3 3"/></svg></span><span class="tx">Task references</span></button>
     <button role="menuitem" tabindex="-1" class="mitem" data-m="attach-task-reference"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M6 12h5m-5 5h5m5-5v7m-3.5-3.5h7"/></svg></span><span class="tx">Attach page to a task…</span></button>

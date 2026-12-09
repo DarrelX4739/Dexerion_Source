@@ -3,7 +3,7 @@
 //
 // The new tab is a trusted Dexerion page, not hostile web content. These tests
 // drive the real agent loop against the local NIM mock and prove it can use the
-// page's own search field and starred tiles. They also pin the cleanup path:
+// page's own search field and absence of the retired bookmark shelf. They also pin the cleanup path:
 // a finished, failed or stopped run must clear both the runbar and the taskbar
 // "Working…" line. Every launch uses the throwaway-profile harness.
 //
@@ -17,7 +17,7 @@ const { launchDexerion } = require('./app');
 
 const SEARCH_MARKER = 'search the web for zebras in zanzibar';
 const SEARCH_TEXT = 'zebras in zanzibar';
-const STAR_MARKER = 'open my starred ookla speed test';
+const STAR_MARKER = 'inspect visible controls only without opening anything';
 const FAIL_MARKER = 'try a tool that does not exist';
 const STOP_MARKER = 'wait on this page for a while';
 const SPEEDTEST = 'https://www.speedtest.net/';
@@ -88,8 +88,7 @@ async function boot(mock, { bookmark = true } = {}) {
   }), { timeout: 20000 }).toBe(true);
 
   // Capture the main-process navigation handler. The renderer bridge is
-  // frozen, but this is the exact endpoint the new tab's search field and
-  // starred tiles call. Replacing it keeps every test offline while still
+  // frozen, but this is the exact endpoint the new tab's search field calls. Replacing it keeps every test offline while still
   // proving the agent used the controls the person sees.
   await app.evaluate(async ({ ipcMain }) => {
     const handlers = ipcMain._invokeHandlers;
@@ -156,37 +155,25 @@ test('agent can search from the new tab page', async () => {
   }
 });
 
-test('agent can open a starred tile from the new tab page', async () => {
+test('a New Tab snapshot does not expose the retired shelf or discard a saved bookmark', async () => {
   const mock = await startAiMock({ reply: 'Mock agent reply.' });
   mock.replyFor = (body) => {
     const messages = Array.isArray(body.messages) ? body.messages : [];
-    if (!messages.some((m) => m && m.role === 'user' &&
+    if (!messages.some((m) => m?.role === 'user' &&
       String(m.content || m.text || '').includes(STAR_MARKER))) return 'Unrelated.';
-    const turns = toolTurns(messages);
-    if (turns === 0) return { content: 'Looking at the starred tiles.', toolCalls: [tool('snapshot')] };
-    if (turns === 1) {
-      // A tile's snapshot label is its title attribute (the URL), not the
-      // visible bookmark name, so match the host here.
-      const ref = refFor(messages, 'speedtest.net');
-      if (!ref) return done('Could not find the Ookla speed test tile.');
-      return { content: 'Opening the starred tile.', toolCalls: [tool('click', { ref, why: 'open the Ookla speed test' })] };
-    }
-    return done('Opened your starred Ookla speed test.');
+    if (toolTurns(messages) === 0) return { content:'Reading the New Tab controls.',toolCalls:[tool('snapshot')] };
+    return done(refFor(messages,'speedtest.net') ? 'Found a bookmark tile.' : 'No bookmark tile on this page.');
   };
-  const { app, win, errors } = await boot(mock);
+  const {app,win,errors}=await boot(mock);
   try {
-    await app.evaluate(async ({ webContents }) => {
-      const wc = webContents.getAllWebContents()
-        .find((w) => /^dexerion:\/\/newtab/.test(w.getURL() || ''));
-      return wc ? wc.executeJavaScript('!!document.querySelector("#starred .tile")') : false;
-    });
-    await sendAndWait(win, STAR_MARKER, 'Opened your starred Ookla speed test');
-    const calls = await navCalls(app);
-    expect(calls.some((args) => String(args && args[1] || '') === SPEEDTEST)).toBe(true);
+    const state=()=>win.evaluate(()=>window.dexerion.invoke('dex:get-state'));
+    await expect.poll(async()=>Object.values((await state()).bookmarks.roots).flat().some(x=>x.url===SPEEDTEST)).toBe(true);
+    await sendAndWait(win,STAR_MARKER,'No bookmark tile on this page');
+    expect((await navCalls(app)).length).toBe(0);
+    expect(Object.values((await state()).bookmarks.roots).flat().some(x=>x.url===SPEEDTEST)).toBe(true);
     expect(errors).toEqual([]);
-    console.log('AGENT NEWTAB STARRED PASS');
   } finally {
-    await app.close().catch(() => {});
+    await app.close().catch(()=>{});
     await mock.close();
   }
 });

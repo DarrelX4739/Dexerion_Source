@@ -1203,7 +1203,6 @@ function updateChromeRest(s) {
     av.style.background = `linear-gradient(150deg, ${(s.account && s.account.color) || '#35c4ff'}, var(--paper-ink))`;
   }
   $('#account-btn').title = `Signed in as ${an}${s.account && s.account.googleEmail ? ' (' + s.account.googleEmail + ')' : ''} — manage accounts`;
-  updateBookmarkStar(act);
   updateBookmarksBar(s);
   updateExtensionsToolbar(s.extensions);
   reportChrome();
@@ -1607,8 +1606,8 @@ function displayUrl(u) {
   return u;
 }
 
-// Local mirror of the bookmarked URLs, so the star can be painted synchronously
-// (no IPC on the render path) and flips the instant it is clicked.
+// Read membership synchronously for the bookmark menu and accelerator;
+// the existing persistence path remains responsible for writes.
 function isBookmarked(url) {
   const roots = S && S.bookmarks && S.bookmarks.roots;
   let marked = false;
@@ -1619,21 +1618,6 @@ function isBookmarked(url) {
   }
   return marked;
 }
-function updateBookmarkStar(act) {
-  const btn = $('#bookmark-btn');
-  const url = act && act.url && /^https?:\/\//i.test(act.url) ? act.url : '';
-  if (!url) {
-    setIcon(btn, 'star'); btn.classList.remove('bookmarked'); btn.classList.add('disabled');
-    btn.title = 'Internal page — not bookmarkable';
-    return;
-  }
-  btn.classList.remove('disabled');
-  const marked = isBookmarked(url);
-  setIcon(btn, marked ? 'starOn' : 'star');
-  btn.classList.toggle('bookmarked', marked);
-  btn.title = marked ? 'Remove this bookmark' : 'Bookmark this page';
-}
-
 // omnibox
 // The desktop pane paints above the active page view, with an accessible
 // mirror in the shell so keyboard focus and selected options stay on the input.
@@ -1700,7 +1684,6 @@ $('#tabstrip').ondrop = (e) => {
   const id = e.dataTransfer.getData('text/tab');
   if (id) window.dexerion.invoke('dex:tab-drop', id, null, 'end');
 };
-$('#bookmark-btn').onclick = toggleBookmark;
 const savingBookmark = new Set();
 function toggleBookmark() {
   if (!S) return;

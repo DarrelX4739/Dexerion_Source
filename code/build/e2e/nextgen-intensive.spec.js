@@ -49,7 +49,7 @@ const TIMER_PROBES = [
 ];
 const A11Y_PROBES = [
   '#toolbar', '#omnibox', '#newtab-btn', '#menu-btn',
-  '#ai-btn', '#snip-btn', '#account-btn', '#bookmark-btn',
+  '#ai-btn', '#snip-btn', '#account-btn',
 ];
 
 const SITE_HTML = [

@@ -32,6 +32,8 @@ async function chromeGeometry(win) {
       workspace: rect('#workspace-btn'),
       controls: rect('#toolbar-controls'),
       menu: rect('#menu-btn'),
+      profile: rect('#account-btn'),
+      profileStyle: getComputedStyle(document.getElementById('account-btn')).webkitAppRegion,
       drag: rect('#window-drag-handle'),
       address: rect('#omnibox'),
       locationField: rect('.location-field'),
@@ -50,7 +52,7 @@ function expectCaptionLayout(geometry, addressMode) {
   expect(geometry.rail.top).toBe(0);
   expect(geometry.toolbar.height).toBeGreaterThanOrEqual(geometry.safe.height);
   expect(geometry.drag.height).toBeGreaterThanOrEqual(geometry.safe.height - 2);
-  for (const control of [geometry.controls, geometry.menu, geometry.drag]) {
+  for (const control of [geometry.controls, geometry.menu, geometry.profile, geometry.drag]) {
     expect(control.left).toBeGreaterThanOrEqual(geometry.safe.left - 1);
     expect(control.right).toBeLessThanOrEqual(geometry.safe.right + 1);
   }
@@ -82,6 +84,9 @@ function expectCaptionLayout(geometry, addressMode) {
   expect(geometry.chrome).toBeGreaterThanOrEqual(Math.floor(geometry.toolbar.bottom));
   expect(geometry.dragStyle).toBe('drag');
   expect(geometry.controlsStyle).toBe('no-drag');
+  expect(geometry.profile.left - geometry.menu.right).toBeGreaterThanOrEqual(4);
+  expect(geometry.profile.right).toBeLessThanOrEqual(geometry.drag.left + 1);
+  expect(geometry.profileStyle).toBe('no-drag');
 }
 
 async function expectPageBelowChrome(app, win) {
@@ -106,11 +111,15 @@ async function checkNewTabGutter(app, { theme, compact, output }) {
     if (!view?.getVisible()) return null;
     const contents = view.webContents;
     const geometry = await contents.executeJavaScript(`(() => {
-      const selectors = ['.mark .crest', '.cmd', '.acts', '#starred'];
-      if (${compact}) selectors.push('.daylight', '#tasks-panel');
+      const selectors = ['.mark .crest', '.mark h1', '#clock', '.cmd', '#tasks-panel'];
       const rects = selectors.map(s => document.querySelector(s)?.getBoundingClientRect());
       if (rects.some(r => !r || r.width <= 0)) return null;
-      return { left: rects.map(r => r.left), width: document.documentElement.clientWidth,
+      const [crest, title, clock, search, tasks] = rects;
+      const quote = document.querySelector('.daylight').getBoundingClientRect();
+      return { center: rects.map(r => r.left + r.width/2), width: document.documentElement.clientWidth,
+        inOrder: clock.top >= title.bottom && search.top >= clock.bottom && tasks.top >= search.bottom,
+        quoteAbove: quote.top <= crest.top, quoteLeft: quote.left <= 25,
+        noStars: !document.querySelector('#starred, #starred-title'),
         scroll: document.documentElement.scrollWidth, theme: document.documentElement.dataset.theme };
     })()`);
     if (!capture || !geometry || geometry.theme !== theme) return geometry;
@@ -128,8 +137,8 @@ async function checkNewTabGutter(app, { theme, compact, output }) {
   await expect.poll(async () => {
     const g = await observe(false);
     return Boolean(g && g.theme === theme && g.width === g.scroll &&
-      Math.max(...g.left) - Math.min(...g.left) < 1 && g.left[0] >= 0 && g.left[0] <= 48);
-  }, { message: theme + ' New Tab controls share the leading edge without horizontal overflow' }).toBe(true);
+      g.center.every(v => Math.abs(v - g.width / 2) <= 1) && g.inOrder && g.quoteAbove && g.quoteLeft && g.noStars);
+  }, { message: theme + ' New Tab controls center without displacing the upper-left quote or overflowing' }).toBe(true);
   const png = Buffer.from(await observe(true), 'base64');
   expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
   fs.writeFileSync(output, png);
@@ -150,7 +159,7 @@ test('native caption controls leave room for the address and page at wide and co
     await expect(async () => expectCaptionLayout(await chromeGeometry(win), 'inline')).toPass({ timeout: 6000 });
     await expectPageBelowChrome(app, win);
     await checkNewTabGutter(app, { theme:'dark', compact:false,
-      output:testInfo.outputPath('appearance-dark-newtab-leading.png') });
+      output:testInfo.outputPath('appearance-dark-newtab-centered.png') });
 
     await win.evaluate(() => window.dexerion.invoke('dex:settings-save', { theme: 'light', accent: '#28516a' }));
     await expect(root).toHaveAttribute('data-theme', 'light');
@@ -166,7 +175,7 @@ test('native caption controls leave room for the address and page at wide and co
     await expect(async () => expectCaptionLayout(await chromeGeometry(win), 'compact')).toPass({ timeout: 6000 });
     await expectPageBelowChrome(app, win);
     await checkNewTabGutter(app, { theme:'light', compact:true,
-      output:testInfo.outputPath('appearance-light-compact-newtab-leading.png') });
+      output:testInfo.outputPath('appearance-light-compact-newtab-centered.png') });
     const menu = win.getByRole('button', { name: 'Open menu' });
     await menu.click();
     await expect(menu).toHaveAttribute('aria-expanded', 'true');

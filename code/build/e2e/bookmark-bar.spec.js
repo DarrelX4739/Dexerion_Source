@@ -1,12 +1,13 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
+const { clickOption } = require('./options-menu-fixture');
 const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-test('an enabled bookmarks bar shows the first page starred from the address bar', async () => {
+test('an enabled bookmarks bar shows the first page bookmarked through the existing browser menu', async () => {
   const fixture = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end('<!doctype html><title>Dexerion bookmark fixture</title><main>Local fixture</main>');
@@ -15,7 +16,7 @@ test('an enabled bookmarks bar shows the first page starred from the address bar
   let run;
   try {
     run = await launchDexerion({ attempts: 1 });
-    const { win } = run;
+    const { win, app } = run;
     const invoke = (name, ...args) => win.evaluate(([id, params]) => window.dexerion.invoke(id, ...params), [name, args]);
     await expect.poll(async () => Boolean((await invoke('dex:get-state')).active)).toBe(true);
     const bar = win.locator('#bookmarkbar');
@@ -28,7 +29,10 @@ test('an enabled bookmarks bar shows the first page starred from the address bar
       const s = await invoke('dex:get-state');
       return s.tabs.find(t => t.id === s.active)?.title;
     }).toBe('Dexerion bookmark fixture');
-    await win.locator('#bookmark-btn').click();
+    await expect(win.locator('#bookmark-btn')).toHaveCount(0);
+    await win.locator('#menu-btn').click();
+    await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded','true');
+    await expect.poll(()=>clickOption(app,'bookmark')).toBe(true);
     await expect(bar.getByText('Dexerion bookmark fixture')).toBeVisible();
     await expect.poll(async () => (await invoke('dex:get-state')).bookmarks.roots.bar.some(b => b.url === url && !b.id.startsWith('tmp'))).toBe(true);
     await invoke('dex:settings-save', { showBookmarksBar: false });
