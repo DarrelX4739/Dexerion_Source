@@ -41,7 +41,7 @@ test('native Address accelerator transfers real keyboard ownership before select
     return st;
   }
   const first = windowFixture(71), second = windowFixture(82);
-  const browser = {};
+  const browser = { screenshotModal: win => [...windows.values()].some(st => st.win === win && snipState.has(st.id)) };
   if (begin >= 0 && end > begin) {
     browser.focusAddressBar = vm.runInNewContext(browserSource.slice(begin, end) + '\nfocusAddressBar', {
       BrowserWindow, windows, nativeShellUrl, pageWithoutQuery, reportOverlayState, siteOverlayState, snipState,

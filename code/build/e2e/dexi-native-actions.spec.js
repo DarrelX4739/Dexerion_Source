@@ -268,6 +268,14 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     expect(await rpc('dex:tasks-list')).toEqual([]);
     await win.click('#ai-ask-yes');
     await expect(thread).toContainText('Added test to your tasks');
+    const reply = thread.locator('.ai-message.model').filter({ hasText: 'Added test to your tasks' });
+    const avatar = reply.locator('.ai-message-avatar img');
+    await expect(avatar).toHaveCSS('opacity', '1');
+    expect(await avatar.evaluate(img => img.complete && img.naturalWidth > 0 && img.src.endsWith('/dexi-face.png'))).toBe(true);
+    const completed = reply.locator('.ai-step.is-ok').filter({ hasText: 'Use Dexerion Tasks' });
+    await expect(completed.getByRole('img', { name: 'Completed' })).toBeVisible();
+    await expect(completed.locator('.ai-step-mark')).toHaveCSS('display', 'block');
+    await expect(completed.locator('.ai-step-dot')).toHaveCSS('animation-name', 'none');
     firstAccepted=true;
     const created=await rpc('dex:tasks-list');
     expect(created).toHaveLength(1);

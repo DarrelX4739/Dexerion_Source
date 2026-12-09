@@ -1,4 +1,4 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><title>Dexerion Snip</title>
+<!DOCTYPE html><html data-theme="dark"><head><meta charset="utf-8"><title>Dexerion Snip</title>
 <link rel="stylesheet" href="../../assets/text-size.css">
 <style>
 :root{
@@ -27,11 +27,13 @@ html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent}
 #frozen{position:fixed;inset:0;width:100%;height:100%;object-fit:fill;user-select:none;-webkit-user-drag:none;pointer-events:none;background:transparent}
 #frozen[src=""]{display:none}
 /* top toolbar */
-#bar{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:20;cursor:default;
+#bar{position:fixed;bottom:14px;max-width:calc(100% - 24px);flex-wrap:wrap;left:50%;transform:translateX(-50%);z-index:20;cursor:default;
   display:flex;align-items:center;gap:4px;padding:6px 8px;border-radius:12px;
   background:color-mix(in srgb,var(--bg2) 88%,transparent);
   backdrop-filter:blur(24px) saturate(1.3);-webkit-backdrop-filter:blur(24px) saturate(1.3);
   border:1px solid var(--hair2);box-shadow:0 18px 50px -18px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.05)}
+#bar.at-top{top:14px;bottom:auto}
+#bar button:disabled{opacity:.48;cursor:default}
 [data-theme="light"] #bar{box-shadow:0 18px 44px -20px rgba(20,20,30,.3),inset 0 1px 0 #fff}
 #bar .logo{font-family:var(--font-display);font-size:11px;font-weight:700;letter-spacing:.14em;
   text-transform:uppercase;color:var(--fg);margin:0 8px 0 6px;white-space:nowrap;display:flex;align-items:center;gap:6px}
@@ -170,15 +172,17 @@ body.recording #rec-live{width:100%}
 
 </style>
 </head><body>
-<div id="stage">
+<div id="stage" role="dialog" aria-modal="true" aria-label="Dexerion Snip">
   <img id="frozen" alt="">
   <div id="bar">
     <span class="logo"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8.1 20 18M20 6 8.2 15.9"/></svg>Snip</span>
     <button data-mode="area" class="on">Area snip</button>
+    <button id="window-shot" disabled>Window</button>
     <button data-mode="full">Full page</button>
     <button data-mode="video">Video</button>
-    <span id="hint">Drag to select — click captures visible area</span>
-    <button id="close" title="Cancel (Esc)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <span id="hint" aria-live="polite">Preparing window screenshot…</span>
+    <button id="bar-move" title="Move toolbar to top" aria-label="Move toolbar to top"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg></button>
+    <button id="close" title="Cancel (Esc)" aria-label="Exit Snip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div id="sel" hidden></div>
   <div id="actions" hidden>
@@ -222,7 +226,8 @@ let previewUrl = null, previewKind = 'snip';
 let previewVideoUrl = null; // object URL for the recorded clip (revoked on retake)
 let recVideoBlob = null;
 let recVideoSecs = 0;
-let frozenShot = null, frozenImg = null; // frozen tab frame (see dex:snip-init)
+let frozenShot = null, frozenImg = null;
+let frameRequest = 0;
 
 window.dexerion.on('dex:ui-theme', d => { if (d?.fontSize) document.documentElement.dataset.textSize = d.fontSize; });
 window.dexerion.on('dex:snip-init', (d) => {
@@ -237,21 +242,69 @@ window.dexerion.on('dex:snip-init', (d) => {
   // Exact capture id of this window: recording pins to it by id, so the clip
   // can never come from a look-alike window underneath.
   selfSourceId = (d && d.mediaSourceId) || '';
-  if (attachMode) $('#hint').textContent = 'Drag to select for the chat — click captures visible area';
-  // Frozen page frame: the window is opaque (transparency is unusable on
-  // this compositor), so this image IS the page the user sees and selects.
-  frozenShot = (d && d.shot && d.shot.dataUrl) ? d.shot : null;
-  frozenImg = null;
-  if (frozenShot) {
-    $('#frozen').src = frozenShot.dataUrl;
-    try {
-      frozenImg = new Image();
-      frozenImg.src = frozenShot.dataUrl;
-    } catch { frozenImg = null; }
-  } else {
-    toast('Live page unavailable — captures run on demand');
-  }
+  setFrozenFrame(d?.shot);
 });
+window.dexerion.on('dex:snip-frame', setFrozenFrame);
+
+function areaHint() {
+  return frozenShot ? (attachMode ? 'Drag to select an area for chat' : 'Drag to select anywhere in the browser')
+    : 'Window capture unavailable. Try opening Snip again.';
+}
+async function setFrozenFrame(frame) {
+  const id = ++frameRequest;
+  $('#window-shot').disabled = true;
+  frozenShot = frozenImg = null;
+  $('#frozen').removeAttribute('src');
+  clearSel();
+  try {
+    if (!frame?.parts?.length) throw new Error('No window frame');
+    const sources = await Promise.all(frame.parts.map(part => loadImg(part.dataUrl)));
+    if (id !== frameRequest) return;
+    const density = Math.max(1, sources[0].naturalWidth / frame.width, sources[0].naturalHeight / frame.height);
+    const scale = Math.min(density, 4096 / Math.max(frame.width, frame.height), Math.sqrt(12000000 / (frame.width * frame.height)));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(2, Math.round(frame.width * scale));
+    canvas.height = Math.max(2, Math.round(frame.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = document.documentElement.dataset.theme === 'light' ? '#f6f6f4' : '#171614';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    frame.parts.forEach((part, i) => {
+      const b = part.bounds;
+      const x = Math.round(b.x * scale), y = Math.round(b.y * scale);
+      const w = Math.round((b.x + b.width) * scale) - x, h = Math.round((b.y + b.height) * scale) - y;
+      ctx.save();
+      if (part.radius > 0) {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, Math.min(part.radius * scale, w / 2, h / 2));
+        ctx.clip();
+      }
+      ctx.drawImage(sources[i], x, y, w, h);
+      ctx.restore();
+    });
+    const dataUrl = canvas.toDataURL('image/png');
+    const image = await loadImg(dataUrl);
+    if (id !== frameRequest) return;
+    frozenImg = image;
+    frozenShot = { dataUrl };
+    $('#frozen').src = dataUrl;
+    $('#window-shot').disabled = false;
+  } catch {
+    if (id === frameRequest && mode === 'area') toast('Could not capture the browser window.');
+  }
+  if (id === frameRequest && mode === 'area') $('#hint').textContent = areaHint();
+}
+
+$('#bar-move').onclick = () => {
+  const control = $('#bar-move');
+  const top = $('#bar').classList.toggle('at-top');
+  control.title = top ? 'Move toolbar to bottom' : 'Move toolbar to top';
+  control.setAttribute('aria-label', control.title);
+};
+$('#window-shot').onclick = () => {
+  if (!frozenShot) return;
+  clearSel();
+  showPreview(frozenShot.dataUrl, 'window');
+};
 
 // Crop the frozen frame to an overlay-CSS-px rect. Full-bleed rects reuse
 // the original PNG with no re-encode loss.
@@ -304,7 +357,7 @@ function setMode(m) {
   document.querySelectorAll('#bar [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   clearSel();
   $('#recpanel').hidden = m !== 'video';
-  $('#hint').textContent = m === 'area' ? 'Drag to select — click captures visible area'
+  $('#hint').textContent = m === 'area' ? areaHint()
     : m === 'full' ? 'Captures the whole page, top to bottom' : 'This window is pre-selected — press Record';
   if (m === 'full') doFull();
   if (m === 'video') loadSources();
@@ -313,7 +366,7 @@ function setMode(m) {
 // ---------- area selection (crosshair drag) ----------
 const stage = $('#stage'), sel = $('#sel'), acts = $('#actions');
 stage.addEventListener('pointerdown', (e) => {
-  if (mode !== 'area' || e.button !== 0) return;
+  if (mode !== 'area' || !frozenShot || e.button !== 0) return;
   if (e.target.closest('#bar,#actions,#preview,#recpanel')) return;
   if (rect && (e.clientX < rect.x || e.clientY < rect.y || e.clientX > rect.x + rect.w || e.clientY > rect.y + rect.h)) {
     clearSel();
@@ -345,7 +398,8 @@ function paintSel() {
   sel.style.left = rect.x + 'px'; sel.style.top = rect.y + 'px';
   sel.style.width = rect.w + 'px'; sel.style.height = rect.h + 'px';
 }
-function clearSel() { rect = null; sel.hidden = true; acts.hidden = true; }
+stage.addEventListener('pointercancel', clearSel);
+function clearSel() { drag = null; rect = null; sel.hidden = true; acts.hidden = true; }
 function showActions() {
   acts.hidden = false;
   const ax = Math.max(8, Math.min(rect.x + rect.w - acts.offsetWidth - 4, window.innerWidth - acts.offsetWidth - 8));
@@ -366,13 +420,7 @@ async function doCapture(how) {
   acts.hidden = true;
   busy(true, 'Capturing…');
   try {
-    let dataUrl;
-    if (frozenShot && frozenShot.dataUrl) dataUrl = await cropFrozen(rect);
-    else {
-      const r = await window.dexerion.invoke('dex:snip-area', rect);
-      if (!r || !r.dataUrl) throw new Error('empty capture');
-      dataUrl = r.dataUrl;
-    }
+    const dataUrl = await cropFrozen(rect);
     busy(false);
     if (how === 'copy') { await copyImage(dataUrl); toast('Copied ✓ — paste it anywhere'); clearSel(); dismiss(); }
     else if (how === 'save') { const r = await saveImage(dataUrl, 'snip'); if (r && !r.canceled) { clearSel(); dismiss(); } }
@@ -428,7 +476,7 @@ function showPreview(url, kind) {
   $('#pv-img').src = url; $('#pv-img').hidden = false; $('#pv-vid').hidden = true;
   $('#pv-copy').style.display = '';
   const kb = Math.round(url.length * 3 / 4 / 1024);
-  $('#pv-meta').textContent = (kind === 'full' ? 'Full page' : 'Snip') + ' • PNG • ~' + kb + ' KB';
+  $('#pv-meta').textContent = (kind === 'full' ? 'Full page' : kind === 'window' ? 'Browser window' : 'Snip') + ' • PNG • ~' + kb + ' KB';
   $('#preview').hidden = false;
 }
 // A discarded screenshot is no longer used by preview, copy, save or attach.

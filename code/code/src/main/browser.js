@@ -1161,6 +1161,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     win.on('focus', () => {
       lastAudioWin = id;
       markInteraction();
+      const snip = snipState.get(id);
+      if (snip && !snip.recording) { try { positionSnip(state, snip, true); } catch {} }
     });
     win.on('blur', () => {
       markWindowEvent();
@@ -1187,7 +1189,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       disposeSuggestView(state);
       try {
         const sn = snipState.get(id);
-        if (sn) { try { sn.view.webContents.close(); } catch {} snipState.delete(id); }
+        if (sn) { snipState.delete(id); destroySnipView(state, sn); }
       } catch {}
       try {
         const rv = reportOverlayState.get(id);
@@ -2193,7 +2195,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
 
   function splitSurfaceAvailable(st) {
     return !st.preview && !st.htmlFullscreen && !st.inspector?.open
-      && !snipState.has(st.id) && !reportOverlayState.has(st.id) && !siteOverlayState.has(st.id);
+      && !reportOverlayState.has(st.id) && !siteOverlayState.has(st.id);
   }
 
   function splitCandidate(st, id) {
@@ -2202,7 +2204,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
 
   function startSplit(st, id) {
-    if (st.split || !splitSurfaceAvailable(st) || st.commandPaletteOpen || !splitCandidate(st, id)
+    if (st.split || snipState.has(st.id) || !splitSurfaceAvailable(st) || st.commandPaletteOpen || !splitCandidate(st, id)
         || !splitView.splitRects(reportOverlayBounds(st))) return false;
     closeSuggest(st.id);
     closeOptionsMenu(st);
@@ -2221,7 +2223,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
 
   function selectSplitPane(st, id) {
-    if (!st?.split?.includes(id) || st.active === id || st.syncingSplitViews || st.commandPaletteOpen
+    if (!st?.split?.includes(id) || snipInputLocked(st) || st.active === id || st.syncingSplitViews || st.commandPaletteOpen
         || st.win.isDestroyed() || !st.win.isVisible() || st.win.isMinimized()) return;
     const view = st.tabs.get(id)?.view;
     if (view?.getVisible()) activateTab(st.id, id);
@@ -2292,17 +2294,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           width: ins.body.width, height: ins.body.height,
         });
       }
-      // Keep an open snip overlay aligned with the tab content on resize.
-      // It is an in-window child view (not a separate OS window), so dialogs
-      // parented to the window always paint above it and it can never wedge
-      // behind a save picker.
-      const sn = snipState.get(winId);
-      if (sn && sn.view && !sn.view.webContents.isDestroyed()) {
-        try {
-          st.win.contentView.addChildView(sn.view); // re-add keeps it above the tab views
-          sn.view.setBounds(snipViewBounds(st, sn));
-        } catch {}
-      }
       // An open report viewer keeps tracking the page area (rail → sidebar),
       // so it stays "on top of the current tab" through resizes and rail
       // drags while the chat remains visible beside it.
@@ -2327,6 +2318,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (rv || sv || st.artifactPreviewCoversChat) syncArtifactPreviewCoverage(st, false, false, true);
       repositionSuggest(st);
       positionOptionsMenu(st, b);
+      // Last child is the input shield, including over menus/previews that re-layout.
+      const snip = snipState.get(st.id);
+      if (snip) positionSnip(st, snip);
       if (endedSplit) pushState(winId);
     } catch {}
   }
@@ -3414,7 +3408,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (request && !request.tab && windows.get(winId)?.active === tabId) closeSuggest(winId);
     }
     wc.on('focus', () => selectSplitPane(windows.get(winId), tabId));
-    wc.on('before-mouse-event', (_ev, mouse) => {
+    wc.on('before-mouse-event', (event, mouse) => {
+      if (snipInputLocked(windows.get(winId))) { event.preventDefault(); return; }
       if (mouse?.type === 'mouseDown') {
         selectSplitPane(windows.get(winId), tabId);
         leaveOmnibox();
@@ -3424,6 +3419,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     wc.on('before-input-event', (ev, input) => {
       if (!input) return;
       const st = windows.get(winId);
+      if (snipInputLocked(st)) { ev.preventDefault(); return; }
       if (input.type === 'keyDown') {
         selectSplitPane(st, tabId);
         closeShellSuggestions();
@@ -7948,6 +7944,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     let altPressed = false;
     contents.on('blur', () => { altPressed = false; });
     contents.on('before-input-event', (event, input) => {
+      if (snipInputLocked(st)) { event.preventDefault(); return; }
       const plain = !input.shift && !input.control && !input.meta;
       let toggle = false;
       if (input.type === 'keyDown' && !input.isAutoRepeat) {
@@ -12138,14 +12135,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }, 5000);
   }
 
-  // ---------- snip tool (screenshot: area / full page + window video) ----------
-  // The overlay is an in-window WebContentsView parked exactly over the active
-  // tab's content view — never a separate OS window. That keeps it inside the
-  // browser: save dialogs parented to the window paint above it, resizes are
-  // handled by layout(), and it can never strand itself behind a modal.
-  // It shows a frozen capturePage() shot of the tab full-bleed (transparency
-  // is unusable on this compositor), the cursor is a crosshair, and the user
-  // drags to select. Area snips crop the frozen frame (WYSIWYG).
+  // ---------- snip tool (area, browser window, full page, and video) ----------
+  // A full-window child view owns input until dismissed. Its still frame
+  // comes from the shell and its own visible child surfaces, not the desktop.
+  function snipInputLocked(st) {
+    const rec = st && snipState.get(st.id);
+    return Boolean(rec && !rec.recording);
+  }
+  function screenshotModal(win) {
+    return [...windows.values()].some(st => st.win === win && snipInputLocked(st));
+  }
   function snipCtx(e) {
     const wc = e.sender;
     if (!e.senderFrame || e.senderFrame !== wc.mainFrame || e.senderFrame.url !== snipPage) return {};
@@ -12158,55 +12157,49 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return {};
   }
   function destroySnipView(st, rec) {
-    if (!rec || !rec.view) return;
+    clearTimeout(rec.guard);
+    if (!rec.view) return;
     try { st.win.contentView.removeChildView(rec.view); } catch {}
-    try {
-      if (!rec.view.webContents.isDestroyed()) rec.view.webContents.close();
-    } catch {}
+    try { if (!rec.view.webContents.isDestroyed()) rec.view.webContents.close(); } catch {}
+  }
+  function restoreSnipInspector(st, rec) {
+    const inspector = rec.hiddenInspector;
+    rec.hiddenInspector = null;
+    if (inspector && st.inspector?.win === inspector && st.inspector.open && !inspector.isDestroyed() &&
+        st.win.isVisible() && !st.win.isMinimized()) inspector.showInactive();
   }
   function closeSnip(st) {
     const rec = snipState.get(st.id);
     if (!rec) return;
     snipState.delete(st.id);
     destroySnipView(st, rec);
-    try { st.win.webContents.send('dex:snip-active', { open: false, recording: false }); } catch {}
-  }
-  // Content-view coordinates (relative to the window's contentView) for the
-  // overlay. Normally the active tab's bounds; while recording a compact
-  // top-centered strip so the page stays visible and Stop stays one click away.
-  function snipViewBounds(st, rec) {
-    let page = null;
     try {
-      const t = st.tabs.get(st.active);
-      if (t && t.view) {
-        const b = t.view.getBounds();
-        if (b && b.width > 0 && b.height > 0) {
-          page = { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) };
-        }
+      restoreSnipInspector(st, rec);
+      st.win.webContents.send('dex:snip-active', { open: false, recording: false });
+      if (st.win.isFocused()) {
+        const current = rec.priorFocus;
+        if (current && !current.isDestroyed() && (current === st.win.webContents ||
+            st.win.contentView.children.some(v => v.getVisible() && v.webContents === current))) current.focus();
+        else st.win.webContents.focus();
       }
     } catch {}
-    if (!page) {
-      const top = chromeH(st), rail = railW(st);
-      let w = 800, h = 600;
-      try {
-        const c = st.win.getContentBounds();
-        w = Math.max(200, c.width - rail);
-        h = Math.max(200, c.height - top);
-      } catch {}
-      page = { x: rail, y: top, width: Math.round(w), height: Math.round(h) };
-    }
-    if (rec && rec.recording) {
-      const w = Math.max(280, Math.min(460, page.width - 16));
-      return {
-        x: Math.round(page.x + Math.max(0, (page.width - w) / 2)),
-        y: Math.round(page.y + 8),
-        width: Math.round(w), height: 52,
-      };
-    }
-    return {
-      x: page.x, y: page.y,
-      width: Math.max(200, page.width), height: Math.max(200, page.height),
-    };
+  }
+  function snipViewBounds(st, rec) {
+    const { width, height } = st.win.getContentBounds();
+    if (!rec.recording) return { x: 0, y: 0, width, height };
+    const page = st.tabs.get(st.active)?.view?.getBounds() || { x: 0, y: chromeH(st), width };
+    const w = Math.min(460, width, Math.max(260, page.width - 16));
+    return { x: Math.max(0, Math.min(width - w, Math.round(page.x + (page.width - w) / 2))),
+      y: Math.max(0, Math.min(height - 52, page.y + 8)), width: w, height: Math.min(height, 52) };
+  }
+  function positionSnip(st, rec, focus = false) {
+    const { win } = st;
+    const contents = rec.view.webContents;
+    if (contents.isDestroyed() || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+    const parent = win.contentView;
+    if (parent.children.at(-1) !== rec.view) parent.addChildView(rec.view);
+    rec.view.setBounds(snipViewBounds(st, rec));
+    if (focus && win.isFocused()) contents.focus();
   }
   function snipStamp() {
     const d = new Date(), p = (n) => String(n).padStart(2, '0');
@@ -12225,25 +12218,27 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     profile.saveSoon();
     notifyDownloads();
   }
-  // Freeze-frame overlay as an in-window child view: this machine's compositor
-  // does not composite transparent windows (raw surface
-  // shows as a pale frame), so a see-through overlay can never show the live
-  // page here. Instead the tab is captured up front and the overlay displays
-  // that shot full-bleed: area snips crop the frozen frame (WYSIWYG), no
-  // transparency needed anywhere in the chain.
+  function snipCapture(st, rec) {
+    const { windowLayers, captureWindowLayers } = require('./snip-window');
+    const inspector = st.inspector?.open ? st.inspector.win : null;
+    const surfaces = windowLayers(st.win, { exclude: rec.view, inspector, radiusFor: v => pageCornerRadii.get(v) || 0 });
+    // Start the owned inspector capture while it is still shown, but hide its
+    // separate native child window before it can receive input above Snip.
+    const capture = captureWindowLayers(surfaces);
+    if (inspector && !inspector.isDestroyed() && surfaces.layers.some(l => l.wc === inspector.webContents)) {
+      rec.hiddenInspector = inspector;
+      try { inspector.hide(); } catch {}
+    }
+    return capture;
+  }
   async function openSnipOverlay(st, opts) {
     const cur = snipState.get(st.id);
-    if (cur && cur.view && !cur.view.webContents.isDestroyed()) {
-      // Re-show on a repeat press: a hidden/stale overlay must never make the
-      // toolbar button look dead. During a recording this brings back the
-      // compact Stop strip.
-      try {
-        st.win.contentView.addChildView(cur.view);
-        cur.view.setBounds(snipViewBounds(st, cur));
-      } catch {}
+    if (cur && !cur.view.webContents.isDestroyed()) {
+      positionSnip(st, cur, !cur.recording);
       return;
     }
-    if (cur) { try { snipState.delete(st.id); } catch {} }
+    if (cur) closeSnip(st);
+    if (!st.win.isVisible() || st.win.isMinimized()) return;
     const view = new WebContentsView({
       webPreferences: {
         preload: path.join(__dirname, '../../preload.js'),
@@ -12251,70 +12246,45 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       },
     });
     localUiPages.set(view.webContents, snipPage);
-    try { view.setBackgroundColor((S.settings.theme || 'dark') === 'light' ? '#f6f6f4' : '#171614'); } catch {}
-    // Exact capture id for THIS window: the overlay pins recording to it by
-    // id instead of guessing from window titles (guessing could land on a
-    // window underneath and record the wrong thing).
+    const theme = S.settings.theme || DEFAULT_THEME;
+    try { view.setBackgroundColor(theme === 'light' ? '#f6f6f4' : '#171614'); } catch {}
     let mediaSourceId = '';
     try { mediaSourceId = st.win.getMediaSourceId() || ''; } catch {}
-    const rec = { view, attach: Boolean(opts && opts.attach), recording: false, mediaSourceId };
+    const rec = { view, attach: Boolean(opts?.attach), recording: false, mediaSourceId,
+      priorFocus: electronWebContents.getFocusedWebContents() };
     snipState.set(st.id, rec);
-    if (st.split) layout(st.id);
-    try { st.win.webContents.send('dex:snip-active', { open: true, recording: false }); } catch {}
-    let shown = false;
-    let guard = null;
-    console.log('[snip] open bounds=' + JSON.stringify(snipViewBounds(st, rec)));
-    // If the overlay never finishes loading, tear it down rather than leaving a
-    // phantom view the button can no longer reach.
-    const drop = () => {
-      clearTimeout(guard);
-      if (snipState.get(st.id) === rec) closeSnip(st);
-    };
-    guard = setTimeout(() => { if (!shown) drop(); }, 12000);
-    view.webContents.on('console-message', (e, level, message, line, sourceId) => {
-      console.log('[snip-console] ' + message + ' (' + sourceId + ':' + line + ')');
+    const drop = () => { if (snipState.get(st.id) === rec) closeSnip(st); };
+    rec.guard = setTimeout(drop, 12000);
+    const wc = view.webContents;
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', event => event.preventDefault());
+    wc.on('render-process-gone', drop);
+    wc.on('destroyed', drop);
+    // Menu accelerators never belong to the modal. Escape works even while
+    // the overlay is still loading; normal Tab/Enter work inside its UI.
+    wc.on('before-input-event', (event, input) => {
+      wc.setIgnoreMenuShortcuts(!rec.recording);
+      if (!rec.recording && input.type === 'keyDown' && input.key === 'Escape') {
+        event.preventDefault();
+        drop();
+      } else if (!rec.recording && (input.control || input.meta || input.alt)) event.preventDefault();
     });
-    view.webContents.on('did-fail-load', (e, code, desc, url) => {
-      console.log('[snip-fail] ' + code + ' ' + desc + ' ' + url);
-      drop();
-    });
-    view.webContents.once('did-finish-load', async () => {
+    try {
+      // Sample before the toolbar's active indicator and Snip controls
+      // appear; physically block the window immediately, without awaiting IPC.
+      const shot = Promise.resolve(snipCapture(st, rec)).catch(() => null);
+      positionSnip(st, rec, true);
+      st.win.webContents.send('dex:snip-active', { open: true, recording: false });
+      const [, frame] = await Promise.all([wc.loadFile(path.join(__dirname, '../renderer/snip.html')), shot]);
       if (snipState.get(st.id) !== rec) return;
-      shown = true;
-      clearTimeout(guard);
-      console.log('[snip] loaded ' + view.webContents.getURL());
-      // Freeze the tab right before showing, so the frame matches the page
-      // the user was just looking at. Failures fall back to a live capture
-      // at snip time (shot:null tells the overlay which path to use).
-      let shot = null;
-      try {
-        const t = st.tabs.get(st.active);
-        const wc = t && t.view && t.view.webContents;
-        if (wc && !wc.isDestroyed()) {
-          const img = await wc.capturePage();
-          const size = img.getSize();
-          if (!img.isEmpty() && size.width > 1 && size.height > 1) {
-            shot = { dataUrl: img.toDataURL() };
-          }
-        }
-      } catch {}
-      if (!shot) console.log('[snip] no frozen frame; overlay falls back to live capture');
-      try {
-        view.webContents.send('dex:snip-init', {
-          fontSize: S.settings.fontSize,
-          theme: S.settings.theme || DEFAULT_THEME, accent: S.settings.accent || DEFAULT_ACCENT,
-          attach: Boolean(opts && opts.attach),
-          shot,
-          mediaSourceId: rec.mediaSourceId || '',
-        });
-        // In-window: add on top of the tab views. layout() keeps it aligned
-        // from here on (resize, inspector, AI sidebar).
-        st.win.contentView.addChildView(view);
-        view.setBounds(snipViewBounds(st, rec));
-        console.log('[snip] shown in-window');
-      } catch {}
-    });
-    view.webContents.loadFile(path.join(__dirname, '../renderer/snip.html'));
+      clearTimeout(rec.guard);
+      wc.send('dex:snip-init', {
+        fontSize: S.settings.fontSize,
+        theme, accent: S.settings.accent || DEFAULT_ACCENT,
+        attach: rec.attach, shot: frame, mediaSourceId,
+      });
+      positionSnip(st, rec, true);
+    } catch { drop(); }
   }
   ipcMain.handle('dex:snip-open', async (e, opts) => {
     const { st } = needChrome(e);
@@ -12342,63 +12312,28 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (st) closeSnip(st);
     return true;
   });
-  ipcMain.handle('dex:snip-hide', (e) => {
-    // Compat: older overlays hid the whole panel while recording. The panel
-    // now shrinks to a Stop strip instead, so hiding only detaches the view.
+  ipcMain.handle('dex:snip-recstate', async (e, { recording } = {}) => {
     const { rec, st } = snipCtx(e);
-    if (rec && st && rec.view && !rec.view.webContents.isDestroyed()) {
-      try { st.win.contentView.removeChildView(rec.view); } catch {}
+    if (!rec || !st) return false;
+    rec.recording = Boolean(recording);
+    if (rec.recording) {
+      restoreSnipInspector(st, rec);
+      rec.view.webContents.setIgnoreMenuShortcuts(false);
+    }
+    positionSnip(st, rec, !rec.recording);
+    st.win.webContents.send('dex:snip-active', { open: true, recording: rec.recording });
+    if (!rec.recording) {
+      const frame = await Promise.resolve().then(() => snipCapture(st, rec)).catch(() => null);
+      if (snipState.get(st.id) === rec && !rec.recording) rec.view.webContents.send('dex:snip-frame', frame);
     }
     return true;
-  });
-  ipcMain.handle('dex:snip-show', (e) => {
-    // Compat: re-attach a detached overlay and pin it above the tab views.
-    const { rec, st } = snipCtx(e);
-    if (rec && st && rec.view && !rec.view.webContents.isDestroyed()) {
-      try {
-        st.win.contentView.addChildView(rec.view);
-        rec.view.setBounds(snipViewBounds(st, rec));
-      } catch {}
-    }
-    return true;
-  });
-  ipcMain.handle('dex:snip-recstate', (e, { recording } = {}) => {
-    const { rec, st } = snipCtx(e);
-    if (rec && st) {
-      rec.recording = Boolean(recording);
-      // Recording shrinks the overlay to a Stop strip (layout keeps it
-      // aligned); stopping restores the full overlay for the preview.
-      try {
-        st.win.contentView.addChildView(rec.view);
-        rec.view.setBounds(snipViewBounds(st, rec));
-      } catch {}
-      try { st.win.webContents.send('dex:snip-active', { open: true, recording: rec.recording }); } catch {}
-    }
-    return true;
-  });
-  // Area snip: capture the tab view, crop to the overlay-relative rect
-  // (scaled from CSS px to device px), return a PNG data URL.
-  ipcMain.handle('dex:snip-area', async (e, { x, y, w, h } = {}) => {
-    const { st } = snipCtx(e);
-    if (!st) throw new Error('no window');
-    const t = st.tabs.get(st.active);
-    if (!t || !t.view) throw new Error('no tab');
-    const img = await t.view.webContents.capturePage();
-    const size = img.getSize();
-    const vb = t.view.getBounds();
-    const sx = size.width / Math.max(1, vb.width), sy = size.height / Math.max(1, vb.height);
-    const rx = Math.max(0, Math.round(Number(x) * sx)), ry = Math.max(0, Math.round(Number(y) * sy));
-    const rw = Math.min(size.width - rx, Math.round(Number(w) * sx));
-    const rh = Math.min(size.height - ry, Math.round(Number(h) * sy));
-    if (rw < 2 || rh < 2) throw new Error('selection too small');
-    return { dataUrl: img.crop({ x: rx, y: ry, width: rw, height: rh }).toDataURL() };
   });
   // Full page: scroll through the document capturing viewports, return the
   // parts + scale so the overlay stitches them on a canvas. Short pages
   // return a single data URL directly.
   ipcMain.handle('dex:snip-full', async (e) => {
-    const { st } = snipCtx(e);
-    if (!st) throw new Error('no window');
+    const { st, rec } = snipCtx(e);
+    if (!st || rec.recording) throw new Error('no screenshot session');
     const t = st.tabs.get(st.active);
     if (!t || !t.view) throw new Error('no tab');
     const wc = t.view.webContents;
@@ -12420,6 +12355,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     let scale = 1;
     try {
       for (let y = 0; y < totalH; y += m.vh) {
+        if (snipState.get(st.id) !== rec || wc.isDestroyed()) throw new Error('Screenshot cancelled.');
         const target = Math.round(Math.min(y, totalH - m.vh));
         await wc.executeJavaScript(`window.scrollTo(0, ${target})`).catch(() => {});
         await sleep(220);
@@ -12879,7 +12815,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
 
   return {
-    newWindow, newPrivateWindow, newTab, openExternalUrl, windowCount, closeWindow, focusWindow, focusAddressBar, registerInternalProtocol, openSkinPreview, capturePreviewShots, skinDirections: () => SKIN_DIRECTIONS.map(d => ({ ...d })),
+    newWindow, newPrivateWindow, newTab, openExternalUrl, windowCount, closeWindow, focusWindow, focusAddressBar, screenshotModal, registerInternalProtocol, openSkinPreview, capturePreviewShots, skinDirections: () => SKIN_DIRECTIONS.map(d => ({ ...d })),
     setupDownloadHandling, restoreSessionOrNewTab, persistAll, syncTheme, openExtensionPopup,
     openPopup, handleWindowOpen, popupCount() { return popupWindows.size; },
     closePopups() { for (const w of [...popupWindows]) { try { if (!w.isDestroyed()) w.close(); } catch {} } },

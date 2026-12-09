@@ -163,3 +163,20 @@ pinning that page again restores the shortcut. The compact and expanded rails
 share that rule. The separate Search with Dexerion AI surface and its Settings
 entry are retired; regular browser search, Dexi chat and its Web Search tool,
 and citations in existing chat history remain.
+
+## Review: Dexi status and Snip
+
+The established Dexi face stays visible independently of hover-only message
+actions. A finished tool call shows an accessible check mark only on verified
+completion; failures and unconfirmed history never get a success mark.
+
+Snip reserves the browser's whole content surface for capture controls.
+Area and Window capture the same frozen, window-owned composition, including
+address bar, tab rail, current content and Dexi sidebar. Nothing is captured
+from other apps or monitors. The toolbar starts at the bottom and can move out
+of a selection. Full page still scrolls the current tab only; video recording
+still leaves the rest of the window interactive, with a compact Stop strip.
+
+New Tab shows the local weekday/date alongside the time, on the same baseline
+and in the same display font. An unobtrusive middle dot separates the two.
+The quote stays top-left, now in the same display family at a readable size.

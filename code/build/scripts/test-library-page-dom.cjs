@@ -287,12 +287,17 @@ test('Files startup inventory still settles an empty query or the newest query w
   }
 });
 
-test('New Tab puts the single local clock under Dexerion and the daily quote outside that column',async t=>{
+test('New Tab puts the single local clock and weekday on one line below Dexerion',async t=>{
   const d=await page(t,'newtab',async channel=>channel==='dex:tasks-list'?[]:{});
   assert.equal(d.querySelectorAll('#clock').length,1);
-  const clock=d.querySelector('.mark h1 + #clock');
+  const clockLine=d.querySelector('.mark h1 + .clockline');
+  assert.ok(clockLine);
+  const clock=clockLine.querySelector('#clock');
   assert.ok(clock);
-  assert.equal(clock.previousElementSibling.textContent,'Dexerion');
+  assert.equal(clockLine.previousElementSibling.textContent,'Dexerion');
+  assert.equal(clock.nextElementSibling.getAttribute('aria-hidden'),'true');
+  assert.match(clockLine.querySelector('#date').textContent,/\d/);
+  assert.equal(d.querySelector('.daylight #date'),null);
   assert.match(clock.textContent,/\d/);
   assert.notEqual(clock.textContent,'--:--');
   assert.doesNotMatch(d.querySelector('.mark').textContent,/Search the web, or type any address/);

@@ -29,8 +29,11 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
 .mark .crest img{width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block}
 .mark h1{margin:12px 0 0;font-family:var(--font-display);font-size:30px;font-weight:600;
   letter-spacing:.14em;text-transform:uppercase;line-height:1.2;color:var(--pfg)}
-.mark .clock{margin:6px 0 0;line-height:1.25;font-size:17px;font-weight:500;
-  font-variant-numeric:tabular-nums;color:var(--pfg-2)}
+.mark .clockline{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;
+  column-gap:.55em;row-gap:.1em;margin:6px 0 0;line-height:1.25;font-family:var(--font-display);
+  font-size:17px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--pfg-2)}
+.clockline .clock{white-space:nowrap}
+.clockline .date-separator{color:var(--pfaint)}
 
 /* ---------- web search ---------- */
 .cmd{position:relative;width:min(620px,100%);margin-top:23px}
@@ -329,13 +332,13 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
 }
 html{background:var(--pbg)}
 body.ai{background:transparent}
-/* ---------- the daily quote, separate from the centered clock ---------- */
+/* ---------- the daily quote, separate from the centered local time ---------- */
 .daylight{position:absolute;inset:24px auto auto 24px;line-height:1.4;min-width:0;
-  width:min(235px,calc((100% - 620px)/2 - 42px));text-align:start}
-.daylight .quote{font-size:13px;color:var(--pfg-2);margin:0;overflow-wrap:anywhere}
+  width:min(265px,calc((100% - 620px)/2 - 42px));text-align:start}
+.daylight .quote{font-family:var(--font-display);font-size:16px;font-weight:500;line-height:1.38;
+  color:var(--pfg-2);margin:0;overflow-wrap:anywhere}
 .daylight .author{font-size:11px;color:var(--pfg-2);margin:4px 0 0}
 .daylight .author::before{content:'— '}
-.daylight .date{font-size:11px;color:var(--pfg-2);margin-top:7px}
 .daylight :is(.quote,.author):empty{display:none}
 body.ai .daylight{display:none}
 
@@ -348,7 +351,7 @@ body.ai .daylight{display:none}
   .daylight{margin-bottom:12px}
   .mark .crest{width:45px;height:45px;border-radius:12px}
   .mark h1{margin-top:7px;font-size:24px}
-  .mark .clock{margin-top:4px;font-size:15px}
+  .mark .clockline{margin-top:4px;font-size:15px}
   .cmd{margin-top:14px}
   #tasks-panel{margin-top:13px}
 }
@@ -364,7 +367,8 @@ body.ai .daylight{display:none}
   .daylight{margin-bottom:9px}
   .daylight .quote{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
     overflow:hidden;font-size:11px}
-  .daylight .author,.daylight .date{font-size:10px;margin-top:1px}
+  .daylight .author{font-size:10px;margin-top:1px}
+  .mark .clockline{font-size:12px}
   .cmd .lead{display:none}
   #q{padding-inline:8px;height:47px}
   #q::placeholder{opacity:0}
@@ -400,13 +404,12 @@ body.ai .daylight{display:none}
 <aside class="daylight" aria-label="Quote of the day">
   <p class="quote" id="quote"></p>
   <p class="author" id="author"></p>
-  <div class="date" id="date"></div>
 </aside>
 
 <div class="mark">
   <div class="crest"><img src="dexerion://assets/logo.png" alt="Dexerion"></div>
   <h1>Dexerion</h1>
-  <p class="clock" id="clock">--:--</p>
+  <p class="clockline"><time class="clock" id="clock">--:--</time><span class="date-separator" aria-hidden="true">·</span><time id="date"></time></p>
 </div>
 
 <div class="cmd">

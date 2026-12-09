@@ -145,7 +145,7 @@ window.dexerion.on('dex:store-detected', ({ url }) => {
   pendingStoreUrl = url;
   $('#store-banner').hidden = false;
 });
-window.dexerion.on('dex:menu', (action, invocation) => menuAction(action, invocation));
+window.dexerion.on('dex:menu', (action, invocation) => { if (!document.body.inert) menuAction(action, invocation); });
 window.dexerion.on('dex:history-updated', () => {});
 window.dexerion.on('dex:bookmark-error', message => commandStatus(message));
 // Video fullscreen: the main process owns the window state; the shell only
@@ -1719,12 +1719,14 @@ function closeMenu() {
 }
 
 // Snip tool (screenshot: area / full page + window video). The overlay is an
-// in-window view over the tab content; the button just opens/focuses it
-// (during a recording it brings back the Stop strip).
+// in-window view over the browser; video uses an interactive Stop strip.
 $('#snip-btn').onclick = () => window.dexerion.invoke('dex:snip-open').catch(() => {});
 window.dexerion.on('dex:snip-active', ({ open, recording } = {}) => {
   const b = $('#snip-btn');
   if (!b) return;
+  const modal = Boolean(open && !recording);
+  document.body.inert = modal;
+  b.setAttribute('aria-expanded', String(Boolean(open)));
   b.classList.toggle('live', Boolean(open));
   b.classList.toggle('rec', Boolean(recording));
   setIcon(b, recording ? 'rec' : 'snip');

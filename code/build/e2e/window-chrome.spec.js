@@ -112,14 +112,20 @@ async function checkNewTabGutter(app, { theme, accent, compact, output }) {
     const contents = view.webContents;
     const geometry = await contents.executeJavaScript(`(async () => {
       await document.fonts.ready;
-      const selectors = ['.mark .crest', '.mark h1', '#clock', '.cmd', '#tasks-panel'];
+      const selectors = ['.mark .crest', '.mark h1', '.clockline', '.cmd', '#tasks-panel'];
       const rects = selectors.map(s => document.querySelector(s)?.getBoundingClientRect());
       if (rects.some(r => !r || r.width <= 0)) return null;
       const [crest, title, clock, search, tasks] = rects;
       const quote = document.querySelector('.daylight').getBoundingClientRect();
       const type = getComputedStyle(document.querySelector('.mark h1'));
       const backdrop = getComputedStyle(document.body);
-      return { font: type.fontFamily, wordmark: type.textTransform,
+      const time = document.querySelector('#clock'), date = document.querySelector('#date');
+      const timeStyle = getComputedStyle(time), dateStyle = getComputedStyle(date);
+      const timeBounds = time.getBoundingClientRect(), dateBounds = date.getBoundingClientRect();
+      const quoteStyle = getComputedStyle(document.querySelector('#quote'));
+      return { datesTogether: timeBounds.right < dateBounds.left && Math.abs(timeBounds.top - dateBounds.top) <= 1 &&
+        Boolean(date.textContent.trim()) && timeStyle.fontFamily === dateStyle.fontFamily && timeStyle.fontSize === dateStyle.fontSize,
+        quoteFont: quoteStyle.fontFamily, quoteSize: parseFloat(quoteStyle.fontSize), font: type.fontFamily, wordmark: type.textTransform,
         tracking: parseFloat(type.letterSpacing) / parseFloat(type.fontSize),
         backdrop: backdrop.backgroundImage, backgroundAnimation: backdrop.animationName,
         accent: backdrop.getPropertyValue('--accent').trim(),
@@ -149,6 +155,9 @@ async function checkNewTabGutter(app, { theme, accent, compact, output }) {
   const visual = await observe(false);
   expect(visual.font).toContain('Geist Variable');
   expect(visual.wordmark).toBe('uppercase');
+  expect(visual.datesTogether).toBe(true);
+  expect(visual.quoteFont).toContain('Geist Variable');
+  expect(visual.quoteSize).toBe(16);
   expect(visual.tracking).toBeCloseTo(.14, 3);
   expect(visual.backdrop.match(/radial-gradient/g)).toHaveLength(2);
   expect(visual.backgroundAnimation).toBe('none');

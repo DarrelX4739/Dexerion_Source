@@ -2,8 +2,12 @@
 const { app, BrowserWindow, Menu } = require('electron');
 
 function buildAppMenu({ browser }) {
-  const activeTab = (fn) => {
+  const available = () => {
     const w = BrowserWindow.getFocusedWindow();
+    return w && !browser.screenshotModal(w) ? w : null;
+  };
+  const activeTab = (fn) => {
+    const w = available();
     if (!w) return;
     w.webContents.send('dex:menu', fn);
   };
@@ -12,8 +16,8 @@ function buildAppMenu({ browser }) {
       label: 'File',
       submenu: [
         { label: 'New tab', accelerator: 'CmdOrCtrl+T', click: () => activeTab('new-tab') },
-        { label: 'New window', accelerator: 'CmdOrCtrl+N', click: () => browser.newWindow() },
-        { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+P', click: () => browser.newPrivateWindow() },
+        { label: 'New window', accelerator: 'CmdOrCtrl+N', click: () => { if (!browser.screenshotModal(BrowserWindow.getFocusedWindow())) browser.newWindow(); } },
+        { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+P', click: () => { if (!browser.screenshotModal(BrowserWindow.getFocusedWindow())) browser.newPrivateWindow(); } },
         { label: 'Bookmark this page', accelerator: 'CmdOrCtrl+D', click: () => activeTab('bookmark') },
         { label: 'Bookmark all tabs', accelerator: 'CmdOrCtrl+Shift+D', click: () => activeTab('bookmark-all-tabs') },
         { label: 'Close tab', accelerator: 'CmdOrCtrl+W', click: () => activeTab('close-tab') },
@@ -35,7 +39,7 @@ function buildAppMenu({ browser }) {
         { label: 'Command palette', accelerator: 'CmdOrCtrl+K', click: () => activeTab('command-palette') },
         { label: 'Search tabs', accelerator: 'CmdOrCtrl+Shift+E', click: () => activeTab('tab-search') },
         { label: 'Full screen', accelerator: 'F11', click: () => activeTab('fullscreen') },
-        { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => browser.focusAddressBar(BrowserWindow.getFocusedWindow()) },
+        { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => { const w = available(); if (w) browser.focusAddressBar(w); } },
     { label: 'Dexerion AI', accelerator: 'CmdOrCtrl+Shift+A', click: () => activeTab('ai-panel') },
         { label: 'New AI chat', accelerator: 'CmdOrCtrl+Shift+O', click: () => activeTab('ai-new-chat') },
         { label: 'Assistant settings', click: () => activeTab('ai-settings') },

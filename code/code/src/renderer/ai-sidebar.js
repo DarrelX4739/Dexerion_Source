@@ -761,7 +761,7 @@
     if (Array.isArray(steps) && steps.length && !isEditing) {
       const wrapSteps = document.createElement('div');
       wrapSteps.className = 'ai-steps';
-      for (const s of steps) wrapSteps.appendChild(makeStepRow(s));
+      for (const s of steps) wrapSteps.appendChild(makeStepRow(s.status === 'live' ? {...s, status:'stopped'} : s));
       wrap.insertBefore(wrapSteps, bubble);
     }
 
@@ -1452,13 +1452,41 @@
     if (docs) docs.checked = Boolean(caps.documents);
   });
 
+  const toolStepLabels = { live: 'Running', ok: 'Completed', bad: 'Failed', asked: 'Skipped', stopped: 'Completion not confirmed' };
+  function stepMark(status) {
+    const mark = document.createElement('span');
+    mark.className = 'ai-step-dot';
+    mark.setAttribute('role', 'img');
+    const tick = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    tick.setAttribute('class', 'ai-step-mark');
+    tick.setAttribute('aria-hidden', 'true');
+    tick.setAttribute('viewBox', '0 0 16 16');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'm3 8 3.3 3.3L13 4.7');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    tick.appendChild(path);
+    mark.appendChild(tick);
+    updateStepMark(mark, status);
+    return mark;
+  }
+  function updateStepMark(mark, status) {
+    const label = toolStepLabels[status] || 'Pending';
+    mark.setAttribute('aria-label', label);
+    mark.title = label;
+  }
+
   function makeStepRow(step) {
     const d = document.createElement('details');
-    d.className = 'ai-step is-' + ((step && step.status) || 'live');
+    const status = step?.status || 'live';
+    d.className = 'ai-step is-' + status;
+    d.dataset.prevStatus = status;
     d.dataset.n = (step && step.n) || 0;
     const sum = document.createElement('summary');
-    const dot = document.createElement('span');
-    dot.className = 'ai-step-dot';
+    const dot = stepMark(status);
     const n = document.createElement('span');
     n.className = 'ai-step-n';
     n.textContent = (step && step.n) || '';
@@ -1486,6 +1514,7 @@
     const nextStatus = step.status || 'live';
     row.className = 'ai-step is-' + nextStatus;
     row.dataset.prevStatus = nextStatus;
+    updateStepMark(row.querySelector('.ai-step-dot'), nextStatus);
     // Flash when a step reaches a terminal state (ok/bad/asked)
     if (prevStatus && prevStatus !== nextStatus && (nextStatus === 'ok' || nextStatus === 'bad' || nextStatus === 'asked')) {
       row.classList.add('ai-step-dot-anim');
@@ -1504,7 +1533,7 @@
         if (summary) summary.appendChild(ms);
       }
       ms.textContent = step.ms >= 1000 ? (step.ms / 1000).toFixed(1) + 's' : Math.round(step.ms) + 'ms';
-    }
+    } else if (ms) ms.remove();
   }
 
   // Live mirror of the step trace while the send is still running; the saved
@@ -1512,7 +1541,6 @@
   function addLiveStep(step) {
     if (!liveStepsEl || !liveStepsEl.isConnected) return;
     const row = makeStepRow(step);
-    row.dataset.skill = String(step.name || '');
     liveStepsEl.appendChild(row);
     messages.scrollTop = messages.scrollHeight;
   }
@@ -1529,20 +1557,17 @@
         existing.status = 'live';
         existing.detail = '';
         existing.ms = 0;
-        updateLiveStep(step.name, 'live', '');
+        paintLiveSkillStep(existing);
         return;
       }
     }
     skillSteps.push(step);
     addLiveStep(step);
   }
-  function updateLiveStep(skillId, status, detail) {
-    if (!liveStepsEl || !liveStepsEl.isConnected) return;
-    const row = liveStepsEl.querySelector('.ai-step[data-skill="' + String(skillId || '') + '"]');
-    if (!row) return;
-    row.className = 'ai-step is-' + status;
-    const body = row.querySelector('.ai-step-body');
-    if (body) body.textContent = detail || '';
+  function paintLiveSkillStep(step) {
+    if (!liveStepsEl?.isConnected) return;
+    const row = liveStepsEl.querySelector('.ai-step[data-n="' + step.n + '"]');
+    if (row) paintStepRow(row, step);
   }
 
   // Plan checklist (update_plan): goal + steps with per-step state. Rendered
@@ -1569,8 +1594,7 @@
       // one that is waiting on others is marked rather than looking idle.
       if (s.status === 'pending' && ready && ready.has(s.id)) row.classList.add('is-ready');
       if (s.status === 'pending' && Array.isArray(s.dependsOn) && s.dependsOn.length) row.classList.add('is-waiting');
-      const dot = document.createElement('span');
-      dot.className = 'ai-step-dot';
+      const dot = stepMark(s.status === 'done' ? 'ok' : s.status === 'doing' ? 'live' : s.status === 'failed' ? 'bad' : s.status === 'blocked' ? 'asked' : 'pending');
       const tx = document.createElement('span');
       tx.textContent = s.text || '';
       if (s.status === 'pending' && ready && ready.has(s.id)) {
@@ -4080,13 +4104,15 @@ function sanitizeInput(text) {
       paintStatus('Running ' + (payload.label || payload.skill) + '\u2026');
       hintNote('Running ' + (payload.label || payload.skill) + '\u2026');
     } else if (payload.type === 'skill-result' && skillSteps) {
-      paintStatus('Working\u2026');
-      for (let i = skillSteps.length - 1; i >= 0; i--) {
-        if (skillSteps[i].name !== payload.skill) continue;
-        skillSteps[i].status = payload.ok ? 'ok' : 'bad';
-        skillSteps[i].detail = payload.ok ? (payload.summary || 'Done.') : (payload.error || 'Failed.');
-        updateLiveStep(payload.skill, skillSteps[i].status, skillSteps[i].detail);
-        break;
+      paintStatus('Working…');
+      // Match the newest unfinished call, not the first visible row that
+      // happens to share a tool name with it. Deliverables can reuse a row.
+      const step = skillSteps.findLast(s => s.name === payload.skill && (s.status === 'live' || oneRowPerSkill(s.name)));
+      if (step && typeof payload.ok === 'boolean') {
+        step.status = payload.ok ? 'ok' : 'bad';
+        step.detail = payload.ok ? (payload.summary || 'Done.') : (payload.error || payload.summary || 'Failed.');
+        step.ms = payload.ms || 0;
+        paintLiveSkillStep(step);
       }
     } else if (payload.type === 'skill-denied' && skillSteps) {
       const step = {
