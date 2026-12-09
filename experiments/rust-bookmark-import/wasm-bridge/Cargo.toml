@@ -1,0 +1,17 @@
+[package]
+name = "dex-bookmark-structure-wasm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dex-bookmark-structure = { path = ".." }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+panic = "abort"

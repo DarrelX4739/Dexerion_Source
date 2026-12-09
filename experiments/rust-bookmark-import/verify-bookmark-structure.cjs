@@ -4,93 +4,12 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
-const path = require('node:path');
-const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
 
-const TARGET_BLOB = '6f67b45451271a95b9b8051aaf0ff1589a1380fd';
-const STOCK = path.resolve(__dirname, '../../code/code/src/main/bookmark-html.js');
-const canonical = fs.readFileSync(STOCK, 'utf8').replace(/\r\n/g, '\n');
-const canonicalBytes = Buffer.from(canonical, 'utf8');
-const gitBlob = createHash('sha1').update('blob ' + canonicalBytes.length + '\0').update(canonicalBytes).digest('hex');
-assert.equal(gitBlob, TARGET_BLOB, 'stock parser source changed; requalify the exact experiment');
-const { parseBookmarkFile, BOOKMARK_FILE_LIMIT } = require(STOCK);
-const boundary = canonical.indexOf('function parseBookmarkFile(');
-assert.ok(boundary > 0);
-// Evaluate shipped *source*, never bookmark text. This keeps private JS
-// helpers byte-identical without changing any shipping module/export.
-const { attributes, decode, MAX_NAME, RAW_LINK_LIMIT, tagAt, rawNames, rawEnds } = new Function('require',
-  canonical.slice(0, boundary) + '\nreturn { attributes, decode, MAX_NAME, RAW_LINK_LIMIT, tagAt, rawNames, rawEnds };')(createRequire(STOCK));
-
-const stockTagOracle = { tagAt, rawNames, rawEnds };
-
-const HEADER = 32, RECORD = 36, SPAN = 8;
-const MAX_RECORDS = 177_004, MAX_SPANS = 700_000, MAX_FOLDERS = 2_004;
-const MAX_OUTPUT = 12 * 1024 * 1024, MAX_TEXT = 16_384;
-const MAGIC = 0x53425844, NONE = 0xffff_ffff, FOLDER = 1, LINK = 2;
-
-function inspect(input, packet) {
-  assert.ok(Buffer.isBuffer(packet) && packet.length >= HEADER && packet.length <= MAX_OUTPUT);
-  const read = offset => packet.readUInt32LE(offset);
-  assert.equal(read(0), MAGIC);
-  assert.equal(read(4), 1);
-  assert.equal(read(8), 0);
-  assert.equal(read(12), input.length);
-  const records = read(16), spans = read(20), folders = read(24);
-  assert.equal(read(28), 0);
-  assert.ok(records <= MAX_RECORDS && spans <= MAX_SPANS && folders <= MAX_FOLDERS);
-  assert.equal(packet.length, HEADER + records * RECORD + spans * SPAN);
-  const spanBase = HEADER + records * RECORD;
-  let nextSpan = 0, seenFolders = 0, priorEmit = -1;
-  const foldersResult = [], linksResult = [];
-  for (let i = 0; i < records; i++) {
-    const offsets = HEADER + i * RECORD;
-    const [kind, attrsAt, attrsEnd, first, count, parent, open, close, emit] =
-      Array.from({ length: 9 }, (_, j) => read(offsets + j * 4));
-    assert.ok(kind === FOLDER || kind === LINK);
-    assert.ok((parent === NONE || parent < seenFolders) && attrsAt <= attrsEnd && attrsEnd + 1 === open);
-    assert.ok(open <= close && close <= emit && emit < input.length && emit > priorEmit);
-    assert.ok(input[attrsEnd] === '>' && input[close] === '<' && input[emit] === '<');
-    assert.equal(kind === FOLDER, close < emit);
-    priorEmit = emit;
-    assert.equal(first, nextSpan);
-    assert.ok(count <= spans - first);
-    const parts = [];
-    let units = 0, end = open - 1;
-    for (let j = first; j < first + count; j++) {
-      const start = read(spanBase + SPAN * j), len = read(spanBase + SPAN * j + 4);
-      assert.ok(len > 0 && start > end && start + len <= close);
-      end = start + len;
-      units += len;
-      assert.ok(units <= MAX_TEXT);
-      parts.push(input.slice(start, end));
-    }
-    nextSpan += count;
-    const attr = attributes(input, { attrsAt, attrsEnd });
-    const label = decode(parts.join('')).trim();
-    const owner = parent === NONE ? null : parent;
-    if (kind === FOLDER) {
-      const root = /^true$/i.test(attr.get('personal_toolbar_folder') || '') ? 'bar'
-        : /^true$/i.test(attr.get('unfiled_bookmarks_folder') || '') ? 'other' : null;
-      const name = label.replace(/[\u0000-\u001f\u007f]+/g, ' ').normalize('NFC').trim().slice(0, MAX_NAME) || 'Folder';
-      foldersResult.push({ name, root, parent: owner });
-      seenFolders++;
-    } else if (attr.get('href')) {
-      // Do not consider provisional anchors without decoded nonblank href.
-      linksResult.push({ href: attr.get('href'), title: label.slice(0, 500), parent: owner });
-    }
-  }
-  assert.equal(nextSpan, spans);
-  assert.equal(seenFolders, folders);
-  if (linksResult.length > RAW_LINK_LIMIT) return null;
-  const top = foldersResult.filter(f => f.parent === null);
-  if (top.length === 2 && !top.some(f => f.root) && !linksResult.some(b => b.parent === null) &&
-      top[0].name === 'Bookmarks bar' && top[1].name === 'Other bookmarks') {
-    top[0].root = 'bar';
-    top[1].root = 'other';
-  }
-  return { folders: foldersResult, links: linksResult };
-}
+const {
+  BOOKMARK_FILE_LIMIT, TARGET_BLOB, HEADER, RECORD, SPAN, MAX_OUTPUT, MAX_RECORDS,
+  NONE, LINK, MAGIC, parseBookmarkFile, inspect, selectPacket, stockTagOracle,
+} = require('./bookmark-boundary.cjs');
 
 function any(body) { return 'https://fixture.invalid/' + body; }
 function anchor(name, label = name) { return '<A HREF="' + any(name) + '">' + label + '</A>'; }
@@ -196,19 +115,6 @@ for (const [prefix, alphabet] of [['grammar-', lexemes], ['grammar-supported-', 
 }
 
 
-function selectPacket(input, obtain, onFallback = parseBookmarkFile) {
-  const fallback = route => ({ route, result: onFallback(input) });
-  if (typeof input !== 'string' || Buffer.byteLength(input) > BOOKMARK_FILE_LIMIT) return fallback('input');
-  let packet;
-  try { packet = obtain(input); }
-  catch { return fallback('transport'); }
-  if (Buffer.isBuffer(packet) && !packet.length) return fallback('scanner');
-  let result;
-  try { result = inspect(input, packet); }
-  catch { return fallback('packet'); }
-  // A validated packet may finalize to stock's null raw-link overflow.
-  return { route: 'rust', result };
-}
 function nativePacket(binary, input) {
   const output = spawnSync(binary, [], { input: Buffer.from(input, 'utf16le'), maxBuffer: MAX_OUTPUT + 512, timeout: 10_000 });
   if (output.error) throw output.error;
@@ -248,11 +154,17 @@ function syntheticPacketControls() {
   checkFallback(() => assert.fail('must not send an over-byte-limit payload'), 'input', scenarios.find(f => f.name === 'input-byte-cap').input);
   const valid = selectPacket(input, () => packet, () => assert.fail('valid packet cannot be counted as fallback'));
   assert.deepEqual(valid, { route: 'rust', result: parseBookmarkFile(input) });
-  return { corrupt: 20, routes: 5 };
+  assert.throws(() => inspect(input.replace('<a', '<b'), packet), assert.AssertionError);
+  assert.throws(() => inspect(input.replace('</a>', '</b>'), packet), assert.AssertionError);
+  return { corrupt: 22, routes: 5 };
 }
 const negatives = syntheticPacketControls();
-const [binary, receiptPath] = process.argv.slice(2);
-assert.ok(binary, 'use: node verify-bookmark-structure.cjs [--source-only | executable [receipt.json]]');
+const [binary, payloadOrReceipt, expectedSha, wasmReceipt] = process.argv.slice(2);
+assert.ok(binary, 'use: verify-bookmark-structure.cjs [--source-only | executable [receipt.json] | --wasm payload sha256 [receipt.json]]');
+const wasm = binary === '--wasm'
+  ? require('./bookmark-wasm-runtime.cjs').openRuntime(payloadOrReceipt, expectedSha)
+  : null;
+const receiptPath = wasm ? wasmReceipt : payloadOrReceipt;
 const counts = { stock: 0, rust: 0, scanner: 0, input: 0 };
 for (const f of scenarios) {
   try {
@@ -266,7 +178,7 @@ for (const f of scenarios) {
     if (f.links !== undefined) assert.equal(reference.links.length, f.links);
     if (f.folders !== undefined) assert.equal(reference.folders.length, f.folders);
     if (binary !== '--source-only') {
-      const finding = selectPacket(f.input, original => nativePacket(binary, original));
+      const finding = wasm ? wasm.parse(f.input) : selectPacket(f.input, original => nativePacket(binary, original));
       assert.deepEqual(finding.result, reference, `${f.name}: output differs from exact stock`);
       assert.equal(finding.route, f.fallback || 'rust', `${f.name}: wrong route (including native process failure/invalid bytes)`);
       counts[finding.route]++;
@@ -276,13 +188,19 @@ for (const f of scenarios) {
     throw error;
   }
 }
-const receipt = { schema: 1, platform: process.platform, node: process.version, stockGitBlob: gitBlob, ...counts,
+const receipt = { schema: 1, platform: process.platform, node: process.version, stockGitBlob: TARGET_BLOB, ...counts,
   grammarCases: 256, adversarialGrammarFallbackCases: requiredFallback.size,
   expectedRoutes: { rust: scenarios.filter(f => !f.fallback).length, scanner: scenarios.filter(f => f.fallback === 'scanner').length, input: scenarios.filter(f => f.fallback === 'input').length },
   malformedPacketControls: negatives.corrupt, fallbackRoutingControls: negatives.routes, scope: binary === '--source-only'
     ? 'stock-source and packet reader controls only; Rust not executed'
-    : 'synthetic standalone native structure + exact stock materializer only; not Wasm, a packaged browser or performance' };
-if (binary !== '--source-only') receipt.binarySha256 = createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
+    : wasm ? 'synthetic in-process Wasm and exact stock materializer only; no worker timing or browser'
+      : 'synthetic standalone native structure + exact stock materializer only; not Wasm, a packaged browser or performance' };
+if (wasm) {
+  receipt.binarySha256 = wasm.digest;
+  receipt.wasmLinearBytes = wasm.heapBytes();
+} else if (binary !== '--source-only') {
+  receipt.binarySha256 = createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
+}
 const json = JSON.stringify(receipt, null, 2) + '\n';
 if (receiptPath) fs.writeFileSync(receiptPath, json);
 process.stdout.write(json);
