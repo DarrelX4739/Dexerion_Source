@@ -1,0 +1,55 @@
+name: Dexerion Rust in-process boundary benchmark
+on:
+  push:
+    branches: [review/dec07-native-qa]
+    paths: [.github/workflows/dexerion-review-rust-boundary.yml]
+permissions:
+  contents: read
+jobs:
+  parity-and-microbenchmark:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.ref == 'refs/heads/review/dec07-native-qa' &&
+      github.event.before == '0dc47554b80c09ee2d2bb04f7cdb3b1e5560ccb8' &&
+      contains(github.event.head_commit.message, '[rust-boundary-bench]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      RUSTFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify unchanged JS policy and compile isolated Wasm module
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object code/code/src/main/memsaver.js)" = d538a07feb276e34afb47792a99e2bb502f5be03
+          rustc --version --verbose
+          rustup target add wasm32-unknown-unknown
+          cd experiments/rust-memory-planner/wasm-bridge
+          cargo test --locked --offline --release
+          cargo build --locked --offline --release --target wasm32-unknown-unknown
+      - name: Run in-process parity and matched end-to-boundary timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix=experiments/rust-memory-planner/wasm-bridge
+          node --test "$prefix/test-adapter.cjs"
+          node "$prefix/bench.cjs" "$prefix/target/wasm32-unknown-unknown/release/dex_memory_planner_wasm_bridge.wasm" rust-boundary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dex-rust-boundary-${{ matrix.os }}
+          path: rust-boundary.json
+          if-no-files-found: warn
+          retention-days: 14
