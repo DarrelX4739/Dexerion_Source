@@ -258,12 +258,22 @@ function summarize(rows) {
  }
  return out;
 }
+function benchmarkSource(platform,env,kind,fixed,extraArgs) {
+ assert(platform==='win32'&&env.GITHUB_ACTIONS==='true'&&!extraArgs,'expected hosted Windows execution');
+ if(env.GITHUB_REF==='refs/heads/dev-V'){
+  assert(fixed===PRODUCT&&['chrome','firefox','edge'].includes(kind),'expected the historical exact-product lane');
+ }else{
+  assert(env.GITHUB_REF==='refs/heads/review/dec07-native-qa'&&env.ORBIT_BENCHMARK==='1','expected the opt-in performance review lane');
+  assert(['chrome','edge'].includes(kind)&&/^[a-f0-9]{40}$/.test(fixed)&&fixed===env.GITHUB_SHA,'expected the exact reviewed candidate');
+ }
+ return fixed;
+}
 async function main() {
  const [kind,dex,out,fixed,...more]=process.argv.slice(2);
- assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_REF==='refs/heads/dev-V'&&fixed===PRODUCT&&!more.length);
- assert(['chrome','firefox','edge'].includes(kind)&&path.isAbsolute(dex)&&path.isAbsolute(out)&&path.basename(dex).toLowerCase()===FILENAME.dexerion);
+ const source=benchmarkSource(process.platform,process.env,kind,fixed,more.length);
+ assert(path.isAbsolute(dex)&&path.isAbsolute(out)&&path.basename(dex).toLowerCase()===FILENAME.dexerion);
  assert(!Object.keys(process.env).some(k=>k.startsWith('DEX_')),'app runtime environment must be unmodified');
- const comparator=installed(kind),report={schema:1,sourceSha:PRODUCT,harnessSha:process.env.GITHUB_SHA,kind,host:os.release(),runnerImage:process.env.ImageVersion,
+ const comparator=installed(kind),report={schema:1,sourceSha:source,harnessSha:process.env.GITHUB_SHA,kind,host:os.release(),runnerImage:process.env.ImageVersion,
   packagedExeSha256:sha(dex),asarSha256:sha(path.join(path.dirname(dex),'resources','app.asar')),comparatorExeSha256:sha(comparator),
   protocol:'Fresh synthetic profiles. Four alternating pairs per workload per comparator on its own same Windows VM. Equivalent visible fixed 480x280 CSS fixture; full window viewports reported (not forced equal). Early live tabs, no sustained idle/discard or wake-performance claim. Chrome/Edge/Dex controlled through loopback CDP, installed release Firefox through loopback GeckoDriver and its recommended automation preferences; observer idle during OS samples. Private working-set MiB over exact browser-owned tree; optional cumulative CPU counter expressed as percent of one core, no value for zero or churn. No GPU or physical-power comparison. Synthetic workloads on VMs, not ordinary-use or marketing estimates.',
   scenes:SCENES,rows:[]};
@@ -286,4 +296,4 @@ async function main() {
  save();if(!report.complete)process.exitCode=1;
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={SCENES,TRIALS,PRODUCT,order,cpuSpan,frontProof,qualifyPair,summarize,serve,median};
+module.exports={SCENES,TRIALS,PRODUCT,benchmarkSource,order,cpuSpan,frontProof,qualifyPair,summarize,serve,median};

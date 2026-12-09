@@ -1,6 +1,18 @@
 'use strict';
 const test=require('node:test'),a=require('node:assert/strict'),http=require('node:http'),vm=require('node:vm');
-const {SCENES,TRIALS,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
+const {SCENES,TRIALS,PRODUCT,benchmarkSource,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
+test('exact review benchmark never falls through to main, mismatched input revisions or other platforms',()=>{
+ const sha='7e0f21aa34500d0e51393788ac860e83c224a9bc';
+ const e={GITHUB_ACTIONS:'true',GITHUB_REF:'refs/heads/review/dec07-native-qa',ORBIT_BENCHMARK:'1',GITHUB_SHA:sha};
+ a.equal(benchmarkSource('win32',e,'edge',sha,0),sha);
+ a.equal(benchmarkSource('win32',e,'chrome',sha,0),sha);
+ for(const env of [{GITHUB_REF:'refs/heads/main'},{ORBIT_BENCHMARK:'0'},{GITHUB_ACTIONS:'false'},{GITHUB_SHA:PRODUCT}]){
+   a.throws(()=>benchmarkSource('win32',{...e,...env},'edge',sha,0));
+ }
+ for(const args of [['linux',e,'edge',sha,0],['win32',e,'edge','not-a-sha',0],['win32',e,'edge',sha,1],['win32',e,'firefox',sha,0]])a.throws(()=>benchmarkSource(...args));
+ a.equal(benchmarkSource('win32',{...e,GITHUB_REF:'refs/heads/dev-V'},'firefox',PRODUCT,0),PRODUCT);
+ a.throws(()=>benchmarkSource('win32',{...e,GITHUB_REF:'refs/heads/dev-V'},'edge',sha,0));
+});
 test('balanced orders across all four scenarios and three separate same-host comparators',()=>{
  for(const kind of ['chrome','firefox','edge'])for(const scene of Object.keys(SCENES)){
   const orders=Array.from({length:TRIALS},(_,r)=>order(kind,r,scene));a.equal(orders.filter(x=>x[0]===kind).length,2);
