@@ -22,7 +22,12 @@ chmod 755 "$dest/Dexerion.AppImage"
 # Restore a deterministic, non-network tab from a disposable profile. Do not
 # confuse a fresh tour, update wizard or unrelated X11 window with the browser.
 printf '%s\n' '{"autoUpdate":false,"welcomeDaily":false,"onboardingDecision":"finished","restoreSession":true}' > "$XDG_CONFIG_HOME/Dexerion/settings.json"
-printf '%s\n' '{"windows":[{"accountId":"default","activeIndex":0,"tabs":[{"url":"about:blank#branded-setup-smoke","title":"Branded Setup smoke"}],"groups":[]}]}' > "$XDG_CONFIG_HOME/Dexerion/tabs.json"
+nonce=${root##*.}
+[[ "$nonce" =~ ^[A-Za-z0-9]{8}$ ]]
+fixture_url="about:blank#branded-setup-$nonce"
+expected_window="$fixture_url — Dexerion"
+printf '{"windows":[{"accountId":"default","activeIndex":0,"tabs":[{"url":"%s","title":"Branded Setup smoke"}],"groups":[]}]}\n' \
+  "$fixture_url" > "$XDG_CONFIG_HOME/Dexerion/tabs.json"
 # Parent already exited by the time extraction finishes, as on a real upgrade.
 sleep 1 & parent=$!
 wait "$parent"
@@ -38,7 +43,9 @@ for ((i=0; i<95; i++)); do
   while IFS= read -r wid; do
     pid=$(xdotool getwindowpid "$wid" 2>/dev/null) || continue
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
-    if node "$script_dir/inspect-linux-upgrade-launch.cjs" "$pid" "$image" "$new_asar" >"$root/witness.log" 2>&1; then
+    title=$(xdotool getwindowname "$wid" 2>/dev/null) || continue
+    [[ "$title" == "$expected_window" ]] || continue
+    if node "$script_dir/inspect-linux-upgrade-launch.cjs" "$pid" "$image" "$new_asar" "$title" "$expected_window" >"$root/witness.log" 2>&1; then
       cat "$root/witness.log"
       success=true
       break

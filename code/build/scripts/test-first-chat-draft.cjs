@@ -1423,3 +1423,43 @@ test('approval details replace prior copy and yes/no hides only the unused textb
   agentOutcome.resolve();
   await until(()=>card.hidden && !card.hasAttribute('aria-describedby'));
 });
+
+test('Tasks completion uses the verified matching reply even without live events', async t => {
+  const h = await setup(t);
+  h.control.send = args => ({
+    ok:true, reqId:args.reqId, text:'Task created.', model:'dexi-local',
+    nativeStep:{name:'manage_tasks',ok:true},
+  });
+  h.el('ai-input').value = 'Create the fixture task.';
+  h.enter();
+  await until(() => h.el('ai-messages').querySelector('.ai-step.is-ok'));
+  const row = h.el('ai-messages').querySelector('.ai-step.is-ok');
+  assert.equal(row.querySelector('summary').getAttribute('aria-label'),'Run Use Dexerion Tasks — Completed');
+  assert.ok(row.querySelector('.ai-step-mark'));
+  const steps = h.chats.get('chat-1').messages.find(m=>m.role==='model').steps;
+  assert.deepEqual(steps.map(({name,status})=>[name,status]),[['manage_tasks','ok']]);
+});
+
+test('a main-owned result replaces a running Tasks row, not a failure with a tick', async t => {
+  const h = await setup(t);
+  h.control.send = args => {
+    h.events.get('dex:ai-skill')({reqId:args.reqId,type:'skill-run',skill:'manage_tasks',label:'Use Dexerion Tasks'});
+    return {ok:true,reqId:args.reqId,text:'No task was written.',nativeStep:{name:'manage_tasks',ok:false}};
+  };
+  h.el('ai-input').value = 'Create the fixture task.';
+  h.enter();
+  await until(() => h.el('ai-messages').querySelector('.ai-step.is-bad'));
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step').length,1);
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step.is-ok').length,0);
+  const label = h.el('ai-messages').querySelector('.ai-step summary').getAttribute('aria-label');
+  assert.equal(label,'Run Use Dexerion Tasks — Failed');
+});
+
+test('a Tasks result from a mismatched reply cannot create a step', async t => {
+  const h = await setup(t);
+  h.control.send = () => ({ok:true,reqId:'earlier',text:'Ordinary reply.',nativeStep:{name:'manage_tasks',ok:true}});
+  h.el('ai-input').value = 'Hello.';
+  h.enter();
+  await until(() => h.el('ai-messages').textContent.includes('Ordinary reply.'));
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step').length,0);
+});

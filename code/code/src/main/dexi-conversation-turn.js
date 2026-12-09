@@ -336,19 +336,24 @@ function createTurn({owner,account,chat,messageId,live,turns,allowed,browser,uti
         }
         emit(name,'skill-run'); ran=true;
         let result, createdTask;
-        if (isTask) result={ok:true,text:runNativeIntent(cmd,{
-          tasks:(action,args)=>{
-            const value=tasks(action,args);
-            if (action==='add') createdTask=value;
-            return value;
-          },
-          formatTaskDue:timedTask ? created=>{
-            if (!Number.isFinite(created.dueMs)) return null;
-            const actual=localClock(new Date(created.dueMs));
-            const label=repeatedTaskOffset(created.dueMs);
-            return actual.date+' at '+actual.time+(label?', first occurrence ('+label+')':'');
-          } : null,
-        })};
+        if (isTask) {
+          let taskVerified = false;
+          const text=runNativeIntent(cmd,{
+            tasks:(action,args)=>{
+              const value=tasks(action,args);
+              if (action==='add') createdTask=value;
+              return value;
+            },
+            onTaskOutcome:outcome=>{taskVerified=outcome;},
+            formatTaskDue:timedTask ? created=>{
+              if (!Number.isFinite(created.dueMs)) return null;
+              const actual=localClock(new Date(created.dueMs));
+              const label=repeatedTaskOffset(created.dueMs);
+              return actual.date+' at '+actual.time+(label?', first occurrence ('+label+')':'');
+            } : null,
+          });
+          result={ok:taskVerified,text};
+        }
         else if (name==='control_pomodoro') {
           const r=executePomodoroSkill(cmd,timer,basic);
           result={ok:r.ok,text:r.result||r.error};

@@ -378,6 +378,17 @@ body.ai .daylight{display:none}
   #q:placeholder-shown ~ .compact-hint{display:block;position:absolute;inset:50% auto auto 9px;
     transform:translateY(-50%);pointer-events:none;color:var(--pfg-2);font-size:16px}
 }
+/* The native Dexi floor can leave just 170×269 for this page. Keep the
+   full search hit target visible, without shrinking the regular New Tab. */
+@media (max-width:260px) and (max-height:320px){
+  body:not(.ai){padding-block-start:6px}
+  .daylight{margin-bottom:4px}
+  .daylight .author{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mark h1{margin-top:4px}
+  .mark .clockline{margin-top:2px}
+  .cmd{margin-top:6px}
+  #q{height:52px}
+}
 @media (forced-colors:active){
   #q:focus{outline-color:Highlight}
 }

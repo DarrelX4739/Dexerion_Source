@@ -9760,6 +9760,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // at send. No page text, disk reads or profile-wide enumeration. The
     // provider chooses the action; these local snapshots never go on the wire.
     const targetTools=['manage_bookmarks','manage_browser_tabs',saveReadingToolId,saveSessionToolId];
+    // Task/timer events are a live preview. Persist the authoritative outcome
+    // with the IPC reply as well, since the reply can arrive before the event.
+    let nativeStep = null;
+
     const nativeTurn=require('./dexi-conversation-turn').createTurn({
       owner:st,account:accountAtSend,chat:chatId,messageId,
       allowed:direct && rows().at(-1)?.text===lastUser.text,
@@ -9784,8 +9788,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       confirm:async(name,proposal)=>(await askSkill(st,{skill:name,args:{},why:'',tier:2},
         {once:true,reqId:id,copy:{label:proposal.title,what:proposal.title,desc:proposal.detail,why:'',
           ...(proposal.yes?{yes:proposal.yes}:{}),...(proposal.no?{no:proposal.no}:{})}})).allow,
-      emit:(name,type,ok)=>{try {sender.send('dex:ai-skill',{reqId:id,type,skill:name,label:skills.skillOf(name)?.name||'Browser action',
-        ...(type==='skill-result'?{ok,summary:ok?'Done locally':'Browser action did not complete'}:{})});} catch {}},
+      emit:(name,type,ok)=>{
+        if (type==='skill-result' && ['manage_tasks','control_pomodoro'].includes(name) && typeof ok==='boolean' && nativeLive())
+          nativeStep = {name,ok};
+        try {sender.send('dex:ai-skill',{reqId:id,type,skill:name,label:skills.skillOf(name)?.name||'Browser action',
+          ...(type==='skill-result'?{ok,summary:ok?'Done locally':'Browser action did not complete'}:{})});} catch {}
+      },
     });
     // The duplicate-current tab tool is not the destructive close-tabs
     // capability. Snapshot the requested scope before the provider replies.
@@ -10055,6 +10063,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       return {
         ok: true, reqId: id, text: r.text, model: last.model, cancelled: r.cancelled,
         skills: r.skills || [], thinking: last.thinking || '',
+        ...(r.localOnly && !r.cancelled && nativeStep && nativeLive() ? {nativeStep} : {}),
         usage: last.usage || null, artifact: last.artifact || null,
         artifactError: last.artifactError || '', artifactWarnings: last.artifactWarnings || [],
         routing: last.routing || null,

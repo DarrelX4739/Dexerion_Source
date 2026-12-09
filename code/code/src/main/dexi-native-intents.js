@@ -90,8 +90,10 @@ function runNativeIntent(command, { tasks, pomodoro, formatTaskDue, onTaskOutcom
   if (action === 'help') return 'A task needs a title and due date. Try “Add a task to buy groceries tomorrow at 15:30”.';
   if (action === 'add') {
     const created=tasks('add',input);
+    const verified=Boolean(created?.id);
+    onTaskOutcome?.(verified);
+    if (!verified) return 'Could not verify that the task was added. Check Tasks before trying again.';
     const due=formatTaskDue?.(created) ?? (display(input.date)+(input.time?' at '+input.time:''));
-    onTaskOutcome?.(Boolean(created?.id));
     return 'Added **'+display(created.title)+'** to your tasks for '+due+'.';
   }
   const all=tasks('list');
@@ -113,7 +115,9 @@ function runNativeIntent(command, { tasks, pomodoro, formatTaskDue, onTaskOutcom
     return '**'+display(matches[0].title)+'** is already '+(completed?'complete':'open')+'.';
   }
   const changed=tasks(action,{id:matches[0].id});
-  onTaskOutcome?.(changed?.id === matches[0].id && changed.done === completed);
+  const verified=changed?.id === matches[0].id && changed.done === completed;
+  onTaskOutcome?.(verified);
+  if (!verified) return 'Could not verify that the task changed. Check Tasks before trying again.';
   return (action==='complete'?'Completed ':'Reopened ')+'**'+display(changed.title)+'**.';
 }
 function validateTaskSkill(params) {

@@ -3832,6 +3832,18 @@ function sanitizeInput(text) {
       if (nativeDestination && (nativeDestination.epoch !== navEpoch || nativeDestination.id !== activeChat?.id)) return;
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };
+        const nativeStep = !nativeCommand && requestId === sentRequestId && result.reqId === sentRequestId ? result.nativeStep : null;
+        if (typeof nativeStep?.ok === 'boolean') {
+          const label = nativeStep.name === 'manage_tasks' ? 'Use Dexerion Tasks'
+            : nativeStep.name === 'control_pomodoro' ? 'Use Dexerion Focus Timer' : null;
+          if (label) {
+            const match = skillSteps.findLastIndex(step => step.name === nativeStep.name && step.status !== 'asked');
+            const receipt = {name:nativeStep.name,what:'Run '+label,status:nativeStep.ok?'ok':'bad',
+              detail:nativeStep.ok?'Done locally':'Browser action did not complete'};
+            if (match >= 0) skillSteps[match] = {...skillSteps[match],...receipt};
+            else skillSteps.push({n:skillSteps.length+1,...receipt});
+          }
+        }
         if (skillSteps && skillSteps.length) {
           // A delayed live result cannot amend a message already persisted.
           // Reconcile only the one logical Report build that this request ran.

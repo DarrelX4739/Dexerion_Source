@@ -1802,3 +1802,13 @@ test('a model-selected single task must not absorb or drop a scheduling dependen
   assert.match((await f.make(u).localTool(action(literal))).text,/Added/);
   assert.deepEqual(f.tasks.map(t=>[t.title,t.date,t.time]),[[literal,date,time]]);
 });
+
+test('a claimed task without a verified ID does not produce a success event or success reply', async()=>{
+  const f=fixture();
+  const turn=f.make(f.user('Make a task called fixture due today'),{
+    tasks(action){assert.equal(action,'add');return {title:'fixture'};}
+  });
+  const outcome=await turn.localTool(response('manage_tasks',{action:'add',title:'fixture'}));
+  assert.match(outcome.text,/Could not verify/);
+  assert.deepEqual(f.events,[['manage_tasks','skill-run'],['manage_tasks','skill-result',false]]);
+});
