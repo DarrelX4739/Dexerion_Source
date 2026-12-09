@@ -1,7 +1,7 @@
 'use strict';
 
 (function expose(root) {
-  const defaults = Object.freeze({ railMode: 'auto', railWidth: 256, railHoverDelay: 280, railCloseDelay: 380, railAnimate: false });
+  const defaults = Object.freeze({ railMode: 'auto', railWidth: 230, railHoverDelay: 280, railCloseDelay: 380, railAnimate: false });
   function preferences(input = {}, base = defaults) {
     const result = { ...defaults };
     for (const [key, min, max] of [['railWidth', 176, 300], ['railHoverDelay', 0, 900], ['railCloseDelay', 0, 1500]]) {
@@ -13,9 +13,10 @@
     return result;
   }
   function storedPreferences(input) {
-    // Promote only the old default; a width chosen in the new Settings is
-    // still its literal pixel value, including a deliberate choice of 204px.
-    if (input?.railWidth === 204 && input.railSizeVersion !== 2)
+    // Rebalance only earlier defaults; a width chosen in the new Settings is
+    // still its literal pixel value, including a deliberate choice of a previous default after this update.
+    if ((input?.railWidth === 204 && !input.railSizeVersion)
+        || (input?.railWidth === 256 && input.railSizeVersion !== 3))
       return preferences({ ...input, railWidth: defaults.railWidth });
     return preferences(input && typeof input === 'object' ? input : {});
   }
@@ -135,7 +136,7 @@
       // Resize the native page only at the transition boundary. The optional
       // motion is a compositor reveal of the rail, not a stream of JS resizes.
       if (open) applyWidth();
-      const compactWidth = Number.parseInt(win.getComputedStyle(rail).getPropertyValue('--tab-compact-width'), 10) || 60;
+      const compactWidth = Number.parseInt(win.getComputedStyle(rail).getPropertyValue('--tab-compact-width'), 10) || 54;
       const cut = Math.max(0, Math.round(rail.getBoundingClientRect().width) - compactWidth);
       if (!cut || (open && wasAnimating)) { applyWidth(); return; }
       const full = 'inset(0 0 0 0)', compact = 'inset(0 ' + cut + 'px 0 0)';
@@ -171,7 +172,7 @@
     function save(patch) {
       const next = preferences(patch, read());
       try {
-        win.localStorage.setItem(storageKey, JSON.stringify({ ...next, railSizeVersion: 2 }));
+        win.localStorage.setItem(storageKey, JSON.stringify({ ...next, railSizeVersion: 3 }));
       } catch { return false; }
       show(next);
       return true;

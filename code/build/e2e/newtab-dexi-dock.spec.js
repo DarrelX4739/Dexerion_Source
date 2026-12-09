@@ -53,17 +53,21 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
     await rpc('dex:ai-open');
     await expect(composer).toBeEditable();
     const originalWidth = (await rpc('dex:ai-ui-get')).width;
+    expect(originalWidth).toBe(432);
+    await expect(composer).toHaveCSS('font-size','12.6px');
+    await expect(composer).toHaveCSS('font-weight','385');
+    expect(await composer.evaluate(node=>getComputedStyle(node).fontFamily)).toContain('Dexerion Sans Orbit');
     const draft = 'Unsent fixture text that the layout must not change.';
     await composer.fill(draft);
     await composer.evaluate(input => input.setSelectionRange(4,11));
     const frames = [
-      { window:[1200,800], pageWidth:660, panelWidth:480 },
-      { window:[650,420], pageWidth:176, panelWidth:414 },
-      // The unchanged 320px Dexi floor takes precedence over the 176px
-      // page target at this size: 550px - 60px Compact - 320px = 170px.
-      { window:[550,360], pageWidth:170, panelWidth:320 },
-      { window:[640,420], pageWidth:176, panelWidth:404 },
-      { window:[1200,800], pageWidth:660, panelWidth:480 },
+      { window:[1200,800], pageWidth:714, panelWidth:432 },
+      { window:[650,420], pageWidth:176, panelWidth:420 },
+      // The 320px minimum keeps resize and header targets usable. This
+      // viewport fits the 54px rail plus the minimum page and the dock.
+      { window:[550,360], pageWidth:176, panelWidth:320 },
+      { window:[640,420], pageWidth:176, panelWidth:410 },
+      { window:[1200,800], pageWidth:714, panelWidth:432 },
     ];
     for (const frame of frames) await test.step('Native dock at '+frame.window.join(' × '), async () => {
       await resize(...frame.window);
@@ -86,11 +90,11 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
         };
       }).toEqual({
         browser: frame.window,
-        dock: [60+frame.pageWidth,frame.panelWidth],
+        dock: [54+frame.pageWidth,frame.panelWidth],
         sameView: true,
-        nativeLeft: 60,
+        nativeLeft: 54,
         nativeWidth: frame.pageWidth,
-        nativeRight: 60+frame.pageWidth,
+        nativeRight: 54+frame.pageWidth,
         nativeBottom: frame.window[1],
         pageWidth: frame.pageWidth,
         pageHeightMatches: true,

@@ -100,8 +100,8 @@ const CHROME_TOP_NO_BOOKMARKS = 84;
 // 204 — every vertical-tabs window had a 34px dead column of chrome between the
 // rail and the page. The shell now measures it (dex:rail-w, same pattern as
 // chrome-h), so this is a starting guess rather than a second source of truth.
-const VERTICAL_RAIL = 256;
-const AI_SIDEBAR_W = 480;      // default open width
+const VERTICAL_RAIL = 230;
+const AI_SIDEBAR_W = 432;      // default open width
 const AI_SIDEBAR_MIN_W = 320;  // resize floor
 const AI_SIDEBAR_MAX_W = 720;  // resize ceiling
 const TOOLBAR_H = 52, BOOKMARKBAR_H = 30;
@@ -10154,7 +10154,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function aiUiPrefs(A) {
     const p = (A && A.aiUi && typeof A.aiUi === 'object') ? A.aiUi : {};
     const layout = String(p.aiLayout || 'a');
-    const rawW = Number(p.width);
+    const legacyDefault = Number(p.width) === 480 && p.widthSizeVersion !== 2;
+    const rawW = legacyDefault ? NaN : Number(p.width);
     return {
       showUsage: p.showUsage !== false,
       aiLayout: layout === 'b' || layout === 'c' ? layout : 'a',
@@ -11447,6 +11448,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       showUsage: p.showUsage === undefined ? cur.showUsage : Boolean(p.showUsage),
       aiLayout: p.aiLayout === undefined ? cur.aiLayout : (nextLayout === 'b' || nextLayout === 'c' ? nextLayout : 'a'),
       width,
+      widthSizeVersion: 2,
       saveChats: p.saveChats === undefined ? cur.saveChats : Boolean(p.saveChats),
       // Plan review for agent runs: off by default, one toggle to switch on.
       agentPlanFirst: p.agentPlanFirst === undefined ? cur.agentPlanFirst : Boolean(p.agentPlanFirst),
@@ -11455,7 +11457,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // above so a stray pointer position cannot break the layout.
     if (width !== cur.width) layout(st.id);
     saveAcc(st.accountId);
-    return A.aiUi;
+    return aiUiPrefs(A);
   });
   ipcMain.handle('dex:ai-agent-run', async (e, { reqId, chatId, messages, pageContext, planFirst } = {}) => {
     const { st, A } = Aof(e);

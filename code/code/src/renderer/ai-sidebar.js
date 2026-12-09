@@ -4887,7 +4887,7 @@ function sanitizeInput(text) {
     }
   }
 
-  let uiPrefs = { showUsage: true, aiLayout: 'a', width: 480 };
+  let uiPrefs = { showUsage: true, aiLayout: 'a', width: 432 };
   async function loadUiPrefs() {
     const prefs = await window.dexerion.invoke('dex:ai-ui-get').catch(() => null);
     if (prefs && typeof prefs === 'object') uiPrefs = prefs;
@@ -4901,7 +4901,7 @@ function sanitizeInput(text) {
   // view, and it is restored on the next boot.
   const AI_W_MIN = 320;
   const AI_W_MAX = 720;
-  const AI_W_DEFAULT = 480;
+  const AI_W_DEFAULT = 432;
   function clampAiWidth(value) {
     const n = Number(value);
     return Math.max(AI_W_MIN, Math.min(AI_W_MAX, Number.isFinite(n) ? Math.round(n) : AI_W_DEFAULT));

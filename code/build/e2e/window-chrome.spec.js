@@ -111,6 +111,10 @@ async function checkNewTabGutter(app, { theme, accent, compact, output }) {
     if (!view?.getVisible()) return null;
     const contents = view.webContents;
     const geometry = await contents.executeJavaScript(`(async () => {
+      const [latin, extended] = await Promise.all([
+        document.fonts.load('530 16px "Dexerion Sans Orbit"', 'Dexerion'),
+        document.fonts.load('385 16px "Dexerion Sans Orbit"', 'Łř'),
+      ]);
       await document.fonts.ready;
       const selectors = ['.mark .crest', '.mark h1', '.clockline', '.cmd', '#tasks-panel'];
       const rects = selectors.map(s => document.querySelector(s)?.getBoundingClientRect());
@@ -129,6 +133,8 @@ async function checkNewTabGutter(app, { theme, accent, compact, output }) {
         authorSize: parseFloat(getComputedStyle(document.querySelector('#author')).fontSize),
         logoWidth: crest.width, timeSize: parseFloat(timeStyle.fontSize), searchHeight: search.height,
         markSize: parseFloat(type.fontSize), font: type.fontFamily, wordmark: type.textTransform,
+        fontWeight: Number(type.fontWeight),
+        filesLoaded: [latin,extended].every(faces => faces.some(face => face.family.includes('Dexerion Sans Orbit') && face.status === 'loaded')),
         tracking: parseFloat(type.letterSpacing) / parseFloat(type.fontSize),
         backdrop: backdrop.backgroundImage, backgroundAnimation: backdrop.animationName,
         accent: backdrop.getPropertyValue('--accent').trim(),
@@ -156,13 +162,15 @@ async function checkNewTabGutter(app, { theme, accent, compact, output }) {
       g.center.every(v => Math.abs(v - g.width / 2) <= 1) && g.inOrder && g.quoteAbove && g.quoteLeft && g.noStars);
   }, { message: theme + ' New Tab controls center without displacing the upper-left quote or overflowing' }).toBe(true);
   const visual = await observe(false);
-  expect(visual.font).toContain('Geist Variable');
+  expect(visual.font).toContain('Dexerion Sans Orbit');
   expect(visual.wordmark).toBe('uppercase');
+  expect(visual.filesLoaded).toBe(true);
+  expect(visual.fontWeight).toBe(530);
   expect(visual.datesTogether).toBe(true);
-  expect(visual.quoteFont).toContain('Geist Variable');
+  expect(visual.quoteFont).toContain('Dexerion Sans Orbit');
   expect(visual).toMatchObject(compact
-    ? { quoteSize:18, authorSize:13, markSize:30, logoWidth:57, timeSize:18.5, searchHeight:67 }
-    : { quoteSize:21.5, authorSize:15, markSize:38, logoWidth:78, timeSize:21, searchHeight:67 });
+    ? { quoteSize:16.2, authorSize:11.7, markSize:27, logoWidth:51, timeSize:16.65, searchHeight:60 }
+    : { quoteSize:19.35, authorSize:13.5, markSize:34.2, logoWidth:70, timeSize:18.9, searchHeight:60 });
   expect(visual.tracking).toBeCloseTo(.14, 3);
   expect(visual.backdrop.match(/radial-gradient/g)).toHaveLength(2);
   expect(visual.backgroundAnimation).toBe('none');
@@ -182,7 +190,7 @@ test('native caption controls leave room for the address and page at wide and co
     const rail = win.locator('#tabstrip');
     const setRail = railMode => win.evaluate(mode => window.DexSidebarRailSettings.apply({ railMode:mode }),railMode);
     await setRail('compact');
-    await expect(rail).toHaveCSS('width','60px');
+    await expect(rail).toHaveCSS('width','54px');
     await expect(win.locator('#tabs .tab .fav').first()).toHaveCSS('width','21px');
     await expect(win.locator('#newtab-btn svg')).toHaveCSS('width','20px');
     await app.evaluate(({ BrowserWindow }) => {
@@ -195,7 +203,7 @@ test('native caption controls leave room for the address and page at wide and co
     await checkNewTabGutter(app, { theme:'dark', compact:false,
       output:testInfo.outputPath('appearance-dark-newtab-centered.png') });
     await setRail('expanded');
-    await expect(rail).toHaveCSS('width','256px');
+    await expect(rail).toHaveCSS('width','230px');
     await expect(win.locator('#tabs .tab .t').first()).toHaveCSS('font-size','15.5px');
     await setRail('compact');
 

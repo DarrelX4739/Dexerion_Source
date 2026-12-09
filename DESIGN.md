@@ -193,3 +193,21 @@ continue to be literal settings; the legacy 204px default opens at 256px.
 In Auto, hovering over the pin area or any other rail area expands it.
 A pointer-down already in progress completes before an Auto transition; a
 deliberately open compact pin tray and the explicit Compact mode are stable.
+
+## Orbit type and scale rebalance
+
+Darrel approved the more distinctive Dexerion Sans Orbit specimen. This
+locally bundled Geist derivative changes the shared UI and display families,
+retaining the coloured surfaces, original icon artwork, Geist Mono, report
+reading type, website styling and non-Latin/system fallbacks. Use 385 for
+routine text, 460 for medium and 530 for headings. Retain a visible hierarchy
+without a heavy wordmark or sidebar.
+
+The earlier enlarged New Tab brand, clock, quote, search, tasks and rail
+controls are approximately 90% of the preceding review build. The compact
+rail is 54px, expanded default 230px, and default Dexi 432px. The last shipped
+default values migrate once; saved nondefault widths and widths explicitly
+selected after this revision remain literal. Keep the 320px Dexi floor and
+its 176px page reserve, focus targets and native view placement. The default
+toolbar controls, address field, shared body type and settings row type grow
+by roughly 10%, with responsive breakpoints and input behavior preserved.

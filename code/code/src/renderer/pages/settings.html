@@ -55,9 +55,9 @@
   --m-tab:rgba(21,22,28,.08);--m-on:#15161c;--m-tab-r:0;--m-bar-r:0;--m-body-r:0;
   --m-onmark:inset 0 -3px 0 #ff3d81;--m-gl:#ff3d81}
 .themeopt .lbl{display:flex;align-items:center;justify-content:space-between;
-  padding:9px 12px;font-size:12.5px;font-weight:600;border-top:1px solid var(--pborder)}
+  padding:9px 12px;font-size:13.75px;font-weight:530;border-top:1px solid var(--pborder)}
 .themeopt .ltx{display:flex;flex-direction:column;gap:1px;min-width:0;text-align:left}
-.themeopt .ltx small{font-size:11px;font-weight:500;color:var(--pmuted);line-height:1.35}
+.themeopt .ltx small{font-size:12.1px;font-weight:460;color:var(--pmuted);line-height:1.35}
 /* the theme grid flows so five tiles never leave a hole in the row */
 .themes.pick{grid-template-columns:repeat(auto-fill,minmax(176px,1fr))}
 .themeopt .tick{width:15px;height:15px;border-radius:50%;border:1px solid var(--pborder-2)}
@@ -74,7 +74,7 @@
 .type-choice{display:inline-flex;min-width:0;margin:0;padding:2px;border:1px solid var(--pborder-2);border-radius:6px;background:var(--pfield)}
 .type-choice label{position:relative;cursor:pointer}
 .type-choice input{position:absolute;opacity:0;width:1px;height:1px}
-.type-choice span{display:grid;place-items:center;min-height:30px;padding:3px 11px;border-radius:3px;font-size:13px;color:var(--pfg-2);line-height:1.4}
+.type-choice span{display:grid;place-items:center;min-height:33px;padding:3.3px 12.1px;border-radius:3px;font-size:14.3px;color:var(--pfg-2);line-height:1.4}
 .type-choice label:hover span{background:var(--phover);color:var(--pfg)}
 .type-choice input:checked + span{color:var(--pfg);font-weight:650;background:var(--pbtn);box-shadow:inset 0 -2px var(--accent)}
 .type-choice input:focus-visible + span{outline:2px solid var(--pfg);outline-offset:-2px}
@@ -85,14 +85,14 @@
 .statusdot.off{background:var(--pborder-2)}
 .about{display:flex;gap:16px;align-items:center}
 #release-highlights{margin-top:16px;border-top:1px solid var(--pborder);padding-top:12px}
-#release-highlights summary{width:fit-content;cursor:pointer;font-weight:600}
+#release-highlights summary{width:fit-content;cursor:pointer;font-weight:530}
 #release-highlights ul{padding-inline-start:22px;color:var(--pfg-2)}
 #release-highlights li+li{margin-top:5px}
-.dx-note code{font-family:var(--font-mono);font-size:11.5px;background:var(--pfield);
+.dx-note code{font-family:var(--font-mono);font-size:12.65px;background:var(--pfield);
   border:1px solid var(--pborder);border-radius:var(--r-xs);padding:1px 5px}
 
 #sidebar input[type=number] { width:90px; }
-#sidebar-save-status { min-height:1em; color:var(--pmuted); font-size:12px; }
+#sidebar-save-status { min-height:1em; color:var(--pmuted); font-size:13.2px; }
 #sidebar-save-status[data-error], #download-rule-status[data-error] { color:var(--dx-danger); }
 #download-rule .ctl { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
 #download-rule-ext { width:104px; }
@@ -114,18 +114,18 @@
 #settings-query{min-width:min(240px,100%);max-width:100%}
 #settings-query::-webkit-search-cancel-button{display:none}
 #settings-query:focus-visible{outline:2px solid var(--pfg);outline-offset:2px;box-shadow:none}
-#settings-search-status{display:block;flex-basis:100%;color:var(--pfg-2);font-size:12px}
+#settings-search-status{display:block;flex-basis:100%;color:var(--pfg-2);font-size:13.2px}
 /* Keep the empty live region registered without taking a flex slot. */
 #settings-search-status:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* Keep the S-Release navigation column and present one section at a time. */
 .settings-cards { min-width:0; }
 .settings-index { min-width:0; margin-bottom:14px; color:var(--pfg-2); }
-.settings-index summary { width:fit-content; padding:7px 4px; font:600 12px/1.35 var(--font); cursor:pointer; }
+.settings-index summary { width:fit-content; padding:7px 4px; font:530 13.2px/1.35 var(--font); cursor:pointer; }
 .settings-links { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:1px; }
 .settings-links a {
   display:flex; align-items:center; min-height:30px; padding:4px 7px;
-  color:var(--pfg-2); font-size:12px; border-radius:4px; text-decoration:none; overflow-wrap:anywhere;
+  color:var(--pfg-2); font-size:13.2px; border-radius:4px; text-decoration:none; overflow-wrap:anywhere;
 }
 .settings-links a[hidden], .settings-index[hidden] { display:none; }
 .settings-links a:hover, .settings-links a:focus-visible { color:var(--pfg); background:var(--phover); }
@@ -360,7 +360,7 @@
   <div class="dx-card-body">
     <div class="about">
       <img src="dexerion://assets/logo.png" alt="Dexerion" style="width:46px;height:46px;border-radius:13px;border:1px solid var(--pborder)">
-      <div><b id="about-release" style="font-size:14px">Dexerion</b><br><span class="dx-note" id="about-version"></span><br><span class="dx-note">Standalone Chromium-based desktop browser. Profile data lives in your OS app-data directory under “Dexerion”.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
+      <div><b id="about-release" style="font-size:15.4px;font-weight:530">Dexerion</b><br><span class="dx-note" id="about-version"></span><br><span class="dx-note">Standalone Chromium-based desktop browser. Profile data lives in your OS app-data directory under “Dexerion”.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
     </div>
     <details id="release-highlights" hidden>
       <summary>What’s New</summary>

@@ -210,7 +210,7 @@ test('native split reuses two page views and keeps both painted underneath the b
       '/right': { id: original.pages['/right'].id, attached: true, visible: true },
     });
     expect((await panels()).nativePageIds).toEqual(original.nativePageIds);
-    await expectBounds(60);
+    await expectBounds(54);
     await expectPaint('/left', [195, 75, 66]);
     await expectPaint('/right', [54, 178, 84]);
 
@@ -234,7 +234,7 @@ test('native split reuses two page views and keeps both painted underneath the b
       '/right': { id: prior.pages['/right'].id, attached: true, visible: true,
         bounds: { width: prior.pages['/right'].bounds.width - 40 } },
     });
-    await expectBounds(60);
+    await expectBounds(54);
     await run.win.locator('#rail-pin').click();
     await expect.poll(async () => (await panels()).pages['/left'].bounds.x).toBeGreaterThan(100);
     expect((await panels()).content.width).toBe(narrow.width);

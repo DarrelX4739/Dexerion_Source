@@ -2,11 +2,13 @@ const { it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createRailController, preferences, storedPreferences, defaults } = require('../../code/src/renderer/tab-rail');
 
-it('enlarges the default rail and preserves explicitly selected widths', () => {
-  assert.equal(preferences({}).railWidth, 256);
-  assert.equal(storedPreferences({ railWidth: 204 }).railWidth, 256);
+it('rebalances the default rail and preserves other explicitly selected widths', () => {
+  assert.equal(preferences({}).railWidth, 230);
+  assert.equal(storedPreferences({ railWidth: 204 }).railWidth, 230);
   assert.equal(storedPreferences({ railWidth: 204, railSizeVersion: 2 }).railWidth, 204);
   assert.equal(storedPreferences({ railWidth: 220 }).railWidth, 220);
+  assert.equal(storedPreferences({ railWidth: 256, railSizeVersion: 2 }).railWidth, 230);
+  assert.equal(storedPreferences({ railWidth: 256, railSizeVersion: 3 }).railWidth, 256);
 });
 
 function setup() {
