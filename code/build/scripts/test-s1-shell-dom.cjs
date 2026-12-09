@@ -818,7 +818,7 @@ test('Dexi consent waits for a separate keyboard gesture and accepts deliberate 
   assert.deepEqual(decisions().at(-1),{id:'explicit-click',allow:true,scope:'always'});
 });
 
-test('duplicate tab titles add only hostname and stable local context without changing focus', async t => {
+test('duplicate tab titles show only hostnames but retain stable accessible names and focus', async t => {
   const {doc,$,state,calls,emit} = await shell(t);
   state.active = 't2';
   state.tabs = [
@@ -840,7 +840,11 @@ test('duplicate tab titles add only hostname and stable local context without ch
   assert.equal(label('t12'),'Unique');
   assert.equal(label('t13'),'Same label (tab 4)');
   assert.equal(label('t15'),'208');
-  assert.equal(hint('t2').textContent,'alpha.example#1');
+  assert.equal(hint('t2').textContent,'alpha.example');
+  assert.equal(hint('t10').textContent,'alpha.example');
+  assert.equal(hint('t11').textContent,'beta.example');
+  assert.equal(hint('t13'), null, 'no empty hint or number for a hostless URL');
+  assert.equal(doc.querySelector('.tab-context-number'), null);
   assert.equal(hint('t2').getAttribute('aria-hidden'),'true');
   assert.equal(hint('t12'), null);
   assert.equal(button('t14'), null, 'inactive pins stay out of the regular rail');

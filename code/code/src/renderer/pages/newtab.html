@@ -4,20 +4,31 @@
 <link rel="stylesheet" href="dexerion://assets/ai-artifacts.css">
 <script src="dexerion://assets/quotes.js"></script>
 <style>
-/* The start page stays quiet: one column, restrained accent and no scenery. */
+/* Keep the reading surface neutral; only two quiet, static accents tint its edges. */
 body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12vh,112px) 24px 36px;
   background:var(--pbg);color:var(--pfg);font-family:var(--font)}
-:root body:not(.ai){background:#121314}
-:root[data-theme="light"] body:not(.ai){background:#fff}
+:root body:not(.ai){
+  --launch-base:#121314;
+  --launch-wash:17%;
+  --launch-wash-soft:9%;
+  --launch-focus:color-mix(in srgb,var(--accent) 52%,var(--pfg));
+  background-color:var(--launch-base);
+  background-image:
+    radial-gradient(ellipse min(55vw,680px) min(51vh,420px) at 89% 0%,
+      color-mix(in srgb,var(--accent) var(--launch-wash),transparent),transparent),
+    radial-gradient(ellipse min(45vw,540px) min(36vh,320px) at 7% 100%,
+      color-mix(in srgb,var(--accent) var(--launch-wash-soft),transparent),transparent);
+}
+:root[data-theme="light"] body:not(.ai){--launch-base:#fff;--launch-wash:9%;--launch-wash-soft:5%}
 :root body:not(.ai)::before{display:none}
-body:not(.ai){--launch-focus:color-mix(in srgb,var(--accent) 52%,var(--pfg))}
+@media (forced-colors:active){:root body:not(.ai){background-image:none}}
 
 /* ---------- identity and local time ---------- */
 .mark{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:100%}
 .mark .crest{width:62px;height:62px;border-radius:17px;display:grid;place-items:center}
 .mark .crest img{width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block}
-.mark h1{margin:12px 0 0;font-family:var(--font-display);font-size:28px;font-weight:600;
-  letter-spacing:-.035em;line-height:1.2;color:var(--pfg)}
+.mark h1{margin:12px 0 0;font-family:var(--font-display);font-size:30px;font-weight:600;
+  letter-spacing:.14em;text-transform:uppercase;line-height:1.2;color:var(--pfg)}
 .mark .clock{margin:6px 0 0;line-height:1.25;font-size:17px;font-weight:500;
   font-variant-numeric:tabular-nums;color:var(--pfg-2)}
 

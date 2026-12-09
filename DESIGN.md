@@ -139,10 +139,12 @@ focus and draft back on exit.
 ## Approved centered New Tab and bookmark access
 
 The New Tab uses a centered wordmark, local clock and search. Tasks sit
-directly below search, and the quote starts at the top left. Dark and light
-use solid neutral surfaces with the saved accent reserved for details
-including focus. The profile control has its own space at the right edge
-of the toolbar.
+directly below search, and the quote starts at the top left. The original
+tracked uppercase Geist wordmark is back, with two small, static washes of
+the saved accent fading into a neutral surface in each theme. Forced colours
+suppress the washes. The profile control has its own space at the right
+edge of the toolbar. Duplicate tabs no longer show numbered badges;
+wide rails retain a hostname hint and assistive names remain distinct.
 
 The removed New Tab shelf and toolbar star are presentation only. Keep the
 sidebar's starred shortcuts, pinned tabs, optional bookmarks bar and

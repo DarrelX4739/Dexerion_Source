@@ -25,17 +25,14 @@ body:not(.vertical) #rail-head #rail-tab-search,
 #tabstrip:not(.rail-open) #rail-head #rail-tab-search { display:none; }
 @media (max-width:479px) { #rail-head #rail-tab-search { display:none; } }
 .tab-select > .tab-context { display:none; }
-body.vertical #tabstrip.rail-open #tabs > .tab .tab-context {
-  display:flex; align-items:center; gap:3px; flex:0 1 auto; max-inline-size:42%; min-inline-size:0;
-  color:var(--fg2); font-size:.85em; font-weight:400; white-space:nowrap;
-}
-/* At 176px the title needs the room more than a second clipped string.
-   Keep a unique short number, then reveal the host when the rail can fit it. */
-.tab-context-host { display:none; overflow:hidden; text-overflow:ellipsis; }
+/* Reclaim the full title width in a narrow rail; show the host only with room. */
 @container regular-tabs (min-width: 224px) {
-  .tab-context-host { display:block; }
+  body.vertical #tabstrip.rail-open #tabs > .tab .tab-context {
+    display:block; flex:0 1 auto; max-inline-size:42%; min-inline-size:0;
+    color:var(--fg2); font-size:.85em; font-weight:400; white-space:nowrap;
+  }
 }
-.tab-context-number { flex:none; font-variant-numeric:tabular-nums; }
+.tab-context-host { display:block; overflow:hidden; text-overflow:ellipsis; }
 body.vertical #tabstrip #rail-timer, body.vertical #tabstrip #rail-tasks {
   flex:0 1 auto; max-height:min(29vh,230px); margin-top:4px; border-top-color:var(--hair);
 }

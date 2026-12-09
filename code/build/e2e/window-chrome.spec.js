@@ -104,19 +104,26 @@ async function expectPageBelowChrome(app, win) {
 
 // Measure the actual attached New Tab child, not the shell behind it or a page
 // reconstructed from the HTML. Only this new, disposable profile is sampled.
-async function checkNewTabGutter(app, { theme, compact, output }) {
+async function checkNewTabGutter(app, { theme, accent, compact, output }) {
   const observe = async capture => app.evaluate(async ({ BrowserWindow }, { theme, compact, capture }) => {
     const owner = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
     const view = owner?.contentView.children.find(v => v.webContents?.getURL() === 'dexerion://newtab');
     if (!view?.getVisible()) return null;
     const contents = view.webContents;
-    const geometry = await contents.executeJavaScript(`(() => {
+    const geometry = await contents.executeJavaScript(`(async () => {
+      await document.fonts.ready;
       const selectors = ['.mark .crest', '.mark h1', '#clock', '.cmd', '#tasks-panel'];
       const rects = selectors.map(s => document.querySelector(s)?.getBoundingClientRect());
       if (rects.some(r => !r || r.width <= 0)) return null;
       const [crest, title, clock, search, tasks] = rects;
       const quote = document.querySelector('.daylight').getBoundingClientRect();
-      return { center: rects.map(r => r.left + r.width/2), width: document.documentElement.clientWidth,
+      const type = getComputedStyle(document.querySelector('.mark h1'));
+      const backdrop = getComputedStyle(document.body);
+      return { font: type.fontFamily, wordmark: type.textTransform,
+        tracking: parseFloat(type.letterSpacing) / parseFloat(type.fontSize),
+        backdrop: backdrop.backgroundImage, backgroundAnimation: backdrop.animationName,
+        accent: backdrop.getPropertyValue('--accent').trim(),
+        center: rects.map(r => r.left + r.width/2), width: document.documentElement.clientWidth,
         inOrder: clock.top >= title.bottom && search.top >= clock.bottom && tasks.top >= search.bottom,
         quoteAbove: quote.top <= crest.top, quoteLeft: quote.left <= 25,
         noStars: !document.querySelector('#starred, #starred-title'),
@@ -139,6 +146,13 @@ async function checkNewTabGutter(app, { theme, compact, output }) {
     return Boolean(g && g.theme === theme && g.width === g.scroll &&
       g.center.every(v => Math.abs(v - g.width / 2) <= 1) && g.inOrder && g.quoteAbove && g.quoteLeft && g.noStars);
   }, { message: theme + ' New Tab controls center without displacing the upper-left quote or overflowing' }).toBe(true);
+  const visual = await observe(false);
+  expect(visual.font).toContain('Geist Variable');
+  expect(visual.wordmark).toBe('uppercase');
+  expect(visual.tracking).toBeCloseTo(.14, 3);
+  expect(visual.backdrop.match(/radial-gradient/g)).toHaveLength(2);
+  expect(visual.backgroundAnimation).toBe('none');
+  if (accent) expect(visual.accent.toLowerCase()).toBe(accent);
   const png = Buffer.from(await observe(true), 'base64');
   expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
   fs.writeFileSync(output, png);
@@ -174,7 +188,7 @@ test('native caption controls leave room for the address and page at wide and co
     // accepting an unreserved overlay or changing the product behavior.
     await expect(async () => expectCaptionLayout(await chromeGeometry(win), 'compact')).toPass({ timeout: 6000 });
     await expectPageBelowChrome(app, win);
-    await checkNewTabGutter(app, { theme:'light', compact:true,
+    await checkNewTabGutter(app, { theme:'light', accent:'#28516a', compact:true,
       output:testInfo.outputPath('appearance-light-compact-newtab-centered.png') });
     const menu = win.getByRole('button', { name: 'Open menu' });
     await menu.click();

@@ -911,23 +911,16 @@ function tabEl(t, i, s, g, context) {
     select.setAttribute('aria-label', name + (t.pinned ? ' (pinned)' : '') + (side ? ' (' + side + ' pane)' : ''));
     if (t.id === s.active) select.setAttribute('aria-current', 'page');
     select.append(fav, title);
-    if (contextName) {
+    // Keep names distinct for assistive tech without painting a numbered badge.
+    if (context?.host) {
       const hint = document.createElement('span');
       hint.className = 'tab-context';
       hint.setAttribute('aria-hidden', 'true');
-      if (context.host) {
-        const host = document.createElement('bdi');
-        host.className = 'tab-context-host';
-        host.dir = 'ltr';
-        host.textContent = context.host;
-        hint.append(host);
-      }
-      if (context.number) {
-        const number = document.createElement('span');
-        number.className = 'tab-context-number';
-        number.textContent = '#' + context.number;
-        hint.append(number);
-      }
+      const host = document.createElement('bdi');
+      host.className = 'tab-context-host';
+      host.dir = 'ltr';
+      host.textContent = context.host;
+      hint.append(host);
       select.append(hint);
     }
     if (!t.pinned) select.setAttribute('aria-keyshortcuts', 'Control+Space Shift+Space');

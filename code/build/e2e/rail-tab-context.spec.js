@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const { launchDexerion } = require('./app');
 
-test('expanded rail exposes search and duplicate context without waking or moving tabs', async ({}, info) => {
+test('duplicate tabs have no visible numbers and rail search preserves their state', async ({}, info) => {
   const requests = [];
   const server = http.createServer((req,res) => {
     const id = Number(/^\/tab\/(\d+)$/.exec(req.url)?.[1]);
@@ -45,20 +45,19 @@ test('expanded rail exposes search and duplicate context without waking or movin
     const button=win.locator('.tab[data-tab-id="'+ids[0]+'"] .tab-select');
     await expect(button).toHaveAccessibleName('Project overview (127.0.0.1, tab 1)');
     await expect(button).toHaveAttribute('aria-current','page');
-    await expect(button.locator('.tab-context')).toBeVisible();
-    await expect(button.locator('.tab-context-host')).toBeHidden();
-    await expect(button.locator('.tab-context-number')).toHaveText('#1');
+    await expect(button.locator('.tab-context')).toBeHidden();
+    await expect(rail.locator('.tab-context-number')).toHaveCount(0);
     const titleBudget = await button.evaluate(element => {
       const title = element.querySelector('.t'), context = element.querySelector('.tab-context');
-      const withNumber = title.getBoundingClientRect().width;
+      const actual = title.getBoundingClientRect().width;
       const old = context.style.display;
       try {
         context.style.display='none';
-        return { withNumber, withoutContext:title.getBoundingClientRect().width };
+        return { actual, withoutContext:title.getBoundingClientRect().width };
       } finally { context.style.display=old; }
     });
-    expect(titleBudget.withNumber).toBeGreaterThanOrEqual(titleBudget.withoutContext * .72);
-    expect(titleBudget.withoutContext-titleBudget.withNumber).toBeLessThanOrEqual(25);
+    expect(titleBudget.actual).toBeGreaterThan(0);
+    expect(titleBudget.actual).toBeCloseTo(titleBudget.withoutContext, 4);
     await expect(launcher).toBeVisible();
     const bounds = await win.evaluate(() => {
       const rect = sel => document.querySelector(sel).getBoundingClientRect().toJSON();
@@ -86,12 +85,14 @@ test('expanded rail exposes search and duplicate context without waking or movin
     }
     await win.evaluate(()=>window.DexSidebarRailSettings.apply({railMode:'expanded',railWidth:248}));
     await expect(button.locator('.tab-context-host')).toBeVisible();
-    await expect(button.locator('.tab-context-number')).toHaveText('#1');
+    await expect(button.locator('.tab-context')).toHaveText('127.0.0.1');
+    await expect(rail.locator('.tab-context-number')).toHaveCount(0);
     await win.screenshot({path:info.outputPath('rail-duplicate-context-wide.png'),scale:'css'});
     await win.evaluate(()=>window.DexSidebarRailSettings.apply({railMode:'compact'}));
     await expect(rail).toHaveClass(/rail-collapsed/);
     await expect(launcher).toBeHidden();
     await expect(button.locator('.tab-context')).toBeHidden();
+    await expect(rail.locator('.tab-context-number')).toHaveCount(0);
     await expect(button).toHaveAccessibleName('Project overview (127.0.0.1, tab 1)');
     expect(await signature()).toEqual(before);
     await win.screenshot({path:info.outputPath('rail-duplicate-context-compact.png'),scale:'css'});
