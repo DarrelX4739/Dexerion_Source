@@ -44,6 +44,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Observe stock Edge then stock Dexerion after a quiet tab session
         shell: pwsh
+        env:
+          ORBIT_BENCHMARK: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && '1' || '0' }}
         run: |
           $exe = Join-Path $env:RUNNER_TEMP 'dex-long-idle/win-unpacked/Dexerion.exe'
           $out = Join-Path $env:RUNNER_TEMP 'dex-long-idle.json'
