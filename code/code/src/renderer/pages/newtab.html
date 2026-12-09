@@ -21,7 +21,7 @@ body:not(.ai){--launch-focus:color-mix(in srgb,var(--accent) 52%,var(--pfg))}
 .mark .clock{margin:6px 0 0;line-height:1.25;font-size:17px;font-weight:500;
   font-variant-numeric:tabular-nums;color:var(--pfg-2)}
 
-/* ---------- search and secondary action ---------- */
+/* ---------- web search ---------- */
 .cmd{position:relative;width:min(620px,100%);margin-top:23px}
 #q{width:100%;height:54px;padding:0 74px 0 42px;border-radius:var(--r-lg);
   font-size:14.5px;background:var(--pfield);border:1px solid var(--pborder-2);box-shadow:none}
@@ -38,13 +38,6 @@ body:not(.ai){--launch-focus:color-mix(in srgb,var(--accent) 52%,var(--pfg))}
 .cmd:has(.dex-suggestions:not([hidden])){z-index:3}
 .cmd .dex-suggestions{position:absolute;inset:calc(100% + 5px) 0 auto;max-height:min(170px,33vh);box-shadow:var(--sh-2)}
 
-.acts{display:flex;max-width:100%;margin-top:12px}
-#ai-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;max-width:100%;
-  padding:7px 10px;border-radius:var(--r-sm);cursor:pointer;font-size:12px;font-weight:500;
-  background:transparent;border:1px solid transparent;color:var(--pfg-2)}
-#ai-btn:hover{background:var(--phover);color:var(--pfg)}
-#ai-btn:focus-visible{outline:2px solid var(--launch-focus);outline-offset:-2px}
-#ai-btn img{object-fit:contain;flex:none}
 .msg .av,.ai-av{width:30px;height:30px;flex:none;border-radius:var(--r-sm);
   display:grid;place-items:center;font-size:12.5px;font-weight:700;overflow:hidden;
   background:hsl(var(--h,210) 34% 22%);color:hsl(var(--h,210) 72% 80%);
@@ -101,7 +94,7 @@ body:not(.ai){--launch-focus:color-mix(in srgb,var(--accent) 52%,var(--pfg))}
 #chat{width:min(720px,94vw);margin:34px auto 0;display:none;flex-direction:column;gap:16px;
   animation:dx-rise .3s var(--ease) both}
 body.ai #chat{display:flex}
-body.ai .mark,body.ai .cmd,body.ai .acts,body.ai #tasks-panel{display:none}
+body.ai .mark,body.ai .cmd,body.ai #tasks-panel{display:none}
 body.ai{padding-top:4vh}
 
 #ai-head{position:relative;display:flex;align-items:center;gap:13px;padding-bottom:16px}
@@ -368,7 +361,7 @@ body.ai .daylight{display:none}
     transform:translateY(-50%);pointer-events:none;color:var(--pfg-2);font-size:14px}
 }
 @media (forced-colors:active){
-  #q:focus,#ai-btn:focus-visible{outline-color:Highlight}
+  #q:focus{outline-color:Highlight}
 }
 @scope (:root:not([data-skin]) body:not(.ai)) {
   /* Keep the three-row resting task viewport and the existing expanded
@@ -417,10 +410,6 @@ body.ai .daylight{display:none}
 <div class="sect" id="tasks-sect"><h2 tabindex="-1">Tasks</h2><span class="ln"></span><span class="n" id="tasks-n"></span></div>
 <p id="tasks-feedback" role="alert"></p>
 <div id="tasks-nt"></div>
-</div>
-
-<div class="acts">
-  <button id="ai-btn"><img src="dexerion://assets/dexi-face.png" width="15" height="11" alt="" draggable="false">Search With Dexerion AI</button>
 </div>
 
 <div id="chat">
@@ -598,8 +587,7 @@ q.focus();
 })();
 
 /* ================= Dexerion AI ================= */
-const aiBtn=document.getElementById('ai-btn'),
-      chat=document.getElementById('chat'),
+const chat=document.getElementById('chat'),
       log=document.getElementById('ai-log'),
       form=document.getElementById('ai-form'),
       box=document.getElementById('ai-box'),
@@ -679,8 +667,6 @@ box.addEventListener('paste',e=>{
   if(!files.length)return;
   e.preventDefault();addImages(files);
 });
-
-aiBtn.onclick=()=>window.dexerion.invoke('dex:aisearch-open').catch(()=>{});
 
 const modelSel=document.getElementById('ai-model');
 let lastNtStatus=null;

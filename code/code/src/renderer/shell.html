@@ -441,69 +441,7 @@
   <!-- Scroll-to-top / scroll-to-bottom floats -->
   <button class="ai-scroll-float" id="ai-scroll-bottom" title="Jump to bottom" aria-label="Jump to bottom"><i data-lucide="chevron-down"></i></button>
   <button class="ai-scroll-float" id="ai-scroll-top" title="Jump to top" aria-label="Jump to top"><i data-lucide="chevron-up"></i></button>
-</aside><div id="ais" hidden aria-label="Search With Dexerion AI">
-  <div class="ais-aura" aria-hidden="true"></div>
-  <div class="ais-top">
-    <div class="ais-brand">
-      <span class="ais-mark" aria-hidden="true"><img src="../../assets/dexi-face.png" width="20" height="15" alt="" draggable="false"></span>
-      <b>Search With Dexerion AI</b>
-    </div>
-    <div class="ais-top-actions">
-      <div class="ais-modes" role="tablist" aria-label="Mode">
-        <button type="button" class="ais-mode on" data-mode="search" role="tab" aria-selected="true">Search</button>
-        <button type="button" class="ais-mode" data-mode="chat" role="tab" aria-selected="false">Chat</button>
-      </div>
-      <button type="button" class="ais-icon" id="ais-new" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
-      <button type="button" class="ais-icon" id="ais-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </div>
-  </div>
-  <div class="ais-body">
-    <div class="ais-scroll" id="ais-scroll">
-      <div class="ais-hero" id="ais-hero">
-        <span class="ais-hero-mark" aria-hidden="true"><img src="../../assets/dexi-idle.png" width="48" height="48" alt="" draggable="false"></span>
-        <h1>Search With Dexerion AI</h1>
-        <p>Ask anything. Dexerion runs the searches, reads the sources, and answers with citations.</p>
-      </div>
-      <div class="ais-msgs" id="ais-msgs" aria-live="polite"></div>
-    </div>
-    <div class="ais-dock">
-      <div class="ais-status" id="ais-status" hidden>
-        <span id="ais-status-label">Working…</span>
-      </div>
-      <div class="ais-connect" id="ais-connect" hidden>
-        <b id="ais-connect-title">Connect Dexerion AI to search</b>
-        <p id="ais-connect-help">Paste your provider API key. It is stored encrypted on this device.</p>
-        <div class="ais-connect-row">
-          <input id="ais-key" type="password" placeholder="API key" autocomplete="off">
-          <button type="button" id="ais-key-save">Connect</button>
-        </div>
-        <small id="ais-key-msg"></small>
-      </div>
-      <form class="ais-composer" id="ais-form" autocomplete="off">
-        <div class="ais-input-row">
-          <span class="ais-mark sm" aria-hidden="true"><img src="../../assets/dexi-face.png" width="20" height="15" alt="" draggable="false"></span>
-          <textarea id="ais-input" rows="1" placeholder="Search With Dexerion AI…" spellcheck="true" autocomplete="off"></textarea>
-          <button type="submit" class="ais-send" id="ais-send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M12 5l7 7-7 7"/></svg></button>
-        </div>
-        <div class="ais-under">
-          <!-- Effort for the search pipeline: ai-search.js wires this group
-               (paintDifficulty/setDifficulty + dex:ai-difficulty-set); the
-               markup had been lost, leaving the surface with no effort control. -->
-          <!-- A radiogroup: ai-search.js sets aria-checked on each option, which
-               only means anything when the options are radios. -->
-          <div class="ais-difficulty" id="ais-difficulty" role="radiogroup" aria-label="Effort">
-            <button type="button" class="ais-diff" data-tier="low" role="radio" aria-checked="false">Low</button>
-            <button type="button" class="ais-diff on" data-tier="medium" role="radio" aria-checked="true">Medium</button>
-            <button type="button" class="ais-diff" data-tier="high" role="radio" aria-checked="false">High</button>
-            <button type="button" class="ais-diff" data-tier="max" role="radio" aria-checked="false">Max</button>
-          </div>
-          <span class="ais-hint" id="ais-hint">Enter to search · Esc to close</span>
-        </div>
-        <div class="ais-suggest" id="ais-suggest" hidden role="listbox" aria-label="Search suggestions"></div>
-      </form>
-    </div>
-  </div>
-</div>
+</aside>
 <div id="store-banner" hidden><span>Chrome Web Store extension detected.</span><button id="store-install">Install in Dexerion</button><button id="store-dismiss" title="Dismiss"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="inspector" hidden>
   <span class="ins-mark"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3"/><path d="m9.5 14.5 5-5M14 9.5h-3.2M14 9.5v3.2"/></svg></span>
@@ -562,6 +500,5 @@
 <script src="../../assets/report-export.js"></script>
 <script src="../../assets/vendor/lucide-shell.js"></script>
 <script src="ai-sidebar.js"></script>
-<script src="ai-search.js"></script>
 </body>
 </html>

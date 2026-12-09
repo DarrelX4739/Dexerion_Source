@@ -102,6 +102,8 @@ test('the rail reveals only the active pin and unpins without closing it in eith
     await expect(tiles).toHaveAttribute('data-tab-id',second.id);
     await tiles.getByRole('button',{name:'Unpin tab'}).press('Enter');
     await expect(tiles).toHaveCount(0);
+    await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+base+'/'+first.title+'"]')).toHaveCount(0);
+    await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+base+'/'+second.title+'"]')).toHaveCount(0);
     await expect(rail.locator('#tabs > .tab[data-tab-id="'+second.id+'"] .tab-select')).toBeFocused();
     expect((await state()).tabs.find(t=>t.id===third.id)?.pinned).toBe(true);
     await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(2);

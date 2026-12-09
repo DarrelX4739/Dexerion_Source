@@ -325,7 +325,7 @@ test('Tasks follow Search and the existing task action keeps its saved-state con
     return {};
   });
   assert.equal(d.querySelector('.cmd + #tasks-panel')?.id,'tasks-panel');
-  assert(d.querySelector('#tasks-panel + .acts #ai-btn'));
+  assert.equal(d.getElementById('ai-btn'),null);
   assert.match(d.querySelector('.tk-desc').textContent,/Put it in the bag/);
   d.querySelector('.tk-exp').click();
   assert.equal(d.querySelector('.tk-exp').getAttribute('aria-expanded'),'true');

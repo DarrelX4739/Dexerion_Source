@@ -380,8 +380,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return st.active === id || Boolean(st.split?.includes(id));
   }
   function syncActivePage(st, visible, detachWhenHidden = true) {
-    const searchDetach = st.searchOpen && Number(BUDGETS.searchPageDetach) !== 0 && process.env.DEX_SEARCH_DETACH !== 'off';
-    const shouldShow = visible && !st.commandPaletteOpen && !searchDetach;
+    const shouldShow = visible && !st.commandPaletteOpen;
     const content = st.win.contentView;
     const pair = st.split;
     if (pair) st.syncingSplitViews = true;
@@ -394,7 +393,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           if (!attached) content.addChildView(view);
           if (!view.getVisible()) view.setVisible(true);
         } else {
-          if (attached && (detachWhenHidden || searchDetach || st.commandPaletteOpen)) content.removeChildView(view);
+          if (attached && (detachWhenHidden || st.commandPaletteOpen)) content.removeChildView(view);
           if (view.getVisible()) view.setVisible(false);
         }
       }
@@ -1123,7 +1122,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       })(),
     );
     const savedTabs = saved && Array.isArray(saved.tabs) && saved.tabs.length ? saved.tabs : null;
-    const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, searchOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, commandPaletteOpen: false, optionsMenu: null, previewMode: opts.skin ? mode : null };
+    const state = { id, win, accountId: aid, tabs: new Map(), order: [], active: null, groups: new Map(), aiOpen: false, aiRequestId: null, aiRequestChatId: null, memNotice: null, memNoticeMutedUntil: 0, preview: Boolean(opts.preview), skin: opts.skin || '', inspector: { open: false, dock: 'bottom', tabId: null, win: null }, htmlFullscreen: false, htmlFullscreenTab: null, fsRestore: null, fsHealTimer: null, commandPaletteOpen: false, optionsMenu: null, previewMode: opts.skin ? mode : null };
     const workspaceRestore = workspaceTabs.readWorkspaces(saved);
     state.workspaces = workspaceRestore.workspaces;
     state.split = null; // Presentation-only; never persisted or restored.
@@ -2193,7 +2192,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
 
   function splitSurfaceAvailable(st) {
-    return !st.preview && !st.htmlFullscreen && !st.searchOpen && !st.inspector?.open
+    return !st.preview && !st.htmlFullscreen && !st.inspector?.open
       && !snipState.has(st.id) && !reportOverlayState.has(st.id) && !siteOverlayState.has(st.id);
   }
 
@@ -2259,13 +2258,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // An open inspector takes a docked slice of the window; the page keeps the
       // rest, so the panel never covers content.
       const ins = fs ? null : inspectorRect(st);
-      // The fullscreen Search With Dexerion AI surface takes the whole window:
-      // hide the page view so the shell (and its overlay) owns every pixel.
-      const page = st.searchOpen ? { x: 0, y: 0, width: 0, height: 0 } : (ins ? ins.page : {
+      const page = ins ? ins.page : {
         x: rail, y: top,
         width: Math.max(0, b.width - rail - (fs ? 0 : (st.aiOpen ? aiSidebarWidth(st, b.width) : 0))),
         height: Math.max(0, b.height - top),
-      });
+      };
       const pair = st.split;
       const panes = pair && splitSurfaceAvailable(st) ? splitView.splitRects(page) : null;
       const endedSplit = pair && !panes && clearSplit(st);
@@ -2392,7 +2389,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function artifactHandoffTarget(st) {
     try {
       const { win } = st;
-      if (windows.get(st.id) !== st || st.preview || st.htmlFullscreen || st.searchOpen || st.commandPaletteOpen ||
+      if (windows.get(st.id) !== st || st.preview || st.htmlFullscreen || st.commandPaletteOpen ||
           snipState.has(st.id) || win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocused()) return null;
       const view = win.contentView.children.at(-1), wc = view?.webContents;
       const rec = [siteOverlayState.get(st.id), reportOverlayState.get(st.id)].find(item => item?.view === view);
@@ -4258,7 +4255,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       }),
       groups: [...st.groups.values()].filter(group => groupIds.has(group.id)),
       bookmarks: A.bookmarks,
-      starredShortcuts: starredShortcuts(A.bookmarks),
+      starredShortcuts: starredShortcuts(A.bookmarks, true),
       bookmarksBar: S.settings.showBookmarksBar,
       ui: {
         fontSize: S.settings.fontSize,
@@ -4610,7 +4607,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   function focusPalettePage(st, tabId, invoker) {
     if (st.active !== tabId || st.commandPaletteOpen || st.htmlFullscreen ||
-        st.searchOpen || st.optionsMenu || snipState.has(st.id)) return false;
+        st.optionsMenu || snipState.has(st.id)) return false;
     try {
       const view = st.tabs.get(tabId)?.view, wc = view?.webContents;
       if (!wc || wc.isDestroyed() || !st.win.isVisible() || st.win.isMinimized() ||
@@ -5287,11 +5284,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const id = tabId || st.active;
     if (workspaceTabs.belongs(st, st.tabs.get(id))) closeTab(st.id, id);
   });
-  ipcMain.handle('dex:activate-tab', (e, tabId, searchSession) => {
+  ipcMain.handle('dex:activate-tab', (e, tabId) => {
     const { st } = needChrome(e);
     if (!workspaceTabs.belongs(st, st.tabs.get(tabId))) return;
     activateTab(st.id, tabId);
-    return revealAcceptedAiSearchNavigation(st, tabId, searchSession);
   });
   ipcMain.handle('dex:reorder-tab', (e, tabId, toIndex) => {
     const { st } = needChrome(e);
@@ -5305,18 +5301,27 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (st.preview || st.private || !getAccountMeta(st.accountId) || !workspaceTabs.belongs(st, tab) ||
         !st.order.includes(id) || typeof pinned !== 'boolean' || Boolean(tab.pinned) === pinned) return false;
     const url = tab.pendingUrl || tab.url;
+    const savedUrl = pinned ? url : tab.sidebarBookmarkUrl || url;
     let saved = false;
-    if (pinned && parity.webUrl(url)) {
+    if (parity.webUrl(savedUrl)) {
       const data = accData(st.accountId);
-      // Pinning must not duplicate or move a bookmark that is already filed.
-      if (!findPageBookmark(data.bookmarks, url)) {
-        try {
-          addPageBookmark(st, data, {url,title:tab.title, favicon:tab.favicon}, S.settings.showBookmarksBar ? 'bar' : 'other', false);
+      try {
+        if (pinned && !findPageBookmark(data.bookmarks, savedUrl)) {
+          // Pinning never moves or duplicates a bookmark already in a folder.
+          addPageBookmark(st, data, { url:savedUrl, title:tab.title, favicon:tab.favicon },
+            S.settings.showBookmarksBar ? 'bar' : 'other', false);
           saved = true;
-        } catch {
-          st.win.webContents.send('dex:bookmark-error','Could not save the bookmark, so the tab was not pinned.');
-          return false;
+        } else {
+          const next = pinnedTabs.setBookmarkShortcutHidden(data.bookmarks, savedUrl, !pinned);
+          if (next !== data.bookmarks) {
+            saveBookmarkChanges(st, data, next, false);
+            saved = true;
+          }
         }
+      } catch {
+        st.win.webContents.send('dex:bookmark-error', pinned ?
+          'Could not save the bookmark, so the tab was not pinned.' : 'Could not remove this tab from the pinned section.');
+        return false;
       }
     }
     if (!pinnedTabs.setPinned(st, id, pinned)) return false;
@@ -5333,7 +5338,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:activate-sidebar-bookmark', (e, url) => {
     const st = parityShell(e);
     if (st.private || st.preview || !getAccountMeta(st.accountId) || !parity.webUrl(url)) return null;
-    const bookmark = findPageBookmark(accData(st.accountId).bookmarks, url);
+    const bookmark = findPageBookmark(accData(st.accountId).bookmarks, url, true);
     if (!bookmark) return null;
     // Keep grouped tabs where the user put them; reuse an existing pin or an
     // ungrouped tab in this workspace before opening directly into the grid.
@@ -5571,9 +5576,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const explicitAddress = fromAddress || (address?.source === 'omnibox' && k.shell &&
       e.senderFrame === e.sender.mainFrame && target === k.st.active);
     if (explicitAddress) {
-      if (loadExplicitTabAddress(k.st, t, destination) && typeof input === 'string' && input.trim()) {
-        return revealAcceptedAiSearchNavigation(k.st, target, address?.searchSession);
-      }
+      loadExplicitTabAddress(k.st, t, destination);
     } else t.view.webContents.loadURL(destination).catch(() => {});
   });
   ipcMain.handle('dex:nav', (e, tabId, action) => {
@@ -5695,7 +5698,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const request = suggestRequests.get(st.id);
     const overlay = st.suggestView;
     if (!request?.anchor || overlay?.painted !== request.id || overlay.view.webContents.isDestroyed()) return;
-    if (st.htmlFullscreen || st.searchOpen) { closeSuggest(st.id); return; }
+    if (st.htmlFullscreen) { closeSuggest(st.id); return; }
     const { width: winW, height: winH } = st.win.getContentBounds();
     const a = request.anchor;
     const x = Math.round(Math.min(Math.max(0, a.x), winW));
@@ -5842,7 +5845,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const query = String(rawQuery || '').trim().slice(0, 2048);
     if (!query || !Number.isSafeInteger(opts?.token)) return false;
     const { st } = k;
-    if (st.win.isMinimized() || st.htmlFullscreen || st.searchOpen || st.optionsMenu) return false;
+    if (st.win.isMinimized() || st.htmlFullscreen || st.optionsMenu) return false;
     const max = Math.max(1, Math.min(10, Math.round(Number(opts.max)) || 10));
     const keywordDraft = k.shell && isKeywordDraft(rawQuery);
     const shortcut = keywordDraft ? addressKeyword(st, rawQuery) : null;
@@ -6324,8 +6327,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     store.notify();
     return chat;
   });
-  // Dedicated report generation for the versioned report programme and the
-  // AI-search "turn findings into a report" handoff. Reports are a separate
+  // Dedicated report generation for the versioned report programme. Reports are a separate
   // product from websites: a compact report-only system prompt carries the
   // four-per-version quality rules, and the result is stored as a normal chat
   // message so the existing report viewer/preview works unchanged.
@@ -6968,14 +6970,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Keep repeated tab/title state pushes cheap. Bookmark edits replace
   // the root object; references to existing rows also let structured clone
   // share the already-serialized favicon with the full bookmark state.
-  const starredCache = new WeakMap();
-  function starredShortcuts(bookmarks) {
-    const saved = starredCache.get(bookmarks);
+  const starredCache = new WeakMap(), sidebarStarredCache = new WeakMap();
+  function starredShortcuts(bookmarks, sidebarOnly = false) {
+    const cache = sidebarOnly ? sidebarStarredCache : starredCache;
+    const saved = cache.get(bookmarks);
     if (saved) return saved;
     const best = new Map();
     for (const rows of Object.values(bookmarks.roots)) {
       for (const row of rows || []) {
-        if (!parity.webUrl(row?.url)) continue;
+        if (!parity.webUrl(row?.url) || (sidebarOnly && row.hideFromPinnedSection === true)) continue;
         const prior = best.get(row.url);
         const time = Number.isFinite(row.at) ? row.at : 0;
         if (!prior || prior.time < time) best.set(row.url, { row, time });
@@ -6983,14 +6986,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     const rows = [...best.values()].sort((a,b) => b.time-a.time).slice(0,60).map(entry => entry.row);
     const result = { rows, more:best.size>rows.length };
-    starredCache.set(bookmarks,result);
+    cache.set(bookmarks,result);
     return result;
   }
-  function findPageBookmark(bookmarks, url) {
+  function findPageBookmark(bookmarks, url, sidebarOnly = false) {
     let filed;
     for (const root of Object.keys(bookmarks.roots)) {
       for (const row of bookmarks.roots[root] || []) {
-        if (row?.url !== url) continue;
+        if (row?.url !== url || (sidebarOnly && row.hideFromPinnedSection === true)) continue;
         const result = { id:row.id, url, root, folderId:row.tabFolderId ?? null };
         if (result.folderId === null) return result;
         filed ||= result;
@@ -7340,9 +7343,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const change = appearancePatch(patch);
     const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'aiModel', 'uiDensity', 'fontSize'];
     for (const key of allowed) if (patch[key] !== undefined) change[key] = patch[key];
-    if (patch.aiSearchSuggest !== undefined) change.aiSearchSuggest = Boolean(patch.aiSearchSuggest);
-    if (patch.aiSearchSources !== undefined) change.aiSearchSources = aiSearch.clampSources(patch.aiSearchSources);
-    if (patch.aiSearchAdaptations !== undefined) change.aiSearchAdaptations = aiSearch.clampAdaptations(patch.aiSearchAdaptations);
     if (patch.memorySaver !== undefined) change.memorySaver = Boolean(patch.memorySaver);
     if (patch.memoryCapMB !== undefined) change.memoryCapMB = clampCapMB(patch.memoryCapMB);
     if (patch.gpuMode !== undefined) change.gpuMode = adaptivePower.normalizeGpuMode(patch.gpuMode);
@@ -7434,7 +7434,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       ]);
       out[st.id] = {
         minimized,
-        searchOpen: Boolean(st.searchOpen),
         snip, report, site, page,
       };
     }
@@ -11181,9 +11180,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     },
   })));
 
-  // ---------- Search With Dexerion AI (fullscreen search) ----------
+  // ---------- Dexi web research ----------
   // ai-search.js owns the pipeline; these adapters give it background tabs, the
-  // shared page reader and the NIM stream, and surface progress to the shell.
+  // shared page reader and the NIM stream.
   // B3: same deferred construction as the agent runner above; the window-close
   // hook guards on searchInstance so closing a window never loads the stack.
   let searchInstance = null;
@@ -11194,11 +11193,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     openTab: (winId, url) => newTab(winId, url, true),
     closeTab: (winId, tabId) => closeTab(winId, tabId),
     readPage: (winId, tabId) => readSourceTab(winId, tabId),
-    emit: (winId, event) => {
-      const st = windows.get(winId);
-      if (!st || st.win.isDestroyed()) return;
-      try { st.win.webContents.send('dex:ai-search-progress', event); } catch {}
-    },
+    emit: () => {},
   })));
 
   // Text fetch for the search pipeline's provider endpoints: Chromium's
@@ -11390,84 +11385,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return { title: snap.title, url: snap.url, text: String(snap.text || snap.fullText || '') };
   }
 
-  function aiSearchConfig(A) {
-    return {
-      suggestions: Boolean(S.settings.aiSearchSuggest),
-      sources: aiSearch.clampSources(S.settings.aiSearchSources),
-      adaptations: aiSearch.clampAdaptations(S.settings.aiSearchAdaptations),
-      difficulty: difficultyOf(A),
-      theme: S.settings.theme || 'dark',
-      accent: S.settings.accent || DEFAULT_ACCENT,
-    };
-  }
-
-  // Hide the native page while Search covers its content area; browser chrome
-  // keeps its own controls. A matching accepted action can reveal the page.
-  function openAiSearch(st, A) {
-    if (!st || st.win.isDestroyed()) return false;
-    // The search surface is shell chrome (toolbar etc.): video fullscreen
-    // hands the window over first so the surface has its chrome to draw in.
-    if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
-    closeOptionsMenu(st);
-    if (!st.searchOpen) { st.searchOpen = true; layout(st.id); }
-    st.searchNavigationSession = (st.searchNavigationSession || 0) + 1;
-    try { st.win.webContents.send('dex:aisearch-show', {
-      ...aiSearchConfig(A), navigationSession: st.searchNavigationSession,
-    }); } catch {}
-    try { st.win.webContents.focus(); } catch {}
-    return true;
-  }
-
-  function closeAiSearch(st) {
-    if (!st || st.win.isDestroyed()) return false;
-    if (st.searchOpen) { st.searchOpen = false; layout(st.id); }
-    try {
-      const t = st.tabs.get(st.active);
-      const wc = t && t.view && t.view.webContents;
-      if (wc && !wc.isDestroyed()) wc.focus();
-    } catch {}
-    return true;
-  }
-
-  function revealAcceptedAiSearchNavigation(st, tabId, session) {
-    if (!st.searchOpen || tabId !== st.active || !Number.isSafeInteger(session) ||
-        session !== st.searchNavigationSession) return;
-    // Activation/address validation has already passed. Focus the accepted
-    // active view, not the page that used to be behind Search.
-    if (closeAiSearch(st)) return { searchDismissed: session };
-  }
-
-  ipcMain.handle('dex:aisearch-open', (e) => { const { st, A } = Aof(e); return openAiSearch(st, A); });
-  ipcMain.handle('dex:aisearch-close', (e) => { const { st } = needChrome(e); return closeAiSearch(st); });
-  ipcMain.handle('dex:aisearch-suggest', async (e, q) => {
-    needChrome(e);
-    if (!S.settings.aiSearchSuggest) return [];
-    const query = String(q || '').trim().slice(0, 200);
-    if (!query) return [];
-    const list = await engineCompletions(query, 'google');
-    return list.slice(0, 8);
-  });
-  ipcMain.handle('dex:ai-search-run', async (e, { reqId, query, history } = {}) => {
-    const { st, A } = Aof(e);
-    const q = String(query || '').trim().slice(0, 400);
-    if (!q) return { ok: false, error: 'Type a question first.' };
-    if (!ai.status().hasKey) return { ok: false, error: 'Connect Dexerion AI first.' };
-    const hist = (Array.isArray(history) ? history : []).slice(-12).map(message => ({
-      role: message && message.role === 'model' ? 'model' : 'user',
-      text: String((message && message.text) || '').slice(0, 2000),
-    }));
-    return await searchRef().run({
-      reqId: String(reqId || ('ais' + Date.now())).slice(0, 80),
-      winId: st.id,
-      query: q,
-      history: hist,
-      sources: S.settings.aiSearchSources,
-      adaptations: S.settings.aiSearchAdaptations,
-      difficulty: difficultyOf(A),
-    });
-  });
-  ipcMain.handle('dex:ai-search-stop', (e, reqId) => { needChrome(e); return searchRef().stop(String(reqId || '')); });
-  // The difficulty chip (search surface now; the sidebar task bar in Phase 2).
   // The tier is a preference, never a model name — the scout owns the model.
   ipcMain.handle('dex:ai-difficulty-get', (e) => {
     const { A } = Aof(e);

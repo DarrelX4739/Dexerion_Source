@@ -470,7 +470,7 @@ test('compact pins disclose on demand without waking, keep focus and unpin the s
   state.tabs.find(t=>t.id==='dormant').title='New notes';send();
   assert.equal(doc.activeElement.getAttribute('aria-label'),'Wake pinned tab: New notes');
   doc.activeElement.click();
-  assert.deepEqual(calls.at(-1),['dex:activate-tab','dormant',null]);
+  assert.deepEqual(calls.at(-1),['dex:activate-tab','dormant']);
   assert.equal(tray.hidden,true);
   assert.equal(doc.activeElement,toggle);
   state.active='dormant';state.tabs.find(t=>t.id==='dormant').sleeping=false;send();
@@ -493,7 +493,7 @@ test('compact pins disclose on demand without waking, keep focus and unpin the s
   state.tabs.find(t=>t.id==='internal').pinned=false;send();
   assert.equal(doc.activeElement,$('#tabs > .tab[data-tab-id="internal"] .tab-select'));
   assert.equal(state.active,'dormant');
-  assert.deepEqual(calls.filter(([key])=>key==='dex:activate-tab'),[['dex:activate-tab','dormant',null]]);
+  assert.deepEqual(calls.filter(([key])=>key==='dex:activate-tab'),[['dex:activate-tab','dormant']]);
   toggle.focus(); toggle.click();
   const click=(node,type,detail,x=21,y=68)=>node.dispatchEvent(new w.MouseEvent(type,{
     detail, clientX:x,clientY:y,bubbles:true,cancelable:true,
@@ -542,7 +542,7 @@ test('held activation in Compact Pins opens once and cannot wake a dormant tab m
   assert.equal(pin.lazy,true);
   moved.dispatchEvent(new w.KeyboardEvent('keyup',{key:'Enter',bubbles:true}));
   activate(moved,false);
-  assert.deepEqual(calls.filter(([name])=>name==='dex:activate-tab'),[['dex:activate-tab','idle',null]]);
+  assert.deepEqual(calls.filter(([name])=>name==='dex:activate-tab'),[['dex:activate-tab','idle']]);
 });
 
 test('held Enter does not choose a Dexi overflow action automatically', async t => {

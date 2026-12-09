@@ -4,7 +4,7 @@
 // a visible credit, zero remote resource references and no renderer errors.
 //
 // The local NIM mock plays both roles: its structured-search fixtures supply
-// the "web research" (DEX_SEARCH_BASE, as in search.spec.js) and its chat
+// the "web research" (DEX_SEARCH_BASE) and its chat
 // completion returns the one-file site. No live network is used.
 
 const { test, expect } = require('@playwright/test');
@@ -83,15 +83,16 @@ test('online research stays source-only: delivered site is one offline index.htm
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const blob = messages.map((m) => String((m && m.content) || '')).join('\n');
     if (/search planner/i.test(blob)) return JSON.stringify({ queries: ['example domain article'] });
-    // The grounded synthesis call carries the AI Search system prompt. It must
-    // be answered before the generic site matcher: the same user phrase
-    // ("...offline gallery") drives both surfaces, and only this branch is the
-    // cited research answer asserted below.
-    if (/research assistant inside the Dexerion browser/i.test(blob)) {
-      return 'The example domain is reserved for documentation examples [1].';
-    }
-    const lastUser = [...messages].reverse().find((m) => m && m.role === 'user');
+    // A tool result is also represented as a user-role message on some
+    // providers. Select the last human request, not that result envelope.
+    const lastUser = [...messages].reverse().find(m => m?.role === 'user' &&
+      /^(Research the example domain|build the offline gallery site)/i.test(String(m.content || '')));
     const ask = String((lastUser && lastUser.content) || '');
+    if (/^Research the example domain for the offline gallery\./.test(ask)) {
+      const hasResult = messages.some(m=>m.role!=='system' && String(m.content || '').includes('<skill-result skill="search_web"'));
+      if (hasResult) return 'The example domain is reserved for documentation examples.';
+      return '```dex-skill\n' + JSON.stringify({skill:'search_web',args:{query:'example domain article',mode:'quick'},why:'Research the gallery source'}) + '\n```';
+    }
     if (/offline gallery/i.test(ask)) return SITE_REPLY;
     if (/research|search/i.test(ask)) return 'The example domain is reserved for documentation examples [1].';
     return 'Done.';
@@ -108,19 +109,20 @@ test('online research stays source-only: delivered site is one offline index.htm
       await window.dexerion.invoke('dex:ai-key-set', 'nvapi-e2e-polish-offline');
     });
 
-    // 1. The online-source path really ran through the structured provider
-    //    fixture (no real host is contacted; DEX_SEARCH_BASE redirects it).
-    await win.evaluate(() => window.dexerion.invoke('dex:aisearch-open'));
-    await win.waitForSelector('#ais:not([hidden])', { timeout: 15000 });
-    await win.fill('#ais-input', 'research the example domain for an offline gallery');
-    await win.press('#ais-input', 'Enter');
-    await expect(win.locator('#ais-msgs')).toContainText('documentation examples [1]', { timeout: 60000 });
-    expect(mock.fetches.some((u) => u.startsWith('/html/'))).toBe(true);
-    expect(mock.fetches.some((u) => u.startsWith('/article'))).toBe(true);
-
-    // 2. The generated deliverable is ONE file, named index.html.
+    // Search through Dexi's still-supported Web Search tool, not the retired page.
     await win.evaluate(() => window.dexerion.invoke('dex:ai-open'));
     await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 15000 });
+    await win.fill('#ai-input', 'Research the example domain for the offline gallery.');
+    await win.press('#ai-input', 'Enter');
+    await expect(win.locator('#ai-ask-what')).toContainText(/web search/i, { timeout: 30000 });
+    await win.click('#ai-ask-yes');
+    await expect(win.locator('#ai-messages')).toContainText('reserved for documentation examples', { timeout: 60000 });
+    expect(mock.fetches.some((u) => u.startsWith('/html/'))).toBe(true);
+    expect(mock.fetches.some((u) => u.startsWith('/article'))).toBe(true);
+    const researchLog = await win.evaluate(() => window.dexerion.invoke('dex:ai-skill-log'));
+    expect(researchLog.some(row=>row.skill==='search_web' && row.ok)).toBe(true);
+
+    // The generated deliverable is one file, named index.html.
     await win.fill('#ai-input', 'build the offline gallery site');
     await win.press('#ai-input', 'Enter');
     const card = win.locator('#ai-messages .dxa-card[data-kind="site"]').first();

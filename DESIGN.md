@@ -151,3 +151,13 @@ page**; the existing bookmark shortcut still works. A deliberate choice
 from the options menu must not be filtered as a duplicate keyboard event,
 even during successive tab switches. Exercise the real native popup and
 its accessible role, label, focus and hit target on both desktop platforms.
+
+### Pinned section and Search cleanup
+
+Unpin moves the same tab into the normal rail without closing or waking it.
+The tab's saved shortcut no longer reappears as a pin-looking tile, including
+after restart. The underlying bookmark and folder are retained; explicitly
+pinning that page again restores the shortcut. The compact and expanded rails
+share that rule. The separate Search with Dexerion AI surface and its Settings
+entry are retired; regular browser search, Dexi chat and its Web Search tool,
+and citations in existing chat history remain.

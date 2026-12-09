@@ -3417,10 +3417,7 @@ function sanitizeInput(text) {
     try { input.setSelectionRange(pos, pos); } catch {}
     closePop();
     input.focus();
-    // The composer's own resize. The previous call named `autosize()`, which
-    // only exists inside ai-search.js's closure (and resizes the *search*
-    // field): picking from the / or @ menu threw a ReferenceError right after
-    // inserting, so the textarea never grew and the console logged an error.
+    // Resize the same composer after inserting a / or @ menu item.
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 100) + 'px';
   }

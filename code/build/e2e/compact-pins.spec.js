@@ -148,7 +148,8 @@ test('compact pin rail discloses without widening or waking, reuses tabs and saf
     expect(await active()).toBe(origin);
     expect(await liveWebContents('moved')).toEqual(backing);
     expect(await byId(origin)).toMatchObject({url:base+'moved',canBack:true,pinned:false});
-    expect((await state()).starredShortcuts.rows.some(row=>row.url===base+'origin')).toBe(true);
+    expect((await state()).starredShortcuts.rows.some(row=>row.url===base+'origin')).toBe(false);
+    expect(Object.values((await state()).bookmarks.roots).flat().some(row=>row.url===base+'origin')).toBe(true);
 
     // Persist one ordinary active tab and two dormant pins. A click on the
     // compact disclosure itself, including after a restart, is never a wake.
@@ -168,6 +169,8 @@ test('compact pin rail discloses without widening or waking, reuses tabs and saf
     expect(dormant).toMatchObject({pinned:true,lazy:true});
     expect(unopened).toMatchObject({pinned:true,lazy:true});
     await openTray();
+    await expect(tray().getByRole('button',{name:'Open starred bookmark: First pin',exact:true})).toHaveCount(0);
+    expect(Object.values((await state()).bookmarks.roots).flat().some(row=>row.url===base+'origin')).toBe(true);
     await expect(entry(dormant.id)).toHaveAccessibleName('Wake pinned tab: Sleeping pin');
     await expect(entry(unopened.id)).toHaveAccessibleName('Wake pinned tab: Unopened pin');
     await toggle().press('Escape');
@@ -191,7 +194,8 @@ test('compact pin rail discloses without widening or waking, reuses tabs and saf
     expect(await byId(unopened.id)).toMatchObject({ url:base+'spare',pinned:false });
     expect((await state()).tabs.map(t=>t.id).sort()).toEqual(sessionTabs);
     await openTray();
-    await expect(tray().getByRole('button',{name:'Open starred bookmark: Unopened pin'})).toHaveCount(1);
+    await expect(tray().getByRole('button',{name:'Open starred bookmark: Unopened pin'})).toHaveCount(0);
+    await expect(tray().getByRole('button',{name:'Open starred bookmark: First pin'})).toHaveCount(0);
     await expect(tray().getByRole('button',{name:'Unpin tab: Unopened pin'})).toHaveCount(0);
 
     const saved=tray().getByRole('button',{name:'Open starred bookmark: Saved only',exact:true});
