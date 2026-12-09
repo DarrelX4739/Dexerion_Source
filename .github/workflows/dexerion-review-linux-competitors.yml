@@ -64,7 +64,9 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
+          node node_modules/electron/install.js
           electron="$(node -p "require('electron')")"
+          test -x "$electron" && test "$(realpath -e -- "$electron")" = "$(pwd)/node_modules/electron/dist/electron"
           node node_modules/electron-builder/cli.js --linux --dir --x64 --config electron-builder.json "--config.electronDist=$(dirname "$electron")" "--config.directories.output=$RUNNER_TEMP/dex-linux" --publish never
           app="$RUNNER_TEMP/dex-linux/linux-unpacked/dexerion"
           sandbox="$(dirname "$app")/chrome-sandbox"
