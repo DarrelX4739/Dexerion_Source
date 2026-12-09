@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),a=require('node:assert/strict'),http=require('node:http'),vm=require('node:vm');
-const {SCENES,TRIALS,PRODUCT,benchmarkSource,fixtureReady,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
+const {SCENES,TRIALS,PRODUCT,benchmarkSource,fixtureReady,collectAt,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
 test('exact review benchmark never falls through to main, mismatched input revisions or other platforms',()=>{
  const sha='7e0f21aa34500d0e51393788ac860e83c224a9bc';
  const e={GITHUB_ACTIONS:'true',GITHUB_REF:'refs/heads/review/dec07-native-qa',ORBIT_BENCHMARK:'1',GITHUB_SHA:sha};
@@ -72,4 +72,20 @@ test('fixture waits for its script but never accepts a wrong slot or changed dra
  await a.rejects(fixtureReady(async()=>({...proof,draft:false}),3,750),/unexpected local fixture state/);
  await a.rejects(fixtureReady(async()=>null,3,50),/not ready/);
  a.throws(()=>qualifyPair({},undefined,'one-live-idle'),/missing qualifying arms/);
+});
+
+test('only matched provider anomalies can retry, inside the original checkpoint',async()=>{
+ const rejected=[];
+ let n=0;
+ const firstFailure=()=>new Error('owned/native/PerfProc counts disagree');
+ const target={target:48000,willFit:()=>true,waitBetween:async()=>{},rejected};
+ a.equal(await collectAt(()=>{if(++n===1)throw firstFailure();return 71;},target),71);
+ a.equal(n,2);a.deepEqual(rejected,[{target:48000,attempt:1,reason:'Error: owned/native/PerfProc counts disagree'}]);
+ let repeats=0;
+ await a.rejects(collectAt(()=>{repeats++;throw firstFailure();},{...target,willFit:()=>false}),/counts disagree/);
+ a.equal(repeats,1);
+ await a.rejects(collectAt(()=>{throw Error('disposable root profile or launch command not proved');},target),/profile/);
+ a.equal(rejected.length,2);
+ await a.rejects(collectAt(()=>{throw firstFailure();},target),/counts disagree/);
+ a.equal(rejected.length,5);
 });
