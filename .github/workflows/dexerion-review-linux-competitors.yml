@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   compare:
-    if: github.ref == 'refs/heads/review/dec07-native-qa' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[orbit-linux-bench]'))
+    if: github.ref == 'refs/heads/review/dec07-native-qa' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[orbit-linux-bench]') || contains(github.event.head_commit.message, '[orbit-linux-role-bench]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 46
     strategy:
@@ -78,6 +78,8 @@ jobs:
           sudo chmod 4755 "$sandbox"
           printf 'DEX_EXE=%s\nDEX_BENCHMARK_VERSION=%s\n' "$app" "$version" >> "$GITHUB_ENV"
       - name: Exercise equal native workloads in fresh browser profiles
+        env:
+          ORBIT_LINUX_ROLES: ${{ contains(github.event.head_commit.message, '[orbit-linux-role-bench]') && '1' || '0' }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/dex-linux-result"
@@ -86,9 +88,11 @@ jobs:
             wm=$!
             trap "kill $wm" EXIT
             sleep 1
+            extra=()
+            if [[ "$ORBIT_LINUX_ROLES" == 1 ]]; then extra=(--process-roles --scenarios background multitasking); fi
             python3 code/build/scripts/benchmark-linux-live-tabs.py --source "$GITHUB_SHA" --dexerion "$DEX_EXE" \
               --dexerion-version "$DEX_BENCHMARK_VERSION" "--$COMP" "$BROWSER_BIN" \
-              --settle 30 --sample 12 --out "$RUNNER_TEMP/dex-linux-result/dex-orbit-linux-$COMP.json"
+              --settle 30 --sample 12 --out "$RUNNER_TEMP/dex-linux-result/dex-orbit-linux-$COMP.json" "${extra[@]}"
           '
       - uses: actions/upload-artifact@v4
         if: always()

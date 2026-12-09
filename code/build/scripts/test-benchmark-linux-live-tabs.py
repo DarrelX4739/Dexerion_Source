@@ -129,6 +129,39 @@ class LiveTabBenchmarkTests(unittest.TestCase):
             self.assertEqual(data['scenarios']['idle']['dexerionRelative']['edge']['pssMiB']['n'],4)
             self.assertNotIn('chrome',data['versions'])
 
+    def test_roles_do_not_expose_arbitrary_process_arguments_or_label_uncertain_children(self):
+        mark=live.classify_argv
+        self.assertEqual(mark(7,7,[b'ignored',b'--type=renderer',b'--use-gl=angle',b'--use-angle=unexpected']),
+                         ('browser',('--use-gl=angle',)))
+        self.assertEqual(mark(7,8,[b'ignored',b'--type=renderer',b'--use-gl=angle',b'private-arg']),
+                         ('renderer',()))
+        self.assertEqual(mark(7,8,[b'/tmp/path/chrome_crashpad_handler']),('crashpad-handler',()))
+        self.assertEqual(mark(7,8,[b'arg',b'--type=renderer',b'--type=utility']),('other',()))
+        self.assertEqual(mark(7,8,[b'arg',b'--type=unknown']),('other',()))
+        self.assertEqual(mark(7,8,[b'arg',b'--type=gpu-process',b'--use-angle=swiftshader',b'--use-gl=angle']),
+                         ('gpu-process',('--use-angle=swiftshader','--use-gl=angle')))
+
+    def test_cpu_role_totals_and_generation_guard(self):
+        first={7:(30,110),8:(31,70),9:(33,16)}
+        last={7:(30,118),8:(31,110),9:(33,120)}
+        roles={7:'browser',8:'renderer',9:'gpu-process'}
+        got=live.cpu_by_role(first,last,12,roles)
+        self.assertGreater(got['gpu-process'],got['renderer'])
+        self.assertAlmostEqual(sum(got.values()),live.delta_cpu(first,last,12))
+        self.assertIsNone(live.cpu_by_role(first,{**last,8:(123,110)},12,roles))
+        self.assertIsNone(live.cpu_by_role(first,last,12,{7:'browser'}))
+
+    def test_attribution_does_not_run_outside_exact_authorized_ci(self):
+        argv=['runner','--dexerion','/dex','--chrome','/chrome','--source','a'*40,
+              '--dexerion-version','1.0.0','--out','/unused','--process-roles']
+        for additions in ({},{'GITHUB_ACTIONS':'true','GITHUB_REF':'refs/heads/main','GITHUB_SHA':'a'*40},
+                          {'GITHUB_ACTIONS':'true','GITHUB_REF':'refs/heads/review/dec07-native-qa','GITHUB_SHA':'b'*40}):
+            with patch.object(sys,'argv',argv),patch.dict(os.environ,{'DISPLAY':':1',**additions},clear=True), \
+                    patch.object(live,'command') as launch,contextlib.redirect_stderr(io.StringIO()) as err,self.assertRaises(SystemExit):
+                live.main()
+            launch.assert_not_called()
+            self.assertIn('isolated exact review jobs',err.getvalue())
+
     def test_ambient_sandbox_override_is_rejected_before_launch(self):
         for name in ('ELECTRON_DISABLE_SANDBOX', 'MOZ_DISABLE_CONTENT_SANDBOX'):
             with self.subTest(name=name), patch.dict(os.environ, {'DISPLAY': ':42', name: '1'}, clear=True):
