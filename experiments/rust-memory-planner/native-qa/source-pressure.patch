@@ -1,5 +1,5 @@
 diff --git a/.gitignore b/.gitignore
-index ec7fcd7b62fbb8cb6188808a134a17162b898126..4824d3194626c16e5c848d1ddd34a29fc149e6f5 100644
+index ec7fcd7b62fbb8cb6188808a134a17162b898126..750aacb7e81cd1a02f6b0d6b81a9c995b1a535e8 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -10,3 +10,6 @@ installer/*.exe
@@ -8,7 +8,7 @@ index ec7fcd7b62fbb8cb6188808a134a17162b898126..4824d3194626c16e5c848d1ddd34a29f
  /code/code/update-build-info.json
 +
 +# Local candidate payload from the locked Rust policy scaffolding builder.
-+/code/code/assets/rust-memory-planner.wasm
++/code/code/src/main/rust-assets/memory-planner.wasm
 diff --git a/code/build/e2e/draft-sleep.spec.js b/code/build/e2e/draft-sleep.spec.js
 index 57ff13afe03f04c0924adff17c17600ea763b420..3b35922a943168022cb8fcd98da3fbc82ece4290 100644
 --- a/code/build/e2e/draft-sleep.spec.js
@@ -75,10 +75,10 @@ index 57ff13afe03f04c0924adff17c17600ea763b420..3b35922a943168022cb8fcd98da3fbc8
          expect(Boolean(statuses.find(t => t.id === id)?.sleeping), name).toBe(name === 'pristine');
 diff --git a/code/build/scripts/build-rust-memory-planner.cjs b/code/build/scripts/build-rust-memory-planner.cjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d91956b3fe987a582891c3c7520f8ce5b7428402
+index 0000000000000000000000000000000000000000..da155f5b5aab51da91f8fb4d035258681afbac21
 --- /dev/null
 +++ b/code/build/scripts/build-rust-memory-planner.cjs
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,37 @@
 +'use strict';
 +// Build the optional source-qualification artifact from the pinned standalone
 +// Cargo project. No dependency fetch, package config, installer, app setting,
@@ -91,7 +91,7 @@ index 0000000000000000000000000000000000000000..d91956b3fe987a582891c3c7520f8ce5
 +
 +const root = path.resolve(__dirname,'../../..');
 +const project = path.join(root,'experiments/rust-memory-planner/wasm-bridge');
-+const output = path.join(root,'code/code/assets/rust-memory-planner.wasm');
++const output = path.join(root,'code/code/src/main/rust-assets/memory-planner.wasm');
 +const target = 'wasm32-unknown-unknown';
 +if(process.argv.length!==2)throw Error('No path or build overrides are accepted');
 +const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'dex-rust-memory-planner-'));
@@ -107,9 +107,10 @@ index 0000000000000000000000000000000000000000..d91956b3fe987a582891c3c7520f8ce5
 +  if(WebAssembly.Module.imports(m).length!==0)throw Error('Built Rust payload imported host APIs');
 +  const instance=new WebAssembly.Instance(m);
 +  if(instance.exports.dx_abi_version?.()!==1)throw Error('Built Rust payload has unexpected ABI');
++  fs.mkdirSync(path.dirname(output),{recursive:true});
 +  fs.writeFileSync(pending,bytes,{flag:'wx'});
 +  fs.renameSync(pending,output);
-+  console.log(JSON.stringify({payload:'rust-memory-planner.wasm',bytes:bytes.length,
++  console.log(JSON.stringify({payload:'memory-planner.wasm',bytes:bytes.length,
 +    sha256:createHash('sha256').update(bytes).digest('hex'),target,abi:1}));
 +} finally {
 +  fs.rmSync(pending,{force:true});
@@ -165,10 +166,10 @@ index ec9b032d66a84109a73019f6ad85cfd3424c0e56..c159e629d187b8696601d81d40381e58
    assert.deepEqual(await f.run(), { totalMB: 2600, capMB: 2048, slept: 0, projectedMB: 2600 });
 diff --git a/code/build/scripts/test-rust-memory-planner.cjs b/code/build/scripts/test-rust-memory-planner.cjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2476b74c3ee491609dfd3076af4a70d244be9454
+index 0000000000000000000000000000000000000000..7a0755b85d8a8917321a7c7fedee00c644725c63
 --- /dev/null
 +++ b/code/build/scripts/test-rust-memory-planner.cjs
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,149 @@
 +'use strict';
 +const assert=require('node:assert/strict');
 +const test=require('node:test');
@@ -262,25 +263,61 @@ index 0000000000000000000000000000000000000000..2476b74c3ee491609dfd3076af4a70d2
 +});
 +test('real browser routing cannot enable the optional path in packaged or ordinary source builds',()=>{
 +  const source=fs.readFileSync(path.join(__dirname,'../../code/src/main/browser.js'),'utf8');
-+  const selector=source.match(/const rankMemoryEligibleGroups = [\s\S]+? : orderedEligibleGroups;/)[0];
++  const begin=source.indexOf('let rankMemoryEligibleGroups =');
++  const end=source.indexOf('const { createProbeBudget',begin);
++  assert.ok(begin>0 && end>begin);
++  const selector=source.slice(begin,end);
 +  for(const [env,packaged] of [
 +    [{},false],[{DEX_AI_TEST:'1'},false],[{DEX_E2E_RUST_MEMORY_RANK:'1'},false],
 +    [{DEX_AI_TEST:'1',DEX_E2E_RUST_MEMORY_RANK:'1'},true],
 +  ]) {
-+    assert.equal(vm.runInNewContext(selector+'\nrankMemoryEligibleGroups;',{
++    let reads=0;
++    const chosen=vm.runInNewContext(selector+'\nrankMemoryEligibleGroups;',{
 +      process:{env},app:{isPackaged:packaged},orderedEligibleGroups:reference.orderedEligibleGroups,
-+      lazyFn(){throw Error('ordinary or packaged app must not load Rust');},
-+    }),reference.orderedEligibleGroups);
++      require(){reads++;throw Error('ordinary or packaged app must not load Rust');},
++    });
++    assert.equal(chosen,reference.orderedEligibleGroups);
++    assert.deepEqual(chosen(rows,NOW,FLOOR),expected);
++    assert.equal(reads,0);
 +  }
-+  let activated=0;
-+  const optional=vm.runInNewContext(selector+'\nrankMemoryEligibleGroups;',{
-+    process:{env:{DEX_AI_TEST:'1',DEX_E2E_RUST_MEMORY_RANK:'1'}},app:{isPackaged:false},
++  const enabledEnv={DEX_AI_TEST:'1',DEX_E2E_RUST_MEMORY_RANK:'1',DEX_EAGER_AI:'1'};
++  let loads=0,activated=0;
++  const optional=vm.runInNewContext(selector+'\n() => rankMemoryEligibleGroups(rows,NOW,FLOOR);',{
++    process:{env:enabledEnv},app:{isPackaged:false},rows,NOW,FLOOR,
 +    orderedEligibleGroups:reference.orderedEligibleGroups,
-+    lazyFn(name,method){assert.equal(name,'./rust-memory-planner');assert.equal(method,'rankMemoryGroups');
-+      return()=>{activated++;return expected;};},
++    require(name){loads++;assert.equal(name,'./rust-memory-planner');
++      return {rankMemoryGroups:()=>{activated++;return expected;}};},
 +  });
-+  assert.equal(activated,0);assert.deepEqual(optional(rows,NOW,FLOOR),expected);
-+  assert.equal(activated,1);
++  assert.equal(loads,0);
++  assert.deepEqual(optional(),expected);
++  assert.deepEqual(optional(),expected);
++  assert.equal(loads,1);
++  assert.equal(activated,2);
++  for(const load of [()=>{throw Error('ENOENT');},()=>({})]) {
++    let attempted=0;
++    const missing=vm.runInNewContext(selector+'\n() => rankMemoryEligibleGroups(rows,NOW,FLOOR);',{
++      process:{env:enabledEnv},app:{isPackaged:false},rows,NOW,FLOOR,
++      orderedEligibleGroups:reference.orderedEligibleGroups,
++      require(){attempted++;return load();},
++    });
++    assert.equal(attempted,0);
++    assert.deepEqual(missing(),expected);
++    assert.deepEqual(missing(),expected);
++    assert.equal(attempted,1);
++  }
++});
++
++
++test('bundled Wasm lives outside the public dexerion assets protocol root',()=>{
++  const code=path.resolve(__dirname,'../../code');
++  const loader=fs.readFileSync(path.join(code,'src/main/rust-memory-planner.js'),'utf8');
++  const builder=fs.readFileSync(path.join(__dirname,'build-rust-memory-planner.cjs'),'utf8');
++  const trustedDir=path.join(code,'src/main');
++  const assetRelative=loader.match(/WASM_PATH = path.join\(__dirname, '([^']+)'\);/)[1];
++  const dest=path.resolve(trustedDir,assetRelative);
++  assert.equal(dest,path.join(trustedDir,'rust-assets','memory-planner.wasm'));
++  assert.equal(path.relative(path.join(code,'assets'),dest).split(path.sep)[0],'..');
++  assert.match(builder,/code\/code\/src\/main\/rust-assets\/memory-planner\.wasm/);
 +});
 diff --git a/code/build/scripts/test-s1-unit.cjs b/code/build/scripts/test-s1-unit.cjs
 index 9dc90476d6e51df4bf5e6b4400a3b2c5209aa121..d745c90078ae7ec01bceff0974826b8ddef6ddd7 100644
@@ -296,21 +333,32 @@ index 9dc90476d6e51df4bf5e6b4400a3b2c5209aa121..d745c90078ae7ec01bceff0974826b8d
    'browser-parity.js browser-parity-pages.js first-no-document.js appearance.js onboarding.js preference-transactions.cjs',
    'workspaces.js tab-selection.js split-view.js reader-appearance.js json-view.js search-keywords.js',
 diff --git a/code/code/src/main/browser.js b/code/code/src/main/browser.js
-index 3f175429216ab24f9b64cb322f4662a577af64d6..b9eb9542d267d2c8a838f4a0c78117715f707ac5 100644
+index 3f175429216ab24f9b64cb322f4662a577af64d6..c33ab464c667e31031a4ac5520d95693556801e8 100644
 --- a/code/code/src/main/browser.js
 +++ b/code/code/src/main/browser.js
-@@ -86,6 +86,10 @@ const reportVersions = lazyModule('./report-version-spec');
+@@ -86,6 +86,21 @@ const reportVersions = lazyModule('./report-version-spec');
  const reportSystemPrompt = lazyFn('./report-system-prompt', 'reportSystemPrompt');
  const { createPomodoro, createDexiPomodoro, SOUNDS, DEFAULTS, SLEEP_IDLE_MS, shouldSleepTab } = require('./pomodoro');
  const { IDLE_FLOOR_MS, orderedEligibleGroups, clampCapMB, shouldNoticeHog } = require('./memsaver');
 +// The existing policy remains the default. Hosted tests may explicitly opt
 +// in to the fixed bundled Rust payload; ordinary startup never loads it.
-+const rankMemoryEligibleGroups = !app.isPackaged && process.env.DEX_AI_TEST === '1' && process.env.DEX_E2E_RUST_MEMORY_RANK === '1'
-+  ? lazyFn('./rust-memory-planner', 'rankMemoryGroups') : orderedEligibleGroups;
++let rankMemoryEligibleGroups = orderedEligibleGroups;
++if (!app.isPackaged && process.env.DEX_AI_TEST === '1' && process.env.DEX_E2E_RUST_MEMORY_RANK === '1') {
++  rankMemoryEligibleGroups = (...args) => {
++    // Do not use the AI stack's eager/lazy selector: this experimental path
++    // must stay lazy even in an eager-AI benchmark, and may be unavailable.
++    rankMemoryEligibleGroups = orderedEligibleGroups;
++    try {
++      const rust = require('./rust-memory-planner').rankMemoryGroups;
++      if (typeof rust === 'function') rankMemoryEligibleGroups = rust;
++    } catch {}
++    return rankMemoryEligibleGroups(...args);
++  };
++}
  const { createProbeBudget, createSleepGuard } = require('./sleep-guard');
  const { BUDGETS, activeProfile } = require('./debloat-budgets');
  const tasks = require('./tasks');
-@@ -2046,7 +2050,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
+@@ -2046,7 +2061,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
        const snaps = collectTabSnaps(snap);
        // All eligible groups in existing priority order. If a group contains a
        // protected tab, never credit its RSS; try the next group if still over.
@@ -405,10 +453,10 @@ index 0000000000000000000000000000000000000000..ecef139ea8922448a2b71c5434e30e71
 +module.exports={makeRustPlanner};
 diff --git a/code/code/src/main/rust-memory-planner.js b/code/code/src/main/rust-memory-planner.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..c73eebe69d1abc0c7824d6ef1918b9046277289e
+index 0000000000000000000000000000000000000000..8a6d5d6c29ed92a646c557d890b3330b9d287a51
 --- /dev/null
 +++ b/code/code/src/main/rust-memory-planner.js
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,66 @@
 +'use strict';
 +// Experimental main-process-only seam. The shipping default does not load
 +// this file. Never resolve the Wasm path from a profile, setting, page, CLI
@@ -419,7 +467,9 @@ index 0000000000000000000000000000000000000000..c73eebe69d1abc0c7824d6ef1918b904
 +const reference = require('./memsaver');
 +const { makeRustPlanner } = require('./rust-memory-planner-adapter');
 +
-+const WASM_PATH = path.join(__dirname, '../../assets/rust-memory-planner.wasm');
++// The public dexerion://assets handler serves the general assets directory.
++// Keep this bundle under trusted main code, outside that protocol root.
++const WASM_PATH = path.join(__dirname, 'rust-assets/memory-planner.wasm');
 +const MAX_CODE_BYTES = 512 * 1024;
 +
 +function readBundledWasm() {

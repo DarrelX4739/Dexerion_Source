@@ -107,8 +107,8 @@ jobs:
     if: >-
       github.repository == 'DarrelX4739/Dexerion_Source' &&
       github.ref == 'refs/heads/review/dec07-native-qa' &&
-      github.event.before == '0214b1fad62c3fe3f2edeef0d9040e18c8b90a98' &&
-      contains(github.event.head_commit.message, '[rust-native-source-pressure]')
+      github.event.before == 'd0347e227231262967b62c6aad5d21433fb47368' &&
+      contains(github.event.head_commit.message, '[rust-private-source-pressure]')
     strategy:
       fail-fast: false
       matrix:
@@ -139,11 +139,11 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = b26df5ef855c84f5270993b54bdaa23571e1e2d3
           test "$(git -C candidate rev-parse 'HEAD^{tree}')" = b8d291fb327026cbf165f07bf6d66cfcc35653ee
           patch="$PWD/definition/experiments/rust-memory-planner/native-qa/source-pressure.patch"
-          echo "1da7efdbab98fc53051c0ceea64fcf7ab20beaf7b462e5157dcb303cd08e06c8  $patch" | sha256sum -c -
+          echo "c8db0a75b018d6c99bfc88bb9159b20562cacc5e78fe660998abf1e09343987c  $patch" | sha256sum -c -
           git -C candidate apply --index "$patch"
-          test "$(git -C candidate write-tree)" = a764b57ac6373989fab27ff68de0979806f2e7c0
+          test "$(git -C candidate write-tree)" = 2bf3e9eab1845e7ec2982701b3754a6de6c2bd74
           test "$(git -C candidate hash-object code/code/src/main/memsaver.js)" = d538a07feb276e34afb47792a99e2bb502f5be03
-          test ! -e candidate/code/code/assets/rust-memory-planner.wasm
+          test ! -e candidate/code/code/src/main/rust-assets/memory-planner.wasm
       - name: Install only the exact locked test runtime
         working-directory: candidate/code/build
         shell: bash
@@ -167,7 +167,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test ! -e ../code/assets/rust-memory-planner.wasm
+          test ! -e ../code/src/main/rust-assets/memory-planner.wasm
           run_fixture() {
             export DEX_E2E_RUST_MEMORY_RANK_RECEIPT="$1"
             export PLAYWRIGHT_JSON_OUTPUT_FILE="$1-pressure-results.json"
@@ -181,10 +181,10 @@ jobs:
             fi
           }
           run_fixture fallback
-          test ! -e ../code/assets/rust-memory-planner.wasm
+          test ! -e ../code/src/main/rust-assets/memory-planner.wasm
           rustup target add wasm32-unknown-unknown
           node scripts/build-rust-memory-planner.cjs > rust-payload-manifest.json
-          test -f ../code/assets/rust-memory-planner.wasm
+          test -f ../code/src/main/rust-assets/memory-planner.wasm
           run_fixture wasm
       - name: Verify product runtime counters and fresh Rust payload receipt
         shell: bash

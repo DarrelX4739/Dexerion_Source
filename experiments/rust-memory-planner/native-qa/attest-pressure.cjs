@@ -7,7 +7,7 @@ const [folder,out,...extra]=process.argv.slice(2);
 assert(folder&&out&&!extra.length);
 const get=f=>JSON.parse(fs.readFileSync(path.join(folder,f),'utf8'));
 const manifest=get('rust-payload-manifest.json');
-const payload=fs.readFileSync(path.join(folder,'../code/assets/rust-memory-planner.wasm'));
+const payload=fs.readFileSync(path.join(folder,'../code/src/main/rust-assets/memory-planner.wasm'));
 assert.equal(manifest.bytes,payload.length);
 assert.equal(manifest.abi,1);
 assert.equal(manifest.target,'wasm32-unknown-unknown');
@@ -47,5 +47,5 @@ for(const arm of ['fallback','wasm']){
  states[arm]={before,after};
 }
 fs.writeFileSync(out,JSON.stringify({schema:1,head:process.env.GITHUB_SHA,platform:process.platform,
- sourceBase:'b26df5ef855c84f5270993b54bdaa23571e1e2d3',sourceTree:'a764b57ac6373989fab27ff68de0979806f2e7c0',
+ sourceBase:'b26df5ef855c84f5270993b54bdaa23571e1e2d3',sourceTree:'2bf3e9eab1845e7ec2982701b3754a6de6c2bd74',
  manifest,states,scope:'Real source Electron process, synthetic pressure trigger and both protected and pristine fixture tabs. Not active packaged browser or measured performance.'},null,2)+'\n');
