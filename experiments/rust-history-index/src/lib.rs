@@ -9,6 +9,12 @@ pub struct HistoryIndex {
 }
 const MAX_ROWS: usize = 5000;
 const MAX_CODE_UNITS: usize = 2_000_000;
+// The existing omnibox path never scans past the first 500 entries or
+// offers more than four history choices after the initial Search row.
+pub const MAX_SUGGEST_ROWS: usize = 500;
+pub const MAX_SUGGEST_CODE_UNITS: usize = 160_000;
+pub const MAX_SUGGEST_QUERY_UNITS: usize = 4_096;
+pub const MAX_SUGGEST_HITS: usize = 4;
 
 impl HistoryIndex {
     pub fn from_flat(words: Vec<u16>, ends: Vec<usize>) -> Result<Self, &'static str> {
@@ -41,6 +47,46 @@ impl HistoryIndex {
             }
         }
         rows
+    }
+
+    /// History-only stage of the existing native omnibox. Equal raw URLs have
+    /// equal numeric IDs supplied by JavaScript; IDs are not lowercased. The
+    /// excluded ID is the raw URL equal to the already-lowercased typed query.
+    /// A duplicate consumes no result slot and a nonmatching visit never
+    /// excludes a matching older visit with the same URL.
+    pub fn matching_unique_suggestions(
+        &self,
+        needle: &[u16],
+        url_ids: &[u32],
+        excluded: Option<u32>,
+        cap: usize,
+    ) -> Result<Vec<usize>, &'static str> {
+        if url_ids.len() != self.ends.len() {
+            return Err("history suggestion ID count differs from row count");
+        }
+        if self.ends.len() > MAX_SUGGEST_ROWS || self.words.len() > MAX_SUGGEST_CODE_UNITS
+            || needle.len() > MAX_SUGGEST_QUERY_UNITS || cap > MAX_SUGGEST_HITS {
+            return Err("history suggestions exceed the optional bounded ABI");
+        }
+        if needle.is_empty() || cap == 0 {
+            return Ok(Vec::new());
+        }
+        let mut hits = Vec::with_capacity(cap);
+        let mut seen = [0u32; MAX_SUGGEST_HITS];
+        let mut start = 0;
+        for (i, (&end, &id)) in self.ends.iter().zip(url_ids).enumerate() {
+            let row = &self.words[start..end];
+            start = end;
+            if Some(id) == excluded || seen[..hits.len()].contains(&id) || !contains_exact(row, needle) {
+                continue;
+            }
+            seen[hits.len()] = id;
+            hits.push(i);
+            if hits.len() == cap {
+                break;
+            }
+        }
+        Ok(hits)
     }
 }
 
@@ -98,6 +144,38 @@ mod tests {
         assert_eq!(index.matching_rows(&[0xfffd], 4), vec![1]);
         assert_eq!(index.matching_rows(&[0xd83d,0xde80], 4), vec![2]);
         assert_eq!(index.matching_rows(&[0xde80], 4), vec![2]);
+    }
+
+    #[test]
+    fn suggestions_preserve_source_order_and_only_mark_matching_duplicates() {
+        let index = make(&["nothing a", "needle b", "needle a", "needle b", "needle c", "needle d", "needle e"]);
+        let needle = "needle".encode_utf16().collect::<Vec<_>>();
+        assert_eq!(index.matching_unique_suggestions(&needle, &[0,1,0,1,2,3,4], None, 4).unwrap(), vec![1,2,4,5]);
+        assert_eq!(index.matching_unique_suggestions(&needle, &[0,1,0,1,2,3,4], Some(1), 2).unwrap(), vec![2,4]);
+    }
+
+    #[test]
+    fn suggestions_block_only_the_explicit_raw_id() {
+        let index = make(&["url https://one.test/", "url https://one.test/", "url https://two.test/"]);
+        let needle = "https://one.test/".encode_utf16().collect::<Vec<_>>();
+        // Lowercase and differently-cased raw URLs can have the same compiled
+        // search text; the source raw URL identities remain distinct.
+        assert_eq!(index.matching_unique_suggestions(&needle, &[1,2,3], Some(1), 4).unwrap(), vec![1]);
+    }
+
+    #[test]
+    fn suggestion_caps_invalid_inputs_and_blank_values_are_explicit() {
+        let i = make(&["exact"]);
+        let exact = "exact".encode_utf16().collect::<Vec<_>>();
+        assert!(i.matching_unique_suggestions(&exact, &[], None, 4).is_err());
+        assert!(i.matching_unique_suggestions(&exact, &[0], None, 5).is_err());
+        assert!(i.matching_unique_suggestions(&vec![0;MAX_SUGGEST_QUERY_UNITS + 1], &[0], None, 1).is_err());
+        assert_eq!(i.matching_unique_suggestions(&[], &[0], None, 4).unwrap(), Vec::<usize>::new());
+        assert_eq!(i.matching_unique_suggestions(&exact, &[0], None, 0).unwrap(), Vec::<usize>::new());
+        let wide = HistoryIndex::from_flat(vec![0;MAX_SUGGEST_CODE_UNITS+1],vec![MAX_SUGGEST_CODE_UNITS+1]).unwrap();
+        assert!(wide.matching_unique_suggestions(&exact, &[0], None, 1).is_err());
+        let many = HistoryIndex::from_flat(vec![],vec![0;MAX_SUGGEST_ROWS+1]).unwrap();
+        assert!(many.matching_unique_suggestions(&exact, &vec![0;MAX_SUGGEST_ROWS+1], None, 1).is_err());
     }
 
     #[test]

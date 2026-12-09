@@ -206,3 +206,59 @@ jobs:
           path: rust-source-pressure.json
           if-no-files-found: warn
           retention-days: 14
+  warm-history-comparison:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.ref == 'refs/heads/review/dec07-native-qa' &&
+      github.event.before == 'f50a12c3b83c1942619d8ffc571ba378b383bfa7' &&
+      contains(github.event.head_commit.message, '[rust-warm-history-bench]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            suffix: .exe
+          - os: ubuntu-24.04
+            suffix: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      RUSTFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Compile the bounded history kernel and verify native stock parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object code/code/src/main/browser.js)" = 3f175429216ab24f9b64cb322f4662a577af64d6
+          rustc --version --verbose
+          root=experiments/rust-history-index
+          node "$root/benchmark-warm-history.cjs" --source-controls
+          cargo test --manifest-path "$root/Cargo.toml" --locked --offline --release
+          cargo build --manifest-path "$root/Cargo.toml" --locked --offline --release --bin verify-suggestion-stream
+          node "$root/verify-suggestion-corpus.cjs" "$root/target/release/verify-suggestion-stream${{ matrix.suffix }}" > rust-history-parity.json
+      - name: Measure warmed and invalidated histories against optimized JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=experiments/rust-history-index
+          rustup target add wasm32-unknown-unknown
+          cargo test --manifest-path "$root/wasm-bridge/Cargo.toml" --locked --offline --release
+          cargo build --manifest-path "$root/wasm-bridge/Cargo.toml" --locked --offline --release --target wasm32-unknown-unknown
+          node "$root/benchmark-warm-history.cjs" "$root/wasm-bridge/target/wasm32-unknown-unknown/release/dex_history_suggest_wasm.wasm" rust-history-warm.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dex-rust-history-${{ matrix.os }}
+          path: |
+            rust-history-parity.json
+            rust-history-warm.json
+          if-no-files-found: warn
+          retention-days: 14
