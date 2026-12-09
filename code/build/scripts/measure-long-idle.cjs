@@ -25,6 +25,15 @@ const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('he
 const reason=e=>String(e?.message||e).split('\n')[0].slice(0,180);
 const bounded=(task,ms,label)=>Promise.race([task,wait(ms,null,{ref:false}).then(()=>{throw new Error(label+' timed out');})]);
 
+function quietPairOrder(env) {
+  const trial=env.ORBIT_QUIET_TRIAL;
+  if (trial===undefined) return { trial:null, order:[...ORDER] };
+  assert(env.GITHUB_ACTIONS==='true' && env.GITHUB_REF==='refs/heads/review/dec07-native-qa' &&
+    env.ORBIT_BENCHMARK==='1' && env.ORBIT_QUIET_MIXED==='1' && /^[1-4]$/.test(trial),
+    'invalid quiet replication slot or source lane');
+  return { trial:Number(trial), order:Number(trial)%2 ? ['dexerion','edge'] : [...ORDER] };
+}
+
 // Browser-level socket only, no Playwright auto-attachment to background pages.
 // Every explicit page session is detached, and the browser socket is CLOSED
 // during the idle measurement, so the observer cannot pin an idle tab.
@@ -517,13 +526,14 @@ async function main(){
   const files={dexerion:dex,edge:edgeExecutable()};
  const mode=process.env.ORBIT_QUIET_MIXED==='1'?'mixed':'protected';
  assert(mode==='protected'||process.env.GITHUB_REF==='refs/heads/review/dec07-native-qa','mixed fixture only in the opt-in review lane');
-  const report={sourceSha:SHA,order:ORDER,workload:{visibleTabs:1,backgroundTabs:8,distinctFixtureOrigins:8,selectedTabPosition:5,staticReadingOnly:true,protectedDraftTabs:mode==='mixed'?1:9,fixtureMode:mode},
+  const {trial,order}=quietPairOrder(process.env);
+  const report={sourceSha:SHA,order,...(trial===null?{}:{trial,runnerImage:process.env.ImageVersion??null,windowsKernel:os.release()}),workload:{visibleTabs:1,backgroundTabs:8,distinctFixtureOrigins:8,selectedTabPosition:5,staticReadingOnly:true,protectedDraftTabs:mode==='mixed'?1:9,fixtureMode:mode},
     dexExeSha256:digest(dex),dexAsarSha256:digest(asar),edgeExeSha256:digest(files.edge),arms:{},
     scope:'ONE serial same-host exploratory pair. Whole owned Windows tree private resident only during quiet, timestamped by Windows PerfProc QPC after one prewarm outside the window; browser observer disconnected. Wake fidelity is independent after both elapsed checkpoints and unchanged workload provenance; no paired delta for an invalid memory arm. Desk host/browser order, site and engine dependence remain. No CPU/GPU/power, performance target or feature parity conclusion.'};
   const f=await listenFixture(mode);
   try{
-    for(const kind of ORDER){
-      if(report.arms.edge?.cleanupMissing)break;
+    for(const kind of order){
+      if(Object.values(report.arms).some(a=>a.cleanupMissing))break;
       report.arms[kind]=await runArm(kind,files[kind],asar,f);
       if(report.arms[kind].missing)console.error(kind+': '+report.arms[kind].missing);
       else if(report.arms[kind].memoryMissing)console.error(kind+' memory: '+report.arms[kind].memoryMissing);
@@ -552,4 +562,4 @@ async function main(){
   console.log('Matched quiet memory evidence:',Boolean(report.idleMemory),';',report.fidelityContrast);
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={BrowserCdp,endpoint,listenFixture,shouldSeedDraft,prewarmSampler};
+module.exports={BrowserCdp,endpoint,listenFixture,shouldSeedDraft,prewarmSampler,quietPairOrder};

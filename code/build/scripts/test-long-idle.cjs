@@ -3,6 +3,17 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {CHECKPOINTS,readOwnedSnapshot,memoryArm,memoryPair,possibleNativeGeneration,wakeEvidence,wakeComparison,describeParity,waitForQuietCheckpoint,quietTimingEvidence}=require('./read-long-idle.cjs');
 const {verify}=require('./owned-working-set-preflight.cjs');
+const {quietPairOrder}=require('./measure-long-idle.cjs');
+
+test('balances four independent slots and keeps the historical order by default',()=>{
+  const env={GITHUB_ACTIONS:'true',GITHUB_REF:'refs/heads/review/dec07-native-qa',ORBIT_BENCHMARK:'1',ORBIT_QUIET_MIXED:'1'};
+  assert.deepEqual(quietPairOrder({}),{trial:null,order:['edge','dexerion']});
+  for(const trial of ['1','2','3','4'])assert.deepEqual(quietPairOrder({...env,ORBIT_QUIET_TRIAL:trial}),{
+    trial:Number(trial),order:Number(trial)%2 ? ['dexerion','edge'] : ['edge','dexerion'],
+  });
+  for(const k of Object.keys(env))assert.throws(()=>quietPairOrder({...env,[k]:'unexpected',ORBIT_QUIET_TRIAL:'1'}),/invalid quiet replication/);
+  for(const trial of ['', '0','5','01','1 ; echo wrong','1\n'])assert.throws(()=>quietPairOrder({...env,ORBIT_QUIET_TRIAL:trial}),/invalid quiet replication/);
+});
 const base=Date.parse('2026-11-28T15:00:00Z');
 const profile='C:\\temp\\dex-long-idle-stock';
 const birth=i=>new Date(base+i).toISOString();
