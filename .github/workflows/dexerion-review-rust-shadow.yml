@@ -1,0 +1,57 @@
+name: Dexerion Rust first policy parity probe
+on:
+  push:
+    branches: [review/dec07-native-qa]
+    paths: [.github/workflows/dexerion-review-rust-shadow.yml]
+permissions:
+  contents: read
+jobs:
+  parity:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.ref == 'refs/heads/review/dec07-native-qa' &&
+      github.event.before == 'fd3d48b2e17f580173f9beb00e07d95fa0d8de1b' &&
+      contains(github.event.head_commit.message, '[rust-policy-shadow]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            exe: target/release/dex-memory-planner-shadow.exe
+          - os: ubuntu-24.04
+            exe: target/release/dex-memory-planner-shadow
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 9
+    env:
+      RUSTFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check exact input and compile offline with the runner’s Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object code/code/src/main/memsaver.js)" = d538a07feb276e34afb47792a99e2bb502f5be03
+          rustc --version --verbose
+          cargo --version
+          cd experiments/rust-memory-planner
+          cargo test --locked --offline --release
+          cargo build --locked --offline --release
+      - name: Compare grouped tab order with the unchanged JavaScript reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          node experiments/rust-memory-planner/differential.cjs "experiments/rust-memory-planner/${{ matrix.exe }}" rust-policy-shadow.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dex-rust-shadow-${{ matrix.os }}
+          path: rust-policy-shadow.json
+          if-no-files-found: warn
+          retention-days: 14
