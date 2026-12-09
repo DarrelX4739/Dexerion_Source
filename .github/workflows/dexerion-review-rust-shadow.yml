@@ -262,3 +262,50 @@ jobs:
             rust-history-warm.json
           if-no-files-found: warn
           retention-days: 14
+  bookmark-structure-parity:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.ref == 'refs/heads/review/dec07-native-qa' &&
+      github.event.before == '7f8e65d517516c2a2e5e8085220c1e8d6b747b8e' &&
+      contains(github.event.head_commit.message, '[rust-bookmark-span-parity]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            suffix: .exe
+          - os: ubuntu-24.04
+            suffix: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      RUSTFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify exact stock parser and native scanner behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:code/code/src/main/bookmark-html.js)" = 6f67b45451271a95b9b8051aaf0ff1589a1380fd
+          rustc --version --verbose
+          root=experiments/rust-bookmark-import
+          node "$root/verify-bookmark-structure.cjs" --source-only bookmark-structure-fixtures.json
+          cargo test --manifest-path "$root/Cargo.toml" --locked --offline
+          cargo build --manifest-path "$root/Cargo.toml" --locked --offline --release --bin scan-bookmark-structure
+          node "$root/verify-bookmark-structure.cjs" "$root/target/release/scan-bookmark-structure${{ matrix.suffix }}" bookmark-structure-evidence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dex-rust-bookmark-structure-${{ matrix.os }}
+          path: |
+            bookmark-structure-fixtures.json
+            bookmark-structure-evidence.json
+          if-no-files-found: warn
+          retention-days: 14
