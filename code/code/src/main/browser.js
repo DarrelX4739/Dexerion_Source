@@ -10172,7 +10172,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try { saved = aiUiPrefs(accData(st.accountId)).width; } catch {}
     const total = Number(totalWidth) > 0 ? Number(totalWidth) : 0;
     if (total > 0) {
-      const cap = total <= 650 ? total : (total <= 1100 ? Math.round(total * 0.52) : saved);
+      // Below the narrow breakpoint, leave a usable page beside Dexi
+      // whenever both can fit. Do not save a different assistant width.
+      const cap = total <= 650
+        ? Math.min(total, Math.max(AI_SIDEBAR_MIN_W, total - railW(st) - 176))
+        : (total <= 1100 ? Math.round(total * 0.52) : saved);
       saved = Math.min(saved, cap);
     }
     const min = total > 0 ? Math.min(AI_SIDEBAR_MIN_W, total) : AI_SIDEBAR_MIN_W;

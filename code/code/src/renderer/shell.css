@@ -1209,7 +1209,11 @@ table.md-table { width:100%; margin:8px 0 10px; border-collapse:collapse; font-s
    cap and the main-process inset use the same breakpoints so the page edge
    and the panel edge never separate. */
 @media (max-width:1100px) { #ai-sidebar { width:min(var(--ai-w,480px),52vw); } }
-@media (max-width:650px) { #ai-sidebar { width:min(var(--ai-w,480px),100vw); } }
+@media (max-width:650px) {
+  /* Same reserve as main: avoid squeezing the page to a sliver while
+     keeping the stored Dexi width and its resize floor intact. */
+  #ai-sidebar { width:min(var(--ai-w,480px),100vw,max(320px,calc(100vw - var(--rail-w,48px) - 176px))); }
+}
 #ai-sidebar {
   background:linear-gradient(180deg,var(--bg2) 0%,color-mix(in srgb,var(--bg2) 94%,var(--bg)) 100%);
 }

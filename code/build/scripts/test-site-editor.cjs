@@ -101,7 +101,7 @@ test('narrow Report or Website retains the native work surface and temporarily e
         choose('  function editorPresentation', '  // Tell the overlay page that fullscreen changed.'),
         choose('  function aiSidebarWidth(st', '  // One rule for "may a run act here?"'),
         'return {overlayViewBounds,reportOverlayBounds,...(typeof syncArtifactPreviewCoverage==="function" ? {syncArtifactPreviewCoverage,focusOpenedArtifactPreview,restoreCoveredChatFocus} : {})};',
-      ].join('\n'))(report,site,()=>52,st=>st.rail,()=>({width:480}),()=>({}),480,300,780);
+      ].join('\n'))(report,site,()=>52,st=>st.rail,()=>({width:480}),()=>({}),480,320,720);
   let width = 800, focused = 'Chat', foreground = true;
   const events = [];
   const dom = new JSDOM('<button id="outside">Outside</button><aside><input></aside><button id="back">Back</button>');
@@ -114,7 +114,7 @@ test('narrow Report or Website retains the native work surface and temporarily e
       focus:()=>{focused='Chat';}, send:(name,msg)=>{events.push(msg);listeners.get(name)(msg);},
     }}};
   // Verify the exact native bounds math before setting up a coverage receiver.
-  for(const [host,dockWidth] of [[800,336],[754,314],[651,264],[650,122],[520,0]]) {
+  for(const [host,dockWidth] of [[1200,672],[800,336],[754,314],[651,264],[650,176],[550,176],[520,152]]) {
     width=host;
     assert.equal(reportOverlayBounds(st).width,dockWidth,'keep Code and ordinary shared docking');
     assert.deepEqual(overlayViewBounds(st,{fullscreen:false}),{x:48,y:52,width:dockWidth>=300?dockWidth:host-48,height:488});

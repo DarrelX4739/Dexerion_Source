@@ -128,3 +128,10 @@ a small stable number rather than clipping both the title and the website.
 The wide rail can add the hostname; assistive technology gets the hostname
 and number at all widths. Saved pins and dormant tabs retain their existing
 activation and sleep rules.
+
+When the window is 650px wide or less and Dexi is open, leave 176px for
+the page when the current rail and the assistant's 320px resize floor
+allow it. Match the rendered panel edge to the native page edge. This is
+a temporary docking limit, not a change to the saved assistant width.
+A covering Report or Website still owns its preview and gives Chat its
+focus and draft back on exit.
