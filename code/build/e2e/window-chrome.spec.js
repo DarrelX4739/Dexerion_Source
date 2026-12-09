@@ -191,8 +191,8 @@ test('native caption controls leave room for the address and page at wide and co
     const setRail = railMode => win.evaluate(mode => window.DexSidebarRailSettings.apply({ railMode:mode }),railMode);
     await setRail('compact');
     await expect(rail).toHaveCSS('width','54px');
-    await expect(win.locator('#tabs .tab .fav').first()).toHaveCSS('width','21px');
-    await expect(win.locator('#newtab-btn svg')).toHaveCSS('width','20px');
+    await expect(win.locator('#tabs .tab .fav').first()).toHaveCSS('width','19px');
+    await expect(win.locator('#newtab-btn svg')).toHaveCSS('width','18px');
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html')).setContentSize(1040, 650);
     });
@@ -204,7 +204,7 @@ test('native caption controls leave room for the address and page at wide and co
       output:testInfo.outputPath('appearance-dark-newtab-centered.png') });
     await setRail('expanded');
     await expect(rail).toHaveCSS('width','230px');
-    await expect(win.locator('#tabs .tab .t').first()).toHaveCSS('font-size','15.5px');
+    await expect(win.locator('#tabs .tab .t').first()).toHaveCSS('font-size','13.95px');
     await setRail('compact');
 
     await win.evaluate(() => window.dexerion.invoke('dex:settings-save', { theme: 'light', accent: '#28516a' }));

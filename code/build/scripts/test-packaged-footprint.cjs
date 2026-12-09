@@ -114,3 +114,30 @@ test('paired review permits retiring only the standalone AI Search renderer', as
     put('LICENSE.txt', 'original notice');
   })), /unexpected packaged paths removed: src\/renderer\/ai-sidebar\.js/);
 });
+
+test('paired review admits only the exact Orbit migration with both subsets and original license', async t => {
+  const fonts = path.join(__dirname, '../../code/assets/fonts');
+  const assets = 'assets/fonts/';
+  const license = put => put(assets+'OFL-Geist.txt', fs.readFileSync(path.join(fonts, 'OFL-Geist.txt')));
+  const old = ['geist-latin-wght-normal.woff2','geist-latin-ext-wght-normal.woff2'];
+  const newFiles = ['dexerion-sans-orbit-latin.woff2','dexerion-sans-orbit-latin-ext.woff2','Dexerion-Sans-Orbit-NOTICE.txt'];
+  const before = await fixture(t, put => {
+    put('TESTLOG.md','historical QA '.repeat(400));
+    license(put);
+    for (const name of old) put(assets+name,Buffer.alloc(26000));
+  });
+  const replacement = (put, omit, tamper) => {
+    if (omit !== 'OFL-Geist.txt') license(put);
+    for (const name of newFiles) {
+      if (name !== omit) put(assets+name, tamper === name ? Buffer.alloc(1) : fs.readFileSync(path.join(fonts,name)));
+    }
+  };
+  assert.equal(compareReviewFootprint(before, await fixture(t, replacement)).removed.length, 3);
+  await assert.rejects(async () => compareReviewFootprint(before,await fixture(t,put=>replacement(put,newFiles[1]))),/missing approved Orbit asset/);
+  await assert.rejects(async () => compareReviewFootprint(before,await fixture(t,put=>replacement(put,'OFL-Geist.txt'))),/requires the original Geist license/);
+  await assert.rejects(async () => compareReviewFootprint(before,await fixture(t,put=>replacement(put,null,newFiles[0]))),/Orbit asset differs/);
+  await assert.rejects(async () => compareReviewFootprint(before,await fixture(t,put=>{
+    replacement(put);
+    put(assets+old[0],Buffer.alloc(1));
+  })),/replace both old Geist subsets/);
+});

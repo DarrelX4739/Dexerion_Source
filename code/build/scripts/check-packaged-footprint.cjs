@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { getRawHeader, extractFile } = require('@electron/asar');
 
 // Windows post-prune 29,918,687 B; dev-V 2443d9f0 Linux 29,858,705 B.
@@ -22,6 +23,16 @@ const REQUIRED = Object.freeze([
   'assets/vendor/lucide.min.js', 'assets/vendor/lucide-shell.js', 'assets/vendor/motion.js',
   'assets/preview-menu.js',
 ]);
+
+// Orbit v0.2 replaces exactly these two Geist subsets. Keep the original
+// license byte-for-byte and require the reviewed replacements, not any font.
+const ORBIT_PREDECESSOR = ['latin', 'latin-ext'].map(subset =>
+  'assets/fonts/geist-'+subset+'-wght-normal.woff2');
+const ORBIT_FILES = Object.freeze({
+  'assets/fonts/dexerion-sans-orbit-latin.woff2':'64aff52b4abc08f226c2b414b0a5b5beb93674b8bba9c1fa6e011f6a37b2df6a',
+  'assets/fonts/dexerion-sans-orbit-latin-ext.woff2':'0dc95e667f8b5cd5d4f0b270d5ac03d7102674f8f86dba6e8112711db588c4b7',
+  'assets/fonts/Dexerion-Sans-Orbit-NOTICE.txt':'77ea4d9a85459f7fe8995caaf149a2391e1bdb0b8b1e04417a32b129de4c1c5d',
+});
 
 function checkPackagedFootprint(archive) {
   assert.equal(path.basename(archive),'app.asar','supply the built resources/app.asar');
@@ -88,7 +99,19 @@ function compareReviewFootprint(previous, candidate) {
   assert(removed.includes('TESTLOG.md'), 'only the historical developer QA log is required to be removed');
   // The standalone Search with Dexerion AI surface was deliberately retired.
   // This exception does not include the Dexi sidebar or the shared Web Search engine.
-  const unexpected = removed.filter(name => name !== 'TESTLOG.md' && name !== 'src/renderer/ai-search.js');
+  if (removed.some(name => ORBIT_PREDECESSOR.includes(name))) {
+    assert(ORBIT_PREDECESSOR.every(name => before.has(name) && !after.has(name)),
+      'Orbit must replace both old Geist subsets without shipping a duplicate');
+    assert(before.has('assets/fonts/OFL-Geist.txt') && after.has('assets/fonts/OFL-Geist.txt'),
+      'Orbit requires the original Geist license');
+    for (const [name,sha] of Object.entries(ORBIT_FILES)) {
+      assert(after.has(name), 'missing approved Orbit asset: '+name);
+      const bytes = extractFile(candidate, name.split('/').join(path.sep));
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), sha, 'Orbit asset differs from the reviewed copy: '+name);
+    }
+  }
+  const unexpected = removed.filter(name => name !== 'TESTLOG.md' &&
+    name !== 'src/renderer/ai-search.js' && !ORBIT_PREDECESSOR.includes(name));
   assert.equal(unexpected.length, 0, 'unexpected packaged paths removed: '+unexpected.join(', '));
   const docs = [...before].filter(n => n !== 'TESTLOG.md' &&
     (/\.md$/i.test(n) || /(?:^|\/)(?:licenses?|notices?|copying)(?:[. -]|$)/i.test(n)));
