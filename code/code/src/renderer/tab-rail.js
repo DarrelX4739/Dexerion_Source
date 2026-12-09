@@ -63,6 +63,35 @@
       dismiss() { suppressed = pointer || focus; reconcile(true); },
     };
   }
+  // Derive context from the current workspace snapshot only. Parse URLs
+  // only for visually identical titles, and never expose URL details.
+  function duplicateTabContext(tabs) {
+    const byTitle = new Map(), result = new Map();
+    for (const tab of tabs) {
+      if (tab.pinned) continue;
+      const title = String(tab.title || tab.url || 'New Tab').trim().replace(/\s+/g, ' ');
+      const group = byTitle.get(title);
+      if (!group) byTitle.set(title, tab);
+      else if (Array.isArray(group)) group.push(tab);
+      else byTitle.set(title, [group, tab]);
+    }
+    for (const group of byTitle.values()) {
+      if (!Array.isArray(group)) continue;
+      // Label every duplicate, including different hosts. App IDs are
+      // allocated as t1, t2, ...; these numbers do not jump on reorder.
+      const id = tab => String(tab.id);
+      group.sort((a, b) => id(a).length - id(b).length || (id(a) > id(b) ? 1 : id(a) < id(b) ? -1 : 0));
+      group.forEach((tab, index) => {
+        let host = '';
+        try {
+          const url = new URL(tab.url);
+          if (url.protocol === 'https:' || url.protocol === 'http:') host = url.hostname;
+        } catch {}
+        result.set(id(tab), { host, number: index + 1 });
+      });
+    }
+    return result;
+  }
   function mount(doc, win, reportWidth) {
     const rail = doc.getElementById('tabstrip');
     const pin = doc.getElementById('rail-pin');
@@ -187,7 +216,7 @@
     } };
   }
 
-  const api = { defaults, preferences, createRailController, mount };
+  const api = { defaults, preferences, createRailController, duplicateTabContext, mount };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DexTabRail = api;
 })(globalThis);

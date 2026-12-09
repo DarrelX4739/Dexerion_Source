@@ -148,7 +148,7 @@ window.dexerion.on('dex:store-detected', ({ url }) => {
   pendingStoreUrl = url;
   $('#store-banner').hidden = false;
 });
-window.dexerion.on('dex:menu', (action) => menuAction(action));
+window.dexerion.on('dex:menu', (action, invocation) => menuAction(action, invocation));
 window.dexerion.on('dex:history-updated', () => {});
 window.dexerion.on('dex:bookmark-error', message => commandStatus(message));
 // Video fullscreen: the main process owns the window state; the shell only
@@ -470,6 +470,7 @@ function buildTabs(s) {
   railActivePin.hidden = true;
   for (const node of [...tabsEl.children]) if (node !== compactPins && node !== railPins && node !== plus) node.remove();
   const groups = new Map((s.groups || []).map(g => [g.id, g]));
+  const tabContext = window.DexTabRail?.duplicateTabContext?.(s.tabs);
   if (geditFor && !groups.has(geditFor)) closeGroupEditor();
   for (const id of collapsedGroups) if (!groups.has(id)) collapsedGroups.delete(id);
   let lastG = null;
@@ -487,7 +488,7 @@ function buildTabs(s) {
     if (g && g.id !== lastG) tabsEl.insertBefore(groupChip(g,s),plus);
     lastG = g ? g.id : null;
     if (g && collapsedGroups.has(g.id)) return;
-    tabsEl.insertBefore(tabEl(t,i,s,g),plus);
+    tabsEl.insertBefore(tabEl(t,i,s,g,tabContext?.get(t.id)),plus);
   });
   railPins.hidden = !railStars.childElementCount && railActivePin.hidden;
   if (focusGroupId) {
@@ -884,7 +885,7 @@ function groupChip(g, s) {
   return d;
 }
 
-function tabEl(t, i, s, g) {
+function tabEl(t, i, s, g, context) {
     const d = document.createElement('div');
     d.className = 'tab' + (t.id === s.active ? ' active' : '') + (t.loading ? ' loading' : '') + (g ? ' grouped' : '') + (t.sleeping ? ' sleeping' : '') + (t.pinned ? ' pinned' : '');
     d.dataset.tabId = t.id;
@@ -911,9 +912,30 @@ function tabEl(t, i, s, g) {
     const pane = s.split?.indexOf(t.id);
     const side = pane === 0 ? 'left' : pane === 1 ? 'right' : '';
     if (side) d.dataset.splitSide = side;
-    select.setAttribute('aria-label', title.textContent + (t.pinned ? ' (pinned)' : '') + (side ? ' (' + side + ' pane)' : ''));
+    const contextName = context ? [context.host, context.number ? 'tab ' + context.number : ''].filter(Boolean).join(', ') : '';
+    const name = title.textContent + (contextName ? ' (' + contextName + ')' : '');
+    select.setAttribute('aria-label', name + (t.pinned ? ' (pinned)' : '') + (side ? ' (' + side + ' pane)' : ''));
     if (t.id === s.active) select.setAttribute('aria-current', 'page');
     select.append(fav, title);
+    if (contextName) {
+      const hint = document.createElement('span');
+      hint.className = 'tab-context';
+      hint.setAttribute('aria-hidden', 'true');
+      if (context.host) {
+        const host = document.createElement('bdi');
+        host.className = 'tab-context-host';
+        host.dir = 'ltr';
+        host.textContent = context.host;
+        hint.append(host);
+      }
+      if (context.number) {
+        const number = document.createElement('span');
+        number.className = 'tab-context-number';
+        number.textContent = '#' + context.number;
+        hint.append(number);
+      }
+      select.append(hint);
+    }
     if (!t.pinned) select.setAttribute('aria-keyshortcuts', 'Control+Space Shift+Space');
     select.onclick = event => tabClick(event, t);
     const pin = document.createElement('button');
@@ -932,7 +954,7 @@ function tabEl(t, i, s, g) {
     if (!t.pinned) {
       const x = document.createElement('button');
       x.type = 'button'; x.className = 'x'; x.dataset.tabPart = 'close'; x.title = 'Close tab';
-      x.setAttribute('aria-label', 'Close ' + title.textContent);
+      x.setAttribute('aria-label', 'Close ' + name);
       x.innerHTML = ICONS.x;
       x.onclick = () => window.dexerion.invoke('dex:close-tab', t.id);
       d.appendChild(x);
@@ -2065,7 +2087,7 @@ $('#workspace-remove-confirm').onclick = () => {
 const commandDialog = $('#command-dialog');
 const commandQuery = $('#command-query');
 const commandResults = $('#command-results');
-let commandActions, commandComposing = false;
+let commandActions, commandComposing = false, commandAccepted = false;
 let commandTabsOnly = false, commandTabs = [], commandFetch = 0, commandItems = [], commandIndex = 0, commandStatusTimer, commandReturnFocus;
 const browserCommands = new Set([
   'bookmark-all-tabs', 'reader', 'save-reading', 'json-view', 'print', 'save-page',
@@ -2126,13 +2148,16 @@ function showCommandSelection() {
 async function runCommand(index) {
   const item = commandItems[index];
   if (!item) return;
+  commandAccepted = true;
   commandDialog.close();
   await window.dexerion.invoke('dex:command-palette-visible', false).catch(() => {});
   try { await item.action(); } catch (err) { commandStatus(err.message); }
 }
-function openCommands(tabsOnly) {
+function openCommands(tabsOnly, invocation) {
   if (commandDialog.open || workspaceDialog.open || document.body.classList.contains('html-fs')) return;
-  commandReturnFocus = document.activeElement;
+  const fromPage = Number.isSafeInteger(invocation) && invocation > 0;
+  commandReturnFocus = fromPage ? null : document.activeElement;
+  commandAccepted = false;
   commandTabsOnly = tabsOnly;
   $('#command-label').textContent = tabsOnly ? 'Search open tabs' : 'Command palette';
   commandQuery.placeholder = tabsOnly ? 'Search tab titles or addresses' : 'Search commands or open tabs';
@@ -2149,15 +2174,22 @@ function openCommands(tabsOnly) {
     if (!commandComposing) drawCommandItems(true);
   }).catch(() => {});
   commandQuery.focus();
-  window.dexerion.invoke('dex:command-palette-visible', true).catch(() => {});
+  window.dexerion.invoke('dex:command-palette-visible', true, fromPage ? invocation : undefined).catch(() => {});
 }
+$('#rail-tab-search')?.addEventListener('click', () => {
+  closeMenu();
+  openCommands(true);
+});
 commandDialog.addEventListener('close', () => {
   if (!commandDialog.open) {
     commandComposing = false;
     commandQuery.setAttribute('aria-expanded', 'false');
     commandQuery.removeAttribute('aria-activedescendant');
-    window.dexerion.invoke('dex:command-palette-visible', false).catch(() => {});
-    if (commandReturnFocus && commandReturnFocus !== document.body) commandReturnFocus.focus();
+    const opener = commandReturnFocus;
+    commandReturnFocus = null;
+    if (commandAccepted) { commandAccepted = false; return; }
+    window.dexerion.invoke('dex:command-palette-visible', false, true).catch(() => {});
+    if (opener?.isConnected && opener !== document.body && !opener.closest('[hidden],[inert]')) opener.focus();
   }
 });
 commandQuery.addEventListener('compositionstart', () => { commandComposing = true; });
@@ -2165,6 +2197,13 @@ commandQuery.addEventListener('compositionend', () => { commandComposing = false
 commandQuery.addEventListener('input', e => { if (!window.DexCommandSearch.ignoresKey(e, commandComposing)) drawCommandItems(); });
 commandDialog.addEventListener('keydown', e => {
   if (window.DexCommandSearch.ignoresKey(e, commandComposing)) return;
+  if (e.key === 'Escape') {
+    // Chromium otherwise lets a populated search input consume the first Escape.
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) commandDialog.close();
+    return;
+  }
   if (e.key === 'Enter' && e.target === commandQuery) { e.preventDefault(); runCommand(commandIndex); }
   if (!commandItems.length || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
   e.preventDefault();
@@ -2174,13 +2213,14 @@ commandDialog.addEventListener('keydown', e => {
 });
 
 let lastAct = '', lastActT = 0;
-function menuAction(m) {
+function menuAction(m, invocation) {
   if (m === 'toggle-options-menu') return toggleOptionsMenu(true, true);
   // Shortcuts can arrive twice (shell key handler + app-menu accelerator).
-  // Dedupe side effects, but always honor an Address selection: a different
-  // native view can have taken the keyboard since the previous shortcut.
+  // Address and palette ownership are focus transitions, not side effects.
+  // openCommands itself ignores duplicates while the dialog is already open.
   const now = Date.now();
-  if (m !== 'focus-url' && m === lastAct && now - lastActT < 350) return;
+  const focusCommand = m === 'focus-url' || m === 'tab-search' || m === 'command-palette';
+  if (!focusCommand && m === lastAct && now - lastActT < 350) return;
   lastAct = m; lastActT = now;
   closeMenu();
   if (!S) return;
@@ -2198,7 +2238,7 @@ function menuAction(m) {
     }).catch(() => commandStatus('Could not open task references.'));
   }
   if (m === 'find-page') openPageFind();
-  if (m === 'command-palette' || m === 'tab-search') openCommands(m === 'tab-search');
+  if (m === 'command-palette' || m === 'tab-search') openCommands(m === 'tab-search', invocation);
   if (m === 'privacy' || m === 'reading') {
     let origin = '';
     if (m === 'privacy') {

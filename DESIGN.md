@@ -114,3 +114,17 @@ opens the vertical list. The list stays inside the native rail, with pins before
 saved-only stars. Opening and moving focus do not load pages. Unpin returns
 the same tab to the normal list without deleting its saved bookmark. The
 expanded grid and the browser's guarded sleeping policy are unchanged.
+
+## Review: Tab Search and tabs with the same title
+
+Use the existing Tab Search from the expanded rail footer without moving
+Workspaces. The menu and shortcut remain available with the 48px rail.
+Escape cancels a search with or without a typed query, returns keyboard
+focus to the source, and does not pick a result. Selecting a result puts
+focus on the chosen tab. Holding Escape does not dismiss a second layer.
+
+On the narrow expanded rail, distinguish duplicate ordinary tab titles with
+a small stable number rather than clipping both the title and the website.
+The wide rail can add the hostname; assistive technology gets the hostname
+and number at all widths. Saved pins and dormant tabs retain their existing
+activation and sleep rules.

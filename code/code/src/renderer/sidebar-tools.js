@@ -60,14 +60,18 @@
     const stash = find('sidebar-tool-stash'), closeButton = find('sidebar-tool-close');
     const records = new Map();
     let prefs, active = null, expanded = rail.isExpanded();
-    let revealed = null, hoveredLauncher = null, pointerInInline = false, closeTimer = null;
+    let revealed = null, hoveredLauncher = null, dismissedHover = null;
+    let pointerInInline = false, closeTimer = null;
     const miniTasks = find('tm-open'), miniClock = find('rm-open');
     const inlineNative = id => (id === 'timer' || id === 'tasks') && prefs[id] === 'inline';
     const openFromRail = item => prefs[item.id] === 'inline' &&
       (expanded ? revealed === item.id : inlineNative(item.id));
     const preservesFocus = () => {
       const focused = doc.activeElement;
-      return inline.contains(focused) && focused.matches(':focus-visible,input,textarea,select');
+      if (!revealed || !focused) return false;
+      const launcher = focused.closest('[data-tool-id]');
+      return (icons.contains(launcher) && launcher.dataset.toolId === revealed) ||
+        (inline.contains(focused) && records.get(revealed)?.wrapper.contains(focused));
     };
     function cancelInlineClose() {
       if (closeTimer !== null) { win.clearTimeout(closeTimer); closeTimer = null; }
@@ -78,10 +82,15 @@
       pointerInInline = false;
     }
     function scheduleInlineClose() {
-      cancelInlineClose();
-      if (!revealed || pointerInInline || hoveredLauncher === revealed || preservesFocus()) return;
+      if (!revealed || pointerInInline || hoveredLauncher === revealed || preservesFocus()) {
+        cancelInlineClose();
+        return;
+      }
+      if (closeTimer !== null) return;
+      const owner = revealed;
       closeTimer = win.setTimeout(() => {
         closeTimer = null;
+        if (revealed !== owner || pointerInInline || hoveredLauncher === owner || preservesFocus()) return;
         resetReveal();
         render();
       }, inlineCloseDelay);
@@ -89,7 +98,7 @@
     function reveal(id, focus = false) {
       if (!expanded || prefs[id] !== 'inline') return;
       if (active) dismiss(false);
-      if (revealed !== id) { revealed = id; render(); }
+      if (revealed !== id) { resetReveal(); revealed = id; render(); }
       if (focus) records.get(id).wrapper.focus();
       scheduleInlineClose();
     }
@@ -462,6 +471,7 @@
     function render() {
       if (revealed && (!expanded || prefs[revealed] !== 'inline')) resetReveal();
       const iconIds = catalog.filter(item => prefs[item.id] && (expanded || !inlineNative(item.id))).map(item => item.id);
+      if (dismissedHover && !iconIds.includes(dismissedHover)) dismissedHover = null;
       if (active && !prefs[active]) { dismiss(false); return; }
       const iconKey = iconIds.join('|');
       if (icons.dataset.items !== iconKey) {
@@ -479,14 +489,16 @@
           b.addEventListener('pointerenter', e => {
             if (e.pointerType === 'touch') return;
             hoveredLauncher = id;
-            if (!active && !preservesFocus()) reveal(id);
+            if (dismissedHover !== id && !active && !preservesFocus()) reveal(id);
             scheduleInlineClose();
           });
           b.addEventListener('pointerleave', () => {
             if (hoveredLauncher === id) hoveredLauncher = null;
+            if (dismissedHover === id) dismissedHover = null;
             scheduleInlineClose();
           });
           b.onclick = e => {
+            if (dismissedHover === id) dismissedHover = null;
             if (expanded && prefs[id] === 'inline') reveal(id, e.detail === 0);
             else open(id);
           };
@@ -533,15 +545,20 @@
       if (e.pointerType !== 'touch' && revealed) { pointerInInline = true; cancelInlineClose(); }
     });
     inline.addEventListener('pointerleave', () => { pointerInInline = false; scheduleInlineClose(); });
-    inline.addEventListener('focusin', scheduleInlineClose);
-    inline.addEventListener('focusout', () => win.queueMicrotask(scheduleInlineClose));
+    for (const region of [inline, icons]) {
+      region.addEventListener('focusin', scheduleInlineClose);
+      region.addEventListener('focusout', () => win.queueMicrotask(scheduleInlineClose));
+    }
     tabstrip.addEventListener('dexerion:rail-layout', e => { expanded = e.detail.expanded; render(); });
     doc.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || !(active || revealed)) return;
+      if (e.key !== 'Escape' || !(active || revealed) || e.defaultPrevented ||
+          e.isComposing || e.keyCode === 229 || e.target?.closest?.('dialog[open]')) return;
       e.preventDefault();
+      if (e.repeat) return;
       if (active) { dismiss(); return; }
       const launcher = icons.querySelector('[data-tool-id="' + revealed + '"]');
       const restore = inline.contains(doc.activeElement);
+      if (hoveredLauncher === revealed) dismissedHover = revealed;
       resetReveal();
       render();
       if (restore) launcher?.focus();
@@ -549,6 +566,7 @@
     doc.addEventListener('pointerdown', e => { if (active && !dock.contains(e.target) && !miniTasks?.contains(e.target) && !miniClock?.contains(e.target)) dismiss(false); });
     win.addEventListener('blur', () => {
       hoveredLauncher = null;
+      dismissedHover = null;
       resetReveal();
       if (active) dismiss(false);
       else render();

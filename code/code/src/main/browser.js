@@ -1228,6 +1228,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if ((_event.isMainFrame ?? mainFrame) && !(_event.isSameDocument ?? inPlace)) nowPlaying.setVisible(state, false);
       if (!mainFrame || inPlace) return;
       closeOptionsMenu(state);
+      state.commandPalettePending = state.commandPaletteInvoker = null;
       if (state.commandPaletteOpen) {
         state.commandPaletteOpen = false;
         layout(id);
@@ -1808,6 +1809,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       exitHtmlFullscreen(winId);
     }
     if (st.active !== tabId) {
+      st.commandPalettePending = st.commandPaletteInvoker = null;
       clearTabCredentials(st, st.tabs.get(st.active)?.view?.webContents);
       closeSuggest(winId);
       closeOptionsMenu(st);
@@ -3441,8 +3443,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           : ({ f9: 'reader', f11: 'fullscreen' })[key]);
         if (command) {
           ev.preventDefault();
+          let invocation;
+          // The native child has focus here, before the shell receives the shortcut.
+          // Record only this live view/document; ordinary shell openers stay local.
+          if ((command === 'tab-search' || command === 'command-palette') &&
+              !st.commandPaletteOpen && !st.htmlFullscreen && wc.isFocused()) {
+            invocation = st.commandPaletteSequence = (st.commandPaletteSequence || 0) + 1;
+            st.commandPalettePending = { invocation, wc, tabId, workspace: st.activeWorkspace,
+              epoch: tabReadDocumentEpoch.get(wc) || 0 };
+          }
           st.win.webContents.focus();
-          st.win.webContents.send('dex:menu', command);
+          if (invocation === undefined) st.win.webContents.send('dex:menu', command);
+          else st.win.webContents.send('dex:menu', command, invocation);
           return;
         }
       }
@@ -4596,12 +4608,25 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     }
     return tabs;
   });
+  function focusPalettePage(st, tabId, invoker) {
+    if (st.active !== tabId || st.commandPaletteOpen || st.htmlFullscreen ||
+        st.searchOpen || st.optionsMenu || snipState.has(st.id)) return false;
+    try {
+      const view = st.tabs.get(tabId)?.view, wc = view?.webContents;
+      if (!wc || wc.isDestroyed() || !st.win.isVisible() || st.win.isMinimized() ||
+          !view.getVisible() || !st.win.contentView.children.includes(view)) return false;
+      if (invoker && (wc !== invoker.wc || st.activeWorkspace !== invoker.workspace ||
+          (tabReadDocumentEpoch.get(wc) || 0) !== invoker.epoch || !st.win.isFocused())) return false;
+      wc.focus();
+      return true;
+    } catch { return false; }
+  }
   ipcMain.handle('dex:focus-search-tab', (e, winId, id) => {
     const current = parityShell(e);
     const st = windows.get(winId);
-    if (!st || st.accountId !== current.accountId || st.preview || !st.tabs.has(id)) throw new Error('That tab is no longer open.');
-    focusWorkspaceTab(st, id);
-    focusWindow(st.id);
+    if (!st || st.accountId !== current.accountId || st.preview || !focusWorkspaceTab(st, id))
+      throw new Error('That tab is no longer open.');
+    if (focusWindow(st.id)) focusPalettePage(st, id);
     return true;
   });
 
@@ -8043,15 +8068,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     closeOptionsMenu(st, true, action === null);
     if (picked) st.win.webContents.send('dex:menu', action);
   });
-  ipcMain.handle('dex:command-palette-visible', (e, visible) => {
+  ipcMain.handle('dex:command-palette-visible', (e, visible, invocationOrRestore) => {
     const st = optionsMenuShell(e);
     const open = visible === true;
     if (open && st.htmlFullscreen) return false;
     if (open) closeOptionsMenu(st);
-    if (st.commandPaletteOpen !== open) {
-      st.commandPaletteOpen = open;
-      layout(st.id);
+    if (st.commandPaletteOpen === open) return true;
+    let restore = null;
+    if (open) {
+      const pending = st.commandPalettePending;
+      st.commandPaletteInvoker = pending && pending.invocation === invocationOrRestore ? pending : null;
+    } else {
+      // Only cancellation can return input to the opener. A chosen command or
+      // tab owns its own focus, including switches to another window.
+      if (invocationOrRestore === true && st.win.webContents.isFocused()) restore = st.commandPaletteInvoker;
+      st.commandPaletteInvoker = null;
     }
+    st.commandPalettePending = null;
+    st.commandPaletteOpen = open;
+    layout(st.id);
+    if (restore) focusPalettePage(st, restore.tabId, restore);
     return true;
   });
   // ---------- default browser (Settings UI) ----------

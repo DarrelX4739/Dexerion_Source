@@ -150,7 +150,7 @@ async function shell(t, railMode = 'expanded', gate = null) {
     const list = listeners.get(key) || []; list.push(fn); listeners.set(key,list);
     return () => list.splice(list.indexOf(fn),1);
   };
-  const emit = (key, value) => { for (const fn of listeners.get(key) || []) fn(structuredClone(value)); };
+  const emit = (key, ...values) => { for (const fn of listeners.get(key) || []) fn(...structuredClone(values)); };
   w.dexerion = {on,onRendererEvent:on,send:(...a) => calls.push(a),invoke:async (key,...args) => {
     calls.push([key,...args]);
     if (key === 'dex:get-state') {
@@ -816,4 +816,106 @@ test('Dexi consent waits for a separate keyboard gesture and accepts deliberate 
   prompt('explicit-click');
   always.click(); // Native button semantics still support mouse and accessibility clicks.
   assert.deepEqual(decisions().at(-1),{id:'explicit-click',allow:true,scope:'always'});
+});
+
+test('duplicate tab titles add only hostname and stable local context without changing focus', async t => {
+  const {doc,$,state,calls,emit} = await shell(t);
+  state.active = 't2';
+  state.tabs = [
+    {id:'t2',title:'Same label',url:'https://name:password@alpha.example/a?secret=1#fragment'},
+    {id:'t10',title:'Same label',url:'https://alpha.example/b'},
+    {id:'t11',title:'Same label',url:'https://beta.example/'},
+    {id:'t12',title:'Unique',url:'https://alpha.example/c'},
+    {id:'t13',title:'Same label',url:'file:///private/folder'},
+    {id:'t14',title:'Same label',url:'https://pin.example/',pinned:true},
+    {id:'t15',title:208,url:'https://legacy.example/'},
+  ];
+  const button = (id) => $('.tab[data-tab-id="'+id+'"] .tab-select');
+  const label = (id) => button(id).getAttribute('aria-label');
+  const hint = (id) => button(id).querySelector('.tab-context');
+  emit('dex:state',state);
+  assert.equal(label('t2'),'Same label (alpha.example, tab 1)');
+  assert.equal(label('t10'),'Same label (alpha.example, tab 2)');
+  assert.equal(label('t11'),'Same label (beta.example, tab 3)');
+  assert.equal(label('t12'),'Unique');
+  assert.equal(label('t13'),'Same label (tab 4)');
+  assert.equal(label('t15'),'208');
+  assert.equal(hint('t2').textContent,'alpha.example#1');
+  assert.equal(hint('t2').getAttribute('aria-hidden'),'true');
+  assert.equal(hint('t12'), null);
+  assert.equal(button('t14'), null, 'inactive pins stay out of the regular rail');
+  assert.equal($('.tab[data-tab-id="t2"] .x').getAttribute('aria-label'),'Close Same label (alpha.example, tab 1)');
+  button('t10').focus();
+  const before = calls.length;
+  [state.tabs[0],state.tabs[1]] = [state.tabs[1],state.tabs[0]];
+  emit('dex:state',state);
+  assert.equal(doc.activeElement,button('t10'));
+  assert.equal(label('t10'),'Same label (alpha.example, tab 2)');
+  assert.equal(button('t2').getAttribute('aria-current'),'page');
+  assert.ok(!calls.slice(before).some(([channel])=>['dex:new-tab','dex:activate-tab','dex:tab-pin'].includes(channel)));
+});
+
+test('the sidebar search opens the existing tab dialog and returns focus without switching', async t => {
+  const {doc,$,calls} = await shell(t);
+  const launcher = $('#rail-tab-search'), dialog = $('#command-dialog'), search = $('#command-query');
+  assert.equal(launcher.getAttribute('aria-controls'),dialog.id);
+  for (let i=0;i<2;i++) {
+    launcher.focus();
+    launcher.click();
+    await tick();
+    assert.equal(dialog.open,true);
+    assert.equal($('#command-label').textContent,'Search open tabs');
+    assert.equal(doc.activeElement,search);
+    dialog.close();
+    assert.equal(doc.activeElement,launcher);
+  }
+  assert.equal(calls.filter(([key]) => key === 'dex:search-open-tabs').length,2);
+  assert.ok(!calls.some(([key]) => key === 'dex:focus-search-tab'));
+});
+
+test('a new palette shortcut can reopen immediately after cancellation without duplicating an open dialog', async t => {
+  const {w,doc,$,calls,emit} = await shell(t);
+  const dialog = $('#command-dialog'), query = $('#command-query');
+  w.Date.now = () => 1000;
+  for (const [action, title] of [['tab-search','Search open tabs'],['command-palette','Command palette']]) {
+    const count = () => calls.filter(([key]) => key === 'dex:search-open-tabs').length;
+    const before = count();
+    emit('dex:menu',action,7);
+    emit('dex:menu',action,7);
+    assert.equal(dialog.open,true);
+    assert.equal($('#command-label').textContent,title);
+    assert.equal(doc.activeElement,query);
+    assert.equal(count(),before+1);
+    dialog.close();
+    emit('dex:menu',action,8);
+    assert.equal(dialog.open,true);
+    assert.equal(doc.activeElement,query);
+    assert.equal(count(),before+2);
+    assert.deepEqual(calls.filter(([key, visible]) => key === 'dex:command-palette-visible' && visible).at(-1),
+      ['dex:command-palette-visible',true,8]);
+    dialog.close();
+    await tick();
+  }
+});
+
+test('one fresh Escape closes a populated Tab Search without overriding IME', async t => {
+  const {w,doc,$,calls,emit} = await shell(t);
+  const dialog = $('#command-dialog'), query = $('#command-query');
+  emit('dex:menu','tab-search',17);
+  query.value = 'A typed query';
+  const repeat = new w.KeyboardEvent('keydown',{key:'Escape',repeat:true,bubbles:true,cancelable:true});
+  query.dispatchEvent(repeat);
+  assert.equal(repeat.defaultPrevented,true);
+  assert.equal(dialog.open,true);
+  const composing = new w.KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true,cancelable:true});
+  query.dispatchEvent(composing);
+  assert.equal(composing.defaultPrevented,false);
+  assert.equal(dialog.open,true);
+  assert.equal(query.value,'A typed query');
+  const fresh = new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});
+  query.dispatchEvent(fresh);
+  assert.equal(fresh.defaultPrevented,true);
+  assert.equal(dialog.open,false);
+  assert.equal(query.getAttribute('aria-expanded'),'false');
+  assert.deepEqual(calls.filter(([key]) => key === 'dex:command-palette-visible').at(-1),['dex:command-palette-visible',false,true]);
 });

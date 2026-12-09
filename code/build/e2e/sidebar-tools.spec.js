@@ -343,7 +343,14 @@ test('expanded Inline launchers reveal one real panel and collapse after leaving
     await win.waitForTimeout(1100);
     await expect(panel).toBeVisible();
     await rail.screenshot({path:testInfo.outputPath('sidebar-inline-hover.png'),animations:'disabled'});
-    await win.locator('#omnibox').hover();
+    const address = win.locator('#omnibox');
+    // Being on the launcher still belongs to the inline widget, even with the pointer elsewhere.
+    await notes.focus();
+    await address.hover();
+    await win.waitForTimeout(1150);
+    await expect(notes).toBeFocused();
+    await expect(panel).toBeVisible();
+    await address.focus();
     await win.waitForTimeout(350);
     await expect(panel).toBeVisible();
     await expect(panel).toBeHidden({timeout:2200});
@@ -356,6 +363,32 @@ test('expanded Inline launchers reveal one real panel and collapse after leaving
     await win.keyboard.press('Escape');
     await expect(area).toBeHidden();
     await expect(calc).toBeFocused();
+
+    await notes.hover();
+    await notes.press('Enter');
+    await expect(panel).toBeFocused();
+    await win.keyboard.press('Control+Shift+E');
+    const query = win.locator('#command-query');
+    await expect(query).toBeFocused();
+    await expect(panel).toBeVisible();
+    // A fresh Escape belongs to the top modal. More keydowns without keyup must not close Notes.
+    await win.keyboard.down('Escape');
+    try {
+      await expect(query).toBeHidden();
+      await win.keyboard.down('Escape');
+      await expect(panel).toBeVisible();
+      await expect(panel).toBeFocused();
+    } finally {
+      await win.keyboard.up('Escape');
+    }
+    await win.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(notes).toBeFocused();
+    await win.waitForTimeout(1100);
+    await expect(panel).toBeHidden();
+    await address.hover();
+    await notes.hover();
+    await expect(panel).toBeVisible();
   } finally {
     await run.app.close();
     fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
