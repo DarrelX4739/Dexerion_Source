@@ -1,0 +1,97 @@
+name: Dexerion Linux review against Chrome and Edge
+on:
+  push:
+    branches: [review/dec07-native-qa]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/review/dec07-native-qa' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[orbit-linux-bench]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 46
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge]
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      DEX_BENCHMARK_VERSION: '1.0.0'
+      COMP: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: code/build/package-lock.json
+      - name: Confirm exact review source and run protocol controls
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 code/build/scripts/test-benchmark-linux-live-tabs.py
+      - name: Prepare native display and confirm comparator identity
+        run: |
+          set -euo pipefail
+          if [[ "$COMP" == edge ]]; then
+            for pair in microsoft:BC528686B50D79E339D3721CEB3E94ADBE1229CF microsoft-2025:AA86F75E427A19DD33346403EE4D7792F748182B; do
+              key="${pair%:*}"; want="${pair#*:}"
+              file="$RUNNER_TEMP/$key.asc"
+              curl --fail --silent --show-error --location --proto '=https' "https://packages.microsoft.com/keys/$key.asc" -o "$file"
+              got="$(gpg --batch --with-colons --show-keys "$file" | awk -F: '$1 == "fpr" && !found++ {print $10}')"
+              test "$got" = "$want"
+            done
+            cat "$RUNNER_TEMP/microsoft.asc" "$RUNNER_TEMP/microsoft-2025.asc" > "$RUNNER_TEMP/dex-edge-signers.asc"
+            sudo install -m644 "$RUNNER_TEMP/dex-edge-signers.asc" /usr/share/keyrings/dex-edge-signers.asc
+            echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/dex-edge-signers.asc] https://packages.microsoft.com/repos/edge stable main' |
+              sudo tee /etc/apt/sources.list.d/dex-edge.list >/dev/null
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xdotool openbox xvfb
+          if [[ "$COMP" == edge ]]; then
+            sudo apt-get install -y --no-install-recommends microsoft-edge-stable
+            browser="$(command -v microsoft-edge-stable)"
+            "$browser" --version | grep '^Microsoft Edge '
+          else
+            browser="$(command -v google-chrome)"
+            "$browser" --version | grep '^Google Chrome '
+          fi
+          echo "BROWSER_BIN=$browser" >> "$GITHUB_ENV"
+      - name: Build exact sandboxed Dexerion without publishing
+        working-directory: code/build
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          electron="$(node -p "require('electron')")"
+          node node_modules/electron-builder/cli.js --linux --dir --x64 --config electron-builder.json "--config.electronDist=$(dirname "$electron")" "--config.directories.output=$RUNNER_TEMP/dex-linux" --publish never
+          app="$RUNNER_TEMP/dex-linux/linux-unpacked/dexerion"
+          sandbox="$(dirname "$app")/chrome-sandbox"
+          test -x "$app" && test -f "$sandbox" && test ! -L "$sandbox"
+          cmp "$sandbox" "$(dirname "$electron")/chrome-sandbox"
+          node scripts/check-packaged-footprint.cjs "$(dirname "$app")/resources/app.asar"
+          version="$(node -e 'let p=JSON.parse(require("@electron/asar").extractFile(process.argv[1],"package.json").toString("utf8")); if(p.version!==require("./package.json").version)process.exit(5); console.log(p.version)' "$(dirname "$app")/resources/app.asar")"
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+          printf 'DEX_EXE=%s\nDEX_BENCHMARK_VERSION=%s\n' "$app" "$version" >> "$GITHUB_ENV"
+      - name: Exercise equal native workloads in fresh browser profiles
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dex-linux-result"
+          xvfb-run -a -s '-screen 0 1440x1024x24' bash -euc '
+            openbox >/dev/null 2>&1 &
+            wm=$!
+            trap "kill $wm" EXIT
+            sleep 1
+            python3 code/build/scripts/benchmark-linux-live-tabs.py --source "$GITHUB_SHA" --dexerion "$DEX_EXE" \
+              --dexerion-version "$DEX_BENCHMARK_VERSION" "--$COMP" "$BROWSER_BIN" \
+              --settle 30 --sample 12 --out "$RUNNER_TEMP/dex-linux-result/dex-orbit-linux-$COMP.json"
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dex-orbit-linux-${{ matrix.browser }}
+          path: ${{ runner.temp }}/dex-linux-result/dex-orbit-linux-${{ matrix.browser }}.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -362,8 +362,9 @@ def paired(rows, key):
 
 def main():
     p=argparse.ArgumentParser()
-    for name in ('dexerion','chrome','firefox'):
-        p.add_argument('--'+name,required=True)
+    p.add_argument('--dexerion',required=True)
+    for name in ('chrome','edge','firefox'):
+        p.add_argument('--'+name)
     p.add_argument('--source',required=True)
     p.add_argument('--dexerion-version',required=True)
     p.add_argument('--out',required=True,type=Path)
@@ -381,16 +382,18 @@ def main():
         p.error(str(error))
     if any(os.environ.get(name) for name in ('ELECTRON_DISABLE_SANDBOX','MOZ_DISABLE_CONTENT_SANDBOX')):
         p.error('a browser sandbox disabling environment variable is set')
-    used=('dexerion','chrome','firefox')
-    orders=[used,used[::-1],(used[1],used[2],used[0]),(used[0],used[2],used[1]),
-            (used[2],used[0],used[1]),(used[1],used[0],used[2])]
+    compare=tuple(k for k in ('chrome','edge','firefox') if getattr(args,k))
+    if len(compare) not in (1,2):
+        p.error('provide one or two official comparator binaries')
+    used=('dexerion',*compare)
+    orders=([used,used[::-1]]*3 if len(compare)==1 else
+        [used,used[::-1],(used[1],used[2],used[0]),(used[0],used[2],used[1]),
+         (used[2],used[0],used[1]),(used[1],used[0],used[2])])
     data={'source':args.source,'host':platform.release(),'display':'1440x1024 Xvfb; 1280x900 browser windows; no hardware GPU/power claims',
-          'versions':{'dexerion':args.dexerion_version,
-                      **{k:command(getattr(args,k),'--version') for k in ('chrome','firefox')}},
+          'versions':{'dexerion':args.dexerion_version,**{k:command(getattr(args,k),'--version') for k in compare}},
           'dexerionStartupUiState':state,
           'navigation': {'dexerion':'native address-field click and keyboard submission',
-                         'chrome':'native address shortcut and keyboard submission',
-                         'firefox':'native address shortcut and keyboard submission'},
+                         **{k:'native address shortcut and keyboard submission' for k in compare}},
           'preflight':{},
           'repetitions':args.reps,'settleSeconds':args.settle,'sampleSeconds':args.sample,'scenarios':{}}
     fixture=Fixture()

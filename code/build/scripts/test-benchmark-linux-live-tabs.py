@@ -110,6 +110,25 @@ class LiveTabBenchmarkTests(unittest.TestCase):
         self.assertTrue(all(len(c.args[3]) == len(c.args[4]) == 2 for c in calls))
         self.assertEqual(len({c.args[4][0] for c in calls}), 3)
 
+    def test_edge_only_is_a_separate_balanced_same_host_lane(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'DISPLAY':':42'}, clear=True):
+            out=Path(temp)/'edge.json'
+            argv=['runner','--dexerion','/dex','--edge','/microsoft-edge-stable','--source','e'*40,
+                  '--dexerion-version','1.0.0','--out',str(out),'--reps','4','--scenarios','idle']
+            with patch.object(sys,'argv',argv), patch.object(live,'command',return_value='Microsoft Edge 158'), \
+                    patch.object(live,'Fixture') as factory, patch.object(live,'measure') as arm, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                factory.return_value.setup.side_effect=lambda key,n,animate: ([key],['http://local/'+key])
+                arm.return_value={'viewport':[940,640],'loadedTabs':1,'pssMiB':90,'privateMiB':80,
+                                  'cpuPctOneCore':0.5,'fps':None}
+                self.assertEqual(live.main(),0)
+            data=json.loads(out.read_text())
+            self.assertEqual(list(data['preflight']),['dexerion','edge'])
+            self.assertEqual([r['order'] for r in data['scenarios']['idle']['trials']],
+                [['dexerion','edge'],['edge','dexerion']]*2)
+            self.assertEqual(data['scenarios']['idle']['dexerionRelative']['edge']['pssMiB']['n'],4)
+            self.assertNotIn('chrome',data['versions'])
+
     def test_ambient_sandbox_override_is_rejected_before_launch(self):
         for name in ('ELECTRON_DISABLE_SANDBOX', 'MOZ_DISABLE_CONTENT_SANDBOX'):
             with self.subTest(name=name), patch.dict(os.environ, {'DISPLAY': ':42', name: '1'}, clear=True):
