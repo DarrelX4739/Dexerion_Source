@@ -103,3 +103,98 @@ jobs:
           path: rust-boundary.json
           if-no-files-found: warn
           retention-days: 14
+  source-pressure:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.ref == 'refs/heads/review/dec07-native-qa' &&
+      github.event.before == '0214b1fad62c3fe3f2edeef0d9040e18c8b90a98' &&
+      contains(github.event.head_commit.message, '[rust-native-source-pressure]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: definition
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b26df5ef855c84f5270993b54bdaa23571e1e2d3
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: candidate/code/build/package-lock.json
+      - name: Verify immutable patch and isolated candidate tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C definition rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = b26df5ef855c84f5270993b54bdaa23571e1e2d3
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = b8d291fb327026cbf165f07bf6d66cfcc35653ee
+          patch="$PWD/definition/experiments/rust-memory-planner/native-qa/source-pressure.patch"
+          echo "1da7efdbab98fc53051c0ceea64fcf7ab20beaf7b462e5157dcb303cd08e06c8  $patch" | sha256sum -c -
+          git -C candidate apply --index "$patch"
+          test "$(git -C candidate write-tree)" = a764b57ac6373989fab27ff68de0979806f2e7c0
+          test "$(git -C candidate hash-object code/code/src/main/memsaver.js)" = d538a07feb276e34afb47792a99e2bb502f5be03
+          test ! -e candidate/code/code/assets/rust-memory-planner.wasm
+      - name: Install only the exact locked test runtime
+        working-directory: candidate/code/build
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --no-fund --no-audit
+          node --test scripts/test-rust-memory-planner.cjs scripts/test-memory-sweep-fastpath.cjs
+      - name: Keep the stock Chromium sandbox enabled on Linux
+        if: runner.os == 'Linux'
+        working-directory: candidate/code/build
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openbox dbus gnome-keyring libsecret-tools
+          test -f node_modules/electron/dist/chrome-sandbox && test ! -L node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Verify missing payload and active Rust in fresh disposable profiles
+        working-directory: candidate/code/build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e ../code/assets/rust-memory-planner.wasm
+          run_fixture() {
+            export DEX_E2E_RUST_MEMORY_RANK_RECEIPT="$1"
+            export PLAYWRIGHT_JSON_OUTPUT_FILE="$1-pressure-results.json"
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              xvfb-run -a -s '-screen 0 1280x900x24' bash scripts/test-linux-keyring.sh bash -euc '
+                openbox >/dev/null 2>&1 &
+                npm run test:e2e -- e2e/draft-sleep.spec.js --grep pressure --workers=1 --reporter=list,json
+              '
+            else
+              npm run test:e2e -- e2e/draft-sleep.spec.js --grep pressure --workers=1 --reporter=list,json
+            fi
+          }
+          run_fixture fallback
+          test ! -e ../code/assets/rust-memory-planner.wasm
+          rustup target add wasm32-unknown-unknown
+          node scripts/build-rust-memory-planner.cjs > rust-payload-manifest.json
+          test -f ../code/assets/rust-memory-planner.wasm
+          run_fixture wasm
+      - name: Verify product runtime counters and fresh Rust payload receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          node definition/experiments/rust-memory-planner/native-qa/attest-pressure.cjs candidate/code/build rust-source-pressure.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dex-rust-source-pressure-${{ matrix.os }}
+          path: rust-source-pressure.json
+          if-no-files-found: warn
+          retention-days: 14
