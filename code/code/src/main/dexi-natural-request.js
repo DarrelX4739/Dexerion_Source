@@ -156,9 +156,23 @@ async function handleNaturalRequest({text,resolve,live,confirm,tasks,timer,basic
   const accepted = await confirm(proposal);
   if (!live()) return {cancelled:true};
   if (!accepted) return {text:proposal.name === TASK?'No task was changed or shared.':'Timer unchanged.'};
-  if (proposal.name === TASK) return {text:runNativeIntent(proposal.command,{tasks})};
   if (timerStillMatches && !timerStillMatches()) return {text:staleTimerApproval};
-  const outcome = executePomodoroSkill(proposal.command,timer,basic);
-  return {text:outcome.ok ? outcome.result : outcome.error};
+  // The one-shot natural Tasks/Timer route uses the same local trace as
+  // native browser tools. Neither a provider message nor consent is success.
+  onBrowserTool?.(proposal.name,'run');
+  try {
+    if (proposal.name === TASK) {
+      let verified = false;
+      const text = runNativeIntent(proposal.command,{tasks,onTaskOutcome:ok=>{verified=ok;}});
+      onBrowserTool?.(proposal.name,'result',verified);
+      return {text};
+    }
+    const outcome = executePomodoroSkill(proposal.command,timer,basic);
+    onBrowserTool?.(proposal.name,'result',outcome.ok === true);
+    return {text:outcome.ok ? outcome.result : outcome.error};
+  } catch (error) {
+    onBrowserTool?.(proposal.name,'result',false);
+    throw error;
+  }
 }
 module.exports={topics,nativeToolNames,isNativeTool,directMessage,toolRequest,decision,handleNaturalRequest};

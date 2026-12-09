@@ -148,7 +148,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth
+          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth openbox xdotool
       - name: Stamp build identity and test the signed update protocol
         if: hashFiles('app/.github/updates/release.cjs') != ''
         working-directory: app
@@ -223,7 +223,7 @@ jobs:
           unshare --user --map-root-user --pid --fork true
           xvfb-run -a "$setup" --smoke-test
           if [[ -f "$GITHUB_WORKSPACE/app/.github/updates/linux-update-smoke.sh" ]]; then
-            xvfb-run -a bash "$GITHUB_WORKSPACE/app/.github/updates/linux-update-smoke.sh" "$setup" "${payloads[0]}"
+            xvfb-run -a -s '-screen 0 1280x900x24' bash "$GITHUB_WORKSPACE/app/.github/updates/linux-update-smoke.sh" "$setup" "${payloads[0]}"
           fi
           if [[ -f "$GITHUB_WORKSPACE/app/code/code/update-build-info.json" ]]; then cp "$GITHUB_WORKSPACE/app/code/code/update-build-info.json" "$out/update-build-info.json"; fi
           (cd "$out"; sha256sum Dexerion-Setup-Linux-x64.run > Dexerion-Setup-Linux-x64.run.sha256)

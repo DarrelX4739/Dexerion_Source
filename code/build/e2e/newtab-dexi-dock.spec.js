@@ -29,7 +29,7 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
             const q = field.getBoundingClientRect(), c = crest.getBoundingClientRect();
             return { width: innerWidth, layoutWidth:document.documentElement.clientWidth, height: innerHeight, x:q.x, y:q.y, w:q.width, h:q.height,
               crestCenter:c.x+c.width/2, titleCenter:document.querySelector('.mark h1').getBoundingClientRect().x+document.querySelector('.mark h1').offsetWidth/2,
-              timeBelow:document.querySelector('.mark h1 + #clock')?.getBoundingClientRect().top>=document.querySelector('.mark h1').getBoundingClientRect().bottom,
+              timeBelow:document.querySelector('.mark h1 + .clockline')?.getBoundingClientRect().top>=document.querySelector('.mark h1').getBoundingClientRect().bottom,
               tasksBelow:document.querySelector('.cmd + #tasks-panel')?.getBoundingClientRect().top>=q.bottom,
               hasStarredShelf:!!document.querySelector('#starred, #starred-title'),
               scrollY, fieldFocus:document.activeElement===field,
@@ -57,11 +57,11 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
     await composer.fill(draft);
     await composer.evaluate(input => input.setSelectionRange(4,11));
     const frames = [
-      { window:[1200,800], pageWidth:672, panelWidth:480 },
-      { window:[650,420], pageWidth:176, panelWidth:426 },
-      { window:[550,360], pageWidth:176, panelWidth:326 },
-      { window:[640,420], pageWidth:176, panelWidth:416 },
-      { window:[1200,800], pageWidth:672, panelWidth:480 },
+      { window:[1200,800], pageWidth:660, panelWidth:480 },
+      { window:[650,420], pageWidth:176, panelWidth:414 },
+      { window:[550,360], pageWidth:176, panelWidth:314 },
+      { window:[640,420], pageWidth:176, panelWidth:404 },
+      { window:[1200,800], pageWidth:660, panelWidth:480 },
     ];
     for (const frame of frames) await test.step('Native dock at '+frame.window.join(' × '), async () => {
       await resize(...frame.window);
@@ -74,7 +74,7 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
         // Width is unchanged between the narrow frames. Wait for both the
         // child view and its page to agree on the new height before sampling.
         return state?.id===first && shell.width===frame.window[0] && shell.height===frame.window[1] &&
-          shell.panelWidth===frame.panelWidth && state.bounds.x===48 && state.bounds.width===frame.pageWidth &&
+          shell.panelWidth===frame.panelWidth && state.bounds.x===60 && state.bounds.width===frame.pageWidth &&
           state.bounds.x+state.bounds.width===shell.panelX && state.bounds.y+state.bounds.height===shell.height &&
           state.page?.width===frame.pageWidth && state.page.height===state.bounds.height;
       }).toBe(true);

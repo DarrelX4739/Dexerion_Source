@@ -12266,7 +12266,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       wc.setIgnoreMenuShortcuts(!rec.recording);
       if (!rec.recording && input.type === 'keyDown' && input.key === 'Escape') {
         event.preventDefault();
-        drop();
+        // Let the native keyboard dispatch unwind before closing its view.
+        setImmediate(drop);
       } else if (!rec.recording && (input.control || input.meta || input.alt)) event.preventDefault();
     });
     try {
@@ -12343,12 +12344,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       "sh: Math.max(document.documentElement ? document.documentElement.scrollHeight : 0, " +
       "document.body ? document.body.scrollHeight : 0) })").catch(() => null);
     if (!m || !m.vh) {
-      const img = await wc.capturePage();
+      const img = await wc.capturePage(undefined, { stayHidden: true });
       return { dataUrl: img.toDataURL() };
     }
     const totalH = Math.min(m.sh || m.vh, 12000); // cap: protects giant feeds
     if (totalH <= m.vh + 1) {
-      const img = await wc.capturePage();
+      const img = await wc.capturePage(undefined, { stayHidden: true });
       return { dataUrl: img.toDataURL() };
     }
     const parts = [];
@@ -12360,7 +12361,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         await wc.executeJavaScript(`window.scrollTo(0, ${target})`).catch(() => {});
         await sleep(220);
         const sy = await wc.executeJavaScript('window.scrollY || 0').catch(() => target);
-        const img = await wc.capturePage();
+        const img = await wc.capturePage(undefined, { stayHidden: true });
         if (!parts.length) {
           const s = img.getSize();
           scale = s.height / Math.max(1, m.vh);

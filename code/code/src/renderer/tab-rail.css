@@ -1,6 +1,7 @@
 /* Keep native page viewport resizing discrete. The rail does not animate widths. */
 body.vertical #tabstrip {
   --tab-compact-width:60px;
+  container: rail-header / inline-size;
   width:min(var(--tab-rail-width,256px),44vw);
   min-width:min(var(--tab-rail-width,256px),44vw);
   transition:none;
@@ -398,3 +399,9 @@ body.vertical #tabstrip #tabs > #newtab-btn svg { width:20px; height:20px; }
 body.vertical #tabstrip.rail-open #newtab-btn .newtab-label { font-size:15px; }
 body.vertical #tabstrip .gchip .gct { font-size:12px; }
 body.vertical #tabstrip .tab .zzz { font-size:10px; }
+
+/* Keep the workspace label usable with an explicitly narrow expanded rail.
+   The normal rail and Compact keep their enlarged hit targets. */
+@container rail-header (max-width: 196px) {
+  #tabstrip.rail-open #rail-head > button:not(#workspace-btn) { width:30px; }
+}

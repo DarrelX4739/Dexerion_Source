@@ -22,29 +22,45 @@ sleep 1 & parent=$!
 wait "$parent"
 image="$dest/Dexerion.AppImage"
 "$setup" --update "$parent" "$image" >"$root/upgrade.log" 2>&1 & setup_pid=$!
-trap 'if kill -0 "$setup_pid" 2>/dev/null; then kill "$setup_pid" 2>/dev/null || true; fi' EXIT
+# This check runs on its own Xvfb display. An Electron process can be
+# non-dumpable in a correctly sandboxed launch, so /proc's exe and
+# environment are not reliable primary evidence of the window appearing.
+openbox --sm-disable >"$root/openbox.log" 2>&1 &
+wm=$!
+trap 'kill "$wm" 2>/dev/null || true; if kill -0 "$setup_pid" 2>/dev/null; then kill "$setup_pid" 2>/dev/null || true; fi' EXIT
 success=false
-for ((i=0; i<240; i++)); do
+for ((i=0; i<95; i++)); do
   if ! kill -0 "$setup_pid" 2>/dev/null; then wait "$setup_pid" || { cat "$root/upgrade.log"; exit 1; }; fi
-  # The fresh browser main process is the launched AppImage's Chromium app;
-  # match APPIMAGE AND the isolated HOME, not an unrelated runner process.
-  if IMAGE="$image" node - <<'NODE'
-const fs=require('node:fs');
-const found=fs.readdirSync('/proc').filter(n=>/^\d+$/.test(n)).some(n=>{
-  try {
-    const env=fs.readFileSync('/proc/'+n+'/environ','utf8').split('\0');
-    const exe=fs.readlinkSync('/proc/'+n+'/exe');
-    return exe.endsWith('/dexerion-bin') && env.includes('HOME='+process.env.HOME) &&
-      env.includes('APPIMAGE='+process.env.IMAGE) && !fs.readFileSync('/proc/'+n+'/cmdline','utf8').includes('--type=');
-  } catch {return false;}
-});
-process.exitCode=found?0:1;
+  # Match the actual browser on this display, not the updating wizard. The
+  # exact installed bytes and profile are cross-checked before claiming success.
+  while IFS= read -r wid; do
+    pid=$(xdotool getwindowpid "$wid" 2>/dev/null) || continue
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    if IMAGE="$image" PID="$pid" node - <<'NODE'
+const fs = require('node:fs');
+const dir = '/proc/' + process.env.PID;
+const args = fs.readFileSync(dir + '/cmdline', 'utf8').split('\0').filter(Boolean);
+if (!args[0]?.endsWith('/dexerion-bin') || args.some(x => /^(--type=|--no-sandbox(?:=|$)|--disable-(?:namespace-sandbox|seccomp-filter-sandbox|setuid-sandbox)(?:=|$))/.test(x))) process.exit(1);
+try {
+  const env = fs.readFileSync(dir + '/environ', 'utf8').split('\0');
+  if (!env.includes('HOME=' + process.env.HOME) || !env.includes('APPIMAGE=' + process.env.IMAGE)) process.exit(1);
+} catch (error) {
+  if (!['EACCES','EPERM'].includes(error.code)) throw error;
+  console.log('Native browser window witnessed; Linux restricts reading its sandboxed environment.');
+}
 NODE
-  then success=true; break; fi
+    then success=true; break; fi
+  done < <(xdotool search --onlyvisible --name ' — Dexerion$' 2>/dev/null || true)
+  [[ "$success" == true ]] && break
   sleep 1
 done
-[[ "$success" == true ]] || { cat "$root/upgrade.log"; echo 'Updated browser did not relaunch'; exit 1; }
+[[ "$success" == true ]] || {
+  cat "$root/upgrade.log"
+  if cmp -s "$new_image" "$image"; then echo 'Updated AppImage bytes are present; no matching browser window was observed.'; fi
+  echo 'Updated browser did not visibly relaunch on the isolated display.'
+  exit 1
+}
 cmp "$new_image" "$image"
 grep -qx 'do not replace' "$XDG_CONFIG_HOME/Dexerion/profile-sentinel"
 [[ -f "$XDG_DATA_HOME/applications/com.dexerion.browser.desktop" ]]
-echo 'Linux upgrade: exact AppImage replaced and relaunched from custom path; sentinel preserved.'
+echo 'Linux upgrade: exact AppImage replaced and visibly relaunched from custom path; sentinel preserved.'

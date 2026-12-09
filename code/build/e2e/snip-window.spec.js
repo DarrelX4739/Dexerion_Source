@@ -9,7 +9,7 @@ test('Snip freezes the whole browser surface and captures its address bar, rail,
     res.setHeader('Content-Type', 'text/html');
     res.end('<title>Test Snip Surface</title><body style="margin:0;background:#2459d1;height:220vh"><button style="margin:12px" onclick="window.hit=(window.hit||0)+1">Test click</button></body>');
   });
-  let run;
+  let run, phase = 'initial setup';
   try {
     await new Promise((resolve,reject) => server.once('error',reject).listen(0,'127.0.0.1',resolve));
     const url = 'http://127.0.0.1:' + server.address().port + '/frame';
@@ -98,19 +98,30 @@ test('Snip freezes the whole browser surface and captures its address bar, rail,
     expect(await snip(sampleScript('pv-img',probes))).toEqual(probes.map(p => p.rgb));
     const data = await snip('document.querySelector("#pv-img").src');
     await fs.writeFile(info.outputPath('appearance-snip-whole-window.png'), Buffer.from(data.split(',')[1],'base64'));
+    phase = 'dismiss whole-window preview with Escape';
     await snip(null,[{type:'keyDown',keyCode:'Escape'}]);
     await expect.poll(() => win.evaluate(() => document.body.inert)).toBe(false);
     await expect(win.locator('#snip-btn')).toHaveAttribute('aria-expanded','false');
     expect(await pageAttempt()).toBe(1);
     // Keep the separate page-only, scrolling capture action.
+    phase = 'capture the scrolling page as a separate image';
     await win.locator('#snip-btn').click();
     await expect.poll(() => snip('!document.querySelector("#window-shot").disabled')).toBe(true);
     await snip('document.querySelector("[data-mode=full]").click(); true');
     await expect.poll(() => snip('document.getElementById("pv-img").naturalHeight')).toBeGreaterThan(snap.height);
-    await snip('document.getElementById("pv-close").click(); document.getElementById("close").click(); true');
+    phase = 'close the full-page overlay';
+    // Do not await evaluation in a native view which is destroyed by that
+    // exact click. Observe its removal from the surviving shell instead.
+    await snip('document.getElementById("pv-close").click(); setTimeout(() => document.getElementById("close").click(), 40); true');
     await expect.poll(() => win.evaluate(() => document.body.inert)).toBe(false);
+    phase = 'all assertions passed';
   } finally {
-    if (run) { await run.app.close(); await fs.rm(run.profile,{force:true,recursive:true,maxRetries:5}); }
-    await new Promise(resolve => server.close(resolve));
+    console.log('[snip-window-test] ' + phase);
+    try {
+      if (run) { await run.app.close(); await fs.rm(run.profile,{force:true,recursive:true,maxRetries:5}); }
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   }
 });

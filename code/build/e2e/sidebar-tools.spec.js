@@ -333,7 +333,7 @@ test('expanded Inline launchers reveal one real panel and collapse after leaving
     const notes = inlineButton(win,'notes'), calc = inlineButton(win,'calculator');
     await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(10);
     await expect(notes).toHaveCSS('border-top-left-radius','50%');
-    await expect(inlineButton(win,'tasks')).toHaveCSS('width','32px');
+    await expect(inlineButton(win,'tasks')).toHaveCSS('width','40px');
     await expect(area).toBeHidden();
     await rail.screenshot({path:testInfo.outputPath('sidebar-inline-icons.png'),animations:'disabled'});
     await notes.hover();

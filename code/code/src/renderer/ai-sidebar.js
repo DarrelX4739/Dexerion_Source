@@ -1494,6 +1494,7 @@
     what.className = 'ai-step-what';
     what.textContent = (step && step.what) || '';
     sum.append(dot, n, what);
+    sum.setAttribute('aria-label', [what.textContent, dot.getAttribute('aria-label')].filter(Boolean).join(' — '));
     // Duration, once the action has finished (a running step has none yet).
     if (step && Number(step.ms) > 0) {
       const ms = document.createElement('span');
@@ -1522,6 +1523,7 @@
     }
     const what = row.querySelector('.ai-step-what');
     if (what) what.textContent = step.what || '';
+    row.querySelector('summary')?.setAttribute('aria-label', [what?.textContent, toolStepLabels[nextStatus] || 'Pending'].filter(Boolean).join(' — '));
     const body = row.querySelector('.ai-step-body');
     if (body) body.textContent = step.detail || '';
     let ms = row.querySelector('.ai-step-ms');

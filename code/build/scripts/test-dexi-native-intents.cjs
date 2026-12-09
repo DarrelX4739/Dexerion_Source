@@ -163,6 +163,25 @@ test('provider interpretation is one-shot; native result is fresh, local, and is
   assert.equal(racing.cancelled,true);
 });
 
+test('the natural Tasks route reports a verified outcome, not a tick for a missing or failed task',async()=>{
+  const events=[];
+  const common={live:()=>true,confirm:async()=>true,onBrowserTool:(...row)=>events.push(row)};
+  const result=await natural.handleNaturalRequest({...common,
+    text:'Please complete task pack socks',
+    resolve:async()=>one('manage_tasks',{action:'complete',title:'pack socks'}),
+    tasks:action=>{assert.equal(action,'list');return [];},
+  });
+  assert.match(result.text,/couldn’t find a task/);
+  assert.deepEqual(events,[['manage_tasks','run'],['manage_tasks','result',false]]);
+  events.length=0;
+  await assert.rejects(natural.handleNaturalRequest({...common,
+    text:'Put pack socks on my to-do list for 2031-01-01',
+    resolve:async()=>one('manage_tasks',{action:'add',title:'pack socks',date:'2031-01-01'}),
+    tasks:()=>{throw Error('fixture storage rejected the write');},
+  }),/storage rejected/);
+  assert.deepEqual(events,[['manage_tasks','run'],['manage_tasks','result',false]]);
+});
+
 test('the alternate Focus proposal route also rejects a stale approval',async t=>{
   const timer=createPomodoro({profile:{data:{settings:{}},saveSoon(){}}});
   t.after(()=>timer.reset());
@@ -190,7 +209,9 @@ function ipcFixture() {
   const source=readFileSync(filename,'utf8');
   const lo=source.indexOf('  const naturalNative ='), hi=source.indexOf('  // Streams the reply',lo);
   assert.ok(lo>0 && hi>lo);
-  const frame={url:'file:///shell.html'}, sender={mainFrame:frame,isDestroyed:()=>false}, e={sender,senderFrame:frame};
+  const events=[];
+  const frame={url:'file:///shell.html'}, sender={mainFrame:frame,isDestroyed:()=>false,
+    send:(channel,body)=>events.push([channel,body.type,body.skill,body.ok])}, e={sender,senderFrame:frame};
   const st={accountId:'darrel',id:1,win:{webContents:sender}}, chat={messages:[]}, writes=[],requests=[],cards=[];
   const controls={allow:true,beforeConsent(){}};
   const historyClears=[];
@@ -217,7 +238,7 @@ function ipcFixture() {
     chat.messages.push({id:'u',role:'user',model:'dexi-local',text:typed,createdAt:Date.now(),...extra});
     return {...p,text:typed,chatId:'chat',messageId:'u',reqId:'sidebar-r',preview:false};
   };
-  return {e,st,chat,writes,requests,cards,controls,prep,historyClears,focusStarts,send:params=>handler(e,params)};
+  return {e,st,chat,writes,requests,cards,controls,prep,historyClears,focusStarts,events,send:params=>handler(e,params)};
 }
 
 test('main IPC: fresh bound confirmation performs exactly one account-scoped write and no provider sees native results',async()=>{
@@ -227,6 +248,8 @@ test('main IPC: fresh bound confirmation performs exactly one account-scoped wri
   assert.equal(f.requests.length,1);assert.equal(f.requests[0].messages.length,1);
   assert.equal(f.cards.length,1);assert.equal(f.cards[0].card.once,true);
   assert.equal(f.writes.length,1);assert.equal(f.writes[0].who,'darrel');
+  assert.deepEqual(f.events,[['dex:ai-skill','skill-run','manage_tasks',undefined],
+    ['dex:ai-skill','skill-result','manage_tasks',true]]);
   assert.equal((await f.send(params)).ok,false);
   assert.equal(f.writes.length,1);
 });
@@ -257,6 +280,7 @@ test('main IPC: decline, Stop, last-message change and account switch during con
     const result=await f.send(p);
     if(race==='decline') assert.match(result.text,/No task was changed/);else assert.equal(result.cancelled,true);
     assert.equal(f.writes.length,0);
+    assert.deepEqual(f.events,[]);
   }
 });
 

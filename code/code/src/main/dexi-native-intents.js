@@ -76,7 +76,7 @@ function describeClock(state) {
   const time = Math.floor(secs/60) + ':' + String(secs%60).padStart(2,'0');
   return 'The '+state.phase+' timer is '+(state.running?'running':'paused')+' with '+time+' left.';
 }
-function runNativeIntent(command, { tasks, pomodoro, formatTaskDue }) {
+function runNativeIntent(command, { tasks, pomodoro, formatTaskDue, onTaskOutcome }) {
   const {kind,action,input}=command;
   if (kind === 'pomo') {
     const result=pomodoro(action,input);
@@ -91,19 +91,29 @@ function runNativeIntent(command, { tasks, pomodoro, formatTaskDue }) {
   if (action === 'add') {
     const created=tasks('add',input);
     const due=formatTaskDue?.(created) ?? (display(input.date)+(input.time?' at '+input.time:''));
+    onTaskOutcome?.(Boolean(created?.id));
     return 'Added **'+display(created.title)+'** to your tasks for '+due+'.';
   }
   const all=tasks('list');
   if (action === 'list') {
     const labels=all.filter(task=>!task.done);
+    onTaskOutcome?.(true);
     if (!labels.length) return 'You have no open tasks.';
     return 'Your open tasks:\n'+labels.slice(0,10).map(task=>'- '+display(task.title)).join('\n')+
       (labels.length>10?'\n\n'+(labels.length-10)+' more in Tasks.':'');
   }
   const matches=all.filter(task=>task.title.trim().toLowerCase()===input.title.toLowerCase());
-  if (matches.length!==1) return matches.length?'More than one task has that title. Use the Tasks panel to choose which one.':'I couldn’t find a task with that exact title in this account.';
-  if (matches[0].done === (action==='complete')) return '**'+display(matches[0].title)+'** is already '+(action==='complete'?'complete':'open')+'.';
+  if (matches.length!==1) {
+    onTaskOutcome?.(false);
+    return matches.length?'More than one task has that title. Use the Tasks panel to choose which one.':'I couldn’t find a task with that exact title in this account.';
+  }
+  const completed = action === 'complete';
+  if (matches[0].done === completed) {
+    onTaskOutcome?.(true);
+    return '**'+display(matches[0].title)+'** is already '+(completed?'complete':'open')+'.';
+  }
   const changed=tasks(action,{id:matches[0].id});
+  onTaskOutcome?.(changed?.id === matches[0].id && changed.done === completed);
   return (action==='complete'?'Completed ':'Reopened ')+'**'+display(changed.title)+'**.';
 }
 function validateTaskSkill(params) {

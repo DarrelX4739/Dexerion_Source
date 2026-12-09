@@ -273,7 +273,8 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     await expect(avatar).toHaveCSS('opacity', '1');
     expect(await avatar.evaluate(img => img.complete && img.naturalWidth > 0 && img.src.endsWith('/dexi-face.png'))).toBe(true);
     const completed = reply.locator('.ai-step.is-ok').filter({ hasText: 'Use Dexerion Tasks' });
-    await expect(completed.getByRole('img', { name: 'Completed' })).toBeVisible();
+    await expect(completed.locator('summary')).toHaveAccessibleName('Run Use Dexerion Tasks — Completed');
+    await expect(completed.locator('.ai-step-mark')).toBeVisible();
     await expect(completed.locator('.ai-step-mark')).toHaveCSS('display', 'block');
     await expect(completed.locator('.ai-step-dot')).toHaveCSS('animation-name', 'none');
     firstAccepted=true;
