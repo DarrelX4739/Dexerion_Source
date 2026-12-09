@@ -46,6 +46,7 @@ jobs:
         shell: pwsh
         env:
           ORBIT_BENCHMARK: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && '1' || '0' }}
+          ORBIT_QUIET_MIXED: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && contains(github.event.head_commit.message, '[mixed-quiet-fixture]') && '1' || '0' }}
         run: |
           $exe = Join-Path $env:RUNNER_TEMP 'dex-long-idle/win-unpacked/Dexerion.exe'
           $out = Join-Path $env:RUNNER_TEMP 'dex-long-idle.json'
