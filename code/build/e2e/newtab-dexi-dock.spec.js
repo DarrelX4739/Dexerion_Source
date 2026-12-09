@@ -65,11 +65,14 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
       await expect.poll(async () => {
         [state,shell] = await Promise.all([measure(), win.evaluate(() => {
           const r = document.querySelector('#ai-sidebar').getBoundingClientRect();
-          return { width:innerWidth, panelX:Math.round(r.x), panelWidth:Math.round(r.width) };
+          return { width:innerWidth, height:innerHeight, panelX:Math.round(r.x), panelWidth:Math.round(r.width) };
         })]);
-        return state?.id===first && shell.width===frame.window[0] && shell.panelWidth===frame.panelWidth &&
-          state.bounds.x===48 && state.bounds.width===frame.pageWidth &&
-          state.bounds.x+state.bounds.width===shell.panelX && state.page?.width===frame.pageWidth;
+        // Width is unchanged between the narrow frames. Wait for both the
+        // child view and its page to agree on the new height before sampling.
+        return state?.id===first && shell.width===frame.window[0] && shell.height===frame.window[1] &&
+          shell.panelWidth===frame.panelWidth && state.bounds.x===48 && state.bounds.width===frame.pageWidth &&
+          state.bounds.x+state.bounds.width===shell.panelX && state.bounds.y+state.bounds.height===shell.height &&
+          state.page?.width===frame.pageWidth && state.page.height===state.bounds.height;
       }).toBe(true);
       expect(state.page).toMatchObject({ scrollY:0, hit:true });
       expect(state.page.y).toBeGreaterThanOrEqual(0);
