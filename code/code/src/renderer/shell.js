@@ -2203,8 +2203,12 @@ function menuAction(m, invocation) {
   // openCommands itself ignores duplicates while the dialog is already open.
   const now = Date.now();
   const focusCommand = m === 'focus-url' || m === 'tab-search' || m === 'command-palette';
-  if (!focusCommand && m === lastAct && now - lastActT < 350) return;
-  lastAct = m; lastActT = now;
+  // A fresh Options menu selection is delivered once. Keep its bookmark
+  // action independent of the shortcut guard, including across rapid tab switches.
+  if (m !== 'bookmark' || invocation !== 'explicit-bookmark-choice') {
+    if (!focusCommand && m === lastAct && now - lastActT < 350) return;
+    lastAct = m; lastActT = now;
+  }
   closeMenu();
   if (!S) return;
   const act = S && S.tabs.find(t => t.id === S.active);

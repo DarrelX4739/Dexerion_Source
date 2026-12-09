@@ -8066,7 +8066,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const picked = typeof action === 'string' && /^[a-z-]{1,30}$/.test(action);
     if (action !== null && !picked) return;
     closeOptionsMenu(st, true, action === null);
-    if (picked) st.win.webContents.send('dex:menu', action);
+    if (action === 'bookmark') st.win.webContents.send('dex:menu', action, 'explicit-bookmark-choice');
+    else if (picked) st.win.webContents.send('dex:menu', action);
   });
   ipcMain.handle('dex:command-palette-visible', (e, visible, invocationOrRestore) => {
     const st = optionsMenuShell(e);

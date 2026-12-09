@@ -1029,7 +1029,24 @@ async function areaFullscreen(ctx) {
 }
 
 async function areaAccessibility(ctx) {
-  const { win } = ctx;
+  const { win, app } = ctx;
+  await openMenu(win, app);
+  const bookmark = await optionsEval(app, `(() => {
+    const item = document.querySelector('[data-m="bookmark"]');
+    if (!item) return null;
+    item.focus();
+    item.scrollIntoView({block:'nearest'});
+    const box = item.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    return {
+      role: item.getAttribute('role'),
+      label: item.querySelector('.tx')?.textContent.trim(),
+      shortcut: item.querySelector('kbd')?.textContent.trim(),
+      focusable: document.activeElement === item && item.tabIndex === 0,
+      targetable: box.width >= 24 && box.height >= 24 && item.contains(document.elementFromPoint(x, y)),
+    };
+  })()`);
+  await ensureMenuClosed(win);
   const before = await win.evaluate(() => {
     // Hidden contextual controls are not pointer targets. Check every actual
     // toolbar target (including dynamically populated buttons) individually.
@@ -1073,8 +1090,13 @@ async function areaAccessibility(ctx) {
     check('menu control contrast', arg.before.contrast, 'computed');
     check('sidebar keyboard toggle both ways', arg.hidden === true && arg.shown === true,
       String(arg.hidden) + '/' + String(arg.shown));
+    check('Bookmark choice has a menu item role', arg.bookmark?.role === 'menuitem', arg.bookmark?.role);
+    check('Bookmark choice has a descriptive name', arg.bookmark?.label === 'Toggle bookmark for this page', arg.bookmark?.label);
+    check('Bookmark choice lists its keyboard shortcut', arg.bookmark?.shortcut === 'Ctrl D', arg.bookmark?.shortcut);
+    check('Bookmark choice accepts focus in the native menu', arg.bookmark?.focusable === true, arg.bookmark?.focusable);
+    check('Bookmark choice is a reachable minimum-size target', arg.bookmark?.targetable === true, arg.bookmark?.targetable);
     window.__dxProbe(arg.probes);
-  }, { before, hidden, shown, probes: A11Y_PROBES });
+  }, { before, hidden, shown, bookmark, probes: A11Y_PROBES });
 }
 
 const AREA_FNS = [

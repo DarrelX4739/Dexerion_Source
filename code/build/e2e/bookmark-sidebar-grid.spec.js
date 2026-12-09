@@ -55,7 +55,11 @@ test('sidebar stars, live pins and optional toolbar retain bookmarks without a N
     await expect.poll(()=>hasNewTabShelf(openedNewTab)).toBe(false);
     async function open(n) {
       const id = await invoke('dex:new-tab',webUrl(n),false);
-      await expect.poll(async()=>(await state()).tabs.find(t=>t.id===id)?.title).toBe('Star fixture '+n);
+      await expect.poll(async () => {
+        const s = await state();
+        const tab = s.tabs.find(t => t.id === s.active);
+        return {id:tab?.id, url:tab?.url, title:tab?.title};
+      }).toEqual({id, url:webUrl(n), title:'Star fixture '+n});
       return id;
     }
     const pinned = await open(1);

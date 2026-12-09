@@ -135,3 +135,19 @@ allow it. Match the rendered panel edge to the native page edge. This is
 a temporary docking limit, not a change to the saved assistant width.
 A covering Report or Website still owns its preview and gives Chat its
 focus and draft back on exit.
+
+## Approved centered New Tab and bookmark access
+
+The New Tab uses a centered wordmark, local clock and search. Tasks sit
+directly below search, and the quote starts at the top left. Dark and light
+use solid neutral surfaces with the saved accent reserved for details
+including focus. The profile control has its own space at the right edge
+of the toolbar.
+
+The removed New Tab shelf and toolbar star are presentation only. Keep the
+sidebar's starred shortcuts, pinned tabs, optional bookmarks bar and
+Bookmarks library. Options → Library offers **Toggle bookmark for this
+page**; the existing bookmark shortcut still works. A deliberate choice
+from the options menu must not be filtered as a duplicate keyboard event,
+even during successive tab switches. Exercise the real native popup and
+its accessible role, label, focus and hit target on both desktop platforms.
