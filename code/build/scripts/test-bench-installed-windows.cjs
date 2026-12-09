@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),a=require('node:assert/strict'),http=require('node:http'),vm=require('node:vm');
-const {SCENES,TRIALS,PRODUCT,benchmarkSource,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
+const {SCENES,TRIALS,PRODUCT,benchmarkSource,fixtureReady,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
 test('exact review benchmark never falls through to main, mismatched input revisions or other platforms',()=>{
  const sha='7e0f21aa34500d0e51393788ac860e83c224a9bc';
  const e={GITHUB_ACTIONS:'true',GITHUB_REF:'refs/heads/review/dec07-native-qa',ORBIT_BENCHMARK:'1',GITHUB_SHA:sha};
@@ -58,4 +58,18 @@ test('loopback fixture entry point: nine separately identified hosts, one paint 
  }
  a(f.loads.every(x=>x===1));
  }finally{await f.close();}
+});
+
+test('fixture waits for its script but never accepts a wrong slot or changed draft',async()=>{
+ let n=0;
+ const proof={slot:3,draft:true,compiled:true};
+ const found=await fixtureReady(async expr=>{
+  a.match(expr,/typeof window.dxProbe/);
+  return ++n===1?null:proof;
+ },3,750);
+ a.equal(found,proof);a.equal(n,2);
+ await a.rejects(fixtureReady(async()=>({...proof,slot:2}),3,750),/unexpected local fixture state/);
+ await a.rejects(fixtureReady(async()=>({...proof,draft:false}),3,750),/unexpected local fixture state/);
+ await a.rejects(fixtureReady(async()=>null,3,50),/not ready/);
+ a.throws(()=>qualifyPair({},undefined,'one-live-idle'),/missing qualifying arms/);
 });

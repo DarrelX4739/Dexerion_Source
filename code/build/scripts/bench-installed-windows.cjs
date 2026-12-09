@@ -109,6 +109,14 @@ async function openFirefox(exe,profile,track) {
   }
  };
 }
+async function fixtureReady(read,slot,timeout=12000){
+ return waitFor(async()=>{
+  const b=await read('typeof window.dxProbe === "function" ? window.dxProbe() : null');
+  if(b===null)return null;
+  assert(b.slot===slot&&b.draft&&b.compiled,'unexpected local fixture state');
+  return b;
+ },'finished exact local fixture '+slot,timeout);
+}
 async function openChromium(kind,exe,profile,track){
  const dex=kind==='dexerion';const child=spawn(exe,browserArgs(dex?'dexerion':'edge',profile,{packaged:dex}),{cwd:path.dirname(exe),stdio:'ignore'});
  child.once('error',()=>{});track.child=child;track.root=child.pid;
@@ -145,7 +153,10 @@ async function openChromium(kind,exe,profile,track){
     const w=await Promise.all(pages.map(t=>c.send('Browser.getWindowForTarget',{targetId:t.targetId})));
     assert(w.every(x=>x.windowId===w[0].windowId&&x.bounds.windowState!=='minimized'),'tabs not in one visible window');
    }
-   for(const [i,url] of urls.entries()){const t=pages.find(p=>p.url===url);const b=await c.eval(t.targetId,'window.dxProbe()');assert(b.slot===i&&b.draft&&b.compiled);}
+   for(const [i,url] of urls.entries()){
+    const t=pages.find(p=>p.url===url);
+    await fixtureReady(expr=>c.eval(t.targetId,expr),i);
+   }
   },
   front:()=>c.eval(front,frontExpression),
   async verifyAfter(urls){
@@ -181,7 +192,7 @@ function frontProof(pre,post,scene,spanMs) {
  return {fps:animated?fps:null,viewport:[post.width,post.height,post.scale],fixedFixtureCssArea:post.area};
 }
 function qualifyPair(a,b,scene) {
- assert(a.kind==='dexerion'&&b.kind!=='dexerion'&&a.valid&&b.valid,'missing qualifying arms');
+ assert(a?.kind==='dexerion'&&b&&b.kind!=='dexerion'&&a.valid&&b.valid,'missing qualifying arms');
  assert(a.front.viewport[2]===b.front.viewport[2],'unequal render scale');
  if(SCENES[scene].animated){const hi=Math.max(a.front.fps,b.front.fps),lo=Math.min(a.front.fps,b.front.fps);assert(lo/hi>=.85,'different delivered animation throughput');}
  assert(a.samples.length===2&&b.samples.length===2);
@@ -296,4 +307,4 @@ async function main() {
  save();if(!report.complete)process.exitCode=1;
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={SCENES,TRIALS,PRODUCT,benchmarkSource,order,cpuSpan,frontProof,qualifyPair,summarize,serve,median};
+module.exports={SCENES,TRIALS,PRODUCT,benchmarkSource,fixtureReady,order,cpuSpan,frontProof,qualifyPair,summarize,serve,median};

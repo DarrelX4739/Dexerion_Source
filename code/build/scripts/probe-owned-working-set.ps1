@@ -7,7 +7,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $env:GITHUB_ACTIONS -or $env:GITHUB_REF -ne 'refs/heads/dev-V') { throw 'hosted dev-V only' }
+$review = $env:GITHUB_REF -ceq 'refs/heads/review/dec07-native-qa' -and
+  $env:ORBIT_BENCHMARK -ceq '1' -and $env:GITHUB_SHA -cmatch '^[a-f0-9]{40}$' -and $ImageName -ine 'firefox.exe'
+if ($env:GITHUB_ACTIONS -cne 'true' -or ($env:GITHUB_REF -cne 'refs/heads/dev-V' -and -not $review)) {
+  throw 'expected the hosted dev-V lane or exact opt-in Orbit review lane'
+}
 if ((Split-Path $ProfileDir -Leaf) -notmatch '^dex-native-(edge|dexerion|chrome|firefox)-[\w-]+$') { throw 'not a known disposable native profile' }
 if (-not [System.Diagnostics.Stopwatch]::IsHighResolution) { throw 'high resolution QPC not available' }
 Add-Type -Path (Join-Path $PSScriptRoot 'OwnedWorkingSetInventory.cs')
