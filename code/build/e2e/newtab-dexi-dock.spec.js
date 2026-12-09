@@ -59,7 +59,9 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
     const frames = [
       { window:[1200,800], pageWidth:660, panelWidth:480 },
       { window:[650,420], pageWidth:176, panelWidth:414 },
-      { window:[550,360], pageWidth:176, panelWidth:314 },
+      // The unchanged 320px Dexi floor takes precedence over the 176px
+      // page target at this size: 550px - 60px Compact - 320px = 170px.
+      { window:[550,360], pageWidth:170, panelWidth:320 },
       { window:[640,420], pageWidth:176, panelWidth:404 },
       { window:[1200,800], pageWidth:660, panelWidth:480 },
     ];
@@ -71,13 +73,28 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
           const r = document.querySelector('#ai-sidebar').getBoundingClientRect();
           return { width:innerWidth, height:innerHeight, panelX:Math.round(r.x), panelWidth:Math.round(r.width) };
         })]);
-        // Width is unchanged between the narrow frames. Wait for both the
-        // child view and its page to agree on the new height before sampling.
-        return state?.id===first && shell.width===frame.window[0] && shell.height===frame.window[1] &&
-          shell.panelWidth===frame.panelWidth && state.bounds.x===60 && state.bounds.width===frame.pageWidth &&
-          state.bounds.x+state.bounds.width===shell.panelX && state.bounds.y+state.bounds.height===shell.height &&
-          state.page?.width===frame.pageWidth && state.page.height===state.bounds.height;
-      }).toBe(true);
+        return {
+          browser: [shell.width,shell.height],
+          dock: [shell.panelX,shell.panelWidth],
+          sameView: state?.id===first,
+          nativeLeft: state?.bounds?.x,
+          nativeWidth: state?.bounds?.width,
+          nativeRight: state ? state.bounds.x+state.bounds.width : undefined,
+          nativeBottom: state ? state.bounds.y+state.bounds.height : undefined,
+          pageWidth: state?.page?.width,
+          pageHeightMatches: Boolean(state?.page && state.page.height===state.bounds.height),
+        };
+      }).toEqual({
+        browser: frame.window,
+        dock: [60+frame.pageWidth,frame.panelWidth],
+        sameView: true,
+        nativeLeft: 60,
+        nativeWidth: frame.pageWidth,
+        nativeRight: 60+frame.pageWidth,
+        nativeBottom: frame.window[1],
+        pageWidth: frame.pageWidth,
+        pageHeightMatches: true,
+      });
       expect(state.page).toMatchObject({ scrollY:0, hit:true });
       expect(state.page.y).toBeGreaterThanOrEqual(0);
       expect(state.page.y+state.page.h).toBeLessThanOrEqual(state.page.height);
