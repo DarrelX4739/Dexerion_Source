@@ -30,3 +30,6 @@ button:focus-visible,input:focus-visible{outline:2px solid color-mix(in srgb,var
 .start .eyebrow{font:12px var(--dx-font-mono);letter-spacing:.09em}
 .start .mark{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;background:color-mix(in srgb,var(--private-color) 22%,var(--dx-surface))}
 .start .mark svg{width:16px;height:16px;fill:var(--dx-text)}
+:root[data-ui-zoom]:not([data-ui-zoom="5"]) .start {
+  min-height:calc(100vh / var(--dx-ui-scale) - 96px);
+}

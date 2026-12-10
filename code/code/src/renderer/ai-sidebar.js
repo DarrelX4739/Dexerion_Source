@@ -328,7 +328,7 @@
     if (row) {
       const rect = row.getBoundingClientRect();
       const panelRect = panel.getBoundingClientRect();
-      picker.style.top = Math.max(0, rect.top - panelRect.top - 6) + 'px';
+      picker.style.top = Math.max(0, (rect.top - panelRect.top) / (window.DexShellAppearance?.scale() || 1) - 6) + 'px';
       picker.style.left = Math.max(8, Math.min(rect.left - panelRect.left, panelRect.width - 276)) + 'px';
     }
     searchEl.focus();
@@ -1629,7 +1629,7 @@
     const viewport = messages.getBoundingClientRect();
     if (!viewport.height) return;
     const offset = panel.getBoundingClientRect().bottom - viewport.bottom;
-    panel.style.setProperty('--ai-float-bottom', (Math.max(0, Math.ceil(offset)) + 10) + 'px');
+    panel.style.setProperty('--ai-float-bottom', (Math.max(0, Math.ceil(offset / (window.DexShellAppearance?.scale() || 1))) + 10) + 'px');
     updateScrollFloats();
   }
 
@@ -4719,8 +4719,9 @@ function sanitizeInput(text) {
     }
     const rect = selection.getRangeAt(0).getBoundingClientRect();
     const host = sheet.getBoundingClientRect();
-    btn.style.top = Math.max(46, rect.top - host.top - 30) + 'px';
-    btn.style.left = Math.max(8, Math.min(rect.left - host.left, host.width - 92)) + 'px';
+    btn.style.top = Math.max(46, (rect.top - host.top) / (window.DexShellAppearance?.scale() || 1) - 30) + 'px';
+    const scale = window.DexShellAppearance?.scale() || 1;
+    btn.style.left = Math.max(8, Math.min((rect.left - host.left) / scale, host.width / scale - 92)) + 'px';
     btn.hidden = false;
   }
 
@@ -4932,7 +4933,7 @@ function sanitizeInput(text) {
       else timer = setTimeout(() => send(next), 120);
       return next;
     };
-    const fromPointer = (clientX) => clampAiWidth(window.innerWidth - clientX);
+    const fromPointer = (clientX) => clampAiWidth((window.innerWidth - clientX) / (window.DexShellAppearance?.scale() || 1));
     const stop = () => {
       if (pointerId === null) return;
       const capturedId = pointerId;

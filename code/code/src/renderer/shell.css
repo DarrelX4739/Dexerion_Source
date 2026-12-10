@@ -2396,3 +2396,30 @@ textarea.ai-input { height:auto; min-height:70px; resize:vertical; }
   :root:not([data-skin]) body.vertical #tabstrip:is(.rail-open,.rail-collapsed) #tabs > .tab.grouped::before { background: CanvasText; }
   :root:not([data-skin]) body.vertical #tabstrip:is(.rail-open,.rail-collapsed) #tabs > .tab.active::after { background: Highlight; }
 }
+
+/* Screen- and OS-measured values are viewport DIPs. Return them to local
+   CSS units under UI layout zoom before the browser scales the box again. */
+:root[data-ui-zoom]:not([data-ui-zoom="5"]) {
+  --dx-view-width:calc(100vw / var(--dx-ui-scale));
+  --dx-dock-room:max(0px, calc(var(--dx-view-width) - var(--rail-w,54px)));
+  --dx-page-reserve:min(calc(176px / var(--dx-ui-scale)), calc(var(--dx-dock-room) * .43));
+  --dx-dock-fit:max(0px, calc(var(--dx-dock-room) - var(--dx-page-reserve)));
+}
+:root[data-ui-zoom]:not([data-ui-zoom="5"])[data-window-overlay] {
+  --window-caption-height:calc(env(titlebar-area-height, 52px) / var(--dx-ui-scale));
+  --window-caption-x:calc(env(titlebar-area-x, 0px) / var(--dx-ui-scale));
+  --window-caption-width:calc(env(titlebar-area-width, 100vw) / var(--dx-ui-scale));
+  --window-caption-right:max(0px, calc(var(--dx-view-width) - var(--window-caption-x) - var(--window-caption-width)));
+}
+:root[data-ui-zoom]:not([data-ui-zoom="5"]) body.vertical #tabstrip { height:100%; }
+:root[data-ui-zoom]:not([data-ui-zoom="5"]) #ai-sidebar { width:min(var(--dx-dock-fit),var(--ai-w,432px)); }
+@media (max-width:1100px) {
+  :root[data-ui-zoom]:not([data-ui-zoom="5"]) #ai-sidebar {
+    width:min(var(--dx-dock-fit),var(--ai-w,432px),max(320px,calc(52vw / var(--dx-ui-scale))));
+  }
+}
+@media (max-width:650px) {
+  :root[data-ui-zoom]:not([data-ui-zoom="5"]) #ai-sidebar {
+    width:min(var(--dx-dock-fit),var(--ai-w,432px));
+  }
+}

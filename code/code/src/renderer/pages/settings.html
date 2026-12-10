@@ -71,14 +71,12 @@
 .accent-custom input[type=text]{width:88px;font-family:var(--font-mono)}
 .appearance-card :is(.themeopt,.dx-swatch,input):focus-visible{outline-color:var(--appearance-indicator)}
 
-.type-choice{display:inline-flex;min-width:0;margin:0;padding:2px;border:1px solid var(--pborder-2);border-radius:6px;background:var(--pfield)}
-.type-choice label{position:relative;cursor:pointer}
-.type-choice input{position:absolute;opacity:0;width:1px;height:1px}
-.type-choice span{display:grid;place-items:center;min-height:33px;padding:3.3px 12.1px;border-radius:3px;font-size:14.3px;color:var(--pfg-2);line-height:1.4}
-.type-choice label:hover span{background:var(--phover);color:var(--pfg)}
-.type-choice input:checked + span{color:var(--pfg);font-weight:650;background:var(--pbtn);box-shadow:inset 0 -2px var(--accent)}
-.type-choice input:focus-visible + span{outline:2px solid var(--pfg);outline-offset:-2px}
-@media(forced-colors:active){.type-choice input:checked + span{outline:2px solid Highlight;outline-offset:-2px}.type-choice input:focus-visible + span{outline-style:dashed}}
+.ui-zoom-controls{display:grid;grid-template-columns:minmax(100px,176px) auto;align-items:center;gap:6px 10px;max-width:100%}
+.ui-zoom-controls input[type="range"]{width:100%;min-width:0;accent-color:var(--accent);margin:0;cursor:pointer}
+.ui-zoom-controls input[type="range"]:focus-visible{outline:2px solid var(--pfg);outline-offset:4px;border-radius:8px}
+.ui-zoom-controls output{font-variant-numeric:tabular-nums;text-align:right;min-width:5ch;color:var(--pfg)}
+.ui-zoom-controls .zoom-endpoints{display:flex;justify-content:space-between;color:var(--pfg-2);font-size:12px}
+.ui-zoom-controls button{white-space:nowrap}
 /* provider status block inside the AI card */
 .statusdot{width:7px;height:7px;border-radius:50%;background:var(--pfaint);flex:none;display:inline-block}
 .statusdot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
@@ -155,6 +153,9 @@
     #settings-find { margin: 0; }
     #settings-query { flex: 1 1 0; min-inline-size: 0; }
   }
+}
+@media (min-width:980px) {
+  :root[data-ui-zoom]:not([data-ui-zoom="5"]) .settings-index {max-height:calc(100dvh / var(--dx-ui-scale) - 36px)}
 }
 </style>
 </head><body><div class="dx-page settings-workbench">
@@ -256,12 +257,13 @@
       <button type="button" class="themeopt" data-theme-opt="dark" aria-pressed="false" disabled><div class="mock dark" aria-hidden="true"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Dark <span class="tick"></span></span></button>
       <button type="button" class="themeopt" data-theme-opt="light" aria-pressed="false" disabled><div class="mock light" aria-hidden="true"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Light <span class="tick"></span></span></button>
     </div>
-    <div class="dx-row"><div class="tx"><b id="font-size-label">Font size</b><small id="font-size-desc">Changes Dexerion and supported website reading text. Fixed site text, embedded pages and page zoom stay unchanged.</small></div>
-      <div class="ctl"><fieldset class="type-choice" aria-labelledby="font-size-label" aria-describedby="font-size-desc">
-        <label><input type="radio" name="font-size" value="small" checked><span>Small</span></label>
-        <label><input type="radio" name="font-size" value="medium"><span>Medium</span></label>
-        <label><input type="radio" name="font-size" value="large"><span>Large</span></label>
-      </fieldset></div></div>
+    <div class="dx-row"><div class="tx"><b><label for="ui-zoom">Zoom size</label></b><small id="ui-zoom-desc">Scales Dexerion’s text, icons, sidebars and New Tab. Website zoom stays separate.</small></div>
+      <div class="ctl"><div class="ui-zoom-controls">
+        <input type="range" id="ui-zoom" min="0" max="10" step="1" value="5" aria-describedby="ui-zoom-desc" aria-valuetext="Level 5 of 10, 100%, default" disabled>
+        <output id="ui-zoom-value" for="ui-zoom" aria-hidden="true">100%</output>
+        <span class="zoom-endpoints" aria-hidden="true"><span>0</span><span>10</span></span>
+        <button type="button" id="ui-zoom-reset" class="btn ghost" aria-label="Reset zoom size to 100%" disabled>Reset</button>
+      </div></div></div>
     <div class="dx-row"><div class="tx"><b>Accent colour</b><small>Tints the active tab rail, focus rings and primary buttons</small></div>
       <div class="ctl accent-controls">
         <div class="dx-swatches" id="swatches" role="group" aria-label="Accent presets"></div>
@@ -640,20 +642,54 @@ initDownloadRule();
   };
   restoreSession.disabled=false;
   skin=s.skin||'dexerion';
-  const sizeControls = [...document.querySelectorAll('input[name="font-size"]')];
-  function readSize(value) {
-    for (const radio of sizeControls) radio.checked = radio.value === (value || 'small');
+  const zoomSlider = document.getElementById('ui-zoom');
+  const zoomOutput = document.getElementById('ui-zoom-value');
+  const zoomReset = document.getElementById('ui-zoom-reset');
+  const validZoom = value => Number.isInteger(value) && value >= 0 && value <= 10;
+  let savedZoom = validZoom(s.uiZoom) ? s.uiZoom : 5;
+  let zoomWrite = 0, savingZoom = 0, zoomNotice = 0, previewingZoom = false;
+  const zoomPercents = [80,84,88,92,96,100,105,110,116,124,132];
+  function paintZoom(value, preview = false) {
+    if (!preview && validZoom(value)) document.documentElement.dataset.uiZoom = String(value);
+    zoomSlider.value = String(value);
+    const percent = zoomPercents[value];
+    zoomOutput.textContent = percent + '%';
+    zoomSlider.setAttribute('aria-valuetext', 'Level ' + value + ' of 10, ' + percent + '%' + (value === 5 ? ', default' : ''));
   }
-  readSize(s.fontSize);
-  window.dexerion.on('dex:ui-theme', p => { if (p?.fontSize) readSize(p.fontSize); });
-  for (const radio of sizeControls) radio.onchange = async () => {
-    if (!radio.checked) return;
-    try { await window.dexerion.invoke('dex:settings-save', {fontSize:radio.value}); toast(); }
-    catch (e) {
-      readSize(document.documentElement.dataset.textSize);
-      toast(e?.message || 'Could not save font size', true);
+  async function commitZoom(value) {
+    if (!validZoom(value)) return;
+    previewingZoom = false;
+    paintZoom(value);
+    if (value === savedZoom && !savingZoom) return;
+    const write = ++zoomWrite, notice = zoomNotice;
+    savingZoom = write;
+    try {
+      const response = await window.dexerion.invoke('dex:settings-save', {uiZoom:value});
+      if (savingZoom !== write) return;
+      if (notice === zoomNotice && validZoom(response?.uiZoom)) savedZoom = response.uiZoom;
+      if (!previewingZoom) paintZoom(savedZoom);
+      toast();
+    } catch {
+      if (savingZoom !== write) return;
+      if (!previewingZoom) paintZoom(savedZoom);
+      toast('Could not save zoom size.', true);
+    } finally {
+      if (savingZoom === write) savingZoom = 0;
     }
-  };
+  }
+  window.dexerion.on('dex:ui-theme', p => {
+    if (!validZoom(p?.uiZoom)) return;
+    zoomNotice++;
+    savedZoom = p.uiZoom;
+    if (!previewingZoom && !savingZoom) paintZoom(savedZoom);
+    else if (previewingZoom) paintZoom(zoomSlider.valueAsNumber, true);
+  });
+  zoomSlider.oninput = () => { previewingZoom = true; paintZoom(zoomSlider.valueAsNumber, true); };
+  zoomSlider.onchange = () => { void commitZoom(zoomSlider.valueAsNumber); };
+  zoomSlider.onblur = () => { if (previewingZoom) { previewingZoom = false; paintZoom(savedZoom); } };
+  zoomReset.onclick = () => { void commitZoom(5); };
+  paintZoom(savedZoom);
+  zoomSlider.disabled = zoomReset.disabled = false;
   const box=document.getElementById('swatches');
   PRESETS.forEach(([name,c])=>{
     const b=document.createElement('button');

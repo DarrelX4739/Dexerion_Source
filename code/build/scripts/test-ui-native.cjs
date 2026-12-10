@@ -164,7 +164,7 @@ function installIpc(){
   if(patch.fontSize!==undefined&&!['small','medium','large'].includes(patch.fontSize))throw new Error('Unsupported fixture size');
   Object.assign(cfg,patch);
   for(const e of views.values()){
-   const p={theme:cfg.theme,accent:cfg.accent,fontSize:cfg.fontSize};
+   const p={theme:cfg.theme,accent:cfg.accent,fontSize:cfg.fontSize,uiZoom:cfg.uiZoom};
    Object.assign(e.state.ui,p);
    publish(e);e.wc.send('dex:ui-theme',p);
   }
@@ -888,12 +888,12 @@ async function targeted(){
   await palette(shell,'group-editor-colours-narrow-small');
   await dismissGroupWithEscape(shell);
   note('96 tabs, three groups and six extensions in a short shell: actual list scrolls, New Tab stays sticky, last toolbar action is focus-reachable, and Escape restores group focus at Small.');
-  const large='label:has(input[name="font-size"][value="large"])';
-  await js(page,`document.querySelector(${JSON.stringify(large)}).scrollIntoView({block:'center'});true`);
-  await click(page,large);
-  await waitFor(()=>js(shell,'document.documentElement.dataset.textSize==="large"'),'Shell does not receive large via preload');
-  await waitFor(()=>js(page,'document.documentElement.dataset.textSize==="large"'),'Settings does not receive large via preload');
-  assert.equal(calls.some(c=>c.name==='dex:settings-save'&&c.args[0]?.fontSize==='large'),true);
+  const zoom='#ui-zoom';
+  await js(page,`document.querySelector('${zoom}').scrollIntoView({block:'center'}); document.querySelector('${zoom}').focus(); true`);
+  await key(page,'End');
+  await waitFor(()=>js(shell,'document.documentElement.dataset.uiZoom==="10"'),'Shell does not receive 132% via preload');
+  await waitFor(()=>js(page,'document.documentElement.dataset.uiZoom==="10"'),'Settings does not receive 132% via preload');
+  assert.equal(calls.some(c=>c.name==='dex:settings-save'&&c.args[0]?.uiZoom===10),true);
   await js(page,`document.querySelector('.appearance-card').scrollIntoView();true`);
   await capture(page,'settings-appearance-large');
   await js(shell,"document.querySelector('#toolbar').scrollLeft=0;document.querySelector('#tabs').scrollTop=0;true");
@@ -916,12 +916,14 @@ async function targeted(){
   await choosePurpleWithKeyboard(shell);
   assert(calls.slice(groupInvocations).some(c=>c.name==='dex:group-set'&&c.args[0]==='coast'&&c.args[1]?.color==='purple'));
   note('Short Large palette restores focus on Escape and chooses Purple via native key events, retains all nine swatches and sends the original group IPC; transport icons remain >=12px.');
-  await js(page,`document.querySelector("input[name='font-size'][value='large']").focus();true`);
+  await js(page,`document.querySelector('#ui-zoom').focus();true`);
   await key(page,'ArrowLeft');
-  await waitFor(()=>js(shell,'document.documentElement.dataset.textSize==="medium"'),'Shell does not receive medium via preload after arrow key');
-  await key(page,'ArrowLeft');
-  await waitFor(()=>js(shell,'document.documentElement.dataset.textSize==="small"'),'Shell does not receive restored small via preload after arrow key');
-  note('Pointer picked Large; two real keyboard inputs selected Medium then Small, via actual preload IPC into fixture and live second shell.');
+  await waitFor(()=>js(shell,'document.documentElement.dataset.uiZoom==="9"'),'Shell does not receive 124% via preload after arrow key');
+  await key(page,'Home');
+  await waitFor(()=>js(shell,'document.documentElement.dataset.uiZoom==="0"'),'Shell does not receive 80% via preload after Home');
+  await click(page,'#ui-zoom-reset');
+  await waitFor(()=>js(shell,'document.documentElement.dataset.uiZoom==="5"'),'Shell does not return to the 100% default');
+  note('Keyboard selected 132%, 124% and 80%, and Reset returned to 100%, via actual preload IPC into the fixture and live second shell.');
   logCase(shell,'rail-96-tabs',box);close(shell);
  }
  logCase(page,'settings',{ title:await js(page,'document.querySelector("h1").textContent'),fontLoaded:await js(page,'document.fonts.check("15px Geist")')});

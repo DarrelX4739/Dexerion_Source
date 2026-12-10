@@ -128,6 +128,7 @@ function updateWindowOverlay() {
   document.documentElement.toggleAttribute('data-window-caption-left', onLeft);
   reportChrome();
 }
+window.addEventListener('dex-ui-zoom-updated', () => requestAnimationFrame(reportChrome));
 
 async function refresh() {
   // A save or navigation can push newer state while this snapshot is in
@@ -235,10 +236,11 @@ function updateInspector(s) {
   const h = ins.header || {};
   bar.hidden = false;
   document.body.classList.toggle('ins-right', ins.dock === 'right');
-  bar.style.left = (h.x || 0) + 'px';
-  bar.style.top = (h.y || 0) + 'px';
-  bar.style.width = (h.width || 0) + 'px';
-  bar.style.height = (h.height || 30) + 'px';
+  const scale = window.DexShellAppearance.scale();
+  bar.style.left = ((h.x || 0) / scale) + 'px';
+  bar.style.top = ((h.y || 0) / scale) + 'px';
+  bar.style.width = ((h.width || 0) / scale) + 'px';
+  bar.style.height = ((h.height || 30) / scale) + 'px';
   const host = document.getElementById('ins-host');
   if (host && host.textContent !== (ins.host || '')) host.textContent = ins.host || '';
   const dock = document.getElementById('ins-dock');
@@ -505,12 +507,13 @@ function buildTabs(s) {
 function revealKeyboardPin(control) {
   for (const rail of [railPins, tabsEl]) {
     if (!rail.clientHeight || rail.scrollHeight <= rail.clientHeight) continue;
-    const visibleTop = rail.getBoundingClientRect().top + rail.clientTop;
-    const visibleBottom = visibleTop + rail.clientHeight;
+    const scale = window.DexShellAppearance.scale();
+    const visibleTop = rail.getBoundingClientRect().top + rail.clientTop * scale;
+    const visibleBottom = visibleTop + rail.clientHeight * scale;
     const { top, bottom } = control.getBoundingClientRect();
     const dy = top < visibleTop ? top - visibleTop
       : bottom > visibleBottom ? bottom - visibleBottom : 0;
-    if (dy) rail.scrollBy({ top: Math.sign(dy) * Math.ceil(Math.abs(dy)), behavior: 'instant' });
+    if (dy) rail.scrollBy({ top: Math.sign(dy) * Math.ceil(Math.abs(dy) / scale), behavior: 'instant' });
   }
 }
 
@@ -1034,8 +1037,9 @@ function positionGroupEditor() {
   const row = chip.getBoundingClientRect(), list = tabsEl.getBoundingClientRect();
   const edge = 8, height = panel.offsetHeight, max = Math.max(edge, rail.clientHeight - height - edge);
   const top = rail.getBoundingClientRect().top;
-  const below = Math.min(list.bottom, Math.max(list.top, row.bottom)) - top + edge;
-  const above = row.top - top - height - edge;
+  const scale = window.DexShellAppearance.scale();
+  const below = (Math.min(list.bottom, Math.max(list.top, row.bottom)) - top) / scale + edge;
+  const above = (row.top - top) / scale - height - edge;
   panel.style.top = Math.max(edge, Math.min(max, below <= max ? below : above)) + 'px';
 }
 function openGroupEditor(g) {
@@ -1323,6 +1327,7 @@ function updateBookmarksBar(s) {
 // handlers, i.e. after module evaluation, so these are initialised by then.
 let lastChromeH = 0;
 let lastRailW = 0;
+let lastChromeCss = 0, lastRailCss = 0;
 let pomoAC = null, pomoMaster = null, pomoNodes = [], pomoPlaying = '', lofiPlayer = null;
 function pomoFmt(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -1538,19 +1543,27 @@ function reportChrome() {
     + (lc && !lc.hidden ? lc.offsetHeight : 0)
     + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + 12)
     + (!failure || failure.hidden ? 0 : failure.offsetHeight + 12);
-  const h = tb.offsetHeight
-    + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
+  const scale = window.DexShellAppearance.scale();
+  const chromeCss = tb.offsetHeight + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
+  const h = Math.round(chromeCss * scale);
+  if (h >= 40 && h <= 600 && chromeCss !== lastChromeCss) {
+    lastChromeCss = chromeCss;
+    document.documentElement.style.setProperty('--chrome-h', chromeCss + 'px');
+  }
   if (h >= 40 && h <= 600 && h !== lastChromeH) {
     lastChromeH = h;
-    document.documentElement.style.setProperty('--chrome-h', h + 'px');
     window.dexerion.invoke('dex:chrome-h', h).catch(() => {});
   }
   // The rail's width too: the page must start exactly where the rail ends, and
   // only the shell knows how wide its own rail came out (a skin may change it).
   const rw = vertical ? Math.round(ts.getBoundingClientRect().width) : 0;
+  const railCss = rw / scale;
+  if (rw >= 40 && rw <= 640 && railCss !== lastRailCss) {
+    lastRailCss = railCss;
+    document.documentElement.style.setProperty('--rail-w', railCss + 'px');
+  }
   if (rw >= 40 && rw <= 640 && rw !== lastRailW) {
     lastRailW = rw;
-    document.documentElement.style.setProperty('--rail-w', rw + 'px');
     window.dexerion.invoke('dex:rail-w', rw).catch(() => {});
   }
   addressSuggestions?.updateAnchor();
@@ -2453,7 +2466,7 @@ function tkSyncListCap() {
   if (rows.length <= 3) return;
   list.scrollTop = 0;
   const top = list.getBoundingClientRect().top;
-  const cap = Math.ceil(rows[2].getBoundingClientRect().bottom - top);
+  const cap = Math.ceil((rows[2].getBoundingClientRect().bottom - top) / window.DexShellAppearance.scale());
   if (cap > 0) list.style.maxHeight = cap + 'px';
 }
 function tkSetView(view) {

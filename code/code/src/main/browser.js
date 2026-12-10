@@ -92,6 +92,7 @@ const tasks = require('./tasks');
 const { attachSyncBridge } = require('./ext-sync-bridge');
 const adaptivePower = require('./adaptive-power');
 const textSize = require('./text-size');
+const uiZoom = require('./ui-zoom');
 
 const CHROME_TOP = 104; // tabstrip(38) + toolbar(46) + bookmarkbar(20 when shown)
 const CHROME_TOP_NO_BOOKMARKS = 84;
@@ -735,13 +736,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function captionStyle(mode) {
     // The bar and native buttons share the same row. An alpha-zero overlay
     // lets Windows/Linux draw their own controls over the current skin.
-    return { height: TOOLBAR_H, color: 'rgba(0, 0, 0, 0)',
+    return { height: Math.round(TOOLBAR_H * uiZoom.scale(S.settings.uiZoom)), color: 'rgba(0, 0, 0, 0)',
       symbolColor: mode === 'light' ? '#111111' : '#f2f2f2' };
   }
 
   function defaultChromeH() {
     // No extra caption strip: this is the same 52 px before shell measurement.
-    return TOOLBAR_H + (S.settings.showBookmarksBar ? BOOKMARKBAR_H : 0);
+    return Math.round((TOOLBAR_H + (S.settings.showBookmarksBar ? BOOKMARKBAR_H : 0)) * uiZoom.scale(S.settings.uiZoom));
   }
   function chromeH(st) {
     // Shell reports its real measured chrome height (tabstrip + toolbar +
@@ -751,7 +752,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // Same idea for the vertical rail's width: measured by the shell, so a skin
   // (or any CSS change) that resizes the rail cannot leave the page misaligned.
   function railW(st) {
-    return (st && st.railW) || VERTICAL_RAIL;
+    return (st && st.railW) || Math.round(VERTICAL_RAIL * uiZoom.scale(S.settings.uiZoom));
   }
 
   // ---------- internal dexerion:// pages ----------
@@ -831,6 +832,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       });
     }
+    html = uiZoom.decorateHtml(html, S.settings.uiZoom);
     const nonce = crypto.randomBytes(18).toString('base64');
     html = html.replace(/<script\b([^>]*)>/gi, (whole, attrs) => {
       if (/\ssrc\s*=/i.test(attrs)) return whole;   // an external script
@@ -1074,7 +1076,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function newPrivateWindow() {
     if (!privateWindows) {
       privateWindows = require('./private-window').createPrivateWindows(() => ({
-        ...appearancePatch(S.settings), searchEngine: S.settings.searchEngine,
+        ...appearancePatch(S.settings), searchEngine: S.settings.searchEngine, uiZoom: uiZoom.level(S.settings.uiZoom),
       }));
     }
     return privateWindows.open();
@@ -1113,6 +1115,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       path.join(__dirname, '../renderer/shell.html'),
       (() => {
         const query = {};
+        if (uiZoom.level(S.settings.uiZoom) !== uiZoom.DEFAULT_LEVEL) query.uiZoom = String(S.settings.uiZoom);
         if (opts.skin) { query.skin = opts.skin; query.mode = opts.mode || mode; }
         // Design review for the AI panel layouts: --ai-layout=a|b|c opens
         // every window with that variant (see --preview-skins precedent).
@@ -3099,20 +3102,21 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const b = st.win.getContentBounds();
     const top = chromeH(st);
     const rail = railW(st);
+    const heading = Math.round(INSPECT_HEAD * uiZoom.scale(S.settings.uiZoom));
     if (ins.dock === 'right') {
       const w = Math.max(320, Math.min(Math.round(b.width * 0.46), b.width - rail - INSPECT_MIN_PAGE));
       return {
         dock: 'right',
-        header: { x: b.width - w, y: top, width: w, height: INSPECT_HEAD },
-        body: { x: b.width - w, y: top + INSPECT_HEAD, width: w, height: Math.max(0, b.height - top - INSPECT_HEAD) },
+        header: { x: b.width - w, y: top, width: w, height: heading },
+        body: { x: b.width - w, y: top + heading, width: w, height: Math.max(0, b.height - top - heading) },
         page: { x: rail, y: top, width: Math.max(0, b.width - rail - w), height: Math.max(0, b.height - top) },
       };
     }
     const h = Math.max(220, Math.min(Math.round(b.height * 0.42), b.height - top - INSPECT_MIN_PAGE));
     return {
       dock: 'bottom',
-      header: { x: rail, y: b.height - h, width: Math.max(0, b.width - rail), height: INSPECT_HEAD },
-      body: { x: rail, y: b.height - h + INSPECT_HEAD, width: Math.max(0, b.width - rail), height: Math.max(0, h - INSPECT_HEAD) },
+      header: { x: rail, y: b.height - h, width: Math.max(0, b.width - rail), height: heading },
+      body: { x: rail, y: b.height - h + heading, width: Math.max(0, b.width - rail), height: Math.max(0, h - heading) },
       page: { x: rail, y: top, width: Math.max(0, b.width - rail), height: Math.max(0, b.height - top - h) },
     };
   }
@@ -4098,12 +4102,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // cannot do — the gutter and corners showed as raw white.
       // Chrome: the panel's own 5px padding + 1px borders (box-sizing is
       // border-box). Rows are 36px (see ctxmenu.html).
+      const level = uiZoom.level(S.settings.uiZoom), zoom = uiZoom.scale(level);
       let h = 12;
       for (const it of items) h += it.separator ? 9 : 36;
       h = Math.min(h, (opts.maxHeight || 408) + 12);
       const area = screen.getDisplayNearestPoint({ x: pt.x, y: pt.y }).workArea;
-      const width = Math.min(opts.width || 300, area.width);
-      h = Math.min(h, area.height);
+      const width = Math.min(Math.round((opts.width || 300) * zoom), area.width);
+      h = Math.min(Math.round(h * zoom), area.height);
       const x = Math.max(area.x, Math.min(pt.x, area.x + area.width - width - 8));
       const y = Math.max(area.y, Math.min(pt.y, area.y + area.height - h - 8));
       const win = new BrowserWindow({
@@ -4136,7 +4141,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       win.once('blur', () => { if (!opts.stickyFocus) done(null); });
       win.webContents.once('did-finish-load', () => {
         win.webContents.send('dex:ctx-data', {
-          id, items, variant: 'sheet', fontSize: S.settings.fontSize, menuLabel: opts.menuLabel,
+          id, items, variant: 'sheet', uiZoom: level, fontSize: S.settings.fontSize, menuLabel: opts.menuLabel,
           theme: S.settings.theme || DEFAULT_THEME,
           accent: S.settings.accent || DEFAULT_ACCENT,
         });
@@ -4255,6 +4260,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       bookmarksBar: S.settings.showBookmarksBar,
       ui: {
         fontSize: S.settings.fontSize,
+        uiZoom: uiZoom.level(S.settings.uiZoom),
         theme: S.settings.theme || DEFAULT_THEME,
         accent: S.settings.accent || DEFAULT_ACCENT,
         verticalTabs: true,
@@ -4288,15 +4294,23 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function broadcastUiTheme() {
     const theme = S.settings.theme || DEFAULT_THEME, accent = S.settings.accent || DEFAULT_ACCENT;
     const appearance = { theme, accent, fontSize: S.settings.fontSize };
-    privateWindows?.setAppearance(theme, accent);
+    const chrome = { ...appearance, uiZoom: uiZoom.level(S.settings.uiZoom) };
+    privateWindows?.setAppearance(theme, accent, chrome.uiZoom);
     for (const st of windows.values()) {
-      try { st.win.webContents.send('dex:ui-theme', appearance); } catch {}
+      try { st.win.webContents.send('dex:ui-theme', chrome); } catch {}
+      try { st.optionsMenu?.view?.webContents.send('dex:options-ui-zoom', chrome.uiZoom); } catch {}
+      const suggestion = suggestRequests.get(st.id);
+      if (suggestion?.anchor && st.suggestView?.ready) paintSuggest(st, suggestion);
       for (const t of st.tabs.values()) {
         if (!t?.view) continue;
-        try { t.view.webContents.send('dex:ui-theme', appearance); } catch {}
+        try {
+          const wc = t.view.webContents;
+          const firstParty = /^dexerion:\/\/(?!assets(?:[/?#]|$)|avatar(?:[/?#]|$))/i.test(wc.getURL());
+          wc.send('dex:ui-theme', firstParty ? chrome : appearance);
+        } catch {}
       }
       for (const views of [reportOverlayState, siteOverlayState, snipState]) {
-        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', appearance); } catch {}
+        try { views.get(st.id)?.view?.webContents.send('dex:ui-theme', chrome); } catch {}
       }
     }
   }
@@ -5702,8 +5716,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const width = Math.round(Math.max(0, Math.min(a.width, winW - x)));
     // Width and remaining height are clamped to the containing window. The
     // panel scrolls internally if work-area constraints leave fewer rows.
-    const height = Math.max(0, Math.min(36 * request.items.length + 12, winH - y));
-    if (height < 48 || width < 90) {
+    const height = uiZoom.suggestionHeight(S.settings.uiZoom, request.items.length, winH - y, width);
+    if (!height) {
       hideSuggestView(st, overlay);
       return;
     }
@@ -5760,7 +5774,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function suggestPacket(request) {
     return {
       id: request.id, token: request.token, items: request.items, index: request.index,
-      theme: S.settings.theme || 'dark', accent: S.settings.accent || DEFAULT_ACCENT,
+      theme: S.settings.theme || 'dark', accent: S.settings.accent || DEFAULT_ACCENT, uiZoom: uiZoom.level(S.settings.uiZoom),
     };
   }
   function paintSuggest(st, request) {
@@ -7333,22 +7347,34 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid settings.');
     if (patch.restoreSession !== undefined && typeof patch.restoreSession !== 'boolean') throw new Error('Invalid session restore preference.');
     if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
+    if (Object.hasOwn(patch, 'uiZoom') && (!uiZoom.validLevel(patch.uiZoom) ||
+        e.senderFrame !== e.sender.mainFrame || !/^dexerion:\/\/settings(?:[/?#]|$)/i.test(e.senderFrame?.url || ''))) {
+      throw new Error('Invalid Appearance zoom setting.');
+    }
     const previousRestoreSession = S.settings.restoreSession;
     const previousSize = textSize.normalizeSize(S.settings.fontSize);
+    const previousZoom = uiZoom.level(S.settings.uiZoom);
     const oldAppearance = appearancePatch(S.settings);
     const change = appearancePatch(patch);
-    const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'aiModel', 'uiDensity', 'fontSize'];
+    const allowed = ['searchEngine', 'customSearchUrl', 'homepage', 'restoreSession', 'showBookmarksBar', 'downloadDir', 'aiModel', 'uiDensity', 'fontSize', 'uiZoom'];
     for (const key of allowed) if (patch[key] !== undefined) change[key] = patch[key];
+    // Legacy font-size callers (including older first-party controls) had
+    // app and web effects. Keep that behavior; the new slider sends only uiZoom.
+    if (Object.hasOwn(change, 'fontSize') && !Object.hasOwn(change, 'uiZoom'))
+      change.uiZoom = uiZoom.fromSettings({ fontSize: change.fontSize });
     if (patch.memorySaver !== undefined) change.memorySaver = Boolean(patch.memorySaver);
     if (patch.memoryCapMB !== undefined) change.memoryCapMB = clampCapMB(patch.memoryCapMB);
     if (patch.gpuMode !== undefined) change.gpuMode = adaptivePower.normalizeGpuMode(patch.gpuMode);
     if (patch.welcomeDaily !== undefined) change.welcomeDaily = Boolean(patch.welcomeDaily);
     if (patch.skin !== undefined && UI_SKINS.includes(String(patch.skin))) change.skin = String(patch.skin);
-    if (!profile.saveSettingsPatch(change)) throw new Error('Could not save your settings.');
+    if (!profile.saveSettingsPatch(change, { requireFlush: Object.hasOwn(change, 'uiZoom') }))
+      throw new Error('Could not save your settings.');
     if (previousSize !== S.settings.fontSize) void textSize.applyToTabs(windows, S.settings.fontSize);
-    if (S.settings.theme !== oldAppearance.theme || S.settings.accent !== oldAppearance.accent) {
+    const paintTheme = S.settings.theme !== oldAppearance.theme || S.settings.accent !== oldAppearance.accent;
+    const paintZoom = previousZoom !== uiZoom.level(S.settings.uiZoom);
+    if (paintTheme || paintZoom) {
       syncTheme();
-      applySelectionAccentAll();
+      if (paintTheme) applySelectionAccentAll();
       broadcastUiTheme();
     }
     if (previousRestoreSession !== S.settings.restoreSession) announceSessionRestore(S.settings.restoreSession);
@@ -7987,9 +8013,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function positionOptionsMenu(st, b = st.win.getContentBounds()) {
     const rec = st.optionsMenu;
     if (!rec?.ready || !st.win.isVisible() || st.win.isMinimized()) return;
-    const width = Math.max(1, Math.min(320, b.width - 12));
+    const zoom = uiZoom.scale(S.settings.uiZoom);
+    const width = Math.max(1, Math.min(Math.round(320 * zoom), b.width - 12));
     const x = Math.max(0, Math.min(b.width - width, b.width - rec.right - width));
-    const height = Math.max(1, Math.min(684, b.height - 12));
+    const height = Math.max(1, Math.min(Math.round(684 * zoom), b.height - 12));
     // Short windows keep room under the toolbar, with a scrollable menu.
     const y = Math.max(0, Math.min(rec.top, b.height - Math.min(height, 160)));
     const content = st.win.contentView;
@@ -8041,7 +8068,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       await wc.loadFile(path.join(__dirname, '../renderer/options-menu.html'), { query: {
         theme: st.previewMode || S.settings.theme || 'dark', skin: st.skin || uiSkin(),
         accent: S.settings.accent || '', account, keyboard: anchor.keyboard === true ? '1' : '0',
-        release: releaseIdentity(app.getVersion?.()).version || '',
+        release: releaseIdentity(app.getVersion?.()).version || '', uiZoom: String(uiZoom.level(S.settings.uiZoom)),
       } });
       if (st.optionsMenu !== rec) return false;
       if (st.win.isMinimized() || !st.win.isVisible()) { closeOptionsMenu(st); return false; }
@@ -9413,12 +9440,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   const dexiSettingsDeps={
     get settings(){return S.settings;},
     openSettings:openDexiInternal,
-    saveSettingsPatch:patch=>profile.saveSettingsPatch(patch),
+    saveSettingsPatch:patch=>Object.hasOwn(patch, 'fontSize')
+      ? profile.saveSettingsPatch({ ...patch, uiZoom: uiZoom.fromSettings(patch) }, { requireFlush: true })
+      : profile.saveSettingsPatch(patch),
     publishAppearance:()=>publishDexiTheme(),
     publishFontSize:size=>{
       void textSize.applyToTabs(windows,size);
+      syncTheme();
       broadcastUiTheme();
-      for (const id of windows.keys()) pushState(id);
+      for (const id of windows.keys()) { layout(id); pushState(id); }
     },
   };
   function dexiCurrentPage(st) {
@@ -10178,6 +10208,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     let saved = AI_SIDEBAR_W;
     try { saved = aiUiPrefs(accData(st.accountId)).width; } catch {}
     const total = Number(totalWidth) > 0 ? Number(totalWidth) : 0;
+    if (uiZoom.level(S.settings.uiZoom) !== uiZoom.DEFAULT_LEVEL) {
+      return uiZoom.assistantWidth(S.settings.uiZoom, saved, total, railW(st), AI_SIDEBAR_MIN_W, AI_SIDEBAR_MAX_W);
+    }
     if (total > 0) {
       // Below the narrow breakpoint, leave a usable page beside Dexi
       // whenever both can fit. Do not save a different assistant width.
@@ -12291,7 +12324,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (snipState.get(st.id) !== rec) return;
       clearTimeout(rec.guard);
       wc.send('dex:snip-init', {
-        fontSize: S.settings.fontSize,
+        fontSize: S.settings.fontSize, uiZoom: uiZoom.level(S.settings.uiZoom),
         theme, accent: S.settings.accent || DEFAULT_ACCENT,
         attach: rec.attach, shot: frame, mediaSourceId,
       });

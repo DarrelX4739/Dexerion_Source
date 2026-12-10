@@ -43,6 +43,7 @@ test('Settings appearance controls save only that preference and reject malforme
   };
   try {
     const doc = dom.window.document;
+    dom.window.eval(fs.readFileSync(path.resolve(__dirname, '../../code/assets/page-theme.js'), 'utf8'));
     for (const script of doc.querySelectorAll('script:not([src])')) dom.window.eval(script.textContent);
     await flush();
     const dark = doc.querySelector('[data-theme-opt=dark]');

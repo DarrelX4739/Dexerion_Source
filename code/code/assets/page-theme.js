@@ -17,7 +17,12 @@
     });
   }
 
-  function applyTheme(theme, accent, fontSize) {
+  function setUiZoom(value) {
+    if (Number.isInteger(value) && value >= 0 && value <= 10) document.documentElement.dataset.uiZoom = String(value);
+  }
+
+  function applyTheme(theme, accent, fontSize, uiZoom) {
+    setUiZoom(uiZoom);
     if (fontSize) document.documentElement.dataset.textSize = fontSize;
     if (theme) state.theme = theme;
     if (accent) state.accent = accent;
@@ -29,7 +34,7 @@
   (async () => {
     try {
       const s = await window.dexerion.invoke('dex:get-state');
-      applyTheme((s && s.ui && s.ui.theme) || 'dark', s && s.ui && s.ui.accent, s && s.ui && s.ui.fontSize);
+      applyTheme((s && s.ui && s.ui.theme) || 'dark', s && s.ui && s.ui.accent, s && s.ui && s.ui.fontSize, s && s.ui && s.ui.uiZoom);
     } catch (e) { applyTheme('dark', ''); }
     paintLogos();
     try {
@@ -45,7 +50,7 @@
   try {
     window.dexerion.on('dex:ui-theme', (p) => {
       if (!p) return;
-      applyTheme(p.theme, p.accent, p.fontSize);
+      applyTheme(p.theme, p.accent, p.fontSize, p.uiZoom);
     });
   } catch {}
 

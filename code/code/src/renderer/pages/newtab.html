@@ -412,6 +412,9 @@ body.ai .daylight{display:none}
     box-shadow: none;
   }
 }
+/* The chat grows with the app, not beyond its native content pane. */
+:root[data-ui-zoom]:not([data-ui-zoom="5"]) #chat {width:min(720px,100%)}
+:root[data-ui-zoom]:not([data-ui-zoom="5"]) #ai-log {max-height:min(calc(56vh / var(--dx-ui-scale)),540px)}
 </style>
 </head><body>
 

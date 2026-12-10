@@ -113,6 +113,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+:root[data-ui-zoom]:not([data-ui-zoom="5"]) body {
+  min-height: calc(100vh / var(--dx-ui-scale));
+}
+
 /* No page atmosphere: scTerra keeps the ground flat so content leads. The
    element stays for skins that want to paint their own. */
 body::before {

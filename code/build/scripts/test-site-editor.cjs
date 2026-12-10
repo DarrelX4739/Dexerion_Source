@@ -96,12 +96,13 @@ test('narrow Report or Website retains the native work surface and temporarily e
   const report = new Map(), site = new Map();
   const {overlayViewBounds,reportOverlayBounds,syncArtifactPreviewCoverage,focusOpenedArtifactPreview,restoreCoveredChatFocus} =
     new Function('reportOverlayState','siteOverlayState','chromeH','railW','aiUiPrefs','accData',
-      'AI_SIDEBAR_W','AI_SIDEBAR_MIN_W','AI_SIDEBAR_MAX_W', [
+      'AI_SIDEBAR_W','AI_SIDEBAR_MIN_W','AI_SIDEBAR_MAX_W','uiZoom','S', [
         choose('  function reportOverlayBounds(st)', '  function editorPresentation'),
         choose('  function editorPresentation', '  // Tell the overlay page that fullscreen changed.'),
         choose('  function aiSidebarWidth(st', '  // One rule for "may a run act here?"'),
         'return {overlayViewBounds,reportOverlayBounds,...(typeof syncArtifactPreviewCoverage==="function" ? {syncArtifactPreviewCoverage,focusOpenedArtifactPreview,restoreCoveredChatFocus} : {})};',
-      ].join('\n'))(report,site,()=>52,st=>st.rail,()=>({width:480}),()=>({}),480,320,720);
+      ].join('\n'))(report,site,()=>52,st=>st.rail,()=>({width:480}),()=>({}),480,320,720,
+        require('../../code/src/main/ui-zoom'),{settings:{uiZoom:5}});
   let width = 800, focused = 'Chat', foreground = true;
   const events = [];
   const dom = new JSDOM('<button id="outside">Outside</button><aside><input></aside><button id="back">Back</button>');

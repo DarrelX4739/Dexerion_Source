@@ -43,7 +43,7 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
   const context = vm.createContext({
     BrowserWindow:Window, windows, winSeq:0, S, BRAND:{name:'Dexerion'}, path, process, __dirname,
     nativeShellUrl:'file:///fixture/shell.html', localUiPages:new WeakMap(),
-    customWindowFrame:false, workspaceTabs, pinnedTabs, isOnboardingUrl:()=>false,
+    customWindowFrame:false, workspaceTabs, pinnedTabs, uiZoom:require('../../code/src/main/ui-zoom'), isOnboardingUrl:()=>false,
     APP_ICON:null, sesFor(){}, getAccountMeta:id=>registered.has(id), pushState(){}, flushAccounts(){},
     GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(id){timerCallbacks.delete(id);},
     setTimeout(fn){const id=++timerNo;timerCallbacks.set(id,fn);return id;},

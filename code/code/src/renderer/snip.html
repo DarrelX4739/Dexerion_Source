@@ -1,4 +1,4 @@
-<!DOCTYPE html><html data-theme="dark"><head><meta charset="utf-8"><title>Dexerion Snip</title>
+<!DOCTYPE html><html data-theme="dark" data-ui-zoom-surface="capture"><head><meta charset="utf-8"><title>Dexerion Snip</title>
 <link rel="stylesheet" href="../../assets/text-size.css">
 <style>
 :root{
@@ -170,6 +170,12 @@ body.recording #rec-live{width:100%}
   *,*::before,*::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; }
 }
 
+/* The capture rectangle/background/video remain in window coordinates.
+   Only the app-owned buttons and labels change their layout size. */
+:root[data-ui-zoom]:not([data-ui-zoom="5"]) :is(#bar button,#bar .logo,#hint,#actions button,
+  #rec-panel button,#recpanel button,#recpanel label,.pv-bar button,.pv-bar span,#toast,#busy .card) {
+  zoom:var(--dx-ui-scale);
+}
 </style>
 </head><body>
 <div id="stage" role="dialog" aria-modal="true" aria-label="Dexerion Snip">
@@ -229,9 +235,16 @@ let recVideoSecs = 0;
 let frozenShot = null, frozenImg = null;
 let frameRequest = 0;
 
-window.dexerion.on('dex:ui-theme', d => { if (d?.fontSize) document.documentElement.dataset.textSize = d.fontSize; });
+function applyUiZoom(d) {
+  if (Number.isInteger(d?.uiZoom) && d.uiZoom >= 0 && d.uiZoom <= 10) document.documentElement.dataset.uiZoom = String(d.uiZoom);
+}
+window.dexerion.on('dex:ui-theme', d => {
+  if (d?.fontSize) document.documentElement.dataset.textSize = d.fontSize;
+  applyUiZoom(d);
+});
 window.dexerion.on('dex:snip-init', (d) => {
   document.documentElement.dataset.textSize = d?.fontSize || 'small';
+  applyUiZoom(d);
   document.documentElement.dataset.theme = (d && d.theme) || 'dark';
   document.documentElement.style.setProperty('--accent', (d && d.accent) || '#1f6f6b');
   // Attach mode (opened from the AI composer): offer "Attach to chat"

@@ -135,6 +135,7 @@ window.dexerion.on('dex:ctx-data',(d)=>{
   window.__ctxId=d.id;
   document.documentElement.dataset.theme=d.theme||'light';
   document.documentElement.dataset.textSize=d.fontSize||'small';
+  if (Number.isInteger(d.uiZoom) && d.uiZoom >= 0 && d.uiZoom <= 10) document.documentElement.dataset.uiZoom = String(d.uiZoom);
   document.documentElement.style.setProperty('--accent',d.accent||'#1f6f6b');
   document.body.classList.toggle('sheetmode',d.variant==='sheet');
   keyboardMenu=Boolean(d.menuLabel);

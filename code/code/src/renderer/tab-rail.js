@@ -137,7 +137,7 @@
       // motion is a compositor reveal of the rail, not a stream of JS resizes.
       if (open) applyWidth();
       const compactWidth = Number.parseInt(win.getComputedStyle(rail).getPropertyValue('--tab-compact-width'), 10) || 54;
-      const cut = Math.max(0, Math.round(rail.getBoundingClientRect().width) - compactWidth);
+      const cut = Math.max(0, rail.offsetWidth - compactWidth);
       if (!cut || (open && wasAnimating)) { applyWidth(); return; }
       const full = 'inset(0 0 0 0)', compact = 'inset(0 ' + cut + 'px 0 0)';
       motion = rail.animate(

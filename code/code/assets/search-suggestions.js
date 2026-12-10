@@ -51,8 +51,9 @@ window.DexerionSuggestions = (() => {
     const box = panel.getBoundingClientRect();
     const option = row.getBoundingClientRect();
     // Only scroll the list, never the surrounding page/toolbar.
-    if (option.top < box.top) panel.scrollTop -= box.top - option.top;
-    else if (option.bottom > box.bottom) panel.scrollTop += option.bottom - box.bottom;
+    const scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--dx-ui-scale')) || 1;
+    if (option.top < box.top) panel.scrollTop -= (box.top - option.top) / scale;
+    else if (option.bottom > box.bottom) panel.scrollTop += (option.bottom - box.bottom) / scale;
   }
   function invoke(channel, ...args) {
     return bridge.invoke('dex:suggest-' + channel, ...args).catch(() => {});

@@ -4,10 +4,35 @@
 @media screen {
   :root[data-text-size="medium"] { --dx-text-metric: 1.16; }
   :root[data-text-size="large"]  { --dx-text-metric: 1.32; }
-  :root:is([data-text-size="medium"], [data-text-size="large"]),
-  :root:is([data-text-size="medium"], [data-text-size="large"]) *,
-  :root:is([data-text-size="medium"], [data-text-size="large"]) *::before,
-  :root:is([data-text-size="medium"], [data-text-size="large"]) *::after {
+  :root:not([data-ui-zoom]):is([data-text-size="medium"], [data-text-size="large"]),
+  :root:not([data-ui-zoom]):is([data-text-size="medium"], [data-text-size="large"]) *,
+  :root:not([data-ui-zoom]):is([data-text-size="medium"], [data-text-size="large"]) *::before,
+  :root:not([data-ui-zoom]):is([data-text-size="medium"], [data-text-size="large"]) *::after {
     font-size-adjust: ic-height var(--dx-text-metric);
+  }
+}
+
+/* UI zoom changes box layout, vector/raster icon display size and type
+   together. No Chromium per-origin zoom entries or webpage transforms. The
+   100% preset intentionally has no active zoom declaration. */
+@media screen {
+  :root { --dx-ui-scale: 1; }
+  :root[data-ui-zoom="0"] { --dx-ui-scale: .80; }
+  :root[data-ui-zoom="1"] { --dx-ui-scale: .84; }
+  :root[data-ui-zoom="2"] { --dx-ui-scale: .88; }
+  :root[data-ui-zoom="3"] { --dx-ui-scale: .92; }
+  :root[data-ui-zoom="4"] { --dx-ui-scale: .96; }
+  :root[data-ui-zoom="6"] { --dx-ui-scale: 1.05; }
+  :root[data-ui-zoom="7"] { --dx-ui-scale: 1.10; }
+  :root[data-ui-zoom="8"] { --dx-ui-scale: 1.16; }
+  :root[data-ui-zoom="9"] { --dx-ui-scale: 1.24; }
+  :root[data-ui-zoom="10"] { --dx-ui-scale: 1.32; }
+  :root[data-ui-zoom]:not([data-ui-zoom="5"], [data-ui-zoom-surface="capture"]) {
+    zoom: var(--dx-ui-scale);
+  }
+  /* App UI may surround a generated website. The embedded document is not
+     app chrome and must keep its own normal pixel scale. */
+  :root[data-ui-zoom]:not([data-ui-zoom="5"]) iframe {
+    zoom: calc(1 / var(--dx-ui-scale));
   }
 }
