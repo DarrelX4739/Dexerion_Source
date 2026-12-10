@@ -1,0 +1,207 @@
+# Isolated, unsigned Windows Setup for the approved Orbit Zoom review only.
+name: Orbit Zoom Windows Setup review (test only)
+'on':
+  push:
+    branches: ['review/orbit-ui-zoom']
+    paths: ['.github/workflows/dexerion-review-orbit-ui-zoom.yml']
+permissions:
+  contents: read
+concurrency:
+  group: orbit-ui-zoom-first-review
+  cancel-in-progress: false
+jobs:
+  review-setup:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/orbit-ui-zoom' &&
+      github.event.created == false &&
+      github.event.deleted != true &&
+      github.event.forced != true &&
+      github.event.before == '6e39638935659ed20a7908bb715d61283897550f' &&
+      github.event.after == github.sha &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      ORBIT_SHA: 7e0f21aa34500d0e51393788ac860e83c224a9bc
+      ZOOM_SHA: 6e39638935659ed20a7908bb715d61283897550f
+      ZOOM_TREE: 7692993e2294c33c88a0bed60938e66581bd8380
+      LOCK_SHA256: 06bdf4ae7061f4136e1431863bbabe3aec616e8e96c69fbc70e3a1b5dc24e315
+      WORKFLOW_PATH: .github/workflows/dexerion-review-orbit-ui-zoom.yml
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: workflow-carrier
+          fetch-depth: 3
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: approved-build
+        name: Check source and sandboxed Zoom before compiling and attesting Setup
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $carrier = Join-Path $env:GITHUB_WORKSPACE 'workflow-carrier'
+          $root = Join-Path $env:RUNNER_TEMP 'orbit-ui-zoom-gated'
+          $source = Join-Path $root 'app'
+          $scratch = Join-Path $root 'scratch'
+          $stage = Join-Path $root 'stage'
+          $handoff = Join-Path $env:RUNNER_TEMP 'orbit-ui-zoom-checked-output'
+          $oldTemp = $env:TEMP
+          $oldTmp = $env:TMP
+          $ownsRoot = $false
+          $ownsHandoff = $false
+          $stageName = 'SOURCE_IDENTITY'
+          $result = 1
+          try {
+            if ((Test-Path $root) -or (Test-Path $handoff)) { throw 'STALE_DIR' }
+            New-Item -ItemType Directory -Path $root | Out-Null
+            $ownsRoot = $true
+            New-Item -ItemType Directory -Path $scratch | Out-Null
+            $null = & git -C $carrier config --local core.autocrlf false 2>&1
+            if ($LASTEXITCODE -ne 0) { throw 'GIT_CONFIG' }
+            $verified = @(& git -C $carrier rev-parse HEAD HEAD^ HEAD^^ "$env:ZOOM_SHA^{tree}" 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $verified.Count -ne 4 -or
+                $verified[0] -cne $env:GITHUB_SHA -or $verified[1] -cne $env:ZOOM_SHA -or
+                $verified[2] -cne $env:ORBIT_SHA -or $verified[3] -cne $env:ZOOM_TREE) { throw 'SOURCE' }
+            $delta = @(& git -C $carrier diff --name-status --no-renames $env:ZOOM_SHA HEAD 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or
+                $delta[0] -cne ('A' + [char]9 + $env:WORKFLOW_PATH)) { throw 'WORKFLOW_ONLY' }
+            & git -C $carrier worktree add --detach $source $env:ZOOM_SHA *> (Join-Path $scratch 'git.log')
+            if ($LASTEXITCODE -ne 0) { throw 'DETACH' }
+            $build = Join-Path $source 'code/build'
+            $lock = Join-Path $build 'package-lock.json'
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $lock).Hash.ToLowerInvariant() -cne $env:LOCK_SHA256) { throw 'LOCK' }
+            if (Test-Path (Join-Path $source 'code/code/update-build-info.json')) { throw 'UPDATE_IDENTITY' }
+            $stageName = 'LOCKED_DEPENDENCIES'
+            $env:TEMP = $scratch
+            $env:TMP = $scratch
+            Push-Location -LiteralPath $build
+            try {
+              & npm.cmd ci --include=dev --no-audit --no-fund *> (Join-Path $scratch 'npm.log')
+              if ($LASTEXITCODE -ne 0) { throw 'INSTALL' }
+              $stageName = 'WINDOWS_SANDBOX_AND_ZOOM'
+              if ($env:ELECTRON_DISABLE_SANDBOX -or $env:DEX_E2E_PACKAGED_EXECUTABLE -or
+                  $env:DEX_AI_BASE -or $env:DEX_TEST_SNIP_MONITOR_SCALE_FACTOR) { throw 'FOREIGN_RUNTIME' }
+              $env:PLAYWRIGHT_JSON_OUTPUT_FILE = Join-Path $scratch 'e2e.json'
+              & node.exe node_modules/playwright/cli.js test e2e/web-renderer-sandbox.spec.js e2e/ui-zoom.spec.js --workers=1 --retries=0 --reporter=json *> (Join-Path $scratch 'e2e.log')
+              if ($LASTEXITCODE -ne 0) { throw 'E2E' }
+              $report = Get-Content -LiteralPath $env:PLAYWRIGHT_JSON_OUTPUT_FILE -Raw | ConvertFrom-Json -AsHashtable
+              function Read-Specs($suite) {
+                foreach ($spec in $suite.specs) { $spec }
+                foreach ($nested in $suite.suites) { Read-Specs $nested }
+              }
+              $expectedStats = @('expected','skipped','unexpected','flaky')
+              foreach ($key in $expectedStats) {
+                if (-not $report.stats.Contains($key) -or $null -eq $report.stats[$key] -or $report.stats[$key] -is [string]) { throw 'E2E_STATS_TYPE' }
+              }
+              if (-not $report.Contains('errors') -or -not $report.Contains('suites') -or $report.config.workers -ne 1) { throw 'E2E_CONFIG' }
+              $specs = @($report.suites | ForEach-Object { Read-Specs $_ })
+              $seen = @($specs | ForEach-Object { [IO.Path]::GetFileName($_.file) } | Sort-Object)
+              if (($seen -join ',') -cne 'ui-zoom.spec.js,web-renderer-sandbox.spec.js' -or
+                  [int]$report.stats.expected -ne 2 -or [int]$report.stats.unexpected -ne 0 -or
+                  [int]$report.stats.flaky -ne 0 -or [int]$report.stats.skipped -ne 0 -or
+                  @($report.errors).Count -ne 0) { throw 'E2E_SCOPE' }
+              foreach ($s in $specs) {
+                if (@($s.tests).Count -ne 1 -or @($s.tests[0].results).Count -ne 1 -or
+                    $s.tests[0].expectedStatus -cne 'passed' -or $s.tests[0].results[0].status -cne 'passed' -or
+                    $s.tests[0].results[0].retry -ne 0) { throw 'E2E_ATTEMPT' }
+              }
+              $stageName = 'BRANDED_SETUP'
+              $tracked = @(& git -C $source status --porcelain --untracked-files=no 2>$null)
+              if ($LASTEXITCODE -ne 0 -or $tracked.Count -ne 0) { throw 'APP_CHANGED' }
+              $script = Join-Path $build 'installer/branded/ci-build.ps1'
+              & pwsh.exe -NoLogo -NoProfile -NonInteractive -File $script -SourceDirectory $source -SourceCommit $env:ZOOM_SHA -ToolingCommit $env:ZOOM_SHA -OutputDirectory $stage *> (Join-Path $scratch 'build.log')
+              if ($LASTEXITCODE -ne 0) { throw 'BUILD' }
+              $stageName = 'PACKAGE_CUSTODY'
+              $asar = @(Get-ChildItem -LiteralPath $scratch -Directory -Filter 'Dexerion-Branded-*' | ForEach-Object { Join-Path $_.FullName 'win-unpacked/resources/app.asar' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+              if ($asar.Count -ne 1) { throw 'ASAR_PATH' }
+              $verify = Join-Path $scratch 'verify.cjs'
+              @'
+          'use strict';
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+          const {execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
+          const [source,archive,stage,out]=process.argv.slice(2), env=process.env;
+          const git=(...a)=>execFileSync('git',['-C',source,...a],{maxBuffer:32*1024*1024});
+          const read=p=>fs.readFileSync(p), json=p=>JSON.parse(read(p).toString('utf8').replace(/^\uFEFF/,''));
+          const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+          const p=json(path.join(stage,'build-provenance.json')), name='Dexerion-Setup-Branded.exe', exe=path.join(stage,name);
+          assert.equal(p.sourceCommit,env.ZOOM_SHA); assert.equal(p.toolingCommit,env.ZOOM_SHA);
+          assert.equal(p.platform,'windows-x64'); assert.equal(p.artifact,name); assert.equal(p.lockSha256,env.LOCK_SHA256);
+          for(const key of ['setup','installer','browser']) assert.equal(p.windowsSignatures[key].status,'NotSigned');
+          const exeBytes=read(exe),d=sha(exeBytes),archiveDigest=sha(read(archive));
+          assert.equal(d,p.artifactSha256); assert.equal(exeBytes.length,p.artifactBytes); assert.equal(archiveDigest,p.appAsarSha256);
+          assert.equal(read(path.join(stage,name+'.sha256')).toString('ascii').trim(),d+'  '+name);
+          const {extractFile,listPackage}=createRequire(path.join(source,'code/build/package.json'))('@electron/asar');
+          const entries=new Map(listPackage(archive).map(f=>[f.replaceAll(String.fromCharCode(92),'/').replace(/^\/+/,''),f.slice(1)]));
+          const appVersion=JSON.parse(git('show',env.ZOOM_SHA+':code/build/package.json')).version;
+          assert.match(appVersion,/^[0-9]+\.[0-9]+\.[0-9]+$/); assert.equal(p.appVersion,appVersion);
+          const members=git('diff','--name-only','-z',env.ORBIT_SHA,env.ZOOM_SHA,'--','code/code').toString().split('\0').filter(Boolean).sort();
+          assert(members.includes('code/code/src/main/ui-zoom.js')&&members.includes('code/code/src/renderer/pages/settings.html'));
+          const manifest=[];
+          for(const f of members){
+            assert(/^code\/code\/(?:src|assets)\/[a-zA-Z0-9._/-]+$/.test(f)&&!f.split('/').includes('..'));
+            const exact=git('show',env.ZOOM_SHA+':'+f);
+            const member=entries.get(f.slice('code/code/'.length));
+            assert(member && extractFile(archive,member).equals(exact));
+            manifest.push([f,sha(exact)]);
+          }
+          assert(!fs.existsSync(path.join(source,'code/code/update-build-info.json')));
+          assert(!fs.existsSync(out)); fs.mkdirSync(out);
+          fs.copyFileSync(exe,path.join(out,name),fs.constants.COPYFILE_EXCL);
+          assert.equal(sha(read(path.join(out,name))),d);
+          fs.writeFileSync(path.join(out,name+'.sha256'),d+'  '+name+'\n',{flag:'wx'});
+          fs.writeFileSync(path.join(out,'review-receipt.json'),JSON.stringify({
+            schema:1,scope:'unsigned-source-review-windows-x64',orbit:env.ORBIT_SHA,zoom:env.ZOOM_SHA,
+            tree:env.ZOOM_TREE,lock:env.LOCK_SHA256,appVersion,setupSha256:d,setupBytes:exeBytes.length,
+            asarSha256:archiveDigest,zoomMembers:members.length,zoomContentSha256:sha(JSON.stringify(manifest)),
+            native:{zoom:1,webRendererSandbox:1},independentSnipNotRun:true,publisherTrust:'not-signed',
+            stockNsisSha256:p.stockNsisSha256,appExeSha256:p.appExeSha256
+          })+'\n',{flag:'wx'});
+          '@ | Set-Content -LiteralPath $verify -Encoding utf8
+              $ownsHandoff = $true
+              & node.exe $verify $source $asar[0] $stage $handoff *> (Join-Path $scratch 'verify.log')
+              if ($LASTEXITCODE -ne 0) { throw 'CUSTODY' }
+              $result = 0
+            } finally { Pop-Location }
+          } catch {
+            Write-Host ('ZOOM_REVIEW_HELD_' + $stageName)
+          } finally {
+            $env:TEMP = $oldTemp
+            $env:TMP = $oldTmp
+            try {
+              if ($ownsRoot -and (Test-Path -LiteralPath $source)) {
+                & git -C $carrier worktree remove --force $source *> $null
+                if ($LASTEXITCODE -ne 0) { throw 'CLEANUP' }
+              }
+              if ($ownsRoot -and (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $root -Force -Recurse }
+            } catch {
+              Write-Host 'ZOOM_REVIEW_HELD_CLEANUP'
+              $result = 1
+            }
+            if ($result -ne 0 -and $ownsHandoff -and (Test-Path -LiteralPath $handoff)) {
+              Remove-Item -LiteralPath $handoff -Force -Recurse -ErrorAction SilentlyContinue
+            }
+          }
+          if ($result -ne 0) { exit 1 }
+          Write-Host 'ZOOM_REVIEW_SETUP_CHECKED_NO_RELEASE'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: success() && steps.approved-build.outcome == 'success'
+        with:
+          name: orbit-ui-zoom-unsigned-windows-x64-review
+          path: |
+            ${{ runner.temp }}/orbit-ui-zoom-checked-output/Dexerion-Setup-Branded.exe
+            ${{ runner.temp }}/orbit-ui-zoom-checked-output/Dexerion-Setup-Branded.exe.sha256
+            ${{ runner.temp }}/orbit-ui-zoom-checked-output/review-receipt.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
