@@ -38,26 +38,107 @@ def dimensions(w):
     require(set(g)=={"WIDTH","HEIGHT"},"cannot verify outer geometry")
     return int(g["WIDTH"]),int(g["HEIGHT"])
 
-def calibrate(scope,window,path):
-    # Use the real four-fiducial content bounds, not a product's chrome/window size.
-    # Resize unmeasured via the window manager; no page zoom or device-scale flags.
-    for attempt in range(8):
-        path.write_bytes(capture(scope,window))
+class CalibrationHold(Hold):
+    def __init__(self, tag):
+        super().__init__("physical calibration HOLD: "+tag)
+        self.tag, self.diagnostics = tag, None
+
+
+def calibrate(scope,window,path,trials):
+    # Use exact physical bounds and pixels, not a product's chrome/window size.
+    # Resize unmeasured via the window manager; no zoom or device-scale flags.
+    seen, previous, unchanged, last = set(), None, 0, "attempt_limit"
+    for _ in range(8):
+        trial = {}
+        trials.append(trial)
+        try:
+            trial["beforeOuter"] = dimensions(window)
+        except (Hold, OSError):
+            trial["tag"] = "outer_geometry_failed"
+            raise CalibrationHold(trial["tag"]) from None
+        try:
+            path.write_bytes(capture(scope,window))
+        except (Hold, cg.Hold, OSError):
+            trial["tag"] = "capture_failed"
+            raise CalibrationHold(trial["tag"]) from None
         try:
             actual=vis.discover_capture(path)
-        except ValueError:
+        except vis.CaptureCalibrationError as exc:
+            last = trial["tag"] = exc.tag
+            if exc.tile_counts:
+                trial["tileCounts"] = exc.tile_counts
             time.sleep(.65)
             continue
         size=(actual["widthPx"],actual["heightPx"])
+        trial["clip"] = size
         if size==TARGET:
-            return vis.prove_capture(path,*TARGET)
-        shape=dimensions(window)
+            try:
+                proof=vis.prove_capture(path,*TARGET)
+            except (ValueError, OSError):
+                trial["tag"] = "target_pixel_proof_failed"
+                raise CalibrationHold(trial["tag"]) from None
+            trial["tag"] = "proved_target"
+            return proof
+        shape=trial["beforeOuter"]
+        state=(shape,size)
+        if state in seen and state != previous:
+            trial["tag"] = "resize_oscillation"
+            raise CalibrationHold(trial["tag"])
+        seen.add(state)
+        previous=state
         future=tuple(a+b-c for a,b,c in zip(shape,TARGET,size))
-        require(700 <= future[0] <= 1400 and 650 <= future[1] <= 1000,
-                "matched physical content clip would exceed safe display bounds")
-        xt("windowsize","--sync",window,*future)
+        trial["requestedOuter"] = future
+        if not (700 <= future[0] <= 1400 and 650 <= future[1] <= 1000):
+            trial["tag"] = "resize_outside_safe_bounds"
+            raise CalibrationHold(trial["tag"])
+        try:
+            owned=active()==window and owns(scope,win_pid(window))
+        except (Hold, cg.Hold, OSError):
+            owned=False
+        if not owned:
+            trial["tag"] = "resize_ownership_lost"
+            raise CalibrationHold(trial["tag"])
+        try:
+            xt("windowsize","--sync",window,*future)
+        except (Hold, OSError):
+            trial["tag"] = "resize_rejected_or_timeout"
+            raise CalibrationHold(trial["tag"]) from None
         time.sleep(.7)
-    raise Hold("could not match the same physical content dimensions via the window manager")
+        try:
+            trial["afterOuter"] = dimensions(window)
+        except (Hold, OSError):
+            trial["tag"] = "post_resize_geometry_failed"
+            raise CalibrationHold(trial["tag"]) from None
+        unchanged = unchanged+1 if trial["afterOuter"] == shape else 0
+        if unchanged >= 2:
+            trial["tag"] = "resize_no_progress"
+            raise CalibrationHold(trial["tag"])
+        trial["tag"] = "resize_attempted"
+        last = "attempt_limit"
+    raise CalibrationHold(last)
+
+
+def navigate_for_calibration(scope,window,role,url,path,successful_gets):
+    """Separate fixture delivery, capture, and resize evidence without exposing screen contents."""
+    trials, start = [], successful_gets()
+    try:
+        try:
+            navigate(scope,window,role,url)
+        except (Hold, cg.Hold, OSError):
+            raise CalibrationHold("navigation_input_failed") from None
+        return calibrate(scope,window,path,trials)
+    except CalibrationHold as exc:
+        # Retain bounded data from this failed owned arm only. A completed GET
+        # says nothing about rendering, visibility or whose pixels were composed.
+        deliveries = max(0, successful_gets()-start)
+        exc.diagnostics = {
+            "role": role,
+            "tag": exc.tag,
+            "completedFixtureGets": min(255, deliveries),
+            "fixtureGetsCapped": deliveries > 255,
+            "trials": trials,
+        }
+        raise
 
 class FocusWatch:
     def __init__(self,window):
@@ -122,7 +203,7 @@ def smoke_collector_eligibility(scope, role):
     # charging, and the scored lane still samples separately.
     return {"cpuReadable": True, "privateResidentRamReadable": True}
 
-def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, smoke=False):
+def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, successful_gets, smoke=False):
     spec=d["binaries"][role]
     match_identity(d,role)
     arm_dir=out/f"block-{block:02d}-{slot}-{role}"
@@ -150,8 +231,7 @@ def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, smoke=False):
                     # merely an unrelated existing window or successful localhost request.
                     require(Path(f"/proc/{app.pid}/exe").resolve()==Path(spec["path"]).resolve()
                             and owns(scope,win_pid(window)),"launched image or window owner differs")
-                    navigate(scope,window,role,fixture_url)
-                    calibrate(scope,window,arm_dir/"calibration.ppm")
+                    navigate_for_calibration(scope,window,role,fixture_url,arm_dir/"calibration.ppm",successful_gets)
                     time.sleep(SETTLE_SECONDS)
                     first_proof=prove(scope,window,arm_dir/"presented-before.ppm")
                     if smoke:
@@ -219,7 +299,8 @@ def perform(d,out,*,smoke=False):
             orders=[ROLES] if smoke else [(r,r) for _ in range(AA_PAIRS) for r in ROLES]+list(ORDER)
             for b,order in enumerate(orders):
                 for j,r in enumerate(order):
-                    item=arm(d,r,b,j,fixture_url,fixture_hash,out,smoke=smoke)
+                    item=arm(d,r,b,j,fixture_url,fixture_hash,out,
+                             successful_gets=served["successfulGets"],smoke=smoke)
                     record["arm_rows"].append(item)
                     atomic_json(path,record)
             prove_roots={tuple(a["visibleOutput"][k] for k in ("rootWidthPx","rootHeightPx","viewportRgbSha256"))
@@ -233,6 +314,8 @@ def perform(d,out,*,smoke=False):
                 record.update(status="MEASURED_ONE_VIRTUAL_DISPLAY_LANE",report=report)
     except (Hold, cg.Hold, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
         record.update(status="HOLD",error=str(exc),report=None)
+        if isinstance(exc,CalibrationHold):
+            record["calibrationFailure"] = exc.diagnostics
         atomic_json(path,record)
         raise Hold(str(exc)) from exc
     atomic_json(path,record)

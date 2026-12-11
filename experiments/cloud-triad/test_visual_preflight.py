@@ -5,13 +5,14 @@ import http.client
 from pathlib import Path
 import socket
 import struct
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from visual_preflight import (
-    FIXTURE_TITLE, LANE, ROLES, audit_binary, discover_capture, fixture_server, probe_display,
+    CaptureCalibrationError, FIXTURE_TITLE, LANE, ROLES, audit_binary, discover_capture, fixture_server, probe_display,
     prove_capture, prove_equal, read_ppm, scene_rgb,
 )
 
@@ -118,7 +119,13 @@ class Fixture(unittest.TestCase):
                 finally:
                     c.close()
 
+            self.assertEqual(fixture["successfulGets"](), 0)
             code, hdr, body = fetch("/static.html")
+            # Body send completes before the lock-protected delivery counter guard.
+            until = time.monotonic() + .5
+            while not fixture["successfulGets"]() and time.monotonic() < until:
+                time.sleep(.01)
+            self.assertEqual(fixture["successfulGets"](), 1)
             self.assertEqual(code, 200)
             self.assertEqual(hashlib.sha256(body).hexdigest(), fixture["bodySha256"])
             self.assertEqual(hdr["Content-Length"], str(len(body)))
@@ -134,6 +141,7 @@ class Fixture(unittest.TestCase):
                 host = f"Host: 127.0.0.1:{info.port}\r\n".encode()
                 c.sendall(b"GET /static.html HTTP/1.1\r\n" + host + host + b"\r\n")
                 self.assertRegex(c.makefile("rb").readline(), rb"HTTP/1\.0 421")
+            self.assertEqual(fixture["successfulGets"](), 1)
 
 
 class Pixels(unittest.TestCase):
@@ -202,6 +210,35 @@ class Pixels(unittest.TestCase):
         self.assertEqual((observation["x"], observation["y"]), (71, 89))
         with self.assertRaisesRegex(ValueError, "no unique exact viewport"):
             discover_capture(self.image("hidden-calibration", damage=True))
+
+    def test_discovery_failure_tags_do_not_include_raw_pixels(self):
+        unknown = self.base / "not-an-image"
+        unknown.write_bytes(b"private bytes, not ppms")
+        misplaced = self.image("shifted")
+        data = bytearray(misplaced.read_bytes())
+        # Relocate the full top-right marker downward, keeping all
+        # four exact color tiles in the root but no rectangular geometry.
+        offset = len(b"P6\n820 500\n255\n")
+        right = 24 + 320 - 12 - 8
+        start = 34 + 12
+        for row in range(8):
+            at = offset + ((start + row) * 820 + right) * 3
+            data[at:at + 24] = bytes.fromhex("172635") * 8
+        for row in range(8):
+            at = offset + ((start + 12 + row) * 820 + right) * 3
+            data[at:at + 24] = bytes.fromhex("37d89a") * 8
+        misplaced.write_bytes(data)
+        cases = [
+            (unknown, "malformed_capture", ()),
+            (self.image("missing", partial=True), "missing_fiducials", (0, 1, 1, 1)),
+            (self.image("different", damage=True), "pixel_mismatch", (1, 1, 1, 1)),
+            (misplaced, "fiducial_geometry", (1, 1, 1, 1)),
+        ]
+        for path, tag, counts in cases:
+            with self.assertRaises(CaptureCalibrationError) as caught:
+                discover_capture(path)
+            self.assertEqual((caught.exception.tag,caught.exception.tile_counts),(tag,counts))
+            self.assertNotIn("private bytes",str(caught.exception))
 
     def test_duplicate_viewports_ambiguous(self):
         twice = self.image("twice", placements=((22, 18), (360, 18)))

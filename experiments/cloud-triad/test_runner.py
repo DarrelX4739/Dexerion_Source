@@ -1,4 +1,5 @@
 import copy, json, tempfile, unittest
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -91,5 +92,123 @@ class RunnerTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(driver.Hold,r"chrome: smoke browser CPU collector unavailable"):
             runner.smoke_collector_eligibility(scope,"chrome")
+
+
+    def test_real_address_shortcut_no_coordinate_or_wrong_owner_fallback(self):
+        target="http://127.0.0.1:5678/static.html"
+        for role in driver.ROLES:
+            with patch("run_triad.active",return_value="123"),patch("run_triad.win_pid",return_value=42), \
+                    patch("run_triad.owns",return_value=True) as ownership,patch("run_triad.xt") as xt, \
+                    patch("run_triad.time.sleep") as sleep:
+                driver.navigate(Mock(),"123",role,target)
+                self.assertEqual(xt.call_args_list[:3],[
+                    call("key","--clearmodifiers","ctrl+l"),
+                    call("type","--clearmodifiers","--delay",2,target),
+                    call("key","--clearmodifiers","Return"),
+                ])
+                self.assertEqual(ownership.call_count,3)
+                if role=="dexerion":
+                    sleep.assert_called_once_with(.2)
+                else:
+                    sleep.assert_not_called()
+        for changes,writes in [([False],0),([True,False],1),([True,True,False],2)]:
+            with patch("run_triad.active",return_value="123"),patch("run_triad.win_pid",return_value=42), \
+                    patch("run_triad.owns",side_effect=changes),patch("run_triad.xt") as xt, \
+                    patch("run_triad.time.sleep"),self.assertRaises(driver.Hold):
+                try:
+                    driver.navigate(Mock(),"123","dexerion",target)
+                finally:
+                    self.assertEqual(xt.call_count,writes)
+
+    @contextmanager
+    def calibrated(self, views, geometry, *, xt=None, proof=None):
+        with ExitStack() as stack, tempfile.TemporaryDirectory() as t:
+            stack.enter_context(patch("runtime_adapter.dimensions",side_effect=geometry))
+            stack.enter_context(patch("runtime_adapter.capture",return_value=b"fixture-only"))
+            stack.enter_context(patch("runtime_adapter.vis.discover_capture",side_effect=views))
+            tested_proof=stack.enter_context(patch("runtime_adapter.vis.prove_capture",side_effect=proof,
+                                                  return_value={"viewportRgbSha256":"a"*64}))
+            tested_xt=stack.enter_context(patch("runtime_adapter.xt",side_effect=xt))
+            stack.enter_context(patch("runtime_adapter.active",return_value="123"))
+            stack.enter_context(patch("runtime_adapter.win_pid",return_value=42))
+            stack.enter_context(patch("runtime_adapter.owns",return_value=True))
+            stack.enter_context(patch("runtime_adapter.time.sleep"))
+            yield Path(t)/"trial.ppm",tested_proof,tested_xt
+
+    def test_calibration_only_converges_to_exact_visible_target(self):
+        views=[{"widthPx":1000,"heightPx":700},{"widthPx":900,"heightPx":600}]
+        geometry=[(1280,900),(1180,800),(1180,800)]
+        with self.calibrated(views,geometry) as (p,proof,xt):
+            trials=[]
+            self.assertEqual(runner.calibrate(Mock(),"123",p,trials),{"viewportRgbSha256":"a"*64})
+            proof.assert_called_once_with(p,900,600)
+            xt.assert_called_once_with("windowsize","--sync","123",1180,800)
+            self.assertEqual(trials,[
+                {"beforeOuter":(1280,900),"clip":(1000,700),"requestedOuter":(1180,800),
+                 "afterOuter":(1180,800),"tag":"resize_attempted"},
+                {"beforeOuter":(1180,800),"clip":(900,600),"tag":"proved_target"},
+            ])
+        with self.calibrated([views[1]],[(1280,900)],proof=ValueError("private simulated mismatch")) as (p,proof,xt):
+            with self.assertRaisesRegex(runner.CalibrationHold,"target_pixel_proof_failed") as caught:
+                runner.calibrate(Mock(),"123",p,[])
+            self.assertNotIn("private simulated mismatch",str(caught.exception))
+            xt.assert_not_called()
+
+    def test_calibration_resize_no_movement_cycle_or_timeout_never_admits(self):
+        a=(1280,900); b=(1180,800); clip_a={"widthPx":1000,"heightPx":700}; clip_b={"widthPx":800,"heightPx":500}
+        for tag,views,geometry,failure,writes in [
+            ("resize_no_progress",[clip_a,clip_a],[a,a,a,a],None,2),
+            ("resize_oscillation",[clip_a,clip_b,clip_a],[a,b,b,a,a],None,2),
+            ("resize_rejected_or_timeout",[clip_a],[a],driver.Hold("private command output"),1),
+        ]:
+            with self.subTest(tag=tag), self.calibrated(views,geometry,xt=failure) as (p,proof,xt):
+                trials=[]
+                with self.assertRaisesRegex(runner.CalibrationHold,tag) as caught:
+                    runner.calibrate(Mock(),"123",p,trials)
+                self.assertNotIn("private command output",str(caught.exception))
+                self.assertEqual(trials[-1]["tag"],tag)
+                self.assertEqual(xt.call_count,writes)
+                proof.assert_not_called()
+
+    def test_navigation_and_capture_receipts_distinguish_delivery_without_loosening_proof(self):
+        for tag, counts, case, navigation in [
+            ("navigation_input_failed", [7,7], None,driver.Hold("private key event")),
+            ("pixel_mismatch", [7,8], runner.vis.CaptureCalibrationError("pixel_mismatch",(1,1,1,1)),None),
+            ("malformed_capture", [7,8], runner.vis.CaptureCalibrationError("malformed_capture"),None),
+            ("missing_fiducials", [7,7], runner.vis.CaptureCalibrationError("missing_fiducials",(0,0,0,0)),None),
+        ]:
+            with self.subTest(tag=tag),self.calibrated([case]*8,[(1280,900)]*8) as (p,proof,xt),                         patch("runtime_adapter.navigate",side_effect=navigation) as nav:
+                with self.assertRaisesRegex(runner.CalibrationHold,tag) as caught:
+                    runner.navigate_for_calibration(Mock(),"123","dexerion","http://127.0.0.1:5678/static.html",
+                                                    p,Mock(side_effect=counts))
+                self.assertEqual(caught.exception.diagnostics["completedFixtureGets"],counts[1]-counts[0])
+                self.assertEqual(len(caught.exception.diagnostics["trials"]),0 if navigation else 8)
+                self.assertNotIn("private key event",str(caught.exception))
+                self.assertNotIn("http://",json.dumps(caught.exception.diagnostics))
+                nav.assert_called_once()
+                proof.assert_not_called()
+                xt.assert_not_called()
+
+    def test_smoke_receipt_preserves_safe_failure_and_never_awards_metrics(self):
+        reason=runner.CalibrationHold("missing_fiducials")
+        reason.diagnostics={"role":"dexerion","tag":"missing_fiducials",
+                            "completedFixtureGets":1,"fixtureGetsCapped":False,"trials":[]}
+        with tempfile.TemporaryDirectory() as t:
+            directory=Path(t)/"output"
+            fixture={"url":"http://127.0.0.1:5678/static.html","bodySha256":"a"*64,"successfulGets":lambda:0}
+            facts={"eligibleDisplay":True,"rootWidthPx":1440,"rootHeightPx":1024}
+            with patch("runtime_adapter.cg.host_preflight",return_value={"status":"PROBE_OK"}), \
+                    patch("runtime_adapter.vis.probe_display",return_value=facts), \
+                    patch("runtime_adapter.live_lifetime_control",return_value={}), \
+                    patch("runtime_adapter.vis.fixture_server",return_value=nullcontext(fixture)), \
+                    patch("runtime_adapter.arm",side_effect=reason) as act:
+                with self.assertRaisesRegex(driver.Hold,"missing_fiducials"):
+                    runner.perform(cfg(),directory,smoke=True)
+            result=json.loads((directory/"receipt.json").read_text())
+            self.assertEqual(result["status"],"HOLD")
+            self.assertIsNone(result["report"])
+            self.assertEqual(result["calibrationFailure"],reason.diagnostics)
+            self.assertEqual(result["arm_rows"],[])
+            self.assertEqual(act.call_count,1)
 
 if __name__=="__main__": unittest.main()

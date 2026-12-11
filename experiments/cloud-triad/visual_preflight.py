@@ -129,6 +129,12 @@ def fixture_server(port=0):
     """Serve the readonly, static HTML on loopback only; no timers/observer/input API."""
     body = scene_html()
     digest = hashlib.sha256(body).hexdigest()
+    served_gets = 0
+    delivery_lock = threading.Lock()
+
+    def successful_gets():
+        with delivery_lock:
+            return served_gets
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -146,7 +152,11 @@ def fixture_server(port=0):
                 self.send_header("ETag", '"sha256-' + digest + '"')
             self.end_headers()
             if status == 200 and self.command == "GET":
-                self.wfile.write(body)
+                # This is successful body delivery only, never rendered-output proof.
+                nonlocal served_gets
+                if self.wfile.write(body) == len(body):
+                    with delivery_lock:
+                        served_gets += 1
 
         def read_only(self):
             host = f"127.0.0.1:{self.server.server_port}"
@@ -164,7 +174,8 @@ def fixture_server(port=0):
         thread.start()
         try:
             yield {"url": f"http://127.0.0.1:{server.server_port}/static.html",
-                   "title": FIXTURE_TITLE, "bodySha256": digest, "lane": LANE}
+                   "title": FIXTURE_TITLE, "bodySha256": digest, "lane": LANE,
+                   "successfulGets": successful_gets}
         finally:
             server.shutdown()
             thread.join()
@@ -243,11 +254,36 @@ def _tile_points(rw, rh, image, color):
     return points
 
 
+class CaptureCalibrationError(ValueError):
+    """Fixed calibration tags and counts; no raw screenshot/proc data."""
+    MESSAGES = {
+        "malformed_capture": "malformed calibration PPM",
+        "ambiguous_tiles": "ambiguous calibration: too many candidate visual tiles",
+        "missing_fiducials": "no unique exact viewport to calibrate: missing four full fiducials",
+        "fiducial_geometry": "no unique exact viewport to calibrate: incompatible fiducial geometry",
+        "pixel_mismatch": "no unique exact viewport to calibrate: full content pixels differ",
+        "ambiguous_viewport": "ambiguous calibration: multiple exact visible viewports",
+    }
+
+    def __init__(self, tag, tile_counts=()):
+        self.tag, self.tile_counts = tag, tuple(tile_counts)
+        super().__init__(self.MESSAGES[tag])
+
+
 def discover_capture(path):
     """Find a unique exact viewport geometry, for unscored calibration before fixing the window size."""
-    rw, rh, image = read_ppm(path)
-    tl, tr, bl, br = (_tile_points(rw, rh, image, rgb) for rgb in CORNERS)
-    a, matches = CORNERS_INSET, []
+    try:
+        rw, rh, image = read_ppm(path)
+    except ValueError:
+        raise CaptureCalibrationError("malformed_capture") from None
+    try:
+        tl, tr, bl, br = (_tile_points(rw, rh, image, rgb) for rgb in CORNERS)
+    except ValueError:
+        raise CaptureCalibrationError("ambiguous_tiles") from None
+    counts = tuple(len(points) for points in (tl, tr, bl, br))
+    if not all(counts):
+        raise CaptureCalibrationError("missing_fiducials", counts)
+    a, matches, has_geometry = CORNERS_INSET, [], False
     for xl, yt in tl:
         x, y = xl-a, yt-a
         if x < 0 or y < 0:
@@ -259,13 +295,14 @@ def discover_capture(path):
                 if ((xr, yb) not in br or not 320 <= width <= 4096 or not 220 <= height <= 4096
                         or x+width > rw or y+height > rh):
                     continue
+                has_geometry = True
                 expected = b"".join(view_clip(width, height, scene_rgb(width, height), width, height))
                 if b"".join(view_clip(rw, rh, image, width, height, x, y)) == expected:
                     matches.append(_clip_record(rw, rh, width, height, x, y, expected))
                     if len(matches) > 1:
-                        raise ValueError("ambiguous calibration: multiple exact visible viewports")
+                        raise CaptureCalibrationError("ambiguous_viewport", counts)
     if not matches:
-        raise ValueError("no unique exact viewport to calibrate")
+        raise CaptureCalibrationError("pixel_mismatch" if has_geometry else "fiducial_geometry", counts)
     return {**matches[0], "unscoredGeometryCalibrationOnly": True}
 
 
@@ -342,7 +379,7 @@ def main(argv=None):
     try:
         if args.action == "serve":
             with fixture_server(args.port) as value:
-                print(json.dumps(value), flush=True)
+                print(json.dumps({k: v for k, v in value.items() if k != "successfulGets"}), flush=True)
                 try:
                     threading.Event().wait()
                 except KeyboardInterrupt:

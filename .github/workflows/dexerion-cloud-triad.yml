@@ -3,7 +3,7 @@ name: Dexerion private-workload cloud comparison
 on:
   push:
     branches: [E-dev]
-    paths: ['.github/workflows/dexerion-cloud-triad.yml']
+    paths: ['.github/workflows/dexerion-cloud-triad.yml', 'experiments/cloud-triad/**']
 permissions:
   contents: read
 jobs:

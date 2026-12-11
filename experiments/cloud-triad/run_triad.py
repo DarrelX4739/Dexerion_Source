@@ -171,16 +171,13 @@ def browser_args(role, spec, profile):
 def navigate(scope, window, role, url):
     require(url.startswith("http://127.0.0.1:") and active()==window and owns(scope,win_pid(window)),
             "navigation is not scoped to the owned window and local fixture")
+    xt("key","--clearmodifiers","ctrl+l")
     if role=="dexerion":
-        # Exact S1.0.0 shell, same coordinate as tracked native reference.
-        xt("mousemove","--window",window,620,26,"click",1)
-        time.sleep(.15)
-        xt("key","--clearmodifiers","ctrl+a")
-    else:
-        xt("key","--clearmodifiers","ctrl+l")
-    require(active()==window,"window changed before typing")
+        # The app menu relays focus-url asynchronously to the trusted shell.
+        time.sleep(.2)
+    require(active()==window and owns(scope,win_pid(window)),"window changed before typing")
     xt("type","--clearmodifiers","--delay",2,url)
-    require(active()==window,"window changed before navigation")
+    require(active()==window and owns(scope,win_pid(window)),"window changed before navigation")
     xt("key","--clearmodifiers","Return")
     # Keep pointer beyond fixture's centered marker with no chrome hover.
     xt("mousemove","--window",window,1240,845)
