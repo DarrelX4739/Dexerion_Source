@@ -203,7 +203,7 @@ def execute(d, out, smoke=False):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode",choices=("doctor","smoke","run"))
+    p.add_argument("mode",choices=("doctor","smoke","run","diagnose"))
     p.add_argument("--config",required=True,type=Path)
     p.add_argument("--out",type=Path)
     p.add_argument("--confirm-isolated-display",action="store_true")
@@ -217,9 +217,15 @@ def main(argv=None):
             return 2 if bad else 0
         require(args.confirm_isolated_display,"run requires the operator to identify a private disposable display")
         require(args.out is not None and args.out.is_absolute(),"choose a fresh absolute output directory")
+        if args.mode=="diagnose":
+            require(shutil.which("xwininfo"),"xwininfo unavailable")
+            require(not diagnostics(d,live=True),"diagnostic host validation refused")
+            from runtime_adapter import perform_diagnostic
+            return 0 if perform_diagnostic(d,args.out)["status"]=="DIAGNOSTIC_ONLY" else 2
         execute(d,args.out,smoke=args.mode=="smoke")
         return 0
     except (Hold,OSError,ValueError) as e:
-        print(json.dumps({"lane":LANE,"status":"HOLD","reason":str(e),"metrics":None},indent=2))
+        reason = "diagnostic_inputs_or_host_refused" if args.mode=="diagnose" else str(e)
+        print(json.dumps({"lane":LANE,"status":"HOLD","reason":reason,"metrics":None},indent=2))
         return 2
 if __name__=="__main__": sys.exit(main())

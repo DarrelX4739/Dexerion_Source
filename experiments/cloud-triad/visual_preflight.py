@@ -205,7 +205,13 @@ def read_ppm(path):
     path = Path(path)
     if path.stat().st_size > 60 * 1024 * 1024:
         raise ValueError("PPM exceeds the permitted capture size")
-    raw = path.read_bytes()
+    return parse_ppm(path.read_bytes())
+
+
+def parse_ppm(raw):
+    """In-memory entry for diagnostic pixels that must never be persisted."""
+    if len(raw) > 60 * 1024 * 1024:
+        raise ValueError("PPM exceeds the permitted capture size")
     if not raw.startswith(b"P6\n") and not re.match(rb"P6[ \t\r]", raw):
         raise ValueError("expected raw P6 RGB8 capture")
     pos, nums = 2, []

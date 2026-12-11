@@ -8,7 +8,7 @@ from collectors import linux_owned_cgroup as cg
 from collectors.live_control import live_lifetime_control
 import visual_preflight as vis
 from run_triad import (NOMINAL_SECONDS, SETTLE_SECONDS, WINDOW, active, atomic_json,
-    browser_args, capture, match_identity, navigate, owns, ready_window, require,
+    browser_args, capture, invoke, match_identity, navigate, owns, ready_window, require,
     role_asset, win_pid, xt)
 from score import AA_PAIRS, Hold, LANE, ORDER, ROLES, score
 
@@ -203,7 +203,59 @@ def smoke_collector_eligibility(scope, role):
     # charging, and the scored lane still samples separately.
     return {"cpuReadable": True, "privateResidentRamReadable": True}
 
-def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, successful_gets, smoke=False):
+
+def diagnostic_client_bounds(window):
+    # xwininfo describes the client in absolute root coordinates, unlike a
+    # decorated frame's relative/window-manager geometry.
+    line = invoke(["env","LC_ALL=C","xwininfo","-id",window],deadline=3)
+    fields={}
+    for key, name in (("x","Absolute upper-left X"),("y","Absolute upper-left Y"),
+                      ("w","Width"),("h","Height")):
+        hits = re.findall(rf"(?m)^\s*{name}:\s*(-?\d{{1,6}})\s*$",line)
+        if len(hits)!=1:
+            raise Hold("diagnostic_geometry_unavailable")
+        fields[key]=int(hits[0])
+    return tuple(fields[k] for k in "xywh")
+
+
+def diagnostic_window(scope,window):
+    """One authenticated delivery first, one bounded optional beacon, at most one PPM."""
+    from diagnostic_fixture import BEACON_WAIT, DELIVERY_WAIT, diagnostic_server, pixel_palette
+    receipt={"role":"dexerion","stage":"no_fixture_delivery","fixtureDelivered":False,
+             "domBeacon":None,"palette":None,"captureAfterDelivery":False,
+             "captureAfterBeacon":False,"deliveryWaitLimitMs":int(DELIVERY_WAIT*1000),
+             "beaconWaitLimitMs":int(BEACON_WAIT*1000),"metrics":None}
+    try:
+        with diagnostic_server() as page:
+            try:
+                navigate(scope,window,"dexerion",page["url"])
+            except (Hold,cg.Hold,OSError):
+                return {**receipt,"stage":"ordinary_navigation_failed"}
+            if not page["delivery"].wait(DELIVERY_WAIT):
+                return receipt
+            receipt.update(fixtureDelivered=True,domBeacon=page["beacon"]())
+            try:
+                bounds=diagnostic_client_bounds(window)
+            except (Hold,OSError):
+                return {**receipt,"stage":"owned_client_geometry_unavailable"}
+            try:
+                image=capture(scope,window)
+                require(active()==window and owns(scope,win_pid(window)),
+                        "post-capture owner lost")
+                require(diagnostic_client_bounds(window)==bounds,"post-capture geometry moved")
+            except (Hold,cg.Hold,OSError):
+                return {**receipt,"stage":"owned_capture_unavailable"}
+            receipt.update(captureAfterDelivery=True,captureAfterBeacon=receipt["domBeacon"] is not None)
+            try:
+                receipt["palette"]=pixel_palette(image,bounds)
+            except (ValueError, OSError):
+                return {**receipt,"stage":"palette_unavailable"}
+            return {**receipt,"stage":"palette_collected"}
+    except OSError:
+        return {**receipt,"stage":"diagnostic_loopback_unavailable"}
+
+def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, successful_gets, smoke=False, diagnose=False):
+    require(not diagnose or (role=="dexerion" and not smoke),"Dexerion-only diagnostic")
     spec=d["binaries"][role]
     match_identity(d,role)
     arm_dir=out/f"block-{block:02d}-{slot}-{role}"
@@ -218,7 +270,8 @@ def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, successful_gets
         # No credential-bearing personal home/profile. Keep the explicitly approved
         # isolated display/session transport; the collector leaves it outside browser CPU/RAM.
         with cg.OwnedScope(d["cgroup_parent"]) as scope:
-            with (arm_dir/"startup-stderr.log").open("wb") as log:
+            log_path=Path(os.devnull) if diagnose else arm_dir/"startup-stderr.log"
+            with log_path.open("wb") as log:
                 app=scope.launch(browser_args(role,spec,profile),cwd=str(Path(spec["path"]).parent),
                                  env=env,stderr=log)
                 window=None
@@ -231,6 +284,10 @@ def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, successful_gets
                     # merely an unrelated existing window or successful localhost request.
                     require(Path(f"/proc/{app.pid}/exe").resolve()==Path(spec["path"]).resolve()
                             and owns(scope,win_pid(window)),"launched image or window owner differs")
+                    if diagnose:
+                        # Same owned window/1280x900 outer; never adaptive resize or score.
+                        require(dimensions(window)==WINDOW,"initial diagnostic outer differed")
+                        return diagnostic_window(scope,window)
                     navigate_for_calibration(scope,window,role,fixture_url,arm_dir/"calibration.ppm",successful_gets)
                     time.sleep(SETTLE_SECONDS)
                     first_proof=prove(scope,window,arm_dir/"presented-before.ppm")
@@ -320,4 +377,24 @@ def perform(d,out,*,smoke=False):
         raise Hold(str(exc)) from exc
     atomic_json(path,record)
     print(f"{record['status']}: {path}")
+    return record
+
+
+def perform_diagnostic(d,out):
+    """Never call the scoring, timing, or browser resource sample paths."""
+    os.mkdir(out,0o700)
+    file=out/"receipt.json"
+    record={"status":"DIAGNOSTIC_HOLD","lane":LANE,"source":d["source"],"role":"dexerion",
+            "asset":role_asset(d,"dexerion"),"metrics":None,"gpu":None,"report":None}
+    try:
+        require(cg.host_preflight(d["cgroup_parent"])["status"]=="PROBE_OK","diagnostic_scope_refused")
+        require(display_ok(vis.probe_display()),"diagnostic_display_refused")
+        item=arm(d,"dexerion",0,0,None,None,out,successful_gets=None,diagnose=True)
+        record["receipt"]=item
+        if item["stage"]=="palette_collected":
+            record["status"]="DIAGNOSTIC_ONLY"
+    except (Hold,cg.Hold,OSError,ValueError,TypeError,RuntimeError,subprocess.SubprocessError):
+        record["stage"]="diagnostic_setup_or_cleanup_failed"
+    atomic_json(file,record)
+    print(record["status"])
     return record

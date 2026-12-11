@@ -8,13 +8,14 @@ permissions:
   contents: read
 jobs:
   comparison:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/E-dev' && contains(github.event.head_commit.message, '[dexerion-cloud-triad]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/E-dev' && (contains(github.event.head_commit.message, '[dexerion-cloud-triad]') || contains(github.event.head_commit.message, '[dexerion-cloud-triad-diagnose]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       DEX_STOCK_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
       DEX_STOCK_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      DEX_TRIAD_MODE: ${{ contains(github.event.head_commit.message, '[dexerion-cloud-triad-diagnose]') && 'diagnose' || 'run' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,7 +37,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends xdotool openbox xvfb xauth x11-utils imagemagick
           dpkg-query -W google-chrome-stable microsoft-edge-stable
           cd experiments/cloud-triad
-          python3 -m unittest -q test_score.py test_visual_preflight.py test_runner.py
+          python3 -m unittest -q test_score.py test_visual_preflight.py test_runner.py test_diagnostic_fixture.py
           (cd collectors && python3 test_linux_owned_cgroup.py)
       - name: Build exact stock Linux payload, no release
         working-directory: benchmark-product/code/build
@@ -101,7 +102,7 @@ jobs:
             --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
             -p Delegate=yes -p DelegateSubgroup=supervisor -p PrivateNetwork=yes \
             -p RuntimeMaxSec=1800 /usr/bin/bash "$GITHUB_WORKSPACE/experiments/cloud-triad/hosted_entry.sh" \
-            "$RUNNER_TEMP/dexerion-linux/linux-unpacked/dexerion" "$output" run \
+            "$RUNNER_TEMP/dexerion-linux/linux-unpacked/dexerion" "$output" "$DEX_TRIAD_MODE" \
             "$DEX_STOCK_PIN" "$DEXERION_VERSION"
       - name: Print the synthetic test receipt without artifact storage
         if: always()
@@ -110,7 +111,9 @@ jobs:
           import json, os
           from pathlib import Path
           root=Path(os.environ['RUNNER_TEMP'])/'dexerion-triad-receipt'
-          for name in ('doctor.json','smoke/receipt.json','current/receipt.json'):
+          names=(('diagnose/receipt.json',) if os.environ['DEX_TRIAD_MODE']=='diagnose' else
+                 ('doctor.json','smoke/receipt.json','current/receipt.json'))
+          for name in names:
               p=root/name
               if not p.is_file():
                   print('DEX_TRIAD_RECEIPT_MISSING '+name)

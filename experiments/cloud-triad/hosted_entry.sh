@@ -10,7 +10,7 @@ output="$2"
 mode="$3"
 source_sha="$4"
 version="$5"
-test "$mode" = smoke || test "$mode" = run
+test "$mode" = smoke || test "$mode" = run || test "$mode" = diagnose
 [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
 test -d "$output"
 test -O "$output"
@@ -27,6 +27,10 @@ xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp -dpi 96' bash -euo pipefail
   trap "kill $wm 2>/dev/null || true" EXIT
   sleep 1
   python3 "$BENCHMARK_KIT/pin_hosted_inputs.py"
+  if [ "$BENCHMARK_MODE" = diagnose ]; then
+    python3 "$BENCHMARK_KIT/run_triad.py" diagnose --confirm-isolated-display --config "$BENCHMARK_OUT/manifest.json" --out "$BENCHMARK_OUT/diagnose"
+    exit
+  fi
   python3 "$BENCHMARK_KIT/run_triad.py" doctor --config "$BENCHMARK_OUT/manifest.json" | tee "$BENCHMARK_OUT/doctor.json"
   python3 "$BENCHMARK_KIT/run_triad.py" smoke --confirm-isolated-display --config "$BENCHMARK_OUT/manifest.json" --out "$BENCHMARK_OUT/smoke"
   if [ "$BENCHMARK_MODE" = run ]; then
