@@ -12,8 +12,8 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '350fdf406b9fe88e6fb898622a5c187c47406c82'
-      && contains(github.event.head_commit.message, '[dexerion-windows-media-permissions-query]')
+      && github.event.before == 'c10f8c1da8d9a93b410e1c5385d9c7dba23fe19a'
+      && contains(github.event.head_commit.message, '[dexerion-windows-media-permissions-query-oem-verify]')
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -25,7 +25,7 @@ jobs:
       DX_BETA_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
       DX_BETA_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
       DX_MEDIA_RUNTIME_PIN: 'f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03'
-      DX_HARNESS_PARENT: '350fdf406b9fe88e6fb898622a5c187c47406c82'
+      DX_HARNESS_PARENT: 'c10f8c1da8d9a93b410e1c5385d9c7dba23fe19a'
       DX_BEFORE: ${{ github.event.before }}
     defaults:
       run:
@@ -51,17 +51,17 @@ jobs:
           $trailer = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
           $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           $expected = @(
-            '.github/workflows/dexerion-windows-media-permissions-query.yml',
-            'experiments/windows-media-consent/run_win_media_permissions_query.py',
-            'experiments/windows-media-consent/ci_media_permissions_query_receipt.cjs'
+            '.github/workflows/dexerion-windows-media-permissions-query.yml'
           )
           if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_HARNESS_PARENT -or
-              $trailer -cne '[dexerion-windows-media-permissions-query]' -or
+              $trailer -cne '[dexerion-windows-media-permissions-query-oem-verify]' -or
               $paths.Count -ne $expected.Count -or
               @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: media_commit_scope' }
           $prior = @{
             'experiments/cloud-triad-windows/ci_identity.ps1' = '27ddc972159489e659c37324c86108642d2936e8'
             'experiments/cloud-triad-windows/win32_native.py' = 'f7d7692bc0e1b425817a7d5bcecfb0c32ff4a43b'
+            'experiments/windows-media-consent/run_win_media_permissions_query.py' = '8c9002d390d05211a2917a4159f6813486e0b91a'
+            'experiments/windows-media-consent/ci_media_permissions_query_receipt.cjs' = 'b4d7708ec207130d6b2a6ab27c5c7b98a38a1f0c'
           }
           foreach ($file in $prior.Keys) {
             if ((git rev-parse "HEAD:$file") -cne $prior[$file]) { throw 'HOLD: media_permissions_query_peer_identity' }
@@ -71,34 +71,90 @@ jobs:
           New-Item -ItemType Directory -Path $scope -ErrorAction Stop | Out-Null
           "DX_MEDIA_SCOPE=$scope" >> $env:GITHUB_ENV
           Write-Output 'DEX_MEDIA_QA_SCOPE_PASS'
-      - name: Verify exact installed signed vendor images
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          architecture: x64
+      - name: Stage the canonical installed-vendor verification helper
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $stageIdentity = @'
+          const fs=require('node:fs');
+          const path=require('node:path');
+          const {execFileSync}=require('node:child_process');
+          const {createHash}=require('node:crypto');
+          const file='experiments/cloud-triad-windows/ci_identity.ps1';
+          const b=execFileSync('git',['cat-file','blob','HEAD:'+file],{maxBuffer:65536,stdio:['ignore','pipe','ignore']});
+          const digest=x=>createHash('sha256').update(x).digest('hex');
+          const blob=createHash('sha1').update('blob '+b.length+String.fromCharCode(0)).update(b).digest('hex');
+          if(b.length<1 || b.length>16384 || blob!=='27ddc972159489e659c37324c86108642d2936e8' ||
+              digest(b)!==process.env.DX_OEM_IDENTITY_PIN) process.exit(1);
+          const dst=path.join(process.argv[1],'ci_identity.ps1');
+          fs.writeFileSync(dst,b,{flag:'wx'});
+          if(digest(fs.readFileSync(dst))!==process.env.DX_OEM_IDENTITY_PIN) process.exit(1);
+          '@
+          & node -e $stageIdentity $env:DX_MEDIA_SCOPE *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: oem_pre_helper_stage' }
+      - name: Verify exact installed signed vendor images before Beta setup
         run: |
           $ErrorActionPreference = 'Stop'
-          $identity = './experiments/cloud-triad-windows/ci_identity.ps1'
+          function Get-OemPathSeal([string] $Literal) {
+            $digest = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Literal))
+            [Convert]::ToHexString($digest).ToLowerInvariant()
+          }
+          $probeOem = {
+            param([ValidateSet('pre','post')][string] $Phase)
+            $helper = Join-Path $env:DX_MEDIA_SCOPE 'ci_identity.ps1'
+            try {
+              if (!(Test-Path -LiteralPath $helper -PathType Leaf) -or
+                  (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_OEM_IDENTITY_PIN) {
+                throw 'Verifier bytes unavailable'
+              }
+            } catch { throw "HOLD: oem_${Phase}_helper_bytes" }
+            try {
+              . $helper
+              $null = Get-Command -Name Read-OemImage -CommandType Function -ErrorAction Stop
+            } catch { throw "HOLD: oem_${Phase}_helper_load" }
+            $pins = @{
+              chrome = @{ Version = $env:DX_CHROME_VERSION; Sha = $env:DX_CHROME_PIN }
+              edge = @{ Version = $env:DX_EDGE_VERSION; Sha = $env:DX_EDGE_PIN }
+            }
+            $images = @{}
+            foreach ($role in @('chrome','edge')) {
+              try {
+                $image = Read-OemImage -Role $role
+              } catch {
+                $reason = switch -Exact -CaseSensitive ($_.Exception.Message) {
+                  'missing_or_ambiguous_image' { 'missing_or_ambiguous_image' }
+                  'reparse_point_image' { 'reparse_point_image' }
+                  'unexpected_product_identity' { 'unexpected_product_identity' }
+                  'unverified_publisher' { 'unverified_publisher' }
+                  default { 'identity_unverified' }
+                }
+                throw "HOLD: oem_${Phase}_${role}_${reason}"
+              }
+              if ($image.Version -cne $pins[$role].Version) { throw "HOLD: oem_${Phase}_${role}_version_mismatch" }
+              if ($image.Sha -cne $pins[$role].Sha) { throw "HOLD: oem_${Phase}_${role}_hash_mismatch" }
+              $images[$role] = $image
+            }
+            if ($images.chrome.Path -ceq $images.edge.Path) { throw "HOLD: oem_${Phase}_duplicate_image" }
+            $images
+          }
+          $verified = & $probeOem 'pre'
           try {
-            if ((Get-FileHash -LiteralPath $identity -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_OEM_IDENTITY_PIN) {
-              throw 'OEM verifier identity'
-            }
-            . $identity
-            $chrome = Read-OemImage -Role 'chrome'
-            $edge = Read-OemImage -Role 'edge'
-            if ($chrome.Path -ceq $edge.Path -or $chrome.Sha -cne $env:DX_CHROME_PIN -or $edge.Sha -cne $env:DX_EDGE_PIN -or
-                $chrome.Version -cne $env:DX_CHROME_VERSION -or $edge.Version -cne $env:DX_EDGE_VERSION) {
-              throw 'OEM image identity'
-            }
-            "DX_CHROME=$($chrome.Path)" >> $env:GITHUB_ENV
-            "DX_EDGE=$($edge.Path)" >> $env:GITHUB_ENV
-          } catch { throw 'HOLD: media_permissions_query_vendor_identity' }
+            $seals = @((Get-OemPathSeal $verified.chrome.Path),(Get-OemPathSeal $verified.edge.Path))
+            $sealFile = Join-Path $env:DX_MEDIA_SCOPE 'oem-path-seals.txt'
+            $bytes = [Text.Encoding]::ASCII.GetBytes($seals -join [char]10)
+            $writer = [IO.File]::Open($sealFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try { $writer.Write($bytes, 0, $bytes.Length) } finally { $writer.Dispose() }
+          } catch { throw 'HOLD: oem_pre_path_seal_write' }
           Write-Output "DEX_MEDIA_QUERY_VENDOR_PASS Edge $env:DX_EDGE_VERSION $env:DX_EDGE_PIN Chrome $env:DX_CHROME_VERSION $env:DX_CHROME_PIN"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
           path: consent-beta
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '24'
-          architecture: x64
       - name: Verify the immutable Beta tree and required runtime inputs
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
@@ -180,18 +236,67 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $base = $env:DX_MEDIA_SCOPE
           $receipt = Join-Path $base 'media-permissions-query.json'
-          & $env:DX_MEDIA_PYTHON -I -S -B "$base/run_win_media_permissions_query.py" --beta $env:DX_MEDIA_BETA --electron $env:DX_MEDIA_ELECTRON --edge $env:DX_EDGE --chrome $env:DX_CHROME --receipt $receipt *> $null
-          $native = $LASTEXITCODE
-          $identity = './experiments/cloud-triad-windows/ci_identity.ps1'
+          function Get-OemPathSeal([string] $Literal) {
+            $digest = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Literal))
+            [Convert]::ToHexString($digest).ToLowerInvariant()
+          }
+          $probeOem = {
+            param([ValidateSet('pre','post')][string] $Phase)
+            $helper = Join-Path $env:DX_MEDIA_SCOPE 'ci_identity.ps1'
+            try {
+              if (!(Test-Path -LiteralPath $helper -PathType Leaf) -or
+                  (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_OEM_IDENTITY_PIN) {
+                throw 'Verifier bytes unavailable'
+              }
+            } catch { throw "HOLD: oem_${Phase}_helper_bytes" }
+            try {
+              . $helper
+              $null = Get-Command -Name Read-OemImage -CommandType Function -ErrorAction Stop
+            } catch { throw "HOLD: oem_${Phase}_helper_load" }
+            $pins = @{
+              chrome = @{ Version = $env:DX_CHROME_VERSION; Sha = $env:DX_CHROME_PIN }
+              edge = @{ Version = $env:DX_EDGE_VERSION; Sha = $env:DX_EDGE_PIN }
+            }
+            $images = @{}
+            foreach ($role in @('chrome','edge')) {
+              try {
+                $image = Read-OemImage -Role $role
+              } catch {
+                $reason = switch -Exact -CaseSensitive ($_.Exception.Message) {
+                  'missing_or_ambiguous_image' { 'missing_or_ambiguous_image' }
+                  'reparse_point_image' { 'reparse_point_image' }
+                  'unexpected_product_identity' { 'unexpected_product_identity' }
+                  'unverified_publisher' { 'unverified_publisher' }
+                  default { 'identity_unverified' }
+                }
+                throw "HOLD: oem_${Phase}_${role}_${reason}"
+              }
+              if ($image.Version -cne $pins[$role].Version) { throw "HOLD: oem_${Phase}_${role}_version_mismatch" }
+              if ($image.Sha -cne $pins[$role].Sha) { throw "HOLD: oem_${Phase}_${role}_hash_mismatch" }
+              $images[$role] = $image
+            }
+            if ($images.chrome.Path -ceq $images.edge.Path) { throw "HOLD: oem_${Phase}_duplicate_image" }
+            $images
+          }
+          $before = & $probeOem 'pre'
           try {
-            if ((Get-FileHash -LiteralPath $identity -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_OEM_IDENTITY_PIN) { throw 'OEM verifier drift' }
-            . $identity
-            $chrome = Read-OemImage -Role 'chrome'
-            $edge = Read-OemImage -Role 'edge'
-            if ($chrome.Path -cne $env:DX_CHROME -or $edge.Path -cne $env:DX_EDGE -or
-                $chrome.Sha -cne $env:DX_CHROME_PIN -or $edge.Sha -cne $env:DX_EDGE_PIN -or
-                $chrome.Version -cne $env:DX_CHROME_VERSION -or $edge.Version -cne $env:DX_EDGE_VERSION -or
-                (Get-FileHash -LiteralPath $env:DX_MEDIA_ELECTRON -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_RUNTIME_PIN -or
+            $sealFile = Join-Path $base 'oem-path-seals.txt'
+            if ((Get-Item -LiteralPath $sealFile -ErrorAction Stop).Length -ne 129) { throw 'Path seal size' }
+            $seals = [IO.File]::ReadAllText($sealFile, [Text.Encoding]::ASCII).Split([char]10)
+            if ($seals.Count -ne 2 -or @($seals | Where-Object { $_ -cnotmatch '^[a-f0-9]{64}$' }).Count -ne 0) {
+              throw 'Path seal format'
+            }
+          } catch { throw 'HOLD: oem_pre_path_seal_read' }
+          if ((Get-OemPathSeal $before.chrome.Path) -cne $seals[0]) { throw 'HOLD: oem_pre_chrome_path_mismatch' }
+          if ((Get-OemPathSeal $before.edge.Path) -cne $seals[1]) { throw 'HOLD: oem_pre_edge_path_mismatch' }
+          & $env:DX_MEDIA_PYTHON -I -S -B "$base/run_win_media_permissions_query.py" --beta $env:DX_MEDIA_BETA --electron $env:DX_MEDIA_ELECTRON --edge $before.edge.Path --chrome $before.chrome.Path --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          $after = & $probeOem 'post'
+          foreach ($role in @('chrome','edge')) {
+            if ($after[$role].Path -cne $before[$role].Path) { throw "HOLD: oem_post_${role}_path_mismatch" }
+          }
+          try {
+            if ((Get-FileHash -LiteralPath $env:DX_MEDIA_ELECTRON -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_RUNTIME_PIN -or
                 (Get-FileHash -LiteralPath $env:DX_MEDIA_PYTHON -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_PYTHON_SHA) {
               throw 'runtime image drift'
             }
