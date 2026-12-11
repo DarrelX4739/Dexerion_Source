@@ -249,6 +249,55 @@ def project_measure_ready(data, native_status):
     return output, passed
 
 
+NATURAL_LANE = "windows-desktop-external-link-natural-890x615-cpu-private-ram-v5"
+NATURAL_TARGET = [890, 615]
+NATURAL_FINGERPRINT = "24afc73beb8424802e9bb8fe143b8f40ee26168a04dd2d2146ec9dc2e2e30f59"
+NATURAL_PIXELS = 546774
+NATURAL_OPTICAL_STAGES = {"missing_tiles", "no_exact_scene", "other_size", "target_exact", "capture_refused"}
+
+
+def clean_natural_optical(value):
+    """Emit only coarse optical failure evidence, not screen pixels."""
+    need(type(value) is dict and set(value) == {
+        "stage", "outerPx", "clientPx", "viewportPx", "wholeCornerTiles"
+    })
+    need(value["stage"] in NATURAL_OPTICAL_STAGES)
+    for key in ("outerPx", "clientPx", "viewportPx"):
+        need(value[key] is None or pair(value[key], 1, 4096))
+    tiles = value["wholeCornerTiles"]
+    need(tiles is None or (type(tiles) is list and len(tiles) == 4 and all(int_range(i, 0, 33) for i in tiles)))
+    return value
+
+
+def project_measure_natural(data, native_status):
+    """Apply old measured gates only after independently binding the new geometry."""
+    need(type(data) is dict and data.get("lane") == NATURAL_LANE)
+    normalized = {**data, "lane": PAINTED_LANE}
+    optical = None
+    if "opticalOnHold" in normalized:
+        need(data.get("status") == "HOLD" and data.get("stage") in {"browser_admission", "measuring"}
+             and data.get("arm") in ROLES)
+        optical = clean_natural_optical(normalized.pop("opticalOnHold"))
+    if "target" in data:
+        need(data["target"] == NATURAL_TARGET and pair(data["target"], 1, 4096))
+        normalized["target"] = TARGET
+    if "fingerprint" in data:
+        need(data["fingerprint"] == NATURAL_FINGERPRINT)
+        normalized["fingerprint"] = FINGERPRINT
+    if "comparedPixels" in data:
+        need(type(data["comparedPixels"]) is int and data["comparedPixels"] == NATURAL_PIXELS)
+        normalized["comparedPixels"] = 539424
+    output, passed = project_measure_ready(normalized, native_status)
+    output["lane"] = NATURAL_LANE
+    for key, exact in (("target", NATURAL_TARGET), ("fingerprint", NATURAL_FINGERPRINT),
+                       ("comparedPixels", NATURAL_PIXELS)):
+        if key in output:
+            output[key] = exact
+    if optical is not None:
+        output["opticalOnHold"] = optical
+    return output, passed
+
+
 def read_and_project(mode, filename, status):
     with Path(filename).open("rb") as stream:
         raw = stream.read(8193)
@@ -258,10 +307,12 @@ def read_and_project(mode, filename, status):
         return project_diagnose(data, status)
     if mode == "measure-ready":
         return project_measure_ready(data, status)
+    if mode == "measure-natural":
+        return project_measure_natural(data, status)
     return project(data, mode, status)
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in {"desktop", "triad", "diagnose", "measure-ready"}:
+    if len(sys.argv) != 4 or sys.argv[1] not in {"desktop", "triad", "diagnose", "measure-ready", "measure-natural"}:
         return 2
     mode = sys.argv[1]
     try:

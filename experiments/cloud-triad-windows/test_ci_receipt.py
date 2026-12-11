@@ -235,5 +235,59 @@ class PaintedReceiptGate(unittest.TestCase):
             r.project_measure_ready({**self.raw, "rows": []}, 0)
 
 
+class NaturalReceiptGate(unittest.TestCase):
+    def setUp(self):
+        prior = PaintedReceiptGate()
+        prior.setUp()
+        self.raw = {
+            **prior.raw, "lane": r.NATURAL_LANE, "target": [890, 615],
+            "fingerprint": r.NATURAL_FINGERPRINT, "comparedPixels": 546774,
+        }
+        self.optical = {
+            "stage": "missing_tiles", "outerPx": [960, 680], "clientPx": [944, 641],
+            "viewportPx": None, "wholeCornerTiles": [1, 2, 0, 33],
+        }
+
+    def test_admits_exact_natural_geometry_and_mask_without_v4_leak(self):
+        out, ok = r.project_measure_natural(self.raw, 0)
+        self.assertTrue(ok)
+        self.assertEqual(out["target"], [890, 615])
+        self.assertEqual(out["fingerprint"], r.NATURAL_FINGERPRINT)
+        self.assertEqual(out["comparedPixels"], 546774)
+        self.assertEqual(out["lane"], r.NATURAL_LANE)
+        self.assertNotIn("opticalOnHold", out)
+
+    def test_never_substitutes_v4_or_unverified_rect_into_natural_score(self):
+        for change in (
+            {"target": [900, 600]}, {"target": [890.0, 615]},
+            {"fingerprint": r.FINGERPRINT}, {"comparedPixels": 539424},
+            {"comparedPixels": 546774.0}, {"excludedCornerPx": 13},
+            {"paintReadyTrue": False}, {"hostImageVersion": "20261207.335.2"},
+            {"opticalOnHold": self.optical}, {"lane": r.PAINTED_LANE},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                r.project_measure_natural({**self.raw, **change}, 0)
+        with self.assertRaises(ValueError):
+            r.project_measure_ready(self.raw, 0)
+
+    def test_holds_may_record_owned_bounded_optical_evidence_not_metrics(self):
+        out, ok = r.project_measure_natural({
+            **self.raw, "status": "HOLD", "stage": "browser_admission",
+            "arm": "dexerion", "opticalOnHold": self.optical
+        }, 1)
+        self.assertFalse(ok)
+        self.assertEqual(out["opticalOnHold"], self.optical)
+        self.assertNotIn("metrics", out)
+        self.assertNotIn("paintReadyTrue", out)
+
+    def test_rejects_raw_unknown_or_unbounded_optical_data(self):
+        base = {**self.raw, "status": "HOLD", "stage": "measuring", "arm": "edge"}
+        for extra in ({"outerPx": [4097, 600]}, {"stage": "unreviewed"}, {"viewportPx": [890, True]},
+                      {"wholeCornerTiles": [0, 0, 0, 34]}, {"url": "http://127.0.0.1/"},
+                      {"pixels": [0, 1, 2]}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                r.project_measure_natural({**base, "opticalOnHold": {**self.optical, **extra}}, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

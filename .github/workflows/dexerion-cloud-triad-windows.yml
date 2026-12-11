@@ -14,7 +14,8 @@ jobs:
       && !github.event.created && !github.event.forced && github.run_attempt == 1
       && (contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows]')
           || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-diagnose]')
-          || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-ready]'))
+          || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-ready]')
+          || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-fit]'))
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -49,11 +50,13 @@ jobs:
           $normal = '[dexerion-cloud-triad-windows]'
           $diagnostic = '[dexerion-cloud-triad-windows-diagnose]'
           $ready = '[dexerion-cloud-triad-windows-ready]'
+          $natural = '[dexerion-cloud-triad-windows-fit]'
           if ($trailer -ceq $normal) { $mode = 'triad' }
           elseif ($trailer -ceq $diagnostic) { $mode = 'diagnose' }
           elseif ($trailer -ceq $ready) { $mode = 'measure-ready' }
+          elseif ($trailer -ceq $natural) { $mode = 'measure-natural' }
           else { throw 'HOLD: commit_marker' }
-          $distinctModes = @(@($normal, $diagnostic, $ready) | Where-Object { $messageLines -ccontains $_ })
+          $distinctModes = @(@($normal, $diagnostic, $ready, $natural) | Where-Object { $messageLines -ccontains $_ })
           if ($distinctModes.Count -ne 1) {
             throw 'HOLD: conflicting_markers'
           }
@@ -64,7 +67,7 @@ jobs:
               @($paths | Where-Object { $_ -cne $workflow -and $_ -cnotmatch '^experiments/cloud-triad-windows/[A-Za-z0-9_.-]+$' }).Count -ne 0) {
             throw 'HOLD: commit_scope'
           }
-          if ($mode -ceq 'measure-ready' -and
+          if ($mode -cin @('measure-ready', 'measure-natural') -and
               ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1')) {
             throw 'HOLD: ready_host_image'
           }
@@ -159,7 +162,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $base = 'experiments/cloud-triad-windows'
           $mode = $env:DX_WIN_MODE
-          if ($mode -cnotin @('triad', 'diagnose', 'measure-ready')) { throw 'HOLD: invalid_mode' }
+          if ($mode -cnotin @('triad', 'diagnose', 'measure-ready', 'measure-natural')) { throw 'HOLD: invalid_mode' }
           $receipt = Join-Path $env:DX_WIN_SCOPE "$mode.json"
           . "./$base/ci_identity.ps1"
           & python "$base/run_win_triad.py" $mode --dexerion $env:DX_EXE --chrome $env:DX_CHROME --edge $env:DX_EDGE --source $env:DEX_STOCK_PIN --source-tree $env:DEX_STOCK_TREE --dexerion-version $env:DX_DEXERION_VERSION --chrome-version $env:DX_CHROME_VERSION --edge-version $env:DX_EDGE_VERSION --receipt $receipt *> $null
@@ -177,5 +180,6 @@ jobs:
           if ($native -ne 0 -or $LASTEXITCODE -ne 0) {
             if ($mode -ceq 'diagnose') { throw 'HOLD: diagnose_gate' }
             if ($mode -ceq 'measure-ready') { throw 'HOLD: measure_ready_gate' }
+            if ($mode -ceq 'measure-natural') { throw 'HOLD: measure_natural_gate' }
             throw 'HOLD: triad_gate'
           }

@@ -22,6 +22,7 @@ import visual_preflight as vis
 LANE = "windows-desktop-external-link-cpu-private-ram-v2"
 DIAGNOSTIC_LANE = "windows-desktop-external-link-unscored-diagnostic-v1"
 PAINT_READY_LANE = "windows-desktop-external-link-painted-cpu-private-ram-v4"
+NATURAL_LANE = "windows-desktop-external-link-natural-890x615-cpu-private-ram-v5"
 SOURCE = "59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c"
 SOURCE_TREE = "68a002f34cd8147739257db3ad81bd23fc3ecb3c"
 TARGET = (900, 600)
@@ -348,7 +349,7 @@ def main(argv=None):
     commands=p.add_subparsers(dest="stage",required=True)
     desk=commands.add_parser("desktop")
     desk.add_argument("--receipt")
-    for command in ("triad","diagnose","measure-ready"):
+    for command in ("triad","diagnose","measure-ready","measure-natural"):
         sub=commands.add_parser(command)
         for role in BROWSER:
             sub.add_argument("--"+role,required=True)
@@ -357,7 +358,7 @@ def main(argv=None):
         sub.add_argument("--source-tree",required=True)
         sub.add_argument("--receipt",required=True)
     a=p.parse_args(argv)
-    lane={"diagnose":DIAGNOSTIC_LANE,"measure-ready":PAINT_READY_LANE}.get(a.stage,LANE)
+    lane={"diagnose":DIAGNOSTIC_LANE,"measure-ready":PAINT_READY_LANE,"measure-natural":NATURAL_LANE}.get(a.stage,LANE)
     data={"status":"HOLD","stage":"hosting","why":"unsupported_host","lane":lane,"gpu":None}
     rc=1
     try:
@@ -374,7 +375,11 @@ def main(argv=None):
         if a.stage=="desktop":
             data.update(status="READY",why="desktop_control_passed")
         else:
-            data.update(stage="assets",source=SOURCE,sourceTree=SOURCE_TREE,fixture=SCENE_SHA,target=list(TARGET))
+            target=TARGET
+            if a.stage=="measure-natural":
+                from win_natural_compare import TARGET as natural_target
+                target=natural_target
+            data.update(stage="assets",source=SOURCE,sourceTree=SOURCE_TREE,fixture=SCENE_SHA,target=list(target))
             need(a.source==SOURCE and a.source_tree==SOURCE_TREE,"wrong_source")
             specs={r:stable_binary(r,getattr(a,r),getattr(a,r+"_version")) for r in BROWSER}
             data["assets"]={r:{k:specs[r][k] for k in ("sha256","version","appAsarSha256")
@@ -395,11 +400,14 @@ def main(argv=None):
                 if a.stage=="measure-ready":
                     from win_ready_compare import conduct_ready
                     rows=conduct_ready(sys.modules[__name__],native,specs,data)
+                elif a.stage=="measure-natural":
+                    from win_natural_compare import conduct_natural
+                    rows=conduct_natural(sys.modules[__name__],native,specs,data)
                 else:
                     rows=conduct(native,specs,data)
                 data.update(status="MEASURED",stage="complete",why="three_native_rotations",
                             metrics=measured_pairs(rows),seconds=SECONDS)
-                if a.stage=="measure-ready":
+                if a.stage in {"measure-ready","measure-natural"}:
                     data["paintReadyTrue"]=True
         rc=0
     except Hold as exc:
