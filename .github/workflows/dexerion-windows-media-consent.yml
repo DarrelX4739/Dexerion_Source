@@ -1,0 +1,181 @@
+# One explicit E-dev test-only commit. The candidate patch is applied only to a detached runner worktree.
+name: Dexerion Windows synthetic media consent QA
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-media-consent.yml']
+permissions:
+  contents: read
+jobs:
+  consent:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '84dede1513a421544bddc12e1340be7524f3d4ed'
+      && contains(github.event.head_commit.message, '[dexerion-windows-media-consent]')
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      DX_STOCK_PIN: '84dede1513a421544bddc12e1340be7524f3d4ed'
+      DX_STOCK_TREE: 'f029710746570f4e15bbe2eb2dfc6cdd351e06b1'
+      DX_CANDIDATE_TREE: 'a387180f6cfe4a0dc4690708d76d1465115052cd'
+      DX_MEDIA_PATCH_SHA: 'e7a6cec0b46c0141a484c244001fc2b853b0bf3469d606f071bd2bf708c295f8'
+      DX_BEFORE: ${{ github.event.before }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify test-only branch, allowlist and interactive host
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_REF -cne 'refs/heads/E-dev' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:DX_BEFORE -cne $env:DX_STOCK_PIN) { throw 'HOLD: media_workflow_scope' }
+          if ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: media_interactive_host' }
+          $head = git rev-parse HEAD
+          $parent = git show -s --format=%P HEAD
+          $trailer = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
+          $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          $expected = @(
+            '.github/workflows/dexerion-windows-media-consent.yml',
+            'experiments/windows-media-consent/media-followup.patch',
+            'experiments/windows-media-consent/run_win_media_qa.cjs',
+            'experiments/windows-media-consent/fixture.cjs',
+            'experiments/windows-media-consent/test-fixture.cjs',
+            'experiments/windows-media-consent/ci_media_receipt.cjs',
+            'experiments/windows-media-consent/test-ci-media-receipt.cjs'
+          )
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_STOCK_PIN -or
+              $trailer -cne '[dexerion-windows-media-consent]' -or
+              $paths.Count -ne $expected.Count -or
+              @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: media_commit_scope' }
+          $scope = Join-Path $env:RUNNER_TEMP ('dx-media-consent-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: media_temp_scope' }
+          New-Item -ItemType Directory -Path $scope -ErrorAction Stop | Out-Null
+          "DX_MEDIA_SCOPE=$scope" >> $env:GITHUB_ENV
+          Write-Output 'DEX_MEDIA_QA_SCOPE_PASS'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: '84dede1513a421544bddc12e1340be7524f3d4ed'
+          path: consent-stock
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          architecture: x64
+      - name: Verify exact source, then apply candidate only to a disposable worktree
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $stock = Join-Path $env:GITHUB_WORKSPACE 'consent-stock'
+          $candidate = Join-Path $env:DX_MEDIA_SCOPE 'consent-candidate'
+          $patch = Join-Path $env:DX_MEDIA_SCOPE 'source-candidate.patch'
+          # Read the exact committed byte stream, not Windows checkout CRLF conversion.
+          $extractPatch = @'
+          const {execFileSync}=require('node:child_process');
+          const fs=require('node:fs');
+          const blob=execFileSync('git',['cat-file','blob','HEAD:experiments/windows-media-consent/media-followup.patch'],
+            {maxBuffer:65536,stdio:['ignore','pipe','ignore']});
+          if(blob.length!==24437)process.exit(1);
+          fs.writeFileSync(process.argv[1],blob,{flag:'wx'});
+          '@
+          & node -e $extractPatch $patch *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_extract_patch' }
+          if ((git -C $stock rev-parse HEAD) -cne $env:DX_STOCK_PIN -or
+              (git -C $stock rev-parse 'HEAD^{tree}') -cne $env:DX_STOCK_TREE -or
+              @(git -C $stock status --porcelain).Count -ne 0 -or
+              (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_PATCH_SHA) {
+            throw 'HOLD: media_source_or_patch_identity'
+          }
+          & git -C $stock worktree add --detach $candidate $env:DX_STOCK_PIN *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_candidate_worktree' }
+          if ((git -C $candidate rev-parse HEAD) -cne $env:DX_STOCK_PIN -or
+              (git -C $candidate rev-parse 'HEAD^{tree}') -cne $env:DX_STOCK_TREE -or
+              @(git -C $candidate status --porcelain).Count -ne 0) { throw 'HOLD: media_candidate_base' }
+          & git -C $candidate apply --check --cached --whitespace=error-all $patch *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_candidate_patch_check' }
+          & git -C $candidate apply --cached --whitespace=error-all $patch *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_candidate_patch_apply' }
+          if ((git -C $candidate write-tree) -cne $env:DX_CANDIDATE_TREE) { throw 'HOLD: media_candidate_tree' }
+          # Use Git's own checkout conversion for the exact staged candidate postimages.
+          & git -C $candidate checkout-index --all --force *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_candidate_materialize' }
+          $expected = @{
+            'code/build/scripts/test-site-permissions.cjs'='5aa33cf074512b5d26add2e277c4e75a6b4368a6'
+            'code/code/src/main/browser-dialog-preload.js'='4f828fc9cac00f6c3f1d43d465295f61546d6ac2'
+            'code/code/src/main/browser-dialog.js'='a3418a2151a64192926719cc66f5dd0065052a02'
+            'code/code/src/main/browser.js'='35da683e1df1cbfed9aad5e14112c5922e7a4f35'
+            'code/code/src/main/site-permissions.js'='df9017fd49389e40791ed592aa6be55d936ae16f'
+            'code/code/src/renderer/dialog.js'='787806d380e141a09726c468f65110f1c9459d24'
+          }
+          $changed = @(git -C $candidate -c core.quotePath=false diff --cached --name-only HEAD)
+          if ($changed.Count -ne $expected.Count -or
+              @($changed | Where-Object { $expected.Keys -cnotcontains $_ }).Count -ne 0 -or
+              @(git -C $candidate diff --name-only).Count -ne 0 -or
+              @(git -C $stock status --porcelain).Count -ne 0) { throw 'HOLD: media_candidate_changed_paths' }
+          foreach ($file in $changed) {
+            if ((git -C $candidate rev-parse ":$file") -cne $expected[$file]) { throw 'HOLD: media_candidate_postimage' }
+          }
+          "DX_MEDIA_STOCK=$stock" >> $env:GITHUB_ENV
+          "DX_MEDIA_CANDIDATE=$candidate" >> $env:GITHUB_ENV
+          Write-Output "DEX_MEDIA_QA_SOURCE_PASS $env:DX_STOCK_PIN $env:DX_STOCK_TREE $env:DX_CANDIDATE_TREE"
+      - name: Set up the locked shared Electron test runtime
+        working-directory: consent-stock/code/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          & npm.cmd ci --include=dev --no-audit --no-fund *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_locked_dependencies' }
+          & node node_modules/electron/install.js *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_locked_runtime' }
+          if (((Get-Content -LiteralPath 'node_modules/electron/dist/version' -Raw).Trim() -creplace '^v','') -cne '44.11.6') {
+            throw 'HOLD: media_electron_version'
+          }
+          $modules = Join-Path $env:DX_MEDIA_STOCK 'code/build/node_modules'
+          "DEX_MEDIA_QA_STOCK_MODULES=$modules" >> $env:GITHUB_ENV
+          "NODE_PATH=$modules" >> $env:GITHUB_ENV
+          $exe = Join-Path $modules 'electron/dist/electron.exe'
+          $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "DX_MEDIA_ELECTRON_SHA=$exeSha" >> $env:GITHUB_ENV
+          Write-Output "DEX_MEDIA_QA_RUNTIME_PASS 44.11.6 $exeSha"
+      - name: Verify focused policy and synthetic fixture contracts
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          & node --test "$env:DX_MEDIA_STOCK/code/build/scripts/test-site-permissions.cjs" *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_stock_contract' }
+          & node --test "$env:DX_MEDIA_CANDIDATE/code/build/scripts/test-site-permissions.cjs" *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_candidate_contract' }
+          & node --test './experiments/windows-media-consent/test-fixture.cjs' *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_fixture_contract' }
+          & node --test './experiments/windows-media-consent/test-ci-media-receipt.cjs' *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_projection_contract' }
+          Write-Output 'DEX_MEDIA_QA_LOCAL_CONTRACTS_PASS'
+      - name: Check real consent UI using disposable profiles and synthetic devices
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $base = 'experiments/windows-media-consent'
+          $receipt = Join-Path $env:DX_MEDIA_SCOPE 'native-receipt.json'
+          & node "$base/run_win_media_qa.cjs" --stock $env:DX_MEDIA_STOCK --candidate $env:DX_MEDIA_CANDIDATE --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          $exe = Join-Path $env:DEX_MEDIA_QA_STOCK_MODULES 'electron/dist/electron.exe'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_ELECTRON_SHA) {
+            throw 'HOLD: media_runtime_drift'
+          }
+          if ((git -C $env:DX_MEDIA_CANDIDATE write-tree) -cne $env:DX_CANDIDATE_TREE -or
+              @(git -C $env:DX_MEDIA_CANDIDATE diff --name-only).Count -ne 0 -or
+              (git -C $env:DX_MEDIA_STOCK rev-parse 'HEAD^{tree}') -cne $env:DX_STOCK_TREE -or
+              @(git -C $env:DX_MEDIA_STOCK diff HEAD --name-only).Count -ne 0) {
+            throw 'HOLD: media_source_drift'
+          }
+          & node "$base/ci_media_receipt.cjs" $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) { throw 'HOLD: media_native_qa_gate' }

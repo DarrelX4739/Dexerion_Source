@@ -1,0 +1,530 @@
+--- a/code/code/src/main/site-permissions.js
++++ b/code/code/src/main/site-permissions.js
+@@ -29,7 +29,7 @@
+     (camera && mic ? 'camera and microphone' : camera ? 'camera' : 'microphone') };
+ }
+ 
+-function installSitePermissions(session, { currentWindow, isSnip, ask }) {
++function installSitePermissions(session, { currentWindow, isSnip, ask, isFocusedPrompt = () => false }) {
+   const documents = new WeakMap();
+   // Chromium checks notification permission without supplying a WebContents.
+   // Only this permission may consult a live consent in this same partition.
+@@ -37,11 +37,16 @@
+   function stateFor(wc) {
+     let state = documents.get(wc);
+     if (!state) {
+-      state = { decisions: new Map(), version: 0, asking: false };
++      state = { decisions: new Map(), version: 0, asking: null };
+       const revoke = () => {
+         notificationGrants.delete(wc);
+         state.decisions.clear();
+         state.version++;
++        if (state.asking?.cancelDrain) state.asking.cancelDrain();
++        else if (state.asking?.next) {
++          state.asking.next.resolve(false);
++          state.asking.next = null;
++        }
+       };
+       wc.on('did-start-navigation', e => { if (e.isMainFrame && !e.isSameDocument) revoke(); });
+       wc.on('did-navigate', revoke);
+@@ -95,25 +100,112 @@
+       return c.keys.every(key => documents.get(wc)?.decisions.get(c.from + ' ' + key) === true);
+     } catch { return false; }
+   });
++
++  function drainMediaFollower(s, entry, sameOwner) {
++    const win = entry.win;
++    entry.draining = true;
++    let done = false, tick, timer, watching = false;
++    function finish(focused) {
++      if (done) return;
++      done = true;
++      clearImmediate(tick);
++      clearTimeout(timer);
++      if (watching) win.removeListener('focus', onFocus);
++      entry.cancelDrain = null;
++      const next = entry.next;
++      entry.next = null;
++      if (s.asking === entry) s.asking = null;
++      if (next && focused) void next.resume().then(next.resolve, () => next.resolve(false));
++      else next?.resolve(false);
++    }
++    function onFocus() {
++      try {
++        if (s.asking !== entry || !sameOwner()) finish(false);
++        else if (win.isFocused()) finish(true);
++      } catch { finish(false); }
++    }
++    // Windows may not return native focus until after the modal's closed
++    // event. Wait passively for that same parent, never force or promote focus.
++    entry.cancelDrain = () => finish(false);
++    tick = setImmediate(() => {
++      onFocus();
++      if (done) return;
++      if (typeof win.on !== 'function' || typeof win.removeListener !== 'function') {
++        finish(false);
++        return;
++      }
++      try {
++        timer = setTimeout(() => finish(false), 220);
++        watching = true;
++        win.on('focus', onFocus);
++        onFocus();
++      } catch { finish(false); }
++    });
++  }
++
+   session.setPermissionRequestHandler((wc, permission, callback, d) => {
+     async function decide() {
+       const c = classify(wc, permission, d);
+       if (!c || c.simple) return Boolean(c);
+       const win = currentWindow(wc);
+-      if (!win || !win.isFocused()) return false;
+-      const s = stateFor(wc), version = s.version;
++      if (!win) return false;
++      // Do not widen combined, duplicate-list, or other permission requests.
++      const mediaKey = permission === 'media' && d.mediaTypes?.length === 1 && c.keys.length === 1
++        ? c.keys[0] : null;
++      const frame = mediaKey ? wc.mainFrame : null;
++      const existing = documents.get(wc), outstanding = existing?.asking;
++      const canFollow = Boolean(mediaKey && frame && outstanding?.mediaKey && mediaKey !== outstanding.mediaKey &&
++        !outstanding.draining && outstanding.win === win && outstanding.from === c.from &&
++        outstanding.frame === frame && outstanding.version === existing.version);
++      const focused = win.isFocused();
++      if (!focused && !(canFollow && isFocusedPrompt(win, outstanding.proof))) return false;
++      const s = existing || stateFor(wc), version = s.version;
+       const keys = c.keys.map(key => c.from + ' ' + key);
+       if (keys.some(key => s.decisions.get(key) === false)) return false;
+-      if (keys.length && keys.every(key => s.decisions.get(key) === true)) return true;
+-      if (s.asking) return false;
+-      s.asking = true;
+-      let allow = false;
+-      try { allow = await ask(win, c.from, c.label) === true; } finally { s.asking = false; }
+-      if (s.version !== version || wc.isDestroyed() || currentWindow(wc) !== win ||
+-          !classify(wc, permission, d)) return false;
+-      for (const key of keys) if (!s.decisions.has(key)) s.decisions.set(key, allow);
+-      if (allow && permission === 'notifications') notificationGrants.set(wc, c.from);
+-      return allow;
++      // Scope proof while the modal is focused is only permission to wait,
++      // never authority to return an already remembered grant in background.
++      if (keys.length && keys.every(key => s.decisions.get(key) === true)) return focused;
++      if (outstanding) {
++        if (!canFollow || outstanding.next) return false;
++        return new Promise(resolve => { outstanding.next = { resolve, resume }; });
++      }
++      const entry = { win, from: c.from, version, frame, mediaKey,
++        proof: mediaKey ? { didChoose: false } : null, next: null, draining: false, cancelDrain: null };
++      s.asking = entry;
++      let advance = false;
++      try {
++        const allow = await ask(win, c.from, c.label, entry.proof) === true;
++        if (!sameOwner() || !classify(wc, permission, d)) return false;
++        for (const key of keys) if (!s.decisions.has(key)) s.decisions.set(key, allow);
++        if (allow && permission === 'notifications') notificationGrants.set(wc, c.from);
++        // Existing direct allow/deny/dismissal behavior above stays intact.
++        // Only a real trusted button action advances a different queued ask.
++        advance = entry.proof?.didChoose === true;
++        return allow;
++      } finally {
++        if (advance && entry.next) {
++          drainMediaFollower(s, entry, sameOwner);
++        } else {
++          s.asking = null;
++          entry.next?.resolve(false);
++          entry.next = null;
++        }
++      }
++
++      function sameOwner() {
++        return s.version === version && !wc.isDestroyed() && currentWindow(wc) === win &&
++          (!frame || wc.mainFrame === frame && wc.session === session);
++      }
++
++      async function resume() {
++        // Re-enter the existing ordinary permission path only after genuine
++        // foreground and identity are restored, and never reuse consent.
++        if (!sameOwner() || !win.isFocused()) return false;
++        const now = classify(wc, permission, d);
++        if (!now || now.simple || now.from !== c.from || d.mediaTypes?.length !== 1 ||
++            now.keys.length !== 1 || now.keys[0] !== mediaKey) return false;
++        return decide();
++      }
+     }
+     decide().then(allow => callback(allow), () => callback(false));
+   });
+--- a/code/code/src/main/browser.js
++++ b/code/code/src/main/browser.js
+@@ -13,7 +13,7 @@
+ const { SEARCH_ENGINES, writeJsonAtomic, DEFAULT_AI_CONTEXT_CHARS, isAiContextChars } = require('./profile');
+ const { BRAND, releaseIdentity } = require('./branding');
+ const { releaseHighlights } = require('./whats-new');
+-const { showBrowserDialog } = require('./browser-dialog');
++const { showBrowserDialog, isScopedDialogFocused } = require('./browser-dialog');
+ const parity = require('./browser-parity');
+ const readerStyle = require('./reader-appearance');
+ const downloadRouting = require('./download-routing');
+@@ -635,12 +635,13 @@
+         for (const rec of snipState.values()) if (rec.view.webContents === wc) return true;
+         return false;
+       },
+-      async ask(win, from, action) {
++      isFocusedPrompt: isScopedDialogFocused,
++      async ask(win, from, action, proof) {
+         const { response } = await showBrowserDialog(win, {
+           type: 'question', title: 'Site permission', message: from + ' wants to ' + action + '.',
+           detail: 'This choice expires when you reload, leave, or close this page.',
+           buttons: ['Deny', 'Allow'], defaultId: 0, cancelId: 0,
+-        }, S.settings);
++        }, S.settings, proof);
+         return response === 1;
+       },
+     });
+--- a/code/code/src/main/browser-dialog.js
++++ b/code/code/src/main/browser-dialog.js
+@@ -6,10 +6,20 @@
+ const file = path.join(__dirname, '../renderer/dialog.html');
+ const target = pathToFileURL(file).href;
+ const active = new WeakSet();
++// Main-process proof only. No page receives this object or can manufacture it.
++const scoped = new WeakMap();
+ const DATA = 'dex:browser-dialog-data';
+ const ACTION = 'dex:browser-dialog-action';
+ 
+-async function showBrowserDialog(parent, options, appearance = {}) {
++function isScopedDialogFocused(parent, proof) {
++  const rec = scoped.get(parent);
++  if (!proof || rec?.proof !== proof || rec.win.isDestroyed() || !rec.win.isVisible() ||
++      !rec.win.isModal() || rec.win.getParentWindow() !== parent) return false;
++  const { BrowserWindow } = require('electron');
++  return BrowserWindow.getFocusedWindow() === rec.win && rec.win.isFocused();
++}
++
++async function showBrowserDialog(parent, options, appearance = {}, proof = null) {
+   const { BrowserWindow, ipcMain, screen } = require('electron');
+   const buttons = options.buttons ?? ['OK'];
+   const cancelId = options.cancelId ?? 0;
+@@ -30,7 +40,10 @@
+       sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false,
+     },
+   });
+-  if (parent) active.add(parent);
++  if (parent) {
++    active.add(parent);
++    if (proof) scoped.set(parent, { win, proof });
++  }
+   const wc = win.webContents;
+   win.removeMenu();
+   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+@@ -42,17 +55,21 @@
+   return new Promise(resolve => {
+     let response = cancelId;
+     const close = () => { if (!win.isDestroyed()) win.destroy(); };
+-    const action = (event, index) => {
++    const action = (event, index, explicit) => {
+       const frame = event.senderFrame;
+       if (event.sender !== wc || !frame || frame !== wc.mainFrame || frame.url !== target) return;
+       if (!Number.isInteger(index) || index < 0 || index >= buttons.length) return;
+       response = index;
++      if (proof && explicit === true) proof.didChoose = true;
+       close();
+     };
+     ipcMain.on(ACTION, action);
+     win.once('closed', () => {
+       parent?.removeListener('closed', close);
+-      if (parent) active.delete(parent);
++      if (parent) {
++        active.delete(parent);
++        if (proof && scoped.get(parent)?.proof === proof) scoped.delete(parent);
++      }
+       ipcMain.removeListener(ACTION, action);
+       resolve({ response });
+     });
+@@ -70,4 +87,4 @@
+   });
+ }
+ 
+-module.exports = { showBrowserDialog };
++module.exports = { showBrowserDialog, isScopedDialogFocused };
+--- a/code/code/src/main/browser-dialog-preload.js
++++ b/code/code/src/main/browser-dialog-preload.js
+@@ -4,5 +4,5 @@
+ 
+ contextBridge.exposeInMainWorld('browserDialog', {
+   receive: callback => ipcRenderer.once('dex:browser-dialog-data', (_event, data) => callback(data)),
+-  choose: index => ipcRenderer.send('dex:browser-dialog-action', index),
++  choose: (index, explicit) => ipcRenderer.send('dex:browser-dialog-action', index, explicit === true),
+ });
+--- a/code/code/src/renderer/dialog.js
++++ b/code/code/src/renderer/dialog.js
+@@ -12,13 +12,13 @@
+   byId('detail').hidden = !data.detail;
+   byId('detail').textContent = data.detail || '';
+   if (data.detail) document.querySelector('main').setAttribute('aria-describedby', 'detail');
+-  const choose = index => window.browserDialog.choose(index);
++  const choose = (index, explicit = false) => window.browserDialog.choose(index, explicit);
+   byId('close').onclick = () => choose(data.cancelId);
+   const buttons = data.buttons.map((label, index) => {
+     const button = document.createElement('button');
+     button.type = 'button';
+     button.textContent = label;
+-    button.onclick = () => choose(index);
++    button.onclick = event => choose(index, event.isTrusted === true);
+     if (index === data.defaultId) button.classList.add('primary');
+     if (data.type === 'danger' && index !== data.cancelId) button.classList.add('danger');
+     byId('actions').append(button);
+--- a/code/build/scripts/test-site-permissions.cjs
++++ b/code/build/scripts/test-site-permissions.cjs
+@@ -6,15 +6,27 @@
+ const url = 'https://example.test:8450/test';
+ const from = new URL(url).origin;
+ const top = { isMainFrame: true, requestingUrl: url };
+-function harness(answers = [], isSnip = () => false) {
++function harness(answers = [], isSnip = () => false, scope = () => false) {
+   const ses = { setPermissionRequestHandler(h) { this.request = h; }, setPermissionCheckHandler(h) { this.check = h; } };
+   const wc = Object.assign(new EventEmitter(), { session: ses, getURL: () => url, isDestroyed: () => false, mainFrame: { origin: from } });
+-  const win = { isFocused: () => true };
++  const win = Object.assign(new EventEmitter(), { isFocused: () => true });
+   const log = [];
+-  const api = { currentWindow: () => win, isSnip,
+-    async ask(_, site, action) { log.push({ site, action }); return await answers.shift(); } };
++  const proofs = [];
++  let owned = win;
++  const api = { currentWindow: () => owned, isSnip, isFocusedPrompt: scope,
++    async ask(_, site, action, proof) {
++      log.push({ site, action });
++      proofs.push(proof);
++      const result = await answers.shift();
++      if (result && typeof result === 'object') {
++        if (proof) proof.didChoose = result.explicit === true;
++        return result.allow === true;
++      }
++      if (proof && typeof result === 'boolean') proof.didChoose = true;
++      return result;
++    } };
+   installSitePermissions(ses, api);
+-  return { ses, wc, win, log, req: (p, d = top, w = wc) => new Promise(r => ses.request(w, p, r, d)),
++  return { ses, wc, win, log, proofs, loseOwner: () => { owned = null; }, req: (p, d = top, w = wc) => new Promise(r => ses.request(w, p, r, d)),
+     check: (p, d = top, f = from, w = wc) => ses.check(w, p, f, d) };
+ }
+ test('explicit decision belongs only to the requesting account, live document and capability', async () => {
+@@ -113,3 +125,220 @@
+   assert.equal(a.check('media',{...d, mediaType:'video'},'file://'),true);
+   assert.equal(a.log.length,0);
+ });
++
++
++const nextTurn = () => new Promise(resolve => setImmediate(resolve));
++const media = (...mediaTypes) => ({...top,mediaTypes});
++function deferred() {
++  let done;
++  const promise=new Promise(resolve => { done=resolve; });
++  return {promise,done};
++}
++
++test('different singleton devices prompt separately through only the exact owned modal', async () => {
++  const first=deferred(), second=deferred();
++  let modalProof;
++  const a=harness([first.promise,second.promise],undefined,(_win,token)=>token===modalProof);
++  let focused=true;
++  a.win.isFocused=()=>focused;
++  a.win.focus=()=>assert.fail('must not steal focus');
++  const mic=a.req('media',media('audio'));
++  assert.equal(a.proofs.length,1);
++  modalProof=a.proofs[0];
++  focused=false;
++  const cam=a.req('media',media('video'));
++  assert.equal(await a.req('media',media('video')),false); // one slot
++  assert.equal(await a.req('media',media('audio')),false); // same device
++  assert.equal(await a.req('media',media('video','audio')),false); // combined
++  assert.equal(await a.req('media',media('video','video')),false); // raw not singleton
++  assert.equal(await a.req('notifications'),false);
++  assert.equal(a.check('media',{...top,mediaType:'video'}),false);
++  assert.deepEqual(a.log.map(x=>x.action),['use your microphone']);
++  first.done(true);
++  assert.equal(await mic,true);
++  await nextTurn();
++  assert.equal(a.win.listenerCount('focus'),1);
++  assert.equal(a.check('media',{...top,mediaType:'audio'}),true);
++  assert.equal(a.check('media',{...top,mediaType:'video'}),false);
++  focused=true;
++  a.win.emit('focus');
++  assert.deepEqual(a.log.map(x=>x.action),['use your microphone','use your camera']);
++  assert.notEqual(a.proofs[0],a.proofs[1]);
++  second.done(true);
++  assert.equal(await cam,true);
++  assert.equal(a.win.listenerCount('focus'),0);
++});
++
++test('explicit Deny may advance a distinct request; modal dismissal or failure never advances', async () => {
++  for (const explicit of [false,true]) {
++    const first=deferred();
++    const a=harness([first.promise,true]);
++    const mic=a.req('media',media('audio'));
++    const cam=a.req('media',media('video'));
++    first.done({allow:false,explicit});
++    assert.equal(await mic,false);
++    assert.equal(await cam,explicit);
++    assert.equal(a.check('media',{...top,mediaType:'audio'}),false);
++    assert.equal(a.check('media',{...top,mediaType:'video'}),explicit);
++    assert.equal(a.log.length,explicit?2:1);
++  }
++  let fail;
++  const error=new Promise((_resolve,reject)=>{ fail=reject; });
++  const a=harness([error,true]);
++  const first=a.req('media',media('audio'));
++  const follower=a.req('media',media('video'));
++  fail(new Error('native modal failed'));
++  assert.equal(await first,false);
++  assert.equal(await follower,false);
++  assert.equal(a.log.length,1);
++});
++
++test('wrong modal/background and previously granted companion never bypass foreground', async () => {
++  const first=deferred();
++  let exact;
++  const a=harness([true,first.promise],undefined,(_win,token)=>token===exact);
++  let focused=true;
++  a.win.isFocused=()=>focused;
++  assert.equal(await a.req('media',media('video')),true);
++  const mic=a.req('media',media('audio'));
++  exact={...a.proofs[1]}; // copied values are not the real token
++  focused=false;
++  assert.equal(await a.req('media',media('video')),false);
++  exact=a.proofs[1]; // still not an excuse to return a cached camera grant in background
++  assert.equal(await a.req('media',media('video')),false);
++  assert.equal(a.check('media',{...top,mediaType:'video'}),true); // pre-existing status unchanged
++  first.done(true);
++  assert.equal(await mic,true);
++  assert.deepEqual(a.log.map(x=>x.action),['use your camera','use your microphone']);
++});
++
++test('queue revokes promptly on navigation or destruction; same-origin frame replacement cannot drain', async () => {
++  for (const event of ['did-start-navigation','destroyed']) {
++    const first=deferred();
++    const a=harness([first.promise,true]);
++    let times=0;
++    const mic=a.req('media',media('audio'));
++    const cam=new Promise(resolve=>a.ses.request(a.wc,'media',value=>{ times++; resolve(value); },media('video')));
++    a.wc.emit(event,{isMainFrame:true,isSameDocument:false});
++    assert.equal(await cam,false); // no need to wait for the first open dialog
++    first.done(true);
++    assert.equal(await mic,false);
++    await nextTurn();
++    assert.equal(times,1);
++    assert.equal(a.log.length,1);
++  }
++  for (const change of ['frame','window','origin']) {
++    const first=deferred();
++    const a=harness([first.promise,true]);
++    const details=media('video');
++    const mic=a.req('media',media('audio'));
++    const cam=a.req('media',details);
++    if (change==='frame') a.wc.mainFrame={origin:from};
++    if (change==='window') a.loseOwner();
++    if (change==='origin') details.requestingUrl='https://elsewhere.test/';
++    first.done(true);
++    assert.equal(await mic,change==='origin');
++    assert.equal(await cam,false);
++    assert.equal(a.log.length,1);
++  }
++});
++
++test('lost native focus fails closed and active revocation releases passive listener', async () => {
++  for (const revoke of [false,true]) {
++    const first=deferred();
++    const a=harness([first.promise,true],undefined,(_win,token)=>token===a.proofs[0]);
++    let focused=true;
++    a.win.isFocused=()=>focused;
++    const mic=a.req('media',media('audio'));
++    focused=false;
++    const cam=a.req('media',media('video'));
++    first.done(true);
++    assert.equal(await mic,true);
++    await nextTurn();
++    assert.equal(a.win.listenerCount('focus'),1);
++    if (revoke) a.wc.emit('did-navigate');
++    assert.equal(await cam,false);
++    assert.equal(a.win.listenerCount('focus'),0);
++    focused=true;
++    a.win.emit('focus');
++    assert.equal(a.log.length,1);
++  }
++});
++
++test('packaged dialog button disposition distinguishes trusted Deny, X, Escape and script click', () => {
++  const vm=require('node:vm'), fs=require('node:fs');
++  const script=require.resolve('../../code/src/renderer/dialog.js');
++  const sends=[], nodes=new Map();
++  let receive, onKey, rendered;
++  const create=()=>({classList:{add(){}},focus(){}});
++  for (const id of ['title','message','detail','close','actions']) nodes.set(id,create());
++  nodes.get('actions').append = node=>{ (rendered??=[]).push(node); };
++  const document={documentElement:{dataset:{},style:{setProperty(){}}},
++    getElementById:id=>nodes.get(id),createElement:create,
++    addEventListener:(name,fn)=>{ assert.equal(name,'keydown'); onKey=fn; }};
++  const window={browserDialog:{receive:fn=>{ receive=fn; },choose:(...args)=>sends.push(args)}};
++  vm.runInNewContext(fs.readFileSync(script,'utf8'),{window,document});
++  receive({theme:'light',title:'Site permission',message:'synthetic',detail:'',
++           buttons:['Deny','Allow'],defaultId:0,cancelId:0});
++  rendered[0].onclick({isTrusted:true});
++  rendered[1].onclick({isTrusted:true});
++  rendered[0].onclick({isTrusted:false});
++  nodes.get('close').onclick({isTrusted:true});
++  onKey({key:'Escape',preventDefault(){}});
++  assert.deepEqual(sends,[[0,true],[1,true],[0,false],[0,false],[0,false]]);
++});
++
++test('only exact scoped foreground packaged modal sees its private prompt token', async () => {
++  const vm=require('node:vm'), fs=require('node:fs'), path=require('node:path');
++  const source=require.resolve('../../code/src/main/browser-dialog');
++  const ipcMain=new EventEmitter();
++  let focused=null, child=null;
++  class Window extends EventEmitter {
++    constructor(opts) {
++      super();
++      child=this;
++      this.opts=opts;
++      this.live=true;
++      this.visible=false;
++      this.webContents=Object.assign(new EventEmitter(),{mainFrame:{url:''},setWindowOpenHandler(){},send(){},
++        session:{setPermissionCheckHandler(){},setPermissionRequestHandler(){}}});
++    }
++    static getFocusedWindow() { return focused; }
++    isDestroyed(){ return !this.live; }
++    isFocused(){ return focused===this; }
++    isModal(){ return this.opts.modal; }
++    getParentWindow(){ return this.opts.parent; }
++    isVisible(){ return this.visible; }
++    removeMenu(){}
++    show(){ this.visible=true; focused=this; }
++    async loadFile(p){ this.webContents.mainFrame.url=require('node:url').pathToFileURL(p).href; }
++    destroy(){ this.live=false; focused=null; this.emit('closed'); }
++  }
++  const mod={exports:{}};
++  vm.runInNewContext(fs.readFileSync(source,'utf8'),{module:mod,__dirname:path.dirname(source),
++    require:n=>n==='electron'?{BrowserWindow:Window,ipcMain,
++      screen:{getDisplayMatching:()=>({workAreaSize:{width:900,height:700}})}}:require(n)});
++  const {showBrowserDialog,isScopedDialogFocused}=mod.exports;
++  const parent=Object.assign(new EventEmitter(),{isDestroyed:()=>false,isMinimized:()=>false,
++    isVisible:()=>true,getBounds:()=>({})});
++  const proof={didChoose:false};
++  const opened=showBrowserDialog(parent,{buttons:['Deny','Allow'],defaultId:0,cancelId:0},{},proof);
++  await nextTurn();
++  assert.equal(isScopedDialogFocused(parent,proof),true);
++  assert.equal(isScopedDialogFocused(parent,{didChoose:false}),false);
++  const wc=child.webContents;
++  focused=null;
++  assert.equal(isScopedDialogFocused(parent,proof),false);
++  focused=child;
++  ipcMain.emit('dex:browser-dialog-action',{sender:wc,senderFrame:wc.mainFrame},0,true);
++  assert.equal((await opened).response,0);
++  assert.equal(proof.didChoose,true);
++  assert.equal(isScopedDialogFocused(parent,proof),false);
++  const second={didChoose:false};
++  const cancel=showBrowserDialog(parent,{buttons:['Deny','Allow'],defaultId:0,cancelId:0},{},second);
++  await nextTurn();
++  const c=child.webContents;
++  ipcMain.emit('dex:browser-dialog-action',{sender:c,senderFrame:c.mainFrame},0,false);
++  assert.equal((await cancel).response,0);
++  assert.equal(second.didChoose,false);
++});
