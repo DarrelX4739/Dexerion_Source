@@ -1,0 +1,90 @@
+# E-dev only; stock source pinned; benchmark only, never a release.
+name: Dexerion private-workload cloud comparison
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-cloud-triad.yml']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/E-dev' && contains(github.event.head_commit.message, '[dexerion-cloud-triad]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DEX_STOCK_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+      DEX_STOCK_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+          path: benchmark-product
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check exact source and runner tools
+        run: |
+          set -euo pipefail
+          test "$(git -C benchmark-product rev-parse HEAD)" = "$DEX_STOCK_PIN"
+          test "$(git -C benchmark-product rev-parse 'HEAD^{tree}')" = "$DEX_STOCK_TREE"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xdotool openbox xvfb xauth x11-utils imagemagick
+          dpkg-query -W google-chrome-stable microsoft-edge-stable
+          cd experiments/cloud-triad
+          python3 -m unittest -q test_score.py test_visual_preflight.py test_runner.py
+          (cd collectors && python3 test_linux_owned_cgroup.py)
+      - name: Build exact stock Linux payload, no release
+        working-directory: benchmark-product/code/build
+        run: |
+          set -euo pipefail
+          npm ci --include=dev
+          electron="$(node -p "require('electron')")"
+          node node_modules/electron-builder/cli.js --linux --dir --x64 --config electron-builder.json "--config.electronDist=$(dirname "$electron")" "--config.directories.output=$RUNNER_TEMP/dexerion-linux" --publish never
+          exe="$RUNNER_TEMP/dexerion-linux/linux-unpacked/dexerion"
+          archive="$(dirname "$exe")/resources/app.asar"
+          helper="$(dirname "$exe")/chrome-sandbox"
+          test -x "$exe" && test -f "$helper" && test ! -L "$helper"
+          cmp "$helper" "$(dirname "$electron")/chrome-sandbox"
+          # Same stock helper and normal sandbox as the existing hosted benchmark.
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+          node scripts/check-packaged-footprint.cjs "$archive"
+          version="$(node -e 'const {extractFile}=require("@electron/asar"); const p=JSON.parse(extractFile(process.argv[1],"package.json").toString()); if(p.version!==require("./package.json").version || !/^\d+\.\d+\.\d+$/.test(p.version)) process.exit(1); process.stdout.write(p.version)' "$archive")"
+          printf 'DEXERION_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Run smoke, then measure if qualified inside an isolated ephemeral worker
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/dexerion-triad-receipt"
+          mkdir -m 700 "$output"
+          sudo systemd-run --unit="dexerion-bench-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            -p Delegate=yes -p DelegateSubgroup=supervisor -p PrivateNetwork=yes \
+            -p RuntimeMaxSec=1800 /usr/bin/bash "$GITHUB_WORKSPACE/experiments/cloud-triad/hosted_entry.sh" \
+            "$RUNNER_TEMP/dexerion-linux/linux-unpacked/dexerion" "$output" run \
+            "$DEX_STOCK_PIN" "$DEXERION_VERSION"
+      - name: Print the synthetic test receipt without artifact storage
+        if: always()
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'dexerion-triad-receipt'
+          for name in ('doctor.json','smoke/receipt.json','current/receipt.json'):
+              p=root/name
+              if not p.is_file():
+                  print('DEX_TRIAD_RECEIPT_MISSING '+name)
+                  continue
+              d=json.loads(p.read_text())
+              for b in d.get('browser_inputs',{}).values():
+                  b.pop('path',None)
+                  b.pop('app_asar',None)
+              for k in ('error','reason'):
+                  if type(d.get(k)) is str:
+                      d[k]=d[k].replace(os.environ['RUNNER_TEMP'],'<runner-temp>').replace(os.environ['GITHUB_WORKSPACE'],'<workspace>')
+              print('DEX_TRIAD_RECEIPT '+name+' '+json.dumps(d,separators=(',',':'),allow_nan=False))
+          PYTHON
