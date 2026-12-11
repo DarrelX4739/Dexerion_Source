@@ -73,9 +73,9 @@ const pageDetached = 'const crPage = this._crPages.get(targetId);\n        if (c
 const frameCommit = 'this._page.frameManager.frameCommittedNewDocumentNavigation(framePayload.id, framePayload.url + (framePayload.urlFragment || ""), framePayload.name || "", framePayload.loaderId, initial);';
 const initialGate = 'const isInitialEmptyPage = this._isMainFrame() && (this._page.mainFrame().url() === ":" || this._page.mainFrame().url() === "");';
 const waitNav = 'promises2.push(this._firstNonInitialNavigationCommittedPromise);';
-
 function instrument(source) {
-  const anchors = [...points.map(([anchor]) => anchor), initialWait, pageCreated, pageDetached, frameCommit, initialGate, waitNav];
+  const anchors = [...points.map(([anchor]) => anchor), initialWait, pageCreated, pageDetached,
+    frameCommit, initialGate, waitNav];
   if (!anchors.every(anchor => source.indexOf(anchor) >= 0 && source.indexOf(anchor) === source.lastIndexOf(anchor))) return null;
   for (const [anchor, begin, end] of points) source = source.replace(anchor, marker(begin) + anchor + marker(end));
   source = source

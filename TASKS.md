@@ -1,5 +1,13 @@
 # Dexerion dev-M task plan
 
+This file records the historical dev-M plan. For the current release
+candidate, use the [release checklist](INSTALLER.md#verify-the-beta-candidate-without-publishing)
+and [S1 release guide](docs/S1_RELEASE.md). The current build
+[security tracker](code/build/TASKS.md#browser-security) already records
+sandboxed tabs, default-deny site permissions, and OS-protected storage for
+saved credentials and AI keys. The historical items below are not a current
+release status.
+
 **Status: dev-T candidate integrated; dev-V fixes ported for validation. No public release.** The original dev-T base was
 `70eed524e6e762874390b0a4397436c3bf4837ac`. The reviewed local dev-T candidate
 `e0d079b95c1cd99bad3cb16834af97aa4c06ab0c` was integrated through `3e08c9d`.

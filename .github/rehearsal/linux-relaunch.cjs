@@ -58,7 +58,7 @@ async function attach() {
       });
       const updater = createUpdater({
         app:host, info, profile:{data:{settings:{}}},
-        dialog:{showMessageBox:async options => record({message:options.message})},
+        showRecovery:async (_parent, options) => record({message:options.message}),
         check:async () => ({}),
         openPrompt:async () => ({consent:Promise.resolve(true), signal:new AbortController().signal,
           close(){}, progress(){}, error(){}}),

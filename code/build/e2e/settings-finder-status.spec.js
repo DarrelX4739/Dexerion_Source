@@ -7,6 +7,34 @@ const path = require('node:path');
 const { launchDexerion } = require('./app');
 const { readSearchStatusAX } = require('./search-status-ax');
 
+const subtitleContrast = `(() => {
+  const subtitle = document.querySelector('.settings-subtitle');
+  if (!subtitle?.getClientRects().length) return null;
+  const layers = [];
+  for (let node = subtitle; node; node = node.parentElement) layers.unshift(getComputedStyle(node));
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d', { willReadFrequently:true });
+  // Resolve the actual flat background through the transparent ancestors.
+  for (const layer of layers) {
+    if (layer.backgroundImage !== 'none' || Number(layer.opacity) !== 1) return null;
+    ctx.fillStyle = layer.backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+  }
+  const bg = ctx.getImageData(0, 0, 1, 1).data;
+  if (bg[3] !== 255) return null;
+  ctx.fillStyle = layers.at(-1).color;
+  ctx.fillRect(0, 0, 1, 1);
+  const fg = ctx.getImageData(0, 0, 1, 1).data;
+  const linear = byte => {
+    const c = byte / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const light = ([r, g, b]) => .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
+  const [a, b] = [light(fg), light(bg)].sort((x, y) => x - y);
+  return (b + .05) / (a + .05);
+})()`;
+
 for (const theme of ['dark', 'light']) {
   test(`Settings Finder keeps its status registered before keyboard searches in ${theme} mode`, async ({}, info) => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-finder-ax-'));
@@ -20,16 +48,16 @@ for (const theme of ['dark', 'light']) {
       run = await launchDexerion({ profile, attempts:2 });
       await run.win.evaluate(url => window.dexerion.invoke('dex:new-tab', url, false), url);
       const read = source => run.app.evaluate(({ webContents }, [url, source]) =>
-        webContents.getAllWebContents().find(wc => wc.getURL() === url)?.executeJavaScript(source) ?? null, [url, source]);
+        webContents.getAllWebContents().find(wc => wc.getURL().split('#')[0] === url)?.executeJavaScript(source) ?? null, [url, source]);
       const key = keyCode => run.app.evaluate(({ webContents }, [url,keyCode]) => {
-        const wc = webContents.getAllWebContents().find(wc => wc.getURL() === url);
+        const wc = webContents.getAllWebContents().find(wc => wc.getURL().split('#')[0] === url);
         wc.sendInputEvent({ type:'keyDown', keyCode });
         wc.sendInputEvent({ type:'keyUp', keyCode });
       }, [url,keyCode]);
       const type = value => run.app.evaluate(({ webContents }, [url,value]) =>
         webContents.getAllWebContents().find(wc => wc.getURL() === url).insertText(value), [url,value]);
       const focusQuery = () => expect.poll(() => read(`[document.activeElement.id,document.hasFocus()]`)).toEqual(['settings-query', true]);
-      const status = text => expect.poll(() => readSearchStatusAX(run, url, selector)).toEqual({
+      const status = text => expect.poll(async () => readSearchStatusAX(run, await read('location.href'), selector)).toEqual({
         live:'polite', atomic:true, text,
       });
       const noResults = 'No settings match. Try a different search.';
@@ -71,6 +99,9 @@ for (const theme of ['dark', 'light']) {
           }, [run.win.url(),url,width]);
           return read(`document.hasFocus()&&matchMedia('(min-width:980px)').matches===${widthName==='wide'}`);
         }).toBe(true);
+        await expect.poll(() => read(subtitleContrast), {
+          message:`Settings subtitle contrast in ${theme} ${widthName}`,
+        }).toBeGreaterThanOrEqual(4.5);
         await read(`document.getElementById('settings-query').focus()`);
         await focusQuery();
         await status('');
@@ -111,6 +142,23 @@ for (const theme of ['dark', 'light']) {
         await key('Escape');
         await status('');
         await focusQuery();
+        // Match both the ordinary search engine and Default browser without
+        // relying on a provider setting or retired standalone AI Search.
+        await type('default');
+        await expect.poll(() => read(`[...document.querySelectorAll(
+          '.settings-links a:not([hidden])'
+        )].map(link => link.hash)`)).toEqual(expect.arrayContaining(['#search', '#default-browser']));
+        await expect.poll(() => read(`document.querySelector('.settings-index details').open`)).toBe(true);
+        const matchCount = await read(`document.querySelectorAll('.settings-links a:not([hidden])').length`);
+        await status(matchCount + ' matching sections');
+        await key('Enter');
+        await expect.poll(() => read(`[document.activeElement.tagName,location.hash]`)).toEqual(['H3','#search']);
+        await read(`document.getElementById('settings-query').focus()`);
+        await key('Escape');
+        await status('');
+        await focusQuery();
+        await expect.poll(() => read(`document.querySelector('.settings-index details').open`)).toBe(widthName==='wide');
+        await read(`history.replaceState(null, '', location.href.split('#')[0])`);
       }
     } finally {
       try { if (run) await run.app.close(); }

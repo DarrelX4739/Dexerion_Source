@@ -1,10 +1,14 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createRailController, preferences, defaults } = require('../../code/src/renderer/tab-rail');
+const { createRailController, preferences, storedPreferences, defaults } = require('../../code/src/renderer/tab-rail');
 
-it('starts at the S-Release width but keeps a saved Beta width', () => {
-  assert.equal(preferences({}).railWidth, 204);
-  assert.equal(preferences({ railWidth: 220 }).railWidth, 220);
+it('rebalances the default rail and preserves other explicitly selected widths', () => {
+  assert.equal(preferences({}).railWidth, 230);
+  assert.equal(storedPreferences({ railWidth: 204 }).railWidth, 230);
+  assert.equal(storedPreferences({ railWidth: 204, railSizeVersion: 2 }).railWidth, 204);
+  assert.equal(storedPreferences({ railWidth: 220 }).railWidth, 220);
+  assert.equal(storedPreferences({ railWidth: 256, railSizeVersion: 2 }).railWidth, 230);
+  assert.equal(storedPreferences({ railWidth: 256, railSizeVersion: 3 }).railWidth, 256);
 });
 
 function setup() {
@@ -83,6 +87,25 @@ it('respects compact, expanded and explicit dismissal', () => {
   rail.pointerOver(true);
   advance(defaults.railHoverDelay);
   assert.deepEqual(changes, [true, false, true]);
+});
+
+it('keeps a disclosed compact pin tray from triggering a queued Auto expansion', () => {
+  const { rail, advance, changes, timers } = setup();
+  rail.pointerOver(true);
+  assert.equal(timers.size, 1);
+  rail.setCompactPinTray(true);
+  assert.equal(timers.size, 0);
+  rail.keyboardFocus(true);
+  advance(1000);
+  assert.deepEqual(changes, []);
+  rail.setCompactPinTray(false);
+  advance(1000);
+  assert.deepEqual(changes, []);
+  rail.keyboardFocus(false);
+  rail.pointerOver(false);
+  rail.pointerOver(true);
+  advance(defaults.railHoverDelay);
+  assert.deepEqual(changes, [true]);
 });
 
 it('validates preference patches and supports intentional zero delays', () => {

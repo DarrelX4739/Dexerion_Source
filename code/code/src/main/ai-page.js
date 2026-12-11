@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const prompts = require('./ai-prompts');
 
-// @mozilla/readability, vendored by `npm run vendor:ai`. Loaded once so the
+// Vendored @mozilla/readability. Loaded once so the
 // injected read script can include it; a dev tree without the vendored file
 // simply falls back to the built-in extractor.
 let READABILITY_SOURCE = '';

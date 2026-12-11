@@ -18,18 +18,22 @@ const name = '(?:pomodoro(?: timer)?|focus (?:timer|session)|timer)';
 const pair = unit+' (?:of )?(?:work|focus)(?:\\s*[,/]\\s*|\\s+)(?:(?:and then|and|then|with|followed by)\\s+)?(?:a )?'+unit+' (?:of )?break';
 const leading = new RegExp('^'+start+name+' (?:for |with )?'+pair+'(?:$|(?=[ ,]))');
 const trailing = new RegExp('^'+start+pair+' '+name+'(?:$|(?=[ ,]))');
+const conversationStart = new RegExp('^'+start+unit+' (?:of )?'+name+
+  '(?: work session)? (?:with|and) (?:a )?'+unit+' (?:of )?break(?:$|(?=[ ,.;]))');
 const help = error => ({error});
-function parse(text) {
+function parse(text, { conversational = false, explicitSessionOnly = false } = {}) {
   if (typeof text !== 'string' || text.length > 500 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text)) return null;
   let t = text.trim().toLowerCase().replace(/^(?:(?:ok(?:ay)?,?|hey dexi,?|dexi,?|(?:can|could|would) you|please|help me)\s+){1,5}/,'')
     .replace(/(?:,?\s+please)?[.!?]?$/,'').trim();
-  const match = leading.exec(t) || trailing.exec(t);
+  const explicit = conversational && conversationStart.exec(t);
+  const match = explicit || (!explicitSessionOnly && (leading.exec(t) || trailing.exec(t)));
   if (!match) return null;
   const workMin = Number(match[1]), breakMin = Number(match[2]);
   if (!workMin || workMin > 180 || !breakMin || breakMin > 60)
     return help('Choose 1–180 minutes of work and 1–60 minutes of break. No timer was started.');
   const plan = {workMin,breakMin};
-  t = t.slice(match[0].length).trim().replace(/^,\s*/,'');
+  t = t.slice(match[0].length).trim().replace(conversational ? /^[,.;]\s*/ : /^,\s*/, '');
+  if (conversational) t = t.replace(/\s+(?:during (?:focus|work)|while (?:i work|focusing))$/, '');
   if (!t) return plan;
   // Anchored clauses in either order; only accept all alternatives, never
   // silently apply the valid prefix of an unknown or negated action.

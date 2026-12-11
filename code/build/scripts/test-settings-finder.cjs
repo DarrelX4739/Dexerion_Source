@@ -88,3 +88,266 @@ test('Finder status remains in the accessibility tree while idle and announces o
   input('qzx new miss');await settle();
   assert.equal(texts.filter(x=>x.startsWith('No settings match')).length,2);
 });
+
+async function downloadRuleFixture(t) {
+  const dom=new JSDOM(html,{url:'https://dexerion.example/settings#downloads',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window,d=w.document;
+  t.after(()=>w.close());
+  w.scrollTo=()=>{};
+  const calls=[],pending=[];
+  w.dexerion={invoke(channel,...args){
+    if(channel==='dex:download-rule')return Promise.resolve({extension:'pdf',folder:'/owned-fixture/mail'});
+    assert.ok(['dex:download-rule-choose','dex:download-rule-remove'].includes(channel));
+    calls.push([channel,...args]);
+    return new Promise((resolve,reject)=>pending.push({resolve,reject}));
+  }};
+  w.eval(src);
+  // Windows can check out Settings HTML with CRLF.
+  const initializer=html.match(/async function initDownloadRule\(\) \{[\s\S]*?\r?\n\}\r?\ninitDownloadRule\(\);/)?.[0];
+  assert.ok(initializer,'expected inline Download Rule initializer');
+  w.eval(initializer);
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  await settle();
+  const byId=id=>d.getElementById(id);
+  return {w,d,calls,pending,settle,choose:byId('download-rule-choose'),remove:byId('download-rule-remove'),
+    input:byId('download-rule-ext'),finder:byId('settings-query'),status:byId('download-rule-status'),
+    card:byId('downloads'),current:byId('download-rule-current')};
+}
+
+test('a slow Download Rule result never takes a newer Finder focus or a newer focus that has since blurred',async t=>{
+  for (const [op,failed,blurred] of [['choose',false,false],['choose',true,true],['remove',false,false],['remove',true,true]]) {
+    const f=await downloadRuleFixture(t);
+    f.d.hasFocus=()=>true; // Chromium keeps document focus after the current element is detached or blurred.
+    const start=f[op];
+    start.focus();start.click();
+    assert.equal(f.pending.length,1);
+    assert.ok(f.input.disabled&&f.choose.disabled&&f.remove.disabled);
+    f.finder.focus();f.finder.value='download';
+    f.finder.dispatchEvent(new f.w.Event('input'));
+    f.finder.setSelectionRange(3,3);
+    if(blurred)f.finder.blur();
+    if(failed)f.pending[0].reject(Error('Owned action failed'));
+    else f.pending[0].resolve(op==='choose'?{extension:'pdf',folder:'/owned-fixture/reports'}:null);
+    await f.settle();
+    assert.equal(f.d.activeElement,blurred?f.d.body:f.finder);
+    assert.equal(f.finder.value,'download');
+    assert.equal(f.finder.selectionStart,3);
+    assert.deepEqual(f.calls,op==='choose'?[['dex:download-rule-choose','pdf']]:[['dex:download-rule-remove']]);
+    assert.equal(f.status.hasAttribute('data-error'),failed);
+    assert.equal(f.input.disabled,false);
+  }
+});
+
+test('the owned Download Rule action retains its original focus fallback on success, cancel, and error',async t=>{
+  for (const [op,outcome] of [['choose','save'],['choose','cancel'],['choose','error'],['remove','save'],['remove','error']]) {
+    const f=await downloadRuleFixture(t);
+    let foreground=true;
+    f.d.hasFocus=()=>foreground;
+    if(op==='choose'&&outcome==='save'){
+      f.input.focus();f.input.form.requestSubmit(f.choose);
+    }else{f[op].focus();f[op].click();}
+    assert.equal(f.pending.length,1);
+    f.d.activeElement.blur();
+    if(op==='choose'){
+      foreground=false;f.w.dispatchEvent(new f.w.Event('blur'));
+      foreground=true;f.w.dispatchEvent(new f.w.Event('focus'));
+    }
+    if(outcome==='error')f.pending[0].reject(Error('Owned action failed'));
+    else f.pending[0].resolve(op==='choose'&&outcome==='save'?{extension:'pdf',folder:'/owned-fixture/reports'}:null);
+    await f.settle();
+    assert.equal(f.d.activeElement,op==='choose'?f.choose:outcome==='save'?f.input:f.remove);
+    assert.equal(f.remove.hidden,op==='remove'&&outcome==='save');
+    assert.equal(f.status.hasAttribute('data-error'),outcome==='error');
+    assert.equal(f.status.textContent,outcome==='cancel'?'No change.':outcome==='error'?(op==='choose'?'Owned action failed':'Could not remove the download rule.'):
+      op==='choose'?'Download rule saved.':'Download rule removed.');
+    assert.equal(f.current.textContent,op==='choose'&&outcome==='save'?'.pdf → /owned-fixture/reports':
+      op==='remove'&&outcome==='save'?'No file type rule set.':'.pdf → /owned-fixture/mail');
+  }
+});
+
+test('Download Rule completion does not focus an inactive, re-entered, or background Settings view',async t=>{
+  for (const caseName of ['inactive','away-and-back','hidden-tab','unfocused-choose','blurred-remove']) {
+    const f=await downloadRuleFixture(t);
+    let foreground=true,hidden=false;
+    f.d.hasFocus=()=>foreground;
+    Object.defineProperty(f.d,'hidden',{get:()=>hidden});
+    const changed=caseName==='blurred-remove'?f.remove:f.choose;
+    changed.focus();changed.click();
+    // Model Chromium dropping the disabled control rather than JSDOM keeping it active.
+    f.d.body.tabIndex=-1;f.d.body.focus();f.d.body.removeAttribute('tabindex');
+    assert.equal(f.d.activeElement,f.d.body,caseName);
+    if(caseName==='inactive'||caseName==='away-and-back'){
+      f.w.location.hash='#appearance';f.w.dispatchEvent(new f.w.Event('hashchange'));
+      assert.equal(f.card.hasAttribute('data-settings-inactive'),true);
+      if(caseName==='away-and-back'){
+        f.w.location.hash='#downloads';f.w.dispatchEvent(new f.w.Event('hashchange'));
+        assert.equal(f.card.hasAttribute('data-settings-inactive'),false);
+      }
+    }else if(caseName==='hidden-tab'){
+      hidden=true;f.d.dispatchEvent(new f.w.Event('visibilitychange'));
+      hidden=false;f.d.dispatchEvent(new f.w.Event('visibilitychange'));
+    }else{
+      foreground=false;f.w.dispatchEvent(new f.w.Event('blur'));
+      if(caseName==='blurred-remove')foreground=true;
+    }
+    f.pending[0].resolve(caseName==='blurred-remove'?null:{extension:'pdf',folder:'/owned-fixture/reports'});
+    await f.settle();
+    assert.equal(f.d.activeElement,f.d.body,caseName);
+    foreground=true;f.w.dispatchEvent(new f.w.Event('focus'));
+    assert.equal(f.d.activeElement,f.d.body,'no later window-focus callback may retake focus');
+    assert.equal(f.choose.disabled,false);
+    assert.equal(f.calls.length,1);
+  }
+});
+
+test('Download Rule blocks only repeated activation keys on its own controls, not a new gesture',async t=>{
+  const f=await downloadRuleFixture(t);
+  const key=(target,key,repeat,isComposing=false)=>target.dispatchEvent(new f.w.KeyboardEvent('keydown',
+    {key,repeat,isComposing,bubbles:true,cancelable:true}));
+  for(const target of [f.choose,f.remove]){
+    assert.equal(key(target,'Enter',true),false);
+    assert.equal(key(target,' ',true),false);
+    assert.equal(key(target,'Enter',false),true);
+    assert.equal(key(target,' ',false),true);
+  }
+  assert.equal(key(f.input,'Enter',true),false,'a repeated Enter must not submit the form');
+  assert.equal(key(f.input,'Enter',true,true),true,'leave composing text alone');
+  assert.equal(key(f.input,' ',true),true,'Space in the text field is editing, not activation');
+  assert.equal(key(f.input,'Backspace',true),true);
+  assert.equal(key(f.finder,' ',true),true);
+  assert.deepEqual(f.calls,[]);
+  f.choose.focus();f.choose.click();
+  assert.deepEqual(f.calls,[['dex:download-rule-choose','pdf']]);
+  f.pending[0].resolve(null);await f.settle();
+  assert.equal(f.status.textContent,'No change.');
+});
+
+test('Settings memory labels refresh with compact reads at mount, every 10 seconds and after saves, then stop on rejection',async t=>{
+  const dom=new JSDOM(html,{url:'https://dexerion.example/settings#performance',runScripts:'outside-only'});
+  const w=dom.window,d=w.document,byId=id=>d.getElementById(id);
+  t.after(()=>w.close());
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  Object.assign(w,{setTimeout,clearTimeout,setInterval,clearInterval});
+  let nativeFrames=true,frameId=0;
+  const frames=new Map();
+  w.requestAnimationFrame=fn=>{frames.set(++frameId,fn);return frameId;};
+  w.cancelAnimationFrame=id=>frames.delete(id);
+  const presentFrame=()=>{
+    if(!nativeFrames)return;
+    const pending=[...frames.values()];
+    frames.clear();
+    for(const fn of pending)fn(0);
+  };
+  w.scrollTo=()=>{};
+
+  const settings={searchEngine:'google',theme:'light',accent:'#1f6f6b',memorySaver:true,memoryCapMB:1536};
+  const startup=new Map([
+    ['dex:download-rule',null],['dex:release-info',null],['dex:update-status',{supported:false}],
+    ['dex:logins',[]],['dex:default-status',{supported:false}],['dex:ai-status',{hasKey:false}],['dex:ai-memory-list',[]],
+  ]);
+  const reads=[],saves=[],unexpected=[];
+  let settingsReads=0;
+  w.dexerion={on(){},invoke(channel,...args){
+    if(channel==='dex:memory')return new Promise((resolve,reject)=>reads.push({args,resolve,reject}));
+    if(channel==='dex:settings') { settingsReads++;return Promise.resolve({...settings}); }
+    if(channel==='dex:settings-save')return new Promise((resolve,reject)=>{
+      const patch=structuredClone(args[0]);
+      saves.push({patch,resolve:()=>resolve({...Object.assign(settings,patch)}),reject});
+    });
+    if(startup.has(channel))return Promise.resolve(startup.get(channel));
+    unexpected.push(channel);
+    return Promise.reject(Error('Unexpected fixture IPC: '+channel));
+  }};
+
+  const labels=()=>[byId('memstat').textContent,byId('memline').textContent];
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const tick=async ms=>{t.mock.timers.tick(ms);presentFrame();await settle();};
+  const show=async (workingSetMB,processes,capMB,asleep,saverOn,line)=>{
+    reads.at(-1).resolve({workingSetMB,processes,capMB,asleep,saverOn});
+    await settle();
+    assert.deepEqual(labels(),['Using ~'+workingSetMB+' MB across '+processes+' processes',line]);
+  };
+  const setCap=value=>{
+    byId('memcap').value=value;byId('memcap').dispatchEvent(new w.Event('change',{bubbles:true}));
+  };
+
+  // Run the actual Settings entry point, not an extracted poller or test copy.
+  w.eval(src);
+  for(const script of d.querySelectorAll('script:not([src])'))w.eval(script.textContent);
+  await settle();
+  assert.equal(d.querySelector('.settings-links a[aria-current=page]').hash,'#performance');
+  assert.deepEqual(labels(),['Measuring memory…','Measuring…']);
+  assert.equal(settingsReads,1);
+  assert.equal(reads.length,1,'opening the page reads once immediately');
+  await show(1535,5,1536,1,true,'Using 1535 MB of 1.5 GB — 1 tab asleep');
+  await tick(9999);
+  assert.equal(reads.length,1);
+  await tick(1);
+  assert.equal(reads.length,2);
+  await show(1600,11,1536,0,true,
+    'Using 1.6 GB of 1.5 GB — 0 tabs asleep · This cap is below what Dexerion needs — try a higher value.');
+
+  await tick(100);
+  setCap('1024');
+  assert.deepEqual(saves.map(x=>x.patch),[{memoryCapMB:1024}]);
+  assert.equal(reads.length,2,'cap refresh waits for its save');
+  saves[0].resolve();await settle();
+  assert.equal(reads.length,3);
+  await show(1800,10,1024,2,true,'Using 1.8 GB of 1024 MB — 2 tabs asleep');
+
+  await tick(100);
+  byId('memsaver').click();
+  assert.deepEqual(saves[1]?.patch,{memorySaver:false});
+  assert.equal(reads.length,3,'Memory Saver refresh waits for its save');
+  saves[1].resolve();await settle();
+  assert.equal(reads.length,4);
+  await show(1536,8,1024,2,false,'Using 1.5 GB — Memory Saver is off');
+
+  await tick(100);
+  setCap('2048');
+  assert.deepEqual(saves[2]?.patch,{memoryCapMB:2048});
+  assert.equal(reads.length,4,'a pending save does not preempt the measurement');
+  saves[2].reject(Error('Owned write refused'));await settle();
+  assert.equal(reads.length,5,'an explicit refresh uses the committed settings even after a save error');
+  assert.equal(settingsReads,2);
+  assert.equal(byId('memcap').value,'1024');
+  assert.equal(byId('saved').textContent,'Owned write refused');
+  await show(1420,6,1024,0,false,'Using 1420 MB — Memory Saver is off');
+
+  w.location.hash='#about';w.dispatchEvent(new w.Event('hashchange'));
+  assert.equal(d.querySelector('.settings-links a[aria-current=page]').hash,'#about');
+  const last=labels();
+  await tick(9699);
+  assert.equal(reads.length,5,'manual refreshes do not move the next scheduled tick');
+  await tick(1);
+  assert.equal(reads.length,6);
+  reads[5].resolve(null);await settle();
+  assert.deepEqual(labels(),last,'an absent snapshot leaves the latest visible text intact');
+  // Electron's detached child can still report visible. Only the frame
+  // scheduler (not a mocked visibility flag) distinguishes this interval.
+  nativeFrames=false;
+  Object.defineProperty(d,'visibilityState',{configurable:true,value:'visible'});
+  for(let i=0;i<3;i++) await tick(10000);
+  assert.equal(reads.length,6,'no hidden periodic IPC even with stale-visible DOM');
+  assert.equal(frames.size,1,'only one deferred render, with no timer rearm while hidden');
+  nativeFrames=true;
+  presentFrame();await settle();
+  assert.equal(reads.length,7,'returning to Settings samples once without catching up');
+  nativeFrames=false;
+  await tick(10000);
+  assert.equal(frames.size,1);
+  reads[6].reject(Error('Owned view closed'));await settle();
+  assert.equal(frames.size,0,'a rejection cancels even a pending hidden frame');
+  nativeFrames=true;
+  await tick(30000);
+  assert.equal(reads.length,7,'a rejected snapshot stops subsequent scheduled calls');
+  assert.deepEqual(labels(),last);
+  assert.equal(saves.length,3);
+  assert.deepEqual(unexpected,[]);
+  assert.deepEqual(reads.map(x=>x.args),Array.from({length:7},()=>['summary']),
+    'every Settings read opts in to the compact wire result, never full details');
+  assert.equal(byId('memsaver').getAttribute('aria-label'),'Memory Saver','both checkbox states have the same name');
+  assert.equal(byId('memsaver').checked,false);
+  byId('memsaver').checked=true;
+  assert.equal(byId('memsaver').getAttribute('aria-label'),'Memory Saver');
+});

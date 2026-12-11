@@ -20,14 +20,24 @@ test('installed release label agrees in the browser menu and About', async () =>
           ? menu.mainFrame.executeJavaScript("document.getElementById('menu-release')?.textContent") : null;
       })).toBe(label);
     }, { timeout: 25000 });
-    await test.step('choose About and read the real Settings page', async () => {
-      // Choosing About retires the options view. Send a native click rather
-      // than await renderer JavaScript on the world that just closed itself.
-      expect(await clickOption(app, 'about')).toBe(true);
+    await test.step('open Settings and choose its About section', async () => {
+      expect(await clickOption(app, 'settings')).toBe(true);
+      await expect.poll(() => app.evaluate(async ({BrowserWindow}) => {
+        const view = BrowserWindow.getAllWindows().flatMap(w=>w.contentView.children).find(v =>
+          v.getVisible() && /^dexerion:\/\/settings(?:[/?#]|$)/.test(v.webContents?.getURL() || ''));
+        return view && await view.webContents.executeJavaScript(`(() => {
+          const section = document.querySelector('.settings-links a[href="#about"]');
+          if(!section) return false;
+          const index=section.closest('details');
+          if(index&&!index.open) index.querySelector('summary').click();
+          section.click();
+          return true;
+        })()`);
+      })).toBe(true);
       await expect.poll(() => app.evaluate(({webContents}) => {
         const page = webContents.getAllWebContents().find(w => /^dexerion:\/\/settings(?:[/?#]|$)/.test(w.getURL()));
         return page && !page.isLoadingMainFrame() ? page.mainFrame.executeJavaScript(`[
-          !document.getElementById('about').hidden,
+          !document.getElementById('about').hasAttribute('data-settings-inactive'),
           document.getElementById('about-release').textContent,
           document.getElementById('about-version').textContent
         ]`) : null;

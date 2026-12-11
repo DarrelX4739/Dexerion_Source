@@ -1,6 +1,7 @@
 'use strict';
 const { test, expect }=require('@playwright/test');
 const fs=require('node:fs/promises');
+const path=require('node:path');
 const { launchDexerion }=require('./app');
 
 test('Dexi chat directly controls native account tasks and the focus timer without a provider',async()=>{
@@ -23,6 +24,72 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     await ask('/help','Local commands (no provider needed)');
     await expect(thread).toContainText('Dexi asks you to confirm before clearing it.');
     expect(await rpc('dex:tasks-list')).toHaveLength(0);
+    const taskFile = path.join(profile, 'Accounts', 'default', 'tasks.json');
+    const zoneCases = [['Pacific', 'pacific'], ['PT', 'pt'], ['in Seattle (WA)', 'seattle-wa'], ['(Seattle, U.S.)', 'seattle-us'],
+      ['P.T.', 'dotted-pt'], ['PT (Seattle)', 'pt-with-place'], ['Pacific (Seattle, WA)', 'pacific-with-place']];
+    const conditionalCases = [['unless','unless'], ['only when','only-when'], ['provided','provided']];
+    for (const [stepName, attachment, request, expected = 'Please restate the due date and time in local time. Nothing was added.'] of [
+      ['Ask for device-local time rather than offering the Seattle batch without a provider', 'dexi-seattle-keyless-task-refusal',
+        'Add a task due 2032-05-03 at 09:30 in Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
+      ['Reject a parenthesized Seattle deadline without a provider', 'dexi-seattle-keyless-parentheses-refusal',
+        'Add a task due 2032-05-03 at 09:30 (Seattle) called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
+      ...zoneCases.map(([qualifier, key]) => ['Ask for device-local wording without a provider: ' + qualifier,
+        'dexi-pacific-keyless-' + key + '-refusal',
+        'Add a task due 2032-05-03 at 09:30 ' + qualifier + ' called Review handoff and add another task called Send notes due 2032-05-04 at 19:00']),
+      ...conditionalCases.map(([qualifier,key])=>['Do not turn a keyless scheduling condition into a task title: '+qualifier,
+        'dexi-conditional-keyless-'+key+'-refusal',
+        'Add a task due 2032-05-03 at 09:30 local time called “Inspect the pump” '+qualifier+
+          ' the pump is shut down and add another task called Send notes due 2032-05-04 at 19:00',
+        'No tasks were added.']),
+      ['Slash-delimited zone metadata is not a device-local Tasks deadline', 'dexi-sixth-keyless-pt-slash-place',
+        'Add a task due 2032-05-03 at 09:30 PT / Seattle called Review handoff and add another task called Send notes due 2032-05-04 at 19:00'],
+      ['A semicolon after a quoted title does not erase an external condition', 'dexi-sixth-keyless-semicolon-provided',
+        'Add a task due 2032-05-03 at 09:30 local time called “Inspect the pump”; provided the supervisor approves and add another task called Send notes due 2032-05-04 at 19:00',
+        'No tasks were added.'],
+      ['An external condition between the clock and title does not become unconditional', 'dexi-sixth-keyless-clock-provided',
+        'Add a task due 2032-05-03 at 09:30 provided the supervisor approves called “Inspect the pump” and add another task called Send notes due 2032-05-04 at 19:00',
+        'No tasks were added.'],
+    ]) await test.step(stepName, async () => {
+      const replies = thread.locator('.ai-message.model'), count = await replies.count();
+      const card = win.locator('#ai-ask');
+      await expect(card).toBeHidden();
+      expect((await rpc('dex:get-state')).account?.id).toBe('default');
+      const taskBytes = () => fs.readFile(taskFile, 'utf8').catch(error => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      const taskBefore = await rpc('dex:tasks-list'), bytesBefore = await taskBytes();
+      const consent = await card.evaluateHandle(box => {
+        if (!box.hidden) throw new Error('Expected a hidden Tasks approval card before the owned turn');
+        let shown = false;
+        const observe = records => { shown ||= !box.hidden || records.some(record => record.oldValue === null); };
+        const observer = new MutationObserver(observe);
+        observer.observe(box, { attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+        return { seen() { observe(observer.takeRecords()); return shown; }, stop: () => observer.disconnect() };
+      });
+      try {
+        await input.fill(request);
+        await input.press('Enter');
+        await expect(replies).toHaveCount(count + 1);
+        await expect(replies.last()).toContainText(expected);
+        await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+        await expect(card).toBeHidden();
+        const status = await rpc('dex:ai-status'), taskAfter = await rpc('dex:tasks-list'), bytesAfter = await taskBytes();
+        const consentShown = await consent.evaluate(probe => probe.seen());
+        expect(status.hasKey).toBe(false);
+        expect(consentShown).toBe(false);
+        expect(taskAfter).toEqual(taskBefore);
+        expect(bytesAfter).toBe(bytesBefore);
+        await test.info().attach(attachment, {
+          contentType: 'application/json', body: JSON.stringify({ route: 'keyless', providerConfigured: status.hasKey,
+            newModelRows: await replies.count() - count, consentShown, taskCounts: [taskBefore.length, taskAfter.length],
+            savedTaskMutations: 0, taskStoreBytesUnchanged: bytesAfter === bytesBefore }),
+        });
+      } finally {
+        try { await consent.evaluate(probe => probe.stop()); }
+        finally { await consent.dispose(); }
+      }
+    });
     await ask('Add a task to pack my bag due 2030-01-01 at 09:30 with high priority','Added pack my bag to your tasks for 2030-01-01 at 09:30.');
     let tasks=await rpc('dex:tasks-list');
     expect(tasks).toHaveLength(1);
@@ -68,6 +135,60 @@ test('Dexi chat directly controls native account tasks and the focus timer witho
     expect((await rpc('dex:pomo-state')).running).toBe(true);
     await ask('Stop my Pomodoro','The Pomodoro timer is idle.');
     expect(await rpc('dex:pomo-state')).toMatchObject({phase:'idle',running:false});
+
+    for (const [phase, attachment, title, nextTitle, nextPhrase] of [
+      ['A quoted title clock does not override its explicitly local keyless batch deadlines',
+        'dexi-quoted-title-keyless-task-batch', 'Review at 09:30 in Seattle', 'Send notes', 'Send notes'],
+      ['Literal quoted if and never titles do not block a local keyless batch',
+        'dexi-literal-if-never-keyless-batch', 'Check if the pump is off', 'Never leave the gate open', '“Never leave the gate open”'],
+      ['Literal unless and only when stay within explicitly quoted keyless titles',
+        'dexi-conditional-literal-keyless-batch', 'Inspect provided parts unless labeled damaged',
+        'Send only when the handoff is complete','“Send only when the handoff is complete”'],
+    ]) await test.step(phase, async () => {
+      const request = 'Add a task due 2032-05-03 at 19:00 local time called “' + title +
+        '” and add another task called ' + nextPhrase + ' due 2032-05-04 at 19:00';
+      const replies = thread.locator('.ai-message.model'), count = await replies.count();
+      const old = await rpc('dex:tasks-list'), ids = new Set(old.map(task => task.id));
+      const beforeBytes = await fs.readFile(taskFile, 'utf8');
+      const businessFields = rows => rows.map(({ id, title, dueMs, priority, done }) => ({ id, title, dueMs, priority, done }));
+      const newTasks = rows => rows.filter(task => !ids.has(task.id))
+        .map(({title,dueMs,hasTime,done}) => ({title,dueMs,hasTime,done})).sort((a,b) => a.dueMs - b.dueMs);
+      const expected = [
+        { title, dueMs: new Date(2032, 4, 3, 19).getTime(), hasTime: true, done: false },
+        { title: nextTitle, dueMs: new Date(2032, 4, 4, 19).getTime(), hasTime: true, done: false },
+      ];
+      await expect(card).toBeHidden();
+      await input.fill(request);
+      await input.press('Enter');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('Add these 2 tasks?');
+      await expect(card).toContainText(title + ' · 2032-05-03 at 19:00');
+      await expect(card).toContainText(nextTitle + ' · 2032-05-04 at 19:00');
+      const beforeConsent = await rpc('dex:tasks-list');
+      expect(businessFields(beforeConsent)).toEqual(businessFields(old));
+      // An earlier, unrelated reminder may transition while the fixture runs.
+      // Require complete task-field equality except the two delivery bits.
+      const withoutReminderDelivery = rows => rows.map(({remindedDue,remindedPre,...task}) => task);
+      expect(withoutReminderDelivery(JSON.parse(await fs.readFile(taskFile,'utf8')))).toEqual(withoutReminderDelivery(JSON.parse(beforeBytes)));
+      await win.click('#ai-ask-yes');
+      await expect(replies).toHaveCount(count + 1);
+      await expect(replies.last()).toContainText('Added 2 tasks to Dexerion');
+      await expect(replies.last()).toContainText(title);
+      await expect(card).toBeHidden();
+      await expect(win.locator('#ai-send')).toHaveAttribute('aria-label','Send');
+      const after = await rpc('dex:tasks-list'), saved = JSON.parse(await fs.readFile(taskFile,'utf8'));
+      expect(after).toHaveLength(old.length + 2);
+      expect(businessFields(after.filter(task => ids.has(task.id)))).toEqual(businessFields(old));
+      expect(newTasks(after)).toEqual(expected);
+      expect(newTasks(saved)).toEqual(expected);
+      expect(businessFields(saved.filter(task => ids.has(task.id)))).toEqual(businessFields(JSON.parse(beforeBytes)));
+      expect((await rpc('dex:ai-status')).hasKey).toBe(false);
+      await test.info().attach(attachment, {
+        contentType: 'application/json', body: JSON.stringify({ route:'keyless', providerConfigured:false, consentShown:true,
+          tasksBeforeConsent:beforeConsent.length, taskCounts:[old.length, after.length], newModelRows:await replies.count() - count,
+          exactlyTwoNewRows:true, taskStoreMatches:true, titles:[title,nextTitle], localTimes:['19:00','19:00'] }),
+      });
+    });
 
     // Privileged internal pages are not the top-level chat composer.
     await rpc('dex:new-tab','dexerion://settings',false);
@@ -147,6 +268,15 @@ test('ordinary sidebar language uses the Tasks tool and needs no command retype'
     expect(await rpc('dex:tasks-list')).toEqual([]);
     await win.click('#ai-ask-yes');
     await expect(thread).toContainText('Added test to your tasks');
+    const reply = thread.locator('.ai-message.model').filter({ hasText: 'Added test to your tasks' });
+    const avatar = reply.locator('.ai-message-avatar img');
+    await expect(avatar).toHaveCSS('opacity', '1');
+    expect(await avatar.evaluate(img => img.complete && img.naturalWidth > 0 && img.src.endsWith('/dexi-face.png'))).toBe(true);
+    const completed = reply.locator('.ai-step.is-ok').filter({ hasText: 'Use Dexerion Tasks' });
+    await expect(completed.locator('summary')).toHaveAccessibleName('Run Use Dexerion Tasks — Completed');
+    await expect(completed.locator('.ai-step-mark')).toBeVisible();
+    await expect(completed.locator('.ai-step-mark')).toHaveCSS('display', 'block');
+    await expect(completed.locator('.ai-step-dot')).toHaveCSS('animation-name', 'none');
     firstAccepted=true;
     const created=await rpc('dex:tasks-list');
     expect(created).toHaveLength(1);
@@ -677,6 +807,7 @@ test('single Task approval identifies the repeated hour in light and dark at nar
               ink:css.color, fill:css.backgroundColor, border:css.borderTopColor,
               borderWidth:Number.parseFloat(css.borderTopWidth),
               outline:css.outlineColor, outlineWidth:Number.parseFloat(css.outlineWidth),
+              scale:devicePixelRatio,
               transition:css.transitionDuration,
             };
           });
@@ -689,8 +820,8 @@ test('single Task approval identifies the repeated hour in light and dark at nar
                 active:last.active,
                 textVisible:last.ink!==last.fill,
                 borderUsesInk:last.border===last.ink,
-                borderVisible:last.border!==last.fill && last.borderWidth>=1,
-                focusVisible:last.outline!==last.fill && last.outlineWidth>=2,
+                borderVisible:last.border!==last.fill && Math.round(last.borderWidth*last.scale)>=1,
+                focusVisible:last.outline!==last.fill && Math.round(last.outlineWidth*last.scale)>=2,
                 immediatePalette:last.transition==='0s',
               };
             },{message:'System palette and keyboard focus on forced-colors approval'})

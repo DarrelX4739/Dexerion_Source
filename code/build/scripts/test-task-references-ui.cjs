@@ -164,12 +164,29 @@ async function validate(browser, prefs) {
     assert.deepEqual(fixture.opened, [stage.url]);
 
     const remove = page.getByRole('button', { name: 'Remove reference: ' + stage.title });
-    await press(remove, 'Space');
+    await page.evaluate(()=>{
+      window.referenceRepeatFixture=[];
+      document.addEventListener('keydown',event=>{
+        if(event.key==='Enter')window.referenceRepeatFixture.push([event.repeat,event.isTrusted]);
+      },true);
+    });
+    const removals = call('dex:task-reference-remove').length;
+    const opens = call('dex:task-reference-open').length;
+    await remove.focus();
+    await page.keyboard.down('Enter');
     await feedback.getByText('Reference removed. The task is unchanged.').waitFor();
     assert.equal(await remove.count(), 0);
     const survivor = page.getByRole('button', { name: 'Remove reference: ' + history.title });
     assert.equal(await survivor.evaluate(el => document.activeElement === el), true);
     assert.equal(await survivor.evaluate(el => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), true);
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.waitForFunction(()=>window.referenceRepeatFixture.length===3);
+    await page.keyboard.up('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.referenceRepeatFixture),[[false,true],[true,true],[true,true]]);
+    assert.equal(call('dex:task-reference-remove').length,removals+1);
+    assert.equal(call('dex:task-reference-open').length,opens);
+    assert.equal(await survivor.evaluate(el => document.activeElement === el), true);
     await press(survivor);
     await page.getByText('No links saved for this task.', { exact: true }).waitFor();
     assert.equal(await select.evaluate(el => document.activeElement === el), true);
@@ -238,6 +255,6 @@ async function validate(browser, prefs) {
       { name: 'Task-references-light-narrow', theme: 'light', type: 'large', width: 340, height: 680, scale: 1.25 },
       { name: 'Task-references-forced-colors', theme: 'dark', type: 'medium', width: 480, height: 480, scale: 1.5, forced: true },
     ]) await validate(b, scenario);
-    console.log('Task references renderer: explicit selection/attach, retain exact URLs, safe title display, reload, permission-free network, error retry and keyboard recovery passed in three viewports.');
+    console.log('Task references renderer: explicit selection/attach, retain exact URLs, safe title display, reload, permission-free network, error retry, held-key safety and keyboard recovery passed in three viewports.');
   } finally { await b.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

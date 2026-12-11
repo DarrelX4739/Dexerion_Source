@@ -1,5 +1,8 @@
 'use strict';
 const params = new URLSearchParams(location.search);
+const zoom = params.get('uiZoom');
+if (zoom !== null && /^(?:[0-9]|10)$/.test(zoom)) document.documentElement.dataset.uiZoom = zoom;
+window.dexOptions?.onZoom?.(level => { document.documentElement.dataset.uiZoom = String(level); });
 document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
 const accent = params.get('accent') || '';
 if (/^#[\da-f]{6}$/i.test(accent)) document.documentElement.style.setProperty('--accent', accent);

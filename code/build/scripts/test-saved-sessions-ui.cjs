@@ -22,13 +22,28 @@ const row = (p,name) => p.locator('.session-toggle').filter({hasText:name});
 const status = p => p.locator('#session-feedback');
 const active = p => p.evaluate(() => document.activeElement.id);
 const snap = (p,name) => args.output && p.screenshot({path:path.join(args.output,name+'.png'),animations:'disabled'});
+function holdNext(store, channel) {
+  let arrived, resolve;
+  const started = new Promise(done => { arrived = done; });
+  const released = new Promise(done => { resolve = done; });
+  store.held.set(channel, {arrived, released});
+  async function wait() {
+    let timer;
+    try {
+      await Promise.race([started, new Promise((_,fail) => {
+        timer = setTimeout(() => fail(new Error('Did not receive '+channel)), 5000);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+  return {wait, resolve};
+}
 async function setup(b,opts){
   const c = await b.newContext({
     viewport:{width:opts.width,height:opts.height},deviceScaleFactor:opts.scale||1,
     hasTouch:!!opts.touch,forcedColors:opts.forced?'active':'none',reducedMotion:'reduce',locale:'en-AU',timezoneId:'UTC'
   });
   const originals = [{id:102,tabs:structuredClone(demo)},{id:103,tabs:[tab('Other window','untouched')]}];
-  const store = {rows:[],windows:structuredClone(originals),calls:[],approved:false,nextError:null};
+  const store = {rows:[],windows:structuredClone(originals),calls:[],approved:false,nextError:null,held:new Map()};
   const blocked=[];
   await c.route('**/*', async route => {
     const dest = new URL(route.request().url());
@@ -43,6 +58,12 @@ async function setup(b,opts){
   });
   await c.exposeBinding('fixtureInvoke', async (_source,channel,...data) => {
     store.calls.push({channel,data});
+    const held = store.held.get(channel);
+    if (held) {
+      store.held.delete(channel);
+      held.arrived();
+      if (await held.released === false) return {ok:false,code:'io'};
+    }
     if (store.nextError === channel) { store.nextError=null; throw Error('fixture failure'); }
     const [id,name] = data;
     switch(channel){
@@ -266,6 +287,111 @@ async function validate(b,opts){
     console.log(opts.name+': V05 save/filter/count/inspect; V06 restore/start reasoning, name/removal and post-write read failures passed');
   } finally { await c.close(); }
 }
+async function validateFormFocus(b,opts) {
+  const {c,page:p,store,errors} = await setup(b,opts);
+  const filter = p.getByRole('searchbox',{name:'Find a saved session'});
+  const panel = p.locator('#save-session');
+  const openSave = p.getByRole('button',{name:'Save this workspace',exact:true});
+  const targetName = 'Shore review';
+  const calls = channel => store.calls.filter(call => call.channel === channel);
+  try {
+    for (const [i,name] of [targetName,'Field notes','Local history','Rover work'].entries()) {
+      const added = model.save(store.rows,{name,tabs:demo,activeIndex:1},ts+i);
+      assert.equal(added.ok,true);
+      store.rows = added.sessions;
+    }
+    const id = store.rows.find(item => item.name === targetName).id;
+    const savedRow = p.locator('[data-session-id="'+id+'"]');
+    await p.goto(url);
+    await filter.waitFor();
+    // Delayed success and failure must never override newer focus or a
+    // caret position in the person's filter. Each action submits only once.
+    for (const action of ['save','rename']) {
+      for (const ok of [false,true]) {
+        const channel = 'dex:sessions-'+action;
+        const start = calls(channel).length;
+        const savedCount = store.rows.length;
+        const form = action === 'save' ? panel : savedRow.locator('.rename-panel');
+        if (action === 'save') await openSave.press('Enter');
+        else {
+          const disclosure = savedRow.locator('.session-toggle');
+          if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.press('Enter');
+          await savedRow.getByRole('button',{name:'Rename',exact:true}).press('Enter');
+        }
+        const editor = form.getByRole('textbox');
+        const name = action === 'save' ? 'Shore evening review' : 'Shore later review';
+        await editor.fill(name);
+        const write = holdNext(store,channel);
+        await p.keyboard.press('Enter');
+        await write.wait();
+        await filter.fill('shore');
+        await p.keyboard.press('ArrowLeft');
+        await p.keyboard.press('ArrowLeft');
+        assert.equal(await filter.evaluate(el => el.selectionStart),3);
+        write.resolve(ok);
+        if (ok) await p.getByText(action === 'save' ? 'Session saved.' : 'Session renamed.',{exact:true}).waitFor();
+        else await p.getByText('Dexerion could not update saved sessions.',{exact:true}).waitFor();
+        assert.equal(await active(p),'session-filter',opts.name+' '+action+' '+ok);
+        assert.equal(await filter.inputValue(),'shore');
+        assert.equal(await filter.evaluate(el => el.selectionStart),3);
+        assert.equal(calls(channel).length,start+1);
+        assert.deepEqual(calls(channel).at(-1).data, action === 'save' ? [name] : [id,name]);
+        assert.equal(store.rows.length,savedCount+(action === 'save' && ok ? 1 : 0));
+        if (action === 'rename') assert.equal(store.rows.find(item => item.id === id).name,ok ? name : targetName);
+        if (action === 'save' && !ok) await snap(p,opts.name+'-save-failure-keeps-filter-focus');
+        if (!ok) {
+          assert.equal(await editor.inputValue(),name);
+          await form.getByRole('button',{name:'Cancel',exact:true}).press('Enter');
+        }
+        assert.equal(await form.isVisible(),false);
+        await filter.fill('');
+      }
+    }
+    // The second await is a real separate read. Another focused row remains
+    // that row after DOM re-creation, not the just-saved session or BODY.
+    const chosen = row(p,'Field notes');
+    const listReply = holdNext(store,'dex:sessions-list');
+    const saveCount = calls('dex:sessions-save').length;
+    await openSave.press('Enter');
+    await panel.getByRole('textbox').fill('New snapshot');
+    await p.keyboard.press('Enter');
+    await listReply.wait();
+    await filter.click();
+    for (let i=0;i<8 && !(await chosen.evaluate(el => el === document.activeElement));i++) {
+      await p.keyboard.press('Tab');
+    }
+    assert.equal(await chosen.evaluate(el => el === document.activeElement),true);
+    listReply.resolve(true);
+    await p.getByText('Session saved.',{exact:true}).waitFor();
+    assert.equal(await chosen.evaluate(el => el === document.activeElement),true);
+    assert.equal(calls('dex:sessions-save').length,saveCount+1);
+
+    // A newer focus cannot be kept on a row that is legitimately filtered
+    // out by the rename. Continue at the existing filter (not at BODY).
+    await filter.fill('shore');
+    const disclosure = savedRow.locator('.session-toggle');
+    await disclosure.press('Enter');
+    await savedRow.getByRole('button',{name:'Rename',exact:true}).press('Enter');
+    await savedRow.locator('.rename-panel').getByRole('textbox').fill('Evening survey');
+    const renameCount = calls('dex:sessions-rename').length;
+    const renamed = holdNext(store,'dex:sessions-rename');
+    await p.keyboard.press('Enter');
+    await renamed.wait();
+    await filter.click();
+    for (let i=0;i<8 && !(await disclosure.evaluate(el => el === document.activeElement));i++) {
+      await p.keyboard.press('Tab');
+    }
+    assert.equal(await disclosure.evaluate(el => el === document.activeElement),true);
+    renamed.resolve(true);
+    await p.getByText('Session renamed.',{exact:true}).waitFor();
+    assert.equal(await savedRow.isVisible(),false);
+    assert.equal(await active(p),'session-filter');
+    assert.equal(await filter.inputValue(),'shore');
+    assert.equal(calls('dex:sessions-rename').length,renameCount+1);
+    assert.deepEqual(errors,[]);
+    console.log(opts.name+': six delayed Save/Rename focus paths passed');
+  } finally { await c.close(); }
+}
 (async () => {
   if(args.output)await fs.mkdir(args.output,{recursive:true});
   const b = await chromium.launch({chromiumSandbox:true,...(args.browser?{executablePath:args.browser}:{})});
@@ -275,6 +401,9 @@ async function validate(b,opts){
       {name:'desktop-light',theme:'light',width:900,height:620},
       {name:'narrow-touch',theme:'dark',width:390,height:460,scale:1.25,touch:true,fontSize:'large'},
       {name:'short-forced-colors',theme:'dark',width:360,height:300,forced:true,fontSize:'large'}
-    ])await validate(b,opts);
+    ]) {
+      await validate(b,opts);
+      await validateFormFocus(b,opts);
+    }
   } finally { await b.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

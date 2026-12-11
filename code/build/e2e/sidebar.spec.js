@@ -13,10 +13,13 @@ test('the sidebar is task bar + thread + composer', async () => {
   const mock = await startAiMock({});
   const { app, win } = await launchDexerion({ aiBase: mock.url });
   try {
-    await win.evaluate(async () => {
+    const catalogue = await win.evaluate(async () => {
       await window.dexerion.invoke('dex:ai-key-set', 'nvapi-e2e-sidebar');
+      const result = await window.dexerion.invoke('dex:ai-models-refresh');
       await window.dexerion.invoke('dex:ai-open');
+      return {ok:result.ok,error:result.error};
     });
+    expect(catalogue.ok,catalogue.error).toBe(true);
     await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 15000 });
 
     // 1. No rail, no model picker; the task bar has text controls only, and
@@ -54,15 +57,18 @@ test('the sidebar is task bar + thread + composer', async () => {
         const ids = ['ai-new', 'ai-history', 'ai-agent-toggle', 'ai-vision-toggle', 'ai-more', 'ai-sidebar-close'];
         const buttons = ids.map(id => document.getElementById(id).getBoundingClientRect());
         const header = document.querySelector('.ai-taskbar').getBoundingClientRect();
-        return buttons.every((rect, index) => rect.width >= 24 && rect.height >= 24 &&
-          rect.left >= header.left && rect.right <= header.right &&
-          (!index || buttons[index - 1].right <= rect.left));
+        const pixel = value => Math.round(value*devicePixelRatio);
+        return buttons.map((rect, index) => ({id:ids[index],width:rect.width,height:rect.height,
+          left:rect.left,right:rect.right,headerLeft:header.left,headerRight:header.right,
+          fits:pixel(rect.width) >= pixel(24) && pixel(rect.height) >= pixel(24) &&
+          pixel(rect.left) >= pixel(header.left) && pixel(rect.right) <= pixel(header.right) &&
+          (!index || pixel(buttons[index - 1].right) <= pixel(rect.left))}));
       } finally {
         status.hidden = original.hidden;
         status.textContent = original.text;
       }
     });
-    expect(fits).toBe(true);
+    expect(fits.filter(button=>!button.fits)).toEqual([]);
     await win.locator('#ai-input').fill('Unsent local draft');
     await win.locator('#ai-more').click();
     await expect(win.locator('#ai-more-menu')).toBeVisible();

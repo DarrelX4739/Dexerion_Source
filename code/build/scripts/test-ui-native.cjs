@@ -83,6 +83,7 @@ const wait=(ms=80)=>new Promise(r=>setTimeout(r,ms));
 const pageDir=path.join(root,'src/renderer/pages');
 const assetDir=path.join(root,'assets');
 const renderer=path.join(root,'src/renderer');
+const shellPage=pathToFileURL(path.join(renderer,'shell.html')).href;
 const report={fixture:'native offscreen Electron/WebContentsView; real sandboxed preload and renderer; fake IPC and local synthetic article',
  electron:process.versions.electron, chrome:process.versions.chrome, ref: process.env.DX_NATIVE_SOURCE_REF || '', assertions:[], cases:[], rendererLogs:[]};
 const article=`<!doctype html><meta charset="utf-8"><title>Tidal pools</title><style>*{box-sizing:border-box}body{background:#f5f3eb;color:#292b29;margin:0;font:17px/1.55 Georgia,serif}main{max-width:790px;margin:auto;padding:clamp(20px,5vw,65px)}header{font:600 13px/1.4 Arial,sans-serif;letter-spacing:.08em;border-bottom:2px solid;padding-bottom:14px;margin-bottom:clamp(30px,6vw,84px)}h1{font-size:clamp(36px,7vw,82px);line-height:.98;letter-spacing:-.05em;font-weight:400;margin:.16em 0 .25em}small,figcaption{font:12px/1.6 Arial,sans-serif;color:#555b55}h2{font-size:26px;font-weight:normal}p{max-width:55ch}figure{margin:32px 0 24px;padding:20px 0;border-block:1px solid #91968b}svg{width:100%;height:90px;display:block}figcaption{margin-top:10px}</style><main><header>North Coast Field Notes</header><small>Coastal ecology &nbsp; / &nbsp; Field observations</small><h1>Tidal pools</h1><p>Between high and low water, each hollow in the shore keeps a different record of the tide.</p><figure><svg viewBox="0 0 600 90" preserveAspectRatio="none" aria-label="Shore cross section"><path d="M0 15 Q38 10 64 36 T117 32 T172 48 T241 41 T297 60 T365 48 T421 68 T488 59 T548 76 T600 70 V90 H0Z" fill="#c4c7b6" stroke="#535c54" stroke-width="2"/><path d="M0 28H600 M0 65H600" fill="none" stroke="#617875" stroke-dasharray="4 5"/></svg><figcaption>Fig. 1 &nbsp; The intertidal shore in profile</figcaption></figure><h2>Reading the shore</h2><p>Rock pools shelter small communities as the water recedes. Their depth, shade and distance from the open sea influence how quickly the water warms.</p></main>`;
@@ -153,13 +154,17 @@ function handle(name,fn){
  });
 }
 function installIpc(){
+ ipcMain.on('dex:local-ui-bridge',e=>{
+  const rec=views.get(e.sender.id), frame=e.senderFrame;
+  e.returnValue=Boolean(rec?.shell && frame && frame===e.sender.mainFrame && frame.url===shellPage);
+ });
  handle('dex:get-state',r=>r.state);
  handle('dex:settings',()=>({...cfg}));
  handle('dex:settings-save',(r,patch)=>{
   if(patch.fontSize!==undefined&&!['small','medium','large'].includes(patch.fontSize))throw new Error('Unsupported fixture size');
   Object.assign(cfg,patch);
   for(const e of views.values()){
-   const p={theme:cfg.theme,accent:cfg.accent,fontSize:cfg.fontSize};
+   const p={theme:cfg.theme,accent:cfg.accent,fontSize:cfg.fontSize,uiZoom:cfg.uiZoom};
    Object.assign(e.state.ui,p);
    publish(e);e.wc.send('dex:ui-theme',p);
   }
@@ -235,7 +240,7 @@ async function newView(url,opt={}){
  const [width,height]=opt.size||[1200,800];
  const view=new WebContentsView({webPreferences:{session:session.defaultSession,sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true,backgroundThrottling:false,preload:path.join(root,'preload.js')}});
  const wc=view.webContents;
- const rec={id:++seq.count,wc,view,width,height,state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),aiWidth:opt.aiWidth,errors:[]};
+ const rec={id:++seq.count,wc,view,width,height,shell:url==='shell',state:baseState(),tasks:makeTasks(),hasDemoReport:Boolean(opt.report),aiWidth:opt.aiWidth,errors:[]};
  Object.assign(rec.state.ui,cfg.fontSize?{fontSize:cfg.fontSize}:{},opt.ui||{});
  if(opt.launcherItems){
   rec.state.bookmarks.roots.bar=Array.from({length:opt.launcherItems},(_,i)=>({id:'bm'+i,title:'Reference '+(i+1),url:'https://reference-'+(i+1)+'.example/'}));
@@ -515,108 +520,66 @@ async function choosePurpleWithKeyboard(rec){
   await waitFor(()=>js(rec,`Boolean(document.querySelector('.gchip[style*="#8b7bff"]'))`),'Purple color not visible');
   assert.equal(await js(rec,'document.activeElement?.dataset.groupId'),'coast','save restores focus to opening group');
 }
-async function bookmarkIconAcceptance(){
-  const delayed=await newView('newtab',{size:[1000,650],launcherItems:120});
-  await until(delayed,'#starred .tile:nth-child(96)');
-  const lateUrl='https://reference-96.example/';
-  const before=await js(delayed,`(() => {
-   const row=document.querySelector('#starred .tile:nth-child(96)');
-   row.scrollIntoView({block:'center',behavior:'instant'});row.focus({preventScroll:true});row.dataset.iconProbe='yes';
-   return {scroll:document.scrollingElement.scrollTop,initiallyLetter:!row.querySelector('.fav img')};
-  })()`);
-  assert(before.initiallyLetter&&before.scroll>0);
-  await wait(4300); // after the old one-time four-second icon lookup
-  delayed.testBookmarkIcons={[lateUrl]:'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='};
-  delayed.wc.send('dex:bookmark-icons-changed');
-  await waitFor(()=>js(delayed,`!!document.querySelector('[data-icon-probe] .fav img')`),'A late favicon did not upgrade its existing tile',3000);
-  const after=await js(delayed,`({scroll:document.scrollingElement.scrollTop,focused:document.activeElement.dataset.iconProbe==='yes'})`);
-  assert.deepEqual(after,{scroll:before.scroll,focused:true});
-  close(delayed);
-  note('A favicon arriving after 4.3s updates the original tile without reload, focus loss or scrolling.');
-}
 async function newtabAcceptance(){
- const nt=await newView('newtab'); await until(nt,'#starred .tile'); await until(nt,'#tasks-nt .tk-todo');
- await wait(600);
- const counts=await js(nt,`(() => {const b=document.querySelector('#tasks-nt').getBoundingClientRect();const items=[...document.querySelectorAll('#tasks-nt .tk-todo')];const fit=items.filter(e=>e.getBoundingClientRect().bottom<=b.bottom+.1);return {fit:fit.length,tiles:document.querySelectorAll('#starred .tile').length,tasks:items.length,quote:document.querySelector('#quote').textContent}})()`);
- assert.equal(counts.fit,3);assert.equal(counts.tiles,6);assert.equal(counts.tasks,8);assert(counts.quote.length>10);
- await capture(nt,'newtab-og');logCase(nt,'newtab-og',counts);
- note('Original New Tab renders the daily quote, all six synthetic Starred entries and exactly the three top tasks above fold, with eight retained.');
+ const nt=await newView('newtab');
+ await until(nt,'#tasks-nt .tk-todo');
+ const read=rec=>js(rec,`(() => {
+  const q=s=>document.querySelector(s), r=s=>q(s)?.getBoundingClientRect();
+  const list=r('#tasks-nt'), rows=[...document.querySelectorAll('#tasks-nt .tk-todo')];
+  const fit=rows.filter(e=>e.getBoundingClientRect().bottom<=list.bottom+.1);
+  const objects=['.mark .crest','.mark h1','.mark .clockline','.cmd','#tasks-panel'].map(r);
+  return {fit:fit.length, tasks:rows.length, stars:document.querySelectorAll('#starred .tile').length,
+    quote:q('#quote')?.textContent, clock:q('#clock')?.textContent,
+    center:objects.map(rect=>rect.left+rect.width/2), width:document.documentElement.clientWidth,
+    scroll:document.documentElement.scrollWidth, quoteLeft:r('.daylight').left,
+    quoteAbove:r('.daylight').top<=objects[0].top, taskBelow:objects[4].top>=objects[3].bottom};
+ })()`);
+ const check = (g,where)=>{
+  assert(g.quote.length>10&&/\d/.test(g.clock),'daily quote and local clock show '+where);
+  assert.equal(g.width,g.scroll,'no horizontal overflow '+where);
+  assert(g.center.every(x=>Math.abs(x-g.width/2)<=1),'New Tab column centers '+where);
+  assert(g.quoteLeft<=25&&g.quoteAbove&&g.taskBelow,'quote and Tasks are in their requested slots '+where);
+  assert.equal(g.stars,0);
+ };
+ const g=await read(nt);
+ assert.equal(g.fit,3);assert.equal(g.tasks,8);
+ if(!isBaseline)check(g,'at desktop width');
+ await capture(nt,'newtab-og');logCase(nt,'newtab-og',g);
  close(nt);
+ if(isBaseline)return;
 
- if(!isBaseline){
-  // An arbitrarily large list cannot keep a scrolled- or tabbed-to item
-  // transparent until its ordinal animation delay expires. Test live repaint
-  // as well as initial paint, including the reduced-motion configuration.
-  for(const reducedMotion of [false,true]){
-   const count=120, launcher=await newView('newtab',{size:[1000,650],launcherItems:count,reducedMotion});
-   await until(launcher,`#tasks-nt .tk-todo:nth-child(${count})`);
-   await until(launcher,`#starred .tile:nth-child(${count})`);
-   const probe=`(() => {const row=document.querySelector('#starred .tile:nth-child(96)');
-    const task=document.querySelector('#tasks-nt .tk-todo:nth-child(96)');
-    return {focused:document.activeElement===row,bookmark:getComputedStyle(row).opacity,
-      task:getComputedStyle(task).opacity,delayed:[row,task].some(el=>el.getAnimations().some(a=>a.effect.getTiming().delay>0))};
-   })()`;
-   await js(launcher,`document.querySelector('#starred .tile:nth-child(96)').focus();true`);
-   const expected={focused:true,bookmark:'1',task:'1',delayed:false};
-   assert.deepEqual(await js(launcher,probe),expected);
-   await js(launcher,`document.activeElement.dataset.beforeRepaint='yes';true`);
-   launcher.wc.send('dex:bookmarks-changed');
-   await waitFor(()=>js(launcher,`!document.querySelector('[data-before-repaint]')`),'Starred repaint did not complete');
-   assert.deepEqual(await js(launcher,probe),expected);
-   await js(launcher,`document.querySelector('[data-task-id="task95"] .tk-box').focus();true`);
-   launcher.tasks=[...launcher.tasks,{...launcher.tasks[0],id:'live-task',title:'Added from the sidebar'}];
-   launcher.wc.send('dex:tasks-changed');
-   await until(launcher,'[data-task-id="live-task"]');
-   assert.equal(await js(launcher,`document.activeElement.closest('.tk-todo')?.dataset.taskId`),'task95');
-   await js(launcher,`document.querySelector('#starred .tile:nth-child(96)').focus();true`);
-   for(const width of [901,1000,1100,1101,1200,1340]){
-    await launcher.wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:650,deviceScaleFactor:1,mobile:false});
-    // CDP may return before the offscreen renderer receives the new size.
-    await waitFor(()=>js(launcher,`innerWidth===${width}`),'New Tab did not receive '+width+'px viewport');
-    const layout=await js(launcher,`(async()=>{
-      await new Promise(resolve=>requestAnimationFrame(resolve));
-      document.activeElement.scrollIntoView({block:'center',behavior:'instant'});
-      await new Promise(resolve=>requestAnimationFrame(resolve));
-      const daylight=document.querySelector('.daylight');
-      const d=daylight.getBoundingClientRect(),g=document.querySelector('#starred').getBoundingClientRect();
-      return {overlap:d.right>g.left&&d.left<g.right&&d.bottom>g.top&&d.top<g.bottom,
-        quote:document.querySelector('.quote').getBoundingClientRect().height>0,
-        position:getComputedStyle(daylight).position, day:[d.left,d.top,d.right,d.bottom], grid:[g.left,g.top,g.right,g.bottom]};
-    })()`);
-    assert(!layout.overlap&&layout.quote,'Clock/quote intersects bookmarks or disappears at '+width+'px: '+JSON.stringify(layout));
-   }
-   close(launcher);
-  }
-  note('Large New Tab lists paint focused bookmark and task rows without per-item delays; focus stays visible on live refresh with and without reduced motion.');
-  const small=cfg.fontSize;
-  cfg.fontSize='large';
-  const narrow=await newView('newtab',{size:[480,680]});
-  cfg.fontSize=small;
-  await until(narrow,'#tasks-nt .tk-todo');
-  await js(narrow,"document.fonts.ready.then(()=>true)");
-  await wait(400);
-  const fit=await js(narrow,`(() => {const b=document.querySelector('#tasks-nt').getBoundingClientRect();
-    return {fit:[...document.querySelectorAll('#tasks-nt .tk-todo')].filter(e=>e.getBoundingClientRect().bottom<=b.bottom+.1).length,
-    size:document.documentElement.dataset.textSize, viewport:document.documentElement.clientWidth, scroll:document.documentElement.scrollWidth,
-    clock:document.querySelector('#clock').textContent,quoteCSS:getComputedStyle(document.querySelector('#quote')).display}})()`);
-  assert.equal(fit.size,'large');assert.equal(fit.fit,3);assert.equal(fit.viewport,fit.scroll);
-  const size=width=>narrow.wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:narrow.height,deviceScaleFactor:1,mobile:false});
-  for(const w of [360,590,480]){
-   await size(w);
-   await wait(120);
-   const taskFit=await js(narrow,`(() => {const box=document.querySelector('#tasks-nt');const {bottom}=box.getBoundingClientRect();const rows=[...box.children];return {fits:rows.filter(e=>e.getBoundingClientRect().bottom<=bottom+.1).map(e=>e.querySelector('b').textContent),count:rows.length,scrollWidth:document.documentElement.scrollWidth,clientWidth:document.documentElement.clientWidth};})()`);
-   assert.equal(taskFit.count,8);
-   assert.deepEqual(taskFit.fits,['Draft a complete field observation record','Field task 2','Field task 3']);
-   assert.equal(taskFit.scrollWidth,taskFit.clientWidth);
-  }
-  await capture(narrow,'newtab-narrow-large');
-  await js(narrow,"document.querySelector('#tasks-panel').scrollIntoView({block:'end'});true");
-  await capture(narrow,'newtab-narrow-large-tasks');
-  logCase(narrow,'newtab-narrow-large',fit);
-  note('Narrow Launcher at Large keeps the same ranked first 3/8 tasks visible and no x overflow when resizing 480→360→590→480.');
-  close(narrow);
-  await bookmarkIconAcceptance();
+ for(const reducedMotion of [false,true]){
+  const launcher=await newView('newtab',{size:[1000,650],launcherItems:120,reducedMotion});
+  await until(launcher,'#tasks-nt .tk-todo:nth-child(120)');
+  await js(launcher,`document.querySelector('[data-task-id="task95"] .tk-box').focus();true`);
+  launcher.tasks=[...launcher.tasks,{...launcher.tasks[0],id:'live-task',title:'Added from the sidebar'}];
+  launcher.wc.send('dex:tasks-changed');
+  await until(launcher,'[data-task-id="live-task"]');
+  assert.equal(await js(launcher,`document.activeElement.closest('.tk-todo')?.dataset.taskId`),'task95');
+  const target=await js(launcher,`(() => {
+   const task=document.querySelector('[data-task-id="task95"]');
+   return {opacity:getComputedStyle(task).opacity,delayed:task.getAnimations().some(a=>a.effect.getTiming().delay>0)};
+  })()`);
+  assert.deepEqual(target,{opacity:'1',delayed:false});
+  close(launcher);
  }
+ const oldSize=cfg.fontSize;
+ cfg.fontSize='large';
+ const compact=await newView('newtab',{size:[480,680]});
+ cfg.fontSize=oldSize;
+ await until(compact,'#tasks-nt .tk-todo');
+ await js(compact,"document.fonts.ready.then(()=>true)");
+ for(const width of [360,590,480]){
+  await compact.wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:compact.height,deviceScaleFactor:1,mobile:false});
+  await waitFor(()=>js(compact,`innerWidth===${width}`),'New Tab did not receive compact viewport');
+  const layout=await read(compact);
+  check(layout,'at '+width+'px (Large)');
+  assert.equal(layout.tasks,8);
+ }
+ await capture(compact,'newtab-narrow-large');
+ logCase(compact,'newtab-narrow-large',await read(compact));
+ note('New Tab keeps Search, clock and Tasks centered; the daily quote stays left, and 120 live tasks retain focus.');
+ close(compact);
 }
 async function bulkKeyboardAcceptance() {
  const rec=await newView('shell',{size:[600,390]});
@@ -925,12 +888,12 @@ async function targeted(){
   await palette(shell,'group-editor-colours-narrow-small');
   await dismissGroupWithEscape(shell);
   note('96 tabs, three groups and six extensions in a short shell: actual list scrolls, New Tab stays sticky, last toolbar action is focus-reachable, and Escape restores group focus at Small.');
-  const large='label:has(input[name="font-size"][value="large"])';
-  await js(page,`document.querySelector(${JSON.stringify(large)}).scrollIntoView({block:'center'});true`);
-  await click(page,large);
-  await waitFor(()=>js(shell,'document.documentElement.dataset.textSize==="large"'),'Shell does not receive large via preload');
-  await waitFor(()=>js(page,'document.documentElement.dataset.textSize==="large"'),'Settings does not receive large via preload');
-  assert.equal(calls.some(c=>c.name==='dex:settings-save'&&c.args[0]?.fontSize==='large'),true);
+  const zoom='#ui-zoom';
+  await js(page,`document.querySelector('${zoom}').scrollIntoView({block:'center'}); document.querySelector('${zoom}').focus(); true`);
+  await key(page,'End');
+  await waitFor(()=>js(shell,'document.documentElement.dataset.uiZoom==="10"'),'Shell does not receive 132% via preload');
+  await waitFor(()=>js(page,'document.documentElement.dataset.uiZoom==="10"'),'Settings does not receive 132% via preload');
+  assert.equal(calls.some(c=>c.name==='dex:settings-save'&&c.args[0]?.uiZoom===10),true);
   await js(page,`document.querySelector('.appearance-card').scrollIntoView();true`);
   await capture(page,'settings-appearance-large');
   await js(shell,"document.querySelector('#toolbar').scrollLeft=0;document.querySelector('#tabs').scrollTop=0;true");
@@ -953,12 +916,14 @@ async function targeted(){
   await choosePurpleWithKeyboard(shell);
   assert(calls.slice(groupInvocations).some(c=>c.name==='dex:group-set'&&c.args[0]==='coast'&&c.args[1]?.color==='purple'));
   note('Short Large palette restores focus on Escape and chooses Purple via native key events, retains all nine swatches and sends the original group IPC; transport icons remain >=12px.');
-  await js(page,`document.querySelector("input[name='font-size'][value='large']").focus();true`);
+  await js(page,`document.querySelector('#ui-zoom').focus();true`);
   await key(page,'ArrowLeft');
-  await waitFor(()=>js(shell,'document.documentElement.dataset.textSize==="medium"'),'Shell does not receive medium via preload after arrow key');
-  await key(page,'ArrowLeft');
-  await waitFor(()=>js(shell,'document.documentElement.dataset.textSize==="small"'),'Shell does not receive restored small via preload after arrow key');
-  note('Pointer picked Large; two real keyboard inputs selected Medium then Small, via actual preload IPC into fixture and live second shell.');
+  await waitFor(()=>js(shell,'document.documentElement.dataset.uiZoom==="9"'),'Shell does not receive 124% via preload after arrow key');
+  await key(page,'Home');
+  await waitFor(()=>js(shell,'document.documentElement.dataset.uiZoom==="0"'),'Shell does not receive 80% via preload after Home');
+  await click(page,'#ui-zoom-reset');
+  await waitFor(()=>js(shell,'document.documentElement.dataset.uiZoom==="5"'),'Shell does not return to the 100% default');
+  note('Keyboard selected 132%, 124% and 80%, and Reset returned to 100%, via actual preload IPC into the fixture and live second shell.');
   logCase(shell,'rail-96-tabs',box);close(shell);
  }
  logCase(page,'settings',{ title:await js(page,'document.querySelector("h1").textContent'),fontLoaded:await js(page,'document.fonts.check("15px Geist")')});

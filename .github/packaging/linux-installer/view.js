@@ -29,6 +29,12 @@
     into.append(heading, note);
   }
 
+  function stepLabel(text, into = page) {
+    const item = element('p', text);
+    item.className = 'stage-label';
+    into.append(item);
+  }
+
   function choose(label, type, checked, disabled = false) {
     const choice = element('label');
     choice.className = 'choice';
@@ -83,21 +89,25 @@
         mark.alt = 'Dexerion logo';
         mark.src = 'logo.png';
         const intro = element('div');
+        stepLabel('Step 1 of 2  ·  Welcome', intro);
         lead('Install Dexerion', info.preview
           ? 'Walk through Setup without installing Dexerion or changing this computer.'
-          : 'Set up the Dexerion desktop browser. Your existing browser profile stays in place.', intro);
+          : 'A focused desktop browser for your tabs, tasks and projects.', intro);
+        const note = element('p', info.preview
+          ? 'Preview only. You can try the same steps without changing your apps or files.'
+          : 'Next, review the install folder. Setup keeps your existing Dexerion profile.');
+        note.className = 'install-note';
+        intro.append(note);
         lockup.append(mark, intro);
         page.append(lockup);
         primary.focus();
         break;
       }
       case 'options': {
-        lead('Install options', 'Choose who can use Dexerion and where Setup puts it.');
-        const scope = element('div');
-        scope.className = 'scope';
-        scope.setAttribute('role', 'group');
-        scope.setAttribute('aria-label', 'Installation scope');
-        scope.append(choose('Just me', 'radio', true), choose('Everyone on this computer', 'radio', false, true));
+        stepLabel('Step 2 of 2  ·  Review');
+        lead('Install options', 'Review the folder below. Installation starts only when you choose Install.');
+        const scope = element('p', 'For your account only · No administrator approval needed');
+        scope.className = 'install-scope';
         const label = element('label', 'Installation folder');
         label.htmlFor = 'install-path';
         label.className = 'path-label';
@@ -122,7 +132,7 @@
         browse.id = 'browse-button';
         slot.append(input, browse);
         page.append(scope, label, slot);
-        status('No administrator approval is needed. Linux Setup installs for your account only.').id = 'path-status';
+        status('').id = 'path-status';
         primary.focus();
         break;
       }
@@ -154,6 +164,7 @@
         break;
       }
       case 'installing': {
+        stepLabel(info.updating ? 'Update in progress' : 'Setup in progress');
         lead(info.updating ? 'Updating Dexerion' : 'Installing Dexerion', info.updating
           ? 'Keep this window open. Your browser will reopen automatically.' : 'Keep this window open until Setup finishes.');
         const meter = element('div');
@@ -181,13 +192,16 @@
         break;
       }
       case 'ready':
+        stepLabel('Complete');
         lead(info.preview ? 'Preview complete' : 'Dexerion is installed', info.preview
-          ? 'Nothing was installed or changed on this computer.' : 'Open it now or finish Setup.');
-        page.append(choose('Launch Dexerion', 'checkbox', true));
+          ? 'Nothing was installed or changed on this computer.'
+          : 'Finish to open Dexerion now, or find it later in your applications menu.');
+        page.append(choose('Launch Dexerion', 'checkbox', !info.preview, info.preview));
         status(readyWarning).id = 'ready-status';
         primary.focus();
         break;
       case 'error':
+        stepLabel(info?.updating ? 'Update not completed' : 'Setup not completed');
         if (info?.updating) {
           back.hidden = true;
           $('#action-label').textContent = 'Close';

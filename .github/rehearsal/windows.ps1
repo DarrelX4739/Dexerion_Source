@@ -47,37 +47,29 @@ function Notice-Disk-Version {
     $data = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
     return [string]$data.whatsNewSeenVersion
 }
-function Notice-Build-Version([string]$Slot) {
-    return (Get-Content -Raw -LiteralPath (Join-Path $Root "$Slot/update-build-info.json") | ConvertFrom-Json).version
-}
-function Wait-Browser([bool]$NeedRestoredTitle) {
+function Wait-Browser {
     $suffix = [string][char]0x2014 + ' Dexerion'
     for ($n=0; $n -lt 30; $n++) {
         $apps = @(Browser-Processes)
-        if ($apps.Count -eq 1 -and (!$NeedRestoredTitle -or $apps[0].MainWindowTitle.EndsWith($suffix))) { return $apps[0] }
+        if ($apps.Count -eq 1 -and $apps[0].MainWindowTitle.EndsWith($suffix)) { return $apps[0] }
         Start-Sleep -Seconds 1
     }
     throw 'No unique installed native browser window for the release notice check.'
 }
-function Verify-Notice([string]$Version, [string]$Mode) {
-    $browser = Wait-Browser ($Mode -eq 'absent')
-    if ($Mode -eq 'show' -and (Notice-Disk-Version) -eq $Version) { throw 'Release notice was recorded before acknowledgement.' }
-    & powershell.exe -NoProfile -NonInteractive -File (Join-Path $scriptDir 'release-notice-windows.ps1') -BrowserId $browser.Id -ExpectedVersion $Version -Mode $Mode
-    if ($LASTEXITCODE -ne 0) { throw "Native release notice check $Mode failed." }
-    for ($n=0; $n -lt 20; $n++) {
-        if ((Notice-Disk-Version) -eq $Version) { return }
-        Start-Sleep -Milliseconds 250
-    }
-    throw "Release notice check did not preserve S$Version on disk."
+function Verify-NoStartupNotice {
+    $browser = Wait-Browser
+    & powershell.exe -NoProfile -NonInteractive -File (Join-Path $scriptDir 'release-notice-windows.ps1') -BrowserId $browser.Id
+    if ($LASTEXITCODE -ne 0) { throw 'Unexpected startup release dialog.' }
+    if (Notice-Disk-Version) { throw 'Startup wrote a release acknowledgement.' }
 }
-function Install([string]$Setup, [string]$NoticeVersion = '', [string]$NoticeMode = 'show') {
+function Install([string]$Setup, [switch]$InspectStartup) {
     $p = Start-Process -PassThru -FilePath $Setup -ArgumentList "/S /currentuser /D=$folder"
     Wait-Completed $p 'Silent current-user Setup'
-    if ($NoticeVersion) {
+    if ($InspectStartup) {
         # Silent Setup can finish without foregrounding the browser. A second
         # invocation simply focuses the same isolated instance if already up.
         Start-Process -FilePath $exe
-        Verify-Notice $NoticeVersion $NoticeMode
+        Verify-NoStartupNotice
     }
     Close-Browser
 }
@@ -91,7 +83,7 @@ Install $legacy
 if (!(Test-Path -LiteralPath $asar)) { throw 'Public legacy installer did not establish the disposable install.' }
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'seed', $profile)
 Write-Host "Installing enrolled rehearsal build A."
-Install $older (Notice-Build-Version 'a')
+Install $older -InspectStartup
 Assert-Installed $a.appAsarSha256
 Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
 Write-Host 'Manual enrollment: preserved the profile when moving from the checksum-matched public legacy installer to build A.'
@@ -160,7 +152,7 @@ try {
             Start-Sleep -Seconds 1
         }
         if (!$done) { throw "Build $to did not relaunch with the verified installed ASAR." }
-        Verify-Notice (Notice-Build-Version $to) 'show'
+        Verify-NoStartupNotice
         Start-Sleep -Seconds 2
         Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
         Close-Browser
@@ -168,9 +160,9 @@ try {
         Write-Host "Staged Windows update $from to $to relaunched the exact replacement and preserved the profile."
     }
     Start-Process -FilePath $exe
-    Verify-Notice (Notice-Build-Version 'c') 'absent'
+    Verify-NoStartupNotice
     Close-Browser
-    Install $older (Notice-Build-Version 'c') 'absent'
+    Install $older -InspectStartup
     Assert-Installed $a.appAsarSha256
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Manual recovery back to known build A preserved the profile.'
@@ -183,6 +175,8 @@ try {
         try {
             & npm run test:e2e -- e2e/onboarding.spec.js --grep 'disabling the recurring welcome page' --workers=1 --reporter=list
             if ($LASTEXITCODE -ne 0) { throw 'Installed S1 startup preference check failed.' }
+            & npm run test:e2e -- e2e/browser-dialogs.spec.js --grep 'About keeps release notes' --workers=1 --reporter=list
+            if ($LASTEXITCODE -ne 0) { throw 'Installed About and browser confirmation check failed.' }
             if ($env:GITHUB_REF -ceq 'refs/heads/alpha') {
                 if ($a.sourceCommit -cne $env:GITHUB_SHA) { throw 'Registration fixture source SHA mismatch.' }
                 $setupSha = (Get-FileHash -LiteralPath $older -Algorithm SHA256).Hash
@@ -200,6 +194,79 @@ try {
         Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
         Write-Host 'Installed Windows browser opens no automatic setup, keeps Welcome optional and preserves the existing profile.'
     }
+    # Extra installed evidence on the exact review push only. The hosted-ref
+    # guard above already restricts this ref to the owning repo and push event.
+    $reviewCheckError = $null
+    if ($WrapperMode -ceq 'manifest-only' -and $env:GITHUB_REF -ceq 'refs/heads/review/dec07-native-qa') {
+        $reviewStage = 'candidate identity'
+        try {
+            if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
+                throw 'Installed review checks require the disposable hosted Windows runner.'
+            }
+            $source = Join-Path $env:GITHUB_WORKSPACE 'a'
+            $head = & git -C $source rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or
+                $a.sourceCommit -cne $head -or $a.toolingCommit -cne $head) {
+                throw 'Installed review fixture source or tooling mismatch.'
+            }
+            $setupSha = (Get-FileHash -LiteralPath $older -Algorithm SHA256).Hash
+            if ($setupSha -ne $a.artifactSha256) { throw 'Installed review fixture Setup checksum mismatch.' }
+            $verifyPass = @'
+const fs = require('node:fs');
+const [report, file, title] = process.argv.slice(2);
+const r = JSON.parse(fs.readFileSync(report, 'utf8'));
+const [suite] = r.suites, [spec] = suite?.specs || [], [test] = spec?.tests || [];
+if (r.stats.expected !== 1 || r.stats.skipped !== 0 || r.stats.unexpected !== 0 || r.stats.flaky !== 0 ||
+    r.suites.length !== 1 || suite?.file !== file || suite.specs.length !== 1 || spec?.title !== title ||
+    spec.tests.length !== 1 || test?.status !== 'expected' || test.results.length !== 1 ||
+    test.results[0].status !== 'passed' || test.results[0].retry !== 0) process.exitCode = 1;
+'@
+            $checks = @(
+                @{ File='onboarding.spec.js'; Title='disabling the recurring welcome page from Settings survives a packaged restart' }
+                @{ File='windows-registration.spec.js'; Title='installed registration leaves UserChoice intact and still handles first and later links' }
+                @{ File='extension-compat.spec.js'; Title='Extensions can install a mixed-case, wrapped local CRX into the real MV3 runtime' }
+            )
+            $env:DEX_E2E_PACKAGED_EXECUTABLE = $exe
+            $env:E2E_LAUNCH_TIMEOUT_MS = '55000'
+            Push-Location -LiteralPath (Join-Path $source 'code/build')
+            try {
+                foreach ($check in $checks) {
+                    $reviewStage = $check.File
+                    Assert-Installed $a.appAsarSha256
+                    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $a.appExeSha256) {
+                        throw 'Installed review executable checksum mismatch.'
+                    }
+                    $report = Join-Path $Root ("installed-review-" + $check.File + ".json")
+                    if (Test-Path -LiteralPath $report) { throw 'Refusing a pre-existing installed review test report.' }
+                    try {
+                        $env:PLAYWRIGHT_JSON_OUTPUT_FILE = $report
+                        & npm run test:e2e -- ("e2e/" + $check.File) --grep ($check.Title + '$') --workers=1 --reporter=json
+                        if ($LASTEXITCODE -ne 0) { throw "Installed review check failed: $($check.File)." }
+                        $verifyPass | & node - $report $check.File $check.Title
+                        if ($LASTEXITCODE -ne 0) { throw "Expected one unskipped first-attempt pass: $($check.File)." }
+                        Write-Host "Installed review passed: $($check.File)."
+                    } finally {
+                        Remove-Item -LiteralPath $report -ErrorAction SilentlyContinue
+                        Remove-Item Env:\PLAYWRIGHT_JSON_OUTPUT_FILE -ErrorAction SilentlyContinue
+                    }
+                    Assert-Installed $a.appAsarSha256
+                }
+            } finally {
+                Pop-Location
+                Remove-Item Env:\DEX_E2E_PACKAGED_EXECUTABLE,Env:\E2E_LAUNCH_TIMEOUT_MS -ErrorAction SilentlyContinue
+                Close-Browser
+            }
+            $reviewStage = 'final candidate identity'
+            if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $a.appExeSha256) {
+                throw 'The installed review checks changed the candidate executable.'
+            }
+            Write-Host "Installed review identity: source $head, Setup SHA-256 $setupSha, app.exe SHA-256 $($a.appExeSha256), app.asar SHA-256 $($a.appAsarSha256)."
+        } catch {
+            # Surface the gate failure only after the existing owned uninstall.
+            $reviewCheckError = $_
+            Write-Warning "Installed review gate failed at $reviewStage. Continuing the owned uninstall."
+        }
+    }
     $uninstall = Join-Path $folder 'Uninstall Dexerion.exe'
     if (!(Test-Path -LiteralPath $uninstall)) { throw 'Expected the install-owned uninstaller.' }
     Wait-Completed (Start-Process -PassThru -FilePath $uninstall -ArgumentList '/S /currentuser') 'Disposable uninstall'
@@ -209,6 +276,7 @@ try {
     if (Test-Path -LiteralPath $exe) { throw 'The executable remained after waiting for the native uninstall.' }
     Node-Checked @((Join-Path $scriptDir 'profile-fixture.cjs'), 'verify', $profile)
     Write-Host 'Uninstall removed the installed app but not the profile.'
+    if ($null -ne $reviewCheckError) { throw $reviewCheckError }
 } finally {
     if ($null -ne $cert) { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue }
 }

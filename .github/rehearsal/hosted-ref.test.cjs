@@ -8,8 +8,8 @@ const { spawnSync } = require('node:child_process');
 const { requireHostedRehearsal } = require('./hosted-ref.cjs');
 
 const hosted = { CI: 'true', GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/heads/alpha' };
-test('only the five exact non-publishing hosted branch refs can run the rehearsal', () => {
-  for (const branch of ['mock', 'S1', 'beta', 'alpha', 's1-github-update-rehearsal']) {
+test('only the existing exact non-publishing hosted branch refs can run the rehearsal', () => {
+  for (const branch of ['mock', 'S1', 'beta', 'alpha', 's1-github-update-rehearsal', 'release/public-readiness']) {
     assert.doesNotThrow(() => requireHostedRehearsal({ ...hosted, GITHUB_REF: 'refs/heads/' + branch }));
   }
   for (const ref of ['refs/heads/main', 'refs/heads/S-Release', 'refs/heads/beta-preview',
@@ -18,6 +18,18 @@ test('only the five exact non-publishing hosted branch refs can run the rehearsa
   }
   for (const env of [{ CI: 'false' }, { CI: undefined }, { GITHUB_ACTIONS: undefined }]) {
     assert.throws(() => requireHostedRehearsal({ ...hosted, ...env }), /hosted/);
+  }
+});
+
+test('public review rehearsal is limited to pushes to the single approved branch and repository', () => {
+  const env = { ...hosted, GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: 'DarrelX4739/Dexerion_Source',
+    GITHUB_REF: 'refs/heads/review/dec07-native-qa' };
+  assert.doesNotThrow(() => requireHostedRehearsal(env));
+  for (const changed of [{ GITHUB_REF: 'refs/heads/review/unrelated' },
+    { GITHUB_REF: 'refs/tags/review/dec07-native-qa' }, { GITHUB_EVENT_NAME: 'pull_request_target' },
+    { GITHUB_EVENT_NAME: undefined }, { GITHUB_REPOSITORY: 'example/Dexerion_Source' },
+    { GITHUB_REPOSITORY: undefined }, { GITHUB_ACTIONS: 'false' }, { CI: 'false' }]) {
+    assert.throws(() => requireHostedRehearsal({ ...env, ...changed }), /hosted/);
   }
 });
 

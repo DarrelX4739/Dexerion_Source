@@ -12,6 +12,118 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 
 const root = path.join(__dirname, '../../code/src/renderer');
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('native Address accelerator transfers real keyboard ownership before selecting the field', () => {
+  const main = path.join(__dirname, '../../code/src/main');
+  const menuSource = fs.readFileSync(path.join(main, 'menu.js'), 'utf8');
+  const browserSource = fs.readFileSync(path.join(main, 'browser.js'), 'utf8');
+  const begin = browserSource.indexOf('  function focusAddressBar(');
+  const end = begin < 0 ? -1 : browserSource.indexOf('  // Default-browser /', begin);
+  const nativeShellUrl = 'file:///owned-fixture/renderer/shell.html';
+  const windows = new Map(), reportOverlayState = new Map(), siteOverlayState = new Map(), snipState = new Map();
+  const nativeSteps = [];
+  let owner, focused, menu, afterFocus, afterMenuClose;
+  const BrowserWindow = { getFocusedWindow: () => owner, getAllWindows: () => [] };
+  const pageWithoutQuery = url => String(url || '').split(/[?#]/, 1)[0];
+  function windowFixture(id) {
+    const shell = {
+      mainFrame: { url: nativeShellUrl + '?fixture=yes' },
+      isDestroyed: () => false,
+      focus() { focused = shell; nativeSteps.push([id, 'transfer']); afterFocus?.(); },
+      send(channel, action) { nativeSteps.push([id, channel, action, focused === shell]); },
+    };
+    const win = {
+      webContents: shell, isDestroyed: () => false, isVisible: () => true,
+      isMinimized: () => false, isFocused: () => owner === win,
+    };
+    const st = { id, win };
+    windows.set(id, st);
+    return st;
+  }
+  const first = windowFixture(71), second = windowFixture(82);
+  const browser = { screenshotModal: win => [...windows.values()].some(st => st.win === win && snipState.has(st.id)) };
+  if (begin >= 0 && end > begin) {
+    browser.focusAddressBar = vm.runInNewContext(browserSource.slice(begin, end) + '\nfocusAddressBar', {
+      BrowserWindow, windows, nativeShellUrl, pageWithoutQuery, reportOverlayState, siteOverlayState, snipState,
+      closeOptionsMenu(st) {
+        if (st.optionsMenu) { st.optionsMenu = null; nativeSteps.push([st.id, 'close-menu']); afterMenuClose?.(); }
+      },
+      syncArtifactPreviewCoverage(st) { st.artifactFocusPending = null; nativeSteps.push([st.id, 'publish-coverage']); },
+    });
+  }
+  const module = { exports: {} };
+  vm.runInNewContext(menuSource, {
+    module, process: { platform: 'linux' },
+    require(name) {
+      assert.equal(name, 'electron');
+      return { app: { on() {} }, BrowserWindow,
+        Menu: { buildFromTemplate(items) { return items; }, setApplicationMenu(items) { menu = items; } } };
+    },
+  });
+  module.exports.buildAppMenu({ browser });
+  const shortcut = menu.flatMap(group => group.submenu).find(item => item.label === 'Focus address bar');
+  assert.equal(shortcut.accelerator, 'CmdOrCtrl+L');
+  const press = (st, child) => {
+    owner = st.win; focused = child; nativeSteps.length = 0;
+    shortcut.click(shortcut, st.win, {});
+  };
+  for (const source of ['page', 'report', 'website']) {
+    const view = { webContents: {} };
+    reportOverlayState.clear(); siteOverlayState.clear();
+    if (source === 'report') reportOverlayState.set(first.id, { view });
+    if (source === 'website') siteOverlayState.set(first.id, { view });
+    press(first, view.webContents);
+    assert.equal(focused, first.win.webContents, source + ': a caret alone is not native keyboard ownership');
+    assert.deepEqual(nativeSteps, [[71, 'transfer'], [71, 'dex:menu', 'focus-url', true]], source);
+  }
+  press(second, {});
+  assert.deepEqual(nativeSteps, [[82, 'transfer'], [82, 'dex:menu', 'focus-url', true]]);
+  // A pending resize handoff must not reclaim the keyboard from this explicit
+  // action. The coverage still gets published before moving to Address.
+  first.artifactFocusPending = {};
+  first.optionsMenu = {};
+  press(first, {});
+  assert.equal(first.artifactFocusPending, null);
+  assert.equal(first.optionsMenu, null);
+  assert.deepEqual(nativeSteps, [[71, 'close-menu'], [71, 'publish-coverage'],
+    [71, 'transfer'], [71, 'dex:menu', 'focus-url', true]]);
+  reportOverlayState.clear(); siteOverlayState.clear();
+  for (const flag of ['preview', 'htmlFullscreen', 'commandPaletteOpen']) {
+    first[flag] = true;
+    press(first, {});
+    assert.deepEqual(nativeSteps, [], flag);
+    first[flag] = false;
+  }
+  snipState.set(first.id, {});
+  press(first, {});
+  assert.deepEqual(nativeSteps, []);
+  snipState.clear();
+  siteOverlayState.set(first.id, { fullscreen: true });
+  press(first, {});
+  assert.deepEqual(nativeSteps, []);
+  siteOverlayState.clear();
+  first.win.isMinimized = () => true;
+  press(first, {});
+  assert.deepEqual(nativeSteps, []);
+  first.win.isMinimized = () => false;
+  first.win.webContents.mainFrame = { url: 'https://not-the-registered-shell.invalid' };
+  press(first, {});
+  assert.deepEqual(nativeSteps, []);
+  first.win.webContents.mainFrame = { url: nativeShellUrl };
+  const unregistered = { win: { ...first.win } };
+  press(unregistered, {});
+  assert.deepEqual(nativeSteps, [], 'another surface must not fall back to a registered browser');
+  first.optionsMenu = {};
+  afterMenuClose = () => { first.win.webContents.mainFrame.url = 'https://not-the-registered-shell.invalid'; };
+  press(first, {});
+  assert.deepEqual(nativeSteps, [[71, 'close-menu']], 'same-frame navigation must not move keyboard ownership');
+  afterMenuClose = null;
+  first.win.webContents.mainFrame.url = nativeShellUrl;
+  afterFocus = () => { owner = second.win; };
+  press(first, {});
+  assert.deepEqual(nativeSteps, [[71, 'transfer']], 'a focus change must not send to the departed window');
+});
+
 function task(id) {
   return { id, title:'Task '+id, notes:'', priority:'medium', done:false, dueMs:2e12, hasTime:false };
 }
@@ -38,7 +150,7 @@ async function shell(t, railMode = 'expanded', gate = null) {
     const list = listeners.get(key) || []; list.push(fn); listeners.set(key,list);
     return () => list.splice(list.indexOf(fn),1);
   };
-  const emit = (key, value) => { for (const fn of listeners.get(key) || []) fn(structuredClone(value)); };
+  const emit = (key, ...values) => { for (const fn of listeners.get(key) || []) fn(...structuredClone(values)); };
   w.dexerion = {on,onRendererEvent:on,send:(...a) => calls.push(a),invoke:async (key,...args) => {
     calls.push([key,...args]);
     if (key === 'dex:get-state') {
@@ -49,6 +161,7 @@ async function shell(t, railMode = 'expanded', gate = null) {
     if (key === 'dex:tasks-list') return structuredClone(state.tasks);
     if (key === 'dex:quick-notes' && args[0]==='read') return '';
     if (key === 'dex:ai-status') return {hasKey:false};
+    if (key === 'dex:tab-pin') return true;
     return null;
   }};
   w.localStorage.setItem('dexerion.tabSidebar.v1', JSON.stringify({railMode}));
@@ -69,6 +182,45 @@ async function shell(t, railMode = 'expanded', gate = null) {
   t.after(() => assert.deepEqual(errors, []));
   return {w, doc, $, state, calls, emit, overlay};
 }
+
+test('a second legitimate Address shortcut may regain the field within the menu dedupe interval', async t => {
+  const {w, doc, $, calls, emit} = await shell(t);
+  const address = $('#omnibox'), chat = $('#ai-input');
+  let now = 1000;
+  w.Date.now = () => now;
+  const selected = () => {
+    assert.equal(doc.activeElement, address);
+    assert.ok(address.value.length > 0);
+    assert.equal(address.selectionStart, 0);
+    assert.equal(address.selectionEnd, address.value.length);
+  };
+  emit('dex:menu', 'focus-url');
+  selected();
+
+  // A user can leave Address and make a new request well before duplicate
+  // non-idempotent menu deliveries stop being suppressed.
+  emit('dex:ai-open');
+  await tick();
+  chat.value = 'Preserved draft';
+  assert.equal(doc.activeElement, chat);
+  now = 1040;
+  emit('dex:menu', 'focus-url');
+  selected();
+  assert.equal(chat.value, 'Preserved draft');
+
+  // Ctrl+L also reselects when the caret is already in the address.
+  address.setSelectionRange(3, 3);
+  now = 1080;
+  address.dispatchEvent(new w.KeyboardEvent('keydown',{key:'l',ctrlKey:true,bubbles:true,cancelable:true}));
+  selected();
+
+  // The dedupe remains in force for actual side effects.
+  now = 1120;
+  emit('dex:menu', 'new-tab');
+  now = 1160;
+  emit('dex:menu', 'new-tab');
+  assert.deepEqual(calls.filter(([id]) => id === 'dex:new-tab'), [['dex:new-tab','dexerion://newtab',false]]);
+});
 
 test('Dexi header closes through its own control and gives keyboard focus back to the launcher', async t => {
   const {doc,$,calls,emit} = await shell(t);
@@ -279,6 +431,146 @@ test('pinned rows and bookmarks share the rail without duplicate URLs or unsolic
 
 });
 
+test('compact pins disclose on demand without waking, keep focus and unpin the same dormant tab', async t => {
+  const {w,doc,$,state,calls,emit}=await shell(t,'compact');
+  const root=$('#compact-pins'), toggle=$('#compact-pin-toggle'), tray=$('#compact-pin-items');
+  const send=()=>emit('dex:state',state);
+  const press=(target,key)=>target.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  const list=()=>[...tray.querySelectorAll('.compact-pin-button')].map(button=>button.getAttribute('aria-label'));
+  assert.equal(root.hidden,true);
+  assert.equal(tray.childElementCount,0);
+  state.tabs.unshift({id:'dormant',url:'https://example.test/deep',sidebarBookmarkUrl:'https://example.test/start',
+    title:'Notes',pinned:true,sleeping:true,favicon:'https://example.test/favicon.ico'});
+  send();
+  assert.equal(root.hidden,false);
+  assert.equal(tray.hidden,true);
+  assert.equal(tray.childElementCount,0);
+  toggle.focus(); press(toggle,'ArrowDown');
+  assert.deepEqual(list(),['Wake pinned tab: Notes']);
+  assert.equal(doc.activeElement.getAttribute('aria-label'),'Wake pinned tab: Notes');
+  press(doc.activeElement,'Escape');
+  assert.equal(doc.activeElement,toggle);
+  assert.equal(tray.childElementCount,0);
+
+  state.tabs.unshift({id:'also',url:'https://example.test/deep',title:'Other retained tab',pinned:true},
+    {id:'internal',url:'dexerion://settings',title:'Settings',pinned:true,lazy:true});
+  state.starredShortcuts={rows:[
+    {url:'https://example.test/start',title:'Pin alias'}, {url:'https://example.test/deep',title:'Pin destination'},
+    {url:'https://saved.test/',title:'Only saved',favicon:'https://saved.test/favicon.ico'},
+  ],more:false};
+  send();
+  calls.length=0;
+  toggle.click();
+  const focus=tray.querySelector('[data-key="dormant"] .compact-pin-button');
+  focus.focus();
+  assert.equal(tray.querySelector('img'),null);
+  assert.deepEqual(list(),['Open pinned tab: Other retained tab','Wake pinned tab: Settings','Wake pinned tab: Notes',
+    'Open starred bookmark: Only saved']);
+  assert.equal(calls.some(([topic])=>/^(dex:activate|dex:new-tab|dex:tab-pin)/.test(topic)),false);
+  state.tabs.find(t=>t.id==='dormant').title='New notes';send();
+  assert.equal(doc.activeElement.getAttribute('aria-label'),'Wake pinned tab: New notes');
+  doc.activeElement.click();
+  assert.deepEqual(calls.at(-1),['dex:activate-tab','dormant']);
+  assert.equal(tray.hidden,true);
+  assert.equal(doc.activeElement,toggle);
+  state.active='dormant';state.tabs.find(t=>t.id==='dormant').sleeping=false;send();
+  assert.equal(toggle.getAttribute('aria-current'),'page');
+  assert.equal(root.hasAttribute('data-current-pin'),true);
+  assert.equal(doc.activeElement,toggle);
+  toggle.click();
+  $('#newtab-btn').focus();
+  assert.equal(tray.hidden,true);
+  assert.equal(doc.activeElement,$('#newtab-btn'));
+  toggle.focus(); toggle.click();
+  emit('dex:omnibox-release',state.active);
+  assert.equal(tray.hidden,true);
+
+  toggle.focus(); toggle.click();
+  const remove=tray.querySelector('[data-key="internal"] .compact-pin-remove');
+  remove.focus(); remove.click();
+  assert.deepEqual(calls.at(-1),['dex:tab-pin','internal',false]);
+  assert.equal(tray.hidden,true);
+  state.tabs.find(t=>t.id==='internal').pinned=false;send();
+  assert.equal(doc.activeElement,$('#tabs > .tab[data-tab-id="internal"] .tab-select'));
+  assert.equal(state.active,'dormant');
+  assert.deepEqual(calls.filter(([key])=>key==='dex:activate-tab'),[['dex:activate-tab','dormant']]);
+  toggle.focus(); toggle.click();
+  const click=(node,type,detail,x=21,y=68)=>node.dispatchEvent(new w.MouseEvent(type,{
+    detail, clientX:x,clientY:y,bubbles:true,cancelable:true,
+  }));
+  const pick=tray.querySelector('[data-key="dormant"] .compact-pin-button');
+  click(pick,'click',1);
+  const newTab=$('#newtab-btn');
+  click(newTab,'mousedown',2);
+  click(newTab,'click',2);
+  click(newTab,'dblclick',2);
+  click(newTab,'mousedown',3);
+  click(newTab,'click',3);
+  assert.equal(calls.filter(([topic])=>topic==='dex:new-tab').length,0);
+  click(newTab,'mousedown',1,21,93);
+  click(newTab,'click',1,21,93);
+  assert.deepEqual(calls.at(-1).slice(0,2),['dex:new-tab','dexerion://newtab']);
+  toggle.focus(); w.DexSidebarRailSettings.apply({railMode:'expanded'});
+  assert.equal(doc.activeElement,$('#rail-active-pin [aria-current="page"]'));
+  assert.equal(root.hidden,true);
+  w.DexSidebarRailSettings.apply({railMode:'compact'});
+  assert.equal(doc.activeElement,toggle);
+});
+
+
+test('held activation in Compact Pins opens once and cannot wake a dormant tab moved by Unpin', async t => {
+  const {w,doc,$,state,calls,emit}=await shell(t,'compact');
+  const toggle=$('#compact-pin-toggle'), tray=$('#compact-pin-items');
+  const pin={id:'idle',url:'https://pin.test/owned',title:'Unopened',pinned:true,lazy:true};
+  state.tabs.unshift(pin); emit('dex:state',state);
+  const key=(target,name,repeat=false)=>target.dispatchEvent(new w.KeyboardEvent('keydown',
+    {key:name,repeat,bubbles:true,cancelable:true}));
+  const activate=(target,repeat)=>{ if(key(target,'Enter',repeat)) target.click(); };
+  toggle.focus(); activate(toggle,false);
+  for(let n=0;n<3;n++) activate(toggle,true);
+  assert.equal(tray.hidden,false);
+  assert.equal(toggle.getAttribute('aria-expanded'),'true');
+  const remove=tray.querySelector('.compact-pin-remove');
+  remove.focus(); activate(remove,false);
+  pin.pinned=false; emit('dex:state',state);
+  const moved=$('#tabs > .tab[data-tab-id="idle"] .tab-select');
+  assert.equal(doc.activeElement,moved);
+  for(let n=0;n<3;n++) activate(moved,true);
+  assert.deepEqual(calls.filter(([name])=>name==='dex:tab-pin'),[['dex:tab-pin','idle',false]]);
+  assert.equal(calls.some(([name])=>name==='dex:activate-tab'),false);
+  assert.equal(state.active,'one');
+  assert.equal(pin.lazy,true);
+  moved.dispatchEvent(new w.KeyboardEvent('keyup',{key:'Enter',bubbles:true}));
+  activate(moved,false);
+  assert.deepEqual(calls.filter(([name])=>name==='dex:activate-tab'),[['dex:activate-tab','idle']]);
+});
+
+test('held Enter does not choose a Dexi overflow action automatically', async t => {
+  const {w,doc,$,emit}=await shell(t);
+  emit('dex:ai-open'); await tick();
+  const toggle=$('#ai-more'), menu=$('#ai-more-menu'), draft=$('#ai-input');
+  const items=[...menu.querySelectorAll('.ai-overflow-item')];
+  draft.value='Keep this unsent';
+  const press=(key,repeat=false)=>{
+    const target=doc.activeElement;
+    if(target.dispatchEvent(new w.KeyboardEvent('keydown',{key,repeat,bubbles:true,cancelable:true})))
+      if(key==='Enter')target.click();
+  };
+  toggle.focus(); press('Enter');
+  assert.equal(doc.activeElement,items[0]);
+  for(let n=0;n<3;n++) press('Enter',true);
+  assert.equal(menu.hidden,false);
+  assert.equal(doc.activeElement,items[0]);
+  press('ArrowDown',true);
+  assert.equal(doc.activeElement,items[1],'normal repeat arrow traversal still works');
+  press('Escape');
+  assert.equal(doc.activeElement,toggle);
+  assert.equal(menu.hidden,true);
+  press('Enter'); press('Enter');
+  assert.equal(menu.hidden,true,'the next deliberate press chooses the focused action');
+  assert.equal(draft.value,'Keep this unsent');
+});
+
 test('window chrome takes a committed theme without waiting for a full tab redraw', async t => {
   const {doc, $, emit} = await shell(t);
   const controls = [$('#tabstrip'), $('#toolbar'), $('#omnibox')];
@@ -342,17 +634,24 @@ test('compact focus timer starts directly and its clock opens the same running t
   assert.equal($('#sidebar-tool-inline #tk-title').value,'Keep this draft');
 });
 
-test('auto rail does not replace a hovered or focused compact control before activation', async t=>{
-  const {w,doc,$}=await shell(t,'auto');
+test('auto rail expands over compact controls but does not replace a pressed target', async t=>{
+  const {w,$}=await shell(t,'auto');
   w.DexSidebarRailSettings.apply({railHoverDelay:0,railCloseDelay:0});
   const start=$('#rm-start'), rail=$('#tabstrip');
-  start.dispatchEvent(new w.PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+  const mouse = (el,type) => el.dispatchEvent(new w.PointerEvent(type,{bubbles:true,pointerType:'mouse',pointerId:8,button:0}));
+  mouse(start,'pointerdown');
+  mouse(start,'pointerover');
   assert.equal(rail.classList.contains('rail-collapsed'),true);
-  start.focus();
-  assert.equal(doc.activeElement,start);
+  mouse(start,'pointerup');
+  await new Promise(r=>w.setTimeout(r,5));
+  assert.equal(rail.classList.contains('rail-open'),true);
+  mouse(rail,'pointerleave');
   assert.equal(rail.classList.contains('rail-collapsed'),true);
-  $('#newtab-btn').dispatchEvent(new w.PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
-  assert.equal(rail.classList.contains('rail-open'),true,'ordinary tab hover still expands the rail');
+  mouse($('#compact-pin-toggle'),'pointerover');
+  assert.equal(rail.classList.contains('rail-open'),true,'pin-area hover expands the auto rail');
+  w.DexSidebarRailSettings.apply({railMode:'compact'});
+  mouse(rail,'pointerover');
+  assert.equal(rail.classList.contains('rail-collapsed'),true,'explicit Compact ignores hover');
 });
 
 test('a late boot snapshot does not repaint dark after a Light save', async t => {
@@ -374,7 +673,7 @@ test('Settings can read effective placements separately without changing saved p
   assert.deepEqual({...tools.read()},{timer:'inline',tasks:'inline'});
   assert.equal(tools.readEffective().timer,'inline');
   assert.equal(tools.readEffective().notes,'off');
-  assert.equal(Object.keys(tools.readEffective()).length,10);
+  assert.deepEqual(Object.keys(tools.readEffective()),['timer','tasks','notes','stopwatch','nowPlaying']);
   tools.apply({timer:'off',tasks:'popup'});
   assert.deepEqual({...tools.read()},{tasks:'popup'});
   assert.equal(tools.readEffective().timer,'off');
@@ -472,7 +771,232 @@ test('all Inline launchers stay compact until used, with one cancelable one-seco
   notes.click();
   assert.equal(inline.querySelector('textarea'),field);
   assert.equal(field.value,'Keep this draft');
-  $('[data-tool-id="calculator"]').click();
-  assert.deepEqual([...inline.children].map(el => el.dataset.sidebarTool), ['calculator']);
+  for (const removed of ['calculator','units','clock','random','text']) assert.equal($('[data-tool-id="'+removed+'"]'),null);
+  $('[data-tool-id="stopwatch"]').click();
+  assert.deepEqual([...inline.children].map(el => el.dataset.sidebarTool), ['stopwatch']);
   assert($('#sidebar-tool-popup').hidden);
+});
+
+test('Dexi consent waits for a separate keyboard gesture and accepts deliberate actions', async t => {
+  const {w,doc,$,calls,emit} = await shell(t);
+  emit('dex:ai-open');
+  await tick();
+  const ask = $('#ai-ask'), yes = $('#ai-ask-yes'), no = $('#ai-ask-no'), always = $('#ai-ask-always');
+  const decisions = () => calls.filter(([key])=>key==='dex:ai-skill-decide').map(([,body])=>structuredClone(body));
+  const prompt = id => emit('dex:ai-skill',{type:'skill-ask',reqId:null,id,tier:1,skill:'manage_tasks',what:'Add two fixture notes?'});
+  const key = (target,name,type='keydown',opts={}) => {
+    const e = new w.KeyboardEvent(type,{key:name,bubbles:true,cancelable:true,...opts});
+    target.dispatchEvent(e);
+    return e;
+  };
+  prompt('first');
+  assert.equal(doc.activeElement,yes);
+  // In Chromium Enter's default on a focused button is its click. The
+  // renderer must cancel this event; jsdom does not generate that click.
+  assert.equal(key(yes,'Enter','keydown',{repeat:true}).defaultPrevented,true);
+  assert.equal(key(yes,' ','keydown',{repeat:true}).defaultPrevented,true);
+  assert.equal(key(yes,' ','keyup').defaultPrevented,true);
+  assert.equal(ask.hidden,false);
+  assert.deepEqual(decisions(),[]);
+  key(yes,'Enter','keyup');
+  key(yes,'Enter');
+  assert.deepEqual(decisions(),[{id:'first',allow:true,scope:'once'}]);
+
+  prompt('replace-a');
+  key(yes,' ');
+  prompt('replace-b'); // same DOM button now refers to a different decision
+  key(yes,' ','keyup');
+  assert.deepEqual(decisions(),[{id:'first',allow:true,scope:'once'}]);
+  key(yes,' ');
+  key(yes,' ','keydown',{repeat:true});
+  key(yes,' ','keyup');
+  assert.deepEqual(decisions().at(-1),{id:'replace-b',allow:true,scope:'once'});
+  assert.equal(decisions().length,2);
+
+  prompt('escape-control');
+  key(yes,'Escape','keydown',{repeat:true});
+  assert.equal(ask.hidden,false);
+  assert.equal(decisions().length,2);
+  no.focus();
+  key(no,'Enter');
+  assert.deepEqual(decisions().at(-1),{id:'escape-control',allow:false,scope:'deny'});
+
+  prompt('explicit-click');
+  always.click(); // Native button semantics still support mouse and accessibility clicks.
+  assert.deepEqual(decisions().at(-1),{id:'explicit-click',allow:true,scope:'always'});
+});
+
+test('duplicate tab titles show only hostnames but retain stable accessible names and focus', async t => {
+  const {doc,$,state,calls,emit} = await shell(t);
+  state.active = 't2';
+  state.tabs = [
+    {id:'t2',title:'Same label',url:'https://name:password@alpha.example/a?secret=1#fragment'},
+    {id:'t10',title:'Same label',url:'https://alpha.example/b'},
+    {id:'t11',title:'Same label',url:'https://beta.example/'},
+    {id:'t12',title:'Unique',url:'https://alpha.example/c'},
+    {id:'t13',title:'Same label',url:'file:///private/folder'},
+    {id:'t14',title:'Same label',url:'https://pin.example/',pinned:true},
+    {id:'t15',title:208,url:'https://legacy.example/'},
+  ];
+  const button = (id) => $('.tab[data-tab-id="'+id+'"] .tab-select');
+  const label = (id) => button(id).getAttribute('aria-label');
+  const hint = (id) => button(id).querySelector('.tab-context');
+  emit('dex:state',state);
+  assert.equal(label('t2'),'Same label (alpha.example, tab 1)');
+  assert.equal(label('t10'),'Same label (alpha.example, tab 2)');
+  assert.equal(label('t11'),'Same label (beta.example, tab 3)');
+  assert.equal(label('t12'),'Unique');
+  assert.equal(label('t13'),'Same label (tab 4)');
+  assert.equal(label('t15'),'208');
+  assert.equal(hint('t2').textContent,'alpha.example');
+  assert.equal(hint('t10').textContent,'alpha.example');
+  assert.equal(hint('t11').textContent,'beta.example');
+  assert.equal(hint('t13'), null, 'no empty hint or number for a hostless URL');
+  assert.equal(doc.querySelector('.tab-context-number'), null);
+  assert.equal(hint('t2').getAttribute('aria-hidden'),'true');
+  assert.equal(hint('t12'), null);
+  assert.equal(button('t14'), null, 'inactive pins stay out of the regular rail');
+  assert.equal($('.tab[data-tab-id="t2"] .x').getAttribute('aria-label'),'Close Same label (alpha.example, tab 1)');
+  button('t10').focus();
+  const before = calls.length;
+  [state.tabs[0],state.tabs[1]] = [state.tabs[1],state.tabs[0]];
+  emit('dex:state',state);
+  assert.equal(doc.activeElement,button('t10'));
+  assert.equal(label('t10'),'Same label (alpha.example, tab 2)');
+  assert.equal(button('t2').getAttribute('aria-current'),'page');
+  assert.ok(!calls.slice(before).some(([channel])=>['dex:new-tab','dex:activate-tab','dex:tab-pin'].includes(channel)));
+});
+
+test('the sidebar search opens the existing tab dialog and returns focus without switching', async t => {
+  const {doc,$,calls} = await shell(t);
+  const launcher = $('#rail-tab-search'), dialog = $('#command-dialog'), search = $('#command-query');
+  assert.equal(launcher.getAttribute('aria-controls'),dialog.id);
+  for (let i=0;i<2;i++) {
+    launcher.focus();
+    launcher.click();
+    await tick();
+    assert.equal(dialog.open,true);
+    assert.equal($('#command-label').textContent,'Search open tabs');
+    assert.equal(doc.activeElement,search);
+    dialog.close();
+    assert.equal(doc.activeElement,launcher);
+  }
+  assert.equal(calls.filter(([key]) => key === 'dex:search-open-tabs').length,2);
+  assert.ok(!calls.some(([key]) => key === 'dex:focus-search-tab'));
+});
+
+test('a new palette shortcut can reopen immediately after cancellation without duplicating an open dialog', async t => {
+  const {w,doc,$,calls,emit} = await shell(t);
+  const dialog = $('#command-dialog'), query = $('#command-query');
+  w.Date.now = () => 1000;
+  for (const [action, title] of [['tab-search','Search open tabs'],['command-palette','Command palette']]) {
+    const count = () => calls.filter(([key]) => key === 'dex:search-open-tabs').length;
+    const before = count();
+    emit('dex:menu',action,7);
+    emit('dex:menu',action,7);
+    assert.equal(dialog.open,true);
+    assert.equal($('#command-label').textContent,title);
+    assert.equal(doc.activeElement,query);
+    assert.equal(count(),before+1);
+    dialog.close();
+    emit('dex:menu',action,8);
+    assert.equal(dialog.open,true);
+    assert.equal(doc.activeElement,query);
+    assert.equal(count(),before+2);
+    assert.deepEqual(calls.filter(([key, visible]) => key === 'dex:command-palette-visible' && visible).at(-1),
+      ['dex:command-palette-visible',true,8]);
+    dialog.close();
+    await tick();
+  }
+});
+
+test('one fresh Escape closes a populated Tab Search without overriding IME', async t => {
+  const {w,doc,$,calls,emit} = await shell(t);
+  const dialog = $('#command-dialog'), query = $('#command-query');
+  emit('dex:menu','tab-search',17);
+  query.value = 'A typed query';
+  const repeat = new w.KeyboardEvent('keydown',{key:'Escape',repeat:true,bubbles:true,cancelable:true});
+  query.dispatchEvent(repeat);
+  assert.equal(repeat.defaultPrevented,true);
+  assert.equal(dialog.open,true);
+  const composing = new w.KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true,cancelable:true});
+  query.dispatchEvent(composing);
+  assert.equal(composing.defaultPrevented,false);
+  assert.equal(dialog.open,true);
+  assert.equal(query.value,'A typed query');
+  const fresh = new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});
+  query.dispatchEvent(fresh);
+  assert.equal(fresh.defaultPrevented,true);
+  assert.equal(dialog.open,false);
+  assert.equal(query.getAttribute('aria-expanded'),'false');
+  assert.deepEqual(calls.filter(([key]) => key === 'dex:command-palette-visible').at(-1),['dex:command-palette-visible',false,true]);
+});
+
+test('existing tab clicks only select, even when the rail redraws under a double click', async t => {
+  const {w,$,state,calls,emit} = await shell(t);
+  const byId = id => $(`.tab[data-tab-id="${id}"] .tab-select`);
+  const press = (node,detail) => node.dispatchEvent(new w.MouseEvent('mousedown',{bubbles:true,cancelable:true,detail}));
+  const click = (node,detail) => node.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true,detail}));
+  const double = node => node.dispatchEvent(new w.MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));
+  const pointerClick = (node,detail) => { press(node,detail); click(node,detail); };
+  const changes = () => calls.filter(([op]) => ['dex:activate-tab','dex:duplicate-tab','dex:new-tab'].includes(op));
+  const blank = $('#tabs'), plus = $('#newtab-btn');
+
+  calls.length = 0;
+  pointerClick(byId('one'),1); pointerClick(byId('one'),2); double(byId('one'));
+  assert.deepEqual(changes(), [['dex:activate-tab','one']]);
+
+  // Both the ordinary rows and the pinned header can be rebuilt on activation.
+  // The next click in that physical gesture may now hit empty rail or New Tab.
+  for (const displaced of [blank,plus,() => byId('one')]) {
+    calls.length = 0;
+    state.active = 'one'; emit('dex:state',{...state,tabs:state.tabs.map(tab => ({...tab}))});
+    const first = byId('two');
+    pointerClick(first,1);
+    state.active = 'two'; emit('dex:state',{...state,tabs:state.tabs.map(tab => ({...tab}))});
+    assert.notEqual(first,byId('two'));
+    const next = typeof displaced === 'function' ? displaced() : displaced;
+    pointerClick(next,2); double(next);
+    assert.deepEqual(changes(), [['dex:activate-tab','two']]);
+  }
+
+  // A row removed between press and release cannot turn that same press into
+  // an explicit New Tab click. A new press or a keyboard click still can.
+  calls.length = 0;
+  press(byId('two'),1); click(plus,1);
+  assert.deepEqual(changes(), []);
+  pointerClick(plus,1);
+  assert.deepEqual(changes(), [['dex:new-tab','dexerion://newtab',false]]);
+  plus.click();
+  assert.equal(changes().length,2);
+
+  // Keep the existing empty-rail shortcut when both clicks actually hit it.
+  calls.length = 0;
+  pointerClick(blank,1); pointerClick(blank,2); double(blank);
+  assert.deepEqual(changes(), [['dex:new-tab','dexerion://newtab',false]]);
+});
+
+test('setup theme draft paints chrome without replacing the saved palette or leaking to another tab', async t => {
+  const {w,doc,emit}=await shell(t);
+  const palette={theme:'dark',accent:'#1f6f6b',fontSize:'small',uiZoom:5};
+  const saved=()=>doc.documentElement.dataset.theme;
+  assert(doc.querySelector('#tabstrip'));
+  assert(doc.querySelector('#omnibox'));
+  emit('dex:ui-theme',palette);
+  assert.equal(saved(),'dark');
+  w.DexShellAppearance.applySnapshot({...palette,onboardingTheme:'light'});
+  assert.equal(saved(),'light');
+  emit('dex:ui-theme',{...palette,accent:'#ffd75e'});
+  assert.equal(saved(),'light','a committed update must not interrupt the active preview');
+  assert.equal(doc.documentElement.style.getPropertyValue('--accent'),'#ffd75e');
+  w.DexShellAppearance.applySnapshot(palette);
+  assert.equal(saved(),'dark','switching or closing the setup tab restores the saved theme');
+  assert.equal(w.DexShellAppearance.lastChange.theme,'dark');
+  assert.equal(doc.documentElement.dataset.uiZoom,'5');
+  const light={...palette,theme:'light'};
+  emit('dex:ui-theme',light);
+  w.DexShellAppearance.applySnapshot({...light,onboardingTheme:'dark'});
+  assert.equal(saved(),'dark');
+  w.DexShellAppearance.applySnapshot(light);
+  assert.equal(saved(),'light');
 });

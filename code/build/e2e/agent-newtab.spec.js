@@ -3,7 +3,7 @@
 //
 // The new tab is a trusted Dexerion page, not hostile web content. These tests
 // drive the real agent loop against the local NIM mock and prove it can use the
-// page's own search field and starred tiles. They also pin the cleanup path:
+// page's own search field and absence of the retired bookmark shelf. They also pin the cleanup path:
 // a finished, failed or stopped run must clear both the runbar and the taskbar
 // "Working…" line. Every launch uses the throwaway-profile harness.
 //
@@ -17,7 +17,7 @@ const { launchDexerion } = require('./app');
 
 const SEARCH_MARKER = 'search the web for zebras in zanzibar';
 const SEARCH_TEXT = 'zebras in zanzibar';
-const STAR_MARKER = 'open my starred ookla speed test';
+const STAR_MARKER = 'inspect visible controls only without opening anything';
 const FAIL_MARKER = 'try a tool that does not exist';
 const STOP_MARKER = 'wait on this page for a while';
 const SPEEDTEST = 'https://www.speedtest.net/';
@@ -88,8 +88,7 @@ async function boot(mock, { bookmark = true } = {}) {
   }), { timeout: 20000 }).toBe(true);
 
   // Capture the main-process navigation handler. The renderer bridge is
-  // frozen, but this is the exact endpoint the new tab's search field and
-  // starred tiles call. Replacing it keeps every test offline while still
+  // frozen, but this is the exact endpoint the new tab's search field calls. Replacing it keeps every test offline while still
   // proving the agent used the controls the person sees.
   await app.evaluate(async ({ ipcMain }) => {
     const handlers = ipcMain._invokeHandlers;
@@ -119,17 +118,12 @@ async function waitIdle(win) {
   }, { timeout: 120000 });
 }
 
-async function sendAndWait(win, text) {
+async function sendAndWait(win, text, expectedReply) {
   await win.fill('#ai-input', text);
   await win.press('#ai-input', 'Enter');
-  // A run normally shows the runbar. An immediate refusal has no start event,
-  // so the taskbar line is the other live surface. Waiting for both to clear
-  // covers normal completion, refusal, failure and stop alike.
-  await win.waitForFunction(() => {
-    const bar = document.getElementById('ai-runbar');
-    const status = document.getElementById('ai-taskbar-status');
-    return (bar && !bar.hidden) || (status && !status.hidden);
-  }, { timeout: 30000 });
+  // Quick failures can finish between polling frames. Wait for the
+  // actual reply before checking that both busy indicators cleared.
+  await expect(win.locator('#ai-messages')).toContainText(expectedReply, {timeout:30000});
   await waitIdle(win);
 }
 
@@ -150,10 +144,9 @@ test('agent can search from the new tab page', async () => {
   };
   const { app, win, errors } = await boot(mock);
   try {
-    await sendAndWait(win, SEARCH_MARKER);
+    await sendAndWait(win, SEARCH_MARKER, 'Searched from the new tab');
     const calls = await navCalls(app);
     expect(calls.some((args) => String(args && args[1] || '').includes(SEARCH_TEXT))).toBe(true);
-    await expect(win.locator('#ai-messages')).toContainText('Searched from the new tab');
     expect(errors).toEqual([]);
     console.log('AGENT NEWTAB SEARCH PASS');
   } finally {
@@ -162,38 +155,25 @@ test('agent can search from the new tab page', async () => {
   }
 });
 
-test('agent can open a starred tile from the new tab page', async () => {
+test('a New Tab snapshot does not expose the retired shelf or discard a saved bookmark', async () => {
   const mock = await startAiMock({ reply: 'Mock agent reply.' });
   mock.replyFor = (body) => {
     const messages = Array.isArray(body.messages) ? body.messages : [];
-    if (!messages.some((m) => m && m.role === 'user' &&
+    if (!messages.some((m) => m?.role === 'user' &&
       String(m.content || m.text || '').includes(STAR_MARKER))) return 'Unrelated.';
-    const turns = toolTurns(messages);
-    if (turns === 0) return { content: 'Looking at the starred tiles.', toolCalls: [tool('snapshot')] };
-    if (turns === 1) {
-      // A tile's snapshot label is its title attribute (the URL), not the
-      // visible bookmark name, so match the host here.
-      const ref = refFor(messages, 'speedtest.net');
-      if (!ref) return done('Could not find the Ookla speed test tile.');
-      return { content: 'Opening the starred tile.', toolCalls: [tool('click', { ref, why: 'open the Ookla speed test' })] };
-    }
-    return done('Opened your starred Ookla speed test.');
+    if (toolTurns(messages) === 0) return { content:'Reading the New Tab controls.',toolCalls:[tool('snapshot')] };
+    return done(refFor(messages,'speedtest.net') ? 'Found a bookmark tile.' : 'No bookmark tile on this page.');
   };
-  const { app, win, errors } = await boot(mock);
+  const {app,win,errors}=await boot(mock);
   try {
-    await app.evaluate(async ({ webContents }) => {
-      const wc = webContents.getAllWebContents()
-        .find((w) => /^dexerion:\/\/newtab/.test(w.getURL() || ''));
-      return wc ? wc.executeJavaScript('!!document.querySelector("#starred .tile")') : false;
-    });
-    await sendAndWait(win, STAR_MARKER);
-    const calls = await navCalls(app);
-    expect(calls.some((args) => String(args && args[1] || '') === SPEEDTEST)).toBe(true);
-    await expect(win.locator('#ai-messages')).toContainText('Opened your starred Ookla speed test');
+    const state=()=>win.evaluate(()=>window.dexerion.invoke('dex:get-state'));
+    await expect.poll(async()=>Object.values((await state()).bookmarks.roots).flat().some(x=>x.url===SPEEDTEST)).toBe(true);
+    await sendAndWait(win,STAR_MARKER,'No bookmark tile on this page');
+    expect((await navCalls(app)).length).toBe(0);
+    expect(Object.values((await state()).bookmarks.roots).flat().some(x=>x.url===SPEEDTEST)).toBe(true);
     expect(errors).toEqual([]);
-    console.log('AGENT NEWTAB STARRED PASS');
   } finally {
-    await app.close().catch(() => {});
+    await app.close().catch(()=>{});
     await mock.close();
   }
 });
@@ -210,9 +190,8 @@ test('a failed agent run clears the Working status', async () => {
   };
   const { app, win, errors } = await boot(mock, { bookmark: false });
   try {
-    await sendAndWait(win, FAIL_MARKER);
+    await sendAndWait(win, FAIL_MARKER, 'stopped');
     await expect(win.locator('#ai-messages')).not.toContainText('ReferenceError');
-    await expect(win.locator('#ai-messages')).toContainText('stopped');
     expect(errors).toEqual([]);
     console.log('AGENT FAILURE CLEARS STATUS PASS');
   } finally {

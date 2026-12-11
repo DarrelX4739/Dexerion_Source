@@ -18,11 +18,27 @@ async function trustedPreviewClick(app, win, preview, control, label, navigation
     timeout: 4000, message: 'Native shell focus for ' + label,
   }).toBe(true);
   await control.scrollIntoViewIfNeeded({ timeout: 6000 });
+  // A wrapped inline link may have a bounding-box midpoint in empty
+  // space. Use visible points inside each rendered line, then verify that
+  // both the frame and its parent actually route that same pointer.
   const bounds = async () => {
-    const box = await control.boundingBox({ timeout: 6000 });
-    if (!box || box.width < 2 || box.height < 2) return null;
-    return { x:Math.floor(box.x + box.width / 2), y:Math.floor(box.y + box.height / 2),
-      width:Math.round(box.width), height:Math.round(box.height) };
+    const candidates = await control.evaluate(el => {
+      const doc = el.ownerDocument, viewport = doc.documentElement;
+      return Array.from(el.getClientRects()).flatMap(rect => {
+        const left = Math.max(rect.left, 0), right = Math.min(rect.right, viewport.clientWidth);
+        const top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, viewport.clientHeight);
+        if (right-left < 2 || bottom-top < 2) return [];
+        const x = (left+right)/2, y = (top+bottom)/2;
+        return el.contains(doc.elementFromPoint(x,y)) ? [{x,y}] : [];
+      });
+    });
+    return preview.evaluate((frame, candidates) => {
+      const box = frame.getBoundingClientRect();
+      return candidates.map(p => ({
+        x: Math.round(box.left + frame.clientLeft + p.x),
+        y: Math.round(box.top + frame.clientTop + p.y),
+      })).find(p => document.elementFromPoint(p.x,p.y) === frame) || null;
+    }, candidates);
   };
   let stable;
   await expect.poll(async () => {
@@ -34,7 +50,7 @@ async function trustedPreviewClick(app, win, preview, control, label, navigation
     stable = await bounds();
     return before !== null && JSON.stringify(before) === JSON.stringify(stable);
   }, { timeout:4000, message:'Stable preview hit geometry for ' + label }).toBe(true);
-  const point = { x:stable.x, y:stable.y };
+  const point = stable;
   const token = navigation ? randomUUID() : null;
   const witnessId = randomUUID();
   const outer = await preview.evaluate((frame, { point: p, token, witnessId }) => {

@@ -37,7 +37,7 @@ function fixture() {
     between('  function publishBookmarks(', '  function bookmarkAllTabs(')+
     between('  const starredCache', "  ipcMain.handle('dex:bookmark-add'"),ctx);
   return {a,b,c, data,writes,events,starts, pin:(st,id,value)=>ctx.setTabPinned(st,id,value),
-    project:aid=>ctx.starredShortcuts(data.get(aid).bookmarks), file:()=>{save=false;},
+    project:(aid,sidebarOnly=false)=>ctx.starredShortcuts(data.get(aid).bookmarks,sidebarOnly), file:()=>{save=false;},
     existing: (aid,url)=>ctx.findPageBookmark(data.get(aid).bookmarks,url),
     unstar: (st,url)=>ctx.removePageBookmark(st,data.get(st.accountId),url)};
 }
@@ -55,11 +55,16 @@ test('pinning a real web tab durably stars it and updates only New Tabs in its o
   assert.equal(f.pin(f.a,'web',false),true);
   assert.equal(f.a.tabs.get('web').pinned,false);
   assert.equal(f.project('default').rows[0].url,'https://fixture.test/');
-  assert.equal(f.writes.length,1,'unpin does not alter the bookmark');
+  assert.equal(f.project('default',true).rows.length,0,'unpin removes the shortcut entirely');
+  assert.equal(f.writes.length,2,'one pin plus one sidebar preference save');
+  const savedBookmark=f.writes[0][1].roots.other[0];
+  assert.deepEqual(f.writes[1][1].roots.other[0],{...savedBookmark,hideFromPinnedSection:true});
   assert.equal(f.pin(f.a,'web',true),true);
-  assert.equal(f.writes.length,1,'repeated pins do not add a duplicate bookmark');
+  assert.equal(f.writes.length,3);
+  assert.deepEqual(f.writes[2][1].roots.other,[savedBookmark]);
+  assert.equal(f.project('default',true).rows.length,1,'explicit re-pin restores its shortcut');
   assert.equal(f.pin(f.a,'new',true),true,'the existing internal tab pin remains usable');
-  assert.equal(f.writes.length,1,'internal URLs are never saved to the library');
+  assert.equal(f.writes.length,3,'internal URLs are never saved to the library');
 });
 
 test('an existing nested duplicate is reused without moving it; failed save never partly pins',()=>{
@@ -128,4 +133,36 @@ test('toolbar unstar clears that URL across roots without unpinning or changing 
   assert.equal(f.a.tabs.get('web').pinned,true);
   assert.equal(f.project('default').rows.some(row=>row.url===url),false);
   assert.equal(f.writes.every(([aid])=>aid==='default'),true);
+});
+
+test('unpin hides all saved shortcuts for the originally pinned URL, never a different visited URL or account',()=>{
+  const f=fixture(), url='https://fixture.test/', visited='https://other.test/';
+  const roots=f.data.get('default').bookmarks.roots;
+  roots.bar.push({id:'first',url,tabFolderId:'work'});
+  roots.other.push({id:'second',url},{id:'visited',url:visited});
+  f.data.get('work').bookmarks.roots.other.push({id:'other-account',url});
+  assert.equal(f.pin(f.a,'web',true),true);
+  f.a.tabs.get('web').url=visited;
+  assert.equal(f.pin(f.a,'web',false),true);
+  assert.equal(f.a.active,'web');
+  assert.equal(f.a.tabs.get('web').url,visited);
+  assert.equal(f.a.tabs.get('web').pinned,false);
+  assert.equal(f.project('default',true).rows[0].url,visited);
+  assert.equal(f.project('default',true).rows.length,1);
+  assert.equal(f.project('default').rows.length,2);
+  assert.equal(f.project('work',true).rows[0].url,url);
+  assert.equal(f.data.get('default').bookmarks.roots.bar[0].tabFolderId,'work');
+  f.data.get('default').bookmarks=copy(f.writes.at(-1)[1]);
+  assert.equal(f.project('default',true).rows.some(row=>row.url===url),false,'survives profile rehydration');
+});
+
+test('a failed hide write leaves the pin, tab and bookmarks unchanged',()=>{
+  const f=fixture();
+  assert.equal(f.pin(f.a,'web',true),true);
+  const bookmarks=copy(f.data.get('default').bookmarks), order=[...f.a.order];
+  f.file();
+  assert.equal(f.pin(f.a,'web',false),false);
+  assert.equal(f.a.tabs.get('web').pinned,true);
+  assert.deepEqual(f.a.order,order);
+  assert.deepEqual(copy(f.data.get('default').bookmarks),bookmarks);
 });

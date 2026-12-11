@@ -74,12 +74,15 @@ test('the rail reveals only the active pin and unpins without closing it in eith
     await expect(tabs).toHaveCSS('overflow-y','auto');
     await setRail('compact');
     await expect(rail).toHaveClass(/rail-collapsed/);
-    await expect(tiles).toHaveCount(1);
+    await expect(tiles).toBeHidden();
     await expect(rail.getByRole('button',{name:'Workspaces'})).toBeVisible();
-    const unpin=tiles.getByRole('button',{name:'Unpin tab'});
+    const slot=rail.locator('.compact-pin-slot');
+    const toggle=slot.locator('#compact-pin-toggle');
+    const unpin=slot.getByRole('button',{name:'Unpin tab'});
+    await expect(toggle).toHaveAttribute('aria-current','page');
     await expect(unpin).toBeVisible();
-    await expect.poll(() => tiles.evaluate(el=>{
-      const fav=el.querySelector('.fav'),x=el.querySelector('.tab-unpin-btn');
+    await expect.poll(() => slot.evaluate(el=>{
+      const fav=el.querySelector('.compact-pin-icon'),x=el.querySelector('#compact-pin-unpin');
       el.scrollIntoView({block:'nearest'});
       return [fav,x].every(target=>{
         const r=target.getBoundingClientRect();
@@ -99,6 +102,8 @@ test('the rail reveals only the active pin and unpins without closing it in eith
     await expect(tiles).toHaveAttribute('data-tab-id',second.id);
     await tiles.getByRole('button',{name:'Unpin tab'}).press('Enter');
     await expect(tiles).toHaveCount(0);
+    await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+base+'/'+first.title+'"]')).toHaveCount(0);
+    await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+base+'/'+second.title+'"]')).toHaveCount(0);
     await expect(rail.locator('#tabs > .tab[data-tab-id="'+second.id+'"] .tab-select')).toBeFocused();
     expect((await state()).tabs.find(t=>t.id===third.id)?.pinned).toBe(true);
     await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(2);

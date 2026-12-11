@@ -5,20 +5,20 @@ body.vertical #tabstrip.rail-collapsed #rail-settings-btn { display:grid; }
 #sidebar-tool-inline[hidden], #sidebar-tool-dock[hidden], #sidebar-tool-popup[hidden],
 .sidebar-tool-panel[hidden], .sidebar-tool-panel h3[hidden] { display:none !important; }
 #sidebar-tool-inline { flex:0 1 auto; max-height:45vh; overflow:auto; scrollbar-width:thin; }
-#sidebar-tool-dock { position:relative; flex:none; padding-block:6px; border-top:1px solid var(--hair); }
-#sidebar-tool-icons { display:flex; flex-wrap:wrap; gap:4px; padding-inline:2px; }
+#sidebar-tool-dock { position:relative; flex:none; padding-block:calc(6px * var(--dx-ui-scale, 1)); border-top:1px solid var(--hair); }
+#sidebar-tool-icons { display:flex; flex-wrap:wrap; gap:calc(4px * var(--dx-ui-scale, 1)); padding-inline:calc(2px * var(--dx-ui-scale, 1)); }
 #sidebar-tool-icons button, #sidebar-tool-close {
-  padding:0; display:grid; place-items:center; width:30px; height:30px;
-  border:1px solid var(--hair); border-radius:var(--r-xs); font-size:15px;
+  padding:0; display:grid; place-items:center; width:calc(34px * var(--dx-ui-scale, 1)); height:calc(34px * var(--dx-ui-scale, 1));
+  border:1px solid var(--hair); border-radius:var(--r-xs); font-size:calc(15px * var(--dx-ui-scale, 1));
   color:var(--fg2); background:var(--field); cursor:pointer;
 }
-#sidebar-tool-icons svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; }
+#sidebar-tool-icons svg { width:calc(19px * var(--dx-ui-scale, 1)); height:calc(19px * var(--dx-ui-scale, 1)); fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; }
 #sidebar-tool-icons button:hover, #sidebar-tool-icons button[aria-expanded="true"], #sidebar-tool-close:hover {
   color:var(--fg); background:var(--hover); border-color:var(--accent);
 }
 /* Inline launchers use the same circular chrome as compact Tasks. */
 #sidebar-tool-icons button[data-placement="inline"] {
-  width:32px; height:32px; flex:none; border-radius:50%;
+  width:calc(36px * var(--dx-ui-scale, 1)); height:calc(36px * var(--dx-ui-scale, 1)); flex:none; border-radius:50%;
   color:var(--fg2); border-color:var(--hair2);
 }
 #sidebar-tool-icons button[data-placement="inline"]:is(:hover,[aria-expanded="true"]) {
@@ -31,29 +31,29 @@ body.vertical #tabstrip.rail-collapsed #rail-settings-btn { display:grid; }
 body.vertical #tabstrip.rail-collapsed #sidebar-tool-icons button[data-placement="inline"] { margin-inline:auto; }
 #sidebar-tool-icons button[data-placement="inline"]:focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
 #sidebar-tool-popup {
-  position:absolute; z-index:30; bottom:calc(100% + 4px); inset-inline:0;
-  max-height:min(62vh,550px); overflow:auto; border-radius:var(--r-md);
+  position:absolute; z-index:30; bottom:calc(100% + calc(4px * var(--dx-ui-scale, 1))); inset-inline:0;
+  max-height:min(62vh,calc(550px * var(--dx-ui-scale, 1))); overflow:auto; border-radius:var(--r-md);
   border:1px solid var(--hair2); background:var(--bg2); box-shadow:0 8px 26px #0004;
 }
-#sidebar-tool-popup header { display:flex; justify-content:space-between; align-items:center; font-size:12px; padding:7px 8px; }
-#sidebar-tool-popup header button { width:24px; height:24px; }
-.sidebar-tool-panel { padding:8px; border-top:1px solid var(--hair); }
-.sidebar-tool-panel h3 { margin:0 0 5px; font-size:11px; color:var(--fg2); }
+#sidebar-tool-popup header { display:flex; justify-content:space-between; align-items:center; font-size:calc(12px * var(--dx-ui-scale, 1)); padding:calc(7px * var(--dx-ui-scale, 1)) calc(8px * var(--dx-ui-scale, 1)); }
+#sidebar-tool-popup header button { width:calc(24px * var(--dx-ui-scale, 1)); height:calc(24px * var(--dx-ui-scale, 1)); }
+.sidebar-tool-panel { padding:calc(8px * var(--dx-ui-scale, 1)); border-top:1px solid var(--hair); }
+.sidebar-tool-panel h3 { margin:0 0 calc(5px * var(--dx-ui-scale, 1)); font-size:calc(11px * var(--dx-ui-scale, 1)); color:var(--fg2); }
 #sidebar-tool-stash { display:none !important; }
 body.vertical #tabstrip .sidebar-tool-panel :is(#rail-timer,#rail-tasks) {
   flex:none; margin:0; padding:0; border:0; max-height:none; overflow:visible;
 }
-.sidebar-tool-fields { display:grid; gap:6px; font-size:11px; }
-.sidebar-tool-fields label { display:grid; gap:3px; color:var(--fg2); }
+.sidebar-tool-fields { display:grid; gap:calc(6px * var(--dx-ui-scale, 1)); font-size:calc(11px * var(--dx-ui-scale, 1)); }
+.sidebar-tool-fields label { display:grid; gap:calc(3px * var(--dx-ui-scale, 1)); color:var(--fg2); }
 .sidebar-tool-fields :is(input,textarea,select,button) {
-  width:100%; min-width:0; padding:4px 6px; border:1px solid var(--hair2);
+  width:100%; min-width:0; padding:calc(4px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1)); border:1px solid var(--hair2);
   background:var(--field); color:var(--fg); border-radius:var(--r-xs); font:inherit;
 }
 .sidebar-tool-fields textarea { resize:vertical; }
 .sidebar-tool-fields button { cursor:pointer; }
 .sidebar-tool-fields button:hover { border-color:var(--accent); }
 .sidebar-tool-fields output { min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; color:var(--fg); }
-.sidebar-tool-actions { display:flex; gap:4px; }
+.sidebar-tool-actions { display:flex; gap:calc(4px * var(--dx-ui-scale, 1)); }
 /* These controls are interactive even when the rest of the rail can drag the window. */
 #rail-head, #sidebar-tool-inline, #sidebar-tool-dock {
   -webkit-app-region:no-drag;
@@ -63,35 +63,36 @@ body.vertical #tabstrip .sidebar-tool-panel :is(#rail-timer,#rail-tasks) {
 body.vertical #tabstrip.rail-open .sidebar-tool-panel #tasks-body { display:flex; }
 body.vertical #tabstrip.rail-open .sidebar-tool-panel :is(#rail-mini,#tasks-mini) { display:none; }
 body.vertical #tabstrip.rail-collapsed .sidebar-tool-panel:is([data-sidebar-tool="timer"],[data-sidebar-tool="tasks"]) {
-  padding:4px 0;
+  padding:calc(4px * var(--dx-ui-scale, 1)) 0;
 }
 body.vertical #tabstrip.rail-collapsed #sidebar-tool-inline .sidebar-tool-panel :is(#rail-mini,#tasks-mini) {
-  display:flex; align-items:center; flex-direction:column; gap:3px; width:100%; padding:0;
+  display:flex; align-items:center; flex-direction:column; gap:calc(3px * var(--dx-ui-scale, 1)); width:100%; padding:0;
 }
 body.vertical #tabstrip.rail-collapsed #sidebar-tool-inline .sidebar-tool-panel #tasks-body {
   display:none;
 }
 #rm-start[hidden], #rm-run[hidden], #rail-mini[hidden], #tasks-mini[hidden] { display:none !important; }
-#sidebar-tool-inline :is(#rm-start,#tm-open) { width:32px; height:32px; max-width:100%; }
+#sidebar-tool-inline :is(#rm-start,#tm-open) { width:calc(36px * var(--dx-ui-scale, 1)); height:calc(36px * var(--dx-ui-scale, 1)); max-width:100%; }
+#sidebar-tool-inline :is(#rm-start,#tm-open) svg { width:calc(19px * var(--dx-ui-scale, 1)); height:calc(19px * var(--dx-ui-scale, 1)); }
 #sidebar-tool-inline #rm-run { align-items:center; }
 #sidebar-tool-inline #rm-run button:not(#rm-open) { display:none; }
-#sidebar-tool-inline .rm-reading { position:relative; width:100%; min-height:36px; }
+#sidebar-tool-inline .rm-reading { position:relative; width:100%; min-height:calc(36px * var(--dx-ui-scale, 1)); }
 #sidebar-tool-inline #rm-open {
   display:block; position:absolute; inset:0; width:100%; padding:0;
   border:0; border-radius:var(--r-xs); background:transparent; cursor:pointer;
 }
 #sidebar-tool-inline #rm-time {
-  display:grid; justify-items:center; gap:1px; width:100%; padding:2px 0;
-  font-size:18px; font-weight:550; font-variant-numeric:tabular-nums; line-height:1; color:var(--fg);
+  display:grid; justify-items:center; gap:calc(1px * var(--dx-ui-scale, 1)); width:100%; padding:calc(2px * var(--dx-ui-scale, 1)) 0;
+  font-size:calc(18px * var(--dx-ui-scale, 1)); font-weight:550; font-variant-numeric:tabular-nums; line-height:1; color:var(--fg);
 }
 #sidebar-tool-inline .rm-reading:hover { background:var(--hover); }
-#rm-seconds { font-size:14px; color:var(--fg2); }
+#rm-seconds { font-size:calc(14px * var(--dx-ui-scale, 1)); color:var(--fg2); }
 #sidebar-tool-inline :is(#rm-start,#rm-open,#tm-open):focus-visible,
 #rail-timer :is(button,summary):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.timer-reading { display:flex; align-items:center; justify-content:space-between; gap:7px; min-width:0; }
-.timer-caption { display:grid; gap:3px; text-align:start; color:var(--fg); min-width:0; font-size:12px; font-weight:600; }
-.timer-caption .rt-phase { font-size:11px; letter-spacing:normal; text-align:start; text-transform:none; }
-.timer-reading .rt-time { font-size:25px; font-weight:500; font-family:var(--font-mono); letter-spacing:-.045em; }
+.timer-reading { display:flex; align-items:center; justify-content:space-between; gap:calc(7px * var(--dx-ui-scale, 1)); min-width:0; }
+.timer-caption { display:grid; gap:calc(3px * var(--dx-ui-scale, 1)); text-align:start; color:var(--fg); min-width:0; font-size:calc(12px * var(--dx-ui-scale, 1)); font-weight:600; }
+.timer-caption .rt-phase { font-size:calc(11px * var(--dx-ui-scale, 1)); letter-spacing:normal; text-align:start; text-transform:none; }
+.timer-reading .rt-time { font-size:calc(25px * var(--dx-ui-scale, 1)); font-weight:500; font-family:var(--font-mono); letter-spacing:-.045em; }
 /* Keep the small work label and focus outline readable even when the
    chosen accent is darker than the chrome (SC Teal in dark mode). */
 .timer-caption .rt-phase.work { color:color-mix(in srgb,var(--accent) 45%,var(--fg)); }
@@ -103,37 +104,174 @@ body.vertical #tabstrip.rail-collapsed #sidebar-tool-inline .sidebar-tool-panel 
 }
 @media (max-height:480px) {
   body.vertical #tabstrip.rail-open #sidebar-tool-inline { max-height:49vh; }
-  body.vertical #tabstrip.rail-open #sidebar-tool-inline .sidebar-tool-panel { padding-block:5px; }
-  #sidebar-tool-inline .sidebar-tool-panel #rail-timer { gap:4px; }
-  #sidebar-tool-inline .timer-options summary { padding-block:1px; }
+  body.vertical #tabstrip.rail-open #sidebar-tool-inline .sidebar-tool-panel { padding-block:calc(5px * var(--dx-ui-scale, 1)); }
+  #sidebar-tool-inline .sidebar-tool-panel #rail-timer { gap:calc(4px * var(--dx-ui-scale, 1)); }
+  #sidebar-tool-inline .timer-options summary { padding-block:calc(1px * var(--dx-ui-scale, 1)); }
 }
 .timer-options { min-width:0; flex:none; }
-.timer-options summary { padding:3px; cursor:pointer; color:var(--fg2); font-size:11px; }
-.timer-fields { display:grid; gap:8px; padding-block:6px 3px; }
+.timer-options summary { padding:calc(3px * var(--dx-ui-scale, 1)); cursor:pointer; color:var(--fg2); font-size:calc(11px * var(--dx-ui-scale, 1)); }
+.timer-fields { display:grid; gap:calc(8px * var(--dx-ui-scale, 1)); padding-block:calc(6px * var(--dx-ui-scale, 1)) calc(3px * var(--dx-ui-scale, 1)); }
 .rt-btns button { display:grid; place-items:center; min-width:0; }
 #rail-timer .transport-pause, #rail-timer [data-running="true"] .transport-play { display:none; }
 #rail-timer [data-running="true"] .transport-pause { display:block; }
 
 .sidebar-media-status { color:var(--fg2); }
-.sidebar-media-list { display:grid; gap:5px; list-style:none; margin:0; padding:0; }
+.sidebar-media-list { display:grid; gap:calc(5px * var(--dx-ui-scale, 1)); list-style:none; margin:0; padding:0; }
 .sidebar-media-list:empty { display:none; }
 .sidebar-media-list li {
-  display:grid; gap:4px; min-width:0; padding:6px;
+  display:grid; gap:calc(4px * var(--dx-ui-scale, 1)); min-width:0; padding:calc(6px * var(--dx-ui-scale, 1));
   border:1px solid var(--hair); border-radius:var(--r-xs); background:var(--bg);
 }
 .sidebar-media-list strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.sidebar-media-list span { color:var(--fg2); font-size:10px; }
+.sidebar-media-list span { color:var(--fg2); font-size:calc(10px * var(--dx-ui-scale, 1)); }
 .sidebar-media-list button:disabled { opacity:.5; cursor:default; }
 
 /* S-Release's Focus instrument, using Beta's one live timer instance in
    either placement. Keep enough contrast on the accent-filled play button. */
-:root:not([data-skin]) #rail-timer .rt-btns { gap:2px; }
+:root:not([data-skin]) #rail-timer .rt-btns { gap:calc(2px * var(--dx-ui-scale, 1)); }
 :root:not([data-skin]) #rail-timer .rt-btns button {
-  min-width:24px; height:28px; padding:0; border:0; border-radius:4px;
+  min-width:calc(24px * var(--dx-ui-scale, 1)); height:calc(28px * var(--dx-ui-scale, 1)); padding:0; border:0; border-radius:calc(4px * var(--dx-ui-scale, 1));
   color:var(--fg2); background:transparent;
 }
 :root:not([data-skin]) #rail-timer .rt-btns button:hover { color:var(--fg); background:var(--hover); }
 :root:not([data-skin]) #rail-timer #rt-toggle { flex:1.5; background:var(--accent); color:var(--accent-ink); }
-:root:not([data-skin]) #rail-timer .rt-bar { flex:none; height:2px; border-radius:0; background:var(--hair2); }
+:root:not([data-skin]) #rail-timer .rt-bar { flex:none; height:calc(2px * var(--dx-ui-scale, 1)); border-radius:0; background:var(--hair2); }
 :root:not([data-skin]) #rail-timer .timer-fields :is(input,select) { accent-color:var(--accent); }
-:root:not([data-skin]) #rail-timer .rt-blockhead { font:550 11px/1.35 var(--font); text-transform:none; letter-spacing:normal; }
+:root:not([data-skin]) #rail-timer .rt-blockhead { font:550 calc(11px * var(--dx-ui-scale, 1))/1.35 var(--font); text-transform:none; letter-spacing:normal; }
+
+/* Audio controls stay compact, static and scoped to Now Playing. */
+.sidebar-now-playing .sidebar-media-status {
+  border:1px dashed var(--hair2); border-radius:var(--r-sm);
+  padding:calc(10px * var(--dx-ui-scale, 1)); color:var(--fg2);
+  line-height:1.45;
+}
+.sidebar-now-playing .sidebar-media-list li {
+  gap:calc(7px * var(--dx-ui-scale, 1)); padding:calc(8px * var(--dx-ui-scale, 1));
+  border-radius:var(--r-sm); background:var(--field);
+}
+.sidebar-now-playing .sidebar-media-list li[data-current] { border-inline-start:2px solid var(--accent); }
+.sidebar-now-playing .sidebar-media-track {
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center;
+  gap:calc(7px * var(--dx-ui-scale,1)); min-width:0;
+}
+.sidebar-now-playing .sidebar-media-track svg {
+  box-sizing:border-box; width:calc(28px * var(--dx-ui-scale,1)); height:calc(28px * var(--dx-ui-scale,1));
+  padding:calc(5px * var(--dx-ui-scale,1)); border:1px solid var(--hair2); border-radius:var(--r-xs);
+  background:color-mix(in srgb,var(--accent) 16%,var(--bg));
+  color:var(--fg); fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round;
+}
+.sidebar-now-playing li:is([data-playing-paused],[data-muted]) .sidebar-media-track svg {
+  background:var(--bg); color:var(--fg2);
+}
+.sidebar-now-playing .sidebar-media-metadata {
+  display:grid; gap:calc(3px * var(--dx-ui-scale,1)); min-width:0;
+}
+.sidebar-now-playing .sidebar-media-track strong { font-weight:650; color:var(--fg); }
+.sidebar-now-playing .sidebar-media-track span {
+  max-width:100%; width:fit-content; padding:calc(2px * var(--dx-ui-scale, 1)) calc(5px * var(--dx-ui-scale, 1));
+  border-radius:var(--r-pill,999px); border:1px solid var(--hair); color:var(--fg2);
+  background:var(--bg2); overflow-wrap:anywhere;
+}
+.sidebar-now-playing .sidebar-media-list li[data-muted] .sidebar-media-track span {
+  background:transparent;
+}
+.sidebar-now-playing .sidebar-tool-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.sidebar-now-playing .sidebar-tool-actions button {
+  min-height:max(24px,calc(28px * var(--dx-ui-scale, 1))); overflow-wrap:anywhere;
+}
+
+/* Quick notes layout. */
+.sidebar-notes { min-width:0; gap:calc(8px * var(--dx-ui-scale, 1)); }
+.sidebar-notes textarea {
+  box-sizing:border-box; display:block; line-height:1.5; min-width:0;
+  padding:calc(7px * var(--dx-ui-scale, 1));
+}
+.sidebar-notes-footer { display:grid; gap:calc(5px * var(--dx-ui-scale, 1)); min-width:0; }
+.sidebar-notes-footer output {
+  color:var(--fg2); line-height:1.4;
+  padding-inline:calc(2px * var(--dx-ui-scale, 1));
+}
+.sidebar-notes-footer button {
+  min-height:max(24px,calc(29px * var(--dx-ui-scale, 1))); font-weight:600;
+  background:color-mix(in srgb,var(--accent) 20%,var(--field));
+  border-color:color-mix(in srgb,var(--accent) 44%,var(--hair2));
+}
+.sidebar-notes-footer button[aria-disabled="true"] { color:var(--fg2); cursor:default; }
+:is(.sidebar-notes,.sidebar-now-playing) :is(textarea,select,input,button):focus-visible {
+  outline:2px solid var(--fg); outline-offset:-2px;
+}
+@media (forced-colors:active) {
+  :is(.sidebar-notes,.sidebar-now-playing) :is(textarea,select,input,button):focus-visible {
+    outline-color:Highlight;
+  }
+}
+
+/* Stopwatch: one restrained, scalable instrument in Inline and Popup. */
+.sidebar-stopwatch { grid-template-columns:minmax(0,1fr); min-width:0; }
+.sidebar-stopwatch-readout {
+  display:grid; gap:calc(6px * var(--dx-ui-scale,1)); min-width:0;
+  padding:calc(8px * var(--dx-ui-scale,1)); container-type:inline-size;
+  border:1px solid var(--hair2); border-radius:var(--r-xs); background:var(--bg);
+}
+.sidebar-stopwatch-heading {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:calc(4px * var(--dx-ui-scale,1)); min-width:0;
+}
+.sidebar-stopwatch-caption, .sidebar-stopwatch-status {
+  color:var(--fg2); font-size:calc(10px * var(--dx-ui-scale,1)); font-weight:550; line-height:1.25;
+}
+.sidebar-stopwatch-status {
+  display:inline-flex; align-items:center; gap:calc(4px * var(--dx-ui-scale,1));
+  padding:calc(2px * var(--dx-ui-scale,1)) calc(6px * var(--dx-ui-scale,1));
+  border-radius:999px; border:1px solid var(--hair2); background:var(--field);
+}
+.sidebar-stopwatch-status::before {
+  content:""; width:calc(5px * var(--dx-ui-scale,1)); aspect-ratio:1;
+  border:1px solid currentColor; border-radius:50%;
+}
+.sidebar-stopwatch-readout[data-phase="running"] .sidebar-stopwatch-status {
+  color:var(--fg); border-color:color-mix(in srgb,var(--accent) 55%,var(--hair2));
+  background:color-mix(in srgb,var(--accent) 16%,var(--field));
+}
+.sidebar-stopwatch-readout[data-phase="running"] .sidebar-stopwatch-status::before { background:currentColor; }
+.sidebar-tool-panel .sidebar-stopwatch-readout output {
+  display:block; direction:ltr; text-align:center; line-height:1.2; font-weight:550; user-select:text;
+  font-family:var(--font-mono,monospace); font-size:calc(23px * var(--dx-ui-scale,1));
+  font-size:clamp(calc(13px * var(--dx-ui-scale,1)),17cqi,calc(33px * var(--dx-ui-scale,1)));
+}
+.sidebar-stopwatch-actions {
+  display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);
+  gap:calc(4px * var(--dx-ui-scale,1)); min-width:0;
+}
+.sidebar-tool-fields .sidebar-stopwatch-actions button {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+  gap:calc(4px * var(--dx-ui-scale,1)); box-sizing:border-box; overflow-wrap:anywhere;
+  min-height:max(24px,calc(30px * var(--dx-ui-scale,1))); font-weight:550;
+}
+.sidebar-stopwatch-actions button svg {
+  flex:none; width:calc(13px * var(--dx-ui-scale,1)); height:calc(13px * var(--dx-ui-scale,1));
+  fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round;
+}
+.sidebar-stopwatch-actions .sidebar-stopwatch-primary {
+  color:var(--fg); border-color:color-mix(in srgb,var(--accent) 55%,var(--hair2));
+  background:color-mix(in srgb,var(--accent) 21%,var(--field));
+}
+.sidebar-stopwatch-actions button:focus-visible { outline:2px solid var(--fg); outline-offset:-2px; }
+@media (forced-colors:active) {
+  .sidebar-stopwatch-actions button:focus-visible { outline-color:Highlight; }
+}
+
+/* Audio transport is primary; switching tabs and mute stay distinct. */
+.sidebar-now-playing .sidebar-media-transport {
+  grid-column:1/-1; font-weight:600;
+  background:color-mix(in srgb,var(--accent) 15%,var(--field));
+  border-color:color-mix(in srgb,var(--accent) 40%,var(--hair2));
+}
+.sidebar-now-playing .sidebar-media-transport[aria-disabled="true"] { opacity:.65; cursor:progress; }
+.sidebar-now-playing .sidebar-media-list li[data-playing-paused] .sidebar-media-track span {
+  border-style:dashed; background:var(--bg);
+}
+.sidebar-now-playing .sidebar-media-feedback {
+  margin:0; padding:calc(6px * var(--dx-ui-scale,1)); color:var(--fg2); font-size:calc(11px * var(--dx-ui-scale,1));
+}
+.sidebar-now-playing .sidebar-media-feedback[hidden] { display:none; }

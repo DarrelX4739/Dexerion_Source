@@ -120,4 +120,87 @@ function uniqueSavePath(dir, safeFilename, running) {
   return null;
 }
 
-module.exports = { extensionRule, nativeDirectory, storedRule, routedDirectory, safeDownloadName, uniqueSavePath, sameSavePath };
+function directoryIdentity(folder) {
+  const stat = fs.lstatSync(folder, { bigint: true });
+  if (!stat.isDirectory() || pathKey(fs.realpathSync.native(folder)) !== pathKey(folder)) {
+    throw new Error('Download folder changed');
+  }
+  return { dev: stat.dev, ino: stat.ino };
+}
+
+function sameDirectory(folder, identity) {
+  try {
+    const current = directoryIdentity(folder);
+    return current.dev === identity.dev && current.ino === identity.ino;
+  } catch {
+    return false;
+  }
+}
+
+function stageRoutedPdf(target) {
+  const extension = path.extname(target);
+  // Chromium moves and reopens its working file on Windows. Keep that
+  // operation within the legacy path budget even when the final name is long.
+  const legacyLimit = 260;
+  if (process.platform !== 'win32' || extension.toLowerCase() !== '.pdf' || target.length < legacyLimit) return null;
+  const folder = path.dirname(target);
+  const prefix = path.join(folder, '.dex-');
+  const name = 'file' + extension;
+  if (path.join(prefix + 'XXXXXX', name).length >= legacyLimit) return null;
+  let stage;
+  try {
+    const parent = directoryIdentity(folder);
+    const directory = fs.mkdtempSync(prefix);
+    const identity = directoryIdentity(directory);
+    const file = path.join(directory, name);
+    const probe = path.join(directory, 'link-check');
+    stage = { folder, parent, directory, identity, file, probe };
+    // A hard link preserves the native file's streams and publishes only if
+    // the target is still free. Volumes without links keep the native path.
+    fs.writeFileSync(file, '', { flag: 'wx' });
+    fs.linkSync(file, probe);
+    fs.unlinkSync(probe);
+    fs.unlinkSync(file);
+    return stage;
+  } catch {
+    if (stage) discardStagedPdf(stage);
+    return null;
+  }
+}
+
+function discardStagedPdf(stage) {
+  if (!sameDirectory(stage.folder, stage.parent) || !sameDirectory(stage.directory, stage.identity)) return true;
+  for (const file of [stage.probe, stage.file]) {
+    try { fs.unlinkSync(file); } catch {}
+  }
+  try {
+    fs.rmdirSync(stage.directory);
+    return true;
+  } catch (error) {
+    return !['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(error.code);
+  }
+}
+
+function publishStagedPdf(stage, originalTarget, filename, reserved, bytes) {
+  if (!sameDirectory(stage.folder, stage.parent) || !sameDirectory(stage.directory, stage.identity)) {
+    throw new Error('Download folder changed');
+  }
+  const file = fs.lstatSync(stage.file);
+  if (!file.isFile() || file.size !== bytes) throw new Error('The finished download is missing or incomplete');
+  let target = originalTarget;
+  for (let attempt = 0; target && attempt <= MAX_SAVE_NUMBER; attempt++) {
+    try {
+      fs.linkSync(stage.file, target);
+      return target;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      target = uniqueSavePath(stage.folder, filename, [...reserved, target]);
+    }
+  }
+  throw new Error('No unused download filename is available');
+}
+
+module.exports = {
+  extensionRule, nativeDirectory, storedRule, routedDirectory, safeDownloadName, uniqueSavePath, sameSavePath,
+  stageRoutedPdf, discardStagedPdf, publishStagedPdf,
+};

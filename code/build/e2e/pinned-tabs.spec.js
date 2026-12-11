@@ -151,6 +151,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
       await expect(ordinarySelect).toHaveAccessibleName('Ordinary');
 
       async function capture(label, selected, otherFocus, checks = {}) {
+        const visualRow = checks.compactPin ? '#compact-pin-toggle' : row(selected);
         const sample = () => win.evaluate(([row, focus, other]) => {
           const active = document.querySelector(row), target = document.querySelector(focus);
           const inactiveFocus = other ? document.querySelector(other) : null;
@@ -187,14 +188,15 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             const [l,y,r] = toBox(node), cx = (r-l)*.3;
             return [l+cx,y-offset-width-1,r-cx,y-offset+1];
           };
-          return { active: active.classList.contains('active'), focusVisible: target.matches(':focus-visible'),
+          return { active: active.classList.contains('active') || active.getAttribute('aria-current') === 'page', focusVisible: target.matches(':focus-visible'),
             focused: document.activeElement === target, outline: focusStyle.outlineStyle,
             focusedBox:topOutline(target), stripeBox, rowBox:[left,top,right,bottom],
             priorFocusVisible: inactiveFocus ? inactiveFocus.matches(':focus-visible') : null,
-            stripe: rgb(stripeStyle.backgroundColor), outlineColor:rgb(focusStyle.outlineColor),
+            stripe: rgb(stripeStyle.backgroundColor), rowFill:rgb(rowStyle.backgroundColor),
+            outlineColor:rgb(focusStyle.outlineColor),
             forced:matchMedia('(forced-colors: active)').matches, dpr:devicePixelRatio,
             theme:document.documentElement.dataset.theme || '' };
-        }, [row(selected), otherFocus, checks.priorFocus || null]);
+        }, [visualRow, otherFocus, checks.priorFocus || null]);
         function matches(image, under, box, color) {
           let count = 0;
           const alpha = color[3] / 255;
@@ -213,7 +215,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
           }
           return count;
         }
-        const stripeOff = row(selected)+'::after { visibility:hidden !important; }';
+        const stripeOff = visualRow+'::after { visibility:hidden !important; }';
         const focusOff = otherFocus+' { outline-style:none !important; }';
         const priorOff = checks.priorFocus ? checks.priorFocus+' { outline-style:none !important; }' : '';
         let lastCapture, lastEvaluated, lastAttempt, recorded;
@@ -234,6 +236,12 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             if (before && before.forced !== checks.forced) reasons.push('forced-colors-media');
             if (before && (!before.focusVisible || before.outline === 'none')) reasons.push('focus-visible-outline');
             if (before && (!before.stripeBox || !before.focusedBox)) reasons.push('computed-geometry');
+            if (before && checks.compactPin && !checks.forced) {
+              const lum=rgba=>rgba.slice(0,3).reduce((sum,v,i)=>sum+[.2126,.7152,.0722][i]*
+                ((v/=255)<=.04045?v/12.92:((v+.055)/1.055)**2.4),0);
+              const bg=lum(before.rowFill), fg=lum(before.stripe);
+              if ((Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)<3) reasons.push('compact-pin-stripe-contrast');
+            }
             let png, clearStripe, clearFocus;
             const shot = style => win.screenshot({ scale:fractionalRail ? 'device' : 'css', timeout:1600, ...(style ? {style} : {}) });
             try {
@@ -312,6 +320,9 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
 
       for (const mode of (fractionalRail ? ['compact','expanded'] : ['expanded','compact'])) {
         await setRail(mode);
+        const compactPin = mode === 'compact';
+        const launcher = '#compact-pin-toggle';
+        const activePin = compactPin ? win.locator(launcher) : pinnedSelect;
         await expect(rail).toHaveClass(mode === 'expanded' ? /rail-open/ : /rail-collapsed/);
         for (const appearance of (fractionalRail ? ['light','dark'] : ['forced','light','dark'])) {
           const forced = appearance === 'forced';
@@ -323,7 +334,7 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
           await ordinarySelect.press('Enter');
           await expect(ordinarySelect).toHaveAttribute('aria-current','page');
           await expect(pinnedRow).toHaveCount(0);
-          const shortcut=win.locator(starred);
+          const shortcut=win.locator(compactPin ? launcher : starred);
           if (mode === 'expanded' && forced) {
             // Reach the same shortcut through sequential keyboard navigation.
             // The bounded walk starts at a real neighboring control, not the
@@ -339,31 +350,38 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
             await win.keyboard.press('Shift');
           }
           await expect(shortcut).toBeFocused();
-          if (forced) await capture(group+'-ordinary-and-starred', ordinaryId, starred, { forced });
+          if (forced) await capture(group+'-ordinary-and-pins', ordinaryId, compactPin ? launcher : starred, { forced });
           const ids=(await state()).tabs.map(tab=>tab.id);
           await win.keyboard.press('Enter');
-          await expect(pinnedSelect).toBeFocused();
-          await expect(pinnedSelect).toHaveAttribute('aria-current','page');
+          if (compactPin) {
+            const closedPin = win.locator('#compact-pin-items').getByRole('button',{name:'Open pinned tab: Favorite',exact:true});
+            await win.keyboard.press('Tab');
+            await expect(closedPin).toBeFocused();
+            await win.keyboard.press('Enter');
+          }
+          await expect(activePin).toBeFocused();
+          await expect(activePin).toHaveAttribute('aria-current','page');
           expect((await state()).tabs.map(tab=>tab.id)).toEqual(ids);
-          const pinSelector=row(favoriteId)+' .tab-select', ordinarySelector=row(ordinaryId)+' .tab-select';
-          const selected=await capture(group+'-selected-pin', favoriteId, pinSelector, { forced });
+          const pinSelector=compactPin ? launcher : row(favoriteId)+' .tab-select', ordinarySelector=row(ordinaryId)+' .tab-select';
+          const selected=await capture(group+'-selected-pin', favoriteId, pinSelector, { forced, compactPin });
           await ordinarySelect.focus();
           await win.keyboard.press('Shift');
           await expect(ordinarySelect).toBeFocused();
-          await expect(pinnedSelect).toHaveAttribute('aria-current','page');
+          await expect(activePin).toHaveAttribute('aria-current','page');
           const moved=await capture(group+'-focus-moved', favoriteId, ordinarySelector,
-            { forced, priorFocus:pinSelector, priorPaint:selected });
+            { forced, compactPin, priorFocus:pinSelector, priorPaint:selected });
           if (selected?.stripeBox && moved?.stripeBox) {
             expect(moved.stripeBox).toEqual(selected.stripeBox);
             expect(moved.stripe).toEqual(selected.stripe);
           }
         }
-        await pinnedSelect.focus();
+        await activePin.focus();
         await win.keyboard.press('Shift');
-        await setRail(mode === 'expanded' ? 'compact' : 'expanded');
-        await expect(rail).toHaveClass(mode === 'expanded' ? /rail-collapsed/ : /rail-open/);
-        await expect(pinnedSelect).toBeFocused();
-        await expect(pinnedSelect).toHaveAttribute('aria-current','page');
+        await setRail(compactPin ? 'expanded' : 'compact');
+        await expect(rail).toHaveClass(compactPin ? /rail-open/ : /rail-collapsed/);
+        const transferred = compactPin ? pinnedSelect : win.locator(launcher);
+        await expect(transferred).toBeFocused();
+        await expect(transferred).toHaveAttribute('aria-current','page');
       }
       expect(rejected, 'Every appearance and focus state needs independent stripe and outline paint').toEqual([]);
     } finally {
@@ -424,25 +442,31 @@ if (process.env.DEX_E2E_RAIL_CONTRAST === '1') {
           await applyMode('compact');
           await expect(rail).toHaveClass(/rail-collapsed/);
         }
-        const star = win.locator('.starred-shortcut[data-bookmark-url="'+favorite+'"]');
-        await star.press('Enter');
+        const compact = mode === 'compact';
         const select = row(pinId).locator('.tab-select');
-        await expect(select).toBeFocused();
-        await expect(select).toHaveAttribute('aria-current','page');
+        const activePin = compact ? win.locator('#compact-pin-toggle') : select;
+        if (compact) {
+          await activePin.press('Enter');
+          await win.locator('#compact-pin-items [data-key="'+pinId+'"] .compact-pin-button').press('Enter');
+        } else {
+          await win.locator('.starred-shortcut[data-bookmark-url="'+favorite+'"]').press('Enter');
+        }
+        await expect(activePin).toBeFocused();
+        await expect(activePin).toHaveAttribute('aria-current','page');
         const before = await state();
         const screenshot = suffix=>win.screenshot({
           path:info.outputPath('rail-contrast-'+mode+'-keyboard-unpin'+suffix+'.png'),
           scale:fractionalRail ? 'device' : 'css',timeout:5000,
         });
         if (mode==='compact') await screenshot('-selected');
-        const unpin = row(pinId).getByRole('button',{name:'Unpin tab',exact:true});
+        const unpin = compact ? win.locator('#compact-pin-unpin') : row(pinId).getByRole('button',{name:'Unpin tab',exact:true});
         await win.keyboard.press('Tab');
         await expect(unpin).toBeFocused();
         await expect(unpin).toBeVisible();
         await expect.poll(()=>unpin.evaluate(el => el.matches(':focus-visible') &&
           getComputedStyle(el).outlineStyle!=='none' && parseFloat(getComputedStyle(el).outlineWidth)>0)).toBe(true);
         await win.keyboard.press('Shift+Tab');
-        await expect(select).toBeFocused();
+        await expect(activePin).toBeFocused();
         await win.keyboard.press('Tab');
         await expect(unpin).toBeFocused();
         await screenshot('');

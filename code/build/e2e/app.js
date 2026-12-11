@@ -87,8 +87,12 @@ async function launchOnce(options, record, recordNative) {
         // iframe was flaky with a real GPU, so the default harness forces
         // software compositing. Power benchmarks pass gpu:'adaptive' to launch
         // the shipped Adaptive GPU policy instead; it is not a user setting.
-        args: [...(packaged ? [] : ['.']), '--user-data-dir=' + profile,
-          ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']), ...keyringArgs(options), ...(options.args || [])],
+        args: [...(packaged ? [] : [
+          ...(process.platform === 'win32' ? ['-r', path.join(__dirname, 'windows-electron-ready.cjs')] : []),
+          '.',
+        ]), '--user-data-dir=' + profile,
+          ...((options.gpu || process.env.DEX_E2E_GPU) === 'adaptive' ? [] : ['--gpu=off']),
+          ...keyringArgs(options), ...(options.args || [])],
         env,
         timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
       });

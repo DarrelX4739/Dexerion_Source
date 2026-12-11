@@ -106,4 +106,57 @@ function settingsMatch(source,command) {
       !/\b(?:volume|noise|sound|audio|music|louder|quieter)\b/.test(controls)))) return false;
   return true;
 }
-module.exports={settingsMatch};
+
+// Guard only clearly attached time qualifiers after a real provider-selected
+// timer start; this neither selects the tool nor parses a schedule. "Tomorrow's
+// rehearsal" is a purpose, not a time to start today's countdown.
+const timerAnchor=/\b(?:start(?:ing)?|begin(?:ning)?|kick off|launch|set(?: up)?|give me|pomodoro|promodoro|timer|(?:focus|work|study) (?:session|block|sprint)|focus for|concentrat(?:e|ing))\b/g;
+const leadingTime=/^(?:(?:please|(?:hey )?dexi|ok(?:ay)?|(?:can|could|would) you)[,\s]+)*$/;
+const leadingStart=/^(?:(?:please|(?:can|could|would) you|let's)\s+)*(?:start|begin|launch|set|give me|kick off|focus for)\b/;
+const requestLead=/^(?:please\s+)?(?:(?:i|we)(?:\s+(?:want|need)|(?:'d| would)\s+like)|(?:can|could|may) (?:i|we)\s+(?:have|get))\s+/;
+const requestedSession=/^(?:(?:you\s+)?to\s+(?:(?:start|begin|launch|set)\s+)?)?(?:(?:a|an|the|my|our)\s+)?(?:\d{1,3}[ -]+(?:minutes?|mins?|hours?|hrs?)\s+(?:(?:of|to)\s+)?)?(?:timer|p(?:ro|o)modoro|focus|concentrat(?:e|ing)|(?:work|study) (?:session|block|sprint))\b/;
+function leadingTimerRequest(text) {
+  if (leadingStart.test(text)) return true;
+  const lead=requestLead.exec(text);
+  return Boolean(lead && requestedSession.test(text.slice(lead[0].length)));
+}
+const otherPurpose=/\b(?:because\b|so (?:that|i|we|you)\b|(?:to prep(?:are)?|in preparation for|while|until)\b|for (?:my|our|your|their|his|her|the|tomorrow's|tonight's)\s|(?:block(?:ing)?|play(?:ing)?|keep me off|stop|end(?:ing|s)?|finish)\s)/;
+const month='(?:january|february|march|april|may|june|july|august|september|october|november|december)';
+const ordinal='\\d{1,2}(?:st|nd|rd|th)?';
+const day='(?:tomorrow|tomorow|tmrw|tonight|later(?: today)?|not (?:now|yet)|next (?:week|month|year|weekend|time)|this (?:morning|afternoon|evening|weekend)|(?:(?:next|this) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|\\d{4}-\\d\\d-\\d\\d|'+month+' '+ordinal+'|'+ordinal+' (?:of )?'+month+')';
+const clock='(?:\\d{1,2}:\\d\\d(?:\\s*(?:am|pm))?|\\d{1,2}(?:\\s*\\d\\d)?\\s*(?:am|pm)|noon|midday|midnight)';
+const delay='(?:in|after)\\s+(?:(?:(?:about|roughly)\\s+)?(?:\\d{1,3}|a few|a couple of)\\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)|a (?:bit|while|moment))';
+const startQualifier=new RegExp('\\b(?:(?<day>(?:on\\s+)?'+day+')\\b|(?:(?:at|for|around|by)\\s+)?'+clock+'\\b|'+delay+'\\b|'+
+  '(?:at|around|by)\\s+\\d{1,2}(?![\\w.:/%-]|\\s*(?:%|percent\\b|per cent\\b|minutes?\\b|mins?\\b|hours?\\b))|'+
+  'not\\s+until(?=\\s+[a-z\\d])|'+
+  "(?<trigger>(?:(?:when(?:ever)?|once|after)\\s+[a-z]|(?:at|during)\\s+(?:(?:my|our|the)\\s+)?(?:next|tomorrow's|tonight's)\\s+[a-z]|(?:at|by)\\s+(?:the\\s+)?(?:start|beginning|end)\\s+of\\s+[a-z])))",'g');
+const dayFollower=/^(?:\d|[^a-z]|(?:at|around|after|before|by|in|on|next|morning|afternoon|evening|night|please|thanks|maybe|perhaps|start|begin|set|launch|focus|for|with|and|or|can|could|would)\b)/;
+function explicitDelayedStart(source) {
+  const clean=numeric(source.replace(/"[^"\r\n]*"|“[^”\r\n]*”/g,' ')
+    .replace(/[’]/g,"'").replace(/\b([ap])\.\s*m\.?/gi,'$1m')
+    .replace(/https?:\/\/[^\s,;]+|(?:[a-z\d-]+\.)+[a-z]{2,}(?:[/?#][^\s,;]*)?/gi,' '));
+  for (const part of clean.split(/[;!?\n]+|\.(?=\s|$)/)) {
+    for (const m of part.matchAll(startQualifier)) {
+      const before=part.slice(0,m.index).trimStart();
+      const after=part.slice(m.index+m[0].length);
+      if (m.groups.day && (/^'s\b/.test(after) || after.trim()&&!dayFollower.test(after.trimStart()))) continue;
+      if (leadingTime.test(before)) {
+        const rest=after.replace(startQualifier,' ').replace(/^[\s,–—-]+/,'').trimEnd();
+        const boundary=after.indexOf(',');
+        if (/^(?:please|thanks)?$/.test(rest) || leadingTimerRequest(rest) ||
+            (boundary>=0 && leadingTimerRequest(after.slice(boundary+1).trimStart()))) return true;
+      }
+      const anchor=[...before.matchAll(timerAnchor)].at(-1);
+      if (!anchor) continue;
+      const attached=before.slice(anchor.index+anchor[0].length);
+      if (otherPurpose.test(attached)) continue;
+      // A condition on a following break describes the later phase, not
+      // the reviewed start. Keep the existing work/break grounding intact.
+      if ((m.groups.trigger || m[0].startsWith('after ')) && /\b(?:with|then|followed by)\b[^,]*\b(?:break|rest)\b/.test(attached)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+module.exports={settingsMatch,explicitDelayedStart};

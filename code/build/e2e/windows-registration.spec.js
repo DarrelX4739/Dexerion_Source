@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
@@ -52,12 +53,12 @@ async function readValues(rows) {
   `);
 }
 
-async function sendSecondInstance(profile, urls) {
+async function sendSecondInstance(profile, urls, cwd = path.dirname(executable)) {
   const args = ['--user-data-dir=' + profile, '--gpu=off', ...urls].map(argument => {
     assert.ok(!/["\r\n]/.test(argument), 'test fixture must be safe to quote as a Windows argv value');
     return '"' + argument + '"';
   });
-  const input = Buffer.from(JSON.stringify({ executable, cwd: path.dirname(executable), args }), 'utf8').toString('base64');
+  const input = Buffer.from(JSON.stringify({ executable, cwd, args }), 'utf8').toString('base64');
   // Use the Windows native launcher, not Node's capture pipes on the GUI exe.
   // Start-Process handles a Unicode executable path separately from its argv.
   return powershellJson(`
@@ -83,7 +84,7 @@ test('installed registration leaves UserChoice intact and still handles first an
     response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
     response.end('<title>Local launch fixture</title><main>Ready</main>');
   });
-  let run;
+  let run, profile;
   try {
     await new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -92,8 +93,13 @@ test('installed registration leaves UserChoice intact and still handles first an
     const origin = 'http://127.0.0.1:' + server.address().port;
     const first = '/first?q=a%20b&src=windows';
     const second = '/second';
-    run = await launchDexerion({ attempts: 1, args: [origin + first] });
-    const { app, win, profile } = run;
+    // Only this throwaway profile opts out of update checking and release UI.
+    profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-e2e-registration-'));
+    fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
+      autoUpdate: false, whatsNewSeenVersion: '999.0.0',
+    }), { flag: 'wx' });
+    run = await launchDexerion({ attempts: 1, profile, chromiumSandbox: true, args: [origin + first] });
+    const { app, win } = run;
     const invoke = channel => win.evaluate(name => window.dexerion.invoke(name), channel);
     const active = async () => {
       const state = await invoke('dex:get-state');
@@ -101,8 +107,16 @@ test('installed registration leaves UserChoice intact and still handles first an
     };
     await expect.poll(() => seen.has(first)).toBe(true);
     await expect.poll(active).toBe(origin + first);
-    const actualExe = await app.evaluate(({ app }) => app.getPath('exe'));
-    assert.equal(path.resolve(actualExe).toLowerCase(), path.resolve(executable).toLowerCase());
+    const { actualExe, appPath, packaged, noSandbox, userData } = await app.evaluate(({ app }) => ({
+      actualExe: app.getPath('exe'), appPath: app.getAppPath(), packaged: app.isPackaged,
+      noSandbox: app.commandLine.hasSwitch('no-sandbox'), userData: app.getPath('userData'),
+    }));
+    assert.equal(packaged, true);
+    assert.equal(noSandbox, false);
+    const canonical = text => path.resolve(text).toLowerCase();
+    assert.equal(canonical(actualExe), canonical(executable));
+    assert.equal(canonical(appPath), canonical(path.join(path.dirname(executable), 'resources', 'app.asar')));
+    assert.equal(canonical(userData), canonical(profile));
     const entries = expectedRegistration(actualExe);
     expect(entries).toHaveLength(16);
     const registered = await readValues(entries);
@@ -114,27 +128,38 @@ test('installed registration leaves UserChoice intact and still handles first an
       supported: true, registered: true, http: httpDefault, https: httpsDefault,
       isDefault: httpDefault === 'DexerionHTML' && httpsDefault === 'DexerionHTML',
     });
-    const localFile = path.join(profile, 'launch fixture.html');
+    const localFile = path.join(profile, 'launch fixture.xhtml');
     const localUrl = pathToFileURL(localFile).href;
-    fs.writeFileSync(localFile, '<title>Local HTML launch fixture</title><main>Ready</main>');
-    const primaryPaths = await app.evaluate(({ app }, localPath) => {
+    fs.writeFileSync(localFile, '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Local HTML launch fixture</title></head><body><main>Ready</main></body></html>');
+    const primaryPaths = await app.evaluate(({ app }, { localPath, localName }) => {
       app.dexNativeTestHandoffs = [];
-      app.on('second-instance', (_event, args, cwd) => {
-        app.dexNativeTestHandoffs.push({ cwd, profileArg: args.find(arg => arg.startsWith('--user-data-dir=')),
-          urls: args.filter(arg => arg === localPath || String(arg).startsWith('http://127.0.0.1:')) });
+      app.on('second-instance', (_event, args, cwd, data) => {
+        app.dexNativeTestHandoffs.push({ cwd, forwarded: data?.launchUrls, profileArg: args.find(arg => arg.startsWith('--user-data-dir=')),
+          urls: args.filter(arg => arg === localPath || arg === localName || String(arg).startsWith('http://127.0.0.1:')) });
       });
       return { userData: app.getPath('userData'), cwd: process.cwd() };
-    }, localFile);
+    }, { localPath: localFile, localName: path.basename(localFile) });
     // Windows' registered "%1" invokes the exe once per target. Electron
     // rejects surplus arguments after a URL before handing control to JS.
-    const secondaryExits = [];
-    for (const target of [origin + second, localFile]) {
-      secondaryExits.push(await sendSecondInstance(primaryPaths.userData, [target]));
-    }
+    const windowSurface = mode => app.evaluate(({ BrowserWindow }, mode) => {
+      const shell = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
+      if (mode === 'minimize') shell.minimize();
+      if (mode === 'hide') shell.hide();
+      return { visible:shell.isVisible(), minimized:shell.isMinimized() };
+    }, mode);
+    await windowSurface('minimize');
+    await expect.poll(() => windowSurface()).toMatchObject({ minimized:true });
+    const secondaryExits = [await sendSecondInstance(primaryPaths.userData, [origin + second])];
+    await expect.poll(() => windowSurface()).toEqual({ visible:true, minimized:false });
+    await expect.poll(active).toBe(origin + second);
+    await windowSurface('hide');
+    await expect.poll(() => windowSurface()).toMatchObject({visible:false});
+    secondaryExits.push(await sendSecondInstance(primaryPaths.userData, [path.basename(localFile)], profile));
+    await expect.poll(() => windowSurface()).toEqual({ visible:true, minimized:false });
     console.log('Secondary process status:', JSON.stringify(secondaryExits));
     try {
-      await expect.poll(() => app.evaluate(({ app }) => app.dexNativeTestHandoffs.flatMap(handoff => handoff.urls)))
-        .toEqual([origin + second, localFile]);
+      await expect.poll(() => app.evaluate(({ app }) => app.dexNativeTestHandoffs.flatMap(handoff => handoff.forwarded || [])))
+        .toEqual([origin + second, localUrl]);
     } finally {
       const handoffs = await app.evaluate(({ app }) => app.dexNativeTestHandoffs);
       console.log('Native handoff paths:', JSON.stringify({ primary: { requestedProfile: profile, ...primaryPaths },
@@ -151,11 +176,13 @@ test('installed registration leaves UserChoice intact and still handles first an
     expect(await readValues(choices)).toEqual(before);
     expect(await readValues(entries)).toEqual(registered);
   } finally {
-    if (run) {
-      try { await run.app.close(); }
-      finally { fs.rmSync(run.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    try { if (run) await run.app.close(); }
+    finally {
+      try { if (profile) fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+      finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
     }
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
   }
 });

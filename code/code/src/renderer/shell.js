@@ -33,11 +33,8 @@ function navigateOmnibox(item, value = omni.value, tabId = S?.active) {
   const input = item ? (item.kind === 'goto' && item.url ? item.url : item.phrase || item.label) : value;
   const source = item?.kind === 'keyword' ? { source: 'keyword', revision: item.revision }
     : !item && typeof input === 'string' && /^\s*![A-Za-z][A-Za-z0-9-]{0,23}(?: |$)/.test(input) ? { source: 'typed' } : null;
-  const searchSession = window.dexAiSearch?.navigationSession?.();
   const address = source || { source: 'omnibox' };
-  if (searchSession != null) address.searchSession = searchSession;
   return window.dexerion.invoke('dex:navigate', tabId, input, address).then(result => {
-    window.dexAiSearch?.dismissAcceptedNavigation?.(result?.searchDismissed);
     if (result?.error) commandStatus(result.error);
   });
 }
@@ -131,6 +128,7 @@ function updateWindowOverlay() {
   document.documentElement.toggleAttribute('data-window-caption-left', onLeft);
   reportChrome();
 }
+window.addEventListener('dex-ui-zoom-updated', () => requestAnimationFrame(reportChrome));
 
 async function refresh() {
   // A save or navigation can push newer state while this snapshot is in
@@ -148,7 +146,7 @@ window.dexerion.on('dex:store-detected', ({ url }) => {
   pendingStoreUrl = url;
   $('#store-banner').hidden = false;
 });
-window.dexerion.on('dex:menu', (action) => menuAction(action));
+window.dexerion.on('dex:menu', (action, invocation) => { if (!document.body.inert) menuAction(action, invocation); });
 window.dexerion.on('dex:history-updated', () => {});
 window.dexerion.on('dex:bookmark-error', message => commandStatus(message));
 // Video fullscreen: the main process owns the window state; the shell only
@@ -177,7 +175,9 @@ function render(s) {
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
   reconcileTabSelection(s);
+  updateCompactPins(s);
   updateTabRail(s);
+  restoreCompactUnpinFocus(s);
   updateStarredShortcuts(s);
   updateTabFailure(s.tabFailure, s.navigationWaiting);
   updateChromeRest(s);
@@ -236,6 +236,7 @@ function updateInspector(s) {
   const h = ins.header || {};
   bar.hidden = false;
   document.body.classList.toggle('ins-right', ins.dock === 'right');
+  // Main and the element layout now share the same DIP coordinates.
   bar.style.left = (h.x || 0) + 'px';
   bar.style.top = (h.y || 0) + 'px';
   bar.style.width = (h.width || 0) + 'px';
@@ -411,10 +412,10 @@ function tabClick(event, tab) {
   }
   clearTabSelection();
   selectionAnchor = tab.pinned ? null : tab.id;
-  const searchSession = window.dexAiSearch?.navigationSession?.();
-  window.dexerion.invoke('dex:activate-tab', tab.id, searchSession).then(result => {
-    window.dexAiSearch?.dismissAcceptedNavigation?.(result?.searchDismissed);
-  }).catch(() => {});
+  activateRailTab(tab.id).catch(() => {});
+}
+function activateRailTab(id) {
+  return window.dexerion.invoke('dex:activate-tab', id);
 }
 async function runBulk(action, destination) {
   if (bulkBusy || !selectedTabs.size) return;
@@ -463,8 +464,9 @@ function buildTabs(s) {
   const focusPart = focused?.dataset.tabPart;
   railActivePin.replaceChildren();
   railActivePin.hidden = true;
-  for (const node of [...tabsEl.children]) if (node !== railPins && node !== plus) node.remove();
+  for (const node of [...tabsEl.children]) if (node !== compactPins && node !== railPins && node !== plus) node.remove();
   const groups = new Map((s.groups || []).map(g => [g.id, g]));
+  const tabContext = window.DexTabRail?.duplicateTabContext?.(s.tabs);
   if (geditFor && !groups.has(geditFor)) closeGroupEditor();
   for (const id of collapsedGroups) if (!groups.has(id)) collapsedGroups.delete(id);
   let lastG = null;
@@ -482,7 +484,7 @@ function buildTabs(s) {
     if (g && g.id !== lastG) tabsEl.insertBefore(groupChip(g,s),plus);
     lastG = g ? g.id : null;
     if (g && collapsedGroups.has(g.id)) return;
-    tabsEl.insertBefore(tabEl(t,i,s,g),plus);
+    tabsEl.insertBefore(tabEl(t,i,s,g,tabContext?.get(t.id)),plus);
   });
   railPins.hidden = !railStars.childElementCount && railActivePin.hidden;
   if (focusGroupId) {
@@ -492,8 +494,10 @@ function buildTabs(s) {
   } else if (focusRow && focusPart) {
     const row = [...tabsEl.querySelectorAll('.tab')].find(el => el.dataset.tabId === focusRow.dataset.tabId);
     const nextPart = focusPart === 'pin' && row?.classList.contains('pinned') ? 'unpin' : focusPart;
-    (row?.querySelector('[data-tab-part="' + nextPart + '"]') || row?.querySelector('.tab-select')
-      || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });
+    const compact = row?.classList.contains('pinned') && !compactPins.hidden;
+    (compact ? (nextPart === 'unpin' ? compactPinRemove : compactPinToggle)
+      : row?.querySelector('[data-tab-part="' + nextPart + '"]') || row?.querySelector('.tab-select')
+        || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });
   }
   if (geditFor) positionGroupEditor();
 }
@@ -578,6 +582,257 @@ function updateStarredShortcuts(s) {
   }
 }
 
+// Compact pins stay inside the 48px shell rail: a flyout over the page would
+// sit behind its native WebContentsView. Materialize this list only on demand.
+const compactPins = $('#compact-pins'), compactPinToggle = $('#compact-pin-toggle');
+const compactPinRemove = $('#compact-pin-unpin'), compactPinList = $('#compact-pin-items');
+const compactPinLabel = 'Pinned pages and starred bookmarks';
+const pinGlyph = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
+let compactPinEntries = [], compactPinSlot = null, compactUnpinRequest = null;
+let compactPinPointer = null;
+compactPinRemove.innerHTML = ICONS.x;
+
+function compactPinIcon(button, entry) {
+  const icon = document.createElement('span');
+  icon.className = 'compact-pin-icon'; icon.setAttribute('aria-hidden', 'true');
+  if (!entry) icon.innerHTML = pinGlyph;
+  else if (entry.kind === 'all') icon.textContent = '⋯';
+  else if (entry.favicon) {
+    const img = document.createElement('img');
+    img.src = entry.favicon; img.alt = ''; img.draggable = false;
+    icon.append(img);
+  } else {
+    icon.classList.add('compact-pin-monogram');
+    icon.textContent = entry.title.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() || '○';
+  }
+  button.replaceChildren(icon);
+  if (entry?.kind === 'pin' || entry?.kind === 'bookmark') {
+    const mark = document.createElement('span');
+    mark.className = 'compact-pin-mark'; mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = entry.kind === 'pin' ? pinGlyph : ICONS.star;
+    button.append(mark);
+  }
+}
+function cachedCompactIcon(...values) {
+  // Opening the tray is not a reason to fetch even a remote favicon.
+  return values.find(value => typeof value === 'string' && /^data:image\//i.test(value));
+}
+function compactPinEntriesFor(s) {
+  const saved = s.starredShortcuts?.rows || [];
+  const bookmarkIcons = new Map(saved.map(row => [row.url, row.favicon]));
+  const represented = new Set(), entries = [];
+  for (const tab of s.tabs) {
+    if (!tab.pinned) continue;
+    represented.add(tab.url); represented.add(tab.sidebarBookmarkUrl);
+    entries.push({kind:'pin', key:tab.id, id:tab.id, current:tab.id === s.active, asleep:tab.sleeping || tab.lazy,
+      title:tab.title || tab.url || 'New Tab', favicon:cachedCompactIcon(tab.favicon, bookmarkIcons.get(tab.url), bookmarkIcons.get(tab.sidebarBookmarkUrl))});
+  }
+  for (const row of saved) if (!represented.has(row.url)) {
+    entries.push({kind:'bookmark', key:row.url, url:row.url,
+      title:row.title || row.url, favicon:cachedCompactIcon(row.favicon)});
+  }
+  if (s.starredShortcuts?.more) entries.push({kind:'all', key:'all-bookmarks', title:'All bookmarks'});
+  return entries;
+}
+function sameCompactEntry(a, b) {
+  return a?.key === b?.key && a?.kind === b?.kind && a?.title === b?.title && a?.favicon === b?.favicon &&
+    a?.current === b?.current && a?.asleep === b?.asleep;
+}
+function paintCompactPinEntries(s) {
+  const entries = compactPinEntriesFor(s);
+  if (entries.length === compactPinEntries.length && entries.every((entry,i) => sameCompactEntry(entry,compactPinEntries[i]))) return;
+  const focus = compactPinList.contains(document.activeElement) ? document.activeElement : null;
+  const key = focus?.closest('li')?.dataset.key;
+  const scroll = compactPinList.scrollTop;
+  const nodes = entries.map(entry => {
+    const li = document.createElement('li');
+    li.dataset.key = entry.key; li.dataset.kind = entry.kind;
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'compact-pin-button';
+    const title = entry.kind === 'pin' ? (entry.asleep ? 'Wake pinned tab: ' : 'Open pinned tab: ') + entry.title
+      : entry.kind === 'bookmark' ? 'Open starred bookmark: ' + entry.title : entry.title;
+    button.title = title; button.setAttribute('aria-label', title);
+    if (entry.current) button.setAttribute('aria-current','page');
+    compactPinIcon(button, entry);
+    button.onclick = e => selectCompactPin(entry, e);
+    li.append(button);
+    if (entry.kind === 'pin') {
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'compact-pin-remove';
+      remove.title = 'Unpin tab: ' + entry.title; remove.setAttribute('aria-label', remove.title);
+      remove.innerHTML = ICONS.x;
+      remove.onclick = e => unpinCompactTab(entry.id, e);
+      li.append(remove);
+    }
+    return li;
+  });
+  compactPinEntries = entries;
+  compactPinList.replaceChildren(...nodes);
+  compactPinList.scrollTop = scroll;
+  if (focus) {
+    const replacement = nodes.find(li => li.dataset.key === key);
+    (replacement?.querySelector(focus.classList.contains('compact-pin-remove') ? '.compact-pin-remove' : '.compact-pin-button')
+      || compactPinToggle).focus({preventScroll:true});
+  }
+}
+function updateCompactPins(s) {
+  const compact = tabsEl.parentElement.classList.contains('rail-collapsed');
+  const saved = s.starredShortcuts;
+  const hidden = !compact || !(saved?.rows?.length || saved?.more || s.tabs.some(tab => tab.pinned));
+  if (hidden) { compactPins.hidden = true; closeCompactPins(); return; }
+  compactPins.hidden = false;
+  const current = activePinnedTab(s);
+  const favorite = current && saved?.rows?.find(row => row.url === current.url || row.url === current.sidebarBookmarkUrl);
+  const slot = current && {kind:'pin', key:current.id, title:current.title || current.url || 'New Tab',
+    favicon:cachedCompactIcon(current.favicon, favorite?.favicon)};
+  if (!compactPinToggle.firstChild || !sameCompactEntry(compactPinSlot, slot)) {
+    compactPinSlot = slot;
+    compactPinIcon(compactPinToggle, slot);
+    compactPinToggle.title = slot ? slot.title + ' · Pinned tab · Show pinned pages' : compactPinLabel;
+    compactPinToggle.setAttribute('aria-label', slot ? compactPinLabel + ' · Current pinned tab: ' + slot.title : compactPinLabel);
+  }
+  compactPinRemove.hidden = !slot;
+  compactPins.toggleAttribute('data-current-pin', Boolean(slot));
+  if (slot && compactPinList.hidden) compactPinToggle.setAttribute('aria-current','page');
+  else compactPinToggle.removeAttribute('aria-current');
+  if (!compactPinList.hidden) paintCompactPinEntries(s);
+}
+function closeCompactPins(returnFocus = false) {
+  if (compactPinList.hidden) return;
+  if (returnFocus && !compactPins.hidden) compactPinToggle.focus({preventScroll:true});
+  compactPinToggle.setAttribute('aria-expanded','false');
+  compactPinList.hidden = true;
+  compactPinList.replaceChildren(); compactPinEntries = [];
+  if (compactPinSlot) compactPinToggle.setAttribute('aria-current','page');
+  if (returnFocus && !compactPins.hidden) revealKeyboardPin(compactPinToggle);
+  tabRailController?.setCompactPinTray(false);
+}
+function rememberCompactPinPointer(e) {
+  if (e.detail > 0 && e.button === 0) compactPinPointer = {x:e.clientX, y:e.clientY, at:e.timeStamp};
+}
+function preventCompactPinClickThrough(e) {
+  if (!compactPinPointer || e.button !== 0) return;
+  const {x,y,at} = compactPinPointer;
+  // Closing the list moves the ordinary rows below it. Consume only the
+  // continuation of this mouse gesture at the old spot, not the next click.
+  if (e.timeStamp - at > 1300 || Math.abs(e.clientX-x) > 4 || Math.abs(e.clientY-y) > 4 ||
+      (e.type === 'mousedown' && e.detail === 1)) { compactPinPointer = null; return; }
+  if (e.detail < 2) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}
+for (const type of ['mousedown','click','dblclick']) document.addEventListener(type,preventCompactPinClickThrough,true);
+function selectCompactPin(entry, event) {
+  if (compactPinList.hidden) return;
+  rememberCompactPinPointer(event);
+  closeCompactPins(event.detail === 0);
+  if (entry.kind === 'pin') {
+    clearTabSelection(); selectionAnchor = null;
+    activateRailTab(entry.id).catch(() => commandStatus('Could not open this pinned tab.'));
+  } else if (entry.kind === 'bookmark') {
+    window.dexerion.invoke('dex:activate-sidebar-bookmark', entry.url).then(id => {
+      if (!id) commandStatus('Could not open this bookmark.');
+    }).catch(() => commandStatus('Could not open this bookmark.'));
+  } else window.dexerion.invoke('dex:new-tab','dexerion://bookmarks',false).catch(() => {});
+}
+function unpinCompactTab(id, event) {
+  if (!id || compactUnpinRequest) return;
+  rememberCompactPinPointer(event);
+  const focus = compactPins.contains(document.activeElement);
+  closeCompactPins(focus);
+  if (focus) compactPinToggle.focus({preventScroll:true});
+  const request = compactUnpinRequest = {id, focus};
+  const failed = () => {
+    if (compactUnpinRequest === request) compactUnpinRequest = null;
+    commandStatus('Could not unpin this tab.');
+  };
+  window.dexerion.invoke('dex:tab-pin', id, false).then(changed => {
+    if (!changed) failed();
+  }).catch(failed);
+}
+function restoreCompactUnpinFocus(s) {
+  const request = compactUnpinRequest;
+  if (!request) return;
+  const tab = s.tabs.find(tab => tab.id === request.id);
+  if (tab?.pinned) return;
+  compactUnpinRequest = null;
+  if (!request.focus) return;
+  const row = [...tabsEl.children].find(el => el.dataset.tabId === request.id);
+  const target = row?.querySelector('.tab-select');
+  if (target) {
+    // Normal keyboard traversal still expands Auto. This focus transfer merely
+    // identifies the row Unpin moved; don't resize the page to announce it.
+    target.dataset.compactSidebarTool = '';
+    target.addEventListener('blur', () => { delete target.dataset.compactSidebarTool; }, {once:true});
+    target.focus({preventScroll:true});
+    revealKeyboardPin(target);
+  } else if (compactPins.hidden) $('#newtab-btn').focus({preventScroll:true});
+}
+function openCompactPins() {
+  if (!S || compactPins.hidden) return;
+  paintCompactPinEntries(S);
+  compactPinList.hidden = false;
+  compactPinToggle.setAttribute('aria-expanded','true');
+  compactPinToggle.removeAttribute('aria-current');
+  tabRailController?.setCompactPinTray(true);
+}
+compactPinToggle.onclick = () => compactPinList.hidden ? openCompactPins() : closeCompactPins();
+compactPinRemove.onclick = e => unpinCompactTab(compactPinSlot?.key,e);
+tabsEl.addEventListener('keydown', e => {
+  if (!e.repeat || e.isComposing || (e.key !== 'Enter' && e.key !== ' ')) return;
+  const button = e.target?.closest?.('button');
+  // Unpin moves focus to the same tab outside the tray, not a second action
+  // to wake it. Guard that one focus handoff, not ordinary tab navigation.
+  if (button && (compactPins.contains(button) || button.matches('.tab-select[data-compact-sidebar-tool]'))) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+compactPins.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !compactPinList.hidden) {
+    e.preventDefault(); e.stopPropagation(); closeCompactPins(true);
+  } else if (['ArrowDown','ArrowUp'].includes(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey &&
+      (e.target === compactPinToggle || compactPinList.contains(e.target))) {
+    e.preventDefault(); e.stopPropagation();
+    if (compactPinList.hidden) openCompactPins();
+    const controls = [...compactPinList.querySelectorAll('.compact-pin-button')];
+    const index = controls.indexOf(e.target.closest('li')?.firstElementChild);
+    const offset = e.key === 'ArrowDown' ? 1 : -1;
+    const next = index < 0 ? (offset > 0 ? 0 : controls.length - 1)
+      : (controls.length + index + offset) % controls.length;
+    controls[next]?.focus();
+  }
+}, true);
+compactPins.addEventListener('pointerleave', e => {
+  // Do not dismiss a keyboard user's list merely because their mouse moved.
+  if (e.pointerType !== 'touch' &&
+      !(compactPins.contains(document.activeElement) && document.activeElement.matches(':focus-visible'))) closeCompactPins();
+});
+function leaveCompactPins() {
+  if (compactUnpinRequest) compactUnpinRequest.focus = false;
+  closeCompactPins();
+}
+document.addEventListener('focusin', e => { if (!compactPins.contains(e.target)) leaveCompactPins(); });
+document.addEventListener('pointerdown', e => { if (!compactPins.contains(e.target)) leaveCompactPins(); }, true);
+window.addEventListener('blur', leaveCompactPins);
+// The webpage is a native sibling, so its clicks can miss shell DOM events.
+window.dexerion.on('dex:omnibox-release', leaveCompactPins);
+$('#tabstrip').addEventListener('dexerion:rail-layout', e => {
+  if (!S) return;
+  const previous = e.detail?.previousFocus;
+  const fromCompact = previous && compactPins.contains(previous);
+  const activeCompact = previous === compactPinRemove;
+  const fromExpanded = previous && railPins.contains(previous);
+  updateCompactPins(S);
+  if (fromExpanded && !compactPins.hidden) {
+    const next = previous.classList.contains('tab-unpin-btn') && !compactPinRemove.hidden ? compactPinRemove : compactPinToggle;
+    next.focus({preventScroll:true});
+  } else if (fromCompact && compactPins.hidden) {
+    const active = railActivePin.querySelector(activeCompact ? '.tab-unpin-btn' : '.tab-select');
+    const next = active || railStars.querySelector('.starred-shortcut') || $('#newtab-btn');
+    next.focus({preventScroll:true});
+  }
+});
+
 function groupChip(g, s) {
   const count = s.tabs.filter(t => t.groupId === g.id).length;
   const collapsed = collapsedGroups.has(g.id);
@@ -626,7 +881,7 @@ function groupChip(g, s) {
   return d;
 }
 
-function tabEl(t, i, s, g) {
+function tabEl(t, i, s, g, context) {
     const d = document.createElement('div');
     d.className = 'tab' + (t.id === s.active ? ' active' : '') + (t.loading ? ' loading' : '') + (g ? ' grouped' : '') + (t.sleeping ? ' sleeping' : '') + (t.pinned ? ' pinned' : '');
     d.dataset.tabId = t.id;
@@ -653,9 +908,23 @@ function tabEl(t, i, s, g) {
     const pane = s.split?.indexOf(t.id);
     const side = pane === 0 ? 'left' : pane === 1 ? 'right' : '';
     if (side) d.dataset.splitSide = side;
-    select.setAttribute('aria-label', title.textContent + (t.pinned ? ' (pinned)' : '') + (side ? ' (' + side + ' pane)' : ''));
+    const contextName = context ? [context.host, context.number ? 'tab ' + context.number : ''].filter(Boolean).join(', ') : '';
+    const name = title.textContent + (contextName ? ' (' + contextName + ')' : '');
+    select.setAttribute('aria-label', name + (t.pinned ? ' (pinned)' : '') + (side ? ' (' + side + ' pane)' : ''));
     if (t.id === s.active) select.setAttribute('aria-current', 'page');
     select.append(fav, title);
+    // Keep names distinct for assistive tech without painting a numbered badge.
+    if (context?.host) {
+      const hint = document.createElement('span');
+      hint.className = 'tab-context';
+      hint.setAttribute('aria-hidden', 'true');
+      const host = document.createElement('bdi');
+      host.className = 'tab-context-host';
+      host.dir = 'ltr';
+      host.textContent = context.host;
+      hint.append(host);
+      select.append(hint);
+    }
     if (!t.pinned) select.setAttribute('aria-keyshortcuts', 'Control+Space Shift+Space');
     select.onclick = event => tabClick(event, t);
     const pin = document.createElement('button');
@@ -674,7 +943,7 @@ function tabEl(t, i, s, g) {
     if (!t.pinned) {
       const x = document.createElement('button');
       x.type = 'button'; x.className = 'x'; x.dataset.tabPart = 'close'; x.title = 'Close tab';
-      x.setAttribute('aria-label', 'Close ' + title.textContent);
+      x.setAttribute('aria-label', 'Close ' + name);
       x.innerHTML = ICONS.x;
       x.onclick = () => window.dexerion.invoke('dex:close-tab', t.id);
       d.appendChild(x);
@@ -689,14 +958,9 @@ function tabEl(t, i, s, g) {
     }
     d.title = t.url || '';
     d.onclick = e => { if (!e.target.closest('button')) tabClick(e, t); };
-    d.ondblclick = e => {
-      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.target.closest('.x, .tab-pin-btn')) {
-        window.dexerion.invoke('dex:duplicate-tab', t.id).catch(() => {});
-      }
-    };
     d.oncontextmenu = (e) => {
       e.preventDefault();
-      window.dexerion.invoke('dex:tab-menu', t.id).catch(() => {});
+      window.dexerion.invoke('dex:tab-menu', t.id, { x: e.screenX, y: e.screenY }).catch(() => {});
     };
     select.onkeydown = (e) => {
       const multi = e.ctrlKey || e.metaKey;
@@ -707,7 +971,8 @@ function tabEl(t, i, s, g) {
       }
       if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
         e.preventDefault();
-        window.dexerion.invoke('dex:tab-menu', t.id).catch(() => {});
+        const anchor = select.getBoundingClientRect();
+        window.dexerion.invoke('dex:tab-menu', t.id, { x: window.screenX + anchor.right, y: window.screenY + anchor.bottom }).catch(() => {});
       }
     };
     d.ondragstart = (e) => { clearTabSelection(); e.dataTransfer.setData('text/tab', t.id); if (t.pinned) e.dataTransfer.setData('text/tab-pin', '1'); d.classList.add('dragging'); };
@@ -764,7 +1029,8 @@ function positionGroupEditor() {
   const panel = $('#gedit'), rail = $('#tabstrip'), chip = groupEditorAnchor(geditFor);
   if (!panel || !chip) return;
   const row = chip.getBoundingClientRect(), list = tabsEl.getBoundingClientRect();
-  const edge = 8, height = panel.offsetHeight, max = Math.max(edge, rail.clientHeight - height - edge);
+  const edge = 8 * window.DexShellAppearance.scale(), height = panel.offsetHeight;
+  const max = Math.max(edge, rail.clientHeight - height - edge);
   const top = rail.getBoundingClientRect().top;
   const below = Math.min(list.bottom, Math.max(list.top, row.bottom)) - top + edge;
   const above = row.top - top - height - edge;
@@ -922,7 +1188,6 @@ function updateChromeRest(s) {
     av.style.background = `linear-gradient(150deg, ${(s.account && s.account.color) || '#35c4ff'}, var(--paper-ink))`;
   }
   $('#account-btn').title = `Signed in as ${an}${s.account && s.account.googleEmail ? ' (' + s.account.googleEmail + ')' : ''} — manage accounts`;
-  updateBookmarkStar(act);
   updateBookmarksBar(s);
   updateExtensionsToolbar(s.extensions);
   reportChrome();
@@ -1056,6 +1321,7 @@ function updateBookmarksBar(s) {
 // handlers, i.e. after module evaluation, so these are initialised by then.
 let lastChromeH = 0;
 let lastRailW = 0;
+let lastChromeCss = 0, lastRailCss = 0;
 let pomoAC = null, pomoMaster = null, pomoNodes = [], pomoPlaying = '', lofiPlayer = null;
 function pomoFmt(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -1257,6 +1523,8 @@ function syncPomoAudio(p, audible) {
 }
 
 function reportChrome() {
+  // Temporary chrome scale is confined to the committed outer footprints.
+  if (document.documentElement.hasAttribute('data-sizing-preview')) return;
   // Measure the real chrome so tab content never slides underneath it.
   const vertical = document.body.classList.contains('vertical');
   const tb = document.querySelector('#toolbar');
@@ -1267,23 +1535,31 @@ function reportChrome() {
   const mbar = document.getElementById('membar');
   const failure = document.getElementById('tab-failure');
   const ts = document.getElementById('tabstrip');
-  const extra = (!sb.hidden ? sb.offsetHeight + 12 : 0) + (!lb.hidden ? lb.offsetHeight + 12 : 0)
+  const bannerGap = 12 * window.DexShellAppearance.scale();
+  const extra = (!sb.hidden ? sb.offsetHeight + bannerGap : 0) + (!lb.hidden ? lb.offsetHeight + bannerGap : 0)
     + (lc && !lc.hidden ? lc.offsetHeight : 0)
-    + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + 12)
-    + (!failure || failure.hidden ? 0 : failure.offsetHeight + 12);
-  const h = tb.offsetHeight
-    + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
+    + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + bannerGap)
+    + (!failure || failure.hidden ? 0 : failure.offsetHeight + bannerGap);
+  const chromeCss = tb.offsetHeight + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
+  const h = Math.round(chromeCss);
+  if (h >= 40 && h <= 600 && chromeCss !== lastChromeCss) {
+    lastChromeCss = chromeCss;
+    document.documentElement.style.setProperty('--chrome-h', chromeCss + 'px');
+  }
   if (h >= 40 && h <= 600 && h !== lastChromeH) {
     lastChromeH = h;
-    document.documentElement.style.setProperty('--chrome-h', h + 'px');
     window.dexerion.invoke('dex:chrome-h', h).catch(() => {});
   }
   // The rail's width too: the page must start exactly where the rail ends, and
   // only the shell knows how wide its own rail came out (a skin may change it).
   const rw = vertical ? Math.round(ts.getBoundingClientRect().width) : 0;
+  const railCss = rw;
+  if (rw >= 40 && rw <= 640 && railCss !== lastRailCss) {
+    lastRailCss = railCss;
+    document.documentElement.style.setProperty('--rail-w', railCss + 'px');
+  }
   if (rw >= 40 && rw <= 640 && rw !== lastRailW) {
     lastRailW = rw;
-    document.documentElement.style.setProperty('--rail-w', rw + 'px');
     window.dexerion.invoke('dex:rail-w', rw).catch(() => {});
   }
   addressSuggestions?.updateAnchor();
@@ -1326,8 +1602,8 @@ function displayUrl(u) {
   return u;
 }
 
-// Local mirror of the bookmarked URLs, so the star can be painted synchronously
-// (no IPC on the render path) and flips the instant it is clicked.
+// Read membership synchronously for the bookmark menu and accelerator;
+// the existing persistence path remains responsible for writes.
 function isBookmarked(url) {
   const roots = S && S.bookmarks && S.bookmarks.roots;
   let marked = false;
@@ -1338,21 +1614,6 @@ function isBookmarked(url) {
   }
   return marked;
 }
-function updateBookmarkStar(act) {
-  const btn = $('#bookmark-btn');
-  const url = act && act.url && /^https?:\/\//i.test(act.url) ? act.url : '';
-  if (!url) {
-    setIcon(btn, 'star'); btn.classList.remove('bookmarked'); btn.classList.add('disabled');
-    btn.title = 'Internal page — not bookmarkable';
-    return;
-  }
-  btn.classList.remove('disabled');
-  const marked = isBookmarked(url);
-  setIcon(btn, marked ? 'starOn' : 'star');
-  btn.classList.toggle('bookmarked', marked);
-  btn.title = marked ? 'Remove this bookmark' : 'Bookmark this page';
-}
-
 // omnibox
 // The desktop pane paints above the active page view, with an accessible
 // mirror in the shell so keyboard focus and selected options stay on the input.
@@ -1401,7 +1662,40 @@ $('#ins-dock').onclick = () => {
   window.dexerion.invoke('dex:inspector-dock', right ? 'bottom' : 'right').catch(() => {});
 };
 $('#ins-close').onclick = () => window.dexerion.invoke('dex:inspector-close').catch(() => {});
-$('#tabstrip').ondblclick = (e) => { if (e.target.closest('#tabs') && !e.target.closest('.tab') && !e.target.closest('.gchip') && !e.target.closest('#newtab-btn')) window.dexerion.invoke('dex:new-tab', 'dexerion://newtab', false); };
+// Selecting a tab can rebuild rows and move the New Tab button before the
+// next click. Use the original press, not the rebuilt target, for this gesture.
+let tabRailOrigin = null, emptyRailPress = false, emptyRailDoubleClick = false;
+function tabSelectionId(target) {
+  if (target.closest('button:not(.tab-select)')) return null;
+  return target.closest('.tab')?.dataset.tabId || null;
+}
+document.addEventListener('mousedown', event => {
+  if (event.button !== 0) return;
+  emptyRailPress = event.target === tabsEl;
+  emptyRailDoubleClick = false;
+  if (event.detail === 1) {
+    tabRailOrigin = {
+      tabId: event.ctrlKey || event.metaKey || event.shiftKey ? null : tabSelectionId(event.target),
+      empty: emptyRailPress,
+    };
+  }
+}, true);
+document.addEventListener('click', event => {
+  if (event.button !== 0 || !event.detail || !tabRailOrigin) return;
+  if (tabRailOrigin.tabId && tabsEl.contains(event.target) &&
+      (event.detail > 1 || tabSelectionId(event.target) !== tabRailOrigin.tabId)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  if (event.detail === 1) tabRailOrigin.empty &&= event.target === tabsEl;
+  emptyRailDoubleClick = event.detail === 2 && tabRailOrigin.empty &&
+    emptyRailPress && event.target === tabsEl;
+}, true);
+$('#tabstrip').ondblclick = event => {
+  if (emptyRailDoubleClick && event.target === tabsEl && event.button === 0) {
+    window.dexerion.invoke('dex:new-tab', 'dexerion://newtab', false);
+  }
+};
 // Dropping on the empty strip (past the last tab, or below the rail in vertical
 // mode) parks the tab at the end and takes it out of its group — that is how a
 // tab is dragged out of a group. Tabs and chips handle their own drops.
@@ -1419,7 +1713,6 @@ $('#tabstrip').ondrop = (e) => {
   const id = e.dataTransfer.getData('text/tab');
   if (id) window.dexerion.invoke('dex:tab-drop', id, null, 'end');
 };
-$('#bookmark-btn').onclick = toggleBookmark;
 const savingBookmark = new Set();
 function toggleBookmark() {
   if (!S) return;
@@ -1436,17 +1729,28 @@ function toggleBookmark() {
     .finally(() => { savingBookmark.delete(url); });
 }
 const menuButton = $('#menu-btn');
-window.dexerion.on('dex:options-menu-state', ({ open, restoreFocus }) => {
+let optionsMenuInvoker = null;
+window.dexerion.on('dex:options-menu-state', ({ open, restoreFocus, restoreInvoker }) => {
   menuButton.classList.toggle('open', open);
   menuButton.setAttribute('aria-expanded', String(open));
-  if (restoreFocus) menuButton.focus({ preventScroll: true });
+  if (restoreFocus) {
+    const invoker = restoreInvoker && optionsMenuInvoker?.isConnected ? optionsMenuInvoker : menuButton;
+    invoker.focus({ preventScroll: true });
+    if (document.activeElement !== invoker) menuButton.focus({ preventScroll: true });
+  }
+  if (!open) optionsMenuInvoker = null;
 });
-menuButton.onclick = (event) => {
+function toggleOptionsMenu(keyboard, fromShortcut = false) {
   const r = menuButton.getBoundingClientRect();
+  if (!menuButton.classList.contains('open')) {
+    const active = document.activeElement;
+    optionsMenuInvoker = fromShortcut && active !== document.body && active !== document.documentElement ? active : null;
+  }
   window.dexerion.invoke('dex:options-menu-toggle', {
-    x: r.right, y: r.bottom, keyboard: event.detail === 0,
+    x: r.right, y: r.bottom, keyboard, fromShortcut,
   }).catch(() => {});
-};
+}
+menuButton.onclick = (event) => toggleOptionsMenu(event.detail === 0);
 // The menu's native view has its own focus. A click on the shell (except its
 // toggle button) dismisses it without swallowing the target control's click.
 document.addEventListener('pointerdown', (event) => {
@@ -1457,12 +1761,14 @@ function closeMenu() {
 }
 
 // Snip tool (screenshot: area / full page + window video). The overlay is an
-// in-window view over the tab content; the button just opens/focuses it
-// (during a recording it brings back the Stop strip).
+// in-window view over the browser; video uses an interactive Stop strip.
 $('#snip-btn').onclick = () => window.dexerion.invoke('dex:snip-open').catch(() => {});
 window.dexerion.on('dex:snip-active', ({ open, recording } = {}) => {
   const b = $('#snip-btn');
   if (!b) return;
+  const modal = Boolean(open && !recording);
+  document.body.inert = modal;
+  b.setAttribute('aria-expanded', String(Boolean(open)));
   b.classList.toggle('live', Boolean(open));
   b.classList.toggle('rec', Boolean(recording));
   setIcon(b, recording ? 'rec' : 'snip');
@@ -1795,9 +2101,13 @@ $('#workspace-remove-confirm').onclick = () => {
 const commandDialog = $('#command-dialog');
 const commandQuery = $('#command-query');
 const commandResults = $('#command-results');
-let commandActions, commandComposing = false;
+let commandActions, commandComposing = false, commandAccepted = false;
 let commandTabsOnly = false, commandTabs = [], commandFetch = 0, commandItems = [], commandIndex = 0, commandStatusTimer, commandReturnFocus;
-const browserCommands = new Set(['bookmark-all-tabs', 'reader', 'save-reading', 'json-view', 'print', 'save-page', 'fullscreen', 'picture-in-picture', 'zoom-in', 'zoom-out', 'zoom-reset']);
+const browserCommands = new Set([
+  'bookmark-all-tabs', 'reader', 'save-reading', 'json-view', 'print', 'save-page',
+  'fullscreen', 'picture-in-picture', 'zoom-in', 'zoom-out', 'zoom-reset',
+  'minimize-window', 'maximize-restore-window', 'close-window', 'quit',
+]);
 
 function commandStatus(text) {
   if (!text) return;
@@ -1811,10 +2121,9 @@ function drawCommandItems(preserveSelection = false) {
   const selected = preserveSelection ? commandItems[commandIndex]?.key : null;
   if (!commandActions && !commandTabsOnly) {
     const template = document.createElement('template');
-    template.innerHTML = optionsMenuMarkup;
+    template.innerHTML = commandPaletteMenuMarkup;
     commandActions = [...template.content.querySelectorAll('.mitem[data-m]')]
-      .filter(b => !['command-palette', 'tab-search'].includes(b.dataset.m))
-      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m) }));
+      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m, b.dataset.m === 'bookmark' ? 'explicit-bookmark-choice' : undefined) }));
   }
   const actions = commandTabsOnly ? [] : commandActions;
   const tabs = commandTabs.map(t => ({ key: 'tab:' + t.winId + ':' + t.id,
@@ -1852,13 +2161,16 @@ function showCommandSelection() {
 async function runCommand(index) {
   const item = commandItems[index];
   if (!item) return;
+  commandAccepted = true;
   commandDialog.close();
   await window.dexerion.invoke('dex:command-palette-visible', false).catch(() => {});
   try { await item.action(); } catch (err) { commandStatus(err.message); }
 }
-function openCommands(tabsOnly) {
+function openCommands(tabsOnly, invocation) {
   if (commandDialog.open || workspaceDialog.open || document.body.classList.contains('html-fs')) return;
-  commandReturnFocus = document.activeElement;
+  const fromPage = Number.isSafeInteger(invocation) && invocation > 0;
+  commandReturnFocus = fromPage ? null : document.activeElement;
+  commandAccepted = false;
   commandTabsOnly = tabsOnly;
   $('#command-label').textContent = tabsOnly ? 'Search open tabs' : 'Command palette';
   commandQuery.placeholder = tabsOnly ? 'Search tab titles or addresses' : 'Search commands or open tabs';
@@ -1875,15 +2187,22 @@ function openCommands(tabsOnly) {
     if (!commandComposing) drawCommandItems(true);
   }).catch(() => {});
   commandQuery.focus();
-  window.dexerion.invoke('dex:command-palette-visible', true).catch(() => {});
+  window.dexerion.invoke('dex:command-palette-visible', true, fromPage ? invocation : undefined).catch(() => {});
 }
+$('#rail-tab-search')?.addEventListener('click', () => {
+  closeMenu();
+  openCommands(true);
+});
 commandDialog.addEventListener('close', () => {
   if (!commandDialog.open) {
     commandComposing = false;
     commandQuery.setAttribute('aria-expanded', 'false');
     commandQuery.removeAttribute('aria-activedescendant');
-    window.dexerion.invoke('dex:command-palette-visible', false).catch(() => {});
-    if (commandReturnFocus && commandReturnFocus !== document.body) commandReturnFocus.focus();
+    const opener = commandReturnFocus;
+    commandReturnFocus = null;
+    if (commandAccepted) { commandAccepted = false; return; }
+    window.dexerion.invoke('dex:command-palette-visible', false, true).catch(() => {});
+    if (opener?.isConnected && opener !== document.body && !opener.closest('[hidden],[inert]')) opener.focus();
   }
 });
 commandQuery.addEventListener('compositionstart', () => { commandComposing = true; });
@@ -1891,6 +2210,13 @@ commandQuery.addEventListener('compositionend', () => { commandComposing = false
 commandQuery.addEventListener('input', e => { if (!window.DexCommandSearch.ignoresKey(e, commandComposing)) drawCommandItems(); });
 commandDialog.addEventListener('keydown', e => {
   if (window.DexCommandSearch.ignoresKey(e, commandComposing)) return;
+  if (e.key === 'Escape') {
+    // Chromium otherwise lets a populated search input consume the first Escape.
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) commandDialog.close();
+    return;
+  }
   if (e.key === 'Enter' && e.target === commandQuery) { e.preventDefault(); runCommand(commandIndex); }
   if (!commandItems.length || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
   e.preventDefault();
@@ -1900,12 +2226,19 @@ commandDialog.addEventListener('keydown', e => {
 });
 
 let lastAct = '', lastActT = 0;
-function menuAction(m) {
-  // Shortcuts can arrive twice (shell key handler + app-menu accelerator);
-  // collapse duplicates so one press never opens two tabs etc.
+function menuAction(m, invocation) {
+  if (m === 'toggle-options-menu') return toggleOptionsMenu(true, true);
+  // Shortcuts can arrive twice (shell key handler + app-menu accelerator).
+  // Address and palette ownership are focus transitions, not side effects.
+  // openCommands itself ignores duplicates while the dialog is already open.
   const now = Date.now();
-  if (m === lastAct && now - lastActT < 350) return;
-  lastAct = m; lastActT = now;
+  const focusCommand = m === 'focus-url' || m === 'tab-search' || m === 'command-palette';
+  // An explicit menu or palette choice is delivered once. Keep its bookmark
+  // action independent of the shortcut guard, including across rapid tab switches.
+  if (m !== 'bookmark' || invocation !== 'explicit-bookmark-choice') {
+    if (!focusCommand && m === lastAct && now - lastActT < 350) return;
+    lastAct = m; lastActT = now;
+  }
   closeMenu();
   if (!S) return;
   const act = S && S.tabs.find(t => t.id === S.active);
@@ -1922,7 +2255,7 @@ function menuAction(m) {
     }).catch(() => commandStatus('Could not open task references.'));
   }
   if (m === 'find-page') openPageFind();
-  if (m === 'command-palette' || m === 'tab-search') openCommands(m === 'tab-search');
+  if (m === 'command-palette' || m === 'tab-search') openCommands(m === 'tab-search', invocation);
   if (m === 'privacy' || m === 'reading') {
     let origin = '';
     if (m === 'privacy') {
@@ -2033,7 +2366,7 @@ $('#store-install').onclick = async () => {
     window.dexerion.invoke('dex:navigate', S.active, 'dexerion://extensions');
   } catch (err) {
     announceToSR('Web Store install failed: ' + err.message);
-    alert('Web Store install failed: ' + err.message + '\nSee dexerion://extensions for manual options.');
+    await window.dexerion.invoke('dex:notice', 'Web Store install failed: ' + err.message + '\nSee dexerion://extensions for manual options.').catch(()=>{});
   }
 };
 $('#store-dismiss').onclick = () => { $('#store-banner').hidden = true; };

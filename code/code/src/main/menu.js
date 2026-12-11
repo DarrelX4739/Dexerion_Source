@@ -1,9 +1,13 @@
-// Application menu with Chrome-familiar accelerators.
-const { BrowserWindow, Menu } = require('electron');
+// Application accelerators, plus the macOS system app menu.
+const { app, BrowserWindow, Menu } = require('electron');
 
 function buildAppMenu({ browser }) {
-  const activeTab = (fn) => {
+  const available = () => {
     const w = BrowserWindow.getFocusedWindow();
+    return w && !browser.screenshotModal(w) ? w : null;
+  };
+  const activeTab = (fn) => {
+    const w = available();
     if (!w) return;
     w.webContents.send('dex:menu', fn);
   };
@@ -12,8 +16,8 @@ function buildAppMenu({ browser }) {
       label: 'File',
       submenu: [
         { label: 'New tab', accelerator: 'CmdOrCtrl+T', click: () => activeTab('new-tab') },
-        { label: 'New window', accelerator: 'CmdOrCtrl+N', click: () => browser.newWindow() },
-        { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+P', click: () => browser.newPrivateWindow() },
+        { label: 'New window', accelerator: 'CmdOrCtrl+N', click: () => { if (!browser.screenshotModal(BrowserWindow.getFocusedWindow())) browser.newWindow(); } },
+        { label: 'New private window', accelerator: 'CmdOrCtrl+Shift+P', click: () => { if (!browser.screenshotModal(BrowserWindow.getFocusedWindow())) browser.newPrivateWindow(); } },
         { label: 'Bookmark this page', accelerator: 'CmdOrCtrl+D', click: () => activeTab('bookmark') },
         { label: 'Bookmark all tabs', accelerator: 'CmdOrCtrl+Shift+D', click: () => activeTab('bookmark-all-tabs') },
         { label: 'Close tab', accelerator: 'CmdOrCtrl+W', click: () => activeTab('close-tab') },
@@ -35,7 +39,7 @@ function buildAppMenu({ browser }) {
         { label: 'Command palette', accelerator: 'CmdOrCtrl+K', click: () => activeTab('command-palette') },
         { label: 'Search tabs', accelerator: 'CmdOrCtrl+Shift+E', click: () => activeTab('tab-search') },
         { label: 'Full screen', accelerator: 'F11', click: () => activeTab('fullscreen') },
-        { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => activeTab('focus-url') },
+        { label: 'Focus address bar', accelerator: 'CmdOrCtrl+L', click: () => { const w = available(); if (w) browser.focusAddressBar(w); } },
     { label: 'Dexerion AI', accelerator: 'CmdOrCtrl+Shift+A', click: () => activeTab('ai-panel') },
         { label: 'New AI chat', accelerator: 'CmdOrCtrl+Shift+O', click: () => activeTab('ai-new-chat') },
         { label: 'Assistant settings', click: () => activeTab('ai-settings') },
@@ -55,24 +59,17 @@ function buildAppMenu({ browser }) {
       ],
     },
   ];
-  if (process.platform === 'win32' || process.platform === 'linux') {
-    // Some Linux desktops hide Minimize and Maximize in their caption layout.
-    // Keep all three actions available through the keyboard-accessible menu.
-    tpl.push({
-      label: '&Window',
-      submenu: [
-        { label: 'Minimize Window', role: 'minimize' },
-        { label: 'Maximize or Restore Window', click: (_item, win) => {
-          if (!win || !win.isMaximizable() || win.isFullScreen()) return;
-          if (win.isMaximized()) win.unmaximize();
-          else win.maximize();
-        } },
-        // The close role binds Ctrl+W, which belongs to Close Tab here.
-        { label: 'Close Window', click: (_item, win) => win?.close() },
-      ],
-    });
-  }
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    // Keep the installed accelerators. Disable auto-hide before hiding the
+    // bar so Electron can't reveal it on Alt, including in auxiliary windows.
+    const hideMenuBar = win => {
+      win.setAutoHideMenuBar(false);
+      win.setMenuBarVisibility(false);
+    };
+    for (const win of BrowserWindow.getAllWindows()) hideMenuBar(win);
+    app.on('browser-window-created', (_event, win) => hideMenuBar(win));
+  }
 }
 
 module.exports = { buildAppMenu };

@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const autoplay = require('../../code/src/main/autoplay');
+const uiZoom = require('../../code/src/main/ui-zoom');
+const { onboardingPatch } = require('../../code/src/main/onboarding');
 const source = fs.readFileSync(path.resolve(__dirname, '../../code/src/main/browser.js'), 'utf8');
 
 function handler(name, env) {
@@ -50,24 +52,96 @@ test('privacy change rolls back runtime autoplay when the settings save is rejec
   assert.equal(old.httpsOnly, false);
 });
 
-test('setup saves appearance and decision, refreshes live chrome, and closes its own tab', async () => {
-  const state = { settings: { theme: 'dark', accent: 'teal', welcomeDaily: false } };
+test('setup saves display and search together, lays out live chrome, and closes its own tab', async () => {
+  const state = { settings: { theme: 'dark', accent: '#1f6f6b', welcomeDaily: false, uiZoom: 5, fontSize: 'medium', searchEngine: 'google' } };
   const tabs = new Map([['setup', { url: 'dexerion://onboarding' }]]);
   const st = { id: 10, tabs };
   const events = [];
   const cb = handler('onboarding-complete', {
     S: state, parityPage: () => st, chromeSender: () => ({ tab: 'setup' }),
-    onboardingPatch: () => ({ tools: {}, appearance: { theme: 'light' }, decision: 'complete' }),
+    onboardingPatch, uiZoom, SEARCH_ENGINES: { google: {}, duckduckgo: {} },
     appearancePatch: (settings) => ({ theme: settings.theme, accent: settings.accent }),
-    profile: { saveSettingsPatch: (p) => { events.push({ ...p }); Object.assign(state.settings, p); return true; } },
+    profile: { saveSettingsPatch: (p, options) => { events.push([{ ...p }, { ...options }]); Object.assign(state.settings, p); return true; } },
+    websiteZoom: { refresh: () => events.push(['website zoom', state.settings.uiZoom]) },
     syncTheme: () => events.push('theme'), broadcastUiTheme: () => events.push('broadcast'),
     applySelectionAccentAll: () => events.push('accent'), windows: new Map([[10, st]]),
-    pushState: (id) => events.push(id), setImmediate: (fn) => fn(),
+    layout: (id) => events.push('layout ' + id), pushState: (id) => events.push(id), setImmediate: (fn) => fn(),
     isOnboardingUrl: (u) => u === 'dexerion://onboarding', closeTab: (_win, tab) => tabs.delete(tab),
   });
-  assert.equal(await cb({}, 'complete', {}), true);
-  assert.deepEqual(events, [{ theme: 'light', onboardingDecision: 'complete' }, 'theme', 'broadcast', 'accent', 10]);
+  assert.equal(await cb({}, 'finish', {
+    appearance: { theme: 'light' }, preferences: { uiZoom: 0, searchEngine: 'duckduckgo' },
+  }), true);
+  assert.deepEqual(events, [
+    [{ theme: 'light', uiZoom: 0, searchEngine: 'duckduckgo', onboardingDecision: 'finished' }, { requireFlush: true }],
+    ['website zoom', 0], 'theme', 'broadcast', 'accent', 'layout 10', 10,
+  ]);
   assert.equal(state.settings.welcomeDaily, false);
+  assert.equal(state.settings.fontSize, 'medium');
   assert.equal(st.onboardingSaving, false);
   assert.equal(tabs.size, 0);
+});
+
+test('failed setup settings write rolls back tool placement and leaves sizing, search, and the tab alone', async () => {
+  const settings = { theme: 'dark', accent: '#1f6f6b', uiZoom: 5, searchEngine: 'google' };
+  const tabs = new Map([['setup', { url: 'dexerion://onboarding' }]]);
+  const seen = [];
+  const st = { tabs, win: { webContents: { executeJavaScript: async invocation => {
+    seen.push(invocation);
+    if (invocation.endsWith('readEffective()')) return { timer: 'inline' };
+    return true;
+  } } } };
+  const cb = handler('onboarding-complete', {
+    S: { settings }, parityPage: () => st, chromeSender: () => ({ tab: 'setup' }),
+    onboardingPatch, uiZoom, SEARCH_ENGINES: { google: {}, bing: {} },
+    appearancePatch: (x) => ({ theme: x.theme, accent: x.accent }),
+    tourToolPatch: x => x, profile: { saveSettingsPatch: () => false },
+    websiteZoom: { refresh: () => assert.fail('an unsuccessful write cannot resize websites') },
+    setImmediate: () => assert.fail('a rejected write must not close setup'),
+  });
+  await assert.rejects(cb({}, 'finish', { preferences: { uiZoom: 10, searchEngine: 'bing' }, tools: { timer: 'popup' } }),
+    /Could not save setup on this profile/);
+  assert.deepEqual(seen, [
+    'window.DexSidebarToolSettings?.readEffective()',
+    'window.DexSidebarToolSettings?.apply({"timer":"popup"})',
+    'window.DexSidebarToolSettings?.apply({"timer":"inline"})',
+  ]);
+  assert.equal(st.onboardingSaving, false);
+  assert.equal(tabs.size, 1);
+  assert.deepEqual(settings, { theme: 'dark', accent: '#1f6f6b', uiZoom: 5, searchEngine: 'google' });
+});
+
+test('setup theme draft is transient, window-scoped and bound to its originating document', () => {
+  const setup = {}, unrelated = {}, saved = { theme:'dark' }, pulses = [];
+  const st = { id:4, active:'setup', tabs:new Map([['setup',{view:{webContents:setup}}]]) };
+  const onboardingThemeDrafts = new WeakMap();
+  const e = { sender:setup, allowed:true, tab:'setup' };
+  const cb = handler('onboarding-preview-theme', {
+    onboardingThemeDrafts, pushState:id=>pulses.push(id), S:{settings:saved},
+    profile:{saveSettingsPatch:()=>{throw new Error('draft must not persist');}},
+    parityPage:(request, host)=>{
+      assert.equal(host,'onboarding');
+      if (!request.allowed) throw new Error('denied');
+      return st;
+    },
+    chromeSender:request=>({tab:request.tab}),
+  });
+  assert.throws(()=>cb({...e,allowed:false},'light'),/denied/);
+  assert.equal(cb(e,'blue'),false);
+  assert.equal(cb({...e,sender:unrelated},'light'),false);
+  assert.equal(cb(e,'light'),true);
+  assert.deepEqual(pulses,[4]);
+  assert.equal(onboardingThemeDrafts.get(setup),'light');
+  assert.equal(onboardingThemeDrafts.has(unrelated),false);
+  assert.equal(cb(e,'light'),true);
+  assert.deepEqual(pulses,[4]);
+  st.active='other';
+  assert.equal(cb(e,'dark'),true);
+  assert.equal(onboardingThemeDrafts.get(setup),'dark');
+  assert.deepEqual(pulses,[4]);
+  st.onboardingSaving=true;
+  assert.equal(cb(e,'light'),false);
+  assert.equal(onboardingThemeDrafts.get(setup),'dark');
+  assert.deepEqual(saved,{theme:'dark'});
+  assert.match(source,/wc\.on\('did-navigate',[^\n]*\n\s*onboardingThemeDrafts\.delete\(wc\)/);
+  assert.match(source,/draftTheme = onboardingThemeDrafts\.get\(st\.tabs\.get\(active\)\?\.view\?\.webContents\)/);
 });

@@ -1232,10 +1232,31 @@
     + 'window.addEventListener("unhandledrejection",function(e){'
     + 'var r=e&&e.reason;send("error","Unhandled promise rejection: "+(r&&r.message?r.message:r),0);'
     + '});'
-    // Escape the generated page did not handle belongs to the overlay; checks
-    // after propagation so dialogs/menus that preventDefault keep their Escape.
-    + 'window.addEventListener("keydown",function(e){if(!e||e.key!=="Escape"||e.defaultPrevented)return;'
-    + 'setTimeout(function(){try{if(!e.defaultPrevented)post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
+    // Mirror the served reporter. Native top layers keep their own Escape;
+    // opaque focus and retargeted draft edits favor retaining the document.
+    // No generated-page prototype or private shadow content is accessed.
+    + 'var exitFocus=new WeakMap(),opaqueEditHost=null;'
+    + 'var isClosablePopover=function(n){return (n.popover==="auto"||n.popover==="hint")&&n.matches(":popover-open");};'
+    + 'var visibleNativeLayer=function(e){return document.querySelector("dialog:modal")||'
+    + 'Array.from(document.querySelectorAll("[popover]")).some(isClosablePopover)||'
+    + 'e.composedPath().some(function(n){return (n.localName==="dialog"&&n.matches("dialog:modal"))||isClosablePopover(n);});};'
+    + 'var guestFocus=function(){var a=document.activeElement,child;'
+    + 'while(a&&a.shadowRoot&&(child=a.shadowRoot.activeElement))a=child;return a;};'
+    // Opaque top-layer focus can match either focus selector on its host independently.
+    + 'var opaqueFocus=function(){var a=guestFocus();return a&&!a.shadowRoot&&(a===opaqueEditHost||'
+    + '(a.matches(":focus-within")!==a.matches(":focus")));};'
+    + 'var pageOwnsEscape=function(e){return visibleNativeLayer(e)||opaqueFocus();};'
+    + 'window.addEventListener("input",function(e){var source=e.composedPath()[0];'
+    + 'if(e.isTrusted&&e.composed&&source&&source===guestFocus()&&!source.shadowRoot&&'
+    + '!source.isContentEditable&&document.designMode!=="on"&&!/^(input|textarea|select|body|html)$/.test(source.localName))opaqueEditHost=source;},true);'
+    + 'window.addEventListener("focusin",function(){if(opaqueEditHost&&opaqueEditHost!==guestFocus())opaqueEditHost=null;},true);'
+    // A repeat can reach another native layer, even when neither is visible here.
+    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing)return;'
+    + 'if(e.repeat)e.preventDefault();else if(!pageOwnsEscape(e))exitFocus.set(e,guestFocus());},true);'
+    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||!exitFocus.has(e)||pageOwnsEscape(e))return;'
+    // Native dismissal can restore focus after dispatch. Keep the page in that case.
+    + 'var focused=exitFocus.get(e);setTimeout(function(){try{if(!e.defaultPrevented&&'
+     + 'focused===guestFocus()&&!pageOwnsEscape(e))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
     // The fit probe (/*dexFit*/): a page wider than its slot explains itself
     // once per width change. Deliberately soft — a scrollable table is often
     // intentional — and it never spams on every resize tick.
@@ -2462,6 +2483,19 @@
     let currentPage = '';
     const pagesRow = node(doc, 'div', 'dxa-pages');
     pagesRow.hidden = true;
+    function revealCurrentPage() {
+      const selected = pagesRow.querySelector('[aria-current="page"]');
+      const width = pagesRow.clientWidth;
+      if (!selected || !width) return;
+      const left = pagesRow.getBoundingClientRect().left + pagesRow.clientLeft;
+      const right = left + width;
+      const button = selected.getBoundingClientRect();
+      // Scroll just this strip. A shortcut or a link inside the iframe must
+      // not move keyboard focus, the outer viewport, or the chat history.
+      if (button.left < left) pagesRow.scrollLeft += button.left - left;
+      else if (button.right > right) pagesRow.scrollLeft += Math.min(button.left - left, button.right - right);
+    }
+    wrap.__dxaRevealPage = revealCurrentPage;
     const paintPages = (info, entry) => {
       const list = arr(info);
       pagesRow.replaceChildren();
@@ -2483,13 +2517,16 @@
         b.onclick = () => navigatePage(path);
         pagesRow.appendChild(b);
       }
+      revealCurrentPage();
     };
     const paintActive = (page) => {
       Array.from(pagesRow.children).forEach((b) => {
         const on = b.title === page;
         b.classList.toggle('on', on);
+        if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
+      revealCurrentPage();
     };
     const paintPageLabel = (path) => {
       const info = siteInfo && arr(siteInfo.pageInfo).find((p) => p && p.path === path);
@@ -2687,16 +2724,21 @@
     };
     wrap.append(bar, frameBox);
     frameBox.appendChild(frame);
-    // Number keys 1-9 switch preview pages (multi-page sites only).
-    wrap.addEventListener('keydown', (e) => {
-      if (!siteInfo || !arr(siteInfo.pages).length) return;
-      const n = Number(e.key);
-      if (n < 1 || n > 9) return;
-      const pages = arr(siteInfo.pages);
-      if (n > pages.length) return;
+    // Leave normal Tab, editing and browser shortcuts intact. Hosted page
+    // paths are strings; pageInfo is the separate title/path object list.
+    const pageShortcut = (e) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+          !/^[1-9]$/.test(e.key) || e.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      const pages = arr(siteInfo && siteInfo.pages);
+      const path = pages[Number(e.key) - 1];
+      if (pages.length < 2 || typeof path !== 'string' || !path) return;
       e.preventDefault();
-      navigatePage(pages[n - 1].path);
-    }, true);
+      if (path !== currentPage) navigatePage(path);
+    };
+    wrap.addEventListener('keydown', pageShortcut);
+    // On a standalone preview the same group lives in the outer menu. When
+    // still inline, the handled event bubbles to wrap already prevented.
+    pagesRow.addEventListener('keydown', pageShortcut);
     if (siteFiles.length) {
       if (!serveAndLoad(artifact)) frame.srcdoc = safeSiteHtml(artifact.html, { files: siteFiles });
     } else {
@@ -2952,8 +2994,8 @@
           openEditBar(ev.data);
           return;
         }
-        // The generated page's reporter only forwards Escape that the page
-        // itself did not preventDefault (dialogs/menus keep their own). Relay
+        // The reporter only forwards a deliberate Escape unclaimed by a
+        // native modal or page handler. Relay
         // it as a namespaced DOM event: an overlay listens, a chat card does
         // not, so the chat sidebar is never closed by a preview's Escape.
         if (ev.data.kind === 'escape') {
@@ -3320,6 +3362,19 @@
         menu.style.left = Math.round(left) + 'px';
         menu.style.top = Math.round(top) + 'px';
       } catch { /* fall back to the CSS defaults */ }
+    }
+    if (options.sidebarMenus === true) {
+      const dismiss = node(doc, 'button', 'dxa-menu-item ai-explicit-close ai-menu-dismiss');
+      dismiss.type = 'button'; dismiss.title = 'Close artifact actions';
+      dismiss.setAttribute('aria-label', 'Close artifact actions');
+      dismiss.setAttribute('role', 'menuitem');
+      dismiss.innerHTML = "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M6 6l12 12M18 6 6 18\"/></svg>";
+      dismiss.onclick = (event) => {
+        event?.stopPropagation();
+        closeMenu();
+        try { moreBtn.focus({ preventScroll: true }); } catch { /* best effort */ }
+      };
+      menu.appendChild(dismiss);
     }
     moreBtn.onclick = () => {
       const next = menu.hidden;

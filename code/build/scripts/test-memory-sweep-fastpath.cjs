@@ -89,3 +89,95 @@ test('a successfully discarded tab cannot credit RAM still shared with the activ
   assert.equal(result.projectedMB, 2600);
   assert.equal(f.st.memNotice.tabId, 1);
 });
+
+function setupReport({ metrics, cap, saverOn } = {}) {
+  const calls = { guard: 0, sample: 0, workingSet: 0, detail: 0, destroyed: 0, pid: 0 };
+  const detail = value => { calls.detail++; return value; };
+  const metric = (id, processType, processName, privateBytes, load) => ({
+    get pid() { return detail(id); },
+    get type() { return detail(processType); },
+    get name() { return detail(processName); },
+    get cpu() { return detail({ percentCPUUsage: load }); },
+    memory: {
+      get workingSetSize() { calls.workingSet++; return 511; },
+      get privateBytes() { return detail(privateBytes); },
+    },
+  });
+  const tab = destroyed => ({ view: { webContents: {
+    isDestroyed() { calls.destroyed++; return destroyed; },
+    getOSProcessId() { calls.pid++; return 11; },
+  } } });
+  const windows = new Map([
+    [1, { id: 1, tabs: new Map([[101, tab(false)], [102, { sleeping: true }], [103, null]]) }],
+    [2, { id: 2, tabs: new Map([[201, tab(true)], [202, { sleeping: true }]]) }],
+  ]);
+  const reportStart = source.indexOf('  function memSnapshot()');
+  const handlerStart = source.indexOf("  ipcMain.handle('dex:memory',");
+  const handlerEnd = source.indexOf('  // Adaptive GPU / power diagnostics', handlerStart);
+  assert.ok(reportStart >= 0 && start > reportStart && handlerStart >= 0 && handlerEnd > handlerStart);
+  let handler;
+  vm.runInNewContext(source.slice(reportStart, start) + '\n' + source.slice(handlerStart, handlerEnd), {
+    windows, S: { settings: { memoryCapMB: cap, memorySaver: saverOn } }, clampCapMB,
+    ipcMain: { handle(channel, run) { assert.equal(channel, 'dex:memory'); handler = run; } },
+    needChrome(event) { calls.guard++; if (!event.owned) throw Error('denied'); },
+    require(name) {
+      assert.equal(name, 'electron');
+      return { app: { getAppMetrics() {
+        calls.sample++;
+        return metrics ? metrics() : [metric(11, 'Browser', 'Main', 777, 0), metric(13, 'GPU', 'GPU helper', 1000, 2.6)];
+      } } };
+    },
+  });
+  assert.equal(typeof handler, 'function');
+  return { calls, handler, read: (...args) => JSON.parse(JSON.stringify(handler({ owned: true }, ...args))) };
+}
+
+test('explicit memory summary returns the same Settings numbers without report or view detail reads', () => {
+  const full = setupReport({ cap: 2048 });
+  const fullReport = full.read(); // Existing diagnostics call with no mode.
+  assert.deepEqual(fullReport, {
+    workingSetMB: 1, privateMB: 2, processes: 2, byType: { Browser: 1, GPU: 1 },
+    procs: [{ pid: 11, type: 'Browser', name: 'Main', mb: 0, cpu: 0 },
+      { pid: 13, type: 'GPU', name: 'GPU helper', mb: 0, cpu: 3 }],
+    tabs: [{ winId: 1, tabId: 101, pid: 11, mb: 0, sleeping: false },
+      { winId: 1, tabId: 102, pid: 0, mb: 0, sleeping: true },
+      { winId: 2, tabId: 201, pid: 0, mb: 0, sleeping: false },
+      { winId: 2, tabId: 202, pid: 0, mb: 0, sleeping: true }],
+    asleep: 2, capMB: 2048, saverOn: true,
+  });
+  const summary = setupReport({ cap: 2048 });
+  const { workingSetMB, processes, asleep, capMB, saverOn } = fullReport;
+  // Two individual 511 KiB metrics round to 0 MB, but their total rounds to 1 MB.
+  assert.deepEqual(summary.read('summary'), { workingSetMB, processes, asleep, capMB, saverOn });
+  assert.deepEqual(summary.calls, { guard: 1, sample: 1, workingSet: 2, detail: 0, destroyed: 0, pid: 0 });
+  assert.deepEqual(full.calls, { guard: 1, sample: 1, workingSet: 2, detail: 12, destroyed: 2, pid: 1 });
+});
+
+test('memory modes keep the same sender guard and unknown callers receive the full report', () => {
+  const f = setupReport();
+  for (const mode of [undefined, 'summary', { mode: 'summary' }]) {
+    assert.throws(() => f.handler({ owned: false }, mode), /denied/);
+  }
+  assert.deepEqual(f.calls, { guard: 3, sample: 0, workingSet: 0, detail: 0, destroyed: 0, pid: 0 });
+  const full = f.read();
+  for (const mode of [null, 'full', { mode: 'summary' }]) assert.deepEqual(f.read(mode), full);
+  assert.equal(full.capMB, 1536);
+  assert.equal(full.saverOn, true);
+});
+
+test('summary preserves empty or partial metrics and the actual budget and asleep state', () => {
+  const prefix = { pid: 11, type: 'Browser', memory: { workingSetSize: 1536 } };
+  const outsidePrefix = { pid: 13, type: 'GPU', memory: { workingSetSize: 8192 } };
+  for (const [label, metrics, workingSetMB, processes] of [
+    ['empty sample', () => [], 0, 0],
+    ['sampling error', () => { throw Error('owned sample failure'); }, 0, 0],
+    ['missing row', () => [prefix, null, outsidePrefix], 2, 1],
+    ['partial iterated sample', function* () { yield prefix; throw Error('owned partial sample'); }, 2, 1],
+  ]) {
+    const input = { metrics, cap: 9000, saverOn: false };
+    const { asleep, capMB, saverOn, ...full } = setupReport(input).read();
+    assert.deepEqual({ workingSetMB: full.workingSetMB, processes: full.processes, asleep, capMB, saverOn },
+      { workingSetMB, processes, asleep: 2, capMB: 4096, saverOn: false }, label);
+    assert.deepEqual(setupReport(input).read('summary'), { workingSetMB, processes, asleep, capMB, saverOn }, label);
+  }
+});

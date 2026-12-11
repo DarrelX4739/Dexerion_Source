@@ -27,7 +27,7 @@ async function setup(t, replies) {
   // loader fetches scripts, fonts, images, profiles, or release metadata.
   for (const script of document.querySelectorAll('script:not([src])')) window.eval(script.textContent);
   await tick();
-  return { calls, auto:document.getElementById('update-auto'), check:document.getElementById('update-check'),
+  return { window, document, calls, auto:document.getElementById('update-auto'), check:document.getElementById('update-check'),
     status:document.getElementById('update-status'), toast:document.getElementById('saved'),
     about:document.getElementById('about-release') };
 }
@@ -67,4 +67,39 @@ test('failed preference changes roll back, failed manual checks stay retryable a
   ui.check.click(); await tick();
   assert.match(ui.status.textContent,/Could not check/);
   assert.equal(ui.check.disabled,false);
+});
+
+test('update controls return only their own lost keyboard focus, without a repeating activation', async t => {
+  for (const [kind, failure, move] of [
+    ['check',false,'none'], ['auto',true,'none'], ['check',false,'other'],
+    ['auto',false,'other-then-body'], ['check',false,'window-blur'],
+  ]) {
+    const pending = Promise.withResolvers();
+    const channel = kind === 'check' ? 'dex:update-check' : 'dex:update-preference';
+    const ui = await setup(t, { 'dex:update-status':() => ({supported:true,build:264}),
+      [channel]:() => pending.promise });
+    const control = ui[kind];
+    const other = kind === 'check' ? ui.auto : ui.check;
+    control.focus();
+    control.click();
+    assert.equal(control.disabled,true);
+    // JSDOM does not perform Chromium's native focus loss when disabled.
+    ui.document.body.tabIndex=-1;
+    ui.document.body.focus();
+    if (move.startsWith('other')) other.focus();
+    if (move === 'other-then-body') ui.document.body.focus();
+    if (move === 'window-blur') ui.window.dispatchEvent(new ui.window.Event('blur'));
+    if (failure) pending.reject(Error('Owned preference failure'));
+    else pending.resolve({state:'current'});
+    await tick();
+    assert.equal(control.disabled,false);
+    assert.equal(ui.document.activeElement,move === 'none' ? control : move === 'other' ? other : ui.document.body);
+    assert.equal(ui.calls.filter(([name]) => name === channel).length,1);
+    if (kind === 'auto') assert.equal(control.checked,failure);
+    const key = kind === 'check' ? 'Enter' : ' ';
+    const activation = repeat => control.dispatchEvent(new ui.window.KeyboardEvent(
+      'keydown',{ key, repeat, bubbles:true, cancelable:true }));
+    assert.equal(activation(true),false);
+    assert.equal(activation(false),true);
+  }
 });

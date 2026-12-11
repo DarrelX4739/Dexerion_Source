@@ -2,6 +2,12 @@
 
 ## Goal: Make the AI sidebar fully agentic, smarter, more reliable; improve reports; improve overall UI/UX.
 
+## Browser security
+
+- [x] Sandbox tab renderers with context isolation and Node integration disabled.
+- [x] Deny site permissions by default and prompt for supported requests from the active site.
+- [x] Encrypt saved passwords and AI keys through protected OS storage. Reject plaintext-only backends.
+
 ## Phase 1: Agentic AI Improvements (Tasks 1-50) — COMPLETE
 1. [x] Enhance agent loop with multi-turn reasoning chains
 2. [x] Add plan-based execution with better step dependencies

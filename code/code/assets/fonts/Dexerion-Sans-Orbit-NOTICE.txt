@@ -1,0 +1,6 @@
+Dexerion Sans Orbit v0.2 is a Modified Version of Geist Sans.
+Original copyright: The Geist Project Authors (https://github.com/vercel/geist-font).
+Orbit redraws D, E, I, O, Q, R, a, e, l, o, r and t; preserves the weight axis and advance metrics.
+Both Orbit files are distributed under the SIL Open Font License, Version 1.1.
+The original copyright notice and full license are in OFL-Geist.txt.
+Geist Mono and Newsreader are separate fonts and have not been modified.

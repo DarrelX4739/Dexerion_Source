@@ -1,0 +1,52 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--dx-text);
+  background: var(--dx-surface);
+  font: var(--dx-text-sm)/1.5 var(--dx-font-sans);
+}
+main {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border: 1px solid var(--dx-border-strong);
+}
+header, footer {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--dx-ui-scale, 1));
+  padding: calc(10px * var(--dx-ui-scale, 1)) calc(16px * var(--dx-ui-scale, 1));
+}
+header { justify-content: space-between; border-bottom: 1px solid var(--dx-border); }
+footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--dx-border); }
+header span { font-weight: 600; }
+section { padding: calc(14px * var(--dx-ui-scale, 1)) calc(16px * var(--dx-ui-scale, 1)); max-height: calc(100vh - calc(118px * var(--dx-ui-scale, 1))); overflow: auto; overflow-wrap: anywhere; }
+h1 { margin: 0; font-size: var(--dx-text-lg); line-height: 1.35; }
+p { margin: calc(8px * var(--dx-ui-scale, 1)) 0 0; color: var(--dx-text-muted); white-space: pre-wrap; }
+button {
+  min-height: calc(32px * var(--dx-ui-scale, 1));
+  padding: calc(4px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1));
+  border: 1px solid var(--dx-border-strong);
+  border-radius: var(--dx-radius-md);
+  background: var(--dx-surface);
+  color: var(--dx-text);
+  cursor: pointer;
+  font: inherit;
+}
+button:hover { background: var(--dx-surface-hover); }
+button:focus-visible, section:focus-visible {
+  outline: 2px solid var(--dx-text);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--accent, var(--dx-accent));
+}
+button.primary { background: var(--dx-text); color: var(--dx-bg); }
+button.danger { color: var(--dx-danger); }
+#close { min-width: calc(32px * var(--dx-ui-scale, 1)); padding-inline: calc(5px * var(--dx-ui-scale, 1)); font-size: var(--dx-text-lg); line-height: 1; }
+@media (max-height: 170px) {
+  main { display: flex; flex-direction: column; }
+  section { max-height: none; overflow: visible; }
+}
+@media (forced-colors: active) {
+  button:focus-visible, section:focus-visible { outline-color: Highlight; }
+  button.primary { border-color: Highlight; }
+}

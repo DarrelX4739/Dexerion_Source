@@ -198,10 +198,11 @@ const SKILLS = [
   // ----- Tier 2: mutations, acting, spending --------------------------------
   {
     id: 'control_pomodoro', name: 'Use Dexerion Focus Timer', tier: 2, availability: 'ready', executor: 'pomodoro',
-    description: 'Control the built-in Pomodoro focus timer. Start with optional work and break minutes, sound, volume percent and comma-separated blocked domains; start applies temporary settings and preserves saved defaults. Configure changes only the specified saved controls. Use block or unblock to add or remove specific sites from saved settings. Status, pause, resume, skip and reset take no other fields. For common sites resolve the name to its domain (YouTube = youtube.com, Facebook = facebook.com).',
+    description: 'Control the built-in Pomodoro focus timer. Start applies temporary settings and preserves saved defaults. For start, set startTiming to now for an immediate countdown, scheduled for a specific future time or trigger, or unclear if the requested start time is uncertain. Read the start intent in context: preparing now for a future event does not schedule the timer. Dexerion cannot schedule a start; never convert a future or uncertain request to now. Work and break minutes, sound, volume percent and comma-separated blocked domains are optional. Configure changes only the specified saved controls. Use block or unblock to add or remove specific sites from saved settings. Status, pause, resume, skip and reset take no other fields. For common sites resolve the name to its domain (YouTube = youtube.com, Facebook = facebook.com).',
     params: {
       action: { type:'string', enum:['status','start','pause','resume','skip','reset','configure','block','unblock'], required:true },
       phase: { type:'string', enum:['work','break'] },
+      startTiming: { type:'string', enum:['now','scheduled','unclear'] },
       workMin: { type:'number' }, breakMin: { type:'number' }, volume: { type:'number' },
       sound: { type:'string', enum:require('./pomodoro').SOUNDS },
       sites: { type:'string', max:500 },
@@ -209,13 +210,14 @@ const SKILLS = [
   },
   {
     id: 'manage_tasks', name: 'Use Dexerion Tasks', tier: 2, availability: 'ready', executor: 'tasks',
-    description: 'Use the built-in Tasks list in the current Dexerion account: list open tasks, add one task, complete one task, or reopen one task. For add, use a faithful short title (keep an explicit name as given) and date (YYYY-MM-DD in the person\'s local calendar, including relative dates like tomorrow); optional time (HH:MM, 24-hour) and priority (low, medium, high). For one add, if the context strongly supports an otherwise unstated AM or PM for a user-supplied clock, give the corresponding 24-hour time and inferredMeridiem so the assumption can be reviewed. If unclear omit the inference and ask through Tasks. For complete/reopen, supply the exact title. Requires one in-sidebar approval, never a different app or typed command. Set usePreviousDraft true only when the person now asks to save a draft they typed immediately before the assistant’s last answer; call once per task with each original title and its own due date.',
+    description: 'Use the built-in Tasks list in the current Dexerion account: list open tasks, add one task, complete one task, or reopen one task. For add, use a faithful short title (keep an explicit name as given) and date (YYYY-MM-DD in the person\'s local calendar, including relative dates like tomorrow); optional time (HH:MM, 24-hour) and priority (low, medium, high). For one add, if the context strongly supports an otherwise unstated AM or PM for a user-supplied clock, give the corresponding 24-hour time and inferredMeridiem so the assumption can be reviewed. If unclear omit the inference and ask through Tasks. For complete/reopen, supply the exact title. If chat context offers last_added and the person wants the task just added completed, use action complete with target last_added instead of a title. Requires one in-sidebar approval, never a different app or typed command. Set usePreviousDraft true only when the person now asks to save a draft they typed immediately before the assistant’s last answer; call once per task with each original title and its own due date.',
     params: {
       action: { type: 'string', enum: ['list', 'add', 'complete', 'reopen'], required: true },
       title: { type: 'string', max: 200 },
       date: { type: 'string', max: 10 },
       time: { type: 'string', max: 5 },
       priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+      target: {type:'string',enum:['last_added']},
       usePreviousDraft: {type:'boolean'},
       inferredMeridiem: {type:'string',enum:['am','pm']},
     },

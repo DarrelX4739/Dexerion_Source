@@ -9,7 +9,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.Win32;
 
-internal enum InstallPhase { GettingReady, Preparing, Installing, Verifying, Complete }
+internal enum InstallPhase { GettingReady, Preparing, WaitingForApproval, Installing, Verifying, Complete }
 
 internal struct InstallProgress
 {
@@ -19,6 +19,26 @@ internal struct InstallProgress
     {
         Phase = phase;
         Percent = percent;
+    }
+}
+
+// One timeline for Setup and Update. The NSIS process cannot report file
+// progress, so its stage has a time-based estimate that cannot claim completion.
+internal static class InstallTimeline
+{
+    internal static int Percent(InstallPhase phase, int phasePercent, TimeSpan applying)
+    {
+        int measured = Math.Max(0, Math.Min(100, phasePercent));
+        switch (phase)
+        {
+            case InstallPhase.Preparing: return 1 + measured * 31 / 100;
+            case InstallPhase.WaitingForApproval: return 32;
+            case InstallPhase.Installing:
+                return 33 + (int)Math.Min(55, 56 * (1 - Math.Exp(-Math.Max(0, applying.TotalSeconds) / 8.5)));
+            case InstallPhase.Verifying: return 90 + measured * 9 / 100;
+            case InstallPhase.Complete: return 100;
+            default: return 1;
+        }
     }
 }
 
@@ -170,10 +190,10 @@ internal sealed class SetupEngine
         if (!SamePath(installed, path))
             throw new InvalidOperationException("Setup could not verify the installation folder.");
         string binary = Path.Combine(installed, executable);
-        if (!File.Exists(binary) || !String.Equals(Hash(binary), expectedHash, StringComparison.OrdinalIgnoreCase))
+        if (!File.Exists(binary) || !String.Equals(HashInstalledFile(binary, 0, progress), expectedHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Setup could not verify the new Dexerion executable.");
         string archive = Path.Combine(installed, "resources", "app.asar");
-        if (!File.Exists(archive) || !String.Equals(Hash(archive), archiveHash, StringComparison.OrdinalIgnoreCase))
+        if (!File.Exists(archive) || !String.Equals(HashInstalledFile(archive, 50, progress), archiveHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Setup could not verify the installed application. Do not start it until Setup succeeds.");
         if (progress != null) progress.Report(new InstallProgress(InstallPhase.Complete));
         return binary;
@@ -230,8 +250,8 @@ internal sealed class SetupEngine
                     throw new InvalidOperationException("Setup could not verify the installation package.");
                 if (checkBrowser && AppIsRunning())
                     throw new InvalidOperationException("Close all Dexerion windows, then try again.");
-                // Silent NSIS does not supply a reliable installation percentage.
-                if (progress != null) progress.Report(new InstallProgress(InstallPhase.Installing));
+                if (progress != null && elevate)
+                    progress.Report(new InstallProgress(InstallPhase.WaitingForApproval));
                 var info = new ProcessStartInfo(path, args)
                 {
                     UseShellExecute = elevate,
@@ -242,6 +262,9 @@ internal sealed class SetupEngine
                 {
                     using (Process child = Process.Start(info))
                     {
+                        // Don't estimate file application while an elevation
+                        // prompt is still waiting for the user's decision.
+                        if (progress != null) progress.Report(new InstallProgress(InstallPhase.Installing));
                         child.WaitForExit();
                         return child.ExitCode;
                     }
@@ -266,24 +289,33 @@ internal sealed class SetupEngine
     {
         if (progress == null) { source.CopyTo(target); return; }
         progress.Report(new InstallProgress(InstallPhase.Preparing));
-        ReadPayload(source, 0, 50, progress, (bytes, count) => target.Write(bytes, 0, count));
+        ReadPhase(source, InstallPhase.Preparing, 0, 50, progress, (bytes, count) => target.Write(bytes, 0, count));
     }
 
     internal static string HashPayload(Stream source, IProgress<InstallProgress> progress)
     {
+        return HashPhase(source, InstallPhase.Preparing, 50, progress);
+    }
+
+    private static string HashInstalledFile(string file, int start, IProgress<InstallProgress> progress)
+    {
+        using (var source = File.OpenRead(file))
+            return HashPhase(source, InstallPhase.Verifying, start, progress);
+    }
+
+    internal static string HashPhase(Stream source, InstallPhase phase, int start, IProgress<InstallProgress> progress)
+    {
         if (progress == null) return Hash(source);
         using (var sha = SHA256.Create())
         {
-            ReadPayload(source, 50, 50, progress, (bytes, count) => sha.TransformBlock(bytes, 0, count, bytes, 0));
+            ReadPhase(source, phase, start, 50, progress, (bytes, count) => sha.TransformBlock(bytes, 0, count, bytes, 0));
             sha.TransformFinalBlock(new byte[0], 0, 0);
             return BitConverter.ToString(sha.Hash).Replace("-", "");
         }
     }
 
-    // This number is limited to package preparation: one full copy and one
-    // full hash pass. It never estimates how much NSIS work is left.
-    private static void ReadPayload(Stream source, int start, int span, IProgress<InstallProgress> progress,
-        Action<byte[], int> consume)
+    private static void ReadPhase(Stream source, InstallPhase phase, int start, int span,
+        IProgress<InstallProgress> progress, Action<byte[], int> consume)
     {
         var bytes = new byte[128 * 1024];
         long total = source.Length - source.Position, done = 0;
@@ -292,12 +324,14 @@ internal sealed class SetupEngine
         {
             consume(bytes, count);
             done += count;
-            // Do not show 100% before the hash has been finalized and checked.
-            int percent = Math.Min(99, start + (int)(span * done / total));
+            // These percentages are local to the measured phase, never the
+            // overall completion signal. Verification may report all bytes read.
+            int limit = phase == InstallPhase.Verifying ? 100 : 99;
+            int percent = Math.Min(limit, start + (int)(span * done / total));
             if (percent > reported)
             {
                 reported = percent;
-                progress.Report(new InstallProgress(InstallPhase.Preparing, percent));
+                progress.Report(new InstallProgress(phase, percent));
             }
         }
     }

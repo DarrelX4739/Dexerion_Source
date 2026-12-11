@@ -8,7 +8,7 @@
 .bookmark-folder summary small{font-weight:400;margin-inline-start:.45rem}
 .folder-body{border-inline-start:1px solid var(--pborder-2);padding-inline-start:clamp(.35rem,1.25vw,1rem)}
 .folder-actions{display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.45rem}
-#folder-editor{width:min(430px,calc(100% - 2rem));border:1px solid var(--pborder-2);border-radius:12px;padding:1.1rem;color:var(--pfg);background:var(--pcard)}
+#folder-editor{width:min(calc(430px * var(--dx-ui-scale, 1)),calc(100% - 2rem));border:1px solid var(--pborder-2);border-radius:calc(12px * var(--dx-ui-scale, 1));padding:1.1rem;color:var(--pfg);background:var(--pcard)}
 #folder-editor::backdrop{background:rgba(0,0,0,.36)}
 #folder-editor h2{font-size:1.05rem;margin:0 0 .8rem}
 #folder-editor form{display:grid;gap:.65rem}
@@ -33,11 +33,11 @@
   <button class="btn ghost" id="bookmark-export">Export HTML</button>
   <p id="bookmark-transfer-status" role="status">Import keeps folders and toolbar placement without moving or replacing your existing bookmarks.</p>
 </div>
-<div class="dx-section"><h2>Bookmarks bar</h2></div>
+<div class="dx-section"><h2 id="bookmark-bar-heading" tabindex="-1">Bookmarks bar</h2></div>
 <div id="bar-folders"></div>
 <div class="dx-list" id="bar"></div>
 
-<div class="dx-section"><h2>Other bookmarks</h2><button type="button" class="btn ghost" id="bookmark-folder-new">New folder</button></div>
+<div class="dx-section"><h2 id="bookmark-other-heading" tabindex="-1">Other bookmarks</h2><button type="button" class="btn ghost" id="bookmark-folder-new">New folder</button></div>
 <p id="bookmarks-organizer-status" role="status"></p>
 <div id="tab-folders"></div>
 <div class="dx-list" id="other"></div>
@@ -145,14 +145,78 @@ for (const action of ['import','export']) {
   };
 }
 
-let loadVersion=0;
+// Imports can repeat an ID and URL in different folders. Use the same exact
+// identity the main process validates, for operation locks and focus.
+const entryKey=({id,url,root,folderId})=>JSON.stringify([id,url,root,folderId]);
+const rowEntry=new WeakMap(), pendingEntries=new Map();
+let renderedEntries=new Map(), loadVersion=0, mutationVersion=0;
+const exactEntry=key=>{
+  const rows=renderedEntries.get(key);
+  return rows?.length===1?rows[0]:null;
+};
+function entryBusy({controls},busy){
+  for(const name of ['move','remove','organize']){
+    if(!controls[name])continue;
+    if(busy)controls[name].setAttribute('aria-disabled','true');
+    else controls[name].removeAttribute('aria-disabled');
+  }
+}
+function captureEntryFocus(){
+  const active=document.activeElement, row=active?.closest('[data-bookmark]');
+  const entry=rowEntry.get(row), action=active?.dataset.bookmarkAction;
+  if(!entry||!action||!document.hasFocus())return null;
+  const siblings=[...row.parentElement.children];
+  const index=siblings.indexOf(row);
+  const neighbors=[...siblings.slice(index+1),...siblings.slice(0,index).reverse()]
+    .map(next=>rowEntry.get(next)?.key).filter(key=>key&&key!==entry.key);
+  return {action,entry,neighbors,movedTo:pendingEntries.get(entry.key)?.movedTo};
+}
+function restoreEntryFocus(snapshot){
+  if(!snapshot||document.activeElement!==document.body)return;
+  const {action,entry,neighbors,movedTo}=snapshot;
+  const visible=key=>{
+    const match=exactEntry(key);
+    return match&&!match.row.closest('details:not([open])')?(match.controls[action]||match.controls.open):null;
+  };
+  const same=visible(entry.key);
+  const next=same||visible(movedTo)||neighbors.map(visible).find(Boolean)||$('bookmark-'+entry.target.root+'-heading');
+  next?.focus({preventScroll:next===same});
+}
+async function mutateEntry(entry,dest){
+  const {key,target,row}=entry;
+  if(!row.isConnected||pendingEntries.has(key))return;
+  const version=++mutationVersion, status=$('bookmarks-organizer-status');
+  const placement=dest&&entryKey({...target,root:dest,folderId:null});
+  const op={releaseAfterRead:null,movedTo:placement&&!renderedEntries.has(placement)?placement:null};
+  pendingEntries.set(key,op);
+  for(const same of renderedEntries.get(key)||[])entryBusy(same,true);
+  status.textContent='';
+  try{
+    if(dest)await window.dexerion.invoke('dex:bookmark-move',target,dest);
+    else await window.dexerion.invoke('dex:bookmark-entry-remove',target);
+  }catch(error){
+    pendingEntries.delete(key);
+    for(const same of renderedEntries.get(key)||[])entryBusy(same,false);
+    if(version===mutationVersion)status.textContent=error.message;
+    return;
+  }
+  // Only a successfully painted read issued after this acknowledgment can
+  // retire the lock. Another window may legitimately restore the same tuple.
+  op.releaseAfterRead=loadVersion+1;
+  if(version===mutationVersion)status.textContent=!dest?'Bookmark removed.':
+    dest==='bar'?'Bookmark pinned to the bar.':'Bookmark moved to Other bookmarks.';
+  await load();
+}
+
 async function load(){
   const version=++loadVersion;
   // A failed load must not look like two empty lists: DexPage.guard shows
   // what went wrong and offers a retry.
   const s=await window.DexPage.guard(()=>window.dexerion.invoke('dex:get-state'),()=>load());
   if(!s||version!==loadVersion)return;
+  const focus=captureEntryFocus();
   const {roots,tabFolders}=s.bookmarks;
+  renderedEntries=new Map();
   tree=window.DexBookmarkTree.build(tabFolders);
   const folded=new Set([...document.querySelectorAll('details[data-folder]:not([open])')].map(d=>d.dataset.folder));
   const requested=tree.folders.has(initialFolder)?initialFolder:null;
@@ -200,6 +264,11 @@ async function load(){
   if(requested){
     const detail=[...document.querySelectorAll('[data-folder]')].find(el=>el.dataset.folder===requested);
     detail?.querySelector('summary')?.focus();
+  }else restoreEntryFocus(focus);
+  for(const [key,op] of pendingEntries){
+    if(op.releaseAfterRead===null||version<op.releaseAfterRead)continue;
+    pendingEntries.delete(key);
+    for(const same of renderedEntries.get(key)||[])entryBusy(same,false);
   }
 }
 
@@ -221,6 +290,19 @@ function put(box,list,folder,showEmpty=true){
     const target={id:b.id,url:b.url,root,folderId:b.tabFolderId??null};
     const host=hostOf(b.url);
     const row=document.createElement('div');row.className='dx-item';row.dataset.bookmark=b.id;
+    const key=entryKey(target), controls={};
+    const entry={row,target,key,controls};
+    rowEntry.set(row,entry);
+    const matches=renderedEntries.get(key)||[];
+    matches.push(entry);
+    renderedEntries.set(key,matches);
+    const register=(name,button)=>{
+      button.dataset.bookmarkAction=name;
+      controls[name]=button;
+      if(name!=='open')button.onkeydown=event=>{
+        if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault();
+      };
+    };
 
     const fav=document.createElement('span');fav.className='fav';
     fav.style.setProperty('--h',hueOf(host));
@@ -230,30 +312,31 @@ function put(box,list,folder,showEmpty=true){
     const t=document.createElement('b');t.textContent=b.title||host;
     const sm=document.createElement('small');sm.textContent=host;
     main.append(t,sm);
+    register('open',main);
     main.onclick=()=>window.dexerion.invoke('dex:navigate',null,b.url);
     main.title='Open '+b.url;
 
-    const mv=document.createElement('button');mv.className='btn ghost';
+    const mv=document.createElement('button');mv.type='button';mv.className='btn ghost';
     mv.textContent=folder==='bar'?'Move to Other':'Pin to bar';
-    mv.onclick=async()=>{
-      try{await window.dexerion.invoke('dex:bookmark-move',target,folder==='bar'?'other':'bar');load();}
-      catch(error){$('bookmarks-organizer-status').textContent=error.message;}
-    };
+    register('move',mv);
+    mv.onclick=()=>mutateEntry(entry,folder==='bar'?'other':'bar');
 
-    const del=document.createElement('button');del.className='btn ghost';del.textContent='Remove';
-    del.onclick=async()=>{
-      try{await window.dexerion.invoke('dex:bookmark-entry-remove',target);await load();}
-      catch(error){$('bookmarks-organizer-status').textContent=error.message;}
-    };
+    const del=document.createElement('button');del.type='button';del.className='btn ghost';del.textContent='Remove';
+    register('remove',del);
+    del.onclick=()=>mutateEntry(entry);
 
     const acts=document.createElement('div');acts.className='actions';acts.append(mv);
     if(tree.folders.size){
       const organize=document.createElement('button');organize.type='button';organize.className='btn ghost';
       organize.textContent='Move…';organize.setAttribute('aria-label','Move bookmark '+(b.title||host));
-      organize.onclick=()=>openEditor('bookmark',{id:b.id,target,destination:b.tabFolderId||root});
+      register('organize',organize);
+      organize.onclick=()=>{
+        if(!pendingEntries.has(key))openEditor('bookmark',{id:b.id,target,destination:b.tabFolderId||root});
+      };
       acts.append(organize);
     }
     acts.append(del);
+    if(pendingEntries.has(key))entryBusy(entry,true);
     row.append(fav,main,acts);
     box.appendChild(row);
   }

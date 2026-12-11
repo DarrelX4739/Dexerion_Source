@@ -65,7 +65,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
 }
 
 /* Feature panels (search / toc / annotations / versions / deps / conditions) */
-.panel{position:fixed;top:0;left:0;width:340px;height:100vh;background:var(--pcard,#fff);color:var(--pfg);border-right:1px solid var(--pborder);z-index:20;transform:translateX(-104%);transition:transform 220ms cubic-bezier(.22,.61,.36,1);overflow:auto;display:flex;flex-direction:column;font:13px/1.5 var(--font-ui,"Segoe UI",system-ui,sans-serif)}
+.panel{position:fixed;top:0;left:0;width:340px;max-inline-size:100%;height:100vh;background:var(--pcard,#fff);color:var(--pfg);border-right:1px solid var(--pborder);z-index:20;transform:translateX(-104%);transition:transform 220ms cubic-bezier(.22,.61,.36,1);overflow:auto;display:flex;flex-direction:column;font:13px/1.5 var(--font-ui,"Segoe UI",system-ui,sans-serif)}
 .panel.open{transform:translateX(0)}
 .panel-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--pborder);background:color-mix(in srgb,var(--pbg) 80%,transparent);flex:none}
 .panel-head h3{margin:0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--pmuted);flex:1}
@@ -273,8 +273,23 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   .dxa-report a[href^="http"]::after{content:" (" attr(href) ")";font-size:8pt;color:#555}
 }
 .print-only,.dxa-print-only{display:none}
+/* The return control belongs to viewer chrome, not to the report or site. */
+#bar[data-menu-collapsed], #showPreviewMenu[hidden] { display: none; }
+#showPreviewMenu { position: fixed; inset-block-start: 8px; inset-inline-end: 8px;
+  z-index: 6; min-height: 32px; padding-inline: 11px; background: var(--pbg);
+  color: var(--pfg); border: 1px solid var(--pborder-2); border-radius: 8px; }
+#showPreviewMenu:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+/* Reserve a row for the return control in a narrow reader. It stays reachable
+   while scrolling without covering the beginning of the report. */
+@media screen and (max-width: 600px) {
+  #showPreviewMenu:not([hidden]) {
+    position: sticky; display: block; inset-inline-end: auto; margin: 8px 8px 0 auto;
+  }
+}
+@media print { #showPreviewMenu { display: none !important; } }
 </style></head><body>
 <div class="bar" id="bar" hidden>
+  <button type="button" class="btn" id="hidePreviewMenu" aria-controls="bar" aria-expanded="true">Hide menu</button>
   <button type="button" class="btn" id="btnCloseOverlay" title="Close (Esc)" aria-label="Close this report" hidden>✕</button>
   <label for="theme">Design</label>
   <select id="theme" aria-label="Design"></select>
@@ -310,6 +325,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   <button type="button" class="btn" id="btnFullscreen" title="Fill the whole window (Esc to exit)" hidden>Fullscreen</button>
   <button type="button" class="btn" id="btnOpenTab" title="Open in a new tab" hidden>Open in tab</button>
 </div>
+<button type="button" class="btn" id="showPreviewMenu" aria-controls="bar" aria-expanded="false" hidden>Show menu</button>
 <div class="wrap" id="wrap"><p class="err">Loading…</p></div>
 <button type="button" class="top-btn" id="btnTop" hidden aria-label="Back to top" title="Back to top">↑</button>
 
@@ -365,6 +381,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   </div>
 </div>
 
+<script src="dexerion://assets/preview-menu.js"></script>
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/ai-markdown.js"></script>
 <script src="dexerion://assets/ai-artifacts.js"></script>
@@ -477,6 +494,13 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
     else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
   });
+  // A held key can keep repeating after focus hands off from a Website.
+  // Do not treat those repeats as separate requests to close Report layers.
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !ev.repeat) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
   // Escape works even from the search field, where the input-safe shortcut
   // handler deliberately stands down. Stop here so overlay mode cannot also
   // tear down the whole preview on the same keypress.

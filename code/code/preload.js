@@ -57,17 +57,6 @@ if (process.isMainFrame) {
   };
 }
 
-// Dexerion's own renderers may call any channel: the shell (file://) and the
-// internal pages (dexerion://) are first-party code, and every privileged
-// handler re-checks the sender in the main process (needChrome/chromeSender)
-// before it acts.
-//
-// A page on the WEB is different. It runs in the same preload, so without a
-// rule here concrete page script could request privileged operations. Only
-// Google sign-in detection is public. Credential IPC belongs exclusively to
-// the isolated top-frame preload and is never reachable via this bridge.
-const WEB_CHANNELS = new Set(['dex:google-detected']);
-
 // BEGIN GENERATED SANDBOX PRELOAD (code/build/scripts/vendor-preload.cjs)
 // Sandboxed Electron's require cannot load relative modules. The bundled
 // factories stay in this isolated world and are invoked only where needed.
@@ -559,48 +548,47 @@ if (process.isMainFrame && window.location.protocol === 'dexerion:' && window.lo
   }, { once: true });
 }
 
-function isWebPage() {
-  try {
-    const proto = String(window.location.protocol || '').toLowerCase();
-    return proto !== 'file:' && proto !== 'dexerion:';
-  } catch {
-    // If the protocol cannot be read, treat the page as untrusted.
-    return true;
-  }
+// Google account linking runs in the isolated world, like credential handling.
+if (process.isMainFrame && ['http:', 'https:'].includes(window.location.protocol) &&
+    window.location.hostname.endsWith('.google.com')) {
+  window.addEventListener('DOMContentLoaded', () => {
+    let lastEmail = '';
+    const report = () => {
+      const chip = document.querySelector('a[aria-label^="Google Account:"]');
+      const banner = document.querySelector('header') || document.body;
+      const emailPattern = /[\w.%+-]+@[\w.-]+\.[a-z]{2,}/i;
+      const email = chip?.getAttribute('aria-label')?.match(emailPattern)?.[0] ||
+        banner?.innerText?.slice(0, 4000).match(emailPattern)?.[0];
+      if (email && email !== lastEmail) {
+        lastEmail = email;
+        ipcRenderer.invoke('dex:google-detected', { email }).catch(() => {});
+      }
+    };
+    report();
+    new MutationObserver(report).observe(document.documentElement, { childList: true, subtree: true });
+  }, { once: true });
 }
 
-// Main-process -> renderer events have their own allowlist. They are one-way
-// notifications for first-party pages only; web pages keep the WEB_CHANNELS
-// restriction above and cannot subscribe here.
+function firstPartyPage() {
+  if (!process.isMainFrame) return false;
+  if (window.location.protocol === 'dexerion:') return true;
+  if (window.location.protocol !== 'file:') return false;
+  // BrowserWindow and WebContentsView can share a renderer process. Resolve
+  // file UI trust by the owning WebContents and committed frame in main.
+  return ipcRenderer.sendSync('dex:local-ui-bridge') === true;
+}
+
+// One-way events used by first-party renderer controls.
 const RENDERER_EVENTS = new Set([
-  'dex:window-fullscreen', // BrowserWindow has entered or left OS fullscreen
-  'dex:overlay-fullscreen-changed', // preview overlay button label/aria-pressed
+  'dex:window-fullscreen',
+  'dex:overlay-fullscreen-changed',
 ]);
 
-function refused(ch) {
-  return new Error('Dexerion: "' + ch + '" is not available to this page.');
-}
-
-contextBridge.exposeInMainWorld('dexerion', {
-  invoke: (ch, ...args) => {
-    if (isWebPage() && !WEB_CHANNELS.has(ch)) return Promise.reject(refused(ch));
-    return ipcRenderer.invoke(ch, ...args);
-  },
-  on: (ch, fn) => {
-    if (isWebPage() && !WEB_CHANNELS.has(ch)) return;
-    ipcRenderer.on(ch, (e, ...a) => fn(...a));
-  },
-  // Allowlisted, one-way renderer events. Kept separate from `on` so adding a
-  // main->renderer notification never widens the web-page channel set.
+if (firstPartyPage()) contextBridge.exposeInMainWorld('dexerion', {
+  invoke: (ch, ...args) => ipcRenderer.invoke(ch, ...args),
+  on: (ch, fn) => { ipcRenderer.on(ch, (_event, ...args) => fn(...args)); },
   onRendererEvent: (ch, fn) => {
-    if (isWebPage() || !RENDERER_EVENTS.has(ch)) return;
-    ipcRenderer.on(ch, (e, ...a) => fn(...a));
+    if (RENDERER_EVENTS.has(ch)) ipcRenderer.on(ch, (_event, ...args) => fn(...args));
   },
-  // Namespaced future-AI capability API (deny-by-default, see permissions.js).
-  ai: {
-    request: (perm) => {
-      if (isWebPage()) return Promise.reject(refused('dex:ai-request'));
-      return ipcRenderer.invoke('dex:ai-request', perm);
-    },
-  },
+  ai: { request: (perm) => ipcRenderer.invoke('dex:ai-request', perm) },
 });

@@ -34,20 +34,32 @@ function resolveClock({hour,minute,period,twentyFour}, qualifiers) {
   if (period) hour=hour%12+(period==='p'?12:0);
   return String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0');
 }
+const nightWording=/\b(?:at\s+night|tonight)\b/i;
+function nightAtTwelve(text) {
+  return nightWording.test(text) && clockParts(text).some(clock=>clock.hour===12);
+}
 function typedClock(text) {
   const clocks=clockParts(text);
   if (clocks.length!==1) return clocks.length ? null : '';
+  if (clocks[0].hour===12 && nightWording.test(text)) return null;
   return resolveClock(clocks[0],hints(text));
 }
-// A verified reply to a time question may repeat the original clock with
-// a meridiem or restate it in 24-hour form. Do not deduplicate clocks in an
-// ordinary request or treat a different clock as resolving the first one.
+// A standalone answer to a pending time question can supply PM in words.
+// It is not a tool selector or permission to change a date, task or clock.
+const nightPeriodReply = text => /^\s*(?:at\s+night|tonight)(?:\s+works(?:\s+for\s+me)?|,?\s+(?:please|thanks))?[.!?]?\s*$/i.test(text);
+
+// A verified reply may supply the period, repeat the original clock with a
+// meridiem, or restate it in 24-hour form. A different clock is not an answer.
 function clarifiedClock(original,reply) {
   const clocks=clockParts(original);
   if (clocks.length!==1 || hints(original).size || typedClock(original)!==null) return null;
-  const clock=clocks[0], answered=typedClock(reply);
-  if (!answered || clock.period || clock.twentyFour || clock.hour<1 || clock.hour>12) return null;
-  return ['a','p'].some(period=>resolveClock({...clock,period},new Set())===answered) ? answered : null;
+  const clock=clocks[0];
+  if (clock.period || clock.twentyFour || clock.hour<1 || clock.hour>12) return null;
+  const night=nightPeriodReply(reply);
+  // Twelve at night is not twelve PM. Day rollover needs an exact date.
+  if (night && clock.hour===12) return null;
+  const answered=night ? resolveClock({...clock,period:'p'},new Set()) : typedClock(reply);
+  return answered && ['a','p'].some(period=>resolveClock({...clock,period},new Set())===answered) ? answered : null;
 }
 // The model decides whether context supports AM/PM. Locally verify that
 // its proposal only fills the missing period of one user-typed clock.
@@ -59,4 +71,4 @@ function inferredClock(text,meridiem) {
   if (clock.period || clock.twentyFour || clock.hour<1 || clock.hour>12) return null;
   return resolveClock({...clock,period:meridiem[0]},new Set());
 }
-module.exports={typedClock,clarifiedClock,inferredClock};
+module.exports={typedClock,clarifiedClock,inferredClock,nightPeriodReply,nightAtTwelve};

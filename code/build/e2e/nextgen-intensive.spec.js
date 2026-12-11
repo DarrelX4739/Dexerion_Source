@@ -13,7 +13,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
-const { clickOption, optionsEval } = require('./options-menu-fixture');
+const { clickOption, optionsEval, openActionPalette, clickPaletteAction } = require('./options-menu-fixture');
 
 const ROUNDS = 20;
 const AREAS_PER_ROUND = 20;
@@ -49,7 +49,7 @@ const TIMER_PROBES = [
 ];
 const A11Y_PROBES = [
   '#toolbar', '#omnibox', '#newtab-btn', '#menu-btn',
-  '#ai-btn', '#snip-btn', '#account-btn', '#bookmark-btn',
+  '#ai-btn', '#snip-btn', '#account-btn',
 ];
 
 const SITE_HTML = [
@@ -654,7 +654,7 @@ async function areaHistory(ctx) {
 
 async function areaBookmarks(ctx) {
   const { win, app } = ctx;
-  await navigateViaMenu(win, app, 'bookmarks');
+  await clickPaletteAction(win, 'Bookmarks');
   const snap = await internalSnapshot(app, /dexerion:\/\/bookmarks/, `Object.assign(${BASE_PAGE_SNAPSHOT}, {
     bar: !!document.getElementById('bar'),
     other: !!document.getElementById('other'),
@@ -740,6 +740,10 @@ async function areaScreenshots(ctx) {
   await win.click('#snip-btn');
   await expect.poll(async () => win.evaluate(() => document.querySelector('#snip-btn').classList.contains('live')),
     { timeout: 15000 }).toBe(true);
+  await expect.poll(()=>app.evaluate(async ({webContents})=>{
+    const overlay=webContents.getAllWebContents().find(w=>/snip\.html/.test(w.getURL()||''));
+    return overlay?.mainFrame.executeJavaScript(`Boolean(document.getElementById('close')?.matches(':enabled'))`).catch(()=>false) ?? false;
+  })).toBe(true);
   const snap = await app.evaluate(async ({ webContents }) => {
     const overlay = webContents.getAllWebContents().filter((wc) => /snip\.html/.test(wc.getURL() || ''));
     return {
@@ -1025,7 +1029,19 @@ async function areaFullscreen(ctx) {
 }
 
 async function areaAccessibility(ctx) {
-  const { win } = ctx;
+  const { win, app } = ctx;
+  const bookmarkOption = await openActionPalette(win, 'Toggle bookmark for this page');
+  const bookmark = await bookmarkOption.evaluate(item => {
+    const query = document.querySelector('#command-query');
+    const box = item.getBoundingClientRect();
+    return {
+      role:item.getAttribute('role'), label:item.querySelector('span')?.textContent.trim(),
+      shortcut:item.querySelector('small')?.textContent.trim(),
+      focusable:document.activeElement===query && query.getAttribute('aria-activedescendant')===item.id,
+      targetable:box.width >= 24 && box.height >= 24 && item.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
+    };
+  });
+  await win.locator('#command-query').press('Escape');
   const before = await win.evaluate(() => {
     // Hidden contextual controls are not pointer targets. Check every actual
     // toolbar target (including dynamically populated buttons) individually.
@@ -1069,8 +1085,13 @@ async function areaAccessibility(ctx) {
     check('menu control contrast', arg.before.contrast, 'computed');
     check('sidebar keyboard toggle both ways', arg.hidden === true && arg.shown === true,
       String(arg.hidden) + '/' + String(arg.shown));
+    check('Bookmark choice has an option role', arg.bookmark?.role === 'option', arg.bookmark?.role);
+    check('Bookmark choice has a descriptive name', arg.bookmark?.label === 'Toggle bookmark for this page', arg.bookmark?.label);
+    check('Bookmark choice lists its keyboard shortcut', arg.bookmark?.shortcut === 'Ctrl D', arg.bookmark?.shortcut);
+    check('Bookmark choice is selected from the focused palette', arg.bookmark?.focusable === true, arg.bookmark?.focusable);
+    check('Bookmark choice is a reachable minimum-size target', arg.bookmark?.targetable === true, arg.bookmark?.targetable);
     window.__dxProbe(arg.probes);
-  }, { before, hidden, shown, probes: A11Y_PROBES });
+  }, { before, hidden, shown, bookmark, probes: A11Y_PROBES });
 }
 
 const AREA_FNS = [

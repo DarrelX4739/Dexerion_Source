@@ -39,6 +39,20 @@ test('the typed compound Focus request drives the clock, next break, website gua
       return current.protocol==='dexerion:' && current.host==='blocked' && current.searchParams.get('url')===target;
     }),url)).toBe(true);
     expect(requests).toBe(0);
+    const blockedClock=()=>app.evaluate(async ({webContents})=>{
+      const blocked=webContents.getAllWebContents().find(w=>w.getURL().startsWith('dexerion://blocked?'));
+      return blocked ? blocked.executeJavaScript("document.querySelector('#count-tx')?.textContent") : null;
+    });
+    await expect.poll(blockedClock).toMatch(/^Back in /);
+    const paused=await rpc('dex:pomo-pause');
+    const secs=paused.remainMs/1000;
+    const label='Paused at '+Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0');
+    await expect.poll(blockedClock).toBe(label);
+    // Wait through a countdown tick to verify the paused label stays fixed.
+    await require('node:timers/promises').setTimeout(1100);
+    expect(await blockedClock()).toBe(label);
+    expect((await rpc('dex:pomo-toggle')).running).toBe(true);
+    await expect.poll(blockedClock).toMatch(/^Back in /);
     const next=await rpc('dex:pomo-skip');
     expect(next).toMatchObject({phase:'break',running:false,blocking:false,remainMs:10*60000});
     await expect.poll(()=>requests).toBeGreaterThan(0);

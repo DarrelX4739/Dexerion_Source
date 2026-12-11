@@ -162,6 +162,16 @@ test('switching accounts while create is in flight never forwards the old draft'
 });
 
 const reportFixture = { kind: 'report', title: 'Fixture report', blocks: [{ type: 'paragraph', text: 'Fixture body.' }] };
+test('an empty provider reply saves a plain retry message instead of attempting an empty append',async t=>{
+  const h=await setup(t);
+  h.events.get('dex:ai-open')();
+  await tick();
+  h.control.send=async()=>({ok:true,text:'  '});
+  h.el('ai-input').value='Ask the fixture a question';
+  h.enter();
+  await until(()=>h.forKey('dex:ai-chat-append').length===2);
+  assert.equal(h.forKey('dex:ai-chat-append').at(-1).args.message.text,'The provider returned an empty reply. Please try again.');
+});
 async function finishToolReply(h, { name = 'make_report', outcome = true, artifact = reportFixture,
   otherRequest = false, early = false, cancelled = false } = {}) {
   let request;
@@ -485,7 +495,7 @@ test('New chat dismisses the prior local confirmation and its pending queue', as
   send('Pending in the original chat only');
   held.resolve();
   await waitForQueue(()=>!card.hidden);
-  assert.equal(card.ownerDocument.activeElement.id,'ai-ask-yes');
+  assert.equal(card.ownerDocument.activeElement.id,'ai-ask-no');
   h.el('ai-new').click();
   await waitForQueue(()=>h.chats.has('chat-2') && card.hidden && status.hidden && card.ownerDocument.activeElement===input);
   send('Explicit new chat fixture');
@@ -1399,6 +1409,57 @@ test('approval details replace prior copy and yes/no hides only the unused textb
   field.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
   assert.deepEqual(h.forKey('dex:ai-agent-answer').at(-1).args,
     {runId:'fixture-run',askId:'fixture-question',ok:true,text:'synthetic answer'});
+  h.events.get('dex:agent-event')({
+    type:'ask',input:true,runId:'fixture-run',askId:'fixture-skip',what:'Another fixture question?',
+  });
+  field.value='draft that should stay local';
+  no.click();
+  no.click();
+  assert.equal(h.forKey('dex:ai-agent-answer').length,2);
+  assert.deepEqual(h.forKey('dex:ai-agent-answer').at(-1).args,
+    {runId:'fixture-run',askId:'fixture-skip',ok:false,text:''});
+  assert.equal(field.value,'');
+  assert.equal(doc.activeElement,input);
   agentOutcome.resolve();
   await until(()=>card.hidden && !card.hasAttribute('aria-describedby'));
+});
+
+test('Tasks completion uses the verified matching reply even without live events', async t => {
+  const h = await setup(t);
+  h.control.send = args => ({
+    ok:true, reqId:args.reqId, text:'Task created.', model:'dexi-local',
+    nativeStep:{name:'manage_tasks',ok:true},
+  });
+  h.el('ai-input').value = 'Create the fixture task.';
+  h.enter();
+  await until(() => h.el('ai-messages').querySelector('.ai-step.is-ok'));
+  const row = h.el('ai-messages').querySelector('.ai-step.is-ok');
+  assert.equal(row.querySelector('summary').getAttribute('aria-label'),'Run Use Dexerion Tasks — Completed');
+  assert.ok(row.querySelector('.ai-step-mark'));
+  const steps = h.chats.get('chat-1').messages.find(m=>m.role==='model').steps;
+  assert.deepEqual(steps.map(({name,status})=>[name,status]),[['manage_tasks','ok']]);
+});
+
+test('a main-owned result replaces a running Tasks row, not a failure with a tick', async t => {
+  const h = await setup(t);
+  h.control.send = args => {
+    h.events.get('dex:ai-skill')({reqId:args.reqId,type:'skill-run',skill:'manage_tasks',label:'Use Dexerion Tasks'});
+    return {ok:true,reqId:args.reqId,text:'No task was written.',nativeStep:{name:'manage_tasks',ok:false}};
+  };
+  h.el('ai-input').value = 'Create the fixture task.';
+  h.enter();
+  await until(() => h.el('ai-messages').querySelector('.ai-step.is-bad'));
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step').length,1);
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step.is-ok').length,0);
+  const label = h.el('ai-messages').querySelector('.ai-step summary').getAttribute('aria-label');
+  assert.equal(label,'Run Use Dexerion Tasks — Failed');
+});
+
+test('a Tasks result from a mismatched reply cannot create a step', async t => {
+  const h = await setup(t);
+  h.control.send = () => ({ok:true,reqId:'earlier',text:'Ordinary reply.',nativeStep:{name:'manage_tasks',ok:true}});
+  h.el('ai-input').value = 'Hello.';
+  h.enter();
+  await until(() => h.el('ai-messages').textContent.includes('Ordinary reply.'));
+  assert.equal(h.el('ai-messages').querySelectorAll('.ai-step').length,0);
 });

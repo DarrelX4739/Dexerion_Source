@@ -1,5 +1,6 @@
 'use strict';
 
+const uiZoom = require('./ui-zoom');
 const { DEFAULT_ACCENT, DEFAULT_THEME, appearancePatch } = require('./appearance');
 const { validSize, normalizeSize } = require('./text-size');
 const { parseTheme } = require('./dexi-theme-actions');
@@ -132,7 +133,9 @@ function runSettings(st, action, deps) {
   }
   let patch, publish, result;
   if (kind === 'settings_size') {
-    if (size === value) return ok('Browser text size is already ' + size + '.');
+    if (size === value && (settings?.uiZoom === undefined ||
+        settings.uiZoom === uiZoom.fromSettings({ fontSize: value })))
+      return ok('Browser text size is already ' + size + '.');
     patch = {fontSize:value};
     publish = () => publishFontSize(value);
     result = 'Set browser text size to ' + value + '.';

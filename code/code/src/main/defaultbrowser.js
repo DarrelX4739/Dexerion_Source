@@ -120,24 +120,37 @@ async function defaultStatus() {
 
 // CLI arguments that look like pages: invoked with a link/file when
 // Dexerion is the default browser (or "open with"). Skips flags.
-function findLaunchUrls(argv) {
+function findLaunchUrls(argv, workingDirectory = process.cwd()) {
   const fs = require('node:fs');
   const { pathToFileURL } = require('node:url');
+  const path = require('node:path');
+  const base = typeof workingDirectory === 'string' && path.isAbsolute(workingDirectory)
+    ? workingDirectory : process.cwd();
   const urls = [];
   for (const a of (argv || []).slice(1)) {
     if (urls.length === 100) break;
-    if (!a || a.startsWith('-')) continue;
+    if (typeof a !== 'string' || !a || a.startsWith('-')) continue;
     if (/^(?:https?|file):\/\//i.test(a)) {
       try { urls.push(new URL(a).href); } catch {}
       continue;
     }
-    if (/\.html?$/i.test(a)) {
+    if (/\.(?:html?|xhtml)$/i.test(a)) {
       try {
-        if (fs.statSync(a).isFile()) urls.push(pathToFileURL(a).href);
+        const file = path.resolve(base, a);
+        if (fs.statSync(file).isFile()) urls.push(pathToFileURL(file).href);
       } catch {}
     }
   }
   return urls;
 }
 
-module.exports = { registerBrowser, defaultStatus, findLaunchUrls, PROG_ID, writeBrowserRegistration };
+// Prefer the launching process's normalized URLs over Chromium's potentially
+// reordered argv. Fall back for older instances without the extra data.
+function secondInstanceUrls(argv, workingDirectory, data) {
+  const forwarded = Array.isArray(data?.launchUrls) ? data.launchUrls : [];
+  const urls = findLaunchUrls(['dexerion', ...forwarded.slice(0, 100).filter(url =>
+    typeof url === 'string' && /^(?:https?|file):\/\//i.test(url))]);
+  return urls.length ? urls : findLaunchUrls(argv, workingDirectory);
+}
+
+module.exports = { registerBrowser, defaultStatus, findLaunchUrls, secondInstanceUrls, PROG_ID, writeBrowserRegistration };

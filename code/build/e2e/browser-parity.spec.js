@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const http = require('node:http');
 const { launchDexerion } = require('./app');
-const { clickOption, optionsEval } = require('./options-menu-fixture');
+const { clickPaletteAction } = require('./options-menu-fixture');
 const { checkBackgroundPaint } = require('./background-paint-fixture');
 const { START, MAX_OBSERVED, checkedView, parseCaptureStart, firstCaptureResult } = require('./first-live-paint.cjs');
 const fs = require('node:fs');
@@ -212,7 +212,7 @@ test('Privacy preferences are saved and denied to web pages', () =>
     await pageEval('dexerion://privacy', 'document.querySelector("#tracking").value = "strict"; document.querySelector("#https").checked = true; document.querySelector("#privacy").requestSubmit()');
     await expect.poll(() => pageEval('dexerion://privacy', 'document.querySelector("#status").textContent')).toContain('Privacy settings saved');
     expect(await pageEval('dexerion://privacy', 'window.dexerion.invoke("dex:privacy-settings")')).toMatchObject({ trackingMode: 'strict', httpsOnly: true });
-    expect(await pageEval(url, 'Promise.resolve().then(() => window.dexerion.invoke("dex:privacy-settings")).then(() => false, () => true)')).toBe(true);
+    expect(await pageEval(url, 'typeof window.dexerion')).toBe('undefined');
   }));
 
 test('Bookmark all tabs saves unique pages from only the invoking window and account', () =>
@@ -256,7 +256,7 @@ test('Bookmark all tabs saves unique pages from only the invoking window and acc
 
     const expected = [url, second, saved].sort();
     const initialTabCount = (await invoke('dex:get-state')).tabs.length;
-    expect(await pageEval(second, 'window.dexerion.invoke("dex:browser-command", "bookmark-all-tabs").then(()=>false,()=>true)')).toBe(true);
+    expect(await pageEval(second, 'typeof window.dexerion')).toBe('undefined');
     const firstWindow = await app.browserWindow(win);
     await firstWindow.evaluate(window => window.focus());
     await firstWindow.dispose();
@@ -276,11 +276,9 @@ test('Bookmark all tabs saves unique pages from only the invoking window and acc
     expect((await sameAccount('dex:get-state')).bookmarks).toEqual(state.bookmarks);
     expect((await separateAccount('dex:get-state')).bookmarks.roots.other.map(b => b.url)).toEqual([separatePage]);
 
-    // A repeat through the visible menu must not create an empty folder.
+    // A repeat through the visible command palette must not create an empty folder.
     await new Promise(resolve => setTimeout(resolve, 375)); // duplicate accelerator guard
-    await win.locator('#menu-btn').click();
-    await expect.poll(() => optionsEval(app, 'Boolean(document.querySelector("[data-m=bookmark-all-tabs]"))')).toBe(true);
-    expect(await clickOption(app, 'bookmark-all-tabs')).toBe(true);
+    await clickPaletteAction(win, 'Bookmark all tabs');
     await expect(status).toHaveText(/already bookmarked/);
     expect((await invoke('dex:get-state')).bookmarks.tabFolders).toHaveLength(1);
     await invoke('dex:new-tab', 'dexerion://bookmarks', false);
@@ -288,8 +286,10 @@ test('Bookmark all tabs saves unique pages from only the invoking window and acc
     expect(await pageEval('dexerion://bookmarks', 'document.querySelectorAll("#tab-folders .bookmark-link").length')).toBe(2);
   }));
 
-test('live tab remains rendered while the options menu is open, and after tab switches and reload', () =>
-  withArticle(async ({ app, win, url, pageEval, invoke, sendMenu, visits }) => {
+function verifyLiveTabPaint(gpu) {
+  return withArticle(async ({ app, win, url, pageEval, invoke, sendMenu, visits }) => {
+    // Verify the launch policy, not the presence of a physical GPU on the runner.
+    expect(await app.evaluate(({ app }) => app.commandLine.hasSwitch('disable-gpu'))).toBe(gpu === 'off');
     const otherUrl = new URL('/second-paint', url).href;
     const original = (await invoke('dex:get-state')).active;
     const other = await invoke('dex:new-tab', otherUrl, true);
@@ -501,7 +501,13 @@ test('live tab remains rendered while the options menu is open, and after tab sw
     await win.locator('#command-query').press('Escape');
     await expect(win.locator('#command-dialog')).toBeHidden();
     await expect.poll(paintsGreen).toBe(true);
-  }, { gpu: 'adaptive' }));
+  }, { gpu });
+}
+
+test('live tab remains rendered while the options menu is open, and after tab switches and reload', () =>
+  verifyLiveTabPaint('adaptive'));
+test('software compositing paints the same live tab through menu, switching, sleeping and detached reload', () =>
+  verifyLiveTabPaint('off'));
 
 test('Adaptive GPU paints a main document that completed while its tab was detached', () =>
   checkBackgroundPaint());

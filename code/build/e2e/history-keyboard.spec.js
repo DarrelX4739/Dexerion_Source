@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
+const { trustedViewEnter } = require('./trusted-view-input');
 const { readSearchStatusAX } = require('./search-status-ax');
 const { captureKeyboardState, keyboardPixelProbe } = require('./capture-keyboard-state');
 
@@ -31,12 +32,14 @@ for (const theme of ['dark', 'light']) {
         wc.sendInputEvent({ type: 'keyDown', keyCode });
         wc.sendInputEvent({ type: 'keyUp', keyCode });
       }, [url, keyCode]);
+      const enter = (phase, repeat = false) => run.app.evaluate(trustedViewEnter, { url, phase, repeat });
       const focused = () => read(`(() => {
         const active=document.activeElement;
         const style=getComputedStyle(active);
         return {
           label:active.id==='q' ? 'Search' : active.closest('.dx-item')?.querySelector('b')?.textContent ?? '',
-          visible:active.id==='q' ? style.boxShadow!=='none' : active.matches(':focus-visible')&&parseFloat(style.outlineWidth)>=2&&style.outlineStyle!=='none',
+          visible:active.id==='q' ? style.boxShadow!=='none' : active.matches(':focus-visible')&&
+            Math.round(parseFloat(style.outlineWidth)*devicePixelRatio)>=2&&style.outlineStyle!=='none',
         };
       })()`);
       const snapshot = `(() => {
@@ -72,7 +75,27 @@ for (const theme of ['dark', 'light']) {
       await expect.poll(() => read(`document.activeElement.textContent`)).toBe('Delete');
       const before = await capture('before-delete', ['First', 'Middle', 'Last'], 'Middle');
       for (const [label, count] of [['Last', 2], ['First', 1], ['Search', 0]]) {
-        await key('Space');
+        if (count === 2) {
+          // The next row really receives both trusted repeat keydowns, but
+          // one held Enter owns just one deletion even after focus moves.
+          await read(`window.historyRepeatFixture=[];document.addEventListener('keydown',e=>{
+            if(e.key==='Enter')window.historyRepeatFixture.push([
+              e.repeat,e.isTrusted,e.target.closest('.dx-item')?.querySelector('b')?.textContent,
+            ]);
+          },true)`);
+          await enter('down');
+          await expect.poll(() => read("document.querySelectorAll('.dx-item').length")).toBe(2);
+          await expect.poll(focused).toEqual({ label: 'Last', visible: true });
+          await enter('down', true);
+          await enter('down', true);
+          await expect.poll(() => read('window.historyRepeatFixture')).toEqual([
+            [false,true,'Middle'],[true,true,'Last'],[true,true,'Last'],
+          ]);
+          await enter('up');
+        } else {
+          // A separate press still explicitly deletes each selected row.
+          await key('Space');
+        }
         await expect.poll(() => read(`document.querySelectorAll('.dx-item').length`)).toBe(count);
         await expect.poll(focused).toEqual({ label, visible: true });
         if (count === 2 && before) await capture('after-delete', ['First', 'Last'], 'Last', before.titles[2]);

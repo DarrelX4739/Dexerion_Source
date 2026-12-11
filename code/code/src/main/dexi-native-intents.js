@@ -1,5 +1,8 @@
 'use strict';
 
+const { hasTaskScheduleCondition, conditionalSchedule } = require('./dexi-task-batch');
+const { unquoteTaskTitle } = require('./dexi-relative-due');
+
 // Only the fresh, direct sidebar submission is eligible. No provider tool,
 // attachment, page text, forwarded message, chat history or agent can call
 // this direct route. The separate Tasks skill uses in-sidebar confirmation.
@@ -33,8 +36,10 @@ function parseNativeIntent(text, now = Date.now()) {
     const tail = add[1] || '';
     const due = dueSuffix.exec(tail);
     if (!due) return tasks('help');
-    const title = cleanTitle(tail.slice(0,due.index));
+    const named = tail.slice(0,due.index).trim();
+    const title = cleanTitle(named);
     if (!title) return tasks('help');
+    if (unquoteTaskTitle(named)===named && hasTaskScheduleCondition(named)) return tasks('conditional');
     return tasks('add',{ title, date:localDate(due[1],now),
       ...(due[2] ? {time:due[2].padStart(2,'0')+':'+due[3]} : {}),
       ...(due[4] ? {priority:due[4].toLowerCase()} : {}) });
@@ -71,7 +76,7 @@ function describeClock(state) {
   const time = Math.floor(secs/60) + ':' + String(secs%60).padStart(2,'0');
   return 'The '+state.phase+' timer is '+(state.running?'running':'paused')+' with '+time+' left.';
 }
-function runNativeIntent(command, { tasks, pomodoro, formatTaskDue }) {
+function runNativeIntent(command, { tasks, pomodoro, formatTaskDue, onTaskOutcome }) {
   const {kind,action,input}=command;
   if (kind === 'pomo') {
     const result=pomodoro(action,input);
@@ -81,23 +86,38 @@ function runNativeIntent(command, { tasks, pomodoro, formatTaskDue }) {
     '- **Tasks:** Try “List my tasks”, “Add a task to buy groceries tomorrow”, “Complete task buy groceries”, or “Reopen task buy groceries”.\n'+
     '- **Pomodoro:** Try “Start a 25-minute Pomodoro”, “Check my Pomodoro”, or “Pause my Pomodoro”.\n\n'+
     'These examples run locally. With your AI provider connected, you can use your own words, like “Pencil in buy oranges on my to-do list for tomorrow” or “Kick off a half-hour work sprint”. Normal connected chat includes its conversation context; native task lists and timer results stay on your device. Dexi shows the proposed action before using your account’s tasks or the shared timer.';
+  if (action === 'conditional') return conditionalSchedule;
   if (action === 'help') return 'A task needs a title and due date. Try “Add a task to buy groceries tomorrow at 15:30”.';
   if (action === 'add') {
     const created=tasks('add',input);
+    const verified=Boolean(created?.id);
+    onTaskOutcome?.(verified);
+    if (!verified) return 'Could not verify that the task was added. Check Tasks before trying again.';
     const due=formatTaskDue?.(created) ?? (display(input.date)+(input.time?' at '+input.time:''));
     return 'Added **'+display(created.title)+'** to your tasks for '+due+'.';
   }
   const all=tasks('list');
   if (action === 'list') {
     const labels=all.filter(task=>!task.done);
+    onTaskOutcome?.(true);
     if (!labels.length) return 'You have no open tasks.';
     return 'Your open tasks:\n'+labels.slice(0,10).map(task=>'- '+display(task.title)).join('\n')+
       (labels.length>10?'\n\n'+(labels.length-10)+' more in Tasks.':'');
   }
   const matches=all.filter(task=>task.title.trim().toLowerCase()===input.title.toLowerCase());
-  if (matches.length!==1) return matches.length?'More than one task has that title. Use the Tasks panel to choose which one.':'I couldn’t find a task with that exact title in this account.';
-  if (matches[0].done === (action==='complete')) return '**'+display(matches[0].title)+'** is already '+(action==='complete'?'complete':'open')+'.';
+  if (matches.length!==1) {
+    onTaskOutcome?.(false);
+    return matches.length?'More than one task has that title. Use the Tasks panel to choose which one.':'I couldn’t find a task with that exact title in this account.';
+  }
+  const completed = action === 'complete';
+  if (matches[0].done === completed) {
+    onTaskOutcome?.(true);
+    return '**'+display(matches[0].title)+'** is already '+(completed?'complete':'open')+'.';
+  }
   const changed=tasks(action,{id:matches[0].id});
+  const verified=changed?.id === matches[0].id && changed.done === completed;
+  onTaskOutcome?.(verified);
+  if (!verified) return 'Could not verify that the task changed. Check Tasks before trying again.';
   return (action==='complete'?'Completed ':'Reopened ')+'**'+display(changed.title)+'**.';
 }
 function validateTaskSkill(params) {

@@ -5,7 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { extensionRule, storedRule, routedDirectory, nativeDirectory, safeDownloadName, uniqueSavePath, sameSavePath } = require('../../code/src/main/download-routing');
+const {
+  extensionRule, storedRule, routedDirectory, nativeDirectory, safeDownloadName, uniqueSavePath, sameSavePath,
+  stageRoutedPdf, discardStagedPdf, publishStagedPdf,
+} = require('../../code/src/main/download-routing');
 
 test('download rules accept one case-insensitive terminal extension and no path or wildcard', () => {
   assert.equal(extensionRule(' .PDF '), 'pdf');
@@ -98,4 +101,52 @@ test('long Unicode names and numbered copies fit the byte budget without splitti
   fs.writeFileSync(last, 'last', { flag: 'wx' });
   assert.equal(uniqueSavePath(root, name, running), null);
   assert.equal(fs.readFileSync(first, 'utf8'), 'first');
+});
+
+test('Windows long routed PDF publication preserves the file streams and an occupied destination', {
+  skip: process.platform !== 'win32',
+}, t => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'dex-pdf-stage-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const folder = path.join(root, 'd'.repeat(80));
+  fs.mkdirSync(folder);
+  const name = 'a'.repeat(176) + '.PDF';
+  const target = path.join(folder, name);
+  const stage = stageRoutedPdf(target);
+  assert.ok(stage);
+  assert.ok(stage.file.length < 260);
+  assert.equal(path.dirname(stage.directory), folder);
+  assert.equal(stageRoutedPdf(path.join(folder, 'short.pdf')), null);
+  fs.writeFileSync(target, 'original');
+  fs.writeFileSync(stage.file, 'finished');
+  fs.writeFileSync(stage.file + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3');
+  const final = publishStagedPdf(stage, target, name, [], 8);
+  assert.equal(final, path.join(folder, 'a'.repeat(176) + ' (1).PDF'));
+  discardStagedPdf(stage);
+  assert.equal(fs.existsSync(stage.directory), false);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'original');
+  assert.equal(fs.readFileSync(final, 'utf8'), 'finished');
+  assert.equal(fs.readFileSync(final + ':Zone.Identifier', 'utf8'), '[ZoneTransfer]\r\nZoneId=3');
+});
+
+test('Windows long routed PDFs reject publication after the approved directory is replaced', {
+  skip: process.platform !== 'win32',
+}, t => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'dex-pdf-stage-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const chosen = path.join(root, 'd'.repeat(80));
+  const elsewhere = path.join(root, 'elsewhere');
+  fs.mkdirSync(chosen);
+  fs.mkdirSync(elsewhere);
+  const name = 'a'.repeat(176) + '.PDF';
+  const target = path.join(chosen, name);
+  const stage = stageRoutedPdf(target);
+  assert.ok(stage);
+  fs.writeFileSync(stage.file, 'finished');
+  assert.throws(() => publishStagedPdf(stage, target, name, [], 9), /missing or incomplete/);
+  fs.renameSync(chosen, path.join(root, 'old'));
+  fs.symlinkSync(elsewhere, chosen, 'junction');
+  assert.throws(() => publishStagedPdf(stage, target, name, [], 8), /folder changed/);
+  discardStagedPdf(stage);
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
 });

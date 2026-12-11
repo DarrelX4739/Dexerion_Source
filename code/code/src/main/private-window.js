@@ -6,6 +6,7 @@ const { BrowserWindow, WebContentsView, ipcMain, session } = require('electron')
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const uiZoom = require('./ui-zoom');
 const { canNavigatePrivate, resolvePrivateAddress } = require('./private-policy');
 
 const shellFile = path.join(__dirname, '../renderer/private.html');
@@ -75,7 +76,8 @@ function createPrivateWindows(readAppearance) {
     if (view) {
       view.setVisible(true);
       const { width, height } = state.win.getContentBounds();
-      view.setBounds({ x: 0, y: toolbarHeight, width, height: Math.max(0, height - toolbarHeight) });
+      const top = Math.round(toolbarHeight * uiZoom.scale(state.appearance.uiZoom));
+      view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
     }
   }
   function focusAddress(state) {
@@ -248,11 +250,11 @@ function createPrivateWindows(readAppearance) {
     return command(state, action, value);
   });
   // Private renderers never subscribe to normal account/window state. Only
-  // repaint the trusted address chrome with the two public appearance values.
-  function setAppearance(theme, accent) {
+  // Repaint only the trusted address chrome with public appearance values.
+  function setAppearance(theme, accent, level) {
     for (const st of windows.values()) {
-      st.appearance = { ...st.appearance, theme, accent };
-      try { emit(st); } catch {} // A closing private window cannot block other windows.
+      st.appearance = { ...st.appearance, theme, accent, uiZoom: uiZoom.level(level) };
+      try { layout(st); emit(st); } catch {} // A closing private window cannot block other windows.
     }
   }
   return { open, setAppearance };

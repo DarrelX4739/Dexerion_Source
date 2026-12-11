@@ -1,4 +1,5 @@
 'use strict';
+const { expect } = require('@playwright/test');
 
 // Options are a native child view, not DOM inside the Playwright shell page.
 // Inspect and drive this one view via its real WebContents, just as with tabs.
@@ -32,4 +33,18 @@ async function clickOption(app, action) {
     return true;
   }, action);
 }
-module.exports = { optionsEval, clickOption };
+async function openActionPalette(win, label) {
+  await win.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+  const query = win.locator('#command-query');
+  await expect(query).toBeFocused();
+  await query.fill(label);
+  const option = win.getByRole('option').filter({ has: win.getByText(label, { exact:true }) });
+  await expect(option).toBeVisible();
+  return option;
+}
+async function clickPaletteAction(win, label) {
+  const option = await openActionPalette(win, label);
+  await option.click();
+  await expect(win.locator('#command-query')).toBeHidden();
+}
+module.exports = { optionsEval, clickOption, openActionPalette, clickPaletteAction };

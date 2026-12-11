@@ -4,8 +4,9 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const {once} = require('node:events');
 const {launchDexerion} = require('./app');
+const {clickPaletteAction} = require('./options-menu-fixture');
 
-test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', async () => {
+test('sidebar stars, live pins and optional toolbar retain bookmarks without a New Tab shelf', async () => {
   const visits = [];
   const server = http.createServer((req,res) => {
     const number = /^\/star-(\d)$/.exec(req.url)?.[1];
@@ -24,12 +25,17 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     const state = () => invoke('dex:get-state');
     const pinGrid = win.locator('#rail-pins');
     const toolbar = win.locator('#bookmarkbar');
-    const star = win.locator('#bookmark-btn');
+    await expect(win.locator('#bookmark-btn')).toHaveCount(0);
+    const toggleBookmark = async () => {
+      await clickPaletteAction(win, 'Toggle bookmark for this page');
+      await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded','false');
+    };
+    const hasBookmark = async url => Object.values((await state()).bookmarks.roots).flat().some(b=>b.url===url);
     const realRows = pinGrid.locator('.tab.pinned');
     const shortcuts = pinGrid.locator('.starred-shortcut');
-    const tileUrls = url => app.evaluate(({webContents},url) => {
+    const hasNewTabShelf = url => app.evaluate(({webContents},url) => {
       const page = webContents.getAllWebContents().find(w => w.getURL() === url);
-      return page?.executeJavaScript('Array.from(document.querySelectorAll("#starred .tile"), x => x.dataset.url)') || null;
+      return page?.executeJavaScript('!!document.querySelector("#starred, #starred-title")') ?? null;
     },url);
     const webUrl = n => base + '/star-' + n;
     await expect.poll(() => win.evaluate(() => Boolean(window.DexSidebarRailSettings))).toBe(true);
@@ -44,22 +50,26 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
         .find(url=>url.startsWith('dexerion://newtab')&&url.includes('star-grid=fixture')));
       return Boolean(openedNewTab);
     }).toBe(true);
-    await expect.poll(()=>tileUrls(openedNewTab)).toEqual([]);
+    await expect.poll(()=>hasNewTabShelf(openedNewTab)).toBe(false);
     async function open(n) {
       const id = await invoke('dex:new-tab',webUrl(n),false);
-      await expect.poll(async()=>(await state()).tabs.find(t=>t.id===id)?.title).toBe('Star fixture '+n);
+      await expect.poll(async () => {
+        const s = await state();
+        const tab = s.tabs.find(t => t.id === s.active);
+        return {id:tab?.id, url:tab?.url, title:tab?.title};
+      }).toEqual({id, url:webUrl(n), title:'Star fixture '+n});
       return id;
     }
     const pinned = await open(1);
     await win.locator('.tab[data-tab-id="'+pinned+'"] .tab-pin-btn').press('Enter');
     await expect(realRows).toHaveCount(1);
-    await expect(star).toHaveClass(/bookmarked/);
+    await expect.poll(()=>hasBookmark(webUrl(1))).toBe(true);
     await expect(shortcuts).toHaveCount(0);
-    await expect.poll(()=>tileUrls(openedNewTab)).toContain(webUrl(1));
+    await expect.poll(()=>hasNewTabShelf(openedNewTab)).toBe(false);
 
     for(let n=2;n<=7;n++){
       const id = await open(n);
-      await star.click();
+      await toggleBookmark();
       await expect.poll(async()=>(await state()).bookmarks.roots.other.some(b=>b.url===webUrl(n))).toBe(true);
       await invoke('dex:close-tab',id);
       await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+webUrl(n)+'"]')).toHaveCount(1);
@@ -67,7 +77,7 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     await invoke('dex:activate-tab',newTab);
     await expect(realRows).toHaveCount(0);
     await expect(shortcuts).toHaveCount(7);
-    await expect.poll(async()=>(await tileUrls(openedNewTab))?.length).toBe(7);
+    await expect.poll(()=>hasNewTabShelf(openedNewTab)).toBe(false);
     expect((await state()).tabs.filter(t => t.url.startsWith(base)).map(t => t.url)).toEqual([webUrl(1)]);
 
     const geometry = await pinGrid.evaluate(grid => {
@@ -137,10 +147,10 @@ test('sidebar stars, live pins, New Tab and the optional toolbar stay in sync', 
     await invoke('dex:activate-tab',pinned);
     await realRows.locator('.tab-pin-btn').press('Enter');
     await expect(realRows).toHaveCount(0);
-    await expect(star).toHaveClass(/bookmarked/);
-    await star.click();
+    await expect.poll(()=>hasBookmark(webUrl(1))).toBe(true);
+    await toggleBookmark();
     await expect(pinGrid.locator('.starred-shortcut[data-bookmark-url="'+webUrl(1)+'"]')).toHaveCount(0);
-    await expect.poll(()=>tileUrls(openedNewTab)).not.toContain(webUrl(1));
+    await expect.poll(()=>hasBookmark(webUrl(1))).toBe(false);
     await expect.poll(async()=>(await state()).tabs.some(t=>t.id===pinned)).toBe(true);
 
     await invoke('dex:settings-save',{showBookmarksBar:true});

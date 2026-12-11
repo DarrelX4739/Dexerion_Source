@@ -5,7 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
-const { clickOption } = require('./options-menu-fixture');
+const { clickPaletteAction } = require('./options-menu-fixture');
 
 const RAW = '\n { "n" : 9007199254740993123, "dup" : -0, "dup": 1E+101, ' +
   '"nested": ["<img src=/trap onerror=alert(1)>", "https://example.test/no-link", ' +
@@ -124,8 +124,7 @@ test('the explicit JSON view uses the exact committed document without replaying
     expect(await evaluate('/response',
       'window.dexerion ? window.dexerion.invoke("dex:browser-command", "json-view").then(() => false, () => true) : true')).toBe(true);
 
-    await win.getByRole('button', { name: 'Open menu' }).click();
-    await expect.poll(() => clickOption(app, 'json-view')).toBe(true);
+    await clickPaletteAction(win, 'View JSON tree');
     await expect.poll(async () => ({
       shown: await shown('/response'),
       status: await win.locator('#browser-command-status').textContent(),

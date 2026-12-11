@@ -22,7 +22,7 @@
   --font:"Candara","Corbel","Segoe UI",sans-serif;
   --font-display:"Constantia","Georgia","Iowan Old Style",serif;
   --font-mono:"Cascadia Mono","Consolas",monospace;
-  --r-xs:2px; --r-sm:3px; --r:3px; --r-md:4px; --r-lg:6px;
+  --r-xs:calc(2px * var(--dx-ui-scale, 1)); --r-sm:calc(3px * var(--dx-ui-scale, 1)); --r:3px; --r-md:calc(4px * var(--dx-ui-scale, 1)); --r-lg:calc(6px * var(--dx-ui-scale, 1));
   --ease:cubic-bezier(.25,.8,.3,1);
 }
 :root[data-skin="vellum"][data-theme="dark"] {
@@ -39,14 +39,14 @@
 [data-skin="vellum"] #tabstrip {
   /* the whole strip is set in the serif; controls below stay in the sans */
   --font:var(--font-display);
-  height:46px; padding:9px 14px 0; gap:5px;
+  height:calc(46px * var(--dx-ui-scale, 1)); padding:calc(9px * var(--dx-ui-scale, 1)) calc(14px * var(--dx-ui-scale, 1)) 0; gap:calc(5px * var(--dx-ui-scale, 1));
   border-bottom:0;
 }
-[data-skin="vellum"] #tabs { gap:5px; }
+[data-skin="vellum"] #tabs { gap:calc(5px * var(--dx-ui-scale, 1)); }
 [data-skin="vellum"] .tab {
-  height:34px; max-width:214px; min-width:128px; padding:0 10px 0 13px; gap:8px;
-  border:1px solid transparent; border-radius:4px 4px 0 0;
-  font-size:12.5px; letter-spacing:.005em;
+  height:calc(34px * var(--dx-ui-scale, 1)); max-width:calc(214px * var(--dx-ui-scale, 1)); min-width:calc(128px * var(--dx-ui-scale, 1)); padding:0 calc(10px * var(--dx-ui-scale, 1)) 0 calc(13px * var(--dx-ui-scale, 1)); gap:calc(8px * var(--dx-ui-scale, 1));
+  border:1px solid transparent; border-radius:calc(4px * var(--dx-ui-scale, 1)) calc(4px * var(--dx-ui-scale, 1)) 0 0;
+  font-size:calc(12.5px * var(--dx-ui-scale, 1)); letter-spacing:.005em;
 }
 [data-skin="vellum"] .tab.active {
   background:var(--bg2);
@@ -57,46 +57,46 @@
 }
 /* no bar: the active spine is marked by a hairline of its identity colour */
 [data-skin="vellum"] .tab.active::after {
-  top:0; left:0; right:0; height:1px;
+  top:0; left:0; right:0; height:calc(1px * var(--dx-ui-scale, 1));
   background:color-mix(in srgb,var(--identity) 75%,transparent);
-  border-radius:3px 3px 0 0;
+  border-radius:calc(3px * var(--dx-ui-scale, 1)) calc(3px * var(--dx-ui-scale, 1)) 0 0;
 }
 /* running head: a solid rule above every member of the group */
 [data-skin="vellum"] .tab.grouped::before {
-  top:0; bottom:auto; left:0; right:0; width:auto; height:2px;
-  border-radius:1px 1px 0 0; background:var(--identity); opacity:.9;
+  top:0; bottom:auto; left:0; right:0; width:auto; height:calc(2px * var(--dx-ui-scale, 1));
+  border-radius:calc(1px * var(--dx-ui-scale, 1)) calc(1px * var(--dx-ui-scale, 1)) 0 0; background:var(--identity); opacity:.9;
 }
 [data-skin="vellum"] .tab.grouped:hover { background:color-mix(in srgb,var(--identity) 7%,var(--hover)); }
 [data-skin="vellum"] #newtab-btn {
-  width:30px; height:28px; margin-bottom:2px; border-radius:3px; color:var(--muted);
+  width:calc(30px * var(--dx-ui-scale, 1)); height:calc(28px * var(--dx-ui-scale, 1)); margin-bottom:calc(2px * var(--dx-ui-scale, 1)); border-radius:calc(3px * var(--dx-ui-scale, 1)); color:var(--muted);
 }
 [data-skin="vellum"] #newtab-btn:hover { color:var(--fg); }
 /* the chip is the running head's name, not a badge */
 [data-skin="vellum"] .gchip {
-  height:24px; padding:5px 9px 0 7px; margin-bottom:6px; gap:6px;
+  height:calc(24px * var(--dx-ui-scale, 1)); padding:calc(5px * var(--dx-ui-scale, 1)) calc(9px * var(--dx-ui-scale, 1)) 0 calc(7px * var(--dx-ui-scale, 1)); margin-bottom:calc(6px * var(--dx-ui-scale, 1)); gap:calc(6px * var(--dx-ui-scale, 1));
   background:transparent; border:0; border-top:2px solid var(--gc);
-  border-radius:0; font-size:11.5px; font-style:italic; color:var(--fg2);
+  border-radius:0; font-size:calc(11.5px * var(--dx-ui-scale, 1)); font-style:italic; color:var(--fg2);
 }
 [data-skin="vellum"] .gchip:hover { background:transparent; color:var(--fg); }
-[data-skin="vellum"] .gchip .gdot { width:6px; height:6px; border-radius:0; transform:rotate(45deg); }
-[data-skin="vellum"] .gchip .gstate { font-size:9px; }
+[data-skin="vellum"] .gchip .gdot { width:calc(6px * var(--dx-ui-scale, 1)); height:calc(6px * var(--dx-ui-scale, 1)); border-radius:0; transform:rotate(45deg); }
+[data-skin="vellum"] .gchip .gstate { font-size:calc(9px * var(--dx-ui-scale, 1)); }
 [data-skin="vellum"] .gchip .gct {
-  border-radius:0; background:transparent; border:1px solid var(--hair); padding:0 4px;
-  font-family:var(--font-mono); font-size:9.5px;
+  border-radius:0; background:transparent; border:1px solid var(--hair); padding:0 calc(4px * var(--dx-ui-scale, 1));
+  font-family:var(--font-mono); font-size:calc(9.5px * var(--dx-ui-scale, 1));
 }
 
 /* ---------- toolbar: quiet, hairline-ruled ---------- */
 [data-skin="vellum"] #toolbar {
-  height:50px; gap:4px; padding:0 14px;
+  height:calc(50px * var(--dx-ui-scale, 1)); gap:calc(4px * var(--dx-ui-scale, 1)); padding:0 calc(14px * var(--dx-ui-scale, 1));
   border-bottom:1px solid var(--hair); box-shadow:none;
 }
-[data-skin="vellum"] #toolbar button { width:30px; height:30px; border-radius:3px; }
+[data-skin="vellum"] #toolbar button { width:calc(30px * var(--dx-ui-scale, 1)); height:calc(30px * var(--dx-ui-scale, 1)); border-radius:calc(3px * var(--dx-ui-scale, 1)); }
 [data-skin="vellum"] #toolbar button:hover:not(:disabled) { background:var(--hover); border-color:transparent; }
-[data-skin="vellum"] #omni-wrap { margin:0 8px; }
+[data-skin="vellum"] #omni-wrap { margin:0 calc(8px * var(--dx-ui-scale, 1)); }
 [data-skin="vellum"] #omnibox {
-  height:32px; padding:0 14px; border-radius:3px; border-color:transparent;
+  height:calc(32px * var(--dx-ui-scale, 1)); padding:0 calc(14px * var(--dx-ui-scale, 1)); border-radius:calc(3px * var(--dx-ui-scale, 1)); border-color:transparent;
   background:var(--field); box-shadow:0 1px 0 var(--hair);
-  font-size:12px;
+  font-size:calc(12px * var(--dx-ui-scale, 1));
 }
 [data-skin="vellum"] #omnibox:hover { border-color:var(--hair); box-shadow:0 1px 0 var(--hair2); }
 /* the one ink gesture: focus draws a line, not a halo */
@@ -104,33 +104,33 @@
   background:var(--bg2); border-color:var(--hair2);
   box-shadow:0 2px 0 0 var(--accent), 0 -1px 0 var(--hair) inset;
 }
-[data-skin="vellum"] #account-btn { border-radius:3px !important; }
-[data-skin="vellum"] #account-av { border-radius:2px; }
+[data-skin="vellum"] #account-btn { border-radius:calc(3px * var(--dx-ui-scale, 1)) !important; }
+[data-skin="vellum"] #account-av { border-radius:calc(2px * var(--dx-ui-scale, 1)); }
 [data-skin="vellum"] #bookmarkbar {
-  height:29px; padding:4px 14px 0; gap:6px;
-  font-family:var(--font-display); font-size:12px;
+  height:calc(29px * var(--dx-ui-scale, 1)); padding:calc(4px * var(--dx-ui-scale, 1)) calc(14px * var(--dx-ui-scale, 1)) 0; gap:calc(6px * var(--dx-ui-scale, 1));
+  font-family:var(--font-display); font-size:calc(12px * var(--dx-ui-scale, 1));
 }
-[data-skin="vellum"] #bookmarkbar a { border-radius:0; padding:4px 6px; }
+[data-skin="vellum"] #bookmarkbar a { border-radius:0; padding:calc(4px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1)); }
 [data-skin="vellum"] #bookmarkbar a:hover { background:transparent; color:var(--fg); box-shadow:0 1px 0 var(--accent); }
 
 [data-skin="vellum"] #dmenu,
-[data-skin="vellum"] #gedit { border-radius:4px; }
-[data-skin="vellum"] .mitem { border-radius:2px; }
+[data-skin="vellum"] #gedit { border-radius:calc(4px * var(--dx-ui-scale, 1)); }
+[data-skin="vellum"] .mitem { border-radius:calc(2px * var(--dx-ui-scale, 1)); }
 [data-skin="vellum"] .mlabel { font-family:var(--font-display); font-style:italic; letter-spacing:0; }
 [data-skin="vellum"] #skin-tag { font-family:var(--font-display); font-style:italic; letter-spacing:0; }
 
 /* ---------- vertical rail ---------- */
-[data-skin="vellum"] body.vertical #tabstrip { width:204px; min-width:204px; padding:10px 8px; gap:3px; }
-[data-skin="vellum"] body.vertical #tabs { gap:2px; }
-[data-skin="vellum"] body.vertical .tab { height:30px; border-radius:3px; }
+[data-skin="vellum"] body.vertical #tabstrip { width:calc(204px * var(--dx-ui-scale, 1)); min-width:calc(204px * var(--dx-ui-scale, 1)); padding:calc(10px * var(--dx-ui-scale, 1)) calc(8px * var(--dx-ui-scale, 1)); gap:calc(3px * var(--dx-ui-scale, 1)); }
+[data-skin="vellum"] body.vertical #tabs { gap:calc(2px * var(--dx-ui-scale, 1)); }
+[data-skin="vellum"] body.vertical .tab { height:calc(30px * var(--dx-ui-scale, 1)); border-radius:calc(3px * var(--dx-ui-scale, 1)); }
 [data-skin="vellum"] body.vertical .tab.active { border-bottom-color:var(--hair); }
 [data-skin="vellum"] body.vertical .tab.active::after {
-  top:7px; bottom:7px; left:0; right:auto; width:2px; height:auto; border-radius:2px;
+  top:calc(7px * var(--dx-ui-scale, 1)); bottom:calc(7px * var(--dx-ui-scale, 1)); left:0; right:auto; width:calc(2px * var(--dx-ui-scale, 1)); height:auto; border-radius:calc(2px * var(--dx-ui-scale, 1));
 }
 [data-skin="vellum"] body.vertical .tab.grouped::before {
-  top:0; bottom:0; left:0; right:auto; width:2px; height:auto; border-radius:2px 0 0 2px;
+  top:0; bottom:0; left:0; right:auto; width:calc(2px * var(--dx-ui-scale, 1)); height:auto; border-radius:calc(2px * var(--dx-ui-scale, 1)) 0 0 calc(2px * var(--dx-ui-scale, 1));
 }
 [data-skin="vellum"] body.vertical .gchip {
-  border-top:0; border-left:2px solid var(--gc); padding:6px 8px 6px 9px; margin:2px 0; border-radius:0;
+  border-top:0; border-left:2px solid var(--gc); padding:calc(6px * var(--dx-ui-scale, 1)) calc(8px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1)) calc(9px * var(--dx-ui-scale, 1)); margin:calc(2px * var(--dx-ui-scale, 1)) 0; border-radius:0;
 }
-[data-skin="vellum"] body.vertical #newtab-btn { border-radius:3px; }
+[data-skin="vellum"] body.vertical #newtab-btn { border-radius:calc(3px * var(--dx-ui-scale, 1)); }

@@ -1,37 +1,39 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Downloads — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
-.st{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-display);font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:var(--r-xs);border:1px solid var(--pborder);color:var(--muted);background:var(--pbtn);flex:none;margin-top:1px}
-.st::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+.st{display:inline-flex;align-items:center;gap:calc(6px * var(--dx-ui-scale, 1));font-family:var(--font-display);font-size:calc(10px * var(--dx-ui-scale, 1));font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:calc(5px * var(--dx-ui-scale, 1)) calc(8px * var(--dx-ui-scale, 1));border-radius:var(--r-xs);border:1px solid var(--pborder);color:var(--muted);background:var(--pbtn);flex:none;margin-top:calc(1px * var(--dx-ui-scale, 1))}
+.st::before{content:"";width:calc(5px * var(--dx-ui-scale, 1));height:calc(5px * var(--dx-ui-scale, 1));border-radius:50%;background:currentColor}
 .st.done{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);border-color:color-mix(in srgb,var(--ok) 26%,transparent)}
 .st.progress{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:color-mix(in srgb,var(--accent) 26%,transparent)}
 .st.progress::before{animation:dl-pulse 1.5s ease-in-out infinite}
 .st.paused{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent);border-color:color-mix(in srgb,var(--warn) 28%,transparent)}
 .st.cancelled{color:var(--pfaint)}
 .st.interrupted{color:var(--err);background:color-mix(in srgb,var(--err) 10%,transparent);border-color:color-mix(in srgb,var(--err) 26%,transparent)}
-.dl-row{align-items:flex-start;padding:16px 18px;gap:15px}
-.dl-icon{margin-top:2px}
+.dl-row{align-items:flex-start;padding:calc(16px * var(--dx-ui-scale, 1)) calc(18px * var(--dx-ui-scale, 1));gap:calc(15px * var(--dx-ui-scale, 1))}
+.dl-icon{margin-top:calc(2px * var(--dx-ui-scale, 1))}
 .dl-body{flex:1;min-width:0}
-.dl-title{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dl-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:5px}
-.dl-meta small{color:var(--pmuted);font-family:var(--font-mono);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dl-percent{color:var(--pfg-2);font-family:var(--font-mono);font-size:11px;flex:none}
-.dl-path{display:block;color:var(--pfaint);font-family:var(--font-mono);font-size:10.5px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dl-error{display:block;color:var(--err);font-size:11px;margin-top:6px}
-.dl-progress{height:5px;margin-top:10px;overflow:hidden;background:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-pill)}
+.dl-title{display:block;font-size:calc(13.5px * var(--dx-ui-scale, 1));font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-meta{display:flex;align-items:center;justify-content:space-between;gap:calc(12px * var(--dx-ui-scale, 1));margin-top:calc(5px * var(--dx-ui-scale, 1))}
+.dl-meta small{color:var(--pmuted);font-family:var(--font-mono);font-size:calc(11px * var(--dx-ui-scale, 1));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-percent{color:var(--pfg-2);font-family:var(--font-mono);font-size:calc(11px * var(--dx-ui-scale, 1));flex:none}
+.dl-path{display:block;color:var(--pfaint);font-family:var(--font-mono);font-size:calc(10.5px * var(--dx-ui-scale, 1));margin-top:calc(4px * var(--dx-ui-scale, 1));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-error{display:block;color:var(--err);font-size:calc(11px * var(--dx-ui-scale, 1));margin-top:calc(6px * var(--dx-ui-scale, 1))}
+#download-transfer-status{margin:0;overflow-wrap:anywhere}
+#download-transfer-status:not(:empty){margin-bottom:calc(10px * var(--dx-ui-scale, 1))}
+.dl-progress{height:calc(5px * var(--dx-ui-scale, 1));margin-top:calc(10px * var(--dx-ui-scale, 1));overflow:hidden;background:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-pill)}
 .dl-progress span{display:block;width:0;height:100%;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 65%,var(--pfg)),var(--accent));border-radius:inherit;box-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent);transition:width 160ms var(--ease)}
 .dl-progress.indeterminate span{width:34%;animation:dl-indeterminate 1.25s var(--ease) infinite}
-.dl-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;max-width:310px;margin-top:1px}
-.dl-actions .btn{padding:7px 10px;font-size:11.5px}
-#download-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
+.dl-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:calc(6px * var(--dx-ui-scale, 1));max-width:calc(310px * var(--dx-ui-scale, 1));margin-top:calc(1px * var(--dx-ui-scale, 1))}
+.dl-actions .btn{padding:calc(7px * var(--dx-ui-scale, 1)) calc(10px * var(--dx-ui-scale, 1));font-size:calc(11.5px * var(--dx-ui-scale, 1))}
+#download-filters{display:flex;flex-wrap:wrap;align-items:center;gap:calc(10px * var(--dx-ui-scale, 1));margin-bottom:calc(12px * var(--dx-ui-scale, 1))}
 #download-filters .dx-search{flex:1 1 220px;margin:0}
-#download-filters label{display:flex;align-items:center;gap:8px}
+#download-filters label{display:flex;align-items:center;gap:calc(8px * var(--dx-ui-scale, 1))}
 @media(prefers-reduced-motion:reduce){.dl-progress span,.st.progress::before{animation:none;transition:none}}
 @keyframes dl-pulse{50%{opacity:.35;transform:scale(.75)}}
 @keyframes dl-indeterminate{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
-@media(max-width:720px){.dl-row{flex-wrap:wrap}.dl-actions{max-width:none;width:100%;justify-content:flex-start;margin-left:43px}}
+@media(max-width:720px){.dl-row{flex-wrap:wrap}.dl-actions{max-width:none;width:100%;justify-content:flex-start;margin-left:calc(43px * var(--dx-ui-scale, 1))}}
 /* Available to assistive technology without changing the visible layout. */
-.search-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.search-status{position:absolute;width:calc(1px * var(--dx-ui-scale, 1));height:calc(1px * var(--dx-ui-scale, 1));overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
 </head><body><div class="dx-page">
 <div class="dx-head">
@@ -52,18 +54,38 @@
   </select></label>
 </div>
 <div class="search-status" id="search-status" role="status" aria-atomic="true"></div>
+<p class="dl-error" id="download-transfer-status" role="status" aria-atomic="true"></p>
 <div class="dx-list" id="list"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 const list=document.getElementById('list');
 const searchStatus=document.getElementById('search-status');
+const transferStatus=document.getElementById('download-transfer-status');
 function announceSearchStatus(message){
   if(searchStatus.textContent!==message)searchStatus.textContent=message;
 }
-const actionChannels=new WeakMap(), pendingTransferActions=new Set();
+const actionChannels=new WeakMap(), pendingTransferActions=new Set(), pendingCancels=new Set();
+const heldTransferKeys=new Set();
+const pendingForTransfer=channel=>channel==='dex:download-cancel'?pendingCancels:
+  channel==='dex:download-pause'||channel==='dex:download-resume'?pendingTransferActions:null;
+const activationKey=event=>(event.key==='Enter'||event.key===' ')?event.code||event.key:null;
+list.addEventListener('keydown',event=>{
+  const key=activationKey(event);
+  if(!key)return;
+  const transfer=pendingForTransfer(actionChannels.get(event.target));
+  if(event.repeat){
+    // The authoritative repaint can move focus to Resume, Pause, Open, or Retry.
+    // A repeat still belongs to the original transfer gesture, not that action.
+    if(transfer||heldTransferKeys.has(key))event.preventDefault();
+  }else if(transfer)heldTransferKeys.add(key);
+  else heldTransferKeys.delete(key);
+},true);
+document.addEventListener('keyup',event=>heldTransferKeys.delete(activationKey(event)),true);
+window.addEventListener('blur',()=>heldTransferKeys.clear());
 let refreshTimer=null;
-let paintedDownloads=[], allDownloads=[], latestRequest=0;
+let paintedDownloads=[], allDownloads=[], latestRequest=0, latestTransferIntent=0;
+let listReadFailed=false;
 const downloadQuery=document.getElementById('download-query');
 const statusFilter=document.getElementById('download-filter');
 let committedQuery=downloadQuery.value;
@@ -76,6 +98,8 @@ function matchesDownloadStatus(download,status){
   return download.state===status;
 }
 function filteredDownloads(preserveFocus=false){
+  // Filter edits must not replace the recovery card with stale transfer controls.
+  if(listReadFailed)return;
   const terms=normalizeSearch(committedQuery).split(/\s+/u).filter(Boolean), status=statusFilter.value;
   const visible=allDownloads.filter(d=>{
     if(!matchesDownloadStatus(d,status))return false;
@@ -138,23 +162,36 @@ function actionButton(label,channel,id,danger){
   button.className='btn ghost'+(danger?' danger':'');
   button.textContent=label;
   actionChannels.set(button,channel);
-  const transfer=channel==='dex:download-pause'||channel==='dex:download-resume';
-  if(transfer&&pendingTransferActions.has(id))button.setAttribute('aria-disabled','true');
+  const pending=pendingForTransfer(channel);
+  if(pending?.has(id))button.setAttribute('aria-disabled','true');
   button.onclick=async()=>{
-    if(transfer){
-      if(button.disabled||pendingTransferActions.has(id))return;
+    if(pending){
+      if(button.disabled||pending.has(id))return;
       // Native disabled moves focus to BODY before the resulting repaint.
       // Keep the control focused but reject repeat activation during the IPC.
-      pendingTransferActions.add(id);
+      pending.add(id);
       button.setAttribute('aria-disabled','true');
-      try{await window.dexerion.invoke(channel,id);await load();}
+      const intent=++latestTransferIntent;
+      const title=button.closest('.dl-row')?.querySelector('.dl-title')?.textContent;
+      transferStatus.textContent='';
+      try{
+        try{await window.dexerion.invoke(channel,id);}
+        catch{
+          if(intent===latestTransferIntent){
+            transferStatus.textContent='Could not '+label.toLowerCase()+' '+(title?'“'+title+'”':'this download')+'.';
+          }
+        }
+        // A false result can mean the native item already finished. Read
+        // the current row after either a reply or a rejection; never guess.
+        await load();
+      }
       finally{
-        pendingTransferActions.delete(id);
+        pending.delete(id);
         button.removeAttribute('aria-disabled');
         const current=paintedDownloads.find(r=>r.download.id===id)?.row;
         for(const control of current?.querySelectorAll('.dl-actions button')||[]){
           const action=actionChannels.get(control);
-          if(action==='dex:download-pause'||action==='dex:download-resume')control.removeAttribute('aria-disabled');
+          if(pendingForTransfer(action)===pending)control.removeAttribute('aria-disabled');
         }
       }
       return;
@@ -301,9 +338,17 @@ async function load(){
     if(request!==latestRequest)return;
     if(!Array.isArray(downloads))throw Error('Download data is unavailable.');
     allDownloads=downloads;
+    listReadFailed=false;
     filteredDownloads(true);
   }catch(error){
-    if(request===latestRequest){announceSearchStatus('');window.DexPage.fail(error,load,list);}
+    if(request===latestRequest){
+      listReadFailed=true;
+      // The error card replaces the list children. Same-ID retries need
+      // fresh rows, not the cached nodes that were just detached.
+      paintedDownloads=[];
+      announceSearchStatus('');
+      window.DexPage.fail(error,load,list);
+    }
   }
 }
 function scheduleLoad(){
@@ -311,6 +356,11 @@ function scheduleLoad(){
   refreshTimer=setTimeout(load,50);
 }
 document.getElementById('folder').onclick=()=>window.dexerion.invoke('dex:download-folder');
+list.addEventListener('click',event=>{
+  const retry=event.target.closest?.('.dx-error > button');
+  // Move keyboard focus before Retry removes its own button, not after the read.
+  if(listReadFailed&&event.detail===0&&retry&&document.hasFocus()&&document.activeElement===retry)downloadQuery.focus();
+},true);
 function commitSearch(e){
   if(e.isComposing || downloadQuery.value===committedQuery)return;
   committedQuery=downloadQuery.value;

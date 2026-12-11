@@ -18,6 +18,7 @@ const SITE_HTML = [
   '<style>:root{--ink:#15202b;--paper:#fff;--accent:#2764b2}',
   '*{box-sizing:border-box}body{margin:0;padding:20px;font-family:system-ui,sans-serif;color:var(--ink);background:var(--paper)}',
   'main{max-width:640px;margin:0 auto}button{min-height:44px;margin:4px}',
+  '.wrapped-link{display:block;width:58px}',
   '.on{outline:2px solid var(--accent)}[aria-pressed="true"]{font-weight:700}',
   'label{display:block;margin-top:12px}input{min-height:40px}',
   '@media(prefers-reduced-motion:reduce){*{transition:none}}</style></head><body>',
@@ -27,7 +28,7 @@ const SITE_HTML = [
   '<button type="button" id="clear" data-act="clear">Clear</button>',
   '<button type="button" id="toggle" data-act="toggle" aria-pressed="false">Toggle</button>',
   '<button type="button" id="undo" data-act="undo" disabled>Undo</button>',
-  '<a href="#ledger">Jump to ledger</a>',
+  '<div class="wrapped-link"><a href="#ledger">Jump to ledger</a></div>',
   '<span id="custom" role="button" tabindex="0" data-key-act="custom">Custom action</span>',
   '</div><ul id="ledger"></ul>',
   '<form id="note-form"><label for="who">Your name</label>',
@@ -168,7 +169,10 @@ test('every generated control works, including a runtime-added delegated item', 
     await expect(frame.locator('#status')).toHaveText('Custom key action');
 
     // 6. The real in-page link and the form both act; neither is a dead control.
-    await click(frame.locator('a[href="#ledger"]'),'Jump to ledger');
+    const jump = frame.locator('a[href="#ledger"]');
+    // A multi-line inline link can include whitespace in its bounding box.
+    await expect.poll(() => jump.evaluate(el => el.getClientRects().length)).toBeGreaterThan(1);
+    await click(jump,'Jump to ledger');
     await expect.poll(async () => frame.locator('a[href="#ledger"]').evaluate((el) => location.hash)).toBe('#ledger');
     await frame.locator('#who').fill('Ada');
     await click(frame.locator('#note-form button[type="submit"]'),'Send note');

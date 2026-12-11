@@ -7,8 +7,56 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { launchDexerion } = require('./app');
+const { trustedViewEnter } = require('./trusted-view-input');
 const { readSearchStatusAX } = require('./search-status-ax');
 const { captureKeyboardState, keyboardPixelProbe } = require('./capture-keyboard-state');
+
+// Existing test-only main-process seam (see agent-newtab.spec.js). The
+// production read runs first, unchanged, and other senders always get it.
+function armOwnedDownloadsReadFault({ BrowserWindow, ipcMain }, { ownerId, url }) {
+  const channel = 'dex:downloads', handlers = ipcMain._invokeHandlers;
+  const original = handlers?.get(channel), owner = BrowserWindow.fromId(ownerId);
+  if (url !== 'dexerion://downloads' || !owner || typeof original !== 'function')
+    throw new Error('No owned Downloads fault fixture');
+  const views = owner.contentView.children.filter(v => v.getVisible() && v.webContents &&
+    !v.webContents.isDestroyed() && v.webContents.getURL() === url);
+  if (views.length !== 1) throw new Error('Expected one visible Downloads child');
+  const view = views[0], wc = view.webContents, token = wc.mainFrame.frameToken;
+  const live = () => !owner.isDestroyed() && owner.isVisible() && !wc.isDestroyed() &&
+    owner.contentView.children.includes(view) && view.getVisible() && wc.getURL() === url &&
+    wc.mainFrame.frameToken === token;
+  let phase = 'reject', release;
+  const counts = { rejected: 0, held: 0, unexpected: 0 };
+  function wrapped(event, ...args) {
+    const result = Reflect.apply(original, this, [event, ...args]);
+    if (!live() || event.sender !== wc || event.senderFrame !== wc.mainFrame) return result;
+    if (!Array.isArray(result)) throw new Error('Expected the original native Downloads list');
+    if (phase === 'reject') {
+      phase = 'failed';
+      counts.rejected++;
+      throw new Error('Owned Downloads read fault');
+    }
+    if (phase === 'retry') {
+      phase = 'held';
+      counts.held++;
+      return new Promise(resolve => { release = () => resolve(result); });
+    }
+    counts.unexpected++;
+    return result;
+  }
+  handlers.set(channel, wrapped);
+  return {
+    fault() { if (!live()) throw new Error('Downloads fixture changed'); wc.send('dex:downloads-updated'); },
+    armRetry() { if (!live() || phase !== 'failed') throw new Error('Expected one owned read fault'); phase = 'retry'; },
+    counts: () => ({ ...counts }),
+    restore() {
+      if (handlers.get(channel) === wrapped) handlers.set(channel, original);
+      const finish = release;
+      release = null;
+      finish?.();
+    },
+  };
+}
 
 for (const theme of ['dark', 'light']) {
   test(`Downloads keeps keyboard focus through real progress in ${theme} mode`, async ({}, info) => {
@@ -142,6 +190,69 @@ for (const theme of ['dark', 'light']) {
       await focused('slow.txt', 'Pause');
       await expect.poll(async () => (await record()).received).toBe(4 * step);
 
+      await test.step('A held Enter cannot activate Resume after Pause replaces its control', async () => {
+        // The same owned loopback item has received four chunks and its
+        // server is holding the rest. There is no new download or OS key.
+        const original = await record();
+        const enter = (phase, repeat = false) => run.app.evaluate(trustedViewEnter, { url, phase, repeat });
+        const probe = 'window.__dexDownloadHold';
+        const trace = () => read(probe + '?.events');
+        await read(`(() => {
+          const controller=new AbortController(), events=[];
+          ${probe}={controller,events};
+          const observe=event=>{
+            if (event.type!=='click' && (event.key!=='Enter' || event.code!=='Enter')) return;
+            const b=event.target.closest?.('button');
+            events.push([event.type,event.repeat===true,event.isTrusted,
+              b?.closest('.dl-row')?.querySelector('.dl-title')?.textContent,b?.textContent]);
+          };
+          for (const type of ['keydown','keyup','click'])
+            document.addEventListener(type,observe,{capture:true,signal:controller.signal});
+        })()`);
+        const oneGesture = [
+          ['keydown', false, true, 'slow.txt', 'Pause'],
+          ['click', false, true, 'slow.txt', 'Pause'],
+          ['keydown', true, true, 'slow.txt', 'Resume'],
+          ['keyup', false, true, 'slow.txt', 'Resume'],
+        ];
+        try {
+          let held = false, failure;
+          try {
+            await enter('down');
+            held = true;
+            await state("document.querySelector('.dl-row .st')?.textContent", 'Paused');
+            await focused('slow.txt', 'Resume');
+            // A still-pending IPC lock must not make the test pass by itself.
+            await state("!document.activeElement.disabled && document.activeElement.getAttribute('aria-disabled')!=='true'", true);
+            await enter('down', true);
+          } catch (error) {
+            failure = error;
+            throw error;
+          } finally {
+            if (held) await enter('up').catch(error => { if (!failure) throw error; });
+          }
+          await expect.poll(trace).toEqual(oneGesture);
+          expect(await record()).toMatchObject({ id: original.id, received: 4 * step, state: 'paused', canResume: true });
+          await focused('slow.txt', 'Resume');
+
+          await enter('press');
+          await state("document.querySelector('.dl-row .st')?.textContent", 'Downloading');
+          await focused('slow.txt', 'Pause');
+          expect(await record()).toMatchObject({ id: original.id, received: 4 * step, state: 'progressing' });
+          expect((await trace()).slice(oneGesture.length).filter(event => event[0] === 'click'))
+            .toEqual([['click', false, true, 'slow.txt', 'Resume']]);
+        } finally {
+          const events=await read(`(() => {
+            const witness=${probe};
+            if (!witness) return [];
+            witness.controller.abort(); delete ${probe};
+            return witness.events;
+          })()`).catch(()=>[]);
+          await info.attach('downloads-held-enter-'+theme+'.json',
+            {body:Buffer.from(JSON.stringify(events)),contentType:'application/json'});
+        }
+      });
+
       await read(`document.querySelector('#download-query').focus()`);
       sendThrough(payload.length, true);
       await state(`document.querySelector('.dl-row .st')?.textContent`, 'Complete');
@@ -160,6 +271,52 @@ for (const theme of ['dark', 'light']) {
         live: 'polite', atomic: true, text: 'No downloads match',
       });
       await state(`[document.activeElement.id, document.hasFocus()]`, ['download-query', true]);
+
+      await test.step('Downloads keeps Recovery through filter edits and accepts one explicit keyboard retry', async () => {
+        // Both original loopback items have finished; no new transfer or
+        // faulted production operation other than this one fixture read.
+        const window = await run.app.browserWindow(run.win);
+        let fault;
+        try {
+          const ownerId = await window.evaluate(owner => owner.id);
+          fault = await run.app.evaluateHandle(armOwnedDownloadsReadFault, { ownerId, url });
+          await fault.evaluate(f => f.fault());
+          await state("document.querySelector('#list .dx-error > button')?.textContent", 'Try again');
+          expect(await read(`(() => {
+            const recovery=document.querySelector('#list .dx-error > button');
+            const query=document.getElementById('download-query'), filter=document.getElementById('download-filter');
+            query.value='slow'; query.dispatchEvent(new Event('input',{bubbles:true}));
+            filter.value='completed'; filter.dispatchEvent(new Event('change',{bubbles:true}));
+            const visible=Boolean(recovery.getClientRects().length);
+            recovery.addEventListener('click',e=>{ window.__downloadsReadRetry=[e.isTrusted,e.detail]; },{once:true});
+            return [visible,recovery===document.querySelector('#list .dx-error > button'),
+              document.querySelectorAll('.dl-row').length,document.activeElement===query];
+          })()`)).toEqual([true,true,0,true]);
+          await key('Tab');
+          await state("document.activeElement.id", 'download-filter');
+          await key('Tab');
+          await state("document.activeElement.matches('#list .dx-error > button')", true);
+          await fault.evaluate(f => f.armRetry());
+          await run.app.evaluate(trustedViewEnter, { url });
+          await expect.poll(() => fault.evaluate(f => f.counts())).toEqual({rejected:1,held:1,unexpected:0});
+          await state("window.__downloadsReadRetry", [true,0]);
+          await state("[document.activeElement.id,document.hasFocus(),document.querySelectorAll('.dl-row').length]",
+            ['download-query',true,0]);
+          await key('Tab');
+          await state("document.activeElement.id", 'download-filter');
+          await fault.evaluate(f => f.restore());
+          await state(`[document.querySelector('#list .dx-error')===null,
+            [...document.querySelectorAll('.dl-title')].map(n=>n.textContent),
+            document.querySelector('.dl-row .st')?.textContent,document.activeElement.id]`,
+            [true,['slow.txt'],'Complete','download-filter']);
+        } finally {
+          try { if (fault) await fault.evaluate(f => f.restore()); }
+          finally {
+            await fault?.dispose();
+            await window.dispose();
+          }
+        }
+      });
     } finally {
       if (stream) stream.destroy();
       try { if (run) await run.app.close(); }

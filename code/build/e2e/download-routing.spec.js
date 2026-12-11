@@ -61,7 +61,7 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
       return;
     }
     const filename = req.url === '/notes' ? 'notes.txt' : 'submitted.PDF';
-    const disposition = req.url === '/long-ascii'
+    const disposition = req.url === '/long-ascii' || req.url === '/held-long-ascii'
       ? `attachment; filename="${longAscii}"`
       : req.url === '/long-ascii-short-stem'
         ? `attachment; filename="${'b'.repeat(shortStemUnits)}.PDF"`
@@ -155,6 +155,7 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
   }
   async function checkLongDownloads(win) {
     await run.app.evaluate(({ session }, [base, cases, boundedEvidence]) => {
+      const nodePath = process.getBuiltinModule('node:path');
       const labels = new Map(cases.map(([relative, label]) => [base + relative, label]));
       const events = Object.create(null);
       globalThis.routingFixtureEvents = events;
@@ -169,7 +170,10 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
           receivedBytes: item.getReceivedBytes(),
           totalBytes: item.getTotalBytes(),
           savePathUnits: item.getSavePath()?.length || null,
-          ...(boundedEvidence ? { canResume: typeof item.canResume==='function' ? item.canResume() : null } : {}),
+          canResume: item.canResume(),
+          ...(process.platform === 'win32' ? {
+            staged: /^\.dex-[^\\/]+$/i.test(nodePath.basename(nodePath.dirname(item.getSavePath()))),
+          } : {}),
         });
         function record(kind, row) {
           if (entry.ordered && entry.ordered.length<16) entry.ordered.push({kind,...row});
@@ -234,6 +238,20 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
           }
         }
         const served = finished.get(relative);
+        const interrupted = row?.state === 'interrupted';
+        const interruptedSnapshot = interrupted && withinApprovedFolder ? {
+          finalSnapshot: inspectFixtureFile(row.path, expected),
+          partialSnapshot: inspectFixtureFile(row.path + '.crdownload', expected),
+          approvedFolder: fs.readdirSync(approved).map(entry => {
+            const kind = entry === name ? 'expected' : entry.endsWith('.crdownload') ? 'partial' : 'other';
+            let bytes = null;
+            try {
+              const stat = fs.lstatSync(path.join(approved, entry));
+              if (stat.isFile()) bytes = stat.size;
+            } catch { /* A changing temporary file may have disappeared. */ }
+            return { kind, nameUnits: entry.length, bytes };
+          }),
+        } : null;
         report.push({
           label, expectedBytes: expected.length, serverFinished: served?.responses ?? 0,
           serverBodyBytes: served?.bodyBytes ?? null,
@@ -247,6 +265,9 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
             finalSnapshot:inspectFixtureFile(controlPath,expected),
             partialSnapshot:inspectFixtureFile(controlPath+'.crdownload',expected),
           } : {}),
+          ...(interrupted ? { interruption: { browserReceivedBytes:row.received ?? null,
+            browserTotalBytes:row.total ?? null, browserCanResume:row.canResume ?? null,
+            folderSnapshot:interruptedSnapshot } } : {}),
         });
         expect.soft(row?.state, label + ' application state').toBe('completed');
         expect.soft(native?.done?.state, label + ' Electron state').toBe('completed');
@@ -254,6 +275,12 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
         expect.soft(served?.bodyBytes, label + ' finished server body bytes').toBe(expected.length);
         expect.soft(withinApprovedFolder, label + ' approved folder').toBe(true);
         expect.soft(fileResult, label + ' on-disk bytes').toBe('exact');
+        if (process.platform === 'win32' && withinApprovedFolder && row.path.length >= 260) {
+          expect.soft(native?.done?.staged, label + ' uses a short native working path').toBe(true);
+          expect.soft(native?.done?.savePathUnits, label + ' native path fits the legacy Windows limit').toBeLessThan(260);
+          await expect.soft.poll(() => fs.readdirSync(approved).filter(entry => entry.startsWith('.dex-')),
+            { message: label + ' completed staging is cleaned up' }).toEqual([]);
+        }
         expect.soft(name ? Buffer.byteLength(name) : Infinity, label + ' basename byte limit').toBeLessThanOrEqual(255);
         if (label === 'ascii') expect.soft(/^a{100,}\.PDF$/i.test(name ?? ''), label + ' stem and extension').toBe(true);
         if (label === 'ascii-short-stem') {
@@ -308,6 +335,14 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
       dialog.showOpenDialog = async (owner, options) => {
         globalThis.routingFixtureDialogs.push({ owner: owner.webContents.getURL(), options });
         if (options.title.endsWith('.txt')) return { canceled: true, filePaths: [] };
+        if (options.title.endsWith('.md')) {
+          return new Promise(resolve => {
+            globalThis.routingFixtureMarkdownDone = () => {
+              delete globalThis.routingFixtureMarkdownDone;
+              resolve({ canceled: true, filePaths: [] });
+            };
+          });
+        }
         return { canceled: false, filePaths: [location] };
       };
     }, approved);
@@ -328,9 +363,50 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
     expect(dialogs.map(d => d.options.title)).toEqual(['Choose a download folder for .pdf', 'Choose a download folder for .txt']);
     expect(dialogs.every(d => d.owner.includes('shell.html') && d.options.properties.join() === 'openDirectory')).toBe(true);
 
+    if (destination === 'baseline') {
+      await test.step('A canceled owned folder selection does not take newer Settings Search focus', async () => {
+        // The existing disposable dialog mock only delays its cancellation
+        // result. The actual Settings renderer and guarded handler still run.
+        try {
+          expect(await setting(`(() => {
+            const query = document.querySelector('#settings-query');
+            query.value = 'route a file type to another folder';
+            query.dispatchEvent(new Event('input',{bubbles:true}));
+            document.querySelector('#download-rule-ext').value = 'md';
+            const choose = document.querySelector('#download-rule-choose');
+            choose.focus();
+            const ready = document.activeElement === choose && !choose.closest('[data-settings-inactive]');
+            if (ready) choose.click();
+            return ready;
+          })()`)).toBe(true);
+          await expect.poll(() => run.app.evaluate(() => typeof globalThis.routingFixtureMarkdownDone === 'function')).toBe(true);
+          expect(await setting(`(() => {
+            const query = document.querySelector('#settings-query');
+            query.focus(); query.value='download';
+            query.dispatchEvent(new Event('input',{bubbles:true}));
+            return [document.activeElement.id, document.querySelector('#download-rule-choose').disabled];
+          })()`)).toEqual(['settings-query', true]);
+          await run.app.evaluate(() => globalThis.routingFixtureMarkdownDone());
+          await expect.poll(() => setting(`[
+            document.querySelector('#download-rule-status').textContent,
+            document.activeElement.id,
+            document.querySelector('#settings-query').value,
+            document.querySelector('#download-rule-choose').disabled
+          ]`)).toEqual(['No change.', 'settings-query', 'download', false]);
+          expect(await setting('window.dexerion.invoke("dex:download-rule")')).toEqual({ extension: 'pdf', folder: approved });
+          await setting(`(() => {
+            const query = document.querySelector('#settings-query');
+            query.value=''; query.dispatchEvent(new Event('input',{bubbles:true}));
+          })()`);
+        } finally {
+          await run.app.evaluate(() => globalThis.routingFixtureMarkdownDone?.());
+        }
+      });
+    }
+
     await invoke(win, 'dex:new-tab', base + '/page', false);
     await expect.poll(() => page(base + '/page', 'document.readyState')).toBe('complete');
-    expect(await page(base + '/page', 'window.dexerion.invoke("dex:download-rule").then(()=>false,()=>true)')).toBe(true);
+    expect(await page(base + '/page', 'typeof window.dexerion')).toBe('undefined');
     expect(await invoke(win, 'dex:download-rule').then(() => false, () => true)).toBe(true);
     await download(win, '/held-1');
     await records(win, ['/held-1'], 'progressing');
@@ -343,6 +419,20 @@ async function exerciseRouting(destination, testInfo, controlArm = null) {
     expect(fs.readFileSync(pending[1].path, 'utf8')).toBe(heldStart+heldEnd);
 
     await checkLongDownloads(win);
+    if (destination === 'win-288') {
+      await download(win, '/held-long-ascii');
+      const [pending] = await records(win, ['/held-long-ascii'], 'progressing');
+      expect(pending.pendingPublication).toBe(true);
+      expect(path.dirname(pending.path)).toBe(approved);
+      expect(pending.path.length).toBe(292); // the completed ASCII fixture reserves the unnumbered name
+      fs.writeFileSync(pending.path, 'file created by the user', { flag: 'wx' });
+      expect(await invoke(win, 'dex:download-delete', pending.id)).toBe(true);
+      await expect.poll(async () =>
+        (await invoke(win, 'dex:downloads')).some(row => row.id === pending.id)
+      ).toBe(false);
+      expect(fs.readFileSync(pending.path, 'utf8')).toBe('file created by the user');
+      await expect.poll(() => fs.readdirSync(approved).filter(name => name.startsWith('.dex-'))).toEqual([]);
+    }
     if (destination !== 'baseline') return;
 
     await download(win, '/notes');

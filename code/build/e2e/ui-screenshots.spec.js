@@ -1,6 +1,7 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
+const { popupWindow, activatePopup } = require('./popup-window-fixture');
 const { sidebarSettings } = require('./sidebar-settings');
 const { execFileSync } = require('node:child_process');
 const http = require('node:http');
@@ -56,7 +57,6 @@ svg{display:block;width:100%;height:auto;margin:30px 0;border-radius:12px}
       const pin = await invoke('dex:new-tab', base + route, true);
       await invoke('dex:tab-pin', pin, true);
     }
-    await expect(win.getByRole('button', { name: 'Alpine Field Notes (pinned)' })).toBeVisible();
     await expect.poll(() => app.evaluate(async ({ webContents }, url) => {
       const page = webContents.getAllWebContents().find(contents => contents.getURL() === url);
       return page && page.executeJavaScript('document.readyState');
@@ -64,6 +64,7 @@ svg{display:block;width:100%;height:auto;margin:30px 0;border-radius:12px}
     const rail = win.locator('#tabstrip'), railPin = win.locator('#rail-pin');
     if (await railPin.getAttribute('aria-pressed') !== 'true') await railPin.click();
     await expect(rail).toHaveClass(/rail-open/);
+    await expect(win.getByRole('button', { name: 'Alpine Field Notes (pinned)' })).toHaveAttribute('aria-current','page');
     await expect(win.locator('#window-drag-handle')).toBeVisible();
     await expect.poll(async () => (await win.locator('#toolbar').boundingBox()).y).toBe(0);
     await win.locator('#omnibox').hover();
@@ -76,17 +77,13 @@ svg{display:block;width:100%;height:auto;margin:30px 0;border-radius:12px}
     const unfocused = win.locator('[data-tab-id="' + trail + '"] .tab-select');
     await expect(unfocused).toBeVisible();
     await expect.poll(async () => (await invoke('dex:get-state')).tabs.find(t => t.id === trail)?.loading).toBe(false);
-    // Use the existing split action. Intercept only the display of the tray's
-    // native menu in this isolated fixture, since Xvfb has no user to click it.
-    await app.evaluate(({ Menu }) => {
-      const popup = Menu.prototype.popup;
-      Menu.prototype.popup = function() {
-        Menu.prototype.popup = popup;
-        const item = this.items.find(value => value.label === 'Split with current tab');
-        if (item?.enabled) item.click();
-      };
-    });
     await unfocused.click({ button: 'right' });
+    const popup = await popupWindow(app, 'ctxmenu.html');
+    const action = popup.getByRole('menuitem', { name: 'Split with current tab' });
+    await expect(action).toBeEnabled();
+    const closed = popup.waitForEvent('close');
+    await activatePopup(app, popup, action);
+    await closed;
     await expect.poll(async () => (await invoke('dex:get-state')).split).toEqual([field, trail]);
     await win.locator('#omnibox').hover();
     await win.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -99,19 +96,16 @@ svg{display:block;width:100%;height:auto;margin:30px 0;border-radius:12px}
     await win.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     capture('sidebar-settings');
     await settings.set('Focus timer placement', 'inline');
-    await settings.set('Calculator placement', 'popup');
+    await settings.set('Stopwatch placement', 'popup');
     await settings.close();
     await invoke('dex:activate-tab', field);
     await invoke('dex:settings-save', { theme: 'light', accent: '#1b7068' });
     await expect(win.locator('html')).toHaveAttribute('data-theme', 'light');
     await expect.poll(() => win.locator('html').evaluate(el => el.style.getPropertyValue('--accent').trim())).toBe('#1b7068');
-    await win.getByRole('button', { name: 'Open Calculator' }).click();
-    const calculator = win.getByRole('dialog', { name: 'Calculator' });
-    await expect(calculator).toBeVisible();
-    await calculator.getByLabel('First number').fill('7');
-    await calculator.getByLabel('Operation').selectOption('*');
-    await calculator.getByLabel('Second number').fill('6');
-    await expect(calculator.getByLabel('Calculator result')).toHaveText('42');
+    await win.getByRole('button', { name: 'Open Stopwatch' }).click();
+    const stopwatch = win.getByRole('dialog', { name: 'Stopwatch' });
+    await expect(stopwatch).toBeVisible();
+    await expect(stopwatch.getByLabel('Elapsed time')).toHaveText('00:00:00');
     // Let the light-mode transitions and native compositor settle before
     // asking the X server for its desktop pixels.
     await expect(win.locator('#omnibox')).toHaveCSS('background-color', 'rgb(238, 236, 232)');

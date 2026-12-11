@@ -219,6 +219,51 @@ async function run() {
         ['dex:recently-closed-restore','duplicate-a'],['dex:recently-closed-list']]);
       await shot(page,'v09-quick-restore');
     });
+    for(const [which, channel] of [
+      ['remove','dex:recently-closed-remove'],
+      ['restore','dex:recently-closed-restore'],
+      ['latest','dex:recently-closed-restore'],
+    ]) {
+      const select = (page,id) => which==='latest' ? page.locator('#reopen-latest') : action(page,id,which);
+      for(const theme of ['light','dark']) {
+        await check({width:theme==='light'?390:980,height:490,theme},async page=>{
+          await count(page,4);
+          await page.evaluate(()=>{
+            window.testRepeatedKeys=[];
+            document.addEventListener('keydown',event=>{
+              if(event.key==='Enter')window.testRepeatedKeys.push([event.repeat,event.isTrusted]);
+            },true);
+          });
+          const mutations = async() => (await calls(page)).filter(([name])=>name!=='dex:recently-closed-list');
+          await select(page,'latest').focus();
+          await page.keyboard.down('Enter');
+          await count(page,3);
+          assert(await select(page,'duplicate-a').evaluate(button=>button===document.activeElement));
+          await page.keyboard.down('Enter');
+          await page.keyboard.down('Enter');
+          await page.waitForFunction(()=>window.testRepeatedKeys.length===3);
+          await page.keyboard.up('Enter');
+          assert.deepEqual(await page.evaluate(()=>window.testRepeatedKeys),[[false,true],[true,true],[true,true]]);
+          assert.deepEqual(await mutations(),[[channel,'latest']],which+' only activates once per held key');
+          assert.equal(await page.locator('#list [data-entry-id]').count(),3);
+          await page.keyboard.press('Enter');
+          await count(page,2);
+          assert.deepEqual(await mutations(),[[channel,'latest'],[channel,'duplicate-a']]);
+        });
+      }
+    }
+    await check({width:390,theme:'light'},async page=>{
+      await count(page,4);
+      await action(page,'latest','remove').focus();
+      await page.keyboard.down('Space');
+      await page.keyboard.down('Space');
+      await page.keyboard.down('Space');
+      assert.equal(await page.locator('#list [data-entry-id]').count(),4);
+      await page.keyboard.up('Space');
+      await count(page,3);
+      assert.deepEqual((await calls(page)).filter(([name])=>name!=='dex:recently-closed-list'),
+        [['dex:recently-closed-remove','latest']]);
+    });
     await check({ width: 420, rows:[], fail:true }, async page=>{
       await page.getByText('The closed-tab list is unavailable.',{exact:false}).waitFor();
       assert(!await page.getByText('No recently closed tabs').isVisible());
@@ -228,7 +273,7 @@ async function run() {
       await page.getByText('No recently closed tabs').waitFor();
       assert(!await page.getByText('No matching closed tabs').isVisible());
     });
-    console.log('Recently Closed renderer: order, dates, exact duplicate recovery, local search, stale/failed actions, narrow/forced-colors and load retry passed.');
+    console.log('Recently Closed renderer: order, dates, exact duplicate recovery, local search, stale/failed actions, narrow/forced-colors, held keys and load retry passed.');
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

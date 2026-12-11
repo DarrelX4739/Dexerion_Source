@@ -1,7 +1,38 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
 const { initialBarrierEvidence } = require('./run-startup-repeat.cjs');
+
+test('Windows source Electron holds both ready signals until Playwright connects', async () => {
+  const app = new EventEmitter();
+  let finishNativeStartup;
+  const nativeReady = new Promise(resolve => { finishNativeStartup = resolve; });
+  let nativeIsReady = false;
+  app.whenReady = () => nativeReady;
+  app.isReady = () => nativeIsReady;
+  const handshake = { require: name => {
+    assert.equal(name, 'electron');
+    return { app };
+  } };
+  runInNewContext(readFileSync(require.resolve('../e2e/windows-electron-ready.cjs'), 'utf8'), handshake);
+  const observed = [];
+  app.on('ready', (...args) => observed.push(args));
+  const startup = app.whenReady().then(event => observed.push(event));
+  nativeIsReady = true;
+  app.emit('ready', { source: 'native' }, { flag: true });
+  finishNativeStartup('native-ready');
+  await nativeReady;
+  assert.equal(app.isReady(), false);
+  assert.deepEqual(observed, []);
+  await handshake.__playwright_run();
+  await startup;
+  assert.equal(app.isReady(), true);
+  assert.equal(app.whenReady(), nativeReady);
+  assert.deepEqual(observed, [[{ source: 'native' }, { flag: true }], 'native-ready']);
+});
 
 const attempt = () => ({
   boundaries:[{ name:'chromium:initial-pages:begin', atMs:10 }], phases:[{ phase:'attach:failed' }],

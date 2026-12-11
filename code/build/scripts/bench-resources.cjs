@@ -14,7 +14,11 @@ const epochNow = () => performance.timeOrigin + performance.now();
 const IDLE_MS = 20000;
 const SETTLE_MS = 2500;
 const SIMULATED_IDLE_MS = 60 * 60 * 1000;
-const ORDER = [['baseline','candidate'],['candidate','baseline'],['baseline','candidate']];
+// Review runs keep every observation. Eight alternating pairs balance first/second position;
+// profiles are new per launch, not necessarily cold OS file caches.
+const ORDER = process.env.DEX_REVIEW_BALANCED_PAIRS === '1'
+  ? Array.from({ length: 8 }, (_, i) => i % 2 ? ['candidate', 'baseline'] : ['baseline', 'candidate'])
+  : [['baseline','candidate'],['candidate','baseline'],['baseline','candidate']];
 const CARD_CSS = 'body{font:16px system-ui;max-width:70rem;margin:2rem auto}' +
   'main{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem}' +
   'article,section{padding:1rem;border:1px solid #888;border-radius:6px}' +
@@ -270,7 +274,10 @@ async function main() {
         console.log(label, JSON.stringify(result));
       }
     }
-    const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+    const median = values => {
+      const sorted = [...values].sort((a, b) => a - b), mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
     const summary = runs => Object.fromEntries(Object.entries({
       freshProfileStartupMs: r => r.startupMs,
       warmedProfileRestartMs: r => r.warmStartupMs,

@@ -90,7 +90,7 @@ test('Reader appearance is live, scriptless and persisted per normal account', a
     const normal = await accountWindow('default');
     await navigate(normal, base + '/article');
     expect(await page(base + '/article', 'window.fixtureScriptRan')).toBe(true);
-    expect(await page(base + '/article', 'window.dexerion.invoke("dex:reader-appearance-save", {theme:"light"}).then(()=>false,()=>true)')).toBe(true);
+    expect(await page(base + '/article', 'typeof window.dexerion')).toBe('undefined');
     const tabs = (await state(normal)).tabs.length;
     const reader = await openReader(normal);
     const initial = await appearance(reader);

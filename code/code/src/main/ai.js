@@ -87,7 +87,7 @@ const CIRCUIT_BACKOFF_MS = 5 * 60 * 1000; // 5 minutes, and any settings change 
 const prompts = require('./ai-prompts');
 const PERSONA = prompts.SYSTEM_PROMPT;
 
-// ---------- trusted model snapshot (pure data; refresh with vendor:model-data)
+// ---------- trusted bundled model snapshot (pure data)
 let scoutSnapshotCache = null;
 function scoutSnapshot() {
   if (scoutSnapshotCache !== null) return scoutSnapshotCache;

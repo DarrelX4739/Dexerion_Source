@@ -281,6 +281,121 @@ test('Reading List writes only readingList.json, preserving unknown fields and u
   }
 });
 
+function readingListIpcFixture(profile) {
+  const source = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
+  const cacheSource = source.match(/  function accData\(id\) \{[\s\S]*?(?=  function keywordsFor)/)?.[0];
+  const ipcSource = source.match(/  ipcMain\.handle\('dex:reading-list',[\s\S]*?(?=  ipcMain\.handle\('dex:search-keywords',)/)?.[0];
+  assert.ok(cacheSource && ipcSource);
+  const cache = new Map(), registered = new Map();
+  const ipcMain = {handle: (name, handler) => registered.set(name, handler)};
+  const sourcePage = (event, name) => { assert.equal(name, 'reading'); return event; };
+  const accountMeta = id => ['default', 'fixture-other'].includes(id) ? {id} : null;
+  const parity = require('../../code/src/main/browser-parity');
+  new Function('profile', 'accountCache', 'ipcMain', 'parityPage', 'getAccountMeta', 'parity',
+    cacheSource + '\n' + ipcSource)(profile, cache, ipcMain, sourcePage, accountMeta, parity);
+  const handle = registered.get('dex:reading-list');
+  return {cache, handle, list: () => handle({accountId:'default'}, 'list')};
+}
+
+test('Reading List IPC repairs only its cached store after an authoritative valid same-account read', t => {
+  const {profile, accountDir} = fixture(t);
+  const sideDir = profile.accountDir('fixture-other');
+  fs.mkdirSync(accountDir, {recursive:true});
+  fs.mkdirSync(sideDir, {recursive:true});
+  const file = path.join(accountDir, 'readingList.json');
+  const otherFile = path.join(sideDir, 'readingList.json');
+  const closedFile = path.join(accountDir, 'closed-tabs.json');
+  const body = [{id:'owned-row', url:'https://reading.test/page', title:'Recovery field guide',
+    read:false, unknown:{preserve:true}}];
+  const healed = '\uFEFF' + JSON.stringify(body, null, 2) + '\n';
+  fs.writeFileSync(file, '[{"id":"interrupted"');
+  fs.writeFileSync(otherFile, 'broken side account');
+  fs.writeFileSync(closedFile, 'broken closed tabs');
+  fs.writeFileSync(path.join(accountDir, 'tasks.json'), '[{"id":"owned-task"}]');
+
+  const {cache, handle, list} = readingListIpcFixture(profile);
+  const failure = /Could not read your reading list\. It was not changed\./;
+  assert.throws(list, failure);
+  assert.equal(fs.readFileSync(file, 'utf8'), '[{"id":"interrupted"');
+  assert.throws(() => handle({accountId:'fixture-other'}, 'list'), failure);
+  const cachedAccount = cache.get('default'), cachedTasks = cachedAccount.tasks;
+  assert.deepEqual(cachedTasks, [{id:'owned-task'}]);
+  assert.equal(profile.canReadReadingList('default'), false);
+
+  const unsupported = '[{"id":"unsupported","url":"data:text/html,not-a-web-page"}]';
+  fs.writeFileSync(file, unsupported);
+  assert.throws(list, failure);
+  assert.equal(profile.saveReadingList('default', []), false);
+  assert.equal(fs.readFileSync(file, 'utf8'), unsupported);
+  fs.unlinkSync(file);
+  assert.throws(list, failure);
+  assert.equal(profile.saveReadingList('default', []), false);
+  assert.equal(fs.existsSync(file), false, 'retry after a known error cannot seed a missing store');
+
+  fs.writeFileSync(file, healed);
+  const reads = [];
+  const read = fs.readFileSync;
+  let blockReading = true;
+  const probe = t.mock.method(fs, 'readFileSync', (wanted, ...args) => {
+    reads.push(wanted);
+    if (wanted === file && blockReading) {
+      throw Object.assign(new Error('owned temporary read failure'), {code:'EIO'});
+    }
+    return read(wanted, ...args);
+  });
+  assert.throws(() => handle({accountId:'default'}, 'toggle', body[0].id), failure);
+  assert.throws(() => handle({accountId:'default'}, 'remove', body[0].id), failure);
+  for (const denied of [
+    {accountId:'default', private:true}, {accountId:'default', preview:true}, {accountId:'unknown'},
+  ]) assert.throws(() => handle(denied, 'list'), /denied/);
+  assert.deepEqual(reads, [], 'a mutation or disallowed view never attempts recovery');
+  assert.throws(list, failure);
+  assert.deepEqual(reads.splice(0), [file]);
+  assert.equal(profile.canReadReadingList('default'), false);
+  assert.equal(profile.saveReadingList('default', []), false);
+
+  blockReading = false;
+  // The fixture itself is an ordinary file; only its metadata answer is mocked.
+  const lstat = fs.lstatSync;
+  const nonFile = t.mock.method(fs, 'lstatSync', (wanted, ...args) =>
+    wanted === file ? {isFile: () => false} : lstat(wanted, ...args));
+  assert.throws(list, failure);
+  assert.deepEqual(nonFile.mock.calls.map(call => call.arguments[0]), [file]);
+  assert.deepEqual(reads, [], 'non-file metadata must not trigger a byte read');
+  assert.equal(profile.canReadReadingList('default'), false, 'non-file metadata is not recovery');
+  nonFile.mock.restore();
+
+  assert.deepEqual(list(), body);
+  assert.deepEqual(list(), body);
+  assert.deepEqual(reads, [file], 'one scoped read recovers; a healthy cached list does not keep rereading');
+  probe.mock.restore();
+  assert.equal(cache.get('default'), cachedAccount);
+  assert.equal(cachedAccount.tasks, cachedTasks);
+  assert.equal(profile.canReadReadingList('default'), true);
+  assert.equal(profile.canReadReadingList('fixture-other'), false);
+  assert.equal(profile.canReadClosedTabs('default'), false);
+  assert.equal(fs.readFileSync(file, 'utf8'), healed);
+  assert.equal(fs.readFileSync(otherFile, 'utf8'), 'broken side account');
+  assert.equal(fs.readFileSync(closedFile, 'utf8'), 'broken closed tabs');
+});
+
+test('Reading List normal first-time missing file remains a healthy empty view; repaired empty is valid too', t => {
+  const {profile, accountDir} = fixture(t);
+  fs.mkdirSync(accountDir, {recursive:true});
+  const file = path.join(accountDir, 'readingList.json');
+  const first = readingListIpcFixture(profile);
+  assert.deepEqual(first.list(), []);
+  assert.equal(profile.canReadReadingList('default'), true);
+  assert.equal(fs.existsSync(file), false);
+  fs.writeFileSync(file, 'partial');
+  const broken = readingListIpcFixture(profile);
+  assert.throws(broken.list, /Could not read your reading list/);
+  fs.writeFileSync(file, '[]' + '\n');
+  assert.deepEqual(broken.list(), []);
+  assert.equal(profile.canReadReadingList('default'), true);
+  assert.equal(fs.readFileSync(file, 'utf8'), '[]' + '\n');
+});
+
 test('SC Teal is the default only when no valid saved accent exists', t => {
   const { profile, root } = fixture(t);
   const settings = path.join(root, 'settings.json');

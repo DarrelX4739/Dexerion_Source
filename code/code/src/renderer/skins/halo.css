@@ -22,7 +22,7 @@
   --font:"Century Gothic","Avenir Next","Segoe UI Variable Display","Segoe UI",sans-serif;
   --font-display:"Century Gothic","Segoe UI Variable Display","Segoe UI",sans-serif;
   --font-mono:"Cascadia Mono","Consolas",monospace;
-  --r-xs:6px; --r-sm:8px; --r:10px; --r-md:12px; --r-lg:16px;
+  --r-xs:calc(6px * var(--dx-ui-scale, 1)); --r-sm:calc(8px * var(--dx-ui-scale, 1)); --r:10px; --r-md:calc(12px * var(--dx-ui-scale, 1)); --r-lg:calc(16px * var(--dx-ui-scale, 1));
   --dur:190ms; --dur-slow:300ms;
   --ease:cubic-bezier(.2,.8,.2,1);
 }
@@ -38,17 +38,17 @@
 
 /* ---------- strip: lozenges floating on a lit ground ---------- */
 [data-skin="halo"] #tabstrip {
-  height:46px; padding:7px 14px; gap:6px; align-items:center;
+  height:calc(46px * var(--dx-ui-scale, 1)); padding:calc(7px * var(--dx-ui-scale, 1)) calc(14px * var(--dx-ui-scale, 1)); gap:calc(6px * var(--dx-ui-scale, 1)); align-items:center;
   border-bottom:0;
   background:
     radial-gradient(560px 190px at 16% -70%, color-mix(in srgb,var(--accent) 13%,transparent), transparent 72%),
     var(--bg);
 }
-[data-skin="halo"] #tabs { gap:6px; align-items:center; }
+[data-skin="halo"] #tabs { gap:calc(6px * var(--dx-ui-scale, 1)); align-items:center; }
 [data-skin="halo"] .tab {
-  height:32px; max-width:212px; min-width:124px; padding:0 12px; gap:8px;
-  border:1px solid transparent; border-radius:999px;
-  font-size:12px; letter-spacing:.01em;
+  height:calc(32px * var(--dx-ui-scale, 1)); max-width:calc(212px * var(--dx-ui-scale, 1)); min-width:calc(124px * var(--dx-ui-scale, 1)); padding:0 calc(12px * var(--dx-ui-scale, 1)); gap:calc(8px * var(--dx-ui-scale, 1));
+  border:1px solid transparent; border-radius:calc(999px * var(--dx-ui-scale, 1));
+  font-size:calc(12px * var(--dx-ui-scale, 1)); letter-spacing:.01em;
   animation:none;
   transition:background var(--dur) var(--ease), color var(--dur) var(--ease),
              transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
@@ -67,20 +67,20 @@
 }
 /* the rail becomes a light spill under the active lozenge */
 [data-skin="halo"] .tab.active::after {
-  top:auto; bottom:-7px; left:16px; right:16px; height:7px;
+  top:auto; bottom:calc(-7px * var(--dx-ui-scale, 1)); left:calc(16px * var(--dx-ui-scale, 1)); right:calc(16px * var(--dx-ui-scale, 1)); height:calc(7px * var(--dx-ui-scale, 1));
   background:radial-gradient(50% 100% at 50% 0%, color-mix(in srgb,var(--identity) 60%,transparent), transparent 72%);
-  border-radius:999px;
+  border-radius:calc(999px * var(--dx-ui-scale, 1));
 }
 /* groups wear a ring in their colour instead of a bar */
 [data-skin="halo"] .tab.grouped::before {
   content:""; position:absolute; inset:0; left:0; top:0; bottom:0; width:auto;
-  border-radius:999px; background:transparent;
+  border-radius:calc(999px * var(--dx-ui-scale, 1)); background:transparent;
   box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--identity) 55%,transparent);
 }
 [data-skin="halo"] .tab.active.grouped::before { top:0; bottom:0; }
-[data-skin="halo"] #newtab-btn { width:30px; height:30px; margin-bottom:0; border-radius:999px; }
+[data-skin="halo"] #newtab-btn { width:calc(30px * var(--dx-ui-scale, 1)); height:calc(30px * var(--dx-ui-scale, 1)); margin-bottom:0; border-radius:calc(999px * var(--dx-ui-scale, 1)); }
 [data-skin="halo"] .gchip {
-  height:24px; padding:0 11px 0 9px; margin-bottom:0;
+  height:calc(24px * var(--dx-ui-scale, 1)); padding:0 calc(11px * var(--dx-ui-scale, 1)) 0 calc(9px * var(--dx-ui-scale, 1)); margin-bottom:0;
   background:color-mix(in srgb,var(--gc) 14%,transparent);
   border-color:color-mix(in srgb,var(--gc) 34%,transparent);
   box-shadow:0 6px 16px -12px var(--gc);
@@ -89,7 +89,7 @@
 
 /* ---------- toolbar: a floating control deck ---------- */
 [data-skin="halo"] #toolbar {
-  height:52px; gap:4px; padding:0 14px;
+  height:calc(52px * var(--dx-ui-scale, 1)); gap:calc(4px * var(--dx-ui-scale, 1)); padding:0 calc(14px * var(--dx-ui-scale, 1));
   background:linear-gradient(180deg, color-mix(in srgb,var(--bg2) 70%,transparent), var(--bg2) 78%);
   border-top:1px solid var(--hair);
   border-bottom:1px solid rgba(0,0,0,.55);
@@ -97,13 +97,13 @@
 }
 :root[data-skin="halo"][data-theme="light"] #toolbar { box-shadow:inset 0 1px 0 rgba(255,255,255,.9); }
 :root[data-skin="halo"][data-theme="light"] #toolbar { border-bottom-color:var(--hair); }
-[data-skin="halo"] #toolbar button { width:32px; height:32px; border-radius:999px; }
+[data-skin="halo"] #toolbar button { width:calc(32px * var(--dx-ui-scale, 1)); height:calc(32px * var(--dx-ui-scale, 1)); border-radius:calc(999px * var(--dx-ui-scale, 1)); }
 [data-skin="halo"] #toolbar button:hover:not(:disabled) {
   background:color-mix(in srgb,var(--fg) 8%,transparent); border-color:transparent; color:var(--fg);
 }
-[data-skin="halo"] #omni-wrap { margin:0 8px; }
+[data-skin="halo"] #omni-wrap { margin:0 calc(8px * var(--dx-ui-scale, 1)); }
 [data-skin="halo"] #omnibox {
-  height:34px; padding:0 18px; border-radius:999px; font-size:12.5px;
+  height:calc(34px * var(--dx-ui-scale, 1)); padding:0 calc(18px * var(--dx-ui-scale, 1)); border-radius:calc(999px * var(--dx-ui-scale, 1)); font-size:calc(12.5px * var(--dx-ui-scale, 1));
   background:color-mix(in srgb,var(--field) 78%,transparent);
   box-shadow:inset 0 2px 5px -2px rgba(0,0,0,.5);
 }
@@ -114,29 +114,29 @@
              0 10px 26px -16px var(--accent),
              inset 0 2px 5px -3px rgba(0,0,0,.4);
 }
-[data-skin="halo"] #account-btn { border-radius:999px !important; }
-[data-skin="halo"] #account-av { border-radius:999px; }
+[data-skin="halo"] #account-btn { border-radius:calc(999px * var(--dx-ui-scale, 1)) !important; }
+[data-skin="halo"] #account-av { border-radius:calc(999px * var(--dx-ui-scale, 1)); }
 [data-skin="halo"] #bookmarkbar {
-  height:32px; padding:5px 14px; gap:4px; border-bottom:0;
+  height:calc(32px * var(--dx-ui-scale, 1)); padding:calc(5px * var(--dx-ui-scale, 1)) calc(14px * var(--dx-ui-scale, 1)); gap:calc(4px * var(--dx-ui-scale, 1)); border-bottom:0;
   background:var(--bg2);
 }
-[data-skin="halo"] #bookmarkbar a { border-radius:999px; padding:5px 12px; }
+[data-skin="halo"] #bookmarkbar a { border-radius:calc(999px * var(--dx-ui-scale, 1)); padding:calc(5px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1)); }
 [data-skin="halo"] #bookmarkbar a:hover { background:color-mix(in srgb,var(--fg) 8%,transparent); }
 
-[data-skin="halo"] #dmenu, [data-skin="halo"] #gedit { border-radius:16px; }
-[data-skin="halo"] .mitem { border-radius:10px; }
+[data-skin="halo"] #dmenu, [data-skin="halo"] #gedit { border-radius:calc(16px * var(--dx-ui-scale, 1)); }
+[data-skin="halo"] .mitem { border-radius:calc(10px * var(--dx-ui-scale, 1)); }
 [data-skin="halo"] #loginbar, [data-skin="halo"] #store-banner,
 [data-skin="halo"] #focus-banner { border-radius:0; }
-[data-skin="halo"] #skin-tag { border-radius:999px; padding:5px 11px; }
+[data-skin="halo"] #skin-tag { border-radius:calc(999px * var(--dx-ui-scale, 1)); padding:calc(5px * var(--dx-ui-scale, 1)) calc(11px * var(--dx-ui-scale, 1)); }
 
 /* ---------- vertical rail ---------- */
-[data-skin="halo"] body.vertical #tabstrip { width:204px; min-width:204px; padding:10px 9px; gap:4px; border-right:1px solid var(--hair); }
-[data-skin="halo"] body.vertical #tabs { gap:4px; }
-[data-skin="halo"] body.vertical .tab { height:32px; border-radius:999px; }
+[data-skin="halo"] body.vertical #tabstrip { width:calc(204px * var(--dx-ui-scale, 1)); min-width:calc(204px * var(--dx-ui-scale, 1)); padding:calc(10px * var(--dx-ui-scale, 1)) calc(9px * var(--dx-ui-scale, 1)); gap:calc(4px * var(--dx-ui-scale, 1)); border-right:1px solid var(--hair); }
+[data-skin="halo"] body.vertical #tabs { gap:calc(4px * var(--dx-ui-scale, 1)); }
+[data-skin="halo"] body.vertical .tab { height:calc(32px * var(--dx-ui-scale, 1)); border-radius:calc(999px * var(--dx-ui-scale, 1)); }
 [data-skin="halo"] body.vertical .tab.active { transform:none; }
 [data-skin="halo"] body.vertical .tab.active::after {
-  top:8px; bottom:8px; left:-3px; right:auto; width:3px; height:auto; border-radius:999px;
+  top:calc(8px * var(--dx-ui-scale, 1)); bottom:calc(8px * var(--dx-ui-scale, 1)); left:calc(-3px * var(--dx-ui-scale, 1)); right:auto; width:calc(3px * var(--dx-ui-scale, 1)); height:auto; border-radius:calc(999px * var(--dx-ui-scale, 1));
 }
-[data-skin="halo"] body.vertical .tab.grouped::before { border-radius:999px; }
-[data-skin="halo"] body.vertical .gchip { border-radius:999px; margin:3px 0; }
-[data-skin="halo"] body.vertical #newtab-btn { border-radius:999px; }
+[data-skin="halo"] body.vertical .tab.grouped::before { border-radius:calc(999px * var(--dx-ui-scale, 1)); }
+[data-skin="halo"] body.vertical .gchip { border-radius:calc(999px * var(--dx-ui-scale, 1)); margin:calc(3px * var(--dx-ui-scale, 1)) 0; }
+[data-skin="halo"] body.vertical #newtab-btn { border-radius:calc(999px * var(--dx-ui-scale, 1)); }

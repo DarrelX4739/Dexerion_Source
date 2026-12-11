@@ -10,6 +10,17 @@
   const files = $('#ai-files');
   const pending = $('#ai-pending');
   const setup = $('#ai-setup');
+  let setupDismissed = false;
+  const aiDismissIcon = "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M6 6l12 12M18 6 6 18\"/></svg>";
+  function createAiDismiss(label, handler, role) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'ai-icon-btn ai-explicit-close ai-menu-dismiss';
+    button.title = label; button.setAttribute('aria-label', label);
+    if (role) button.setAttribute('role', role);
+    button.innerHTML = aiDismissIcon;
+    button.addEventListener('click', handler);
+    return button;
+  }
   const taskbarTitle = $('#ai-taskbar-title');
   const taskbarStatus = $('#ai-taskbar-status');
   const effortBtn = $('#ai-effort-btn');
@@ -328,8 +339,9 @@
     if (row) {
       const rect = row.getBoundingClientRect();
       const panelRect = panel.getBoundingClientRect();
-      picker.style.top = Math.max(0, rect.top - panelRect.top - 6) + 'px';
-      picker.style.left = Math.max(8, Math.min(rect.left - panelRect.left, panelRect.width - 276)) + 'px';
+      const factor = window.DexShellAppearance?.scale() || 1;
+      picker.style.top = Math.max(0, rect.top - panelRect.top - 6 * factor) + 'px';
+      picker.style.left = Math.max(8 * factor, Math.min(rect.left - panelRect.left, panelRect.width - 276 * factor)) + 'px';
     }
     searchEl.focus();
   }
@@ -761,7 +773,7 @@
     if (Array.isArray(steps) && steps.length && !isEditing) {
       const wrapSteps = document.createElement('div');
       wrapSteps.className = 'ai-steps';
-      for (const s of steps) wrapSteps.appendChild(makeStepRow(s));
+      for (const s of steps) wrapSteps.appendChild(makeStepRow(s.status === 'live' ? {...s, status:'stopped'} : s));
       wrap.insertBefore(wrapSteps, bubble);
     }
 
@@ -799,6 +811,7 @@
         wrap.appendChild(badge);
       }
       window.DexArtifacts.render(wrap, extra.artifact, {
+        sidebarMenus: true,
         onLink: openAiLink,
         onToast: hintNote,
         // The Code panel edits this exact message: it needs where the artifact
@@ -1452,13 +1465,41 @@
     if (docs) docs.checked = Boolean(caps.documents);
   });
 
+  const toolStepLabels = { live: 'Running', ok: 'Completed', bad: 'Failed', asked: 'Skipped', stopped: 'Completion not confirmed' };
+  function stepMark(status) {
+    const mark = document.createElement('span');
+    mark.className = 'ai-step-dot';
+    mark.setAttribute('role', 'img');
+    const tick = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    tick.setAttribute('class', 'ai-step-mark');
+    tick.setAttribute('aria-hidden', 'true');
+    tick.setAttribute('viewBox', '0 0 16 16');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'm3 8 3.3 3.3L13 4.7');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    tick.appendChild(path);
+    mark.appendChild(tick);
+    updateStepMark(mark, status);
+    return mark;
+  }
+  function updateStepMark(mark, status) {
+    const label = toolStepLabels[status] || 'Pending';
+    mark.setAttribute('aria-label', label);
+    mark.title = label;
+  }
+
   function makeStepRow(step) {
     const d = document.createElement('details');
-    d.className = 'ai-step is-' + ((step && step.status) || 'live');
+    const status = step?.status || 'live';
+    d.className = 'ai-step is-' + status;
+    d.dataset.prevStatus = status;
     d.dataset.n = (step && step.n) || 0;
     const sum = document.createElement('summary');
-    const dot = document.createElement('span');
-    dot.className = 'ai-step-dot';
+    const dot = stepMark(status);
     const n = document.createElement('span');
     n.className = 'ai-step-n';
     n.textContent = (step && step.n) || '';
@@ -1466,6 +1507,7 @@
     what.className = 'ai-step-what';
     what.textContent = (step && step.what) || '';
     sum.append(dot, n, what);
+    sum.setAttribute('aria-label', [what.textContent, dot.getAttribute('aria-label')].filter(Boolean).join(' — '));
     // Duration, once the action has finished (a running step has none yet).
     if (step && Number(step.ms) > 0) {
       const ms = document.createElement('span');
@@ -1486,6 +1528,7 @@
     const nextStatus = step.status || 'live';
     row.className = 'ai-step is-' + nextStatus;
     row.dataset.prevStatus = nextStatus;
+    updateStepMark(row.querySelector('.ai-step-dot'), nextStatus);
     // Flash when a step reaches a terminal state (ok/bad/asked)
     if (prevStatus && prevStatus !== nextStatus && (nextStatus === 'ok' || nextStatus === 'bad' || nextStatus === 'asked')) {
       row.classList.add('ai-step-dot-anim');
@@ -1493,6 +1536,7 @@
     }
     const what = row.querySelector('.ai-step-what');
     if (what) what.textContent = step.what || '';
+    row.querySelector('summary')?.setAttribute('aria-label', [what?.textContent, toolStepLabels[nextStatus] || 'Pending'].filter(Boolean).join(' — '));
     const body = row.querySelector('.ai-step-body');
     if (body) body.textContent = step.detail || '';
     let ms = row.querySelector('.ai-step-ms');
@@ -1504,7 +1548,7 @@
         if (summary) summary.appendChild(ms);
       }
       ms.textContent = step.ms >= 1000 ? (step.ms / 1000).toFixed(1) + 's' : Math.round(step.ms) + 'ms';
-    }
+    } else if (ms) ms.remove();
   }
 
   // Live mirror of the step trace while the send is still running; the saved
@@ -1512,7 +1556,6 @@
   function addLiveStep(step) {
     if (!liveStepsEl || !liveStepsEl.isConnected) return;
     const row = makeStepRow(step);
-    row.dataset.skill = String(step.name || '');
     liveStepsEl.appendChild(row);
     messages.scrollTop = messages.scrollHeight;
   }
@@ -1529,20 +1572,17 @@
         existing.status = 'live';
         existing.detail = '';
         existing.ms = 0;
-        updateLiveStep(step.name, 'live', '');
+        paintLiveSkillStep(existing);
         return;
       }
     }
     skillSteps.push(step);
     addLiveStep(step);
   }
-  function updateLiveStep(skillId, status, detail) {
-    if (!liveStepsEl || !liveStepsEl.isConnected) return;
-    const row = liveStepsEl.querySelector('.ai-step[data-skill="' + String(skillId || '') + '"]');
-    if (!row) return;
-    row.className = 'ai-step is-' + status;
-    const body = row.querySelector('.ai-step-body');
-    if (body) body.textContent = detail || '';
+  function paintLiveSkillStep(step) {
+    if (!liveStepsEl?.isConnected) return;
+    const row = liveStepsEl.querySelector('.ai-step[data-n="' + step.n + '"]');
+    if (row) paintStepRow(row, step);
   }
 
   // Plan checklist (update_plan): goal + steps with per-step state. Rendered
@@ -1569,8 +1609,7 @@
       // one that is waiting on others is marked rather than looking idle.
       if (s.status === 'pending' && ready && ready.has(s.id)) row.classList.add('is-ready');
       if (s.status === 'pending' && Array.isArray(s.dependsOn) && s.dependsOn.length) row.classList.add('is-waiting');
-      const dot = document.createElement('span');
-      dot.className = 'ai-step-dot';
+      const dot = stepMark(s.status === 'done' ? 'ok' : s.status === 'doing' ? 'live' : s.status === 'failed' ? 'bad' : s.status === 'blocked' ? 'asked' : 'pending');
       const tx = document.createElement('span');
       tx.textContent = s.text || '';
       if (s.status === 'pending' && ready && ready.has(s.id)) {
@@ -1603,7 +1642,7 @@
     const viewport = messages.getBoundingClientRect();
     if (!viewport.height) return;
     const offset = panel.getBoundingClientRect().bottom - viewport.bottom;
-    panel.style.setProperty('--ai-float-bottom', (Math.max(0, Math.ceil(offset)) + 10) + 'px');
+    panel.style.setProperty('--ai-float-bottom', (Math.max(0, Math.ceil(offset)) + 10 * (window.DexShellAppearance?.scale() || 1)) + 'px');
     updateScrollFloats();
   }
 
@@ -1725,6 +1764,7 @@
   let skillSteps = null; // step rows collected during the current send
   let uiAsk = null; // { run } — a local confirmation (clear/delete) in the card
   let localDecisionRunning = false;
+  let askSpaceTarget = null;
   function localAskPending() { return Boolean(uiAsk || localDecisionRunning); }
 
   function dismissLocalAsk() {
@@ -1733,10 +1773,13 @@
     closeAsk();
   }
   function closeAsk() {
+    askSpaceTarget = null;
     const box = document.getElementById('ai-ask');
     if (box) {
+      const focused = box.contains(document.activeElement);
       box.hidden = true;
       box.removeAttribute('aria-describedby');
+      if (focused && !panel.hidden && !activeSheet()) input.focus();
     }
   }
   function setAskDescription(box, why, detail = '') {
@@ -1756,6 +1799,15 @@
     if (yes) yes.textContent = yesText;
     if (no) no.textContent = noText;
   }
+  function showAsk(box, label, focusId, destructive = false) {
+    // A newly shown decision must not inherit the keyboard gesture of a
+    // replaced card, even when it uses the same focused button.
+    askSpaceTarget = null;
+    box.querySelector('.ai-ask-head span').textContent = label;
+    box.classList.toggle('is-destructive', destructive);
+    box.hidden = false;
+    document.getElementById(focusId)?.focus();
+  }
   // Local confirmations reuse the consent card: the sidebar's one allowed
   // button moment. No model call is involved.
   function askUiConfirm(what, why, run) {
@@ -1770,9 +1822,7 @@
     const field = document.getElementById('ai-ask-text');
     if (field) { field.hidden = true; field.value = ''; }
     setAskButtons('OK', 'Cancel');
-    box.hidden = false;
-    const yes = document.getElementById('ai-ask-yes');
-    if (yes) yes.focus();
+    showAsk(box, 'Confirm change', 'ai-ask-no', true);
   }
   async function answerAskStatic(ok, scope) {
     // A local confirmation (clear/delete chat) rides the same card.
@@ -1808,18 +1858,21 @@
       return;
     }
     if (!agentAsk || !agentRun || agentAsk.runId !== agentRun.id) { closeAsk(); return; }
+    const ask = agentAsk;
+    agentAsk = null;
     // A question card sends its typed text; a confirmation sends yes/no. Send
     // with an empty box is the same as skipping.
-    if (agentAsk.input) {
+    if (ask.input) {
       const field = document.getElementById('ai-ask-text');
-      const text = field ? field.value.trim() : '';
+      const text = ok && field ? field.value.trim() : '';
+      if (field) field.value = '';
       window.dexerion.invoke('dex:ai-agent-answer', {
-        runId: agentAsk.runId, askId: agentAsk.askId, ok: Boolean(text), text,
+        runId: ask.runId, askId: ask.askId, ok: Boolean(text), text,
       }).catch(() => {});
       closeAsk();
       return;
     }
-    window.dexerion.invoke('dex:ai-agent-answer', { runId: agentAsk.runId, askId: agentAsk.askId, ok }).catch(() => {});
+    window.dexerion.invoke('dex:ai-agent-answer', { runId: ask.runId, askId: ask.askId, ok }).catch(() => {});
     closeAsk();
   }
 
@@ -1866,8 +1919,6 @@
       if (box) {
         document.getElementById('ai-ask-what').textContent = ev.what || 'Confirm this action';
         // A question takes a text answer; a confirmation takes yes/no.
-        const yes = document.getElementById('ai-ask-yes');
-        const no = document.getElementById('ai-ask-no');
         const field = document.getElementById('ai-ask-text');
         if (field) {
           field.hidden = !ev.input;
@@ -1881,9 +1932,7 @@
           : (ev.why
             ? 'This ' + ev.why + '. Dexerion AI always asks before anything like this.'
             : 'Dexerion AI always asks before anything consequential.'));
-        box.hidden = false;
-        if (ev.input && field) field.focus();
-        else if (yes) yes.focus();
+        showAsk(box, ev.input ? 'Dexi has a question' : 'Review action', ev.input ? 'ai-ask-text' : 'ai-ask-yes');
       }
       messages.scrollTop = messages.scrollHeight;
     } else if (ev.type === 'end') {
@@ -2486,7 +2535,7 @@
       const kwt = $('#ai-keywarn-text');
       if (kwt && !configured) kwt.textContent = 'Tasks, Focus Timer, bookmarks and appearance work without a key. Type /help for examples. Connect a provider for chat and research.';
     }
-    if (setup) setup.hidden = ready;
+    if (setup) setup.hidden = ready || setupDismissed;
     const stepKey = $('#ai-step-key'), stepModel = $('#ai-step-model');
     if (stepKey) stepKey.hidden = ready;
     if (stepModel) stepModel.hidden = !ready;
@@ -3302,6 +3351,7 @@ function sanitizeInput(text) {
   let skillList = null;
   let tabList = null;
   let popMode = '';
+  let popRevision = 0;
   let popItems = [];
   let popIndex = 0;
 
@@ -3317,6 +3367,7 @@ function sanitizeInput(text) {
   }
 
   function closePop() {
+    ++popRevision;
     popMode = '';
     popItems = [];
     popIndex = 0;
@@ -3331,7 +3382,16 @@ function sanitizeInput(text) {
     title.textContent = popMode === '@'
       ? (popItems.length ? 'Open tabs' : 'No matching tabs')
       : (popItems.length ? 'Skills · /help for the full list' : 'No matching skills');
-    popMenu.appendChild(title);
+    const dismissHeader = document.createElement('div');
+    dismissHeader.className = 'ai-dismiss-header';
+    const dismiss = createAiDismiss('Close suggestions', () => { closePop(); input.focus({ preventScroll: true }); });
+    dismiss.addEventListener('mousedown', event => event.preventDefault());
+    dismissHeader.append(title, dismiss);
+    popMenu.appendChild(dismissHeader);
+    const options = document.createElement('div');
+    options.setAttribute('role', 'listbox');
+    options.setAttribute('aria-label', 'Skills and tabs');
+    popMenu.appendChild(options);
     popItems.forEach((item, index) => {
       const row = document.createElement('button');
       row.type = 'button';
@@ -3360,15 +3420,18 @@ function sanitizeInput(text) {
         popIndex = index;
         renderPop();
       });
-      popMenu.appendChild(row);
+      options.appendChild(row);
     });
     popMenu.hidden = false;
   }
 
   async function openPop(mode, query) {
+    const revision = ++popRevision;
     const q = String(query || '').toLowerCase();
     if (mode === '@') {
-      tabList = await window.dexerion.invoke('dex:ai-tabs-list').catch(() => []) || [];
+      const tabs = await window.dexerion.invoke('dex:ai-tabs-list').catch(() => []) || [];
+      if (revision !== popRevision) return;
+      tabList = tabs;
       popItems = tabList
         .filter((t) => !q || (String(t.title || '') + ' ' + String(t.url || '')).toLowerCase().includes(q))
         .slice(0, 8)
@@ -3384,6 +3447,7 @@ function sanitizeInput(text) {
         });
     } else {
       const list = await loadSkillList();
+      if (revision !== popRevision) return;
       popItems = list
         .filter((s) => !q || (s.name + ' ' + s.id + ' ' + s.description).toLowerCase().includes(q))
         .slice(0, 9)
@@ -3407,10 +3471,7 @@ function sanitizeInput(text) {
     try { input.setSelectionRange(pos, pos); } catch {}
     closePop();
     input.focus();
-    // The composer's own resize. The previous call named `autosize()`, which
-    // only exists inside ai-search.js's closure (and resizes the *search*
-    // field): picking from the / or @ menu threw a ReferenceError right after
-    // inserting, so the textarea never grew and the console logged an error.
+    // Resize the same composer after inserting a / or @ menu item.
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 100) + 'px';
   }
@@ -3652,7 +3713,7 @@ function sanitizeInput(text) {
       if (fresh && fresh.hasKey && seq === loadStatusSeq && previous === lastStatus) applyStatus(fresh, seq);
     }
     if (!nativeCommand && !hasKey) {
-      setup.hidden = false;
+      setupDismissed = false; setup.hidden = false;
       const msg = $('#ai-key-message');
       if (msg) msg.textContent = 'Connect an AI provider for this request. You can still try “List my tasks” or “Start a 25-minute Focus Timer” without a key.';
       return;
@@ -3799,6 +3860,18 @@ function sanitizeInput(text) {
       if (nativeDestination && (nativeDestination.epoch !== navEpoch || nativeDestination.id !== activeChat?.id)) return;
       if (result && result.ok && !result.cancelled) {
         const modelMessage = { role: 'model', text: window.DexArtifacts ? window.DexArtifacts.visibleText(result.text) : result.text };
+        const nativeStep = !nativeCommand && requestId === sentRequestId && result.reqId === sentRequestId ? result.nativeStep : null;
+        if (typeof nativeStep?.ok === 'boolean') {
+          const label = nativeStep.name === 'manage_tasks' ? 'Use Dexerion Tasks'
+            : nativeStep.name === 'control_pomodoro' ? 'Use Dexerion Focus Timer' : null;
+          if (label) {
+            const match = skillSteps.findLastIndex(step => step.name === nativeStep.name && step.status !== 'asked');
+            const receipt = {name:nativeStep.name,what:'Run '+label,status:nativeStep.ok?'ok':'bad',
+              detail:nativeStep.ok?'Done locally':'Browser action did not complete'};
+            if (match >= 0) skillSteps[match] = {...skillSteps[match],...receipt};
+            else skillSteps.push({n:skillSteps.length+1,...receipt});
+          }
+        }
         if (skillSteps && skillSteps.length) {
           // A delayed live result cannot amend a message already persisted.
           // Reconcile only the one logical Report build that this request ran.
@@ -3817,6 +3890,9 @@ function sanitizeInput(text) {
         if (result.metrics) modelMessage.metrics = result.metrics;
         if (result.model) modelMessage.model = result.model;
         if (result.artifact) modelMessage.artifact = result.artifact;
+        if (!String(modelMessage.text || '').trim() && !modelMessage.artifact) {
+          modelMessage.text = result.artifactError || 'The provider returned an empty reply. Please try again.';
+        }
         activeChat = await window.dexerion.invoke('dex:ai-chat-append', { id: activeChat.id, message: modelMessage });
         await loadChats(activeChat.id);
         // loadChats can't reopen while busy, so repaint explicitly: the
@@ -3902,11 +3978,22 @@ function sanitizeInput(text) {
   backToCode.onclick = () => {
     window.dexerion.invoke('dex:site-editor-show-code').catch(() => hintNote('Could not return to Code.'));
   };
-  window.dexerion.on('dex:site-editor-presentation', ({ chatVisible, coversChat }) => {
+  let editorCoversChat = false;
+  let artifactPreviewCoversChat = false;
+  function paintChatCoverage(restoreFocus) {
     const wasCovered = panel.inert;
-    panel.inert = coversChat === true;
+    panel.inert = editorCoversChat || artifactPreviewCoversChat;
+    panel.toggleAttribute('data-artifact-preview-covered', artifactPreviewCoversChat);
+    if (restoreFocus && wasCovered && !panel.inert && !panel.hidden) input.focus();
+  }
+  window.dexerion.on('dex:site-editor-presentation', ({ chatVisible, coversChat }) => {
+    editorCoversChat = coversChat === true;
     backToCode.hidden = chatVisible !== true;
-    if (wasCovered && !coversChat && !panel.hidden) input.focus();
+    paintChatCoverage(true);
+  });
+  window.dexerion.on('dex:artifact-preview-coverage', ({ coversChat, focusChat }) => {
+    artifactPreviewCoversChat = coversChat === true;
+    paintChatCoverage(focusChat === true);
   });
   window.dexerion.on('dex:site-editor-open-failed', () => hintNote('Code could not be opened. Your saved website is unchanged.'));
   window.dexerion.on('dex:site-editor-saved', update => {
@@ -4017,9 +4104,7 @@ function sanitizeInput(text) {
         const always = document.getElementById('ai-ask-always');
         if (always) always.hidden = true;
         setAskButtons('Turn on', 'No');
-        box.hidden = false;
-        const yes = document.getElementById('ai-ask-yes');
-        if (yes) yes.focus();
+        showAsk(box, 'Allow capability', 'ai-ask-yes');
       }
       hintNote('Dexerion AI asked for a capability…');
       return;
@@ -4045,8 +4130,8 @@ function sanitizeInput(text) {
         const always = document.getElementById('ai-ask-always');
         if (always) always.hidden = payload.tier !== 1;
         setAskButtons(payload.yes || 'Allow once', payload.no || 'Don\u2019t');
-        box.hidden = false;
-        document.getElementById(['clear_history','manage_browsing_history'].includes(payload.skill) ? 'ai-ask-no' : 'ai-ask-yes')?.focus();
+        const destructive = ['clear_history','manage_browsing_history'].includes(payload.skill);
+        showAsk(box, destructive ? 'Confirm deletion' : 'Review action', destructive ? 'ai-ask-no' : 'ai-ask-yes', destructive);
       }
       hintNote('Waiting for your OK\u2026');
     } else if (payload.type === 'skill-ask-expired') {
@@ -4061,13 +4146,15 @@ function sanitizeInput(text) {
       paintStatus('Running ' + (payload.label || payload.skill) + '\u2026');
       hintNote('Running ' + (payload.label || payload.skill) + '\u2026');
     } else if (payload.type === 'skill-result' && skillSteps) {
-      paintStatus('Working\u2026');
-      for (let i = skillSteps.length - 1; i >= 0; i--) {
-        if (skillSteps[i].name !== payload.skill) continue;
-        skillSteps[i].status = payload.ok ? 'ok' : 'bad';
-        skillSteps[i].detail = payload.ok ? (payload.summary || 'Done.') : (payload.error || 'Failed.');
-        updateLiveStep(payload.skill, skillSteps[i].status, skillSteps[i].detail);
-        break;
+      paintStatus('Working…');
+      // Match the newest unfinished call, not the first visible row that
+      // happens to share a tool name with it. Deliverables can reuse a row.
+      const step = skillSteps.findLast(s => s.name === payload.skill && (s.status === 'live' || oneRowPerSkill(s.name)));
+      if (step && typeof payload.ok === 'boolean') {
+        step.status = payload.ok ? 'ok' : 'bad';
+        step.detail = payload.ok ? (payload.summary || 'Done.') : (payload.error || payload.summary || 'Failed.');
+        step.ms = payload.ms || 0;
+        paintLiveSkillStep(step);
       }
     } else if (payload.type === 'skill-denied' && skillSteps) {
       const step = {
@@ -4151,22 +4238,38 @@ function sanitizeInput(text) {
     if (!open && restoreFocus) { try { moreBtn.focus(); } catch { /* best effort */ } }
   }
   setMoreMenu(false);
+  on('ai-tools-menu-close', 'click', () => setMoreMenu(false, true));
   if (moreBtn && moreMenu) {
     moreBtn.addEventListener('click', () => setMoreMenu(moreMenu.hidden));
     moreBtn.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowDown' && ev.key !== 'Enter' && ev.key !== ' ') return;
+      if (ev.isComposing || !['ArrowDown','ArrowUp','Enter',' '].includes(ev.key)) return;
       ev.preventDefault();
+      if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ')) return;
       setMoreMenu(true);
-      const first = moreMenu.querySelector('.ai-overflow-item');
-      if (first) first.focus();
+      const items = [...moreMenu.querySelectorAll('.ai-overflow-item')];
+      items.at(ev.key === 'ArrowUp' ? -1 : 0)?.focus();
     });
     moreMenu.addEventListener('keydown', (ev) => {
+      if (ev.repeat && !ev.isComposing && (ev.key === 'Enter' || ev.key === ' ')) {
+        ev.preventDefault();
+        return;
+      }
       const items = Array.from(moreMenu.querySelectorAll('.ai-overflow-item'));
       if (!items.length) return;
       const i = items.indexOf(document.activeElement);
       if (ev.key === 'ArrowDown') { ev.preventDefault(); items[(i + 1) % items.length].focus(); }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
-      else if (ev.key === 'Escape') { ev.preventDefault(); setMoreMenu(false, true); }
+      else if (ev.key === 'Home' || ev.key === 'End') {
+        ev.preventDefault();
+        items.at(ev.key === 'Home' ? 0 : -1).focus();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setMoreMenu(false, true);
+      }
+    });
+    moreMenu.addEventListener('focusout', ev => {
+      if (!moreBtn.parentElement.contains(ev.relatedTarget)) setMoreMenu(false);
     });
     moreMenu.addEventListener('click', (ev) => {
       const item = ev.target && ev.target.closest ? ev.target.closest('.ai-overflow-item[data-sheet]') : null;
@@ -4213,32 +4316,61 @@ function sanitizeInput(text) {
   }
   on('ai-runbar-stop', 'click', () => stopAgentRun());
   on('ai-runbar-pause', 'click', () => togglePauseRun());
-  // Enter in the question box sends the answer.
-  {
-    const askField = document.getElementById('ai-ask-text');
-    if (askField) {
-      askField.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') { event.preventDefault(); answerAskStatic(true); }
-      });
-    }
+  const askBox = document.getElementById('ai-ask');
+  if (askBox) {
+    const decisionButtons = ['ai-ask-yes', 'ai-ask-no', 'ai-ask-always'];
+    const isDecisionButton = target => target && decisionButtons.includes(target.id);
+    const hasVisibleAsk = () => !askBox.hidden && !panel.hidden && !panel.inert && (uiAsk || skillAsk || capAsk || agentAsk);
+    const composing = event => event.isComposing || event.keyCode === 229;
+    const isSpace = event => event.key === ' ' || event.key === 'Spacebar';
+    const eligible = (event, target) => hasVisibleAsk() && !target.hidden && !target.disabled &&
+      document.activeElement === target && !composing(event) && !event.altKey && !event.ctrlKey && !event.metaKey;
+    const consume = event => { event.preventDefault(); event.stopPropagation(); };
+    askBox.addEventListener('keydown', event => {
+      const target = event.target;
+      if (!target || event.defaultPrevented) return;
+      // A key held in the composer can continue repeating after focus moves
+      // to Allow once. Explicitly consume the browser's default button click,
+      // and only activate for a new press delivered to this decision.
+      if (isDecisionButton(target) && (event.key === 'Enter' || isSpace(event))) {
+        consume(event);
+        if (!eligible(event, target) || event.repeat) return;
+        askSpaceTarget = null;
+        if (isSpace(event)) askSpaceTarget = target;
+        else target.click();
+      } else if (target.id === 'ai-ask-text' && event.key === 'Enter' && !composing(event)) {
+        consume(event);
+        if (eligible(event, target) && !event.repeat) void answerAskStatic(true);
+      }
+    }, true);
+    askBox.addEventListener('keyup', event => {
+      if (!isSpace(event) || !isDecisionButton(event.target)) return;
+      const target = askSpaceTarget;
+      askSpaceTarget = null;
+      if (event.defaultPrevented) return;
+      consume(event);
+      if (event.target === target && eligible(event, target)) target.click();
+    }, true);
+    askBox.addEventListener('focusout', () => { askSpaceTarget = null; });
+    window.addEventListener('blur', () => { askSpaceTarget = null; });
   }
   on('ai-ask-yes', 'click', () => answerAskStatic(true));
   on('ai-ask-no', 'click', () => answerAskStatic(false));
   on('ai-ask-always', 'click', () => answerAskStatic(true, 'always'));
   on('ai-ask', 'keydown', event => {
-    if (!uiAsk || event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.isComposing || !(uiAsk || skillAsk || capAsk || agentAsk)) return;
     event.preventDefault();
     event.stopPropagation();
-    void answerAskStatic(false);
+    if (!event.repeat) void answerAskStatic(false);
   });
   on('ai-settings-close', 'click', () => hideAllSheets(true));
   on('ai-setup-open', 'click', () => {
     hideAllSheets(true);
-    setup.hidden = false;
+    setupDismissed = false; setup.hidden = false;
     loadStatusDebounced();
   });
   on('ai-keywarn-action', 'click', () => {
-    setup.hidden = false;
+    setupDismissed = false; setup.hidden = false;
     loadStatusDebounced();
     input.focus();
   });
@@ -4254,6 +4386,15 @@ function sanitizeInput(text) {
     maybePop().catch(() => {});
   };
   input.onkeydown = event => {
+    if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) return;
+    // Focus can return after answering a prompt or closing a preview while
+    // its key is still held. Neither repeat should start another action.
+    if (event.repeat && (event.key === 'Escape' || (event.key === 'Enter' &&
+        (!event.shiftKey || event.ctrlKey || event.metaKey || (popMenu && !popMenu.hidden))))) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     // The / and @ menu owns the keys while it is open.
     if (popMenu && !popMenu.hidden) {
       if (event.key === 'ArrowDown') { event.preventDefault(); popIndex = Math.min(popItems.length - 1, popIndex + 1); renderPop(); return; }
@@ -4294,7 +4435,13 @@ function sanitizeInput(text) {
     await loadStatusDebounced();
   });
   on('ai-key', 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); connectKey(); } });
-  on('ai-setup-done', 'click', () => { setup.hidden = true; input.focus(); });
+  const closeSetup = () => {
+    setupDismissed = true;
+    if (setup) setup.hidden = true;
+    input.focus({ preventScroll: true });
+  };
+  on('ai-setup-close', 'click', closeSetup);
+  on('ai-setup-done', 'click', closeSetup);
   // Sheets are modal surfaces inside the sidebar. Hidden ones are inert (so
   // their controls never sit in the Tab order), the open one traps Tab, and
   // Escape returns focus to whatever opened it.
@@ -4563,6 +4710,10 @@ function sanitizeInput(text) {
     if (!menu) return;
     if (!menu.hidden) { menu.hidden = true; return; }
     menu.replaceChildren();
+    menu.appendChild(createAiDismiss('Close download formats', () => {
+      menu.hidden = true;
+      $('#ai-report-download')?.focus({ preventScroll: true });
+    }, 'menuitem'));
     for (const pair of EXPORT_FORMATS) {
       const item = document.createElement('button');
       item.type = 'button';
@@ -4607,8 +4758,9 @@ function sanitizeInput(text) {
     }
     const rect = selection.getRangeAt(0).getBoundingClientRect();
     const host = sheet.getBoundingClientRect();
-    btn.style.top = Math.max(46, rect.top - host.top - 30) + 'px';
-    btn.style.left = Math.max(8, Math.min(rect.left - host.left, host.width - 92)) + 'px';
+    const factor = window.DexShellAppearance?.scale() || 1;
+    btn.style.top = Math.max(46 * factor, rect.top - host.top - 30 * factor) + 'px';
+    btn.style.left = Math.max(8 * factor, Math.min(rect.left - host.left, host.width - 92 * factor)) + 'px';
     btn.hidden = false;
   }
 
@@ -4775,7 +4927,10 @@ function sanitizeInput(text) {
     }
   }
 
-  let uiPrefs = { showUsage: true, aiLayout: 'a', width: 480 };
+  const AI_W_MIN = 320;
+  const AI_W_MAX = 720;
+  const AI_W_DEFAULT = 540;
+  let uiPrefs = { showUsage: true, aiLayout: 'a', width: AI_W_DEFAULT };
   async function loadUiPrefs() {
     const prefs = await window.dexerion.invoke('dex:ai-ui-get').catch(() => null);
     if (prefs && typeof prefs === 'object') uiPrefs = prefs;
@@ -4787,9 +4942,6 @@ function sanitizeInput(text) {
   // The panel is anchored right, so dragging the left edge left widens it.
   // The width is mirrored to the account prefs so main can inset the page
   // view, and it is restored on the next boot.
-  const AI_W_MIN = 320;
-  const AI_W_MAX = 720;
-  const AI_W_DEFAULT = 480;
   function clampAiWidth(value) {
     const n = Number(value);
     return Math.max(AI_W_MIN, Math.min(AI_W_MAX, Number.isFinite(n) ? Math.round(n) : AI_W_DEFAULT));
@@ -4820,7 +4972,7 @@ function sanitizeInput(text) {
       else timer = setTimeout(() => send(next), 120);
       return next;
     };
-    const fromPointer = (clientX) => clampAiWidth(window.innerWidth - clientX);
+    const fromPointer = (clientX) => clampAiWidth((window.innerWidth - clientX) / (window.DexShellAppearance?.scale() || 1));
     const stop = () => {
       if (pointerId === null) return;
       const capturedId = pointerId;

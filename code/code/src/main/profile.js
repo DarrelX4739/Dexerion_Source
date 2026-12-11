@@ -7,6 +7,7 @@ const path = require('path');
 const adaptivePower = require('./adaptive-power');
 const { DEFAULT_THEME, DEFAULT_ACCENT, appearancePatch } = require('./appearance');
 const { normalizeSize } = require('./text-size');
+const uiZoom = require('./ui-zoom');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -24,6 +25,13 @@ function isMissingFile(file) {
 
 function validChatList(rows) {
   return Array.isArray(rows) && rows.every(row => row && typeof row.id === 'string' && row.id.trim());
+}
+
+function validReadingList(rows) {
+  return Array.isArray(rows) && rows.every(row => {
+    if (!row || typeof row.id !== 'string' || !row.id || typeof row.url !== 'string') return false;
+    try { return ['http:', 'https:'].includes(new URL(row.url).protocol); } catch { return false; }
+  });
 }
 
 // Atomic write: a crash or power loss mid-write must never truncate a store —
@@ -75,7 +83,8 @@ const DEFAULT_SETTINGS = {
   autoplayBlockedHosts: [],
   theme: DEFAULT_THEME, // dark | light
   accent: DEFAULT_ACCENT,
-  fontSize: 'small',
+  fontSize: 'small', // Independent website reading-size preference.
+  uiZoom: uiZoom.DEFAULT_LEVEL,
   // V51+ interface density: compact | comfortable | spacious.
   uiDensity: 'comfortable',
   verticalTabs: true, // Dexerion is vertical-tabs only (migrated on launch)
@@ -264,16 +273,14 @@ class ProfileStore {
         data[key] = readJson(file);
         if ((key === 'closedTabs' && !Array.isArray(data[key])) ||
             (key === 'chats' && !validChatList(data[key])) ||
-            (key === 'readingList' && (!Array.isArray(data[key]) || data[key].some(row => {
-              if (!row || typeof row.id !== 'string' || !row.id || typeof row.url !== 'string') return true;
-              try { return !['http:', 'https:'].includes(new URL(row.url).protocol); } catch { return true; }
-            })))) {
+            (key === 'readingList' && !validReadingList(data[key]))) {
           data[key] = [];
           unreadable.add(key);
         }
       } catch (e) {
         // Defaults can still be displayed, but must never replace data that
-        // wasn't successfully read. Only a later account load clears this.
+        // wasn't successfully read. Account reload or successful scoped
+        // Reading List recovery can clear the corresponding read failure.
         if (e.code !== 'ENOENT' || !isMissingFile(file)) unreadable.add(key);
       }
     }
@@ -309,6 +316,22 @@ class ProfileStore {
 
   canReadReadingList(id) {
     return !this._unreadableAccountFiles.get(id)?.has('readingList');
+  }
+
+  retryReadingList(id) {
+    const unreadable = this._unreadableAccountFiles.get(id);
+    if (!unreadable?.has('readingList')) return null;
+    // Only valid bytes from this account's Reading List can clear this latch.
+    // A missing file after a read error is not proof that the list is empty.
+    try {
+      const file = path.join(this.accountDir(id), ACCOUNT_FILES.readingList);
+      if (!fs.lstatSync(file).isFile()) return null;
+      const rows = readJson(file);
+      if (!validReadingList(rows)) return null;
+      unreadable.delete('readingList');
+      if (!unreadable.size) this._unreadableAccountFiles.delete(id);
+      return rows;
+    } catch { return null; }
   }
 
   saveReadingList(id, entries) {
@@ -636,6 +659,7 @@ class ProfileStore {
             };
             this.data.settings.restoreSession = raw?.restoreSession !== false;
             this.data.settings.fontSize = normalizeSize(this.data.settings.fontSize);
+            this.data.settings.uiZoom = uiZoom.fromSettings(raw);
             // One-time migration of the old off/balanced/full GPU picker:
             // 'off' keeps its meaning (legal choice again), balanced/full map
             // to Adaptive. The write is deferred to the end of load() (after
@@ -691,7 +715,7 @@ class ProfileStore {
 
   // Settings controls write only their approved fields. Unrelated tab or
   // history failures must not turn a committed preference into a false error.
-  saveSettingsPatch(change) {
+  saveSettingsPatch(change,{requireFlush=false}={}) {
     if (this._unreadableSettings || !change || typeof change !== 'object' || Array.isArray(change)) return false;
     if (!Object.keys(change).length) return true;
     const file = this._path('settings');
@@ -705,7 +729,7 @@ class ProfileStore {
     }
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      writeJsonAtomic(file, { ...current, ...change });
+      writeJsonAtomic(file, { ...current, ...change },{requireFlush});
       Object.assign(this.data.settings, change);
       return true;
     } catch {

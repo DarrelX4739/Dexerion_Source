@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Privacy controls · Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
-<style>section{margin:2rem 0}label{display:block;margin:.6rem 0}textarea{display:block;width:100%;max-width:32rem;min-height:5em;resize:vertical}textarea,select,input[type=url]{font:inherit;color:inherit;background:var(--bg2);border:1px solid var(--hair2);border-radius:6px;padding:.5em}
+<style>section{margin:2rem 0}label{display:block;margin:.6rem 0}textarea{display:block;width:100%;max-width:32rem;min-height:5em;resize:vertical}textarea,select,input[type=url]{font:inherit;color:inherit;background:var(--bg2);border:1px solid var(--hair2);border-radius:calc(6px * var(--dx-ui-scale, 1));padding:.5em}
 #popup-origin{display:block;width:100%;max-width:32rem;margin:.5rem 0 .8rem}
 #popup-rules{margin:1rem 0 0;padding:0;list-style:none;max-width:48rem}
 #popup-rules li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;border-bottom:1px solid var(--hair);padding:.55rem 0}
@@ -68,22 +68,40 @@ if (currentHost) {
     }
   };
 }
+let saveRevision = 0;
+function rawDraft() {
+  return [el('tracking').value, el('https').checked,
+    el('tracking-exceptions').value, el('https-exceptions').value,
+    el('autoplay-default').value, el('autoplay-allowed').value, el('autoplay-blocked').value];
+}
 async function update(patch) {
+  const revision = patch ? ++saveRevision : saveRevision;
+  const submitted = patch ? rawDraft() : null;
   if (patch) el('status').textContent = 'Saving privacy settings…';
   try {
     const data = await window.dexerion.invoke('dex:privacy-settings', patch);
-    el('tracking').value = data.trackingMode;
-    el('https').checked = data.httpsOnly;
-    el('tracking-exceptions').value = data.trackingExceptions.join('\n');
-    el('https-exceptions').value = data.httpsExceptions.join('\n');
-    el('autoplay-default').value = data.autoplayDefault || 'allow';
-    el('autoplay-allowed').value = (data.autoplayAllowedHosts || []).join('\n');
-    el('autoplay-blocked').value = (data.autoplayBlockedHosts || []).join('\n');
-    if (currentHost) el('autoplay-allowed').dispatchEvent(new Event('input'));
+    if (revision !== saveRevision) return;
+    // An explicit Save owns its snapshot, not edits the person made while
+    // it was pending. Leave their raw values and selection alone in that case.
+    const changed = submitted && rawDraft().some((value, i) => value !== submitted[i]);
+    if (!changed) {
+      el('tracking').value = data.trackingMode;
+      el('https').checked = data.httpsOnly;
+      el('tracking-exceptions').value = data.trackingExceptions.join('\n');
+      el('https-exceptions').value = data.httpsExceptions.join('\n');
+      el('autoplay-default').value = data.autoplayDefault || 'allow';
+      el('autoplay-allowed').value = (data.autoplayAllowedHosts || []).join('\n');
+      el('autoplay-blocked').value = (data.autoplayBlockedHosts || []).join('\n');
+      if (currentHost) el('autoplay-allowed').dispatchEvent(new Event('input'));
+    }
     count(data);
     el('controls').disabled = false;
-    el('status').textContent = patch ? 'Privacy settings saved. Reload open pages to apply changes.' : '';
-  } catch (err) { el('status').textContent = err.message; }
+    el('status').textContent = !patch ? '' : changed ?
+      'Earlier privacy settings were saved. Your newer edits are still unsaved.' :
+      'Privacy settings saved. Reload open pages to apply changes.';
+  } catch (err) {
+    if (revision === saveRevision) el('status').textContent = err.message;
+  }
 }
 el('privacy').onsubmit = e => {
   e.preventDefault();

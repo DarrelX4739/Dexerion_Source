@@ -1,6 +1,7 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
+const { popupWindow, activatePopup } = require('./popup-window-fixture');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -43,22 +44,16 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
   }
 
   async function moveViaMenu(id, name) {
-    // Playwright cannot click an OS popup. Intercept the actual native menu
-    // and choose its submenu item; immediately restore the prototype.
-    await run.app.evaluate(({ Menu }, name) => {
-      globalThis.workspaceFixtureMoved = false;
-      const original = Menu.prototype.popup;
-      Menu.prototype.popup = function() {
-        Menu.prototype.popup = original;
-        const destination = this.items.find(i => i.label === 'Move to workspace')
-          ?.submenu.items.find(i => i.label === name);
-        if (!destination) return;
-        destination.click();
-        globalThis.workspaceFixtureMoved = true;
-      };
-    }, name);
     await row(id).locator('.tab-select').click({ button: 'right' });
-    await expect.poll(() => run.app.evaluate(() => globalThis.workspaceFixtureMoved)).toBe(true);
+    const menu = await popupWindow(run.app, 'ctxmenu.html');
+    const closed = menu.waitForEvent('close');
+    await activatePopup(run.app, menu, menu.getByRole('menuitem', { name: 'Move to workspace…' }));
+    await closed;
+    const destinations = await popupWindow(run.app, 'ctxmenu.html');
+    await expect(destinations.getByRole('menu', { name: 'Move to workspace' })).toBeVisible();
+    const completed = destinations.waitForEvent('close');
+    await activatePopup(run.app, destinations, destinations.getByRole('menuitem', { name, exact: true }));
+    await completed;
   }
 
   try {
@@ -128,16 +123,23 @@ test('workspace UI moves ordinary tabs, shares pins, and restores without spawni
     expect((await state()).tabs.map(t => [t.url, t.pinned])).toEqual([
       [base + '/pin', true], [base + '/work', false], [base + '/move', false],
     ]);
-    const pinButton=run.win.getByRole('button',{name:'Pinned fixture (pinned)'});
-    await expect(pinButton).toHaveCount(0);
+    await run.win.evaluate(()=>window.DexSidebarRailSettings.apply({railMode:'compact'}));
+    await expect(run.win.locator('#tabstrip')).toHaveClass(/rail-collapsed/);
+    const pinButton=run.win.locator('#compact-pin-toggle');
+    await expect(pinButton).toHaveAccessibleName('Pinned pages and starred bookmarks');
+    await expect(pinButton).not.toHaveAttribute('aria-current','page');
+    await expect(run.win.locator('#compact-pin-items')).toBeHidden();
 
     // Closing the last ordinary tab stays in Projects, first on the shared
     // pin, then on a local blank tab once there are no visible tabs left.
     const project = await state();
     for (const other of project.tabs.filter(t => !t.pinned)) await invoke('dex:close-tab', other.id);
     await expect.poll(active).toBe(base + '/pin');
-    await expect(pinButton).toBeVisible();
+    await expect(pinButton).toHaveAccessibleName(/Current pinned tab: Pinned fixture$/);
+    await expect(pinButton).toHaveAttribute('aria-current','page');
     const pin = (await state()).active;
+    expect(pin).toBe(project.tabs.find(t=>t.pinned).id);
+    await expect(run.win.locator('#tabs > .tab[data-tab-id="'+pin+'"]')).toHaveCount(0);
     await invoke('dex:tab-pin', pin, false);
     await invoke('dex:close-tab', pin);
     await expect.poll(active).toBe('dexerion://newtab');

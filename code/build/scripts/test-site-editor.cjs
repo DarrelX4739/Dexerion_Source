@@ -84,6 +84,192 @@ test('Code only: give narrow side-by-side layouts the full viewport and restore 
   const usable = dock(100,360);
   assert.equal(presentation({width:900,dock:usable,aiOpen:true}).bounds, usable);
 });
+test('narrow Report or Website retains the native work surface and temporarily excludes covered Chat from focus', t => {
+  const browser = readFileSync(path.join(folder,'src/main/browser.js'),'utf8');
+  const renderer = readFileSync(path.join(folder,'src/renderer/ai-sidebar.js'),'utf8');
+  const slice = (source, start, end) => {
+    const first = source.indexOf(start), last = source.indexOf(end,first);
+    assert.ok(first >= 0 && last > first,start);
+    return source.slice(first,last);
+  };
+  const choose = (start,end) => slice(browser,start,end);
+  const report = new Map(), site = new Map();
+  const {overlayViewBounds,reportOverlayBounds,syncArtifactPreviewCoverage,focusOpenedArtifactPreview,restoreCoveredChatFocus} =
+    new Function('reportOverlayState','siteOverlayState','chromeH','railW','aiUiPrefs','accData',
+      'AI_SIDEBAR_W','AI_SIDEBAR_MIN_W','AI_SIDEBAR_MAX_W','uiZoom','S', [
+        choose('  function reportOverlayBounds(st)', '  function editorPresentation'),
+        choose('  function editorPresentation', '  // Tell the overlay page that fullscreen changed.'),
+        choose('  function aiSidebarWidth(st', '  // One rule for "may a run act here?"'),
+        'return {overlayViewBounds,reportOverlayBounds,...(typeof syncArtifactPreviewCoverage==="function" ? {syncArtifactPreviewCoverage,focusOpenedArtifactPreview,restoreCoveredChatFocus} : {})};',
+      ].join('\n'))(report,site,()=>52,st=>st.rail,()=>({width:480}),()=>({}),480,320,720,
+        require('../../code/src/main/ui-zoom'),{settings:{uiZoom:5}});
+  let width = 800, focused = 'Chat', foreground = true;
+  const events = [];
+  const dom = new JSDOM('<button id="outside">Outside</button><aside><input></aside><button id="back">Back</button>');
+  t.after(()=>dom.window.close());
+  const doc = dom.window.document, panel = doc.querySelector('aside'), input = panel.querySelector('input');
+  const outside=doc.querySelector('#outside'), backToCode=doc.querySelector('#back'), listeners=new Map();
+  input.value='unsent draft';
+  const st={id:1,rail:48,aiOpen:true,win:{getContentBounds:()=>({width,height:540}),isVisible:()=>true,
+    isFocused:()=>foreground,isMinimized:()=>false,webContents:{
+      focus:()=>{focused='Chat';}, send:(name,msg)=>{events.push(msg);listeners.get(name)(msg);},
+    }}};
+  // Verify the exact native bounds math before setting up a coverage receiver.
+  for(const [host,dockWidth] of [[1200,672],[800,336],[754,314],[651,264],[650,176],[550,176],[520,152]]) {
+    width=host;
+    assert.equal(reportOverlayBounds(st).width,dockWidth,'keep Code and ordinary shared docking');
+    assert.deepEqual(overlayViewBounds(st,{fullscreen:false}),{x:48,y:52,width:dockWidth>=300?dockWidth:host-48,height:488});
+  }
+  assert.deepEqual(overlayViewBounds(st,{fullscreen:true}),{x:0,y:0,width:520,height:540});
+  new Function('panel','input','backToCode','window',
+    slice(renderer,'  let editorCoversChat', "  window.dexerion.on('dex:site-editor-open-failed'"))(
+    panel,input,backToCode,{dexerion:{on:(name,listener)=>listeners.set(name,listener)}});
+  for (const [kind,records] of [['Report',report],['Website',site]]) {
+    const rec={view:{webContents:{isDestroyed:()=>false,isFocused:()=>focused===kind,focus:()=>{focused=kind;}}}};
+    records.set(st.id,rec);
+     focusOpenedArtifactPreview(st,rec);
+    assert.equal(focused,kind);
+    assert.ok(panel.inert && panel.hasAttribute('data-artifact-preview-covered'));
+    assert.equal(input.value,'unsent draft');
+    outside.focus();
+    width=754;
+    syncArtifactPreviewCoverage(st);
+    assert.equal(doc.activeElement,outside,'widening must not steal shell focus');
+    assert.equal(panel.inert,false);
+    width=520;
+    syncArtifactPreviewCoverage(st);
+    assert.equal(focused,kind,'resize never refocuses');
+    let restore=restoreCoveredChatFocus(st,rec);
+    records.delete(st.id);
+    syncArtifactPreviewCoverage(st,restore);
+    assert.equal(panel.inert,false);
+    assert.equal(doc.activeElement,input,'explicit owner Exit restores Chat');
+    assert.equal(input.value,'unsent draft');
+  }
+  const live={view:{webContents:{isDestroyed:()=>false,isFocused:()=>false}}};
+  report.set(st.id,live);
+  syncArtifactPreviewCoverage(st);
+  listeners.get('dex:site-editor-presentation')({chatVisible:false,coversChat:true});
+  outside.focus();
+  report.clear();
+  syncArtifactPreviewCoverage(st);
+  assert.ok(panel.inert,'an independent Code coverage still applies');
+  listeners.get('dex:site-editor-presentation')({chatVisible:true,coversChat:false});
+  assert.equal(panel.inert,false);
+  assert.equal(backToCode.hidden,false);
+  st.aiOpen=false;report.set(st.id,live);
+  syncArtifactPreviewCoverage(st);
+  assert.equal(events.at(-1).coversChat,false);
+  assert.equal(overlayViewBounds(st,live).width,472);
+});
+test('a compact resize transfers from actual Chat focus once, not address or a replaced preview', async t => {
+  const browser = readFileSync(path.join(folder,'src/main/browser.js'),'utf8');
+  const at=(start,end)=>{
+    const i=browser.indexOf(start), j=browser.indexOf(end,i);
+    assert.ok(i>=0&&j>i,start);
+    return browser.slice(i,j);
+  };
+  const winMap = new Map(), reports = new Map(), sites = new Map(), snips = new Map();
+  const shellUrl='file:///owned-fixture/shell.html';
+  const {syncArtifactPreviewCoverage,restoreCoveredChatFocus}=new Function(
+    'windows','reportOverlayState','siteOverlayState','snipState','nativeShellUrl','chromeH','railW','aiSidebarWidth','execTimeout',[
+      at('  function reportOverlayBounds(st)', '  function editorPresentation'),
+      at('  const MIN_DOCKED_PREVIEW_W', '  // Tell the overlay page that fullscreen changed.'),
+      'return {syncArtifactPreviewCoverage,restoreCoveredChatFocus};',
+    ].join('\n'))(winMap,reports,sites,snips,shellUrl,()=>52,()=>48,()=>480,(p,ms)=>{
+      assert.equal(ms,300);
+      return p;
+    });
+  const dom=new JSDOM('<input id="address"><aside id="ai-sidebar"><textarea></textarea></aside>',{pretendToBeVisual:true});
+  t.after(()=>dom.window.close());
+  const doc=dom.window.document, panel=doc.getElementById('ai-sidebar'), input=panel.querySelector('textarea'), address=doc.getElementById('address');
+  input.value='same unsent draft';
+  let width=920, front=true, minimized=false, shown=true, focused='', children=[];
+  const pending=[], paints=[], moves=[];
+  const owner={id:1,accountId:'one',aiOpen:true,win:{
+    isDestroyed:()=>false,isVisible:()=>shown,isMinimized:()=>minimized,isFocused:()=>front,
+    contentView:{get children(){return children;}},
+    getContentBounds:()=>({width,height:640}),
+    webContents:{focus:()=>{focused='shell';},send:(_,payload)=>{
+      paints.push(payload); panel.inert=payload.coversChat;
+      if(payload.focusChat) input.focus();
+    },mainFrame:{url:shellUrl,executeJavaScript:source=>new Promise((resolve,reject)=>pending.push({
+      eval:()=>resolve(new Function('document','return '+source)(doc)), reject,
+    }))}},
+  }};
+  winMap.set(owner.id,owner);
+  const add=(kind,{fullscreen=false,editorOwner=null}={})=>{
+    const records=kind==='Report'?reports:sites, page=kind==='Report'?'report':'artifact';
+    const url='dexerion://'+page+'?chat=owned-fixture&overlay=1';
+    const rec={url,fullscreen,editorOwner,view:{getVisible:()=>shown,getBounds:()=>({width:width-48,height:588}),
+      webContents:{isDestroyed:()=>false,isFocused:()=>focused===kind,mainFrame:{url},
+        focus:()=>{focused=kind;moves.push(kind);},
+      },
+    }};
+    records.set(owner.id,rec);
+    children=[rec.view];
+    return rec;
+  };
+  const layout=w=>{width=w;syncArtifactPreviewCoverage(owner,false,false,true);};
+  const finish=async action=>{
+    assert.equal(pending.length,1);
+    action(pending.shift());
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  for(const kind of ['Report','Website']) {
+    const rec=add(kind);
+    input.focus();
+    const paintCount=paints.length,movesBefore=moves.length;
+    layout(520); layout(518); // a second small resize cannot try again
+    assert.equal(paints.length,paintCount,'do not make the focused Chat inert before its focus proof');
+    await finish(proof=>proof.eval());
+    assert.equal(focused,kind);
+    assert.equal(paints.length,paintCount+1);
+    assert.equal(moves.length,movesBefore+1);
+    assert.equal(panel.inert,true);
+    assert.equal(input.value,'same unsent draft');
+    layout(920);
+    assert.equal(focused,kind,'widening never hands focus back to Chat');
+    assert.equal(panel.inert,false);
+    input.focus(); layout(520);
+    await finish(proof=>proof.eval());
+    const restore=restoreCoveredChatFocus(owner,rec);
+    reports.clear(); sites.clear(); children=[];
+    syncArtifactPreviewCoverage(owner,restore);
+    assert.equal(doc.activeElement,input,'explicit Exit restores the existing composer');
+    assert.equal(input.value,'same unsent draft');
+    layout(920);
+  }
+  for(const negative of ['address','later address','widened','replaced','renavigated','lost window','minimized','rejected','Code','fullscreen','behind menu']) {
+    const before=moves.length;
+    const rec=add('Report');
+    (negative==='address'?address:input).focus();
+    if(negative==='Code') add('Website',{editorOwner:{}});
+    if(negative==='fullscreen') rec.fullscreen=true;
+    if(negative==='behind menu') children.push({webContents:{}});
+    layout(520);
+    if(['Code','fullscreen','behind menu'].includes(negative)) assert.equal(pending.length,0);
+    else await finish(proof=>{
+      if(negative==='later address') address.focus();
+      if(negative==='widened') layout(920);
+      if(negative==='replaced') add('Website');
+      if(negative==='renavigated') rec.view.webContents.mainFrame={url:rec.url};
+      if(negative==='lost window') front=false;
+      if(negative==='minimized') minimized=true;
+      if(negative==='rejected') proof.reject(new Error('shell not available'));
+      else proof.eval();
+    });
+    assert.equal(moves.length,before,negative);
+    if(negative==='address'||negative==='later address') assert.equal(doc.activeElement,address);
+    front=true; minimized=false; reports.clear(); sites.clear(); children=[]; layout(920);
+    assert.equal(panel.inert,false);
+  }
+  add('Report'); input.focus();
+  width=520;
+  syncArtifactPreviewCoverage(owner,false,true);
+  assert.equal(pending.length,0,'shell replay publishes coverage but never steers focus');
+});
+
 const html=readFileSync(path.join(folder,'src/renderer/pages/site-editor.html'),'utf8'), script=readFileSync(path.join(folder,'assets/site-editor.js'),'utf8');
 async function mount(t, state) {
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.invalid/'});

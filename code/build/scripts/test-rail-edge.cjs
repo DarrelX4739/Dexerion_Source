@@ -30,7 +30,7 @@ const sentinel = [35,65,95];
       return {x:rect('#tabstrip').right,pageX:rect('#web-contents').left,
        y:[1,Math.floor((rect('.tab').top+rect('.tab').bottom)/2),Math.floor((rect('#newtab-btn').top+rect('#newtab-btn').bottom)/2),310]};
     });
-    if(collapsed)assert.equal(geometry.x,48);else assert(geometry.x>=168&&geometry.x<=204);
+    if(collapsed)assert.equal(geometry.x,54);else assert(geometry.x>=168&&geometry.x<=230);
     assert.equal(geometry.pageX,geometry.x);
     const shot=await page.screenshot();
     if(opts.output&&theme==='dark'&&collapsed&&scale===1.25)await fs.writeFile(opts.output,shot);

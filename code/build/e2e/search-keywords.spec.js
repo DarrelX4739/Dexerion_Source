@@ -165,11 +165,7 @@ test('explicit address shortcuts stay local until submitted and are scoped to th
     expect(requests.filter(r => r.path === '/lookup')).toEqual([{ path: '/lookup', query: { q: query, mode: 'fixture' }, referer: null }]);
     expect(await fetches()).toHaveLength(localOnly);
 
-    const exposed = await page(target, `Promise.all([
-      window.dexerion.invoke('dex:search-keywords'),
-      window.dexerion.invoke('dex:navigate', null, '!manual', { source: 'typed' })
-    ].map(p => p.then(() => false, () => true)))`);
-    expect(exposed).toEqual([true, true]);
+    expect(await page(target, 'typeof window.dexerion')).toBe('undefined');
     expect(await invoke(win, 'dex:navigate', (await state(win)).active, '!find stale secret', { source: 'keyword', revision: -1 }))
       .toMatchObject({ error: expect.stringContaining('shortcut changed') });
     expect(await fetches()).toHaveLength(localOnly);

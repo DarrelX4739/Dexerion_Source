@@ -17,7 +17,7 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     expect(await settings.get('Tasks placement')).toBe('inline');
     expect(await settings.get('Quick notes placement')).toBe('off');
     await settings.set('Quick notes placement', 'inline');
-    await settings.set('Calculator placement', 'popup');
+    await settings.set('Stopwatch placement', 'popup');
     await settings.set('Sidebar mode', 'expanded');
     await settings.close();
     await expect(win.locator('#sidebar-tool-inline')).toBeHidden();
@@ -49,17 +49,14 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
     await win.getByLabel('Local notes').fill('A persistent local note');
     await win.getByRole('button', { name: 'Save note' }).click();
     await expect(win.getByLabel('Notes status')).toHaveText('Note saved.');
-    const calculator = win.getByRole('button', { name: 'Open Calculator' });
-    await calculator.click();
-    const dialog = win.getByRole('dialog', { name: 'Calculator' });
+    const stopwatch = win.getByRole('button', { name: 'Open Stopwatch' });
+    await stopwatch.click();
+    const dialog = win.getByRole('dialog', { name: 'Stopwatch' });
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel('First number').fill('7');
-    await dialog.getByLabel('Operation').selectOption('*');
-    await dialog.getByLabel('Second number').fill('6');
-    await expect(dialog.getByLabel('Calculator result')).toHaveText('42');
+    await expect(dialog.getByLabel('Elapsed time')).toHaveText('00:00:00');
     await win.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await expect(calculator).toBeFocused();
+    await expect(stopwatch).toBeFocused();
 
     // Confirm the saved choices before exercising a new renderer. Explicitly
     // flush the test profile so a busy runner cannot race Chromium's debounce.
@@ -91,7 +88,7 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
       console.error('Sidebar tool reload:', JSON.stringify({ errors, restored }));
       throw error;
     }
-    await expect(calculator).toBeVisible();
+    await expect(stopwatch).toBeVisible();
     await settings.open();
     await settings.set('Focus timer placement', 'off');
     await settings.set('Sidebar mode', 'compact');
@@ -111,14 +108,14 @@ test('Tasks and Focus timer are in the sidebar by default and tools persist', as
   }
 });
 
-test('the local tool catalog opens from compact mode', async () => {
+test('the local tool catalog opens from compact mode', async ({}, testInfo) => {
   const run = await launchDexerion({ attempts: 1 });
   const { win } = run;
   const settings = sidebarSettings(run);
   try {
     await settings.open();
     await settings.set('Sidebar mode', 'compact');
-    for (const name of ['Focus timer', 'Tasks', 'Unit converter', 'Stopwatch', 'World clock', 'Dice and coin', 'Text tools']) {
+    for (const name of ['Focus timer', 'Tasks', 'Stopwatch']) {
       await settings.set(name + ' placement', 'popup');
     }
     await settings.close();
@@ -133,30 +130,12 @@ test('the local tool catalog opens from compact mode', async () => {
     }
     await use('Focus timer', async dialog => { await expect(dialog.locator('#rt-time')).toHaveText(/\d{2}:\d{2}/); });
     await use('Tasks', async dialog => { await expect(dialog.getByRole('button', { name: 'Add task' }).first()).toBeVisible(); });
-    await use('Unit converter', async dialog => {
-      await dialog.getByLabel('Measurement').selectOption('Temperature');
-      await dialog.getByLabel('From unit').selectOption('°F');
-      await dialog.getByLabel('To unit').selectOption('°C');
-      await dialog.getByLabel('Amount').fill('32');
-      await expect(dialog.getByLabel('Conversion result')).toHaveText('0');
-    });
     await use('Stopwatch', async dialog => {
       await dialog.getByRole('button', { name: 'Start' }).click();
       await expect(dialog.getByLabel('Elapsed time')).not.toHaveText('00:00:00');
+      await dialog.screenshot({path:testInfo.outputPath('compact-stopwatch.png'),animations:'disabled'});
       await dialog.getByRole('button', { name: 'Reset' }).click();
       await expect(dialog.getByLabel('Elapsed time')).toHaveText('00:00:00');
-    });
-    await use('World clock', async dialog => {
-      await dialog.getByLabel('Time zone').selectOption('Australia/Sydney');
-      await expect(dialog.getByLabel('Local time')).toHaveText(/\d+:\d{2}/);
-    });
-    await use('Dice and coin', async dialog => {
-      await dialog.getByRole('button', { name: 'Flip coin' }).click();
-      await expect(dialog.getByLabel('Roll or flip result')).toHaveText(/^(Heads|Tails)$/);
-    });
-    await use('Text tools', async dialog => {
-      await dialog.getByLabel('Text to inspect').fill('three little words');
-      await expect(dialog.getByLabel('Text counts')).toContainText('3 words');
     });
   } finally {
     await run.app.close();
@@ -164,7 +143,7 @@ test('the local tool catalog opens from compact mode', async () => {
   }
 });
 
-test('Now Playing uses native audio for the current window only while its tool is visible', async () => {
+test('Now Playing pauses and resumes real audio without muting it or touching other tabs', async ({}, testInfo) => {
   const http = require('node:http');
   const rate = 16000;
   const tone = Buffer.alloc(44 + rate * 2);
@@ -194,6 +173,10 @@ test('Now Playing uses native audio for the current window only while its tool i
       if (!wc) return null;
       if (command === 'play') return wc.executeJavaScript('document.querySelector("audio").play().then(() => true)', true);
       if (command === 'pause') return wc.executeJavaScript('document.querySelector("audio").pause()');
+      if (command === 'position') return wc.executeJavaScript(`(() => {
+        const audio = document.querySelector('audio');
+        return { paused:audio.paused, position:audio.currentTime };
+      })()`);
       return { audible: wc.isCurrentlyAudible(), muted: wc.isAudioMuted(), listeners: wc.listenerCount('audio-state-changed') };
     }, [origin + path, command]);
     await settings.open();
@@ -219,6 +202,25 @@ test('Now Playing uses native audio for the current window only while its tool i
     await expect(dialog).toContainText('Audio fixture');
     await expect(dialog).not.toContainText('Muted fixture');
     await expect.poll(() => nativeAudio('/play')).toMatchObject({ listeners: 1 });
+    const transport = dialog.locator('.sidebar-media-transport');
+    await transport.focus();
+    await transport.press('Enter');
+    await expect(transport).toHaveAccessibleName('Resume Audio fixture');
+    await expect(transport).toBeFocused();
+    await expect(dialog).toContainText('Player paused');
+    await dialog.screenshot({path:testInfo.outputPath('now-playing-paused.png'),animations:'disabled'});
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ audible:false, muted:false });
+    const held = await nativeAudio('/play', 'position');
+    expect(held.paused).toBe(true);
+    expect(await nativeAudio('/quiet', 'position')).toMatchObject({ paused:false });
+    await win.keyboard.press('Escape');
+    await icon.click();
+    await expect(transport).toHaveAccessibleName('Resume Audio fixture');
+    expect(await nativeAudio('/play', 'position')).toEqual(held);
+    await transport.click();
+    await expect(transport).toHaveAccessibleName('Pause Audio fixture');
+    await expect.poll(() => nativeAudio('/play')).toMatchObject({ audible:true, muted:false });
+    await expect.poll(() => nativeAudio('/play', 'position')).toMatchObject({ paused:false });
     await dialog.getByRole('button', { name: 'Mute Audio fixture' }).click();
     await expect.poll(() => nativeAudio('/play')).toMatchObject({ muted: true });
     await expect(dialog).toContainText('Muted');
@@ -236,7 +238,7 @@ test('Now Playing uses native audio for the current window only while its tool i
     const panel = win.locator('#sidebar-tool-inline').getByRole('region', { name: 'Now Playing' });
     await expect(panel).toContainText('Audio fixture');
     await nativeAudio('/play', 'pause');
-    await expect(panel.getByRole('status')).toHaveText('No tabs are playing audio in this window.');
+    await expect(panel.locator('.sidebar-media-status')).toHaveText('No tabs are playing audio in this window.');
     await settings.open();
     await settings.set('Now Playing placement', 'off');
     await settings.close();
@@ -330,10 +332,11 @@ test('expanded Inline launchers reveal one real panel and collapse after leaving
       window.DexSidebarToolSettings.apply(Object.fromEntries(window.DexSidebarTools.catalog.map(({id}) => [id,'inline'])));
     });
     const rail = win.locator('#tabstrip'), area = rail.locator('#sidebar-tool-inline');
-    const notes = inlineButton(win,'notes'), calc = inlineButton(win,'calculator');
-    await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(10);
+    const notes = inlineButton(win,'notes'), stopwatch = inlineButton(win,'stopwatch');
+    await expect(rail.locator('#sidebar-tool-icons [data-placement="inline"]')).toHaveCount(5);
+    for (const removed of ['calculator','units','clock','random','text']) await expect(inlineButton(win,removed)).toHaveCount(0);
     await expect(notes).toHaveCSS('border-top-left-radius','50%');
-    await expect(inlineButton(win,'tasks')).toHaveCSS('width','32px');
+    await expect(inlineButton(win,'tasks')).toHaveCSS('width','36px');
     await expect(area).toBeHidden();
     await rail.screenshot({path:testInfo.outputPath('sidebar-inline-icons.png'),animations:'disabled'});
     await notes.hover();
@@ -343,19 +346,50 @@ test('expanded Inline launchers reveal one real panel and collapse after leaving
     await win.waitForTimeout(1100);
     await expect(panel).toBeVisible();
     await rail.screenshot({path:testInfo.outputPath('sidebar-inline-hover.png'),animations:'disabled'});
-    await win.locator('#omnibox').hover();
+    const address = win.locator('#omnibox');
+    // Being on the launcher still belongs to the inline widget, even with the pointer elsewhere.
+    await notes.focus();
+    await address.hover();
+    await win.waitForTimeout(1150);
+    await expect(notes).toBeFocused();
+    await expect(panel).toBeVisible();
+    await address.focus();
     await win.waitForTimeout(350);
     await expect(panel).toBeVisible();
     await expect(panel).toBeHidden({timeout:2200});
-    await calc.press('Enter');
-    const calculator = area.getByRole('region',{name:'Calculator'});
-    await expect(calculator).toBeFocused();
-    await calculator.getByLabel('First number').fill('7');
-    await calculator.getByLabel('Second number').fill('4');
-    await expect(calculator.getByLabel('Calculator result')).toHaveText('11');
+    await stopwatch.press('Enter');
+    const reading = area.getByRole('region',{name:'Stopwatch'});
+    await expect(reading).toBeFocused();
+    await expect(reading.getByLabel('Elapsed time')).toHaveText('00:00:00');
     await win.keyboard.press('Escape');
     await expect(area).toBeHidden();
-    await expect(calc).toBeFocused();
+    await expect(stopwatch).toBeFocused();
+
+    await notes.hover();
+    await notes.press('Enter');
+    await expect(panel).toBeFocused();
+    await win.keyboard.press('Control+Shift+E');
+    const query = win.locator('#command-query');
+    await expect(query).toBeFocused();
+    await expect(panel).toBeVisible();
+    // A fresh Escape belongs to the top modal. More keydowns without keyup must not close Notes.
+    await win.keyboard.down('Escape');
+    try {
+      await expect(query).toBeHidden();
+      await win.keyboard.down('Escape');
+      await expect(panel).toBeVisible();
+      await expect(panel).toBeFocused();
+    } finally {
+      await win.keyboard.up('Escape');
+    }
+    await win.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(notes).toBeFocused();
+    await win.waitForTimeout(1100);
+    await expect(panel).toBeHidden();
+    await address.hover();
+    await notes.hover();
+    await expect(panel).toBeVisible();
   } finally {
     await run.app.close();
     fs.rmSync(run.profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
