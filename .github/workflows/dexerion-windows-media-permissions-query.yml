@@ -1,0 +1,203 @@
+# One explicit E-dev read-only comparison of initial synthetic-page Permissions API states.
+name: Dexerion Windows read-only media Permissions API comparison
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-media-permissions-query.yml']
+permissions:
+  contents: read
+jobs:
+  query:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '350fdf406b9fe88e6fb898622a5c187c47406c82'
+      && contains(github.event.head_commit.message, '[dexerion-windows-media-permissions-query]')
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      DX_CHROME_PIN: 'b0e30c8a3b531dee8f5688da8dac56c8d3beef311d45ad4f304830f47dfc6ce7'
+      DX_CHROME_VERSION: '158.0.8127.108'
+      DX_EDGE_PIN: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
+      DX_EDGE_VERSION: '158.0.4370.61'
+      DX_OEM_IDENTITY_PIN: '8775397f2e630b6099e5295c4115330ad10c73a22bd5dd04c02c50e7e5c9134e'
+      DX_BETA_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+      DX_BETA_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
+      DX_MEDIA_RUNTIME_PIN: 'f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03'
+      DX_HARNESS_PARENT: '350fdf406b9fe88e6fb898622a5c187c47406c82'
+      DX_BEFORE: ${{ github.event.before }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify test-only branch, allowlist and interactive host
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_REF -cne 'refs/heads/E-dev' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:DX_BEFORE -cne $env:DX_HARNESS_PARENT) { throw 'HOLD: media_workflow_scope' }
+          if ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: media_interactive_host' }
+          $head = git rev-parse HEAD
+          $parent = git show -s --format=%P HEAD
+          $trailer = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
+          $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          $expected = @(
+            '.github/workflows/dexerion-windows-media-permissions-query.yml',
+            'experiments/windows-media-consent/run_win_media_permissions_query.py',
+            'experiments/windows-media-consent/ci_media_permissions_query_receipt.cjs'
+          )
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_HARNESS_PARENT -or
+              $trailer -cne '[dexerion-windows-media-permissions-query]' -or
+              $paths.Count -ne $expected.Count -or
+              @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: media_commit_scope' }
+          $prior = @{
+            'experiments/cloud-triad-windows/ci_identity.ps1' = '27ddc972159489e659c37324c86108642d2936e8'
+            'experiments/cloud-triad-windows/win32_native.py' = 'f7d7692bc0e1b425817a7d5bcecfb0c32ff4a43b'
+          }
+          foreach ($file in $prior.Keys) {
+            if ((git rev-parse "HEAD:$file") -cne $prior[$file]) { throw 'HOLD: media_permissions_query_peer_identity' }
+          }
+          $scope = Join-Path $env:RUNNER_TEMP ('dx-media-permissions-query-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: media_temp_scope' }
+          New-Item -ItemType Directory -Path $scope -ErrorAction Stop | Out-Null
+          "DX_MEDIA_SCOPE=$scope" >> $env:GITHUB_ENV
+          Write-Output 'DEX_MEDIA_QA_SCOPE_PASS'
+      - name: Verify exact installed signed vendor images
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $identity = './experiments/cloud-triad-windows/ci_identity.ps1'
+          try {
+            if ((Get-FileHash -LiteralPath $identity -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_OEM_IDENTITY_PIN) {
+              throw 'OEM verifier identity'
+            }
+            . $identity
+            $chrome = Read-OemImage -Role 'chrome'
+            $edge = Read-OemImage -Role 'edge'
+            if ($chrome.Path -ceq $edge.Path -or $chrome.Sha -cne $env:DX_CHROME_PIN -or $edge.Sha -cne $env:DX_EDGE_PIN -or
+                $chrome.Version -cne $env:DX_CHROME_VERSION -or $edge.Version -cne $env:DX_EDGE_VERSION) {
+              throw 'OEM image identity'
+            }
+            "DX_CHROME=$($chrome.Path)" >> $env:GITHUB_ENV
+            "DX_EDGE=$($edge.Path)" >> $env:GITHUB_ENV
+          } catch { throw 'HOLD: media_permissions_query_vendor_identity' }
+          Write-Output "DEX_MEDIA_QUERY_VENDOR_PASS Edge $env:DX_EDGE_VERSION $env:DX_EDGE_PIN Chrome $env:DX_CHROME_VERSION $env:DX_CHROME_PIN"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+          path: consent-beta
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          architecture: x64
+      - name: Verify the immutable Beta tree and required runtime inputs
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $beta = Join-Path $env:GITHUB_WORKSPACE 'consent-beta'
+          if ((git -C $beta rev-parse HEAD) -cne $env:DX_BETA_PIN -or
+              (git -C $beta rev-parse 'HEAD^{tree}') -cne $env:DX_BETA_TREE -or
+              @(git -C $beta status --porcelain).Count -ne 0) { throw 'HOLD: media_permissions_query_stock_identity' }
+          $betaInputs = @{
+            'code/build/package.json' = 'c25db7527e555b1511ee08a48367397223a99d80'
+            'code/build/package-lock.json' = '3f130b1ee21f828ec8dcc33bc22d7527b69b5e27'
+            'code/code/src/main/site-permissions.js' = '94ad7ee362a4712a497fda926a8d6e02c8b48371'
+          }
+          foreach ($file in $betaInputs.Keys) {
+            if ((git -C $beta rev-parse "HEAD:$file") -cne $betaInputs[$file]) { throw 'HOLD: media_permissions_query_inputs' }
+          }
+          "DX_MEDIA_BETA=$beta" >> $env:GITHUB_ENV
+          Write-Output "DEX_MEDIA_PERMISSIONS_QUERY_SOURCE_PASS $env:DX_BETA_PIN $env:DX_BETA_TREE"
+      - name: Set up the locked shared Electron test runtime
+        working-directory: consent-beta/code/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          & npm.cmd ci --include=dev --no-audit --no-fund *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_locked_dependencies' }
+          & node node_modules/electron/install.js *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_locked_runtime' }
+          if (((Get-Content -LiteralPath 'node_modules/electron/dist/version' -Raw).Trim() -creplace '^v','') -cne '44.11.6') {
+            throw 'HOLD: media_electron_version'
+          }
+          $modules = Join-Path $env:DX_MEDIA_BETA 'code/build/node_modules'
+          $exe = Join-Path $modules 'electron/dist/electron.exe'
+          $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($exeSha -cne $env:DX_MEDIA_RUNTIME_PIN) { throw 'HOLD: media_repeat_runtime_identity' }
+          "DX_MEDIA_ELECTRON=$exe" >> $env:GITHUB_ENV
+          Write-Output "DEX_MEDIA_QA_RUNTIME_PASS 44.11.6 $exeSha"
+      - name: Verify preinstalled x64 Python 3.11+ and stage the exact scoped test bytes
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $which = @(& python -I -S -B -c 'import os,struct,sys;assert sys.platform=="win32" and sys.version_info.major==3 and sys.version_info.minor>=11 and struct.calcsize("P")==8;print(os.path.realpath(sys.executable))' 2>$null)
+          if ($LASTEXITCODE -ne 0 -or $which.Count -ne 1 -or
+              ![IO.Path]::IsPathFullyQualified($which[0]) -or
+              (@('python.exe','python3.exe') -notcontains ([IO.Path]::GetFileName($which[0]))) -or
+              !(Test-Path -LiteralPath $which[0] -PathType Leaf)) { throw 'HOLD: media_permissions_query_python_identity' }
+          $pythonExe = $which[0]
+          $pythonSha = (Get-FileHash -LiteralPath $pythonExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "DX_MEDIA_PYTHON=$pythonExe" >> $env:GITHUB_ENV
+          "DX_MEDIA_PYTHON_SHA=$pythonSha" >> $env:GITHUB_ENV
+          $stage = @'
+          const fs=require('node:fs');
+          const path=require('node:path');
+          const {execFileSync}=require('node:child_process');
+          const {createHash}=require('node:crypto');
+          const leaves=['run_win_media_permissions_query.py','ci_media_permissions_query_receipt.cjs','win32_native.py'];
+          for(const leaf of leaves){
+            const base=leaf==='win32_native.py'?'experiments/cloud-triad-windows/':'experiments/windows-media-consent/';
+            const b=execFileSync('git',['cat-file','blob','HEAD:'+base+leaf],{maxBuffer:131072,stdio:['ignore','pipe','ignore']});
+            if(b.length<1 || b.length>65536 ||
+               (leaf==='win32_native.py' && createHash('sha256').update(b).digest('hex')!=='1614d85e0b31cb27d4092cf4311a6bc8160667e69598747419936eb4e5ee6753')) process.exit(1);
+            fs.writeFileSync(path.join(process.argv[1],leaf),b,{flag:'wx'});
+          }
+          '@
+          & node -e $stage $env:DX_MEDIA_SCOPE *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_permissions_query_stage_bytes' }
+          Write-Output 'DEX_MEDIA_QUERY_STAGE_PASS'
+      - name: Verify read-only fixture and receipt contracts
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $env:DX_MEDIA_PYTHON -I -S -B "$env:DX_MEDIA_SCOPE/run_win_media_permissions_query.py" --self-test *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_permissions_query_fixture_contract' }
+          & node "$env:DX_MEDIA_SCOPE/ci_media_permissions_query_receipt.cjs" --self-test *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_permissions_query_receipt_contract' }
+          Write-Output 'DEX_MEDIA_QUERY_CONTRACTS_PASS'
+      - name: Observe initial permission states on the same inert fixture in three fresh profiles
+        timeout-minutes: 6
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $base = $env:DX_MEDIA_SCOPE
+          $receipt = Join-Path $base 'media-permissions-query.json'
+          & $env:DX_MEDIA_PYTHON -I -S -B "$base/run_win_media_permissions_query.py" --beta $env:DX_MEDIA_BETA --electron $env:DX_MEDIA_ELECTRON --edge $env:DX_EDGE --chrome $env:DX_CHROME --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          $identity = './experiments/cloud-triad-windows/ci_identity.ps1'
+          try {
+            if ((Get-FileHash -LiteralPath $identity -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_OEM_IDENTITY_PIN) { throw 'OEM verifier drift' }
+            . $identity
+            $chrome = Read-OemImage -Role 'chrome'
+            $edge = Read-OemImage -Role 'edge'
+            if ($chrome.Path -cne $env:DX_CHROME -or $edge.Path -cne $env:DX_EDGE -or
+                $chrome.Sha -cne $env:DX_CHROME_PIN -or $edge.Sha -cne $env:DX_EDGE_PIN -or
+                $chrome.Version -cne $env:DX_CHROME_VERSION -or $edge.Version -cne $env:DX_EDGE_VERSION -or
+                (Get-FileHash -LiteralPath $env:DX_MEDIA_ELECTRON -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_RUNTIME_PIN -or
+                (Get-FileHash -LiteralPath $env:DX_MEDIA_PYTHON -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_PYTHON_SHA) {
+              throw 'runtime image drift'
+            }
+          } catch { throw 'HOLD: media_permissions_query_runtime_drift' }
+          if ((git -C $env:DX_MEDIA_BETA rev-parse HEAD) -cne $env:DX_BETA_PIN -or
+              (git -C $env:DX_MEDIA_BETA rev-parse 'HEAD^{tree}') -cne $env:DX_BETA_TREE -or
+              @(git -C $env:DX_MEDIA_BETA diff HEAD --name-only).Count -ne 0) { throw 'HOLD: media_permissions_query_source_drift' }
+          & node "$base/ci_media_permissions_query_receipt.cjs" $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) { throw 'HOLD: media_permissions_query_gate' }
