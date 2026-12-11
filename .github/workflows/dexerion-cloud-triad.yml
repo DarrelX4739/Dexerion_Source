@@ -43,7 +43,43 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --include=dev
-          electron="$(node -p "require('electron')")"
+          # Electron's cold lazy require logs a download line to stdout.
+          # Complete the pinned install outside substitution, then read only the verified path.
+          node node_modules/electron/install.js
+          electron="$(node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          assert.equal(process.platform + '-' + process.arch, 'linux-x64');
+          const root = fs.realpathSync('.');
+          const version = require('./package.json').devDependencies.electron;
+          const lock = require('./package-lock.json').packages;
+          assert.match(version, /^\d+\.\d+\.\d+$/u);
+          assert.equal(lock[''].devDependencies.electron, version);
+          assert.equal(lock['node_modules/electron'].version, version);
+          const pkg = path.join(root, 'node_modules', 'electron');
+          assert.ok(fs.lstatSync(pkg).isDirectory() && fs.realpathSync(pkg) === pkg);
+          const installed = require(path.join(pkg, 'package.json'));
+          assert.equal(installed.name, 'electron');
+          assert.equal(installed.version, version);
+          assert.equal(fs.readFileSync(path.join(pkg, 'path.txt'), 'utf8'), 'electron');
+          const dist = path.join(pkg, 'dist');
+          assert.ok(fs.lstatSync(dist).isDirectory() && fs.realpathSync(dist) === dist);
+          assert.equal(fs.readFileSync(path.join(dist, 'version'), 'utf8').replace(/^v/u, ''), version);
+          const exe = path.join(dist, 'electron');
+          assert.ok(!/[\r\n]/u.test(exe));
+          assert.ok(fs.lstatSync(exe).isFile() && fs.realpathSync(exe) === exe);
+          fs.accessSync(exe, fs.constants.X_OK);
+          const fd = fs.openSync(exe, 'r');
+          try {
+            const head = Buffer.alloc(20);
+            assert.equal(fs.readSync(fd, head, 0, head.length, 0), head.length);
+            assert.ok(head.subarray(0, 6).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1])));
+            assert.equal(head.readUInt16LE(18), 62); // x86-64
+          } finally { fs.closeSync(fd); }
+          process.stdout.write(exe);
+          NODE
+          )"
           node node_modules/electron-builder/cli.js --linux --dir --x64 --config electron-builder.json "--config.electronDist=$(dirname "$electron")" "--config.directories.output=$RUNNER_TEMP/dexerion-linux" --publish never
           exe="$RUNNER_TEMP/dexerion-linux/linux-unpacked/dexerion"
           archive="$(dirname "$exe")/resources/app.asar"
