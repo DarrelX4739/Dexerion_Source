@@ -280,6 +280,8 @@ function resolvePopupSize(m, bounds) {
 }
 
 function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater, configureBrowserSession }) {
+  // E-dev experiment only; the default retains the stock navigation probe.
+  const skipMissingNavHistoryProbe = process.env.DEX_E_DEV_SKIP_MISSING_NAV_HISTORY_PROBE === '1';
   // main.js applies the app-wide theme after createBrowser returns. Capture
   // Electron's unoverridden system preference before that, for Reader only.
   const readerSystemDark = Boolean(nativeTheme.shouldUseDarkColors);
@@ -4364,7 +4366,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         const t = st.tabs.get(id);
         const wc = t.view && t.view.webContents;
         let canBack = false, canForward = false;
-        try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
+        if (!skipMissingNavHistoryProbe || wc != null) {
+          try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
+        }
         return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping),
           ...(t.pinned && t.lazy ? { lazy:true } : {}),
           ...(t.pinned && t.sidebarBookmarkUrl ? { sidebarBookmarkUrl:t.sidebarBookmarkUrl } : {}) };
