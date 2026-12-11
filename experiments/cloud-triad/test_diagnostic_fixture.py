@@ -124,8 +124,8 @@ class LaunchOrdering(unittest.TestCase):
         with patch("diagnostic_fixture.diagnostic_server",server), \
              patch("runtime_adapter.navigate",side_effect=lambda *_:events.append("navigate")), \
              patch("runtime_adapter.capture",side_effect=lambda *_:events.append("owned-ppm") or b"unprinted pixels") as cap, \
-             patch("runtime_adapter.diagnostic_client_bounds",side_effect=(before,after)), \
-             patch("runtime_adapter.active",return_value="103" if owned else "104"), \
+             patch("runtime_adapter.diagnostic_client_bounds",side_effect=(before,before,after)), \
+             patch("runtime_adapter.active",side_effect=("103","103" if owned else "104")), \
              patch("runtime_adapter.win_pid",return_value=42), \
              patch("runtime_adapter.owns",return_value=True), \
              patch("diagnostic_fixture.pixel_palette",return_value={"synthetic":True}) as pixels:
@@ -141,7 +141,13 @@ class LaunchOrdering(unittest.TestCase):
             self.assertIsNone(got["metrics"])
 
     def test_one_capture_after_delivery_and_beacon_or_full_timeout(self):
-        for beacon in (None,{"fixtureTitleExact":True}):
+        with self.case(True,None) as (events,cap,pixels):
+            got=runner.diagnostic_window(Mock(),"103")
+            self.assertEqual(got["stage"],"dom_beacon_missing")
+            self.assertEqual(events,["navigate","completed-delivery","bounded-beacon"])
+            cap.assert_not_called()
+            pixels.assert_not_called()
+        for beacon in ({"fixtureTitleExact":True},):
             with self.case(True,beacon) as (events,cap,pixels):
                 got=runner.diagnostic_window(Mock(),"103")
                 self.assertEqual(events,["navigate","completed-delivery","bounded-beacon","owned-ppm"])
@@ -168,6 +174,82 @@ class LaunchOrdering(unittest.TestCase):
             self.assertEqual(runner.diagnostic_client_bounds("123"),(-4,0,1280,900))
         with patch("runtime_adapter.invoke",return_value=good+"Width: 1240"),self.assertRaises(runner.Hold):
             runner.diagnostic_client_bounds("123")
+
+
+
+class NativeReadback(unittest.TestCase):
+    def test_ximage_xvfb_mask_order_stride_endian_and_padding(self):
+        from native_x11_witness import normalize
+        red,green,blue=(0xff0000,0xff00,0xff)
+        little=bytes((3,2,1,0,6,5,4,0,255,111,22,4))
+        big=bytes((0,1,2,3,0,4,5,6,255,111,22,4))
+        self.assertEqual(normalize(little,2,1,12,32,0,(red,green,blue)),bytes(range(1,7)))
+        self.assertEqual(normalize(big,2,1,12,32,1,(red,green,blue)),bytes(range(1,7)))
+        reversed_masks=normalize(little,2,1,12,32,0,(blue,green,red))
+        self.assertEqual(reversed_masks,bytes((3,2,1,6,5,4)))
+        rgb24=bytes((1,2,3,4,5,6,0,0,7,8,9,10,11,12,0,0))
+        self.assertEqual(normalize(rgb24,2,2,8,24,1,(red,green,blue)),bytes(range(1,13)))
+        self.assertEqual(normalize(bytes.fromhex("3ff80200"),1,1,4,32,1,
+            (0x3ff00000,0x000ffc00,0x000003ff)),bytes((255,128,128)))
+        for masks in ((red,red,blue),(0x810000,green,blue),(0,green,blue)):
+            with self.assertRaises(ValueError):
+                normalize(little,2,1,12,32,0,masks)
+
+    def test_same_bounds_native_and_import_client_read_only_if_depth_differs(self):
+        from native_x11_witness import _ppm, compare_owned
+        size=(340,260)
+        owned=(0,0,320,240)
+        root=_ppm(vis.scene_rgb(*size),*size)
+        cropped = b"".join(vis.scene_rgb(*size)[i*340*3:i*340*3+320*3] for i in range(240))
+        native=_ppm(cropped,320,240)
+        for client_depth in (24,32):
+            d=Mock(root_size=size)
+            d.capture.side_effect=[(native,{"depth":24}), (native,{"depth":32})]
+            check=Mock()
+            seen=compare_owned(d,owned,client_depth,55,root,check)
+            self.assertEqual(seen["importRoot"],seen["xlibRoot"])
+            self.assertEqual(d.capture.call_args_list[0].args,(owned,))
+            if client_depth==32:
+                self.assertEqual(d.capture.call_args_list[1].args,(owned,55))
+                self.assertEqual(seen["clientReadStage"],"collected")
+                self.assertEqual(seen["xlibClient"],seen["xlibRoot"])
+                self.assertEqual(check.call_count,4)
+            else:
+                self.assertEqual(d.capture.call_count,1)
+                self.assertEqual(check.call_count,2)
+                self.assertIsNone(seen["xlibClient"])
+
+    def test_known_swatch_bounds_both_readers_and_cleanup(self):
+        from native_x11_witness import _ppm, swatch_reference, SWATCH
+        w,h=SWATCH
+        rgb=vis.scene_rgb(w,h)
+        wrapped=_ppm(rgb,w,h)
+        operations=[]
+        @contextmanager
+        def witness():
+            operations.append("mapped")
+            try:
+                yield 55
+            finally:
+                operations.append("destroyed")
+        display=Mock(root_size=SWATCH,depth=24)
+        display.swatch=witness
+        display.capture.side_effect=lambda b: operations.append(("xlib",b)) or (wrapped,{"depth":24})
+        invoke=Mock(side_effect=lambda *args,**kwargs:operations.append("import") or wrapped)
+        geometry=lambda name: ((0,0,w,h),24)
+        got=swatch_reference(display,geometry,invoke)
+        self.assertTrue(got["importMatchesKnown"])
+        self.assertTrue(got["xlibMatchesKnown"])
+        self.assertEqual(operations,["mapped","import",("xlib",(0,0,w,h)),"destroyed"])
+        self.assertNotIn("P6",str(got))
+
+    def test_native_path_is_only_in_unscored_command(self):
+        from native_x11_witness import _clip, WitnessError
+        self.assertEqual(_clip((-15,-10,320,240),(340,260)),(0,0,305,230))
+        with self.assertRaises(WitnessError):
+            _clip((400,1,5,5),(340,260))
+        # An existing plain PPM handler should never depend on a native witness.
+        self.assertFalse(hasattr(vis,"Display"))
 
 
 if __name__=="__main__":

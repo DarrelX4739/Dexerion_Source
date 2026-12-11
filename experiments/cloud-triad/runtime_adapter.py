@@ -204,7 +204,7 @@ def smoke_collector_eligibility(scope, role):
     return {"cpuReadable": True, "privateResidentRamReadable": True}
 
 
-def diagnostic_client_bounds(window):
+def diagnostic_client_bounds(window, *, detailed=False):
     # xwininfo describes the client in absolute root coordinates, unlike a
     # decorated frame's relative/window-manager geometry.
     line = invoke(["env","LC_ALL=C","xwininfo","-id",window],deadline=3)
@@ -215,15 +215,22 @@ def diagnostic_client_bounds(window):
         if len(hits)!=1:
             raise Hold("diagnostic_geometry_unavailable")
         fields[key]=int(hits[0])
-    return tuple(fields[k] for k in "xywh")
+    bounds=tuple(fields[k] for k in "xywh")
+    if not detailed:
+        return bounds
+    depths=re.findall(r"(?m)^\s*Depth:\s*(24|30|32)\s*$",line)
+    require(len(depths)==1,"diagnostic_client_depth_unavailable")
+    return bounds,int(depths[0])
 
 
-def diagnostic_window(scope,window):
+def diagnostic_window(scope,window,*,witness_display=None):
     """One authenticated delivery first, one bounded optional beacon, at most one PPM."""
     from diagnostic_fixture import BEACON_WAIT, DELIVERY_WAIT, diagnostic_server, pixel_palette
+    from native_x11_witness import WitnessError, compare_owned
     receipt={"role":"dexerion","stage":"no_fixture_delivery","fixtureDelivered":False,
              "domBeacon":None,"palette":None,"captureAfterDelivery":False,
-             "captureAfterBeacon":False,"deliveryWaitLimitMs":int(DELIVERY_WAIT*1000),
+             "captureAfterBeacon":False,"readers":None,"readerStage":"not_run",
+             "deliveryWaitLimitMs":int(DELIVERY_WAIT*1000),
              "beaconWaitLimitMs":int(BEACON_WAIT*1000),"metrics":None}
     try:
         with diagnostic_server() as page:
@@ -234,27 +241,44 @@ def diagnostic_window(scope,window):
             if not page["delivery"].wait(DELIVERY_WAIT):
                 return receipt
             receipt.update(fixtureDelivered=True,domBeacon=page["beacon"]())
+            if receipt["domBeacon"] is None:
+                return {**receipt,"stage":"dom_beacon_missing"}
+            def geometry():
+                return (diagnostic_client_bounds(window,detailed=True) if witness_display is not None
+                        else diagnostic_client_bounds(window))
             try:
-                bounds=diagnostic_client_bounds(window)
+                expected=geometry()
+                bounds,depth=expected if witness_display is not None else (expected,None)
             except (Hold,OSError):
                 return {**receipt,"stage":"owned_client_geometry_unavailable"}
+            def check():
+                require(active()==window and owns(scope,win_pid(window)),"capture owner lost")
+                require(geometry()==expected,"capture client geometry changed")
             try:
+                check()
                 image=capture(scope,window)
-                require(active()==window and owns(scope,win_pid(window)),
-                        "post-capture owner lost")
-                require(diagnostic_client_bounds(window)==bounds,"post-capture geometry moved")
+                check()
             except (Hold,cg.Hold,OSError):
                 return {**receipt,"stage":"owned_capture_unavailable"}
             receipt.update(captureAfterDelivery=True,captureAfterBeacon=receipt["domBeacon"] is not None)
-            try:
-                receipt["palette"]=pixel_palette(image,bounds)
-            except (ValueError, OSError):
-                return {**receipt,"stage":"palette_unavailable"}
+            if witness_display is not None:
+                try:
+                    receipts=compare_owned(witness_display,bounds,depth,int(window),image,check)
+                    receipt.update(readers=receipts,palette=receipts["importRoot"],readerStage="dual_read")
+                except (Hold,cg.Hold):
+                    return {**receipt,"stage":"owned_capture_unavailable"}
+                except (WitnessError,OSError,ValueError):
+                    receipt["readerStage"]="dual_reader_unavailable"
+            if receipt["palette"] is None:
+                try:
+                    receipt["palette"]=pixel_palette(image,bounds)
+                except (ValueError,OSError):
+                    return {**receipt,"stage":"palette_unavailable"}
             return {**receipt,"stage":"palette_collected"}
     except OSError:
         return {**receipt,"stage":"diagnostic_loopback_unavailable"}
 
-def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, successful_gets, smoke=False, diagnose=False):
+def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, successful_gets, smoke=False, diagnose=False, witness_display=None):
     require(not diagnose or (role=="dexerion" and not smoke),"Dexerion-only diagnostic")
     spec=d["binaries"][role]
     match_identity(d,role)
@@ -287,7 +311,7 @@ def arm(d, role, block, slot, fixture_url, fixture_hash, out, *, successful_gets
                     if diagnose:
                         # Same owned window/1280x900 outer; never adaptive resize or score.
                         require(dimensions(window)==WINDOW,"initial diagnostic outer differed")
-                        return diagnostic_window(scope,window)
+                        return diagnostic_window(scope,window,witness_display=witness_display)
                     navigate_for_calibration(scope,window,role,fixture_url,arm_dir/"calibration.ppm",successful_gets)
                     time.sleep(SETTLE_SECONDS)
                     first_proof=prove(scope,window,arm_dir/"presented-before.ppm")
@@ -389,7 +413,24 @@ def perform_diagnostic(d,out):
     try:
         require(cg.host_preflight(d["cgroup_parent"])["status"]=="PROBE_OK","diagnostic_scope_refused")
         require(display_ok(vis.probe_display()),"diagnostic_display_refused")
-        item=arm(d,"dexerion",0,0,None,None,out,successful_gets=None,diagnose=True)
+        from native_x11_witness import Display, WitnessError, swatch_reference
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            witness=None
+            try:
+                witness=stack.enter_context(Display())
+            except (WitnessError,OSError,AttributeError):
+                record["nativeReferenceStage"]="xlib_unavailable"
+            if witness is not None:
+                try:
+                    record["nativeReference"]=swatch_reference(
+                        witness,lambda win:diagnostic_client_bounds(win,detailed=True),invoke)
+                    record["nativeReferenceStage"]="collected"
+                except (WitnessError,Hold,OSError,ValueError):
+                    record["nativeReferenceStage"]="native_reference_unavailable"
+            # The swatch context synchronously destroys its window before launch.
+            item=arm(d,"dexerion",0,0,None,None,out,successful_gets=None,
+                     diagnose=True,witness_display=witness)
         record["receipt"]=item
         if item["stage"]=="palette_collected":
             record["status"]="DIAGNOSTIC_ONLY"
