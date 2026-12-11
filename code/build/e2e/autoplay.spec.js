@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const http = require('node:http');
 const fs = require('node:fs');
 const { launchDexerion } = require('./app');
-const { clickOption, optionsEval } = require('./options-menu-fixture');
+const { clickPaletteAction } = require('./options-menu-fixture');
 
 function soundFixture() {
   const samples = 8000;
@@ -54,9 +54,7 @@ test('Autoplay follows the committed hostname even in a reused tab and preserves
     await expect.poll(async () => Boolean((await invoke('dex:get-state')).active)).toBe(true);
     const playerId = await invoke('dex:new-tab', numbered + '/initial', false);
     await expect.poll(() => playerState(numbered + '/initial')).toEqual(['playing', [false, false]]);
-    await win.locator('#menu-btn').click();
-    await expect.poll(() => optionsEval(app, 'Boolean(document.querySelector("[data-m=site-autoplay]"))')).toBe(true);
-    expect(await clickOption(app, 'site-autoplay')).toBe(true);
+    await clickPaletteAction(win, 'Autoplay for this site');
     const privacy = 'dexerion://privacy?autoplayHost=127.0.0.1#autoplay';
     await expect.poll(() => pageEval(privacy, 'document.querySelector("#autoplay-site-host").textContent')).toBe('127.0.0.1');
     await expect.poll(() => pageEval(privacy, 'document.querySelector("#controls").disabled')).toBe(false);

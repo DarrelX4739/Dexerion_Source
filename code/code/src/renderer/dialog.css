@@ -14,18 +14,18 @@ main {
 header, footer {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
+  gap: calc(8px * var(--dx-ui-scale, 1));
+  padding: calc(10px * var(--dx-ui-scale, 1)) calc(16px * var(--dx-ui-scale, 1));
 }
 header { justify-content: space-between; border-bottom: 1px solid var(--dx-border); }
 footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--dx-border); }
 header span { font-weight: 600; }
-section { padding: 14px 16px; max-height: calc(100vh - 118px); overflow: auto; overflow-wrap: anywhere; }
+section { padding: calc(14px * var(--dx-ui-scale, 1)) calc(16px * var(--dx-ui-scale, 1)); max-height: calc(100vh - calc(118px * var(--dx-ui-scale, 1))); overflow: auto; overflow-wrap: anywhere; }
 h1 { margin: 0; font-size: var(--dx-text-lg); line-height: 1.35; }
-p { margin: 8px 0 0; color: var(--dx-text-muted); white-space: pre-wrap; }
+p { margin: calc(8px * var(--dx-ui-scale, 1)) 0 0; color: var(--dx-text-muted); white-space: pre-wrap; }
 button {
-  min-height: 32px;
-  padding: 4px 12px;
+  min-height: calc(32px * var(--dx-ui-scale, 1));
+  padding: calc(4px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1));
   border: 1px solid var(--dx-border-strong);
   border-radius: var(--dx-radius-md);
   background: var(--dx-surface);
@@ -41,7 +41,7 @@ button:focus-visible, section:focus-visible {
 }
 button.primary { background: var(--dx-text); color: var(--dx-bg); }
 button.danger { color: var(--dx-danger); }
-#close { min-width: 32px; padding-inline: 5px; font-size: var(--dx-text-lg); line-height: 1; }
+#close { min-width: calc(32px * var(--dx-ui-scale, 1)); padding-inline: calc(5px * var(--dx-ui-scale, 1)); font-size: var(--dx-text-lg); line-height: 1; }
 @media (max-height: 170px) {
   main { display: flex; flex-direction: column; }
   section { max-height: none; overflow: visible; }

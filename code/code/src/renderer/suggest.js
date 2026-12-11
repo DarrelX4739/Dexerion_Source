@@ -5,6 +5,7 @@ let requestId = 0;
 window.dexerion.on('dex:suggest-data', (packet) => {
   requestId = packet.id;
   document.documentElement.dataset.theme = packet.theme;
+  if (Number.isInteger(packet.uiZoom) && packet.uiZoom >= 0 && packet.uiZoom <= 10) document.documentElement.dataset.uiZoom = String(packet.uiZoom);
   document.documentElement.style.setProperty('--accent', packet.accent);
   paint(panel, packet.items, packet.index);
   invoke('overlay-painted', packet.id, packet.revision);

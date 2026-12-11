@@ -189,3 +189,79 @@ test('holding a completion key cannot mark the new focused task done', async t =
   assert.deepEqual(completed, ['0', '1']);
   assert.equal(d.activeElement.getAttribute('aria-label'), 'Mark done: Third');
 });
+
+test('New Tab task fold follows the first three ranked rows through live Sizing, scroll and disclosure', async t => {
+  const dom = new JSDOM(section(html, '<div id="tasks-panel">', '<script src="dexerion://assets/page-theme.js">'),
+    { runScripts: 'outside-only' });
+  t.after(() => dom.window.close());
+  const w = dom.window, d = w.document, box = d.getElementById('tasks-nt');
+  const observers = new Set();
+  let refit, height = 1, hidden = false;
+  w.ResizeObserver = class {
+    constructor(cb) { refit = cb; }
+    observe(row) { observers.add(row); }
+    disconnect() { observers.clear(); }
+  };
+  const start = 213.25, due = 1900000000000;
+  box.getBoundingClientRect = () => ({ top: start });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const rowHeight = row => (row.classList.contains('expanded') ? 111.75 : 64.5) * height;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    const children = [...box.children], index = children.indexOf(this);
+    if (hidden || index < 0) return { height: 0, bottom: 0 };
+    const end = children.slice(0, index + 1).reduce((sum, row) => sum + rowHeight(row), 0);
+    return { height: rowHeight(this), bottom: start - box.scrollTop + end + index * 7 * height };
+  };
+  let list = [
+    { id: 'later', dueMs: due + 86400000, priority: 'high' },
+    { id: 'normal', dueMs: due, priority: 'medium' },
+    { id: 'urgent-recent', dueMs: due, priority: 'high', createdAt: 2 },
+    { id: 'checked', dueMs: due - 86400000, priority: 'high', done: true },
+    { id: 'urgent-first', dueMs: due, priority: 'high', createdAt: 1 },
+    { id: 'light', dueMs: due, priority: 'low' },
+  ].map(row => ({ title: row.id, notes: 'Fixture notes', createdAt: 3, ...row }));
+  let changed;
+  w.dexerion = {
+    on(name, cb) { assert.equal(name, 'dex:tasks-changed'); changed = cb; },
+    async invoke(name) { assert.equal(name, 'dex:tasks-list'); return tasks.sortTasks(list); },
+  };
+  w.eval(section(html, '(async function tasksNt(){', '/* ================= Dexerion AI'));
+  await tick();
+  assert.deepEqual([...box.children].map(row => row.dataset.taskId),
+    ['urgent-first', 'urgent-recent', 'normal', 'light', 'later']);
+  assert.deepEqual([...observers].map(row => row.dataset.taskId), ['urgent-first', 'urgent-recent', 'normal']);
+  const assertFold = () => {
+    const visibleBottom = start - box.scrollTop + parseFloat(box.style.maxHeight);
+    const thirdBottom = box.children[2].getBoundingClientRect().bottom;
+    const fourth = box.children[3].getBoundingClientRect();
+    assert.ok(visibleBottom >= thirdBottom && visibleBottom < fourth.bottom - fourth.height);
+  };
+  assertFold();
+  const minimum = parseFloat(box.style.maxHeight);
+  height = 1.32;
+  refit();
+  assertFold();
+  assert.ok(parseFloat(box.style.maxHeight) > minimum);
+  box.scrollTop = 36;
+  const scrolled = box.style.maxHeight;
+  refit();
+  assert.equal(box.style.maxHeight, scrolled);
+  box.children[1].querySelector('.tk-exp').click();
+  refit();
+  assertFold();
+  assert.ok(parseFloat(box.style.maxHeight) > parseFloat(scrolled));
+  const expanded = box.style.maxHeight;
+  hidden = true;
+  refit();
+  assert.equal(box.style.maxHeight, expanded);
+  hidden = false;
+  height = .8;
+  refit();
+  assertFold();
+  assert.ok(parseFloat(box.style.maxHeight) < parseFloat(expanded));
+  list = list.filter(row => row.id !== 'light' && row.id !== 'later');
+  await changed();
+  assert.equal(box.children.length, 3);
+  assert.equal(box.style.maxHeight, '');
+  assert.equal(observers.size, 0);
+});

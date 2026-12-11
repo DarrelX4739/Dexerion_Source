@@ -60,7 +60,7 @@ test('Dexerion menu owns Alt and F10 while browser accelerators keep reaching th
       expect(await owner.evaluate(menuFlag)).toEqual(hiddenMenu);
       await toggle.focus();
       await sendKeys(owner, 'shell', key('F10'));
-      await expect.poll(() => focusedAction(app)).toBe('accounts');
+      await expect.poll(() => focusedAction(app)).toBe('settings');
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await sendKeys(owner, 'options-menu.html', key('F10'));
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -72,7 +72,7 @@ test('Dexerion menu owns Alt and F10 while browser accelerators keep reaching th
         view => view.webContents?.getURL() === url).webContents.executeJavaScript(script), { url, script });
       await page('document.querySelector("#page-input").focus()');
       await sendKeys(owner, url, key('Alt'));
-      await expect.poll(() => focusedAction(app)).toBe('accounts');
+      await expect.poll(() => focusedAction(app)).toBe('settings');
       expect(await owner.evaluate(menuFlag)).toEqual(hiddenMenu);
       await sendKeys(owner, 'options-menu.html', key('Escape'));
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -83,7 +83,7 @@ test('Dexerion menu owns Alt and F10 while browser accelerators keep reaching th
       const composer = win.getByRole('textbox', { name: 'Ask Dexi', exact: true });
       await composer.focus();
       await sendKeys(owner, 'shell', key('F10'));
-      await expect.poll(() => focusedAction(app)).toBe('accounts');
+      await expect.poll(() => focusedAction(app)).toBe('settings');
       await sendKeys(owner, 'options-menu.html', key('F10'));
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(composer).toBeFocused();
@@ -93,17 +93,21 @@ test('Dexerion menu owns Alt and F10 while browser accelerators keep reaching th
     }
 
     await toggle.press('Enter');
-    await expect.poll(() => focusedAction(app)).toBe('accounts');
+    await expect.poll(() => focusedAction(app)).toBe('settings');
     await sendKeys(owner, 'options-menu.html', key('End'));
-    await expect.poll(() => focusedAction(app)).toBe('about');
-    await sendKeys(owner, 'options-menu.html', key('Up'));
     await expect.poll(() => focusedAction(app)).toBe('quit');
+    await sendKeys(owner, 'options-menu.html', key('Up'));
+    await expect.poll(() => focusedAction(app)).toBe('close-window');
     await sendKeys(owner, 'options-menu.html', key('Escape'));
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toBeFocused();
 
     await toggle.click();
-    await expect.poll(() => optionsEval(app, 'Boolean(document.querySelector("[data-m=minimize-window]"))')).toBe(true);
+    await expect.poll(() => optionsEval(app, '[...document.querySelectorAll("#dmenu [data-m]")].map(b=>b.dataset.m)')).toEqual([
+      'settings', 'extensions', 'accounts', 'downloads', 'history',
+      'new-tab', 'new-window', 'new-private-window', 'reopen-tab',
+      'fullscreen', 'minimize-window', 'maximize-restore-window', 'close-window', 'quit',
+    ]);
     const layers = await owner.evaluate((window, url) => {
       const children = window.contentView.children;
       const tab = children.find(view => view.webContents?.getURL() === url);

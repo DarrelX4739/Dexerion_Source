@@ -16,5 +16,3 @@ jobs:
   resources:
     if: (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')
     uses: ./.github/workflows/resource-benchmark.yml
-    with:
-      orbit-baseline: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && contains(github.event.head_commit.message, '[orbit-perf-pair]') }}

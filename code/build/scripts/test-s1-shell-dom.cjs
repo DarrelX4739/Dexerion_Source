@@ -673,7 +673,7 @@ test('Settings can read effective placements separately without changing saved p
   assert.deepEqual({...tools.read()},{timer:'inline',tasks:'inline'});
   assert.equal(tools.readEffective().timer,'inline');
   assert.equal(tools.readEffective().notes,'off');
-  assert.equal(Object.keys(tools.readEffective()).length,10);
+  assert.deepEqual(Object.keys(tools.readEffective()),['timer','tasks','notes','stopwatch','nowPlaying']);
   tools.apply({timer:'off',tasks:'popup'});
   assert.deepEqual({...tools.read()},{tasks:'popup'});
   assert.equal(tools.readEffective().timer,'off');
@@ -771,8 +771,9 @@ test('all Inline launchers stay compact until used, with one cancelable one-seco
   notes.click();
   assert.equal(inline.querySelector('textarea'),field);
   assert.equal(field.value,'Keep this draft');
-  $('[data-tool-id="calculator"]').click();
-  assert.deepEqual([...inline.children].map(el => el.dataset.sidebarTool), ['calculator']);
+  for (const removed of ['calculator','units','clock','random','text']) assert.equal($('[data-tool-id="'+removed+'"]'),null);
+  $('[data-tool-id="stopwatch"]').click();
+  assert.deepEqual([...inline.children].map(el => el.dataset.sidebarTool), ['stopwatch']);
   assert($('#sidebar-tool-popup').hidden);
 });
 
@@ -929,4 +930,73 @@ test('one fresh Escape closes a populated Tab Search without overriding IME', as
   assert.equal(dialog.open,false);
   assert.equal(query.getAttribute('aria-expanded'),'false');
   assert.deepEqual(calls.filter(([key]) => key === 'dex:command-palette-visible').at(-1),['dex:command-palette-visible',false,true]);
+});
+
+test('existing tab clicks only select, even when the rail redraws under a double click', async t => {
+  const {w,$,state,calls,emit} = await shell(t);
+  const byId = id => $(`.tab[data-tab-id="${id}"] .tab-select`);
+  const press = (node,detail) => node.dispatchEvent(new w.MouseEvent('mousedown',{bubbles:true,cancelable:true,detail}));
+  const click = (node,detail) => node.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true,detail}));
+  const double = node => node.dispatchEvent(new w.MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));
+  const pointerClick = (node,detail) => { press(node,detail); click(node,detail); };
+  const changes = () => calls.filter(([op]) => ['dex:activate-tab','dex:duplicate-tab','dex:new-tab'].includes(op));
+  const blank = $('#tabs'), plus = $('#newtab-btn');
+
+  calls.length = 0;
+  pointerClick(byId('one'),1); pointerClick(byId('one'),2); double(byId('one'));
+  assert.deepEqual(changes(), [['dex:activate-tab','one']]);
+
+  // Both the ordinary rows and the pinned header can be rebuilt on activation.
+  // The next click in that physical gesture may now hit empty rail or New Tab.
+  for (const displaced of [blank,plus,() => byId('one')]) {
+    calls.length = 0;
+    state.active = 'one'; emit('dex:state',{...state,tabs:state.tabs.map(tab => ({...tab}))});
+    const first = byId('two');
+    pointerClick(first,1);
+    state.active = 'two'; emit('dex:state',{...state,tabs:state.tabs.map(tab => ({...tab}))});
+    assert.notEqual(first,byId('two'));
+    const next = typeof displaced === 'function' ? displaced() : displaced;
+    pointerClick(next,2); double(next);
+    assert.deepEqual(changes(), [['dex:activate-tab','two']]);
+  }
+
+  // A row removed between press and release cannot turn that same press into
+  // an explicit New Tab click. A new press or a keyboard click still can.
+  calls.length = 0;
+  press(byId('two'),1); click(plus,1);
+  assert.deepEqual(changes(), []);
+  pointerClick(plus,1);
+  assert.deepEqual(changes(), [['dex:new-tab','dexerion://newtab',false]]);
+  plus.click();
+  assert.equal(changes().length,2);
+
+  // Keep the existing empty-rail shortcut when both clicks actually hit it.
+  calls.length = 0;
+  pointerClick(blank,1); pointerClick(blank,2); double(blank);
+  assert.deepEqual(changes(), [['dex:new-tab','dexerion://newtab',false]]);
+});
+
+test('setup theme draft paints chrome without replacing the saved palette or leaking to another tab', async t => {
+  const {w,doc,emit}=await shell(t);
+  const palette={theme:'dark',accent:'#1f6f6b',fontSize:'small',uiZoom:5};
+  const saved=()=>doc.documentElement.dataset.theme;
+  assert(doc.querySelector('#tabstrip'));
+  assert(doc.querySelector('#omnibox'));
+  emit('dex:ui-theme',palette);
+  assert.equal(saved(),'dark');
+  w.DexShellAppearance.applySnapshot({...palette,onboardingTheme:'light'});
+  assert.equal(saved(),'light');
+  emit('dex:ui-theme',{...palette,accent:'#ffd75e'});
+  assert.equal(saved(),'light','a committed update must not interrupt the active preview');
+  assert.equal(doc.documentElement.style.getPropertyValue('--accent'),'#ffd75e');
+  w.DexShellAppearance.applySnapshot(palette);
+  assert.equal(saved(),'dark','switching or closing the setup tab restores the saved theme');
+  assert.equal(w.DexShellAppearance.lastChange.theme,'dark');
+  assert.equal(doc.documentElement.dataset.uiZoom,'5');
+  const light={...palette,theme:'light'};
+  emit('dex:ui-theme',light);
+  w.DexShellAppearance.applySnapshot({...light,onboardingTheme:'dark'});
+  assert.equal(saved(),'dark');
+  w.DexShellAppearance.applySnapshot(light);
+  assert.equal(saved(),'light');
 });

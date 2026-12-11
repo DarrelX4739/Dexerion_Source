@@ -23,7 +23,7 @@
 }
 *{box-sizing:border-box;font-family:var(--font)}
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
-body{padding:5px;color:var(--fg)}
+body{padding:calc(5px * var(--dx-ui-scale, 1));color:var(--fg)}
 /* Sheet variant (search suggestions) is edge-to-edge: any body gutter would
    expose the raw window surface as a pale frame wherever the OS can't
    composite transparency, so the panel fills the window instead. The sheet
@@ -36,9 +36,9 @@ body.sheetmode{padding:0;background:var(--bg2)}
   background:color-mix(in srgb,var(--bg2) 88%,transparent);
   backdrop-filter:blur(28px) saturate(1.3);
   -webkit-backdrop-filter:blur(28px) saturate(1.3);
-  border:1px solid var(--hair2);border-radius:12px;
+  border:1px solid var(--hair2);border-radius:calc(12px * var(--dx-ui-scale, 1));
   box-shadow:0 24px 64px -20px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.05);
-  padding:5px;overflow-y:auto;overflow-x:hidden;max-height:408px;
+  padding:calc(5px * var(--dx-ui-scale, 1));overflow-y:auto;overflow-x:hidden;max-height:calc(408px * var(--dx-ui-scale, 1));
   animation:pop .14s var(--ease) both;
 }
 [data-theme="light"] #panel{box-shadow:0 24px 60px -20px rgba(20,20,30,.28),inset 0 1px 0 #fff}
@@ -46,27 +46,27 @@ body.sheetmode{padding:0;background:var(--bg2)}
 @keyframes sheetin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 @keyframes pop{from{opacity:0;transform:scale(.97) translateY(-4px)}to{opacity:1;transform:none}}
 .item{
-  display:flex;align-items:center;gap:11px;width:100%;
+  display:flex;align-items:center;gap:calc(11px * var(--dx-ui-scale, 1));width:100%;
   background:none;border:none;text-align:left;
-  padding:0 11px;height:33px;cursor:pointer;border-radius:var(--r);
-  font-size:13px;color:var(--fg);
+  padding:0 calc(11px * var(--dx-ui-scale, 1));height:calc(33px * var(--dx-ui-scale, 1));cursor:pointer;border-radius:var(--r);
+  font-size:calc(13px * var(--dx-ui-scale, 1));color:var(--fg);
   transition:background var(--dur) var(--ease);
 }
 .item:hover:not(:disabled),.item.sel:not(:disabled){background:var(--hover)}
 .item:disabled{opacity:.32;cursor:default}
-.item .ic{width:18px;display:grid;place-items:center;color:var(--muted);flex:none}
+.item .ic{width:calc(18px * var(--dx-ui-scale, 1));display:grid;place-items:center;color:var(--muted);flex:none}
 .item .ic svg{display:block}
 .item:hover:not(:disabled) .ic{color:var(--accent)}
 .item .tx{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.item .tx small{display:block;color:var(--faint);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .tx small{display:block;color:var(--faint);font-size:calc(11px * var(--dx-ui-scale, 1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .tx b{font-weight:700}
 .item kbd{
-  font-family:var(--font-mono);font-size:10px;color:var(--faint);
+  font-family:var(--font-mono);font-size:calc(10px * var(--dx-ui-scale, 1));color:var(--faint);
   background:var(--hover);border:1px solid var(--hair);
-  border-radius:4px;padding:2px 6px;flex:none;
+  border-radius:calc(4px * var(--dx-ui-scale, 1));padding:calc(2px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1));flex:none;
 }
-.sep{height:9px;position:relative}
-.sep::after{content:"";position:absolute;left:11px;right:11px;top:4px;border-top:1px solid var(--hair)}
+.sep{height:calc(9px * var(--dx-ui-scale, 1));position:relative}
+.sep::after{content:"";position:absolute;left:calc(11px * var(--dx-ui-scale, 1));right:calc(11px * var(--dx-ui-scale, 1));top:calc(4px * var(--dx-ui-scale, 1));border-top:1px solid var(--hair)}
 .item.danger:hover{background:color-mix(in srgb,var(--err) 15%,transparent)}
 .item.danger:hover .ic{color:var(--err)}
 /* nof1 shared paper surface; runtime accent remains untouched */
@@ -81,8 +81,8 @@ body.sheetmode{padding:0;background:var(--bg2)}
   --muted:#a49c90; --faint:#726d65; --hover:rgba(255,255,255,.055); --active:rgba(255,255,255,.09);
   --hair:rgba(255,255,255,.11); --hair2:rgba(255,255,255,.18); --err:#e47c73;
 }
-#panel { border-radius:14px; background:color-mix(in srgb,var(--bg2) 97%,transparent); }
-.item { height:36px; border-radius:var(--r); }
+#panel { border-radius:calc(14px * var(--dx-ui-scale, 1)); background:color-mix(in srgb,var(--bg2) 97%,transparent); }
+.item { height:calc(36px * var(--dx-ui-scale, 1)); border-radius:var(--r); }
 body.keyboard-menu {
   --bg2:var(--dx-surface); --fg:var(--dx-text); --muted:var(--dx-text-muted); --faint:var(--dx-text-muted);
   --hair:var(--dx-border); --hair2:var(--dx-border-strong); --hover:var(--dx-surface-hover);
@@ -135,6 +135,7 @@ window.dexerion.on('dex:ctx-data',(d)=>{
   window.__ctxId=d.id;
   document.documentElement.dataset.theme=d.theme||'light';
   document.documentElement.dataset.textSize=d.fontSize||'small';
+  if (Number.isInteger(d.uiZoom) && d.uiZoom >= 0 && d.uiZoom <= 10) document.documentElement.dataset.uiZoom = String(d.uiZoom);
   document.documentElement.style.setProperty('--accent',d.accent||'#1f6f6b');
   document.body.classList.toggle('sheetmode',d.variant==='sheet');
   keyboardMenu=Boolean(d.menuLabel);

@@ -1,11 +1,6 @@
 name: Dexerion paired resource benchmark
 on:
   workflow_call:
-    inputs:
-      orbit-baseline:
-        description: Compare against the exact pre-optimization Orbit snapshot
-        type: boolean
-        default: false
   push:
     branches: [beta]
     paths:
@@ -35,7 +30,6 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       # Use uninstrumented packaged code for the direct predecessor comparison.
       DEX_RESOURCE_STARTUP_PHASES: ${{ (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/review/dec07-native-qa') && '0' || '1' }}
-      ORBIT_RESOURCE_BASELINE: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && inputs.orbit-baseline && '1' || '0' }}
       DEX_REVIEW_BALANCED_PAIRS: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +38,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.ORBIT_RESOURCE_BASELINE == '1' && '7e0f21aa34500d0e51393788ac860e83c224a9bc' || github.ref == 'refs/heads/review/dec07-native-qa' && 'a53b5becb94ea941494c2afdf3010f678fcc021b' || github.ref == 'refs/heads/release/public-readiness' && '0017c680b45d87b2fabf720ec4efda6d9460fdf2' || github.ref == 'refs/heads/beta' && '7da7a775c7d618dfc6bd5ba8793943c91f8499de' || '716a4529b601f26f81b91448c74f0707c5fe46a5' }}
+          ref: ${{ github.ref == 'refs/heads/review/dec07-native-qa' && 'a53b5becb94ea941494c2afdf3010f678fcc021b' || github.ref == 'refs/heads/release/public-readiness' && '0017c680b45d87b2fabf720ec4efda6d9460fdf2' || github.ref == 'refs/heads/beta' && '7da7a775c7d618dfc6bd5ba8793943c91f8499de' || '716a4529b601f26f81b91448c74f0707c5fe46a5' }}
           path: baseline
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -68,9 +62,7 @@ jobs:
             test "$(git -C baseline rev-parse HEAD)" = 7da7a775c7d618dfc6bd5ba8793943c91f8499de
           fi
           if [[ "$GITHUB_REF" == refs/heads/review/dec07-native-qa ]]; then
-            want=a53b5becb94ea941494c2afdf3010f678fcc021b
-            if [[ "$ORBIT_RESOURCE_BASELINE" == 1 ]]; then want=7e0f21aa34500d0e51393788ac860e83c224a9bc; fi
-            test "$(git -C baseline rev-parse HEAD)" = "$want"
+            test "$(git -C baseline rev-parse HEAD)" = a53b5becb94ea941494c2afdf3010f678fcc021b
             cmp baseline/code/build/package-lock.json candidate/code/build/package-lock.json
           fi
           node --test candidate/code/build/scripts/test-resource-startup.cjs
@@ -92,9 +84,7 @@ jobs:
         shell: bash
         run: |
           archive='code/build/dist/${{ matrix.target }}-unpacked/resources/app.asar'
-          mode=()
-          if [[ "$ORBIT_RESOURCE_BASELINE" == 1 ]]; then mode=(--orbit-pair); fi
-          node candidate/code/build/scripts/check-packaged-footprint.cjs "candidate/$archive" "baseline/$archive" "${mode[@]}"
+          node candidate/code/build/scripts/check-packaged-footprint.cjs "candidate/$archive" "baseline/$archive"
       - name: Measure both Linux packages on the same runner
         if: runner.os == 'Linux'
         run: xvfb-run -a node candidate/code/build/scripts/bench-resources.cjs

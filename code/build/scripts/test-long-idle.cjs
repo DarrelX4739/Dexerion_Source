@@ -3,17 +3,6 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {CHECKPOINTS,readOwnedSnapshot,memoryArm,memoryPair,possibleNativeGeneration,wakeEvidence,wakeComparison,describeParity,waitForQuietCheckpoint,quietTimingEvidence}=require('./read-long-idle.cjs');
 const {verify}=require('./owned-working-set-preflight.cjs');
-const {quietPairOrder}=require('./measure-long-idle.cjs');
-
-test('balances four independent slots and keeps the historical order by default',()=>{
-  const env={GITHUB_ACTIONS:'true',GITHUB_REF:'refs/heads/review/dec07-native-qa',ORBIT_BENCHMARK:'1',ORBIT_QUIET_MIXED:'1'};
-  assert.deepEqual(quietPairOrder({}),{trial:null,order:['edge','dexerion']});
-  for(const trial of ['1','2','3','4'])assert.deepEqual(quietPairOrder({...env,ORBIT_QUIET_TRIAL:trial}),{
-    trial:Number(trial),order:Number(trial)%2 ? ['dexerion','edge'] : ['edge','dexerion'],
-  });
-  for(const k of Object.keys(env))assert.throws(()=>quietPairOrder({...env,[k]:'unexpected',ORBIT_QUIET_TRIAL:'1'}),/invalid quiet replication/);
-  for(const trial of ['', '0','5','01','1 ; echo wrong','1\n'])assert.throws(()=>quietPairOrder({...env,ORBIT_QUIET_TRIAL:trial}),/invalid quiet replication/);
-});
 const base=Date.parse('2026-11-28T15:00:00Z');
 const profile='C:\\temp\\dex-long-idle-stock';
 const birth=i=>new Date(base+i).toISOString();
@@ -214,26 +203,4 @@ test('the real loopback fixture isolates both serial arms and observes document/
     assert.equal(dex.loads[4].length,1);
     assert.equal(edge.loads[4].length,2);
   }finally{f.server.closeAllConnections();await new Promise(r=>f.server.close(r));}
-});
-test('quiet mixed fixture protects exactly one draft and leaves other tabs eligible',()=>{
-  const {shouldSeedDraft}=require('./measure-long-idle.cjs');
-  const slots=Array.from({length:9},(_,i)=>i);
-  assert.deepEqual(slots.filter(i=>shouldSeedDraft('mixed',i)),[4]);
-  assert.equal(slots.filter(i=>shouldSeedDraft('protected',i)).length,9);
-  assert.throws(()=>shouldSeedDraft('force-sleep',4),/unsupported fixture mode/);
-});
-test('untimed sampler warmup permits one transient provider issue but never hides an identity failure',async()=>{
-  const {prewarmSampler}=require('./measure-long-idle.cjs');
-  const samples=[new Error('working-set provider duration or wall/QPC alignment failed budget'),{qualification:'valid'}];
-  const pauses=[];
-  const get=async()=>{const r=samples.shift();if(r instanceof Error)throw r;return r;};
-  const r=await prewarmSampler(get,async v=>{pauses.push(v);});
-  assert.equal(r.measurement.qualification,'valid');
-  assert.equal(r.rejected.length,1);
-  assert.deepEqual(pauses,[250]);
-  await assert.rejects(prewarmSampler(async()=>{throw Error('disposable root profile or launch command not proved');},
-    async()=>{throw Error('unexpected retry');}),/profile or launch/);
-  let attempts=0;
-  await assert.rejects(prewarmSampler(async()=>{attempts++;throw Error('owned/native/PerfProc counts disagree');},async()=>{}),/counts disagree/);
-  assert.equal(attempts,3);
 });

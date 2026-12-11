@@ -23,7 +23,41 @@ and keeps retry available after an error.
 
 The webpage is the main surface. The vertical rail works as its index. The selected tab has one filled row, a stronger title and a short, squared accent mark on the page edge. Group membership has a separate thin leading seam in the existing group color. Use disclosure, the group name and the count to keep group structure readable independently of color. Keep New Tab visible while scrolling, with a label in the expanded default rail and its icon in the compact rail.
 
+### Guided setup
+
+First Welcome offers **Start setup** beside **Start Browsing**. It never
+redirects into setup, and Settings still opens the same tour on demand.
+Use one leading edge, the existing page palette, and a stable footer for
+Theme, Accent colour, Default search engine, optional NVIDIA NIM, and Sizing,
+followed by the existing sidebar-tool and shortcut steps. A setting can be
+previewed without committing it. The theme preview includes the sidebar and
+address bar while that setup tab is active; another tab or window uses the
+saved theme. Theme, accent and Sizing each preview a sample New Tab and its left sidebar.
+Sizing shows levels 0 to 10 in the sample without resizing the tour or
+affecting websites. The NIM
+step has its own Skip and opens the existing Assistant settings when asked;
+the tour itself does not accept a key. Finish saves the choices changed in
+the tour. Back retains previews and Skip setup discards them. A failed save
+keeps the chosen values and lets the user retry.
+
+New Tab uses a small cursive quote in its existing top-left position. The
+crest, clock and search are about 25% larger on spacious screens, with
+short- and narrow-window safeguards. Search stays centered, and the
+task column and separate website zoom are unchanged.
+
 Use dark monochrome surfaces, restrained borders and SC Teal (#1F6F6B) for intentional product branding. Use the original logo on the dark Welcome page. Keep saved accent and skin selection semantics. A selected tab and keyboard focus remain legible with a low-contrast saved accent or in grayscale.
+
+The sidebar includes Focus timer, Tasks, Quick notes, Stopwatch and Now
+Playing. Focus timer and Tasks retain their existing presentation.
+Stopwatch uses a scalable elapsed-time readout and explicit status; audio
+controls are scoped to browser tabs in the current window. The sidebar
+does not include Calculator, World clock, Dice and coin, Text tools or
+Unit converter. Removing those panels does not change Dexi’s skills.
+
+Dexi defaults to 540 logical pixels on roomy windows. Older stored defaults
+follow the new size, and resized widths still save per account. Keep existing
+narrow-window page reserves. Conversation typography grows within Dexi and
+still follows Sizing; tab chrome, report previews and website zoom do not.
 
 The toolbar uses separate 32px buttons and a recessed persistent address field. Keep control order and popup anchors on their existing elements. The fork retains its toolbar layout so the in-window suggestion panel is not clipped by a scrolling toolbar. Keep the wider layout and each alternate skin's established sizing. Use solid menu and editor surfaces, square swatches with a visible selection ring, and distinct drag indicators. A solid horizontal rule shows insertion and a dashed rectangle shows grouping. Keep the native click and drag handlers as the source of these states.
 

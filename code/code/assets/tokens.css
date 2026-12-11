@@ -97,12 +97,12 @@
   --dx-font-mono: "Geist Mono Variable", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   --dx-font-serif: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
   --dx-font-display: var(--dx-font-sans);
-  --dx-text-2xs: 12.1px;
-  --dx-text-xs: 13.2px;
-  --dx-text-sm: 14.3px;
-  --dx-text-md: 16.5px;
-  --dx-text-lg: 22px;
-  --dx-text-xl: 30.8px;
+  --dx-text-2xs: calc(12.1px * var(--dx-ui-scale, 1));
+  --dx-text-xs: calc(13.2px * var(--dx-ui-scale, 1));
+  --dx-text-sm: calc(14.3px * var(--dx-ui-scale, 1));
+  --dx-text-md: calc(16.5px * var(--dx-ui-scale, 1));
+  --dx-text-lg: calc(22px * var(--dx-ui-scale, 1));
+  --dx-text-xl: calc(30.8px * var(--dx-ui-scale, 1));
   --dx-leading-tight: 1.2;
   --dx-leading-normal: 1.45;
   --dx-weight-regular: 385;
@@ -111,15 +111,15 @@
 
   /* ---------- space (4px grid) ---------- */
   --dx-space: 4px;
-  --dx-space-1: 4px;
-  --dx-space-2: 8px;
-  --dx-space-3: 12px;
-  --dx-space-4: 16px;
+  --dx-space-1: calc(4px * var(--dx-ui-scale, 1));
+  --dx-space-2: calc(8px * var(--dx-ui-scale, 1));
+  --dx-space-3: calc(12px * var(--dx-ui-scale, 1));
+  --dx-space-4: calc(16px * var(--dx-ui-scale, 1));
 
   /* ---------- radius: small controls / tabs & buttons / pages & popovers ---------- */
-  --dx-radius-sm: 4px;
-  --dx-radius-md: 6px;
-  --dx-radius-lg: 10px;
+  --dx-radius-sm: calc(4px * var(--dx-ui-scale, 1));
+  --dx-radius-md: calc(6px * var(--dx-ui-scale, 1));
+  --dx-radius-lg: calc(10px * var(--dx-ui-scale, 1));
 
   /* ---------- elevation: three levels, never more ---------- */
   --dx-shadow-1: 0 0 0 1px var(--dx-border);

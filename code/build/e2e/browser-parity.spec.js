@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const http = require('node:http');
 const { launchDexerion } = require('./app');
-const { clickOption, optionsEval } = require('./options-menu-fixture');
+const { clickPaletteAction } = require('./options-menu-fixture');
 const { checkBackgroundPaint } = require('./background-paint-fixture');
 const { START, MAX_OBSERVED, checkedView, parseCaptureStart, firstCaptureResult } = require('./first-live-paint.cjs');
 const fs = require('node:fs');
@@ -276,11 +276,9 @@ test('Bookmark all tabs saves unique pages from only the invoking window and acc
     expect((await sameAccount('dex:get-state')).bookmarks).toEqual(state.bookmarks);
     expect((await separateAccount('dex:get-state')).bookmarks.roots.other.map(b => b.url)).toEqual([separatePage]);
 
-    // A repeat through the visible menu must not create an empty folder.
+    // A repeat through the visible command palette must not create an empty folder.
     await new Promise(resolve => setTimeout(resolve, 375)); // duplicate accelerator guard
-    await win.locator('#menu-btn').click();
-    await expect.poll(() => optionsEval(app, 'Boolean(document.querySelector("[data-m=bookmark-all-tabs]"))')).toBe(true);
-    expect(await clickOption(app, 'bookmark-all-tabs')).toBe(true);
+    await clickPaletteAction(win, 'Bookmark all tabs');
     await expect(status).toHaveText(/already bookmarked/);
     expect((await invoke('dex:get-state')).bookmarks.tabFolders).toHaveLength(1);
     await invoke('dex:new-tab', 'dexerion://bookmarks', false);

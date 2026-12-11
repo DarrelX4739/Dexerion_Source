@@ -96,19 +96,16 @@ svg{display:block;width:100%;height:auto;margin:30px 0;border-radius:12px}
     await win.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     capture('sidebar-settings');
     await settings.set('Focus timer placement', 'inline');
-    await settings.set('Calculator placement', 'popup');
+    await settings.set('Stopwatch placement', 'popup');
     await settings.close();
     await invoke('dex:activate-tab', field);
     await invoke('dex:settings-save', { theme: 'light', accent: '#1b7068' });
     await expect(win.locator('html')).toHaveAttribute('data-theme', 'light');
     await expect.poll(() => win.locator('html').evaluate(el => el.style.getPropertyValue('--accent').trim())).toBe('#1b7068');
-    await win.getByRole('button', { name: 'Open Calculator' }).click();
-    const calculator = win.getByRole('dialog', { name: 'Calculator' });
-    await expect(calculator).toBeVisible();
-    await calculator.getByLabel('First number').fill('7');
-    await calculator.getByLabel('Operation').selectOption('*');
-    await calculator.getByLabel('Second number').fill('6');
-    await expect(calculator.getByLabel('Calculator result')).toHaveText('42');
+    await win.getByRole('button', { name: 'Open Stopwatch' }).click();
+    const stopwatch = win.getByRole('dialog', { name: 'Stopwatch' });
+    await expect(stopwatch).toBeVisible();
+    await expect(stopwatch.getByLabel('Elapsed time')).toHaveText('00:00:00');
     // Let the light-mode transitions and native compositor settle before
     // asking the X server for its desktop pixels.
     await expect(win.locator('#omnibox')).toHaveCSS('background-color', 'rgb(238, 236, 232)');

@@ -1,9 +1,0 @@
-[package]
-name = "dex-memory-planner-shadow"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[profile.release]
-lto = "thin"
-codegen-units = 1

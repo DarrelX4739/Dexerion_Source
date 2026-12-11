@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const {once} = require('node:events');
 const {launchDexerion} = require('./app');
-const {clickOption} = require('./options-menu-fixture');
+const {clickPaletteAction} = require('./options-menu-fixture');
 
 test('sidebar stars, live pins and optional toolbar retain bookmarks without a New Tab shelf', async () => {
   const visits = [];
@@ -27,9 +27,7 @@ test('sidebar stars, live pins and optional toolbar retain bookmarks without a N
     const toolbar = win.locator('#bookmarkbar');
     await expect(win.locator('#bookmark-btn')).toHaveCount(0);
     const toggleBookmark = async () => {
-      await win.locator('#menu-btn').click();
-      await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded','true');
-      await expect.poll(()=>clickOption(app,'bookmark')).toBe(true);
+      await clickPaletteAction(win, 'Toggle bookmark for this page');
       await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded','false');
     };
     const hasBookmark = async url => Object.values((await state()).bookmarks.roots).flat().some(b=>b.url===url);

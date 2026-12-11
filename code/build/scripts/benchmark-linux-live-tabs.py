@@ -46,54 +46,8 @@ def tree(root):
             return {pid: table[pid][1:] for pid in owned}
         owned = next_owned
 
-PROCESS_ROLES = ('browser', 'renderer', 'gpu-process', 'utility', 'zygote', 'crashpad-handler', 'other')
-ANGLE_BACKENDS = (b'swiftshader',b'swiftshader-webgl',b'gl',b'gles',b'vulkan',b'default')
-GL_BACKENDS = (b'angle',b'desktop',b'egl',b'swiftshader',b'disabled')
-
-def classify_argv(root, pid, argv):
-    if pid == root:
-        role = 'browser'
-    else:
-        kinds = [part[7:] for part in argv if part.startswith(b'--type=')]
-        allowed = {r.encode('ascii'):r for r in PROCESS_ROLES[1:-1]}
-        if len(kinds)==1 and kinds[0] in allowed:
-            role = allowed[kinds[0]]
-        elif argv and Path(os.fsdecode(argv[0])).name == 'chrome_crashpad_handler':
-            role = 'crashpad-handler'
-        else:
-            role = 'other'
-    hints=[]
-    if role in ('browser','gpu-process'):
-        for name,values in ((b'--use-angle=',ANGLE_BACKENDS),(b'--use-gl=',GL_BACKENDS)):
-            hints.extend(part.decode('ascii')
-                         for part in argv if part.startswith(name) and part[len(name):] in values)
-        if b'--disable-gpu' in argv:
-            hints.append('--disable-gpu')
-    return role,tuple(sorted(set(hints)))
-
-def read_process_roles(snapshot, root):
-    roles,hints={},set()
-    for pid,(birth,_) in snapshot.items():
-        proc=Path('/proc')/str(pid)
-        if parse_stat((proc/'stat').read_text())[1] != birth:
-            raise RuntimeError('process changed generation before role classification')
-        try:
-            with (proc/'cmdline').open('rb') as f:
-                prefix=f.read(65536)
-            argv=prefix.split(b'\x00')
-            if len(prefix)==65536: argv=argv[:-1]
-        except PermissionError:
-            argv=[] # keep it unattributed; never read those arguments as root
-        role,names=classify_argv(root,pid,argv)
-        if parse_stat((proc/'stat').read_text())[1] != birth:
-            raise RuntimeError('process changed generation during role classification')
-        roles[pid]=role
-        hints.update(names)
-    return roles,sorted(hints)
-
-def read_memory(snapshot, roles=None):
+def read_memory(snapshot):
     values = []
-    groups={role:{'pssKiB':0,'privateKiB':0,'count':0} for role in PROCESS_ROLES} if roles else None
     for pid, (birth, _) in snapshot.items():
         p = Path('/proc')/str(pid)
         try:
@@ -108,14 +62,8 @@ def read_memory(snapshot, roles=None):
         if len(metrics) != 3:
             raise RuntimeError('incomplete smaps rollup')
         values.append(metrics)
-        if groups is not None:
-            row=groups[roles[pid]]
-            row['pssKiB']+=metrics['Pss']
-            row['privateKiB']+=metrics['Private_Clean']+metrics['Private_Dirty']
-            row['count']+=1
-    total={'pssMiB':sum(row['Pss'] for row in values)/1024,
-           'privateMiB':sum(row['Private_Clean']+row['Private_Dirty'] for row in values)/1024}
-    return {**total,'memoryRoles':groups} if groups is not None else total
+    return {'pssMiB':sum(row['Pss'] for row in values)/1024,
+            'privateMiB':sum(row['Private_Clean']+row['Private_Dirty'] for row in values)/1024}
 
 def delta_cpu(first, last, seconds):
     if {pid: v[0] for pid,v in first.items()} != {pid: v[0] for pid,v in last.items()}:
@@ -124,15 +72,6 @@ def delta_cpu(first, last, seconds):
     if min(differences) < 0:
         return None
     return sum(differences)*100/os.sysconf('SC_CLK_TCK')/seconds
-
-def cpu_by_role(first,last,seconds,roles):
-    if delta_cpu(first,last,seconds) is None or set(roles)!=set(last):
-        return None
-    groups=dict.fromkeys(PROCESS_ROLES,0)
-    for pid in roles:
-        groups[roles[pid]]+=last[pid][1]-first[pid][1]
-    scale=100/os.sysconf('SC_CLK_TCK')/seconds
-    return {k:v*scale for k,v in groups.items()}
 
 HTML = """<!doctype html><meta charset=utf-8><title>Local matched workload</title>
 <style>body{margin:0}canvas{display:block}</style><canvas width=640 height=360></canvas>
@@ -316,7 +255,7 @@ def report_median(values):
     return statistics.median(values) if len(values) >= 3 else None
 
 def measure(kind, exe, fixture, urls, routes, animated, settle, sample,
-            dexerion_version, preflight=False, process_roles=False):
+            dexerion_version, preflight=False):
     with tempfile.TemporaryDirectory(prefix='dex-live-'+kind+'-') as profile, tempfile.TemporaryFile() as stderr:
         args=launch_args(kind,profile,dexerion_version)
         env=os.environ.copy()
@@ -382,8 +321,7 @@ def measure(kind, exe, fixture, urls, routes, animated, settle, sample,
             time.sleep(sample)
             two=tree(proc.pid)
             end=time.monotonic()
-            roles,hints=read_process_roles(two,proc.pid) if process_roles else (None,[])
-            ram=read_memory(two,roles)
+            ram=read_memory(two)
             if {p:r[0] for p,r in tree(proc.pid).items()} != {p:r[0] for p,r in two.items()}:
                 raise RuntimeError('process set changed during memory sample')
             after=wait_for(proof,4,'foreground missing at end')
@@ -396,8 +334,7 @@ def measure(kind, exe, fixture, urls, routes, animated, settle, sample,
             if animated and not 25 <= fps <= 90:
                 raise RuntimeError('foreground animation rate outside eligible range')
             return {**ram,'cpuPctOneCore':delta_cpu(one,two,end-start),'fps':fps if animated else None,
-                    'viewport':[after['w'],after['h']],'processes':len(two),
-                    **({'cpuRoles':cpu_by_role(one,two,end-start,roles),'graphicsLaunchHints':hints} if roles is not None else {})}
+                    'viewport':[after['w'],after['h']],'processes':len(two)}
         except (OSError,RuntimeError,subprocess.SubprocessError,ValueError,ZeroDivisionError) as error:
             raise RuntimeError(f'{error}; evidence: '+json.dumps(
                 diagnostics(proc,profile,stderr,fixture,routes),ensure_ascii=False)) from error
@@ -425,9 +362,8 @@ def paired(rows, key):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('--dexerion',required=True)
-    for name in ('chrome','edge','firefox'):
-        p.add_argument('--'+name)
+    for name in ('dexerion','chrome','firefox'):
+        p.add_argument('--'+name,required=True)
     p.add_argument('--source',required=True)
     p.add_argument('--dexerion-version',required=True)
     p.add_argument('--out',required=True,type=Path)
@@ -436,33 +372,26 @@ def main():
     p.add_argument('--sample',type=float,default=10)
     p.add_argument('--scenarios',nargs='+',choices=SCENARIOS,default=list(SCENARIOS))
     p.add_argument('--preflight-only',action='store_true')
-    p.add_argument('--process-roles',action='store_true')
     args=p.parse_args()
     if not re.fullmatch(r'[a-f0-9]{40}',args.source) or not os.environ.get('DISPLAY'):
         p.error('exact source SHA and isolated display required')
-    if args.process_roles and not (os.environ.get('GITHUB_ACTIONS')=='true'
-            and os.environ.get('GITHUB_REF')=='refs/heads/review/dec07-native-qa'
-            and os.environ.get('GITHUB_SHA')==args.source):
-        p.error('process attribution is restricted to isolated exact review jobs')
     try:
         state = dexerion_startup_state(args.dexerion_version)
     except ValueError as error:
         p.error(str(error))
     if any(os.environ.get(name) for name in ('ELECTRON_DISABLE_SANDBOX','MOZ_DISABLE_CONTENT_SANDBOX')):
         p.error('a browser sandbox disabling environment variable is set')
-    compare=tuple(k for k in ('chrome','edge','firefox') if getattr(args,k))
-    if len(compare) not in (1,2):
-        p.error('provide one or two official comparator binaries')
-    used=('dexerion',*compare)
-    orders=([used,used[::-1]]*3 if len(compare)==1 else
-        [used,used[::-1],(used[1],used[2],used[0]),(used[0],used[2],used[1]),
-         (used[2],used[0],used[1]),(used[1],used[0],used[2])])
+    used=('dexerion','chrome','firefox')
+    orders=[used,used[::-1],(used[1],used[2],used[0]),(used[0],used[2],used[1]),
+            (used[2],used[0],used[1]),(used[1],used[0],used[2])]
     data={'source':args.source,'host':platform.release(),'display':'1440x1024 Xvfb; 1280x900 browser windows; no hardware GPU/power claims',
-          'versions':{'dexerion':args.dexerion_version,**{k:command(getattr(args,k),'--version') for k in compare}},
+          'versions':{'dexerion':args.dexerion_version,
+                      **{k:command(getattr(args,k),'--version') for k in ('chrome','firefox')}},
           'dexerionStartupUiState':state,
           'navigation': {'dexerion':'native address-field click and keyboard submission',
-                         **{k:'native address shortcut and keyboard submission' for k in compare}},
-          'preflight':{}, 'mode':'owned-roles' if args.process_roles else 'full',
+                         'chrome':'native address shortcut and keyboard submission',
+                         'firefox':'native address shortcut and keyboard submission'},
+          'preflight':{},
           'repetitions':args.reps,'settleSeconds':args.settle,'sampleSeconds':args.sample,'scenarios':{}}
     fixture=Fixture()
     fixture.begin()
@@ -497,7 +426,7 @@ def main():
                     routes, urls=fixture.setup(f'{name}-{index}-{i}',count,animate)
                     try:
                         row[kind]=measure(kind,getattr(args,kind),fixture,urls,routes,animate,
-                                          args.settle,args.sample,args.dexerion_version,process_roles=args.process_roles)
+                                          args.settle,args.sample,args.dexerion_version)
                         print(name,index+1,kind,'valid',flush=True)
                     except (OSError,RuntimeError,subprocess.SubprocessError,ValueError,ZeroDivisionError) as e:
                         row[kind+'Error']=str(e)

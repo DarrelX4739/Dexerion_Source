@@ -141,33 +141,3 @@ test('paired review admits only the exact Orbit migration with both subsets and 
     put(assets+old[0],Buffer.alloc(1));
   })),/replace both old Geist subsets/);
 });
-
-test('post-Orbit pair checks both budgets, exact fonts, all paths and documentation', async t => {
-  const fonts = path.join(__dirname, '../../code/assets/fonts');
-  function orbit(put,{doc='untouched help',extra='',old=false,notice=false,omit=false}={}) {
-    for (const file of ['OFL-Geist.txt','dexerion-sans-orbit-latin.woff2',
-      'dexerion-sans-orbit-latin-ext.woff2','Dexerion-Sans-Orbit-NOTICE.txt']) {
-      put('assets/fonts/'+file,notice&&file.endsWith('NOTICE.txt')?'tampered':fs.readFileSync(path.join(fonts,file)));
-    }
-    if(old) put('assets/fonts/geist-latin-wght-normal.woff2','duplicate');
-    put('guide.md',doc); put('src/main/core.js','same core'+extra);
-    if(!omit) put('src/main/small.js','still required');
-  }
-  const base=await fixture(t,orbit), candidate=await fixture(t,put=>orbit(put,{extra:'a'.repeat(210)}));
-  const result=compareReviewFootprint(base,candidate,{orbitPair:true});
-  assert.deepEqual(result.removed,[]);
-  assert(result.deltaBytes>=210&&result.deltaBytes<=4096);
-  assert.throws(()=>compareReviewFootprint(base,candidate),/historical developer QA log/);
-  const rejected=[
-    [{omit:true},/post-Orbit packaged paths removed/],
-    [{doc:'tampered'},/notice or documentation changed/],
-    [{old:true},/old Geist subsets/],
-    [{notice:true},/reviewed copy/],
-    [{extra:'a'.repeat(5000)},/archive grew/],
-  ];
-  for (const [opts,error] of rejected) {
-    await assert.rejects(async()=>compareReviewFootprint(base,await fixture(t,put=>orbit(put,opts)),{orbitPair:true}),error);
-  }
-  const unsafe=await fixture(t,put=>{orbit(put);put('TESTLOG.md','bad');});
-  assert.throws(()=>compareReviewFootprint(unsafe,candidate,{orbitPair:true}),/both independent budgets/);
-});

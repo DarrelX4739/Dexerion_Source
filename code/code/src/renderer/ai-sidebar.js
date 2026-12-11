@@ -10,6 +10,17 @@
   const files = $('#ai-files');
   const pending = $('#ai-pending');
   const setup = $('#ai-setup');
+  let setupDismissed = false;
+  const aiDismissIcon = "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M6 6l12 12M18 6 6 18\"/></svg>";
+  function createAiDismiss(label, handler, role) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'ai-icon-btn ai-explicit-close ai-menu-dismiss';
+    button.title = label; button.setAttribute('aria-label', label);
+    if (role) button.setAttribute('role', role);
+    button.innerHTML = aiDismissIcon;
+    button.addEventListener('click', handler);
+    return button;
+  }
   const taskbarTitle = $('#ai-taskbar-title');
   const taskbarStatus = $('#ai-taskbar-status');
   const effortBtn = $('#ai-effort-btn');
@@ -328,8 +339,9 @@
     if (row) {
       const rect = row.getBoundingClientRect();
       const panelRect = panel.getBoundingClientRect();
-      picker.style.top = Math.max(0, rect.top - panelRect.top - 6) + 'px';
-      picker.style.left = Math.max(8, Math.min(rect.left - panelRect.left, panelRect.width - 276)) + 'px';
+      const factor = window.DexShellAppearance?.scale() || 1;
+      picker.style.top = Math.max(0, rect.top - panelRect.top - 6 * factor) + 'px';
+      picker.style.left = Math.max(8 * factor, Math.min(rect.left - panelRect.left, panelRect.width - 276 * factor)) + 'px';
     }
     searchEl.focus();
   }
@@ -799,6 +811,7 @@
         wrap.appendChild(badge);
       }
       window.DexArtifacts.render(wrap, extra.artifact, {
+        sidebarMenus: true,
         onLink: openAiLink,
         onToast: hintNote,
         // The Code panel edits this exact message: it needs where the artifact
@@ -1629,7 +1642,7 @@
     const viewport = messages.getBoundingClientRect();
     if (!viewport.height) return;
     const offset = panel.getBoundingClientRect().bottom - viewport.bottom;
-    panel.style.setProperty('--ai-float-bottom', (Math.max(0, Math.ceil(offset)) + 10) + 'px');
+    panel.style.setProperty('--ai-float-bottom', (Math.max(0, Math.ceil(offset)) + 10 * (window.DexShellAppearance?.scale() || 1)) + 'px');
     updateScrollFloats();
   }
 
@@ -2522,7 +2535,7 @@
       const kwt = $('#ai-keywarn-text');
       if (kwt && !configured) kwt.textContent = 'Tasks, Focus Timer, bookmarks and appearance work without a key. Type /help for examples. Connect a provider for chat and research.';
     }
-    if (setup) setup.hidden = ready;
+    if (setup) setup.hidden = ready || setupDismissed;
     const stepKey = $('#ai-step-key'), stepModel = $('#ai-step-model');
     if (stepKey) stepKey.hidden = ready;
     if (stepModel) stepModel.hidden = !ready;
@@ -3338,6 +3351,7 @@ function sanitizeInput(text) {
   let skillList = null;
   let tabList = null;
   let popMode = '';
+  let popRevision = 0;
   let popItems = [];
   let popIndex = 0;
 
@@ -3353,6 +3367,7 @@ function sanitizeInput(text) {
   }
 
   function closePop() {
+    ++popRevision;
     popMode = '';
     popItems = [];
     popIndex = 0;
@@ -3367,7 +3382,16 @@ function sanitizeInput(text) {
     title.textContent = popMode === '@'
       ? (popItems.length ? 'Open tabs' : 'No matching tabs')
       : (popItems.length ? 'Skills · /help for the full list' : 'No matching skills');
-    popMenu.appendChild(title);
+    const dismissHeader = document.createElement('div');
+    dismissHeader.className = 'ai-dismiss-header';
+    const dismiss = createAiDismiss('Close suggestions', () => { closePop(); input.focus({ preventScroll: true }); });
+    dismiss.addEventListener('mousedown', event => event.preventDefault());
+    dismissHeader.append(title, dismiss);
+    popMenu.appendChild(dismissHeader);
+    const options = document.createElement('div');
+    options.setAttribute('role', 'listbox');
+    options.setAttribute('aria-label', 'Skills and tabs');
+    popMenu.appendChild(options);
     popItems.forEach((item, index) => {
       const row = document.createElement('button');
       row.type = 'button';
@@ -3396,15 +3420,18 @@ function sanitizeInput(text) {
         popIndex = index;
         renderPop();
       });
-      popMenu.appendChild(row);
+      options.appendChild(row);
     });
     popMenu.hidden = false;
   }
 
   async function openPop(mode, query) {
+    const revision = ++popRevision;
     const q = String(query || '').toLowerCase();
     if (mode === '@') {
-      tabList = await window.dexerion.invoke('dex:ai-tabs-list').catch(() => []) || [];
+      const tabs = await window.dexerion.invoke('dex:ai-tabs-list').catch(() => []) || [];
+      if (revision !== popRevision) return;
+      tabList = tabs;
       popItems = tabList
         .filter((t) => !q || (String(t.title || '') + ' ' + String(t.url || '')).toLowerCase().includes(q))
         .slice(0, 8)
@@ -3420,6 +3447,7 @@ function sanitizeInput(text) {
         });
     } else {
       const list = await loadSkillList();
+      if (revision !== popRevision) return;
       popItems = list
         .filter((s) => !q || (s.name + ' ' + s.id + ' ' + s.description).toLowerCase().includes(q))
         .slice(0, 9)
@@ -3685,7 +3713,7 @@ function sanitizeInput(text) {
       if (fresh && fresh.hasKey && seq === loadStatusSeq && previous === lastStatus) applyStatus(fresh, seq);
     }
     if (!nativeCommand && !hasKey) {
-      setup.hidden = false;
+      setupDismissed = false; setup.hidden = false;
       const msg = $('#ai-key-message');
       if (msg) msg.textContent = 'Connect an AI provider for this request. You can still try “List my tasks” or “Start a 25-minute Focus Timer” without a key.';
       return;
@@ -4210,6 +4238,7 @@ function sanitizeInput(text) {
     if (!open && restoreFocus) { try { moreBtn.focus(); } catch { /* best effort */ } }
   }
   setMoreMenu(false);
+  on('ai-tools-menu-close', 'click', () => setMoreMenu(false, true));
   if (moreBtn && moreMenu) {
     moreBtn.addEventListener('click', () => setMoreMenu(moreMenu.hidden));
     moreBtn.addEventListener('keydown', (ev) => {
@@ -4337,11 +4366,11 @@ function sanitizeInput(text) {
   on('ai-settings-close', 'click', () => hideAllSheets(true));
   on('ai-setup-open', 'click', () => {
     hideAllSheets(true);
-    setup.hidden = false;
+    setupDismissed = false; setup.hidden = false;
     loadStatusDebounced();
   });
   on('ai-keywarn-action', 'click', () => {
-    setup.hidden = false;
+    setupDismissed = false; setup.hidden = false;
     loadStatusDebounced();
     input.focus();
   });
@@ -4406,7 +4435,13 @@ function sanitizeInput(text) {
     await loadStatusDebounced();
   });
   on('ai-key', 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); connectKey(); } });
-  on('ai-setup-done', 'click', () => { setup.hidden = true; input.focus(); });
+  const closeSetup = () => {
+    setupDismissed = true;
+    if (setup) setup.hidden = true;
+    input.focus({ preventScroll: true });
+  };
+  on('ai-setup-close', 'click', closeSetup);
+  on('ai-setup-done', 'click', closeSetup);
   // Sheets are modal surfaces inside the sidebar. Hidden ones are inert (so
   // their controls never sit in the Tab order), the open one traps Tab, and
   // Escape returns focus to whatever opened it.
@@ -4675,6 +4710,10 @@ function sanitizeInput(text) {
     if (!menu) return;
     if (!menu.hidden) { menu.hidden = true; return; }
     menu.replaceChildren();
+    menu.appendChild(createAiDismiss('Close download formats', () => {
+      menu.hidden = true;
+      $('#ai-report-download')?.focus({ preventScroll: true });
+    }, 'menuitem'));
     for (const pair of EXPORT_FORMATS) {
       const item = document.createElement('button');
       item.type = 'button';
@@ -4719,8 +4758,9 @@ function sanitizeInput(text) {
     }
     const rect = selection.getRangeAt(0).getBoundingClientRect();
     const host = sheet.getBoundingClientRect();
-    btn.style.top = Math.max(46, rect.top - host.top - 30) + 'px';
-    btn.style.left = Math.max(8, Math.min(rect.left - host.left, host.width - 92)) + 'px';
+    const factor = window.DexShellAppearance?.scale() || 1;
+    btn.style.top = Math.max(46 * factor, rect.top - host.top - 30 * factor) + 'px';
+    btn.style.left = Math.max(8 * factor, Math.min(rect.left - host.left, host.width - 92 * factor)) + 'px';
     btn.hidden = false;
   }
 
@@ -4887,7 +4927,10 @@ function sanitizeInput(text) {
     }
   }
 
-  let uiPrefs = { showUsage: true, aiLayout: 'a', width: 432 };
+  const AI_W_MIN = 320;
+  const AI_W_MAX = 720;
+  const AI_W_DEFAULT = 540;
+  let uiPrefs = { showUsage: true, aiLayout: 'a', width: AI_W_DEFAULT };
   async function loadUiPrefs() {
     const prefs = await window.dexerion.invoke('dex:ai-ui-get').catch(() => null);
     if (prefs && typeof prefs === 'object') uiPrefs = prefs;
@@ -4899,9 +4942,6 @@ function sanitizeInput(text) {
   // The panel is anchored right, so dragging the left edge left widens it.
   // The width is mirrored to the account prefs so main can inset the page
   // view, and it is restored on the next boot.
-  const AI_W_MIN = 320;
-  const AI_W_MAX = 720;
-  const AI_W_DEFAULT = 432;
   function clampAiWidth(value) {
     const n = Number(value);
     return Math.max(AI_W_MIN, Math.min(AI_W_MAX, Number.isFinite(n) ? Math.round(n) : AI_W_DEFAULT));
@@ -4932,7 +4972,7 @@ function sanitizeInput(text) {
       else timer = setTimeout(() => send(next), 120);
       return next;
     };
-    const fromPointer = (clientX) => clampAiWidth(window.innerWidth - clientX);
+    const fromPointer = (clientX) => clampAiWidth((window.innerWidth - clientX) / (window.DexShellAppearance?.scale() || 1));
     const stop = () => {
       if (pointerId === null) return;
       const capturedId = pointerId;

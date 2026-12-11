@@ -2,15 +2,10 @@
 
 (function expose(root) {
   const catalog = Object.freeze([
-    ['timer', 'Focus timer', 'M12 3v3m-3-3h6m4 4 1-1M12 10v4l2 1m-2 7a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z'],
+    ['timer', 'Focus timer', 'M5 3h14M5 21h14M7 3v4l5 5-5 5v4m10-18v4l-5 5 5 5v4'],
     ['tasks', 'Tasks', 'm3 7 2 2 3-4m-5 9 2 2 3-4m3-5h10m-10 7h10m-10 7h10'],
     ['notes', 'Quick notes', 'M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h4'],
-    ['calculator', 'Calculator', 'M6 3h12v18H6zM9 7h6m-6 4h1m4 0h1m-6 3h1m4 0h1m-6 3h1m4 0h1'],
-    ['units', 'Unit converter', 'M3 8h17l-4-4m4 4-4 4m5 4H4l4-4m-4 4 4 4'],
     ['stopwatch', 'Stopwatch', 'M9 3h6m-3 0v3m7 1 2-2m-9 5v4m8 0a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z'],
-    ['clock', 'World clock', 'M3 12h18m-9-9c2 2 3 5 3 9s-1 7-3 9c-2-2-3-5-3-9s1-7 3-9Zm9 9a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
-    ['random', 'Dice and coin', 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm3 4h.01M12 12h.01M16 16h.01'],
-    ['text', 'Text tools', 'M3 5h18M12 5v14m-4 0h8'],
     ['nowPlaying', 'Now Playing', 'M3 12h2m2-4v8m4-12v16m4-12v8m4-6v4m2-2h1'],
   ].map(([id, title, iconPath]) => Object.freeze({ id, title, iconPath })));
   const storeKey = 'dexerion.sidebarTools.v1';
@@ -118,23 +113,6 @@
       b.type = 'button'; b.onclick = action; parent.append(b);
       return b;
     }
-    function selection(parent, label, entries) {
-      const s = field(parent, label, make('select'));
-      replaceOptions(s, entries);
-      return s;
-    }
-    function replaceOptions(select, entries) {
-      select.replaceChildren(...entries.map(entry => {
-        const opt = make('option', Array.isArray(entry) ? entry[1] : entry);
-        opt.value = Array.isArray(entry) ? entry[0] : entry;
-        return opt;
-      }));
-    }
-    function numeric(parent, label, initial) {
-      const input = make('input');
-      input.type = 'number'; input.step = 'any'; input.value = initial;
-      return field(parent, label, input);
-    }
     function output(parent, label) {
       const o = make('output'); o.setAttribute('aria-label', label); parent.append(o);
       return o;
@@ -150,9 +128,11 @@
         .catch(()=>{});
     } catch {}
     function notesBody(body) {
+      body.classList.add('sidebar-notes');
       const t = field(body, 'Local notes', make('textarea'));
       t.rows = 5; t.maxLength = 20000; t.placeholder = 'Write a note…';
-      const feedback = output(body, 'Notes status');
+      const footer = make('div'); footer.className = 'sidebar-notes-footer'; body.append(footer);
+      const feedback = output(footer, 'Notes status');
       feedback.textContent = 'Stored on this browser profile.';
       let baseline=null, revision=0, edits=0, cleanEdit=0;
       let pending=null, loading=false, checkingSave=false, conflict=false, shown=false;
@@ -205,7 +185,7 @@
         }
       }
       t.disabled=true;
-      const save=button(body,'Save note',async()=>{
+      const save=button(footer,'Save note',async()=>{
         if(baseline===null || pending)return;
         const text=t.value, expected=baseline;
         const request={edit:edits,refresh:loading};
@@ -249,95 +229,60 @@
         }
       };
     }
-    function calculatorBody(body) {
-      const a = numeric(body, 'First number', '0');
-      const op = selection(body, 'Operation', [['+', 'Add (+)'], ['-', 'Subtract (−)'], ['*', 'Multiply (×)'], ['/', 'Divide (÷)']]);
-      const b = numeric(body, 'Second number', '0');
-      const answer = output(body, 'Calculator result');
-      function update() { answer.textContent = numberText(calculate(a.valueAsNumber, b.valueAsNumber, op.value)); }
-      body.addEventListener('input', update); body.addEventListener('change', update); update();
-    }
-    function unitsBody(body) {
-      const kind = selection(body, 'Measurement', Object.keys(unitTypes));
-      const value = numeric(body, 'Amount', '1');
-      const from = selection(body, 'From unit', []), to = selection(body, 'To unit', []);
-      const answer = output(body, 'Conversion result');
-      function update() { answer.textContent = numberText(convert(value.valueAsNumber, kind.value, from.value, to.value)); }
-      function changeKind() {
-        const entries = Object.keys(unitTypes[kind.value]);
-        replaceOptions(from, entries); replaceOptions(to, entries); to.selectedIndex = 1;
-        update();
-      }
-      kind.addEventListener('change', changeKind); body.addEventListener('input', update);
-      body.addEventListener('change', update); changeKind();
-    }
     function stopwatchBody(body) {
+      body.classList.add('sidebar-stopwatch');
       let row={elapsed:0,running:false}, observed=0, ticker=null, visible=false;
-      const display=output(body,'Elapsed time');
+      const readout=make('div'); readout.className='sidebar-stopwatch-readout'; body.append(readout);
+      const heading=make('div'); heading.className='sidebar-stopwatch-heading'; readout.append(heading);
+      const caption=make('span','Elapsed time'); caption.className='sidebar-stopwatch-caption';
+      caption.setAttribute('aria-hidden','true'); heading.append(caption);
+      const status=make('span'); status.className='sidebar-stopwatch-status';
+      status.setAttribute('role','status'); heading.append(status);
+      const display=output(readout,'Elapsed time');
+      // Announce state changes rather than speaking over the user on every tick.
+      display.setAttribute('aria-live','off');
       const view=()=>{
         const total=Math.floor((row.elapsed+(row.running?win.performance.now()-observed:0))/1000);
-        display.textContent=[Math.floor(total/3600),Math.floor(total/60)%60,total%60]
+        const elapsed=[Math.floor(total/3600),Math.floor(total/60)%60,total%60]
           .map(n=>String(n).padStart(2,'0')).join(':');
+        if(display.textContent!==elapsed) display.textContent=elapsed;
       };
       function update() {
         if(ticker!==null) {win.clearInterval(ticker);ticker=null;}
         view();
         if(visible && row.running && !doc.hidden) ticker=win.setInterval(view,250);
       }
+      function paintState() {
+        const phase=row.running?'running':row.elapsed>0?'paused':'ready';
+        if(readout.dataset.phase===phase)return;
+        readout.dataset.phase=phase;
+        status.textContent=row.running?'Running':phase==='paused'?'Paused':'Ready';
+        toggleLabel.textContent=row.running?'Pause':'Start';
+        toggleIcon.setAttribute('d',row.running?'M9 5v14m6-14v14':'m8 5 11 7-11 7z');
+      }
       function receive(next) {
         if(!next) return;
-        row=next;observed=win.performance.now();toggle.textContent=row.running?'Pause':'Start';update();
+        row=next;observed=win.performance.now();paintState();update();
       }
       const run=action=>bridge?.invoke('dex:sidebar-stopwatch',action).then(receive).catch(()=>{});
-      const actions=make('div');actions.className='sidebar-tool-actions';body.append(actions);
-      const toggle=button(actions,'Start',()=>run(row.running?'pause':'start'));
-      button(actions,'Reset',()=>run('reset'));
+      const actions=make('div');actions.className='sidebar-stopwatch-actions';body.append(actions);
+      function transport(iconPath,label,act) {
+        const control=button(actions,'',act);
+        const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
+        svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');
+        const path=doc.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',iconPath);svg.append(path);
+        const text=make('span',label);control.replaceChildren(svg,text);
+        return [control,text,path];
+      }
+      const [toggle,toggleLabel,toggleIcon]=transport('m8 5 11 7-11 7z','Start',()=>run(row.running?'pause':'start'));
+      toggle.className='sidebar-stopwatch-primary';
+      transport('M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6','Reset',()=>run('reset'));
       bridge?.on('dex:sidebar-stopwatch-changed',receive);
-      view();
+      paintState();view();
       return show=>{visible=show;if(show) run('status');update();};
     }
-    function worldClockBody(body) {
-      const zone = selection(body, 'Time zone', [
-        ['UTC', 'UTC'], ['Australia/Sydney', 'Sydney'], ['Europe/London', 'London'],
-        ['Asia/Tokyo', 'Tokyo'], ['Asia/Kolkata', 'Kolkata'], ['America/New_York', 'New York'],
-        ['America/Los_Angeles', 'Los Angeles'], ['Pacific/Auckland', 'Auckland'],
-      ]);
-      const display = output(body, 'Local time');
-      let ticker = null, formatter;
-      function view() { display.textContent = formatter.format(new Date()); }
-      function bind() {
-        formatter = new Intl.DateTimeFormat(undefined, {
-          timeZone: zone.value, weekday: 'short', hour: 'numeric', minute: '2-digit',
-        });
-        view();
-      }
-      zone.addEventListener('change', bind); bind();
-      return visible => {
-        if (ticker != null) { win.clearInterval(ticker); ticker = null; }
-        if (visible && !doc.hidden) { view(); ticker = win.setInterval(view, 15000); }
-      };
-    }
-    function randomBody(body) {
-      const display = output(body, 'Roll or flip result'); display.textContent = '—';
-      const die = selection(body, 'Die sides', ['4', '6', '8', '10', '12', '20']);
-      die.value = '6';
-      const actions = make('div'); actions.className = 'sidebar-tool-actions'; body.append(actions);
-      button(actions, 'Roll die', () => { display.textContent = String(1 + Math.floor(Math.random() * Number(die.value))); });
-      button(actions, 'Flip coin', () => { display.textContent = Math.random() < .5 ? 'Heads' : 'Tails'; });
-    }
-    function textBody(body) {
-      const t = field(body, 'Text to inspect', make('textarea')); t.rows = 4; t.maxLength = 20000;
-      const display = output(body, 'Text counts');
-      function update() {
-        const { words, characters, lines } = textCounts(t.value);
-        display.textContent = words + ' words · ' + characters + ' chars · ' + lines + ' lines';
-      }
-      t.addEventListener('input', update); update();
-      const actions = make('div'); actions.className = 'sidebar-tool-actions'; body.append(actions);
-      button(actions, 'UPPERCASE', () => { t.value = t.value.toLocaleUpperCase().slice(0, t.maxLength); update(); });
-      button(actions, 'lowercase', () => { t.value = t.value.toLocaleLowerCase().slice(0, t.maxLength); update(); });
-    }
     function nowPlayingBody(body) {
+      body.classList.add('sidebar-now-playing');
       const status = make('div', 'No tabs are playing audio in this window.');
       status.className = 'sidebar-media-status';
       status.setAttribute('role', 'status');
@@ -348,18 +293,36 @@
         // focused row is replaced by a later audio snapshot.
         if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
       });
-      body.append(status, list);
+      const feedback = make('p');
+      feedback.className = 'sidebar-media-feedback';
+      feedback.setAttribute('role','status');
+      feedback.hidden = true;
+      body.append(status, list, feedback);
       const rows = new Map();
-      let watching = false;
+      let watching = false, watchGeneration = 0;
       const bridge = win.dexerion;
       const run = (id, action) => bridge.invoke('dex:now-playing-action', id, action)
         .then(ok => { if (ok && action === 'switch' && active === 'nowPlaying') dismiss(false); })
         .catch(() => {});
+      async function playback(id, row) {
+        if (row.transport.hasAttribute('aria-disabled')) return;
+        const action = row.paused ? 'resume' : 'pause';
+        const generation = watchGeneration;
+        row.transport.setAttribute('aria-disabled', 'true');
+        feedback.hidden = true;
+        const ok = await bridge.invoke('dex:now-playing-action', id, action).catch(() => false);
+        row.transport.removeAttribute('aria-disabled');
+        if (!watching || watchGeneration !== generation || ok) return;
+        feedback.textContent = action === 'pause'
+          ? 'Could not pause this player. Try its controls in the tab.'
+          : 'Could not resume all playback. Try the controls in the tab.';
+        feedback.hidden = false;
+      }
       bridge.on('dex:now-playing-state', items => {
         if (!watching) return;
         const focused = doc.activeElement;
         const order = list.contains(focused) && doc.hasFocus() ? [...rows.values()] : [];
-        const index = order.findIndex(row => row.go === focused || row.mute === focused);
+        const index = order.findIndex(row => row.go === focused || row.mute === focused || row.transport === focused);
         const keep = new Set(items.map(item => item.id));
         for (const [id, row] of rows) {
           if (!keep.has(id)) { row.root.remove(); rows.delete(id); }
@@ -368,19 +331,41 @@
           let row = rows.get(item.id);
           if (!row) {
             const root = make('li'), title = make('strong'), detail = make('span');
-            const actions = make('div');
+            const track = make('div'), actions = make('div'), metadata = make('div');
+            track.className = 'sidebar-media-track';
+            metadata.className = 'sidebar-media-metadata';
+            const art = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            art.setAttribute('viewBox', '0 0 24 24');
+            art.setAttribute('aria-hidden', 'true');
+            art.setAttribute('focusable', 'false');
+            const signal = doc.createElementNS(art.namespaceURI, 'path');
+            signal.setAttribute('d', 'M5 10v4m5-8v12m5-16v20m5-13v6');
+            art.append(signal);
+            metadata.append(title, detail);
+            track.append(art, metadata);
             actions.className = 'sidebar-tool-actions';
-            root.append(title, detail, actions);
+            root.append(track, actions);
+            const transport = button(actions, 'Pause', () => void playback(item.id, row));
+            transport.className = 'sidebar-media-transport';
             const go = button(actions, 'Switch tab', () => run(item.id, 'switch'));
             const mute = button(actions, 'Mute', () => run(item.id, row.muted ? 'unmute' : 'mute'));
-            row = { root, title, detail, go, mute, muted: false };
+            row = { root, title, detail, go, mute, transport, muted: false, paused: false };
             rows.set(item.id, row);
             list.append(root);
           }
           row.muted = item.muted;
+          row.paused = Boolean(item.paused);
+          row.root.toggleAttribute('data-playing-paused', row.paused);
+          row.root.toggleAttribute('data-current', item.active);
+          row.root.toggleAttribute('data-muted', item.muted);
           row.title.textContent = item.title;
           row.title.title = item.title;
-          row.detail.textContent = (item.muted ? 'Muted' : 'Playing audio') + (item.active ? ' · Current tab' : '');
+          const state = row.paused ? (item.muted ? 'Player paused · Tab muted' : 'Player paused')
+            : item.muted ? 'Muted' : 'Playing audio';
+          row.detail.textContent = state + (item.active ? ' · Current tab' : '');
+          const playbackLabel = row.paused ? 'Resume' : 'Pause';
+          if (row.transport.textContent !== playbackLabel) row.transport.textContent = playbackLabel;
+          row.transport.setAttribute('aria-label', playbackLabel + ' ' + item.title);
           row.mute.textContent = item.muted ? 'Unmute' : 'Mute';
           row.mute.setAttribute('aria-label', row.mute.textContent + ' ' + item.title);
           row.go.disabled = item.active;
@@ -389,9 +374,9 @@
         status.textContent = items.length ? '' : 'No tabs are playing audio in this window.';
         status.hidden = items.length > 0;
         if (index >= 0 && !focused.isConnected && doc.activeElement === doc.body && doc.hasFocus()) {
-          const action = order[index].go === focused ? 'go' : 'mute';
+          const action = order[index].go === focused ? 'go' : order[index].mute === focused ? 'mute' : 'transport';
           const nearby = [...order.slice(index + 1), ...order.slice(0, index).reverse(), ...rows.values()];
-          const replacement = nearby.find(row => row[action].isConnected && !row[action].disabled);
+          const replacement = nearby.find(row => row[action].isConnected && !row[action].disabled && !row[action].hasAttribute('aria-disabled'));
           // The existing named panel is a stable, non-activating anchor if
           // there is no matching action or another snapshot changes status.
           (replacement?.[action] || body.parentElement)?.focus();
@@ -401,6 +386,8 @@
         const next = show && !doc.hidden;
         if (next === watching) return;
         watching = next;
+        watchGeneration++;
+        feedback.hidden = true;
         status.hidden = false;
         status.textContent = next ? 'Checking for audio…' : '';
         if (!next) { rows.clear(); list.replaceChildren(); }
@@ -409,8 +396,7 @@
         });
       };
     }
-    const builders = { notes: notesBody, calculator: calculatorBody, units: unitsBody, stopwatch: stopwatchBody,
-      clock: worldClockBody, random: randomBody, text: textBody, nowPlaying: nowPlayingBody };
+    const builders = { notes: notesBody, stopwatch: stopwatchBody, nowPlaying: nowPlayingBody };
     function record(item) {
       if (records.has(item.id)) return records.get(item.id);
       const wrapper = make('section'); wrapper.className = 'sidebar-tool-panel'; wrapper.hidden = true;

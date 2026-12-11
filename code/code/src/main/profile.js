@@ -7,6 +7,7 @@ const path = require('path');
 const adaptivePower = require('./adaptive-power');
 const { DEFAULT_THEME, DEFAULT_ACCENT, appearancePatch } = require('./appearance');
 const { normalizeSize } = require('./text-size');
+const uiZoom = require('./ui-zoom');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -82,7 +83,8 @@ const DEFAULT_SETTINGS = {
   autoplayBlockedHosts: [],
   theme: DEFAULT_THEME, // dark | light
   accent: DEFAULT_ACCENT,
-  fontSize: 'small',
+  fontSize: 'small', // Independent website reading-size preference.
+  uiZoom: uiZoom.DEFAULT_LEVEL,
   // V51+ interface density: compact | comfortable | spacious.
   uiDensity: 'comfortable',
   verticalTabs: true, // Dexerion is vertical-tabs only (migrated on launch)
@@ -657,6 +659,7 @@ class ProfileStore {
             };
             this.data.settings.restoreSession = raw?.restoreSession !== false;
             this.data.settings.fontSize = normalizeSize(this.data.settings.fontSize);
+            this.data.settings.uiZoom = uiZoom.fromSettings(raw);
             // One-time migration of the old off/balanced/full GPU picker:
             // 'off' keeps its meaning (legal choice again), balanced/full map
             // to Adaptive. The write is deferred to the end of load() (after

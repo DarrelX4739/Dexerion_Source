@@ -17,7 +17,20 @@
     });
   }
 
-  function applyTheme(theme, accent, fontSize) {
+  const root = document.documentElement;
+  const validZoom = n => Number.isInteger(n) && n >= 0 && n <= 10;
+  let committedZoom = Number(root.dataset.uiZoom ?? 5), previewZoom = null;
+  function paintUiZoom() {
+    if (!root.hasAttribute('data-sizing-gesture')) root.dataset.uiZoom = String(previewZoom ?? committedZoom);
+  }
+  function setUiZoom(value) {
+    if (!validZoom(value)) return;
+    committedZoom = value;
+    paintUiZoom();
+  }
+
+  function applyTheme(theme, accent, fontSize, uiZoom) {
+    setUiZoom(uiZoom);
     if (fontSize) document.documentElement.dataset.textSize = fontSize;
     if (theme) state.theme = theme;
     if (accent) state.accent = accent;
@@ -29,7 +42,7 @@
   (async () => {
     try {
       const s = await window.dexerion.invoke('dex:get-state');
-      applyTheme((s && s.ui && s.ui.theme) || 'dark', s && s.ui && s.ui.accent, s && s.ui && s.ui.fontSize);
+      applyTheme((s && s.ui && s.ui.theme) || 'dark', s && s.ui && s.ui.accent, s && s.ui && s.ui.fontSize, s && s.ui && s.ui.uiZoom);
     } catch (e) { applyTheme('dark', ''); }
     paintLogos();
     try {
@@ -43,9 +56,14 @@
   // open page on the old colours until it was reloaded. The main process
   // sends this to every open page when either value changes.
   try {
+    window.dexerion.on('dex:sizing-preview-paint', level => {
+      if (level !== null && !validZoom(level)) return;
+      previewZoom = level;
+      paintUiZoom();
+    });
     window.dexerion.on('dex:ui-theme', (p) => {
       if (!p) return;
-      applyTheme(p.theme, p.accent, p.fontSize);
+      applyTheme(p.theme, p.accent, p.fontSize, p.uiZoom);
     });
   } catch {}
 

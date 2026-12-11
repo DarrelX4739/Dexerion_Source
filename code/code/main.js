@@ -59,7 +59,7 @@ try {
 } catch (e) { console.warn('[dexerion] scheme privileges failed:', e && e.message); }
 
 const { ProfileStore } = require('./src/main/profile');
-const { registerBrowser, findLaunchUrls } = require('./src/main/defaultbrowser');
+const { registerBrowser, findLaunchUrls, secondInstanceUrls } = require('./src/main/defaultbrowser');
 const { createAi } = require('./src/main/ai');
 const { createBrowser } = require('./src/main/browser');
 const { createExtensionManager } = require('./src/main/extensions');
@@ -237,7 +237,7 @@ const traceStartup = !app.isPackaged && process.env.DEX_AI_TEST === '1' &&
   process.env.DEX_E2E_STARTUP_TRACE === '1'
   ? phase => console.log('[dex-startup] ' + phase)
   : () => {};
-function routeExternalLinks(urls) {
+function routeExternalLinks(urls, windowId) {
   for (const url of urls) {
     if (!canOpenExternalLinks) {
       // Electron can forward a second invocation while the first is still
@@ -245,7 +245,7 @@ function routeExternalLinks(urls) {
       if (startupLinks.length < 100) startupLinks.push(url);
       continue;
     }
-    try { browser.openExternalUrl(url); }
+    try { browser.openExternalUrl(url, windowId); }
     catch (err) { console.warn('[dexerion] could not open an external link:', err.message); }
   }
 }
@@ -339,11 +339,11 @@ async function startup() {
   browser.restoreSessionOrNewTab({
     ...(traceRestore ? { traceRestore } : {}),
     noWelcome: () => startupLinks.length > 0 || didOpenStartupLinks,
-    onReady: () => {
+    onReady: windowId => {
       traceStartup('first shell ready');
       didOpenStartupLinks = startupLinks.length > 0;
       canOpenExternalLinks = true;
-      routeExternalLinks(startupLinks.splice(0));
+      routeExternalLinks(startupLinks.splice(0), windowId);
     },
     onFirstReady(win) {
       scheduleReleaseStartup(win, {
@@ -412,14 +412,14 @@ app.on('before-quit', flushOnQuit);
 
 // Single instance (a proper default browser routes second launches —
 // e.g. clicked links — into the running window instead of a new process).
-if (!app.requestSingleInstanceLock()) {
+if (!app.requestSingleInstanceLock({ launchUrls: startupLinks })) {
   traceStartup('single instance lock not acquired');
   primaryInstance = false;
   app.quit();
 } else {
-  app.on('second-instance', (e, argv) => {
+  app.on('second-instance', (e, argv, workingDirectory, data) => {
     try {
-      const urls = findLaunchUrls(argv);
+      const urls = secondInstanceUrls(argv, workingDirectory, data);
       if (urls.length) routeExternalLinks(urls);
       else {
         const w = require('electron').BrowserWindow.getFocusedWindow();

@@ -1,7 +1,7 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
 const { launchDexerion } = require('./app');
-const { clickOption } = require('./options-menu-fixture');
+const { clickPaletteAction } = require('./options-menu-fixture');
 const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -30,9 +30,7 @@ test('an enabled bookmarks bar shows the first page bookmarked through the exist
       return s.tabs.find(t => t.id === s.active)?.title;
     }).toBe('Dexerion bookmark fixture');
     await expect(win.locator('#bookmark-btn')).toHaveCount(0);
-    await win.locator('#menu-btn').click();
-    await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded','true');
-    await expect.poll(()=>clickOption(app,'bookmark')).toBe(true);
+    await clickPaletteAction(win, 'Toggle bookmark for this page');
     await expect(bar.getByText('Dexerion bookmark fixture')).toBeVisible();
     await expect.poll(async () => (await invoke('dex:get-state')).bookmarks.roots.bar.some(b => b.url === url && !b.id.startsWith('tmp'))).toBe(true);
     await invoke('dex:settings-save', { showBookmarksBar: false });

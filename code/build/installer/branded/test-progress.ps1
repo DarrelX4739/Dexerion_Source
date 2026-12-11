@@ -6,6 +6,10 @@ $folder = Join-Path ([System.IO.Path]::GetTempPath()) ('DexerionProgressTest-' +
 New-Item -ItemType Directory -Path $folder | Out-Null
 $driver = Join-Path $folder 'ProgressTest.cs'
 $exe = Join-Path $folder 'ProgressTest.exe'
+$payloadInfo = Join-Path $folder 'payload.txt'
+# A harmless, unregistered identity for the fake launch test; no NSIS is embedded.
+@('{84C877AA-0E05-4BD4-A75B-04364009C54A}', 'Dexerion.exe', 'Dexerion',
+    'test-only', 'no', 'no', 'test-only', 'test-only') | Set-Content -LiteralPath $payloadInfo -Encoding ascii
 @"
 using System;
 using System.Collections.Generic;
@@ -19,6 +23,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Reflection;
+using System.ComponentModel;
+using System.Threading;
 
 internal static class ProgressTest
 {
@@ -55,6 +61,35 @@ internal static class ProgressTest
         Require(percents[0] == 0 && percents.Contains(50) && percents.Last() == 99, "Missing preparation endpoints");
         Require(percents.Length > 50 && percents.SequenceEqual(percents.Distinct().OrderBy(x => x)),
             "Preparation progress is not incremental and monotonic");
+        var checks = new Samples();
+        using (var stream = new MemoryStream(bytes))
+        {
+            Require(SetupEngine.HashPhase(stream, InstallPhase.Verifying, 0, checks) == plain, "Executable verification hash differs");
+            stream.Position = 0;
+            Require(SetupEngine.HashPhase(stream, InstallPhase.Verifying, 50, checks) == plain, "Archive verification hash differs");
+        }
+        var verifyPercents = checks.Values.Select(sample => sample.Percent).ToArray();
+        Require(checks.Values.All(sample => sample.Phase == InstallPhase.Verifying), "Verification bytes changed the wrong phase");
+        Require(verifyPercents.Contains(50) && verifyPercents.Last() == 100 &&
+            verifyPercents.SequenceEqual(verifyPercents.Distinct().OrderBy(x => x)),
+            "Verification progress does not cover the executable and archive");
+    }
+
+    private static void VerifyTimeline()
+    {
+        Func<InstallPhase,int,int> measured = (phase, value) => InstallTimeline.Percent(phase, value, TimeSpan.Zero);
+        Require(measured(InstallPhase.GettingReady, 100) == 1, "Setup should start at 1%");
+        Require(measured(InstallPhase.Preparing, 50) == 16 && measured(InstallPhase.Preparing, 100) == 32,
+            "Preparation took over the whole bar");
+        Require(measured(InstallPhase.WaitingForApproval, 100) == 32, "UAC should not advance the percentage");
+        var curve = Enumerable.Range(0, 120).Select(seconds =>
+            InstallTimeline.Percent(InstallPhase.Installing, 100, TimeSpan.FromSeconds(seconds))).ToArray();
+        Require(curve.First() == 33 && curve.Last() == 88 && curve.SequenceEqual(curve.OrderBy(x => x)) &&
+            curve[3] > curve[0] && curve[10] > curve[3] && curve[20] > curve[10],
+            "Applying should move smoothly but stop below verification");
+        Require(measured(InstallPhase.Verifying, 0) == 90 && measured(InstallPhase.Verifying, 100) == 99,
+            "Final verification must have its own range and never claim 100%");
+        Require(measured(InstallPhase.Complete, 0) == 100, "Complete must mean 100%");
     }
 
     private static void Pump(int milliseconds)
@@ -91,21 +126,25 @@ internal static class ProgressTest
             Pump(80);
             var bar = Field<ProgressBar>(view, "bar");
             var label = Field<TextBlock>(view, "label");
-            var runner = Field<TranslateTransform>(view, "runnerOffset");
-            view.Update(new InstallProgress(InstallPhase.Preparing, 20));
-            Pump(190);
-            Require(!bar.IsIndeterminate && label.Text == "20%", "Incorrect known progress");
+            var phase = Field<TextBlock>(view, "phaseLabel");
+            Require(!bar.IsIndeterminate && label.Text == "1%", "Setup did not start at 1%");
+            view.Update(new InstallProgress(InstallPhase.Preparing, 50));
+            Pump(280);
+            Require(!bar.IsIndeterminate && label.Text == "16%", "Incorrect overall preparation progress");
             view.Update(new InstallProgress(InstallPhase.Preparing, 6));
-            Pump(190);
-            Require(label.Text == "20%", "Known progress moved backward");
+            Pump(280);
+            Require(label.Text == "16%", "Known progress moved backward");
+            view.Update(new InstallProgress(InstallPhase.WaitingForApproval));
+            Pump(280);
+            Require(label.Text == "32%" && phase.Text.Contains("Windows approval"), "Elevation is not shown honestly");
             view.Update(new InstallProgress(InstallPhase.Installing));
             Pump(280);
-            double start = runner.X;
-            var segment = Field<Border>(view, "busySegment");
-            Require(segment.Background == bar.Foreground && segment.Background != null, "Activity accent is not bound to the track");
-            Require(bar.IsIndeterminate && !label.Text.Contains("%"), "Unmeasured installation displays a percent");
-            Pump(340);
-            double later = runner.X;
+            double start = bar.Value;
+            Require(!bar.IsIndeterminate && label.Text.Contains("%") && phase.Text.Contains("estimated"),
+                "Applying did not show an estimated overall percentage");
+            Pump(1050);
+            double later = bar.Value;
+            Require(later > start && later < 90, "Applying did not advance within its own range");
             if (!String.IsNullOrEmpty(screenshots))
             {
                 var bounds = new Rect(view.RenderSize);
@@ -123,27 +162,120 @@ internal static class ProgressTest
                 using (var output = File.Create(Path.Combine(screenshots, updating ? "update.png" : "setup.png")))
                     png.Save(output);
             }
-            Require(SystemParameters.ClientAreaAnimation ? later > start + 8 : Math.Abs(later - start) < 0.001,
-                "Runner motion does not match system preference");
-            view.Update(new InstallProgress(InstallPhase.Verifying));
-            Require(bar.IsIndeterminate && !label.Text.Contains("%"), "Unmeasured verification displays a percent");
-            Require(Math.Abs(later - runner.X) < 0.001, "Verification reset runner");
+            view.Update(new InstallProgress(InstallPhase.Verifying, 50));
+            Pump(280);
+            Require(!bar.IsIndeterminate && label.Text == "94%" && phase.Text.Contains("Verifying"),
+                "File verification needs a reserved range");
+            view.Update(new InstallProgress(InstallPhase.Installing, 100));
+            Pump(280);
+            Require(label.Text == "94%", "A stale phase reset the progress");
+            view.Update(new InstallProgress(InstallPhase.Verifying, 100));
+            Pump(280);
+            Require(label.Text == "99%", "Reached 100% before verification succeeded");
             view.Update(new InstallProgress(InstallPhase.Complete));
+            Pump(550);
             Require(!bar.IsIndeterminate && label.Text == "100%" && bar.Value == 100, "Verified completion is not 100%");
         }
         finally { window.Close(); }
+    }
+
+    private static void Until(Func<bool> condition, string message)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!condition() && DateTime.UtcNow < deadline) Pump(25);
+        Require(condition(), message);
+    }
+
+    // Use the real Ready stage and Button.Click event with an inert launch
+    // callback. Neither the stock installer nor any browser ever runs here.
+    private static void VerifyFinish(string mode)
+    {
+        bool preview = mode == "preview";
+        bool failure = mode == "blocked";
+        bool launchExpected = !preview && mode != "unchecked";
+        bool isClosed = false;
+        int attempts = 0, returned = 0, ui = Thread.CurrentThread.ManagedThreadId;
+        var release = new ManualResetEventSlim(false);
+        string fakeExe = Path.Combine(Path.GetTempPath(), "Not An Installed Browser.exe");
+        var wizard = new Wizard(new SetupEngine(), preview, 0, null, executable =>
+        {
+            Require(executable == fakeExe, "Finish did not use the verified path");
+            Require(Thread.CurrentThread.ManagedThreadId != ui, "Launch ran on the Wizard dispatcher");
+            Require(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA, "Shell launch lacks its STA");
+            Interlocked.Increment(ref attempts);
+            try
+            {
+                Require(release.Wait(4000), "Dispatcher did not respond while launch was delayed");
+                if (failure) throw new Win32Exception(5);
+            }
+            finally { Interlocked.Increment(ref returned); }
+        });
+        var wizardType = typeof(Wizard);
+        var stageType = wizardType.GetNestedType("Stage", BindingFlags.NonPublic);
+        wizardType.GetField("installedExe", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(wizard, fakeExe);
+        var win = wizard.Window;
+        win.Closed += delegate { isClosed = true; };
+        win.ShowInTaskbar = false;
+        win.ShowActivated = false;
+        win.WindowStartupLocation = WindowStartupLocation.Manual;
+        win.Left = -16000;
+        win.Top = -16000;
+        win.Show();
+        try
+        {
+            wizardType.GetMethod("Show", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(wizard, new[] { Enum.Parse(stageType, "Ready") });
+            var launch = (CheckBox)wizardType.GetField("launch", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(wizard);
+            var status = (TextBlock)wizardType.GetField("readyStatus", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(wizard);
+            var button = (Button)win.FindName("PrimaryButton");
+            Action click = () => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (mode == "unchecked") launch.IsChecked = false;
+            click();
+            if (!launchExpected)
+            {
+                Require(isClosed && attempts == 0, "No-launch Finish started a program or kept Setup open");
+                return;
+            }
+            Until(() => Volatile.Read(ref attempts) == 1, "Checked Finish did not request exactly one launch");
+            Require(!isClosed && !button.IsEnabled && !launch.IsEnabled && status.Text.Contains("Opening"),
+                "The Wizard did not show an active launch handoff");
+            click(); // Routed automation/key repeat may still raise another event.
+            Pump(80); // This must succeed while the fake Shell callback remains blocked.
+            Require(Volatile.Read(ref attempts) == 1, "Repeated Finish requested a second launch");
+            if (mode == "close-pending") win.Close();
+            release.Set();
+            if (!failure)
+            {
+                Until(() => isClosed && Volatile.Read(ref returned) == 1, "Successful Finish left Setup open");
+                if (mode == "close-pending") Pump(40);
+                return;
+            }
+            Until(() => button.IsEnabled, "Launch error did not restore Finish");
+            Require(!isClosed && launch.IsEnabled && launch.IsChecked == false && status.Text.Contains("couldn't"),
+                "Launch error hid the Start menu fallback or kept launch selected");
+            click();
+            Require(isClosed && Volatile.Read(ref attempts) == 1, "Finishing after a launch error retried without consent");
+        }
+        finally
+        {
+            release.Set();
+            if (!isClosed) win.Close();
+        }
     }
 
     [STAThread]
     private static void Main(string[] args)
     {
         VerifyBytes();
+        VerifyTimeline();
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         string screenshots = args.Length == 0 ? null : args[0];
         VerifyWpf(false, screenshots);
         VerifyWpf(true, screenshots);
+        foreach (var mode in new[] {"success", "unchecked", "blocked", "preview", "close-pending"})
+            VerifyFinish(mode);
         app.Shutdown();
-        Console.WriteLine("PASS: payload bytes, SHA-256, measured progress, and native Setup + Update activity states");
+        Console.WriteLine("PASS: payload bytes, SHA-256, whole-install timeline, native Setup and Update progress, and five Finish handoff cases");
     }
 }
 "@ | Set-Content -LiteralPath $driver -Encoding utf8
@@ -157,6 +289,8 @@ $refs = @('PresentationFramework.dll', 'PresentationCore.dll', 'WindowsBase.dll'
 & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /main:ProgressTest "/out:$exe" @refs (
     '/resource:' + (Join-Path $PSScriptRoot 'Setup.xaml') + ',Dexerion.SetupXaml') (
     '/resource:' + (Join-Path $assets 'dexi-run-right.png') + ',Dexerion.Runner') (
+    '/resource:' + (Join-Path $assets 'logo.png') + ',Dexerion.BrandLogo') (
+    '/resource:' + $payloadInfo + ',Dexerion.PayloadInfo') (
     Join-Path $PSScriptRoot 'SetupEngine.cs') (Join-Path $PSScriptRoot 'Setup.cs') $driver
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the installer progress tests' }
 & $exe $ScreenshotDirectory

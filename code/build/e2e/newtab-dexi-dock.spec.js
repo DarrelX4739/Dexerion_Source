@@ -10,7 +10,7 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
   let run, owner, first;
   const receipts = [];
   try {
-    run = await launchDexerion({ aiBase: mock.url, attempts: 1 });
+    run = await launchDexerion({ aiBase: mock.url, attempts: 1, chromiumSandbox: true });
     const { app, win } = run;
     owner = await app.browserWindow(win);
     const ownerId = await owner.evaluate(w => w.id);
@@ -53,21 +53,21 @@ test('New Tab search and an unsent Dexi draft stay usable at a narrow dock', asy
     await rpc('dex:ai-open');
     await expect(composer).toBeEditable();
     const originalWidth = (await rpc('dex:ai-ui-get')).width;
-    expect(originalWidth).toBe(432);
-    await expect(composer).toHaveCSS('font-size','12.6px');
+    expect(originalWidth).toBe(540);
+    await expect(composer).toHaveCSS('font-size','15.75px');
     await expect(composer).toHaveCSS('font-weight','385');
     expect(await composer.evaluate(node=>getComputedStyle(node).fontFamily)).toContain('Dexerion Sans Orbit');
     const draft = 'Unsent fixture text that the layout must not change.';
     await composer.fill(draft);
     await composer.evaluate(input => input.setSelectionRange(4,11));
     const frames = [
-      { window:[1200,800], pageWidth:714, panelWidth:432 },
+      { window:[1200,800], pageWidth:606, panelWidth:540 },
       { window:[650,420], pageWidth:176, panelWidth:420 },
       // The 320px minimum keeps resize and header targets usable. This
       // viewport fits the 54px rail plus the minimum page and the dock.
       { window:[550,360], pageWidth:176, panelWidth:320 },
       { window:[640,420], pageWidth:176, panelWidth:410 },
-      { window:[1200,800], pageWidth:714, panelWidth:432 },
+      { window:[1200,800], pageWidth:606, panelWidth:540 },
     ];
     for (const frame of frames) await test.step('Native dock at '+frame.window.join(' × '), async () => {
       await resize(...frame.window);

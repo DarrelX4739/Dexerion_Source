@@ -1,18 +1,6 @@
 'use strict';
 const test=require('node:test'),a=require('node:assert/strict'),http=require('node:http'),vm=require('node:vm');
-const {SCENES,TRIALS,PRODUCT,benchmarkSource,fixtureReady,collectAt,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
-test('exact review benchmark never falls through to main, mismatched input revisions or other platforms',()=>{
- const sha='7e0f21aa34500d0e51393788ac860e83c224a9bc';
- const e={GITHUB_ACTIONS:'true',GITHUB_REF:'refs/heads/review/dec07-native-qa',ORBIT_BENCHMARK:'1',GITHUB_SHA:sha};
- a.equal(benchmarkSource('win32',e,'edge',sha,0),sha);
- a.equal(benchmarkSource('win32',e,'chrome',sha,0),sha);
- for(const env of [{GITHUB_REF:'refs/heads/main'},{ORBIT_BENCHMARK:'0'},{GITHUB_ACTIONS:'false'},{GITHUB_SHA:PRODUCT}]){
-   a.throws(()=>benchmarkSource('win32',{...e,...env},'edge',sha,0));
- }
- for(const args of [['linux',e,'edge',sha,0],['win32',e,'edge','not-a-sha',0],['win32',e,'edge',sha,1],['win32',e,'firefox',sha,0]])a.throws(()=>benchmarkSource(...args));
- a.equal(benchmarkSource('win32',{...e,GITHUB_REF:'refs/heads/dev-V'},'firefox',PRODUCT,0),PRODUCT);
- a.throws(()=>benchmarkSource('win32',{...e,GITHUB_REF:'refs/heads/dev-V'},'edge',sha,0));
-});
+const {SCENES,TRIALS,order,median,cpuSpan,frontProof,qualifyPair,summarize,serve}=require('./bench-installed-windows.cjs');
 test('balanced orders across all four scenarios and three separate same-host comparators',()=>{
  for(const kind of ['chrome','firefox','edge'])for(const scene of Object.keys(SCENES)){
   const orders=Array.from({length:TRIALS},(_,r)=>order(kind,r,scene));a.equal(orders.filter(x=>x[0]===kind).length,2);
@@ -58,47 +46,4 @@ test('loopback fixture entry point: nine separately identified hosts, one paint 
  }
  a(f.loads.every(x=>x===1));
  }finally{await f.close();}
-});
-
-test('fixture waits for its script but never accepts a wrong slot or changed draft',async()=>{
- let n=0;
- const proof={slot:3,draft:true,compiled:true};
- const found=await fixtureReady(async expr=>{
-  a.match(expr,/typeof window.dxProbe/);
-  return ++n===1?null:proof;
- },3,750);
- a.equal(found,proof);a.equal(n,2);
- await a.rejects(fixtureReady(async()=>({...proof,slot:2}),3,750),/unexpected local fixture state/);
- await a.rejects(fixtureReady(async()=>({...proof,draft:false}),3,750),/unexpected local fixture state/);
- await a.rejects(fixtureReady(async()=>null,3,50),/not ready/);
- a.throws(()=>qualifyPair({},undefined,'one-live-idle'),/missing qualifying arms/);
-});
-
-test('only matched provider anomalies can retry, inside the original checkpoint',async()=>{
- const rejected=[];
- let n=0;
- const firstFailure=()=>new Error('owned/native/PerfProc counts disagree');
- const target={target:48000,willFit:()=>true,waitBetween:async()=>{},rejected};
- a.equal(await collectAt(()=>{if(++n===1)throw firstFailure();return 71;},target),71);
- a.equal(n,2);a.deepEqual(rejected,[{target:48000,attempt:1,reason:'Error: owned/native/PerfProc counts disagree'}]);
- let repeats=0;
- await a.rejects(collectAt(()=>{repeats++;throw firstFailure();},{...target,willFit:()=>false}),/counts disagree/);
- a.equal(repeats,1);
- await a.rejects(collectAt(()=>{throw Error('disposable root profile or launch command not proved');},target),/profile/);
- a.equal(rejected.length,2);
- await a.rejects(collectAt(()=>{throw firstFailure();},target),/counts disagree/);
- a.equal(rejected.length,5);
-});
-test('opt-in process role subtotals reconcile and retain unchanged default workloads',()=>{
- const {privateByRole,selectedScenes}=require('./bench-installed-windows.cjs');
- const proof={scopeOfGenerations:new Map([[10,{role:'browser',bytes:40}],[11,{role:'renderer',bytes:91}],[12,{role:'renderer',bytes:65}],[13,{role:'gpu-process',bytes:10}],[14,{role:'other',bytes:11}]]),privateResidentBytes:217};
- const r=privateByRole(proof);
- a.deepEqual(r.browser,{bytes:40,count:1});a.deepEqual(r.renderer,{bytes:156,count:2});
- a.deepEqual(r['gpu-process'],{bytes:10,count:1});a.deepEqual(r.other,{bytes:11,count:1});
- a.throws(()=>privateByRole({...proof,privateResidentBytes:215}),/reconcile/);
- const invalid=new Map(proof.scopeOfGenerations);
- invalid.set(12,{role:'renderer for arbitrary input',bytes:65});a.throws(()=>privateByRole({...proof,scopeOfGenerations:invalid}),/unclassified/);
- a.deepEqual(selectedScenes(true),['one-live-animated','nine-live-animated']);
- a.deepEqual(selectedScenes(false),Object.keys(SCENES));
- a.deepEqual(Object.keys(summarize([],selectedScenes(true))),selectedScenes(true));
 });

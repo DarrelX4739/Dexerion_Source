@@ -13,7 +13,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
-const { clickOption, optionsEval } = require('./options-menu-fixture');
+const { clickOption, optionsEval, openActionPalette, clickPaletteAction } = require('./options-menu-fixture');
 
 const ROUNDS = 20;
 const AREAS_PER_ROUND = 20;
@@ -654,7 +654,7 @@ async function areaHistory(ctx) {
 
 async function areaBookmarks(ctx) {
   const { win, app } = ctx;
-  await navigateViaMenu(win, app, 'bookmarks');
+  await clickPaletteAction(win, 'Bookmarks');
   const snap = await internalSnapshot(app, /dexerion:\/\/bookmarks/, `Object.assign(${BASE_PAGE_SNAPSHOT}, {
     bar: !!document.getElementById('bar'),
     other: !!document.getElementById('other'),
@@ -1030,23 +1030,18 @@ async function areaFullscreen(ctx) {
 
 async function areaAccessibility(ctx) {
   const { win, app } = ctx;
-  await openMenu(win, app);
-  const bookmark = await optionsEval(app, `(() => {
-    const item = document.querySelector('[data-m="bookmark"]');
-    if (!item) return null;
-    item.focus();
-    item.scrollIntoView({block:'nearest'});
+  const bookmarkOption = await openActionPalette(win, 'Toggle bookmark for this page');
+  const bookmark = await bookmarkOption.evaluate(item => {
+    const query = document.querySelector('#command-query');
     const box = item.getBoundingClientRect();
-    const x = box.left + box.width / 2, y = box.top + box.height / 2;
     return {
-      role: item.getAttribute('role'),
-      label: item.querySelector('.tx')?.textContent.trim(),
-      shortcut: item.querySelector('kbd')?.textContent.trim(),
-      focusable: document.activeElement === item && item.tabIndex === 0,
-      targetable: box.width >= 24 && box.height >= 24 && item.contains(document.elementFromPoint(x, y)),
+      role:item.getAttribute('role'), label:item.querySelector('span')?.textContent.trim(),
+      shortcut:item.querySelector('small')?.textContent.trim(),
+      focusable:document.activeElement===query && query.getAttribute('aria-activedescendant')===item.id,
+      targetable:box.width >= 24 && box.height >= 24 && item.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
     };
-  })()`);
-  await ensureMenuClosed(win);
+  });
+  await win.locator('#command-query').press('Escape');
   const before = await win.evaluate(() => {
     // Hidden contextual controls are not pointer targets. Check every actual
     // toolbar target (including dynamically populated buttons) individually.
@@ -1090,10 +1085,10 @@ async function areaAccessibility(ctx) {
     check('menu control contrast', arg.before.contrast, 'computed');
     check('sidebar keyboard toggle both ways', arg.hidden === true && arg.shown === true,
       String(arg.hidden) + '/' + String(arg.shown));
-    check('Bookmark choice has a menu item role', arg.bookmark?.role === 'menuitem', arg.bookmark?.role);
+    check('Bookmark choice has an option role', arg.bookmark?.role === 'option', arg.bookmark?.role);
     check('Bookmark choice has a descriptive name', arg.bookmark?.label === 'Toggle bookmark for this page', arg.bookmark?.label);
     check('Bookmark choice lists its keyboard shortcut', arg.bookmark?.shortcut === 'Ctrl D', arg.bookmark?.shortcut);
-    check('Bookmark choice accepts focus in the native menu', arg.bookmark?.focusable === true, arg.bookmark?.focusable);
+    check('Bookmark choice is selected from the focused palette', arg.bookmark?.focusable === true, arg.bookmark?.focusable);
     check('Bookmark choice is a reachable minimum-size target', arg.bookmark?.targetable === true, arg.bookmark?.targetable);
     window.__dxProbe(arg.probes);
   }, { before, hidden, shown, bookmark, probes: A11Y_PROBES });

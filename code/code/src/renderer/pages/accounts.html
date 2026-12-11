@@ -1,39 +1,39 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Accounts — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
-.acct{display:flex;gap:16px;align-items:center;padding:18px 22px}
+.acct{display:flex;gap:calc(16px * var(--dx-ui-scale, 1));align-items:center;padding:calc(18px * var(--dx-ui-scale, 1)) calc(22px * var(--dx-ui-scale, 1))}
 .acct + .acct{border-top:1px solid var(--pborder)}
-.avwrap{position:relative;width:48px;height:48px;flex:none}
-.avwrap .av{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;
-  font-size:19px;font-weight:700;color:var(--pfg);letter-spacing:.02em;overflow:hidden}
+.avwrap{position:relative;width:calc(48px * var(--dx-ui-scale, 1));height:calc(48px * var(--dx-ui-scale, 1));flex:none}
+.avwrap .av{width:calc(48px * var(--dx-ui-scale, 1));height:calc(48px * var(--dx-ui-scale, 1));border-radius:50%;display:grid;place-items:center;
+  font-size:calc(19px * var(--dx-ui-scale, 1));font-weight:700;color:var(--pfg);letter-spacing:.02em;overflow:hidden}
 .avwrap .av img{width:100%;height:100%;object-fit:cover;display:block}
-.avwrap .avdot{position:absolute;right:-2px;bottom:-2px;width:19px;height:19px;border-radius:50%;
+.avwrap .avdot{position:absolute;right:calc(-2px * var(--dx-ui-scale, 1));bottom:calc(-2px * var(--dx-ui-scale, 1));width:calc(19px * var(--dx-ui-scale, 1));height:calc(19px * var(--dx-ui-scale, 1));border-radius:50%;
   background:var(--pcard);border:1px solid var(--pborder-2);display:grid;place-items:center;
   color:var(--muted);cursor:pointer;opacity:0;transition:opacity var(--dur) var(--ease)}
 .avwrap:hover .avdot{opacity:1}
 .avwrap .avdot:hover{color:var(--accent);border-color:var(--accent)}
 .avwrap input[type=file]{display:none}
 .acct .info{flex:1;min-width:0}
-.acct .info b{font-size:14.5px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
-.acct .info small{display:block;color:var(--muted);font-size:12px;margin-top:3px;
+.acct .info b{font-size:calc(14.5px * var(--dx-ui-scale, 1));display:flex;align-items:center;gap:calc(9px * var(--dx-ui-scale, 1));flex-wrap:wrap}
+.acct .info small{display:block;color:var(--muted);font-size:calc(12px * var(--dx-ui-scale, 1));margin-top:calc(3px * var(--dx-ui-scale, 1));
   font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rename{display:flex;gap:6px;align-items:center;margin-top:9px}
-.rename input{flex:1;max-width:230px;padding:6px 10px;font-size:12.5px}
-.rename button{padding:6px 12px;font-size:12.5px}
-.acct .acts{display:flex;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.rename{display:flex;gap:calc(6px * var(--dx-ui-scale, 1));align-items:center;margin-top:calc(9px * var(--dx-ui-scale, 1))}
+.rename input{flex:1;max-width:calc(230px * var(--dx-ui-scale, 1));padding:calc(6px * var(--dx-ui-scale, 1)) calc(10px * var(--dx-ui-scale, 1));font-size:calc(12.5px * var(--dx-ui-scale, 1))}
+.rename button{padding:calc(6px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1));font-size:calc(12.5px * var(--dx-ui-scale, 1))}
+.acct .acts{display:flex;gap:calc(6px * var(--dx-ui-scale, 1));flex:none;flex-wrap:wrap;justify-content:flex-end}
 /* Google link lives under its account, sharing the card's left edge */
-.gbox{padding:14px 22px 18px;border-top:1px solid var(--pborder);background:var(--pcard-2)}
-.grow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.gstat{color:var(--muted);font-size:12.5px}
-.gdot{width:7px;height:7px;border-radius:50%;background:var(--pfaint);flex:none}
+.gbox{padding:calc(14px * var(--dx-ui-scale, 1)) calc(22px * var(--dx-ui-scale, 1)) calc(18px * var(--dx-ui-scale, 1));border-top:1px solid var(--pborder);background:var(--pcard-2)}
+.grow{display:flex;gap:calc(8px * var(--dx-ui-scale, 1));align-items:center;flex-wrap:wrap}
+.gstat{color:var(--muted);font-size:calc(12.5px * var(--dx-ui-scale, 1))}
+.gdot{width:calc(7px * var(--dx-ui-scale, 1));height:calc(7px * var(--dx-ui-scale, 1));border-radius:50%;background:var(--pfaint);flex:none}
 .gdot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
 .gbtn{border:1px solid var(--pborder-2);background:var(--pbtn);color:var(--pfg);font-weight:600}
 .gbtn:hover{background:var(--phover-btn)}
-.grow input{flex:1;min-width:180px}
-.newbox{border:1px dashed var(--pborder-2);border-radius:var(--r-xl);padding:20px 22px;background:transparent}
-.newbox b{font-size:13.5px;display:block;margin-bottom:12px}
-.newbox input{width:100%;margin-bottom:8px}
-.newbox .row{display:flex;gap:10px;margin-top:6px}
+.grow input{flex:1;min-width:calc(180px * var(--dx-ui-scale, 1))}
+.newbox{border:1px dashed var(--pborder-2);border-radius:var(--r-xl);padding:calc(20px * var(--dx-ui-scale, 1)) calc(22px * var(--dx-ui-scale, 1));background:transparent}
+.newbox b{font-size:calc(13.5px * var(--dx-ui-scale, 1));display:block;margin-bottom:calc(12px * var(--dx-ui-scale, 1))}
+.newbox input{width:100%;margin-bottom:calc(8px * var(--dx-ui-scale, 1))}
+.newbox .row{display:flex;gap:calc(10px * var(--dx-ui-scale, 1));margin-top:calc(6px * var(--dx-ui-scale, 1))}
 
 /* Preserve a usable name field before letting profile actions claim a row.
    The minimum follows the text metrics, so larger text wraps earlier without
@@ -47,7 +47,7 @@
 [data-theme="light"] .acct .info b { overflow-wrap: anywhere; }
 [data-theme="light"] .acct .acts { max-inline-size: 100%; }
 [data-theme="light"] .rename { flex-wrap: wrap; }
-[data-theme="light"] .rename input { min-inline-size: min(100%, 96px); }
+[data-theme="light"] .rename input { min-inline-size: min(100%, calc(96px * var(--dx-ui-scale, 1))); }
 
 /* Keep profile information and its existing actions on separate lines when
    the window is too narrow for both. Only the dark presentation changes. */
@@ -62,7 +62,7 @@
 [data-theme="dark"] .gbox :is(.gstat, b) { overflow-wrap: anywhere; }
 [data-theme="dark"] .acct { padding-inline: 0; }
 [data-theme="dark"] .gbox {
-  padding: 12px 0 20px;
+  padding: calc(12px * var(--dx-ui-scale, 1)) 0 calc(20px * var(--dx-ui-scale, 1));
   border: 0;
   border-block-end: 1px solid var(--pborder);
   background: transparent;
@@ -73,22 +73,22 @@
   border-radius: 0;
 }
 [data-theme="dark"] .rename { flex-wrap: wrap; }
-[data-theme="dark"] .rename input { min-width: 0; flex-basis: 140px; }
-[data-theme="dark"] .grow input { min-width: 0; flex-basis: 160px; }
+[data-theme="dark"] .rename input { min-width: 0; flex-basis: calc(140px * var(--dx-ui-scale, 1)); }
+[data-theme="dark"] .grow input { min-width: 0; flex-basis: calc(160px * var(--dx-ui-scale, 1)); }
 [data-theme="dark"] .avwrap .avdot:focus-visible { opacity: 1; }
 @media (max-width: 760px) {
-  [data-theme="dark"] .dx-page { padding-inline: clamp(18px, 5vw, 32px); }
+  [data-theme="dark"] .dx-page { padding-inline: clamp(calc(18px * var(--dx-ui-scale, 1)), 5vw, calc(32px * var(--dx-ui-scale, 1))); }
   [data-theme="dark"] .acct {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
-    gap: 10px 12px;
+    gap: calc(10px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1));
   }
   [data-theme="dark"] .acct > .acts {
     grid-column: 2;
     justify-content: flex-start;
   }
-  [data-theme="dark"] .gbox { padding-inline-start: 60px; }
+  [data-theme="dark"] .gbox { padding-inline-start: calc(60px * var(--dx-ui-scale, 1)); }
 }
 @media (max-width: 400px) {
   [data-theme="dark"] .acct > .acts { grid-column: 1 / -1; }

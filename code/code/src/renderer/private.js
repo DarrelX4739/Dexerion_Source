@@ -36,6 +36,8 @@ function drawTabs(state) {
 window.dexPrivate.onState(state => {
   current = state;
   document.documentElement.dataset.theme = state.appearance.theme;
+  if (Number.isInteger(state.appearance.uiZoom) && state.appearance.uiZoom >= 0 && state.appearance.uiZoom <= 10)
+    document.documentElement.dataset.uiZoom = String(state.appearance.uiZoom);
   document.documentElement.style.setProperty('--private-color', state.appearance.accent);
   const tab = state.tabs.find(t => t.id === state.active);
   if (!document.hasFocus() || document.activeElement !== address || previousActive !== state.active) address.value = tab?.url || '';

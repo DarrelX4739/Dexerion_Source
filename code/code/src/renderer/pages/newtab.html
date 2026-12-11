@@ -8,10 +8,12 @@
 body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12vh,112px) 24px 36px;
   background:var(--pbg);color:var(--pfg);font-family:var(--font)}
 :root body:not(.ai){
+  padding:0;
   --launch-base:#121314;
   --launch-wash:17%;
   --launch-wash-soft:9%;
   --launch-focus:color-mix(in srgb,var(--accent) 52%,var(--pfg));
+  --launch-rule:color-mix(in srgb,var(--launch-focus) 34%,var(--pborder));
   background-color:var(--launch-base);
   background-image:
     radial-gradient(ellipse min(55vw,680px) min(51vh,420px) at 89% 0%,
@@ -23,35 +25,85 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
 :root body:not(.ai)::before{display:none}
 @media (forced-colors:active){:root body:not(.ai){background-image:none}}
 
+/* Anchor the search field at the page midpoint, independent of Sizing.
+   Keep the existing stack and let the quote's top row push it down when the
+   window is too short or the quote needs more room. */
+.launch-layout{
+  /* New Tab only: compact midpoint, with the sizing endpoints unchanged. */
+  --launch-size:max(calc(.8 + (var(--dx-ui-scale,1) - .8) * .5),
+                    calc(.9 + (var(--dx-ui-scale,1) - 1) * 1.3125));
+  --launch-edge:24px;
+  --launch-top:24px;
+  --launch-crest:87.5px;
+  --launch-crest-radius:23.75px;
+  --launch-title:34.2px;
+  --launch-title-line:1.2;
+  --launch-title-gap:12px;
+  --launch-time:23.625px;
+  --launch-time-line:1.25;
+  --launch-time-gap:6px;
+  --launch-search-gap:23px;
+  --launch-search-height:75px;
+  --launch-search-type:20.25px;
+  --launch-tasks-gap:21px;
+  --launch-task-pad:14.4px;
+  --launch-task-gap:13.5px;
+  --launch-quote-size:19.35px;
+  --launch-author-size:13.5px;
+  --launch-quote-gap:16px;
+  --launch-column:minmax(0,calc(691px * var(--launch-size)));
+  --launch-search-mid:calc(var(--launch-crest) + var(--launch-title-gap) +
+    var(--launch-title) * var(--launch-title-line) + var(--launch-time-gap) +
+    var(--launch-time) * var(--launch-time-line) + var(--launch-search-gap) + var(--launch-search-height) / 2);
+  --launch-anchor:calc(50vh - var(--launch-search-mid) * var(--launch-size));
+  display:grid;align-content:start;width:100%;min-height:100vh;padding-block-end:36px;container-type:inline-size;
+  grid-template-columns:minmax(var(--launch-edge),1fr) var(--launch-column) minmax(var(--launch-edge),1fr);
+  grid-template-rows:minmax(max-content,var(--launch-anchor)) max-content;
+}
+.launch-center{grid-column:2;grid-row:2;min-width:0}
+body.ai .launch-layout{display:none}
+
 /* ---------- identity and local time ---------- */
 .mark{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:100%}
-.mark .crest{width:70px;height:70px;border-radius:19px;display:grid;place-items:center}
+.mark .crest{width:calc(var(--launch-crest) * var(--launch-size));
+  height:calc(var(--launch-crest) * var(--launch-size));
+  border-radius:calc(var(--launch-crest-radius) * var(--launch-size));display:grid;place-items:center}
 .mark .crest img{width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block}
-.mark h1{margin:12px 0 0;font-family:var(--font-display);font-size:34.2px;font-weight:530;
-  letter-spacing:.14em;text-transform:uppercase;line-height:1.2;color:var(--pfg)}
+.mark h1{margin:calc(var(--launch-title-gap) * var(--launch-size)) 0 0;font-family:var(--font-display);
+  font-size:calc(var(--launch-title) * var(--launch-size));font-weight:530;
+  letter-spacing:.14em;text-transform:uppercase;line-height:var(--launch-title-line);color:var(--pfg)}
 .mark .clockline{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;
-  column-gap:.55em;row-gap:.1em;margin:6px 0 0;line-height:1.25;font-family:var(--font-display);
-  font-size:18.9px;font-weight:460;font-variant-numeric:tabular-nums;color:var(--pfg-2)}
+  column-gap:.55em;row-gap:.1em;margin:calc(var(--launch-time-gap) * var(--launch-size)) 0 0;
+  line-height:var(--launch-time-line);font-family:var(--font-display);
+  font-size:calc(var(--launch-time) * var(--launch-size));font-weight:460;
+  font-variant-numeric:tabular-nums;color:var(--pfg-2)}
 .clockline .clock{white-space:nowrap}
 .clockline .date-separator{color:var(--pfaint)}
 
 /* ---------- web search ---------- */
-.cmd{position:relative;width:min(691px,100%);margin-top:23px}
-#q{width:100%;height:60px;padding:0 77px 0 46px;border-radius:var(--r-lg);
-  font-size:16.2px;background:var(--pfield);border:1px solid var(--pborder-2);box-shadow:none}
+/* Search can grow without changing the task column. */
+.cmd{--launch-search-width:min(125%,calc(100cqi - 2 * var(--launch-edge)));
+  position:relative;width:var(--launch-search-width);
+  margin-inline:calc((100% - var(--launch-search-width)) / 2);
+  margin-top:calc(var(--launch-search-gap) * var(--launch-size))}
+#q{width:100%;height:calc(var(--launch-search-height) * var(--launch-size));
+  padding:0 calc(77px * var(--launch-size)) 0 calc(46px * var(--launch-size));
+  border-radius:calc(var(--r-lg) * var(--launch-size));font-size:calc(var(--launch-search-type) * var(--launch-size));
+  background:var(--pfield);border:1px solid var(--pborder-2);box-shadow:none}
 #q:hover{border-color:color-mix(in srgb,var(--pfg) 19%,transparent)}
 #q:focus{outline:2px solid var(--launch-focus);outline-offset:-2px}
 #q::placeholder{color:var(--pfg-2);opacity:1}
-.cmd .lead{position:absolute;left:16px;top:50%;transform:translateY(-50%);
+.cmd .lead{position:absolute;left:calc(16px * var(--launch-size));top:50%;transform:translateY(-50%);
   color:var(--pfg-2);pointer-events:none}
-.cmd .lead svg{width:19px;height:19px}
+.cmd .lead svg{width:calc(19px * var(--launch-size));height:calc(19px * var(--launch-size))}
 #q:focus ~ .lead{color:var(--launch-focus)}
-.cmd .go{position:absolute;right:13.5px;top:50%;transform:translateY(-50%);
-  font-size:10.8px;color:var(--pfg-2);border:1px solid var(--pborder);
-  border-radius:var(--r-xs);padding:3px 6px;pointer-events:none}
+.cmd .go{position:absolute;right:calc(13.5px * var(--launch-size));top:50%;transform:translateY(-50%);
+  font-size:calc(10.8px * var(--launch-size));color:var(--pfg-2);border:1px solid var(--pborder);
+  border-radius:var(--r-xs);padding:calc(3px * var(--launch-size)) calc(6px * var(--launch-size));pointer-events:none}
 .cmd .compact-hint{display:none}
 .cmd:has(.dex-suggestions:not([hidden])){z-index:3}
-.cmd .dex-suggestions{position:absolute;inset:calc(100% + 5px) 0 auto;max-height:min(170px,33vh);box-shadow:var(--sh-2)}
+.cmd .dex-suggestions{position:absolute;inset:calc(100% + 5px) 0 auto;
+  max-height:min(calc(170px * var(--launch-size)),33vh);box-shadow:var(--sh-2)}
 
 .msg .av,.ai-av{width:30px;height:30px;flex:none;border-radius:var(--r-sm);
   display:grid;place-items:center;font-size:12.5px;font-weight:580;overflow:hidden;
@@ -59,24 +111,26 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
   border:1px solid hsl(var(--h,210) 32% 32%)}
 [data-theme="light"] .msg .av{background:hsl(var(--h,210) 58% 93%);color:hsl(var(--h,210) 52% 34%);
   border-color:hsl(var(--h,210) 40% 84%)}
-.empty{text-align:start;padding:10px 0;color:var(--pfg-2);font-size:13.2px;line-height:1.5}
+.empty{text-align:start;padding:calc(10px * var(--launch-size)) 0;color:var(--pfg-2);
+  font-size:calc(13.2px * var(--launch-size));line-height:1.5}
 .empty b{font-weight:530}
-.sect{display:flex;align-items:center;gap:10px}
-#tasks-panel .sect h2{font-size:14.4px;font-weight:530;color:var(--pfg);margin:0}
-.sect .ln{flex:1;height:1px;background:var(--pborder)}
-#tasks-panel .sect .n{font-size:12.6px;color:var(--pfg-2);font-variant-numeric:tabular-nums}
+.sect{display:flex;align-items:center;gap:calc(10px * var(--launch-size))}
+#tasks-panel .sect h2{font-size:calc(14.4px * var(--launch-size));font-weight:530;color:var(--pfg);margin:0}
+.sect .ln{flex:1;height:1px;background:var(--launch-rule,var(--pborder))}
+#tasks-panel .sect .n{font-size:calc(12.6px * var(--launch-size));color:var(--pfg-2);font-variant-numeric:tabular-nums}
 
 /* ---------- tasks, directly below Search ---------- */
-#tasks-panel{width:min(691px,100%);margin-top:21px;min-width:0}
-#tasks-panel .sect{width:100%;margin:0 0 7px}
-#tasks-feedback{margin:0;color:var(--err);font-size:13.2px}
-#tasks-feedback:not(:empty){margin-bottom:9px}
-#tasks-nt{display:flex;flex-direction:column;gap:7px;width:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
-.tk-todo{display:flex;align-items:center;gap:13.5px;padding:12.6px 14.4px;text-align:left;
+#tasks-panel{width:100%;margin-top:calc(var(--launch-tasks-gap) * var(--launch-size));min-width:0}
+#tasks-panel .sect{width:100%;margin:0 0 calc(7px * var(--launch-size))}
+#tasks-feedback{margin:0;color:var(--err);font-size:calc(13.2px * var(--launch-size))}
+#tasks-feedback:not(:empty){margin-bottom:calc(9px * var(--launch-size))}
+#tasks-nt{display:flex;flex-direction:column;gap:calc(7px * var(--launch-size));width:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+.tk-todo{display:flex;flex:none;align-items:center;gap:calc(var(--launch-task-gap) * var(--launch-size));
+  padding:calc(12.6px * var(--launch-size)) calc(var(--launch-task-pad) * var(--launch-size));text-align:left;
   background:transparent;border-block-end:1px solid var(--pborder);min-width:0}
-.tk-todo .tk-box{flex:none;width:20px;height:20px;padding:0;display:grid;place-items:center;
+.tk-todo .tk-box{flex:none;width:calc(20px * var(--launch-size));height:calc(20px * var(--launch-size));padding:0;display:grid;place-items:center;
   color:transparent;background:var(--pfield);border:1px solid var(--pborder-2);
-  border-radius:5px;font-size:11px;cursor:pointer}
+  border-radius:5px;font-size:calc(11px * var(--launch-size));cursor:pointer}
 .tk-todo .tk-box:hover{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
 .tk-todo .tx{min-width:0;flex:1}
 /* Description preview: one clamped line (its literal first line, then "…")
@@ -84,23 +138,25 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
    the due line stays visible underneath. */
 .tk-todo .tk-desc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;
   overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap;
-  color:var(--muted);font-size:12.6px;line-height:1.45;margin-top:2px}
+  color:var(--muted);font-size:calc(12.6px * var(--launch-size));line-height:1.45;margin-top:calc(2px * var(--launch-size))}
 .tk-todo.expanded .tk-desc{display:block;overflow:visible}
-.tk-todo .tk-exp{flex:none;width:24.3px;height:24.3px;padding:0;display:grid;place-items:center;
+.tk-todo .tk-exp{flex:none;width:calc(24.3px * var(--launch-size));height:calc(24.3px * var(--launch-size));padding:0;display:grid;place-items:center;
   color:var(--pmuted);background:var(--pfield);border:1px solid var(--pborder);border-radius:6px;
   cursor:pointer;transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease)}
 .tk-todo .tk-exp::before{content:'';width:0;height:0;
-  border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;
+  border-left:calc(4px * var(--launch-size)) solid transparent;
+  border-right:calc(4px * var(--launch-size)) solid transparent;
+  border-top:calc(5px * var(--launch-size)) solid currentColor;
   transition:transform var(--dur) var(--ease)}
 .tk-todo.expanded .tk-exp::before{transform:rotate(180deg)}
 .tk-todo .tk-exp:hover,.tk-todo .tk-exp:focus-visible{color:var(--accent);outline:none;
   border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
 .tk-todo .tk-exp:focus-visible{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
-.tk-todo b{display:block;font-size:14.4px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tk-todo small{display:block;color:var(--muted);font-size:12.6px;margin-top:2px;font-family:var(--font-mono);
+.tk-todo b{display:block;font-size:calc(14.4px * var(--launch-size));font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-todo small{display:block;color:var(--muted);font-size:calc(12.6px * var(--launch-size));margin-top:calc(2px * var(--launch-size));font-family:var(--font-mono);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tk-todo small.overdue{color:var(--err)}
-.tk-todo .tk-dot{flex:none;width:9px;height:9px;border-radius:50%}
+.tk-todo .tk-dot{flex:none;width:calc(9px * var(--launch-size));height:calc(9px * var(--launch-size));border-radius:50%}
 .tk-todo .tk-dot.high{background:var(--err)}
 .tk-todo .tk-dot.medium{background:var(--warn)}
 .tk-todo .tk-dot.low{background:var(--ok)}
@@ -109,7 +165,6 @@ body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12
 #chat{width:min(720px,94vw);margin:34px auto 0;display:none;flex-direction:column;gap:16px;
   animation:dx-rise .3s var(--ease) both}
 body.ai #chat{display:flex}
-body.ai .mark,body.ai .cmd,body.ai #tasks-panel{display:none}
 body.ai{padding-top:4vh}
 
 #ai-head{position:relative;display:flex;align-items:center;gap:13px;padding-bottom:16px}
@@ -333,61 +388,66 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
 }
 html{background:var(--pbg)}
 body.ai{background:transparent}
-/* ---------- the daily quote, separate from the centered local time ---------- */
-.daylight{position:absolute;inset:24px auto auto 24px;line-height:1.4;min-width:0;
-  width:min(297px,calc((100% - 691px)/2 - 42px));text-align:start}
-.daylight .quote{font-family:var(--font-display);font-size:19.35px;font-weight:460;line-height:1.38;
-  color:var(--pfg-2);margin:0;overflow-wrap:anywhere}
-.daylight .author{font-size:13.5px;color:var(--pfg-2);margin:4px 0 0}
+/* One small accent rule connects the quote to the launch palette without a
+   floating card or competing with the search field. */
+.daylight{grid-column:1/-1;grid-row:1;align-self:start;justify-self:start;
+  width:min(calc(330px * var(--launch-size)),calc(100% - 2 * var(--launch-edge)));
+  margin:var(--launch-top) var(--launch-edge) var(--launch-quote-gap);
+  padding-inline-start:calc(11px * var(--launch-size));text-align:start;
+  border-inline-start:2px solid var(--launch-rule)}
+.daylight .quote{font-family:"Segoe Script","Apple Chancery","Z003",cursive;font-size:calc(var(--launch-quote-size) * var(--launch-size));
+  font-weight:400;line-height:1.38;color:color-mix(in srgb,var(--pfg) 44%,var(--pfg-2));margin:0;overflow-wrap:anywhere}
+.daylight .author{font-family:var(--font-display);font-size:calc(var(--launch-author-size) * var(--launch-size));
+  color:var(--pfg-2);margin:calc(4px * var(--launch-size)) 0 0;overflow-wrap:anywhere}
 .daylight .author::before{content:'— '}
-.daylight :is(.quote,.author):empty{display:none}
-body.ai .daylight{display:none}
+.daylight:not(:has(.quote:not(:empty))),.daylight :is(.quote,.author):empty{display:none}
 
-@media (max-width:1180px){
-  body:not(.ai){padding-block-start:17px}
-  .daylight{position:static;align-self:flex-start;width:min(480px,100%);margin-bottom:clamp(16px,5vh,42px)}
+@media (max-width:600px){
+  .launch-layout{--launch-edge:16px;--launch-top:17px}
 }
 @media (max-height:540px){
-  body:not(.ai){padding-block-start:14px}
-  .daylight{margin-bottom:12px}
-  .daylight .quote{font-size:16.2px}
-  .daylight .author{font-size:11.7px}
-  .mark .crest{width:51px;height:51px;border-radius:13px}
-  .mark h1{margin-top:7px;font-size:27px}
-  .mark .clockline{margin-top:4px;font-size:16.65px}
-  .cmd{margin-top:14px}
-  #tasks-panel{margin-top:13px}
+  .launch-layout{--launch-top:14px;--launch-quote-gap:12px;--launch-quote-size:16.2px;
+    --launch-author-size:11.7px;--launch-crest:51px;--launch-crest-radius:13px;
+    --launch-title:27px;--launch-title-gap:7px;--launch-time:16.65px;--launch-time-gap:4px;
+    --launch-search-gap:14px;--launch-tasks-gap:13px;--launch-search-height:60px;--launch-search-type:16.2px}
+}
+/* Tighten only the vertical gaps when a short window would clip Search. */
+@media (max-height:380px){
+  .launch-layout{--launch-quote-gap:5px;--launch-title-gap:5px;
+    --launch-time-gap:2px;--launch-search-gap:6px}
+}
+/* An expanded browser toolbar can leave under 320px for the whole tab. */
+@media (max-height:320px){
+  .launch-layout{--launch-top:8px;--launch-quote-size:13.5px;--launch-author-size:10.8px;
+    --launch-crest:42px;--launch-title:24px;--launch-time:14.5px;--launch-search-height:50px}
+  .daylight .quote{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 }
 @media (max-width:460px){
-  body:not(.ai){padding-inline:clamp(7px,3vw,15px)}
+  .launch-layout{--launch-edge:clamp(7px,3vw,15px);--launch-search-type:16.2px}
   .cmd .go{display:none}
-  #q{padding-inline-end:12px}
+  #q{padding-inline-end:calc(12px * var(--launch-size))}
 }
 @media (max-width:260px){
-  body:not(.ai){padding-inline:7px}
-  .mark h1{font-size:20.7px}
-  .mark .crest{width:38px;height:38px;border-radius:10px}
-  .daylight{margin-bottom:9px}
-  .daylight .quote{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
-    overflow:hidden;font-size:12.6px}
-  .daylight .author{font-size:10.8px;margin-top:1px}
-  .mark .clockline{font-size:12.6px}
+  .launch-layout{--launch-edge:7px;--launch-quote-gap:9px;--launch-crest:38px;
+    --launch-crest-radius:10px;--launch-title:20.7px;--launch-time:12.6px;
+    --launch-quote-size:12.6px;--launch-author-size:10.8px;--launch-search-height:51px;
+    --launch-task-pad:7px;--launch-task-gap:5px}
+  .mark h1{font-size:min(calc(var(--launch-title) * var(--launch-size)),12.5vw)}
+  .daylight{padding-inline-start:calc(7px * var(--launch-size))}
+  .daylight .quote{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .daylight .author{margin-top:1px}
   .cmd .lead{display:none}
-  #q{padding-inline:8px;height:51px;font-size:14.4px}
+  #q{padding-inline:calc(8px * var(--launch-size));font-size:calc(14.4px * var(--launch-size))}
   #q::placeholder{opacity:0}
-  #q:placeholder-shown ~ .compact-hint{display:block;position:absolute;inset:50% auto auto 9px;
-    transform:translateY(-50%);pointer-events:none;color:var(--pfg-2);font-size:14.4px}
+  #q:placeholder-shown ~ .compact-hint{display:block;position:absolute;
+    inset:50% auto auto calc(9px * var(--launch-size));transform:translateY(-50%);
+    pointer-events:none;color:var(--pfg-2);font-size:calc(14.4px * var(--launch-size))}
 }
-/* At the narrow native Dexi dock the page can be under 180px wide. Keep the
-   full search hit target visible, without shrinking the regular New Tab. */
+/* Keep search reachable inside even the narrow native Dexi dock. */
 @media (max-width:260px) and (max-height:320px){
-  body:not(.ai){padding-block-start:6px}
-  .daylight{margin-bottom:4px}
+  .launch-layout{--launch-top:6px;--launch-quote-gap:4px;--launch-title-gap:4px;
+    --launch-time-gap:2px;--launch-search-gap:6px;--launch-search-height:47px}
   .daylight .author{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .mark h1{margin-top:4px}
-  .mark .clockline{margin-top:2px}
-  .cmd{margin-top:6px}
-  #q{height:47px}
 }
 @media (forced-colors:active){
   #q:focus{outline-color:Highlight}
@@ -412,14 +472,33 @@ body.ai .daylight{display:none}
     box-shadow: none;
   }
 }
+/* A local lift behind the crest and quote, without another background wash. */
+.launch-layout{--launch-crest-shadow:#0006;--launch-quote-shadow:#0005;--launch-halo:18%}
+:root[data-theme="light"] .launch-layout{
+  --launch-crest-shadow:#0002;--launch-quote-shadow:#00000016;--launch-halo:12%
+}
+.mark .crest{
+  box-shadow:0 4px 12px var(--launch-crest-shadow),
+    0 0 17px color-mix(in srgb,var(--accent) var(--launch-halo),transparent)
+}
+.daylight .quote{
+  text-shadow:0 1px 3px var(--launch-quote-shadow),
+    0 0 8px color-mix(in srgb,var(--accent) var(--launch-halo),transparent)
+}
+@media (forced-colors:active){
+  .mark .crest{box-shadow:none}
+  .daylight .quote{text-shadow:none}
+}
 </style>
 </head><body>
 
-<aside class="daylight" aria-label="Quote of the day">
-  <p class="quote" id="quote"></p>
-  <p class="author" id="author"></p>
-</aside>
+<main class="launch-layout">
+<figure class="daylight" aria-label="Quote of the day">
+  <blockquote class="quote" id="quote"></blockquote>
+  <figcaption class="author" id="author"></figcaption>
+</figure>
 
+<div class="launch-center">
 <div class="mark">
   <div class="crest"><img src="dexerion://assets/logo.png" alt="Dexerion"></div>
   <h1>Dexerion</h1>
@@ -439,6 +518,8 @@ body.ai .daylight{display:none}
 <p id="tasks-feedback" role="alert"></p>
 <div id="tasks-nt"></div>
 </div>
+</div>
+</main>
 
 <div id="chat">
   <div id="ai-head">
@@ -499,6 +580,18 @@ q.focus();
   const feedback=document.getElementById('tasks-feedback');
   const pendingCompletions=new Set();
   let revision=0, hasTasks=false;
+  function fitTaskRows(){
+    const third=box.children.length>3?box.children[2]:null;
+    if(!third){box.style.maxHeight='';return}
+    const row=third.getBoundingClientRect();
+    if(!row.height)return; // A hidden launch view will be measured when it reappears.
+    // Keep the third row, including its hairline and focus ring, inside the
+    // viewport. The gap is wider than the two-pixel allowance even at 0.
+    const bottom=row.bottom-box.getBoundingClientRect().top+box.scrollTop;
+    const fold=(Math.ceil(bottom)+2)+'px';
+    if(box.style.maxHeight!==fold)box.style.maxHeight=fold;
+  }
+  const taskRowSizes=typeof ResizeObserver==='function'?new ResizeObserver(fitTaskRows):null;
   async function completeTask(id){
     if(pendingCompletions.has(id))return;
     pendingCompletions.add(id);
@@ -526,6 +619,7 @@ q.focus();
     const focusedControl=focus?.classList.contains('tk-exp')?'.tk-exp':'.tk-box';
     const expanded=new Set(oldRows.filter(row=>row.classList.contains('expanded')).map(row=>row.dataset.taskId));
     const scroll=box.scrollTop;
+    taskRowSizes?.disconnect();
     box.innerHTML='';
     const open=(Array.isArray(list)?list:[]).filter(t=>t&&!t.done);
     if(nEl)nEl.textContent=open.length?String(open.length):'';
@@ -580,16 +674,11 @@ q.focus();
       d.appendChild(dot);
       box.appendChild(d);
     });
-    // Top three stay in view on load; the rest arrive as the list itself
-    // scrolls. Measured from the 3rd card's bottom so nothing else shifts
-    // the fold (the entrance animation is transform/opacity only). The +2
-    // covers offsetTop/offsetHeight integer rounding — the 9px gap means it
-    // can only ever expose background, never a clipped card.
-    if(open.length>3&&box.children[2]&&box.children[2].offsetHeight){
-      const third=box.children[2];
-      box.style.maxHeight=(third.offsetTop+third.offsetHeight-box.offsetTop+2)+'px';
-    }else{
-      box.style.maxHeight='';
+    // Existing task order comes from the main process. Keep all rows available
+    // for scrolling and recompute their fold on live Sizing, resize or expansion.
+    fitTaskRows();
+    if(taskRowSizes&&open.length>3){
+      for(const row of Array.from(box.children).slice(0,3))taskRowSizes.observe(row);
     }
     box.scrollTop=scroll;
     if(inList){

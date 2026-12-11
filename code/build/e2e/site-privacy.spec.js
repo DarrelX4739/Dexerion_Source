@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { launchDexerion } = require('./app');
-const { clickOption } = require('./options-menu-fixture');
+const { clickPaletteAction } = require('./options-menu-fixture');
 const { trustedViewInput } = require('./trusted-view-input');
 
 async function serve() {
@@ -108,8 +108,7 @@ test('site pop-up settings only block separate windows from one origin and profi
     await closePopup();
 
     expect(await page(primary, 'typeof window.dexerion')).toBe('undefined');
-    await win.getByRole('button', { name: 'Open menu' }).click();
-    await expect.poll(() => clickOption(run.app, 'privacy')).toBe(true);
+    await clickPaletteAction(win, 'Privacy controls');
     await ready(sitePrivacy);
     const privacyState = await state(win);
     const privacyId = privacyState.active;

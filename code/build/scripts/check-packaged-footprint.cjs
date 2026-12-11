@@ -82,9 +82,7 @@ function checkPackagedFootprint(archive) {
 // Review-only, paired check against the specified baseline. Keep
 // all other baseline paths, including the app's help, legal and attribution
 // text. Test results stay in the repository, not in the installed browser.
-// Follow-on Orbit code experiments compare against an already-pruned build.
-const ORBIT_CODE_BUDGET_DELTA_BYTES = 4096;
-function compareReviewFootprint(previous, candidate, { orbitPair = false } = {}) {
+function compareReviewFootprint(previous, candidate) {
   const inventory = archive => {
     const files = new Set();
     function walk(entries, prefix) {
@@ -98,22 +96,7 @@ function compareReviewFootprint(previous, candidate, { orbitPair = false } = {})
   };
   const before = inventory(previous), after = inventory(candidate);
   const removed = [...before].filter(n => !after.has(n)).sort();
-  if (orbitPair) {
-    for (const archive of [previous,candidate]) {
-      assert.deepEqual(checkPackagedFootprint(archive).issues, [], 'post-Orbit archives must satisfy both independent budgets');
-    }
-    assert.equal(removed.length, 0, 'unexpected post-Orbit packaged paths removed: '+removed.join(', '));
-    assert(before.has('assets/fonts/OFL-Geist.txt') && after.has('assets/fonts/OFL-Geist.txt'),
-      'Orbit requires the original Geist license');
-    assert(ORBIT_PREDECESSOR.every(name => !before.has(name) && !after.has(name)), 'old Geist subsets may not return');
-    for (const [name,sha] of Object.entries(ORBIT_FILES)) {
-      for (const archive of [previous,candidate]) {
-        const directoryMember = name.split('/').join(path.sep);
-        assert.equal(createHash('sha256').update(extractFile(archive,directoryMember)).digest('hex'), sha,
-          'Orbit asset differs from the reviewed copy: '+name);
-      }
-    }
-  } else assert(removed.includes('TESTLOG.md'), 'only the historical developer QA log is required to be removed');
+  assert(removed.includes('TESTLOG.md'), 'only the historical developer QA log is required to be removed');
   // The standalone Search with Dexerion AI surface was deliberately retired.
   // This exception does not include the Dexi sidebar or the shared Web Search engine.
   if (removed.some(name => ORBIT_PREDECESSOR.includes(name))) {
@@ -139,17 +122,14 @@ function compareReviewFootprint(previous, candidate, { orbitPair = false } = {})
     assert(extractFile(previous,member).equals(extractFile(candidate,member)), 'packaged notice or documentation changed: '+name);
   }
   const deltaBytes = fs.statSync(candidate).size - fs.statSync(previous).size;
-  const maxDelta = orbitPair ? ORBIT_CODE_BUDGET_DELTA_BYTES : 0;
-  assert(deltaBytes <= maxDelta, 'packaged archive grew by '+deltaBytes+' bytes (allowed '+maxDelta+')');
+  assert(deltaBytes <= 0, 'packaged archive grew by '+deltaBytes+' bytes');
   return {removed, unchangedDocuments:docs.length, deltaBytes};
 }
 if(require.main===module){
   try {
-    const [, , candidate, previous, mode, ...more] = process.argv;
-    assert(candidate && !more.length && (!mode || mode === '--orbit-pair' && previous),
-      'usage: node check-packaged-footprint.cjs candidate-app.asar [predecessor-app.asar [--orbit-pair]]');
-    const result=checkPackagedFootprint(path.resolve(candidate));
-    if(previous) result.comparison=compareReviewFootprint(path.resolve(previous),path.resolve(candidate), { orbitPair:mode==='--orbit-pair' });
+    assert([3,4].includes(process.argv.length),'usage: node check-packaged-footprint.cjs candidate-app.asar [predecessor-app.asar]');
+    const result=checkPackagedFootprint(path.resolve(process.argv[2]));
+    if(process.argv[3]) result.comparison=compareReviewFootprint(path.resolve(process.argv[3]),path.resolve(process.argv[2]));
     console.log(JSON.stringify(result));
     if(result.issues.length) {
       console.error('Packaged footprint guard failed:\n- '+result.issues.join('\n- ')+

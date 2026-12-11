@@ -339,7 +339,7 @@ test('Tasks follow Search and the existing task action keeps its saved-state con
   assert.match(d.getElementById('tasks-nt').textContent,/No open tasks/);
 });
 
-test('the browser toolbar has a distinct right-side profile and the existing bookmark action remains in its menu',()=>{
+test('the browser toolbar has a distinct right-side profile and the existing bookmark action remains in the command palette',()=>{
   const renderer=path.resolve(__dirname,'../../code/src/renderer');
   const shell=new JSDOM(fs.readFileSync(path.join(renderer,'shell.html'),'utf8'));
   try{

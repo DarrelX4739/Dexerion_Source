@@ -11,7 +11,9 @@ test('Tasks and Focus timer default to inline without overriding saved settings'
   assert.deepEqual(preferences({ timer: 'inline', tasks: 'off', dice: 'popup', notes: 'popup', text: 'wrong' }), {
     timer: 'inline', notes: 'popup',
   });
-  assert.equal(new Set(catalog.map(x => x.id)).size, 10);
+  assert.deepEqual(catalog.map(({id})=>id),['timer','tasks','notes','stopwatch','nowPlaying']);
+  assert.deepEqual(readPreferences('{"calculator":"popup","units":"inline","clock":"popup","random":"inline","text":"popup","notes":"inline","tasks":"popup","stopwatch":"inline","nowPlaying":"popup"}'),
+    {notes:'inline',tasks:'popup',stopwatch:'inline',nowPlaying:'popup'});
 });
 test('arithmetic refuses unsupported operations, non-finite inputs and division by zero', () => {
   assert.equal(calculate(7, 6, '*'), 42);
@@ -485,4 +487,274 @@ test('reopening Quick Notes retries an initial read failure once, without readin
   assert.equal(f.readCount(),2,'loaded drafts are not refreshed merely by reopening');
   assert.equal(f.note.value,'Still typing on this profile');
   assert.equal(f.saves.length,0);
+});
+
+function utilityFixture(t,id,placement='inline',invoke){
+  const {window:win}=new (require('jsdom').JSDOM)(require('node:fs').readFileSync(
+    require.resolve('../../code/src/renderer/shell.html'),'utf8'),{url:'https://fixture.test/',pretendToBeVisual:true});
+  t.after(()=>win.close());
+  const doc=win.document,calls=[];
+  win.dexerion={on(){},invoke:async(...args)=>{calls.push(args);return invoke?.(...args);}};
+  win.localStorage.setItem('dexerion.sidebarTools.v1',JSON.stringify({[id]:placement}));
+  const tools=require('../../code/src/renderer/sidebar-tools').mount(doc,win,{isExpanded:()=>true,setToolPopup(){}});
+  const open=()=>doc.querySelector('[data-tool-id="'+id+'"]').click(); open();
+  const panel=doc.querySelector('[data-sidebar-tool="'+id+'"]');
+  return {doc,calls,tools,open,panel,field:label=>panel.querySelector('[aria-label="'+label+'"]'),
+    event:(el,name='input')=>el.dispatchEvent(new win.Event(name,{bubbles:true}))};
+}
+
+test('Quick notes groups Save and status without changing draft or duplicate-save handling',async t=>{
+  let release;
+  const f=utilityFixture(t,'notes','popup',(_channel,action,value)=>{
+    if(action==='read')return 'before';
+    if(action==='save')return new Promise(resolve=>{release=()=>resolve(value);});
+  });
+  const field=f.field('Local notes'),status=f.field('Notes status'),save=f.panel.querySelector('button');
+  assert.equal(status.parentElement,save.parentElement); assert.equal(save.textContent,'Save note');
+  for(let i=0;i<8;i++)await Promise.resolve(); assert.equal(field.disabled,false);
+  field.value='draft'; f.event(field); assert.equal(status.textContent,'Unsaved changes.');
+  save.focus();save.click();save.click(); assert.equal(save.getAttribute('aria-disabled'),'true');
+  assert.equal(status.textContent,'Saving note…');
+  assert.deepEqual(f.calls.filter(call=>call[1]==='save'),[['dex:quick-notes','save','draft','before']]);
+  release();for(let i=0;i<8;i++)await Promise.resolve(); assert.equal(status.textContent,'Note saved.');
+  assert.equal(field.value,'draft'); assert.equal(f.doc.activeElement,save);
+});
+
+test('Now Playing chips update without replacing the existing keyboard controls',t=>{
+  const f=controlledMediaFocus(t);
+  f.snapshot([{id:'person-audio',title:'Local fixture track',muted:false,active:false}]);
+  const row=f.panel.querySelector('.sidebar-media-list li');
+  const mute=f.control('Mute Local fixture track');
+  mute.focus();
+  assert.match(row.querySelector('.sidebar-media-track').textContent,/Playing audio/);
+  f.snapshot([{id:'person-audio',title:'Local fixture track',muted:true,active:true}]);
+  assert.equal(f.panel.querySelector('.sidebar-media-list li'),row);
+  assert.equal(row.hasAttribute('data-current'),true);
+  assert.equal(row.hasAttribute('data-muted'),true);
+  assert.equal(f.control('Unmute Local fixture track'),mute);
+  assert.equal(f.doc.activeElement,mute);
+  assert.match(row.querySelector('.sidebar-media-track').textContent,/Muted · Current tab/);
+  assert.equal(f.control('Switch to Local fixture track').disabled,true);
+});
+
+test('Stopwatch reflects ready, running and paused state without changing the clock or focus',async t=>{
+  let now=0;
+  const clock=require('../../code/src/main/sidebar-stopwatch').createStopwatch(()=>now);
+  const f=utilityFixture(t,'stopwatch','popup',(_channel,action)=>clock(action));
+  const win=f.doc.defaultView, timers=new Map();
+  let sequence=0,hidden=false;
+  t.mock.method(win.performance,'now',()=>now);
+  t.mock.method(win,'setInterval',(fn,ms)=>{
+    assert.equal(ms,250);
+    const id=++sequence; timers.set(id,fn); return id;
+  });
+  t.mock.method(win,'clearInterval',id=>timers.delete(id));
+  Object.defineProperty(f.doc,'hidden',{get:()=>hidden,configurable:true});
+  const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
+  const readout=f.field('Elapsed time'), status=f.panel.querySelector('[role="status"]');
+  const card=readout.closest('.sidebar-stopwatch-readout');
+  const [start,reset]=f.panel.querySelectorAll('.sidebar-stopwatch-actions button');
+  const check=(phase,time,label)=>{
+    assert.equal(card.dataset.phase,phase.toLowerCase());
+    assert.equal(status.textContent,phase);
+    assert.equal(readout.textContent,time);
+    assert.equal(start.textContent,label);
+  };
+  await flush();
+  assert.equal(readout.getAttribute('aria-live'),'off');
+  assert.equal(start.querySelector('svg').getAttribute('aria-hidden'),'true');
+  assert.equal(reset.textContent,'Reset');
+  check('Ready','00:00:00','Start'); assert.equal(timers.size,0);
+  start.focus();start.click();await flush();
+  check('Running','00:00:00','Pause');assert.equal(f.doc.activeElement,start);assert.equal(timers.size,1);
+  now=3723500; [...timers.values()][0](); check('Running','01:02:03','Pause');
+  hidden=true; f.event(f.doc,'visibilitychange'); await flush(); assert.equal(timers.size,0);
+  hidden=false; f.event(f.doc,'visibilitychange'); await flush(); assert.equal(timers.size,1);
+  f.doc.getElementById('sidebar-tool-close').click(); assert.equal(timers.size,0);
+  now+=2000; f.open(); await flush(); check('Running','01:02:05','Pause'); assert.equal(timers.size,1);
+  start.focus();start.click();await flush();check('Paused','01:02:05','Start');
+  assert.equal(f.doc.activeElement,start);assert.equal(timers.size,0);
+  now+=5000; f.doc.getElementById('sidebar-tool-close').click();
+  assert.equal(f.tools.apply({stopwatch:'inline'}),true); f.open(); await flush();
+  assert.equal(f.panel.parentElement.id,'sidebar-tool-inline'); assert.equal(f.field('Elapsed time'),readout);
+  check('Paused','01:02:05','Start'); assert.equal(timers.size,0);
+  reset.focus(); reset.click();await flush();check('Ready','00:00:00','Start');
+  assert.equal(f.doc.activeElement,reset); assert.equal(timers.size,0);
+  assert.deepEqual(f.calls.filter(([,action])=>action!=='status'),[
+    ['dex:sidebar-stopwatch','start'],['dex:sidebar-stopwatch','pause'],['dex:sidebar-stopwatch','reset'],
+  ]);
+});
+
+function mediaTransportFixture(t, { audio = '<audio src="/tone"></audio>', audible = true } = {}) {
+  const { EventEmitter } = require('node:events');
+  const { JSDOM } = require('jsdom');
+  const { createNowPlaying } = require('../../code/src/main/now-playing');
+  const url = 'https://audio.test/listen';
+  const worlds = [];
+  function createDocument(markup) {
+    const {window} = new JSDOM(markup, {url, runScripts:'outside-only'});
+    worlds.push(window);
+    const playback = new WeakMap();
+    function player(el) {
+      if (!playback.has(el)) playback.set(el,{paused:false,playCount:0,pauseCount:0,refuse:false,srcObject:null});
+      return playback.get(el);
+    }
+    const proto = window.HTMLMediaElement.prototype;
+    Object.defineProperties(proto,{
+      paused:{get(){return player(this).paused;}},
+      currentSrc:{get(){return this.getAttribute('src') || ''}},
+      readyState:{get(){return 4;}},
+      srcObject:{get(){return player(this).srcObject;}},
+    });
+    proto.pause = function() {
+      const p=player(this); p.pauseCount++; p.paused=true;
+      wc.audible=false; wc.emit('audio-state-changed');
+    };
+    proto.play = async function() {
+      const p=player(this); p.playCount++;
+      if (p.refuse) throw new Error('autoplay refused');
+      p.paused=false; wc.audible=true; wc.emit('audio-state-changed');
+    };
+    return {window, document:window.document, player};
+  }
+  class Contents extends EventEmitter {
+    frame={};
+    mainFrame=this.frame;
+    audible=audible;
+    destroyed=false;
+    muted=false;
+    scripts=0;
+    isDestroyed(){return this.destroyed;}
+    isLoadingMainFrame(){return false;}
+    getURL(){return url;}
+    getTitle(){return 'Fixture';}
+    isCurrentlyAudible(){return this.audible && !this.muted;}
+    isAudioMuted(){return this.muted;}
+    setAudioMuted(value){this.muted=value;}
+    async executeJavaScriptInIsolatedWorld(world,[script],...extra){
+      assert.ok(world>999);
+      assert.equal(extra.length,0,'never grants a page gesture');
+      this.scripts++;
+      const current=origin;
+      if (this.beforeScript) await this.beforeScript(this.scripts);
+      return (this.runInNewDocument ? origin : current).window.eval(script.code);
+    }
+  }
+  const wc=new Contents(), peer=new Contents();
+  let origin=createDocument(audio);
+  t.after(()=>worlds.forEach(w=>w.close()));
+  const st={active:'local',tabs:new Map([['local',{view:{webContents:wc}}]])};
+  const another={active:'peer',tabs:new Map([['peer',{view:{webContents:peer}}]])};
+  const updates=[], selections=[];
+  const controller=createNowPlaying((who,items)=>updates.push({who,items}),(who,id)=>selections.push([who,id]));
+  return {
+    controller,wc,peer,st,another,updates,selections,
+    get document(){return origin.document;},
+    get first(){return origin.document.querySelector('audio');},
+    info(el=origin.document.querySelector('audio')){return origin.player(el);},
+    reload(markup=audio){
+      controller.forgetDocument(wc);
+      wc.mainFrame={}; origin=createDocument(markup);
+    },
+  };
+}
+
+test('Now Playing pauses the chosen tab, retains its row through the event, and resumes only its paused players',async t=>{
+  const f=mediaTransportFixture(t,{audio:'<audio src="/tone"></audio><audio muted src="/quiet"></audio><video src="/already-paused"></video>'});
+  const ctl=f.controller;
+  const quiet=f.document.querySelector('audio[muted]'), waiting=f.document.querySelector('video');
+  quiet.muted=true;
+  f.info(waiting).paused=true;
+  assert.equal(ctl.action(f.st,'local','pause'),false);
+  ctl.setVisible(f.st,true); ctl.setVisible(f.another,true);
+  assert.equal(ctl.action(f.st,'peer','pause'),false);
+  assert.equal(f.peer.scripts,0);
+  assert.equal(ctl.apply(f.st,ctl.list(f.st)[0],'pause'),false,'Dexi action set is unchanged');
+  assert.equal(await ctl.action(f.st,'local','pause'),true);
+  assert.equal(f.wc.muted,false);
+  assert.equal(f.info().pauseCount,1);
+  assert.equal(f.info(quiet).pauseCount,0);
+  assert.equal(f.info(waiting).pauseCount,0);
+  assert.ok(f.updates.filter(u=>u.who===f.st).every(u=>u.items.length===1),'audibility event does not remove focused row before acknowledgment');
+  assert.equal(f.updates.at(-1).items[0].paused,true);
+  assert.equal(ctl.list(f.st).length,0,'paused tab does not change Dexi candidate list');
+  ctl.setVisible(f.st,false);
+  ctl.setVisible(f.st,true);
+  assert.equal(f.updates.at(-1).items[0].paused,true);
+  assert.equal(await ctl.action(f.st,'local','resume'),true);
+  assert.equal(f.info().playCount,1);
+  assert.equal(f.info(quiet).playCount,0);
+  assert.equal(f.info(waiting).playCount,0);
+  assert.equal(f.info().paused,false);
+  assert.equal(f.updates.at(-1).items[0].paused,undefined);
+});
+
+test('Now Playing never resumes a new document or newer source and unsupported players stay unpaused',async t=>{
+  const f=mediaTransportFixture(t);
+  const ctl=f.controller;
+  ctl.setVisible(f.st,true);
+  assert.equal(await ctl.action(f.st,'local','pause'),true);
+  f.first.setAttribute('src','/replacement');
+  assert.equal(await ctl.action(f.st,'local','resume'),false);
+  assert.equal(f.info().playCount,0);
+  f.wc.audible=true;
+  ctl.refresh(f.st);
+  const onSecondPhase = f.wc.scripts+2;
+  f.wc.runInNewDocument=true;
+  f.wc.beforeScript=phase=>{if(phase===onSecondPhase)f.reload();};
+  assert.equal(await ctl.action(f.st,'local','pause'),false);
+  assert.equal(f.info().pauseCount,0,'an identical-URL new document lacks the prepare nonce');
+  assert.equal(await ctl.action(f.st,'local','resume'),false);
+  f.wc.beforeScript=null;
+  f.reload('<div>Web Audio without an HTML player</div>');
+  ctl.refresh(f.st);
+  assert.equal(await ctl.action(f.st,'local','pause'),false);
+  assert.equal(f.updates.at(-1).items[0].paused,undefined);
+});
+
+test('Now Playing batches only one user action and keeps the exact player retryable after autoplay refusal',async t=>{
+  const f=mediaTransportFixture(t);
+  const ctl=f.controller;
+  ctl.setVisible(f.st,true);
+  const first=ctl.action(f.st,'local','pause');
+  assert.equal(await ctl.action(f.st,'local','pause'),false);
+  assert.equal(await first,true);
+  f.info().refuse=true;
+  assert.equal(await ctl.action(f.st,'local','resume'),false);
+  assert.equal(f.info().paused,true);
+  assert.equal(f.updates.at(-1).items[0].paused,true);
+  f.info().refuse=false;
+  assert.equal(await ctl.action(f.st,'local','resume'),true);
+  assert.equal(f.info().paused,false);
+});
+
+test('Now Playing keeps the same keyboard control when Pause becomes Resume',async t=>{
+  const f=controlledMediaFocus(t);
+  f.snapshot([audioRow('Track'),audioRow('Peer')]);
+  const transport=f.control('Pause Track');
+  transport.focus();
+  transport.click();
+  transport.click();
+  assert.equal(transport.getAttribute('aria-disabled'),'true');
+  assert.deepEqual(f.calls.filter(([channel])=>channel==='dex:now-playing-action'),[['dex:now-playing-action','Track','pause']]);
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  f.snapshot([{...audioRow('Track'),paused:true},audioRow('Peer')]);
+  assert.equal(f.control('Resume Track'),transport);
+  assert.equal(f.doc.activeElement,transport);
+  assert.match(f.panel.querySelector('[data-playing-paused]').textContent,/Player paused/);
+  transport.click();
+  assert.deepEqual(f.calls.at(-1),['dex:now-playing-action','Track','resume']);
+});
+
+test('Focus timer uses a separate hourglass in both the catalog and compact launch button', t => {
+  const html = require('node:fs').readFileSync(require.resolve('../../code/src/renderer/shell.html'),'utf8');
+  const dom = new (require('jsdom').JSDOM)(html);
+  t.after(()=>dom.window.close());
+  const start = dom.window.document.getElementById('rm-start');
+  const [timer, stopwatch] = ['timer','stopwatch'].map(id=>catalog.find(tool=>tool.id===id));
+  assert.match(timer.iconPath,/^M5 3h14M5 21h14/,'hourglass has visibly distinct flat caps');
+  assert.notEqual(timer.iconPath,stopwatch.iconPath);
+  assert.equal(start.getAttribute('aria-label'),'Start focus timer');
+  assert.equal(start.querySelector('svg path').getAttribute('d'),timer.iconPath);
+  assert.equal(start.querySelector('svg').getAttribute('aria-hidden'),'true');
 });

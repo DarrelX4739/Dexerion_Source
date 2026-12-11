@@ -3,9 +3,9 @@
 <style>
 /* Files: the home for what the assistant made and where you talked about it. */
 .dx-head .eyebrow{color:var(--pfg-2)}
-.file-kind{font-family:var(--font-display);font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
+.file-kind{font-family:var(--font-display);font-size:calc(10px * var(--dx-ui-scale, 1));font-weight:700;letter-spacing:.08em;text-transform:uppercase;
   color:var(--pfg-2);background:color-mix(in srgb,var(--accent) 13%,transparent);
-  border:1px solid color-mix(in srgb,var(--accent) 26%,transparent);border-radius:var(--r-xs);padding:3px 8px;flex:none}
+  border:1px solid color-mix(in srgb,var(--accent) 26%,transparent);border-radius:var(--r-xs);padding:calc(3px * var(--dx-ui-scale, 1)) calc(8px * var(--dx-ui-scale, 1));flex:none}
 .file-kind.chat{color:var(--pmuted);background:var(--pbtn);border-color:var(--pborder)}
 /* On engines without contrast-color(), select white or black at the WCAG
    luminance crossover for the live sRGB accent. Keep system colors intact. */

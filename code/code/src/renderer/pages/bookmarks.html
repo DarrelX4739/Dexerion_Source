@@ -8,7 +8,7 @@
 .bookmark-folder summary small{font-weight:400;margin-inline-start:.45rem}
 .folder-body{border-inline-start:1px solid var(--pborder-2);padding-inline-start:clamp(.35rem,1.25vw,1rem)}
 .folder-actions{display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.45rem}
-#folder-editor{width:min(430px,calc(100% - 2rem));border:1px solid var(--pborder-2);border-radius:12px;padding:1.1rem;color:var(--pfg);background:var(--pcard)}
+#folder-editor{width:min(calc(430px * var(--dx-ui-scale, 1)),calc(100% - 2rem));border:1px solid var(--pborder-2);border-radius:calc(12px * var(--dx-ui-scale, 1));padding:1.1rem;color:var(--pfg);background:var(--pcard)}
 #folder-editor::backdrop{background:rgba(0,0,0,.36)}
 #folder-editor h2{font-size:1.05rem;margin:0 0 .8rem}
 #folder-editor form{display:grid;gap:.65rem}

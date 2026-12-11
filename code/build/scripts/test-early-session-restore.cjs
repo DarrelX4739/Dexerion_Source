@@ -21,17 +21,27 @@ function between(first, last) {
   return source.slice(i, j);
 }
 function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {}) {
+  let focused = null;
   class Window extends EventEmitter {
+    static getFocusedWindow() { return focused; }
     constructor() {
       super();
       this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
+      this.visible = true; this.minimized = false; this.actions = [];
     }
+    isDestroyed() { return Boolean(this.destroyed); }
+    isVisible() { return this.visible; }
+    isMinimized() { return this.minimized; }
+    isFocused() { return focused === this; }
+    restore() { this.minimized = false; this.actions.push('restore'); }
+    show() { this.visible = true; this.actions.push('show'); }
+    focus() { focused = this; this.actions.push('focus'); }
     loadFile() {} // Tests deliberately control shell-ready.
     isFullScreen() { return false; }
     close() {
       const event={defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}};
       this.emit("close",event);
-      if (!event.defaultPrevented) this.emit("closed");
+      if (!event.defaultPrevented) { this.destroyed = true; this.emit("closed"); }
     }
   }
   const windows = new Map();
@@ -41,9 +51,9 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
   let timerNo = 0;
   let tabNo = 0;
   const context = vm.createContext({
-    BrowserWindow:Window, windows, winSeq:0, S, BRAND:{name:'Dexerion'}, path, process, __dirname,
+    BrowserWindow:Window, windows, winSeq:0, lastAudioWin:null, S, BRAND:{name:'Dexerion'}, path, process, __dirname,
     nativeShellUrl:'file:///fixture/shell.html', localUiPages:new WeakMap(),
-    customWindowFrame:false, workspaceTabs, pinnedTabs, isOnboardingUrl:()=>false,
+    customWindowFrame:false, workspaceTabs, pinnedTabs, uiZoom:require('../../code/src/main/ui-zoom'), isOnboardingUrl:()=>false,
     APP_ICON:null, sesFor(){}, getAccountMeta:id=>registered.has(id), pushState(){}, flushAccounts(){},
     GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(id){timerCallbacks.delete(id);},
     setTimeout(fn){const id=++timerNo;timerCallbacks.set(id,fn);return id;},
@@ -52,16 +62,20 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
     clearCredentialChoice(){},nowPlaying:{setVisible(){}},closeOptionsMenu(){},watchOptionsMenuKeys(){},
     closeSuggest(){},disposeSuggestView(){},readerPages:new Map(),
     profile:{accountRegistryNeedsRecovery:registryNeedsRecovery,save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
-    newTab(winId,url,_quiet,{workspaceId}){
-      const st=windows.get(winId);const id=++tabNo;st.order.push(id);st.tabs.set(id,{id,url,title:'Loaded',workspaceId});return id;
+    newTab(winId,url,background,{workspaceId} = {}){
+      const st=windows.get(winId);const id=++tabNo;
+      st.order.push(id);st.tabs.set(id,{id,url,title:'Loaded',workspaceId:workspaceId ?? st.activeWorkspace});
+      if (!background) st.active = id;
+      return id;
     },
     ensureWorkspaceTab(st,id){st.active=id;},
   });
   vm.runInContext(between('  function newWindow(', '  function windowCount()')+
+    between('  function showExternalWindow(', '  // ---------- tabs')+
     between("  const CLOSE_GRACE_MS", "  // Hang fix: persistAll()")+
     between("  function restoreSessionOrNewTab(", "  function openOnboarding("), context);
   return {open:saved=>windows.get(context.newWindow(null,"personal",saved)),persisted, persist:context.persistAll,
-    restore:context.restoreSessionOrNewTab, windows, registered,
+    restore:context.restoreSessionOrNewTab, windows, registered, openExternal:context.openExternalUrl,
     runTimers(){for (const [id,fn] of timerCallbacks) { timerCallbacks.delete(id); fn(); }},
   };
 }
@@ -86,6 +100,48 @@ test('after shell-ready, real tab state takes over and a closed tab does not rea
   assert.deepEqual(f.persisted.at(-1)[0].tabs, [{url:'https://two.example/',title:'Loaded',groupId:null,workspaceId:workId}]);
   assert.equal(f.persisted.at(-1)[0].activeIndex,0);
   assert.equal(f.persisted.at(-1)[0].activeWorkspace,workId);
+});
+
+test('external activation restores and shows the existing normal window without duplicating it', () => {
+  const f=fixture(), existing=f.open(saved);
+  existing.win.webContents.emit('did-finish-load');
+  existing.win.minimized=true;
+  existing.win.visible=false;
+  f.openExternal('https://incoming.example/');
+  assert.equal(f.windows.size,1);
+  assert.deepEqual(existing.win.actions,['restore','show','focus']);
+  assert.equal(existing.tabs.get(existing.active).url,'https://incoming.example/');
+  assert.equal(existing.tabs.size,3);
+});
+
+test('launch during session restore opens incoming URLs after saved tabs, in order', () => {
+  const f=fixture(), preferred=f.open(saved), second=f.open(saved);
+  second.win.focus();
+  const first='https://incoming.example/1', last='https://incoming.example/2';
+  f.openExternal(first,preferred.id);
+  f.openExternal(last,preferred.id);
+  assert.equal(preferred.tabs.size,0);
+  preferred.win.webContents.emit('did-finish-load');
+  assert.deepEqual(Array.from(preferred.tabs.values(),tab=>tab.url), [...saved.tabs.map(tab=>tab.url),first,last]);
+  assert.equal(preferred.tabs.get(preferred.active).url,last);
+  assert.deepEqual(preferred.win.actions,['focus']);
+  assert.equal(second.tabs.size,0);
+});
+
+test('two cold handoffs into a windowless instance open in one new normal window', () => {
+  const f=fixture();
+  const preview=f.open(saved);
+  preview.preview=true;
+  preview.win.focus();
+  const first='https://incoming.example/1', last='https://incoming.example/2';
+  f.openExternal(first);
+  f.openExternal(last);
+  const normal=[...f.windows.values()].filter(st=>!st.preview);
+  assert.equal(normal.length,1);
+  normal[0].win.webContents.emit('did-finish-load');
+  assert.deepEqual(Array.from(normal[0].tabs.values(),tab=>tab.url),[first,last]);
+  assert.equal(normal[0].tabs.get(normal[0].active).url,last);
+  assert.equal(preview.tabs.size,0);
 });
 
 function largeSession() {
@@ -201,11 +257,12 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   const retireKey=Symbol(), keepKey=Symbol();
   const deferredRestoreRows=new Map([[retireKey,data.tabs.windows[0]],[keepKey,data.tabs.windows[1]]]);
   const accountTimers = new Map([['retired', {timer:11}], ['default', {timer:12}]]);
-  const cancelled = [];
+  const cancelled = [], clearedZoom = [];
   let remove, saved;
   const context = vm.createContext({ accountTimers, clearTimeout: timer => cancelled.push(timer), ipcMain:{handle(_event,cb){remove=cb;}}, needChrome(){}, listAccounts:()=>accounts,
     windows, pendingRows, deferredRestoreRows, S:data, readerPages:new Map(), accountCache:new Map(), accountPopupBlocks:new Map(),
     accountKeywords:new Map(), accountReaderAppearance:new Map(), accountDownloadRules:new Map(), accountSessions:new Map(),
+    websiteZoom:{clearAccount:id=>clearedZoom.push(id)},
     fs:{rmSync(){},unlinkSync(){}}, path, profile:{dir:directory, accountDir:()=>directory, requireAccountRegistry(){},
       saveSoon(){saved=JSON.parse(JSON.stringify(data));}}, sesFor:()=>({clearStorageData:async()=>{}}), broadcastState(){},
   });
@@ -215,6 +272,7 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   assert.deepEqual([...pendingRows.keys()], [2]);
   assert.deepEqual([...deferredRestoreRows.keys()], [keepKey]);
   assert.deepEqual(cancelled, [11]);
+  assert.deepEqual(clearedZoom, ['retired']);
   assert.deepEqual([...accountTimers.keys()], ['default']);
   assert.equal(saved.defaultAccountId, 'default');
   assert.deepEqual(restore(saved.tabs.windows), [['default',saved.tabs.windows[0].tabs,true]]);

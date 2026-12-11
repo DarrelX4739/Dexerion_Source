@@ -53,12 +53,12 @@ async function readValues(rows) {
   `);
 }
 
-async function sendSecondInstance(profile, urls) {
+async function sendSecondInstance(profile, urls, cwd = path.dirname(executable)) {
   const args = ['--user-data-dir=' + profile, '--gpu=off', ...urls].map(argument => {
     assert.ok(!/["\r\n]/.test(argument), 'test fixture must be safe to quote as a Windows argv value');
     return '"' + argument + '"';
   });
-  const input = Buffer.from(JSON.stringify({ executable, cwd: path.dirname(executable), args }), 'utf8').toString('base64');
+  const input = Buffer.from(JSON.stringify({ executable, cwd, args }), 'utf8').toString('base64');
   // Use the Windows native launcher, not Node's capture pipes on the GUI exe.
   // Start-Process handles a Unicode executable path separately from its argv.
   return powershellJson(`
@@ -128,27 +128,38 @@ test('installed registration leaves UserChoice intact and still handles first an
       supported: true, registered: true, http: httpDefault, https: httpsDefault,
       isDefault: httpDefault === 'DexerionHTML' && httpsDefault === 'DexerionHTML',
     });
-    const localFile = path.join(profile, 'launch fixture.html');
+    const localFile = path.join(profile, 'launch fixture.xhtml');
     const localUrl = pathToFileURL(localFile).href;
-    fs.writeFileSync(localFile, '<title>Local HTML launch fixture</title><main>Ready</main>');
-    const primaryPaths = await app.evaluate(({ app }, localPath) => {
+    fs.writeFileSync(localFile, '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Local HTML launch fixture</title></head><body><main>Ready</main></body></html>');
+    const primaryPaths = await app.evaluate(({ app }, { localPath, localName }) => {
       app.dexNativeTestHandoffs = [];
-      app.on('second-instance', (_event, args, cwd) => {
-        app.dexNativeTestHandoffs.push({ cwd, profileArg: args.find(arg => arg.startsWith('--user-data-dir=')),
-          urls: args.filter(arg => arg === localPath || String(arg).startsWith('http://127.0.0.1:')) });
+      app.on('second-instance', (_event, args, cwd, data) => {
+        app.dexNativeTestHandoffs.push({ cwd, forwarded: data?.launchUrls, profileArg: args.find(arg => arg.startsWith('--user-data-dir=')),
+          urls: args.filter(arg => arg === localPath || arg === localName || String(arg).startsWith('http://127.0.0.1:')) });
       });
       return { userData: app.getPath('userData'), cwd: process.cwd() };
-    }, localFile);
+    }, { localPath: localFile, localName: path.basename(localFile) });
     // Windows' registered "%1" invokes the exe once per target. Electron
     // rejects surplus arguments after a URL before handing control to JS.
-    const secondaryExits = [];
-    for (const target of [origin + second, localFile]) {
-      secondaryExits.push(await sendSecondInstance(primaryPaths.userData, [target]));
-    }
+    const windowSurface = mode => app.evaluate(({ BrowserWindow }, mode) => {
+      const shell = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/shell.html'));
+      if (mode === 'minimize') shell.minimize();
+      if (mode === 'hide') shell.hide();
+      return { visible:shell.isVisible(), minimized:shell.isMinimized() };
+    }, mode);
+    await windowSurface('minimize');
+    await expect.poll(() => windowSurface()).toMatchObject({ minimized:true });
+    const secondaryExits = [await sendSecondInstance(primaryPaths.userData, [origin + second])];
+    await expect.poll(() => windowSurface()).toEqual({ visible:true, minimized:false });
+    await expect.poll(active).toBe(origin + second);
+    await windowSurface('hide');
+    await expect.poll(() => windowSurface()).toMatchObject({visible:false});
+    secondaryExits.push(await sendSecondInstance(primaryPaths.userData, [path.basename(localFile)], profile));
+    await expect.poll(() => windowSurface()).toEqual({ visible:true, minimized:false });
     console.log('Secondary process status:', JSON.stringify(secondaryExits));
     try {
-      await expect.poll(() => app.evaluate(({ app }) => app.dexNativeTestHandoffs.flatMap(handoff => handoff.urls)))
-        .toEqual([origin + second, localFile]);
+      await expect.poll(() => app.evaluate(({ app }) => app.dexNativeTestHandoffs.flatMap(handoff => handoff.forwarded || [])))
+        .toEqual([origin + second, localUrl]);
     } finally {
       const handoffs = await app.evaluate(({ app }) => app.dexNativeTestHandoffs);
       console.log('Native handoff paths:', JSON.stringify({ primary: { requestedProfile: profile, ...primaryPaths },

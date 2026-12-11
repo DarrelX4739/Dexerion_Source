@@ -25,15 +25,6 @@ const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('he
 const reason=e=>String(e?.message||e).split('\n')[0].slice(0,180);
 const bounded=(task,ms,label)=>Promise.race([task,wait(ms,null,{ref:false}).then(()=>{throw new Error(label+' timed out');})]);
 
-function quietPairOrder(env) {
-  const trial=env.ORBIT_QUIET_TRIAL;
-  if (trial===undefined) return { trial:null, order:[...ORDER] };
-  assert(env.GITHUB_ACTIONS==='true' && env.GITHUB_REF==='refs/heads/review/dec07-native-qa' &&
-    env.ORBIT_BENCHMARK==='1' && env.ORBIT_QUIET_MIXED==='1' && /^[1-4]$/.test(trial),
-    'invalid quiet replication slot or source lane');
-  return { trial:Number(trial), order:Number(trial)%2 ? ['dexerion','edge'] : [...ORDER] };
-}
-
 // Browser-level socket only, no Playwright auto-attachment to background pages.
 // Every explicit page session is detached, and the browser socket is CLOSED
 // during the idle measurement, so the observer cannot pin an idle tab.
@@ -56,13 +47,10 @@ class BrowserCdp {
   send(method,params={},sessionId) {
     assert(this.ws.readyState===WebSocket.OPEN,'CDP session not open');
     const id=++this.id;
-    // Navigation is setup-only. Give the very first page its own bounded
-    // deadline without resubmitting or relaxing existing document proof.
-    const deadline=method==='Page.navigate'?12000:5000;
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{
         this.pending.delete(id);reject(new Error(method+' timed out'));
-      },deadline);
+      },5000);
       this.pending.set(id,{method,timer,resolve,reject});
       this.ws.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));
     });
@@ -160,11 +148,7 @@ async function ownedCleanup(identities,nativeGenerations,profile){
       typeof r.cmdline==='string'&&r.cmdline.toLowerCase().includes(p));
   },'first disposable browser and its measured children fully exited',12500);
 }
-function shouldSeedDraft(mode,slot){
- assert(mode==='protected'||mode==='mixed','unsupported fixture mode');
- return mode==='protected'||slot===WAKE_SLOT;
-}
-function html(i,token,mode){
+function html(i,token){
   return `<!doctype html><meta charset="utf-8"><title>${title(i)}</title>
 <style>body{margin:24px;color:#20242b;background:#fff;font:16px system-ui}main{max-width:640px} textarea{width:400px;height:48px}</style>
 <main><h1 id="fixture">${title(i)}</h1>
@@ -176,7 +160,7 @@ const token=${JSON.stringify(token)},slot=${i},sentinel=${JSON.stringify(sentine
 const first=localStorage.getItem(key);
 if(first===null&&${token.startsWith('1-')}){
   localStorage.setItem(key,sentinel);
-  if(${shouldSeedDraft(mode,i)})document.querySelector('#unsaved').value=sentinel;
+  document.querySelector('#unsaved').value=sentinel;
 }
 window.measurement={token,slot,origin:performance.timeOrigin,v};
 document.addEventListener('visibilitychange',()=>{
@@ -186,7 +170,7 @@ fetch('/ready/'+slot,{method:'POST',body:JSON.stringify({...window.measurement,v
   text:document.querySelector('#unsaved').value,storage:localStorage.getItem(key)})}).catch(()=>{});
 </script>`;
 }
-async function listenFixture(mode='protected'){
+async function listenFixture(){
   let port,phase=null;
   const reset=()=>{
     phase={loads:SLOTS.map(()=>[]),checks:SLOTS.map(()=>0)};
@@ -206,7 +190,7 @@ async function listenFixture(mode='protected'){
       slot.push({token,initialCookie:sentCookie,document:null});
       const headers={'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'};
       if(first)headers['Set-Cookie']=cookieKey(i)+'=stock-fixture; Path=/; SameSite=Lax; HttpOnly';
-      res.writeHead(200,headers).end(html(i,token,mode));return;
+      res.writeHead(200,headers).end(html(i,token));return;
     }
     if(kind==='cookie'&&req.method==='GET'){
       owner.checks[i]++;
@@ -227,7 +211,7 @@ async function listenFixture(mode='protected'){
   });
   const started=once(server,'listening');server.listen(0,'127.0.0.1');await started;
   port=server.address().port;
-  return {server,reset,mode,urls:SLOTS.map(i=>'http://'+host(i)+':'+port+'/tab/'+i)};
+  return {server,reset,urls:SLOTS.map(i=>'http://'+host(i)+':'+port+'/tab/'+i)};
 }
 const targets=cdp=>cdp.send('Target.getTargets').then(r=>r.targetInfos.filter(t=>t.type==='page'&&!t.subtype));
 const profileEval=(cdp,id,channel,...args)=>cdp.eval(id,
@@ -286,18 +270,6 @@ function stockEdgeSelect(root){
   });
   assert.equal(output.trim(),'selected','could not dispatch native stock Edge Ctrl+5');
 }
-async function prewarmSampler(sample,pause=wait) {
- const rejected=[];
- for(let i=0;i<3;i++){
-  try {return {measurement:await sample(),rejected};}
-  catch(error){
-   const reasonText=reason(error);
-   if(!/^(working-set provider duration|native acquisition not narrowly bounded|owned\/native\/PerfProc counts disagree|ownership or acquisition wall-time bracket invalid|stale, future, or different-clock PerfProc timestamp)/.test(reasonText)||i===2)throw error;
-   rejected.push(reasonText);
-   await pause(250);
-  }
- }
-}
 async function runArm(kind,executable,asar,fixture) {
   let launched,cdp,collector,observedIds=[],stamp;
   const nativeGenerations=new Map();
@@ -311,7 +283,7 @@ async function runArm(kind,executable,asar,fixture) {
   const result={kind,memory:null,wake:null,missing:null};
   const {urls}=fixture,records=fixture.reset();
   const covered=()=>records.loads.every((list,i)=>list.length===1&&list[0].document&&
-    list[0].document.storage===sentinel(i)&&list[0].document.text===(shouldSeedDraft(fixture.mode,i)?sentinel(i):''));
+    list[0].document.storage===sentinel(i)&&list[0].document.text===sentinel(i));
   const isDex=kind==='dexerion';
   try {
     launched=await nativeLaunch(kind,executable);
@@ -381,12 +353,10 @@ async function runArm(kind,executable,asar,fixture) {
     const firstWake=records.loads[WAKE_SLOT][0].document;
     await cdp.close();cdp=null;
     collector=await require('./owned-working-set-preflight.cjs').Collector.launch(kind,launched);
-    // Accept one valid warmup, before starting the quiet timer. Known
-    // provider-only anomalies may retry here; never retry measured checks.
-    // Record no warmup resident memory value.
-    const pre=await prewarmSampler(()=>collector.sample(launched.root));
-    const warm=pre.measurement;
-    result.warmupRejected=pre.rejected;
+    // Prewarm once, with DevTools already disconnected and before either
+    // arm's quiet clock. The untimed sample supplies positive generation
+    // and clock identity only. No warmup resident value is recorded.
+    const warm=await collector.sample(launched.root);
     remember(warm);
     result.warmupTimingOnly=warm.qualification;
     // The collector's validated UTC projection allows up to 2 ms rounding.
@@ -452,7 +422,6 @@ async function runArm(kind,executable,asar,fixture) {
     result.viewport=[settledFront.width,settledFront.height,settledFront.dpr];
     result.memory=stamp??null;
     try{
-      let wakeStart;
       if(isDex){
         const s=await profileEval(cdp,shell.targetId,'dex:get-state');
         const m=await profileEval(cdp,shell.targetId,'dex:memory');
@@ -461,7 +430,6 @@ async function runArm(kind,executable,asar,fixture) {
         const events=await cdp.eval(shell.targetId,'window.__longIdleSleepEvents');
         result.stockLifecycle={passiveSleptAfterMs:events.map(e=>({offsetMs:e.at-quietAt,asleep:e.asleep})),
           markedSleepingAfterBothOsSamples:s.tabs.filter(t=>ids.slice(1).includes(t.id)&&t.sleeping).length};
-        wakeStart=performance.now();
         await profileEval(cdp,shell.targetId,'dex:activate-tab',ids[WAKE_SLOT]);
         await waitFor(async()=>{
           const selected=await profileEval(cdp,shell.targetId,'dex:get-state');
@@ -476,7 +444,6 @@ async function runArm(kind,executable,asar,fixture) {
         const {targetInfo}=await cdp.send('Target.getTargetInfo',{targetId:edgeTab});
         assert(targetInfo.type==='tab'&&targetInfo.url===urls[WAKE_SLOT]);
         result.stockLifecycle={nativeTabWasUnloadedIfReported:typeof targetInfo.subtype==='string'?targetInfo.subtype==='unloaded':null};
-        wakeStart=performance.now();
         stockEdgeSelect(launched.root);
       }
       let woke;
@@ -489,7 +456,6 @@ async function runArm(kind,executable,asar,fixture) {
           !observed.some(r=>r.document?.token===doc.token))return null;
         woke=doc;return list[0].targetId;
       },'normal stock tab activation produces visible fixture',16000);
-      result.draftTabVisibleMs=performance.now()-wakeStart;
       const observedCookie=await cdp.eval(chosen,`fetch('/cookie/${WAKE_SLOT}',{credentials:'same-origin'}).then(r=>r.json())`);
       assert.equal(records.checks[WAKE_SLOT],1);
       const sequence=records.loads[WAKE_SLOT].map(r=>r.document);
@@ -517,23 +483,20 @@ async function runArm(kind,executable,asar,fixture) {
   return result;
 }
 async function main(){
-  assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&['refs/heads/dev-V','refs/heads/review/dec07-native-qa'].includes(process.env.GITHUB_REF)&&
-    /^[a-f0-9]{40}$/.test(SHA||''),'hosted Windows dev-V or exact Orbit review only');
+  assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_REF==='refs/heads/dev-V'&&
+    /^[a-f0-9]{40}$/.test(SHA||''),'hosted Windows dev-V only');
   assert(!Object.keys(process.env).some(x=>/^DEX_/i.test(x)),'non-default environment override present');
   const [dex,out,...extra]=process.argv.slice(2);
   assert(dex&&out&&!extra.length&&path.isAbsolute(dex)&&path.isAbsolute(out)&&path.basename(dex).toLowerCase()==='dexerion.exe');
   const asar=path.join(path.dirname(dex),'resources','app.asar');
   const files={dexerion:dex,edge:edgeExecutable()};
- const mode=process.env.ORBIT_QUIET_MIXED==='1'?'mixed':'protected';
- assert(mode==='protected'||process.env.GITHUB_REF==='refs/heads/review/dec07-native-qa','mixed fixture only in the opt-in review lane');
-  const {trial,order}=quietPairOrder(process.env);
-  const report={sourceSha:SHA,order,...(trial===null?{}:{trial,runnerImage:process.env.ImageVersion??null,windowsKernel:os.release()}),workload:{visibleTabs:1,backgroundTabs:8,distinctFixtureOrigins:8,selectedTabPosition:5,staticReadingOnly:true,protectedDraftTabs:mode==='mixed'?1:9,fixtureMode:mode},
+  const report={sourceSha:SHA,order:ORDER,workload:{visibleTabs:1,backgroundTabs:8,distinctFixtureOrigins:8,selectedTabPosition:5,staticReadingOnly:true},
     dexExeSha256:digest(dex),dexAsarSha256:digest(asar),edgeExeSha256:digest(files.edge),arms:{},
     scope:'ONE serial same-host exploratory pair. Whole owned Windows tree private resident only during quiet, timestamped by Windows PerfProc QPC after one prewarm outside the window; browser observer disconnected. Wake fidelity is independent after both elapsed checkpoints and unchanged workload provenance; no paired delta for an invalid memory arm. Desk host/browser order, site and engine dependence remain. No CPU/GPU/power, performance target or feature parity conclusion.'};
-  const f=await listenFixture(mode);
+  const f=await listenFixture();
   try{
-    for(const kind of order){
-      if(Object.values(report.arms).some(a=>a.cleanupMissing))break;
+    for(const kind of ORDER){
+      if(report.arms.edge?.cleanupMissing)break;
       report.arms[kind]=await runArm(kind,files[kind],asar,f);
       if(report.arms[kind].missing)console.error(kind+': '+report.arms[kind].missing);
       else if(report.arms[kind].memoryMissing)console.error(kind+' memory: '+report.arms[kind].memoryMissing);
@@ -562,4 +525,4 @@ async function main(){
   console.log('Matched quiet memory evidence:',Boolean(report.idleMemory),';',report.fidelityContrast);
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={BrowserCdp,endpoint,listenFixture,shouldSeedDraft,prewarmSampler,quietPairOrder};
+module.exports={BrowserCdp,endpoint,listenFixture};

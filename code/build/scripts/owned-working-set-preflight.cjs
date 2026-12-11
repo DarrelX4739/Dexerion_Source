@@ -9,7 +9,6 @@ const {setTimeout:wait}=require('node:timers/promises');
 
 const MAX_PROVIDER_MS=2500;
 const MAX_REPLY_MS=5000;
-const ROLES=new Set(['browser','renderer','gpu-process','utility','crashpad-handler','other']);
 const time=n=>Number.isSafeInteger(n)&&n>0;
 const ticks=s=>{
   assert(typeof s==='string'&&/^[0-9]{1,20}$/.test(s),'missing or invalid native tick/creation field');
@@ -40,8 +39,7 @@ function verify(raw,root,sentAt,receivedAt){
     const t=ticks(row.providerQpc);
     assert(t>=lo&&t<=hi&&ticks(row.providerFreq)===f,'stale, future, or different-clock PerfProc timestamp');
     min=t<min?t:min;max=t>max?t:max;
-    if(row.role!==undefined) assert(ROLES.has(row.role)&&(row.role==='browser')===(row.pid===root),'invalid owned browser role');
-    pids.set(row.pid,{parent:row.ppid,birth:ticks(row.birth),bytes:row.privateWorkingSetBytes,...(row.role===undefined?{}:{role:row.role}),...(typeof row.cpu100ns==='string'&&/^[0-9]{1,19}$/.test(row.cpu100ns)?{cpu100ns:BigInt(row.cpu100ns)}:{})});
+    pids.set(row.pid,{parent:row.ppid,birth:ticks(row.birth),bytes:row.privateWorkingSetBytes,...(typeof row.cpu100ns==='string'&&/^[0-9]{1,19}$/.test(row.cpu100ns)?{cpu100ns:BigInt(row.cpu100ns)}:{})});
   }
   assert(ms(max-min)<=25,'PerfProc rows do not represent one acquisition');
   const rootRow=pids.get(root);
@@ -100,12 +98,12 @@ class Collector {
     if(this.onReady){this.onReady.reject(error);this.onReady=null;}
     if(this.pending){this.pending.reject(error);this.pending=null;}
   }
-  static async launch(kind,launched,{cpu=false,roles=false}={}){
+  static async launch(kind,launched,{cpu=false}={}){
     const names={edge:'msedge.exe',dexerion:'dexerion.exe',chrome:'chrome.exe',firefox:'firefox.exe'};
     assert(Object.hasOwn(names,kind)&&time(launched.processId)&&path.isAbsolute(launched.profileDir)&&
       path.basename(launched.profileDir).startsWith('dex-native-'+kind+'-'),'not a privately launched native fixture');
     const child=spawn('powershell.exe',['-NoProfile','-NoLogo','-File',path.join(__dirname,'probe-owned-working-set.ps1'),
-      '-RootProcess',String(launched.processId),'-ProfileDir',launched.profileDir,'-ImageName',names[kind],...(cpu?['-IncludeCpu']:[]),...(roles?['-IncludeRoles']:[])],
+      '-RootProcess',String(launched.processId),'-ProfileDir',launched.profileDir,'-ImageName',names[kind],...(cpu?['-IncludeCpu']:[])],
     {windowsHide:true,stdio:['pipe','pipe','ignore']});
     child.stdin.on('error',()=>{}); // early Windows helper exit fails via child events
     const c=new Collector(child);

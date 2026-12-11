@@ -3,17 +3,11 @@ param(
   [Parameter(Mandatory=$true)][uint32]$RootProcess,
   [Parameter(Mandatory=$true)][string]$ProfileDir,
   [Parameter(Mandatory=$true)][ValidateSet('msedge.exe','dexerion.exe','chrome.exe','firefox.exe')][string]$ImageName,
-  [switch]$IncludeCpu,
-  [switch]$IncludeRoles
+  [switch]$IncludeCpu
 )
 
 $ErrorActionPreference = 'Stop'
-$review = $env:GITHUB_REF -ceq 'refs/heads/review/dec07-native-qa' -and
-  $env:ORBIT_BENCHMARK -ceq '1' -and $env:GITHUB_SHA -cmatch '^[a-f0-9]{40}$' -and $ImageName -ine 'firefox.exe'
-if ($env:GITHUB_ACTIONS -cne 'true' -or ($env:GITHUB_REF -cne 'refs/heads/dev-V' -and -not $review)) {
-  throw 'expected the hosted dev-V lane or exact opt-in Orbit review lane'
-}
-if ($IncludeRoles -and -not $review) { throw 'process roles are restricted to the opt-in review benchmark' }
+if (-not $env:GITHUB_ACTIONS -or $env:GITHUB_REF -ne 'refs/heads/dev-V') { throw 'hosted dev-V only' }
 if ((Split-Path $ProfileDir -Leaf) -notmatch '^dex-native-(edge|dexerion|chrome|firefox)-[\w-]+$') { throw 'not a known disposable native profile' }
 if (-not [System.Diagnostics.Stopwatch]::IsHighResolution) { throw 'high resolution QPC not available' }
 Add-Type -Path (Join-Path $PSScriptRoot 'OwnedWorkingSetInventory.cs')
@@ -57,7 +51,6 @@ function Get-VerifiedSample($Id) {
   $identities = @(Get-CimInstance -ClassName Win32_Process -Filter $cmdFilter -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine -OperationTimeoutSec 4)
   if ($identities.Count -ne $before.Count) { throw 'owned command-line proof incomplete' }
   $cmdSeen = @{}
-  $roles = @{}
   foreach ($p in $identities) {
     $known = $byId[[uint32]$p.ProcessId]
     if ($null -eq $known -or $cmdSeen.ContainsKey([uint32]$p.ProcessId) -or $p.Name -ine $known.ImageName -or $p.ParentProcessId -ne $known.Parent -or
@@ -71,15 +64,6 @@ function Get-VerifiedSample($Id) {
         throw 'disposable root profile or launch command not proved'
       }
     } elseif ($p.CommandLine -match $childForbidden) { throw 'unexpected policy-disabling child switch' }
-    if ($IncludeRoles) {
-      # Export only this bounded enum, never the verified command line itself.
-      $role = 'other'
-      if ($p.ProcessId -eq $RootProcess) { $role = 'browser' }
-      elseif ($p.CommandLine -match '(?i)(?:^|\s)--type="?((?:renderer|gpu-process|utility|crashpad-handler))"?(?=\s|$)') {
-        $role = $Matches[1].ToLowerInvariant()
-      }
-      $roles[[uint32]$p.ProcessId] = $role
-    }
   }
   $counts = @()
   $metricSeen = @{}
@@ -94,7 +78,6 @@ function Get-VerifiedSample($Id) {
       privateWorkingSetBytes=[uint64]$m.WorkingSetPrivate;
       providerQpc=$m.Timestamp_PerfTime.ToString(); providerFreq=$m.Frequency_PerfTime.ToString() }
     if ($IncludeCpu -and $null -ne $m.PercentProcessorTime) { $row.cpu100ns = $m.PercentProcessorTime.ToString() }
-    if ($IncludeRoles) { $row.role = $roles[$mId] }
     $counts += $row
   }
   return @{ id=$Id; acquisition=@{

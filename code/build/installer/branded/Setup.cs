@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
@@ -59,13 +58,14 @@ internal sealed class Wizard
     private readonly SetupEngine engine;
     private readonly bool preview;
     private readonly string updateExe;
+    private readonly Action<string> launchInstalled;
     private readonly Window window;
     private readonly StackPanel pages;
     private readonly BitmapSource brandLogo;
     private readonly Button primary, back, cancel, close, minimize;
     private readonly ScrollViewer scroller;
     private Stage stage;
-    private bool allUsers;
+    private bool allUsers, finishing, windowClosed;
     private string path, shownDefault, browsePath, installedExe;
     private TextBox location;
     private TextBlock status, readyStatus;
@@ -75,11 +75,12 @@ internal sealed class Wizard
 
     internal Window Window { get { return window; } }
 
-    internal Wizard(SetupEngine engine, bool preview, int parent, string updateExe)
+    internal Wizard(SetupEngine engine, bool preview, int parent, string updateExe, Action<string> launchInstalled = null)
     {
         this.engine = engine;
         this.preview = preview;
         this.updateExe = updateExe;
+        this.launchInstalled = launchInstalled ?? new Action<string>(OpenInstalledBrowser);
         var assembly = typeof(Wizard).Assembly;
         using (var source = assembly.GetManifestResourceStream("Dexerion.SetupXaml"))
             window = (Window)XamlReader.Load(source);
@@ -113,6 +114,7 @@ internal sealed class Wizard
         cancel.Click += delegate { window.Close(); };
         close.Click += delegate { window.Close(); };
         minimize.Click += delegate { window.WindowState = WindowState.Minimized; };
+        window.Closed += delegate { windowClosed = true; };
         window.Closing += delegate(object sender, CancelEventArgs e) { if (stage == Stage.Installing) e.Cancel = true; };
         window.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
         {
@@ -140,6 +142,7 @@ internal sealed class Wizard
                 {
                     var progress = CaptureProgress();
                     string executable = await Task.Run(() => engine.UpdateInstalled(updateExe, parent, progress));
+                    await installProgress.ShowCompleteAsync();
                     Process.Start(new ProcessStartInfo(executable) { UseShellExecute = false,
                         WorkingDirectory = Path.GetDirectoryName(executable) });
                     stage = Stage.Ready;
@@ -470,6 +473,68 @@ internal sealed class Wizard
         else if (stage == Stage.Browse || stage == Stage.Error) { primary.IsEnabled = true; Show(Stage.Options); }
     }
 
+    private static void OpenInstalledBrowser(string executable)
+    {
+        // Let Windows handle the same verified executable and policy as before.
+        using (Process process = Process.Start(new ProcessStartInfo(executable)
+        {
+            UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(executable)
+        })) { } // Release the handle without waiting for the browser to exit or paint.
+    }
+
+    private void Finish()
+    {
+        if (finishing || windowClosed) return;
+        if (preview || launch.IsChecked != true)
+        {
+            window.Close();
+            return;
+        }
+
+        finishing = true;
+        primary.IsEnabled = false;
+        launch.IsEnabled = false;
+        readyStatus.Text = "Opening Dexerion…";
+        // Keep Windows ShellExecute in its own STA. Marshal the result explicitly
+        // instead of depending on the caller's synchronization context.
+        var dispatcher = window.Dispatcher;
+        string executable = installedExe;
+        var worker = new Thread(() =>
+        {
+            bool opened = false;
+            try { launchInstalled(executable); opened = true; }
+            catch (Exception error) { Trace.TraceError("Dexerion Setup could not open the browser: 0x{0:x8}", error.HResult); }
+            dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => FinishLaunchCompleted(opened)));
+        }) { IsBackground = true, Name = "Dexerion Setup launch" };
+        try
+        {
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError("Dexerion Setup could not request launch: 0x{0:x8}", error.HResult);
+            FinishLaunchCompleted(false);
+        }
+    }
+
+    private void FinishLaunchCompleted(bool opened)
+    {
+        if (windowClosed) return;
+        if (opened)
+        {
+            window.Close();
+            return;
+        }
+
+        finishing = false;
+        launch.IsEnabled = true;
+        launch.IsChecked = false;
+        primary.IsEnabled = true;
+        readyStatus.Text = "Dexerion is installed but couldn't be opened. Open it from the Start menu.";
+        primary.Focus();
+    }
+
     private async void Advance(object sender, RoutedEventArgs e)
     {
         switch (stage)
@@ -483,18 +548,7 @@ internal sealed class Wizard
                 Show(Stage.Options);
                 return;
             case Stage.Ready:
-                try
-                {
-                    if (!preview && launch.IsChecked == true)
-                        Process.Start(new ProcessStartInfo(installedExe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(installedExe) });
-                    window.Close();
-                }
-                catch (Exception exception)
-                {
-                    if (!(exception is IOException || exception is Win32Exception)) throw;
-                    readyStatus.Text = "Dexerion is installed but couldn't be opened. Open it from the Start menu.";
-                    launch.IsChecked = false;
-                }
+                Finish();
                 return;
             case Stage.Error:
                 if (updateExe != null) { window.Close(); return; }
@@ -542,10 +596,14 @@ internal sealed class Wizard
                 progress.Report(new InstallProgress(InstallPhase.Installing));
                 await Task.Delay(4600);
                 progress.Report(new InstallProgress(InstallPhase.Verifying));
-                await Task.Delay(1100);
-                installProgress.Update(new InstallProgress(InstallPhase.Complete));
+                for (int percent = 15; percent < 100; percent += 15)
+                {
+                    progress.Report(new InstallProgress(InstallPhase.Verifying, percent));
+                    await Task.Delay(120);
+                }
             }
             else installedExe = await Task.Run(() => engine.Install(allUsers, target, shownDefault, progress));
+            await installProgress.ShowCompleteAsync();
             Show(Stage.Ready);
         }
         catch (Exception exception)
@@ -559,22 +617,21 @@ internal sealed class Wizard
 internal sealed class SetupProgress : Grid
 {
     private const double SpriteSize = 48;
-    private const int MotionMilliseconds = 140;
+    private const int MotionMilliseconds = 220;
+    private const int FinishMilliseconds = 450;
     private static readonly DependencyProperty PaintedValueProperty = DependencyProperty.Register(
         "PaintedValue", typeof(double), typeof(SetupProgress),
-        new PropertyMetadata(0.0, (owner, args) => ((SetupProgress)owner).Paint((double)args.NewValue)));
+        new PropertyMetadata(1.0, (owner, args) => ((SetupProgress)owner).Paint((double)args.NewValue)));
     private readonly TranslateTransform runnerOffset = new TranslateTransform();
     private readonly Canvas lane = new Canvas();
     private readonly Image runner = new Image { Width = SpriteSize, Height = SpriteSize, IsHitTestVisible = false };
     private readonly ProgressBar bar;
     private readonly TextBlock label, phaseLabel;
-    private readonly Border busySegment = new Border { Width = 64, Height = 6, CornerRadius = new CornerRadius(3) };
-    private readonly TranslateTransform segmentOffset = new TranslateTransform();
     private readonly BitmapSource[] frames = new BitmapSource[7];
     private readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Background);
     private InstallPhase phase = InstallPhase.GettingReady;
-    private int value, frame, shownPercent = -1;
-    private bool Busy { get { return phase != InstallPhase.Preparing && phase != InstallPhase.Complete; } }
+    private readonly Stopwatch applying = new Stopwatch();
+    private int value = 1, frame, shownPercent = -1;
 
     internal SetupProgress(Window window, bool updating)
     {
@@ -602,13 +659,6 @@ internal sealed class SetupProgress : Grid
             bar.Foreground = SystemColors.HighlightBrush;
         }
         track.Children.Add(bar);
-        busySegment.SetBinding(Border.BackgroundProperty, new Binding("Foreground") { Source = bar });
-        busySegment.Margin = bar.Margin;
-        busySegment.HorizontalAlignment = HorizontalAlignment.Left;
-        busySegment.VerticalAlignment = VerticalAlignment.Bottom;
-        busySegment.RenderTransform = segmentOffset;
-        busySegment.IsHitTestVisible = false;
-        track.Children.Add(busySegment);
         track.Children.Add(lane);
         lane.IsHitTestVisible = false;
         lane.ClipToBounds = true;
@@ -638,38 +688,67 @@ internal sealed class SetupProgress : Grid
         timer.Interval = TimeSpan.FromMilliseconds(80);
         timer.Tick += delegate
         {
-            if (!SystemParameters.ClientAreaAnimation || phase == InstallPhase.Complete) { timer.Stop(); return; }
-            frame = (frame + 1) % frames.Length;
-            runner.Source = frames[frame];
+            if (phase == InstallPhase.Installing) SetTarget(InstallTimeline.Percent(phase, 0, applying.Elapsed));
+            if (SystemParameters.ClientAreaAnimation && phase != InstallPhase.Complete)
+            {
+                frame = (frame + 1) % frames.Length;
+                runner.Source = frames[frame];
+            }
+            else if (phase != InstallPhase.Installing) timer.Stop();
         };
-        Loaded += delegate { RefreshMotion(); };
+        Loaded += delegate { RefreshTimer(); };
         Unloaded += delegate { timer.Stop(); BeginAnimation(PaintedValueProperty, null); };
         ApplyPhase();
+        Paint(1);
         AutomationProperties.SetName(bar, updating ? "Update progress" : "Installation progress");
     }
 
     internal void Update(InstallProgress progress)
     {
+        if (progress.Phase < phase || phase == InstallPhase.Complete) return;
         if (phase != progress.Phase)
         {
-            bool wasBusy = Busy;
             phase = progress.Phase;
-            value = phase == InstallPhase.Complete ? 100 : 0;
+            if (phase == InstallPhase.Installing) applying.Restart();
+            else applying.Stop();
             ApplyPhase();
-            // A change of caption must not reset the runner mid-stride.
-            if (wasBusy != Busy) RefreshMotion();
+            RefreshTimer();
         }
-        if (phase != InstallPhase.Preparing) return;
-        int next = Math.Max(value, Math.Min(99, progress.Percent));
-        if (next == value) return;
+        SetTarget(InstallTimeline.Percent(phase, progress.Percent, applying.Elapsed));
+    }
+
+    internal async Task ShowCompleteAsync()
+    {
+        Update(new InstallProgress(InstallPhase.Complete));
+        if (SystemParameters.ClientAreaAnimation && IsLoaded)
+            await Task.Delay(FinishMilliseconds);
+        BeginAnimation(PaintedValueProperty, null);
+        SetValue(PaintedValueProperty, 100.0);
+        await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+    }
+
+    private void SetTarget(int next)
+    {
+        if (next <= value) return;
         var from = (double)GetValue(PaintedValueProperty);
         value = next;
-        SetValue(PaintedValueProperty, (double)value);
-        var animation = SystemParameters.ClientAreaAnimation && IsLoaded
-            ? new DoubleAnimation(from, value, TimeSpan.FromMilliseconds(MotionMilliseconds)) {
-                FillBehavior = FillBehavior.Stop
-            } : null;
-        BeginAnimation(PaintedValueProperty, animation, HandoffBehavior.SnapshotAndReplace);
+        int duration = phase == InstallPhase.Complete ? FinishMilliseconds : MotionMilliseconds;
+        if (SystemParameters.ClientAreaAnimation && IsLoaded)
+        {
+            // Keep the old painted value while a new target is scheduled; let the
+            // animation converge without shifting the label at phase boundaries.
+            var animation = new DoubleAnimation(from, value, TimeSpan.FromMilliseconds(duration))
+            {
+                FillBehavior = FillBehavior.HoldEnd
+            };
+            BeginAnimation(PaintedValueProperty, animation, HandoffBehavior.SnapshotAndReplace);
+            SetValue(PaintedValueProperty, (double)value);
+        }
+        else
+        {
+            BeginAnimation(PaintedValueProperty, null);
+            SetValue(PaintedValueProperty, (double)value);
+        }
     }
 
     private void ApplyPhase()
@@ -678,7 +757,8 @@ internal sealed class SetupProgress : Grid
         switch (phase)
         {
             case InstallPhase.Preparing: next = "Preparing package"; break;
-            case InstallPhase.Installing: next = "Applying Dexerion files"; break;
+            case InstallPhase.WaitingForApproval: next = "Waiting for Windows approval"; break;
+            case InstallPhase.Installing: next = "Applying Dexerion files (estimated progress)"; break;
             case InstallPhase.Verifying: next = "Verifying installation"; break;
             case InstallPhase.Complete: next = "Verified"; break;
             default: next = "Getting ready"; break;
@@ -686,44 +766,18 @@ internal sealed class SetupProgress : Grid
         phaseLabel.Text = next;
         var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(phaseLabel);
         if (peer != null) peer.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
-        bar.IsIndeterminate = Busy;
-        busySegment.Visibility = Busy ? Visibility.Visible : Visibility.Collapsed;
-        label.Text = Busy ? "…" : "";
-        shownPercent = -1;
     }
 
-    private void RefreshMotion()
+    private void RefreshTimer()
     {
-        bool animate = SystemParameters.ClientAreaAnimation && IsLoaded;
-        BeginAnimation(PaintedValueProperty, null);
-        double baseline = Busy ? 50.0 : value;
-        SetValue(PaintedValueProperty, baseline);
-        Paint(baseline);
-        if (Busy && animate)
-        {
-            BeginAnimation(PaintedValueProperty, new DoubleAnimation(0, 100, TimeSpan.FromMilliseconds(2400)) {
-                RepeatBehavior = RepeatBehavior.Forever
-            });
-        }
-        if (animate && phase != InstallPhase.Complete) timer.Start();
+        if (IsLoaded && phase != InstallPhase.Complete &&
+            (phase == InstallPhase.Installing || SystemParameters.ClientAreaAnimation)) timer.Start();
         else timer.Stop();
     }
 
     private void Paint(double painted)
     {
         double width = lane.ActualWidth;
-        if (Busy)
-        {
-            // No ETA or percentage is available from the silent installer. The
-            // moving segment is activity, not a partially filled progress bar.
-            double travel = painted / 100.0;
-            double leadingEdge = travel * (width + busySegment.Width);
-            segmentOffset.X = leadingEdge - busySegment.Width;
-            runnerOffset.X = leadingEdge - SpriteSize / 2;
-            runner.Opacity = busySegment.Opacity = Math.Max(0, Math.Min(1, 8 * Math.Min(travel, 1 - travel)));
-            return;
-        }
-        runner.Opacity = 1;
         bar.Value = painted;
         int percent = (int)Math.Floor(painted);
         if (percent != shownPercent)

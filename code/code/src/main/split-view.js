@@ -23,20 +23,4 @@ function readyToSplit(tab) {
   } catch { return false; }
 }
 
-// Tab-view geometry has one owner (browser.js layout). Copy the latest
-// successful rectangle, without retaining closed native views.
-function createTabBoundsWriter() {
-  const last = new WeakMap();
-  return (view, target) => {
-    const previous = last.get(view);
-    const { x, y, width, height } = target;
-    if (previous && previous.x === x && previous.y === y &&
-        previous.width === width && previous.height === height) return false;
-    // If the native call fails, leave the next layout free to retry.
-    view.setBounds(target);
-    last.set(view, { x, y, width, height });
-    return true;
-  };
-}
-
-module.exports = { splitRects, readyToSplit, createTabBoundsWriter };
+module.exports = { splitRects, readyToSplit };

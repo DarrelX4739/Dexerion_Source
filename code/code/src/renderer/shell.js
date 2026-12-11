@@ -128,6 +128,7 @@ function updateWindowOverlay() {
   document.documentElement.toggleAttribute('data-window-caption-left', onLeft);
   reportChrome();
 }
+window.addEventListener('dex-ui-zoom-updated', () => requestAnimationFrame(reportChrome));
 
 async function refresh() {
   // A save or navigation can push newer state while this snapshot is in
@@ -235,6 +236,7 @@ function updateInspector(s) {
   const h = ins.header || {};
   bar.hidden = false;
   document.body.classList.toggle('ins-right', ins.dock === 'right');
+  // Main and the element layout now share the same DIP coordinates.
   bar.style.left = (h.x || 0) + 'px';
   bar.style.top = (h.y || 0) + 'px';
   bar.style.width = (h.width || 0) + 'px';
@@ -956,11 +958,6 @@ function tabEl(t, i, s, g, context) {
     }
     d.title = t.url || '';
     d.onclick = e => { if (!e.target.closest('button')) tabClick(e, t); };
-    d.ondblclick = e => {
-      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.target.closest('.x, .tab-pin-btn')) {
-        window.dexerion.invoke('dex:duplicate-tab', t.id).catch(() => {});
-      }
-    };
     d.oncontextmenu = (e) => {
       e.preventDefault();
       window.dexerion.invoke('dex:tab-menu', t.id, { x: e.screenX, y: e.screenY }).catch(() => {});
@@ -1032,7 +1029,8 @@ function positionGroupEditor() {
   const panel = $('#gedit'), rail = $('#tabstrip'), chip = groupEditorAnchor(geditFor);
   if (!panel || !chip) return;
   const row = chip.getBoundingClientRect(), list = tabsEl.getBoundingClientRect();
-  const edge = 8, height = panel.offsetHeight, max = Math.max(edge, rail.clientHeight - height - edge);
+  const edge = 8 * window.DexShellAppearance.scale(), height = panel.offsetHeight;
+  const max = Math.max(edge, rail.clientHeight - height - edge);
   const top = rail.getBoundingClientRect().top;
   const below = Math.min(list.bottom, Math.max(list.top, row.bottom)) - top + edge;
   const above = row.top - top - height - edge;
@@ -1323,6 +1321,7 @@ function updateBookmarksBar(s) {
 // handlers, i.e. after module evaluation, so these are initialised by then.
 let lastChromeH = 0;
 let lastRailW = 0;
+let lastChromeCss = 0, lastRailCss = 0;
 let pomoAC = null, pomoMaster = null, pomoNodes = [], pomoPlaying = '', lofiPlayer = null;
 function pomoFmt(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -1524,6 +1523,8 @@ function syncPomoAudio(p, audible) {
 }
 
 function reportChrome() {
+  // Temporary chrome scale is confined to the committed outer footprints.
+  if (document.documentElement.hasAttribute('data-sizing-preview')) return;
   // Measure the real chrome so tab content never slides underneath it.
   const vertical = document.body.classList.contains('vertical');
   const tb = document.querySelector('#toolbar');
@@ -1534,23 +1535,31 @@ function reportChrome() {
   const mbar = document.getElementById('membar');
   const failure = document.getElementById('tab-failure');
   const ts = document.getElementById('tabstrip');
-  const extra = (!sb.hidden ? sb.offsetHeight + 12 : 0) + (!lb.hidden ? lb.offsetHeight + 12 : 0)
+  const bannerGap = 12 * window.DexShellAppearance.scale();
+  const extra = (!sb.hidden ? sb.offsetHeight + bannerGap : 0) + (!lb.hidden ? lb.offsetHeight + bannerGap : 0)
     + (lc && !lc.hidden ? lc.offsetHeight : 0)
-    + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + 12)
-    + (!failure || failure.hidden ? 0 : failure.offsetHeight + 12);
-  const h = tb.offsetHeight
-    + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
+    + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + bannerGap)
+    + (!failure || failure.hidden ? 0 : failure.offsetHeight + bannerGap);
+  const chromeCss = tb.offsetHeight + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
+  const h = Math.round(chromeCss);
+  if (h >= 40 && h <= 600 && chromeCss !== lastChromeCss) {
+    lastChromeCss = chromeCss;
+    document.documentElement.style.setProperty('--chrome-h', chromeCss + 'px');
+  }
   if (h >= 40 && h <= 600 && h !== lastChromeH) {
     lastChromeH = h;
-    document.documentElement.style.setProperty('--chrome-h', h + 'px');
     window.dexerion.invoke('dex:chrome-h', h).catch(() => {});
   }
   // The rail's width too: the page must start exactly where the rail ends, and
   // only the shell knows how wide its own rail came out (a skin may change it).
   const rw = vertical ? Math.round(ts.getBoundingClientRect().width) : 0;
+  const railCss = rw;
+  if (rw >= 40 && rw <= 640 && railCss !== lastRailCss) {
+    lastRailCss = railCss;
+    document.documentElement.style.setProperty('--rail-w', railCss + 'px');
+  }
   if (rw >= 40 && rw <= 640 && rw !== lastRailW) {
     lastRailW = rw;
-    document.documentElement.style.setProperty('--rail-w', rw + 'px');
     window.dexerion.invoke('dex:rail-w', rw).catch(() => {});
   }
   addressSuggestions?.updateAnchor();
@@ -1653,7 +1662,40 @@ $('#ins-dock').onclick = () => {
   window.dexerion.invoke('dex:inspector-dock', right ? 'bottom' : 'right').catch(() => {});
 };
 $('#ins-close').onclick = () => window.dexerion.invoke('dex:inspector-close').catch(() => {});
-$('#tabstrip').ondblclick = (e) => { if (e.target.closest('#tabs') && !e.target.closest('.tab') && !e.target.closest('.gchip') && !e.target.closest('#newtab-btn')) window.dexerion.invoke('dex:new-tab', 'dexerion://newtab', false); };
+// Selecting a tab can rebuild rows and move the New Tab button before the
+// next click. Use the original press, not the rebuilt target, for this gesture.
+let tabRailOrigin = null, emptyRailPress = false, emptyRailDoubleClick = false;
+function tabSelectionId(target) {
+  if (target.closest('button:not(.tab-select)')) return null;
+  return target.closest('.tab')?.dataset.tabId || null;
+}
+document.addEventListener('mousedown', event => {
+  if (event.button !== 0) return;
+  emptyRailPress = event.target === tabsEl;
+  emptyRailDoubleClick = false;
+  if (event.detail === 1) {
+    tabRailOrigin = {
+      tabId: event.ctrlKey || event.metaKey || event.shiftKey ? null : tabSelectionId(event.target),
+      empty: emptyRailPress,
+    };
+  }
+}, true);
+document.addEventListener('click', event => {
+  if (event.button !== 0 || !event.detail || !tabRailOrigin) return;
+  if (tabRailOrigin.tabId && tabsEl.contains(event.target) &&
+      (event.detail > 1 || tabSelectionId(event.target) !== tabRailOrigin.tabId)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  if (event.detail === 1) tabRailOrigin.empty &&= event.target === tabsEl;
+  emptyRailDoubleClick = event.detail === 2 && tabRailOrigin.empty &&
+    emptyRailPress && event.target === tabsEl;
+}, true);
+$('#tabstrip').ondblclick = event => {
+  if (emptyRailDoubleClick && event.target === tabsEl && event.button === 0) {
+    window.dexerion.invoke('dex:new-tab', 'dexerion://newtab', false);
+  }
+};
 // Dropping on the empty strip (past the last tab, or below the rail in vertical
 // mode) parks the tab at the end and takes it out of its group — that is how a
 // tab is dragged out of a group. Tabs and chips handle their own drops.
@@ -2079,10 +2121,9 @@ function drawCommandItems(preserveSelection = false) {
   const selected = preserveSelection ? commandItems[commandIndex]?.key : null;
   if (!commandActions && !commandTabsOnly) {
     const template = document.createElement('template');
-    template.innerHTML = optionsMenuMarkup;
+    template.innerHTML = commandPaletteMenuMarkup;
     commandActions = [...template.content.querySelectorAll('.mitem[data-m]')]
-      .filter(b => !['command-palette', 'tab-search'].includes(b.dataset.m))
-      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m) }));
+      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m, b.dataset.m === 'bookmark' ? 'explicit-bookmark-choice' : undefined) }));
   }
   const actions = commandTabsOnly ? [] : commandActions;
   const tabs = commandTabs.map(t => ({ key: 'tab:' + t.winId + ':' + t.id,
@@ -2192,7 +2233,7 @@ function menuAction(m, invocation) {
   // openCommands itself ignores duplicates while the dialog is already open.
   const now = Date.now();
   const focusCommand = m === 'focus-url' || m === 'tab-search' || m === 'command-palette';
-  // A fresh Options menu selection is delivered once. Keep its bookmark
+  // An explicit menu or palette choice is delivered once. Keep its bookmark
   // action independent of the shortcut guard, including across rapid tab switches.
   if (m !== 'bookmark' || invocation !== 'explicit-bookmark-choice') {
     if (!focusCommand && m === lastAct && now - lastActT < 350) return;

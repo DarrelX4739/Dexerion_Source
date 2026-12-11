@@ -6,7 +6,7 @@ const os=require('node:os');
 const path=require('node:path');
 const {once}=require('node:events');
 const {_electron:electron,test,expect}=require('@playwright/test');
-const {clickOption}=require('./options-menu-fixture');
+const {clickPaletteAction}=require('./options-menu-fixture');
 const PIXEL='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/9t8AAAAASUVORK5CYII=';
 const DATA='data:image/png;base64,'+PIXEL;
 const BULK=1500;
@@ -73,9 +73,7 @@ test('browser bookmark action preserves classification, keyboard, disk, tab focu
     const snapshots=[];
     const pointerBookmark=async()=>{
       if(legacyStar){await star.click();return}
-      await win.locator('#menu-btn').click();
-      await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded','true');
-      await expect.poll(()=>clickOption(app,'bookmark')).toBe(true);
+      await clickPaletteAction(win, 'Toggle bookmark for this page');
       await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded','false');
     };
     const proof=async(label,marked,title)=>{

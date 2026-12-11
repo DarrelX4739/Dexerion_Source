@@ -6,59 +6,59 @@
 <title>Task references — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
-.references-page { max-inline-size: 850px; padding: clamp(24px, 5vw, 50px) clamp(16px, 4vw, 34px) 60px; }
-.references-page .dx-head { margin-block-end: 27px; }
+.references-page { max-inline-size: calc(850px * var(--dx-ui-scale, 1)); padding: clamp(calc(24px * var(--dx-ui-scale, 1)), 5vw, calc(50px * var(--dx-ui-scale, 1))) clamp(calc(16px * var(--dx-ui-scale, 1)), 4vw, calc(34px * var(--dx-ui-scale, 1))) calc(60px * var(--dx-ui-scale, 1)); }
+.references-page .dx-head { margin-block-end: calc(27px * var(--dx-ui-scale, 1)); }
 .references-page .dx-head .eyebrow { color: var(--pfg-2); }
-.references-page .dx-head h1 { font-size: clamp(27px, 4vw, 34px); }
+.references-page .dx-head h1 { font-size: clamp(calc(27px * var(--dx-ui-scale, 1)), 4vw, calc(34px * var(--dx-ui-scale, 1))); }
 .references-page .dx-head p { max-inline-size: 54ch; color: var(--pfg-2); }
-.reference-pane { border-block-start: 1px solid var(--pborder); padding-block: 19px; }
+.reference-pane { border-block-start: 1px solid var(--pborder); padding-block: calc(19px * var(--dx-ui-scale, 1)); }
 .section-label { font-size: 1rem; font-weight: 650; color: var(--pfg); margin: 0; }
-.reference-task-select { display: grid; gap: 6px; justify-items: start; }
-.reference-task-filter { display:grid; gap:4px; margin-block:0 12px; max-inline-size:32em; }
+.reference-task-select { display: grid; gap: calc(6px * var(--dx-ui-scale, 1)); justify-items: start; }
+.reference-task-filter { display:grid; gap:calc(4px * var(--dx-ui-scale, 1)); margin-block:0 calc(12px * var(--dx-ui-scale, 1)); max-inline-size:32em; }
 .reference-task-filter[hidden] { display:none; }
 .task-search-field { position:relative; }
-.reference-task-filter input { display:block; inline-size:100%; min-inline-size:0; min-block-size:34px; color:var(--pfg); padding-inline-end:38px; }
+.reference-task-filter input { display:block; inline-size:100%; min-inline-size:0; min-block-size:calc(34px * var(--dx-ui-scale, 1)); color:var(--pfg); padding-inline-end:calc(38px * var(--dx-ui-scale, 1)); }
 .reference-task-filter input::-webkit-search-cancel-button { display:none; }
-.task-search-clear { position:absolute; inset-inline-end:3px; top:50%; transform:translateY(-50%); display:grid; place-items:center;
-  width:29px; height:29px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--pfg-2); cursor:pointer; }
+.task-search-clear { position:absolute; inset-inline-end:calc(3px * var(--dx-ui-scale, 1)); top:50%; transform:translateY(-50%); display:grid; place-items:center;
+  width:calc(29px * var(--dx-ui-scale, 1)); height:calc(29px * var(--dx-ui-scale, 1)); padding:0; border:0; border-radius:calc(4px * var(--dx-ui-scale, 1)); background:transparent; color:var(--pfg-2); cursor:pointer; }
 .task-search-clear[hidden] { display:none; }
 .task-search-clear:hover { background:var(--phover); color:var(--pfg); }
 .reference-pane :is(button,select,input):focus-visible { outline:2px solid var(--pfg); outline-offset:2px; box-shadow:none; }
 .reference-task-filter input::placeholder { color:var(--pfg-2); }
 .reference-task-filter small { color:var(--pfg-2); }
-.reference-task-select select { inline-size: 100%; max-inline-size: 32em; min-inline-size: 0; min-block-size: 36px; font: inherit; text-overflow: ellipsis; }
+.reference-task-select select { inline-size: 100%; max-inline-size: 32em; min-inline-size: 0; min-block-size: calc(36px * var(--dx-ui-scale, 1)); font: inherit; text-overflow: ellipsis; }
 .reference-task-select small, .ref-hint, #feedback { color: var(--pfg-2); font-size: .94em; }
-.reference-source, .reference-item { display: grid; align-items: center; min-inline-size: 0; gap: 10px 14px; grid-template-columns: auto minmax(0, 1fr) auto; }
-.reference-source { max-inline-size: 100%; margin-block-start: 17px; padding-block: 12px 0; border-block-start: 1px solid var(--pborder); }
-.reference-source[hidden] + .ref-hint { margin-block-start: 14px; }
-.reference-glyph { width: 28px; height: 28px; display: grid; place-items: center; color: var(--pfg-2); background: var(--pfield); border-radius: var(--r-xs); }
-.reference-glyph svg { width: 15px; height: 15px; }
-.ref-text { display: grid; min-inline-size: 0; gap: 2px; }
+.reference-source, .reference-item { display: grid; align-items: center; min-inline-size: 0; gap: calc(10px * var(--dx-ui-scale, 1)) calc(14px * var(--dx-ui-scale, 1)); grid-template-columns: auto minmax(0, 1fr) auto; }
+.reference-source { max-inline-size: 100%; margin-block-start: calc(17px * var(--dx-ui-scale, 1)); padding-block: calc(12px * var(--dx-ui-scale, 1)) 0; border-block-start: 1px solid var(--pborder); }
+.reference-source[hidden] + .ref-hint { margin-block-start: calc(14px * var(--dx-ui-scale, 1)); }
+.reference-glyph { width: calc(28px * var(--dx-ui-scale, 1)); height: calc(28px * var(--dx-ui-scale, 1)); display: grid; place-items: center; color: var(--pfg-2); background: var(--pfield); border-radius: var(--r-xs); }
+.reference-glyph svg { width: calc(15px * var(--dx-ui-scale, 1)); height: calc(15px * var(--dx-ui-scale, 1)); }
+.ref-text { display: grid; min-inline-size: 0; gap: calc(2px * var(--dx-ui-scale, 1)); }
 .ref-name, .ref-site { display: block; min-inline-size: 0; overflow-wrap: anywhere; }
 .ref-name { font-weight: 550; }
 .ref-site { color: var(--pfg-2); font-size: .94em; }
-.ref-state { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-block-end: 10px; }
+.ref-state { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: calc(4px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1)); margin-block-end: calc(10px * var(--dx-ui-scale, 1)); }
 #total { color: var(--pfg-2); font-size: .94em; font-variant-numeric: tabular-nums; }
 .ref-saved { color:var(--pfg-2); font-size:.85em; }
-.ref-copy-manual { display:grid; max-inline-size:32em; gap:4px; margin-block:10px 0; color:var(--pfg-2); }
+.ref-copy-manual { display:grid; max-inline-size:32em; gap:calc(4px * var(--dx-ui-scale, 1)); margin-block:calc(10px * var(--dx-ui-scale, 1)) 0; color:var(--pfg-2); }
 .ref-copy-manual[hidden] { display:none; }
 .ref-copy-manual input { min-inline-size:0; inline-size:100%; }
-.ref-copy-temp { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.ref-copy-temp { position:absolute; width:calc(1px * var(--dx-ui-scale, 1)); height:calc(1px * var(--dx-ui-scale, 1)); overflow:hidden; clip-path:inset(50%); }
 #references { list-style: none; padding: 0; margin: 0; }
-.reference-item { min-block-size: 59px; padding-block: 11px; border-block-end: 1px solid var(--pborder); }
+.reference-item { min-block-size: calc(59px * var(--dx-ui-scale, 1)); padding-block: calc(11px * var(--dx-ui-scale, 1)); border-block-end: 1px solid var(--pborder); }
 .reference-item:first-child { border-block-start: 1px solid var(--pborder); }
-.ref-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.reference-pane .btn { min-block-size: 34px; padding-inline: 11px; font-size: 1em; }
+.ref-actions { display: flex; align-items: center; flex-wrap: wrap; gap: calc(6px * var(--dx-ui-scale, 1)); }
+.reference-pane .btn { min-block-size: calc(34px * var(--dx-ui-scale, 1)); padding-inline: calc(11px * var(--dx-ui-scale, 1)); font-size: 1em; }
 .reference-pane .btn[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
-#feedback:not(:empty) { margin-block: 10px 0; }
-#load-error { margin-block: 7px 16px; }
-#load-error button { margin-block-start: 9px; }
+#feedback:not(:empty) { margin-block: calc(10px * var(--dx-ui-scale, 1)) 0; }
+#load-error { margin-block: calc(7px * var(--dx-ui-scale, 1)) calc(16px * var(--dx-ui-scale, 1)); }
+#load-error button { margin-block-start: calc(9px * var(--dx-ui-scale, 1)); }
 @media (max-width: 520px) {
   .reference-source, .reference-item { grid-template-columns: auto minmax(0, 1fr); }
   .reference-source > button, .ref-actions { grid-column: 2; justify-self: start; }
 }
 @media (forced-colors: active) {
-  .reference-task-select select { appearance: auto; background-image: none; padding-inline-end: 8px; }
+  .reference-task-select select { appearance: auto; background-image: none; padding-inline-end: calc(8px * var(--dx-ui-scale, 1)); }
   .reference-pane :is(button,select,input):focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 </style>

@@ -40,11 +40,12 @@ before offering to launch it. Argument-driven invocations forward the raw
 argument tail to stock NSIS, preserving the special last, unquoted `/D=`
 argument used by deployment tools.
 
-Setup and Update show a byte-based percentage while preparing the package
-(copy and SHA-256). Silent NSIS does not expose trustworthy progress, so its
-running phase shows activity instead of inventing a percentage. The activity
-continues during verification and completion only follows successful checks.
-Reduced-motion settings disable both runner and bar movement.
+Setup and Update use one monotonic 1–100% timeline. Preparation and final
+verification are based on bytes copied and hashed. Windows approval holds
+the current value. Silent NSIS does not report file progress, so the file
+application portion is explicitly labelled as an estimate and stops below
+verification. Only successful final checks show 100%. Reduced-motion
+settings disable animation but keep text and progress values up to date.
 
 On Windows, run `pwsh -File installer/branded/test-progress.ps1` from
 the build directory for the copy/hash and native progress regression tests.

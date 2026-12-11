@@ -3363,6 +3363,19 @@
         menu.style.top = Math.round(top) + 'px';
       } catch { /* fall back to the CSS defaults */ }
     }
+    if (options.sidebarMenus === true) {
+      const dismiss = node(doc, 'button', 'dxa-menu-item ai-explicit-close ai-menu-dismiss');
+      dismiss.type = 'button'; dismiss.title = 'Close artifact actions';
+      dismiss.setAttribute('aria-label', 'Close artifact actions');
+      dismiss.setAttribute('role', 'menuitem');
+      dismiss.innerHTML = "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M6 6l12 12M18 6 6 18\"/></svg>";
+      dismiss.onclick = (event) => {
+        event?.stopPropagation();
+        closeMenu();
+        try { moreBtn.focus({ preventScroll: true }); } catch { /* best effort */ }
+      };
+      menu.appendChild(dismiss);
+    }
     moreBtn.onclick = () => {
       const next = menu.hidden;
       closeMenu();

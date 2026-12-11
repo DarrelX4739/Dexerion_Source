@@ -20,10 +20,6 @@ const SCENES={
   'nine-live-reading':{tabs:9,animated:false}, 'nine-live-animated':{tabs:9,animated:true}
 };
 const TRIALS=4;
-const HISTORICAL_TIMING=Object.freeze({before:26000,points:[28000,39000]});
-const ORBIT_TIMING=Object.freeze({before:46000,points:[48000,59000]});
-const TRANSIENT_SAMPLE=/owned\/native\/PerfProc counts disagree|owned PID generation or ancestry changed|ownership or acquisition wall-time bracket invalid|stale, future, or different-clock PerfProc timestamp/;
-
 const FILENAME={dexerion:'dexerion.exe',chrome:'chrome.exe',firefox:'firefox.exe',edge:'msedge.exe'};
 const msg = e=>[e.name,String(e.message).split('\n')[0].slice(0,240)].join(': ');
 const sha = file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -113,14 +109,6 @@ async function openFirefox(exe,profile,track) {
   }
  };
 }
-async function fixtureReady(read,slot,timeout=12000){
- return waitFor(async()=>{
-  const b=await read('typeof window.dxProbe === "function" ? window.dxProbe() : null');
-  if(b===null)return null;
-  assert(b.slot===slot&&b.draft&&b.compiled,'unexpected local fixture state');
-  return b;
- },'finished exact local fixture '+slot,timeout);
-}
 async function openChromium(kind,exe,profile,track){
  const dex=kind==='dexerion';const child=spawn(exe,browserArgs(dex?'dexerion':'edge',profile,{packaged:dex}),{cwd:path.dirname(exe),stdio:'ignore'});
  child.once('error',()=>{});track.child=child;track.root=child.pid;
@@ -157,10 +145,7 @@ async function openChromium(kind,exe,profile,track){
     const w=await Promise.all(pages.map(t=>c.send('Browser.getWindowForTarget',{targetId:t.targetId})));
     assert(w.every(x=>x.windowId===w[0].windowId&&x.bounds.windowState!=='minimized'),'tabs not in one visible window');
    }
-   for(const [i,url] of urls.entries()){
-    const t=pages.find(p=>p.url===url);
-    await fixtureReady(expr=>c.eval(t.targetId,expr),i);
-   }
+   for(const [i,url] of urls.entries()){const t=pages.find(p=>p.url===url);const b=await c.eval(t.targetId,'window.dxProbe()');assert(b.slot===i&&b.draft&&b.compiled);}
   },
   front:()=>c.eval(front,frontExpression),
   async verifyAfter(urls){
@@ -196,7 +181,7 @@ function frontProof(pre,post,scene,spanMs) {
  return {fps:animated?fps:null,viewport:[post.width,post.height,post.scale],fixedFixtureCssArea:post.area};
 }
 function qualifyPair(a,b,scene) {
- assert(a?.kind==='dexerion'&&b&&b.kind!=='dexerion'&&a.valid&&b.valid,'missing qualifying arms');
+ assert(a.kind==='dexerion'&&b.kind!=='dexerion'&&a.valid&&b.valid,'missing qualifying arms');
  assert(a.front.viewport[2]===b.front.viewport[2],'unequal render scale');
  if(SCENES[scene].animated){const hi=Math.max(a.front.fps,b.front.fps),lo=Math.min(a.front.fps,b.front.fps);assert(lo/hi>=.85,'different delivered animation throughput');}
  assert(a.samples.length===2&&b.samples.length===2);
@@ -206,33 +191,13 @@ function qualifyPair(a,b,scene) {
  return {dexerionMiB:dm,comparatorMiB:cm,privateRamChangePct:(dm/cm-1)*100,cpuChangePct:dCPU>0&&cCPU>0?(dCPU/cCPU-1)*100:null};
 }
 async function awaitNativeTime(target){while(performance.now()<target)await sleep(Math.max(1,Math.ceil(target-performance.now())));}
-async function collectAt(sample,{target,willFit,waitBetween,rejected,attempts=3}) {
- for(let i=0;i<attempts;i++){
-  try { return await sample(); }
-  catch(error) {
-   if(!TRANSIENT_SAMPLE.test(error.message))throw error;
-   rejected.push({target,attempt:i+1,reason:msg(error)});
-   if(i===attempts-1||!willFit())throw error;
-   await waitBetween();
-  }
- }
-}
-async function observedExit(child,milliseconds){
- if(child.exitCode!==null||child.signalCode!==null)return;
- await new Promise(resolve=>{
-  const finish=()=>{clearTimeout(timer);child.removeListener('exit',finish);resolve();};
-  const timer=setTimeout(finish,milliseconds);
-  child.once('exit',finish);
-  if(child.exitCode!==null||child.signalCode!==null)finish();
- });
-}
 async function cleanup(track,profile,allPids) {
  if(track.firefoxClose){try{await track.firefoxClose();}catch{}}
  if(track.c){try{await track.c.send('Browser.close');}catch{}try{await track.c.close();}catch{}}
  const live=c=>c&&c.exitCode===null&&c.signalCode===null;
  for(const c of [track.child,track.driver].filter(Boolean)){
-   if(live(c))await observedExit(c,c===track.driver?400:12000);
-   if(live(c)){c.kill();await observedExit(c,8000);}
+   if(live(c))await Promise.race([once(c,'exit').catch(()=>{}),sleep(c===track.driver?300:3000)]);
+   if(live(c)){c.kill();await Promise.race([once(c,'exit').catch(()=>{}),sleep(2500)]);}
    assert(!live(c),'owned launcher still running after cleanup');
  }
  // Only aggregate profile/process-generation count leaves PowerShell. Never kill by name/PID list.
@@ -244,19 +209,7 @@ async function cleanup(track,profile,allPids) {
  await waitFor(()=>Number(execFileSync('powershell.exe',['-NoProfile','-NoLogo','-Command',command],{env:vars,encoding:'utf8',windowsHide:true,timeout:7000}).trim())===0,'disposable profile and measured descendants fully exited',12000);
  fs.rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:250});
 }
-function privateByRole(sample) {
- const roleNames=['browser','renderer','gpu-process','utility','crashpad-handler','other'];
- const rows=Object.fromEntries(roleNames.map(k=>[k,{bytes:0,count:0}]));
- for(const value of sample.scopeOfGenerations.values()){
-  assert(Object.hasOwn(rows,value.role),'unclassified process in role diagnostic');
-  rows[value.role].bytes+=value.bytes;rows[value.role].count++;
- }
- assert.equal(rows.browser.count,1,'exactly one browser root required');
- assert.equal(Object.values(rows).reduce((total,r)=>total+r.bytes,0),sample.privateResidentBytes,'role totals must reconcile');
- return rows;
-}
-const selectedScenes=mode=>mode?['one-live-animated','nine-live-animated']:Object.keys(SCENES);
-async function arm(kind,exe,scene,timing,roles=false){
+async function arm(kind,exe,scene){
  const profile=fs.mkdtempSync(path.join(os.tmpdir(),'dex-native-'+kind+'-')),track={},generations=new Map();
  let site,reader;
  const r={kind,scene,valid:false};
@@ -267,19 +220,14 @@ async function arm(kind,exe,scene,timing,roles=false){
   await browser.setup(site.urls);
   await waitFor(()=>site.loads.every(x=>x===1),'every matching fixture loaded exactly once',12000);
   const stamp=performance.now(),wall=Date.now();
-  reader=await Collector.launch(kind,{processId:browser.root,profileDir:profile},{cpu:true,roles});
+  reader=await Collector.launch(kind,{processId:browser.root,profileDir:profile},{cpu:true});
   function record(sample){for(const [pid,row] of sample.scopeOfGenerations)generations.set(pid,row.birth);}
-  const rejected=r.rejectedAcquisitions=[];
-  record(await collectAt(()=>reader.sample(browser.root),{target:'warmup',willFit:()=>performance.now()-stamp<timing.before-4000,
-   waitBetween:()=>sleep(125),rejected})); // start/query provider BEFORE timing
+  record(await reader.sample(browser.root)); // start/query provider BEFORE timing
   const points=[];
-  await awaitNativeTime(stamp+timing.before);
+  await awaitNativeTime(stamp+26000);
   const preT=performance.now(),pre=await browser.front();
-  for(const target of timing.points){
-   await awaitNativeTime(stamp+target);
-   const sample=await collectAt(()=>reader.sample(browser.root),{target,willFit:()=>performance.now()-stamp<target+1400,
-    waitBetween:()=>sleep(125),rejected});
-   const relativeMs=(sample.providerMinUtcMs+sample.providerMaxUtcMs)*.5-wall;
+  for(const target of [28000,39000]){
+   await awaitNativeTime(stamp+target);const sample=await reader.sample(browser.root),relativeMs=(sample.providerMinUtcMs+sample.providerMaxUtcMs)*.5-wall;
    record(sample);assert(Math.abs(relativeMs-target)<=2500,'provider missed prespecified checkpoint');
    points.push({sample,relativeMs});
   }
@@ -289,7 +237,7 @@ async function arm(kind,exe,scene,timing,roles=false){
   assert(points[0].sample.rootBirth===points[1].sample.rootBirth,'native root generation changed');
   r.front=frontProof(pre,post,scene,postT-preT);
   r.cpu=cpuSpan(points[0].sample,points[1].sample);
-  r.samples=points.map(({sample:s,relativeMs})=>({privateMiB:s.privateResidentBytes/1048576,relativeMs,processCount:s.scopeOfGenerations.size,...(roles?{roles:privateByRole(s)}:{})}));
+  r.samples=points.map(({sample:s,relativeMs})=>({privateMiB:s.privateResidentBytes/1048576,relativeMs,processCount:s.scopeOfGenerations.size}));
   r.valid=true;
  }catch(e){r.missing=msg(e);}
  finally{
@@ -299,9 +247,9 @@ async function arm(kind,exe,scene,timing,roles=false){
  }
  return r;
 }
-function summarize(rows,scenes=Object.keys(SCENES)) {
+function summarize(rows) {
  const out={};
- for(const scene of scenes){
+ for(const scene of Object.keys(SCENES)){
   const run=rows.filter(r=>r.scene===scene),pairs=run.filter(r=>r.pair).map(r=>r.pair);
   const stats=(a)=>a.length?{median:median(a),range:[Math.min(...a),Math.max(...a)],n:a.length}:null;
   // Preserve raw successes/errors but withhold published medians if a pair is missing (selection bias).
@@ -310,44 +258,25 @@ function summarize(rows,scenes=Object.keys(SCENES)) {
  }
  return out;
 }
-function benchmarkSource(platform,env,kind,fixed,extraArgs) {
- assert(platform==='win32'&&env.GITHUB_ACTIONS==='true'&&!extraArgs,'expected hosted Windows execution');
- if(env.GITHUB_REF==='refs/heads/dev-V'){
-  assert(fixed===PRODUCT&&['chrome','firefox','edge'].includes(kind),'expected the historical exact-product lane');
- }else{
-  assert(env.GITHUB_REF==='refs/heads/review/dec07-native-qa'&&env.ORBIT_BENCHMARK==='1','expected the opt-in performance review lane');
-  assert(['chrome','edge'].includes(kind)&&/^[a-f0-9]{40}$/.test(fixed)&&fixed===env.GITHUB_SHA,'expected the exact reviewed candidate');
- }
- return fixed;
-}
 async function main() {
  const [kind,dex,out,fixed,...more]=process.argv.slice(2);
- const source=benchmarkSource(process.platform,process.env,kind,fixed,more.length);
- assert(path.isAbsolute(dex)&&path.isAbsolute(out)&&path.basename(dex).toLowerCase()===FILENAME.dexerion);
+ assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_REF==='refs/heads/dev-V'&&fixed===PRODUCT&&!more.length);
+ assert(['chrome','firefox','edge'].includes(kind)&&path.isAbsolute(dex)&&path.isAbsolute(out)&&path.basename(dex).toLowerCase()===FILENAME.dexerion);
  assert(!Object.keys(process.env).some(k=>k.startsWith('DEX_')),'app runtime environment must be unmodified');
- const timing=process.env.GITHUB_REF==='refs/heads/review/dec07-native-qa'?ORBIT_TIMING:HISTORICAL_TIMING;
- const roles=process.env.ORBIT_PROFILE_PROCESS_ROLES==='1';
- assert(!roles||process.env.GITHUB_REF==='refs/heads/review/dec07-native-qa','diagnostic only on review');
- const measured=selectedScenes(roles);
-
- const comparator=installed(kind),report={schema:2,timing,mode:roles?'owned-roles':'full',sourceSha:source,harnessSha:process.env.GITHUB_SHA,kind,host:os.release(),runnerImage:process.env.ImageVersion,
+ const comparator=installed(kind),report={schema:1,sourceSha:PRODUCT,harnessSha:process.env.GITHUB_SHA,kind,host:os.release(),runnerImage:process.env.ImageVersion,
   packagedExeSha256:sha(dex),asarSha256:sha(path.join(path.dirname(dex),'resources','app.asar')),comparatorExeSha256:sha(comparator),
   protocol:'Fresh synthetic profiles. Four alternating pairs per workload per comparator on its own same Windows VM. Equivalent visible fixed 480x280 CSS fixture; full window viewports reported (not forced equal). Early live tabs, no sustained idle/discard or wake-performance claim. Chrome/Edge/Dex controlled through loopback CDP, installed release Firefox through loopback GeckoDriver and its recommended automation preferences; observer idle during OS samples. Private working-set MiB over exact browser-owned tree; optional cumulative CPU counter expressed as percent of one core, no value for zero or churn. No GPU or physical-power comparison. Synthetic workloads on VMs, not ordinary-use or marketing estimates.',
   scenes:SCENES,rows:[]};
- const save=()=>{report.summary=summarize(report.rows,measured);fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');};
+ const save=()=>{report.summary=summarize(report.rows);fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');};
  let stop=false;
  try{
-  for(let round=0;round<TRIALS&&!stop;round++)for(const scene of measured){
+  for(let round=0;round<TRIALS&&!stop;round++)for(const scene of Object.keys(SCENES)){
    const sequence=order(kind,round,scene),row={scene,round:round+1,order:sequence,arms:{}};report.rows.push(row);
    for(const b of sequence){
-    row.arms[b]=await arm(b,b==='dexerion'?dex:comparator,scene,timing,roles);const got=row.arms[b];
+    row.arms[b]=await arm(b,b==='dexerion'?dex:comparator,scene);const got=row.arms[b];
     console.log(scene,round+1,b,got.valid?'valid':got.missing,got.cleanupMissing||'');save();
     if(got.cleanupMissing){stop=true;break;}
-    // A transient system-counter rejection is not proof the next scene
-    // cannot run. Stop for repeated fixture/launcher failures, not rejection
-    // of a noisy provider inside an otherwise live verified workload.
-    if(!got.valid&&/not ready|exited before setup|native debugger/.test(got.missing)&&
-      report.rows.filter(x=>x.arms[b]?.missing===got.missing).length>=2){stop=true;break;}
+    if(!got.valid&&report.rows.filter(x=>x.arms[b]?.missing===got.missing).length>=2){stop=true;break;} // don't burn VM minutes on reproducible setup failures
    }
    try{row.pair=qualifyPair(row.arms.dexerion,row.arms[kind],scene);}catch(e){row.missing=msg(e);}
    save();if(stop)break;
@@ -357,4 +286,4 @@ async function main() {
  save();if(!report.complete)process.exitCode=1;
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={SCENES,TRIALS,PRODUCT,benchmarkSource,fixtureReady,collectAt,order,cpuSpan,frontProof,qualifyPair,summarize,serve,median,privateByRole,selectedScenes};
+module.exports={SCENES,TRIALS,PRODUCT,order,cpuSpan,frontProof,qualifyPair,summarize,serve,median};

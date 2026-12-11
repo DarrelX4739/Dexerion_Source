@@ -5,45 +5,99 @@
 <title>Quick setup — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
-.tour{max-width:850px;margin-inline:auto;padding:clamp(14px,5vw,56px);min-height:100vh;display:grid;align-content:center}
+.tour{--tour-scale:var(--dx-ui-scale,1);max-width:850px;margin-inline:auto;padding:clamp(14px,5vw,56px);min-height:100dvh;display:grid;align-content:center}
 .tour-head{display:flex;align-items:center;gap:10px;margin-bottom:18px;color:var(--pfg-2)}
-.tour-brand{font-size:14px;font-weight:700;letter-spacing:.02em}
-.tour-brand-mark{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--accent-ink);background:var(--accent)}
-.tour-brand-mark svg{width:18px;height:18px;fill:currentColor}
-.tour-time{margin-inline-start:auto;color:var(--pfg-2);font:12px var(--font-mono)}
+.tour-brand{font-size:calc(14px * var(--tour-scale));font-weight:650;letter-spacing:.02em}
+.tour-brand-mark{width:calc(34px * var(--tour-scale));height:calc(34px * var(--tour-scale));flex:none;border-radius:10px;display:grid;place-items:center;color:var(--accent-ink);background:var(--accent)}
+.tour-brand-mark svg{width:calc(18px * var(--tour-scale));height:calc(18px * var(--tour-scale));fill:currentColor}
+.tour-time{margin-inline-start:auto;text-align:end;color:var(--pfg-2);font:calc(12px * var(--tour-scale)) var(--font-mono)}
 .tour-card{padding:clamp(18px,5vw,42px);border:1px solid var(--pborder);background:var(--pcard);border-radius:var(--r-lg);box-shadow:var(--sh-2)}
 .tour-progress{display:flex;align-items:center;gap:6px;list-style:none;padding:0;margin:0 0 22px}
-.tour-progress li{height:4px;width:32px;border-radius:var(--r-pill);background:var(--pactive)}
-.tour-progress li[data-done],.tour-progress li[aria-current=step]{background:var(--accent)}
+.tour-progress li{height:4px;width:32px;min-width:0;border-radius:var(--r-pill);background:var(--pactive)}
+.tour-progress li[data-done]{background:var(--pfg-2)}
+.tour-progress li[aria-current=step]{background:var(--accent);outline:1px solid var(--pfg-2);outline-offset:1px}
+.tour-count{margin:0 0 8px;color:var(--pfg-2);font:calc(12px * var(--tour-scale)) var(--font-mono)}
 .tour-step{margin:0 0 28px;min-height:214px}
-.tour-step h1{margin:0 0 8px;font-family:var(--dx-font-serif);font-size:clamp(29px,5vw,44px);font-weight:600;line-height:1.09;letter-spacing:-.025em}
+.tour-step h1{margin:0 0 8px;font-family:var(--dx-font-serif);font-size:calc(clamp(27px,5vw,42px) * var(--tour-scale));font-weight:600;line-height:1.09;letter-spacing:-.025em}
 .tour-step h1:focus{outline:none}
-.tour-step p{margin:0 0 14px;color:var(--pfg-2);font-size:14px;line-height:1.55}
+.tour-step p{margin:0 0 14px;color:var(--pfg-2);font-size:calc(14px * var(--tour-scale));line-height:1.55}
 .tour-step fieldset{min-width:0;padding:0;border:0;margin:16px 0 0}
-.tour-step legend{padding:0;margin-bottom:8px;font-size:12px;font-weight:650}
-.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.mode{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--pborder-2);border-radius:var(--r-md);cursor:pointer}
-.mode:has(:checked){border-color:color-mix(in srgb,var(--accent) 55%,var(--pfg));background:color-mix(in srgb,var(--accent) 6%,var(--pcard))}
-.mode input{accent-color:var(--accent)}
+.tour-step legend{padding:0;margin-bottom:8px;font-size:calc(12px * var(--tour-scale));font-weight:650}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:8px}
+.mode{display:flex;align-items:center;gap:8px;min-height:44px;padding:9px 10px;border:1px solid var(--pborder-2);border-radius:var(--r-md);font-size:calc(14px * var(--tour-scale));overflow-wrap:anywhere;cursor:pointer}
+.mode:has(:checked),.tour-swatch[aria-pressed=true]{border-color:var(--pfg-2);box-shadow:inset 0 -2px var(--accent);background:var(--pactive)}
+.mode:has(:focus-visible),.tour :is(button,select,input[type=color],input[type=range]):focus-visible{outline:2px solid var(--pfg);outline-offset:2px}
+.mode input,.tour-size input{accent-color:var(--accent)}
+.mode-mark,.mode input{flex:none}
 .mode-mark{width:18px;height:13px;border-radius:3px;border:1px solid var(--pborder-2)}
 .mode-mark.light{background:#fff}
 .mode-mark.dark{background:#181818}
-.accent-line{margin-top:14px;display:flex;gap:8px;align-items:center;font-size:13px}
-.accent-line input{width:42px;height:28px;padding:2px;cursor:pointer}
+.tour-swatches{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.tour .btn{font-size:calc(14.3px * var(--tour-scale));white-space:normal}
+.tour-swatch{min-height:40px}
+.tour-swatch span{flex:none;width:12px;height:12px;border-radius:4px;background:var(--swatch);border:1px solid var(--pborder-2)}
+.accent-line{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:calc(13px * var(--tour-scale))}
+.accent-line input{width:52px;height:38px;padding:2px;cursor:pointer}
+.accent-value{color:var(--pfg-2);font:calc(12px * var(--tour-scale)) var(--font-mono)}
+.tour-step .tour-optional{display:inline-block;margin-bottom:8px;padding:3px 8px;color:var(--pfg-2);border:1px solid var(--pborder);border-radius:var(--r-pill);font-size:calc(11px * var(--tour-scale))}
+.tour-size{margin:16px 0;display:grid;gap:6px;max-width:380px}
+.tour-size-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;color:var(--pfg-2);font-size:calc(12px * var(--tour-scale))}
+.tour-size-line label{font-weight:650;color:var(--pfg)}
+.tour-size input{inline-size:100%;margin:0;min-height:32px;cursor:pointer}
+.tour-card:has(.tour-sample:not([hidden])) .tour-step:not([hidden]){min-height:0;margin-bottom:13px}
+.tour-sample{--sample-scale:1;margin:0 0 16px;min-width:0}
+.tour-sample figcaption{margin:0 0 6px;font-size:calc(11px * var(--tour-scale));font-weight:650;color:var(--pfg-2)}
+.tour-sample-window{
+  display:grid;grid-template-columns:minmax(0,min(27%,calc(104px * var(--sample-scale)))) minmax(0,1fr);
+  min-width:0;overflow:hidden;border:1px solid var(--pborder-2);border-radius:var(--r-md);background:var(--pbg);
+  font-size:calc(10px * var(--sample-scale));line-height:1.25
+}
+.tour-sample-rail{
+  display:grid;align-content:start;gap:calc(4px * var(--sample-scale));min-width:0;
+  padding:calc(6px * var(--sample-scale));border-inline-end:1px solid var(--pborder);background:var(--pcard)
+}
+.tour-sample-tab{
+  display:flex;align-items:center;min-width:0;gap:calc(4px * var(--sample-scale));padding:calc(4px * var(--sample-scale));
+  border-inline-end:2px solid transparent;border-radius:var(--r-xs);color:var(--pfg-2);overflow:hidden
+}
+.tour-sample-tab > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tour-sample-tab:first-child{border-inline-end-color:var(--accent);color:var(--pfg);background:var(--pactive);font-weight:600}
+.tour-sample-tab svg,.tour-sample-search svg{width:calc(10px * var(--sample-scale));height:calc(10px * var(--sample-scale));flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tour-sample-page{
+  display:grid;gap:calc(10px * var(--sample-scale));align-content:center;min-width:0;
+  padding:calc(9px * var(--sample-scale));overflow-wrap:anywhere
+}
+.tour-sample-quote{
+  justify-self:start;align-self:start;max-width:100%;margin:0;padding-inline-start:calc(5px * var(--sample-scale));
+  border-inline-start:2px solid var(--accent);font-family:"Segoe Script","Apple Chancery","Z003",cursive;color:var(--pfg-2)
+}
+.tour-sample-center{justify-self:center;display:grid;justify-items:center;gap:calc(4px * var(--sample-scale));width:min(90%,calc(172px * var(--sample-scale)));min-width:0;text-align:center}
+.tour-sample-crest{display:block;width:calc(26px * var(--sample-scale));height:calc(26px * var(--sample-scale));border-radius:var(--r-xs)}
+.tour-sample-wordmark{min-width:0;color:var(--pfg);font:580 calc(15px * var(--sample-scale))/1.15 var(--font-display);letter-spacing:.14em;text-transform:uppercase}
+.tour-sample-date{color:var(--pfg-2);font-family:var(--font-display);font-variant-numeric:tabular-nums}
+.tour-sample-search{
+  display:flex;align-items:center;gap:calc(5px * var(--sample-scale));width:100%;min-width:0;
+  margin-block:calc(3px * var(--sample-scale)) 0;padding:calc(4px * var(--sample-scale));
+  border:1px solid var(--pborder-2);border-radius:var(--r-xs);background:var(--pfield);color:var(--pfg-2);text-align:start
+}
+.tour-sample-tasks{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;column-gap:calc(5px * var(--sample-scale));width:92%;min-width:0;color:var(--pfg-2);text-align:start}
+.tour-sample-tasks strong{color:var(--pfg)}
 .tour-tool{padding:8px 0;border-bottom:1px solid var(--pborder);display:grid;grid-template-columns:minmax(0,1fr) minmax(112px,31%);gap:10px;align-items:center}
-.tour-tool label{display:block;font-size:13px;font-weight:650}
-.tour-tool small{display:block;font-size:12px;color:var(--pfg-2);line-height:1.4}
-.tour-tool select{width:100%;min-width:0}
-.tour-tips{list-style:none;margin:14px 0;padding:0;font-size:13px}
+.tour-tool label{display:block;font-size:calc(13px * var(--tour-scale));font-weight:650}
+.tour-tool small{display:block;font-size:calc(12px * var(--tour-scale));color:var(--pfg-2);line-height:1.4}
+.tour-tool select{width:100%;min-width:0;font-size:calc(13px * var(--tour-scale))}
+.tour-tips{list-style:none;margin:14px 0;padding:0;font-size:calc(13px * var(--tour-scale))}
 .tour-tips li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;border-bottom:1px solid var(--pborder);padding:8px 0}
 .tour-tips strong{display:block;margin-bottom:2px}
 .tour-tips span{color:var(--pfg-2)}
-.tour-tips kbd{padding:3px 6px;border:1px solid var(--pborder-2);border-radius:5px;font:11px var(--font-mono);white-space:nowrap}
+.tour-tips kbd{padding:3px 6px;border:1px solid var(--pborder-2);border-radius:5px;font:calc(11px * var(--tour-scale)) var(--font-mono);white-space:nowrap}
 .tour-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--pborder);padding-top:13px}
-.tour-actions{display:flex;align-items:center;gap:8px;margin-inline-start:auto}
-.tour-status{margin:0;font-size:12px;color:var(--err)}
+.tour-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-inline-start:auto}
+.tour-status{margin:0;font-size:calc(12px * var(--tour-scale));color:var(--err)}
 .tour-status:empty{display:none}
 .tour-status:not(:empty){margin:10px 0 0}
+.tour-help{margin-top:10px!important}
+@media (forced-colors:active){.tour-progress li{border:1px solid GrayText}.tour-progress li[data-done],.tour-progress li[aria-current=step]{border-color:Highlight}}
 @media(max-width:390px){.tour-head{margin-bottom:12px}.tour-progress{margin-bottom:16px}.tour-step{min-height:0}.tour-tool{grid-template-columns:1fr;gap:4px}.tour-tips li{grid-template-columns:1fr}.tour-tips kbd{justify-self:start}}
 </style>
 </head><body>
@@ -51,24 +105,69 @@
   <header class="tour-head">
     <span class="tour-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 21.5 12 12 21.5 2.5 12z"/></svg></span>
     <span class="tour-brand">Dexerion / Quick setup</span>
-    <span class="tour-time">Under 1 minute</span>
+    <span class="tour-time">Optional tour</span>
   </header>
   <div class="tour-card">
     <ol class="tour-progress" aria-label="Setup progress">
-      <li aria-label="Appearance" aria-current="step"></li>
+      <li aria-label="Theme" aria-current="step"></li>
+      <li aria-label="Accent colour"></li>
+      <li aria-label="Default search engine"></li>
+      <li aria-label="NVIDIA NIM"></li>
+      <li aria-label="Sizing"></li>
       <li aria-label="Sidebar tools"></li>
       <li aria-label="Shortcuts"></li>
     </ol>
-    <section class="tour-step" aria-labelledby="appearance-title">
-      <h1 id="appearance-title" tabindex="-1">Make Dexerion yours</h1>
-      <p>Start with a look you like. Preview a mode and an accent, or leave both as they are.</p>
-      <fieldset id="tour-appearance" disabled>
-        <legend>Colour mode</legend>
+    <p class="tour-count" id="tour-count" aria-hidden="true">Step 1 of 7</p>
+    <section class="tour-step" data-step="theme" aria-labelledby="appearance-title">
+      <h1 id="appearance-title" tabindex="-1">Theme</h1>
+      <p>Pick a light or dark look for Dexerion. You can change it any time in Appearance.</p>
+      <fieldset id="tour-appearance" aria-labelledby="appearance-title" disabled>
         <div class="modes">
           <label class="mode"><input type="radio" name="theme" value="light"><span class="mode-mark light" aria-hidden="true"></span>Light</label>
           <label class="mode"><input type="radio" name="theme" value="dark"><span class="mode-mark dark" aria-hidden="true"></span>Dark</label>
         </div>
-        <label class="accent-line">Accent colour <input id="tour-accent" type="color" value="#1f6f6b"></label>
+      </fieldset>
+    </section>
+    <section class="tour-step" data-step="accent" aria-labelledby="accent-title" hidden>
+      <h1 id="accent-title" tabindex="-1">Accent colour</h1>
+      <p>Pick the colour that highlights selected items and key actions.</p>
+      <fieldset id="tour-colours" aria-labelledby="accent-title" disabled>
+        <div class="tour-swatches">
+          <button class="btn tour-swatch" type="button" data-accent="#1f6f6b" aria-pressed="false"><span aria-hidden="true" style="--swatch:#1f6f6b"></span>SC Teal</button>
+          <button class="btn tour-swatch" type="button" data-accent="#35c4ff" aria-pressed="false"><span aria-hidden="true" style="--swatch:#35c4ff"></span>Dexerion blue</button>
+          <button class="btn tour-swatch" type="button" data-accent="#8b7bff" aria-pressed="false"><span aria-hidden="true" style="--swatch:#8b7bff"></span>Violet</button>
+          <button class="btn tour-swatch" type="button" data-accent="#3ddc84" aria-pressed="false"><span aria-hidden="true" style="--swatch:#3ddc84"></span>Mint</button>
+          <button class="btn tour-swatch" type="button" data-accent="#ffb020" aria-pressed="false"><span aria-hidden="true" style="--swatch:#ffb020"></span>Amber</button>
+          <button class="btn tour-swatch" type="button" data-accent="#ff6b9d" aria-pressed="false"><span aria-hidden="true" style="--swatch:#ff6b9d"></span>Rose</button>
+        </div>
+        <div class="accent-line">
+          <label for="tour-accent">Custom colour</label>
+          <input id="tour-accent" type="color" value="#1f6f6b">
+          <output class="accent-value" id="tour-accent-value" for="tour-accent">#1f6f6b</output>
+        </div>
+      </fieldset>
+    </section>
+    <section class="tour-step" data-step="search" aria-labelledby="search-title" hidden>
+      <h1 id="search-title" tabindex="-1">Default search engine</h1>
+      <p>Dexerion will use this for searches from the address bar and New Tab.</p>
+      <fieldset id="tour-search" aria-labelledby="search-title" disabled><div class="modes" id="tour-search-engines"></div></fieldset>
+    </section>
+    <section class="tour-step" data-step="nim" aria-labelledby="nim-title" hidden>
+      <h1 id="nim-title" tabindex="-1">NVIDIA NIM</h1>
+      <p class="tour-optional">Optional</p>
+      <p>Dexi connects to NVIDIA NIM with your own API key. The browser works without it.</p>
+      <button class="btn" id="tour-nim-settings" type="button" disabled>Open Assistant settings</button>
+      <p class="tour-help">This opens a separate tab. You can come back to setup or connect later from Settings → Assistant.</p>
+    </section>
+    <section class="tour-step" data-step="sizing" aria-labelledby="sizing-title" hidden>
+      <h1 id="sizing-title" tabindex="-1">Sizing</h1>
+      <p id="tour-size-help">Choose a size for Dexerion’s own controls and text. Website zoom is separate.</p>
+      <fieldset id="tour-sizing" aria-labelledby="sizing-title" disabled>
+        <div class="tour-size">
+          <div class="tour-size-line"><label for="tour-size">Browser elements</label><span id="tour-size-value" aria-hidden="true">Level 5 of 10</span></div>
+          <input id="tour-size" type="range" min="0" max="10" step="1" value="5" aria-describedby="tour-size-help" aria-valuetext="Level 5 of 10">
+          <div class="tour-size-line" aria-hidden="true"><span>Smaller</span><span>Larger</span></div>
+        </div>
       </fieldset>
     </section>
     <section class="tour-step" aria-labelledby="tools-title" hidden>
@@ -84,10 +183,6 @@
           <div><label for="tour-notes">Quick notes</label><small>Keep a scratchpad beside a page.</small></div>
           <select id="tour-notes" data-tool="notes"><option value="off">Off</option><option value="inline">Inline</option><option value="popup">Icon / popup</option></select>
         </div>
-        <div class="tour-tool">
-          <div><label for="tour-calculator">Calculator</label><small>Do a quick calculation without a new tab.</small></div>
-          <select id="tour-calculator" data-tool="calculator"><option value="off">Off</option><option value="inline">Inline</option><option value="popup">Icon / popup</option></select>
-        </div>
       </fieldset>
       <p id="tour-tools-unavailable" hidden>Tools aren’t available here yet. You can choose them from the sidebar’s settings any time.</p>
       <p>Find all the mini apps under <strong>Sidebar settings → Sidebar tools</strong>.</p>
@@ -102,6 +197,26 @@
       </ul>
       <p>Choose <strong>Finish setup</strong> to save your changes. Replay the tour from Settings any time.</p>
     </section>
+    <figure class="tour-sample" id="tour-size-preview">
+      <figcaption>New Tab and sidebar preview</figcaption>
+      <div class="tour-sample-window" inert aria-hidden="true">
+        <div class="tour-sample-rail">
+          <div class="tour-sample-tab"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3zM6 3v10"/></svg><span>New Tab</span></div>
+          <div class="tour-sample-tab"><svg viewBox="0 0 16 16"><path d="M3 4h4l1 1 1-1h4v8H9l-1 1-1-1H3z"/></svg><span>Reading</span></div>
+          <div class="tour-sample-tab"><svg viewBox="0 0 16 16"><path d="M4 8h8M8 4v8"/></svg><span>New tab</span></div>
+        </div>
+        <div class="tour-sample-page">
+          <blockquote class="tour-sample-quote">“Make room for what matters.”</blockquote>
+          <div class="tour-sample-center">
+            <img class="tour-sample-crest" src="dexerion://assets/logo.png" alt="">
+            <strong class="tour-sample-wordmark">Dexerion</strong>
+            <span class="tour-sample-date">9:41 · Wed, 16 Dec</span>
+            <div class="tour-sample-search"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="m10 10 3 3"/></svg><span>Search or type a URL</span></div>
+            <div class="tour-sample-tasks"><strong>Tasks</strong><span>Plan the day</span></div>
+          </div>
+        </div>
+      </div>
+    </figure>
     <footer class="tour-foot">
       <button class="btn ghost" id="tour-skip" type="button">Skip setup</button>
       <div class="tour-actions">
@@ -120,37 +235,89 @@
   const marks = [...document.querySelectorAll('.tour-progress li')];
   const radios = [...document.querySelectorAll('[name=theme]')];
   const tools = [...document.querySelectorAll('[data-tool]')];
+  const swatches = [...document.querySelectorAll('[data-accent]')];
   const accentInput = $('tour-accent');
+  const sizeInput = $('tour-size'), nimSettings = $('tour-nim-settings');
   const skip = $('tour-skip'), back = $('tour-back'), next = $('tour-next');
   const status = $('tour-status');
-  const appearance = $('tour-appearance'), toolInputs = $('tour-tools');
-  let index = 0, loaded = false, saving = false;
-  let initial = {appearance: {}, tools: {}};
+  const fields = ['tour-appearance', 'tour-colours', 'tour-search', 'tour-sizing'].map($);
+  const toolInputs = $('tour-tools');
+  let index = 0, loaded = false, saving = false, openingAssistant = false;
+  let themeEdited = false, latestSavedTheme;
+  let initial = {appearance: {}, preferences: {}, tools: {}};
 
   function render(focus) {
     steps.forEach((step, i) => { step.hidden = i !== index; });
+    $('tour-size-preview').hidden = !['theme', 'accent', 'sizing'].includes(steps[index].dataset.step);
     marks.forEach((mark, i) => {
       if (i === index) mark.setAttribute('aria-current', 'step');
       else mark.removeAttribute('aria-current');
       mark.toggleAttribute('data-done', i < index);
     });
+    $('tour-count').textContent = `Step ${index + 1} of ${steps.length}`;
     back.hidden = index === 0;
-    next.textContent = index === steps.length - 1 ? 'Finish setup' : 'Continue';
+    next.textContent = index === steps.length - 1 ? 'Finish setup'
+      : steps[index].dataset.step === 'nim' ? 'Skip this step' : 'Continue';
     if (focus) steps[index].querySelector('h1').focus();
+  }
+
+  function syncControls() {
+    const disabled = saving || !loaded;
+    for (const field of fields) field.disabled = disabled;
+    skip.disabled = back.disabled = saving;
+    next.disabled = disabled;
+    nimSettings.disabled = disabled || openingAssistant;
+    toolInputs.disabled = disabled || !initial.toolsAvailable;
   }
 
   function previewAppearance() {
     const active = radios.find(choice => choice.checked);
     if (active) document.documentElement.dataset.theme = active.value;
     document.documentElement.style.setProperty('--accent', accentInput.value);
+    $('tour-accent-value').value = accentInput.value;
+    for (const button of swatches) button.setAttribute('aria-pressed', String(button.dataset.accent === accentInput.value));
+  }
+
+  function syncSavedTheme() {
+    if (latestSavedTheme) initial.appearance.theme = latestSavedTheme;
+    if (!themeEdited) {
+      for (const radio of radios) radio.checked = radio.value === (initial.appearance.theme || 'dark');
+    }
+    previewAppearance();
+  }
+
+  function previewSize() {
+    const value = Number(sizeInput.value);
+    const label = `Level ${value} of 10`;
+    sizeInput.setAttribute('aria-valuetext', label);
+    $('tour-size-value').textContent = label;
+    $('tour-size-preview').style.setProperty('--sample-scale', initial.preferences.elementScales?.[value] || 1);
+  }
+
+  function renderEngines() {
+    const list = $('tour-search-engines');
+    for (const { id, name } of initial.preferences.searchEngines) {
+      const choice = document.createElement('label'), control = document.createElement('input');
+      choice.className = 'mode';
+      control.type = 'radio';
+      control.name = 'search-engine';
+      control.value = id;
+      control.checked = id === initial.preferences.searchEngine;
+      choice.append(control, document.createTextNode(name));
+      list.append(choice);
+    }
   }
 
   function choicePatch() {
-    const patch = { appearance: {}, tools: {} };
+    const patch = { appearance: {}, preferences: {}, tools: {} };
     if (!loaded) return patch;
     const theme = radios.find(choice => choice.checked)?.value;
     if (theme && theme !== initial.appearance.theme) patch.appearance.theme = theme;
     if (accentInput.value !== initial.appearance.accent) patch.appearance.accent = accentInput.value;
+    const searchEngine = document.querySelector('[name=search-engine]:checked')?.value;
+    if (searchEngine && searchEngine !== initial.preferences.searchEngine) patch.preferences.searchEngine = searchEngine;
+    const size = Number(sizeInput.value);
+    if (size !== initial.preferences.uiZoom) patch.preferences.uiZoom = size;
     if (initial.toolsAvailable) {
       for (const select of tools) {
         const id = select.dataset.tool;
@@ -175,17 +342,14 @@
     }
     saving = true;
     status.textContent = '';
-    skip.disabled = back.disabled = next.disabled = true;
-    appearance.disabled = toolInputs.disabled = true;
+    syncControls();
     try {
       if (!await window.dexerion.invoke('dex:onboarding-complete', action, patch)) throw new Error('Setup is already saving. Try again.');
     } catch (error) {
       status.textContent = error?.message || 'Could not save setup. Please try again.';
       saving = false;
-      skip.disabled = back.disabled = false;
-      next.disabled = !loaded;
-      appearance.disabled = !loaded;
-      toolInputs.disabled = !initial.toolsAvailable;
+      if (loaded) syncSavedTheme();
+      syncControls();
       if (restoreFocus && document.hasFocus() && document.activeElement === document.body && !invoked.disabled) {
         invoked.focus({ preventScroll: true });
       }
@@ -201,30 +365,66 @@
   next.addEventListener('keydown', event => {
     if (index === steps.length - 1) ignoreHeldActivation(event);
   });
+  nimSettings.addEventListener('keydown', ignoreHeldActivation);
+  nimSettings.onclick = async () => {
+    if (!loaded || saving || openingAssistant) return;
+    status.textContent = '';
+    openingAssistant = true;
+    syncControls();
+    try {
+      if (!await window.dexerion.invoke('dex:new-tab', 'dexerion://settings#assistant', false)) throw new Error();
+    } catch {
+      status.textContent = 'Could not open Assistant settings. You can skip this step.';
+    } finally {
+      openingAssistant = false;
+      syncControls();
+    }
+  };
   skip.onclick = () => complete('skip');
-  back.onclick = () => { index--; render(true); };
+  back.onclick = () => {
+    if (!index || saving) return;
+    status.textContent = '';
+    index--;
+    render(true);
+  };
   next.onclick = () => {
+    if (!loaded || saving) return;
     if (index === steps.length - 1) return complete('finish');
+    status.textContent = '';
     index++;
     render(true);
   };
-  for (const radio of radios) radio.addEventListener('change', previewAppearance);
+  for (const radio of radios) radio.addEventListener('change', () => {
+    previewAppearance();
+    if (!loaded || saving || !radio.checked) return;
+    themeEdited = true;
+    // Preview the same mode in the owning window's chrome. Finish still owns
+    // the saved preference; selecting another tab shows the saved mode again.
+    window.dexerion.invoke('dex:onboarding-preview-theme', radio.value).catch(() => {});
+  });
+  for (const button of swatches) button.onclick = () => { accentInput.value = button.dataset.accent; previewAppearance(); };
   accentInput.addEventListener('input', previewAppearance);
+  sizeInput.addEventListener('input', previewSize);
+  // The shared page bootstrap paints committed settings first. Keep explicit
+  // previews in the wizard while another tab changes committed appearance.
+  window.dexerion.on?.('dex:ui-theme', value => {
+    const mode = value?.theme;
+    if (mode === 'light' || mode === 'dark') latestSavedTheme = mode;
+    if (loaded && !saving) syncSavedTheme();
+  });
   render(false);
 
   window.dexerion.invoke('dex:onboarding-state').then(value => {
     initial = value;
-    for (const radio of radios) radio.checked = radio.value === (value.appearance.theme || 'dark');
     accentInput.value = value.appearance.accent || '#1f6f6b';
+    sizeInput.value = String(value.preferences.uiZoom);
+    renderEngines();
     for (const select of tools) select.value = value.tools[select.dataset.tool] || 'off';
     loaded = true;
-    previewAppearance();
+    syncSavedTheme();
+    previewSize();
     $('tour-tools-unavailable').hidden = value.toolsAvailable;
-    if (!saving) {
-      appearance.disabled = false;
-      toolInputs.disabled = !value.toolsAvailable;
-      next.disabled = false;
-    }
+    syncControls();
   }).catch(() => { status.textContent = 'Could not load setup choices. You can still skip and replay the tour later.'; });
 })();
 </script>

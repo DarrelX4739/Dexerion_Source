@@ -43,7 +43,7 @@
 
 /* ---------- strip: printed band, halftone field ---------- */
 [data-skin="riso"] #tabstrip {
-  height:40px; padding:6px 0 0; gap:0; align-items:flex-end;
+  height:calc(40px * var(--dx-ui-scale, 1)); padding:calc(6px * var(--dx-ui-scale, 1)) 0 0; gap:0; align-items:flex-end;
   border-bottom:2px solid var(--fg);
   background-color:var(--bg);
   background-image:radial-gradient(color-mix(in srgb,var(--fg) 22%,transparent) .7px, transparent .8px);
@@ -51,9 +51,9 @@
 }
 [data-skin="riso"] #tabs { gap:0; align-items:flex-end; }
 [data-skin="riso"] .tab {
-  height:32px; max-width:196px; min-width:112px; padding:0 12px; gap:8px;
+  height:calc(32px * var(--dx-ui-scale, 1)); max-width:calc(196px * var(--dx-ui-scale, 1)); min-width:calc(112px * var(--dx-ui-scale, 1)); padding:0 calc(12px * var(--dx-ui-scale, 1)); gap:calc(8px * var(--dx-ui-scale, 1));
   border:0; border-right:1px solid var(--hair); border-radius:0;
-  font-size:12.5px; letter-spacing:-.008em;
+  font-size:calc(12.5px * var(--dx-ui-scale, 1)); letter-spacing:-.008em;
 }
 [data-skin="riso"] .tab:hover { background:color-mix(in srgb,var(--riso-indigo) 12%,transparent); color:var(--fg); }
 [data-skin="riso"] .tab.active {
@@ -63,24 +63,24 @@
 [data-skin="riso"] .tab.active .favimg { filter:none; }
 /* the rail is the pink plate, registered along the base of the active block */
 [data-skin="riso"] .tab.active::after {
-  top:auto; bottom:0; left:0; right:0; height:3px; border-radius:0;
+  top:auto; bottom:0; left:0; right:0; height:calc(3px * var(--dx-ui-scale, 1)); border-radius:0;
   background:var(--riso-pink);
 }
 [data-skin="riso"] .tab.grouped::before {
-  top:0; bottom:0; left:0; right:auto; width:3px; height:auto; border-radius:0;
+  top:0; bottom:0; left:0; right:auto; width:calc(3px * var(--dx-ui-scale, 1)); height:auto; border-radius:0;
   background:var(--riso-pink);
 }
 [data-skin="riso"] .tab.grouped { background:color-mix(in srgb,var(--riso-pink) 9%,transparent); }
 [data-skin="riso"] .tab.grouped.active { background:var(--fg); }
 [data-skin="riso"] .tab .x:hover { background:transparent; color:var(--riso-pink); }
 [data-skin="riso"] #newtab-btn {
-  width:30px; height:30px; margin:0 8px 1px; border-radius:0;
+  width:calc(30px * var(--dx-ui-scale, 1)); height:calc(30px * var(--dx-ui-scale, 1)); margin:0 calc(8px * var(--dx-ui-scale, 1)) calc(1px * var(--dx-ui-scale, 1)); border-radius:0;
   color:#15161c; background:var(--riso-pink); border-color:var(--riso-pink);
   box-shadow:2px 2px 0 color-mix(in srgb,var(--riso-indigo) 90%,transparent);
 }
 [data-skin="riso"] #newtab-btn:hover { color:#15161c; background:var(--riso-pink); border-color:var(--fg); }
 [data-skin="riso"] .gchip {
-  height:23px; padding:0 9px; margin-bottom:4px; gap:5px;
+  height:calc(23px * var(--dx-ui-scale, 1)); padding:0 calc(9px * var(--dx-ui-scale, 1)); margin-bottom:calc(4px * var(--dx-ui-scale, 1)); gap:calc(5px * var(--dx-ui-scale, 1));
   color:#15161c; background:var(--riso-pink); border:0; border-radius:0;
   font-weight:600; letter-spacing:-.01em;
 }
@@ -92,18 +92,18 @@
 
 /* ---------- toolbar: a two-plate bar ---------- */
 [data-skin="riso"] #toolbar {
-  height:46px; gap:2px; padding:0 10px;
+  height:calc(46px * var(--dx-ui-scale, 1)); gap:calc(2px * var(--dx-ui-scale, 1)); padding:0 calc(10px * var(--dx-ui-scale, 1));
   border-bottom:2px solid var(--fg); box-shadow:none;
 }
-[data-skin="riso"] #toolbar button { width:30px; height:30px; border-radius:0; border-color:transparent; }
+[data-skin="riso"] #toolbar button { width:calc(30px * var(--dx-ui-scale, 1)); height:calc(30px * var(--dx-ui-scale, 1)); border-radius:0; border-color:transparent; }
 [data-skin="riso"] #toolbar button:hover:not(:disabled) {
   background:color-mix(in srgb,var(--riso-indigo) 16%,transparent);
   border-color:var(--fg); color:var(--fg);
 }
-[data-skin="riso"] #omni-wrap { margin:0 8px; }
+[data-skin="riso"] #omni-wrap { margin:0 calc(8px * var(--dx-ui-scale, 1)); }
 [data-skin="riso"] #omnibox {
-  height:32px; padding:0 12px; border-radius:0; border:1.5px solid var(--fg);
-  font-size:12px;
+  height:calc(32px * var(--dx-ui-scale, 1)); padding:0 calc(12px * var(--dx-ui-scale, 1)); border-radius:0; border:1.5px solid var(--fg);
+  font-size:calc(12px * var(--dx-ui-scale, 1));
   box-shadow:3px 3px 0 0 color-mix(in srgb,var(--riso-indigo) 70%,transparent);
 }
 [data-skin="riso"] #omnibox:hover { border-color:var(--fg); }
@@ -114,10 +114,10 @@
 [data-skin="riso"] #account-btn { border-radius:0 !important; }
 [data-skin="riso"] #account-av { border-radius:0; background:var(--fg); color:var(--bg); }
 [data-skin="riso"] #bookmarkbar {
-  height:28px; padding:3px 10px; gap:2px;
-  border-bottom:1px solid var(--hair); font-size:11.5px;
+  height:calc(28px * var(--dx-ui-scale, 1)); padding:calc(3px * var(--dx-ui-scale, 1)) calc(10px * var(--dx-ui-scale, 1)); gap:calc(2px * var(--dx-ui-scale, 1));
+  border-bottom:1px solid var(--hair); font-size:calc(11.5px * var(--dx-ui-scale, 1));
 }
-[data-skin="riso"] #bookmarkbar a { border-radius:0; padding:4px 8px; }
+[data-skin="riso"] #bookmarkbar a { border-radius:0; padding:calc(4px * var(--dx-ui-scale, 1)) calc(8px * var(--dx-ui-scale, 1)); }
 [data-skin="riso"] #bookmarkbar a:hover { background:color-mix(in srgb,var(--riso-indigo) 16%,transparent); color:var(--fg); }
 
 /* overlays: printed cards with a hard offset plate */
@@ -128,7 +128,7 @@
 [data-skin="riso"] .mitem { border-radius:0; }
 [data-skin="riso"] .mitem:hover { background:color-mix(in srgb,var(--riso-indigo) 16%,transparent); }
 [data-skin="riso"] .mitem kbd {
-  font-family:var(--font-mono); border:1px solid var(--hair); border-radius:0; padding:0 4px;
+  font-family:var(--font-mono); border:1px solid var(--hair); border-radius:0; padding:0 calc(4px * var(--dx-ui-scale, 1));
 }
 [data-skin="riso"] .gswb { border-radius:0; }
 [data-skin="riso"] .grow button, [data-skin="riso"] .grow button.danger { border-radius:0; }
@@ -138,15 +138,15 @@
 
 /* ---------- vertical rail ---------- */
 [data-skin="riso"] body.vertical #tabstrip {
-  width:204px; min-width:204px; padding:0; gap:0; border-right:2px solid var(--fg); border-bottom:0;
+  width:calc(204px * var(--dx-ui-scale, 1)); min-width:calc(204px * var(--dx-ui-scale, 1)); padding:0; gap:0; border-right:2px solid var(--fg); border-bottom:0;
 }
 [data-skin="riso"] body.vertical #tabs { gap:0; }
 [data-skin="riso"] body.vertical .tab {
-  height:30px; border-radius:0; border-right:0; border-bottom:1px solid var(--hair);
+  height:calc(30px * var(--dx-ui-scale, 1)); border-radius:0; border-right:0; border-bottom:1px solid var(--hair);
 }
 [data-skin="riso"] body.vertical .tab.active::after {
-  top:0; bottom:0; left:auto; right:0; width:3px; height:auto;
+  top:0; bottom:0; left:auto; right:0; width:calc(3px * var(--dx-ui-scale, 1)); height:auto;
 }
-[data-skin="riso"] body.vertical .tab.grouped::before { top:0; bottom:0; left:0; width:3px; height:auto; }
-[data-skin="riso"] body.vertical .gchip { margin:4px 6px; border-radius:0; }
-[data-skin="riso"] body.vertical #newtab-btn { width:calc(100% - 12px); margin:6px 6px 0; border-radius:0; }
+[data-skin="riso"] body.vertical .tab.grouped::before { top:0; bottom:0; left:0; width:calc(3px * var(--dx-ui-scale, 1)); height:auto; }
+[data-skin="riso"] body.vertical .gchip { margin:calc(4px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1)); border-radius:0; }
+[data-skin="riso"] body.vertical #newtab-btn { width:calc(100% - calc(12px * var(--dx-ui-scale, 1))); margin:calc(6px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1)) 0; border-radius:0; }
