@@ -56,6 +56,19 @@ class ReceiptGate(unittest.TestCase):
         self.assertFalse(passed)
         self.assertNotIn("metrics", result)
 
+    def test_bounded_completed_get_count_only_for_held_arm(self):
+        for n in (0,1,2):
+            result, ok = r.project({**self.raw, "status": "HOLD", "stage": "browser_admission",
+                                    "arm":"dexerion","fixtureGetCount":n}, "triad", 1)
+            self.assertFalse(ok)
+            self.assertEqual(result["fixtureGetCount"],n)
+            self.assertNotIn("metrics",result)
+        for invalid in (True,3,-1,"0"):
+            with self.assertRaises(ValueError):
+                r.project({**self.raw,"status":"HOLD","arm":"dexerion","fixtureGetCount":invalid},"triad",1)
+        with self.assertRaises(ValueError):
+            r.project({**self.raw,"fixtureGetCount":1},"triad",0)
+
     def test_host_metadata_and_packaged_identity(self):
         out, ok = r.project({**self.raw, "hostImageOS": "win25", "hostImageVersion": "20261208.12.1"}, "triad", 0)
         self.assertTrue(ok)

@@ -11,13 +11,13 @@ SOURCE = "59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c"
 TREE = "68a002f34cd8147739257db3ad81bd23fc3ecb3c"
 FIXTURE = "2cf3f602d50d5ca8527db2df5da20d2d0925d1f2ce4e3d51aa79250090bcf887"
 FINGERPRINT = "52281b1dffdb43f60b73c6d4f5806f913be5fd746ec8dca7d0a0e5b735092995"
-LANE = "windows-desktop-quiet-one-tab-cpu-private-ram-v1"
+LANE = "windows-desktop-external-link-cpu-private-ram-v2"
 TARGET = [900, 600]
 STAGES = {"hosting", "desktop", "assets", "browser_admission", "measuring", "complete"}
 FIELDS = {
     "status", "stage", "why", "lane", "source", "sourceTree", "fixture", "target", "assets",
     "controls", "admitted", "arm", "fingerprint", "excludedCornerPx",
-    "comparedPixels", "metrics", "seconds", "gpu", "hostImageOS", "hostImageVersion", "focusPollMs"
+    "comparedPixels", "metrics", "seconds", "gpu", "hostImageOS", "hostImageVersion", "focusPollMs", "fixtureGetCount"
 }
 CONTROLS = {"interactiveDefaultDesktop", "nativeRgbWitness", "bornExitedChildCredited"}
 VERSION = re.compile(r"[1-9]\d{0,5}(?:\.\d{1,6}){2,3}", re.ASCII)
@@ -111,6 +111,10 @@ def project(data, mode, native_status):
         ad = data["admitted"]
         need(type(ad) is list and len(ad) <= 3 and len(set(ad)) == len(ad) and set(ad) <= ROLES)
         out["admitted"] = ad
+    if "fixtureGetCount" in data:
+        need(type(data["fixtureGetCount"]) is int and 0<=data["fixtureGetCount"]<=2
+             and "arm" in out and status == "HOLD")
+        out["fixtureGetCount"]=data["fixtureGetCount"]
     if status == "HOLD":
         return out, False
     need(native_status == 0)

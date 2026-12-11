@@ -47,26 +47,62 @@ class WindowsTriad(unittest.TestCase):
         self.assertNotEqual(proof[:2],q.TARGET)
         self.assertNotEqual(proof[2],q.RGB_SHA)
 
-    def test_first_calibration_capture_follows_completed_get(self):
+    def test_first_calibration_capture_follows_completed_cold_get(self):
         job=Mock(assert_foreground=Mock())
         job.outer.return_value=(950,680)
         static=vis.scene_rgb(*q.TARGET)
         job.capture.return_value=ppm(*q.TARGET,static)
-        calls=[]
-        get=Mock(side_effect=(0,0,1,1))
-        job.navigate.side_effect=lambda *_:calls.append("navigate")
-        job.capture.side_effect=lambda *_:(calls.append("capture"),job.capture.return_value)[1]
+        count=Mock(side_effect=(0,1,1,1))
+        result={}
         with patch.object(q.time,"sleep"):
-            got=q.screenshot_gate(job,1,{"url":"local-synthetic","successfulGets":get})
+            got=q.screenshot_gate(job,1,{"successfulGets":count},0,result)
         self.assertEqual(got,(*q.TARGET,q.RGB_SHA))
-        self.assertEqual(get.call_count,4)
-        self.assertEqual(calls,["navigate","capture"])
+        self.assertEqual(count.call_count,4)
+        self.assertEqual(result["fixtureGetCount"],1)
+        job.navigate.assert_not_called()
+        job.capture.assert_called_once_with(1)
 
-    def test_missing_get_never_captures(self):
-        job=Mock(assert_foreground=Mock())
-        with patch.object(q.time,"monotonic",side_effect=(0,9)), self.assertRaisesRegex(q.Hold,"synthetic_get_unverified"):
-            q.screenshot_gate(job,2,{"url":"local-synthetic","successfulGets":lambda:0})
-        job.capture.assert_not_called()
+    def test_missing_or_duplicate_get_never_captures(self):
+        for delta,reason in ((0,"synthetic_get_missing"),(2,"synthetic_get_multiple"),(12,"synthetic_get_multiple")):
+            with self.subTest(delta=delta):
+                job=Mock(assert_foreground=Mock())
+                result={}
+                with patch.object(q.time,"monotonic",side_effect=(0,9)), self.assertRaisesRegex(q.Hold,reason):
+                    q.screenshot_gate(job,2,{"successfulGets":lambda:3+delta},3,result)
+                self.assertEqual(result["fixtureGetCount"],min(2,delta))
+                job.capture.assert_not_called()
+                job.navigate.assert_not_called()
+
+    def test_normal_cold_launch_has_one_exact_destination_in_all_roles(self):
+        with TemporaryDirectory() as d:
+            fixture="http://127.0.0.1:32100/static.html"
+            for role in q.BROWSER:
+                profile=Path(d)
+                outcome=q.window_args(role,profile,"1.0.0",fixture)
+                self.assertEqual(outcome[-1],fixture)
+                self.assertEqual(outcome.count(fixture),1)
+                self.assertNotIn("about:blank",outcome)
+                self.assertFalse(any(x.startswith("--remote-debug") for x in outcome))
+                with self.assertRaisesRegex(q.Hold,"invalid_fixture_url"):
+                    q.window_args(role,profile,"1.0.0","http://127.0.0.1:65536/static.html")
+                with self.assertRaisesRegex(q.Hold,"invalid_fixture_url"):
+                    q.window_args(role,profile,"1.0.0","http://127.0.0.1:32100/anything")
+                with self.assertRaisesRegex(q.Hold,"invalid_fixture_url"):
+                    q.window_args(role,profile,"1.0.0","about:blank")
+
+    def test_late_duplicate_during_job_drain_invalidates_arm(self):
+        n=1
+        @contextmanager
+        def mock_job(*_):
+            nonlocal n
+            yield object()
+            n+=1
+        native=type("Native",(),{"OwnedJob":staticmethod(mock_job)})
+        result={}
+        with self.assertRaisesRegex(q.Hold,"synthetic_get_multiple"):
+            with q.owned_fixture_job(native,{"path":Path("fixture.exe")},[],{"successfulGets":lambda:n},0,result):
+                self.assertEqual(n,1)
+        self.assertEqual(result["fixtureGetCount"],2)
 
     def test_lifetime_cpu_numeric_units_and_guard(self):
         a=dict(left_ns=0,right_ns=10,usage_100ns=10,total_processes=2,active_processes=1)
@@ -92,7 +128,7 @@ class WindowsTriad(unittest.TestCase):
     def test_all_native_arms_pass_before_any_timed_comparison(self):
         data={"controls":{"workPx":[1024,768]}}
         runs=[]
-        def record(native,fixture,role,spec,work,measure):
+        def record(native,fixture,role,spec,work,receipt,measure):
             runs.append((role,measure))
             return {"role":role,"cpuPct":2.0,"privateMiB":100.0} if measure else None
         with patch.object(vis,"fixture_server",self.fake_fixture),patch.object(q,"arm",side_effect=record):
@@ -105,7 +141,7 @@ class WindowsTriad(unittest.TestCase):
 
     def test_hold_if_any_qualification_missing_no_timed_arm(self):
         data={"controls":{"workPx":[1024,768]}}
-        def record(native,fixture,role,spec,work,measure):
+        def record(native,fixture,role,spec,work,receipt,measure):
             self.assertFalse(measure)
             if role=="chrome":
                 raise q.Hold("browser_output_unavailable")

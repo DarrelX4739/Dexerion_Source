@@ -1,5 +1,5 @@
-# One explicitly marked E-dev experiment. No release, cache, or artifact.
-name: Dexerion cloud triad (Windows synthetic baseline)
+# External-link cold baseline v2. One explicitly marked E-dev experiment; no release, cache or artifact.
+name: Dexerion cloud triad (Windows external-link baseline)
 on:
   push:
     branches: [E-dev]
@@ -134,7 +134,7 @@ jobs:
           "DX_ASAR_SHA=$asarSha" >> $env:GITHUB_ENV
           "DX_DEXERION_VERSION=$version" >> $env:GITHUB_ENV
           Write-Output "DEX_WIN_STOCK_PASS $env:DEX_STOCK_PIN $env:DEX_STOCK_TREE $version $runtime $exeSha $asarSha"
-      - name: Run native same-host quiet trial only after all strict gates pass
+      - name: Measure the fresh-profile external-link workload only after strict gates pass
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           $ErrorActionPreference = 'Stop'

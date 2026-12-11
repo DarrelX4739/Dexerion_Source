@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""One ordinary, scoped, native Windows quiet-tab comparison; no release or GPU claim."""
+"""Ordinary cold external-link CPU/RAM baseline on a native Windows VM."""
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -18,7 +19,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "cloud-triad"))
 import visual_preflight as vis
 
-LANE = "windows-desktop-quiet-one-tab-cpu-private-ram-v1"
+LANE = "windows-desktop-external-link-cpu-private-ram-v2"
 SOURCE = "59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c"
 SOURCE_TREE = "68a002f34cd8147739257db3ad81bd23fc3ecb3c"
 TARGET = (900, 600)
@@ -112,13 +113,17 @@ def ensure_assets(spec):
              spec["fingerprint"](spec["archive"])==spec["archiveIdentity"],"stock_asar_changed")
 
 
-def window_args(role, profile, version):
+def window_args(role, profile, version, url):
+    # The same one target destination as a normal Windows shell open command;
+    # keep each vendor's own startup tabs/overhead. No address typing or debug.
+    need(type(url) is str and re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}/static\.html",url)
+         and int(url.split(":")[2].split("/")[0])<=65535,"invalid_fixture_url")
     args=[f"--user-data-dir={profile}"]
     if role=="dexerion":
         (profile/"settings.json").write_text(json.dumps({"welcomeDaily":False,"whatsNewSeenVersion":version})+"\n",encoding="utf-8")
     else:
-        args.extend(("--no-first-run","--no-default-browser-check","about:blank"))
-    return args
+        args.extend(("--no-first-run","--no-default-browser-check"))
+    return [*args,url]
 
 
 
@@ -144,16 +149,27 @@ def native_view(job, hwnd):
     return fixture_viewport(ppm,(0,0,width,height))
 
 
-def screenshot_gate(job, hwnd, fixture):
-    old=fixture["successfulGets"]()
-    job.navigate(hwnd,fixture["url"])
+def check_fixture_count(fixture, before, receipt):
+    count=fixture["successfulGets"]()-before
+    need(type(count) is int and count>=0,"invalid_fixture_count")
+    receipt["fixtureGetCount"]=min(2,count)  # 2 means two or more completed responses.
+    return count
+
+
+def exact_one_fixture(fixture, before, receipt):
+    count=check_fixture_count(fixture,before,receipt)
+    need(count==1,"synthetic_get_multiple" if count>1 else "synthetic_get_missing")
+
+
+def screenshot_gate(job, hwnd, fixture, before, receipt):
     deadline=time.monotonic()+8.0
-    while fixture["successfulGets"]()<=old and time.monotonic()<deadline:
+    while check_fixture_count(fixture,before,receipt)==0 and time.monotonic()<deadline:
         job.assert_foreground(hwnd)
         time.sleep(.10)
-    need(fixture["successfulGets"]()==old+1,"synthetic_get_unverified")
+    exact_one_fixture(fixture,before,receipt)
     previous=None
     for _ in range(8):
+        exact_one_fixture(fixture,before,receipt)
         result=native_view(job,hwnd)
         if result is None:
             time.sleep(.55)
@@ -202,17 +218,29 @@ def cpu_delta(sample0,sample1):
     return value
 
 
-def arm(native,fixture,role, spec,work,*,measure):
+@contextmanager
+def owned_fixture_job(native, spec, args, fixture, before, receipt):
+    with native.OwnedJob(spec["path"],args,spec["path"].parent) as job:
+        yield job
+    # The actual root has closed and every owned child has drained. This
+    # catches a late duplicate before crediting this arm or starting another.
+    exact_one_fixture(fixture,before,receipt)
+
+
+def arm(native,fixture,role, spec,work,receipt,*,measure):
     ensure_assets(spec)
     with tempfile.TemporaryDirectory(prefix="dexwin-"+role+"-") as d:
         profile=Path(d)
-        args=window_args(role,profile,spec["version"])
-        with native.OwnedJob(spec["path"],args,spec["path"].parent) as job:
+        args=window_args(role,profile,spec["version"],fixture["url"])
+        # The page can load during app startup, before the first owned HWND
+        # becomes ready. Record the transport baseline before the cold launch.
+        before=fixture["successfulGets"]()
+        with owned_fixture_job(native,spec,args,fixture,before,receipt) as job:
             hwnd=job.window()
             need(work[0]>=TARGET[0]+30 and work[1]>=TARGET[1]+40,"work_area_too_small")
             width,height=(min(v,w-4) for v,w in zip(NATIVE_SIZE,work))
             job.activate(hwnd,width=width,height=height)
-            proof=screenshot_gate(job,hwnd,fixture)
+            proof=screenshot_gate(job,hwnd,fixture,before,receipt)
             time.sleep(SETTLE_SECONDS)
             need(native_view(job,hwnd)==proof,"before_output_changed")
             if not measure:
@@ -225,8 +253,10 @@ def arm(native,fixture,role, spec,work,*,measure):
                 need(cpu_b["usage_100ns"]>=cpu_a["usage_100ns"] and
                      cpu_b["active_processes"]>0,"owned_collector_unavailable")
                 need(native_view(job,hwnd)==proof,"smoke_output_changed")
+                exact_one_fixture(fixture,before,receipt)
                 ensure_assets(spec)
                 job.close(hwnd)
+                exact_one_fixture(fixture,before,receipt)
                 return None
             first=job.cpu_sample()
             finish=first["right_ns"]+int(SECONDS*1e9)
@@ -242,8 +272,10 @@ def arm(native,fixture,role, spec,work,*,measure):
             ram=memory_bytes(sample)
             need(sample["before_ns"]>=last["right_ns"],"unbound_private_resident_sample")
             need(native_view(job,hwnd)==proof,"after_output_changed")
+            exact_one_fixture(fixture,before,receipt)
             ensure_assets(spec)
             job.close(hwnd)
+            exact_one_fixture(fixture,before,receipt)
             return {"role":role,"cpuPct":load,"privateMiB":ram/1048576}
 
 
@@ -254,7 +286,8 @@ def conduct(native,specs,data):
     with vis.fixture_server() as fixture:
         for role in BROWSER:
             data["arm"]=role
-            arm(native,fixture,role,specs[role],work,measure=False)
+            data.pop("fixtureGetCount",None)
+            arm(native,fixture,role,specs[role],work,data,measure=False)
             data["admitted"].append(role)
         data.update(stage="measuring",fingerprint=RGB_SHA,excludedCornerPx=vis.CORNERS_INSET,
                     comparedPixels=TARGET[0]*TARGET[1]-4*vis.CORNERS_INSET**2)
@@ -263,9 +296,11 @@ def conduct(native,specs,data):
             block=[]
             for role in order:
                 data["arm"]=role
-                block.append(arm(native,fixture,role,specs[role],work,measure=True))
+                data.pop("fixtureGetCount",None)
+                block.append(arm(native,fixture,role,specs[role],work,data,measure=True))
             results.append(block)
     data.pop("arm",None)
+    data.pop("fixtureGetCount",None)
     return results
 
 
