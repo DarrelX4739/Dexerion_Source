@@ -1,4 +1,4 @@
-# One explicit E-dev test-only commit. The candidate patch is applied only to a detached runner worktree.
+# One explicit E-dev test-only witness. The unchanged candidate patch is applied only to a detached runner worktree.
 name: Dexerion Windows synthetic media consent QA
 on:
   push:
@@ -12,8 +12,8 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '84dede1513a421544bddc12e1340be7524f3d4ed'
-      && contains(github.event.head_commit.message, '[dexerion-windows-media-consent]')
+      && github.event.before == 'd73128b50619c836574b6d177d84a5d21416561f'
+      && contains(github.event.head_commit.message, '[dexerion-windows-media-consent-witness]')
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -21,6 +21,8 @@ jobs:
       DX_STOCK_TREE: 'f029710746570f4e15bbe2eb2dfc6cdd351e06b1'
       DX_CANDIDATE_TREE: 'a387180f6cfe4a0dc4690708d76d1465115052cd'
       DX_MEDIA_PATCH_SHA: 'e7a6cec0b46c0141a484c244001fc2b853b0bf3469d606f071bd2bf708c295f8'
+      DX_MEDIA_RUNTIME_PIN: 'f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03'
+      DX_HARNESS_PARENT: 'd73128b50619c836574b6d177d84a5d21416561f'
       DX_BEFORE: ${{ github.event.before }}
     defaults:
       run:
@@ -38,7 +40,7 @@ jobs:
           if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
               $env:GITHUB_REF -cne 'refs/heads/E-dev' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
               $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
-              $env:RUNNER_ARCH -cne 'X64' -or $env:DX_BEFORE -cne $env:DX_STOCK_PIN) { throw 'HOLD: media_workflow_scope' }
+              $env:RUNNER_ARCH -cne 'X64' -or $env:DX_BEFORE -cne $env:DX_HARNESS_PARENT) { throw 'HOLD: media_workflow_scope' }
           if ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
               (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: media_interactive_host' }
           $head = git rev-parse HEAD
@@ -47,15 +49,12 @@ jobs:
           $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           $expected = @(
             '.github/workflows/dexerion-windows-media-consent.yml',
-            'experiments/windows-media-consent/media-followup.patch',
             'experiments/windows-media-consent/run_win_media_qa.cjs',
-            'experiments/windows-media-consent/fixture.cjs',
-            'experiments/windows-media-consent/test-fixture.cjs',
             'experiments/windows-media-consent/ci_media_receipt.cjs',
             'experiments/windows-media-consent/test-ci-media-receipt.cjs'
           )
-          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_STOCK_PIN -or
-              $trailer -cne '[dexerion-windows-media-consent]' -or
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_HARNESS_PARENT -or
+              $trailer -cne '[dexerion-windows-media-consent-witness]' -or
               $paths.Count -ne $expected.Count -or
               @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: media_commit_scope' }
           $scope = Join-Path $env:RUNNER_TEMP ('dx-media-consent-' + $env:GITHUB_RUN_ID)
@@ -145,6 +144,7 @@ jobs:
           "NODE_PATH=$modules" >> $env:GITHUB_ENV
           $exe = Join-Path $modules 'electron/dist/electron.exe'
           $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($exeSha -cne $env:DX_MEDIA_RUNTIME_PIN) { throw 'HOLD: media_repeat_runtime_identity' }
           "DX_MEDIA_ELECTRON_SHA=$exeSha" >> $env:GITHUB_ENV
           Write-Output "DEX_MEDIA_QA_RUNTIME_PASS 44.11.6 $exeSha"
       - name: Verify focused policy and synthetic fixture contracts

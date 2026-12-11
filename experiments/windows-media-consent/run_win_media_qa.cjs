@@ -22,10 +22,38 @@ const STAGES=new Set(['unsupported_host','stock_launch_unverified','candidate_la
   'synthetic_trigger_unverified','prompt_missing','prompt_ownership_unverified',
   'consent_outcome_unverified','cleanup_unverified']);
 const device={audio:'microphone',video:'camera'};
-const POWERSHELL="\n$ErrorActionPreference='Stop'\n$ProgressPreference='SilentlyContinue'\nAdd-Type -TypeDefinition @'\nusing System;\nusing System.Runtime.InteropServices;\npublic static class P {\n  [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }\n  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }\n  [StructLayout(LayoutKind.Sequential)] public struct Mouse {\n    public int x,y; public uint data,flags,time; public UIntPtr extra;\n  }\n  [StructLayout(LayoutKind.Sequential)] public struct Input { public uint type; public Mouse mouse; }\n  [DllImport(\"user32.dll\")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr n);\n  [DllImport(\"user32.dll\")] public static extern uint GetDpiForWindow(IntPtr w);\n  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();\n  [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr w,out uint p);\n  [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr w);\n  [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr w);\n  [DllImport(\"user32.dll\")] public static extern bool GetClientRect(IntPtr w,out Rect r);\n  [DllImport(\"user32.dll\")] public static extern bool ClientToScreen(IntPtr w,ref Point p);\n  [DllImport(\"user32.dll\")] public static extern IntPtr WindowFromPoint(Point p);\n  [DllImport(\"user32.dll\")] public static extern IntPtr GetAncestor(IntPtr w,uint flag);\n  [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x,int y);\n  [DllImport(\"user32.dll\")] static extern uint SendInput(uint n,Input[] v,int size);\n  [DllImport(\"dwmapi.dll\")] public static extern int DwmGetWindowAttribute(IntPtr w,uint key,out uint v,uint sz);\n  public static bool SendClick() {\n    var d=new Input[2]; d[0].mouse.flags=2; d[1].mouse.flags=4;\n    return IntPtr.Size==8 && Marshal.SizeOf(typeof(Input))==40 && SendInput(2,d,40)==2;\n  }\n}\n'@\n$w=[IntPtr]::new([long]$env:DEX_MEDIA_QA_HWND)\n$wanted=[uint32]$env:DEX_MEDIA_QA_PID\nfunction Owned {\n  [uint32]$owner=0\n  [uint32]$cloak=1\n  $tid=[P]::GetWindowThreadProcessId($w,[ref]$owner)\n  return ($tid -gt 0 -and $owner -eq $wanted -and [P]::GetForegroundWindow() -eq $w -and\n    [P]::IsWindowVisible($w) -and ![P]::IsIconic($w) -and [P]::GetDpiForWindow($w) -eq 96 -and\n    [P]::DwmGetWindowAttribute($w,14,[ref]$cloak,4) -eq 0 -and $cloak -eq 0)\n}\n$prior=[P]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))\nif ($prior -eq [IntPtr]::Zero) { exit 2 }\ntry {\n  $process=[Diagnostics.Process]::GetProcessById([int]$wanted)\n  try {\n    $null=$process.Handle\n    if ($process.HasExited -or ![StringComparer]::OrdinalIgnoreCase.Equals(\n       $process.MainModule.FileName,$env:DEX_MEDIA_QA_IMAGE) -or !(Owned)) { exit 2 }\n    if ($env:DEX_MEDIA_QA_ACTION -ne 'check') {\n      $r=[P+Rect]::new();$xy=[P+Point]::new()\n      $xy.X=[int]$env:DEX_MEDIA_QA_X;$xy.Y=[int]$env:DEX_MEDIA_QA_Y\n      if (![P]::GetClientRect($w,[ref]$r) -or $xy.X -lt 0 -or $xy.Y -lt 0 -or\n           $xy.X -ge $r.R -or $xy.Y -ge $r.B -or ![P]::ClientToScreen($w,[ref]$xy) -or\n           [P]::GetAncestor([P]::WindowFromPoint($xy),2) -ne $w -or\n           ![P]::SetCursorPos($xy.X,$xy.Y) -or !(Owned) -or\n           [P]::GetAncestor([P]::WindowFromPoint($xy),2) -ne $w -or ![P]::SendClick()) { exit 2 }\n    }\n    [Console]::WriteLine('owned')\n  } finally { $process.Dispose() }\n} finally { $null=[P]::SetThreadDpiAwarenessContext($prior) }\n";
+const POWERSHELL="\n$ErrorActionPreference='Stop'\n$ProgressPreference='SilentlyContinue'\nAdd-Type -TypeDefinition @'\nusing System;\nusing System.Runtime.InteropServices;\npublic static class P {\n  [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }\n  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }\n  [StructLayout(LayoutKind.Sequential)] public struct Mouse {\n    public int x,y; public uint data,flags,time; public UIntPtr extra;\n  }\n  [StructLayout(LayoutKind.Sequential)] public struct Input { public uint type; public Mouse mouse; }\n  [DllImport(\"user32.dll\")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr n);\n  [DllImport(\"user32.dll\")] public static extern uint GetDpiForWindow(IntPtr w);\n  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();\n  [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr w,out uint p);\n  [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr w);\n  [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr w);\n  [DllImport(\"user32.dll\")] public static extern bool GetClientRect(IntPtr w,out Rect r);\n  [DllImport(\"user32.dll\")] public static extern bool ClientToScreen(IntPtr w,ref Point p);\n  [DllImport(\"user32.dll\")] public static extern IntPtr WindowFromPoint(Point p);\n  [DllImport(\"user32.dll\")] public static extern IntPtr GetAncestor(IntPtr w,uint flag);\n  [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x,int y);\n  [DllImport(\"user32.dll\")] static extern uint SendInput(uint n,Input[] v,int size);\n  [DllImport(\"dwmapi.dll\")] public static extern int DwmGetWindowAttribute(IntPtr w,uint key,out uint v,uint sz);\n  public static bool InputAbi() { return IntPtr.Size==8 && Marshal.SizeOf(typeof(Input))==40; }\n  public static bool SendClick() {\n    var d=new Input[2]; d[0].mouse.flags=2; d[1].mouse.flags=4;\n    return SendInput(2,d,40)==2;\n  }\n}\n'@\n$w=[IntPtr]::new([long]$env:DEX_MEDIA_QA_HWND)\n$wanted=[uint32]$env:DEX_MEDIA_QA_PID\nfunction Fail([string]$guard) {\n  [Console]::WriteLine('guard '+$guard)\n  exit 2\n}\nfunction AssertOwned {\n  [uint32]$owner=0\n  [uint32]$cloak=1\n  $tid=[P]::GetWindowThreadProcessId($w,[ref]$owner)\n  if ($tid -le 0 -or $owner -ne $wanted) { Fail 'process' }\n  if ([P]::GetForegroundWindow() -ne $w) { Fail 'foreground' }\n  if (![P]::IsWindowVisible($w) -or [P]::IsIconic($w)) { Fail 'visibility' }\n  if ([P]::GetDpiForWindow($w) -ne 96) { Fail 'window_dpi' }\n  if ([P]::DwmGetWindowAttribute($w,14,[ref]$cloak,4) -ne 0 -or $cloak -ne 0) { Fail 'visibility' }\n}\n$prior=[P]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))\nif ($prior -eq [IntPtr]::Zero) { Fail 'dpi_context' }\ntry {\n  try { $process=[Diagnostics.Process]::GetProcessById([int]$wanted) }\n  catch { Fail 'process' }\n  try {\n    try { $null=$process.Handle; if ($process.HasExited) { Fail 'process' } }\n    catch { Fail 'process' }\n    try { $image=$process.MainModule.FileName }\n    catch { Fail 'image' }\n    if (!([StringComparer]::OrdinalIgnoreCase).Equals($image,$env:DEX_MEDIA_QA_IMAGE)) { Fail 'image' }\n    AssertOwned\n    if ($env:DEX_MEDIA_QA_ACTION -ne 'check') {\n      $r=[P+Rect]::new();$xy=[P+Point]::new()\n      $xy.X=[int]$env:DEX_MEDIA_QA_X;$xy.Y=[int]$env:DEX_MEDIA_QA_Y\n      if (![P]::GetClientRect($w,[ref]$r) -or $xy.X -lt 0 -or $xy.Y -lt 0 -or\n           $xy.X -ge $r.R -or $xy.Y -ge $r.B -or ![P]::ClientToScreen($w,[ref]$xy) -or\n           [P]::GetAncestor([P]::WindowFromPoint($xy),2) -ne $w) { Fail 'hit_test' }\n      if (![P]::SetCursorPos($xy.X,$xy.Y)) { Fail 'cursor' }\n      AssertOwned\n      if ([P]::GetAncestor([P]::WindowFromPoint($xy),2) -ne $w) { Fail 'hit_test' }\n      if (![P]::InputAbi()) { Fail 'input_abi' }\n      if (![P]::SendClick()) { Fail 'sendinput' }\n    }\n    [Console]::WriteLine('owned')\n  } finally { $process.Dispose() }\n} finally { $null=[P]::SetThreadDpiAwarenessContext($prior) }\n";
 const POINTER=Buffer.from(POWERSHELL,'utf16le').toString('base64');
 
 class Hold extends Error {}
+const STOCK_PHASES=new Set(['fixture_click','first_modal_check','pending_modal_snapshot',
+  'pending_modal_check','first_choice_snapshot','first_choice_click']);
+const NATIVE_GUARDS=new Set(['dpi_context','process','image','foreground','visibility','window_dpi',
+  'hit_test','cursor','input_abi','sendinput']);
+const WITNESS_GUARDS=new Set(['observer_snapshot','bad_argument','native_helper',...NATIVE_GUARDS]);
+function ownership(phase,guard){
+  const e=new Hold('prompt_ownership_unverified');
+  if(STOCK_PHASES.has(phase)&&WITNESS_GUARDS.has(guard)) e.witness={phase,guard};
+  return e;
+}
+function checkOwnership(value,phase,guard){
+  if(!value) throw ownership(phase,guard);
+}
+function nativeGuard(error){
+  if(error?.code!==2||typeof error.stdout!=='string'||error.stderr) return 'native_helper';
+  const hit=/^guard ([a-z_]+)\r?\n?$/.exec(error.stdout);
+  return hit&&NATIVE_GUARDS.has(hit[1])?hit[1]:'native_helper';
+}
+function holdReceipt(rows,error){
+  const stage=error instanceof Hold&&STAGES.has(error.message)?error.message:'unsupported_host';
+  const result={status:'HOLD',stage,cases:rows};
+  const w=error?.witness;
+  if(stage==='prompt_ownership_unverified'&&rows.length===0&&w&&
+     STOCK_PHASES.has(w.phase)&&WITNESS_GUARDS.has(w.guard)&&
+     (w.guard==='observer_snapshot')===(w.phase==='pending_modal_snapshot'||w.phase==='first_choice_snapshot'))
+    result.witness={phase:w.phase,guard:w.guard};
+  return result;
+}
 function need(x,why){ if(!x) throw new Hold(why); return x; }
 async function until(action,ms,stage){
   const end=performance.now()+ms;
@@ -42,20 +70,20 @@ async function bounded(p,ms,why){
   try{ return await Promise.race([p,new Promise((_,reject)=>{t=setTimeout(()=>reject(new Hold(why)),ms);})]); }
   finally{ clearTimeout(t); }
 }
-async function pointer(info,action,exe){
-  need(action==='check'||action==='click','prompt_ownership_unverified');
-  need(info && Number.isInteger(info.pid) && info.pid>4 && info.pid<=0x7fffffff &&
+async function pointer(info,action,exe,phase){
+  checkOwnership(action==='check'||action==='click',phase,'bad_argument');
+  checkOwnership(info && Number.isInteger(info.pid) && info.pid>4 && info.pid<=0x7fffffff &&
        typeof info.hwnd==='string' && /^[1-9][0-9]{0,19}$/.test(info.hwnd) &&
        BigInt(info.hwnd)<=0x7fffffffffffffffn && Number.isInteger(info.x) && Number.isInteger(info.y) &&
-       info.x>=0 && info.x<=8192 && info.y>=0 && info.y<=8192,'prompt_ownership_unverified');
+       info.x>=0 && info.x<=8192 && info.y>=0 && info.y<=8192,phase,'bad_argument');
   const powershell=path.join(process.env.SystemRoot||'','System32','WindowsPowerShell','v1.0','powershell.exe');
   try{
     const ret=await run(powershell,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',POINTER],
       {timeout:6500,windowsHide:true,maxBuffer:4096,env:{...isolatedEnv(),
        DEX_MEDIA_QA_HWND:info.hwnd,DEX_MEDIA_QA_PID:String(info.pid),DEX_MEDIA_QA_ACTION:action,
        DEX_MEDIA_QA_X:String(info.x),DEX_MEDIA_QA_Y:String(info.y),DEX_MEDIA_QA_IMAGE:exe}});
-    need(ret.stdout.trim()==='owned','prompt_ownership_unverified');
-  }catch{ throw new Hold('prompt_ownership_unverified'); }
+    checkOwnership(ret.stdout.trim()==='owned',phase,'native_helper');
+  }catch(e){ if(e instanceof Hold) throw e; throw ownership(phase,nativeGuard(e)); }
 }
 
 async function inspect(app,opts,phase,expected=null,action=null){
@@ -129,7 +157,7 @@ function makeObserver(app,opts,bindings=pointer){
     trigger:()=>query('fixture',null,null),
     modal:(heading,action)=>query('modal',heading,action),
     presence:()=>query('presence',null,null),
-    native:(info,act)=>bindings(info,act,opts.exec),
+    native:(info,act,phase)=>bindings(info,act,opts.exec,phase),
   };
 }
 
@@ -157,10 +185,10 @@ async function drive(id,fixture,obs){
   const heading=(name)=>from+' wants to use your '+name+'.';
   const name=id.scenario==='combined'?'camera and microphone':device[id.first];
   const trigger=await until(()=>obs.trigger(),7500,'synthetic_trigger_unverified');
-  await obs.native(trigger,'click');
+  await obs.native(trigger,'click','fixture_click');
   await until(()=>fixture.events().includes('first-invoked'),5000,'synthetic_trigger_unverified');
   const first=await until(()=>obs.modal(heading(name),id.a),7500,'prompt_missing');
-  await obs.native(first,'check');
+  await obs.native(first,'check','first_modal_check');
   let secondWhileFirst=false, secondOwned=false;
   if(id.scenario==='overlap'){
     await until(()=>fixture.releaseSecond(),1600,'synthetic_trigger_unverified');
@@ -169,16 +197,17 @@ async function drive(id,fixture,obs){
     // first action's Allow/Deny cannot explain the stock-vs-candidate difference.
     if(id.role==='stock') await expectOutcome(fixture,'second','denied');
     const still=await obs.modal(heading(name),id.a);
-    need(still&&still.id===first.id&&still.hwnd===first.hwnd&&!outcome(fixture.events(),'first'),
-         'prompt_ownership_unverified');
-    await obs.native(still,'check');
+    checkOwnership(still&&still.id===first.id&&still.hwnd===first.hwnd&&!outcome(fixture.events(),'first'),
+                   'pending_modal_snapshot','observer_snapshot');
+    await obs.native(still,'check','pending_modal_check');
     secondWhileFirst=true;
     if(id.role==='candidate') need(!outcome(fixture.events(),'second'),'consent_outcome_unverified');
   }
   // Fresh snapshot from the exact still-open dialog; native click uses HWND foreground and owner again.
   const firstButton=await obs.modal(heading(name),id.a);
-  need(firstButton&&firstButton.id===first.id&&firstButton.hwnd===first.hwnd,'prompt_ownership_unverified');
-  await obs.native(firstButton,'click');
+  checkOwnership(firstButton&&firstButton.id===first.id&&firstButton.hwnd===first.hwnd,
+                 'first_choice_snapshot','observer_snapshot');
+  await obs.native(firstButton,'click','first_choice_click');
   await expectOutcome(fixture,'first',id.x);
   if(id.b){
     const other=device[id.first==='audio'?'video':'audio'];
@@ -219,10 +248,10 @@ async function attempt(id,source,modules,executor,openFixture){
       args:['-r',ready,'.','--user-data-dir='+profile,'--use-fake-device-for-media-stream',fixture.url],
       env:isolatedEnv(modules),timeout:24000});
     const opts={fixture:fixture.url,dialog,exec:exe,root:cwd,profile};
-    const observer=makeObserver(electron,opts,async(info,action,image)=>{
-      need(owned===null||owned===info.pid,'prompt_ownership_unverified');
+    const observer=makeObserver(electron,opts,async(info,action,image,phase)=>{
+      checkOwnership(owned===null||owned===info.pid,phase,'process');
       owned=info.pid;
-      await pointer(info,action,image);
+      await pointer(info,action,image,phase);
     });
     completed=await drive(id,fixture,observer);
   }catch(e){ failure=e instanceof Hold?e:new Hold(electron?'consent_outcome_unverified':launchFailure); }
@@ -269,7 +298,7 @@ async function main(argv){
     for(const id of CASES) rows.push(await attempt(id,roots[id.role],modules,_electron,openFixture));
     result={status:'PASS',stage:'complete',cases:rows};
   }catch(e){
-    result={status:'HOLD',stage:e instanceof Hold&&STAGES.has(e.message)?e.message:'unsupported_host',cases:rows};
+    result=holdReceipt(rows,e);
   }
   fs.writeFileSync(args['--receipt'],JSON.stringify(result)+'\n',{mode:0o600,flag:'wx'});
   return result.status==='PASS'?0:2;
@@ -338,7 +367,27 @@ async function selfTest(){
   noIdentity.obs.native=async()=>{throw new Hold('prompt_ownership_unverified');};
   await assert.rejects(drive(CASES[0],noIdentity.fixture,noIdentity.obs),/prompt_ownership_unverified/);
   assert.deepEqual(noIdentity.clicks,[]);
-  console.log('9 mocked consent flows passed; no native app, input, or device for these checks');
+  const marked=mock(CASES[0],true);
+  let snapshotHold;
+  try { await drive(CASES[0],marked.fixture,marked.obs); } catch (e) { snapshotHold=e; }
+  assert.deepEqual(holdReceipt([],snapshotHold),{status:'HOLD',stage:'prompt_ownership_unverified',cases:[],
+    witness:{phase:'pending_modal_snapshot',guard:'observer_snapshot'}});
+  assert.equal('witness' in holdReceipt([{case:'stock_audio_overlap'}],snapshotHold),false);
+  const goneBeforeAction=ownership('first_choice_click','foreground');
+  assert.deepEqual(holdReceipt([],goneBeforeAction).witness,{phase:'first_choice_click',guard:'foreground'});
+  assert.equal('witness' in holdReceipt([],ownership('not_a_phase','foreground')),false);
+  assert.equal('witness' in holdReceipt([],ownership('fixture_click','observer_snapshot')),false);
+  assert.equal('witness' in holdReceipt([],ownership('first_choice_snapshot','foreground')),false);
+  assert.equal(nativeGuard({code:2,stdout:'guard input_abi\n',stderr:''}),'input_abi');
+  assert.equal(nativeGuard({code:2,stdout:'guard hit_test\r\n',stderr:''}),'hit_test');
+  for(const bad of [
+    {code:2,stdout:'guard local-identity\n',stderr:''},
+    {code:2,stdout:'guard process\narbitrary path',stderr:''},
+    {code:2,stdout:'guard process\n',stderr:'arbitrary details'},
+    {code:1,stdout:'guard process\n',stderr:''},
+    {code:2,stdout:'guard observer_snapshot\n',stderr:''},
+  ]) assert.equal(nativeGuard(bad),'native_helper');
+  console.log('9 mocked consent flows + 13 witness projection/classification checks passed; no native app, input, or device');
   return 0;
 }
 

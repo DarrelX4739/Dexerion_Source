@@ -58,3 +58,46 @@ test('compact bytes are bounded ASCII without duplicate JSON keys', () => {
     }
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
+
+test('bounded witness is accepted only with first-case native ownership HOLD', () => {
+  const value = { status:'HOLD', stage:'prompt_ownership_unverified', cases:[],
+    witness:{phase:'pending_modal_check',guard:'foreground'} };
+  assert.deepEqual(project(value,2),value);
+  for (const unexpected of [0, 1, -1]) assert.throws(() => project(value,unexpected));
+  for (const data of [
+    {...value,status:'PASS',stage:'complete',cases:receipt().cases},
+    {...value,stage:'prompt_missing'},
+    {...value,cases:receipt().cases.slice(0,1)},
+    {...value,raw:'private'},
+  ]) assert.throws(() => project(data,2));
+});
+
+test('witness guards/phases are enumerations, never paths, media, partial or appended data', () => {
+  const value = { status:'HOLD',stage:'prompt_ownership_unverified',cases:[] };
+  for (const witness of [
+    {phase:'fixture_click',guard:'C:/temp/private-profile'},
+    {phase:'http://127.0.0.1/',guard:'native_helper'},
+    {phase:'fixture_click',guard:'native_helper',title:'private'},
+    {phase:'first_choice_click',guard:'cursor',media:'private'},
+    {phase:'first_choice_click'},
+    {phase:'owned_other_case',guard:'image'},
+    null,
+  ]) assert.throws(() => project({...value,witness},2));
+  assert.deepEqual(project(value,2),value);
+});
+
+
+test('observer stages and Win32 guard tags cannot stand in for one another', () => {
+  const value = { status:'HOLD',stage:'prompt_ownership_unverified',cases:[] };
+  for (const witness of [
+    {phase:'pending_modal_snapshot',guard:'observer_snapshot'},
+    {phase:'first_choice_snapshot',guard:'observer_snapshot'},
+    {phase:'first_choice_click',guard:'input_abi'},
+  ]) assert.deepEqual(project({...value,witness},2).witness,witness);
+  for (const witness of [
+    {phase:'pending_modal_snapshot',guard:'foreground'},
+    {phase:'first_choice_snapshot',guard:'input_abi'},
+    {phase:'first_choice_click',guard:'observer_snapshot'},
+    {phase:'fixture_click',guard:'observer_snapshot'},
+  ]) assert.throws(() => project({...value,witness},2));
+});

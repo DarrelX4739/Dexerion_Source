@@ -19,6 +19,15 @@ const STOP = new Set([
   'consent_outcome_unverified', 'cleanup_unverified',
 ]);
 
+const WITNESS_PHASES = new Set([
+  'fixture_click', 'first_modal_check', 'pending_modal_snapshot', 'pending_modal_check',
+  'first_choice_snapshot', 'first_choice_click',
+]);
+const WITNESS_GUARDS = new Set([
+  'observer_snapshot', 'bad_argument', 'native_helper', 'dpi_context', 'process',
+  'image', 'foreground', 'visibility', 'window_dpi', 'hit_test', 'cursor', 'input_abi', 'sendinput',
+]);
+
 function requireThat(yes) {
   if (!yes) throw new Error('consent projection refused');
 }
@@ -29,8 +38,18 @@ function hasKeys(obj, keys) {
 }
 
 function project(data, nativeExit) {
-  requireThat(hasKeys(data, ['status', 'stage', 'cases']));
+  const hasWitness = data !== null && typeof data === 'object' && Object.hasOwn(data, 'witness');
+  requireThat(hasKeys(data, hasWitness ? ['status', 'stage', 'cases', 'witness'] : ['status', 'stage', 'cases']));
   requireThat(Array.isArray(data.cases) && data.cases.length <= MODELED.length);
+  if (hasWitness) {
+    requireThat(data.status === 'HOLD' && data.stage === 'prompt_ownership_unverified' &&
+      nativeExit === 2 && data.cases.length === 0 && hasKeys(data.witness, ['phase', 'guard']) &&
+      WITNESS_PHASES.has(data.witness.phase) && WITNESS_GUARDS.has(data.witness.guard));
+    const observerPhase = data.witness.phase === 'pending_modal_snapshot' || data.witness.phase === 'first_choice_snapshot';
+    requireThat(observerPhase === (data.witness.guard === 'observer_snapshot'));
+    return {status:'HOLD', stage:'prompt_ownership_unverified', cases:[],
+      witness:{phase:data.witness.phase, guard:data.witness.guard}};
+  }
   const cases = data.cases.map((row, i) => {
     const [id, overlapping, secondOwned, firstOutcome, secondOutcome] = MODELED[i];
     requireThat(hasKeys(row, ['case', 'firstOwned', 'secondInvokedWhileFirst', 'secondOwned',
