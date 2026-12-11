@@ -14,6 +14,8 @@ COMPARED=546774
 QUIET_SETTLE_SECONDS=2.25
 INITIAL=(960,680)
 OBSERVATION_ATTEMPTS=4
+# Mirror the V5 Latin rotations; scope remains its exact arm and workload.
+REVERSE_TRIADS=(("edge","chrome","dexerion"),("dexerion","edge","chrome"),("chrome","dexerion","edge"))
 
 
 def optical(native,job,hwnd,receipt):
@@ -119,7 +121,7 @@ def arm(q,native,role,spec,receipt,*,measure):
             job.close(hwnd)
             return result
 
-def conduct_natural(q,native,specs,data):
+def conduct_natural(q,native,specs,data,*,reverse=False):
     controls=data["controls"]
     q.need((data.get("hostImageOS"),data.get("hostImageVersion"))==HOST and
            tuple(controls.get("workPx",()))==WORK and tuple(controls.get("screenPx",()))==SCREEN,
@@ -139,7 +141,8 @@ def conduct_natural(q,native,specs,data):
         data["admitted"].append(role)
     data.update(stage="measuring",fingerprint=RGB_SHA,excludedCornerPx=q.vis.CORNERS_INSET,
                 comparedPixels=COMPARED)
-    results=[[run(role,True) for role in order] for order in q.TRIADS]
+    orders=REVERSE_TRIADS if reverse else q.TRIADS
+    results=[[run(role,True) for role in order] for order in orders]
     for field in ("arm","fixtureGetCount","opticalOnHold"):
         data.pop(field,None)
     return results

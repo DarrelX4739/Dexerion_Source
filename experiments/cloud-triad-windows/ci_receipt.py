@@ -298,6 +298,46 @@ def project_measure_natural(data, native_status):
     return output, passed
 
 
+REPEAT_LANE = "windows-desktop-external-link-natural-890x615-reverse-cpu-private-ram-v6"
+REPEAT_ORDERS = [["edge", "chrome", "dexerion"], ["dexerion", "edge", "chrome"], ["chrome", "dexerion", "edge"]]
+REPEAT_ASSETS = {
+    "dexerion": {
+        "version": "1.0.0",
+        "sha256": "cfc06c0ce417a2a4111a18ed84e542f2c6059c26e84fd8a8cf4681a509c7feb0",
+        "appAsarSha256": "d44893a1c742324b96aa18380f27a9284054ddbd455f483ae5065137c0fadf5c",
+    },
+    "edge": {
+        "version": "158.0.4370.61",
+        "sha256": "a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd",
+    },
+    "chrome": {
+        "version": "158.0.8127.108",
+        "sha256": "b0e30c8a3b531dee8f5688da8dac56c8d3beef311d45ad4f304830f47dfc6ce7",
+    },
+}
+
+
+def project_measure_repeat(data, native_status):
+    """The V5 metric contract plus one explicitly reversed three-arm schedule."""
+    need(type(data) is dict and data.get("lane") == REPEAT_LANE)
+    normalized = {**data, "lane": NATURAL_LANE}
+    reverse = normalized.pop("reverseOrder", None)
+    orders = normalized.pop("orders", None)
+    need(reverse is None or type(reverse) is bool)
+    need(orders is None or orders == REPEAT_ORDERS)
+    output, passed = project_measure_natural(normalized, native_status)
+    output["lane"] = REPEAT_LANE
+    if passed:
+        need(reverse is True and orders == REPEAT_ORDERS)
+        if output["assets"] != REPEAT_ASSETS:
+            # All binaries might still be genuine; a changed identity is not a repeat.
+            return {"status": "HOLD", "stage": "assets", "why": "repeat_asset_identity_changed",
+                    "lane": REPEAT_LANE, "gpu": None}, False
+        output["reverseOrder"] = True
+        output["orders"] = REPEAT_ORDERS
+    return output, passed
+
+
 def read_and_project(mode, filename, status):
     with Path(filename).open("rb") as stream:
         raw = stream.read(8193)
@@ -309,10 +349,12 @@ def read_and_project(mode, filename, status):
         return project_measure_ready(data, status)
     if mode == "measure-natural":
         return project_measure_natural(data, status)
+    if mode == "measure-repeat":
+        return project_measure_repeat(data, status)
     return project(data, mode, status)
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in {"desktop", "triad", "diagnose", "measure-ready", "measure-natural"}:
+    if len(sys.argv) != 4 or sys.argv[1] not in {"desktop", "triad", "diagnose", "measure-ready", "measure-natural", "measure-repeat"}:
         return 2
     mode = sys.argv[1]
     try:

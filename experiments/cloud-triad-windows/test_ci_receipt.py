@@ -289,5 +289,64 @@ class NaturalReceiptGate(unittest.TestCase):
                 r.project_measure_natural({**base, "opticalOnHold": {**self.optical, **extra}}, 1)
 
 
+class RepeatReceiptGate(unittest.TestCase):
+    def setUp(self):
+        prior = NaturalReceiptGate()
+        prior.setUp()
+        self.raw = {**prior.raw, "lane": r.REPEAT_LANE, "reverseOrder": True,
+                    "orders": copy.deepcopy(r.REPEAT_ORDERS), "assets": copy.deepcopy(r.REPEAT_ASSETS)}
+        self.optical = prior.optical
+
+    def test_exact_reversed_schedule_preserves_v5_artifact_and_metrics(self):
+        out, passed = r.project_measure_repeat(self.raw, 0)
+        self.assertTrue(passed)
+        self.assertEqual(out["orders"], r.REPEAT_ORDERS)
+        self.assertIs(out["reverseOrder"], True)
+        for key in ("target", "comparedPixels", "fingerprint", "metrics"):
+            self.assertEqual(out[key], self.raw[key])
+        self.assertEqual(out["lane"], r.REPEAT_LANE)
+
+    def test_no_route_without_exact_order_and_desktop_proof(self):
+        for change in (
+            {"reverseOrder": False}, {"reverseOrder": 1}, {"orders": None}, {"orders": []},
+            {"orders": [list(reversed(o)) for o in r.REPEAT_ORDERS]},
+            {"orders": [r.REPEAT_ORDERS[0], r.REPEAT_ORDERS[1], r.REPEAT_ORDERS[1]]},
+            {"lane": r.NATURAL_LANE}, {"hostImageVersion": "another_image"}, {"target": [900, 600]},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                r.project_measure_repeat({**self.raw, **change}, 0)
+        with self.assertRaises(ValueError):
+            r.project_measure_repeat(self.raw, 1)
+        with self.assertRaises(ValueError):
+            r.project_measure_natural(self.raw, 0)
+
+    def test_same_host_but_changed_exact_stock_or_oem_is_not_a_repeat(self):
+        for role, key, value in (
+            ("edge", "version", "158.0.4370.62"),
+            ("chrome", "sha256", "1" * 64),
+            ("dexerion", "sha256", "2" * 64),
+            ("dexerion", "appAsarSha256", "3" * 64),
+        ):
+            with self.subTest(role=role, key=key):
+                data = copy.deepcopy(self.raw)
+                data["assets"][role][key] = value
+                out, passed = r.project_measure_repeat(data, 0)
+                self.assertFalse(passed)
+                self.assertEqual(out["why"], "repeat_asset_identity_changed")
+                self.assertNotIn("metrics", out)
+                self.assertNotIn("orders", out)
+
+    def test_hold_never_exposes_metrics_order_markers_or_paint(self):
+        held = {**self.raw, "status": "HOLD", "stage": "browser_admission",
+                "arm": "edge", "opticalOnHold": self.optical}
+        out, passed = r.project_measure_repeat(held, 1)
+        self.assertFalse(passed)
+        self.assertEqual(out["opticalOnHold"], self.optical)
+        self.assertTrue({"metrics", "reverseOrder", "orders", "paintReadyTrue"}.isdisjoint(out))
+        held.pop("reverseOrder")
+        held.pop("orders")
+        self.assertFalse(r.project_measure_repeat(held, 1)[1])
+
+
 if __name__ == "__main__":
     unittest.main()

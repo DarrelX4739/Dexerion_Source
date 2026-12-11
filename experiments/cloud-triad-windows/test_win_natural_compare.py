@@ -126,5 +126,76 @@ class NaturalWindowFit(unittest.TestCase):
         job.activate.assert_called_once_with(42,width=960,height=680)
         self.assertEqual(seen,["paint","fit","quiet-2.25","endpoint","cpu","cpu","endpoint"])
 
+
+class ReverseRepeat(unittest.TestCase):
+    def test_exact_reverse_latin_orders_only_after_unchanged_smoke(self):
+        self.assertEqual(fit.REVERSE_TRIADS,
+          (("edge","chrome","dexerion"),("dexerion","edge","chrome"),("chrome","dexerion","edge")))
+        self.assertEqual(fit.REVERSE_TRIADS,tuple(tuple(reversed(t)) for t in q.TRIADS))
+        seen=[]
+        def mock_arm(*args,measure):
+            role=args[2]
+            seen.append((role,measure))
+            return {"role":role,"cpuPct":0,"privateMiB":75} if measure else None
+        d=host()
+        with patch.object(fit,"arm",side_effect=mock_arm):
+            got=fit.conduct_natural(q,None,dict.fromkeys(q.BROWSER),d,reverse=True)
+        self.assertEqual(seen,[(r,False) for r in q.BROWSER]+[(r,True) for t in fit.REVERSE_TRIADS for r in t])
+        self.assertEqual(tuple(tuple(v["role"] for v in t) for t in got),fit.REVERSE_TRIADS)
+        self.assertEqual(d["admitted"],list(q.BROWSER))
+        self.assertNotIn("reverseOrder",d)
+        self.assertNotIn("orders",d)
+
+    def _entry(self,stage,repeat):
+        argv=[stage,"--source",q.SOURCE,"--source-tree",q.SOURCE_TREE,"--receipt","ignored"]
+        for role in q.BROWSER:
+            argv.extend(("--"+role,role,"--"+role+"-version","1.0.0"))
+        faux_os=SimpleNamespace(name="nt",environ={"GITHUB_ACTIONS":"true","GITHUB_REF":"refs/heads/E-dev",
+                  "ImageOS":fit.HOST[0],"ImageVersion":fit.HOST[1]})
+        orders=fit.REVERSE_TRIADS if repeat else q.TRIADS
+        rows=[[{"role":r,"cpuPct":float(i),"privateMiB":100.0+float(i)} for i,r in enumerate(b)]
+              for b in orders]
+        return argv,faux_os,rows
+
+    def test_receipt_extension_is_success_only_for_separate_repeat_cli(self):
+        for stage,reverse in (("measure-natural",False),("measure-repeat",True)):
+            argv,os_mock,rows=self._entry(stage,reverse)
+            good={"sha256":"a"*64,"version":"1.0.0","appAsarSha256":"b"*64}
+            with (patch.object(q,"os",os_mock),patch.object(q,"host_controls",return_value=host()["controls"]),
+                  patch.object(q,"stable_binary",return_value=good),
+                  patch.object(q,"private_receipt") as receipt,
+                  patch.object(fit,"conduct_natural",return_value=rows) as measure):
+                self.assertEqual(q.main(argv),0)
+                self.assertEqual(measure.call_args.kwargs,{"reverse":reverse})
+                result=receipt.call_args.args[1]
+                self.assertEqual(result["status"],"MEASURED")
+                self.assertEqual(result["target"],[890,615])
+                self.assertEqual(result["metrics"]["rotations"],3)
+                self.assertEqual(result["seconds"],q.SECONDS)
+                self.assertIs(result["paintReadyTrue"],True)
+                self.assertIsNone(result["gpu"])
+                if reverse:
+                    self.assertEqual(result["lane"],q.REPEAT_LANE)
+                    self.assertIs(result["reverseOrder"],True)
+                    self.assertEqual(result["orders"],[list(t) for t in fit.REVERSE_TRIADS])
+                else:
+                    self.assertEqual(result["lane"],q.NATURAL_LANE)
+                    self.assertNotIn("reverseOrder",result)
+                    self.assertNotIn("orders",result)
+
+    def test_repeat_hold_does_not_publish_orders_or_partial_measurements(self):
+        argv,os_mock,_=self._entry("measure-repeat",True)
+        good={"sha256":"a"*64,"version":"1.0.0","appAsarSha256":"b"*64}
+        with (patch.object(q,"os",os_mock),patch.object(q,"host_controls",return_value=host()["controls"]),
+              patch.object(q,"stable_binary",return_value=good),patch.object(q,"private_receipt") as receipt,
+              patch.object(fit,"conduct_natural",side_effect=q.Hold("natural_output_changed"))):
+            self.assertEqual(q.main(argv),1)
+            result=receipt.call_args.args[1]
+        self.assertEqual(result["status"],"HOLD")
+        self.assertEqual(result["lane"],q.REPEAT_LANE)
+        self.assertNotIn("reverseOrder",result)
+        self.assertNotIn("orders",result)
+        self.assertNotIn("metrics",result)
+
 if __name__=="__main__":
     unittest.main()
