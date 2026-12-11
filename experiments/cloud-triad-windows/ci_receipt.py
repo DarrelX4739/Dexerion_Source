@@ -131,14 +131,112 @@ def project(data, mode, native_status):
     out["metrics"] = clean_metrics(data.get("metrics"))
     return out, True
 
+DIAGNOSTIC_LANE = "windows-desktop-external-link-unscored-diagnostic-v1"
+DIAGNOSTIC_ORDER = ("dexerion", "edge", "chrome")
+DIAGNOSTIC_STAGES = {"hosting", "desktop", "assets", "diagnose"}
+DIAGNOSTIC_FIELDS = {
+    "status", "stage", "why", "lane", "source", "sourceTree", "fixture", "target",
+    "assets", "controls", "hostImageOS", "hostImageVersion", "rows", "gpu"
+}
+DIAGNOSTIC_ROWS = {
+    "role", "stage", "getCompleted", "dom", "outerPx", "clientPx", "nativeDpi", "palette", "viewportPx"
+}
+DIAGNOSTIC_ROW_STAGES = {
+    "fixture_or_profile_unavailable", "owned_window_unavailable", "fixture_get_unavailable",
+    "owned_capture_unavailable", "palette_unavailable", "palette_exact",
+    "palette_missing_tiles", "palette_rectangle_incompatible", "palette_interior_mismatch", "palette_ambiguous",
+    "owned_scope_unverified", "not_attempted_unsafe_scope"
+}
+DOM_FIELDS = {
+    "cssViewport", "dprPermille", "visibility", "expectedCornerColors", "expectedCornerBounds",
+    "fixtureTitleExact", "twoAnimationFrames"
+}
+PALETTE_FIELDS = {"exactCoverage", "nearCoverage", "wholeCornerTiles"}
+
+
+def int_range(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def pair(value, low, high):
+    return type(value) is list and len(value) == 2 and all(int_range(v, low, high) for v in value)
+
+
+def clean_diagnostic_rows(rows):
+    need(type(rows) is list and len(rows) <= len(DIAGNOSTIC_ORDER))
+    for index, row in enumerate(rows):
+        need(type(row) is dict and set(row) == DIAGNOSTIC_ROWS and row["role"] == DIAGNOSTIC_ORDER[index])
+        need(row["stage"] in DIAGNOSTIC_ROW_STAGES and type(row["getCompleted"]) is bool)
+        for key in ("outerPx", "clientPx", "viewportPx"):
+            need(row[key] is None or pair(row[key], 1, 4096))
+        need(row["nativeDpi"] is None or int_range(row["nativeDpi"], 48, 768))
+        dom, palette = row["dom"], row["palette"]
+        if dom is not None:
+            need(row["getCompleted"] and type(dom) is dict and set(dom) == DOM_FIELDS and
+                 pair(dom["cssViewport"], 0, 4096) and int_range(dom["dprPermille"], 100, 10000) and
+                 dom["visibility"] in {"visible", "hidden", "prerender"} and
+                 all(int_range(dom[k], 0, 15) for k in ("expectedCornerColors", "expectedCornerBounds")) and
+                 all(type(dom[k]) is bool for k in ("fixtureTitleExact", "twoAnimationFrames")))
+        if palette is not None:
+            need(row["getCompleted"] and type(palette) is dict and set(palette) == PALETTE_FIELDS)
+            for key, length, cap in (("exactCoverage", 10, 65535), ("nearCoverage", 10, 65535),
+                                     ("wholeCornerTiles", 4, 33)):
+                values = palette[key]
+                need(type(values) is list and len(values) == length and all(int_range(v, 0, cap) for v in values))
+            need(all(x <= n for x, n in zip(palette["exactCoverage"], palette["nearCoverage"], strict=True)))
+        if row["viewportPx"] is not None:
+            need(row["getCompleted"] and palette is not None)
+        if row["stage"] in {"palette_exact", "palette_missing_tiles", "palette_rectangle_incompatible",
+                           "palette_interior_mismatch", "palette_ambiguous"}:
+            need(palette is not None and row["getCompleted"] and
+                 ((row["viewportPx"] is not None) == (row["stage"] == "palette_exact")))
+        elif row["stage"] == "fixture_get_unavailable":
+            need(not row["getCompleted"] and dom is None and palette is None and row["viewportPx"] is None)
+    return rows
+
+
+def project_diagnose(data, native_status):
+    """Terminal unscored branch. Never returns even a partial resource value."""
+    need(type(data) is dict and set(data) <= DIAGNOSTIC_FIELDS and data.get("lane") == DIAGNOSTIC_LANE
+         and data.get("gpu") is None)
+    stage, status, why = data.get("stage"), data.get("status"), data.get("why")
+    need(stage in DIAGNOSTIC_STAGES and status in {"HOLD", "DIAGNOSTIC_ONLY"}
+         and type(why) is str and CODE.fullmatch(why))
+    out = {"status": status, "stage": stage, "why": why, "lane": DIAGNOSTIC_LANE, "gpu": None}
+    for key, exact in (("source", SOURCE), ("sourceTree", TREE), ("fixture", FIXTURE), ("target", TARGET)):
+        if key in data:
+            need(data[key] == exact and (key != "target" or pair(data[key], 1, 4096)))
+            out[key] = exact
+    for key in ("hostImageOS", "hostImageVersion"):
+        if key in data:
+            v = data[key]
+            need(type(v) is str and HOST.fullmatch(v))
+            out[key] = v
+    if "controls" in data:
+        out["controls"] = clean_controls(data["controls"])
+    if "assets" in data:
+        out["assets"] = clean_assets(data["assets"])
+    if "rows" in data:
+        need(stage == "diagnose")
+        out["rows"] = clean_diagnostic_rows(data["rows"])
+    if status == "HOLD":
+        return out, False
+    need(native_status == 0 and stage == "diagnose" and why == "native_observations_only")
+    need({"source", "sourceTree", "fixture", "target", "controls", "assets", "rows"} <= out.keys())
+    need(len(out["rows"]) == len(DIAGNOSTIC_ORDER)
+         and not any(row["stage"] in {"owned_scope_unverified", "not_attempted_unsafe_scope"} for row in out["rows"]))
+    return out, True
+
+
 def read_and_project(mode, filename, status):
     with Path(filename).open("rb") as stream:
         raw = stream.read(8193)
     need(len(raw) <= 8192 and raw.isascii())
-    return project(json.loads(raw, object_pairs_hook=unique_pairs), mode, status)
+    data = json.loads(raw, object_pairs_hook=unique_pairs)
+    return project_diagnose(data, status) if mode == "diagnose" else project(data, mode, status)
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in {"desktop", "triad"}:
+    if len(sys.argv) != 4 or sys.argv[1] not in {"desktop", "triad", "diagnose"}:
         return 2
     mode = sys.argv[1]
     try:

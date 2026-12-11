@@ -3,6 +3,8 @@
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -89,6 +91,40 @@ class WindowsTriad(unittest.TestCase):
                     q.window_args(role,profile,"1.0.0","http://127.0.0.1:32100/anything")
                 with self.assertRaisesRegex(q.Hold,"invalid_fixture_url"):
                     q.window_args(role,profile,"1.0.0","about:blank")
+
+    def test_nonces_confined_to_explicit_unscored_mode(self):
+        with TemporaryDirectory() as d:
+            path=Path(d)
+            score="http://127.0.0.1:43210/static.html"
+            nonce="http://127.0.0.1:43210/comparison-diagnostic/"+"a"*32
+            self.assertEqual(q.window_args("dexerion",path,"1.0.0",score)[-1],score)
+            self.assertEqual(q.window_args("dexerion",path,"1.0.0",nonce,diagnose=True)[-1],nonce)
+            for url, mode in ((score,True),(nonce,False),(nonce+"/receipt",True),(nonce.upper(),True),
+                              (nonce+"?x",True),(nonce.replace("127.0.0.1","localhost"),True)):
+                with self.subTest(url=url,mode=mode),self.assertRaisesRegex(q.Hold,"invalid_fixture_url"):
+                    q.window_args("dexerion",path,"1.0.0",url,diagnose=mode)
+
+    def test_diagnostic_main_can_never_enter_timed_path(self):
+        argv=["diagnose","--source",q.SOURCE,"--source-tree",q.SOURCE_TREE,"--receipt","not-written"]
+        for role in q.BROWSER:
+            argv.extend(("--"+role,role+".exe","--"+role+"-version","1.0.0"))
+        modules={"win32_native":SimpleNamespace(Hold=RuntimeError),
+                 "win_presentation":SimpleNamespace(observe=Mock(return_value=[{"role":r} for r in q.BROWSER]))}
+        scoped_os=SimpleNamespace(name="nt",environ={"GITHUB_ACTIONS":"true","GITHUB_REF":"refs/heads/E-dev"})
+        with (patch.dict(sys.modules,modules),
+              patch.object(q,"os",scoped_os),
+              patch.object(q,"host_controls",return_value={"workPx":[1024,720]}),
+              patch.object(q,"stable_binary",return_value={"sha256":"a"*64,"version":"1.0.0"}),
+              patch.object(q,"private_receipt") as receipt,
+              patch.object(q,"conduct") as score):
+            self.assertEqual(q.main(argv),0)
+            score.assert_not_called()
+            record=receipt.call_args.args[1]
+            self.assertEqual(record["status"],"DIAGNOSTIC_ONLY")
+            self.assertEqual(record["lane"],q.DIAGNOSTIC_LANE)
+            self.assertNotIn("metrics",record)
+            self.assertNotIn("seconds",record)
+            self.assertNotIn("focusPollMs",record)
 
     def test_late_duplicate_during_job_drain_invalidates_arm(self):
         n=1

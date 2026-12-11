@@ -99,5 +99,96 @@ class ReceiptGate(unittest.TestCase):
                     r.read_and_project("triad", str(p), 1)
 
 
+class DiagnosticReceiptGate(unittest.TestCase):
+    def setUp(self):
+        prior = ReceiptGate()
+        prior.setUp()
+        self.measured = prior.raw
+        dom = {
+            "cssViewport": [958, 652], "dprPermille": 1000, "visibility": "visible",
+            "expectedCornerColors": 15, "expectedCornerBounds": 15, "fixtureTitleExact": True,
+            "twoAnimationFrames": False,
+        }
+        palette = {"exactCoverage": [0] * 10, "nearCoverage": [7] * 10, "wholeCornerTiles": [0] * 4}
+        self.rows = [
+            {"role": role, "stage": "palette_missing_tiles", "getCompleted": True, "dom": copy.deepcopy(dom),
+             "outerPx": [960, 680], "clientPx": [958, 660], "nativeDpi": 96, "palette": copy.deepcopy(palette),
+             "viewportPx": None} for role in r.DIAGNOSTIC_ORDER
+        ]
+        self.diag = {
+            **{k: prior.raw[k] for k in ("gpu", "source", "sourceTree", "fixture", "target", "controls", "assets")},
+            "status": "DIAGNOSTIC_ONLY", "stage": "diagnose", "why": "native_observations_only",
+            "lane": r.DIAGNOSTIC_LANE, "rows": self.rows,
+        }
+
+    def test_one_observation_per_role_is_unscored_even_if_all_pixels_match(self):
+        for row in self.rows:
+            row["stage"] = "palette_exact"
+            row["viewportPx"] = [900, 600]
+        out, passed = r.project_diagnose(self.diag, 0)
+        self.assertTrue(passed)
+        self.assertEqual(out["status"], "DIAGNOSTIC_ONLY")
+        self.assertEqual(out["rows"], self.rows)
+        self.assertNotIn("metrics", out)
+
+    def test_native_failure_and_truncated_success_refused(self):
+        with self.assertRaises(ValueError):
+            r.project_diagnose(self.diag, 1)
+        with self.assertRaises(ValueError):
+            r.project_diagnose({**self.diag, "rows": self.rows[:2]}, 0)
+
+    def test_duplicate_reorder_and_unknown_row_stage_refused(self):
+        for rows in ([self.rows[0], self.rows[0], self.rows[2]],
+                     [self.rows[1], self.rows[0], self.rows[2]],
+                     [{**self.rows[0], "stage": "unreviewed"}, *self.rows[1:]]):
+            with self.assertRaises(ValueError):
+                r.project_diagnose({**self.diag, "rows": rows}, 0)
+
+    def test_presence_and_resource_payload_rejected_including_hold(self):
+        for payload in (
+            {**self.diag, "metrics": {"cpuPct": 1.2}},
+            {**self.diag, "status": "HOLD", "metrics": {}},
+            {**self.diag, "status": "MEASURED"},
+            {**self.diag, "target": [900, 600.0]},
+            {**self.diag, "gpu": 0},
+        ):
+            with self.assertRaises(ValueError):
+                r.project_diagnose(payload, 0)
+        with self.assertRaises(ValueError):
+            r.project(self.diag, "triad", 0)
+
+    def test_raw_and_unknown_nested_fields_never_echo(self):
+        for extra in (
+            {"url": "http://127.0.0.1:10000/static.html"},
+            {"dom": {**self.rows[0]["dom"], "title": "Unexpected title"}},
+            {"palette": {**self.rows[0]["palette"], "pixels": [1, 2, 3]}},
+            {"palette": {**self.rows[0]["palette"], "wholeCornerTiles": [34] * 4}},
+            {"palette": {**self.rows[0]["palette"], "exactCoverage": [8] * 10}},
+            {"nativeDpi": True},
+        ):
+            with self.assertRaises(ValueError):
+                r.project_diagnose({**self.diag, "rows": [{**self.rows[0], **extra}, *self.rows[1:]]}, 0)
+
+    def test_hold_has_ordered_partial_rows_but_no_resource_figures(self):
+        out, passed = r.project_diagnose({**self.diag, "status": "HOLD", "rows": self.rows[:1],
+            "why": "diagnostic_scope_incomplete"}, 1)
+        self.assertFalse(passed)
+        self.assertEqual(len(out["rows"]), 1)
+        self.assertNotIn("metrics", out)
+
+    def test_missing_dom_is_distinct_from_missing_get(self):
+        self.rows[0]["dom"] = None
+        self.rows[1].update(stage="fixture_get_unavailable", getCompleted=False, dom=None, palette=None)
+        out, passed = r.project_diagnose(self.diag, 0)
+        self.assertTrue(passed)
+        self.assertIsNotNone(out["rows"][0]["palette"])
+        self.assertFalse(out["rows"][1]["getCompleted"])
+
+    def test_unowned_scope_cannot_finish_as_completed_diagnosis(self):
+        self.rows[2]["stage"] = "owned_scope_unverified"
+        with self.assertRaises(ValueError):
+            r.project_diagnose(self.diag, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

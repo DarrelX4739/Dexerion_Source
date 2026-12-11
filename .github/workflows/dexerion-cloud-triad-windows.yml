@@ -1,4 +1,4 @@
-# External-link cold baseline v2. One explicitly marked E-dev experiment; no release, cache or artifact.
+# External-link cold baseline v2 and separate unscored diagnostic. Explicit E-dev marker required.
 name: Dexerion cloud triad (Windows external-link baseline)
 on:
   push:
@@ -12,7 +12,8 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows]')
+      && (contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows]')
+          || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-diagnose]'))
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -42,14 +43,24 @@ jobs:
           }
           $head = git rev-parse HEAD
           $parent = git show -s --format=%P HEAD
-          $trailer = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
+          $messageLines = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
+          $trailer = $messageLines[-1]
+          $normal = '[dexerion-cloud-triad-windows]'
+          $diagnostic = '[dexerion-cloud-triad-windows-diagnose]'
+          if ($trailer -ceq $normal) { $mode = 'triad' }
+          elseif ($trailer -ceq $diagnostic) { $mode = 'diagnose' }
+          else { throw 'HOLD: commit_marker' }
+          if ($messageLines -ccontains $normal -and $messageLines -ccontains $diagnostic) {
+            throw 'HOLD: conflicting_markers'
+          }
           $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           $workflow = '.github/workflows/dexerion-cloud-triad-windows.yml'
           if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_BEFORE -or
-              $trailer -cne '[dexerion-cloud-triad-windows]' -or $paths -cnotcontains $workflow -or
+              $paths -cnotcontains $workflow -or
               @($paths | Where-Object { $_ -cne $workflow -and $_ -cnotmatch '^experiments/cloud-triad-windows/[A-Za-z0-9_.-]+$' }).Count -ne 0) {
             throw 'HOLD: commit_scope'
           }
+          "DX_WIN_MODE=$mode" >> $env:GITHUB_ENV
           Write-Output 'DEX_WIN_SCOPE_PASS'
       - name: Verify Windows desktop and owned lifetime control
         run: |
@@ -134,14 +145,16 @@ jobs:
           "DX_ASAR_SHA=$asarSha" >> $env:GITHUB_ENV
           "DX_DEXERION_VERSION=$version" >> $env:GITHUB_ENV
           Write-Output "DEX_WIN_STOCK_PASS $env:DEX_STOCK_PIN $env:DEX_STOCK_TREE $version $runtime $exeSha $asarSha"
-      - name: Measure the fresh-profile external-link workload only after strict gates pass
+      - name: Run the explicitly selected comparison or unscored diagnostic
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           $ErrorActionPreference = 'Stop'
           $base = 'experiments/cloud-triad-windows'
-          $receipt = Join-Path $env:DX_WIN_SCOPE 'triad.json'
+          $mode = $env:DX_WIN_MODE
+          if ($mode -cnotin @('triad', 'diagnose')) { throw 'HOLD: invalid_mode' }
+          $receipt = Join-Path $env:DX_WIN_SCOPE "$mode.json"
           . "./$base/ci_identity.ps1"
-          & python "$base/run_win_triad.py" triad --dexerion $env:DX_EXE --chrome $env:DX_CHROME --edge $env:DX_EDGE --source $env:DEX_STOCK_PIN --source-tree $env:DEX_STOCK_TREE --dexerion-version $env:DX_DEXERION_VERSION --chrome-version $env:DX_CHROME_VERSION --edge-version $env:DX_EDGE_VERSION --receipt $receipt *> $null
+          & python "$base/run_win_triad.py" $mode --dexerion $env:DX_EXE --chrome $env:DX_CHROME --edge $env:DX_EDGE --source $env:DEX_STOCK_PIN --source-tree $env:DEX_STOCK_TREE --dexerion-version $env:DX_DEXERION_VERSION --chrome-version $env:DX_CHROME_VERSION --edge-version $env:DX_EDGE_VERSION --receipt $receipt *> $null
           $native = $LASTEXITCODE
           try {
             $chrome = Read-OemImage -Role 'chrome'
@@ -152,5 +165,8 @@ jobs:
                 (Get-FileHash -LiteralPath $env:DX_EXE -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_EXE_SHA -or
                 (Get-FileHash -LiteralPath $env:DX_ASAR -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_ASAR_SHA) { throw 'input changed' }
           } catch { throw 'HOLD: input_drift_or_unreadable' }
-          & python "$base/ci_receipt.py" triad $receipt $native
-          if ($native -ne 0 -or $LASTEXITCODE -ne 0) { throw 'HOLD: triad_gate' }
+          & python "$base/ci_receipt.py" $mode $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) {
+            if ($mode -ceq 'diagnose') { throw 'HOLD: diagnose_gate' }
+            throw 'HOLD: triad_gate'
+          }

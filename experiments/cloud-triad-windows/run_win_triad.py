@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "cloud-triad"))
 import visual_preflight as vis
 
 LANE = "windows-desktop-external-link-cpu-private-ram-v2"
+DIAGNOSTIC_LANE = "windows-desktop-external-link-unscored-diagnostic-v1"
 SOURCE = "59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c"
 SOURCE_TREE = "68a002f34cd8147739257db3ad81bd23fc3ecb3c"
 TARGET = (900, 600)
@@ -113,10 +114,12 @@ def ensure_assets(spec):
              spec["fingerprint"](spec["archive"])==spec["archiveIdentity"],"stock_asar_changed")
 
 
-def window_args(role, profile, version, url):
-    # The same one target destination as a normal Windows shell open command;
-    # keep each vendor's own startup tabs/overhead. No address typing or debug.
-    need(type(url) is str and re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}/static\.html",url)
+def window_args(role, profile, version, url, *, diagnose=False):
+    # Only this explicitly isolated unscored route is allowed to carry
+    # a diagnostic nonce. Normal scoring keeps its exact old /static.html.
+    need(type(diagnose) is bool, "invalid_fixture_url")
+    endpoint=(r"/comparison-diagnostic/[0-9a-f]{32}" if diagnose else r"/static\.html")
+    need(type(url) is str and re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}"+endpoint,url)
          and int(url.split(":")[2].split("/")[0])<=65535,"invalid_fixture_url")
     args=[f"--user-data-dir={profile}"]
     if role=="dexerion":
@@ -342,15 +345,17 @@ def main(argv=None):
     commands=p.add_subparsers(dest="stage",required=True)
     desk=commands.add_parser("desktop")
     desk.add_argument("--receipt")
-    tri=commands.add_parser("triad")
-    for role in BROWSER:
-        tri.add_argument("--"+role,required=True)
-        tri.add_argument("--"+role+"-version",required=True)
-    tri.add_argument("--source",required=True)
-    tri.add_argument("--source-tree",required=True)
-    tri.add_argument("--receipt",required=True)
+    for command in ("triad","diagnose"):
+        sub=commands.add_parser(command)
+        for role in BROWSER:
+            sub.add_argument("--"+role,required=True)
+            sub.add_argument("--"+role+"-version",required=True)
+        sub.add_argument("--source",required=True)
+        sub.add_argument("--source-tree",required=True)
+        sub.add_argument("--receipt",required=True)
     a=p.parse_args(argv)
-    data={"status":"HOLD","stage":"hosting","why":"unsupported_host","lane":LANE,"gpu":None}
+    lane=DIAGNOSTIC_LANE if a.stage=="diagnose" else LANE
+    data={"status":"HOLD","stage":"hosting","why":"unsupported_host","lane":lane,"gpu":None}
     rc=1
     try:
         need(os.name=="nt" and os.environ.get("GITHUB_ACTIONS")=="true" and
@@ -366,16 +371,27 @@ def main(argv=None):
         if a.stage=="desktop":
             data.update(status="READY",why="desktop_control_passed")
         else:
-            data.update(stage="assets",source=SOURCE,sourceTree=SOURCE_TREE,fixture=SCENE_SHA,
-                        target=list(TARGET),focusPollMs=int(FOCUS_POLL_SECONDS*1000))
+            data.update(stage="assets",source=SOURCE,sourceTree=SOURCE_TREE,fixture=SCENE_SHA,target=list(TARGET))
             need(a.source==SOURCE and a.source_tree==SOURCE_TREE,"wrong_source")
             specs={r:stable_binary(r,getattr(a,r),getattr(a,r+"_version")) for r in BROWSER}
             data["assets"]={r:{k:specs[r][k] for k in ("sha256","version","appAsarSha256")
                                 if k in specs[r]} for r in BROWSER}
-            data["stage"]="browser_admission"
-            rows=conduct(native,specs,data)
-            data.update(status="MEASURED",stage="complete",why="three_native_rotations",
-                        metrics=measured_pairs(rows),seconds=SECONDS)
+            if a.stage=="diagnose":
+                from win_presentation import observe
+                data["stage"]="diagnose"
+                need(hashlib.sha256(vis.scene_html()).hexdigest()==SCENE_SHA,"fixture_source_changed")
+                rows=observe(native,specs,controls["workPx"],window_args,ensure_assets)
+                need(type(rows) is list and 1<=len(rows)<=3,"diagnostic_observation_missing")
+                data["rows"]=rows
+                need(tuple(row.get("role") for row in rows)==tuple(BROWSER) and
+                     not any(row.get("stage") in {"owned_scope_unverified","not_attempted_unsafe_scope"}
+                             for row in rows),"diagnostic_scope_incomplete")
+                data.update(status="DIAGNOSTIC_ONLY",why="native_observations_only")
+            else:
+                data.update(stage="browser_admission",focusPollMs=int(FOCUS_POLL_SECONDS*1000))
+                rows=conduct(native,specs,data)
+                data.update(status="MEASURED",stage="complete",why="three_native_rotations",
+                            metrics=measured_pairs(rows),seconds=SECONDS)
         rc=0
     except Hold as exc:
         data["why"]=str(exc) if re.fullmatch(r"[a-z0-9_]{1,60}",str(exc)) else "gate_failed"
