@@ -21,6 +21,7 @@ import visual_preflight as vis
 
 LANE = "windows-desktop-external-link-cpu-private-ram-v2"
 DIAGNOSTIC_LANE = "windows-desktop-external-link-unscored-diagnostic-v1"
+PAINT_READY_LANE = "windows-desktop-external-link-painted-cpu-private-ram-v4"
 SOURCE = "59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c"
 SOURCE_TREE = "68a002f34cd8147739257db3ad81bd23fc3ecb3c"
 TARGET = (900, 600)
@@ -114,11 +115,13 @@ def ensure_assets(spec):
              spec["fingerprint"](spec["archive"])==spec["archiveIdentity"],"stock_asar_changed")
 
 
-def window_args(role, profile, version, url, *, diagnose=False):
-    # Only this explicitly isolated unscored route is allowed to carry
-    # a diagnostic nonce. Normal scoring keeps its exact old /static.html.
-    need(type(diagnose) is bool, "invalid_fixture_url")
-    endpoint=(r"/comparison-diagnostic/[0-9a-f]{32}" if diagnose else r"/static\.html")
+def window_args(role, profile, version, url, *, diagnose=False, paint_ready=False):
+    # Each explicit lane has its own bounded route. The normal V2 route
+    # always stays exactly /static.html; neither nonce route aliases it.
+    need(type(diagnose) is bool and type(paint_ready) is bool and not (diagnose and paint_ready),
+         "invalid_fixture_url")
+    endpoint=(r"/comparison-diagnostic/[0-9a-f]{32}" if diagnose else
+              r"/paint-ready-benchmark/[0-9a-f]{32}" if paint_ready else r"/static\.html")
     need(type(url) is str and re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}"+endpoint,url)
          and int(url.split(":")[2].split("/")[0])<=65535,"invalid_fixture_url")
     args=[f"--user-data-dir={profile}"]
@@ -345,7 +348,7 @@ def main(argv=None):
     commands=p.add_subparsers(dest="stage",required=True)
     desk=commands.add_parser("desktop")
     desk.add_argument("--receipt")
-    for command in ("triad","diagnose"):
+    for command in ("triad","diagnose","measure-ready"):
         sub=commands.add_parser(command)
         for role in BROWSER:
             sub.add_argument("--"+role,required=True)
@@ -354,7 +357,7 @@ def main(argv=None):
         sub.add_argument("--source-tree",required=True)
         sub.add_argument("--receipt",required=True)
     a=p.parse_args(argv)
-    lane=DIAGNOSTIC_LANE if a.stage=="diagnose" else LANE
+    lane={"diagnose":DIAGNOSTIC_LANE,"measure-ready":PAINT_READY_LANE}.get(a.stage,LANE)
     data={"status":"HOLD","stage":"hosting","why":"unsupported_host","lane":lane,"gpu":None}
     rc=1
     try:
@@ -389,9 +392,15 @@ def main(argv=None):
                 data.update(status="DIAGNOSTIC_ONLY",why="native_observations_only")
             else:
                 data.update(stage="browser_admission",focusPollMs=int(FOCUS_POLL_SECONDS*1000))
-                rows=conduct(native,specs,data)
+                if a.stage=="measure-ready":
+                    from win_ready_compare import conduct_ready
+                    rows=conduct_ready(sys.modules[__name__],native,specs,data)
+                else:
+                    rows=conduct(native,specs,data)
                 data.update(status="MEASURED",stage="complete",why="three_native_rotations",
                             metrics=measured_pairs(rows),seconds=SECONDS)
+                if a.stage=="measure-ready":
+                    data["paintReadyTrue"]=True
         rc=0
     except Hold as exc:
         data["why"]=str(exc) if re.fullmatch(r"[a-z0-9_]{1,60}",str(exc)) else "gate_failed"

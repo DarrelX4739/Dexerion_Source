@@ -228,15 +228,40 @@ def project_diagnose(data, native_status):
     return out, True
 
 
+PAINTED_LANE = "windows-desktop-external-link-painted-cpu-private-ram-v4"
+PAINTED_IMAGE = ("win25-vs2026", "20261207.335.1")
+
+
+def project_measure_ready(data, native_status):
+    """Reuse strict V2 score admission; add exact host and paint-ready proof."""
+    need(type(data) is dict and data.get("lane") == PAINTED_LANE)
+    normalized = {**data, "lane": LANE}
+    paint = normalized.pop("paintReadyTrue", None)
+    need(paint is None or type(paint) is bool)
+    output, passed = project(normalized, "triad", native_status)
+    output["lane"] = PAINTED_LANE
+    if passed:
+        need(paint is True)
+        need((output.get("hostImageOS"), output.get("hostImageVersion")) == PAINTED_IMAGE)
+        controls = output["controls"]
+        need(controls["screenPx"] == [1024, 768] and controls["workPx"] == [1024, 720])
+        output["paintReadyTrue"] = True
+    return output, passed
+
+
 def read_and_project(mode, filename, status):
     with Path(filename).open("rb") as stream:
         raw = stream.read(8193)
     need(len(raw) <= 8192 and raw.isascii())
     data = json.loads(raw, object_pairs_hook=unique_pairs)
-    return project_diagnose(data, status) if mode == "diagnose" else project(data, mode, status)
+    if mode == "diagnose":
+        return project_diagnose(data, status)
+    if mode == "measure-ready":
+        return project_measure_ready(data, status)
+    return project(data, mode, status)
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in {"desktop", "triad", "diagnose"}:
+    if len(sys.argv) != 4 or sys.argv[1] not in {"desktop", "triad", "diagnose", "measure-ready"}:
         return 2
     mode = sys.argv[1]
     try:

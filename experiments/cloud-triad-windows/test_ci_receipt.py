@@ -190,5 +190,50 @@ class DiagnosticReceiptGate(unittest.TestCase):
             r.project_diagnose(self.diag, 0)
 
 
+class PaintedReceiptGate(unittest.TestCase):
+    def setUp(self):
+        prior = ReceiptGate()
+        prior.setUp()
+        self.raw = {
+            **prior.raw, "lane": r.PAINTED_LANE, "paintReadyTrue": True,
+            "hostImageOS": r.PAINTED_IMAGE[0], "hostImageVersion": r.PAINTED_IMAGE[1],
+            "controls": {**prior.raw["controls"], "screenPx": [1024, 768], "workPx": [1024, 720]},
+        }
+
+    def test_admits_exact_host_paint_native_mask_and_three_rotations(self):
+        receipt, passed = r.project_measure_ready(self.raw, 0)
+        self.assertTrue(passed)
+        self.assertTrue(receipt["paintReadyTrue"])
+        self.assertEqual(receipt["metrics"], self.raw["metrics"])
+        self.assertEqual(receipt["lane"], r.PAINTED_LANE)
+
+    def test_wrong_host_geometry_missing_paint_and_output_prevent_score(self):
+        for change in ({"hostImageOS": "win25"}, {"hostImageVersion": "another_image"},
+                       {"controls": {**self.raw["controls"], "workPx": [1024, 728]}},
+                       {"paintReadyTrue": False}, {"paintReadyTrue": 1},
+                       {"fingerprint": "0" * 64}, {"excludedCornerPx": 13}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                r.project_measure_ready({**self.raw, **change}, 0)
+        missing = {k: v for k, v in self.raw.items() if k != "paintReadyTrue"}
+        with self.assertRaises(ValueError):
+            r.project_measure_ready(missing, 0)
+
+    def test_does_not_convert_native_failure_hold_or_another_lane_into_score(self):
+        with self.assertRaises(ValueError):
+            r.project_measure_ready(self.raw, 1)
+        with self.assertRaises(ValueError):
+            r.project_measure_ready({**self.raw, "lane": r.LANE}, 0)
+        with self.assertRaises(ValueError):
+            r.project(self.raw, "triad", 0)
+        result, passed = r.project_measure_ready({**self.raw, "status": "HOLD"}, 1)
+        self.assertFalse(passed)
+        self.assertNotIn("metrics", result)
+        self.assertNotIn("paintReadyTrue", result)
+
+    def test_raw_diagnostic_not_projected_into_measurement(self):
+        with self.assertRaises(ValueError):
+            r.project_measure_ready({**self.raw, "rows": []}, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

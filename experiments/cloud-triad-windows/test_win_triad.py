@@ -104,6 +104,19 @@ class WindowsTriad(unittest.TestCase):
                 with self.subTest(url=url,mode=mode),self.assertRaisesRegex(q.Hold,"invalid_fixture_url"):
                     q.window_args("dexerion",path,"1.0.0",url,diagnose=mode)
 
+    def test_ready_nonce_switch_never_aliases_other_paths(self):
+        with TemporaryDirectory() as d:
+            path=Path(d)
+            plain="http://127.0.0.1:43210/static.html"
+            diag="http://127.0.0.1:43210/comparison-diagnostic/"+"a"*32
+            ready="http://127.0.0.1:43210/paint-ready-benchmark/"+"a"*32
+            self.assertEqual(q.window_args("dexerion",path,"1.0.0",ready,paint_ready=True)[-1],ready)
+            for url, kwargs in ((ready,{}),(ready,{"diagnose":True}),(plain,{"paint_ready":True}),
+                               (diag,{"paint_ready":True}),
+                               (ready,{"paint_ready":True,"diagnose":True})):
+                with self.subTest(url=url,mode=kwargs),self.assertRaisesRegex(q.Hold,"invalid_fixture_url"):
+                    q.window_args("dexerion",path,"1.0.0",url,**kwargs)
+
     def test_diagnostic_main_can_never_enter_timed_path(self):
         argv=["diagnose","--source",q.SOURCE,"--source-tree",q.SOURCE_TREE,"--receipt","not-written"]
         for role in q.BROWSER:
