@@ -28,6 +28,7 @@ PINS={
 }
 STATES=frozenset(("denied","prompt","granted","unsupported","failed"))
 STAGES=frozenset(("unsupported_host","runtime_identity_unverified","desktop_unverified","fixture_unverified",
+                 "fixture_delivery_unverified","fixture_ready_unverified","owned_foreground_unverified",
                  "document_unverified","cleanup_unverified"))
 PAGE="/permissions"
 GATE="/permissions-ready"
@@ -381,7 +382,18 @@ def browser_args(role,profile,url):
     local=[f"--user-data-dir={profile}"]
     if role=="beta":
         return [".",*local,url]
-    return [*local,url]
+    return [*local,"--no-first-run","--no-default-browser-check",url]
+
+
+def admission_failure(arm):
+    delivered,ready,bad,_=arm.state()
+    if bad:
+        return "fixture_unverified"
+    if not delivered:
+        return "fixture_delivery_unverified"
+    if not ready:
+        return "fixture_ready_unverified"
+    return "owned_foreground_unverified"
 
 
 def ready_window(job,arm):
@@ -390,13 +402,11 @@ def ready_window(job,arm):
     except Exception:
         raise Hold("desktop_unverified") from None
     limit=time.monotonic()+6
-    foreground=False
     while time.monotonic()<limit:
         delivered,ready,bad,_=arm.state()
         need(not bad,"fixture_unverified")
         try:
             job.assert_foreground(hwnd)
-            foreground=True
         except Exception:
             pass
         else:
@@ -404,7 +414,7 @@ def ready_window(job,arm):
                 return hwnd
         arm.changed.wait(.07)
         arm.changed.clear()
-    raise Hold("fixture_unverified" if foreground else "desktop_unverified")
+    raise Hold(admission_failure(arm))
 
 
 def read_pair(job,arm,hwnd):
@@ -572,8 +582,29 @@ def self_test():
         assert parse(bad) is None
     assert browser_args("beta",Path("scratch"),"http://127.0.0.1:4311/permissions#"+key)==[
         ".","--user-data-dir=scratch","http://127.0.0.1:4311/permissions#"+key]
-    assert browser_args("edge",Path("scratch"),"http://127.0.0.1:4311/permissions#"+key)[1:]==[
-        "http://127.0.0.1:4311/permissions#"+key]
+    for role in ("edge","chrome"):
+        assert browser_args(role,Path("scratch"),"http://127.0.0.1:4311/permissions#"+key)==[
+            "--user-data-dir=scratch","--no-first-run","--no-default-browser-check","http://127.0.0.1:4311/permissions#"+key]
+    pending=Arm(key)
+    assert admission_failure(pending)=="fixture_delivery_unverified"
+    assert pending.page_begin()
+    assert admission_failure(pending)=="fixture_delivery_unverified"
+    pending.page_end()
+    assert admission_failure(pending)=="fixture_ready_unverified"
+    assert pending.ready(key,doc)
+    assert admission_failure(pending)=="owned_foreground_unverified"
+    assert not pending.ready(key,doc)
+    assert admission_failure(pending)=="fixture_unverified"
+    class MissingWindow:
+        def window(self,timeout):
+            assert timeout==8
+            raise OSError("unpublished failure")
+    try:
+        ready_window(MissingWindow(),pending)
+    except Hold as error:
+        assert reason(error,"unexpected")=="desktop_unverified"
+    else:
+        raise AssertionError("unverified native window")
     test=[case(role,"complete") for role in ROLES]
     for r in test:r.update(owned=True,document=True,cleanup=True,permissions=pair)
     assert result(test)["status"]=="OBSERVED"

@@ -6,7 +6,8 @@ const fs=require('node:fs');
 const roles=['beta','edge','chrome'];
 const observation=new Set(['denied','prompt','granted','unsupported','failed']);
 const before=new Set(['unsupported_host','runtime_identity_unverified','desktop_unverified','fixture_unverified']);
-const rowStages=new Set(['complete','runtime_identity_unverified','desktop_unverified','fixture_unverified',
+const admission=new Set(['fixture_delivery_unverified','fixture_ready_unverified','owned_foreground_unverified']);
+const rowStages=new Set([...admission,'complete','runtime_identity_unverified','desktop_unverified','fixture_unverified',
   'document_unverified','cleanup_unverified','not_attempted']);
 const only=(object,key)=>object!==null && typeof object==='object' && !Array.isArray(object) &&
   Object.keys(object).length===key.length && key.every(k=>Object.hasOwn(object,k));
@@ -21,6 +22,7 @@ function project(value,native){
       ['owned','document','cleanup'].every(k=>typeof row[k]==='boolean') &&
       only(row.permissions,['microphone','camera']));
     const {microphone,camera}=row.permissions;
+    if(admission.has(row.stage))need(!row.owned);
     if(skip){
       need(row.stage==='not_attempted' && !row.owned && !row.document && !row.cleanup);
     }else{
@@ -86,6 +88,15 @@ function selfTest(){
   a.deepEqual(project(observed,0),observed);
   a.deepEqual(project(anomalous,0),anomalous);
   a.deepEqual(project(failed,2),failed);
+  for(const stage of admission){
+    const row={...scope,stage,owned:false};
+    const typed={status:'HOLD',stage,cases:[completed[0],row,completed[2]]};
+    a.deepEqual(project(typed,2),typed);
+    a.throws(()=>project({...typed,cases:[]},2));
+    a.throws(()=>project({...typed,cases:[completed[0],{...row,owned:true},completed[2]]},2));
+    a.throws(()=>project({...typed,cases:[completed[0],{...row,permissions:values[1]},completed[2]]},2));
+    a.throws(()=>project({...typed,stage:'fixture_unverified'},2));
+  }
   a.deepEqual(project(late,2),late);
   for(const stage of before){
     const pre={status:'HOLD',stage,cases:[]};

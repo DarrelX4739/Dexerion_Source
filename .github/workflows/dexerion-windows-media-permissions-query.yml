@@ -12,8 +12,8 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == 'c10f8c1da8d9a93b410e1c5385d9c7dba23fe19a'
-      && contains(github.event.head_commit.message, '[dexerion-windows-media-permissions-query-oem-verify]')
+      && github.event.before == '4077545c9db2e80f36e7b04b2e2e3b58caacb6fe'
+      && contains(github.event.head_commit.message, '[dexerion-windows-media-permissions-query-startup-ui]')
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -25,7 +25,7 @@ jobs:
       DX_BETA_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
       DX_BETA_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
       DX_MEDIA_RUNTIME_PIN: 'f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03'
-      DX_HARNESS_PARENT: 'c10f8c1da8d9a93b410e1c5385d9c7dba23fe19a'
+      DX_HARNESS_PARENT: '4077545c9db2e80f36e7b04b2e2e3b58caacb6fe'
       DX_BEFORE: ${{ github.event.before }}
     defaults:
       run:
@@ -51,17 +51,19 @@ jobs:
           $trailer = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
           $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           $expected = @(
-            '.github/workflows/dexerion-windows-media-permissions-query.yml'
+            '.github/workflows/dexerion-windows-media-permissions-query.yml',
+            'experiments/windows-media-consent/run_win_media_permissions_query.py',
+            'experiments/windows-media-consent/ci_media_permissions_query_receipt.cjs'
           )
           if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_HARNESS_PARENT -or
-              $trailer -cne '[dexerion-windows-media-permissions-query-oem-verify]' -or
+              $trailer -cne '[dexerion-windows-media-permissions-query-startup-ui]' -or
               $paths.Count -ne $expected.Count -or
               @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: media_commit_scope' }
           $prior = @{
             'experiments/cloud-triad-windows/ci_identity.ps1' = '27ddc972159489e659c37324c86108642d2936e8'
             'experiments/cloud-triad-windows/win32_native.py' = 'f7d7692bc0e1b425817a7d5bcecfb0c32ff4a43b'
-            'experiments/windows-media-consent/run_win_media_permissions_query.py' = '8c9002d390d05211a2917a4159f6813486e0b91a'
-            'experiments/windows-media-consent/ci_media_permissions_query_receipt.cjs' = 'b4d7708ec207130d6b2a6ab27c5c7b98a38a1f0c'
+            'experiments/windows-media-consent/run_win_media_permissions_query.py' = '20f20612f4e1a533bd5160b6b2e565c50a4202c2'
+            'experiments/windows-media-consent/ci_media_permissions_query_receipt.cjs' = '93b18c38c1e661113a54d7b85916e0cd2cb76fbb'
           }
           foreach ($file in $prior.Keys) {
             if ((git rev-parse "HEAD:$file") -cne $prior[$file]) { throw 'HOLD: media_permissions_query_peer_identity' }
