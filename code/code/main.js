@@ -161,10 +161,9 @@ if (process.env.DEX_CACHE_BUDGET !== 'off') {
     }
   } catch (e) { console.warn('[dexerion] cache budgets unavailable:', e && e.message); }
 }
-// GPU policy: a single Adaptive mode running the software-rendering
-// configuration (the measured lowest-power setup). Launch switches are chosen
-// once at boot; the browser keeps adapting render visibility and housekeeping
-// at runtime (src/main/adaptive-power.js).
+// Graphics launch mode is fixed at startup. Adaptive leaves hardware
+// available and lets Chromium choose when to use it; Dexerion itself limits
+// invisible rendering and background housekeeping.
 
 const devLaunch = !app.isPackaged && process.argv.some(arg =>
   ['--run-selftest', '--preview-skins', '--capture-skins'].includes(arg))
@@ -181,7 +180,7 @@ devLaunch?.prepareProfile(app);
 
 function onBatteryAtBoot() {
   // powerMonitor usually needs app ready; before that a failure is fine — the
-  // conservative default (no GPU raster) is still applied when the probe fails.
+  // Adaptive does not force GPU rasterisation even if the probe fails.
   try { return Boolean(require('electron').powerMonitor.isOnBatteryPower()); }
   catch { return false; }
 }
@@ -318,7 +317,7 @@ async function startup() {
   const updater = createUpdater({ app, profile, info: updaterBuildInfo(),
     showRecovery: (win, options) => showBrowserDialog(win, options, profile.data.settings) });
   browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater,
-    configureBrowserSession });
+    configureBrowserSession, activeGraphicsMode: gpuPlan.mode });
 
   buildAppMenu({ browser, extensions, profile });
   browser.registerInternalProtocol();

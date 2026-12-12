@@ -4,18 +4,17 @@
 // signals the browser main process feeds it, so the policy can be unit-tested
 // without starting Chromium (see build/scripts/test-adaptive-power.js).
 //
-// The user-facing GPU control is a single Adaptive mode. Legacy off/balanced/
-// full preferences migrate to it; the only supported value after migration is
-// 'adaptive'. The startup plan chooses launch-time Chromium GPU switches; the
-// runtime plan chooses housekeeping cadence and which views may render.
+// Graphics mode sets launch-time Chromium preferences. The runtime plan only
+// reduces work owned by Dexerion; it does not switch a live Chromium GPU off.
 'use strict';
 
 const GPU_MODE = 'adaptive';
-// One user-facing mode. Adaptive's GPU configuration is the former Off
-// configuration — software rendering (the measured lowest-power setup) —
-// while the adaptive controller (view visibility, sweep cadence, power
-// tiers) keeps managing background work at runtime.
-const GPU_MODES = Object.freeze(['adaptive']);
+const GPU_MODES = Object.freeze(['adaptive', 'hardware', 'software']);
+const GRAPHICS_ACTIONS = new Map(GPU_MODES.map(mode => ['graphics-' + mode, mode]));
+
+function graphicsMenuChoice(action) {
+  return GRAPHICS_ACTIONS.get(action) || null;
+}
 const LEGACY_GPU_MODES = Object.freeze(['balanced', 'full', 'cap10', 'off']);
 const TIERS = Object.freeze(['suspended', 'minimal', 'balanced', 'accelerated']);
 
@@ -30,16 +29,14 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, n));
 }
 
-// Accepted persisted values: Adaptive (default), the 10% cap tier, and Off.
-// Anything unknown falls back to Adaptive.
+// Only deliberate current choices persist. Stale historical values, including
+// the old "off" key, still migrate to the safe Adaptive default.
 function normalizeGpuMode(value) {
   const v = String(value === undefined || value === null ? '' : value);
   return GPU_MODES.includes(v) ? v : GPU_MODE;
 }
 
-// One-time migration of every earlier picker (off/balanced/full/cap10):
-// everything maps to the single Adaptive mode. `changed` says whether the
-// profile needs a write.
+// `changed` tells the profile whether a legacy preference needs a write.
 function migrateGpuMode(value) {
   const v = String(value === undefined || value === null ? '' : value);
   if (GPU_MODES.includes(v)) return { value: v, changed: false };
@@ -53,35 +50,23 @@ function migrateGpuMode(value) {
 function startupGpuPlan(opts) {
   const o = opts || {};
   const override = o.override === undefined ? null : String(o.override);
-  // Internal test seam only (e2e passes --gpu=off for deterministic compositor
-  // timing). It is not exposed in Settings and is never written to the profile.
-  if (override === 'off') {
-    return {
-      disableGpu: true, gpuRasterization: false, zeroCopy: false, forceLowPowerGpu: false,
-      gpuMemoryMB: 0, tier: 'suspended', mode: GPU_MODE, override,
-    };
+  // Test override takes precedence, but does not rewrite the profile.
+  const mode = override === 'off' ? 'software' : normalizeGpuMode(o.mode);
+  const base = { mode, override: override === 'off' ? override : null, forceLowPowerGpu: false };
+  if (mode === 'software') {
+    return { ...base, disableGpu: true, gpuRasterization: false, zeroCopy: false, gpuMemoryMB: 0, tier: 'minimal' };
   }
-  const mode = normalizeGpuMode(o.mode);
-  // Adaptive (V1 decision, measured): hardware acceleration ON — the
-  // software-rendering experiment (commit 8070fed) cost 37% extra CPU in
-  // active browsing (TEST-REPORT data: 137.5% of Edge) because compositing
-  // moved onto the CPU, while the background/idle wins came from the
-  // detach+hide view lifecycle, not from software rendering. Hardware
-  // compositing returns that work to the power-efficient GPU; the adaptive
-  // controller keeps managing view visibility, sweep cadence and power tiers.
-  // Raster stays CPU-side on battery/low-RAM boots (conservative tier).
-  const onBattery = Boolean(o.onBattery);
+  if (mode === 'hardware') {
+    // Prefer hardware without defeating Chromium driver safety or OS policy.
+    return { ...base, disableGpu: false, gpuRasterization: true, zeroCopy: true, gpuMemoryMB: 512, tier: 'balanced' };
+  }
   const freeMemMB = Number(o.freeMemMB) || 0;
-  const conservative = onBattery || (freeMemMB > 0 && freeMemMB < 2048);
-  return {
-    disableGpu: false,
-    gpuRasterization: !conservative,
-    zeroCopy: true,
-    forceLowPowerGpu: false,
-    gpuMemoryMB: conservative ? 256 : 512,
-    tier: conservative ? 'minimal' : 'balanced',
-    mode, override: null,
-  };
+  const conservative = Boolean(o.onBattery) || (freeMemMB > 0 && freeMemMB < 2048);
+  // Leave raster and buffer strategy to Chromium in Adaptive. In particular
+  // do NOT fall back to software for the whole app: existing camera, video,
+  // WebGL and compositor support remains available without a restart.
+  return { ...base, disableGpu: false, gpuRasterization: false, zeroCopy: false,
+    gpuMemoryMB: conservative ? 256 : 512, tier: conservative ? 'minimal' : 'balanced' };
 }
 
 const DEFAULT_SIGNALS = Object.freeze({
@@ -123,8 +108,9 @@ function desiredTier(signals) {
   else tier = 'minimal';
   // Battery and low RAM cap animation-only demand, but never suppress a
   // genuinely GPU-dependent page (video/WebGL still reach accelerated).
-  if ((s.onBattery || (s.freeMemMB > 0 && s.freeMemMB < 1024)) && tier === 'accelerated' && score < 7) tier = 'balanced';
-  if (s.cpuPct >= 75 && tier === 'accelerated' && score < 7) tier = 'balanced';
+  const realDemand = s.video || s.webgl;
+  if (!realDemand && (s.onBattery || (s.freeMemMB > 0 && s.freeMemMB < 1024) || s.cpuPct >= 75) &&
+      tier === 'accelerated' && score < 7) tier = 'balanced';
   return tier;
 }
 
@@ -134,8 +120,8 @@ function desiredTier(signals) {
 function decideGpuTier(signals, previous, nowMs, state) {
   const s = { ...DEFAULT_SIGNALS, ...(signals || {}) };
   const now = Number(nowMs) || 0;
-  const since = Number(state && state.tierSince);
-  const age = Number.isFinite(since) ? Math.max(0, now - since) : DOWNGRADE_HYSTERESIS_MS;
+  const lastEvidence = state?.lastDemandAt ?? state?.tierSince;
+  const age = Number.isFinite(lastEvidence) ? Math.max(0, now - lastEvidence) : DOWNGRADE_HYSTERESIS_MS;
   if (s.locked || s.minimized) return 'suspended';
   if (s.idleMs >= SUSPEND_IDLE_MS && !s.video && !s.audible && !s.webgl) return 'suspended';
   const desired = desiredTier(s);
@@ -190,7 +176,7 @@ function runtimePlan(signals, previous, nowMs, state, budgets) {
 }
 
 module.exports = {
-  GPU_MODE, GPU_MODES, LEGACY_GPU_MODES, TIERS,
+  GPU_MODE, GPU_MODES, LEGACY_GPU_MODES, TIERS, graphicsMenuChoice,
   DOWNGRADE_HYSTERESIS_MS, SUSPEND_IDLE_MS,
   clamp, normalizeGpuMode, migrateGpuMode, startupGpuPlan,
   demandScore, desiredTier, decideGpuTier, runtimePlan,

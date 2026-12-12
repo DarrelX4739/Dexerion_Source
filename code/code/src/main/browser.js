@@ -280,7 +280,7 @@ function resolvePopupSize(m, bounds) {
   return { ...b, width: s.width, height: s.height, x: b.x + b.width - s.width };
 }
 
-function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater, configureBrowserSession }) {
+function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater, configureBrowserSession, activeGraphicsMode }) {
   // E-dev experiment only; the default retains the stock navigation probe.
   const skipMissingNavHistoryProbe = process.env.DEX_E_DEV_SKIP_MISSING_NAV_HISTORY_PROBE === '1';
   // main.js applies the app-wide theme after createBrowser returns. Capture
@@ -290,6 +290,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   const lastIdleProbe = new WeakMap(), lastPressureProbe = new WeakMap();
   let probeRound = 0;
   const S = profile.data;
+  const bootGraphicsMode = adaptivePower.normalizeGpuMode(activeGraphicsMode);
   // Dexerion is vertical-tabs only: migrate any stored horizontal preference
   // once, then never consult the setting again.
   if (!S.settings) S.settings = {};
@@ -332,9 +333,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // scheduled by timeout (never a busy poll) with a cadence derived from the
   // current power tier. Page work is never throttled — only Dexerion's own
   // sweeps and whether views may composite are governed from here.
+  const playingMedia = new WeakMap(); // native player events, not page scripts or polling
   const power = {
     tier: 'balanced',
     tierSince: Date.now(),
+    lastDemandAt: null,
+    wasAccelerated: false,
     lastInteraction: Date.now(),
     locked: false,
     onBattery: false,
@@ -446,26 +450,38 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
   function powerSignals() {
     const now = Date.now();
-    let focused = false, minimized = false, activeTabs = 0, visibleTabs = 0, audible = false, loading = false;
+    let focused = false, minimizedWindows = 0, activeTabs = 0, audible = false, mediaActive = false, loading = false;
+    let focusedWin;
+    try { focusedWin = BrowserWindow.getFocusedWindow(); } catch {}
     for (const st of windows.values()) {
-      try { if (st.win.isMinimized()) minimized = true; } catch {}
-      try { if (BrowserWindow.getFocusedWindow() === st.win) focused = true; } catch {}
+      let minimized = false;
+      try { minimized = st.win.isMinimized(); } catch {}
+      if (minimized) minimizedWindows += 1;
+      if (focusedWin === st.win) focused = true;
       for (const t of st.tabs.values()) {
         if (!t) continue;
-        if (t.view) { visibleTabs += 1; if (t.id === st.active) activeTabs += 1; }
         if (t.loading) loading = true;
-        try { if (t.view && t.view.webContents.isCurrentlyAudible()) audible = true; } catch {}
+        const wc = t.view?.webContents;
+        if (!wc) continue;
+        try {
+          if (wc.isCurrentlyAudible()) audible = true;
+          if (!minimized && isPresented(st, t.id)) {
+            activeTabs += 1;
+            if ((playingMedia.get(wc) || 0) > 0) mediaActive = true;
+          }
+        } catch {}
       }
     }
     return {
-      focused, minimized, locked: power.locked, onBattery: power.onBattery,
+      focused, minimized: minimizedWindows > 0 && minimizedWindows === windows.size,
+      locked: power.locked, onBattery: power.onBattery,
       idleMs: now - power.lastInteraction,
       freeMemMB: Math.round(os.freemem() / 1048576),
       cpuPct: mainCpuPct(),
       activeTabCount: activeTabs,
-      video: audible, audible,
-      webgl: power.cpuPct >= 50,
-      animation: visibleTabs > activeTabs,
+      // Native media events include muted playback. CPU and a count of views
+      // are not evidence of WebGL or animations. Chromium itself sees those.
+      video: mediaActive, audible,
       loading,
       interacting: focused && (now - power.lastInteraction) < 15000,
     };
@@ -484,10 +500,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   }
   function applyPowerPlan(reason) {
     const signals = powerSignals();
-    const plan = adaptivePower.runtimePlan(signals, power.tier, Date.now(), { tierSince: power.tierSince }, BUDGETS);
+    const now = Date.now();
+    const accelerated = adaptivePower.desiredTier(signals) === 'accelerated';
+    if (accelerated || power.wasAccelerated) power.lastDemandAt = now;
+    power.wasAccelerated = accelerated;
+    const plan = adaptivePower.runtimePlan(signals, power.tier, now,
+      { tierSince: power.tierSince, lastDemandAt: power.tier === 'accelerated' ? power.lastDemandAt : null }, BUDGETS);
     if (plan.gpuTier !== power.tier) {
       power.tier = plan.gpuTier;
-      power.tierSince = Date.now();
+      power.tierSince = now;
     }
     power.plan = plan;
     power.cpuPct = signals.cpuPct;
@@ -3649,6 +3670,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const tab = windows.get(winId)?.tabs.get(tabId);
       return tab?.view?.webContents === wc ? tab : null;
     };
+    function notePlayer(delta) {
+      if (!currentTab() || wc.isDestroyed()) return;
+      const before = playingMedia.get(wc) || 0;
+      const now = Math.max(0, Math.min(4096, before + delta));
+      if (now > 0) playingMedia.set(wc, now);
+      else playingMedia.delete(wc);
+      if (Boolean(before) !== Boolean(now) && isPresented(windows.get(winId), tabId)) applyPowerPlan('media');
+    }
+    function forgetPlayers() {
+      if (playingMedia.delete(wc)) applyPowerPlan('media-ended');
+    }
+    wc.on('media-started-playing', () => notePlayer(1));
+    wc.on('media-paused', () => notePlayer(-1));
     const owner = windows.get(winId);
     if (owner && !owner.private && !owner.preview)
       websiteZoom.bind(wc, owner.accountId, () => Boolean(currentTab()));
@@ -3671,6 +3705,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       loadTimer.unref();
     };
     wc.once('destroyed', () => {
+      forgetPlayers();
       clearSizingPreview(windows.get(winId), wc);
       sizingGesture.delete(wc);
       clearWatchdog();
@@ -3695,6 +3730,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       clearSizingPreview(windows.get(winId), wc);
       sizingGesture.delete(wc);
       advanceTabIdentifier(wc, 'start', url);
+      forgetPlayers();
       nowPlaying.forgetDocument(wc);
       clearCredentialPrompt(windows.get(winId), wc);
       advanceTabCredential(wc, 'start', url);
@@ -3736,6 +3772,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       tabPatch(winId, tabId, { favicon: favs && favs.length ? favs[0] : undefined });
     });
     wc.on('render-process-gone', (_event, details) => {
+      forgetPlayers();
       clearSizingPreview(windows.get(winId), wc);
       sizingGesture.delete(wc);
       firstNoDocument.cancel(wc);
@@ -7576,6 +7613,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:settings-save', (e, patch, resizeGesture) => {
     needChrome(e);
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid settings.');
+    if (Object.hasOwn(patch, 'gpuMode')) throw new Error('Change graphics mode from the three-dot menu.');
     if (patch.restoreSession !== undefined && typeof patch.restoreSession !== 'boolean') throw new Error('Invalid session restore preference.');
     if (patch.fontSize !== undefined && !textSize.validSize(patch.fontSize)) throw new Error('Unsupported font size');
     if (Object.hasOwn(patch, 'uiZoom') && (!uiZoom.validLevel(patch.uiZoom) ||
@@ -7601,7 +7639,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       change.uiZoom = uiZoom.fromSettings({ fontSize: change.fontSize });
     if (patch.memorySaver !== undefined) change.memorySaver = Boolean(patch.memorySaver);
     if (patch.memoryCapMB !== undefined) change.memoryCapMB = clampCapMB(patch.memoryCapMB);
-    if (patch.gpuMode !== undefined) change.gpuMode = adaptivePower.normalizeGpuMode(patch.gpuMode);
     if (patch.welcomeDaily !== undefined) change.welcomeDaily = Boolean(patch.welcomeDaily);
     if (patch.skin !== undefined && UI_SKINS.includes(String(patch.skin))) change.skin = String(patch.skin);
     if (!profile.saveSettingsPatch(change, { requireFlush: Object.hasOwn(change, 'uiZoom') }))
@@ -8310,6 +8347,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         theme: st.previewMode || S.settings.theme || 'dark', skin: st.skin || uiSkin(),
         accent: S.settings.accent || '', account, keyboard: anchor.keyboard === true ? '1' : '0',
         release: releaseIdentity(app.getVersion?.()).version || '', uiZoom: String(uiZoom.level(S.settings.uiZoom)),
+        ...(st.private || st.preview ? {} : {
+          graphicsMode: adaptivePower.normalizeGpuMode(S.settings.gpuMode),
+          graphicsActive: bootGraphicsMode,
+        }),
       } });
       if (st.optionsMenu !== rec) return false;
       if (st.win.isMinimized() || !st.win.isVisible()) { closeOptionsMenu(st); return false; }
@@ -8329,6 +8370,25 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!st || e.senderFrame !== e.sender.mainFrame) return;
     const picked = typeof action === 'string' && /^[a-z-]{1,30}$/.test(action);
     if (action !== null && !picked) return;
+    const graphicsMode = adaptivePower.graphicsMenuChoice(action);
+    if (graphicsMode) {
+      // This is app-wide. Only the actual attached first-party menu in a
+      // normal window can save it; no page, AI tool or preview can do so.
+      if (st.private || st.preview) return;
+      closeOptionsMenu(st, true);
+      if (graphicsMode === S.settings.gpuMode) return;
+      const saved = profile.saveSettingsPatch({ gpuMode: graphicsMode }, { requireFlush: true });
+      if (!saved || graphicsMode !== bootGraphicsMode) {
+        const options = saved
+          ? { title: 'Graphics', message: 'Graphics preference saved',
+              detail: 'Quit and reopen Dexerion when you’re ready to apply it. This won’t restart the browser or interrupt your tabs.' }
+          : { title: 'Graphics', message: 'Couldn’t save the graphics preference.',
+              detail: 'Your current mode has not changed.', type: 'error' };
+        void showBrowserDialog(st.win, options, S.settings).catch(() => {});
+      }
+      return;
+    }
+    if (typeof action === 'string' && action.startsWith('graphics-')) return;
     closeOptionsMenu(st, true, action === null);
     if (action === 'bookmark') st.win.webContents.send('dex:menu', action, 'explicit-bookmark-choice');
     else if (picked) st.win.webContents.send('dex:menu', action);

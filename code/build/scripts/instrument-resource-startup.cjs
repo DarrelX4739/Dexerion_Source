@@ -81,6 +81,7 @@ function instrument(checkout) {
     "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai });",
     "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater });",
     "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater,\n    configureBrowserSession });",
+    "  browser = createBrowser({ profile, extensions, permissions, sessionModule: require('electron'), ai, updater,\n    configureBrowserSession, activeGraphicsMode: gpuPlan.mode });",
   ]);
   main = insert(main, entry, 'const dexResourceStartupProbe = (' + makeProbe.toString() + ')(' +
     JSON.stringify(REPORT) + ', ' + JSON.stringify(MARKS) + ');\n');
@@ -109,6 +110,7 @@ function instrument(checkout) {
     'function createBrowser({ profile, extensions, permissions, sessionModule, ai }) {',
     'function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater }) {',
     'function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater, configureBrowserSession }) {',
+    'function createBrowser({ profile, extensions, permissions, sessionModule, ai, updater, configureBrowserSession, activeGraphicsMode }) {',
   ]);
   browser = replaceOnce(browser, signature, signature.replace(' })', ', dexResourceStartupProbe })'));
   browser = insert(browser, "    win.loadFile(\n      path.join(__dirname, '../renderer/shell.html'),",

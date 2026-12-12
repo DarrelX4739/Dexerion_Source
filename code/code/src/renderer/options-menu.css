@@ -39,3 +39,16 @@ body { background:transparent; }
   border-top:1px solid var(--hair);
 }
 .mdot { width:calc(5px * var(--dx-ui-scale, 1)); height:calc(5px * var(--dx-ui-scale, 1)); border-radius:50%; background:var(--ok); }
+
+.mstatus {
+  font-size:calc(10px * var(--dx-ui-scale, 1)); color:var(--muted); flex:none;
+}
+.mgraphics .tx small {
+  display:block; margin-top:calc(3px * var(--dx-ui-scale, 1));
+  font-size:calc(11px * var(--dx-ui-scale, 1)); color:var(--muted); line-height:1.45;
+}
+.mgraphics[aria-checked="true"] .ic { color:var(--accent); }
+.mgraphics-help {
+  margin:0; padding:calc(9px * var(--dx-ui-scale, 1)) calc(11px * var(--dx-ui-scale, 1));
+  font-size:calc(11px * var(--dx-ui-scale, 1)); color:var(--muted); line-height:1.45;
+}

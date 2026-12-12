@@ -39,8 +39,33 @@ const menuActionRows = {
 const commandPaletteMenuMarkup = Object.values(menuActionRows).join('');
 const optionGroup = (label, actions) => `<div class="mgroup">${label ? `<div class="mlabel">${label}</div>` : ''}
   ${actions.map(action => menuActionRows[action]).join('')}</div>`;
+const graphicsModes = ['adaptive', 'hardware', 'software'];
+const graphicsLabels = { adaptive: 'Adaptive', hardware: 'Prefer hardware', software: 'Software only' };
+const graphicsDescriptions = {
+  adaptive: 'Lets Chromium use hardware where it helps. Background rendering is reduced.',
+  hardware: 'Prefers GPU rasterisation when supported. May use more power.',
+  software: 'Turns off hardware acceleration. Some games and video may work less well.',
+};
+const graphicsMenuEntry = `<button type="button" role="menuitem" tabindex="-1" class="mitem" data-m="graphics"
+    aria-label="Graphics" aria-haspopup="menu"><span class="ic" aria-hidden="true">◇</span><span class="tx">Graphics</span>
+    <span id="graphics-summary" class="mstatus" aria-hidden="true"></span><span aria-hidden="true">›</span></button>`;
+const graphicsMenuMarkup = ({ chosen, active }) => `<div id="dmenu" role="menu" aria-label="Graphics mode">
+  <button type="button" role="menuitem" tabindex="-1" class="mitem" data-m="graphics-back">
+    <span class="ic" aria-hidden="true">‹</span><span class="tx">Back to options</span></button>
+  <div class="mgroup" role="group" aria-label="Choose graphics mode">
+    ${graphicsModes.map(mode => `<button type="button" role="menuitemradio" aria-checked="${mode === chosen}"
+        tabindex="-1" class="mitem mgraphics" data-m="graphics-${mode}" aria-describedby="graphics-detail-${mode}">
+        <span class="ic" aria-hidden="true">${mode === chosen ? '✓' : '○'}</span>
+        <span class="tx">${graphicsLabels[mode]}<small id="graphics-detail-${mode}">${graphicsDescriptions[mode]}</small></span>
+        ${mode === active ? '<span class="mstatus" aria-hidden="true">In use</span>' : ''}
+      </button>`).join('')}
+  </div>
+  <p class="mgraphics-help">${chosen === active ? 'Manual choices apply after quitting and reopening Dexerion.'
+    : `Restart Dexerion when ready to switch to ${graphicsLabels[chosen]}. Currently using ${graphicsLabels[active]}.`}</p>
+</div>`;
 const optionsMenuMarkup = `<div id="dmenu" role="menu" aria-label="Dexerion options">
   ${optionGroup('', ['settings', 'extensions', 'accounts', 'downloads', 'history'])}
+  <div class="mgroup" id="graphics-entry">${graphicsMenuEntry}</div>
   ${optionGroup('Tabs &amp; windows', ['new-tab', 'new-window', 'new-private-window', 'reopen-tab'])}
   ${optionGroup('Window controls', ['fullscreen', 'minimize-window', 'maximize-restore-window', 'close-window', 'quit'])}
   <div class="mfoot"><span class="mdot"></span><span id="menu-release">Dexerion</span></div>

@@ -105,8 +105,8 @@ const DEFAULT_SETTINGS = {
   // Show the welcome page when Dexerion launches (Settings > Appearance).
   welcomeDaily: true,
   onboardingDecision: null, // null | skipped | finished (independent of the daily welcome)
-  // GPU policy: a single Adaptive mode (src/main/adaptive-power.js). Legacy
-  // off/balanced/full preferences are migrated to 'adaptive' on load.
+  // Graphics mode is device-local and applied on launch. Legacy preferences
+  // still migrate to Adaptive; manual overrides use distinct stored keys.
   gpuMode: 'adaptive',
 };
 

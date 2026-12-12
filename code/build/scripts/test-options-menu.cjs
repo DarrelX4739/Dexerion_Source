@@ -71,3 +71,39 @@ test('palette keeps actionable current-page tools; Settings only links to manage
   assert.match(shell,/template\.innerHTML = commandPaletteMenuMarkup/);
   assert.match(shell,/menuAction\(b\.dataset\.m, b\.dataset\.m === 'bookmark' \? 'explicit-bookmark-choice'/);
 });
+
+
+test('Graphics submenu labels current and pending choices and returns keyboard focus', t => {
+  const { window:w } = new JSDOM(read('options-menu.html'), {runScripts:'outside-only',
+    url:'https://fixture.invalid/options-menu.html?keyboard=1&graphicsMode=hardware&graphicsActive=adaptive'});
+  t.after(()=>w.close());
+  const invoked=[];
+  w.dexOptions={choose: value => invoked.push(value)};
+  w.HTMLElement.prototype.scrollIntoView=function(){};
+  w.eval(menuSource+'\n'+read('options-menu.js'));
+  const d=w.document;
+  const key=value=>d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true}));
+  assert.equal(d.querySelector('#graphics-summary').textContent, 'Restart to apply');
+  d.querySelector('[data-m=graphics]').focus(); key('ArrowRight');
+  assert.equal(d.querySelector('#dmenu').getAttribute('aria-label'), 'Graphics mode');
+  assert.equal(d.activeElement.dataset.m, 'graphics-hardware');
+  assert.equal(d.querySelector('[role=menuitemradio][aria-checked=true]').dataset.m, 'graphics-hardware');
+  assert.match(d.querySelector('.mgraphics-help').textContent, /Currently using Adaptive/);
+  assert.equal(d.querySelectorAll('[role=menuitemradio]').length, 3);
+  key('ArrowDown'); assert.equal(d.activeElement.dataset.m, 'graphics-software');
+  d.activeElement.click(); assert.deepEqual(invoked, ['graphics-software']);
+  key('Escape'); assert.equal(d.activeElement.dataset.m, 'graphics');
+  key('Escape'); assert.deepEqual(invoked, ['graphics-software',null]);
+});
+
+test('Graphics routes only through the correct first-party options sender', () => {
+  const protocol = fs.readFileSync(path.join(renderer,'../main/browser.js'),'utf8');
+  const code = protocol.slice(protocol.indexOf("ipcMain.on('dex:options-menu-choice'"),
+    protocol.indexOf("ipcMain.handle('dex:command-palette-visible'"));
+  assert.match(code,/view.webContents === e.sender/);
+  assert.match(code,/e.senderFrame !== e.sender.mainFrame/);
+  assert.match(code,/if \(st.private \|\| st.preview\) return/);
+  assert.match(code,/saveSettingsPatch\(\{ gpuMode: graphicsMode \}, \{ requireFlush: true \}\)/);
+  assert.doesNotMatch(code,/app\.(quit|relaunch|exit)\(/);
+  assert.match(protocol,/Object.hasOwn\(patch, 'gpuMode'\)\) throw/);
+});
