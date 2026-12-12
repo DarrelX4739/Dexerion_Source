@@ -1,0 +1,358 @@
+# Fresh visual reference and three one-build diagnostic navigation samples.
+name: Dexerion Windows address-bar input time-shift
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-address-time-shift.yml']
+permissions:
+  contents: read
+concurrency:
+  group: dexerion-ed-address-time-shift
+  cancel-in-progress: false
+jobs:
+  address-time-shift:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
+      && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '868cd58afd2302ea367e65fdc8d43ec4a937c05d'
+      && contains(github.event.head_commit.message, '[dexerion-windows-address-time-shift-v1]')
+    # A standard GitHub-hosted x64 Windows VM on an already-public repository.
+    # No larger runner, self-hosted runner, workflow dispatch, artifact, or Actions cache.
+    runs-on: windows-2025
+    timeout-minutes: 24
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      REVIEW_PARENT: '868cd58afd2302ea367e65fdc8d43ec4a937c05d'
+      EVENT_BEFORE: ${{ github.event.before }}
+      BASE_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+      BASE_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
+      DEV_PIN: 'dfe4cfb2fd3cd221372dc762a743015e975eb783'
+      DEV_TREE: '0ab6187745dadb4ee34015295d0fa5390be0d0b1'
+      BASE_EXE: 'cfc06c0ce417a2a4111a18ed84e542f2c6059c26e84fd8a8cf4681a509c7feb0'
+      BASE_ASAR: 'd44893a1c742324b96aa18380f27a9284054ddbd455f483ae5065137c0fadf5c'
+      DEV_EXE: 'aa06808c875567d733d71f5d2b02824714f4d6085f9cb4a870cab4e4daf3af86'
+      DEV_ASAR: 'f7aca2ab9a81e6091772cddadc18c6f17da4d9fa7ddb02a51932de49a37520fa'
+      EDGE_VERSION: '158.0.4370.61'
+      EDGE_EXE: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
+      EDGE_DLL: 'a2ac3aaf0d57e88a493675d1589d36f93c244b2a5dba59849dd7e4b514a0ddf3'
+      DX_ARTICLE_RUNTIME_MANIFEST_SHA: '23d21642a2785ee1e069d1626f826c2f4fd031eca7f9a5785d6ffb20588cc890'
+      DX_ARTICLE_APPROVED_PRIOR_RUN_ID: '48951499415'
+      DX_ARTICLE_APPROVED_REFERENCE_RUN_ID: '48954146482'
+      DX_NAVIGATION_BASELINE_RUN_ID: '48959818174'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Admit exact historic host and stage the reviewed signed Edge version without launch
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:DX_ARTICLE_RUNTIME_MANIFEST_SHA -cnotmatch '^[a-f0-9]{64}$' -or
+              $env:DX_ARTICLE_APPROVED_PRIOR_RUN_ID -notmatch '^[1-9][0-9]{0,20}$' -or
+              $env:DX_ARTICLE_APPROVED_PRIOR_RUN_ID -ceq $env:GITHUB_RUN_ID -or
+              $env:DX_ARTICLE_APPROVED_REFERENCE_RUN_ID -cne '48954146482' -or
+              $env:DX_ARTICLE_APPROVED_REFERENCE_RUN_ID -ceq $env:GITHUB_RUN_ID -or
+              $env:DX_NAVIGATION_BASELINE_RUN_ID -cne '48959818174' -or
+              $env:DX_NAVIGATION_BASELINE_RUN_ID -ceq $env:GITHUB_RUN_ID) { throw 'HOLD: no_independent_runtime_receipt' }
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              $env:EVENT_BEFORE -cne $env:REVIEW_PARENT -or
+              (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
+              (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: reviewed_host_or_source' }
+          $ev = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if ($ev.repository.private -ne $false -or $ev.created -ne $false -or $ev.forced -ne $false) {
+            throw 'HOLD: zero_cost_public_host_not_admitted'
+          }
+          $trailer = '[dexerion-windows-address-time-shift-v1]'
+          $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
+          if ($message.Count -eq 0 -or $message[-1] -cne $trailer -or
+              @($message | Where-Object { $_ -ceq $trailer }).Count -ne 1) { throw 'HOLD: reviewed_trailer' }
+          $base = 'experiments/cloud-triad-windows'
+          $expectedNew = @(
+            '.github/workflows/dexerion-windows-address-time-shift.yml',
+            "$base/typed_input_cpu.py",
+            "$base/test_typed_input_cpu.py",
+            "$base/run_typing_time_shift.py",
+            "$base/test_run_typing_time_shift.py"
+          )
+          $changed = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne $expectedNew.Count -or
+              @($changed | Where-Object { $expectedNew -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: test_only_commit' }
+          $known = @{
+            "$base/article_runtime_bounds.py"='25ea149cc86a791621b3c63d2cc89d74ec7de412'
+            "$base/ci_identity.ps1"='27ddc972159489e659c37324c86108642d2936e8'
+            "$base/observe_runtime_manifest.py"='70e8c1a243f345377d84bd042a8d6567fc7368b4'
+            "$base/resource_runner_core.py"='287425e9f1f76123c1e5acdb4d21548c6fa5d3d6'
+            "$base/reviewed_runtime_custody.py"='4683afe57bfe408092ec692d9b93d422e90a9c50'
+            "$base/stage_reviewed_oem_edge.py"='f86d86cb26e0c0f107e93a998d966b030ea6b7d4'
+            "$base/test_observe_runtime_manifest.py"='931ebcaa938abfd1f1522e69f8f87f8bd27667f7'
+            "$base/test_reviewed_runtime_custody.py"='bf69949b8eb8a14db0936f2f2b14a62bf5a9c9d5'
+            "$base/test_stage_reviewed_oem_edge.py"='75595417043e70982deb379d7f38ce6b182309ee'
+          }
+          $known.Add("$base/cloud_reading_fixture.py",'f92a4da1d35d7f7c1288b1649c84478b16fcd143')
+          $known.Add("$base/cpu_phase_observer.py",'d3396d7b3c892f88016330b291425ca57413d266')
+          $known.Add("$base/qualify_retained.py",'033f8183f1852b5183300a5d6c2cd949b0b28a3f')
+          $known.Add("$base/ram_attribution.py",'eebd757e3b196c80271a11f776a686b0fbc9fcf2')
+          $known.Add("$base/retained_fixture.py",'77d6fadac90d10a4cb113d01e2af4cb71ec8c0a3')
+          $known.Add("$base/reviewed_article_ocr.cjs",'d558e7d1d4b1f896ed48d3c60a4389ee7a44c7cb')
+          $known.Add("$base/reviewed_article_reference.py",'c12750d73fe47ab92c307a8d19c1146435a726f1')
+          $known.Add("$base/run_article_cpu_ram.py",'31d1a272605fa7dcdf9741ec9c89ef46af5f0e6f')
+          $known.Add("$base/run_article_native_reference.py",'e754690938d19b297059504ce25a6a922c9e5175')
+          $known.Add("$base/run_article_same_host.py",'1894c08e78b64465f2e728dbf2bb08f3a7f2582b')
+          $known.Add("$base/run_win_triad.py",'235c37d9a1137eca7cfb662561e75b5a4e352adb')
+          $known.Add("$base/test_cloud_reading_fixture.py",'c88e51b2b0444b6b2e68f570cd240c0ed29706d1')
+          $known.Add("$base/test_run_article_cpu_ram.py",'0a3d2f93f14abb173d337c86e58338749436b165')
+          $known.Add("$base/test_run_article_native_reference.py",'cfb164931ab2e892d6f0a31a934d28012dd43b8c')
+          $known.Add("$base/test_run_article_same_host.py",'dadc1fd3010c5758ce0af676edebb32f886915ad')
+          $known.Add("$base/win32_native.py",'4c668f86c49f6941d4fb1ae19ea68f506156f67a')
+          $known.Add("$base/win_natural_compare.py",'5e89c3305e430b6c370fe2646e6890b656a05511')
+          $known.Add("$base/win_paint_ready.py",'73f9f1839df4787abb07a7ae2e2d557b19d791c9')
+          $known.Add("$base/win_presentation.py",'c2cdc6f2bdbd2fdfc54e08917874214ecb8f2c59')
+          $known.Add("$base/win_ready_compare.py",'68898f3b96b9fd844ed25477d407fcc4d9a87ca7')
+          $known.Add('experiments/cloud-triad/diagnostic_fixture.py','318cef7bd1c27ff0047117cf1ab01231dbd9a630')
+          $known.Add('experiments/cloud-triad/visual_preflight.py','6978bec28584cc19a1d2571a0e85c5699d47a41d')
+          $known.Add("$base/reviewed_oem_source_handle.py",'8f17bc502b7aac84c6b5f1fe3ff441f7a91b32d0')
+          $known.Add("$base/stage_oem_edge_readonly_hardlinks.py",'8b24eca4b74a96c50f2623a843516e3c3d9285db')
+          $known.Add("$base/test_reviewed_oem_source_handle.py",'3d8d6334b3420ca8dbf5a3f2561455a3e5fef0e9')
+          $known.Add("$base/test_stage_oem_edge_readonly_hardlinks.py",'5b11b342ce8824b5a5fbed711b64d15f4ecdfc0c')
+          $known.Add("$base/navigation_burst_cpu.py",'b4573e050bccebfd7e977e79379d6b8522b2435b')
+          $known.Add("$base/test_navigation_burst_cpu.py",'9f57eccfef0b3cfa14efb808c996b09e8386e94d')
+          $known.Add("$base/navigation_burst_fixture.py",'b1f4549cf12cd9e84158d9b9b78d1adda9f66c3b')
+          $known.Add("$base/test_navigation_burst_fixture.py",'f39b8d3cb484501e760f48f3f89dc01994cc3e57')
+          $known.Add("$base/run_navigation_burst_pilot.py",'ee1f47d6b48a4261ea26426af11d49db9d74001a')
+          $known.Add("$base/test_run_navigation_burst_pilot.py",'590b6a2e717f130267b7f7349a743922feb2d220')
+          $known.Add("$base/typed_input_cpu.py",'19f3dfb3012ecdccc284e6ec83866d59d22a48e6')
+          $known.Add("$base/test_typed_input_cpu.py",'11999b5dacca77addda152ade06b1846dadd18ff')
+          $known.Add("$base/run_typing_time_shift.py",'e78d647191a0da6121c7286f7c41f396eb99dbc6')
+          $known.Add("$base/test_run_typing_time_shift.py",'f265d35ad13cedf63eb3880f9ad293a4bbc2849a')
+          foreach ($file in $known.Keys) {
+            if ((git rev-parse "HEAD:$file") -cne $known[$file]) { throw 'HOLD: article_harness_identity' }
+          }
+          $scope = Join-Path $env:RUNNER_TEMP ('dex-article-native-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: private_temp_scope_preexists' }
+          New-Item -ItemType Directory -Path $scope | Out-Null
+          "DX_SCOPE=$scope" >> $env:GITHUB_ENV
+          # Copy only the already approved immutable Git blobs; do not execute
+          # unreviewed workspace code or re-encode CRLF text through PowerShell.
+          $export = @'
+          from pathlib import Path, PurePosixPath
+          from subprocess import run
+          import hashlib, re, sys
+          root=Path(sys.argv[1])/"harness"
+          root.mkdir()
+          pairs=sys.argv[2:]
+          assert 0 < len(pairs) <= 48
+          for item in pairs:
+              path,marker,expected=item.partition("=")
+              leaf=PurePosixPath(path)
+              assert marker and re.fullmatch(r"[a-f0-9]{40}",expected)
+              assert not leaf.is_absolute() and len(leaf.parts)==3
+              assert leaf.parts[0]=="experiments" and leaf.parts[1] in ("cloud-triad","cloud-triad-windows")
+              assert re.fullmatch(r"[A-Za-z0-9_.-]+",leaf.name) and leaf.name not in (".","..")
+              blob=run(["git","show","HEAD:"+path],check=True,capture_output=True).stdout
+              assert 0 < len(blob) < 1_048_576
+              assert hashlib.sha1(b"blob "+str(len(blob)).encode()+b"\x00"+blob).hexdigest()==expected
+              file=root.joinpath(*leaf.parts)
+              file.parent.mkdir(parents=True,exist_ok=True)
+              with file.open("xb") as out: out.write(blob)
+          '@
+          $argsList=@($known.Keys | Sort-Object | ForEach-Object { "$_=$($known[$_])" })
+          & python -I -B -c $export $scope @argsList *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: could_not_materialize_reviewed_harness' }
+          $base = Join-Path $scope 'harness/experiments/cloud-triad-windows'
+          "DX_HARNESS=$base" >> $env:GITHUB_ENV
+          . "$base/ci_identity.ps1"
+          function Seal-Edge {
+            try {
+              $edge = Read-OemImage -Role edge
+              if ($edge.Sha -cne $env:EDGE_EXE -or $edge.Version -cne $env:EDGE_VERSION) { throw 'pin' }
+              $dll = Get-Item -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($edge.Path)) ($edge.Version + '/msedge.dll'))
+              if ($dll.PSIsContainer -or $dll.Length -le 0 -or $dll.Length -gt 750MB -or
+                  ($dll.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'engine' }
+              $sig = Get-AuthenticodeSignature -LiteralPath $dll.FullName
+              if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation' -or
+                  [string]$dll.VersionInfo.ProductVersion -notmatch ('^' + [regex]::Escape($env:EDGE_VERSION) + '(?:$|\s)') -or
+                  (Get-FileHash -LiteralPath $dll.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EDGE_DLL) { throw 'engine' }
+              return @{ path=$edge.Path; engine=$dll.FullName }
+            } catch { throw 'HOLD: pinned_signed_Edge_unavailable' }
+          }
+          $edge = Seal-Edge
+          $env:DX_EDGE = $edge.path
+          $env:DX_EDGE_ENGINE = $edge.engine
+          $env:DX_SCOPE = $scope
+          $env:TMP = $scope
+          $env:TEMP = $scope
+          & python -B -Werror -m unittest discover -s $base -p 'test_stage_reviewed_oem_edge.py' *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: staging_copy_unit_tests' }
+          foreach ($name in @('test_reviewed_oem_source_handle.py','test_stage_oem_edge_readonly_hardlinks.py')) {
+            & python -B -Werror -m unittest discover -s $base -p $name *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: held_oem_source_offline_checks' }
+          }
+          $env:DX_ARTICLE_OEM_SOURCE_HARDLINK_STAGE='reviewed-oem-source-readhold-v1'
+          $held=@(& python -B -Werror "$base/stage_oem_edge_readonly_hardlinks.py" 2>$null)
+          $heldCode=$LASTEXITCODE
+          if ($held.Count -ne 1 -or $held[0] -cnotmatch '^DEX_ARTICLE_HELD_OEM_STAGE (source_scope_unverified|source_inventory_unverified|source_held_read_unverified|private_copy_unverified|closed_copy_readback_unverified|source_final_drift|copy_verified_no_browser_launch)$') {
+            throw 'HOLD: redacted_held_stage_outcome_unverified'
+          }
+          Write-Output $held[0]
+          if ($heldCode -ne 0 -or $held[0] -cne 'DEX_ARTICLE_HELD_OEM_STAGE copy_verified_no_browser_launch') {
+            throw 'HOLD: held_oem_source_stage_not_admitted'
+          }
+          $copyExe=Join-Path $scope 'EDGE/Application/msedge.exe'
+          $copyDll=Join-Path $scope ('EDGE/Application/' + $env:EDGE_VERSION + '/msedge.dll')
+          foreach ($item in @(@{p=$copyExe;h=$env:EDGE_EXE},@{p=$copyDll;h=$env:EDGE_DLL})) {
+            $sig=Get-AuthenticodeSignature -LiteralPath $item.p
+            if (!(Test-Path -LiteralPath $item.p -PathType Leaf) -or $sig.Status -ne 'Valid' -or
+                $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation' -or
+                (Get-FileHash -LiteralPath $item.p -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item.h) {
+              throw 'HOLD: staging_signed_Edge_copy_refused'
+            }
+          }
+          "DX_EDGE=$copyExe" >> $env:GITHUB_ENV
+          "DX_EDGE_ENGINE=$copyDll" >> $env:GITHUB_ENV
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+          path: exact-beta-src
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 'dfe4cfb2fd3cd221372dc762a743015e975eb783'
+          path: exact-dfe4-src
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.23.0'
+          architecture: x64
+      - name: Rebuild and verify exact historical hosted bytes, no installer
+        timeout-minutes: 8
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ((node --version) -cne 'v24.23.0' -or (npm.cmd --version) -cne '11.21.3') { throw 'HOLD: build_runtime' }
+          $env:npm_config_cache = Join-Path $env:DX_SCOPE 'npm-temp'
+          $env:ELECTRON_CACHE = Join-Path $env:DX_SCOPE 'electron-temp'
+          $env:ELECTRON_BUILDER_CACHE = Join-Path $env:DX_SCOPE 'electron-builder-temp'
+          $rows = @(
+            @{ label='BETA'; dir='exact-beta-src'; pin=$env:BASE_PIN; tree=$env:BASE_TREE; exe=$env:BASE_EXE; asar=$env:BASE_ASAR },
+            @{ label='DFE4'; dir='exact-dfe4-src'; pin=$env:DEV_PIN; tree=$env:DEV_TREE; exe=$env:DEV_EXE; asar=$env:DEV_ASAR }
+          )
+          $versionReadback = @'
+          const fs=require('node:fs');
+          const a=require('@electron/asar');
+          const q=JSON.parse(a.extractFile(process.argv[1],'package.json').toString());
+          const r=fs.readFileSync('node_modules/electron/dist/version','utf8').trim().replace(/^v/,'');
+          const locked=require('./package-lock.json').packages['node_modules/electron'].version;
+          if(q.name!=='dexerion'||q.version!=='1.0.0'||r!=='44.11.6'||r!==locked)process.exit(1);
+          '@
+          foreach ($item in $rows) {
+            Push-Location (Join-Path $item.dir 'code/build')
+            try {
+              if ((git rev-parse HEAD) -cne $item.pin -or (git rev-parse 'HEAD^{tree}') -cne $item.tree) { throw 'HOLD: product_source' }
+              $target = Join-Path $env:DX_SCOPE $item.label
+              & npm.cmd ci --include=dev --no-audit --no-fund *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'HOLD: locked_build_dependencies' }
+              & node node_modules/electron/install.js *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'HOLD: exact_electron_runtime' }
+              & node node_modules/electron-builder/cli.js --win dir --x64 --config electron-builder.json "--config.directories.output=$target" --publish never *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'HOLD: unpacked_app_build' }
+              $exe = Join-Path $target 'win-unpacked/Dexerion.exe'
+              $asar = Join-Path $target 'win-unpacked/resources/app.asar'
+              if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $asar -PathType Leaf) -or
+                  (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item.exe -or
+                  (Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item.asar) { throw 'HOLD: exact_hosted_package_changed' }
+              & node scripts/check-packaged-footprint.cjs $asar *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'HOLD: asar_footprint' }
+              & node -e $versionReadback $asar *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'HOLD: packaged_versions_changed' }
+              "DX_$($item.label)=$exe" >> $env:GITHUB_ENV
+              Write-Output "DEX_ARTICLE_BUILD_BYTES $($item.label) 1.0.0 44.11.6 $($item.exe) $($item.asar)"
+            } finally { Pop-Location }
+          }
+      - name: Recreate and match the prior independent staged runtime digest, before native activity
+        timeout-minutes: 3
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $env:TEMP = $env:DX_SCOPE
+          $env:TMP = $env:DX_SCOPE
+          $base = $env:DX_HARNESS
+          foreach ($name in @('test_reviewed_runtime_custody.py','test_observe_runtime_manifest.py')) {
+            & python -B -Werror -m unittest discover -s $base -p $name *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: complete_custody_offline_tests' }
+          }
+          # Only the pure staging interface: no native comparison module import.
+          $observer = @'
+          import json, os, pathlib, re, sys
+          base,scope=map(pathlib.Path,sys.argv[1:])
+          expected=pathlib.Path(os.environ["RUNNER_TEMP"])/("dex-article-native-"+os.environ["GITHUB_RUN_ID"])
+          if os.name!="nt" or not re.fullmatch(r"[1-9][0-9]{0,20}",os.environ["GITHUB_RUN_ID"]) or scope!=expected or scope.resolve(strict=True)!=scope or base!=scope/"harness"/"experiments"/"cloud-triad-windows":
+              raise SystemExit(1)
+          sys.path.insert(0,str(base))
+          from observe_runtime_manifest import observe_and_write
+          value=observe_and_write(scope)
+          print("DEX_ARTICLE_RUNTIME_OBSERVATION "+json.dumps(value,sort_keys=True,separators=(",",":")))
+          '@
+          $line = @(& python -I -B -Werror -c $observer $base $env:DX_SCOPE 2>$null)
+          if ($LASTEXITCODE -ne 0 -or $line.Count -ne 1 -or $line[0].Length -gt 1200 -or
+              $line[0] -cnotmatch '^DEX_ARTICLE_RUNTIME_OBSERVATION \{') { throw 'HOLD: runtime_manifest_observation' }
+          $out=$line[0].Substring('DEX_ARTICLE_RUNTIME_OBSERVATION '.Length) | ConvertFrom-Json
+          $lock=Join-Path $env:DX_SCOPE 'private-article-runtime-lock.json'
+          if ($out.assetManifestSha256 -cne $env:DX_ARTICLE_RUNTIME_MANIFEST_SHA -or
+              (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_ARTICLE_RUNTIME_MANIFEST_SHA) {
+            throw 'HOLD: independent_runtime_manifest_mismatch'
+          }
+          Write-Output "DEX_ARTICLE_RUNTIME_REPRODUCED $($out.assetManifestSha256)"
+          # No paths, installation files, runtime lock, images or rows uploaded.
+      - name: Verify local visual controls, then measure six early or late address-entry arms
+        timeout-minutes: 12
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $env:TEMP = $env:DX_SCOPE
+          $env:TMP = $env:DX_SCOPE
+          $base = $env:DX_HARNESS
+          foreach ($name in @('test_cloud_reading_fixture.py','test_run_article_cpu_ram.py',
+                               'test_run_article_native_reference.py','test_run_article_same_host.py',
+                               'test_navigation_burst_cpu.py','test_navigation_burst_fixture.py',
+                               'test_run_navigation_burst_pilot.py','test_typed_input_cpu.py',
+                               'test_run_typing_time_shift.py')) {
+            & python -B -Werror -m unittest discover -s $base -p $name *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: private_diagnostic_offline_tests' }
+          }
+          $env:DX_ARTICLE_NATIVE_REFERENCE_STAGE='reviewed-same-job-reference-v1'
+          $env:DX_TYPED_CONTROL_ADMISSION='reviewed-dfe4-address-time-shift-v1'
+          $which=Get-Command node.exe -CommandType Application | Select-Object -First 1
+          if ($null -eq $which -or (node --version) -cne 'v24.23.0') { throw 'HOLD: reviewed_node_unavailable' }
+          $nodePath=$which.Source
+          $env:DX_ARTICLE_OCR_NODE_SHA=(Get-FileHash -LiteralPath $nodePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:DX_ARTICLE_OCR_WORKER_SHA='fa4238152ba50a5a16bc46a1c3028458b7ebf9731c7df5e600194eddc50206ba'
+          $projected=@(& python -B -Werror "$base/run_typing_time_shift.py" $nodePath 2>$null)
+          $native=$LASTEXITCODE
+          if ($projected.Count -ne 1 -or $projected[0].Length -gt 12288) { throw 'HOLD: invalid_address_time_shift_projector' }
+          if ($native -eq 1 -and $projected[0] -cmatch '^DEX_ADDRESS_TIME_SHIFT_HOLD (host_custody|local_reference|fixed_profile|baseline_visible|address_input_or_sampling|visible_chrome_change|unchanged_page_and_transport|typed_endpoint_custody|output_incomplete)$') {
+            Write-Output $projected[0]
+            throw 'HOLD: address_time_shift_incomplete'
+          }
+          if ($native -ne 0 -or $projected[0] -cnotmatch '^DEX_ADDRESS_TIME_SHIFT \{') { throw 'HOLD: invalid_address_time_shift_projector' }
+          try {
+            $result=$projected[0].Substring('DEX_ADDRESS_TIME_SHIFT '.Length) | ConvertFrom-Json
+            if ($result.format -cne 'dexerion-hosted-win-address-time-shift-v1' -or
+                $result.state -cne 'same_build_time_shift_diagnostic_only' -or $result.providerCompletionMode -cne 'custom_not_mapped' -or
+                $result.typedEndpointConnectionsObserved -ne $false -or $result.exactDraftReadBack -ne $false -or $result.latencyMeasured -ne $false -or
+                $result.samples.Count -ne 6 -or ($result.sequence -join ',') -cne 'early,late,late,early,early,late' -or
+                $null -ne $result.gpu -or $null -ne $result.power -or $null -ne $result.score -or $null -ne $result.roleBreakdown) {
+              throw 'receipt'
+            }
+          } catch { throw 'HOLD: invalid_address_time_shift_projection_shape' }
+          Write-Output $projected[0]
