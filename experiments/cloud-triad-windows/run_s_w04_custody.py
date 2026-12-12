@@ -20,6 +20,7 @@ SCOPE_TOKEN = "reviewed-s-w04-stage2-custody-v1"
 ARM_TOKEN = "reviewed-s-w04-native-cpu-ram-v1"
 HOLD = "DEX_S_W04_CUSTODY_HOLD "
 SEAL = "DEX_S_W04_STAGE2_REPLAY "
+DIAG = "DEX_S_W04_SEAL_DIAG "
 
 
 class Refuse(ValueError):
@@ -31,7 +32,8 @@ def need(ok):
         raise Refuse("s_w04_stage2_custody_unverified")
 
 
-def exact_scope(env):
+def exact_scope(env, at=lambda _phase: None):
+    at("host_environment_unverified")
     fixed = {
         "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "DarrelX4739/Dexerion_Source",
         "GITHUB_REF": "refs/heads/E-dev", "GITHUB_EVENT_NAME": "push",
@@ -41,10 +43,12 @@ def exact_scope(env):
         "DX_S_W04_STAGE2": SCOPE_TOKEN,
     }
     need(os.name == "nt" and all(env.get(k) == v for k, v in fixed.items()))
+    at("workflow_run_binding_unverified")
     run = env.get("GITHUB_RUN_ID", "")
     head = env.get("GITHUB_SHA", "")
     need(re.fullmatch(r"[1-9][0-9]{0,20}", run) and run != STAGE1_RUN
          and re.fullmatch(r"[0-9a-f]{40}", head) and env.get("GITHUB_WORKFLOW_SHA") == head)
+    at("exact_stage_path_unverified")
     temp = Path(env["RUNNER_TEMP"]).resolve(strict=True)
     area = temp / ("dex-article-native-" + run)
     own = area / "harness" / "experiments" / "cloud-triad-windows" / "run_s_w04_custody.py"
@@ -190,8 +194,76 @@ def validate_native_line(line):
     return line
 
 
+def diagnostic_replay(area, obs, at):
+    """Diagnose the original replay gates, without exporting bytes or authorizing timing."""
+    c = obs.c
+    lock = area / obs.LOCK
+    at("scope_chain_unverified")
+    c._chain(area, area)
+    at("lock_not_exclusively_fresh")
+    try:
+        lock.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        need(False)
+    scans = {}
+    for role in ROLES:
+        at("source_runtime_snapshot_unverified" if role == "s_source_build" else "edge_runtime_snapshot_unverified")
+        scans[role] = obs.snapshot(area, role)
+    for role in ROLES:
+        at("runtime_generation_recheck_unverified")
+        _, expected, state = scans[role]
+        need(c._observe(area, area.joinpath(*obs.ROOTS[role]), expected) == state)
+    at("stage1_serialization_unverified")
+    rows = {k: x[0] for k, x in scans.items()}
+    manifest = {"format": obs.FORMAT, "source": [obs.SOURCE, obs.TREE, "1.0.0", "44.11.6"],
+                "edge": c.EDGE_VERSION, "roles": rows}
+    raw = (json.dumps(manifest, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
+    need(0 < len(raw) <= c.lab.MAX_LOCK)
+    at("lock_exclusive_write_unverified")
+    c._chain(area, area)
+    with lock.open("xb") as f:
+        need(f.write(raw) == len(raw))
+    at("lock_roundtrip_unverified")
+    closed, _ = c._bounded_read(lock, len(raw), raw=True)
+    need(raw == closed)
+    at("stage1_role_counts_differ")
+    need({k: {"files": len(v["files"]), "dirs": len(v["dirs"])} for k,v in rows.items()} == COUNTS)
+    at("stage1_complete_digest_differs")
+    need(hmac.compare_digest(hashlib.sha256(raw).hexdigest(), MANIFEST))
+    at("final_pinned_lock_readback_unverified")
+    lock_read(area, obs)
+    return "stage1_exact_match_no_browser_launch"
+
+
+def diagnostic_main():
+    phase = "host_environment_unverified"
+
+    def at(label):
+        nonlocal phase
+        phase = label
+
+    try:
+        area = exact_scope(os.environ, at)
+        at("unexpected_native_arm_token")
+        need("DX_S_W04_ARM" not in os.environ)
+        cpy = area / "harness" / "experiments"
+        sys.path[:0] = [str(cpy / "cloud-triad-windows")]
+        at("fixed_staging_dependencies_unverified")
+        obs = importlib.import_module("observe_s_w04_runtime")
+        stage = diagnostic_replay(area, obs, at)
+    except Exception:
+        print(DIAG + phase)
+        return 1
+    print(DIAG + stage)
+    return 0
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
+    if args == ["--diagnose-seal"]:
+        return diagnostic_main()
     phase = "exact_scope_unverified"
     try:
         need(args in (["--seal"], ["--native"]))
