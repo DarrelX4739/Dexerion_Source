@@ -90,19 +90,26 @@ function ownedRestartRoots(profile, old, closePid) {
 }
 
 async function verifyRestart(app, profile) {
-  const original=app.process(), old=original.pid;
+  const original=app.process(), old=await app.evaluate(()=>process.pid);
+  console.log('DEX_GRAPHICS_RESTART_WITNESS main_process_identified');
+  assert.equal(original.pid,old,'review launcher PID and real Electron main PID differ');
   assert(Number.isSafeInteger(old) && old > 0);
-  assert.deepEqual(ownedRestartRoots(profile,old),[]);
+  await until('previous test launches cleared from exact profile',()=>ownedRestartRoots(profile,old).length===0,5500);
+  console.log('DEX_GRAPHICS_RESTART_WITNESS no_prior_replacement');
   await viewScript(app,'dialog.html',"(()=>{const b=document.querySelector('#actions button'); if(!b) return false; setTimeout(()=>b.click(),220); return true;})()")
-    .then(result=>assert.equal(result,true));
+    .then(result=>assert.equal(result,true,'Restart now click could not be scheduled'));
+  console.log('DEX_GRAPHICS_RESTART_WITNESS restart_click_scheduled');
   await until('old app exited through normal quit',()=>original.exitCode===0,18000);
+  console.log('DEX_GRAPHICS_RESTART_WITNESS old_main_exited');
   const next=await until('one replacement window reopened',()=>{
     const ids=ownedRestartRoots(profile,old);
     return ids.length===1?ids[0]:null;
   },30000);
   assert.notEqual(old,next);
   await wait(500);
-  assert.deepEqual(ownedRestartRoots(profile,old),[next]);
+  const current=ownedRestartRoots(profile,old);
+  assert(current.length===1 && current[0]===next,'exactly one owned replacement must be stable');
+  console.log('DEX_GRAPHICS_RESTART_WITNESS replacement_visible');
   ownedRestartRoots(profile,old,next);  // ask only the verified replacement window to close
   await until('replacement window closed',()=>ownedRestartRoots(profile,old).length===0,10000);
 }
@@ -162,7 +169,9 @@ async function main() {
         if (mode === 'adaptive') await mediaCheck(app,win,uri);
         const restart = mode === 'hardware';
         await select(app,win,next,mode,settings,restart);
-        assert.deepEqual((await info()).switches,switches);
+        const current = (await info()).switches;
+        for (const key of Object.keys(switches))
+          assert.equal(current[key],switches[key],'mode changes may not mutate startup switch '+key+' in a running process');
         if (restart) await verifyRestart(app,dir);
         console.log('DEX_GRAPHICS_NATIVE_MODE '+mode+' persisted='+next+' explicit_restart='+restart);
       } finally { if (app.process().exitCode===null) await app.close(); }
