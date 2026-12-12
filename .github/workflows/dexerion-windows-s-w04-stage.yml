@@ -16,8 +16,8 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == 'e261d1bb1419f62f38bf9f1897e70460572b9c42'
-      && contains(github.event.head_commit.message, '[dexerion-windows-s-w04-stage]')
+      && github.event.before == '61b56176546259020046dd15e19a57a5d3209d44'
+      && contains(github.event.head_commit.message, '[dexerion-windows-s-w04-stage-parse-fix]')
     # A standard GitHub-hosted x64 Windows VM on an already-public repository.
     # No larger runner, self-hosted runner, workflow dispatch, artifact, or Actions cache.
     runs-on: windows-2025
@@ -26,7 +26,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      REVIEW_PARENT: 'e261d1bb1419f62f38bf9f1897e70460572b9c42'
+      REVIEW_PARENT: '61b56176546259020046dd15e19a57a5d3209d44'
       EVENT_BEFORE: ${{ github.event.before }}
       S_SOURCE: 'c5958fef8a1417ae2038472bba5a4f04bf28b844'
       S_TREE: 'd4f8cefcaac5f62f79435f6e97707ef0f3fb6ac4'
@@ -45,6 +45,39 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
+      - name: Parse four exact committed PowerShell blocks before Edge copy or build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or
+              (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: powershell_stage_source' }
+          $path = '.github/workflows/dexerion-windows-s-w04-stage.yml'
+          $lines = @(& git --no-pager show "HEAD:$path" 2>$null)
+          if ($LASTEXITCODE -ne 0 -or $lines.Count -lt 1 -or $lines.Count -gt 1000) {
+            throw 'HOLD: powershell_stage_block_layout'
+          }
+          $entries = @(for ($row = 0; $row -lt $lines.Count; $row++) {
+            if ($lines[$row] -ceq '        run: |') { $row }
+          })
+          if ($entries.Count -ne 4) { throw 'HOLD: powershell_stage_block_layout' }
+          foreach ($step in 0..3) {
+            $block = [Collections.Generic.List[string]]::new()
+            for ($row = $entries[$step] + 1; $row -lt $lines.Count; $row++) {
+              $line = $lines[$row]
+              if ($line.Length -eq 0) { $block.Add('') }
+              elseif ($line.StartsWith('          ', [StringComparison]::Ordinal)) { $block.Add($line.Substring(10)) }
+              else { break }
+            }
+            if ($block.Count -lt 1) { throw 'HOLD: powershell_stage_block_layout' }
+            $tokens = $null
+            $parseErrors = $null
+            try {
+              $source = ($block -join [Environment]::NewLine) + [Environment]::NewLine
+              [void][System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$parseErrors)
+            } catch { throw ('HOLD: powershell_stage_ast_' + $step) }
+            if ($null -ne $parseErrors -and $parseErrors.Count -ne 0) { throw ('HOLD: powershell_stage_ast_' + $step) }
+          }
+          Write-Output 'DEX_S_W04_STAGE_AST verified_four_committed_powershell_blocks'
       - name: Admit exact historic host and hold the signed OEM Edge source only for copy
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
@@ -61,18 +94,14 @@ jobs:
           if ($ev.repository.private -ne $false -or $ev.created -ne $false -or $ev.forced -ne $false) {
             throw 'HOLD: zero_cost_public_host_not_admitted'
           }
-          $trailer = '[dexerion-windows-s-w04-stage]'
+          $trailer = '[dexerion-windows-s-w04-stage-parse-fix]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $trailer -or
               @($message | Where-Object { $_ -ceq $trailer }).Count -ne 1) { throw 'HOLD: reviewed_trailer' }
           $base = 'experiments/cloud-triad-windows'
-          $expectedNew = @(
-            '.github/workflows/dexerion-windows-s-w04-stage.yml',
-            "$base/observe_s_w04_runtime.py"
-          )
-          $changed = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
-          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne $expectedNew.Count -or
-              @($changed | Where-Object { $expectedNew -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: test_only_commit' }
+          $changed = @(git -c core.quotePath=false diff --name-status --no-renames HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or
+              $changed[0] -cne "M`t.github/workflows/dexerion-windows-s-w04-stage.yml") { throw 'HOLD: test_only_commit' }
           $known = @{
             "$base/article_runtime_bounds.py"='25ea149cc86a791621b3c63d2cc89d74ec7de412'
             "$base/ci_identity.ps1"='27ddc972159489e659c37324c86108642d2936e8'
@@ -224,24 +253,24 @@ jobs:
             & node scripts/check-packaged-footprint.cjs $asar *> $null
             if ($LASTEXITCODE -ne 0) { throw 'HOLD: asar_footprint' }
             $sourceReadback = @'
-            const fs=require('node:fs'), crypto=require('node:crypto'), path=require('node:path');
-            const a=require('@electron/asar'), p=process.argv[1];
-            const q=JSON.parse(a.extractFile(p,'package.json').toString());
-            const r=fs.readFileSync('node_modules/electron/dist/version','utf8').trim().replace(/^v/,'');
-            if(q.name!=='dexerion'||q.version!=='1.0.0'||r!=='44.11.6'||
-               r!==require('./package-lock.json').packages['node_modules/electron'].version)process.exit(1);
-            const checks={
-              'src/renderer/options-menu-content.js':'d129579c7b21820c5ac4a3ae495d70ade0d9cfe7',
-              'src/renderer/pages/privacy.html':'826c904c1f0a21ed0f1d7b768dc04a1f06e49f54',
-              'src/renderer/pages/settings.html':'65e3bace5a7696aed373a51d10c310af58bc4865',
-              'src/main/browser.js':'1ece9ed595ea9521c4a90ad6c410183404df8a42'
-            };
-            for(const [k,expected] of Object.entries(checks)){
-              const b=a.extractFile(p,k.split('/').join(path.sep));
-              const actual=crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
-              if(actual!==expected)process.exit(1);
-            }
-            '@
+          const fs=require('node:fs'), crypto=require('node:crypto'), path=require('node:path');
+          const a=require('@electron/asar'), p=process.argv[1];
+          const q=JSON.parse(a.extractFile(p,'package.json').toString());
+          const r=fs.readFileSync('node_modules/electron/dist/version','utf8').trim().replace(/^v/,'');
+          if(q.name!=='dexerion'||q.version!=='1.0.0'||r!=='44.11.6'||
+             r!==require('./package-lock.json').packages['node_modules/electron'].version)process.exit(1);
+          const checks={
+            'src/renderer/options-menu-content.js':'d129579c7b21820c5ac4a3ae495d70ade0d9cfe7',
+            'src/renderer/pages/privacy.html':'826c904c1f0a21ed0f1d7b768dc04a1f06e49f54',
+            'src/renderer/pages/settings.html':'65e3bace5a7696aed373a51d10c310af58bc4865',
+            'src/main/browser.js':'1ece9ed595ea9521c4a90ad6c410183404df8a42'
+          };
+          for(const [k,expected] of Object.entries(checks)){
+            const b=a.extractFile(p,k.split('/').join(path.sep));
+            const actual=crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+            if(actual!==expected)process.exit(1);
+          }
+          '@
             & node -e $sourceReadback $asar *> $null
             if ($LASTEXITCODE -ne 0) { throw 'HOLD: exact_s_packaged_content' }
           } finally { Pop-Location }
