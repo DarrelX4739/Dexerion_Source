@@ -51,10 +51,11 @@ const full=(browser,url,test)=>browser.evaluate(async ({BrowserWindow,webContent
     delete globalThis.__dxTaskbarFixture;
     return item.rows;
   }
-  if(test==='click' || test==='state'){
+  if(test==='click' || test==='state' || test==='visible'){
     const views=w.contentView.children.filter(v=>v.webContents===target);
-    if(views.length!==1||!views[0].getVisible()||w.isMinimized()||!w.isVisible())
-      throw Error('taskbar_fixture_not_visible');
+    const visible=views.length===1&&views[0].getVisible()&&!w.isMinimized()&&w.isVisible();
+    if(test==='visible')return visible;
+    if(!visible)throw Error('taskbar_fixture_not_visible');
     const hit=await target.executeJavaScript('(() => {const b=document.querySelector("#fs");const r=b.getBoundingClientRect();const x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2);return {x,y,top:document.elementFromPoint(x,y)===b,result:b.dataset.result}})()');
     if(test==='state')return ['ready','clicked','untrusted','fulfilled','rejected'].includes(hit?.result)?hit.result:'unknown';
     if(!hit?.top||hit.x<20||hit.x>275||hit.y<20||hit.y>175)throw Error('taskbar_click_out_of_bounds');
@@ -102,7 +103,7 @@ async function run(){
     url='http://'+authority+'/fullscreen';
     phase='launch';
     app=await electron.launch({executablePath:exe,cwd:path.dirname(exe),chromiumSandbox:true,
-           args:['--user-data-dir='+root],env:{...process.env},timeout:120000});
+           args:['--user-data-dir='+root,url],env:{...process.env},timeout:120000});
     phase='app_identity';
     const identity=await app.evaluate(({app},p)=>{
       const path=process.getBuiltinModule('path');
@@ -115,10 +116,11 @@ async function run(){
     await expect.poll(()=>win.url(),{timeout:15000}).toMatch(/\/renderer\/shell\.html/);
     await expect.poll(()=>win.evaluate(()=>Boolean(window.dexerion)),{timeout:15000}).toBe(true);
     phase='local_fixture_ready';
-    const closed=await win.evaluate(uri=>window.dexerion.invoke('dex:new-tab',uri,false),url);
-    assert(closed);
     await expect.poll(()=>app.evaluate(({webContents},u)=>webContents.getAllWebContents().some(x=>x.getURL()===u&&!x.isLoading()),url),
        {timeout:15000}).toBe(true);
+    // A preloaded renderer or loaded-but-background tab is insufficient.
+    // Normal external-link startup selects the page after session restore.
+    await expect.poll(()=>full(app,url,'visible'),{timeout:12000}).toBe(true);
     phase='desktop_work_area';
     const state=await full(app,url,'bounds');
     assert.equal(state.scale,1);
