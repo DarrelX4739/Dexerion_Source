@@ -11,15 +11,15 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == 'dfe4cfb2fd3cd221372dc762a743015e975eb783'
-      && contains(github.event.head_commit.message, '[dexerion-windows-graphics-restart-witness]')
+      && github.event.before == '33a32d7e4bc620605e77e012855245c4d707b1fc'
+      && contains(github.event.head_commit.message, '[dexerion-windows-graphics-real-root]')
     runs-on: windows-2025
     timeout-minutes: 18
     defaults:
       run:
         shell: pwsh
     env:
-      REVIEW_PARENT: 'dfe4cfb2fd3cd221372dc762a743015e975eb783'
+      REVIEW_PARENT: '33a32d7e4bc620605e77e012855245c4d707b1fc'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -35,7 +35,7 @@ jobs:
               $env:ImageVersion -cne '20261207.335.1' -or
               (Get-Process -Id $PID).SessionId -eq 0 -or (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
               (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: desktop or scope' }
-          $trailer = '[dexerion-windows-graphics-restart-witness]'
+          $trailer = '[dexerion-windows-graphics-real-root]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $trailer) { throw 'HOLD: trailer' }
           $pins = @{
@@ -43,7 +43,7 @@ jobs:
             'code/code/src/main/graphics-restart.js' = 'c7bb4c8c5fcdf04db5cb29ec0dab6c0df24ebe06'
             'code/build/scripts/instrument-resource-startup.cjs' = '605fd88a7a79291145a3b0b6da7227edbb41f5f8'
             'code/build/scripts/test-adaptive-power.js' = '6dfb2b54e1c6927d5ddd303cb7e34f31db74fd99'
-            'code/build/scripts/test-gpu-modes.js' = 'f31b57a9d5f0382c478eebec14a1dc0dbd7dc6a1'
+            'code/build/scripts/test-gpu-modes.js' = '0173364b13a06f1f6bb031b33ce4ce149990fd8d'
             'code/build/scripts/test-options-menu.cjs' = '56476414870b0fb4b0964d9f1c24c8a6fcde357c'
             'code/code/main.js' = '17f3d25565311e287d657a32dd18fe2b51fecb1b'
             'code/code/src/main/adaptive-power.js' = '84b47da0b80643a108a95b832725c4fa8eca0edf'

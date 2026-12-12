@@ -90,24 +90,26 @@ function ownedRestartRoots(profile, old, closePid) {
 }
 
 async function verifyRestart(app, profile) {
-  const original=app.process(), old=await app.evaluate(()=>process.pid);
-  console.log('DEX_GRAPHICS_RESTART_WITNESS main_process_identified');
-  assert.equal(original.pid,old,'review launcher PID and real Electron main PID differ');
+  // Playwright may expose its Windows launcher PID rather than the
+  // running Chromium root. Corroborate Electron's real main PID with the
+  // single visible OS-owned root on this exact executable and test profile.
+  const old=await app.evaluate(()=>process.pid);
   assert(Number.isSafeInteger(old) && old > 0);
-  await until('previous test launches cleared from exact profile',()=>ownedRestartRoots(profile,old).length===0,5500);
-  console.log('DEX_GRAPHICS_RESTART_WITNESS no_prior_replacement');
+  await until('one exact original Windows app window',()=>{
+    const live=ownedRestartRoots(profile,0);
+    return live.length===1 && live[0]===old;
+  },6500);
+  console.log('DEX_GRAPHICS_RESTART_WITNESS original_visible_owned_root');
   await viewScript(app,'dialog.html',"(()=>{const b=document.querySelector('#actions button'); if(!b) return false; setTimeout(()=>b.click(),220); return true;})()")
     .then(result=>assert.equal(result,true,'Restart now click could not be scheduled'));
   console.log('DEX_GRAPHICS_RESTART_WITNESS restart_click_scheduled');
-  await until('old app exited through normal quit',()=>original.exitCode===0,18000);
-  console.log('DEX_GRAPHICS_RESTART_WITNESS old_main_exited');
-  const next=await until('one replacement window reopened',()=>{
-    const ids=ownedRestartRoots(profile,old);
-    return ids.length===1?ids[0]:null;
-  },30000);
+  const next=await until('one replacement window reopened after original disappeared',()=>{
+    const ids=ownedRestartRoots(profile,0);
+    return ids.length===1 && ids[0]!==old?ids[0]:null;
+  },32000);
   assert.notEqual(old,next);
   await wait(500);
-  const current=ownedRestartRoots(profile,old);
+  const current=ownedRestartRoots(profile,0);
   assert(current.length===1 && current[0]===next,'exactly one owned replacement must be stable');
   console.log('DEX_GRAPHICS_RESTART_WITNESS replacement_visible');
   ownedRestartRoots(profile,old,next);  // ask only the verified replacement window to close
