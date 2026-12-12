@@ -8,6 +8,7 @@ const adaptivePower = require('./adaptive-power');
 const { DEFAULT_THEME, DEFAULT_ACCENT, appearancePatch } = require('./appearance');
 const { normalizeSize } = require('./text-size');
 const uiZoom = require('./ui-zoom');
+const { MAX_MEDIA_RULE_BYTES } = require('./media-site-permissions');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -438,6 +439,29 @@ class ProfileStore {
       const dir = this.accountDir(id);
       fs.mkdirSync(dir, { recursive: true });
       writeJsonAtomic(path.join(dir, 'reader-appearance.json'), prefs);
+      return true;
+    } catch { return false; }
+  }
+
+  loadAccountMediaPermissions(id) {
+    const file = path.join(this.accountDir(id), 'media-permissions.json');
+    try {
+      const stat = fs.lstatSync(file);
+      return stat.isFile() && stat.size <= MAX_MEDIA_RULE_BYTES ? readJson(file) : null;
+    } catch (error) {
+      return error.code === 'ENOENT' && isMissingFile(file) ? [] : null;
+    }
+  }
+
+  saveAccountMediaPermissions(id, rows) {
+    try {
+      const dir = this.accountDir(id);
+      const file = path.join(dir, 'media-permissions.json');
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (stat && (!stat.isFile() || stat.size > MAX_MEDIA_RULE_BYTES)) return false;
+      if (Buffer.byteLength(JSON.stringify(rows, null, 2)) > MAX_MEDIA_RULE_BYTES) return false;
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(file, rows, { requireFlush: true });
       return true;
     } catch { return false; }
   }

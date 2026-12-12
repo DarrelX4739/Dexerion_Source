@@ -1035,3 +1035,31 @@ test('context cap only acknowledges after successful flush and rename, preservin
   flushing.mock.restore();
   assert.deepEqual(reopen().loadAccountData('default').aiPage,{contextChars:60000});
 });
+
+test('media permission persistence is account-scoped and does not overwrite unreadable data', t => {
+  const { profile, accountDir, reopen } = fixture(t);
+  const { createMediaSitePermissions } = require('../../code/src/main/media-site-permissions');
+  const site = 'https://example.test:8843';
+  function open(p, id = 'default') {
+    return createMediaSitePermissions({
+      read: () => p.loadAccountMediaPermissions(id),
+      write: rows => p.saveAccountMediaPermissions(id, rows),
+    });
+  }
+  const media = open(profile);
+  assert.equal(media.allows(site,'media:video'), false);
+  assert.equal(media.remember(site,['media:video']), true);
+  assert.equal(open(reopen()).allows(site,'media:video'), true);
+  assert.equal(open(reopen(),'different-account').allows(site,'media:video'), false);
+  assert.equal(open(reopen()).allows('https://example.test','media:video'), false);
+  assert.deepEqual(open(reopen()).reset(site), []);
+  assert.equal(open(reopen()).allows(site,'media:video'), false);
+  const file = path.join(accountDir,'media-permissions.json');
+  const malformed = '{ malformed media settings\n';
+  fs.writeFileSync(file, malformed);
+  const unavailable = open(reopen());
+  assert.equal(unavailable.remember(site,['media:audio']), false);
+  assert.equal(unavailable.allows(site,'media:audio'), false);
+  assert.throws(() => unavailable.reset(site), /Could not read/);
+  assert.equal(fs.readFileSync(file,'utf8'), malformed);
+});

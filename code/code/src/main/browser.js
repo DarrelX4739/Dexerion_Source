@@ -25,6 +25,7 @@ const tabSelection = require('./tab-selection');
 const { DEFAULT_ACCENT, DEFAULT_THEME, appearancePatch } = require('./appearance');
 const { TOUR_URL, needsOnboarding, isOnboardingUrl, tourToolPatch, onboardingPreferences, onboardingPatch } = require('./onboarding');
 const { installSitePermissions } = require('./site-permissions');
+const { createMediaSitePermissions } = require('./media-site-permissions');
 const { pathToFileURL } = require('node:url');
 // ---------- B3: lazy main-process AI/module stack ----------
 // Boot only needs the browsing core. The AI/report/agent stack below is
@@ -621,8 +622,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   const debugNavigation = !app.isPackaged && process.env.DEX_DEBUG_NAVIGATION === '1'
     ? (stage, code) => console.warn('[dexerion:navigation]', stage, code || '')
     : null;
-  function protectBrowsingSession(session) {
+  const accountMediaPermissions = new Map();
+  function mediaPermissionsFor(accountId) {
+    if (!accountMediaPermissions.has(accountId)) {
+      accountMediaPermissions.set(accountId, createMediaSitePermissions({
+        read: () => getAccountMeta(accountId) ? profile.loadAccountMediaPermissions(accountId) : null,
+        write: rows => Boolean(getAccountMeta(accountId) && profile.saveAccountMediaPermissions(accountId, rows)),
+      }));
+    }
+    return accountMediaPermissions.get(accountId);
+  }
+  function protectBrowsingSession(session, accountId) {
     installSitePermissions(session, {
+      mediaSitePermissions: mediaPermissionsFor(accountId),
       currentWindow(wc) {
         for (const st of windows.values()) {
           if (st.tabs.get(st.active)?.view?.webContents === wc && !st.win.isDestroyed()) return st.win;
@@ -635,17 +647,20 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         for (const rec of snipState.values()) if (rec.view.webContents === wc) return true;
         return false;
       },
-      async ask(win, from, action) {
+      async ask(win, from, action, { rememberMedia } = {}) {
         const { response } = await showBrowserDialog(win, {
           type: 'question', title: 'Site permission', message: from + ' wants to ' + action + '.',
-          detail: 'This choice expires when you reload, leave, or close this page.',
+          detail: rememberMedia
+            ? 'Allow saves access for this site only. Deny keeps it blocked. You can reset saved access in Settings > Privacy.'
+            : 'This choice expires when you reload, leave, or close this page.',
+          useElementSizing: rememberMedia,
           buttons: ['Deny', 'Allow'], defaultId: 0, cancelId: 0,
         }, S.settings);
         return response === 1;
       },
     });
   }
-  protectBrowsingSession(ses);
+  protectBrowsingSession(ses, 'default');
 
   // ---------- accounts ----------
   // Each Dexerion account gets its own Chromium session (persist partition),
@@ -718,7 +733,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!accountSessions.has(id)) {
       const s = sessionModule.session.fromPartition('persist:dexacc-' + id);
       configureBrowserSession?.(s);
-      protectBrowsingSession(s);
+      protectBrowsingSession(s, id);
       accountSessions.set(id, s);
       // A fresh partition has no dexerion:// handler of its own; without this
       // every internal page in this account is an unknown scheme to Chromium,
@@ -5107,6 +5122,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return [...next];
   });
 
+  ipcMain.handle('dex:media-site-permissions', (e, patch = null) => {
+    const st = parityPage(e, 'privacy');
+    if (st.preview || st.private || !getAccountMeta(st.accountId)) throw new Error('denied');
+    const saved = mediaPermissionsFor(st.accountId);
+    if (patch === null) return saved.list();
+    if (patch?.action !== 'reset') throw new Error('Invalid media-permission action.');
+    return saved.reset(patch.origin);
+  });
+
   ipcMain.handle('dex:privacy-settings', (e, patch) => {
     parityPage(e, 'privacy');
     if (patch != null) {
@@ -7847,6 +7871,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     accountTimers.delete(id);
     accountCache.delete(id);
     accountPopupBlocks.delete(id);
+    accountMediaPermissions.get(id)?.disable();
+    accountMediaPermissions.delete(id);
     accountKeywords.delete(id);
     accountReaderAppearance.delete(id);
     websiteZoom.clearAccount(id);

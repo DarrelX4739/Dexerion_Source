@@ -1,7 +1,8 @@
 'use strict';
 
-// Electron otherwise grants almost every permission. Never reuse the AI grant
-// registry here: website decisions belong to a single document in one Session.
+const { mediaSiteOrigin } = require('./media-site-permissions');
+// Ordinary website permissions remain document-scoped. Only explicit media
+// Allows may be remembered in the corresponding browsing account.
 const actions = Object.freeze(Object.assign(Object.create(null), {
   'geolocation': 'use your location', 'geolocation-approximate': 'use your approximate location',
   'notifications': 'show notifications', 'clipboard-read': 'read your clipboard',
@@ -29,7 +30,10 @@ function capability(permission, details, check) {
     (camera && mic ? 'camera and microphone' : camera ? 'camera' : 'microphone') };
 }
 
-function installSitePermissions(session, { currentWindow, isSnip, ask }) {
+function installSitePermissions(session, { currentWindow, isSnip, ask, mediaSitePermissions }) {
+  const pendingMedia = new Set();
+  const savedMedia = (permission, from) => permission === 'media' && mediaSiteOrigin(from)
+    ? mediaSitePermissions : null;
   const documents = new WeakMap();
   // Chromium checks notification permission without supplying a WebContents.
   // Only this permission may consult a live consent in this same partition.
@@ -92,7 +96,12 @@ function installSitePermissions(session, { currentWindow, isSnip, ask }) {
       if (!requestingOrigin) return false;
       const c = classify(wc, permission, d, requestingOrigin);
       if (!c || c.simple) return Boolean(c);
-      return c.keys.every(key => documents.get(wc)?.decisions.get(c.from + ' ' + key) === true);
+      const saved = savedMedia(permission, c.from);
+      const decisions = documents.get(wc)?.decisions;
+      return c.keys.every(key => {
+        const local = decisions?.get(c.from + ' ' + key);
+        return saved ? local !== false && saved.allows(c.from, key) : local === true;
+      });
     } catch { return false; }
   });
   session.setPermissionRequestHandler((wc, permission, callback, d) => {
@@ -103,14 +112,28 @@ function installSitePermissions(session, { currentWindow, isSnip, ask }) {
       if (!win || !win.isFocused()) return false;
       const s = stateFor(wc), version = s.version;
       const keys = c.keys.map(key => c.from + ' ' + key);
+      const saved = savedMedia(permission, c.from);
       if (keys.some(key => s.decisions.get(key) === false)) return false;
-      if (keys.length && keys.every(key => s.decisions.get(key) === true)) return true;
-      if (s.asking) return false;
+      if (keys.length && (saved ? c.keys.every(key => saved.allows(c.from, key)) :
+          keys.every(key => s.decisions.get(key) === true))) return true;
+      if (s.asking || (saved && pendingMedia.has(c.from))) return false;
       s.asking = true;
+      if (saved) pendingMedia.add(c.from);
       let allow = false;
-      try { allow = await ask(win, c.from, c.label) === true; } finally { s.asking = false; }
+      try { allow = await ask(win, c.from, c.label, { rememberMedia: Boolean(saved) }) === true; }
+      finally {
+        s.asking = false;
+        if (saved) pendingMedia.delete(c.from);
+      }
       if (s.version !== version || wc.isDestroyed() || currentWindow(wc) !== win ||
           !classify(wc, permission, d)) return false;
+      if (saved) {
+        if (allow) return saved.remember(c.from, c.keys);
+        c.keys.forEach((key, i) => {
+          if (!saved.allows(c.from, key)) s.decisions.set(keys[i], false);
+        });
+        return false;
+      }
       for (const key of keys) if (!s.decisions.has(key)) s.decisions.set(key, allow);
       if (allow && permission === 'notifications') notificationGrants.set(wc, c.from);
       return allow;

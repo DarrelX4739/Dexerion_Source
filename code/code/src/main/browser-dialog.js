@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const uiZoom = require('./ui-zoom');
 
 const file = path.join(__dirname, '../renderer/dialog.html');
 const target = pathToFileURL(file).href;
@@ -18,9 +19,12 @@ async function showBrowserDialog(parent, options, appearance = {}) {
   if (parent && (parent.isDestroyed() || parent.isMinimized() || !parent.isVisible() || active.has(parent))) return canceled;
   const area = (parent ? screen.getDisplayMatching(parent.getBounds()) : screen.getPrimaryDisplay()).workAreaSize;
   const { theme, accent, fontSize } = appearance;
+  const zoomLevel = options.useElementSizing ? uiZoom.fromSettings(appearance) : undefined;
+  const scale = zoomLevel === undefined ? 1 : uiZoom.scale(zoomLevel);
   const win = new BrowserWindow({
     ...(parent ? { parent, modal: true } : {}),
-    width: Math.min(470, area.width), height: Math.min(options.detail ? 300 : 195, area.height),
+    width: Math.min(Math.round(470 * scale), area.width),
+    height: Math.min(Math.round((options.detail ? 300 : 195) * scale), area.height),
     show: false, frame: false, resizable: false, maximizable: false, minimizable: false,
     fullscreenable: false, skipTaskbar: Boolean(parent),
     backgroundColor: theme === 'light' ? '#ffffff' : '#151515',
@@ -63,7 +67,7 @@ async function showBrowserDialog(parent, options, appearance = {}) {
       if (parent && (parent.isDestroyed() || parent.isMinimized() || !parent.isVisible())) { close(); return; }
       wc.send(DATA, {
         title: options.title || 'Dexerion', message: options.message, detail: options.detail,
-        type: options.type, buttons, cancelId, defaultId, theme, accent, fontSize,
+        type: options.type, buttons, cancelId, defaultId, theme, accent, fontSize, uiZoom: zoomLevel,
       });
       win.show();
     }).catch(close);

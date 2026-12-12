@@ -7,6 +7,7 @@ window.browserDialog.receive(data => {
   root.dataset.theme = data.theme === 'light' ? 'light' : 'dark';
   if (data.accent) root.style.setProperty('--accent', data.accent);
   if (data.fontSize) root.dataset.textSize = data.fontSize;
+  if (Number.isInteger(data.uiZoom)) root.dataset.uiZoom = String(data.uiZoom);
   byId('title').textContent = data.title;
   byId('message').textContent = data.message;
   byId('detail').hidden = !data.detail;

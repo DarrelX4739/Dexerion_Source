@@ -2,10 +2,11 @@
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>section{margin:2rem 0}label{display:block;margin:.6rem 0}textarea{display:block;width:100%;max-width:32rem;min-height:5em;resize:vertical}textarea,select,input[type=url]{font:inherit;color:inherit;background:var(--bg2);border:1px solid var(--hair2);border-radius:calc(6px * var(--dx-ui-scale, 1));padding:.5em}
 #popup-origin{display:block;width:100%;max-width:32rem;margin:.5rem 0 .8rem}
-#popup-rules{margin:1rem 0 0;padding:0;list-style:none;max-width:48rem}
-#popup-rules li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;border-bottom:1px solid var(--hair);padding:.55rem 0}
-#popup-rules span{overflow-wrap:anywhere;min-width:0}
-#popup-rules button{flex:none}</style></head><body><main class="dx-page">
+.site-rules{margin:1rem 0 0;padding:0;list-style:none;max-width:48rem}
+.site-rules li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;border-bottom:1px solid var(--hair);padding:.55rem 0}
+.site-rules span{overflow-wrap:anywhere;min-width:0}
+.site-rules button{flex:none}
+@media(max-width:420px){#media-rules li{align-items:flex-start;flex-direction:column}}</style></head><body><main class="dx-page">
 <div class="dx-head"><div class="eyebrow">Settings</div><h1>Privacy controls</h1><p>Tracking, HTTPS and autoplay settings apply to all Dexerion accounts. Pop-up rules below are only for this profile.</p></div>
 <form id="privacy">
 <fieldset id="controls" disabled>
@@ -34,6 +35,12 @@
 <button class="btn" type="submit">Save privacy settings</button>
 </fieldset>
 </form><button id="refresh" class="btn ghost" type="button">Refresh blocked count</button><p id="status" role="status"></p>
+<section id="site-media"><h2>Camera and microphone</h2>
+<p>Websites are blocked until you allow access. Saved access applies to this profile and the exact site listed. Reset makes the site ask again; close tabs using your camera or mic to stop ongoing access.</p>
+<p id="media-empty" hidden>No sites have saved access.</p>
+<ul id="media-rules" class="site-rules" aria-label="Sites with saved camera or microphone access"></ul>
+<p id="media-status" role="status"></p>
+</section>
 <section id="site-popups"><h2>Site pop-ups</h2>
 <p>Block separate pop-up windows from a site without changing links that open in tabs. This can block a site's sign-in window. Private windows keep their own behavior.</p>
 <form id="popup-form">
@@ -44,7 +51,7 @@
 <button class="btn" type="submit" id="popup-block">Block pop-ups</button>
 </fieldset>
 </form>
-<p id="popup-empty" hidden>No site pop-up blocks are set for this profile.</p><ul id="popup-rules" aria-label="Sites with blocked pop-ups"></ul>
+<p id="popup-empty" hidden>No site pop-up blocks are set for this profile.</p><ul id="popup-rules" class="site-rules" aria-label="Sites with blocked pop-ups"></ul>
 <p id="popup-status" role="status"></p>
 </section>
 </main><script src="dexerion://assets/page-theme.js"></script><script>
@@ -154,5 +161,41 @@ el('popup-form').onsubmit = event => {
   updatePopups({ action: 'block', origin: el('popup-origin').value });
 };
 updatePopups();
+let updatingMedia = false;
+async function updateMedia(origin = null) {
+  if (updatingMedia) return;
+  updatingMedia = true;
+  const list = el('media-rules');
+  const status = el('media-status');
+  for (const button of list.querySelectorAll('button')) button.disabled = true;
+  try {
+    const saved = await window.dexerion.invoke('dex:media-site-permissions',
+      origin === null ? null : { action: 'reset', origin });
+    list.replaceChildren(...saved.map(({ origin: site, camera, microphone }) => {
+      const item = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = site + ' (' + (camera && microphone ? 'Camera and microphone' : camera ? 'Camera' : 'Microphone') + ')';
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'btn ghost';
+      reset.textContent = 'Reset access';
+      reset.setAttribute('aria-label', 'Reset camera and microphone access for ' + site);
+      reset.onclick = () => updateMedia(site);
+      item.append(name, reset);
+      return item;
+    }));
+    el('media-empty').hidden = saved.length > 0;
+    status.textContent = origin === null ? '' : 'Saved access reset for ' + origin + '.';
+    if (origin !== null) {
+      status.tabIndex = -1;
+      status.focus();
+    }
+  } catch (error) { status.textContent = error.message; }
+  finally {
+    updatingMedia = false;
+    for (const button of list.querySelectorAll('button')) button.disabled = false;
+  }
+}
+updateMedia();
 update();
 </script></body></html>
