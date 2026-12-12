@@ -76,6 +76,34 @@ class Caller(unittest.TestCase):
         self.assertLess(events.index("job_done"),events.index("server_done"))
         self.assertLess(events.index("ledger"),events.index("summary"))
 
+    def test_caller_anchor_runs_the_real_sampler_without_relaxing_the_admission(self):
+        t=30_000_000_000
+        pressed=[]
+        def clock():
+            return t
+        def sleep(seconds):
+            nonlocal t
+            t += round(seconds*1e9)
+        class Job:
+            def assert_foreground(self,hwnd):
+                if hwnd != 7:
+                    raise AssertionError(hwnd)
+            def cpu_sample(self):
+                return {"left_ns":clock(), "right_ns":clock(),
+                        "usage_100ns":clock()//12_000,"total_processes":5,"active_processes":4}
+        job=Job()
+        with patch.object(n,"press_enter",lambda *a:pressed.append(clock())):
+            new=n.capture_owned(job,7,clock=clock,sleep=sleep)
+        self.assertEqual(new.points[0].left,30_125_000_000)
+        self.assertEqual(new.press.left-new.points[0].left,2_000_000_000)
+        self.assertEqual(pressed,[new.press.left])
+        self.assertEqual(len(new.points),57)
+        self.assertEqual(new.points[-1].left-new.points[0].left,14_000_000_000)
+        t=30_000_000_000
+        with self.assertRaisesRegex(n.cpu.core.Hold,"burst_start_invalid"):
+            n.cpu.collect_owned(job,7,lambda:None,enter_due=t+2_550_000_000,
+                                clock=clock,sleep=sleep)
+
     def test_failures_only_emit_closed_phase_no_partial_metrics(self):
         def fail(args,note):
             note("target_input_or_sampling")
@@ -84,6 +112,17 @@ class Caller(unittest.TestCase):
         with patch.object(n,"run",fail),redirect_stdout(out):
             self.assertEqual(n.main(),1)
         self.assertEqual(out.getvalue(),"DEX_NAVIGATION_BURST_HOLD target_input_or_sampling\n")
+
+    def test_additional_sampler_output_is_closed_vocabulary(self):
+        for requested,expected in (("burst_start_invalid","burst_start_invalid"),
+                                   ("C:/secret=121.5","runtime_custody")):
+            def fail(args,note):
+                note(requested)
+                raise OSError("raw private content")
+            out=StringIO()
+            with patch.object(n,"run",fail),redirect_stdout(out):
+                self.assertEqual(n.main(),1)
+            self.assertEqual(out.getvalue(),"DEX_NAVIGATION_BURST_HOLD "+expected+"\n")
 
 if __name__=="__main__":
     unittest.main()

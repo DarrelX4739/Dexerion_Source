@@ -21,7 +21,15 @@ PREVIOUS_CUSTODY = "48951499415"
 PREVIOUS_VISIBLE = "48954146482"
 EXPECTED_MANIFEST = "23d21642a2785ee1e069d1626f826c2f4fd031eca7f9a5785d6ffb20588cc890"
 FORMAT = "dexerion-hosted-win-foreground-navigation-pilot-v1"
-STATUS = frozenset(("runtime_custody", "reference_assets", "same_job_visible_reference",
+SAMPLER_REASONS = frozenset((
+    "burst_anchor_invalid", "burst_batch_invalid", "burst_counter_invalid",
+    "burst_start_invalid", "burst_clock_invalid", "burst_late_or_early",
+    "burst_enter_anchor_invalid", "burst_enter_adapter_invalid", "burst_overlapping_endpoints",
+    "burst_point_invalid", "burst_trace_incomplete", "burst_cumulative_invalid",
+    "burst_cpu_bound_invalid", "owned_browser_not_foreground", "lifetime_cpu_unreadable",
+    "native_input_not_delivered", "article_window_unverified",
+))
+STATUS = SAMPLER_REASONS | frozenset(("runtime_custody", "reference_assets", "same_job_visible_reference",
                     "fixture_setup", "baseline_visible", "target_input_or_sampling",
                     "target_visible", "transport_finish", "receipt_unverified"))
 
@@ -57,6 +65,15 @@ def press_enter(job, hwnd):
     read.key(job, hwnd, ((0x0D,0,0),(0x0D,0,2)))
 
 
+def capture_owned(job, hwnd, *, clock=time.perf_counter_ns, sleep=time.sleep):
+    # The collector's very first edge must be no more than one bucket ahead.
+    # Center it in that admission range, while retaining all two seconds of
+    # measured pre-Enter history. Do not widen the existing late or focus limits.
+    enter = clock() + cpu.PRE * cpu.STEP_NS + cpu.STEP_NS // 2
+    return cpu.collect_owned(job, hwnd, lambda: press_enter(job, hwnd), enter_due=enter,
+                             clock=clock, sleep=sleep)
+
+
 def arm(assets, area, reference, *, note):
     assets.ensure()
     need(assets.verify_runtime() == EXPECTED_MANIFEST)
@@ -83,8 +100,16 @@ def arm(assets, area, reference, *, note):
                 prepare_url(job, hwnd, target_url)
                 ledger.arm_target()
                 note("target_input_or_sampling")
-                trace = cpu.collect_owned(job, hwnd, lambda: press_enter(job, hwnd),
-                                          enter_due=time.perf_counter_ns() + 2_550_000_000)
+                try:
+                    trace = capture_owned(job, hwnd)
+                except Exception as err:
+                    # Keep a closed source-backed diagnosis rather than echoing
+                    # arbitrary details, operation strings, timestamps or paths.
+                    if type(err) in (cpu.core.Hold, read.win.Hold) and len(err.args) == 1:
+                        reason = err.args[0]
+                        if type(reason) is str and reason in SAMPLER_REASONS:
+                            note(reason)
+                    raise
                 note("target_visible")
                 # One witness after the last bin, not after an arbitrary retry or poll.
                 after = read.raw_capture(job, hwnd)
