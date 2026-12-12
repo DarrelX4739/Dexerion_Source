@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '23786401fc1bee4e50c3e2c670ccffe1ebe88910'
+      && github.event.before == '8aadbfb6be8d52b466414014626756c77228bc46'
       && contains(github.event.head_commit.message, '[dexerion-windows-site-consent-review]')
     runs-on: windows-2025
     timeout-minutes: 18
@@ -28,25 +28,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or
-              (git show -s --format=%P HEAD) -cne '23786401fc1bee4e50c3e2c670ccffe1ebe88910' -or
+              (git show -s --format=%P HEAD) -cne '8aadbfb6be8d52b466414014626756c77228bc46' -or
               $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
               $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
               (Get-Process -Id $PID).SessionId -eq 0) { throw 'Unexpected source or noninteractive host' }
           $paths = @(git diff --name-only HEAD^ HEAD)
-          $expected = @(
-            '.github/workflows/dexerion-windows-site-consent-review.yml',
-            'code/build/e2e/site-permissions.spec.js',
-            'code/build/scripts/test-account-profile-preservation.cjs',
-            'code/build/scripts/test-site-permissions.cjs',
-            'code/code/src/main/browser-dialog.js',
-            'code/code/src/main/browser.js',
-            'code/code/src/main/media-site-permissions.js',
-            'code/code/src/main/profile.js',
-            'code/code/src/main/site-permissions.js',
-            'code/code/src/renderer/dialog.js',
-            'code/code/src/renderer/pages/privacy.html',
-            'code/code/src/renderer/pages/settings.html'
-          )
+          $expected = @('.github/workflows/dexerion-windows-site-consent-review.yml')
           if ($paths.Count -ne $expected.Count -or @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) {
             throw 'Unexpected changed paths'
           }
@@ -56,10 +43,19 @@ jobs:
       - name: Check exact site consent and profile contracts
         run: node --test scripts/test-site-permissions.cjs scripts/test-account-profile-preservation.cjs
       - name: Install locked review runtime
-        run: npm ci --no-audit --no-fund
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & npm.cmd ci --include=dev --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency install failed' }
+          & node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { throw 'Locked Electron installer failed' }
       - name: Verify signed Electron 44.11.6
         run: |
-          $path = (node -p "require('electron')").Trim()
+          $ErrorActionPreference = 'Stop'
+          $dist = Join-Path $PWD 'node_modules/electron/dist'
+          $path = Join-Path $dist 'electron.exe'
+          $version = ((Get-Content -LiteralPath (Join-Path $dist 'version') -Raw).Trim() -creplace '^v','')
+          if ($version -cne '44.11.6') { throw 'Unexpected Electron version' }
           $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -cne 'f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03' -or
               (Get-AuthenticodeSignature -LiteralPath $path).Status -ne 'Valid') {
