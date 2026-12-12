@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == 'a92e19889b166867b9fa2bda9b222fbf79baf7b9'
+      && github.event.before == '5457364dee03542f44babd942be27a61b629c043'
       && contains(github.event.head_commit.message, '[dexerion-windows-site-consent-review]')
     runs-on: windows-2025
     timeout-minutes: 18
@@ -28,13 +28,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or
-              (git show -s --format=%P HEAD) -cne 'a92e19889b166867b9fa2bda9b222fbf79baf7b9' -or
+              (git show -s --format=%P HEAD) -cne '5457364dee03542f44babd942be27a61b629c043' -or
               $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
               $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
               (Get-Process -Id $PID).SessionId -eq 0) { throw 'Unexpected source or noninteractive host' }
           $paths = @(git diff --name-only HEAD^ HEAD)
           $expected = @('.github/workflows/dexerion-windows-site-consent-review.yml',
-            'code/build/scripts/test-early-session-restore.cjs')
+            'code/build/e2e/site-permissions.spec.js')
           if ($paths.Count -ne $expected.Count -or @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) {
             throw 'Unexpected changed paths'
           }

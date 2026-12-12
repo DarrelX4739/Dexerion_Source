@@ -107,6 +107,14 @@ test('camera and microphone ask first, remember only an allowed HTTPS site, and 
       return parent.isFocused();
     }, [shell,url])).toBe(true);
   }
+  async function setAppearance(theme, zoom) {
+    const settings = 'dexerion://settings?mediaReview=' + theme;
+    await open(settings);
+    await expect.poll(() => read(settings, 'document.getElementById("ui-zoom")?.disabled')).toBe(false);
+    const patch = {theme,accent:'#0d9488',uiZoom:zoom};
+    const saved = await read(settings, 'window.dexerion.invoke("dex:settings-save",' + JSON.stringify(patch) + ')');
+    expect(saved).toMatchObject(patch);
+  }
   async function prompt(url, choice, theme, zoom, captureShot = true) {
     const pending = read(url, capture);
     const dialog = await popupWindow(run.app,'dialog.html');
@@ -116,6 +124,7 @@ test('camera and microphone ask first, remember only an allowed HTTPS site, and 
     await expect(dialog.getByRole('button',{name:'Deny'})).toBeFocused();
     await expect(dialog.locator('html')).toHaveAttribute('data-theme',theme);
     await expect(dialog.locator('html')).toHaveAttribute('data-ui-zoom',String(zoom));
+    expect(await dialog.locator('html').evaluate(html => html.style.getPropertyValue('--accent'))).toBe('#0d9488');
     expect(await dialog.evaluate(() => {
       const a=document.getElementById('actions').getBoundingClientRect();
       return a.left>=0 && a.right<=innerWidth && a.top>=0 && a.bottom<=innerHeight
@@ -132,13 +141,13 @@ test('camera and microphone ask first, remember only an allowed HTTPS site, and 
   }
   try {
     await launch();
-    await invoke('dex:settings-save',{theme:'dark',accent:'#0d9488',uiZoom:10});
+    await setAppearance('dark',10);
     await open(a);
     expect(await read(a,status)).toEqual(['denied','denied']);
     expect(run.app.windows().some(w=>w.url().endsWith('/dialog.html'))).toBe(false);
     assertTracks(await prompt(a,'Allow','dark',10));
     expect(await read(a,status)).toEqual(['granted','granted']);
-    await invoke('dex:settings-save',{theme:'light',accent:'#0d9488',uiZoom:0});
+    await setAppearance('light',0);
     await open(b);
     expect(await read(b,status)).toEqual(['denied','denied']);
     expect(await prompt(b,'Deny','light',0)).toBe('NotAllowedError');
