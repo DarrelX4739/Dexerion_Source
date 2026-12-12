@@ -1,0 +1,424 @@
+# One exact Standard Windows attempt. Exact Stage 1 replay precedes any browser launch.
+name: Dexerion Windows S W04 CPU and private RAM comparison
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-s-w04-cpu-ram.yml']
+permissions:
+  contents: read
+concurrency:
+  group: dexerion-ed-s-w04-cpu-ram
+  cancel-in-progress: false
+jobs:
+  held-oem-stage:
+    # Single reviewed free Windows attempt, subject to all custody, parity and deadline gates.
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
+      && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '87827463063bb915f97bb18a4098d159a431a648'
+      && contains(github.event.head_commit.message, '[dexerion-windows-s-w04-cpu-ram]')
+    # A standard GitHub-hosted x64 Windows VM on an already-public repository.
+    # No larger runner, self-hosted runner, workflow dispatch, artifact, or Actions cache.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      REVIEW_PARENT: '87827463063bb915f97bb18a4098d159a431a648'
+      EVENT_BEFORE: ${{ github.event.before }}
+      S_SOURCE: 'c5958fef8a1417ae2038472bba5a4f04bf28b844'
+      S_TREE: 'd4f8cefcaac5f62f79435f6e97707ef0f3fb6ac4'
+      S_BUILD_PACKAGE: 'c25db7527e555b1511ee08a48367397223a99d80'
+      S_BUILD_LOCK: '3f130b1ee21f828ec8dcc33bc22d7527b69b5e27'
+      S_BUILD_CONFIG: 'e41bcdd84f205d4368957a2605b71df3e604bbc8'
+      S_BUILD_CHECK: '2b6dbd8f8432380eca26bb117d640d4ad8e159f0'
+      EDGE_VERSION: '158.0.4370.61'
+      EDGE_EXE: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
+      EDGE_DLL: 'a2ac3aaf0d57e88a493675d1589d36f93c244b2a5dba59849dd7e4b514a0ddf3'
+      DX_S_W04_STAGE2: 'reviewed-s-w04-stage2-custody-v1'
+      STAGE1_SHA: 'e154c79fe45631b99a5863a05260603d2eb32ba1d1ad40245c30dcec809868ce'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Parse five exact committed PowerShell blocks before Edge copy or build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or
+              (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: powershell_stage_source' }
+          $path = '.github/workflows/dexerion-windows-s-w04-cpu-ram.yml'
+          $lines = @(& git --no-pager show "HEAD:$path" 2>$null)
+          if ($LASTEXITCODE -ne 0 -or $lines.Count -lt 1 -or $lines.Count -gt 1000) {
+            throw 'HOLD: powershell_stage_block_layout'
+          }
+          $entries = @(for ($row = 0; $row -lt $lines.Count; $row++) {
+            if ($lines[$row] -ceq '        run: |') { $row }
+          })
+          if ($entries.Count -ne 5) { throw 'HOLD: powershell_stage_block_layout' }
+          foreach ($step in 0..4) {
+            $block = [Collections.Generic.List[string]]::new()
+            for ($row = $entries[$step] + 1; $row -lt $lines.Count; $row++) {
+              $line = $lines[$row]
+              if ($line.Length -eq 0) { $block.Add('') }
+              elseif ($line.StartsWith('          ', [StringComparison]::Ordinal)) { $block.Add($line.Substring(10)) }
+              else { break }
+            }
+            if ($block.Count -lt 1) { throw 'HOLD: powershell_stage_block_layout' }
+            $tokens = $null
+            $parseErrors = $null
+            try {
+              $source = ($block -join [Environment]::NewLine) + [Environment]::NewLine
+              [void][System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$parseErrors)
+            } catch { throw ('HOLD: powershell_stage_ast_' + $step) }
+            if ($null -ne $parseErrors -and $parseErrors.Count -ne 0) { throw ('HOLD: powershell_stage_ast_' + $step) }
+          }
+          Write-Output 'DEX_S_W04_STAGE_AST verified_five_committed_powershell_blocks'
+      - name: Admit exact historic host and hold the signed OEM Edge source only for copy
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              $env:EVENT_BEFORE -cne $env:REVIEW_PARENT -or
+              (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
+              (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: reviewed_host_or_source' }
+          $ev = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if ($ev.repository.private -ne $false -or $ev.created -ne $false -or $ev.forced -ne $false) {
+            throw 'HOLD: zero_cost_public_host_not_admitted'
+          }
+          $trailer = '[dexerion-windows-s-w04-cpu-ram]'
+          $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
+          if ($message.Count -eq 0 -or $message[-1] -cne $trailer -or
+              @($message | Where-Object { $_ -ceq $trailer }).Count -ne 1) { throw 'HOLD: reviewed_trailer' }
+          $base = 'experiments/cloud-triad-windows'
+          # One reviewed test-only delta. No source, release or environment changes.
+          $allowed = @(
+            "A`t.github/workflows/dexerion-windows-s-w04-cpu-ram.yml",
+            "A`t$base/run_s_w04_custody.py",
+            "A`t$base/run_s_w04_cpu_ram.py",
+            "A`t$base/s_w04_test_contract.py",
+            "A`t$base/test_run_s_w04_cpu_ram.py",
+            "A`t$base/test_s_w04_test_contract.py",
+            "A`t$base/test_s_w04_fixture_drain.py",
+            "M`t$base/qualify_retained.py",
+            "M`t$base/retained_fixture.py"
+          )
+          $changed = @(git -c core.quotePath=false diff --name-status --no-renames HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne $allowed.Count -or
+              @($changed | Where-Object { $allowed -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: test_only_commit' }
+          $known = @{
+            "$base/s_w04_test_contract.py" = '00ff498e2ba4766e34313121e0d61a4c7cdb4fc8'
+            "$base/test_run_s_w04_cpu_ram.py" = 'ea21265c6e925eb41613cfcc8f629633fb2104d2'
+            "$base/test_s_w04_test_contract.py" = '40b68d81fae060b6aff50215d4f1e976d5649ab1'
+            "$base/test_s_w04_fixture_drain.py" = 'f25b549e3f3da1bc526728497ffd5efd6b8fcaaf'
+            "$base/retained_exploratory_score.py" = '7fa51c3e7ba513a4133c94e808173b2d4a98869f'
+            'experiments/cloud-triad-windows/run_s_w04_custody.py' = '55d973514f7a6b71a4cf55404ef2f67a8cc19e65'
+            'experiments/cloud-triad-windows/run_win_triad.py' = '235c37d9a1137eca7cfb662561e75b5a4e352adb'
+            'experiments/cloud-triad-windows/win32_native.py' = '4c668f86c49f6941d4fb1ae19ea68f506156f67a'
+            'experiments/cloud-triad-windows/win_natural_compare.py' = '5e89c3305e430b6c370fe2646e6890b656a05511'
+            'experiments/cloud-triad-windows/win_paint_ready.py' = '73f9f1839df4787abb07a7ae2e2d557b19d791c9'
+            'experiments/cloud-triad-windows/win_presentation.py' = 'c2cdc6f2bdbd2fdfc54e08917874214ecb8f2c59'
+            'experiments/cloud-triad-windows/win_ready_compare.py' = '68898f3b96b9fd844ed25477d407fcc4d9a87ca7'
+            'experiments/cloud-triad/diagnostic_fixture.py' = '318cef7bd1c27ff0047117cf1ab01231dbd9a630'
+            'experiments/cloud-triad/visual_preflight.py' = '6978bec28584cc19a1d2571a0e85c5699d47a41d'
+            "$base/run_s_w04_cpu_ram.py" = '63c255a7eaa14707c3360fd831224197eb841434'
+            "$base/qualify_retained.py" = 'd32d1e0cb0d44081a6d8008375f627b918ee3f66'
+            "$base/retained_fixture.py" = '45ea682fda1a0927ba2490d445580e149608991f'
+            "$base/article_runtime_bounds.py"='25ea149cc86a791621b3c63d2cc89d74ec7de412'
+            "$base/ci_identity.ps1"='27ddc972159489e659c37324c86108642d2936e8'
+            "$base/observe_s_w04_runtime.py"='5b39290c1590b2d7b245bc456d9cf1a842a47e72'
+            "$base/resource_runner_core.py"='287425e9f1f76123c1e5acdb4d21548c6fa5d3d6'
+            "$base/reviewed_runtime_custody.py"='4683afe57bfe408092ec692d9b93d422e90a9c50'
+            "$base/stage_reviewed_oem_edge.py"='f86d86cb26e0c0f107e93a998d966b030ea6b7d4'
+            "$base/test_reviewed_runtime_custody.py"='bf69949b8eb8a14db0936f2f2b14a62bf5a9c9d5'
+            "$base/test_stage_reviewed_oem_edge.py"='75595417043e70982deb379d7f38ce6b182309ee'
+          }
+          $known.Add("$base/reviewed_oem_source_handle.py",'8f17bc502b7aac84c6b5f1fe3ff441f7a91b32d0')
+          $known.Add("$base/stage_oem_edge_readonly_hardlinks.py",'8b24eca4b74a96c50f2623a843516e3c3d9285db')
+          $known.Add("$base/test_reviewed_oem_source_handle.py",'3d8d6334b3420ca8dbf5a3f2561455a3e5fef0e9')
+          $known.Add("$base/test_stage_oem_edge_readonly_hardlinks.py",'5b11b342ce8824b5a5fbed711b64d15f4ecdfc0c')
+          foreach ($file in $known.Keys) {
+            if ($known[$file] -cnotmatch '^[a-f0-9]{40}$' -or
+                (git rev-parse "HEAD:$file") -cne $known[$file]) { throw 'HOLD: stage2_reviewed_native_or_harness_identity' }
+          }
+          $scope = Join-Path $env:RUNNER_TEMP ('dex-article-native-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: private_temp_scope_preexists' }
+          New-Item -ItemType Directory -Path $scope | Out-Null
+          Write-Output "::add-mask::$scope"
+          "DX_SCOPE=$scope" >> $env:GITHUB_ENV
+          # Copy only the already approved immutable Git blobs; do not execute
+          # unreviewed workspace code or re-encode CRLF text through PowerShell.
+          $export = @'
+          from pathlib import Path, PurePosixPath
+          from subprocess import run
+          import hashlib, re, sys
+          root=Path(sys.argv[1])/"harness"
+          root.mkdir()
+          pairs=sys.argv[2:]
+          assert 0 < len(pairs) <= 48
+          for item in pairs:
+              path,marker,expected=item.partition("=")
+              leaf=PurePosixPath(path)
+              assert marker and re.fullmatch(r"[a-f0-9]{40}",expected)
+              assert not leaf.is_absolute() and len(leaf.parts)==3
+              assert leaf.parts[0]=="experiments" and leaf.parts[1] in ("cloud-triad","cloud-triad-windows")
+              assert re.fullmatch(r"[A-Za-z0-9_.-]+",leaf.name) and leaf.name not in (".","..")
+              blob=run(["git","show","HEAD:"+path],check=True,capture_output=True).stdout
+              assert 0 < len(blob) < 1_048_576
+              assert hashlib.sha1(b"blob "+str(len(blob)).encode()+b"\x00"+blob).hexdigest()==expected
+              file=root.joinpath(*leaf.parts)
+              file.parent.mkdir(parents=True,exist_ok=True)
+              with file.open("xb") as out: out.write(blob)
+          '@
+          $argsList=@($known.Keys | Sort-Object | ForEach-Object { "$_=$($known[$_])" })
+          & python -I -B -c $export $scope @argsList *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: could_not_materialize_reviewed_harness' }
+          $base = Join-Path $scope 'harness/experiments/cloud-triad-windows'
+          Write-Output "::add-mask::$base"
+          "DX_HARNESS=$base" >> $env:GITHUB_ENV
+          . "$base/ci_identity.ps1"
+          function Seal-Edge {
+            try {
+              $edge = Read-OemImage -Role edge
+              if ($edge.Sha -cne $env:EDGE_EXE -or $edge.Version -cne $env:EDGE_VERSION) { throw 'pin' }
+              $dll = Get-Item -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($edge.Path)) ($edge.Version + '/msedge.dll'))
+              if ($dll.PSIsContainer -or $dll.Length -le 0 -or $dll.Length -gt 750MB -or
+                  ($dll.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'engine' }
+              $sig = Get-AuthenticodeSignature -LiteralPath $dll.FullName
+              if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation' -or
+                  [string]$dll.VersionInfo.ProductVersion -notmatch ('^' + [regex]::Escape($env:EDGE_VERSION) + '(?:$|\s)') -or
+                  (Get-FileHash -LiteralPath $dll.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EDGE_DLL) { throw 'engine' }
+              return @{ path=$edge.Path; engine=$dll.FullName }
+            } catch { throw 'HOLD: pinned_signed_Edge_unavailable' }
+          }
+          $edge = Seal-Edge
+          $env:DX_EDGE = $edge.path
+          $env:DX_EDGE_ENGINE = $edge.engine
+          $env:DX_SCOPE = $scope
+          $env:TMP = $scope
+          $env:TEMP = $scope
+          & python -B -Werror -m unittest discover -s $base -p 'test_stage_reviewed_oem_edge.py' *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: staging_copy_unit_tests' }
+          foreach ($name in @('test_reviewed_oem_source_handle.py','test_stage_oem_edge_readonly_hardlinks.py')) {
+            & python -B -Werror -m unittest discover -s $base -p $name *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: held_oem_source_offline_checks' }
+          }
+          # Exact new planner tests: synthetic/loopback only, no browsers or device.
+          $previousPythonPath = $env:PYTHONPATH
+          try {
+            $env:PYTHONPATH = Join-Path $scope 'harness/experiments/cloud-triad'
+            foreach ($name in @('test_s_w04_test_contract.py','test_run_s_w04_cpu_ram.py','test_s_w04_fixture_drain.py')) {
+              & python -B -Werror -m unittest discover -s $base -p $name *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'HOLD: integrated_w04_contract_or_http_drain_checks' }
+            }
+          } finally { $env:PYTHONPATH = $previousPythonPath }
+          $env:DX_ARTICLE_OEM_SOURCE_HARDLINK_STAGE='reviewed-oem-source-readhold-v1'
+          $held=@(& python -B -Werror "$base/stage_oem_edge_readonly_hardlinks.py" 2>$null)
+          $heldCode=$LASTEXITCODE
+          if ($held.Count -ne 1 -or $held[0] -cnotmatch '^DEX_ARTICLE_HELD_OEM_STAGE (source_scope_unverified|source_inventory_unverified|source_held_read_unverified|private_copy_unverified|closed_copy_readback_unverified|source_final_drift|copy_verified_no_browser_launch)$') {
+            throw 'HOLD: redacted_held_stage_outcome_unverified'
+          }
+          if ($heldCode -ne 0 -or $held[0] -cne 'DEX_ARTICLE_HELD_OEM_STAGE copy_verified_no_browser_launch') {
+            throw 'HOLD: held_oem_source_stage_not_admitted'
+          }
+          $copyExe=Join-Path $scope 'EDGE/Application/msedge.exe'
+          $copyDll=Join-Path $scope ('EDGE/Application/' + $env:EDGE_VERSION + '/msedge.dll')
+          foreach ($item in @(@{p=$copyExe;h=$env:EDGE_EXE},@{p=$copyDll;h=$env:EDGE_DLL})) {
+            $sig=Get-AuthenticodeSignature -LiteralPath $item.p
+            if (!(Test-Path -LiteralPath $item.p -PathType Leaf) -or $sig.Status -ne 'Valid' -or
+                $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation' -or
+                (Get-FileHash -LiteralPath $item.p -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item.h) {
+              throw 'HOLD: staging_signed_Edge_copy_refused'
+            }
+          }
+          Write-Output "::add-mask::$copyExe"
+          Write-Output "::add-mask::$copyDll"
+          "DX_EDGE=$copyExe" >> $env:GITHUB_ENV
+          "DX_EDGE_ENGINE=$copyDll" >> $env:GITHUB_ENV
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 'c5958fef8a1417ae2038472bba5a4f04bf28b844'
+          path: exact-s-src
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.23.0'
+          architecture: x64
+      - name: Stage exact S source-built unpacked x64 runtime, not branded Setup
+        timeout-minutes: 8
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ((node --version) -cne 'v24.23.0' -or (npm.cmd --version) -cne '11.21.3') { throw 'HOLD: build_runtime' }
+          $env:npm_config_cache = Join-Path $env:DX_SCOPE 'npm-temp'
+          $env:ELECTRON_CACHE = Join-Path $env:DX_SCOPE 'electron-temp'
+          $env:ELECTRON_BUILDER_CACHE = Join-Path $env:DX_SCOPE 'electron-builder-temp'
+          $env:TEMP = $env:DX_SCOPE
+          $env:TMP = $env:DX_SCOPE
+          # Re-materialize the disposable seat from Git blobs, so Windows
+          # checkout autocrlf does not select different ASAR source bytes.
+          & git -C exact-s-src -c core.autocrlf=false checkout-index --force --all *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: exact_git_source_bytes' }
+          Push-Location 'exact-s-src/code/build'
+          try {
+            if ((git rev-parse HEAD) -cne $env:S_SOURCE -or (git rev-parse 'HEAD^{tree}') -cne $env:S_TREE -or
+                (git rev-parse 'HEAD:code/build/package.json') -cne $env:S_BUILD_PACKAGE -or
+                (git rev-parse 'HEAD:code/build/package-lock.json') -cne $env:S_BUILD_LOCK -or
+                (git rev-parse 'HEAD:code/build/electron-builder.json') -cne $env:S_BUILD_CONFIG -or
+                (git rev-parse 'HEAD:code/build/scripts/check-packaged-footprint.cjs') -cne $env:S_BUILD_CHECK) {
+              throw 'HOLD: s_source_or_authorized_build_dependencies'
+            }
+            $target = Join-Path $env:DX_SCOPE 'S'
+            if (Test-Path -LiteralPath $target) { throw 'HOLD: fresh_source_target_unavailable' }
+            & npm.cmd ci --include=dev --no-audit --no-fund *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: locked_build_dependencies' }
+            & node node_modules/electron/install.js *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: exact_electron_runtime' }
+            & node node_modules/electron-builder/cli.js --win dir --x64 --config electron-builder.json "--config.directories.output=$target" --publish never *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: unpacked_app_build' }
+            $exe = Join-Path $target 'win-unpacked/Dexerion.exe'
+            $asar = Join-Path $target 'win-unpacked/resources/app.asar'
+            if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $asar -PathType Leaf)) {
+              throw 'HOLD: source_built_exe_or_asar_missing'
+            }
+            & node scripts/check-packaged-footprint.cjs $asar *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: asar_footprint' }
+            $sourceReadback = @'
+          const fs=require('node:fs'), crypto=require('node:crypto'), path=require('node:path');
+          const a=require('@electron/asar'), p=process.argv[1];
+          const q=JSON.parse(a.extractFile(p,'package.json').toString());
+          const r=fs.readFileSync('node_modules/electron/dist/version','utf8').trim().replace(/^v/,'');
+          if(q.name!=='dexerion'||q.version!=='1.0.0'||r!=='44.11.6'||
+             r!==require('./package-lock.json').packages['node_modules/electron'].version)process.exit(1);
+          const checks={
+            'src/renderer/options-menu-content.js':'d129579c7b21820c5ac4a3ae495d70ade0d9cfe7',
+            'src/renderer/pages/privacy.html':'826c904c1f0a21ed0f1d7b768dc04a1f06e49f54',
+            'src/renderer/pages/settings.html':'65e3bace5a7696aed373a51d10c310af58bc4865',
+            'src/main/browser.js':'1ece9ed595ea9521c4a90ad6c410183404df8a42'
+          };
+          for(const [k,expected] of Object.entries(checks)){
+            const b=a.extractFile(p,k.split('/').join(path.sep));
+            const actual=crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+            if(actual!==expected)process.exit(1);
+          }
+          '@
+            & node -e $sourceReadback $asar *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: exact_s_packaged_content' }
+          } finally { Pop-Location }
+      - name: Require exact independent Stage 1 runtime replay before any browser launch
+        timeout-minutes: 3
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $env:TEMP = $env:DX_SCOPE
+          $env:TMP = $env:DX_SCOPE
+          $checks=@(@{p=$env:DX_EDGE;h=$env:EDGE_EXE},@{p=$env:DX_EDGE_ENGINE;h=$env:EDGE_DLL})
+          function Assert-SignedEdge {
+            foreach ($item in $checks) {
+              if (!(Test-Path -LiteralPath $item.p -PathType Leaf)) { throw 'HOLD: staged_edge_signed_identity' }
+              $sig=Get-AuthenticodeSignature -LiteralPath $item.p
+              if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation' -or
+                  (Get-FileHash -LiteralPath $item.p -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item.h) {
+                throw 'HOLD: staged_edge_signed_identity'
+              }
+            }
+          }
+          Assert-SignedEdge
+          $line=@(& python -I -B -Werror (Join-Path $env:DX_HARNESS 'run_s_w04_custody.py') --seal 2>$null)
+          if ($LASTEXITCODE -ne 0 -or $line.Count -ne 1 -or $line[0].Length -gt 1024 -or
+                $line[0] -cnotmatch '^DEX_S_W04_STAGE2_REPLAY \{') { throw 'HOLD: exact_two_role_custody' }
+          try {
+            $out=$line[0].Substring('DEX_S_W04_STAGE2_REPLAY '.Length) | ConvertFrom-Json
+            $keys=@($out.PSObject.Properties.Name | Sort-Object)
+            $roles=@($out.roles.PSObject.Properties.Name)
+            if (($keys -join ',') -cne 'assetManifestSha256,browserLaunched,format,kind,roles' -or
+                $out.format -cne 'dexerion-s-w04-hosted-runtime-staging-v1' -or
+                $out.kind -cne 'source_rebuild_not_installer' -or $out.browserLaunched -isnot [bool] -or
+                $out.browserLaunched -or $out.assetManifestSha256 -cne $env:STAGE1_SHA -or
+                $roles.Count -ne 2 -or $roles -cnotcontains 's_source_build' -or $roles -cnotcontains 'signed_edge') { throw 'shape' }
+            foreach ($row in $out.roles.PSObject.Properties.Value) {
+              if ((@($row.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'dirs,files' -or
+                  ($row.files -isnot [int] -and $row.files -isnot [long]) -or
+                  ($row.dirs -isnot [int] -and $row.dirs -isnot [long]) -or $row.files -lt 1 -or
+                  $row.files -gt 5000 -or $row.dirs -lt 1 -or $row.dirs -gt 5000) { throw 'shape' }
+            }
+            if ($out.roles.s_source_build.files -ne 72 -or $out.roles.s_source_build.dirs -ne 2 -or
+                $out.roles.signed_edge.files -ne 925 -or $out.roles.signed_edge.dirs -ne 45) { throw 'counts' }
+            $lock = Join-Path $env:DX_SCOPE 'private-s-w04-runtime-lock.json'
+            if ((Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLowerInvariant() -cne $out.assetManifestSha256) {
+              throw 'shape'
+            }
+          } catch { throw 'HOLD: stage_projection_unverified' }
+          Assert-SignedEdge
+          Write-Output $line[0]
+          "DX_S_W04_STAGE1_REPRODUCED=$($out.assetManifestSha256)" >> $env:GITHUB_ENV
+          # The pinned digest is a custody receipt, not a benchmark or installer result.
+      - name: Measure only W04 CPU and private RAM in the disposable Windows job
+        timeout-minutes: 34
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $env:TEMP = $env:DX_SCOPE
+          $env:TMP = $env:DX_SCOPE
+          if ($env:DX_S_W04_STAGE1_REPRODUCED -cne $env:STAGE1_SHA) { throw 'HOLD: stage1_reproduction_before_native' }
+          function Assert-NativeAssets {
+            $lock = Join-Path $env:DX_SCOPE 'private-s-w04-runtime-lock.json'
+            if ((Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:STAGE1_SHA) {
+              throw 'HOLD: stage1_reproduction_before_native'
+            }
+            foreach ($item in @(@{p=$env:DX_EDGE;h=$env:EDGE_EXE},@{p=$env:DX_EDGE_ENGINE;h=$env:EDGE_DLL})) {
+              if (!(Test-Path -LiteralPath $item.p -PathType Leaf)) { throw 'HOLD: staged_edge_signed_identity' }
+              $sig = Get-AuthenticodeSignature -LiteralPath $item.p
+              if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation' -or
+                  (Get-FileHash -LiteralPath $item.p -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item.h) {
+                throw 'HOLD: staged_edge_signed_identity'
+              }
+            }
+          }
+          Assert-NativeAssets
+          $start = [Diagnostics.ProcessStartInfo]::new()
+          $start.FileName = (Get-Command python.exe -CommandType Application).Source
+          $start.UseShellExecute = $false
+          $start.CreateNoWindow = $true
+          $start.RedirectStandardOutput = $true
+          $start.RedirectStandardError = $true
+          foreach ($arg in @('-I','-B','-Werror',(Join-Path $env:DX_HARNESS 'run_s_w04_custody.py'),'--native')) {
+            $start.ArgumentList.Add($arg)
+          }
+          $start.Environment['DX_S_W04_ARM'] = 'reviewed-s-w04-native-cpu-ram-v1'
+          $p = $null
+          try {
+            $p = [Diagnostics.Process]::Start($start)
+            if ($null -eq $p) { throw 'HOLD: native_runner_start_unverified' }
+            $stdout = $p.StandardOutput.ReadToEndAsync()
+            $stderr = $p.StandardError.ReadToEndAsync()
+            if (!$p.WaitForExit(1980000)) { throw 'HOLD: native_runner_deadline' }
+            if (!$stdout.Wait(5000) -or !$stderr.Wait(5000) -or $stderr.Result.Length -ne 0) {
+              throw 'HOLD: native_runner_output_unverified'
+            }
+            $line = $stdout.Result.TrimEnd([char[]]([char]13,[char]10))
+            if ($p.ExitCode -ne 0 -or $line.Length -gt 4096 -or
+                $line -cnotmatch '^DEX_S_W04_CPU_RAM \{[ -~]+\}$') { throw 'HOLD: native_cohort_unqualified' }
+            Assert-NativeAssets
+            Write-Output $line
+          } finally {
+            if ($null -ne $p) {
+              if (!$p.HasExited) {
+                # Kill only this private Python process; its browser arm has
+                # an exclusive kill-on-close Job with non-inheritable handle.
+                $p.Kill()
+                if (!$p.WaitForExit(5000)) { throw 'HOLD: native_runner_cleanup_unverified' }
+              }
+              $p.Dispose()
+            }
+          }

@@ -18,7 +18,7 @@ import time
 
 import run_win_triad as v6
 import win_natural_compare as natural
-from retained_fixture import Hold as FixtureHold, Reason as FixtureReason, retained_server
+from retained_fixture import DRAIN_CONTRACT, Hold as FixtureHold, Reason as FixtureReason, retained_server
 
 LANE = "windows-desktop-ten-retained-tabs-unscored-v3-normal-start"
 INITIAL_WINDOW_SETTLE_SECONDS = 1.25
@@ -245,10 +245,12 @@ def qualify_arm(native, role, spec, observe_stage=lambda _stage: None, *, privat
             observe_stage("cleanup")
             v6.ensure_assets(spec)
             job.close(hwnd)
-        witness = lab.receipt()
-        v6.need(witness == {"tabCount":COUNT, "documentIdentityPreserved":True,
-              "noTimedFixtureActivations":True, "exactOneDeliveryPerTab":True},
-                "retained_fixture_unqualified")
+    # Context exit must first stop accepts and close each accepted handler.
+    # A valid late duplicate or activation at shutdown can still poison this ledger.
+    witness = lab.receipt()
+    v6.need(witness == {"tabCount":COUNT, "documentIdentityPreserved":True,
+          "noTimedFixtureActivations":True, "exactOneDeliveryPerTab":True},
+            "retained_fixture_unqualified")
     v6.ensure_assets(spec)
     if private_sink is not None:
         v6.need(len(pending_sample) == 1, "owned_collector_unavailable")

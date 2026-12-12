@@ -9,10 +9,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
 from secrets import token_hex
-from threading import Condition, Thread
+from select import select
+from socket import SHUT_RDWR
+from threading import Condition, Event, Thread
+from time import monotonic
 
 SCENE_SHA = '2cf3f602d50d5ca8527db2df5da20d2d0925d1f2ce4e3d51aa79250090bcf887'
 MARK_BYTES = 256
+DRAIN_CONTRACT = "bounded-http-workers-v1"
+DRAIN_SECONDS = 3.0
+MAX_REQUESTS = 192
 HEX32 = re.compile(r'[0-9a-f]{32}\Z')
 
 
@@ -35,6 +41,7 @@ class Reason(str, Enum):
     PHASE_OUT_OF_ORDER = 'fixture_phase_out_of_order'
     ACTIVATION_INCOMPLETE = 'fixture_activation_incomplete'
     NOT_FINISHED = 'fixture_not_finished'
+    HTTP_DRAIN_UNVERIFIED = 'fixture_http_drain_unverified'
 
 
 class Hold(ValueError):
@@ -227,8 +234,28 @@ def retained_server(scene, count):
     scripts = {slot:_script(f'{route}/mark',lab.keys[slot]) for route,slot in routes.items()}
 
     class QuietServer(ThreadingHTTPServer):
+        # The standard class does not join daemon handlers; track each
+        # accepted connection before start and explicitly drain all of them.
+        # Bounded fail-close must not hang interpreter or reuse this server.
+        block_on_close = False
+
         def handle_error(self, *_):
             pass
+
+        def process_request(self, request, address):
+            if len(workers) >= MAX_REQUESTS:
+                refused.set()
+                self.shutdown_request(request)
+                return
+            worker = Thread(target=self.process_request_thread, args=(request, address), daemon=True)
+            try:
+                worker.start()
+            except (OSError, RuntimeError):
+                refused.set()
+                self.shutdown_request(request)
+                return
+            # Only the listener mutates workers; consumer accesses it after join.
+            workers.append((worker, request))
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 2
@@ -298,13 +325,61 @@ def retained_server(scene, count):
                 return
             self.respond(204)
 
+    workers = []
+    refused = Event()
     with QuietServer(('127.0.0.1', 0), Handler) as server:
         host = f'127.0.0.1:{server.server_port}'
         origin = 'http://' + host
-        thread = Thread(target=server.serve_forever, daemon=True)
+
+        def listen():
+            try:
+                # Keep the historical serve_forever accept polling exactly.
+                server.serve_forever()
+            except Exception:
+                refused.set()
+
+        thread = Thread(target=listen, daemon=True)
         thread.start()
         try:
             yield lab, tuple(origin + route for route in routes)
         finally:
-            server.shutdown()
-            thread.join()
+            # Cut off new accepts, reject observed pending connections, close
+            # listener, then join *every* accepted worker before the caller
+            # can inspect its final ledger. No probe overlaps the bracket.
+            deadline = monotonic() + DRAIN_SECONDS
+
+            def stop():
+                try:
+                    server.shutdown()
+                except Exception:
+                    refused.set()
+
+            # shutdown() waits internally; call it outside our joining thread
+            # so a damaged acceptor cannot exceed the absolute drain deadline.
+            stopper = Thread(target=stop, daemon=True)
+            stopper.start()
+            stopper.join(max(0, deadline - monotonic()))
+            thread.join(max(0, deadline - monotonic()))
+            if stopper.is_alive() or thread.is_alive():
+                raise Hold(Reason.HTTP_DRAIN_UNVERIFIED)
+            try:
+                pending, _, failed = select([server.socket], [], [server.socket], 0)
+            except (OSError, ValueError):
+                raise Hold(Reason.HTTP_DRAIN_UNVERIFIED) from None
+            finally:
+                server.server_close()
+            timed_out = False
+            for worker, _ in workers:
+                worker.join(max(0, deadline - monotonic()))
+                timed_out |= worker.is_alive()
+            if timed_out:
+                # Bounded best effort releases stuck request sockets. Never
+                # admit this fixture if a worker's completion is unverified.
+                for worker, request in workers:
+                    if worker.is_alive():
+                        try:
+                            request.shutdown(SHUT_RDWR)
+                        except OSError:
+                            pass
+            if pending or failed or refused.is_set() or timed_out:
+                raise Hold(Reason.HTTP_DRAIN_UNVERIFIED)
