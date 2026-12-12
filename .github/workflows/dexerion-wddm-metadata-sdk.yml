@@ -11,7 +11,7 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '6bfa9d4b38235bac113e0e3b783d660eef955e16'
+      && github.event.before == '791c9657f9adc56ea6a784331b6e57b20ee61f00'
       && contains(github.event.head_commit.message, '[dexerion-wddm-metadata-sdk-check]')
     runs-on: windows-2025
     timeout-minutes: 5
@@ -34,7 +34,7 @@ jobs:
           $pinned = Join-Path $temp 'input.cpp'
           [IO.File]::WriteAllText($pinned, $raw, [Text.UTF8Encoding]::new($false))
           $h = (Get-FileHash -LiteralPath $pinned -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($h -ne 'e19fddcd602f45bd0eec82aa12e72b88417139802ae94f1edde292b9c40ea2a1') {
+          if ($h -ne '63af967e06b024a24bf75834b0f7327bd35ec88e1619e6054c77ec6581996798') {
             throw 'Source hash mismatch'
           }
           $where = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
