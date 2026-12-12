@@ -95,7 +95,8 @@ class Driver(unittest.TestCase):
                                       self.pins,clock=clock,sleep=clock.sleep)
 
     def test_20_fixed_inputs_and_capture_offsets_despite_asymmetric_ack_time(self):
-        reference,inputs,marks,frames=self.construct()()
+        reference,inputs,marks,frames,resources=self.construct()()
+        self.assertEqual(resources,(60_000_000,120*1048576))
         self.assertEqual(self.job.samples,[self.initial,self.initial+100+60_000_000_000])
         self.assertEqual(self.job.mem,[self.initial+200+60_000_000_000])
         self.assertEqual(len(self.sent),20)

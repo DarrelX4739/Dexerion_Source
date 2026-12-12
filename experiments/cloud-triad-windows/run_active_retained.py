@@ -113,10 +113,11 @@ def switch_bracket(native,job,hwnd,scope,lab,oracle,docs,origin,pins,
     reference=contract.Reference(first["left_ns"],first["right_ns"],last["left_ns"],
            last["right_ns"],memory["before_ns"],memory["after_ns"],q.validate_bracket(first,last,memory))
     contract.check_reference(reference)
-    return (reference,tuple(inputs),tuple(marks),tuple(scenes))
+    resources=(last["usage_100ns"]-first["usage_100ns"],memory["private_working_set_bytes"])
+    return (reference,tuple(inputs),tuple(marks),tuple(scenes),resources)
 
 
-def qualify_arm(native,role,spec,host_ticket,pins):
+def qualify_arm(native,role,spec,host_ticket,pins,*,private_resource_sink=None):
     q.v6.ensure_assets(spec)
     window_ticket,job_ticket,origin= (token_hex(16) for _ in range(3))
     pending=contract.Scope(role,host_ticket,window_ticket,job_ticket,
@@ -152,7 +153,7 @@ def qualify_arm(native,role,spec,host_ticket,pins):
             oracle.pin()
             before=proof(oracle)
             lab.advance("timed")
-            reference,inputs,marks,scenes=switch_bracket(native,job,hwnd,pending,lab,oracle,pre_docs,origin,pins)
+            reference,inputs,marks,scenes,resources=switch_bracket(native,job,hwnd,pending,lab,oracle,pre_docs,origin,pins)
             proof(oracle)  # Confirm wrap at slot 09 before the separate post input.
             q.sweep(lab,keys,"post")
             post_end=time.perf_counter_ns()
@@ -173,7 +174,10 @@ def qualify_arm(native,role,spec,host_ticket,pins):
                   original_owned_job_drained=True,closed_timed_input_and_capture_observers=True)
     document=contract.Documents(origin,pins,pre_docs,post_docs,pre_sweep,post_sweep,
                   pre_deliveries,post_deliveries,True,True,True,pre_end,post_end,before,after)
-    return contract.vet_arm(scope,reference,document,inputs,marks,scenes)
+    admitted=contract.vet_arm(scope,reference,document,inputs,marks,scenes)
+    if private_resource_sink is not None:
+        private_resource_sink((reference,*resources))
+    return admitted
 
 
 def failure(reason,stage):
