@@ -11,7 +11,7 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == 'a85c83f322df17847377194999ceca59949b7636'
+      && github.event.before == '922f9019cc970e18334389bdd0edfb7268639445'
       && contains(github.event.head_commit.message, '[dexerion-wddm-metadata-sdk-check]')
     runs-on: windows-2025
     timeout-minutes: 5
@@ -34,7 +34,7 @@ jobs:
           $pinned = Join-Path $temp 'input.cpp'
           [IO.File]::WriteAllText($pinned, $raw, [Text.UTF8Encoding]::new($false))
           $h = (Get-FileHash -LiteralPath $pinned -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($h -ne '63af967e06b024a24bf75834b0f7327bd35ec88e1619e6054c77ec6581996798') {
+          if ((git -C $env:GITHUB_WORKSPACE hash-object $pinned) -cne 'd332640c45e612cb5e10c06c1f85aff26af6ed1a') {
             throw 'Source hash mismatch'
           }
           $where = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -49,6 +49,11 @@ jobs:
           try {
             & cl.exe /nologo /std:c++17 /EHsc /W4 /WX $pinned "/Fe$exe" /link Gdi32.lib
             if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $exe)) { throw 'Windows ABI build failed' }
+            $shape = & $exe --describe-abi
+            if ($LASTEXITCODE -ne 0 -or !$shape) { throw 'ABI descriptor missing' }
+            $layout = $shape | ConvertFrom-Json
+            if ($layout.queryBytes -lt 16 -or $layout.nodeBytes -lt 16) { throw 'Invalid native ABI descriptors' }
+            Write-Output ('DEX_WDDM_SDK_LAYOUT ' + ($layout | ConvertTo-Json -Compress))
             # No LUID, no hardware query, no browser, no installer.
             $result = & $exe --metadata-only 0 0 3
             if ($LASTEXITCODE -ne 2 -or $result) { throw 'Missing adapter did not fail closed' }

@@ -7,6 +7,7 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <string_view>
@@ -26,6 +27,22 @@ struct Adapter {
 };
 
 int main(int argc, char** argv) {
+    if (argc==2 && std::string_view(argv[1])=="--describe-abi") {
+        std::printf("{\"openBytes\":%zu,\"openLuidOffset\":%zu,\"openHandleOffset\":%zu,"
+            "\"closeBytes\":%zu,\"queryBytes\":%zu,\"queryHandleOffset\":%zu,"
+            "\"queryKindOffset\":%zu,\"queryDataOffset\":%zu,\"querySizeOffset\":%zu,"
+            "\"nodeBytes\":%zu,\"packedOrdinalOffset\":%zu,\"nodeTypeOffset\":%zu,"
+            "\"nativeQueryKind\":%d,\"engineTypeMax\":%d}\n",
+            sizeof(D3DKMT_OPENADAPTERFROMLUID),offsetof(D3DKMT_OPENADAPTERFROMLUID,AdapterLuid),
+            offsetof(D3DKMT_OPENADAPTERFROMLUID,hAdapter),sizeof(D3DKMT_CLOSEADAPTER),
+            sizeof(D3DKMT_QUERYADAPTERINFO),offsetof(D3DKMT_QUERYADAPTERINFO,hAdapter),
+            offsetof(D3DKMT_QUERYADAPTERINFO,Type),offsetof(D3DKMT_QUERYADAPTERINFO,pPrivateDriverData),
+            offsetof(D3DKMT_QUERYADAPTERINFO,PrivateDriverDataSize),sizeof(D3DKMT_NODEMETADATA),
+            offsetof(D3DKMT_NODEMETADATA,NodeOrdinalAndAdapterIndex),
+            offsetof(D3DKMT_NODEMETADATA,NodeData)+offsetof(DXGK_NODEMETADATA,EngineType),
+            static_cast<int>(KMTQAITYPE_NODEMETADATA),static_cast<int>(DXGK_ENGINE_TYPE_MAX));
+        return 0;
+    }
     // A previously observed same-session LUID is necessary. This tool does not
     // itself prove monitor ownership or select a hardware adapter.
     std::uint32_t high=0, low=0, count=0;
