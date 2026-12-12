@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Saved sessions — Dexerion</title>
+<link rel="stylesheet" href="dexerion://assets/page-theme.css">
+<style>
+.sessions { padding: clamp(calc(24px * var(--dx-ui-scale, 1)), 5vw, calc(49px * var(--dx-ui-scale, 1))) clamp(calc(16px * var(--dx-ui-scale, 1)), 4vw, calc(34px * var(--dx-ui-scale, 1))) calc(68px * var(--dx-ui-scale, 1)); }
+.sessions .dx-head { margin-bottom: calc(24px * var(--dx-ui-scale, 1)); }
+.sessions .dx-head .eyebrow { color: var(--pfg-2); letter-spacing: .13em; }
+.sessions .dx-head h1 { font-size: clamp(calc(26px * var(--dx-ui-scale, 1)), 4vw, calc(32px * var(--dx-ui-scale, 1))); }
+.head-copy { min-width: 0; }
+.head-copy p { color: var(--pfg-2); max-inline-size: 49ch; }
+.sessions .btn.primary, .sessions .btn.primary:hover { box-shadow: none; }
+.save-panel { margin: 0 0 calc(20px * var(--dx-ui-scale, 1)); border-block: 1px solid var(--pborder); padding: calc(14px * var(--dx-ui-scale, 1)) 0; }
+.form-row { display: flex; flex-wrap: wrap; align-items: end; gap: calc(8px * var(--dx-ui-scale, 1)); }
+.form-row label { flex: 1 1 220px; min-width: 0; max-width: 100%; }
+.form-row label > span { display: block; font-weight: 550; margin-bottom: calc(4px * var(--dx-ui-scale, 1)); }
+.form-row input { width: 100%; min-width: 0; }
+.hint, .session-meta { color: var(--pfg-2); font-size: calc(12px * var(--dx-ui-scale, 1)); }
+.hint { margin-top: calc(8px * var(--dx-ui-scale, 1)); }
+#session-feedback { margin: 0 0 calc(12px * var(--dx-ui-scale, 1)); min-height: calc(20px * var(--dx-ui-scale, 1)); color: var(--pfg-2); }
+#session-error { margin-bottom: calc(12px * var(--dx-ui-scale, 1)); color: var(--pfg); }
+#session-error .btn { margin: calc(6px * var(--dx-ui-scale, 1)) calc(8px * var(--dx-ui-scale, 1)) 0 0; }
+.session-heading { display: flex; align-items: baseline; justify-content: space-between; gap: calc(8px * var(--dx-ui-scale, 1)); margin: calc(9px * var(--dx-ui-scale, 1)) 0; }
+.session-heading h2 { font-size: calc(14px * var(--dx-ui-scale, 1)); }
+.session-tools { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:calc(8px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1)); align-items:center; margin:calc(8px * var(--dx-ui-scale, 1)) 0 calc(10px * var(--dx-ui-scale, 1)); }
+.session-tools[hidden], #session-no-matches[hidden] { display:none; }
+.session-tools .dx-search { margin:0; }
+.session-tools input { padding-inline-end:calc(40px * var(--dx-ui-scale, 1)); }
+.session-tools input::-webkit-search-cancel-button { display:none; }
+.session-tools :is(input,select) { min-height:calc(36px * var(--dx-ui-scale, 1)); font:inherit; }
+.sessions .session-tools :is(input,select,button):focus-visible { outline:2px solid var(--pfg); outline-offset:2px; box-shadow:none; }
+.session-filter-clear { position:absolute; inset-inline-end:calc(3px * var(--dx-ui-scale, 1)); top:50%; transform:translateY(-50%); display:grid; place-items:center;
+  width:calc(31px * var(--dx-ui-scale, 1)); height:calc(31px * var(--dx-ui-scale, 1)); padding:0; border:0; border-radius:calc(4px * var(--dx-ui-scale, 1)); background:transparent; color:var(--pfg-2); cursor:pointer; }
+.session-filter-clear[hidden] { display:none; }
+.session-filter-clear:hover { background:var(--phover); color:var(--pfg); }
+.session-filter-clear svg { position:static; pointer-events:none; color:inherit; transform:none; }
+#session-no-matches { border-block-start:1px solid var(--pborder); }
+.session-row[hidden] { display:none; }
+
+#session-list { padding: 0; margin: 0; list-style: none; border-bottom: 1px solid var(--pborder); }
+.session-row { border-top: 1px solid var(--pborder); }
+.session-toggle { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto auto calc(13px * var(--dx-ui-scale, 1)); gap: calc(18px * var(--dx-ui-scale, 1)); align-items: center; background: transparent; color: var(--pfg); text-align: start; border: 0; padding: calc(11px * var(--dx-ui-scale, 1)) calc(10px * var(--dx-ui-scale, 1)); min-height: calc(45px * var(--dx-ui-scale, 1)); font: inherit; cursor: pointer; }
+.session-toggle:hover { background: var(--phover); }
+.session-toggle[aria-expanded="true"] { background: var(--pactive); box-shadow: inset 2px 0 var(--accent); }
+.session-toggle:focus-visible, .sessions .btn:focus-visible, .sessions input:focus-visible { outline: 2px solid color-mix(in srgb, var(--pfg) 78%, var(--accent)); outline-offset: -2px; }
+.session-name { font-weight: 600; overflow-wrap: anywhere; }
+.session-meta { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.session-caret { color: var(--pfg-2); transition: transform var(--dur-fast, 100ms); }
+.session-toggle[aria-expanded="true"] .session-caret { transform: rotate(90deg); }
+.session-detail { padding: calc(11px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1)) calc(15px * var(--dx-ui-scale, 1)); border-inline-start: 2px solid var(--pborder-2); min-width: 0; }
+.session-detail > p { margin-block: 0 calc(9px * var(--dx-ui-scale, 1)); }
+.session-actions { display: flex; flex-wrap: wrap; gap: calc(7px * var(--dx-ui-scale, 1)); margin-top: calc(12px * var(--dx-ui-scale, 1)); }
+.rename-panel { margin-top: calc(10px * var(--dx-ui-scale, 1)); }
+.snapshot-tabs { max-block-size: 13rem; overflow: auto; padding: 0; list-style: none; margin: 0; }
+.session-detail .snapshot-context { margin: calc(8px * var(--dx-ui-scale, 1)) 0 0; padding-block-start: calc(8px * var(--dx-ui-scale, 1)); border-top: 1px solid var(--pborder); }
+.snapshot-tabs:focus-visible { outline-offset: -2px; }
+.snapshot-tab { display: grid; grid-template-columns: calc(25px * var(--dx-ui-scale, 1)) minmax(0, 1fr); gap: calc(9px * var(--dx-ui-scale, 1)); align-items: baseline; padding: calc(6px * var(--dx-ui-scale, 1)) calc(2px * var(--dx-ui-scale, 1)); border-top: 1px solid var(--pborder); min-width: 0; }
+.snapshot-number { color: var(--pfg-2); font-family: var(--font-mono); font-size: calc(11px * var(--dx-ui-scale, 1)); }
+.snapshot-title { font-weight: 550; overflow-wrap: anywhere; }
+.snapshot-start { display: inline-block; margin-inline-start: calc(9px * var(--dx-ui-scale, 1)); color: var(--pfg-2); font-size: calc(11px * var(--dx-ui-scale, 1)); white-space: nowrap; }
+.snapshot-start::before { content: ''; display: inline-block; inline-size: calc(5px * var(--dx-ui-scale, 1)); block-size: calc(5px * var(--dx-ui-scale, 1)); margin-inline-end: calc(5px * var(--dx-ui-scale, 1)); border: 1px solid currentColor; border-radius: 50%; vertical-align: 2px; }
+.snapshot-url { display: block; font-family: var(--font-mono); font-size: calc(11px * var(--dx-ui-scale, 1)); color: var(--pfg-2); overflow-wrap: anywhere; }
+.sessions .dx-empty { padding: calc(24px * var(--dx-ui-scale, 1)) 0; text-align: start; }
+@media (max-width: 500px) {
+  .session-tools { grid-template-columns:minmax(0,1fr); }
+  .session-tools select { width:100%; }
+  .sessions .dx-head-row { align-items: flex-start; gap: calc(10px * var(--dx-ui-scale, 1)); }
+  .session-toggle { grid-template-columns: auto 1fr calc(13px * var(--dx-ui-scale, 1)); column-gap: calc(9px * var(--dx-ui-scale, 1)); row-gap: calc(3px * var(--dx-ui-scale, 1)); }
+  .session-name { grid-column: 1 / 3; }
+  .session-date { grid-row: 2; grid-column: 2; }
+  .session-count { grid-row: 2; grid-column: 1; }
+  .session-caret { grid-column: 3; grid-row: 1 / 3; }
+}
+@media (prefers-reduced-motion: reduce) { .session-caret { transition: none; } }
+@media (forced-colors: active) {
+  .session-toggle[aria-expanded="true"] { border-inline-start: 2px solid Highlight; }
+  .session-toggle:focus-visible, .sessions .btn:focus-visible, .sessions input:focus-visible,
+  .sessions .session-tools :is(input,select,button):focus-visible { outline-color: Highlight; }
+}
+</style>
+</head>
+<body>
+<main class="dx-page sessions">
+  <header class="dx-head">
+    <div class="dx-head-row">
+      <div class="head-copy">
+        <div class="eyebrow">Library</div>
+        <h1>Saved sessions</h1>
+        <p>Keep a named set of tabs to open later, without changing your current window.</p>
+      </div>
+      <button class="btn primary" id="save-window" type="button" aria-expanded="false" aria-controls="save-session">Save this workspace</button>
+    </div>
+  </header>
+
+  <form id="save-session" class="save-panel" hidden>
+    <div class="form-row">
+      <label><span>Session name</span><input id="session-name" type="text" maxlength="80" required autocomplete="off"></label>
+      <button class="btn primary" type="submit">Save session</button>
+      <button class="btn ghost" id="cancel-save" type="button">Cancel</button>
+    </div>
+    <p class="hint">Saves this workspace’s websites and pinned tabs by title and address. Other workspaces are not included. Internal pages and links with recognised credentials are skipped.</p>
+  </form>
+  <p id="session-feedback" role="status" aria-atomic="true"></p>
+  <div id="session-error" hidden>
+    <p id="session-error-message" role="alert"></p>
+    <button id="retry-list" class="btn ghost" type="button" hidden>Retry</button>
+  </div>
+  <section aria-labelledby="session-heading">
+    <div class="session-heading">
+      <h2 id="session-heading">Your sessions</h2>
+      <span class="session-meta" id="session-total" role="status" aria-atomic="true"></span>
+    </div>
+    <div class="session-tools" id="session-tools" hidden>
+      <div class="dx-search">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="session-filter" aria-label="Find a saved session" placeholder="Find a saved session" maxlength="80" autocomplete="off">
+        <button type="button" class="session-filter-clear" id="session-clear" aria-label="Clear saved-session search" hidden><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+      <select id="session-sort" aria-label="Sort saved sessions">
+        <option value="recent">Newest first</option><option value="name">Name (A–Z)</option>
+      </select>
+    </div>
+    <ul id="session-list" hidden></ul>
+    <div class="dx-empty" id="session-no-matches" hidden><b>No matching sessions</b><span>Try another name or clear the search.</span></div>
+    <div class="dx-empty" id="session-empty" hidden>
+      <b>No saved sessions yet</b>
+      <span>Save a workspace when you want to set its tabs aside.</span>
+    </div>
+  </section>
+</main>
+<script src="dexerion://assets/page-theme.js"></script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const bridge = window.dexerion;
+const list = byId('session-list');
+const saveForm = byId('save-session');
+const saveName = byId('session-name');
+const openSave = byId('save-window');
+const feedback = byId('session-feedback');
+const error = byId('session-error');
+const retryButton = byId('retry-list');
+const shelfQuery = byId('session-filter');
+const shelfSort = byId('session-sort');
+const shelfClear = byId('session-clear');
+const byName = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+const dateFmt = new Intl.DateTimeFormat(undefined, {year:'numeric',month:'short',day:'numeric'});
+const state = { rows: new Map(), openId: null, listRequest: 0, detailRequest: 0, busy: false };
+const feedbackText = {
+  'invalid-name':'Enter a session name of up to 80 characters.',
+  'no-web-tabs':'There are no eligible websites in this workspace to save.',
+  'too-many-tabs':'This workspace contains more than 50 eligible tabs. Move some to another workspace before saving.',
+  'capacity':'This profile already has 24 saved sessions. Remove one before saving another.',
+  'invalid-id':'This saved session is not available.',
+  'not-found':'This saved session is no longer available.',
+  'io':'Dexerion could not update saved sessions.'
+};
+
+function elem(tag, className, text) {
+  const result = document.createElement(tag);
+  if (className) result.className = className;
+  if (typeof text === 'string') result.textContent = text;
+  return result;
+}
+function button(text, className = 'btn ghost') {
+  const b = elem('button', className, text);
+  b.type = 'button';
+  return b;
+}
+function errorMessage(raw, fallback, retry = false) {
+  error.hidden = false;
+  byId('session-error-message').textContent = feedbackText[raw?.code] || fallback;
+  retryButton.hidden = !retry;
+}
+function clearError() {
+  error.hidden = true;
+  retryButton.hidden = true;
+  byId('session-error-message').textContent = '';
+}
+function countText(n) { return n === 1 ? '1 tab' : n + ' tabs'; }
+function dateElement(timestamp) {
+  const el = elem('time','session-meta session-date');
+  const date = new Date(timestamp);
+  if (Number.isFinite(date.getTime())) {
+    el.dateTime = date.toISOString();
+    el.textContent = dateFmt.format(date);
+  }
+  return el;
+}
+const composing = event => event.isComposing || event.keyCode === 229;
+// Disabling a submitted control drops its focus. A newer focus target or an
+// exit from this page takes precedence over that form's eventual fallback.
+let focusVersion = 0;
+document.addEventListener('focusin', event => {
+  if (event.target !== document.body) focusVersion++;
+});
+window.addEventListener('blur', () => { focusVersion++; });
+function restoreFormFocus(target, version) {
+  if (version === focusVersion && target?.isConnected && !target.closest('[hidden]')) target.focus();
+}
+
+function saveMode(value, returnFocus = false) {
+  openSave.setAttribute('aria-expanded', String(value));
+  saveForm.hidden = !value;
+  if (value) saveName.focus();
+  else if (returnFocus) openSave.focus();
+}
+openSave.addEventListener('click', () => {
+  if (!state.busy) saveMode(saveForm.hidden, !saveForm.hidden);
+});
+byId('cancel-save').addEventListener('click', () => {
+  if (!state.busy) saveMode(false, true);
+});
+saveForm.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !composing(event) && !state.busy) { event.preventDefault(); event.stopPropagation(); saveMode(false, true); }
+});
+
+function mutationError(result, fallback) {
+  if (!result || result.ok !== true) errorMessage(result, fallback);
+  return result?.ok === true;
+}
+async function runMutation(fn, fallback, controls) {
+  if (state.busy) return null;
+  state.busy = true;
+  const previouslyDisabled = controls.map(el => el.disabled);
+  controls.forEach(el => { el.disabled = true; });
+  clearError();
+  feedback.textContent = '';
+  try {
+    const result = await fn();
+    return mutationError(result,fallback) ? result : null;
+  } catch {
+    errorMessage(null,fallback);
+    return null;
+  } finally {
+    controls.forEach((el,i) => { el.disabled = previouslyDisabled[i]; });
+    state.busy = false;
+  }
+}
+saveForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (state.busy) return;
+  const name = saveName.value.trim();
+  if (!name) { errorMessage({code:'invalid-name'}); saveName.focus(); return; }
+  const focus = focusVersion;
+  const controls = Array.from(saveForm.querySelectorAll('button,input'));
+  const result = await runMutation(() => bridge.invoke('dex:sessions-save', name), 'Could not save this workspace.', controls);
+  if (!result) { restoreFormFocus(saveName, focus); return; }
+  saveName.value = '';
+  saveMode(false);
+  const refreshed = await refresh({preserveRowFocus:true});
+  const row = state.rows.get(result.id || result.session?.id);
+  const hiddenBySearch = row?.row.hidden;
+  restoreFormFocus(hiddenBySearch ? shelfQuery : row?.toggle || (refreshed ? openSave : retryButton), focus);
+  feedback.textContent = !refreshed ? 'Session saved. Retry to refresh the list.'
+    : hiddenBySearch ? 'Session saved. Clear the search to see it.' : 'Session saved.';
+});
+
+function setDetail(row, open) {
+  row.detail.hidden = !open;
+  row.toggle.setAttribute('aria-expanded', String(open));
+}
+function closeDetail(focus = false) {
+  const row = state.rows.get(state.openId);
+  state.openId = null;
+  if (row) {
+    setDetail(row,false);
+    if (focus) row.toggle.focus();
+  }
+}
+function listEntry(model) {
+  const row = elem('li','session-row');
+  row.dataset.sessionId = model.id;
+  const toggle = button('', 'session-toggle');
+  const title = elem('bdi','session-name',model.name);
+  const count = elem('span','session-meta session-count',countText(model.tabCount));
+  const caret = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  caret.setAttribute('viewBox','0 0 12 12');
+  caret.setAttribute('width','12');
+  caret.setAttribute('height','12');
+  caret.setAttribute('aria-hidden','true');
+  caret.setAttribute('class','session-caret');
+  const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+  path.setAttribute('d','M4 2.5 7.7 6 4 9.5');
+  path.setAttribute('fill','none');
+  path.setAttribute('stroke','currentColor');
+  path.setAttribute('stroke-linecap','round');
+  path.setAttribute('stroke-linejoin','round');
+  caret.append(path);
+  toggle.append(title,count,dateElement(model.createdAt),caret);
+  toggle.setAttribute('aria-expanded','false');
+  const details = elem('div','session-detail');
+  details.id = 'detail-' + model.id;
+  details.hidden = true;
+  toggle.setAttribute('aria-controls',details.id);
+  row.append(toggle,details);
+  const item = {model,row,toggle,detail:details};
+  toggle.addEventListener('click', () => {
+    if (state.busy) return;
+    if (state.openId === model.id) closeDetail();
+    else inspect(item);
+  });
+  row.addEventListener('keydown',event => {
+    if (event.key !== 'Escape' || composing(event) || state.openId !== model.id || state.busy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeDetail(true);
+  });
+  state.rows.set(model.id,item);
+  return row;
+}
+
+function syncListSummary() {
+  const previous = list.contains(document.activeElement)?document.activeElement:null;
+  const source=Array.from(state.rows.values());
+  const term=shelfQuery.value.trim().normalize('NFC').toLocaleLowerCase();
+  const ordered=shelfSort.value==='name'?[...source].sort((a,b)=>byName.compare(a.model.name,b.model.name)):source;
+  let visible=0;
+  ordered.forEach((item,index)=>{
+    item.row.hidden=!item.model.name.normalize('NFC').toLocaleLowerCase().includes(term);
+    if(!item.row.hidden)visible++;
+    // Reorder views without re-fetching or rebuilding a selected snapshot.
+    if(list.children[index]!==item.row)list.insertBefore(item.row,list.children[index]||null);
+  });
+  const count=source.length;
+  byId('session-tools').hidden=count<4&&!shelfQuery.value&&shelfSort.value==='recent';
+  shelfClear.hidden=!shelfQuery.value;
+  list.hidden = !visible;
+  byId('session-empty').hidden = count !== 0;
+  byId('session-no-matches').hidden = !count||Boolean(visible);
+  byId('session-total').textContent = count ? (term ? visible+' of '+count+' sessions' : count+(count===1?' session':' sessions')) : '';
+  if(previous&&document.activeElement!==previous&&previous.closest('.session-row')?.hidden===false)previous.focus({preventScroll:true});
+}
+
+function clearShelf(){
+  shelfQuery.value='';
+  syncListSummary();
+  (byId('session-tools').hidden?(list.querySelector('.session-toggle')||openSave):shelfQuery).focus();
+}
+shelfQuery.addEventListener('input',syncListSummary);
+shelfSort.addEventListener('change',syncListSummary);
+shelfClear.addEventListener('click',clearShelf);
+shelfQuery.addEventListener('keydown',event=>{
+  if(composing(event))return;
+  if(event.key==='Escape'&&shelfQuery.value){
+    event.preventDefault();
+    event.stopPropagation();
+    clearShelf();
+  }
+});
+async function refresh({preserveRowFocus = false} = {}) {
+  const request = ++state.listRequest;
+  list.setAttribute('aria-busy','true');
+  clearError();
+  try {
+    const response = await bridge.invoke('dex:sessions-list');
+    if (request !== state.listRequest) return false;
+    if (!response?.ok || !Array.isArray(response.sessions)) {
+      errorMessage(response,'Saved sessions could not be loaded.',true);
+      return false;
+    }
+    const focusedId = preserveRowFocus && document.hasFocus()
+      ? document.activeElement?.closest('#session-list .session-row')?.dataset.sessionId : null;
+    closeDetail();
+    state.rows.clear();
+    list.replaceChildren(...response.sessions.map(listEntry));
+    syncListSummary();
+    if (focusedId) {
+      const current = state.rows.get(focusedId);
+      const fallback = byId('session-tools').hidden ? openSave : shelfQuery;
+      (current && !current.row.hidden ? current.toggle : fallback).focus({preventScroll:true});
+    }
+    return true;
+  } catch {
+    if (request === state.listRequest) errorMessage(null,'Saved sessions could not be loaded.',true);
+    return false;
+  } finally {
+    if (request === state.listRequest) list.removeAttribute('aria-busy');
+  }
+}
+
+async function inspect(item) {
+  closeDetail();
+  state.openId = item.model.id;
+  const request = ++state.detailRequest;
+  setDetail(item,true);
+  item.detail.replaceChildren(elem('p', 'hint', 'Loading saved tabs…'));
+  try {
+    const result = await bridge.invoke('dex:sessions-detail', item.model.id);
+    if (request !== state.detailRequest || state.openId !== item.model.id) return;
+    if (!result?.ok || !Array.isArray(result.session?.tabs)) {
+      detailError(item);
+      return;
+    }
+    renderDetail(item,result.session);
+  } catch {
+    if (request === state.detailRequest && state.openId === item.model.id) detailError(item);
+  }
+}
+function detailError(item) {
+  const message = elem('p','hint','This snapshot could not be loaded.');
+  message.setAttribute('role','alert');
+  const retry = button('Retry');
+  retry.addEventListener('click', () => inspect(item));
+  item.detail.replaceChildren(message,retry);
+}
+
+function renderDetail(item, snapshot) {
+  const tabs = elem('ol','snapshot-tabs');
+  tabs.setAttribute('aria-label','Tabs saved in order');
+  if (snapshot.tabs.length > 4) tabs.tabIndex = 0;
+  for (const [index,tab] of snapshot.tabs.entries()) {
+    const row = elem('li','snapshot-tab');
+    const number = elem('span','snapshot-number',String(index + 1).padStart(2,'0'));
+    number.setAttribute('aria-hidden','true');
+    const description = elem('div');
+    const title = elem('bdi','snapshot-title',tab.title);
+    const url = elem('span','snapshot-url',tab.url);
+    url.dir = 'ltr';
+    description.append(title);
+    if (index === snapshot.activeIndex) description.append(elem('span','snapshot-start','Opens first'));
+    description.append(url);
+    row.append(number,description);
+    tabs.appendChild(row);
+  }
+  const restore = button('Open in new window','btn primary');
+  const rename = button('Rename');
+  const remove = button('Remove');
+  const actions = elem('div','session-actions');
+  actions.append(restore,rename,remove);
+
+  const renameForm = elem('form','rename-panel form-row');
+  renameForm.hidden = true;
+  rename.setAttribute('aria-expanded','false');
+  renameForm.id = 'rename-' + item.model.id;
+  rename.setAttribute('aria-controls',renameForm.id);
+  const label = elem('label');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.required = true;
+  input.maxLength = 80;
+  input.autocomplete = 'off';
+  label.append(elem('span', '', 'New session name'),input);
+  const commit = button('Save name','btn primary');
+  commit.type = 'submit';
+  const cancel = button('Cancel');
+  renameForm.append(label,commit,cancel);
+  const restoreHint = elem('p','hint snapshot-context','The other tabs load when you choose them.');
+  restoreHint.id = 'restore-info-' + item.model.id;
+  restore.setAttribute('aria-describedby',restoreHint.id);
+  item.detail.replaceChildren(tabs,restoreHint,actions,renameForm);
+
+  function editName(show, returnFocus = true) {
+    rename.setAttribute('aria-expanded',String(show));
+    renameForm.hidden = !show;
+    if (show) {
+      input.value = item.model.name;
+      input.focus();
+      input.select();
+    } else if (returnFocus) rename.focus();
+  }
+  rename.addEventListener('click', () => { if (!state.busy) editName(renameForm.hidden); });
+  cancel.addEventListener('click', () => { if (!state.busy) editName(false); });
+  renameForm.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !composing(event) && !state.busy) { event.preventDefault(); event.stopPropagation(); editName(false); }
+  });
+  renameForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (state.busy) return;
+    const value = input.value.trim();
+    if (!value) { errorMessage({code:'invalid-name'}); input.focus(); return; }
+    const focus = focusVersion;
+    const result = await runMutation(() => bridge.invoke('dex:sessions-rename', item.model.id, value),
+      'Could not rename this session.', [input,commit,cancel,restore,rename,remove]);
+    if (!result) { restoreFormFocus(input, focus); return; }
+    const newName = result.session?.name || value;
+    const rowHadFocus = document.hasFocus() && item.row.contains(document.activeElement);
+    item.model.name = newName;
+    item.toggle.querySelector('.session-name').textContent = newName;
+    editName(false, false);
+    syncListSummary();
+    // If the new name removes the user's chosen row from the current filter,
+    // the filter itself is the nearest surviving control.
+    if (item.row.hidden && rowHadFocus) shelfQuery.focus({preventScroll:true});
+    else restoreFormFocus(item.row.hidden ? shelfQuery : rename, focus);
+    feedback.textContent = 'Session renamed.';
+  });
+
+  restore.addEventListener('click', async () => {
+    const result = await runMutation(() => bridge.invoke('dex:sessions-restore', item.model.id),
+      'Could not open this session.', [restore,rename,remove]);
+    if (result) feedback.textContent = 'Session opened in a new window.';
+    if (document.activeElement === document.body) restore.focus();
+  });
+  remove.addEventListener('click', async () => {
+    if (state.busy) return;
+    state.busy = true;
+    let confirmed = false;
+    try {
+      confirmed = await bridge.invoke('dex:confirm', {
+        message: 'Remove “' + item.model.name + '” from saved sessions? Open tabs and windows will stay as they are.'
+      });
+    } catch {
+      errorMessage(null,'Could not ask for removal confirmation.');
+    } finally { state.busy = false; }
+    if (confirmed !== true) { remove.focus(); return; }
+    const visible=Array.from(list.children).filter(row=>!row.hidden);
+    const index=visible.indexOf(item.row);
+    const nextId=(visible[index+1]||visible[index-1])?.dataset.sessionId;
+    const result = await runMutation(() => bridge.invoke('dex:sessions-remove', item.model.id),
+      'Could not remove this session.', [restore,rename,remove]);
+    if (!result) { if (!state.busy) remove.focus(); return; }
+    // The confirmed write is authoritative even if a subsequent list read
+    // fails. Do not retain actions for the session that no longer exists.
+    closeDetail();
+    state.rows.delete(item.model.id);
+    item.row.remove();
+    syncListSummary();
+    const refreshed = await refresh();
+    (state.rows.get(nextId)?.toggle || (refreshed ? (shelfQuery.value ? shelfQuery : openSave) : retryButton)).focus();
+    feedback.textContent = refreshed ? 'Saved session removed.' : 'Saved session removed. Retry to refresh the list.';
+  });
+}
+
+retryButton.addEventListener('click', async () => {
+  if (await refresh() && document.activeElement === document.body) {
+    (list.querySelector('.session-row:not([hidden]) .session-toggle') || (shelfQuery.value ? shelfQuery : openSave)).focus();
+  }
+});
+refresh();
+</script>
+</body>
+</html>

@@ -10,20 +10,24 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { Script } = require('node:vm');
 
 const BUILD = __dirname;
 const ROOT = path.resolve(BUILD, '..');
-const SRC = path.resolve(ROOT, '../code/src/main');
+const APP = path.resolve(ROOT, '../code');
+const CODE = path.join(APP, 'src');
+const SRC = path.join(CODE, 'main');
+const RENDERER = path.join(CODE, 'renderer');
 const E2E = path.join(ROOT, 'e2e');
 
-function jsFiles(dir) {
+function filesBelow(dir, accepts) {
   if (!fs.existsSync(dir)) return [];
   const out = [];
   const walk = (p) => {
     for (const entry of fs.readdirSync(p, { withFileTypes: true })) {
       const full = path.join(p, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+      else if (entry.isFile() && accepts.test(entry.name)) out.push(full);
     }
   };
   walk(dir);
@@ -35,12 +39,30 @@ function assert(cond, message) {
 }
 
 function checkSyntax() {
-  const files = [...jsFiles(SRC), ...jsFiles(E2E)];
+  execFileSync(process.execPath, [path.join(BUILD, 'vendor-preload.cjs'), '--check'], { stdio: 'inherit' });
+  const javascript = /\.[cm]?js$/;
+  const files = [
+    path.join(APP, 'preload.js'), path.join(APP, 'main.js'),
+    ...filesBelow(CODE, javascript), ...filesBelow(E2E, javascript),
+  ];
   assert(files.length > 50, 'expected a substantial source tree, found ' + files.length + ' JS files');
-  for (const file of files) {
-    execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+  for (const file of files) execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+  let inline = 0;
+  for (const file of filesBelow(RENDERER, /\.html$/)) {
+    const html = fs.readFileSync(file, 'utf8');
+    for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+      const [, attributes, code] = match;
+      if (/\bsrc\s*=/i.test(attributes)) continue;
+      const type = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attributes);
+      const mime = (type?.[1] ?? type?.[2] ?? type?.[3] ?? '').toLowerCase();
+      if (mime && !['module','text/javascript','application/javascript'].includes(mime)) continue;
+      const lineOffset = html.slice(0, match.index).split('\n').length - 1;
+      if (mime === 'module') execFileSync(process.execPath, ['--input-type=module','--check'], {input:code,stdio:'pipe'});
+      else new Script(code, {filename:file, lineOffset});
+      inline++;
+    }
   }
-  return files.length;
+  return {files:files.length, inline};
 }
 
 function load(rel) {
@@ -165,8 +187,8 @@ function checkPlan() {
   }
 }
 
-const syntaxFiles = checkSyntax();
+const syntax = checkSyntax();
 checkVersions();
 checkContracts();
 checkPlan();
-console.log('verify-all: ' + syntaxFiles + ' files parsed; site 30 / report 20 / combined V31-V50 / ui V51-V130 / debloat V131-V180 contracts OK');
+console.log('verify-all: ' + syntax.files + ' files parsed and ' + syntax.inline + ' inline renderer scripts checked; site 30 / report 20 / combined V31-V50 / ui V51-V130 / debloat V131-V180 contracts OK');

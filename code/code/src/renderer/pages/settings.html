@@ -1,26 +1,25 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Settings — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
-<link rel="stylesheet" href="dexerion://assets/color-disclosure.css">
 <style>
 /* Settings: grouped bands inside hairline cards, controls right-aligned. */
 .dx-head .eyebrow{color:var(--pfaint)}
+:root[data-theme="light"] .settings-subtitle{color:var(--pfg-2)}
 
 /* theme picker — real miniature of the chrome, not a generic gradient */
-.themes{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px 0 4px}
+.themes{display:grid;grid-template-columns:1fr 1fr;gap:calc(12px * var(--dx-ui-scale, 1));padding:calc(16px * var(--dx-ui-scale, 1)) 0 calc(4px * var(--dx-ui-scale, 1))}
 .themeopt{
   padding:0;cursor:pointer;background:var(--pfield);
   border:1px solid var(--pborder);border-radius:var(--r-lg);
   overflow:hidden;transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease),transform var(--dur) var(--ease);
 }
 .themeopt:hover{border-color:var(--pborder-2);transform:translateY(-2px)}
-.themeopt.sel{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.themeopt.sel{border-color:var(--appearance-indicator,var(--accent));box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
 /* The mock is a miniature of the chrome: a strip, a toolbar, a page. Every part
    reads its colour and shape from --m-* variables, so one markup shape draws all
    six previews and each theme is shown by its own geometry (squared key, rising
    card, floating lozenge, printed block) rather than described in a caption. The
-   Dark/Light tiles set no variables, so they fall back to the live page tokens
-   and keep showing this theme in either mode. */
-.mock{height:74px;padding:7px 8px;display:flex;flex-direction:column;gap:5px;
+   Dark/Light tiles use their own colours so both previews stay legible. */
+.mock{height:calc(74px * var(--dx-ui-scale, 1));padding:calc(7px * var(--dx-ui-scale, 1)) calc(8px * var(--dx-ui-scale, 1));display:flex;flex-direction:column;gap:calc(5px * var(--dx-ui-scale, 1));
   --m-bg:var(--pbg);--m-line:var(--pborder);--m-page:var(--phover);
   --m-tab:var(--pbtn);--m-on:var(--accent);--m-onmark:inset 0 2px 0 var(--accent);
   --m-tab-r:3px;--m-bar-r:4px;--m-body-r:4px;--m-gmark:inset 2px 0 0 var(--m-gl);
@@ -31,11 +30,11 @@
   --m-tab:rgba(255,255,255,.065);--m-on:var(--accent)}
 .mock.light{--m-bg:#f5f3ef;--m-line:rgba(30,28,25,.12);--m-page:#ffffff;
   --m-tab:rgba(30,28,25,.05);--m-on:var(--accent)}
-.mock .mrow{display:flex;gap:4px;align-items:center}
-.mock .mtab{height:10px;border-radius:var(--m-tab-r);background:var(--m-tab);flex:1}
+.mock .mrow{display:flex;gap:calc(4px * var(--dx-ui-scale, 1));align-items:center}
+.mock .mtab{height:calc(10px * var(--dx-ui-scale, 1));border-radius:var(--m-tab-r);background:var(--m-tab);flex:1}
 .mock .mtab.on{background:var(--m-on);box-shadow:var(--m-onmark),var(--m-onsh)}
 .mock .mtab.g{box-shadow:var(--m-gmark)}
-.mock .mbar{height:13px;border-radius:var(--m-bar-r);background:var(--m-page);border:1px solid var(--m-line)}
+.mock .mbar{height:calc(13px * var(--dx-ui-scale, 1));border-radius:var(--m-bar-r);background:var(--m-page);border:1px solid var(--m-line)}
 .mock .mbody{flex:1;border-radius:var(--m-body-r);background:var(--m-page)}
 
 /* Machined: cold graphite, squared keys, group underline, accent lamp under the key */
@@ -56,139 +55,306 @@
   --m-tab:rgba(21,22,28,.08);--m-on:#15161c;--m-tab-r:0;--m-bar-r:0;--m-body-r:0;
   --m-onmark:inset 0 -3px 0 #ff3d81;--m-gl:#ff3d81}
 .themeopt .lbl{display:flex;align-items:center;justify-content:space-between;
-  padding:9px 12px;font-size:12.5px;font-weight:600;border-top:1px solid var(--pborder)}
-.themeopt .ltx{display:flex;flex-direction:column;gap:1px;min-width:0;text-align:left}
-.themeopt .ltx small{font-size:11px;font-weight:500;color:var(--pmuted);line-height:1.35}
+  padding:calc(9px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1));font-size:calc(13.75px * var(--dx-ui-scale, 1));font-weight:530;border-top:1px solid var(--pborder)}
+.themeopt .ltx{display:flex;flex-direction:column;gap:calc(1px * var(--dx-ui-scale, 1));min-width:0;text-align:left}
+.themeopt .ltx small{font-size:calc(12.1px * var(--dx-ui-scale, 1));font-weight:460;color:var(--pmuted);line-height:1.35}
 /* the theme grid flows so five tiles never leave a hole in the row */
-.themes.pick{grid-template-columns:repeat(auto-fill,minmax(176px,1fr))}
-.themeopt .tick{width:15px;height:15px;border-radius:50%;border:1px solid var(--pborder-2)}
-.themeopt.sel .tick{background:var(--accent);border-color:transparent;
+.themes.pick{grid-template-columns:repeat(auto-fill,minmax(calc(176px * var(--dx-ui-scale, 1)),1fr))}
+.themeopt .tick{width:calc(15px * var(--dx-ui-scale, 1));height:calc(15px * var(--dx-ui-scale, 1));border-radius:50%;border:1px solid var(--pborder-2)}
+.themeopt.sel .tick{background:var(--appearance-indicator,var(--accent));border-color:transparent;
   box-shadow:inset 0 0 0 3px var(--pcard)}
 
-.type-choice{display:inline-flex;min-width:0;margin:0;padding:2px;border:1px solid var(--pborder-2);border-radius:6px;background:var(--pfield)}
-.type-choice label{position:relative;cursor:pointer}
-.type-choice input{position:absolute;opacity:0;width:1px;height:1px}
-.type-choice span{display:grid;place-items:center;min-height:30px;padding:3px 11px;border-radius:3px;font-size:13px;color:var(--pfg-2);line-height:1.4}
-.type-choice label:hover span{background:var(--phover);color:var(--pfg)}
-.type-choice input:checked + span{color:var(--pfg);font-weight:650;background:var(--pbtn);box-shadow:inset 0 -2px var(--accent)}
-.type-choice input:focus-visible + span{outline:2px solid var(--pfg);outline-offset:-2px}
-@media(forced-colors:active){.type-choice input:checked + span{outline:2px solid Highlight;outline-offset:-2px}.type-choice input:focus-visible + span{outline-style:dashed}}
+.appearance-card{--appearance-indicator:color-mix(in srgb,var(--accent) 48%,var(--pfg))}
+.dx-row .accent-controls{display:grid;gap:calc(10px * var(--dx-ui-scale, 1))}
+.accent-custom{display:flex;align-items:center;gap:calc(8px * var(--dx-ui-scale, 1));flex-wrap:wrap}
+.accent-custom input[type=color]{height:calc(30px * var(--dx-ui-scale, 1));width:calc(36px * var(--dx-ui-scale, 1));padding:calc(3px * var(--dx-ui-scale, 1));cursor:pointer}
+.accent-custom input[type=text]{width:calc(88px * var(--dx-ui-scale, 1));font-family:var(--font-mono)}
+.appearance-card :is(.themeopt,.dx-swatch,input):focus-visible{outline-color:var(--appearance-indicator)}
+
+.sizing-row .ctl{min-inline-size:0;max-inline-size:100%}
+.ui-zoom-slot{max-width:100%;min-width:0}
+/* Freeze the native track size during preview, not its viewport position. */
+.ui-zoom-slot[data-sizing-anchor]{inline-size:var(--sizing-anchor-w);min-block-size:var(--sizing-anchor-h)}
+.ui-zoom-slot[data-sizing-anchor] > .ui-zoom-controls{
+  --dx-ui-scale:var(--sizing-anchor-level);font-size:var(--sizing-anchor-font);
+}
+:root[data-sizing-gesture]{overflow-anchor:none}
+.ui-zoom-controls{display:grid;grid-template-columns:minmax(0,calc(176px * var(--dx-ui-scale, 1))) auto;align-items:center;gap:calc(6px * var(--dx-ui-scale, 1)) calc(10px * var(--dx-ui-scale, 1));max-width:100%}
+#ui-zoom{
+  --sizing-hit:max(24px,calc(26px * var(--dx-ui-scale, 1)));
+  width:100%;min-width:0;height:var(--sizing-hit);margin:0;cursor:pointer;
+}
+#ui-zoom:disabled{opacity:.45;cursor:default}
+/* Text inputs use a rectangular focus halo. The range keeps its full native
+   hit area and focuses the thumb instead, without drawing the text halo. */
+#ui-zoom:focus{box-shadow:none}
+@media (forced-colors: none) {
+  #ui-zoom{
+    --sizing-thumb:clamp(12px,calc(14px * var(--dx-ui-scale, 1)),19px);
+    --sizing-track:calc(4px * var(--dx-ui-scale, 1));
+    --sizing-fill:color-mix(in srgb,var(--accent) 82%,var(--pfg));
+    --sizing-rest:color-mix(in srgb,var(--pfg) 44%,var(--pcard));
+    --sizing-stop:calc(var(--sizing-thumb) / 2 + (100% - var(--sizing-thumb)) * var(--sizing-progress,.5));
+    --sizing-direction:right;
+    appearance:none;-webkit-appearance:none;background:transparent;border:0;padding:0;
+  }
+  #ui-zoom:dir(rtl){--sizing-direction:left}
+  #ui-zoom::-webkit-slider-runnable-track{
+    height:var(--sizing-hit);
+    background:linear-gradient(to var(--sizing-direction),var(--sizing-fill) var(--sizing-stop),var(--sizing-rest) var(--sizing-stop))
+      center / 100% var(--sizing-track) no-repeat;
+  }
+  #ui-zoom::-webkit-slider-thumb{
+    appearance:none;-webkit-appearance:none;
+    box-sizing:border-box;width:var(--sizing-thumb);height:var(--sizing-thumb);
+    margin-top:calc((var(--sizing-hit) - var(--sizing-thumb)) / 2);
+    border:1px solid var(--pfg);border-radius:50%;background:var(--sizing-fill);
+  }
+  #ui-zoom:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--pcard),0 0 0 4px var(--pfg)}
+}
+@media (forced-colors: active) {
+  #ui-zoom{appearance:auto;accent-color:auto}
+  #ui-zoom:focus-visible{outline:2px solid Highlight;outline-offset:2px;border-radius:var(--r-xs)}
+}
+.ui-zoom-controls output{font-variant-numeric:tabular-nums;text-align:right;min-width:5ch;color:var(--pfg)}
+.ui-zoom-controls .zoom-endpoints{display:flex;justify-content:space-between;color:var(--pfg-2);font-size:calc(12px * var(--dx-ui-scale, 1))}
+.ui-zoom-controls button{white-space:nowrap}
 /* provider status block inside the AI card */
-.statusdot{width:7px;height:7px;border-radius:50%;background:var(--pfaint);flex:none;display:inline-block}
+.statusdot{width:calc(7px * var(--dx-ui-scale, 1));height:calc(7px * var(--dx-ui-scale, 1));border-radius:50%;background:var(--pfaint);flex:none;display:inline-block}
 .statusdot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
 .statusdot.off{background:var(--pborder-2)}
-.about{display:flex;gap:16px;align-items:center}
-.dx-note code{font-family:var(--font-mono);font-size:11.5px;background:var(--pfield);
-  border:1px solid var(--pborder);border-radius:var(--r-xs);padding:1px 5px}
+.about{display:flex;gap:calc(16px * var(--dx-ui-scale, 1));align-items:center}
+#release-highlights{margin-top:calc(16px * var(--dx-ui-scale, 1));border-top:1px solid var(--pborder);padding-top:calc(12px * var(--dx-ui-scale, 1))}
+#release-highlights summary{width:fit-content;cursor:pointer;font-weight:530}
+#release-highlights ul{padding-inline-start:calc(22px * var(--dx-ui-scale, 1));color:var(--pfg-2)}
+#release-highlights li+li{margin-top:calc(5px * var(--dx-ui-scale, 1))}
+.dx-note code{font-family:var(--font-mono);font-size:calc(12.65px * var(--dx-ui-scale, 1));background:var(--pfield);
+  border:1px solid var(--pborder);border-radius:var(--r-xs);padding:calc(1px * var(--dx-ui-scale, 1)) calc(5px * var(--dx-ui-scale, 1))}
 
+#sidebar input[type=number] { width:calc(90px * var(--dx-ui-scale, 1)); }
+#sidebar-save-status { min-height:1em; color:var(--pmuted); font-size:calc(13.2px * var(--dx-ui-scale, 1)); }
+#sidebar-save-status[data-error], #download-rule-status[data-error] { color:var(--dx-danger); }
+#download-rule .ctl { display:flex; gap:calc(8px * var(--dx-ui-scale, 1)); flex-wrap:wrap; align-items:center; }
+#download-rule-ext { width:calc(104px * var(--dx-ui-scale, 1)); }
+#download-rule-current { overflow-wrap:anywhere; }
+#search-shortcuts h4 {margin:1.2rem 0 .4rem}
+#keyword-fields {display:grid; grid-template-columns:minmax(calc(95px * var(--dx-ui-scale, 1)), 1fr) minmax(calc(110px * var(--dx-ui-scale, 1)), 1fr) minmax(calc(200px * var(--dx-ui-scale, 1)), 3fr); gap:calc(8px * var(--dx-ui-scale, 1)) calc(12px * var(--dx-ui-scale, 1)); padding:0; margin:0; border:0}
+#keyword-fields label {display:grid; gap:calc(4px * var(--dx-ui-scale, 1)); min-width:0}
+#keyword-fields input,#keyword-fields select {width:100%; min-width:0}
+#keyword-actions {grid-column:1/-1; display:flex; flex-wrap:wrap; gap:calc(8px * var(--dx-ui-scale, 1)); margin-top:calc(4px * var(--dx-ui-scale, 1))}
+#keyword-list {list-style:none; padding:0; margin:calc(8px * var(--dx-ui-scale, 1)) 0}
+#keyword-list li {display:flex; align-items:center; flex-wrap:wrap; gap:calc(8px * var(--dx-ui-scale, 1)); padding:calc(7px * var(--dx-ui-scale, 1)) 0; border-top:1px solid var(--pborder)}
+#keyword-list li > span {flex:1; min-width:calc(130px * var(--dx-ui-scale, 1)); overflow-wrap:anywhere}
+#keyword-list code {margin-inline-end:calc(8px * var(--dx-ui-scale, 1))}
+#keyword-status {min-height:1em}
+@media(max-width:660px){#keyword-fields{grid-template-columns:1fr}}
 @media (max-width:520px){.themes{grid-template-columns:1fr}}
-/* The custom swatch only shows a colour when a custom accent is active. */
-#customAccent.preset-active::-webkit-color-swatch {background:var(--pfield)!important}
+.dx-card[data-settings-inactive]{display:none!important}
+#settings-find{display:flex;flex-wrap:wrap;gap:calc(8px * var(--dx-ui-scale, 1));align-items:center;margin-top:calc(14px * var(--dx-ui-scale, 1))}
+#settings-query{min-width:min(calc(240px * var(--dx-ui-scale, 1)),100%);max-width:100%}
+#settings-query::-webkit-search-cancel-button{display:none}
+#settings-query:focus-visible{outline:2px solid var(--pfg);outline-offset:2px;box-shadow:none}
+#settings-search-status{display:block;flex-basis:100%;color:var(--pfg-2);font-size:calc(13.2px * var(--dx-ui-scale, 1))}
+/* Keep the empty live region registered without taking a flex slot. */
+#settings-search-status:empty{position:absolute;width:calc(1px * var(--dx-ui-scale, 1));height:calc(1px * var(--dx-ui-scale, 1));overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
-/* Alongside the existing browser rail, the index earns its column only on
-   wide surfaces. Narrow windows get one disclosable list, not a second rail. */
-.settings-index{min-width:0;margin-bottom:14px;color:var(--pfg-2)}
-.settings-index summary{font:600 12px/1.35 var(--font);padding:7px 3px;cursor:pointer;color:var(--pmuted)}
-.settings-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:1px}
-.settings-links a{display:flex;align-items:center;min-height:30px;padding:4px 7px;color:var(--pfg-2);font-size:12px;border-radius:4px;text-decoration:none;overflow-wrap:anywhere}
-.settings-links a:hover,.settings-links a:focus-visible{color:var(--pfg);background:var(--phover)}
-.settings-links a[aria-current="page"]{color:var(--pfg);font-weight:650;box-shadow:inset 2px 0 var(--accent)}
-.settings-index a:focus-visible,.settings-index summary:focus-visible{outline:2px solid var(--pfg);outline-offset:-2px}
-.settings-workbench>.dx-card{min-width:0}
-.settings-workbench>.dx-card[hidden]{display:none!important}
-.settings-workbench .dx-card-head h3:focus{outline:none}
-.settings-workbench .dx-card-head h3:focus-visible{outline:2px solid var(--pfg);outline-offset:4px}
-.settings-current{margin-inline-start:6px;color:var(--pfg);font-weight:500}
-@media(min-width:980px){.settings-current{display:none}}
-#appearance .dx-palette{--fg:var(--pfg);--fg2:var(--pfg-2);--hover:var(--phover);--index-focus:var(--pfg);min-width:144px}
-#appearance .dx-palette>summary{padding-inline:8px;min-height:32px;border:1px solid var(--pborder);background:var(--pfield)}
-#appearance #swatches{margin-top:5px;display:flex;align-items:center;gap:2px;flex-wrap:wrap}
-#appearance #swatches .dx-swatch{position:relative;width:25px;height:27px;box-shadow:none;border:4px solid var(--pbg);border-radius:7px;transform:none}
-#appearance #swatches .dx-swatch.sel:after{content:"";position:absolute;left:5px;top:5px;width:6px;height:3px;border:solid white;border-width:0 0 2px 2px;transform:rotate(-45deg);filter:drop-shadow(0 1px 1px #222)}
-#appearance #swatches :focus-visible{outline:2px solid var(--pfg);outline-offset:-2px}
-#appearance .themeopt:hover{transform:none}
-@media(min-width:980px){
- .dx-page.settings-workbench{max-width:1100px;display:grid;grid-template-columns:minmax(132px,170px) minmax(0,1fr);column-gap:clamp(24px,4vw,52px);align-items:start}
- .settings-workbench>.dx-head{grid-column:1/-1}
- .settings-index{grid-column:1;grid-row:2;position:sticky;top:18px;max-height:calc(100dvh - 34px);overflow:auto;margin:0;padding-inline-end:12px;border-inline-end:1px solid var(--pborder)}
- .settings-links{grid-template-columns:1fr}
- .settings-workbench>.dx-card{grid-column:2}
+/* Fill the tab surface; keep the shared page gutters and individual control widths. */
+.dx-page.settings-workbench { max-width:none; }
+
+/* Keep the S-Release navigation column and present one section at a time. */
+.settings-cards { min-width:0; }
+.settings-index { min-width:0; margin-bottom:calc(14px * var(--dx-ui-scale, 1)); color:var(--pfg-2); }
+.settings-index summary { width:fit-content; padding:calc(7px * var(--dx-ui-scale, 1)) calc(4px * var(--dx-ui-scale, 1)); font:530 calc(13.2px * var(--dx-ui-scale, 1))/1.35 var(--font); cursor:pointer; }
+.settings-links { display:grid; grid-template-columns:repeat(auto-fit,minmax(calc(100px * var(--dx-ui-scale, 1)),1fr)); gap:calc(1px * var(--dx-ui-scale, 1)); }
+.settings-links a {
+  display:flex; align-items:center; min-height:calc(30px * var(--dx-ui-scale, 1)); padding:calc(4px * var(--dx-ui-scale, 1)) calc(7px * var(--dx-ui-scale, 1));
+  color:var(--pfg-2); font-size:calc(13.2px * var(--dx-ui-scale, 1)); border-radius:calc(4px * var(--dx-ui-scale, 1)); text-decoration:none; overflow-wrap:anywhere;
 }
-@media(max-width:979px){.settings-index{border-block-end:1px solid var(--pborder);padding-block-end:6px}}
-
+.settings-links a[hidden], .settings-index[hidden] { display:none; }
+.settings-links a:hover, .settings-links a:focus-visible { color:var(--pfg); background:var(--phover); }
+.settings-links a[aria-current="page"] { color:var(--pfg); font-weight:650; box-shadow:inset 2px 0 var(--accent); }
+.settings-index :is(a,summary):focus-visible, .settings-cards h3:focus-visible { outline:2px solid var(--pfg); outline-offset:-2px; }
+@media (forced-colors:active) { .settings-links a[aria-current] { border-inline-start:2px solid Highlight; } }
+@media (min-width:980px) {
+  .settings-layout {
+    display:grid; align-items:start; grid-template-columns:minmax(calc(132px * var(--dx-ui-scale, 1)),calc(170px * var(--dx-ui-scale, 1))) minmax(0,1fr);
+    column-gap:clamp(calc(24px * var(--dx-ui-scale, 1)),4vw,calc(52px * var(--dx-ui-scale, 1)));
+  }
+  .settings-index { position:sticky; top:calc(18px * var(--dx-ui-scale, 1)); max-height:calc(100dvh - calc(36px * var(--dx-ui-scale, 1))); overflow:auto; margin:0; padding-inline-end:calc(12px * var(--dx-ui-scale, 1)); border-inline-end:1px solid var(--pborder); }
+  .settings-links { grid-template-columns:1fr; }
+  .settings-cards { grid-column:2; }
+}
+/* Wrap the finder beside the title where both fit; narrow windows keep
+   the same Sections disclosure and full-width search field. */
+@scope (:root:not([data-skin]) .settings-workbench) {
+  .settings-links a[aria-current="page"] { background: var(--pactive); }
+  @media (min-width:980px) {
+    :scope > .dx-head {
+      display: grid; grid-template-columns: minmax(0,1fr) minmax(calc(232px * var(--dx-ui-scale, 1)),34%);
+      align-items: end; gap: 0 var(--dx-space-4);
+    }
+    .dx-head .dx-back, .dx-head .eyebrow { grid-column: 1 / -1; justify-self: start; }
+    #settings-find { margin: 0; }
+    #settings-query { flex: 1 1 0; min-inline-size: 0; }
+  }
+}
+@media (min-width:980px) {
+  :root[data-ui-zoom]:not([data-ui-zoom="5"]) .settings-index {max-height:calc(100dvh - calc(36px * var(--dx-ui-scale, 1)))}
+}
 </style>
 </head><body><div class="dx-page settings-workbench">
 
 <div class="dx-head">
   <div class="eyebrow">Dexerion</div>
   <div class="dx-head-row">
-    <div><h1>Settings</h1><p>Every change applies immediately and is saved to this profile.</p></div>
+    <div><h1>Settings</h1><p class="settings-subtitle">Every change applies immediately and is saved to this profile.</p></div>
   </div>
+  <form id="settings-find" role="search" aria-label="Find a setting">
+    <input id="settings-query" type="search" aria-label="Find a setting" placeholder="Find a setting…" maxlength="96" autocomplete="off">
+    <button id="settings-search-clear" class="btn ghost" type="button" hidden>Clear</button>
+    <span id="settings-search-status" role="status" aria-live="polite" aria-atomic="true"></span>
+  </form>
 </div>
 
-<nav class="settings-index" aria-label="Settings sections"><details open><summary>Sections <span class="settings-current" id="current-section"></span></summary><div class="settings-links"><a href="?section=search-settings">Search</a><a href="?section=ai-search">AI Search</a><a href="?section=appearance">Appearance</a><a href="?section=performance">Performance</a><a href="?section=downloads">Downloads</a><a href="?section=default-browser">Default browser</a><a href="?section=assistant">Assistant</a><a href="?section=privacy">Privacy</a><a href="?section=passwords">Passwords</a><a href="?section=auto-update">Auto Update</a><a href="?section=about">About</a></div></details></nav>
-<div class="dx-card" id="search-settings">
+<div class="settings-layout">
+<nav class="settings-index" aria-label="Settings sections">
+  <details open><summary>Sections</summary>
+    <div class="settings-links">
+      <a href="#search">Search</a>
+      <a href="#startup">Startup and setup</a>
+      <a href="#sidebar">Sidebar</a>
+      <a href="#appearance">Appearance</a>
+      <a href="#performance">Performance</a>
+      <a href="#downloads">Downloads</a>
+      <a href="#default-browser">Default browser</a>
+      <a href="#assistant">Assistant</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#library-tools">Library and shortcuts</a>
+      <a href="#passwords">Passwords</a>
+      <a href="#auto-update">Auto Update</a>
+      <a href="#about">About</a>
+    </div>
+  </details>
+</nav>
+<main class="settings-cards">
+<div class="dx-card" id="search">
   <div class="dx-card-head"><h3>Search</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Default search engine</b><small>Used by the address bar and the new-tab search field</small></div>
       <div class="ctl"><select id="se" aria-label="Default search engine"><option value="google">Google</option><option value="bing">Bing</option><option value="duckduckgo">DuckDuckGo</option></select></div></div>
+    <section id="search-shortcuts" aria-labelledby="keyword-title">
+      <h4 id="keyword-title">Address shortcuts</h4>
+      <p class="dx-note">Only for this profile. In the address bar, type <code>!docs</code> to open a saved page, or <code>!find your search</code> to search a site. Ordinary searches are unchanged.</p>
+      <form id="keyword-form">
+        <fieldset id="keyword-fields" disabled>
+          <label>Keyword <input id="keyword-word" type="text" required maxlength="24" placeholder="docs" spellcheck="false"></label>
+          <label>Shortcut type <select id="keyword-kind"><option value="open">Open a page</option><option value="search">Search a site</option></select></label>
+          <label>Destination or search template <input id="keyword-target" type="text" inputmode="url" required maxlength="2048" aria-describedby="keyword-help" spellcheck="false"></label>
+          <div id="keyword-actions"><button class="btn" type="submit" id="keyword-save">Add shortcut</button><button class="btn ghost" type="button" id="keyword-cancel" hidden>Cancel edit</button></div>
+        </fieldset>
+      </form>
+      <p class="dx-note" id="keyword-help"></p>
+      <p class="dx-note" id="keyword-empty" hidden>No address shortcuts yet.</p>
+      <ul id="keyword-list" aria-label="Saved address shortcuts"></ul>
+      <p class="dx-note" id="keyword-status" role="status"></p>
+    </section>
   </div>
 </div>
 
-<div class="dx-card" id="ai-search" hidden>
-  <div class="dx-card-head"><h3>Dexerion AI Search</h3><p>Search With Dexerion AI writes its own searches, reads the pages and answers with citations.</p></div>
+<div class="dx-card" id="startup">
+  <div class="dx-card-head"><h3>Startup and setup</h3><p>Choose what opens on startup or replay the optional setup tour.</p></div>
   <div class="dx-card-body">
-    <div class="dx-row"><div class="tx"><b>Recommendations while typing</b><small>Google autocomplete in the Search With Dexerion AI bar. Off by default.</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="aisuggest" aria-label="Recommendations while typing"><i></i></label></div></div>
-    <div class="dx-row"><div class="tx"><b>Sources to read</b><small>How many pages each search reads before answering (4-16)</small></div>
-      <div class="ctl"><select id="aisources" aria-label="Sources to read"><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option></select></div></div>
-    <div class="dx-row"><div class="tx"><b>Question adaptations</b><small>Distinct searches the AI writes for one question (2-8)</small></div>
-      <div class="ctl"><select id="aiadapt" aria-label="Question adaptations"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></div></div>
-  </div>
-</div>
-
-<div class="dx-card" id="appearance" hidden>
-  <div class="dx-card-head"><h3>Appearance</h3><p>The accent is a signal colour — it marks focus, the active tab and primary actions.</p></div>
-  <div class="dx-card-body">
-    <div class="themes">
-      <button class="themeopt" data-theme-opt="dark"><div class="mock"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Dark <span class="tick"></span></span></button>
-      <button class="themeopt" data-theme-opt="light"><div class="mock light"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Light <span class="tick"></span></span></button>
+    <div class="dx-row"><div class="tx"><b>Setup tour</b><small>Theme, accent, search, optional Dexi connection, and sizing</small></div>
+      <div class="ctl"><button id="setup-tour-open" type="button" class="btn">Replay setup tour</button></div>
     </div>
-    <div class="dx-row"><div class="tx"><b id="font-size-label">Font size</b><small id="font-size-desc">Changes Dexerion and supported website reading text. Fixed site text, embedded pages and page zoom stay unchanged.</small></div>
-      <div class="ctl"><fieldset class="type-choice" aria-labelledby="font-size-label" aria-describedby="font-size-desc">
-        <label><input type="radio" name="font-size" value="small" checked><span>Small</span></label>
-        <label><input type="radio" name="font-size" value="medium"><span>Medium</span></label>
-        <label><input type="radio" name="font-size" value="large"><span>Large</span></label>
-      </fieldset></div></div>
-    <div class="dx-row"><div class="tx"><b>Accent colour</b><small>Tints the active tab rail, focus rings and primary buttons</small></div>
-      <div class="ctl"><details class="dx-palette" id="accent-palette"><summary id="picked-accent">SC Teal</summary><div class="dx-swatches" id="swatches" role="group" aria-label="Accent colour choices"></div></details></div></div>
-    <div class="dx-row"><div class="tx"><b>Bookmarks bar</b><small>Show pinned bookmarks under the toolbar</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="bar" aria-label="Show bookmarks bar"><i></i></label></div></div>
-    <div class="dx-row"><div class="tx"><b>Welcome page</b><small>Show a welcome page each time Dexerion opens</small></div>
-      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="welcome" aria-label="Show the welcome page"><i></i></label></div></div>
+    <div class="dx-row"><div class="tx"><b>Restore previous session</b><small id="restore-session-help">Reopen your tabs and windows on startup. Turning this off keeps your bookmarks and manually saved sessions.</small></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="restore-session" aria-label="Restore previous session" aria-describedby="restore-session-help" disabled><i></i></label></div></div>
+    <div class="dx-row"><div class="tx"><b>Show welcome page on startup</b><small>Turn off the recurring greeting. This does not change the one-time tour.</small></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="welcome" aria-label="Show welcome page on startup"><i></i></label></div></div>
+    <div class="dx-row"><div class="tx"><b>Sidebar and tools</b><small>Configure expansion and choose your mini apps</small></div><div class="ctl"><a href="#sidebar">Go to Sidebar</a></div>
+    </div>
   </div>
 </div>
 
-<div class="dx-card" id="performance" hidden>
+<section class="dx-card" id="sidebar" aria-labelledby="sidebar-title">
+  <div class="dx-card-head"><h3 id="sidebar-title" tabindex="-1">Sidebar</h3><p>Set how the tab sidebar opens and choose its tools. Focus timer and Tasks appear inline by default.</p></div>
+  <div class="dx-card-body">
+    <div class="dx-row"><div class="tx"><b>Sidebar mode</b><small>Auto-expand on hover, keep it expanded, or use the compact rail.</small></div>
+      <div class="ctl"><select id="sidebar-mode" data-sidebar="railMode" aria-label="Sidebar mode" disabled><option value="auto">Auto-expand</option><option value="expanded">Always expanded</option><option value="compact">Compact</option></select></div></div>
+    <div class="dx-row"><div class="tx"><b>Expanded width</b><small>The width of the open rail, between 176 and 300 px.</small></div>
+      <div class="ctl"><input type="number" id="sidebar-width" data-sidebar="railWidth" min="176" max="300" aria-label="Expanded width (px)" disabled></div></div>
+    <div class="dx-row"><div class="tx"><b>Open delay</b><small>How long to hover before the rail opens.</small></div>
+      <div class="ctl"><input type="number" id="sidebar-open-delay" data-sidebar="railHoverDelay" min="0" max="900" aria-label="Open delay (ms)" disabled></div></div>
+    <div class="dx-row"><div class="tx"><b>Close delay</b><small>How long the rail stays open after the pointer leaves.</small></div>
+      <div class="ctl"><input type="number" id="sidebar-close-delay" data-sidebar="railCloseDelay" min="0" max="1500" aria-label="Close delay (ms)" disabled></div></div>
+    <div class="dx-row"><div class="tx"><b>Animate auto-expand</b><small>Use a short reveal when the sidebar opens or closes. Respects your reduced-motion setting.</small></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="sidebar-animate" data-sidebar="railAnimate" aria-label="Animate auto-expand" disabled><i></i></label></div></div>
+    <div class="dx-row"><div class="tx"><b>Sidebar tools</b><small>In the expanded sidebar, hover or click an Inline tool to open it. It closes one second after you leave it. Icon / popup tools open when selected.</small></div></div>
+    <div id="sidebar-tool-rows" aria-label="Sidebar tools"></div>
+    <p id="sidebar-save-status" role="status"></p>
+  </div>
+</section>
+
+<div class="dx-card appearance-card" id="appearance">
+  <div class="dx-card-head"><h3>Appearance</h3><p>Choose Light or Dark mode and a highlight colour for the browser.</p></div>
+  <div class="dx-card-body">
+    <div class="themes" role="group" aria-label="Colour mode">
+      <button type="button" class="themeopt" data-theme-opt="dark" aria-pressed="false" disabled><div class="mock dark" aria-hidden="true"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Dark <span class="tick"></span></span></button>
+      <button type="button" class="themeopt" data-theme-opt="light" aria-pressed="false" disabled><div class="mock light" aria-hidden="true"><div class="mrow"><span class="mtab on"></span><span class="mtab"></span><span class="mtab"></span></div><div class="mbar"></div><div class="mbody"></div></div><span class="lbl">Light <span class="tick"></span></span></button>
+    </div>
+    <div class="dx-row sizing-row"><div class="tx"><b><label for="ui-zoom">Sizing</label></b><small id="ui-zoom-desc">Preview sizing as you drag. Release to save the size and default website zoom. Individual site zoom levels stay the same.</small></div>
+      <div class="ctl"><div class="ui-zoom-slot"><div class="ui-zoom-controls">
+        <input type="range" id="ui-zoom" min="0" max="10" step="1" value="5" aria-describedby="ui-zoom-desc" aria-valuetext="Level 5 of 10, default" disabled>
+        <output id="ui-zoom-value" for="ui-zoom" aria-hidden="true">5</output>
+        <span class="zoom-endpoints" aria-hidden="true"><span>0</span><span>10</span></span>
+        <button type="button" id="ui-zoom-reset" class="btn ghost" aria-label="Reset sizing to level 5" disabled>Reset</button>
+      </div></div></div></div>
+    <div class="dx-row"><div class="tx"><b>Accent colour</b><small>Tints the active tab rail, focus rings and primary buttons</small></div>
+      <div class="ctl accent-controls">
+        <div class="dx-swatches" id="swatches" role="group" aria-label="Accent presets"></div>
+        <div class="accent-custom">
+          <input id="customAccent" type="color" aria-label="Choose a custom accent colour" disabled>
+          <input id="accentHex" type="text" spellcheck="false" maxlength="7" aria-label="Accent hex colour" disabled>
+          <button id="resetAccent" type="button" class="btn ghost" disabled>Reset accent</button>
+        </div>
+      </div>
+    </div>
+    <div class="dx-row"><div class="tx"><b>Bookmarks bar</b><small>Show an optional bookmarks strip below the address bar. Starred pages still appear in the sidebar and on New Tab.</small></div>
+      <div class="ctl"><label class="dx-sw"><input type="checkbox" id="bar" aria-label="Show bookmarks bar"><i></i></label></div></div>
+  </div>
+</div>
+
+<div class="dx-card" id="performance">
   <div class="dx-card-head"><h3>Performance</h3><p>Memory Saver keeps Dexerion inside a memory budget by putting background tabs to sleep. A slept tab reloads when you click it.</p></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Memory Saver</b><small>Sleep background tabs while the browser is over its memory budget</small></div>
       <div class="ctl"><label class="dx-sw"><input type="checkbox" id="memsaver" aria-label="Memory Saver"><i></i></label></div></div>
     <div class="dx-row"><div class="tx"><b>Memory cap</b><small>Keep total memory under this budget when possible</small></div>
       <div class="ctl"><select id="memcap" aria-label="Memory cap"><option value="1024">1 GB</option><option value="1536">1.5 GB</option><option value="2048">2 GB</option><option value="3072">3 GB</option><option value="4096">4 GB</option></select></div></div>
+    <div class="dx-row"><div class="tx"><b>Graphics mode</b><small>Balanced lets Chromium use hardware where it helps and reduces background rendering. Change it under Graphics in the three-dot menu. Manual changes apply after restarting Dexerion.</small></div></div>
     <div class="dx-row"><div class="tx"><b>Current usage</b><small id="memline">Measuring…</small></div></div>
   </div>
 </div>
 
-<div class="dx-card" id="downloads" hidden>
+<div class="dx-card" id="downloads">
   <div class="dx-card-head"><h3>Downloads</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Download location</b><small>Where files are saved on this device</small></div>
-      <div class="ctl"><input type="text" id="dl" aria-label="Download location" style="width:290px"></div></div>
+      <div class="ctl"><input type="text" id="dl" aria-label="Download location" style="width:calc(290px * var(--dx-ui-scale, 1))"></div></div>
+    <div class="dx-row" id="download-rule"><div class="tx">
+      <b>Route a file type to another folder</b>
+      <small>Optional. Applies only to this browser account. Other files, or files whose rule folder is unavailable, use the regular download location.</small>
+      <small id="download-rule-current"></small>
+      <small id="download-rule-status" role="status"></small>
+    </div><form class="ctl" id="download-rule-form">
+      <input type="text" id="download-rule-ext" placeholder="e.g. pdf" aria-label="File extension" spellcheck="false" maxlength="13" required disabled>
+      <button type="submit" class="btn" id="download-rule-choose" disabled>Choose folder</button>
+      <button type="button" class="btn" id="download-rule-remove" hidden>Remove rule</button>
+    </form></div>
   </div>
 </div>
 
-<div class="dx-card" id="default-browser" hidden>
+<div class="dx-card" id="default-browser">
   <div class="dx-card-head"><h3>Default browser</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><span class="dx-status"><span class="statusdot" id="defdot"></span></span><b id="defstate">Checking…</b><small id="defsub">Dexerion registers itself with Windows so you can pick it in Settings.</small></div>
@@ -197,12 +363,12 @@
   </div>
 </div>
 
-<div class="dx-card" id="assistant" hidden>
+<div class="dx-card" id="assistant">
   <div class="dx-card-head"><h3>Dexerion Assistant</h3><p>Powered by NVIDIA NIM. Connect once with a free key, pick a model, and it remembers things across chats for this account.</p></div>
   <div class="dx-card-body">
-    <div class="dx-row"><div class="tx"><b><span class="statusdot" id="aistat-dot"></span> <span id="aistate">Checking…</span></b><small id="aisub">Get a key in ~1 minute:<br>1. Open build.nvidia.com and sign in (free).<br>2. Generate an API key starting with <code>nvapi-</code>.<br>3. Paste it on the right, then Save &amp; test.</small></div>
-      <div class="ctl"><input type="password" id="aikey" aria-label="Provider API key" style="width:230px" placeholder="Paste nvapi-… key here" autocomplete="off"></div></div>
-    <div class="dx-row"><div class="tx"><b>Connection</b><small id="aikeymsg">Not connected yet</small></div>
+    <div class="dx-row"><div class="tx"><b><span class="statusdot" id="aistat-dot"></span> <span id="aistate">Checking…</span></b><small id="aisub" hidden></small><small id="aikey-help" hidden>Generate a key at build.nvidia.com, paste it here, and select Save &amp; test.</small></div>
+      <div class="ctl"><input type="password" id="aikey" aria-label="Provider API key" style="width:calc(230px * var(--dx-ui-scale, 1))" placeholder="Paste nvapi-… key here" autocomplete="off"></div></div>
+    <div class="dx-row"><div class="tx"><b>Connection</b><small id="aikeymsg" role="status"></small></div>
       <div class="ctl"><button class="btn ghost" id="aikeyopen">Get a free key</button><button class="btn primary" id="aisave">Save &amp; test</button><button class="btn ghost" id="aiclear">Remove key</button></div></div>
     <div class="dx-row"><div class="tx"><b>Model</b><small id="aimodelsub">Loads from NVIDIA when you connect</small></div>
       <div class="ctl"><select id="aimodel" aria-label="Model" style="min-width:300px" disabled></select><button class="btn ghost" id="aimodels">Refresh models</button><input id="aimodel-custom" type="text" aria-label="Custom model ID" placeholder="Or enter a custom model ID" style="min-width:200px;margin-left:8px" disabled></div></div>
@@ -213,20 +379,36 @@
   </div>
 </div>
 
-<div class="dx-card" id="privacy" hidden>
+<div class="dx-card" id="privacy">
   <div class="dx-card-head"><h3>Privacy</h3></div>
   <div class="dx-card-body">
+    <div class="dx-row"><div class="tx"><b>Website permissions</b><small>Manage camera and microphone access, tracking, HTTPS, autoplay and pop-ups.</small></div>
+      <div class="ctl"><a href="dexerion://privacy">Open privacy controls</a></div></div>
     <div class="dx-row"><div class="tx"><b>Browsing history</b><small>Clear all visited pages and top sites for this profile</small></div>
       <div class="ctl"><button class="btn danger" id="clear">Clear history</button></div></div>
   </div>
 </div>
 
-<div class="dx-card" id="passwords" hidden>
-  <div class="dx-card-head"><h3>Passwords</h3><p>Passwords are saved for this account only. Dexerion can offer to save them when your system keychain is available.</p></div>
+<section class="dx-card" id="library-tools" aria-labelledby="library-tools-title">
+  <div class="dx-card-head"><h3 id="library-tools-title" tabindex="-1">Library and shortcuts</h3><p>Open your saved items and find commands for the page you're using.</p></div>
+  <div class="dx-card-body">
+    <div class="dx-row"><div class="tx"><b>Saved pages</b><small>Manage bookmarks and articles to read later.</small></div>
+      <div class="ctl"><a href="dexerion://bookmarks">Bookmarks</a><a href="dexerion://reading">Reading list</a></div></div>
+    <div class="dx-row"><div class="tx"><b>Tabs and sessions</b><small>Restore previously closed tabs or open a saved session.</small></div>
+      <div class="ctl"><a href="dexerion://recently-closed">Recently closed tabs</a><a href="dexerion://sessions">Saved sessions</a></div></div>
+    <div class="dx-row"><div class="tx"><b>Task references</b><small>Open pages and notes linked to your tasks.</small></div>
+      <div class="ctl"><a href="dexerion://task-references">Open task references</a></div></div>
+    <div class="dx-row"><div class="tx"><b>Commands for the active page</b><small>Switch back to the page you're working on, then press Ctrl+K to find actions such as Reader view, Save to reading list, Attach page to a task, View JSON tree, or Zoom in. Press Ctrl+Shift+E to find an open tab. Use Command instead of Ctrl on a Mac.</small></div></div>
+    <div class="dx-row"><div class="tx"><b>Common shortcuts</b><small>Ctrl+F finds text, Ctrl+D bookmarks a page, Ctrl+P prints, and Ctrl+S saves the page.</small></div></div>
+  </div>
+</section>
+
+<div class="dx-card" id="passwords">
+  <div class="dx-card-head"><h3>Passwords</h3><p>Saved for this account only, encrypted on this device. Dexerion offers to save whenever you sign in to a website.</p></div>
   <div class="dx-card-body" id="logins"></div>
 </div>
 
-<div class="dx-card" id="auto-update" hidden>
+<div class="dx-card" id="auto-update">
   <div class="dx-card-head"><h3>Auto Update</h3></div>
   <div class="dx-card-body">
     <div class="dx-row"><div class="tx"><b>Check on startup</b><small>Notify me about new versions. Nothing installs without my approval.</small></div>
@@ -235,56 +417,31 @@
       <div class="ctl"><button class="btn ghost" id="update-check" disabled>Check for updates</button></div></div>
   </div>
 </div>
-<div class="dx-card" id="about" hidden>
+<div class="dx-card" id="about">
   <div class="dx-card-head"><h3>About</h3></div>
   <div class="dx-card-body">
     <div class="about">
-      <img src="dexerion://assets/logo.png" alt="Dexerion" style="width:46px;height:46px;border-radius:13px;border:1px solid var(--pborder)">
-      <div><b id="about-release" style="font-size:14px">Dexerion</b><br><span class="dx-note" id="about-version"></span><br><span class="dx-note">Chromium-based desktop browser. Your profile stays in the existing “Dexerion” app-data folder.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
+      <img src="dexerion://assets/logo.png" alt="Dexerion" style="width:calc(46px * var(--dx-ui-scale, 1));height:calc(46px * var(--dx-ui-scale, 1));border-radius:calc(13px * var(--dx-ui-scale, 1));border:1px solid var(--pborder)">
+      <div><b id="about-release" style="font-size:calc(15.4px * var(--dx-ui-scale, 1));font-weight:530">Dexerion</b><br><span class="dx-note" id="about-version"></span><br><span class="dx-note">Standalone Chromium-based desktop browser. Profile data lives in your OS app-data directory under “Dexerion”.</span><br><span class="dx-note" id="memstat">Measuring memory…</span></div>
     </div>
+    <details id="release-highlights" hidden>
+      <summary>What’s New</summary>
+      <ul id="release-highlights-list"></ul>
+    </details>
   </div>
 </div>
 
+</main>
 </div>
-<div id="saved" class="dx-toast">Saved</div>
+</div>
+<div id="saved" class="dx-toast" role="status" aria-live="polite"></div>
 <script src="dexerion://assets/page-theme.js"></script>
-<script src="dexerion://assets/color-disclosure.js"></script>
+<script src="dexerion://assets/sidebar-settings-page.js"></script>
+<script src="dexerion://assets/search-keywords-page.js"></script>
+<script src="dexerion://assets/settings-finder.js"></script>
 <script>
-const SC_TEAL='#1f6f6b';
-const ACCENT_NAMES={[SC_TEAL]:'SC Teal','#35c4ff':'Sky','#8b7bff':'Iris','#3ddc84':'Mint','#ffb020':'Amber','#ff6b9d':'Rose'};
-const PRESETS=Object.keys(ACCENT_NAMES);
-const sections=document.querySelector('.settings-index details'), desktopIndex=matchMedia('(min-width:980px)');
-const sectionLinks=new Map([...sections.querySelectorAll('a')].map(link=>{
-  const target=new URL(location.href);
-  target.search=link.getAttribute('href');
-  target.hash='';
-  link.href=target.href;
-  return [target.searchParams.get('section'),link];
-}));
-sections.open=desktopIndex.matches;
-desktopIndex.addEventListener('change',e=>{sections.open=e.matches;});
-function renderSection(focus=false){
-  const url=new URL(location.href);
-  const requested=url.searchParams.get('section') || url.hash.slice(1);
-  const active=sectionLinks.has(requested)?requested:'search-settings';
-  for(const [id,link] of sectionLinks){
-    const selected=id===active;
-    document.getElementById(id).hidden=!selected;
-    if(selected)link.setAttribute('aria-current','page');
-    else link.removeAttribute('aria-current');
-  }
-  const label=sectionLinks.get(active).textContent;
-  document.getElementById('current-section').textContent='· '+label;
-  document.title='Settings: '+label+' · Dexerion';
-  if(focus){
-    const heading=document.querySelector('#'+active+' h3');
-    heading.tabIndex=-1;
-    heading.focus({preventScroll:true});
-    scrollTo(0,0);
-  }
-}
-window.addEventListener('hashchange',()=>renderSection(true));
-renderSection(new URL(location.href).searchParams.has('section'));
+const DEFAULT_ACCENT='#1f6f6b';
+const PRESETS=[['SC Teal',DEFAULT_ACCENT],['Dexerion blue','#35c4ff'],['Violet','#8b7bff'],['Mint','#3ddc84'],['Amber','#ffb020'],['Rose','#ff6b9d']];
 /* Browser themes. 'dexerion' is the shipped look — no stylesheet at all — and
    each entry's caption says what the theme does to the chrome, so the choice is
    legible before it is made. The tile itself is drawn by .mock rules further up. */
@@ -295,40 +452,53 @@ const SKINS=[
   ['halo','Halo','Deep indigo, floating tabs'],
   ['riso','Riso','Newsprint, two spot inks'],
 ];
-let theme='light', accent=PRESETS[0];
+let theme='dark', accent=DEFAULT_ACCENT;
+let appearanceRequest=0;
 let skin='dexerion';
+const openedFromDexi=new URLSearchParams(location.search).get('source')==='dexi';
 function toast(msg,err){
   const t=document.getElementById('saved');
   t.textContent=msg||'Saved';
   t.classList.toggle('err',!!err);
   t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),err?4200:1700);
 }
-async function collect(){return{searchEngine:document.getElementById('se').value,showBookmarksBar:document.getElementById('bar').checked,downloadDir:document.getElementById('dl').value,aiSearchSuggest:document.getElementById('aisuggest').checked,aiSearchSources:Number(document.getElementById('aisources').value),aiSearchAdaptations:Number(document.getElementById('aiadapt').value)};}
-async function save(patch){
-  // The page shows "Saved" only when the change is on disk. If the write
-  // failed, say so instead - an optimistic "Saved" on a full disk is a
-  // change that silently disappears on the next launch.
-  try{
-    await window.dexerion.invoke('dex:settings-save',patch || await collect());
-    toast('Saved');
-  }catch(e){
-    toast((e&&e.message)||'Could not save your settings',true);
-  }
+function paintTheme(){
+  document.querySelectorAll('[data-theme-opt]').forEach(o=>{
+    const active=o.dataset.themeOpt===theme;
+    o.classList.toggle('sel',active);
+    o.setAttribute('aria-pressed',String(active));
+  });
+  document.documentElement.dataset.theme=theme;
 }
-function paintTheme(){document.querySelectorAll('[data-theme-opt]').forEach(o=>o.classList.toggle('sel',o.dataset.themeOpt===theme));document.documentElement.dataset.theme=theme;}
 function paintAccent(){
   document.documentElement.style.setProperty('--accent',accent);
-  const current=accent.toLowerCase();
-  const picked=document.getElementById('picked-accent');
-  picked.textContent=ACCENT_NAMES[current] || 'Custom '+current.toUpperCase();
-  picked.setAttribute('aria-label','Accent colour: '+picked.textContent);
-  picked.style.setProperty('--picked',current);
-  document.querySelectorAll('#swatches .dx-swatch').forEach(s=>{const on=s.dataset.c===current;s.classList.toggle('sel',on);s.setAttribute('aria-pressed',String(on));});
-  const custom=document.getElementById('customAccent');
-  if(custom){
-    const preset=PRESETS.includes(current);
-    custom.classList.toggle('preset-active',preset);
-    if(!preset)custom.value=current;
+  document.querySelectorAll('#swatches .dx-swatch').forEach(s=>{
+    const active=s.dataset.c===accent;
+    s.classList.toggle('sel',active);
+    s.setAttribute('aria-pressed',String(active));
+  });
+  document.getElementById('customAccent').value=accent;
+  const hex=document.getElementById('accentHex');
+  hex.value=accent;
+  hex.removeAttribute('aria-invalid');
+}
+function syncAppearance(value){
+  if(!value)return;
+  if(value.theme==='dark'||value.theme==='light')theme=value.theme;
+  if(/^#[0-9a-f]{6}$/i.test(value.accent))accent=value.accent.toLowerCase();
+  paintTheme();paintAccent();
+}
+async function saveAppearance(patch){
+  const request=++appearanceRequest;
+  try{
+    const saved=await window.dexerion.invoke('dex:settings-save',patch);
+    if(request===appearanceRequest){syncAppearance(saved);toast('Appearance saved');}
+  }catch(err){
+    if(request!==appearanceRequest)return;
+    const saved=await window.dexerion.invoke('dex:settings').catch(()=>null);
+    if(request!==appearanceRequest)return;
+    syncAppearance(saved);
+    toast(err.message||'Could not save appearance',true);
   }
 }
 function paintSkin(){
@@ -338,7 +508,7 @@ function paintSkin(){
     o.setAttribute('aria-pressed',on?'true':'false');
   });
 }
-function buildSkins(){
+function buildSkins(choose){
   const box=document.getElementById('skins');if(!box)return;box.innerHTML='';
   SKINS.forEach(([id,name,desc])=>{
     const b=document.createElement('button');
@@ -349,10 +519,85 @@ function buildSkins(){
       +'<span class="lbl"><span class="ltx"><b></b><small></small></span><span class="tick"></span></span>';
     b.querySelector('b').textContent=name;
     b.querySelector('small').textContent=desc;
-    b.onclick=async()=>{skin=id;paintSkin();await save({skin});};
+    b.onclick=()=>choose(id);
     box.appendChild(b);
   });
 }
+async function initDownloadRule() {
+  const form=document.getElementById('download-rule-form');
+  const ext=document.getElementById('download-rule-ext');
+  const choose=document.getElementById('download-rule-choose');
+  const remove=document.getElementById('download-rule-remove');
+  const current=document.getElementById('download-rule-current');
+  const status=document.getElementById('download-rule-status');
+  let rule;
+  function render(next, populate=true) {
+    rule=next;
+    if(populate) ext.value=rule?.extension||'';
+    current.textContent=rule ? '.'+rule.extension+' → '+rule.folder : 'No file type rule set.';
+    choose.textContent=rule ? 'Change rule' : 'Choose folder';
+    remove.hidden=!rule;
+  }
+  function busy(active) { ext.disabled=choose.disabled=remove.disabled=active; }
+  function beginRuleChange(control) {
+    const origin=document.activeElement, section=location.hash;
+    let restore=document.hasFocus()&&!document.hidden&&(origin===control||(control===choose&&origin===ext));
+    const watching=restore?new AbortController():null;
+    if(watching){
+      const options={signal:watching.signal};
+      const release=()=>{restore=false;};
+      document.addEventListener('focusin',e=>{if(e.target!==document.body&&e.target!==origin)release();},options);
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)release();},options);
+      window.addEventListener('hashchange',release,options);
+      // The owned folder picker can briefly blur Settings; only restore once
+      // Settings already has focus again, and never grab window focus.
+      if(control===remove)window.addEventListener('blur',release,options);
+    }
+    busy(true);
+    return target=>{
+      watching?.abort();
+      busy(false);
+      const focused=document.activeElement;
+      if(restore&&document.hasFocus()&&!document.hidden&&location.hash===section&&
+        (focused===document.body||focused===origin)&&target.isConnected&&!target.closest('[hidden],[data-settings-inactive]'))target.focus();
+    };
+  }
+  function say(text, error=false) {
+    status.textContent=text;
+    status.toggleAttribute('data-error',error);
+  }
+  try {
+    render(await window.dexerion.invoke('dex:download-rule'));
+    busy(false);
+  } catch { say('Could not load the download rule.',true); return; }
+  form.addEventListener('keydown',e=>{
+    if(!e.repeat||e.isComposing)return;
+    const button=e.target===choose||e.target===remove;
+    if((e.key==='Enter'&&(button||e.target===ext))||(e.key===' '&&button))e.preventDefault();
+  });
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const input=ext.value.trim();
+    if(!/^\.?[a-z0-9]{1,12}$/i.test(input)){say('Enter one file extension, such as pdf.',true);ext.focus();return;}
+    const finish=beginRuleChange(choose);
+    say('');
+    try{
+      const next=await window.dexerion.invoke('dex:download-rule-choose',input);
+      if(next){render(next);say('Download rule saved.');}
+      else {say('No change.');}
+    }catch(err){say(String(err.message||err).replace(/^.*Error: /,''),true);}
+    finally{finish(choose);}
+  };
+  remove.onclick=async()=>{
+    const finish=beginRuleChange(remove);
+    say('');
+    try{await window.dexerion.invoke('dex:download-rule-remove');render(null);say('Download rule removed.');}
+    catch{say('Could not remove the download rule.',true);}
+    finally{finish(rule?remove:ext);}
+  };
+}
+initDownloadRule();
+
 (async()=>{
   const s=await window.dexerion.invoke('dex:settings');
   const release=window.dexerion.invoke('dex:release-info').catch(()=>null);
@@ -362,10 +607,45 @@ function buildSkins(){
     document.getElementById('about-version').textContent=[
       info.version?'Version '+info.version:'', info.chromium?'Chromium '+info.chromium:''
     ].filter(Boolean).join(' · ');
+    const highlights = info.highlights || [];
+    if (highlights.length) {
+      const list = document.getElementById('release-highlights-list');
+      list.replaceChildren(...highlights.map(text => {
+        const item = document.createElement('li');
+        item.textContent = text;
+        return item;
+      }));
+      document.getElementById('release-highlights').hidden = false;
+    }
   });
   const autoUpdate=document.getElementById('update-auto');
   const checkUpdate=document.getElementById('update-check');
   const updateStatus=document.getElementById('update-status');
+  function disableUpdateControl(control){
+    const wasFocused=document.hasFocus()&&document.activeElement===control;
+    let keepFocus=wasFocused;
+    const giveUp=()=>{keepFocus=false;};
+    const moved=event=>{if(event.target!==document.body)giveUp();};
+    if(wasFocused){
+      document.addEventListener('focusin',moved);
+      window.addEventListener('blur',giveUp);
+    }
+    control.disabled=true;
+    return ()=>{
+      if(wasFocused){
+        document.removeEventListener('focusin',moved);
+        window.removeEventListener('blur',giveUp);
+      }
+      control.disabled=false;
+      if(keepFocus&&document.hasFocus()&&document.activeElement===document.body&&
+        control.isConnected&&!control.closest('[hidden]'))control.focus({preventScroll:true});
+    };
+  }
+  for(const control of [autoUpdate,checkUpdate]){
+    control.addEventListener('keydown',event=>{
+      if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault();
+    });
+  }
   autoUpdate.checked=s.autoUpdate!==false;
   Promise.all([window.dexerion.invoke('dex:update-status'),release]).then(([info,local])=>{
     autoUpdate.disabled=checkUpdate.disabled=!info.supported;
@@ -373,13 +653,13 @@ function buildSkins(){
   }).catch(()=>{updateStatus.textContent='Update settings are unavailable.';});
   autoUpdate.onchange=async()=>{
     const next=autoUpdate.checked;
-    autoUpdate.disabled=true;
+    const finish=disableUpdateControl(autoUpdate);
     try{await window.dexerion.invoke('dex:update-preference',next);toast();}
     catch(err){autoUpdate.checked=!next;toast(err.message,true);}
-    finally{autoUpdate.disabled=false;}
+    finally{finish();}
   };
   checkUpdate.onclick=async()=>{
-    checkUpdate.disabled=true;
+    const finish=disableUpdateControl(checkUpdate);
     updateStatus.textContent='Checking for updates…';
     try{
       const {state}=await window.dexerion.invoke('dex:update-check');
@@ -390,63 +670,253 @@ function buildSkins(){
         error:'Could not check for or download the update. Try again later.',
       })[state]||'Update status unavailable.';
     }catch{updateStatus.textContent='Could not check for updates. Try again later.';}
-    finally{checkUpdate.disabled=false;}
+    finally{finish();}
   };
   document.getElementById('se').value=s.searchEngine;
   document.getElementById('bar').checked=!!s.showBookmarksBar;
   document.getElementById('dl').value=s.downloadDir||'';
-  document.getElementById('aisuggest').checked=!!s.aiSearchSuggest;
-  document.getElementById('aisources').value=String(s.aiSearchSources||8);
-  document.getElementById('aiadapt').value=String(s.aiSearchAdaptations||4);
   document.getElementById('memsaver').checked=s.memorySaver!==false;
   document.getElementById('memcap').value=String(Math.min(4096,Math.max(1024,Math.floor(Number(s.memoryCapMB)||1536))));
-  // Single GPU mode: Adaptive (software rendering + adaptive control). The
-  // stored value is normalised to 'adaptive' in the main process; nothing to
-  // read or save here.
   document.getElementById('welcome').checked=s.welcomeDaily!==false;
-  theme=s.theme||'light';accent=s.accent||PRESETS[0];
+  const restoreSession=document.getElementById('restore-session');
+  let restoreSaved=s.restoreSession!==false;
+  const showRestore=enabled=>{
+    if(typeof enabled!=='boolean')return;
+    restoreSaved=restoreSession.checked=enabled;
+  };
+  showRestore(restoreSaved);
+  window.dexerion.on('dex:session-restore-changed',showRestore);
+  restoreSession.onchange=async()=>{
+    const next=restoreSession.checked;
+    restoreSession.disabled=true;
+    try{
+      showRestore(await window.dexerion.invoke('dex:session-restore-preference',next));
+      toast();
+    }catch(error){
+      showRestore(restoreSaved);
+      toast(error.message||'Could not save your session restore preference.',true);
+    }finally{restoreSession.disabled=false;}
+  };
+  restoreSession.disabled=false;
   skin=s.skin||'dexerion';
-  const sizeControls = [...document.querySelectorAll('input[name="font-size"]')];
-  function readSize(value) {
-    for (const radio of sizeControls) radio.checked = radio.value === (value || 'small');
+  const zoomSlider = document.getElementById('ui-zoom');
+  const zoomControls = zoomSlider.closest('.ui-zoom-controls');
+  const zoomSlot = zoomControls.parentElement;
+  const zoomRoot = document.documentElement;
+  const zoomOutput = document.getElementById('ui-zoom-value');
+  const zoomReset = document.getElementById('ui-zoom-reset');
+  const validZoom = value => Number.isInteger(value) && value >= 0 && value <= 10;
+  let savedZoom = validZoom(s.uiZoom) ? s.uiZoom : 5;
+  let zoomWrite = 0, savingZoom = 0, zoomNotice = 0, previewingZoom = false;
+  let zoomGesture = 0, activeZoomGesture = 0, zoomPreviewFrame = null, ignoreCancelledZoom = false;
+  const zoomRaf = window.requestAnimationFrame?.bind(window) || (fn => window.setTimeout(fn, 16));
+  const zoomCancelRaf = window.cancelAnimationFrame?.bind(window) || window.clearTimeout.bind(window);
+  const sendZoomPreview = (gesture, level) => {
+    void window.dexerion.invoke('dex:sizing-preview', gesture, level).catch(() => {});
+  };
+  function freezeZoomAnchor() {
+    const rect = zoomControls.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const style = getComputedStyle(zoomControls);
+    for (const [name, value] of Object.entries({
+      w: rect.width + 'px', h: rect.height + 'px',
+      level: style.getPropertyValue('--dx-ui-scale').trim() || '1', font: style.fontSize,
+    })) zoomSlot.style.setProperty('--sizing-anchor-' + name, value);
+    zoomSlot.setAttribute('data-sizing-anchor', '');
   }
-  readSize(s.fontSize);
-  window.dexerion.on('dex:ui-theme', p => { if (p?.fontSize) readSize(p.fontSize);
-    if (p?.theme === 'light' || p?.theme === 'dark') { theme=p.theme;paintTheme(); }
-    if (/^#[0-9a-f]{6}$/i.test(p?.accent || '')) { accent=p.accent;paintAccent(); } });
-  for (const radio of sizeControls) radio.onchange = async () => {
-    if (!radio.checked) return;
-    try { await window.dexerion.invoke('dex:settings-save', {fontSize:radio.value}); toast(); }
-    catch (e) {
-      readSize(document.documentElement.dataset.textSize);
-      toast(e?.message || 'Could not save font size', true);
+  function releaseZoomAnchor() {
+    zoomSlot.removeAttribute('data-sizing-anchor');
+    for (const name of ['w', 'h', 'level', 'font']) zoomSlot.style.removeProperty('--sizing-anchor-' + name);
+  }
+  function queueZoomPreview() {
+    if (!activeZoomGesture || zoomPreviewFrame !== null) return;
+    const gesture = activeZoomGesture;
+    zoomPreviewFrame = zoomRaf(() => {
+      zoomPreviewFrame = null;
+      const level = zoomSlider.valueAsNumber;
+      if (activeZoomGesture !== gesture || !validZoom(level)) return;
+      // Reflow Settings while retaining the exact native slider hit target.
+      zoomRoot.dataset.uiZoom = String(level);
+      sendZoomPreview(gesture, level);
+    });
+  }
+  function stopZoomGesture() {
+    if (zoomPreviewFrame !== null) { zoomCancelRaf(zoomPreviewFrame); zoomPreviewFrame = null; }
+    const gesture = activeZoomGesture;
+    activeZoomGesture = 0;
+    if (gesture) {
+      zoomRoot.removeAttribute('data-sizing-gesture');
+      releaseZoomAnchor();
     }
+    return gesture;
+  }
+  function abandonZoom() {
+    const gesture = stopZoomGesture();
+    if (gesture) { ignoreCancelledZoom = true; sendZoomPreview(gesture, null); }
+    if (gesture || previewingZoom) { previewingZoom = false; paintZoom(savedZoom); }
+  }
+  function paintZoom(value, preview = false) {
+    if (!preview && validZoom(value)) document.documentElement.dataset.uiZoom = String(value);
+    zoomSlider.value = String(value);
+    zoomSlider.style.setProperty('--sizing-progress', String(value / 10));
+    zoomOutput.textContent = String(value);
+    zoomSlider.setAttribute('aria-valuetext', 'Level ' + value + ' of 10' + (value === 5 ? ', default' : ''));
+  }
+  async function commitZoom(value) {
+    if (!validZoom(value)) return;
+    const gesture = stopZoomGesture();
+    previewingZoom = false;
+    paintZoom(value);
+    if (value === savedZoom && !savingZoom) {
+      if (gesture) sendZoomPreview(gesture, null);
+      return;
+    }
+    const write = ++zoomWrite, notice = zoomNotice;
+    savingZoom = write;
+    try {
+      const response = await window.dexerion.invoke('dex:settings-save', {uiZoom:value}, ...(gesture ? [gesture] : []));
+      if (savingZoom !== write) return;
+      if (notice === zoomNotice && validZoom(response?.uiZoom)) savedZoom = response.uiZoom;
+      if (!activeZoomGesture && !previewingZoom) paintZoom(savedZoom);
+      toast();
+    } catch {
+      if (savingZoom !== write) return;
+      if (!activeZoomGesture && !previewingZoom) paintZoom(savedZoom);
+      toast('Could not save sizing.', true);
+    } finally {
+      if (gesture) sendZoomPreview(gesture, null);
+      if (savingZoom === write) savingZoom = 0;
+    }
+  }
+  window.dexerion.on('dex:ui-theme', p => {
+    if (!validZoom(p?.uiZoom)) return;
+    zoomNotice++;
+    savedZoom = p.uiZoom;
+    if (!activeZoomGesture && !previewingZoom && !savingZoom) paintZoom(savedZoom);
+    else if (activeZoomGesture || previewingZoom) paintZoom(zoomSlider.valueAsNumber, true);
+  });
+  zoomSlider.addEventListener('pointerdown', event => {
+    if (event.isPrimary === false || event.button !== 0) return;
+    if (activeZoomGesture) abandonZoom();
+    ignoreCancelledZoom = false;
+    activeZoomGesture = ++zoomGesture;
+    freezeZoomAnchor();
+    zoomRoot.setAttribute('data-sizing-gesture', '');
+  });
+  window.addEventListener('pointerup', event => {
+    if (event.isPrimary === false || !activeZoomGesture) return;
+    const gesture = activeZoomGesture;
+    // Native change normally follows pointerup in the same input dispatch.
+    // An unchanged click or an interrupted drag still needs to end preview.
+    window.setTimeout(() => { if (activeZoomGesture === gesture) abandonZoom(); }, 0);
+  });
+  window.dexerion.on('dex:sizing-preview-abort', gesture => {
+    if (gesture === activeZoomGesture) abandonZoom();
+  });
+  zoomSlider.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && activeZoomGesture) { event.preventDefault(); abandonZoom(); return; }
+    if (/^(?:Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(event.key)) ignoreCancelledZoom = false;
+  });
+  window.addEventListener('pointercancel', event => { if (event.isPrimary !== false) abandonZoom(); });
+  window.addEventListener('blur', abandonZoom);
+  window.addEventListener('pagehide', abandonZoom);
+  zoomSlider.oninput = () => {
+    if (ignoreCancelledZoom) { paintZoom(savedZoom); return; }
+    previewingZoom = true;
+    paintZoom(zoomSlider.valueAsNumber, true);
+    queueZoomPreview();
   };
+  zoomSlider.onchange = () => {
+    if (ignoreCancelledZoom) { paintZoom(savedZoom); return; }
+    void commitZoom(zoomSlider.valueAsNumber);
+  };
+  zoomSlider.onblur = abandonZoom;
+  zoomReset.onclick = () => { void commitZoom(5); };
+  paintZoom(savedZoom);
+  zoomSlider.disabled = zoomReset.disabled = false;
   const box=document.getElementById('swatches');
-  PRESETS.forEach(c=>{const b=document.createElement('button');b.className='dx-swatch';b.dataset.c=c;b.style.background=c;b.title=ACCENT_NAMES[c]+' ('+c.toUpperCase()+')';b.setAttribute('aria-label',b.title);
-    b.onclick=async()=>{accent=c;paintAccent();await save({accent});};box.appendChild(b);});
-  const custom=document.createElement('input');custom.type='color';custom.id='customAccent';custom.title='Custom colour';custom.setAttribute('aria-label','Choose a custom accent colour');
-  custom.oninput=async()=>{accent=custom.value;paintAccent();};
-  custom.onchange=()=>save({accent:custom.value});box.appendChild(custom);
-  document.querySelectorAll('[data-theme-opt]').forEach(o=>o.onclick=async()=>{theme=o.dataset.themeOpt;paintTheme();await save({theme});});
-  document.getElementById('se').onchange=()=>save();
-  document.getElementById('bar').onchange=()=>save();
-  document.getElementById('dl').onchange=()=>save();
-  document.getElementById('aisuggest').onchange=()=>save();
-  document.getElementById('aisources').onchange=()=>save();
-  document.getElementById('aiadapt').onchange=()=>save();
-  // These three save on their own (a patch, not the whole page), so they
-  // report the failure the same way save() does.
-  const savePatch=async(patch)=>{
-    try{await window.dexerion.invoke('dex:settings-save',patch);toast();}
-    catch(e){toast((e&&e.message)||'Could not save your settings',true);}
+  PRESETS.forEach(([name,c])=>{
+    const b=document.createElement('button');
+    b.type='button';b.className='dx-swatch';b.dataset.c=c;b.style.background=c;
+    b.title=name+' ('+c+')';b.setAttribute('aria-label',name);
+    b.onclick=()=>saveAppearance({accent:c});
+    box.appendChild(b);
+  });
+  const custom=document.getElementById('customAccent');
+  const hex=document.getElementById('accentHex');
+  const reset=document.getElementById('resetAccent');
+  custom.oninput=()=>{
+    document.documentElement.style.setProperty('--accent',custom.value);
+    hex.value=custom.value;
+    hex.removeAttribute('aria-invalid');
   };
-  document.getElementById('memsaver').onchange=async()=>{await savePatch({memorySaver:document.getElementById('memsaver').checked});paintMem();};
-  document.getElementById('memcap').onchange=async()=>{await savePatch({memoryCapMB:Number(document.getElementById('memcap').value)});paintMem();};
-  document.getElementById('welcome').onchange=async()=>{await savePatch({welcomeDaily:document.getElementById('welcome').checked});};
-  paintTheme();paintAccent();
-  buildSkins();paintSkin();
-  document.getElementById('clear').onclick=async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Clear all history?'})){await window.dexerion.invoke('dex:history-clear');toast();}}catch(err){alert(err.message);}};
+  custom.onchange=()=>saveAppearance({accent:custom.value});
+  hex.onchange=()=>{
+    const next='#'+hex.value.trim().replace(/^#/,'').toLowerCase();
+    if(!/^#[0-9a-f]{6}$/.test(next)){
+      hex.setAttribute('aria-invalid','true');
+      toast('Enter six hex digits, such as #35c4ff.',true);
+      return;
+    }
+    if(next===accent){paintAccent();return;}
+    saveAppearance({accent:next});
+  };
+  hex.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();hex.blur();}};
+  reset.onclick=()=>saveAppearance({accent:DEFAULT_ACCENT});
+  document.querySelectorAll('[data-theme-opt]').forEach(o=>{
+    o.onclick=()=>saveAppearance({theme:o.dataset.themeOpt});
+    o.disabled=false;
+  });
+  custom.disabled=hex.disabled=reset.disabled=false;
+  syncAppearance(s);
+  window.dexerion.on('dex:ui-theme',syncAppearance);
+  document.getElementById('setup-tour-open').onclick=async()=>{
+    try{await window.dexerion.invoke('dex:onboarding-open');}
+    catch(e){toast(e.message||'Could not open setup',true);}
+  };
+  // A second Settings tab can hold an old snapshot. Submit only the
+  // changed field and never overwrite its current edit with an older reply.
+  const settingsRevision=new Map();
+  const lastCommitted={...s};
+  async function saveField(key,detail,paint) {
+    const revision=(settingsRevision.get(key)||0)+1;
+    settingsRevision.set(key,revision);
+    try{
+      const saved=await window.dexerion.invoke('dex:settings-save',{[key]:detail});
+      if(settingsRevision.get(key)!==revision)return;
+      lastCommitted[key]=saved?.[key]??detail;
+      paint(lastCommitted[key]);
+      toast();
+    }catch(error){
+      if(settingsRevision.get(key)!==revision)return;
+      const latest=await window.dexerion.invoke('dex:settings').catch(()=>null);
+      if(settingsRevision.get(key)!==revision)return;
+      const value=latest?.[key]??lastCommitted[key];
+      if(value!==undefined)paint(value);
+      toast(error.message||'Could not save your settings',true);
+    }
+  }
+  function bindField(id,key,type) {
+    const el=document.getElementById(id);
+    const get=()=>type==='flag'?el.checked:type==='number'?Number(el.value):el.value;
+    const set=value=>{if(type==='flag')el.checked=Boolean(value);else el.value=String(value);};
+    if(!Object.hasOwn(lastCommitted,key))lastCommitted[key]=get();
+    el.onchange=()=>saveField(key,get(),set);
+  }
+  for(const [id,key,type] of [
+    ['se','searchEngine'], ['bar','showBookmarksBar','flag'], ['dl','downloadDir'],
+    ['memsaver','memorySaver','flag'], ['memcap','memoryCapMB','number'], ['welcome','welcomeDaily','flag'],
+  ]) bindField(id,key,type);
+  for(const id of ['memsaver','memcap']) {
+    const el=document.getElementById(id), save=el.onchange;
+    el.onchange=async()=>{await save();paintMem();};
+  }
+  buildSkins(id=>{
+    skin=id;paintSkin();
+    return saveField('skin',id,value=>{skin=value;paintSkin();});
+  });
+  paintSkin();
+  document.getElementById('clear').onclick=async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Clear all history?',action:'Clear history'})){await window.dexerion.invoke('dex:history-clear');toast();}}catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});}};
   async function loadLogins(){
     const box=document.getElementById('logins');
     let ls;
@@ -462,10 +932,17 @@ function buildSkins(){
       const r=document.createElement('div');r.className='dx-row';
       const tx=document.createElement('div');tx.className='tx';
       const b=document.createElement('b');b.textContent=l.origin;
-      const sm=document.createElement('small');sm.textContent=l.username||'(no username)';
+      const sm=document.createElement('small');sm.textContent=(l.username||'(no username)')+
+        (l.legacy?' · Older entry; sign in again to enable secure autofill.':'');
       tx.append(b,sm);
       const del=document.createElement('button');del.className='btn danger';del.textContent='Delete';
-      del.onclick=async()=>{await window.dexerion.invoke('dex:login-delete',{origin:l.origin,username:l.username});loadLogins();};
+      del.onclick=async()=>{
+        try{
+          const ok=await window.dexerion.invoke('dex:login-delete',{origin:l.origin,username:l.username});
+          if(!ok)throw new Error('Could not delete this password');
+          loadLogins();
+        }catch(e){toast(e.message||'Could not delete this password',true);}
+      };
       const ctl=document.createElement('div');ctl.className='ctl';ctl.appendChild(del);
       r.append(tx,ctl);box.appendChild(r);
     });
@@ -476,13 +953,19 @@ function buildSkins(){
     try{
       const d=await window.dexerion.invoke('dex:default-status');
       dot.className='statusdot';
-      if(!d.supported){b.textContent='Default browser: Windows only';m.style.display='none';return;}
+      if(!d.supported){
+        b.textContent='Default browser';
+        sub.textContent=d.platform==='linux'
+          ? 'If Dexerion is installed, select it under Default Applications in your system settings.'
+          : 'Choose your default browser in your system settings.';
+        m.style.display='none';return;
+      }
       if(d.isDefault){b.textContent='Dexerion is your default browser ✓';sub.textContent='Links and web pages open here.';m.style.display='none';dot.classList.add('on');}
       else{b.textContent='Dexerion is not your default browser';sub.textContent=d.registered?'Registered with Windows — one click away.':'Not registered yet — Make default registers it first.';dot.classList.add('off');}
     }catch(err){b.textContent='Could not check status';sub.textContent=String(err.message||err);}
   }
   document.getElementById('defmake').onclick=async()=>{
-    try{await window.dexerion.invoke('dex:default-make');}catch(err){alert(err.message);}
+    try{await window.dexerion.invoke('dex:default-make');}catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});}
     setTimeout(loadDef,2000);
   };
   loadDef();
@@ -494,7 +977,9 @@ function buildSkins(){
     aimodel.innerHTML='';
     if(!all.length){
       aimodel.disabled=true;
-      document.getElementById('aimodelsub').textContent=st.hasKey?'No models loaded yet — loading…':'Loads from NVIDIA when you connect';
+      document.getElementById('aimodelsub').textContent=st.hasKey
+        ? (openedFromDexi ? 'No models loaded yet. Select Refresh models.' : 'No models loaded yet — loading…')
+        : 'Loads from NVIDIA when you connect';
       return;
     }
     aimodel.disabled=false;
@@ -512,12 +997,15 @@ function buildSkins(){
   }
   function fillAi(st, testOk){
     const dot=document.getElementById('aistat-dot');
-    dot.className='statusdot '+(st.hasKey?'on':'off');
-    document.getElementById('aistate').textContent=st.hasKey?('Connected ✓ '+st.keyMasked):'Not connected';
-    if(st.hasKey)document.getElementById('aisub').textContent=testOk===false
+    dot.className='statusdot '+(st.hasKey && testOk===true?'on':'off');
+    document.getElementById('aistate').textContent=!st.hasKey?'Not connected':
+      testOk===true?'Connected · '+st.keyMasked:'Key saved · '+st.keyMasked;
+    const details=document.getElementById('aisub');
+    details.hidden=!st.hasKey;
+    document.getElementById('aikey-help').hidden=st.hasKey;
+    if(st.hasKey)details.textContent=testOk===false
       ? 'Key stored, but the last test failed — check the key, then Save & test again.'
-      : 'Using NVIDIA NIM · model '+modelName(st);
-    // When not connected the static 1-2-3 steps in the markup stay put.
+      : 'Model: '+modelName(st);
     if(!aikey.dataset.touched)aikey.placeholder=st.hasKey?('Saved '+st.keyMasked):'Paste key';
     fillModels(st);
     // Base URL and custom model ID — populated from provider summary
@@ -548,13 +1036,17 @@ function buildSkins(){
   document.getElementById('aisave').onclick=async()=>{
     const btn=document.getElementById('aisave');btn.disabled=true;btn.textContent='Testing…';
     const msg=document.getElementById('aikeymsg');
+    msg.textContent='Testing the provider connection…';
     try{
       const typed=aikey.value.trim();
       // Commit the endpoint first. A detached onchange can otherwise land
       // after Save & test has already loaded the catalogue and sent the test
       // probe to the previous host — the custom-provider connect failure.
       const baseInput=document.getElementById('aibaseurl');
-      if(baseInput)await window.dexerion.invoke('dex:ai-baseurl-set',baseInput.value).catch(()=>{});
+      if(baseInput && !baseInput.disabled){
+        const endpoint=await window.dexerion.invoke('dex:ai-baseurl-set',baseInput.value);
+        if(endpoint?.ok===false)throw Error(endpoint.error || 'Could not save the endpoint.');
+      }
       if(typed)await window.dexerion.invoke('dex:ai-key-set',typed);
       const cat=await window.dexerion.invoke('dex:ai-models-refresh').catch(e=>({ok:false,error:e.message}));
       const r=await window.dexerion.invoke('dex:ai-test');
@@ -571,7 +1063,7 @@ function buildSkins(){
       fillAi(await window.dexerion.invoke('dex:ai-status'), true);
       toast();
     }catch(err){msg.textContent='Could not save: '+err.message;}
-    btn.disabled=false;btn.textContent='Save & test';
+    finally{btn.disabled=false;btn.textContent='Save & test';}
   };
   document.getElementById('aimodels').onclick=async()=>{
     const b=document.getElementById('aimodels');b.disabled=true;b.textContent='Loading…';
@@ -581,17 +1073,20 @@ function buildSkins(){
     else document.getElementById('aikeymsg').textContent='Could not load models: '+(r.error||'unknown error');
   };
   document.getElementById('aiclear').onclick=async()=>{
-    if(!confirm('Remove the stored NVIDIA key?'))return;
+    if(!await window.dexerion.invoke('dex:confirm',{message:'Remove the stored NVIDIA key?',action:'Remove key'}).catch(()=>false))return;
     try{
       const st=await window.dexerion.invoke('dex:ai-key-clear');
       aikey.value='';aikey.dataset.touched='';
+      document.getElementById('aikeymsg').textContent='';
       fillAi(st);toast();
-    }catch(err){alert('Could not remove the key: '+err.message);}
+    }catch(err){await window.dexerion.invoke('dex:notice', 'Could not remove the key: '+err.message).catch(()=>{});}
   };
   document.getElementById('aimemclear').onclick=async()=>{
-    if(!confirm('Forget everything the assistant remembers about this account?'))return;
-    await window.dexerion.invoke('dex:ai-memory-clear').catch(()=>{});
-    fillMem();toast();
+    if(!await window.dexerion.invoke('dex:confirm',{message:'Forget everything the assistant remembers about this account?',action:'Forget memory'}).catch(()=>false))return;
+    try{
+      await window.dexerion.invoke('dex:ai-memory-clear');
+      await fillMem();toast();
+    }catch(err){toast(err.message||'Could not clear memory',true);}
   };
   // The pick is verified against the live key before it sticks; an
   // unprovisioned model reverts to the previous choice with the reason shown.
@@ -609,14 +1104,22 @@ function buildSkins(){
   };
   aimodel.onchange=async()=>{await applyModel(aimodel.value);};
   const aibase=document.getElementById('aibaseurl');
-  if(aibase)aibase.onchange=async()=>{await window.dexerion.invoke('dex:ai-baseurl-set',aibase.value).catch(()=>{});toast();};
+  if(aibase)aibase.onchange=async()=>{
+    try{
+      const r=await window.dexerion.invoke('dex:ai-baseurl-set',aibase.value);
+      if(r?.ok===false)throw Error(r.error || 'Could not save the endpoint.');
+      toast();
+    }catch(err){toast(err.message||'Could not save the endpoint.',true);}
+  };
   const aimodelCustom=document.getElementById('aimodel-custom');
   if(aimodelCustom)aimodelCustom.onchange=async()=>{await applyModel(aimodelCustom.value);};
   // The catalogue lives in the main process and resets on restart, so a
   // stored key alone leaves the picker empty — reload it automatically.
   window.dexerion.invoke('dex:ai-status').then(async st=>{
     fillAi(st);
-    if(st&&st.hasKey&&!st.modelsLoaded){
+    // A local Dexi Settings command is navigation, not approval to contact
+    // the model provider. The visible Refresh models button still works.
+    if(st&&st.hasKey&&!st.modelsLoaded&&!openedFromDexi){
       const r=await window.dexerion.invoke('dex:ai-models-refresh').catch(e=>({ok:false,error:e.message}));
       if(r&&r.ok)fillAi(r);
       else document.getElementById('aimodelsub').textContent='Could not load models: '+(r.error||'unknown error');
@@ -624,13 +1127,31 @@ function buildSkins(){
   }).catch(()=>{});
   fillMem();
   if (window.dexerion.on) window.dexerion.on('dex:ai-memory-updated', () => fillMem());
-  // Memory figures: the About line (one number) and the Performance card
-  // (budget, pressure hint, asleep count). Live while the page is open. A
-  // rejected call means this page lost its window (preview/closed tab) — stop
-  // the loop instead of retrying into the rejection.
-  let memTimer=null;
+  // These display samples are useful only while Settings can paint. Detached
+  // Electron views may still report document.visibilityState === 'visible';
+  // their animation frames stop. Keep at most one pending frame, not an
+  // interval that takes fresh measurements from hidden or minimized views.
+  let memTimer=null,memFrame=null,memPolling=true;
+  function stopMemPoll(){
+    memPolling=false;
+    if(memTimer!==null)clearTimeout(memTimer);
+    if(memFrame!==null)cancelAnimationFrame(memFrame);
+    memTimer=memFrame=null;
+  }
+  function armMemPoll(){
+    if(!memPolling)return;
+    memTimer=setTimeout(()=>{
+      memTimer=null;
+      memFrame=requestAnimationFrame(()=>{
+        memFrame=null;
+        if(!memPolling)return;
+        paintMem();
+        armMemPoll();
+      });
+    },10000);
+  }
   function paintMem(){
-    window.dexerion.invoke('dex:memory').then(m=>{
+    window.dexerion.invoke('dex:memory','summary').then(m=>{
       if(!m)return;
       const about=document.getElementById('memstat');
       if(about)about.textContent='Using ~'+m.workingSetMB+' MB across '+m.processes+' processes';
@@ -644,9 +1165,9 @@ function buildSkins(){
         if(m.workingSetMB>(m.capMB||0)&&!m.asleep)text+=' · This cap is below what Dexerion needs — try a higher value.';
       }
       line.textContent=text;
-    }).catch(()=>{if(memTimer){clearInterval(memTimer);memTimer=null;}});
+    }).catch(stopMemPoll);
   }
-  memTimer=setInterval(paintMem,10000);
+  armMemPoll();
   paintMem();
 })();
 </script></body></html>

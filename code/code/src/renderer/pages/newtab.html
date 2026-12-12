@@ -1,109 +1,136 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>New Tab — Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
+<link rel="stylesheet" href="dexerion://assets/search-suggestions.css">
 <link rel="stylesheet" href="dexerion://assets/ai-artifacts.css">
 <script src="dexerion://assets/quotes.js"></script>
 <style>
-/* New tab: one centered column, hairline instrument feel. The accent is a
-   signal (focus ring, active rail) — never a background wash. */
-body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56px;
+/* Keep the reading surface neutral; only two quiet, static accents tint its edges. */
+body{display:flex;flex-direction:column;align-items:center;padding:clamp(56px,12vh,112px) 24px 36px;
   background:var(--pbg);color:var(--pfg);font-family:var(--font)}
+:root body:not(.ai){
+  padding:0;
+  --launch-base:#121314;
+  --launch-wash:17%;
+  --launch-wash-soft:9%;
+  --launch-focus:color-mix(in srgb,var(--accent) 52%,var(--pfg));
+  --launch-rule:color-mix(in srgb,var(--launch-focus) 34%,var(--pborder));
+  background-color:var(--launch-base);
+  background-image:
+    radial-gradient(ellipse min(55vw,680px) min(51vh,420px) at 89% 0%,
+      color-mix(in srgb,var(--accent) var(--launch-wash),transparent),transparent),
+    radial-gradient(ellipse min(45vw,540px) min(36vh,320px) at 7% 100%,
+      color-mix(in srgb,var(--accent) var(--launch-wash-soft),transparent),transparent);
+}
+:root[data-theme="light"] body:not(.ai){--launch-base:#fff;--launch-wash:9%;--launch-wash-soft:5%}
+:root body:not(.ai)::before{display:none}
+@media (forced-colors:active){:root body:not(.ai){background-image:none}}
 
-/* ---------- wordmark ---------- */
-.mark{display:flex;flex-direction:column;align-items:center;animation:dx-rise .4s var(--ease) both}
-.mark .crest{width:74px;height:74px;border-radius:20px;display:grid;place-items:center;
-  background:linear-gradient(160deg,var(--pcard-2),var(--pcard));
-  border:1px solid var(--pborder-2);box-shadow:0 18px 44px -20px rgba(0,0,0,.75),inset 0 1px 0 var(--phl)}
-[data-theme="light"] .mark .crest{box-shadow:0 14px 30px -18px rgba(20,20,30,.3),inset 0 1px 0 #fff}
+/* Anchor the search field at the page midpoint, independent of Sizing.
+   Keep the existing stack and let the quote's top row push it down when the
+   window is too short or the quote needs more room. */
+.launch-layout{
+  /* New Tab only: compact midpoint, with the sizing endpoints unchanged. */
+  --launch-size:max(calc(.8 + (var(--dx-ui-scale,1) - .8) * .5),
+                    calc(.9 + (var(--dx-ui-scale,1) - 1) * 1.3125));
+  --launch-edge:24px;
+  --launch-top:24px;
+  --launch-crest:87.5px;
+  --launch-crest-radius:23.75px;
+  --launch-title:34.2px;
+  --launch-title-line:1.2;
+  --launch-title-gap:12px;
+  --launch-time:23.625px;
+  --launch-time-line:1.25;
+  --launch-time-gap:6px;
+  --launch-search-gap:23px;
+  --launch-search-height:75px;
+  --launch-search-type:20.25px;
+  --launch-tasks-gap:21px;
+  --launch-task-pad:14.4px;
+  --launch-task-gap:13.5px;
+  --launch-quote-size:19.35px;
+  --launch-author-size:13.5px;
+  --launch-quote-gap:16px;
+  --launch-column:minmax(0,calc(691px * var(--launch-size)));
+  --launch-search-mid:calc(var(--launch-crest) + var(--launch-title-gap) +
+    var(--launch-title) * var(--launch-title-line) + var(--launch-time-gap) +
+    var(--launch-time) * var(--launch-time-line) + var(--launch-search-gap) + var(--launch-search-height) / 2);
+  --launch-anchor:calc(50vh - var(--launch-search-mid) * var(--launch-size));
+  display:grid;align-content:start;width:100%;min-height:100vh;padding-block-end:36px;container-type:inline-size;
+  grid-template-columns:minmax(var(--launch-edge),1fr) var(--launch-column) minmax(var(--launch-edge),1fr);
+  grid-template-rows:minmax(max-content,var(--launch-anchor)) max-content;
+}
+.launch-center{grid-column:2;grid-row:2;min-width:0}
+body.ai .launch-layout{display:none}
+
+/* ---------- identity and local time ---------- */
+.mark{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:100%}
+.mark .crest{width:calc(var(--launch-crest) * var(--launch-size));
+  height:calc(var(--launch-crest) * var(--launch-size));
+  border-radius:calc(var(--launch-crest-radius) * var(--launch-size));display:grid;place-items:center}
 .mark .crest img{width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block}
-.mark h1{font-family:var(--font-display);font-size:30px;letter-spacing:.14em;text-transform:uppercase;
-  margin:20px 0 0;font-weight:600;color:var(--pfg)}
-.mark .sub{color:var(--pmuted);font-size:13px;margin-top:7px;letter-spacing:.01em;
-  animation:dx-rise .4s .05s var(--ease) both}
+.mark h1{margin:calc(var(--launch-title-gap) * var(--launch-size)) 0 0;font-family:var(--font-display);
+  font-size:calc(var(--launch-title) * var(--launch-size));font-weight:530;
+  letter-spacing:.14em;text-transform:uppercase;line-height:var(--launch-title-line);color:var(--pfg)}
+.mark .clockline{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;
+  column-gap:.55em;row-gap:.1em;margin:calc(var(--launch-time-gap) * var(--launch-size)) 0 0;
+  line-height:var(--launch-time-line);font-family:var(--font-display);
+  font-size:calc(var(--launch-time) * var(--launch-size));font-weight:460;
+  font-variant-numeric:tabular-nums;color:var(--pfg-2)}
+.clockline .clock{white-space:nowrap}
+.clockline .date-separator{color:var(--pfaint)}
 
-/* ---------- command bar ---------- */
-.cmd{position:relative;width:min(620px,92vw);margin-top:26px;animation:dx-rise .4s .1s var(--ease) both}
-#q{width:100%;height:54px;padding:0 88px 0 46px;border-radius:var(--r-lg);
-  font-size:14.5px;background:var(--pfield);border:1px solid var(--pborder-2);
-  box-shadow:var(--sh-2),inset 0 1px 0 var(--phl);
-  transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
-#q:hover{border-color:color-mix(in srgb,var(--pfg) 16%,transparent)}
-#q:focus{border-color:color-mix(in srgb,var(--accent) 70%,transparent);
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent),var(--sh-3)}
-.cmd .lead{position:absolute;left:17px;top:50%;transform:translateY(-50%);color:var(--pfaint);pointer-events:none}
-#q:focus ~ .lead{color:var(--accent)}
-.cmd .go{position:absolute;right:12px;top:50%;transform:translateY(-50%);
-  font-family:var(--font-display);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
-  color:var(--pfaint);background:var(--pbtn);border:1px solid var(--pborder);
-  border-radius:var(--r-xs);padding:4px 7px;pointer-events:none}
+/* ---------- web search ---------- */
+/* Search can grow without changing the task column. */
+.cmd{--launch-search-width:min(125%,calc(100cqi - 2 * var(--launch-edge)));
+  position:relative;width:var(--launch-search-width);
+  margin-inline:calc((100% - var(--launch-search-width)) / 2);
+  margin-top:calc(var(--launch-search-gap) * var(--launch-size))}
+#q{width:100%;height:calc(var(--launch-search-height) * var(--launch-size));
+  padding:0 calc(77px * var(--launch-size)) 0 calc(46px * var(--launch-size));
+  border-radius:calc(var(--r-lg) * var(--launch-size));font-size:calc(var(--launch-search-type) * var(--launch-size));
+  background:var(--pfield);border:1px solid var(--pborder-2);box-shadow:none}
+#q:hover{border-color:color-mix(in srgb,var(--pfg) 19%,transparent)}
+#q:focus{outline:2px solid var(--launch-focus);outline-offset:-2px}
+#q::placeholder{color:var(--pfg-2);opacity:1}
+.cmd .lead{position:absolute;left:calc(16px * var(--launch-size));top:50%;transform:translateY(-50%);
+  color:var(--pfg-2);pointer-events:none}
+.cmd .lead svg{width:calc(19px * var(--launch-size));height:calc(19px * var(--launch-size))}
+#q:focus ~ .lead{color:var(--launch-focus)}
+.cmd .go{position:absolute;right:calc(13.5px * var(--launch-size));top:50%;transform:translateY(-50%);
+  font-size:calc(10.8px * var(--launch-size));color:var(--pfg-2);border:1px solid var(--pborder);
+  border-radius:var(--r-xs);padding:calc(3px * var(--launch-size)) calc(6px * var(--launch-size));pointer-events:none}
+.cmd .compact-hint{display:none}
+.cmd:has(.dex-suggestions:not([hidden])){z-index:3}
+.cmd .dex-suggestions{position:absolute;inset:calc(100% + 5px) 0 auto;
+  max-height:min(calc(170px * var(--launch-size)),33vh);box-shadow:var(--sh-2)}
 
-/* ---------- actions row ---------- */
-.acts{display:flex;gap:10px;margin-top:16px;animation:dx-rise .4s .16s var(--ease) both}
-#ai-btn{display:inline-flex;align-items:center;gap:9px;padding:10px 18px;border-radius:var(--r-md);
-  cursor:pointer;font-size:13px;font-weight:600;letter-spacing:.005em;color:var(--pfg);
-  background:transparent;border:1px solid transparent;
-  transition:transform var(--dur) var(--ease),color var(--dur) var(--ease)}
-#ai-btn:hover{transform:translateY(-2px);color:var(--accent)}
-#ai-btn img{object-fit:contain}
-
-/* ---------- starred ---------- */
-.sect{display:flex;align-items:center;gap:14px;width:min(620px,92vw);margin:40px 0 14px;
-  animation:dx-rise .4s .22s var(--ease) both}
-.sect h2{font-family:var(--font-display);font-size:10.5px;font-weight:600;letter-spacing:.2em;
-  text-transform:uppercase;color:var(--muted);white-space:nowrap}
-.sect .ln{flex:1;height:1px;background:var(--pborder)}
-.sect .n{font-family:var(--font-mono);font-size:11px;color:var(--pfaint)}
-#starred{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:9px;
-  width:min(620px,92vw)}
-.tile{display:flex;align-items:center;gap:12px;padding:11px 13px;cursor:pointer;text-align:left;
-  border-radius:var(--r-md);background:var(--pcard);border:1px solid var(--pborder);
-  box-shadow:var(--sh-1),inset 0 1px 0 var(--phl);min-width:0;
-  transition:transform var(--dur) var(--ease),border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease);
-  animation:dx-rise .34s var(--ease) both}
-.tile:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 45%,transparent);
-  box-shadow:0 12px 28px -16px var(--accent)}
-/* letter avatar — deterministic hue from the hostname; the real favicon
-   (inlined by main as a data URL) replaces it once captured */
-.tile .fav,.msg .av,.ai-av{width:30px;height:30px;flex:none;border-radius:var(--r-sm);
-  display:grid;place-items:center;font-size:12.5px;font-weight:700;overflow:hidden;
+.msg .av,.ai-av{width:30px;height:30px;flex:none;border-radius:var(--r-sm);
+  display:grid;place-items:center;font-size:12.5px;font-weight:580;overflow:hidden;
   background:hsl(var(--h,210) 34% 22%);color:hsl(var(--h,210) 72% 80%);
   border:1px solid hsl(var(--h,210) 32% 32%)}
-[data-theme="light"] .tile .fav,[data-theme="light"] .msg .av{background:hsl(var(--h,210) 58% 93%);color:hsl(var(--h,210) 52% 34%);border-color:hsl(var(--h,210) 40% 84%)}
-.tile .fav img{width:100%;height:100%;object-fit:cover}
-/* with a real favicon the letter backdrop is pure chrome — no square at all */
-.tile .fav.has-icon{background:none;border:0}
-.tile .tx{min-width:0;flex:1}
-.tile b{display:block;font-size:13px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile small{display:block;color:var(--muted);font-size:11px;margin-top:2px;font-family:var(--font-mono);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile .pin{color:var(--warn);font-size:10px;flex:none}
-.tile{position:relative}
-.tile .x{position:absolute;top:6px;right:6px;width:22px;height:22px;display:grid;place-items:center;
-  border-radius:6px;border:1px solid transparent;background:transparent;color:var(--pfaint);
-  font-size:11px;line-height:1;cursor:pointer;opacity:0;
-  transition:opacity var(--dur) var(--ease),color var(--dur) var(--ease),background var(--dur) var(--ease)}
-.tile:hover .x,.tile:focus-within .x{opacity:1}
-.tile .x:hover{color:var(--err);background:color-mix(in srgb,var(--err) 14%,transparent);border-color:color-mix(in srgb,var(--err) 36%,transparent)}
+[data-theme="light"] .msg .av{background:hsl(var(--h,210) 58% 93%);color:hsl(var(--h,210) 52% 34%);
+  border-color:hsl(var(--h,210) 40% 84%)}
+.empty{text-align:start;padding:calc(10px * var(--launch-size)) 0;color:var(--pfg-2);
+  font-size:calc(13.2px * var(--launch-size));line-height:1.5}
+.empty b{font-weight:530}
+.sect{display:flex;align-items:center;gap:calc(10px * var(--launch-size))}
+#tasks-panel .sect h2{font-size:calc(14.4px * var(--launch-size));font-weight:530;color:var(--pfg);margin:0}
+.sect .ln{flex:1;height:1px;background:var(--launch-rule,var(--pborder))}
+#tasks-panel .sect .n{font-size:calc(12.6px * var(--launch-size));color:var(--pfg-2);font-variant-numeric:tabular-nums}
 
-.empty{grid-column:1/-1;text-align:center;padding:34px 20px;color:var(--pfaint);
-  border:1px dashed var(--pborder-2);border-radius:var(--r-lg);font-size:12.5px;line-height:1.7}
-.empty b{color:var(--muted);font-weight:600}
-
-/* ---------- tasks: bottom-right panel, starting where Starred ends ----------
-   The Starred column is min(620px,92vw) centered, so its right edge sits at
-   50% + 310px on wide windows — the panel's left edge anchors there. Narrow
-   windows drop it back into the normal column below Starred. */
-#tasks-panel{position:fixed;right:24px;bottom:24px;left:calc(50% + 334px);z-index:1;
-  display:flex;flex-direction:column;max-height:52vh;overflow-y:auto;scrollbar-width:thin;
-  animation:dx-rise .4s .26s var(--ease) both}
-#tasks-panel .sect{width:100%;margin:0 0 10px}
-#tasks-nt{display:flex;flex-direction:column;gap:9px;width:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
-.tk-todo{display:flex;align-items:center;gap:12px;padding:11px 13px;text-align:left;
-  border-radius:var(--r-md);background:var(--pcard);border:1px solid var(--pborder);
-  box-shadow:var(--sh-1),inset 0 1px 0 var(--phl);min-width:0;
-  animation:dx-rise .34s var(--ease) both}
-.tk-todo .tk-box{flex:none;width:18px;height:18px;padding:0;display:grid;place-items:center;
+/* ---------- tasks, directly below Search ---------- */
+#tasks-panel{width:100%;margin-top:calc(var(--launch-tasks-gap) * var(--launch-size));min-width:0}
+#tasks-panel .sect{width:100%;margin:0 0 calc(7px * var(--launch-size))}
+#tasks-feedback{margin:0;color:var(--err);font-size:calc(13.2px * var(--launch-size))}
+#tasks-feedback:not(:empty){margin-bottom:calc(9px * var(--launch-size))}
+#tasks-nt{display:flex;flex-direction:column;gap:calc(7px * var(--launch-size));width:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+.tk-todo{display:flex;flex:none;align-items:center;gap:calc(var(--launch-task-gap) * var(--launch-size));
+  padding:calc(12.6px * var(--launch-size)) calc(var(--launch-task-pad) * var(--launch-size));text-align:left;
+  background:transparent;border-block-end:1px solid var(--pborder);min-width:0}
+.tk-todo .tk-box{flex:none;width:calc(20px * var(--launch-size));height:calc(20px * var(--launch-size));padding:0;display:grid;place-items:center;
   color:transparent;background:var(--pfield);border:1px solid var(--pborder-2);
-  border-radius:5px;font-size:11px;cursor:pointer}
+  border-radius:5px;font-size:calc(11px * var(--launch-size));cursor:pointer}
 .tk-todo .tk-box:hover{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent)}
 .tk-todo .tx{min-width:0;flex:1}
 /* Description preview: one clamped line (its literal first line, then "…")
@@ -111,23 +138,25 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
    the due line stays visible underneath. */
 .tk-todo .tk-desc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;
   overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap;
-  color:var(--muted);font-size:11.5px;line-height:1.45;margin-top:2px}
+  color:var(--muted);font-size:calc(12.6px * var(--launch-size));line-height:1.45;margin-top:calc(2px * var(--launch-size))}
 .tk-todo.expanded .tk-desc{display:block;overflow:visible}
-.tk-todo .tk-exp{flex:none;width:22px;height:22px;padding:0;display:grid;place-items:center;
+.tk-todo .tk-exp{flex:none;width:calc(24.3px * var(--launch-size));height:calc(24.3px * var(--launch-size));padding:0;display:grid;place-items:center;
   color:var(--pmuted);background:var(--pfield);border:1px solid var(--pborder);border-radius:6px;
   cursor:pointer;transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease)}
 .tk-todo .tk-exp::before{content:'';width:0;height:0;
-  border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;
+  border-left:calc(4px * var(--launch-size)) solid transparent;
+  border-right:calc(4px * var(--launch-size)) solid transparent;
+  border-top:calc(5px * var(--launch-size)) solid currentColor;
   transition:transform var(--dur) var(--ease)}
 .tk-todo.expanded .tk-exp::before{transform:rotate(180deg)}
 .tk-todo .tk-exp:hover,.tk-todo .tk-exp:focus-visible{color:var(--accent);outline:none;
   border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
 .tk-todo .tk-exp:focus-visible{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
-.tk-todo b{display:block;font-size:13px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tk-todo small{display:block;color:var(--muted);font-size:11px;margin-top:2px;font-family:var(--font-mono);
+.tk-todo b{display:block;font-size:calc(14.4px * var(--launch-size));font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-todo small{display:block;color:var(--muted);font-size:calc(12.6px * var(--launch-size));margin-top:calc(2px * var(--launch-size));font-family:var(--font-mono);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tk-todo small.overdue{color:var(--err)}
-.tk-todo .tk-dot{flex:none;width:8px;height:8px;border-radius:50%}
+.tk-todo .tk-dot{flex:none;width:calc(9px * var(--launch-size));height:calc(9px * var(--launch-size));border-radius:50%}
 .tk-todo .tk-dot.high{background:var(--err)}
 .tk-todo .tk-dot.medium{background:var(--warn)}
 .tk-todo .tk-dot.low{background:var(--ok)}
@@ -136,7 +165,6 @@ body{display:flex;flex-direction:column;align-items:center;padding:11vh 24px 56p
 #chat{width:min(720px,94vw);margin:34px auto 0;display:none;flex-direction:column;gap:16px;
   animation:dx-rise .3s var(--ease) both}
 body.ai #chat{display:flex}
-body.ai .mark,body.ai .cmd,body.ai .acts,body.ai .sect,body.ai #starred,body.ai #tasks-nt,body.ai #tasks-panel{display:none}
 body.ai{padding-top:4vh}
 
 #ai-head{position:relative;display:flex;align-items:center;gap:13px;padding-bottom:16px}
@@ -150,20 +178,20 @@ body.ai{padding-top:4vh}
     inset 0 1px 0 var(--phl)}
 #ai-head .ai-av img{width:100%;height:100%;object-fit:cover}
 #ai-head .tx{flex:1;min-width:0}
-#ai-head b{font-family:var(--font-display);font-size:15px;font-weight:600;letter-spacing:-.012em;display:block}
+#ai-head b{font-family:var(--font-display);font-size:15px;font-weight:530;letter-spacing:-.012em;display:block}
 #ai-head small{color:var(--muted);font-size:10.5px;letter-spacing:.015em;display:block;margin-top:3px;
   font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8}
-.hbtn{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;font-size:12px;font-weight:550;
+.hbtn{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;font-size:12px;font-weight:500;
   color:var(--pbtnfg);background:var(--pbtn);border:1px solid var(--pborder);
   border-radius:var(--r-sm);cursor:pointer;white-space:nowrap;
   transition:background var(--dur) var(--ease),color var(--dur) var(--ease),border-color var(--dur) var(--ease)}
 .hbtn:hover{background:var(--phover-btn);color:var(--pfg);border-color:var(--pborder-2)}
 .hbtn svg{opacity:.75}
-#ai-model{padding:7px 30px 7px 11px;font-size:12px;font-weight:550;cursor:pointer}
+#ai-model{padding:7px 30px 7px 11px;font-size:12px;font-weight:500;cursor:pointer}
 
 /* Model reads as an instrument chip, not a form field. The caret is left to the
    shared select styling so it keeps working in both themes. */
-#ai-model{padding:8px 30px 8px 13px;font-size:11.5px;font-weight:600;cursor:pointer;
+#ai-model{padding:8px 30px 8px 13px;font-size:11.5px;font-weight:530;cursor:pointer;
   font-family:var(--font-mono);letter-spacing:.01em;border-radius:999px;
   border:1px solid var(--pborder-2);box-shadow:inset 0 1px 0 var(--phl);
   transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
@@ -182,7 +210,7 @@ body.ai{padding-top:4vh}
   animation:ai-in .34s cubic-bezier(.2,.8,.25,1) both}
 @keyframes ai-in{from{opacity:0;transform:translateY(9px) scale(.986)}to{opacity:1;transform:none}}
 .msg .av{width:27px;height:27px;font-size:10px;border-radius:9px;margin-top:1px;
-  font-weight:650;letter-spacing:.04em}
+  font-weight:560;letter-spacing:.04em}
 .msg .av img{width:100%;height:100%;object-fit:cover}
 .msg.me{flex-direction:row-reverse}
 .msg.me .av{background:color-mix(in srgb,var(--accent) 18%,transparent);
@@ -257,7 +285,7 @@ body.ai{padding-top:4vh}
 @keyframes ai-meta-in{from{opacity:0;transform:translateY(-3px)}to{opacity:.72;transform:none}}
 
 /* DexMarkdown filter output: headings, lists, paragraphs, links */
-.md-h{margin:12px 0 6px;font-weight:700;line-height:1.4}
+.md-h{margin:12px 0 6px;font-weight:580;line-height:1.4}
 .md-h:first-child{margin-top:0}
 h1.md-h{font-size:17px}h2.md-h{font-size:15.5px}h3.md-h{font-size:14.5px}h4.md-h{font-size:14px}
 .md-p{margin:0 0 8px}.md-p:last-child{margin-bottom:0}
@@ -269,7 +297,7 @@ a.md-a{color:var(--accent);text-decoration:underline;text-underline-offset:2px;c
 hr.md-hr{border:0;border-top:1px solid var(--pborder);margin:12px 0}
 table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:13px;line-height:1.6}
 .md-table th,.md-table td{padding:7px 10px;border:1px solid var(--pborder);text-align:left;vertical-align:top}
-.md-table thead th{background:var(--pfield);font-weight:700}
+.md-table thead th{background:var(--pfield);font-weight:580}
 .md-math,.md-math-block{font-family:Georgia,"Times New Roman",serif;font-style:italic}
 .md-math-block{text-align:center;margin:11px 0;font-size:15px}
 
@@ -285,7 +313,7 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
   border-radius:var(--r-md);border:1px solid var(--pborder-2);box-shadow:var(--sh-1)}
 .ai-remove{position:absolute;top:-5px;right:-5px;width:20px;height:20px;padding:0;
   display:grid;place-items:center;border-radius:50%;border:1px solid var(--pborder-2);
-  background:var(--pcard);color:var(--muted);font:700 14px/1 var(--font-mono);cursor:pointer;
+  background:var(--pcard);color:var(--muted);font:580 14px/1 var(--font-mono);cursor:pointer;
   box-shadow:var(--sh-1);transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease),transform var(--dur) var(--ease)}
 .ai-remove:hover{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent);transform:scale(1.06)}
 #ai-attach-msg{font-size:10.5px;line-height:1.4;color:var(--pfaint)}
@@ -294,7 +322,7 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
 #ai-attach{width:auto;min-width:48px;height:48px;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 13px;
   border-radius:var(--r-lg);color:var(--muted);background:var(--pfield);
   border:1px solid var(--pborder);box-shadow:var(--sh-1),inset 0 1px 0 var(--phl);cursor:pointer;
-  font:600 12px/1 var(--font-ui);white-space:nowrap;
+  font:530 12px/1 var(--font-ui);white-space:nowrap;
   transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease),background var(--dur) var(--ease),transform var(--dur) var(--ease)}
 #ai-attach:hover:not(:disabled){color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent);
   background:color-mix(in srgb,var(--accent) 8%,var(--pfield));transform:translateY(-1px)}
@@ -343,11 +371,11 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
 .ai-help{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:13px;
   font-size:11.5px;color:var(--pfaint)}
 .ai-link{background:none;border:1px solid var(--pborder-2);color:var(--pfg-2);
-  border-radius:var(--r-pill);padding:5px 12px;font-size:11.5px;font-weight:550;cursor:pointer;
+  border-radius:var(--r-pill);padding:5px 12px;font-size:11.5px;font-weight:500;cursor:pointer;
   transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease),background var(--dur) var(--ease)}
 .ai-link:hover{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 50%,transparent);
   background:color-mix(in srgb,var(--accent) 10%,transparent)}
-#ai-key-msg{margin-top:13px;font-size:12px;min-height:17px;font-weight:550}
+#ai-key-msg{margin-top:13px;font-size:12px;min-height:17px;font-weight:500}
 #ai-key-msg.err{color:var(--err)}
 #ai-key-msg.ok{color:var(--ok)}
 #ai-key-msg:not(.err):not(.ok):not(:empty){color:var(--muted);font-weight:400}
@@ -358,141 +386,140 @@ table.md-table{width:100%;margin:8px 0 10px;border-collapse:collapse;font-size:1
   .ai-row select{width:100%}
   .msg .bubble{max-width:88%}
 }
-/* Tasks panel rejoins the column under Starred before it can get squeezed. */
-@media (max-width:1100px){
-  #tasks-panel{position:static;width:min(620px,92vw);margin:34px auto 0;max-height:none;overflow:visible}
-}
-
-/* ---------- daylight ----------
-   A start page is the one surface that is genuinely about *now*, so the room's
-   light is tied to the clock: a phase layer sits low and warm at dawn, high and
-   wide at midday, sinking again through dusk into night. Everything is built
-   from the page's own tokens, so it
-   follows the user's light/dark choice and never fights the accent — the accent
-   stays a signal here, as it does everywhere else in the browser.
-
-   The pools are neutral light, not colour: white and a warm off-white on paper,
-   a low cool blue with a faint ember at night. Nothing is loud enough to touch
-   the contrast of the clock, the search field or the starred tiles. */
 html{background:var(--pbg)}
-body{background:transparent}
-.sky{position:fixed;inset:-14% -10%;z-index:-1;pointer-events:none;overflow:hidden;
-  animation:skyIn 1.6s var(--ease) both}
-@keyframes skyIn{from{opacity:0;transform:scale(1.05)}to{opacity:1;transform:none}}
-.sky .pool{position:absolute;border-radius:50%}
-.sky .high{width:80vw;height:66vh;left:4vw;top:-28vh;
-  background:radial-gradient(closest-side,rgba(255,255,255,.95),rgba(255,255,255,0) 72%)}
-.sky .low{width:98vw;height:74vh;left:-16vw;bottom:-34vh;
-  background:radial-gradient(closest-side,rgba(255,252,243,.8),rgba(255,252,243,0) 74%)}
-.sky .warm{width:54vw;height:48vh;right:-8vw;bottom:-14vh;
-  background:radial-gradient(closest-side,rgba(255,243,224,.65),rgba(255,243,224,0) 76%)}
-/* Night needs a touch more presence than paper does before it reads as a room
-   rather than a flat panel — still well below the level that would touch text. */
-[data-theme="dark"] .sky .high{background:radial-gradient(closest-side,rgba(122,144,208,.21),rgba(122,144,208,0) 72%)}
-[data-theme="dark"] .sky .low{background:radial-gradient(closest-side,rgba(86,104,168,.19),rgba(86,104,168,0) 74%)}
-[data-theme="dark"] .sky .warm{background:radial-gradient(closest-side,rgba(196,158,120,.14),rgba(196,158,120,0) 76%)}
-/* V6 (user-approved, measured): the pools no longer drift. The three animated
-   pools were full-window compositor layers re-blended every frame — an
-   animated newtab burned ~63-67% of one CPU core continuously (GPU process
-   ~47% + renderer ~12%) while a static sky costs 2.8%, versus Edge's newtab
-   at ~0%. The drift variants were measured (sky-ab.js): translate, scale and
-   opacity all cost the same — the per-frame blend of the motion itself was
-   the cost, not any component. The look is identical; only the motion is
-   gone. skyIn (one-shot entrance) and the phase crossfade (clock boundary,
-   rare) remain. */
-.sky .high,.sky .low,.sky .warm{animation:none}
-/* the phase layer is not animated: it crossfades when the clock crosses a
-   boundary, which gradient interpolation could not do smoothly */
-.sky .phase{position:absolute;inset:0;opacity:1;transition:opacity .9s var(--ease)}
-.sky.phasing .phase{opacity:0}
-.sky[data-phase="dawn"] .phase{background:radial-gradient(62vw 42vh at 16% 94%,rgba(255,206,146,.22),transparent 70%)}
-.sky[data-phase="day"] .phase{background:radial-gradient(74vw 52vh at 54% 2%,rgba(255,255,255,.15),transparent 74%)}
-.sky[data-phase="dusk"] .phase{background:radial-gradient(66vw 46vh at 92% 90%,rgba(255,178,138,.2),transparent 70%)}
-.sky[data-phase="night"] .phase{background:radial-gradient(72vw 48vh at 38% 100%,rgba(118,140,212,.16),transparent 74%)}
-[data-theme="dark"] .sky[data-phase="dawn"] .phase{background:radial-gradient(62vw 42vh at 16% 94%,rgba(216,166,120,.17),transparent 70%)}
-[data-theme="dark"] .sky[data-phase="day"] .phase{background:radial-gradient(74vw 52vh at 54% 2%,rgba(158,178,232,.17),transparent 74%)}
-[data-theme="dark"] .sky[data-phase="dusk"] .phase{background:radial-gradient(66vw 46vh at 92% 90%,rgba(198,142,110,.16),transparent 70%)}
-[data-theme="dark"] .sky[data-phase="night"] .phase{background:radial-gradient(72vw 48vh at 38% 100%,rgba(104,126,196,.18),transparent 74%)}
-/* grain: not decoration — large soft gradients band on 8-bit panels, and a
-   little noise removes the rings at almost no cost */
-.sky .grain{position:absolute;inset:0;opacity:.04;background-repeat:repeat;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
-
-/* ---------- the day, in the corner ---------- */
-.daylight{position:fixed;top:30px;left:32px;z-index:1;width:min(300px,26vw);
-  animation:dx-rise .5s .08s var(--ease) both}
-.daylight .clock{font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.1;
-  color:var(--pfg);font-variant-numeric:tabular-nums}
-.daylight .date{margin-top:2px;font-size:12.5px;color:var(--pmuted)}
-.daylight .quote{margin:15px 0 0;padding-top:13px;border-top:1px solid var(--pborder);
-  font-family:var(--font-display);font-size:14.5px;line-height:1.6;color:var(--pfg-2)}
-.daylight .author{margin:7px 0 0;font-size:11.5px;color:var(--pmuted)}
+body.ai{background:transparent}
+/* One small accent rule connects the quote to the launch palette without a
+   floating card or competing with the search field. */
+.daylight{grid-column:1/-1;grid-row:1;align-self:start;justify-self:start;
+  width:min(calc(330px * var(--launch-size)),calc(100% - 2 * var(--launch-edge)));
+  margin:var(--launch-top) var(--launch-edge) var(--launch-quote-gap);
+  padding-inline-start:calc(11px * var(--launch-size));text-align:start;
+  border-inline-start:2px solid var(--launch-rule)}
+.daylight .quote{font-family:"Segoe Script","Apple Chancery","Z003",cursive;font-size:calc(var(--launch-quote-size) * var(--launch-size));
+  font-weight:400;line-height:1.38;color:color-mix(in srgb,var(--pfg) 44%,var(--pfg-2));margin:0;overflow-wrap:anywhere}
+.daylight .author{font-family:var(--font-display);font-size:calc(var(--launch-author-size) * var(--launch-size));
+  color:var(--pfg-2);margin:calc(4px * var(--launch-size)) 0 0;overflow-wrap:anywhere}
 .daylight .author::before{content:'— '}
-/* the quote is a whole sentence, not a slogan: it wraps rather than truncates */
-.daylight .quote:empty,.daylight .author:empty{display:none}
-body.ai .daylight{display:none}
+.daylight:not(:has(.quote:not(:empty))),.daylight :is(.quote,.author):empty{display:none}
 
-/* Narrow windows: the corner is not a corner any more, so the block joins the
-   column above the wordmark and keeps only what fits. */
-@media (max-width:900px){
-  .daylight{position:static;width:min(620px,92vw);margin:0 auto;text-align:center}
-  .daylight .quote,.daylight .author{display:none}
+@media (max-width:600px){
+  .launch-layout{--launch-edge:16px;--launch-top:17px}
 }
-
-/* Keep the original launch composition. Let density come from alignment
-   instead of enclosing each bookmark and task in a separate panel. */
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .cmd #q{
- border-radius:7px;background:color-mix(in srgb,var(--pbg) 70%,var(--pfg) 7%);font-size:15px}
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) .cmd #q:focus{
- outline:2px solid color-mix(in srgb,var(--pfg-2) 60%,var(--accent));outline-offset:-2px}
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) #starred .tile{
- border-color:transparent;background:transparent;padding-inline:6px 25px;gap:9px;border-radius:5px}
-html[data-theme="dark"]:not([data-skin]) body:not(.ai):has(> #sky > .phase) #starred .tile:is(:hover,:focus-within){
- background:var(--phover);border-color:var(--pborder)}
-html[data-theme="dark"]:not([data-skin]) #starred .tile small{font-size:11px;color:var(--pmuted);letter-spacing:0}
-html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo{
- border-width:1px 0 0;border-radius:0;background:transparent;padding-inline:3px;gap:8px}
-/* The list is already inside the page entrance. A second stagger on each
-   row momentarily clips the third task and makes later bookmarks wait. */
-body:not(.ai) #starred .tile,body:not(.ai) #tasks-panel .tk-todo{animation:none}
-html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo:focus-within{background:var(--phover)}
-#tasks-panel .tk-todo :is(.tk-exp,.tk-box):focus-visible{outline:2px solid var(--pfg-2);outline-offset:2px}
-@media(forced-colors:active){#starred .tile,.tk-todo,.cmd #q{border:1px solid CanvasText}}
-
+@media (max-height:540px){
+  .launch-layout{--launch-top:14px;--launch-quote-gap:12px;--launch-quote-size:16.2px;
+    --launch-author-size:11.7px;--launch-crest:51px;--launch-crest-radius:13px;
+    --launch-title:27px;--launch-title-gap:7px;--launch-time:16.65px;--launch-time-gap:4px;
+    --launch-search-gap:14px;--launch-tasks-gap:13px;--launch-search-height:60px;--launch-search-type:16.2px}
+}
+/* Tighten only the vertical gaps when a short window would clip Search. */
+@media (max-height:380px){
+  .launch-layout{--launch-quote-gap:5px;--launch-title-gap:5px;
+    --launch-time-gap:2px;--launch-search-gap:6px}
+}
+/* An expanded browser toolbar can leave under 320px for the whole tab. */
+@media (max-height:320px){
+  .launch-layout{--launch-top:8px;--launch-quote-size:13.5px;--launch-author-size:10.8px;
+    --launch-crest:42px;--launch-title:24px;--launch-time:14.5px;--launch-search-height:50px}
+  .daylight .quote{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+}
+@media (max-width:460px){
+  .launch-layout{--launch-edge:clamp(7px,3vw,15px);--launch-search-type:16.2px}
+  .cmd .go{display:none}
+  #q{padding-inline-end:calc(12px * var(--launch-size))}
+}
+@media (max-width:260px){
+  .launch-layout{--launch-edge:7px;--launch-quote-gap:9px;--launch-crest:38px;
+    --launch-crest-radius:10px;--launch-title:20.7px;--launch-time:12.6px;
+    --launch-quote-size:12.6px;--launch-author-size:10.8px;--launch-search-height:51px;
+    --launch-task-pad:7px;--launch-task-gap:5px}
+  .mark h1{font-size:min(calc(var(--launch-title) * var(--launch-size)),12.5vw)}
+  .daylight{padding-inline-start:calc(7px * var(--launch-size))}
+  .daylight .quote{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .daylight .author{margin-top:1px}
+  .cmd .lead{display:none}
+  #q{padding-inline:calc(8px * var(--launch-size));font-size:calc(14.4px * var(--launch-size))}
+  #q::placeholder{opacity:0}
+  #q:placeholder-shown ~ .compact-hint{display:block;position:absolute;
+    inset:50% auto auto calc(9px * var(--launch-size));transform:translateY(-50%);
+    pointer-events:none;color:var(--pfg-2);font-size:calc(14.4px * var(--launch-size))}
+}
+/* Keep search reachable inside even the narrow native Dexi dock. */
+@media (max-width:260px) and (max-height:320px){
+  .launch-layout{--launch-top:6px;--launch-quote-gap:4px;--launch-title-gap:4px;
+    --launch-time-gap:2px;--launch-search-gap:6px;--launch-search-height:47px}
+  .daylight .author{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media (forced-colors:active){
+  #q:focus{outline-color:Highlight}
+}
+@scope (:root:not([data-skin]) body:not(.ai)) {
+  /* Keep the three-row resting task viewport and the existing expanded
+     disclosure, while preserving full titles and visible keyboard focus. */
+  #tasks-nt .tk-todo.expanded b {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #tasks-nt .tk-todo.expanded :is(.tk-box, .tk-exp, .tk-dot) {
+    align-self: flex-start;
+  }
+  #tasks-nt .tk-todo.expanded .tk-dot {
+    margin-block-start: 7px;
+  }
+  #tasks-nt :is(.tk-box, .tk-exp):focus-visible {
+    color: var(--pfg);
+    outline: 2px solid var(--pfg-2);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+}
+/* A local lift behind the crest and quote, without another background wash. */
+.launch-layout{--launch-crest-shadow:#0006;--launch-quote-shadow:#0005;--launch-halo:18%}
+:root[data-theme="light"] .launch-layout{
+  --launch-crest-shadow:#0002;--launch-quote-shadow:#00000016;--launch-halo:12%
+}
+.mark .crest{
+  box-shadow:0 4px 12px var(--launch-crest-shadow),
+    0 0 17px color-mix(in srgb,var(--accent) var(--launch-halo),transparent)
+}
+.daylight .quote{
+  text-shadow:0 1px 3px var(--launch-quote-shadow),
+    0 0 8px color-mix(in srgb,var(--accent) var(--launch-halo),transparent)
+}
+@media (forced-colors:active){
+  .mark .crest{box-shadow:none}
+  .daylight .quote{text-shadow:none}
+}
 </style>
 </head><body>
 
-<!-- The room, then the day. Two layers: a slow light field that answers the
-     clock, and one block of the day's information in the corner. -->
-<div class="sky" id="sky" aria-hidden="true">
-  <span class="pool high"></span><span class="pool low"></span><span class="pool warm"></span>
-  <span class="phase"></span><span class="grain"></span>
-</div>
+<main class="launch-layout">
+<figure class="daylight" aria-label="Quote of the day">
+  <blockquote class="quote" id="quote"></blockquote>
+  <figcaption class="author" id="author"></figcaption>
+</figure>
 
-<aside class="daylight" aria-label="Today">
-  <div class="clock" id="clock">--:--</div>
-  <div class="date" id="date"></div>
-  <div class="qline">
-    <p class="quote" id="quote"></p>
-    <p class="author" id="author"></p>
-  </div>
-</aside>
-
+<div class="launch-center">
 <div class="mark">
   <div class="crest"><img src="dexerion://assets/logo.png" alt="Dexerion"></div>
   <h1>Dexerion</h1>
-  <p class="sub">Search the web, or type any address</p>
+  <p class="clockline"><time class="clock" id="clock">--:--</time><span class="date-separator" aria-hidden="true">·</span><time id="date"></time></p>
 </div>
 
 <div class="cmd">
   <input id="q" aria-label="Search Dexerion or type a URL" placeholder="Search Dexerion or type a URL" autocomplete="off" spellcheck="false">
   <span class="lead" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
+  <span class="compact-hint" aria-hidden="true">Search</span>
   <span class="go">Enter</span>
+  <div id="newtab-suggestions" class="dex-suggestions" hidden></div>
 </div>
 
-<div class="acts">
-  <button id="ai-btn"><img src="dexerion://assets/dexi-face.png" width="15" height="11" alt="" draggable="false">Search With Dexerion AI</button>
+<div id="tasks-panel">
+<div class="sect" id="tasks-sect"><h2 tabindex="-1">Tasks</h2><span class="ln"></span><span class="n" id="tasks-n"></span></div>
+<p id="tasks-feedback" role="alert"></p>
+<div id="tasks-nt"></div>
 </div>
+</div>
+</main>
 
 <div id="chat">
   <div id="ai-head">
@@ -527,166 +554,92 @@ html[data-theme="dark"]:not([data-skin]) #tasks-panel .tk-todo:focus-within{back
   <div id="ai-note">Enter sends · Shift+Enter for a new line · Ctrl+V attaches images · AI can make mistakes — check important details.</div>
 </div>
 
-<div class="sect" id="starred-title"><h2>Starred</h2><span class="ln"></span><span class="n" id="starred-n"></span></div>
-<div id="starred"></div>
-
-<div id="tasks-panel">
-<div class="sect" id="tasks-sect"><h2>Tasks</h2><span class="ln"></span><span class="n" id="tasks-n"></span></div>
-<div id="tasks-nt"></div>
-</div>
-
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/ai-markdown.js"></script>
 <script src="dexerion://assets/ai-artifacts.js"></script>
+<script src="dexerion://assets/search-suggestions.js"></script>
 <script>
 const q=document.getElementById('q');
-let sugItems=[],sugIdx=0,sugT=null;
-function sugGo(item){
-  if(!item)return window.dexerion.invoke('dex:navigate',null,q.value);
-  if(item.kind==='goto'&&item.url)return window.dexerion.invoke('dex:navigate',null,item.url);
-  return window.dexerion.invoke('dex:navigate',null,item.phrase||item.label);
+function sugGo(item, value=q.value){
+  return window.dexerion.invoke('dex:navigate',null,item?.url||item?.phrase||item?.label||value);
 }
-q.addEventListener('keydown',async e=>{
-  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
-    if(!sugItems.length)return;e.preventDefault();
-    sugIdx=(sugIdx+(e.key==='ArrowDown'?1:-1)+sugItems.length)%sugItems.length;
-    window.dexerion.invoke('dex:suggest-select',sugIdx).catch(()=>{});
-  }else if(e.key==='Enter'&&q.value.trim()){
-    clearTimeout(sugT);
-    const item=sugItems.length?await window.dexerion.invoke('dex:suggest-pick',sugIdx).catch(()=>null):null;
-    sugItems=[];sugIdx=0;
-    window.dexerion.invoke('dex:ctx-dismiss').catch(()=>{});
-    await sugGo(item);
-  }else if(e.key==='Escape'){sugItems=[];window.dexerion.invoke('dex:ctx-dismiss').catch(()=>{});}
+const newTabSuggestions=window.DexerionSuggestions?.attach(q,document.getElementById('newtab-suggestions'),{
+  embedded:true,max:4,onPick:sugGo,
 });
-q.addEventListener('input',()=>{
-  clearTimeout(sugT);
-  sugT=setTimeout(async()=>{
-    const v=q.value;
-    if(!v.trim()){sugItems=[];return;}
-    try{
-      const r=q.getBoundingClientRect();
-      sugItems=await window.dexerion.invoke('dex:suggest-show',v,{max:4,anchor:{x:r.left,y:r.bottom+6,width:r.width}})||[];
-      sugIdx=0;
-    }catch{sugItems=[];}
-  },180);
+if(!newTabSuggestions)q.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.isComposing&&q.value.trim())sugGo();
 });
-q.addEventListener('blur',()=>{setTimeout(()=>{sugItems=[];window.dexerion.invoke('dex:ctx-dismiss').catch(()=>{});},180);});
 q.focus();
-
-// deterministic hue for a hostname, so letter avatars look intentional
-function hueOf(host){let h=0;for(const c of host)h=(h*31+c.charCodeAt(0))%360;return h;}
-const hostOf=u=>{try{return new URL(u).hostname.replace(/^www\./,'');}catch{return u||'';}};
-// Swap a tile's letter avatar for the real site icon once it decodes; a
-// missing or broken image just leaves the letter in place.
-function paintFav(favEl,dataUrl){
-  if(!favEl||!dataUrl||!/^data:image\//i.test(dataUrl)||favEl.querySelector('img'))return;
-  const img=document.createElement('img');
-  img.src=dataUrl;img.alt='';img.draggable=false;
-  img.onload=()=>{favEl.classList.add('has-icon');favEl.textContent='';favEl.appendChild(img);};
-  img.onerror=()=>img.remove();
-}
-
-(async()=>{
-  const st=await window.dexerion.invoke('dex:get-state');
-  const s=document.getElementById('starred');s.innerHTML='';
-  const all=[...(st.bookmarks.roots.bar||[]),...(st.bookmarks.roots.other||[])];
-  const shown=all;
-  document.getElementById('starred-n').textContent=all.length?String(all.length):'';
-  if(!shown.length){
-    s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Press <b>☆</b> in the toolbar on any page to pin it here.</div>';
-    return;
-  }
-  // Site icons for the grid: bookmark records carry the favicon the page
-  // reported, inlined as a data URL by main (the internal-page CSP only lets
-  // dexerion:/data: images through, so a remote icon URL would never paint).
-  // Asking also nudges main to fetch icons for bookmarks that predate this.
-  let favs={};
-  try{favs=await window.dexerion.invoke('dex:bookmark-favicons')||{};}catch{}
-  shown.forEach((b,i)=>{
-    const host=hostOf(b.url);
-    const d=document.createElement('div');
-    d.className='tile';d.style.animationDelay=(i*38)+'ms';
-    d.title=b.url;
-    d.dataset.url=b.url;
-    d.tabIndex=0;
-    const go=()=>window.dexerion.invoke('dex:navigate',null,b.url);
-    d.onclick=go;
-    d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}};
-    const fav=document.createElement('span');
-    fav.className='fav';
-    fav.style.setProperty('--h',hueOf(host));
-    fav.textContent=(host[0]||'◆').toUpperCase();
-    paintFav(fav,favs[b.url]);
-    const tx=document.createElement('span');tx.className='tx';
-    const nm=document.createElement('b');nm.textContent=b.title||host;
-    const sm=document.createElement('small');sm.textContent=host;
-    tx.append(nm,sm);
-    const x=document.createElement('button');
-    x.className='x';x.type='button';x.title='Remove bookmark';x.setAttribute('aria-label','Remove bookmark');
-    x.textContent='✕';
-    x.onclick=(ev)=>{
-      ev.stopPropagation();ev.preventDefault();
-      window.dexerion.invoke('dex:bookmark-remove',b.url).catch(()=>{});
-      d.remove();
-      const left=s.querySelectorAll('.tile').length;
-      document.getElementById('starred-n').textContent=left?String(left):'';
-      if(!left)s.innerHTML='<div class="empty hint"><b>Nothing starred yet</b> Press <b>☆</b> in the toolbar on any page to pin it here.</div>';
-    };
-    d.append(fav,tx,x);
-    s.appendChild(d);
-  });
-  // Icons fetched in the background for older bookmarks land after this
-  // paint; pick them up once so a first visit already shows them.
-  setTimeout(async()=>{
-    try{
-      const later=await window.dexerion.invoke('dex:bookmark-favicons')||{};
-      for(const tile of s.querySelectorAll('.tile')){
-        const favEl=tile.querySelector('.fav');
-        if(favEl&&!favEl.querySelector('img'))paintFav(favEl,later[tile.dataset.url]);
-      }
-    }catch{}
-  },4000);
-})();
 
 /* ================= Tasks (read + toggle; add from the rail panel) ================= */
 (async function tasksNt(){
   const box=document.getElementById('tasks-nt');
   if(!box)return;
   const nEl=document.getElementById('tasks-n');
+  const heading=document.querySelector('#tasks-sect h2');
+  const feedback=document.getElementById('tasks-feedback');
+  const pendingCompletions=new Set();
+  let revision=0, hasTasks=false;
+  function fitTaskRows(){
+    const third=box.children.length>3?box.children[2]:null;
+    if(!third){box.style.maxHeight='';return}
+    const row=third.getBoundingClientRect();
+    if(!row.height)return; // A hidden launch view will be measured when it reappears.
+    // Keep the third row, including its hairline and focus ring, inside the
+    // viewport. The gap is wider than the two-pixel allowance even at 0.
+    const bottom=row.bottom-box.getBoundingClientRect().top+box.scrollTop;
+    const fold=(Math.ceil(bottom)+2)+'px';
+    if(box.style.maxHeight!==fold)box.style.maxHeight=fold;
+  }
+  const taskRowSizes=typeof ResizeObserver==='function'?new ResizeObserver(fitTaskRows):null;
+  async function completeTask(id){
+    if(pendingCompletions.has(id))return;
+    pendingCompletions.add(id);
+    feedback.textContent='';
+    try{
+      await window.dexerion.invoke('dex:tasks-toggle',id,true);
+      void load();
+    }catch{
+      feedback.textContent='Could not mark this task done. Try again.';
+    }finally{
+      pendingCompletions.delete(id);
+    }
+  }
   function dueText(t){
     const d=new Date(t.dueMs);
     const day=d.toLocaleDateString(undefined,{month:'short',day:'numeric'});
     return t.hasTime?day+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}):day;
   }
-  // Observe only the first three rows, not the whole list. A font/width
-  // change must preserve the ranked-three fold without measuring on scroll.
-  function sizeTaskFold(){
-    const third=box.children.length>3 && box.children[2];
-    // Reading a long note must scroll inside the existing viewport, not
-    // move the whole task panel or hide the rest of the browser.
-    if(third && [0,1,2].some(i=>box.children[i].classList.contains('expanded')))return;
-    const next=third && third.offsetHeight ? (third.offsetTop+third.offsetHeight-box.offsetTop+2)+'px' : '';
-    if(box.style.maxHeight!==next)box.style.maxHeight=next;
-  }
-  const foldObserver=new ResizeObserver(sizeTaskFold);
   function paint(list){
-    foldObserver.disconnect();
-    box.style.maxHeight='';
+    const oldRows=[...box.querySelectorAll('.tk-todo')];
+    const focus=document.activeElement;
+    const inList=box.contains(focus);
+    const oldIndex=inList?oldRows.indexOf(focus.closest('.tk-todo')):-1;
+    const focusedId=oldRows[oldIndex]?.dataset.taskId;
+    const focusedControl=focus?.classList.contains('tk-exp')?'.tk-exp':'.tk-box';
+    const expanded=new Set(oldRows.filter(row=>row.classList.contains('expanded')).map(row=>row.dataset.taskId));
+    const scroll=box.scrollTop;
+    taskRowSizes?.disconnect();
     box.innerHTML='';
     const open=(Array.isArray(list)?list:[]).filter(t=>t&&!t.done);
     if(nEl)nEl.textContent=open.length?String(open.length):'';
     if(!open.length){
       box.innerHTML='<div class="empty"><b>No open tasks</b><br>Add one from the tasks panel in the tab rail.</div>';
+      box.style.maxHeight='';
+      if(inList)heading?.focus({preventScroll:true});
       return;
     }
-    open.forEach((t,i)=>{
+    open.forEach(t=>{
       const d=document.createElement('div');
-      d.className='tk-todo';d.style.animationDelay=(i*38)+'ms';d.title=t.notes||t.title;
+      d.className='tk-todo';d.title=t.notes||t.title;d.dataset.taskId=t.id;
       const c=document.createElement('button');
       c.className='tk-box';c.type='button';c.title='Mark done';
       c.setAttribute('aria-label','Mark done: '+t.title);
-      c.onclick=async()=>{await window.dexerion.invoke('dex:tasks-toggle',t.id,true).catch(()=>{});load();};
+      // One held key completes only its first task, even when focus advances.
+      c.onkeydown=e=>{
+        if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
+      };
+      c.onclick=()=>completeTask(t.id);
       const tx=document.createElement('span');tx.className='tx';
       const b=document.createElement('b');b.textContent=t.title;
       tx.appendChild(b);
@@ -705,14 +658,15 @@ function paintFav(favEl,dataUrl){
       // and the due line stays put, so when it is due never scrolls away.
       if(notes){
         const ex=document.createElement('button');
-        ex.className='tk-exp';ex.type='button';ex.setAttribute('aria-expanded','false');
-        ex.title='Show full description';ex.setAttribute('aria-label','Show full description');
-        ex.onclick=()=>{
-          const on=d.classList.toggle('expanded');
+        ex.className='tk-exp';ex.type='button';
+        const setExpanded=on=>{
+          d.classList.toggle('expanded',on);
           ex.setAttribute('aria-expanded',on?'true':'false');
           ex.title=on?'Collapse description':'Show full description';
           ex.setAttribute('aria-label',ex.title);
         };
+        setExpanded(expanded.has(t.id));
+        ex.onclick=()=>setExpanded(!d.classList.contains('expanded'));
         d.appendChild(ex);
       }
       const dot=document.createElement('span');
@@ -720,24 +674,37 @@ function paintFav(favEl,dataUrl){
       d.appendChild(dot);
       box.appendChild(d);
     });
-    // Top three stay in view on load; the rest arrive as the list itself
-    // scrolls. Measured from the 3rd card's bottom so nothing else shifts
-    // the fold (the entrance animation is transform/opacity only). The +2
-    // covers offsetTop/offsetHeight integer rounding — the 9px gap means it
-    // can only ever expose background, never a clipped card.
-    sizeTaskFold();
-    if(open.length>3)for(let i=0;i<3;i++)foldObserver.observe(box.children[i]);
+    // Existing task order comes from the main process. Keep all rows available
+    // for scrolling and recompute their fold on live Sizing, resize or expansion.
+    fitTaskRows();
+    if(taskRowSizes&&open.length>3){
+      for(const row of Array.from(box.children).slice(0,3))taskRowSizes.observe(row);
+    }
+    box.scrollTop=scroll;
+    if(inList){
+      const rows=[...box.children];
+      const same=rows.find(row=>row.dataset.taskId===focusedId);
+      const fallback=rows[Math.max(0,Math.min(oldIndex,rows.length-1))]?.querySelector('.tk-box');
+      (same?.querySelector(focusedControl)||same?.querySelector('.tk-box')||fallback)?.focus({preventScroll:Boolean(same)});
+    }
   }
   async function load(){
-    try{paint(await window.dexerion.invoke('dex:tasks-list'));}
-    catch{box.innerHTML='<div class="empty"><b>Tasks unavailable</b></div>';}
+    const request=++revision;
+    try{
+      const list=await window.dexerion.invoke('dex:tasks-list');
+      if(request!==revision)return;
+      paint(list);
+      hasTasks=true;
+    }catch{
+      if(request===revision&&!hasTasks)box.innerHTML='<div class="empty"><b>Tasks unavailable</b></div>';
+    }
   }
+  window.dexerion.on('dex:tasks-changed',load);
   load();
 })();
 
 /* ================= Dexerion AI ================= */
-const aiBtn=document.getElementById('ai-btn'),
-      chat=document.getElementById('chat'),
+const chat=document.getElementById('chat'),
       log=document.getElementById('ai-log'),
       form=document.getElementById('ai-form'),
       box=document.getElementById('ai-box'),
@@ -817,8 +784,6 @@ box.addEventListener('paste',e=>{
   if(!files.length)return;
   e.preventDefault();addImages(files);
 });
-
-aiBtn.onclick=()=>window.dexerion.invoke('dex:aisearch-open').catch(()=>{});
 
 const modelSel=document.getElementById('ai-model');
 let lastNtStatus=null;
@@ -1053,39 +1018,22 @@ document.getElementById('ai-back').onclick=leaveAI;
    calendar date alone (Date.UTC), never from the clock time or a random seed,
    which is what makes it stable across reloads and time zones. */
 (function daylight(){
-  const sky = document.getElementById('sky');
   const clockEl = document.getElementById('clock');
   const dateEl = document.getElementById('date');
   const quoteEl = document.getElementById('quote');
   const authorEl = document.getElementById('author');
   const QUOTES = window.DEX_QUOTES || [];
 
-  // Where the sun would be. Four phases, deliberately coarse: a start page does
-  // not need to know the minute the light changed, only the room it is in.
-  const phaseFor = (h) => (h < 5 ? 'night' : h < 8 ? 'dawn' : h < 17 ? 'day' : h < 21 ? 'dusk' : 'night');
   const dayNumber = (d) => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
 
-  let phase = null;
   let quoteDay = null;
-
-  function paintPhase(h) {
-    const want = phaseFor(h);
-    if (want === phase) return;
-    if (phase === null) { sky.dataset.phase = want; }
-    else {
-      // Crossfade instead of swapping the gradient: a background image cannot be
-      // interpolated, so the layer fades out, changes, and fades back.
-      sky.classList.add('phasing');
-      setTimeout(() => { sky.dataset.phase = want; sky.classList.remove('phasing'); }, 900);
-    }
-    phase = want;
-  }
 
   function paintQuote(day) {
     if (!QUOTES.length || day === quoteDay) return;
     quoteDay = day;
     const q = QUOTES[((day % QUOTES.length) + QUOTES.length) % QUOTES.length];
     quoteEl.textContent = '“' + q.t + '”';
+    quoteEl.title = quoteEl.textContent;
     authorEl.textContent = q.a;
   }
 
@@ -1093,7 +1041,6 @@ document.getElementById('ai-back').onclick=leaveAI;
     const now = new Date();
     clockEl.textContent = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     dateEl.textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-    paintPhase(now.getHours());
     // Re-checked on every tick, so a machine that sleeps through midnight still
     // finds the new day's quote when it wakes.
     paintQuote(dayNumber(now));

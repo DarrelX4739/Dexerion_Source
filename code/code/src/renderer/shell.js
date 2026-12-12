@@ -1,7 +1,56 @@
 // Dexerion shell UI: tabstrip, omnibox, nav, bookmarks bar, ext toolbar, menu.
 let S = null; // latest dex:state
+let addressSuggestions;
 let pendingStoreUrl = null;
 const $ = (s) => document.querySelector(s);
+const omni = $('#omnibox');
+
+// Focus isn't the same as editing: a native tab view can take focus while the
+// shell still reports the input as its active element. Only an unsubmitted
+// draft for the current tab should take precedence over the committed URL.
+let editedOmniboxTab = null;
+function renderOmnibox(tab) {
+  if (editedOmniboxTab !== null && editedOmniboxTab === tab?.id) return;
+  if (editedOmniboxTab !== null) {
+    // Discard the old tab's draft (and its suggestions) on a keyboard switch.
+    editedOmniboxTab = null;
+    omni.blur();
+  }
+  const value = displayUrl(tab?.url);
+  // Assigning even the same value risks disturbing a selection or caret.
+  if (omni.value !== value) omni.value = value;
+}
+function restoreOmnibox() {
+  editedOmniboxTab = null;
+  renderOmnibox(S?.tabs?.find(tab => tab.id === S.active));
+}
+function releaseOmnibox() {
+  omni.blur();
+  restoreOmnibox();
+}
+function navigateOmnibox(item, value = omni.value, tabId = S?.active) {
+  if (tabId === S?.active) releaseOmnibox();
+  const input = item ? (item.kind === 'goto' && item.url ? item.url : item.phrase || item.label) : value;
+  const source = item?.kind === 'keyword' ? { source: 'keyword', revision: item.revision }
+    : !item && typeof input === 'string' && /^\s*![A-Za-z][A-Za-z0-9-]{0,23}(?: |$)/.test(input) ? { source: 'typed' } : null;
+  const address = source || { source: 'omnibox' };
+  return window.dexerion.invoke('dex:navigate', tabId, input, address).then(result => {
+    if (result?.error) commandStatus(result.error);
+  });
+}
+omni.addEventListener('input', () => { editedOmniboxTab = S?.active ?? null; });
+omni.addEventListener('blur', restoreOmnibox);
+omni.addEventListener('pointerdown', e => {
+  if (!e.isPrimary || e.button !== 0 || document.activeElement === omni) return;
+  // On first entry, prevent Chromium's pointer gesture from dropping the
+  // selection at the clicked character. Later clicks use normal text editing.
+  e.preventDefault();
+  omni.focus();
+  omni.select();
+});
+window.dexerion.on('dex:omnibox-release', tabId => {
+  if (tabId === S?.active) releaseOmnibox();
+});
 
 // ---------- chrome themes ----------
 // The chosen theme (Settings > Theme) arrives with the shell state and swaps
@@ -38,7 +87,7 @@ if (SKIN) {
   const tag = document.createElement('span');
   tag.id = 'skin-tag';
   tag.textContent = (SKIN_LABELS[SKIN] || SKIN) + ' · skins/' + SKIN + '.css' + (SKIN_MODE ? ' · ' + SKIN_MODE : '');
-  $('#toolbar').appendChild(tag);
+  $('#toolbar-controls').appendChild(tag);
 }
 
 // Icon set. Real vector glyphs instead of unicode symbols — they stay crisp at
@@ -62,22 +111,54 @@ function setIcon(el, name) {
   el.innerHTML = ICONS[name] || '';
 }
 
+// Geometry is read-only and comes from Chromium. Windows does not always
+// publish the fullscreen geometry change, so also follow the native state.
+const windowOverlay = navigator.windowControlsOverlay;
+let windowFullscreen = false;
+let lastWindowOverlay = '';
+function updateWindowOverlay() {
+  const rect = !windowFullscreen && windowOverlay?.visible ? windowOverlay.getTitlebarAreaRect() : null;
+  const visible = Boolean(rect?.height > 0);
+  // Some frames have a tiny resize border even with captions on the right.
+  const onLeft = visible && rect.x > 4;
+  const state = visible ? `${rect.height}:${onLeft}` : 'hidden';
+  if (state === lastWindowOverlay) return; // CSS handles changing safe widths.
+  lastWindowOverlay = state;
+  document.documentElement.toggleAttribute('data-window-overlay', visible);
+  document.documentElement.toggleAttribute('data-window-caption-left', onLeft);
+  reportChrome();
+}
+window.addEventListener('dex-ui-zoom-updated', () => requestAnimationFrame(reportChrome));
+
 async function refresh() {
-  const before = S;
+  // A save or navigation can push newer state while this snapshot is in
+  // flight. Never repaint an old palette, tab or workspace over that push.
+  const atRequest = S, palette = window.DexShellAppearance.lastChange;
   const latest = await window.dexerion.invoke('dex:get-state');
-  if (latest && S === before) { S = latest; render(S); }
+  if (!latest || S !== atRequest) return;
+  const now = window.DexShellAppearance.lastChange;
+  S = now !== palette ? { ...latest, ui: { ...latest.ui, ...now } } : latest;
+  render(S);
 }
 
-window.dexerion.on('dex:state', (s) => { S = s; render(s); });
-window.dexerion.invoke('dex:release-info').then(info => {
-  if (info?.name) $('#menu-release').textContent = info.name;
-}).catch(() => {});
+// Private source experiment: leave off until installed parity and native measurements.
+const experimentalFoldFindState = false;
+let onFoldedFindState;
+window.dexerion.on('dex:state', experimentalFoldFindState
+  ? (s) => {
+      const activeTabId = s?.active; // Match the independent stock listener's input.
+      S = s;
+      render(s);
+      onFoldedFindState?.(activeTabId);
+    }
+  : (s) => { S = s; render(s); });
 window.dexerion.on('dex:store-detected', ({ url }) => {
   pendingStoreUrl = url;
   $('#store-banner').hidden = false;
 });
-window.dexerion.on('dex:menu', (action) => menuAction(action));
+window.dexerion.on('dex:menu', (action, invocation) => { if (!document.body.inert) menuAction(action, invocation); });
 window.dexerion.on('dex:history-updated', () => {});
+window.dexerion.on('dex:bookmark-error', message => commandStatus(message));
 // Video fullscreen: the main process owns the window state; the shell only
 // drops/restores its chrome (rail, toolbar/searchbar, bookmark bar, banners,
 // AI sidebar) so the tab view covers every pixel while the flag is set.
@@ -90,20 +171,48 @@ function render(s) {
   // theme / accent / layout
   window.DexShellAppearance.applySnapshot(s.ui);
   document.body.classList.add('vertical');
+  const activeWorkspace = s.workspaces?.find(w => w.id === s.activeWorkspace);
+  $('#workspace-name').textContent = activeWorkspace?.name || 'Main';
+  $('#workspace-btn').title = 'Workspaces: ' + (activeWorkspace?.name || 'Main');
+  const exitSplit = $('#split-exit');
+  exitSplit.hidden = !s.split;
+  if (s.split) {
+    const side = s.split[0] === s.active ? 'Left' : 'Right';
+    $('#split-side').textContent = side + ' pane';
+    exitSplit.title = 'Exit split view';
+    exitSplit.setAttribute('aria-label', 'Exit split view (' + side.toLowerCase() + ' pane focused)');
+  }
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
-  // tabs — diffed: rebuilding mid-drag or mid-click eats the gesture, so
-  // only touch the DOM when something actually changed.
-  const key = s.tabs.map(t => t.id + '|' + (t.title || '') + '|' + (t.url || '') + '|' + (t.loading ? 1 : 0) + '|' + (t.sleeping ? 1 : 0) + '|' + (t.favicon || '') + '|' + (t.groupId || '')).join('~') + '@' + s.active + '#' + ((s.groups || []).map(g => g.id + '|' + (g.name || '') + '|' + g.color).join('~'));
-  if (key !== lastTabKey && !draggingTab) {
-    lastTabKey = key;
-    buildTabs(s);
-  }
+  reconcileTabSelection(s);
+  updateCompactPins(s);
+  updateTabRail(s);
+  restoreCompactUnpinFocus(s);
+  updateStarredShortcuts(s);
+  updateTabFailure(s.tabFailure, s.navigationWaiting);
   updateChromeRest(s);
   updateTimer(s);
   updateTasks(s);
   updateInspector(s);
   updateMemBar(s);
+}
+
+function updateTabFailure(failure, navigationWaiting) {
+  const bar = $('#tab-failure');
+  if (!bar) return;
+  const waiting = !failure && Boolean(navigationWaiting);
+  bar.hidden = !failure && !waiting;
+  const label = $('#tab-failure-message');
+  label.hidden = !failure;
+  $('#tab-stall-message').hidden = !waiting;
+  $('#tab-stop-loading').hidden = !waiting;
+  $('#tab-retry').hidden = !failure?.canRetry;
+  if (!failure) return;
+  const message = failure.kind === 'renderer' ? 'This tab stopped unexpectedly.' :
+    failure.kind === 'certificate' ? 'Dexerion could not establish a secure connection.' :
+    failure.kind === 'no-document' ? 'This address did not open a page.' :
+    'This page could not load.';
+  if (label.textContent !== message) label.textContent = message;
 }
 
 // Memory notice (Memory Saver): the current tab is over the budget. Allow and
@@ -137,6 +246,7 @@ function updateInspector(s) {
   const h = ins.header || {};
   bar.hidden = false;
   document.body.classList.toggle('ins-right', ins.dock === 'right');
+  // Main and the element layout now share the same DIP coordinates.
   bar.style.left = (h.x || 0) + 'px';
   bar.style.top = (h.y || 0) + 'px';
   bar.style.width = (h.width || 0) + 'px';
@@ -148,6 +258,48 @@ function updateInspector(s) {
 }
 
 let lastTabKey = '', draggingTab = false;
+let lastRailSelection = null;
+
+function sameTabRailSelection(previous, next) {
+  const priorTabs = previous.tabs, tabs = next.tabs;
+  if (previous.active !== next.active || priorTabs.length !== tabs.length) return false;
+  const aSplit = previous.split || [], bSplit = next.split || [];
+  if (aSplit.length !== bSplit.length || !aSplit.every((id, i) => id === bSplit[i])) return false;
+  for (let i = 0; i < tabs.length; i++) {
+    const a = priorTabs[i], b = tabs[i];
+    if (a.id !== b.id || (a.title || '') !== (b.title || '') || (a.url || '') !== (b.url || '') ||
+        !!a.loading !== !!b.loading || !!a.sleeping !== !!b.sleeping || !!a.pinned !== !!b.pinned ||
+        (a.favicon || '') !== (b.favicon || '') || (a.groupId || '') !== (b.groupId || '')) return false;
+  }
+  const priorGroups = previous.groups || [], groups = next.groups || [];
+  if (priorGroups.length !== groups.length) return false;
+  for (let i = 0; i < groups.length; i++) {
+    const a = priorGroups[i], b = groups[i];
+    if (a.id !== b.id || (a.name || '') !== (b.name || '') || a.color !== b.color) return false;
+  }
+  return true;
+}
+
+function updateTabRail(s) {
+  // The bridge delivers fresh snapshots; shell code never mutates their tab
+  // or group arrays. Skip the expensive fingerprint strings (including
+  // favicon data URLs) only when all fields used in the old key match.
+  if (draggingTab) return;
+  if (lastTabKey && lastRailSelection && sameTabRailSelection(lastRailSelection, s)) {
+    // Follow the live snapshot instead of retaining a second array copy.
+    lastRailSelection.tabs = s.tabs;
+    lastRailSelection.groups = s.groups;
+    lastRailSelection.split = s.split;
+    return;
+  }
+  lastRailSelection = { tabs: s.tabs, groups: s.groups, split: s.split, active: s.active };
+  const key = s.tabs.map(t => t.id + '|' + (t.title || '') + '|' + (t.url || '') + '|' + (t.loading ? 1 : 0) + '|' + (t.sleeping ? 1 : 0) + '|' + (t.pinned ? 1 : 0) + '|' + (t.favicon || '') + '|' + (t.groupId || '')).join('~') + '@' + s.active + ':' + (s.split?.join(',') || '') + '#' + ((s.groups || []).map(g => g.id + '|' + (g.name || '') + '|' + g.color).join('~'));
+  if (key !== lastTabKey) {
+    lastTabKey = key;
+    buildTabs(s);
+  }
+}
+
 document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.tab')) draggingTab = true; });
 document.addEventListener('dragend', () => { draggingTab = false; lastTabKey = ''; if (S) render(S); });
 document.addEventListener('drop', () => { draggingTab = false; lastTabKey = ''; });
@@ -156,31 +308,540 @@ document.addEventListener('drop', () => { draggingTab = false; lastTabKey = ''; 
 const G_COLORS = { grey: '#8b91ab', blue: '#35c4ff', red: '#ff6b6d', yellow: '#ffd75e', green: '#3ddc84', pink: '#ff6b9d', purple: '#8b7bff', cyan: '#4de3ff', orange: '#ffb020' };
 const collapsedGroups = new Set();
 
+const bulk = $('#tab-bulk');
+const bulkDestination = $('#tab-bulk-destination');
+const selectedTabs = new Set();
+let selectionAnchor = null, selectionWorkspace = null, bulkBusy = false, lastDestinations = '';
+
+function selectableTabs(s = S) {
+  return (s?.tabs || []).filter(t => !t.pinned && !collapsedGroups.has(t.groupId)).map(t => t.id);
+}
+function paintTabSelection(row) {
+  const button = row.querySelector('.tab-select');
+  const selected = selectedTabs.has(row.dataset.tabId);
+  row.toggleAttribute('data-multi-selected', selected);
+  if (selected) button.setAttribute('aria-description', 'Selected for tab actions.');
+  else button.removeAttribute('aria-description');
+}
+function paintBulkControls(s = S) {
+  const n = selectedTabs.size;
+  bulk.hidden = !n;
+  if (!n) return;
+  const plural = n === 1 ? ' tab' : ' tabs';
+  const announcement = n + plural + ' selected';
+  if ($('#tab-bulk-status').textContent !== announcement) $('#tab-bulk-status').textContent = announcement;
+  const count = $('#tab-bulk-count');
+  if (count.firstElementChild.textContent !== String(n)) count.firstElementChild.textContent = n;
+  const workspaces = (s?.workspaces || []).filter(w => w.id !== s.activeWorkspace);
+  const signature = JSON.stringify(workspaces);
+  if (lastDestinations !== signature) {
+    lastDestinations = signature;
+    const prompt = new Option('Move to workspace…', '');
+    prompt.disabled = true;
+    bulkDestination.replaceChildren(prompt, ...workspaces.map(w => new Option(w.name, w.id)));
+    bulkDestination.value = '';
+  }
+  $('#tab-bulk-move').hidden = !workspaces.length;
+  $('#tab-bulk-save').disabled = bulkBusy;
+  bulkDestination.disabled = bulkBusy;
+  const confirmMove = $('#tab-bulk-confirm');
+  const destination = workspaces.find(w => w.id === bulkDestination.value);
+  confirmMove.hidden = !destination;
+  confirmMove.disabled = bulkBusy;
+  const countDestination = count.lastElementChild;
+  const destinationLabel = destination ? ' → ' + destination.name : '';
+  if (countDestination.textContent !== destinationLabel) countDestination.textContent = destinationLabel;
+  if (destination) {
+    const label = 'Move ' + n + plural + ' to ' + destination.name;
+    confirmMove.title = label;
+    confirmMove.setAttribute('aria-label', label);
+  }
+  $('#tab-bulk-clear').disabled = bulkBusy;
+}
+function paintSelection() {
+  for (const row of document.querySelectorAll('#tabs .tab')) paintTabSelection(row);
+  paintBulkControls();
+}
+function reconcileTabSelection(s) {
+  if (selectionWorkspace !== s.activeWorkspace) {
+    bulkDestination.value = '';
+    selectionWorkspace = s.activeWorkspace;
+    selectedTabs.clear();
+    selectionAnchor = null;
+  }
+  if (selectedTabs.size || selectionAnchor) {
+    const visible = new Set(selectableTabs(s));
+    for (const id of selectedTabs) {
+      if (!visible.has(id)) { selectedTabs.delete(id); bulkDestination.value = ''; }
+    }
+    if (!visible.has(selectionAnchor)) selectionAnchor = null;
+  }
+  paintBulkControls(s);
+}
+function clearTabSelection(focus = false) {
+  const anchor = selectionAnchor;
+  if (selectedTabs.size) {
+    bulkDestination.value = '';
+    selectedTabs.clear();
+    paintSelection();
+  }
+  if (focus) {
+    const id = selectableTabs().includes(anchor) ? anchor : S?.active;
+    const row = [...document.querySelectorAll('#tabs .tab')].find(el => el.dataset.tabId === id);
+    (row?.querySelector('.tab-select') || $('#newtab-btn')).focus();
+  }
+}
+function pickTabForBulk(id, range, additive) {
+  if (bulkBusy) return;
+  const visible = selectableTabs();
+  const target = visible.indexOf(id);
+  if (target < 0) return;
+  bulkDestination.value = '';
+  if (!range) {
+    if (selectedTabs.has(id)) selectedTabs.delete(id);
+    else selectedTabs.add(id);
+    selectionAnchor = id;
+  } else {
+    const start = visible.includes(selectionAnchor) ? selectionAnchor
+      : visible.includes(S?.active) ? S.active : id;
+    const anchorIndex = visible.indexOf(start);
+    if (!additive) selectedTabs.clear();
+    for (const selected of visible.slice(Math.min(target, anchorIndex), Math.max(target, anchorIndex) + 1)) {
+      selectedTabs.add(selected);
+    }
+    selectionAnchor = start;
+  }
+  paintSelection();
+}
+function tabClick(event, tab) {
+  const multi = event.ctrlKey || event.metaKey;
+  if (multi || event.shiftKey) {
+    event.preventDefault();
+    pickTabForBulk(tab.id, event.shiftKey, multi);
+    return;
+  }
+  clearTabSelection();
+  selectionAnchor = tab.pinned ? null : tab.id;
+  activateRailTab(tab.id).catch(() => {});
+}
+function activateRailTab(id) {
+  return window.dexerion.invoke('dex:activate-tab', id);
+}
+async function runBulk(action, destination) {
+  if (bulkBusy || !selectedTabs.size) return;
+  const workspace = selectionWorkspace;
+  bulkBusy = true;
+  paintBulkControls();
+  try {
+    const result = await window.dexerion.invoke('dex:tabs-bulk', action, workspace, [...selectedTabs], destination);
+    if (result?.ok && workspace === selectionWorkspace) {
+      if (action === 'move') await refresh();
+      if (workspace === selectionWorkspace) clearTabSelection(true);
+    }
+    commandStatus(result?.message || result?.error || 'Could not update the selected tabs.');
+  } catch {
+    commandStatus('Could not update the selected tabs.');
+  } finally {
+    bulkBusy = false;
+    bulkDestination.value = '';
+    paintBulkControls();
+  }
+}
+$('#tab-bulk-save').onclick = () => runBulk('bookmark');
+bulkDestination.onchange = () => paintBulkControls();
+$('#tab-bulk-confirm').onclick = () => { if (bulkDestination.value) runBulk('move', bulkDestination.value); };
+$('#tab-bulk-clear').onclick = () => clearTabSelection(true);
+$('#tabstrip').addEventListener('keydown', e => {
+  if (e.key === 'Escape' && selectedTabs.size && !bulkBusy) {
+    e.preventDefault();
+    e.stopPropagation();
+    clearTabSelection(true);
+  }
+});
+
+const tabsEl = $('#tabs');
+const railPins = $('#rail-pins');
+const railActivePin = $('#rail-active-pin');
+const activePinnedTab = s => s.tabs.find(t => t.id === s.active && t.pinned);
+const railStars = $('#rail-stars');
+
 function buildTabs(s) {
-  const tabsEl = $('#tabs');
-  // The + button lives inside the scroll region, directly under the last tab,
-  // so hold it aside across the wipe and re-park it at the end.
+  // Keep saved controls and the pinned viewport while ordinary tabs redraw.
   const plus = $('#newtab-btn');
   const focused = document.activeElement;
-  const restoreId = tabsEl.contains(focused) && focused.dataset.tabAction ? focused.dataset.tabId : null;
-  const restoreAction = restoreId && focused.dataset.tabAction;
-  tabsEl.innerHTML = '';
-  // Keep the rename/color editor open across re-renders unless its group died.
-  if (groupEditor && !(s.groups || []).some(g => g.id === groupEditor.id)) closeGroupEditor();
+  const focusRow = focused?.closest('.tab');
+  const focusGroupId = focused?.closest('.gchip')?.dataset.groupId;
+  const focusPart = focused?.dataset.tabPart;
+  railActivePin.replaceChildren();
+  railActivePin.hidden = true;
+  for (const node of [...tabsEl.children]) if (node !== compactPins && node !== railPins && node !== plus) node.remove();
   const groups = new Map((s.groups || []).map(g => [g.id, g]));
+  const tabContext = window.DexTabRail?.duplicateTabContext?.(s.tabs);
+  if (geditFor && !groups.has(geditFor)) closeGroupEditor();
   for (const id of collapsedGroups) if (!groups.has(id)) collapsedGroups.delete(id);
   let lastG = null;
   s.tabs.forEach((t, i) => {
+    if (t.pinned) {
+      // A background pin stays open but is not a live rail tile. Starred
+      // shortcuts and Tab Search can still activate it without duplicating it.
+      if (t.id === s.active) {
+        railActivePin.append(tabEl(t,i,s,null));
+        railActivePin.hidden = false;
+      }
+      return;
+    }
     const g = t.groupId ? groups.get(t.groupId) : null;
-    if (g && g.id !== lastG) tabsEl.appendChild(groupChip(g, s));
+    if (g && g.id !== lastG) tabsEl.insertBefore(groupChip(g,s),plus);
     lastG = g ? g.id : null;
     if (g && collapsedGroups.has(g.id)) return;
-    tabsEl.appendChild(tabEl(t, i, s, g));
+    tabsEl.insertBefore(tabEl(t,i,s,g,tabContext?.get(t.id)),plus);
   });
-  if (plus) tabsEl.appendChild(plus);
-  if (restoreId) tabsEl.querySelector('[data-tab-id="'+CSS.escape(restoreId)+'"][data-tab-action="'+restoreAction+'"]')?.focus({preventScroll:true});
-  if (groupEditor) positionGroupEditor();
+  railPins.hidden = !railStars.childElementCount && railActivePin.hidden;
+  if (focusGroupId) {
+    // Keyboard disclosure and unrelated tab updates rebuild group chips.
+    // Keep the same disclosure focused, unless that group is now gone.
+    (groupEditorAnchor(focusGroupId) || tabsEl.querySelector('.tab.active .tab-select') || plus).focus({ preventScroll: true });
+  } else if (focusRow && focusPart) {
+    const row = [...tabsEl.querySelectorAll('.tab')].find(el => el.dataset.tabId === focusRow.dataset.tabId);
+    const nextPart = focusPart === 'pin' && row?.classList.contains('pinned') ? 'unpin' : focusPart;
+    const compact = row?.classList.contains('pinned') && !compactPins.hidden;
+    (compact ? (nextPart === 'unpin' ? compactPinRemove : compactPinToggle)
+      : row?.querySelector('[data-tab-part="' + nextPart + '"]') || row?.querySelector('.tab-select')
+        || tabsEl.querySelector('.tab.active .tab-select') || plus)?.focus({ preventScroll: true });
+  }
+  if (geditFor) positionGroupEditor();
 }
+
+// Only reveal the replacement in the two rail viewports. A scrollIntoView
+// on the button would also let Chromium move ancestors outside the rail.
+function revealKeyboardPin(control) {
+  for (const rail of [railPins, tabsEl]) {
+    if (!rail.clientHeight || rail.scrollHeight <= rail.clientHeight) continue;
+    const visibleTop = rail.getBoundingClientRect().top + rail.clientTop;
+    const visibleBottom = visibleTop + rail.clientHeight;
+    const { top, bottom } = control.getBoundingClientRect();
+    const dy = top < visibleTop ? top - visibleTop
+      : bottom > visibleBottom ? bottom - visibleBottom : 0;
+    if (dy) rail.scrollBy({ top: Math.sign(dy) * Math.ceil(Math.abs(dy)), behavior: 'instant' });
+  }
+}
+
+const keyboardStarredActivations = new WeakSet();
+let lastStarredRows = [], lastStarredMore = false;
+function updateStarredShortcuts(s) {
+  const pinned = activePinnedTab(s);
+  const shortcuts = s.starredShortcuts;
+  const rows = (shortcuts?.rows || []).filter(row => row.url !== pinned?.url && row.url !== pinned?.sidebarBookmarkUrl);
+  const more = Boolean(shortcuts?.more);
+  railPins.hidden = railActivePin.hidden && !rows.length && !more;
+  if (lastStarredMore === more && lastStarredRows.length === rows.length && rows.every((row, i) => {
+    const previous = lastStarredRows[i];
+    return row.url === previous.url && row.title === previous.title && row.favicon === previous.favicon;
+  })) return;
+  lastStarredRows = rows; lastStarredMore = more;
+  const focusedButton = document.activeElement;
+  const focused = railStars.contains(focusedButton) ? focusedButton.dataset.bookmarkUrl : undefined;
+  const revealReplacement = focused !== undefined && keyboardStarredActivations.has(focusedButton);
+  const buttons = rows.map(row => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'starred-shortcut'; button.dataset.bookmarkUrl = row.url;
+    const title = row.title || row.url;
+    button.title = title; button.setAttribute('aria-label', 'Open starred bookmark: ' + title);
+    const icon = document.createElement('span'); icon.className = 'starred-shortcut-icon'; icon.setAttribute('aria-hidden','true');
+    if (row.favicon && /^data:image\//i.test(row.favicon)) {
+      const image = document.createElement('img'); image.src = row.favicon; image.alt = ''; icon.append(image);
+    } else {
+      const initial = title.match(/[\p{L}\p{N}]/u)?.[0];
+      if (initial) {
+        icon.classList.add('starred-shortcut-monogram');
+        icon.textContent = initial.toUpperCase();
+      } else icon.innerHTML = ICONS.star;
+    }
+    button.append(icon);
+    const clearActivation = () => keyboardStarredActivations.delete(button);
+    const failed = () => { clearActivation(); commandStatus('Could not open this bookmark.'); };
+    button.addEventListener('blur', clearActivation);
+    button.onclick = event => {
+      if (event.detail === 0 && button === document.activeElement)
+        keyboardStarredActivations.add(button);
+      else clearActivation();
+      window.dexerion.invoke('dex:activate-sidebar-bookmark', row.url).then(id => {
+        if (!id) failed();
+      }).catch(failed);
+    };
+    return button;
+  });
+  if (more) {
+    const all = document.createElement('button'); all.type = 'button'; all.className = 'starred-shortcut';
+    all.textContent = '⋯'; all.title = 'All bookmarks'; all.setAttribute('aria-label','All bookmarks');
+    all.onclick = () => window.dexerion.invoke('dex:new-tab','dexerion://bookmarks',false).catch(() => {});
+    buttons.push(all);
+  }
+  railStars.replaceChildren(...buttons);
+  if (focused !== undefined) {
+    const shortcut = buttons.find(button => button.dataset.bookmarkUrl === focused);
+    const real = pinned && (pinned.url === focused || pinned.sidebarBookmarkUrl === focused)
+      ? railActivePin.firstElementChild : null;
+    const liveSelect = real?.querySelector('.tab-select');
+    const next = shortcut || liveSelect || buttons[0] || $('#newtab-btn');
+    next?.focus({preventScroll:true});
+    if (revealReplacement && document.activeElement === next) {
+      if (shortcut) keyboardStarredActivations.add(shortcut);
+      else if (liveSelect) revealKeyboardPin(liveSelect);
+    }
+  }
+}
+
+// Compact pins stay inside the 48px shell rail: a flyout over the page would
+// sit behind its native WebContentsView. Materialize this list only on demand.
+const compactPins = $('#compact-pins'), compactPinToggle = $('#compact-pin-toggle');
+const compactPinRemove = $('#compact-pin-unpin'), compactPinList = $('#compact-pin-items');
+const compactPinLabel = 'Pinned pages and starred bookmarks';
+const pinGlyph = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
+let compactPinEntries = [], compactPinSlot = null, compactUnpinRequest = null;
+let compactPinPointer = null;
+compactPinRemove.innerHTML = ICONS.x;
+
+function compactPinIcon(button, entry) {
+  const icon = document.createElement('span');
+  icon.className = 'compact-pin-icon'; icon.setAttribute('aria-hidden', 'true');
+  if (!entry) icon.innerHTML = pinGlyph;
+  else if (entry.kind === 'all') icon.textContent = '⋯';
+  else if (entry.favicon) {
+    const img = document.createElement('img');
+    img.src = entry.favicon; img.alt = ''; img.draggable = false;
+    icon.append(img);
+  } else {
+    icon.classList.add('compact-pin-monogram');
+    icon.textContent = entry.title.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() || '○';
+  }
+  button.replaceChildren(icon);
+  if (entry?.kind === 'pin' || entry?.kind === 'bookmark') {
+    const mark = document.createElement('span');
+    mark.className = 'compact-pin-mark'; mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = entry.kind === 'pin' ? pinGlyph : ICONS.star;
+    button.append(mark);
+  }
+}
+function cachedCompactIcon(...values) {
+  // Opening the tray is not a reason to fetch even a remote favicon.
+  return values.find(value => typeof value === 'string' && /^data:image\//i.test(value));
+}
+function compactPinEntriesFor(s) {
+  const saved = s.starredShortcuts?.rows || [];
+  const bookmarkIcons = new Map(saved.map(row => [row.url, row.favicon]));
+  const represented = new Set(), entries = [];
+  for (const tab of s.tabs) {
+    if (!tab.pinned) continue;
+    represented.add(tab.url); represented.add(tab.sidebarBookmarkUrl);
+    entries.push({kind:'pin', key:tab.id, id:tab.id, current:tab.id === s.active, asleep:tab.sleeping || tab.lazy,
+      title:tab.title || tab.url || 'New Tab', favicon:cachedCompactIcon(tab.favicon, bookmarkIcons.get(tab.url), bookmarkIcons.get(tab.sidebarBookmarkUrl))});
+  }
+  for (const row of saved) if (!represented.has(row.url)) {
+    entries.push({kind:'bookmark', key:row.url, url:row.url,
+      title:row.title || row.url, favicon:cachedCompactIcon(row.favicon)});
+  }
+  if (s.starredShortcuts?.more) entries.push({kind:'all', key:'all-bookmarks', title:'All bookmarks'});
+  return entries;
+}
+function sameCompactEntry(a, b) {
+  return a?.key === b?.key && a?.kind === b?.kind && a?.title === b?.title && a?.favicon === b?.favicon &&
+    a?.current === b?.current && a?.asleep === b?.asleep;
+}
+function paintCompactPinEntries(s) {
+  const entries = compactPinEntriesFor(s);
+  if (entries.length === compactPinEntries.length && entries.every((entry,i) => sameCompactEntry(entry,compactPinEntries[i]))) return;
+  const focus = compactPinList.contains(document.activeElement) ? document.activeElement : null;
+  const key = focus?.closest('li')?.dataset.key;
+  const scroll = compactPinList.scrollTop;
+  const nodes = entries.map(entry => {
+    const li = document.createElement('li');
+    li.dataset.key = entry.key; li.dataset.kind = entry.kind;
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'compact-pin-button';
+    const title = entry.kind === 'pin' ? (entry.asleep ? 'Wake pinned tab: ' : 'Open pinned tab: ') + entry.title
+      : entry.kind === 'bookmark' ? 'Open starred bookmark: ' + entry.title : entry.title;
+    button.title = title; button.setAttribute('aria-label', title);
+    if (entry.current) button.setAttribute('aria-current','page');
+    compactPinIcon(button, entry);
+    button.onclick = e => selectCompactPin(entry, e);
+    li.append(button);
+    if (entry.kind === 'pin') {
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'compact-pin-remove';
+      remove.title = 'Unpin tab: ' + entry.title; remove.setAttribute('aria-label', remove.title);
+      remove.innerHTML = ICONS.x;
+      remove.onclick = e => unpinCompactTab(entry.id, e);
+      li.append(remove);
+    }
+    return li;
+  });
+  compactPinEntries = entries;
+  compactPinList.replaceChildren(...nodes);
+  compactPinList.scrollTop = scroll;
+  if (focus) {
+    const replacement = nodes.find(li => li.dataset.key === key);
+    (replacement?.querySelector(focus.classList.contains('compact-pin-remove') ? '.compact-pin-remove' : '.compact-pin-button')
+      || compactPinToggle).focus({preventScroll:true});
+  }
+}
+function updateCompactPins(s) {
+  const compact = tabsEl.parentElement.classList.contains('rail-collapsed');
+  const saved = s.starredShortcuts;
+  const hidden = !compact || !(saved?.rows?.length || saved?.more || s.tabs.some(tab => tab.pinned));
+  if (hidden) { compactPins.hidden = true; closeCompactPins(); return; }
+  compactPins.hidden = false;
+  const current = activePinnedTab(s);
+  const favorite = current && saved?.rows?.find(row => row.url === current.url || row.url === current.sidebarBookmarkUrl);
+  const slot = current && {kind:'pin', key:current.id, title:current.title || current.url || 'New Tab',
+    favicon:cachedCompactIcon(current.favicon, favorite?.favicon)};
+  if (!compactPinToggle.firstChild || !sameCompactEntry(compactPinSlot, slot)) {
+    compactPinSlot = slot;
+    compactPinIcon(compactPinToggle, slot);
+    compactPinToggle.title = slot ? slot.title + ' · Pinned tab · Show pinned pages' : compactPinLabel;
+    compactPinToggle.setAttribute('aria-label', slot ? compactPinLabel + ' · Current pinned tab: ' + slot.title : compactPinLabel);
+  }
+  compactPinRemove.hidden = !slot;
+  compactPins.toggleAttribute('data-current-pin', Boolean(slot));
+  if (slot && compactPinList.hidden) compactPinToggle.setAttribute('aria-current','page');
+  else compactPinToggle.removeAttribute('aria-current');
+  if (!compactPinList.hidden) paintCompactPinEntries(s);
+}
+function closeCompactPins(returnFocus = false) {
+  if (compactPinList.hidden) return;
+  if (returnFocus && !compactPins.hidden) compactPinToggle.focus({preventScroll:true});
+  compactPinToggle.setAttribute('aria-expanded','false');
+  compactPinList.hidden = true;
+  compactPinList.replaceChildren(); compactPinEntries = [];
+  if (compactPinSlot) compactPinToggle.setAttribute('aria-current','page');
+  if (returnFocus && !compactPins.hidden) revealKeyboardPin(compactPinToggle);
+  tabRailController?.setCompactPinTray(false);
+}
+function rememberCompactPinPointer(e) {
+  if (e.detail > 0 && e.button === 0) compactPinPointer = {x:e.clientX, y:e.clientY, at:e.timeStamp};
+}
+function preventCompactPinClickThrough(e) {
+  if (!compactPinPointer || e.button !== 0) return;
+  const {x,y,at} = compactPinPointer;
+  // Closing the list moves the ordinary rows below it. Consume only the
+  // continuation of this mouse gesture at the old spot, not the next click.
+  if (e.timeStamp - at > 1300 || Math.abs(e.clientX-x) > 4 || Math.abs(e.clientY-y) > 4 ||
+      (e.type === 'mousedown' && e.detail === 1)) { compactPinPointer = null; return; }
+  if (e.detail < 2) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}
+for (const type of ['mousedown','click','dblclick']) document.addEventListener(type,preventCompactPinClickThrough,true);
+function selectCompactPin(entry, event) {
+  if (compactPinList.hidden) return;
+  rememberCompactPinPointer(event);
+  closeCompactPins(event.detail === 0);
+  if (entry.kind === 'pin') {
+    clearTabSelection(); selectionAnchor = null;
+    activateRailTab(entry.id).catch(() => commandStatus('Could not open this pinned tab.'));
+  } else if (entry.kind === 'bookmark') {
+    window.dexerion.invoke('dex:activate-sidebar-bookmark', entry.url).then(id => {
+      if (!id) commandStatus('Could not open this bookmark.');
+    }).catch(() => commandStatus('Could not open this bookmark.'));
+  } else window.dexerion.invoke('dex:new-tab','dexerion://bookmarks',false).catch(() => {});
+}
+function unpinCompactTab(id, event) {
+  if (!id || compactUnpinRequest) return;
+  rememberCompactPinPointer(event);
+  const focus = compactPins.contains(document.activeElement);
+  closeCompactPins(focus);
+  if (focus) compactPinToggle.focus({preventScroll:true});
+  const request = compactUnpinRequest = {id, focus};
+  const failed = () => {
+    if (compactUnpinRequest === request) compactUnpinRequest = null;
+    commandStatus('Could not unpin this tab.');
+  };
+  window.dexerion.invoke('dex:tab-pin', id, false).then(changed => {
+    if (!changed) failed();
+  }).catch(failed);
+}
+function restoreCompactUnpinFocus(s) {
+  const request = compactUnpinRequest;
+  if (!request) return;
+  const tab = s.tabs.find(tab => tab.id === request.id);
+  if (tab?.pinned) return;
+  compactUnpinRequest = null;
+  if (!request.focus) return;
+  const row = [...tabsEl.children].find(el => el.dataset.tabId === request.id);
+  const target = row?.querySelector('.tab-select');
+  if (target) {
+    // Normal keyboard traversal still expands Auto. This focus transfer merely
+    // identifies the row Unpin moved; don't resize the page to announce it.
+    target.dataset.compactSidebarTool = '';
+    target.addEventListener('blur', () => { delete target.dataset.compactSidebarTool; }, {once:true});
+    target.focus({preventScroll:true});
+    revealKeyboardPin(target);
+  } else if (compactPins.hidden) $('#newtab-btn').focus({preventScroll:true});
+}
+function openCompactPins() {
+  if (!S || compactPins.hidden) return;
+  paintCompactPinEntries(S);
+  compactPinList.hidden = false;
+  compactPinToggle.setAttribute('aria-expanded','true');
+  compactPinToggle.removeAttribute('aria-current');
+  tabRailController?.setCompactPinTray(true);
+}
+compactPinToggle.onclick = () => compactPinList.hidden ? openCompactPins() : closeCompactPins();
+compactPinRemove.onclick = e => unpinCompactTab(compactPinSlot?.key,e);
+tabsEl.addEventListener('keydown', e => {
+  if (!e.repeat || e.isComposing || (e.key !== 'Enter' && e.key !== ' ')) return;
+  const button = e.target?.closest?.('button');
+  // Unpin moves focus to the same tab outside the tray, not a second action
+  // to wake it. Guard that one focus handoff, not ordinary tab navigation.
+  if (button && (compactPins.contains(button) || button.matches('.tab-select[data-compact-sidebar-tool]'))) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+compactPins.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !compactPinList.hidden) {
+    e.preventDefault(); e.stopPropagation(); closeCompactPins(true);
+  } else if (['ArrowDown','ArrowUp'].includes(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey &&
+      (e.target === compactPinToggle || compactPinList.contains(e.target))) {
+    e.preventDefault(); e.stopPropagation();
+    if (compactPinList.hidden) openCompactPins();
+    const controls = [...compactPinList.querySelectorAll('.compact-pin-button')];
+    const index = controls.indexOf(e.target.closest('li')?.firstElementChild);
+    const offset = e.key === 'ArrowDown' ? 1 : -1;
+    const next = index < 0 ? (offset > 0 ? 0 : controls.length - 1)
+      : (controls.length + index + offset) % controls.length;
+    controls[next]?.focus();
+  }
+}, true);
+compactPins.addEventListener('pointerleave', e => {
+  // Do not dismiss a keyboard user's list merely because their mouse moved.
+  if (e.pointerType !== 'touch' &&
+      !(compactPins.contains(document.activeElement) && document.activeElement.matches(':focus-visible'))) closeCompactPins();
+});
+function leaveCompactPins() {
+  if (compactUnpinRequest) compactUnpinRequest.focus = false;
+  closeCompactPins();
+}
+document.addEventListener('focusin', e => { if (!compactPins.contains(e.target)) leaveCompactPins(); });
+document.addEventListener('pointerdown', e => { if (!compactPins.contains(e.target)) leaveCompactPins(); }, true);
+window.addEventListener('blur', leaveCompactPins);
+// The webpage is a native sibling, so its clicks can miss shell DOM events.
+window.dexerion.on('dex:omnibox-release', leaveCompactPins);
+$('#tabstrip').addEventListener('dexerion:rail-layout', e => {
+  if (!S) return;
+  const previous = e.detail?.previousFocus;
+  const fromCompact = previous && compactPins.contains(previous);
+  const activeCompact = previous === compactPinRemove;
+  const fromExpanded = previous && railPins.contains(previous);
+  updateCompactPins(S);
+  if (fromExpanded && !compactPins.hidden) {
+    const next = previous.classList.contains('tab-unpin-btn') && !compactPinRemove.hidden ? compactPinRemove : compactPinToggle;
+    next.focus({preventScroll:true});
+  } else if (fromCompact && compactPins.hidden) {
+    const active = railActivePin.querySelector(activeCompact ? '.tab-unpin-btn' : '.tab-select');
+    const next = active || railStars.querySelector('.starred-shortcut') || $('#newtab-btn');
+    next.focus({preventScroll:true});
+  }
+});
 
 function groupChip(g, s) {
   const count = s.tabs.filter(t => t.groupId === g.id).length;
@@ -193,31 +854,32 @@ function groupChip(g, s) {
   d.setAttribute('role', 'button');
   d.setAttribute('aria-expanded', String(!collapsed));
   d.tabIndex = 0;
-  const state = document.createElement('span'); state.className = 'gstate'; state.setAttribute('aria-hidden','true');
-  state.innerHTML='<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>';
+  const state = document.createElement('span'); state.className = 'gstate'; state.textContent = collapsed ? '▸' : '▾';
   const dot = document.createElement('span'); dot.className = 'gdot';
   const nm = document.createElement('span'); nm.className = 'gnm'; nm.textContent = g.name || 'Group';
   const n = document.createElement('span'); n.className = 'gct'; n.textContent = count;
   d.append(state, dot, nm, n);
   const toggle = (e) => {
-    e.preventDefault(); e.stopPropagation(); closeGroupEditor(true);
+    e.preventDefault(); e.stopPropagation(); closeGroupEditor();
     if (collapsedGroups.has(g.id)) collapsedGroups.delete(g.id); else collapsedGroups.add(g.id);
     lastTabKey = '';
     if (S) render(S);
   };
   d.onclick = toggle;
   d.onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') toggle(e);
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-      e.preventDefault(); e.stopPropagation(); openGroupEditor(g); return;
-    }
-    if (e.key === 'Enter' || e.key === ' ') {
-      toggle(e);
-      $('#tabs').querySelector('.gchip[data-group-id="' + CSS.escape(g.id) + '"]')?.focus({ preventScroll: true });
+      e.preventDefault(); e.stopPropagation(); openGroupEditor(g);
     }
   };
-  d.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); openGroupEditor(g); };
+  const groupOptions = e => {
+    e.preventDefault(); e.stopPropagation();
+    if (geditFor !== g.id) openGroupEditor(g);
+  };
+  d.oncontextmenu = groupOptions;
+  d.onpointerup = e => { if (e.button === 2) groupOptions(e); };
   d.ondragover = (e) => {
-    if (!e.dataTransfer.types.includes('text/tab')) return;
+    if (!e.dataTransfer.types.includes('text/tab') || e.dataTransfer.types.includes('text/tab-pin')) return;
     e.preventDefault(); d.classList.add('drop');
   };
   d.ondragleave = () => d.classList.remove('drop');
@@ -229,9 +891,10 @@ function groupChip(g, s) {
   return d;
 }
 
-function tabEl(t, i, s, g) {
+function tabEl(t, i, s, g, context) {
     const d = document.createElement('div');
-    d.className = 'tab' + (t.id === s.active ? ' active' : '') + (t.loading ? ' loading' : '') + (g ? ' grouped' : '') + (t.sleeping ? ' sleeping' : '');
+    d.className = 'tab' + (t.id === s.active ? ' active' : '') + (t.loading ? ' loading' : '') + (g ? ' grouped' : '') + (t.sleeping ? ' sleeping' : '') + (t.pinned ? ' pinned' : '');
+    d.dataset.tabId = t.id;
     if (g) d.style.setProperty('--gc', G_COLORS[g.color] || G_COLORS.grey);
     d.draggable = true;
     const fav = document.createElement('span');
@@ -248,19 +911,54 @@ function tabEl(t, i, s, g) {
     } else {
       fav.appendChild(letterAvatar(t.url));
     }
-    const title = document.createElement('button');
-    title.type='button';title.className='t';title.textContent=t.title || t.url || 'New Tab';
-    title.dataset.tabId=t.id;title.dataset.tabAction='activate';title.tabIndex=t.id===s.active?0:-1;
-    title.setAttribute('aria-label','Activate '+title.textContent);
-    title.setAttribute('aria-pressed',String(t.id===s.active));
-    const x = document.createElement('button');
-    x.className = 'x'; x.title = 'Close tab';
-    x.dataset.tabId=t.id;x.dataset.tabAction='close';x.tabIndex=t.id===s.active?0:-1;
-    x.setAttribute('aria-label','Close '+title.textContent);
-    x.innerHTML = ICONS.x;
+    const title = document.createElement('span');
+    title.className = 't'; title.textContent = t.title || t.url || 'New Tab';
+    const select = document.createElement('button');
+    select.type = 'button'; select.className = 'tab-select'; select.dataset.tabPart = 'select';
+    const pane = s.split?.indexOf(t.id);
+    const side = pane === 0 ? 'left' : pane === 1 ? 'right' : '';
+    if (side) d.dataset.splitSide = side;
+    const contextName = context ? [context.host, context.number ? 'tab ' + context.number : ''].filter(Boolean).join(', ') : '';
+    const name = title.textContent + (contextName ? ' (' + contextName + ')' : '');
+    select.setAttribute('aria-label', name + (t.pinned ? ' (pinned)' : '') + (side ? ' (' + side + ' pane)' : ''));
+    if (t.id === s.active) select.setAttribute('aria-current', 'page');
+    select.append(fav, title);
+    // Keep names distinct for assistive tech without painting a numbered badge.
+    if (context?.host) {
+      const hint = document.createElement('span');
+      hint.className = 'tab-context';
+      hint.setAttribute('aria-hidden', 'true');
+      const host = document.createElement('bdi');
+      host.className = 'tab-context-host';
+      host.dir = 'ltr';
+      host.textContent = context.host;
+      hint.append(host);
+      select.append(hint);
+    }
+    if (!t.pinned) select.setAttribute('aria-keyshortcuts', 'Control+Space Shift+Space');
+    select.onclick = event => tabClick(event, t);
+    const pin = document.createElement('button');
+    pin.type = 'button'; pin.className = t.pinned ? 'tab-pin-btn tab-unpin-btn' : 'tab-pin-btn'; pin.dataset.tabPart = t.pinned ? 'unpin' : 'pin';
+    pin.title = t.pinned ? 'Unpin tab' : 'Pin tab';
+    pin.setAttribute('aria-label', pin.title);
+    pin.innerHTML = t.pinned ? ICONS.x : '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
+    pin.onclick = t.pinned ? () => window.dexerion.invoke('dex:tab-pin', t.id, false).then(changed => {
+      if (changed === false) commandStatus('Could not unpin this tab.');
+    }).catch(() => commandStatus('Could not unpin this tab.'))
+      : () => window.dexerion.invoke('dex:tab-pin', t.id, true);
     const bar = document.createElement('span');
     bar.className = 'loadbar';
-    d.append(fav, title, x, bar);
+    d.append(select, pin);
+    paintTabSelection(d);
+    if (!t.pinned) {
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'x'; x.dataset.tabPart = 'close'; x.title = 'Close tab';
+      x.setAttribute('aria-label', 'Close ' + name);
+      x.innerHTML = ICONS.x;
+      x.onclick = () => window.dexerion.invoke('dex:close-tab', t.id);
+      d.appendChild(x);
+    }
+    d.appendChild(bar);
     if (t.sleeping) {
       const zzz = document.createElement('span');
       zzz.className = 'zzz';
@@ -269,10 +967,25 @@ function tabEl(t, i, s, g) {
       d.appendChild(zzz);
     }
     d.title = t.url || '';
-    d.onclick = (e) => { if (!e.target.closest('.x')) window.dexerion.invoke('dex:activate-tab', t.id); };
-    d.querySelector('.x').onclick = () => window.dexerion.invoke('dex:close-tab', t.id);
-    d.ondblclick = () => window.dexerion.invoke('dex:duplicate-tab', t.id);
-    d.ondragstart = (e) => { e.dataTransfer.setData('text/tab', t.id); d.classList.add('dragging'); };
+    d.onclick = e => { if (!e.target.closest('button')) tabClick(e, t); };
+    d.oncontextmenu = (e) => {
+      e.preventDefault();
+      window.dexerion.invoke('dex:tab-menu', t.id, { x: e.screenX, y: e.screenY }).catch(() => {});
+    };
+    select.onkeydown = (e) => {
+      const multi = e.ctrlKey || e.metaKey;
+      if (e.key === ' ' && (multi || e.shiftKey) && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat) pickTabForBulk(t.id, e.shiftKey, multi);
+        return;
+      }
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+        e.preventDefault();
+        const anchor = select.getBoundingClientRect();
+        window.dexerion.invoke('dex:tab-menu', t.id, { x: window.screenX + anchor.right, y: window.screenY + anchor.bottom }).catch(() => {});
+      }
+    };
+    d.ondragstart = (e) => { clearTabSelection(); e.dataTransfer.setData('text/tab', t.id); if (t.pinned) e.dataTransfer.setData('text/tab-pin', '1'); d.classList.add('dragging'); };
     d.ondragend = () => { d.classList.remove('dragging'); clearDropMarks(); };
     // Drop zones: the centre of a tab joins its group; the leading/trailing edge
     // reorders — left/right horizontally, up/down in the vertical rail. The
@@ -282,9 +995,15 @@ function tabEl(t, i, s, g) {
       e.preventDefault();
       const r = d.getBoundingClientRect();
       const vertical = document.body.classList.contains('vertical');
-      const pos = vertical ? e.clientY - r.top : e.clientX - r.left;
-      const size = vertical ? r.height : r.width;
-      const edge = pos < size * 0.25 ? -1 : (size - pos < size * 0.25 ? 1 : 0);
+      const pinned = e.dataTransfer.types.includes('text/tab-pin');
+      const tileAxis = vertical && t.pinned && pinned &&
+        $('#tabstrip').classList.contains('rail-open');
+      const useBlockAxis = vertical && !tileAxis;
+      const pos = useBlockAxis ? e.clientY - r.top
+        : (tileAxis && document.dir === 'rtl' ? r.right - e.clientX : e.clientX - r.left);
+      const size = useBlockAxis ? r.height : r.width;
+      const edge = t.pinned || pinned ? (pos < size / 2 ? -1 : 1)
+        : (pos < size * 0.25 ? -1 : (size - pos < size * 0.25 ? 1 : 0));
       d.classList.toggle('drop-group', edge === 0);
       d.classList.toggle('drop-before', edge === -1);
       d.classList.toggle('drop-after', edge === 1);
@@ -312,36 +1031,30 @@ function clearDropMarks() {
 }
 
 // Group rename / recolor editor (floating panel anchored to the chip).
-let groupEditor = null;
-function positionGroupEditor() {
-  const rail = railEl();
-  const panel = document.getElementById('gedit');
-  if (!panel || !rail.classList.contains('rail-open')) return;
-  const chip = $('#tabs').querySelector(`.gchip[data-group-id="${CSS.escape(groupEditor.id)}"]`);
-  if (!chip) return closeGroupEditor();
-  const row = chip.getBoundingClientRect();
-  const list = $('#tabs').getBoundingClientRect();
-  if (row.bottom <= list.top || row.top >= list.bottom) return closeGroupEditor(true);
-  const below = row.bottom - rail.getBoundingClientRect().top + 8;
-  const above = below - row.height - panel.offsetHeight - 16;
-  const bottomLimit = rail.clientHeight - panel.offsetHeight - 8;
-  panel.style.top = Math.max(8, below <= bottomLimit ? below : Math.min(above, bottomLimit)) + 'px';
+let geditFor = null, geditSave = null, tabRailController = null;
+function groupEditorAnchor(id) {
+  return [...tabsEl.querySelectorAll('.gchip')].find(chip => chip.dataset.groupId === id);
 }
-function focusGroupEditor() {
-  positionGroupEditor();
-  const name = document.querySelector('#gedit input');
-  if (name) { name.focus({ preventScroll: true }); name.select(); }
+function positionGroupEditor() {
+  const panel = $('#gedit'), rail = $('#tabstrip'), chip = groupEditorAnchor(geditFor);
+  if (!panel || !chip) return;
+  const row = chip.getBoundingClientRect(), list = tabsEl.getBoundingClientRect();
+  const edge = 8 * window.DexShellAppearance.scale(), height = panel.offsetHeight;
+  const max = Math.max(edge, rail.clientHeight - height - edge);
+  const top = rail.getBoundingClientRect().top;
+  const below = Math.min(list.bottom, Math.max(list.top, row.bottom)) - top + edge;
+  const above = row.top - top - height - edge;
+  panel.style.top = Math.max(edge, Math.min(max, below <= max ? below : above)) + 'px';
 }
 function openGroupEditor(g) {
-  closeGroupEditor(true);
-  clearTimeout(railStowT);
-  expandRail();
+  closeGroupEditor();
+  if (!tabRailController) return;
+  geditFor = g.id;
   const p = document.createElement('div');
-  p.id = 'gedit'; p.setAttribute('role','dialog'); p.setAttribute('aria-label','Tab group options');
+  p.id = 'gedit';
   p.style.setProperty('--gc', G_COLORS[g.color] || G_COLORS.grey);
   p.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   const nm = document.createElement('input');
-  nm.setAttribute('aria-label', 'Group name');
   nm.value = g.name || ''; nm.placeholder = 'Group name'; nm.maxLength = 40;
   const namePatch = () => {
     const v = nm.value.trim();
@@ -351,34 +1064,35 @@ function openGroupEditor(g) {
     const patch = namePatch();
     return Object.keys(patch).length ? window.dexerion.invoke('dex:group-set', g.id, patch) : Promise.resolve(true);
   };
-  groupEditor = { id: g.id, saveName };
+  geditSave = saveName;
+  const commit = (restore = false) => { saveName().catch(() => {}); closeGroupEditor(restore); };
+  nm.setAttribute('aria-label', 'Group name');
+  p.setAttribute('role', 'group');
+  p.setAttribute('aria-label', 'Tab group options');
   p.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault(); e.stopPropagation(); closeGroupEditor();
-      $('#tabs').querySelector('.gchip[data-group-id="' + CSS.escape(g.id) + '"]')?.focus({ preventScroll:true });
-    }
-    else if (e.target === nm) {
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape' || (e.target === nm && e.key === 'Enter')) {
+      e.preventDefault();
       e.stopPropagation();
-      if (e.key === 'Enter') closeGroupEditor(true);
+      if (e.key === 'Escape') closeGroupEditor(true);
+      else commit(true);
     }
   });
   p.addEventListener('focusout', (e) => {
-    if (groupEditor && !p.contains(e.relatedTarget)) closeGroupEditor(true);
+    if (geditFor === g.id && e.relatedTarget && !p.contains(e.relatedTarget)) commit();
   });
-  const colors = document.createElement('details'); colors.className = 'dx-palette';
-  const label = document.createElement('summary'); label.textContent = 'Group colour';
-  label.style.setProperty('--picked', G_COLORS[g.color] || G_COLORS.grey);
-  colors.append(label); DexPalette.bind(colors);
-  const sw = document.createElement('div'); sw.className = 'gsw'; colors.append(sw);
-  colors.addEventListener('toggle', () => { if (groupEditor) positionGroupEditor(); });
+  const sw = document.createElement('div'); sw.className = 'gsw';
   for (const name of Object.keys(G_COLORS)) {
     const b = document.createElement('button');
     b.className = 'gswb' + (name === g.color ? ' on' : '');
-    b.style.background = G_COLORS[name]; b.title = name; b.setAttribute('aria-label', name); b.setAttribute('aria-pressed', String(name === g.color));
+    b.type = 'button'; b.style.background = G_COLORS[name]; b.title = name;
+    b.setAttribute('aria-label', name);
+    b.setAttribute('aria-pressed', String(name === g.color));
     b.onclick = async () => {
       const patch = namePatch(); patch.color = name;
       await window.dexerion.invoke('dex:group-set', g.id, patch);
-      closeGroupEditor();
+      // An earlier choice may finish after another editor has replaced this one.
+      if (p.isConnected) closeGroupEditor(p.contains(document.activeElement));
     };
     sw.appendChild(b);
   }
@@ -397,29 +1111,38 @@ function openGroupEditor(g) {
     closeGroupEditor();
   };
   row.append(un, cl);
-  p.append(nm, colors, row);
-  railEl().appendChild(p);
-  if (railEl().classList.contains('rail-open')) focusGroupEditor();
+  p.append(nm, sw, row);
+  const rail = $('#tabstrip');
+  rail.appendChild(p);
+  tabRailController.setGroupEditor(true);
+  positionGroupEditor();
+  requestAnimationFrame(() => {
+    if (!p.isConnected) return;
+    nm.focus({ preventScroll: true });
+    nm.select();
+  });
   document.addEventListener('pointerdown', geditOutside, true);
+  tabsEl.addEventListener('scroll', positionGroupEditor);
+  rail.addEventListener('dexerion:rail-layout', positionGroupEditor);
   window.addEventListener('resize', positionGroupEditor);
-  $('#tabs').addEventListener('scroll', positionGroupEditor);
 }
 function geditOutside(e) {
   if (!document.getElementById('gedit')) return;
   if (e.target.closest && (e.target.closest('#gedit') || e.target.closest('.gchip'))) return;
-  closeGroupEditor(true);
+  geditSave?.().catch(() => {});
+  closeGroupEditor();
 }
-function closeGroupEditor(save = false) {
-  const editor = groupEditor;
-  groupEditor = null;
-  if (editor && save) editor.saveName();
+function closeGroupEditor(restoreFocus = false) {
+  const id = geditFor;
+  geditFor = null;
+  geditSave = null;
   document.removeEventListener('pointerdown', geditOutside, true);
-  const p = document.getElementById('gedit');
-  if (p) {
-    window.removeEventListener('resize', positionGroupEditor);
-    $('#tabs').removeEventListener('scroll', positionGroupEditor);
-    p.remove();
-  }
+  tabsEl.removeEventListener('scroll', positionGroupEditor);
+  $('#tabstrip').removeEventListener('dexerion:rail-layout', positionGroupEditor);
+  window.removeEventListener('resize', positionGroupEditor);
+  $('#gedit')?.remove();
+  if (restoreFocus) groupEditorAnchor(id)?.focus({ preventScroll: true });
+  tabRailController?.setGroupEditor(false);
 }
 
 function updateChromeRest(s) {
@@ -429,9 +1152,7 @@ function updateChromeRest(s) {
   document.title = SKIN
     ? 'Dexerion — ' + (SKIN_LABELS[SKIN] || SKIN) + (act ? ' · ' + act.title : '')
     : (act ? act.title + ' — ' : '') + 'Dexerion';
-  // omnibox
-  const omni = $('#omnibox');
-  if (document.activeElement !== omni) omni.value = displayUrl(act ? act.url : '');
+  renderOmnibox(act);
   // nav buttons
   document.querySelector('[data-nav=back]').disabled = !(act && act.canBack);
   document.querySelector('[data-nav=forward]').disabled = !(act && act.canForward);
@@ -441,6 +1162,7 @@ function updateChromeRest(s) {
     setIcon(rl, loading ? 'stop' : 'reload');
     rl.dataset.mode = loading ? 'stop' : 'reload';
     rl.title = loading ? 'Stop (Esc)' : 'Reload (Ctrl+R)';
+    rl.setAttribute('aria-label', loading ? 'Stop loading' : 'Reload page');
   }
   // connection state: a closed lock only when the transport really is secure
   const lock = $('#lock');
@@ -476,51 +1198,140 @@ function updateChromeRest(s) {
     av.style.background = `linear-gradient(150deg, ${(s.account && s.account.color) || '#35c4ff'}, var(--paper-ink))`;
   }
   $('#account-btn').title = `Signed in as ${an}${s.account && s.account.googleEmail ? ' (' + s.account.googleEmail + ')' : ''} — manage accounts`;
-  const dacc = $('#dmenu-acc');
-  if (dacc) dacc.textContent = `${an}${s.defaultAccountId === (s.account && s.account.id) ? ' (default)' : ''}`;
-  updateBookmarkStar(act);
-  // bookmarks bar — hidden when the setting is off or the bar is empty, so an
-  // empty bar never leaves a dead strip under the toolbar.
+  updateBookmarksBar(s);
+  updateExtensionsToolbar(s.extensions);
+  reportChrome();
+}
+
+// Reconcile the toolbar by extension ID and occurrence. Unrelated state
+// pushes need neither new controls nor repeat pending icon requests.
+const toolbarExtensions = new Map();
+function updateExtensionsToolbar(extensions) {
+  if (!extensions.length && !toolbarExtensions.size) return;
+  const bar = $('#extbar');
+  if (!bar) return;
+  const installed = new Map();
+  for (const { id, enabled } of extensions) {
+    installed.set(id, (installed.get(id) || 0) + (enabled ? 1 : 0));
+  }
+
+  // Remove old buttons before reordering survivors. Keep icons when an
+  // extension is disabled. Broken records can share an empty display ID;
+  // preserve their separate buttons and original ordering.
+  for (const [id, entry] of toolbarExtensions) {
+    const visible = installed.get(id);
+    while (entry.buttons.length > (visible || 0)) entry.buttons.pop().remove();
+    if (visible === undefined) toolbarExtensions.delete(id);
+    else entry.nextSlot = 0;
+  }
+
+  let next = bar.firstElementChild;
+  for (const { id, name, version, loadError, enabled } of extensions) {
+    if (!enabled) continue;
+    let entry = toolbarExtensions.get(id);
+    if (!entry) {
+      entry = { buttons: [], nextSlot: 0, icon: null, pending: false };
+      toolbarExtensions.set(id, entry);
+    }
+    const slot = entry.nextSlot++;
+    let btn = entry.buttons[slot];
+    if (!btn) {
+      btn = entry.buttons[slot] = document.createElement('button');
+      btn.onclick = () => window.dexerion.invoke('dex:ext-popup', id);
+      setExtBtnIcon(btn, entry.icon);
+    }
+    const title = `${name} ${version || ''}${loadError ? ' — error: ' + loadError : ''}`;
+    if (btn.title !== title) btn.title = title;
+    const hasError = Boolean(loadError);
+    if (Boolean(btn._extError) !== hasError) {
+      btn._extError = hasError;
+      btn.classList.toggle('exterr', hasError);
+    }
+    if (btn !== next) {
+      const focused = document.activeElement === btn;
+      bar.insertBefore(btn, next);
+      if (focused && document.activeElement !== btn) btn.focus({ preventScroll: true });
+    }
+    next = btn.nextElementSibling;
+
+    if (entry.icon || entry.pending) continue;
+    entry.pending = true;
+    window.dexerion.invoke('dex:ext-icon', id).then(src => {
+      // A late reply for a removed extension must not affect a reinstall of
+      // the same ID. A merely disabled extension can keep the cached icon.
+      if (toolbarExtensions.get(id) !== entry) return;
+      entry.pending = false;
+      entry.icon = src || 'fallback';
+      for (const button of entry.buttons) setExtBtnIcon(button, entry.icon);
+    }).catch(() => { entry.pending = false; }); // retry on the next update
+  }
+}
+
+// Preserve focus and scroll by keeping exact existing nodes across unchanged state.
+let bookmarkBarRows = null, bookmarkBarActive;
+function updateBookmarksBar(s) {
+  // When enabled, show the bar even if empty, with a way to find older
+  // bookmarks that were saved to Other bookmarks.
   const bar = $('#bookmarkbar');
-  const barItems = (s.bookmarks && s.bookmarks.roots && s.bookmarks.roots.bar) || [];
-  bar.style.display = (s.bookmarksBar && barItems.length) ? 'flex' : 'none';
+  bookmarkBarActive = s.active;
+  const enabled = Boolean(s.bookmarksBar);
+  const display = enabled ? 'flex' : 'none';
+  if (bar.hidden === enabled) bar.hidden = !enabled;
+  if (bar.style.display !== display) bar.style.display = display;
+  // An opt-out does not need any bookmark-strip nodes at startup or on each
+  // title/state push. Existing links can be reused if the strip is reopened.
+  if (!enabled) return;
+  const barItems = (s.bookmarks?.roots?.bar || []).filter(b => b && !b.tabFolderId);
+  const folders = Array.isArray(s.bookmarks?.tabFolders) ? s.bookmarks.tabFolders : [];
+  const barFolders = folders.filter(f => f?.root === 'bar' && f.parentId == null && typeof f.id === 'string');
+  const current = [
+    ...barItems.map(b => ['link', b.url, b.title || b.url]),
+    ...barFolders.map(f => ['folder', f.id, f.name || 'Bookmark folder']),
+  ];
+  if (bookmarkBarRows && current.length === bookmarkBarRows.length &&
+      current.every((row, i) => row.every((value, j) => value === bookmarkBarRows[i][j]))) return;
+  bookmarkBarRows = current;
   bar.innerHTML = '';
   // No cap: every bookmark on the bar (it scrolls horizontally when it overflows).
   for (const b of barItems) {
     const a = document.createElement('a'); a.textContent = b.title || b.url;
     a.title = b.url;
-    a.onclick = () => window.dexerion.invoke('dex:navigate', s.active, b.url);
+    // Hand navigation to main, not the privileged shell document. Without a
+    // native href this needs link semantics and Enter to match pointer access.
+    a.tabIndex = 0;
+    a.setAttribute('role', 'link');
+    a.onkeydown = e => {
+      if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); a.click(); }
+    };
+    a.onclick = () => window.dexerion.invoke('dex:navigate', bookmarkBarActive, b.url);
     bar.appendChild(a);
   }
-  // extensions toolbar — real action icons, cached per session
-  const eb = $('#extbar'); eb.innerHTML = '';
-  window.__extIcons = window.__extIcons || {};
-  const liveIds = new Set(s.extensions.map(x => x.id));
-  for (const k of Object.keys(window.__extIcons)) if (!liveIds.has(k)) delete window.__extIcons[k];
-  for (const x of s.extensions.filter(x => x.enabled)) {
-    const btn = document.createElement('button');
-    btn.title = `${x.name} ${x.version || ''}${x.loadError ? ' — error: ' + x.loadError : ''}`;
-    if (x.loadError) btn.classList.add('exterr');
-    btn.onclick = () => window.dexerion.invoke('dex:ext-popup', x.id);
-    eb.appendChild(btn);
-    const cached = window.__extIcons && window.__extIcons[x.id];
-    if (cached) { setExtBtnIcon(btn, cached); }
-    else {
-      btn._icon = null; setIcon(btn, 'ext');
-      window.dexerion.invoke('dex:ext-icon', x.id).then(src => {
-        window.__extIcons = window.__extIcons || {};
-        window.__extIcons[x.id] = src || 'fallback';
-        setExtBtnIcon(btn, window.__extIcons[x.id]);
-      }).catch(() => {});
-    }
+  // A top-level imported toolbar folder opens its branch in the Library.
+  // The toolbar stays bounded to its own row (no native popup window).
+  for (const folder of barFolders) {
+    const a = document.createElement('a');
+    a.className = 'bookmarkbar-folder';
+    a.textContent = folder.name || 'Bookmark folder';
+    a.setAttribute('aria-label', a.textContent);
+    a.href = 'dexerion://bookmarks#folder=' + encodeURIComponent(folder.id);
+    a.title = 'Open this bookmark folder';
+    a.onclick = e => { e.preventDefault(); window.dexerion.invoke('dex:new-tab', a.href, false); };
+    bar.appendChild(a);
   }
-  reportChrome();
+  if (!barItems.length && !barFolders.length) {
+    const manage = document.createElement('a');
+    manage.href = 'dexerion://bookmarks';
+    manage.textContent = 'Manage bookmarks';
+    manage.onclick = e => { e.preventDefault(); window.dexerion.invoke('dex:new-tab', manage.href, false); };
+    bar.appendChild(manage);
+  }
 }
 
 // Memoised chrome measurements. The calls earlier in the module run from state
 // handlers, i.e. after module evaluation, so these are initialised by then.
 let lastChromeH = 0;
 let lastRailW = 0;
+let lastChromeCss = 0, lastRailCss = 0;
 let pomoAC = null, pomoMaster = null, pomoNodes = [], pomoPlaying = '', lofiPlayer = null;
 function pomoFmt(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -534,13 +1345,17 @@ function updateTimer(s) {
   const running = Boolean(p && p.running);
   const phase = $('#rt-phase'), time = $('#rt-time'), fill = $('#rt-fill'), toggle = $('#rt-toggle');
   if (!phase || !p) return;
-  phase.textContent = (p.phase === 'work' ? 'Work' : p.phase === 'break' ? 'Break' : 'Ready')
+  syncPomoAudio(p, Boolean(s && s.pomoAudio));
+  if ($('#rail-timer').hidden) return;
+  const phaseText = (p.phase === 'work' ? 'Work' : p.phase === 'break' ? 'Break' : 'Ready')
     + (!running && p.phase !== 'idle' ? ' · paused' : '');
+  if (phase.textContent !== phaseText) phase.textContent = phaseText;
   phase.classList.toggle('work', p.phase === 'work');
-  time.textContent = pomoFmt(p.remainMs);
+  const reading = pomoFmt(p.remainMs);
+  if (time.textContent !== reading) time.textContent = reading;
   const total = (p.phase === 'break' ? p.breakMin : p.workMin) * 60000;
   fill.style.width = total ? Math.min(100, Math.max(0, (1 - p.remainMs / total) * 100)) + '%' : '0%';
-  reflectTransport(toggle, running);
+  reflectTimerControl(toggle,p);
   // Reflect server state without fighting the user's typing.
   const w = $('#rt-work'), b = $('#rt-break');
   if (w && document.activeElement !== w) w.value = p.workMin;
@@ -550,48 +1365,66 @@ function updateTimer(s) {
   const vol = $('#rt-vol');
   if (vol && document.activeElement !== vol) vol.value = p.volume;
   renderPomoSites(p);
-  syncPomoAudio(p, Boolean(s && s.pomoAudio));
-  updateRailMini(p, running);
+  updateRailMini(p, reading);
 }
 // Collapsed-rail timer: idle shows only the start button; running shows the
 // time remaining plus pause / skip / reset / sound stacked vertically. The
 // full #rail-timer UI is untouched and shows when the rail is expanded.
-function reflectTransport(button, running) {
-  if (!button || button.dataset.running === String(running)) return;
-  button.dataset.running = String(running);
-  button.title = running ? 'Pause timer' : 'Start / resume timer';
-  button.setAttribute('aria-label', button.title);
+function reflectTimerControl(button,p) {
+  if (!button) return;
+  const running = Boolean(p.running);
+  const label = running ? 'Pause focus timer' : p.phase === 'idle' ? 'Start focus timer' : 'Resume focus timer';
+  if (button.title !== label) {
+    button.dataset.running = String(running);
+    button.title = label;
+    button.setAttribute('aria-label',label);
+  }
 }
-function updateRailMini(p, running) {
+function updateRailMini(p, reading) {
   const start = $('#rm-start'), run = $('#rm-run');
   if (!start || !run || !p) return;
   const active = p.phase !== 'idle';
+  const previous = document.activeElement;
+  const moveToTransport = active && previous === start;
+  const moveToStart = !active && run.contains(previous);
   start.hidden = active;
   run.hidden = !active;
   const t = $('#rm-time');
-  if (t) {
-    const formatted = pomoFmt(p.remainMs);
-    if (t.dataset.reading !== formatted) {
-      const [minutes, seconds] = formatted.split(':');
-      $('#rm-minutes').textContent = minutes;
-      $('#rm-seconds').textContent = seconds;
-      t.dataset.reading = formatted;
-      t.setAttribute('aria-label', (+minutes) + ' minutes, ' + (+seconds) + ' seconds remaining');
+  if (t && t.dataset.reading !== reading) {
+    const [minutes, seconds] = reading.split(':');
+    const min = $('#rm-minutes'), sec = $('#rm-seconds');
+    if (min.textContent !== minutes) min.textContent = minutes;
+    if (sec.textContent !== seconds) sec.textContent = seconds;
+    t.dataset.reading = reading;
+    t.setAttribute('aria-label',Number(minutes) + ' minutes, ' + Number(seconds) + ' seconds remaining');
+  }
+  const toggle = $('#rm-toggle');
+  reflectTimerControl(toggle,p);
+  const sound = $('#rm-sound');
+  if (sound) {
+    const muted = p.sound === 'off';
+    const label = muted ? 'Unmute focus timer sound' : 'Mute focus timer sound';
+    if (sound.title !== label) {
+      sound.textContent = muted ? '🔇' : '♪';
+      sound.title = label;
+      sound.setAttribute('aria-label',label);
     }
   }
-  reflectTransport($('#rm-toggle'), running);
-  const snd = $('#rm-sound');
-  if (snd) {
-    const off = p.sound === 'off';
-    snd.textContent = off ? '🔇' : '♪';
-    snd.title = off ? 'Unmute (restore White noise)' : 'Mute sound';
-  }
+  if (moveToTransport) $('#rm-open')?.focus({preventScroll:true});
+  if (moveToStart) start.focus({preventScroll:true});
 }
+let lastPomoSites = null;
 function renderPomoSites(p) {
   const box = $('#rt-sites');
   if (!box) return;
-  box.replaceChildren();
   const list = (p && p.blocklist) || [];
+  // The timer sends fresh state twice a second, but elapsed time does not
+  // change which sites are listed. Keep the same controls (including focus)
+  // until the ordered host set actually changes.
+  if (lastPomoSites && lastPomoSites.length === list.length &&
+      list.every((host, i) => host === lastPomoSites[i])) return;
+  lastPomoSites = list.slice();
+  box.replaceChildren();
   if (!list.length) {
     const d = document.createElement('div');
     d.className = 'rt-empty';
@@ -700,30 +1533,46 @@ function syncPomoAudio(p, audible) {
 }
 
 function reportChrome() {
+  // Temporary chrome scale is confined to the committed outer footprints.
+  if (document.documentElement.hasAttribute('data-sizing-preview')) return;
   // Measure the real chrome so tab content never slides underneath it.
   const vertical = document.body.classList.contains('vertical');
   const tb = document.querySelector('#toolbar');
   const bb = document.getElementById('bookmarkbar');
   const sb = document.getElementById('store-banner');
   const lb = document.getElementById('loginbar');
+  const lc = document.getElementById('loginchoice');
   const mbar = document.getElementById('membar');
+  const failure = document.getElementById('tab-failure');
   const ts = document.getElementById('tabstrip');
-  const extra = (!sb.hidden ? sb.offsetHeight + 12 : 0) + (!lb.hidden ? lb.offsetHeight + 12 : 0)
-    + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + 12);
-  const h = tb.offsetHeight + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
+  const bannerGap = 12 * window.DexShellAppearance.scale();
+  const extra = (!sb.hidden ? sb.offsetHeight + bannerGap : 0) + (!lb.hidden ? lb.offsetHeight + bannerGap : 0)
+    + (lc && !lc.hidden ? lc.offsetHeight : 0)
+    + (!mbar || mbar.hidden ? 0 : mbar.offsetHeight + bannerGap)
+    + (!failure || failure.hidden ? 0 : failure.offsetHeight + bannerGap);
+  const chromeCss = tb.offsetHeight + (bb.style.display === 'none' ? 0 : bb.offsetHeight) + extra;
+  const h = Math.round(chromeCss);
+  if (h >= 40 && h <= 600 && chromeCss !== lastChromeCss) {
+    lastChromeCss = chromeCss;
+    document.documentElement.style.setProperty('--chrome-h', chromeCss + 'px');
+  }
   if (h >= 40 && h <= 600 && h !== lastChromeH) {
     lastChromeH = h;
-    document.documentElement.style.setProperty('--chrome-h', h + 'px');
     window.dexerion.invoke('dex:chrome-h', h).catch(() => {});
   }
   // The rail's width too: the page must start exactly where the rail ends, and
   // only the shell knows how wide its own rail came out (a skin may change it).
   const rw = vertical ? Math.round(ts.getBoundingClientRect().width) : 0;
+  const railCss = rw;
+  if (rw >= 40 && rw <= 640 && railCss !== lastRailCss) {
+    lastRailCss = railCss;
+    document.documentElement.style.setProperty('--rail-w', railCss + 'px');
+  }
   if (rw >= 40 && rw <= 640 && rw !== lastRailW) {
     lastRailW = rw;
-    document.documentElement.style.setProperty('--rail-w', rw + 'px');
     window.dexerion.invoke('dex:rail-w', rw).catch(() => {});
   }
+  addressSuggestions?.updateAnchor();
 }
 
 function setExtBtnIcon(btn, src) {
@@ -763,8 +1612,8 @@ function displayUrl(u) {
   return u;
 }
 
-// Local mirror of the bookmarked URLs, so the star can be painted synchronously
-// (no IPC on the render path) and flips the instant it is clicked.
+// Read membership synchronously for the bookmark menu and accelerator;
+// the existing persistence path remains responsible for writes.
 function isBookmarked(url) {
   const roots = S && S.bookmarks && S.bookmarks.roots;
   let marked = false;
@@ -775,86 +1624,41 @@ function isBookmarked(url) {
   }
   return marked;
 }
-function updateBookmarkStar(act) {
-  const btn = $('#bookmark-btn');
-  const url = act && act.url && /^https?:\/\//i.test(act.url) ? act.url : '';
-  if (!url) {
-    setIcon(btn, 'star'); btn.classList.remove('bookmarked'); btn.classList.add('disabled');
-    btn.title = 'Internal page — not bookmarkable';
-    return;
-  }
-  btn.classList.remove('disabled');
-  const marked = isBookmarked(url);
-  setIcon(btn, marked ? 'starOn' : 'star');
-  btn.classList.toggle('bookmarked', marked);
-  btn.title = marked ? 'Remove this bookmark' : 'Bookmark this page';
-}
-
 // omnibox
-const omni = $('#omnibox');
-// omnibox + Edge-style suggest sheet (arrow keys + Enter)
-let sugItems = [], sugIdx = 0;
-function sugNavigate(item) {
-  if (!item) return window.dexerion.invoke('dex:navigate', S && S.active, omni.value);
-  if (item.kind === 'goto' && item.url) return window.dexerion.invoke('dex:navigate', S && S.active, item.url);
-  return window.dexerion.invoke('dex:navigate', S && S.active, item.phrase || item.label);
+// The desktop pane paints above the active page view, with an accessible
+// mirror in the shell so keyboard focus and selected options stay on the input.
+function sugNavigate(item, value = omni.value, tabId = S?.active) {
+  if (typeof navigateOmnibox === 'function') return navigateOmnibox(item, value, tabId);
+  return window.dexerion.invoke('dex:navigate', tabId, item?.url || item?.phrase || item?.label || value);
 }
-omni.addEventListener('keydown', async (e) => {
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    if (!sugItems.length) return;
-    e.preventDefault();
-    sugIdx = (sugIdx + (e.key === 'ArrowDown' ? 1 : -1) + sugItems.length) % sugItems.length;
-    window.dexerion.invoke('dex:suggest-select', sugIdx).catch(() => {});
-  } else if (e.key === 'Enter') {
-    // Kill the debounce first: without this the sheet can pop open AFTER
-    // navigation from a stale keystroke and sit there forever.
-    clearTimeout(suggestT);
-    const item = sugItems.length ? await window.dexerion.invoke('dex:suggest-pick', sugIdx).catch(() => null) : null;
-    sugItems = []; sugIdx = 0;
-    window.dexerion.invoke('dex:ctx-dismiss').catch(() => {});
-    await sugNavigate(item);
-  } else if (e.key === 'Escape') { sugItems = []; omni.blur(); window.dexerion.invoke('dex:ctx-dismiss').catch(() => {}); }
-});
-let suggestT = null;
-// Debounced suggestion cache: avoids redundant API calls for repeated queries.
-const suggestCache = new Map();
-const SUGGEST_CACHE_MAX = 50;
-// Dismiss on blur: when OS focus moves to the web content (a separate native
-// view) document.activeElement can still report the omnibox, so guarding on it
-// left the sheet stuck on screen.
-//
-// The delay is load-bearing, not cosmetic. Pressing a suggestion moves focus
-// to the popup, so blur fires on mousedown — dismissing synchronously would
-// destroy the popup before mouseup, and the click (and its navigation) would
-// never be delivered. Wait out a normal click's mousedown->mouseup span; the
-// popup's own click handler closes it, and a click into the page just leaves a
-// ~200ms lag before the sheet clears.
-const SUGGEST_DISMISS_MS = 200;
-let suggestDismissT = null;
-omni.addEventListener('blur', () => {
-  sugItems = [];
-  clearTimeout(suggestDismissT);
-  suggestDismissT = setTimeout(() => {
-    window.dexerion.invoke('dex:ctx-dismiss').catch(() => {});
-  }, SUGGEST_DISMISS_MS);
-});
-omni.addEventListener('input', () => {
-  clearTimeout(suggestT);
-  suggestT = setTimeout(async () => {
-    const q = omni.value;
-    if (!q.trim()) { sugItems = []; return; }
-    try {
-      // Anchor the sheet under the omnibox: the main process parks the popup
-      // window on this rect (shell coords already match window-content coords).
-      const r = omni.getBoundingClientRect();
-      const anchor = { x: Math.round(r.left), y: Math.round(r.bottom + 6), width: Math.round(r.width) };
-      sugItems = await window.dexerion.invoke('dex:suggest-show', q, { anchor }) || [];
-      sugIdx = 0;
-    } catch { sugItems = []; }
-  }, 120);
-});
+function initializeAddressSuggestions() {
+  if (!window.DexerionSuggestions || addressSuggestions) return;
+  addressSuggestions = window.DexerionSuggestions.attach(omni, $('#address-suggestions'), {
+    onPick: sugNavigate,
+    onEscape: () => omni.blur(),
+    getTarget: () => S?.active,
+  });
+}
+initializeAddressSuggestions();
+if (!addressSuggestions) {
+  // A resource can be missed during a renderer reload. Enter must still work
+  // while recovering the shared suggestion script.
+  const retry = document.createElement('script');
+  retry.src = '../../assets/search-suggestions.js';
+  retry.onload = initializeAddressSuggestions;
+  document.head.appendChild(retry);
+  omni.addEventListener('keydown', (e) => {
+    if (!addressSuggestions && e.key === 'Enter' && !e.isComposing) sugNavigate();
+  });
+}
 
 // nav + chrome buttons
+$('#tab-retry').onclick = () => window.dexerion.invoke('dex:nav', S?.active, 'reload').catch(() => {});
+$('#tab-stop-loading').onclick = () => window.dexerion.invoke('dex:nav', S?.active, 'stop').catch(() => {});
+window.addEventListener('resize', () => { if (!$('#tab-failure').hidden) reportChrome(); });
+// Crossing the compact address-row breakpoint changes native page bounds even
+// when no tab event or failure banner triggers another shell layout report.
+window.matchMedia('(max-width: 900px)').addEventListener('change', reportChrome);
 document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => {
   const mode = b.dataset.mode;
   if (b.dataset.nav === 'reload' && mode === 'stop') return window.dexerion.invoke('dex:nav', S.active, 'stop');
@@ -868,7 +1672,40 @@ $('#ins-dock').onclick = () => {
   window.dexerion.invoke('dex:inspector-dock', right ? 'bottom' : 'right').catch(() => {});
 };
 $('#ins-close').onclick = () => window.dexerion.invoke('dex:inspector-close').catch(() => {});
-$('#tabstrip').ondblclick = (e) => { if (e.target.closest('#tabs') && !e.target.closest('.tab') && !e.target.closest('.gchip') && !e.target.closest('#newtab-btn')) window.dexerion.invoke('dex:new-tab', 'dexerion://newtab', false); };
+// Selecting a tab can rebuild rows and move the New Tab button before the
+// next click. Use the original press, not the rebuilt target, for this gesture.
+let tabRailOrigin = null, emptyRailPress = false, emptyRailDoubleClick = false;
+function tabSelectionId(target) {
+  if (target.closest('button:not(.tab-select)')) return null;
+  return target.closest('.tab')?.dataset.tabId || null;
+}
+document.addEventListener('mousedown', event => {
+  if (event.button !== 0) return;
+  emptyRailPress = event.target === tabsEl;
+  emptyRailDoubleClick = false;
+  if (event.detail === 1) {
+    tabRailOrigin = {
+      tabId: event.ctrlKey || event.metaKey || event.shiftKey ? null : tabSelectionId(event.target),
+      empty: emptyRailPress,
+    };
+  }
+}, true);
+document.addEventListener('click', event => {
+  if (event.button !== 0 || !event.detail || !tabRailOrigin) return;
+  if (tabRailOrigin.tabId && tabsEl.contains(event.target) &&
+      (event.detail > 1 || tabSelectionId(event.target) !== tabRailOrigin.tabId)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  if (event.detail === 1) tabRailOrigin.empty &&= event.target === tabsEl;
+  emptyRailDoubleClick = event.detail === 2 && tabRailOrigin.empty &&
+    emptyRailPress && event.target === tabsEl;
+}, true);
+$('#tabstrip').ondblclick = event => {
+  if (emptyRailDoubleClick && event.target === tabsEl && event.button === 0) {
+    window.dexerion.invoke('dex:new-tab', 'dexerion://newtab', false);
+  }
+};
 // Dropping on the empty strip (past the last tab, or below the rail in vertical
 // mode) parks the tab at the end and takes it out of its group — that is how a
 // tab is dragged out of a group. Tabs and chips handle their own drops.
@@ -886,95 +1723,62 @@ $('#tabstrip').ondrop = (e) => {
   const id = e.dataTransfer.getData('text/tab');
   if (id) window.dexerion.invoke('dex:tab-drop', id, null, 'end');
 };
-$('#bookmark-btn').onclick = toggleBookmark;
+const savingBookmark = new Set();
 function toggleBookmark() {
   if (!S) return;
   const act = S.tabs.find(t => t.id === S.active);
-  if (!act || !act.url) return;
-  // Internal / non-web pages aren't bookmarkable — never silently store them.
-  if (!/^https?:\/\//i.test(act.url)) return;
-  const url = act.url;
-  const btn = $('#bookmark-btn');
-  const nowMarked = !(isBookmarked(url) || btn.classList.contains('bookmarked'));
-  // Flip the star immediately; persist in the background. Nothing on the click
-  // path awaits, so there is no perceptible delay.
-  setIcon(btn, nowMarked ? 'starOn' : 'star');
-  btn.classList.toggle('bookmarked', nowMarked);
-  btn.title = nowMarked ? 'Remove this bookmark' : 'Bookmark this page';
-  if (S.bookmarks && S.bookmarks.roots) {
-    if (nowMarked) {
-      S.bookmarks.roots.other.unshift({ id: 'tmp' + Date.now(), title: act.title, url, at: Date.now() });
-    } else {
-      for (const k of Object.keys(S.bookmarks.roots)) {
-        S.bookmarks.roots[k] = (S.bookmarks.roots[k] || []).filter(b => b.url !== url);
-      }
-    }
+  const url = act?.url;
+  if (!url || !/^https?:\/\//i.test(url) || savingBookmark.has(url)) return;
+  const shouldMark = !isBookmarked(url);
+  savingBookmark.add(url);
+  // The native push redraws all bookmark surfaces only once the file is saved.
+  const operation = shouldMark
+    ? window.dexerion.invoke('dex:bookmark-add', { title:act.title,url,favicon:act.favicon,folder:S.bookmarksBar?'bar':'other' })
+    : window.dexerion.invoke('dex:bookmark-remove',url);
+  operation.catch(() => commandStatus('Could not save the bookmark change.'))
+    .finally(() => { savingBookmark.delete(url); });
+}
+const menuButton = $('#menu-btn');
+let optionsMenuInvoker = null;
+window.dexerion.on('dex:options-menu-state', ({ open, restoreFocus, restoreInvoker }) => {
+  menuButton.classList.toggle('open', open);
+  menuButton.setAttribute('aria-expanded', String(open));
+  if (restoreFocus) {
+    const invoker = restoreInvoker && optionsMenuInvoker?.isConnected ? optionsMenuInvoker : menuButton;
+    invoker.focus({ preventScroll: true });
+    if (document.activeElement !== invoker) menuButton.focus({ preventScroll: true });
   }
-  (nowMarked
-    // The tab's favicon (page-favicon-updated) travels along so main can
-    // inline the site icon onto the bookmark record for the start page grid.
-    ? window.dexerion.invoke('dex:bookmark-add', { title: act.title, url, favicon: act.favicon })
-    : window.dexerion.invoke('dex:bookmark-remove', url)
-  ).catch(() => {});
-}
-let menuOpen = false;
-async function openMenu() {
-  if (menuOpen) return closeMenu();
-  // Set the state and paint the overlay FIRST. The native tab view is a child
-  // window that can cover HTML, so main must hide it — but a rejected or slow
-  // IPC must never leave the user staring at an invisible menu.
-  menuOpen = true;
-  document.querySelectorAll('#dmenu .mitem').forEach((b, i) => { b.style.animationDelay = (i * 18) + 'ms'; });
-  const scrim = $('#scrim');
-  const m = $('#dmenu');
-  scrim.hidden = false;
-  m.hidden = false;
-  m.classList.remove('show'); void m.offsetWidth; m.classList.add('show');
-  $('#menu-btn').classList.add('open');
-  try {
-    await window.dexerion.invoke('dex:menu-open');
-  } catch (err) {
-    // Best effort: the HTML overlay is fully usable without the native hide.
-    console.warn('dex:menu-open was unavailable:', err && (err.message || err));
-  }
-  // A second click while the IPC was in flight closes the menu; do not let the
-  // resolved promise resurrect the "open" button state.
-  if (!menuOpen) $('#menu-btn').classList.remove('open');
-}
-function closeMenu() {
-  if (!menuOpen) return;
-  menuOpen = false;
-  $('#scrim').hidden = true;
-  const m = $('#dmenu');
-  m.hidden = true;
-  m.classList.remove('show');
-  document.querySelectorAll('#dmenu .mitem').forEach((b) => { b.style.animationDelay = ''; });
-  $('#menu-btn').classList.remove('open');
-  window.dexerion.invoke('dex:menu-close').catch(() => {});
-}
-$('#menu-btn').onclick = openMenu;
-// Chromium can stop scrolling once a sliver of the final action is visible.
-// Keep the entire keyboard-focused key in view, not just its leading edge.
-$('#toolbar').addEventListener('focusin', e => {
-  const key=e.target.closest('button');
-  if(!key || !key.matches(':focus-visible'))return;
-  const bar=e.currentTarget;
-  if(bar.scrollWidth<=bar.clientWidth)return;
-  requestAnimationFrame(()=>{
-    if(document.activeElement!==key)return;
-    if(key.id==='menu-btn'){bar.scrollLeft=bar.scrollWidth-bar.clientWidth;return;}
-    const edge=key.getBoundingClientRect(), box=bar.getBoundingClientRect();
-    if(edge.right>box.right)bar.scrollLeft+=edge.right-box.right;
-    else if(edge.left<box.left)bar.scrollLeft+=edge.left-box.left;
-  });
+  if (!open) optionsMenuInvoker = null;
 });
+function toggleOptionsMenu(keyboard, fromShortcut = false) {
+  const r = menuButton.getBoundingClientRect();
+  if (!menuButton.classList.contains('open')) {
+    const active = document.activeElement;
+    optionsMenuInvoker = fromShortcut && active !== document.body && active !== document.documentElement ? active : null;
+  }
+  window.dexerion.invoke('dex:options-menu-toggle', {
+    x: r.right, y: r.bottom, keyboard, fromShortcut,
+  }).catch(() => {});
+}
+menuButton.onclick = (event) => toggleOptionsMenu(event.detail === 0);
+// The menu's native view has its own focus. A click on the shell (except its
+// toggle button) dismisses it without swallowing the target control's click.
+document.addEventListener('pointerdown', (event) => {
+  if (menuButton.classList.contains('open') && !menuButton.contains(event.target)) closeMenu();
+}, true);
+function closeMenu() {
+  if (menuButton.classList.contains('open')) window.dexerion.invoke('dex:options-menu-close').catch(() => {});
+}
+
 // Snip tool (screenshot: area / full page + window video). The overlay is an
-// in-window view over the tab content; the button just opens/focuses it
-// (during a recording it brings back the Stop strip).
+// in-window view over the browser; video uses an interactive Stop strip.
 $('#snip-btn').onclick = () => window.dexerion.invoke('dex:snip-open').catch(() => {});
 window.dexerion.on('dex:snip-active', ({ open, recording } = {}) => {
   const b = $('#snip-btn');
   if (!b) return;
+  const modal = Boolean(open && !recording);
+  document.body.inert = modal;
+  b.setAttribute('aria-expanded', String(Boolean(open)));
   b.classList.toggle('live', Boolean(open));
   b.classList.toggle('rec', Boolean(recording));
   setIcon(b, recording ? 'rec' : 'snip');
@@ -993,16 +1797,12 @@ window.dexerion.on('dex:pomodoro', (p) => {
 $('#rt-toggle').onclick = () => window.dexerion.invoke('dex:pomo-toggle').catch(() => {});
 $('#rt-skip').onclick = () => window.dexerion.invoke('dex:pomo-skip').catch(() => {});
 $('#rt-reset').onclick = () => window.dexerion.invoke('dex:pomo-reset').catch(() => {});
-function pomoCommitTimes() {
-  const w = Math.floor(Number($('#rt-work').value));
-  const b = Math.floor(Number($('#rt-break').value));
-  const patch = {};
-  if (Number.isFinite(w)) patch.workMin = w;
-  if (Number.isFinite(b)) patch.breakMin = b;
-  window.dexerion.invoke('dex:pomo-configure', patch).catch(() => {});
+function pomoCommitTime(key, event) {
+  const value = Math.floor(Number(event.target.value));
+  if (Number.isFinite(value)) window.dexerion.invoke('dex:pomo-configure', { [key]:value }).catch(() => {});
 }
-$('#rt-work').addEventListener('change', pomoCommitTimes);
-$('#rt-break').addEventListener('change', pomoCommitTimes);
+$('#rt-work').addEventListener('change', e => pomoCommitTime('workMin', e));
+$('#rt-break').addEventListener('change', e => pomoCommitTime('breakMin', e));
 $('#rt-sound').addEventListener('change', (e) => window.dexerion.invoke('dex:pomo-configure', { sound: e.target.value }).catch(() => {}));
 $('#rt-vol').addEventListener('change', (e) => window.dexerion.invoke('dex:pomo-configure', { volume: Math.floor(Number(e.target.value)) }).catch(() => {}));
 function pomoAddSite() {
@@ -1023,135 +1823,481 @@ $('#rm-sound').onclick = () => {
   const cur = S && S.pomodoro && S.pomodoro.sound;
   window.dexerion.invoke('dex:pomo-configure', { sound: cur === 'off' ? 'white' : 'off' }).catch(() => {});
 };
-// Rail auto-collapse: the left tab + timer rail rests at ~1/4 width and
-// springs to full on hover (>200ms) or click; it stows after 2s idle.
-const RAIL_HOVER_MS = 200, RAIL_STOW_MS = 1000, RAIL_ANIM_MS = 280;
-let railHoverT = null, railStowT = null, railOpenT = null, railTrackRAF = 0;
-function railEl() { return $('#tabstrip'); }
-function railCollapsed() { const el = railEl(); return el ? el.classList.contains('rail-collapsed') : false; }
-// Track the animated width so the main-process webview slides with the rail
-// edge instead of jumping. Reports are throttled (~64ms) with a guaranteed
-// exact final report: every report forces a native view resize + repaint, so
-// per-frame reporting visibly stutters the animation it is meant to smooth.
-const RAIL_TRACK_STEP_MS = 64;
-function railTrackWidth() {
-  cancelAnimationFrame(railTrackRAF);
-  const el = railEl();
-  if (!el) return;
-  const t0 = performance.now();
-  let lastSent = 0;
-  const send = (w) => {
-    lastRailW = w;
-    document.documentElement.style.setProperty('--rail-w', w + 'px');
-    window.dexerion.invoke('dex:rail-w', w).catch(() => {});
-  };
-  const tick = () => {
-    const now = performance.now();
-    const done = now - t0 >= RAIL_ANIM_MS + 120;
-    const w = Math.round(el.getBoundingClientRect().width);
-    if (w >= 40 && w <= 640 && w !== lastRailW && (done || now - lastSent >= RAIL_TRACK_STEP_MS)) {
-      lastSent = now;
-      send(w);
-    }
-    if (!done) railTrackRAF = requestAnimationFrame(tick);
-  };
-  railTrackRAF = requestAnimationFrame(tick);
+// Consent belongs to this browser window, tab and one submitted document.
+let loginToken = null;
+let loginBarRevision = 0;
+function hideLoginBar() {
+  loginBarRevision++;
+  loginToken = null;
+  $('#loginbar').hidden = true;
+  reportChrome();
 }
-function expandRail() {
-  const el = railEl();
-  if (!el || !railCollapsed()) return;
-  el.classList.remove('rail-collapsed');
-  clearTimeout(railOpenT);
-  railTrackWidth();
-  // Full timer UI + tab text only join once the width has landed.
-  railOpenT = setTimeout(() => {
-    el.classList.add('rail-open');
-    reportChrome();
-    if (groupEditor) focusGroupEditor();
-  }, RAIL_ANIM_MS);
-}
-function scheduleRailStow() {
-  clearTimeout(railStowT);
-  railStowT = setTimeout(() => {
-    if (draggingTab) { scheduleRailStow(); return; }
-    const ae = document.activeElement;
-    const el = railEl();
-    if (groupEditor && el && el.matches(':hover')) return;
-    if(el && ae && el.contains(ae) && ae.matches(':focus-visible'))return;
-    if (el && ae && !ae.closest('#gedit') && el.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) { scheduleRailStow(); return; }
-    if (el) {
-      if (groupEditor) closeGroupEditor(true);
-      clearTimeout(railOpenT);
-      el.classList.remove('rail-open');
-      el.classList.add('rail-collapsed');
-      railTrackWidth();
-    }
-    reportChrome();
-  }, RAIL_STOW_MS);
-}
-(function initRailCollapse() {
-  const el = railEl();
-  if (!el || el._railCollapse) return;
-  // A single stop enters the tab index; arrows explore its visible titles.
-  // Enter/Space activate the same existing button as a pointer click.
-  $('#tabs').addEventListener('keydown', e => {
-    if(e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button.t'))return;
-    if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
-    const nodes=Array.from($('#tabs').querySelectorAll('button.t'));
-    const idx=nodes.indexOf(e.target), last=nodes.length-1;
-    const next=e.key==='Home'?0:e.key==='End'?last:Math.max(0,Math.min(last,idx+(['ArrowUp','ArrowLeft'].includes(e.key)?-1:1)));
-    const to=nodes[next];if(to){e.preventDefault();to.focus();}
-  });
-  el.addEventListener('focusout',e=>{if(!el.contains(e.relatedTarget))scheduleRailStow();});
-  el._railCollapse = true;
-  el.classList.add('rail-collapsed');
-  el.addEventListener('mouseenter', () => {
-    clearTimeout(railHoverT);
-    clearTimeout(railStowT);
-    railHoverT = setTimeout(expandRail, RAIL_HOVER_MS);
-  });
-  el.addEventListener('mousemove', () => { if (!railCollapsed()) scheduleRailStow(); });
-  el.addEventListener('mouseleave', () => { clearTimeout(railHoverT); scheduleRailStow(); });
-  el.addEventListener('click', () => { clearTimeout(railHoverT); expandRail(); scheduleRailStow(); });
-  el.addEventListener('focusin', () => { clearTimeout(railHoverT); expandRail(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !railCollapsed()) scheduleRailStow(); });
-})();
-// save-password prompt from the password manager
-window.dexerion.on('dex:login-prompt', ({ host, username }) => {
-  const bar = $('#loginbar');
-  $('#loginbar-tx').textContent = `Save password for ${username || 'this login'} on ${host}?`;
-  bar.hidden = false;
+window.dexerion.on('dex:login-prompt', ({ token, host, username, update }) => {
+  loginBarRevision++;
+  loginToken = token;
+  $('#loginbar-tx').textContent = `${update ? 'Update' : 'Save'} password for ${username || 'this login'} on ${host}?`;
+  $('#loginbar-save').textContent = update ? 'Update password' : 'Save password';
+  $('#loginbar-save').hidden = false;
+  $('#loginbar').hidden = false;
   reportChrome();
 });
-$('#loginbar-save').onclick = async () => {
-  $('#loginbar').hidden = true;
+window.dexerion.on('dex:login-dismiss', token => {
+  if (token === loginToken) hideLoginBar();
+});
+$('#loginbar-save').onclick = async event => {
+  const token = loginToken;
+  if (!event.isTrusted || !token) return;
+  hideLoginBar();
+  const revision = loginBarRevision;
+  let result;
+  try { result = await window.dexerion.invoke('dex:login-save', { token, save: true }); } catch {}
+  if (revision !== loginBarRevision || result?.ok || result?.reason === 'expired') return;
+  $('#loginbar-tx').textContent = result?.reason === 'vault'
+    ? 'Password not saved. Unlock or set up your system keyring and sign in again.'
+    : 'Password not saved. Check that your Dexerion profile can be written to.';
+  $('#loginbar-save').hidden = true;
+  $('#loginbar').hidden = false;
   reportChrome();
-  await window.dexerion.invoke('dex:login-save', true).catch(() => {
-    alert('Password not saved. Check your system keychain and try again.');
-  });
 };
 $('#loginbar-x').onclick = () => {
-  $('#loginbar').hidden = true;
-  window.dexerion.invoke('dex:login-save', false).catch(() => {});
-  reportChrome();
+  const token = loginToken;
+  hideLoginBar();
+  if (token) window.dexerion.invoke('dex:login-save', { token, save: false }).catch(() => {});
 };
-$('#scrim').onclick = closeMenu;
-document.querySelectorAll('#dmenu [data-m]').forEach(b => b.onclick = () => { const m = b.dataset.m; closeMenu(); setTimeout(() => menuAction(m), 30); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuOpen) closeMenu(); });
+
+const loginChoice = $('#loginchoice');
+const loginChoiceUser = $('#loginchoice-user');
+const loginChoiceFill = $('#loginchoice-fill');
+let loginChoiceToken = null;
+function hideLoginChoice() {
+  loginChoiceToken = null;
+  loginChoice.hidden = true;
+  loginChoiceUser.length = 1;
+  loginChoiceUser.value = '';
+  loginChoiceFill.disabled = true;
+  reportChrome();
+}
+function closeLoginChoice(index) {
+  const token = loginChoiceToken;
+  hideLoginChoice();
+  if (token) window.dexerion.invoke('dex:login-choice-pick', { token, index }).catch(() => {});
+}
+window.dexerion.on('dex:login-choice', ({ token, host, usernames, keyboard, mode }) => {
+  loginChoiceToken = token;
+  loginChoiceFill.textContent = mode === 'identifier' ? 'Fill username' : mode === 'password' ? 'Fill password' : 'Fill login';
+  $('#loginchoice-label').textContent = 'Saved logins for ' + host;
+  loginChoiceUser.length = 1;
+  usernames.forEach((name, index) => {
+    const option = document.createElement('option');
+    option.value = String(index);
+    option.textContent = name.replace(/[\p{Bidi_Control}\p{Cc}]/gu, '�') || 'Saved login without a username';
+    loginChoiceUser.appendChild(option);
+  });
+  loginChoiceUser.value = usernames.length === 1 ? '0' : '';
+  loginChoiceFill.disabled = !loginChoiceUser.value;
+  loginChoice.hidden = false;
+  reportChrome();
+  if (keyboard) loginChoiceUser.focus();
+});
+window.dexerion.on('dex:login-choice-dismiss', token => {
+  if (token === loginChoiceToken) hideLoginChoice();
+});
+loginChoiceUser.addEventListener('change', () => { loginChoiceFill.disabled = !loginChoiceUser.value; });
+loginChoice.addEventListener('submit', event => {
+  event.preventDefault();
+  // Programmatic requestSubmit may produce a trusted submit event. Requiring
+  // a trusted button click (including keyboard activation) avoids that.
+});
+loginChoiceFill.addEventListener('click', event => {
+  if (event.isTrusted && loginChoiceUser.value) closeLoginChoice(Number(loginChoiceUser.value));
+});
+$('#loginchoice-x').addEventListener('click', () => closeLoginChoice(null));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && loginChoiceToken) closeLoginChoice(null);
+});
+
+const findBox = $('#page-find'), findQuery = $('#page-find-query'), findCount = $('#page-find-count');
+let findRequest = null, findTimer, findSeq = 0, findTab, lastFindQuery = '';
+const earlyFindResults = new Map();
+function paintFind(result) {
+  if (result?.finalUpdate) findCount.textContent = result.matches ? result.activeMatchOrdinal + ' / ' + result.matches : 'No matches';
+}
+window.dexerion.on('dex:find-result', result => {
+  if (findBox.hidden || result.tabId !== findTab || !result.finalUpdate) return;
+  const key = result.tabId + ':' + result.requestId;
+  if (findRequest === key) paintFind(result);
+  else {
+    earlyFindResults.set(key, result);
+    if (earlyFindResults.size > 12) earlyFindResults.delete(earlyFindResults.keys().next().value);
+  }
+});
+async function findPage(direction = 'new') {
+  clearTimeout(findTimer);
+  const seq = ++findSeq;
+  const query = findQuery.value;
+  // Enter can beat the input debounce. Start a fresh native search before
+  // moving through results, so a changed query never continues the old one.
+  if (query !== lastFindQuery) direction = 'new';
+  lastFindQuery = query;
+  findRequest = null;
+  if (direction === 'new') findCount.textContent = '';
+  try {
+    const req = await window.dexerion.invoke('dex:find-page', query, direction);
+    if (seq !== findSeq || !req || findBox.hidden) return;
+    findRequest = req.tabId + ':' + req.requestId;
+    paintFind(earlyFindResults.get(findRequest));
+    earlyFindResults.delete(findRequest);
+  } catch (err) { commandStatus(err.message); }
+}
+function hidePageFind(stop = true) {
+  if (findBox.hidden) return;
+  clearTimeout(findTimer);
+  ++findSeq;
+  findBox.hidden = true;
+  findRequest = null;
+  lastFindQuery = '';
+  earlyFindResults.clear();
+  if (stop) window.dexerion.invoke('dex:find-page', '').catch(() => {});
+}
+function openPageFind() {
+  findTab = S.active;
+  findBox.hidden = false;
+  findQuery.focus();
+  findQuery.select();
+  if (findQuery.value) findPage();
+}
+findQuery.addEventListener('input', () => {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => findPage(), 120);
+});
+findBox.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); hidePageFind(); }
+  if (e.key === 'Enter' && e.target === findQuery) { e.preventDefault(); findPage(e.shiftKey ? 'previous' : 'next'); }
+});
+findBox.addEventListener('submit', e => { e.preventDefault(); findPage('next'); });
+$('#page-find-prev').onclick = () => findPage('previous');
+$('#page-find-close').onclick = () => hidePageFind();
+if (experimentalFoldFindState) {
+  // Arm at the stock Find listener's registration point, after Find setup.
+  onFoldedFindState = (activeTabId) => {
+    if (activeTabId !== findTab) hidePageFind(false);
+  };
+} else {
+  window.dexerion.on('dex:state', state => {
+    if (state?.active !== findTab) hidePageFind(false);
+  });
+}
+
+$('#split-exit').onclick = () => window.dexerion.invoke('dex:split-exit').catch(() => {});
+
+const workspaceDialog = $('#workspace-dialog');
+const workspaceInput = $('#workspace-input');
+const workspaceError = $('#workspace-error');
+const workspaceForm = $('#workspace-create');
+const workspaceEdit = $('#workspace-edit');
+const workspaceEditName = $('#workspace-edit-name');
+const workspaceRemove = $('#workspace-remove');
+let workspaceBusy = false, workspaceMode = 'picker', managedWorkspace;
+
+function workspaceErrorText(message) {
+  workspaceError.textContent = message;
+  workspaceError.hidden = !message;
+}
+function showWorkspaceMode(mode) {
+  workspaceMode = mode;
+  $('#workspace-picker').hidden = mode !== 'picker';
+  workspaceEdit.hidden = mode !== 'edit';
+  workspaceRemove.hidden = mode !== 'remove';
+  workspaceErrorText('');
+}
+function showWorkspacePicker(focusId = S?.activeWorkspace, manage = false) {
+  showWorkspaceMode('picker');
+  const list = $('#workspace-list');
+  const rows = [];
+  let focus;
+  for (const w of S?.workspaces || []) {
+    const row = document.createElement('div');
+    row.className = 'workspace-row';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = w.name;
+    if (w.id === S.activeWorkspace) button.setAttribute('aria-current', 'true');
+    button.onclick = () => changeWorkspace('dex:workspace-switch', [w.id]);
+    row.append(button);
+    if (w.id === focusId) focus = button;
+    if (w.id !== 'main') {
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'workspace-manage';
+      edit.setAttribute('aria-label', 'Manage workspace: ' + w.name);
+      edit.title = 'Manage workspace';
+      edit.textContent = '⋯';
+      edit.onclick = () => {
+        if (workspaceBusy) return;
+        managedWorkspace = w;
+        showWorkspaceMode('edit');
+        workspaceEditName.value = w.name;
+        workspaceEditName.focus();
+        workspaceEditName.select();
+      };
+      row.append(edit);
+      if (w.id === focusId && manage) focus = edit;
+    }
+    rows.push(row);
+  }
+  list.replaceChildren(...rows);
+  (focus || list.querySelector('[aria-current]') || workspaceInput).focus();
+}
+async function changeWorkspace(action, args, returnToPicker) {
+  if (workspaceBusy) return;
+  workspaceBusy = true;
+  workspaceDialog.setAttribute('aria-busy', 'true');
+  workspaceErrorText('');
+  try {
+    const result = await window.dexerion.invoke(action, ...args);
+    if (!result || result.error) return workspaceErrorText(result?.error || 'Workspace is no longer available.');
+    if (returnToPicker) {
+      await refresh();
+      showWorkspacePicker(action === 'dex:workspace-rename' ? args[0] : undefined);
+    } else workspaceDialog.close();
+  } catch {
+    workspaceErrorText('Could not update the workspace.');
+  } finally {
+    workspaceBusy = false;
+    workspaceDialog.removeAttribute('aria-busy');
+  }
+}
+function workspaceGoBack() {
+  if (workspaceMode === 'remove') {
+    showWorkspaceMode('edit');
+    $('#workspace-remove-open').focus();
+  } else showWorkspacePicker(managedWorkspace?.id, true);
+}
+$('#workspace-btn').onclick = () => {
+  if (!S || commandDialog.open || workspaceDialog.open) return;
+  managedWorkspace = null;
+  workspaceInput.value = '';
+  workspaceDialog.showModal();
+  showWorkspacePicker();
+  window.dexerion.invoke('dex:command-palette-visible', true).catch(() => {});
+};
+$('#workspace-close').onclick = () => { if (!workspaceBusy) workspaceDialog.close(); };
+workspaceDialog.addEventListener('cancel', e => {
+  if (workspaceBusy || workspaceMode !== 'picker') {
+    e.preventDefault();
+    if (!workspaceBusy) workspaceGoBack();
+  }
+});
+workspaceDialog.addEventListener('close', () => {
+  if (!workspaceDialog.open && !commandDialog.open) {
+    window.dexerion.invoke('dex:command-palette-visible', false).catch(() => {});
+    $('#workspace-btn').focus();
+  }
+});
+workspaceForm.addEventListener('submit', e => {
+  e.preventDefault();
+  changeWorkspace('dex:workspace-create', [workspaceInput.value]);
+});
+workspaceEdit.addEventListener('submit', e => {
+  e.preventDefault();
+  if (managedWorkspace) changeWorkspace('dex:workspace-rename', [managedWorkspace.id, workspaceEditName.value], true);
+});
+$('#workspace-edit-back').onclick = () => { if (!workspaceBusy) workspaceGoBack(); };
+$('#workspace-remove-open').onclick = () => {
+  if (workspaceBusy || !managedWorkspace) return;
+  const note = $('#workspace-remove-note');
+  note.textContent = 'Remove “' + managedWorkspace.name + '”? All its tabs will move to Main. No tabs will close.';
+  showWorkspaceMode('remove');
+  note.focus();
+};
+$('#workspace-remove-cancel').onclick = () => { if (!workspaceBusy) workspaceGoBack(); };
+$('#workspace-remove-confirm').onclick = () => {
+  if (managedWorkspace) changeWorkspace('dex:workspace-remove', [managedWorkspace.id], true);
+};
+
+const commandDialog = $('#command-dialog');
+const commandQuery = $('#command-query');
+const commandResults = $('#command-results');
+let commandActions, commandComposing = false, commandAccepted = false;
+let commandTabsOnly = false, commandTabs = [], commandFetch = 0, commandItems = [], commandIndex = 0, commandStatusTimer, commandReturnFocus;
+const browserCommands = new Set([
+  'bookmark-all-tabs', 'reader', 'save-reading', 'json-view', 'print', 'save-page',
+  'fullscreen', 'picture-in-picture', 'zoom-in', 'zoom-out', 'zoom-reset',
+  'minimize-window', 'maximize-restore-window', 'close-window', 'quit',
+]);
+
+function commandStatus(text) {
+  if (!text) return;
+  const status = $('#browser-command-status');
+  status.textContent = text;
+  status.hidden = false;
+  clearTimeout(commandStatusTimer);
+  commandStatusTimer = setTimeout(() => { status.hidden = true; }, 4200);
+}
+function drawCommandItems(preserveSelection = false) {
+  const selected = preserveSelection ? commandItems[commandIndex]?.key : null;
+  if (!commandActions && !commandTabsOnly) {
+    const template = document.createElement('template');
+    template.innerHTML = commandPaletteMenuMarkup;
+    commandActions = [...template.content.querySelectorAll('.mitem[data-m]')]
+      .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m, b.dataset.m === 'bookmark' ? 'explicit-bookmark-choice' : undefined) }));
+  }
+  const actions = commandTabsOnly ? [] : commandActions;
+  const tabs = commandTabs.map(t => ({ key: 'tab:' + t.winId + ':' + t.id,
+    domain: (() => { try { return new URL(t.url).hostname.replace(/^www\./i, ''); } catch { return ''; } })(),
+    title: t.title || t.url || 'New tab', meta: (t.winId !== S?.winId ? 'Other window · ' : '') + (t.workspaceName ? t.workspaceName + ' · ' : '') + (t.url || ''), action: () => window.dexerion.invoke('dex:focus-search-tab', t.winId, t.id) }));
+  commandItems = window.DexCommandSearch.rank([...actions, ...tabs], commandQuery.value);
+  commandIndex = selected ? Math.max(0, commandItems.findIndex(item => item.key === selected)) : 0;
+  commandResults.replaceChildren();
+  for (const [i, item] of commandItems.entries()) {
+    const b = document.createElement('button'), title = document.createElement('span'), detail = document.createElement('small');
+    b.type = 'button';
+    b.id = 'command-option-' + i;
+    b.setAttribute('role', 'option');
+    b.tabIndex = -1;
+    title.textContent = item.title;
+    detail.textContent = item.meta;
+    b.append(title, detail);
+    b.onclick = () => runCommand(i);
+    commandResults.append(b);
+  }
+  if (!commandItems.length) commandResults.textContent = 'No matches';
+  showCommandSelection();
+}
+function showCommandSelection() {
+  [...commandResults.children].forEach((b, i) => {
+    b.classList.toggle('selected', i === commandIndex);
+    b.setAttribute('aria-selected', String(i === commandIndex));
+  });
+  const selected = commandResults.children[commandIndex];
+  if (selected) {
+    commandQuery.setAttribute('aria-activedescendant', selected.id);
+    selected.scrollIntoView({ block: 'nearest' });
+  } else commandQuery.removeAttribute('aria-activedescendant');
+}
+async function runCommand(index) {
+  const item = commandItems[index];
+  if (!item) return;
+  commandAccepted = true;
+  commandDialog.close();
+  await window.dexerion.invoke('dex:command-palette-visible', false).catch(() => {});
+  try { await item.action(); } catch (err) { commandStatus(err.message); }
+}
+function openCommands(tabsOnly, invocation) {
+  if (commandDialog.open || workspaceDialog.open || document.body.classList.contains('html-fs')) return;
+  const fromPage = Number.isSafeInteger(invocation) && invocation > 0;
+  commandReturnFocus = fromPage ? null : document.activeElement;
+  commandAccepted = false;
+  commandTabsOnly = tabsOnly;
+  $('#command-label').textContent = tabsOnly ? 'Search open tabs' : 'Command palette';
+  commandQuery.placeholder = tabsOnly ? 'Search tab titles or addresses' : 'Search commands or open tabs';
+  commandQuery.value = '';
+  commandTabs = (S?.tabs || []).map(t => ({ ...t, winId: S.winId }));
+  commandComposing = false;
+  commandDialog.showModal();
+  commandQuery.setAttribute('aria-expanded', 'true');
+  drawCommandItems();
+  const request = ++commandFetch;
+  window.dexerion.invoke('dex:search-open-tabs').then(tabs => {
+    if (!commandDialog.open || request !== commandFetch) return;
+    commandTabs = tabs;
+    if (!commandComposing) drawCommandItems(true);
+  }).catch(() => {});
+  commandQuery.focus();
+  window.dexerion.invoke('dex:command-palette-visible', true, fromPage ? invocation : undefined).catch(() => {});
+}
+$('#rail-tab-search')?.addEventListener('click', () => {
+  closeMenu();
+  openCommands(true);
+});
+commandDialog.addEventListener('close', () => {
+  if (!commandDialog.open) {
+    commandComposing = false;
+    commandQuery.setAttribute('aria-expanded', 'false');
+    commandQuery.removeAttribute('aria-activedescendant');
+    const opener = commandReturnFocus;
+    commandReturnFocus = null;
+    if (commandAccepted) { commandAccepted = false; return; }
+    window.dexerion.invoke('dex:command-palette-visible', false, true).catch(() => {});
+    if (opener?.isConnected && opener !== document.body && !opener.closest('[hidden],[inert]')) opener.focus();
+  }
+});
+commandQuery.addEventListener('compositionstart', () => { commandComposing = true; });
+commandQuery.addEventListener('compositionend', () => { commandComposing = false; drawCommandItems(); });
+commandQuery.addEventListener('input', e => { if (!window.DexCommandSearch.ignoresKey(e, commandComposing)) drawCommandItems(); });
+commandDialog.addEventListener('keydown', e => {
+  if (window.DexCommandSearch.ignoresKey(e, commandComposing)) return;
+  if (e.key === 'Escape') {
+    // Chromium otherwise lets a populated search input consume the first Escape.
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) commandDialog.close();
+    return;
+  }
+  if (e.key === 'Enter' && e.target === commandQuery) { e.preventDefault(); runCommand(commandIndex); }
+  if (!commandItems.length || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+  e.preventDefault();
+  commandQuery.focus();
+  commandIndex = (commandIndex + (e.key === 'ArrowDown' ? 1 : -1) + commandItems.length) % commandItems.length;
+  showCommandSelection();
+});
 
 let lastAct = '', lastActT = 0;
-function menuAction(m) {
-  // Shortcuts can arrive twice (shell key handler + app-menu accelerator);
-  // collapse duplicates so one press never opens two tabs etc.
+function menuAction(m, invocation) {
+  if (m === 'toggle-options-menu') return toggleOptionsMenu(true, true);
+  // Shortcuts can arrive twice (shell key handler + app-menu accelerator).
+  // Address and palette ownership are focus transitions, not side effects.
+  // openCommands itself ignores duplicates while the dialog is already open.
   const now = Date.now();
-  if (m === lastAct && now - lastActT < 350) return;
-  lastAct = m; lastActT = now;
+  const focusCommand = m === 'focus-url' || m === 'tab-search' || m === 'command-palette';
+  // An explicit menu or palette choice is delivered once. Keep its bookmark
+  // action independent of the shortcut guard, including across rapid tab switches.
+  if (m !== 'bookmark' || invocation !== 'explicit-bookmark-choice') {
+    if (!focusCommand && m === lastAct && now - lastActT < 350) return;
+    lastAct = m; lastActT = now;
+  }
   closeMenu();
   if (!S) return;
   const act = S && S.tabs.find(t => t.id === S.active);
   const url = act && act.url;
+  if (m === 'task-references') {
+    const opened = S.tabs.find(t => t.url === 'dexerion://task-references');
+    return (opened ? window.dexerion.invoke('dex:activate-tab', opened.id) :
+      window.dexerion.invoke('dex:new-tab', 'dexerion://task-references', false))
+      .catch(() => commandStatus('Could not open task references.'));
+  }
+  if (m === 'attach-task-reference') {
+    return window.dexerion.invoke('dex:task-references-stage').then(result => {
+      if (!result?.ok) commandStatus('Open an eligible web page to attach it.');
+    }).catch(() => commandStatus('Could not open task references.'));
+  }
+  if (m === 'find-page') openPageFind();
+  if (m === 'command-palette' || m === 'tab-search') openCommands(m === 'tab-search', invocation);
+  if (m === 'privacy' || m === 'reading') {
+    let origin = '';
+    if (m === 'privacy') {
+      try {
+        const source = new URL(url);
+        if (['http:', 'https:'].includes(source.protocol)) origin = source.origin;
+      } catch {}
+    }
+    const target = 'dexerion://' + m + (origin ? '?popupOrigin=' + encodeURIComponent(origin) : '');
+    window.dexerion.invoke('dex:new-tab', target, false).catch(err => commandStatus(err.message));
+  }
+  if (m === 'site-autoplay') {
+    let host = '';
+    try {
+      const page = new URL(url);
+      if (['http:', 'https:'].includes(page.protocol)) host = page.hostname;
+    } catch {}
+    const target = 'dexerion://privacy' + (host ? '?autoplayHost=' + encodeURIComponent(host) : '') + '#autoplay';
+    window.dexerion.invoke('dex:new-tab', target, false).catch(err => commandStatus(err.message));
+  }
+  if (browserCommands.has(m)) window.dexerion.invoke('dex:browser-command', m)
+    .then(result => commandStatus(result?.error || result?.message)).catch(err => commandStatus(err.message));
   if (m === 'new-tab') window.dexerion.invoke('dex:new-tab', 'dexerion://newtab', false);
   if (m === 'new-window') window.dexerion.invoke('dex:new-window');
+  if (m === 'new-private-window') window.dexerion.invoke('dex:new-private-window').catch(() => {});
   if (m === 'close-tab') window.dexerion.invoke('dex:close-tab', S.active);
   if (m === 'reopen-tab') window.dexerion.invoke('dex:reopen-closed');
   if (m === 'reload') window.dexerion.invoke('dex:nav', S.active, 'reload');
@@ -1159,6 +2305,10 @@ function menuAction(m) {
   if (m === 'focus-url') { omni.focus(); omni.select(); }
   if (m === 'bookmarks') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://bookmarks');
   if (m === 'history') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://history');
+  if (m === 'recently-closed' || m === 'saved-sessions') {
+    const target = m === 'recently-closed' ? 'dexerion://recently-closed' : 'dexerion://sessions';
+    window.dexerion.invoke('dex:new-tab', target, false).catch(err => commandStatus(err.message));
+  }
   if (m === 'downloads') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://downloads');
   if (m === 'extensions') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://extensions');
   if (m === 'settings') window.dexerion.invoke('dex:navigate', S.active, 'dexerion://settings');
@@ -1189,9 +2339,21 @@ function cycleTab(d) {
 // collapses double delivery (shell handler + app-menu accelerator).
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
-  if (!mod || !S) return;
+  if (!S || commandDialog.open || e.altKey) return;
+  if (!mod && (e.key === 'F9' || e.key === 'F11')) {
+    e.preventDefault(); menuAction(e.key === 'F9' ? 'reader' : 'fullscreen'); return;
+  }
+  if (!mod) return;
   const k = e.key.toLowerCase();
-  if (k === 't' && !e.shiftKey) { e.preventDefault(); menuAction('new-tab'); }
+  if (k === '+' || k === '=') { e.preventDefault(); menuAction('zoom-in'); }
+  else if (k === '-') { e.preventDefault(); menuAction('zoom-out'); }
+  else if (k === '0') { e.preventDefault(); menuAction('zoom-reset'); }
+  else if (k === 'f' && !e.shiftKey) { e.preventDefault(); menuAction('find-page'); }
+  else if (k === 'k' && !e.shiftKey) { e.preventDefault(); menuAction('command-palette'); }
+  else if (k === 'e' && e.shiftKey) { e.preventDefault(); menuAction('tab-search'); }
+  else if (k === 'p') { e.preventDefault(); menuAction(e.shiftKey ? 'new-private-window' : 'print'); }
+  else if (k === 's' && !e.shiftKey) { e.preventDefault(); menuAction('save-page'); }
+  else if (k === 't' && !e.shiftKey) { e.preventDefault(); menuAction('new-tab'); }
   else if (k === 'w') { e.preventDefault(); menuAction('close-tab'); }
   else if (e.shiftKey && k === 't') { e.preventDefault(); menuAction('reopen-tab'); }
   else if (e.key === 'Tab') { e.preventDefault(); menuAction(e.shiftKey ? 'prev-tab' : 'next-tab'); }
@@ -1199,7 +2361,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'r' && !e.shiftKey) { e.preventDefault(); menuAction('reload'); }
   else if (e.shiftKey && k === 'r') { e.preventDefault(); menuAction('hard-reload'); }
   else if (k === 'n' && !e.shiftKey) { e.preventDefault(); menuAction('new-window'); }
-  else if (k === 'd' && !e.shiftKey) { e.preventDefault(); menuAction('bookmark'); }
+  else if (k === 'd') { e.preventDefault(); menuAction(e.shiftKey ? 'bookmark-all-tabs' : 'bookmark'); }
   else if (k === 's' && e.shiftKey) { e.preventDefault(); menuAction('snip'); }
   else if (k === 'a' && e.shiftKey) { e.preventDefault(); menuAction('ai-panel'); }
   else if (k === 'o' && e.shiftKey) { e.preventDefault(); menuAction('ai-new-chat'); }
@@ -1221,7 +2383,7 @@ $('#store-install').onclick = async () => {
     window.dexerion.invoke('dex:navigate', S.active, 'dexerion://extensions');
   } catch (err) {
     announceToSR('Web Store install failed: ' + err.message);
-    alert('Web Store install failed: ' + err.message + '\nSee dexerion://extensions for manual options.');
+    await window.dexerion.invoke('dex:notice', 'Web Store install failed: ' + err.message + '\nSee dexerion://extensions for manual options.').catch(()=>{});
   }
 };
 $('#store-dismiss').onclick = () => { $('#store-banner').hidden = true; };
@@ -1278,34 +2440,48 @@ async function tasksRefresh() {
     if (Array.isArray(list)) { TASKS = list; renderTasks(); }
   } catch {}
 }
-function tkDueText(t) {
+const TASK_DATE_OPTIONS = { month: 'short', day: 'numeric' };
+const TASK_TIME_OPTIONS = { hour: '2-digit', minute: '2-digit' };
+function tkDueText(t, formatters) {
   if (!t || !t.dueMs) return '';
   const d = new Date(t.dueMs);
-  const day = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const valid = Number.isFinite(d.getTime());
+  const day = valid
+    ? (formatters.date ||= new Intl.DateTimeFormat(undefined, TASK_DATE_OPTIONS)).format(d)
+    : d.toLocaleDateString(undefined, TASK_DATE_OPTIONS);
   if (!t.hasTime) return day;
-  return day + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return day + ' ' + (valid
+    ? (formatters.time ||= new Intl.DateTimeFormat(undefined, TASK_TIME_OPTIONS)).format(d)
+    : d.toLocaleTimeString(undefined, TASK_TIME_OPTIONS));
+}
+function tkRun(action, ...args) {
+  tkShowErr('');
+  return window.dexerion.invoke(action, ...args).catch(err => {
+    tkShowErr(err?.message?.replace(/^Error:\s*/, '') || 'Could not save the task change.');
+  });
 }
 function tkRow(t) {
   const row = document.createElement('div');
   row.className = 'tk-row' + (t.done ? ' done' : '');
+  row.setAttribute('data-task-id', t.id);
   const box = document.createElement('button');
   box.type = 'button';
   box.className = 'tk-box';
   box.textContent = '✓';
   box.title = t.done ? 'Mark open' : 'Mark done';
   box.setAttribute('aria-label', (t.done ? 'Mark open: ' : 'Mark done: ') + t.title);
-  box.onclick = () => window.dexerion.invoke('dex:tasks-toggle', t.id, !t.done).catch(() => {});
+  box.onclick = () => tkRun('dex:tasks-toggle', t.id, !t.done);
   const main = document.createElement('div');
   main.className = 'tk-main';
   const b = document.createElement('b');
   b.textContent = t.title;
   b.title = t.notes || t.title;
   main.appendChild(b);
-  const meta = (t.notes ? t.notes + ' · ' : '') + tkDueText(t);
+  const meta = (t.notes ? t.notes + ' · ' : '') + t.due;
   if (meta) {
     const sm = document.createElement('small');
     sm.textContent = meta;
-    if (!t.done && t.dueMs < Date.now()) sm.classList.add('overdue');
+    if (t.overdue) sm.classList.add('overdue');
     main.appendChild(sm);
   }
   const dot = document.createElement('span');
@@ -1317,7 +2493,7 @@ function tkRow(t) {
   x.textContent = '×';
   x.title = 'Delete task';
   x.setAttribute('aria-label', 'Delete task: ' + t.title);
-  x.onclick = () => window.dexerion.invoke('dex:tasks-delete', t.id).catch(() => {});
+  x.onclick = () => tkRun('dex:tasks-delete', t.id);
   row.append(box, main, dot, x);
   return row;
 }
@@ -1348,13 +2524,35 @@ function tkSetView(view) {
   tkSyncListCap();
   if (view === 'compose') { const t = $('#tk-title'); if (t) t.focus(); }
 }
+let lastTaskPaint = null;
 function renderTasks() {
+  if ($('#rail-tasks').hidden) return;
   const badge = $('#tm-count');
   const count = $('#tk-count');
   const peek = $('#tk-peek');
   const list = $('#tk-list');
   if (!badge || !peek || !list) return;
-  const open = TASKS.filter((t) => t && !t.done);
+  // Share Intl setup within this render only. A later render picks up the
+  // current locale/time zone and still recomputes the overdue labels.
+  const formatters = {}, now = Date.now();
+  // Snapshot what each row actually shows (not the identity of the IPC
+  // objects). A title/load update from an unrelated tab must not throw away
+  // keyboard focus, scroll position, or both copies of the Tasks list.
+  const painted = TASKS.map(t => ({
+    id:t.id, title:t.title, notes:t.notes, priority:t.priority, done:t.done,
+    due:tkDueText(t, formatters), overdue:!t.done && t.dueMs < now,
+  }));
+  if (lastTaskPaint?.length === painted.length && painted.every((t, i) => {
+    const p = lastTaskPaint[i];
+    return p.id === t.id && p.title === t.title && p.notes === t.notes && p.priority === t.priority
+      && p.done === t.done && p.due === t.due && p.overdue === t.overdue;
+  })) return;
+  lastTaskPaint = painted;
+  const focused = document.activeElement;
+  const panel = focused?.closest('#tk-peek, #tk-list');
+  const focusedRow = panel && focused.closest('.tk-row');
+  const rowIndex = focusedRow ? Array.prototype.indexOf.call(panel.children, focusedRow) : -1;
+  const open = painted.filter(t => !t.done);
   if (open.length) {
     badge.hidden = false;
     badge.textContent = open.length > 9 ? '9+' : String(open.length);
@@ -1388,9 +2586,19 @@ function renderTasks() {
     d.textContent = 'No tasks yet — add one above.';
     list.appendChild(d);
   } else {
-    for (const t of TASKS) list.appendChild(tkRow(t));
+    for (const t of painted) list.appendChild(tkRow(t));
   }
   tkSyncListCap();
+  // A task can legitimately move or disappear (complete/delete). Keep
+  // keyboard navigation in its original list without stealing input focus.
+  if (panel) {
+    const rows = [...panel.querySelectorAll('.tk-row')];
+    const next = rows.find(row => row.dataset.taskId === focusedRow?.dataset.taskId)
+      || rows[Math.min(rowIndex, rows.length - 1)];
+    const control = focusedRow ? next?.querySelector(focused.classList.contains('tk-x') ? '.tk-x' : '.tk-box')
+      : panel.querySelector('.tk-more');
+    (control || $('#tk-add-toggle'))?.focus({ preventScroll:true });
+  }
 }
 function tkShowErr(msg) {
   const el = $('#tk-err');
@@ -1400,27 +2608,38 @@ function tkShowErr(msg) {
   el.textContent = String(msg);
 }
 const _tkForm = $('#tk-form');
+let tkAdding = false;
+function tkReadDraft() {
+  return {
+    title:$('#tk-title').value, notes:$('#tk-notes').value,
+    date:$('#tk-date').value, time:$('#tk-time').value, priority:$('#tk-pri').value,
+  };
+}
 if (_tkForm) _tkForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (tkAdding) return;
   tkShowErr('');
-  const title = $('#tk-title').value.trim();
-  const input = {
-    title,
-    notes: $('#tk-notes').value,
-    date: $('#tk-date').value,
-    time: $('#tk-time').value,
-    priority: $('#tk-pri').value,
-  };
+  const draft = tkReadDraft();
+  tkAdding = true;
+  $('#tk-add').disabled = true;
   try {
-    const res = await window.dexerion.invoke('dex:tasks-add', input);
+    const res = await window.dexerion.invoke('dex:tasks-add', { ...draft, title:draft.title.trim() });
     if (Array.isArray(res)) { TASKS = res; renderTasks(); }
-    $('#tk-title').value = '';
-    $('#tk-notes').value = '';
-    $('#tk-notes').style.height = '';
-    $('#tk-date').value = '';
-    $('#tk-time').value = '';
+    // A slow write must neither double-submit on Enter nor erase a new
+    // draft the person started typing before the first write finished.
+    const current = tkReadDraft();
+    if (Object.keys(draft).every(key => current[key] === draft[key])) {
+      $('#tk-title').value = '';
+      $('#tk-notes').value = '';
+      $('#tk-notes').style.height = '';
+      $('#tk-date').value = '';
+      $('#tk-time').value = '';
+    }
   } catch (err) {
     tkShowErr(err && err.message ? err.message.replace(/^Error:\s*/, '') : 'Could not add task.');
+  } finally {
+    tkAdding = false;
+    $('#tk-add').disabled = false;
   }
 });
 // Description box grows to fit its lines (wraps at the box width, never
@@ -1456,34 +2675,53 @@ if (_tkAddToggle) _tkAddToggle.onclick = () => {
 const _tkExpand = $('#tk-expand');
 if (_tkExpand) _tkExpand.onclick = () => tkSetView(tkView === 'list' ? 'peek' : 'list');
 const _tkClear = $('#tk-clear-done');
-if (_tkClear) _tkClear.onclick = () => window.dexerion.invoke('dex:tasks-clear-done').catch(() => {});
-// Independent expand: hovering one mini shows only that panel when the rail
-// opens; hovering the tabs shows both. New listeners only — the rail's own
-// hover/stow timers and widths are untouched.
-function tkRailMode(mode) {
-  const el = $('#tabstrip');
-  if (!el) return;
-  el.classList.toggle('show-tasks', mode === 'tasks');
-  el.classList.toggle('show-pomo', mode === 'pomo');
-}
-(function tkBindMini() {
-  const tm = $('#tm-open');
-  if (tm && !tm._tkMode) {
-    tm._tkMode = true;
-    tm.addEventListener('mouseenter', () => tkRailMode('tasks'));
-    tm.addEventListener('focus', () => tkRailMode('tasks'));
-  }
-  const rm = $('#rail-mini');
-  if (rm && !rm._tkMode) {
-    rm._tkMode = true;
-    rm.addEventListener('mouseenter', () => tkRailMode('pomo'));
-    const rs = $('#rm-start');
-    if (rs) rs.addEventListener('focus', () => tkRailMode('pomo'));
-  }
-  const tabs = $('#tabs');
-  if (tabs && !tabs._tkMode) {
-    tabs._tkMode = true;
-    tabs.addEventListener('mouseenter', () => tkRailMode(''));
-  }
-})();
+if (_tkClear) _tkClear.onclick = () => tkRun('dex:tasks-clear-done');
 tasksRefresh();
+
+
+// Keep optional chrome modules out of the shell's critical initialization
+// path. A local script can be unavailable on a renderer reload; retry its
+// known packaged asset once without preventing navigation or other handlers.
+function restoreSidebarModule(globalName, filename) {
+  if (window[globalName]) return Promise.resolve(window[globalName]);
+  return new Promise(resolve => {
+    const script = document.createElement('script');
+    script.src = './' + filename + '?sidebar-reload=1';
+    function finish() {
+      script.remove();
+      resolve(window[globalName] || null);
+    }
+    script.addEventListener('load', finish, { once: true });
+    script.addEventListener('error', finish, { once: true });
+    document.head.append(script);
+  });
+}
+async function initializeSidebar() {
+  const railModule = window.DexTabRail || await restoreSidebarModule('DexTabRail', 'tab-rail.js');
+  if (!railModule) throw new Error('Tab sidebar controls could not be reloaded.');
+  const tabRail = railModule.mount(document, window, reportChrome);
+  tabRailController = tabRail;
+  window.DexSidebarRailSettings = { read: tabRail.read, apply: tabRail.apply };
+  const toolsModule = window.DexSidebarTools || await restoreSidebarModule('DexSidebarTools', 'sidebar-tools.js');
+  if (!toolsModule) throw new Error('Sidebar tools could not be reloaded.');
+  window.DexSidebarToolSettings = toolsModule.mount(document, window, tabRail, {
+    timer() { if (S) updateTimer(S); },
+    tasks() { renderTasks(); },
+  });
+}
+initializeSidebar().catch(error => console.warn('[dexerion]', error.message));
+
+const toolbarControls = $('#toolbar-controls');
+toolbarControls.addEventListener('focusin', ({ target }) => {
+  // Chromium can leave a partly visible focused button under the pinned Menu.
+  // Scroll only this strip; do not pan the shell or move the address row.
+  if (target.matches('button:focus-visible') && toolbarControls.scrollWidth > toolbarControls.clientWidth)
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant', container: 'nearest' });
+});
+toolbarControls.addEventListener('scroll', () => addressSuggestions?.updateAnchor(), { passive: true });
+windowOverlay?.addEventListener('geometrychange', updateWindowOverlay);
+window.dexerion.onRendererEvent('dex:window-fullscreen', on => {
+  windowFullscreen = Boolean(on);
+  updateWindowOverlay();
+});
+updateWindowOverlay();

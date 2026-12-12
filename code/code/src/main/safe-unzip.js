@@ -96,7 +96,7 @@ function human(bytes) {
  * Extract a zip into `destDir`.
  *
  * @param {Function} AdmZipCtor  the adm-zip constructor
- * @param {string}   filePath    the archive to read
+ * @param {string|Buffer} filePath  the archive path or bytes to read
  * @param {string}   destDir     the folder to write into (created if missing)
  * @param {object}   [options]   { limits } - the caps above
  * @returns {{files:number, bytes:number, skipped:string[]}}
@@ -118,9 +118,10 @@ function extractZipSafely(AdmZipCtor, filePath, destDir, options) {
   for (const entry of entries) {
     const name = safeEntryName(entry.entryName);
     if (!name) { skipped.push(String(entry.entryName)); continue; }
-    // Windows is case-insensitive: "a.js" and "A.js" are one file, and the
-    // archive could use that to write one and read another.
-    const key = name.toLowerCase();
+    // Match aliases before writing. Windows commonly ignores case and
+    // filesystems such as macOS may equate distinct Unicode spellings of a name.
+    // Keep the original spelling on disk for valid extension paths.
+    const key = name.normalize('NFC').toLowerCase().normalize('NFC');
     if (seen.has(key)) { skipped.push(name); continue; }
     seen.add(key);
     if (isSymlinkEntry(entry)) { skipped.push(name); continue; }

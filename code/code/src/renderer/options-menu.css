@@ -1,0 +1,54 @@
+/* No full-window scrim: this view is exactly the options panel area. */
+body { background:transparent; }
+#dmenu {
+  height:100%; overflow:auto; overscroll-behavior:contain;
+  scrollbar-width:thin;
+  background:var(--bg2); border:1px solid var(--hair2);
+  border-radius:var(--r-lg); padding:calc(6px * var(--dx-ui-scale, 1));
+}
+.mitem:focus-visible { outline-offset:-2px; }
+.mitem .tx { min-width:0; overflow-wrap:anywhere; }
+.mitem kbd { flex:none; }
+.mgroup { padding:calc(3px * var(--dx-ui-scale, 1)) 0; }
+.mgroup + .mgroup { border-top:1px solid var(--hair); margin-top:calc(3px * var(--dx-ui-scale, 1)); }
+.mlabel {
+  font-family:var(--font-display); font-size:calc(9.5px * var(--dx-ui-scale, 1)); letter-spacing:.16em;
+  text-transform:uppercase; color:var(--faint); padding:calc(9px * var(--dx-ui-scale, 1)) calc(11px * var(--dx-ui-scale, 1)) calc(5px * var(--dx-ui-scale, 1));
+}
+.mitem {
+  display:flex; align-items:center; gap:calc(11px * var(--dx-ui-scale, 1)); width:100%; min-height:calc(36px * var(--dx-ui-scale, 1));
+  background:none; border:none; color:var(--fg); text-align:left;
+  padding:calc(8px * var(--dx-ui-scale, 1)) calc(11px * var(--dx-ui-scale, 1)); cursor:pointer; border-radius:var(--r-sm);
+  /* Visible by DEFAULT; the shared pop keyframes move only, never fade. */
+  font-size:calc(13px * var(--dx-ui-scale, 1)); opacity:1; animation:pop .2s var(--ease) forwards;
+  transition:background var(--dur-fast) var(--ease);
+}
+.mitem:hover, .mitem:focus-visible { background:var(--hover); }
+.mitem .ic { width:calc(18px * var(--dx-ui-scale, 1)); display:grid; place-items:center; color:var(--muted); flex:none; }
+.mitem .ic svg { display:block; }
+.mitem:hover .ic { color:var(--accent); }
+.mitem .tx { flex:1; }
+.mitem kbd {
+  font-family:var(--font-mono); font-size:calc(10px * var(--dx-ui-scale, 1)); color:var(--faint);
+  background:var(--hover); border:1px solid var(--hair);
+  border-radius:calc(4px * var(--dx-ui-scale, 1)); padding:calc(2px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1));
+}
+.mfoot {
+  padding:calc(9px * var(--dx-ui-scale, 1)) calc(11px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1)); margin-top:calc(4px * var(--dx-ui-scale, 1)); font-size:calc(11px * var(--dx-ui-scale, 1)); color:var(--faint);
+  display:flex; align-items:center; gap:calc(8px * var(--dx-ui-scale, 1));
+  border-top:1px solid var(--hair);
+}
+.mdot { width:calc(5px * var(--dx-ui-scale, 1)); height:calc(5px * var(--dx-ui-scale, 1)); border-radius:50%; background:var(--ok); }
+
+.mstatus {
+  font-size:calc(10px * var(--dx-ui-scale, 1)); color:var(--muted); flex:none;
+}
+.mgraphics .tx small {
+  display:block; margin-top:calc(3px * var(--dx-ui-scale, 1));
+  font-size:calc(11px * var(--dx-ui-scale, 1)); color:var(--muted); line-height:1.45;
+}
+.mgraphics[aria-checked="true"] .ic { color:var(--accent); }
+.mgraphics-help {
+  margin:0; padding:calc(9px * var(--dx-ui-scale, 1)) calc(11px * var(--dx-ui-scale, 1));
+  font-size:calc(11px * var(--dx-ui-scale, 1)); color:var(--muted); line-height:1.45;
+}

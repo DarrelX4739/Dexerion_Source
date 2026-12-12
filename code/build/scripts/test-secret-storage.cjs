@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const { syntheticKeyring } = require('./synthetic-keyring.cjs');
 const storage = require('../../code/src/main/secret-storage');
+const { createCredentialVault } = require('../../code/src/main/credential-vault');
 
 function dir(t) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-synthetic-secrets-'));
@@ -48,14 +49,18 @@ test('ordinary profile saves leave locked legacy password bytes alone; unlock mi
   fs.writeFileSync(file, old);
   profile.load(); // Includes first-run seeding without overwriting logins.
   const a = profile.loadAccountData('default');
-  assert.equal(a.logins, null);
+  const vault = createCredentialVault(keyring);
+  assert.deepEqual(a.logins, [legacyLogin]);
   a.history.push({ url: 'https://example.test' });
   assert.equal(profile.saveAccountData('default', a), true);
   assert.equal(fs.readFileSync(file, 'utf8'), old);
-  assert.throws(() => profile.loginRows('default', a), /Unlock your system keychain/);
+  assert.equal(vault.importLegacyRows('default', a.logins), null);
   unlocked = true;
-  const [r] = profile.loginRows('default', a);
-  assert.equal(storage.open(keyring, r.secret), password);
+  const [r] = vault.importLegacyRows('default', a.logins);
+  const scope = { profileId:'default', origin:r.origin, username:r.username };
+  assert.equal(vault.open(scope, r.secret), password);
+  assert.equal(vault.open({ ...scope, profileId:'other' }, r.secret), null);
+  assert.ok(profile.saveAccountLogins('default', [r]));
   assert.equal(r.origin, login.origin);
   assert.equal(r.updatedAt, 2);
   const encrypted = fs.readFileSync(file, 'utf8');
@@ -64,7 +69,7 @@ test('ordinary profile saves leave locked legacy password bytes alone; unlock mi
   assert.deepEqual(again.logins, [r]);
   assert.equal(fs.readFileSync(file, 'utf8'), encrypted); // idempotent
   assert.deepEqual(profile.loadAccountData('other').logins, []);
-  profile.saveLogins('default', []);
+  assert.ok(profile.saveAccountLogins('default', []));
   assert.deepEqual(profile.loadAccountData('default').logins, []);
 });
 

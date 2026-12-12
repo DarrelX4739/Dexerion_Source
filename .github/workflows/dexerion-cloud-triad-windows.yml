@@ -1,0 +1,189 @@
+# Separate external-link score and unscored diagnostic modes; an explicit E-dev trailer chooses one.
+name: Dexerion cloud triad (Windows external-link baseline)
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-cloud-triad-windows.yml']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && (contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows]')
+          || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-diagnose]')
+          || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-ready]')
+          || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-fit]')
+          || contains(github.event.head_commit.message, '[dexerion-cloud-triad-windows-repeat]'))
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      DEX_STOCK_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+      DEX_STOCK_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      DX_BEFORE: ${{ github.event.before }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require exact one-commit E-dev experiment scope
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
+              $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:DX_BEFORE -cnotmatch '^[a-f0-9]{40}$') {
+            throw 'HOLD: workflow_scope'
+          }
+          $head = git rev-parse HEAD
+          $parent = git show -s --format=%P HEAD
+          $messageLines = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
+          $trailer = $messageLines[-1]
+          $normal = '[dexerion-cloud-triad-windows]'
+          $diagnostic = '[dexerion-cloud-triad-windows-diagnose]'
+          $ready = '[dexerion-cloud-triad-windows-ready]'
+          $natural = '[dexerion-cloud-triad-windows-fit]'
+          $repeat = '[dexerion-cloud-triad-windows-repeat]'
+          if ($trailer -ceq $normal) { $mode = 'triad' }
+          elseif ($trailer -ceq $diagnostic) { $mode = 'diagnose' }
+          elseif ($trailer -ceq $ready) { $mode = 'measure-ready' }
+          elseif ($trailer -ceq $natural) { $mode = 'measure-natural' }
+          elseif ($trailer -ceq $repeat) { $mode = 'measure-repeat' }
+          else { throw 'HOLD: commit_marker' }
+          $distinctModes = @(@($normal, $diagnostic, $ready, $natural, $repeat) | Where-Object { $messageLines -ccontains $_ })
+          if ($distinctModes.Count -ne 1) {
+            throw 'HOLD: conflicting_markers'
+          }
+          $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          $workflow = '.github/workflows/dexerion-cloud-triad-windows.yml'
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_BEFORE -or
+              $paths -cnotcontains $workflow -or
+              @($paths | Where-Object { $_ -cne $workflow -and $_ -cnotmatch '^experiments/cloud-triad-windows/[A-Za-z0-9_.-]+$' }).Count -ne 0) {
+            throw 'HOLD: commit_scope'
+          }
+          if ($mode -cin @('measure-ready', 'measure-natural', 'measure-repeat') -and
+              ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1')) {
+            throw 'HOLD: ready_host_image'
+          }
+          "DX_WIN_MODE=$mode" >> $env:GITHUB_ENV
+          Write-Output 'DEX_WIN_SCOPE_PASS'
+      - name: Verify Windows desktop and owned lifetime control
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $scope = Join-Path $env:RUNNER_TEMP ('dx-triad-win-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: temporary_scope_preexists' }
+          New-Item -ItemType Directory -Path $scope -ErrorAction Stop | Out-Null
+          "DX_WIN_SCOPE=$scope" >> $env:GITHUB_ENV
+          $base = 'experiments/cloud-triad-windows'
+          $receipt = Join-Path $scope 'desktop.json'
+          & python "$base/run_win_triad.py" desktop --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          & python "$base/ci_receipt.py" desktop $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) { throw 'HOLD: desktop_gate' }
+      - name: Require the installed OEM Windows browser images
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:DX_CHROME = ''
+          $env:DX_EDGE = ''
+          . './experiments/cloud-triad-windows/ci_identity.ps1'
+          try {
+            $chrome = Read-OemImage -Role 'chrome'
+            $edge = Read-OemImage -Role 'edge'
+            if ($chrome.Path -ceq $edge.Path -or $chrome.Sha -ceq $edge.Sha) { throw 'same identity' }
+            "DX_CHROME=$($chrome.Path)" >> $env:GITHUB_ENV
+            "DX_EDGE=$($edge.Path)" >> $env:GITHUB_ENV
+            "DX_CHROME_SHA=$($chrome.Sha)" >> $env:GITHUB_ENV
+            "DX_EDGE_SHA=$($edge.Sha)" >> $env:GITHUB_ENV
+            "DX_CHROME_VERSION=$($chrome.Version)" >> $env:GITHUB_ENV
+            "DX_EDGE_VERSION=$($edge.Version)" >> $env:GITHUB_ENV
+          } catch { throw 'HOLD: oem_identity' }
+          Write-Output "DEX_WIN_OEM_PASS chrome $($chrome.Version) $($chrome.Sha) edge $($edge.Version) $($edge.Sha)"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+          path: benchmark-product
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          architecture: x64
+      - name: Build exact source as an unpacked Windows app (no installer or publication)
+        working-directory: benchmark-product/code/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:DEX_STOCK_PIN -or
+              (git rev-parse 'HEAD^{tree}') -cne $env:DEX_STOCK_TREE) { throw 'HOLD: stock_source_identity' }
+          $target = Join-Path $env:DX_WIN_SCOPE 'dist'
+          & npm.cmd ci --include=dev *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: locked_build_dependencies' }
+          & node node_modules/electron/install.js *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: locked_electron_runtime' }
+          & node node_modules/electron-builder/cli.js --win dir --x64 --config electron-builder.json "--config.directories.output=$target" --publish never *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: stock_package_failed' }
+          $exe = Join-Path $target 'win-unpacked/Dexerion.exe'
+          $archive = Join-Path $target 'win-unpacked/resources/app.asar'
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'HOLD: stock_package_missing' }
+          & node scripts/check-packaged-footprint.cjs $archive *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: stock_asar_footprint' }
+          $readMetadata = @'
+          const fs = require('node:fs');
+          const { extractFile } = require('@electron/asar');
+          const version = JSON.parse(extractFile(process.argv[1], 'package.json').toString()).version;
+          const p = require('./package.json');
+          const lock = require('./package-lock.json').packages;
+          const runtime = fs.readFileSync('node_modules/electron/dist/version', 'utf8').trim().replace(/^v/, '');
+          if (!/^\d+\.\d+\.\d+$/.test(version) || version !== p.version ||
+              runtime !== p.devDependencies.electron || runtime !== lock['node_modules/electron'].version) process.exit(1);
+          process.stdout.write(version + ' ' + runtime);
+          '@
+          $metadata = & node -e $readMetadata $archive 2>$null
+          $metadataExit = $LASTEXITCODE
+          $m = [regex]::Match([string]$metadata, '^(\d+\.\d+\.\d+) (\d+\.\d+\.\d+)$')
+          if ($metadataExit -ne 0 -or !$m.Success) { throw 'HOLD: stock_asar_identity' }
+          $version = $m.Groups[1].Value; $runtime = $m.Groups[2].Value
+          $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $asarSha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "DX_EXE=$exe" >> $env:GITHUB_ENV
+          "DX_ASAR=$archive" >> $env:GITHUB_ENV
+          "DX_EXE_SHA=$exeSha" >> $env:GITHUB_ENV
+          "DX_ASAR_SHA=$asarSha" >> $env:GITHUB_ENV
+          "DX_DEXERION_VERSION=$version" >> $env:GITHUB_ENV
+          Write-Output "DEX_WIN_STOCK_PASS $env:DEX_STOCK_PIN $env:DEX_STOCK_TREE $version $runtime $exeSha $asarSha"
+      - name: Run the explicitly selected comparison or unscored diagnostic
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $base = 'experiments/cloud-triad-windows'
+          $mode = $env:DX_WIN_MODE
+          if ($mode -cnotin @('triad', 'diagnose', 'measure-ready', 'measure-natural', 'measure-repeat')) { throw 'HOLD: invalid_mode' }
+          $receipt = Join-Path $env:DX_WIN_SCOPE "$mode.json"
+          . "./$base/ci_identity.ps1"
+          & python "$base/run_win_triad.py" $mode --dexerion $env:DX_EXE --chrome $env:DX_CHROME --edge $env:DX_EDGE --source $env:DEX_STOCK_PIN --source-tree $env:DEX_STOCK_TREE --dexerion-version $env:DX_DEXERION_VERSION --chrome-version $env:DX_CHROME_VERSION --edge-version $env:DX_EDGE_VERSION --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          try {
+            $chrome = Read-OemImage -Role 'chrome'
+            $edge = Read-OemImage -Role 'edge'
+            if ($chrome.Path -cne $env:DX_CHROME -or $edge.Path -cne $env:DX_EDGE -or
+                $chrome.Sha -cne $env:DX_CHROME_SHA -or $edge.Sha -cne $env:DX_EDGE_SHA -or
+                $chrome.Version -cne $env:DX_CHROME_VERSION -or $edge.Version -cne $env:DX_EDGE_VERSION -or
+                (Get-FileHash -LiteralPath $env:DX_EXE -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_EXE_SHA -or
+                (Get-FileHash -LiteralPath $env:DX_ASAR -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_ASAR_SHA) { throw 'input changed' }
+          } catch { throw 'HOLD: input_drift_or_unreadable' }
+          & python "$base/ci_receipt.py" $mode $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) {
+            if ($mode -ceq 'diagnose') { throw 'HOLD: diagnose_gate' }
+            if ($mode -ceq 'measure-ready') { throw 'HOLD: measure_ready_gate' }
+            if ($mode -ceq 'measure-natural') { throw 'HOLD: measure_natural_gate' }
+            if ($mode -ceq 'measure-repeat') { throw 'HOLD: measure_repeat_gate' }
+            throw 'HOLD: triad_gate'
+          }

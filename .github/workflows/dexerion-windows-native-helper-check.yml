@@ -1,0 +1,153 @@
+# Check-only qualification against an inert process-owned window. No browser or native input.
+name: Dexerion Windows native helper check
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-native-helper-check.yml']
+permissions:
+  contents: read
+jobs:
+  native-helper-check:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '4033b0251f77461c4af84337c62fea1dbd1958ab'
+      && contains(github.event.head_commit.message, '[dexerion-windows-native-helper-check]')
+    runs-on: windows-2025
+    timeout-minutes: 6
+    env:
+      DX_HELPER_PREDECESSOR: '4033b0251f77461c4af84337c62fea1dbd1958ab'
+      DX_HELPER_DRIVER_BLOB: 'ce9f88ce46af85292a9c892a6aa53a1cf97a613c'
+      DX_HELPER_DRIVER_SHA: 'a78340f3ce0aa44a50eb1eb998c3af248ca1dcf8bae2838ad02359d31447983f'
+      DX_HELPER_BEFORE: ${{ github.event.before }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Admit only the exact helper-only commit on the same public desktop image
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_REF -cne 'refs/heads/E-dev' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:DX_HELPER_BEFORE -cne $env:DX_HELPER_PREDECESSOR) {
+            throw 'HOLD: helper_scope'
+          }
+          if ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: helper_host' }
+          $head = git rev-parse HEAD
+          $parent = git show -s --format=%P HEAD
+          $tail = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
+          $changed = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          $allowed = @('.github/workflows/dexerion-windows-native-helper-check.yml',
+            'experiments/windows-media-consent/qualify_native_helper.cjs')
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_HELPER_PREDECESSOR -or
+              $tail -cne '[dexerion-windows-native-helper-check]' -or
+              $changed.Count -ne $allowed.Count -or
+              @($changed | Where-Object { $allowed -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: helper_commit_scope' }
+          if ((git rev-parse 'HEAD:experiments/windows-media-consent/run_win_media_qa.cjs') -cne $env:DX_HELPER_DRIVER_BLOB) {
+            throw 'HOLD: helper_driver_blob'
+          }
+          Write-Output 'DEX_NATIVE_HELPER_SCOPE_PASS'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          architecture: x64
+      - name: Classify available GPU capability (no workload)
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          # Read-only capability check; no browser or workload. Emit only one classification.
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $state = 'CAPABILITY_INSPECTION_INCONCLUSIVE'
+          try {
+            $vendor = @(Get-CimInstance Win32_VideoController -OperationTimeoutSec 4 | Where-Object {
+              $_.PNPDeviceID -match '^PCI\\VEN_(?:10DE|1002|8086)(?:&|$)' -and
+              $_.DriverVersion -and
+              $_.Name -notmatch '(?i)basic display|remote display|hyper-v video|virtual display|render only'
+            }).Count -gt 0
+            try {
+              $set = Get-Counter -ListSet 'GPU Engine'
+              $rows = @($set.PathsWithInstances | Where-Object {
+                $_ -match '(?i)\\GPU Engine\(pid_\d+_.+\)\\(?:Utilization Percentage|Running Time)$'
+              }).Count -gt 0
+            } catch { $rows = $false }
+            if ($vendor -and $rows) { $state = 'ADAPTER_AND_COUNTER_ROWS_REQUIRE_CALIBRATION' }
+            elseif ($vendor) { $state = 'VENDOR_ADAPTER_COUNTER_ROWS_UNVERIFIED' }
+            elseif ($rows) { $state = 'COUNTER_ROWS_WITHOUT_QUALIFIED_ADAPTER' }
+            else { $state = 'NO_VENDOR_ADAPTER_OR_COUNTER_ROWS_PROVED' }
+          } catch {}
+          Write-Output ('DEX_GPU_HOST_WITNESS '+$state)
+      - name: Run embedded check mode on an inert test-owned window and report fixed evidence
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $scope = Join-Path $env:RUNNER_TEMP ('dx-native-helper-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: helper_private_scope' }
+          New-Item -ItemType Directory -Path $scope -ErrorAction Stop | Out-Null
+          # Read raw Git bytes to avoid any Windows checkout line-ending conversion.
+          $copyExact = @'
+          const {execFileSync}=require('node:child_process');
+          const fs=require('node:fs');
+          const path=require('node:path');
+          const {createHash}=require('node:crypto');
+          const files=['run_win_media_qa.cjs','qualify_native_helper.cjs'];
+          for(const f of files){
+            const b=execFileSync('git',['cat-file','blob','HEAD:experiments/windows-media-consent/'+f],
+              {maxBuffer:131072,stdio:['ignore','pipe','ignore']});
+            if(b.length<1 || b.length>65536)process.exit(1);
+            if(f===files[0] && createHash('sha256').update(b).digest('hex')!==process.env.DX_HELPER_DRIVER_SHA)process.exit(1);
+            fs.writeFileSync(path.join(process.argv[1],f),b,{flag:'wx'});
+          }
+          '@
+          & node -e $copyExact $scope *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: helper_exact_bytes' }
+          $driver = Join-Path $scope 'qualify_native_helper.cjs'
+          $receipt = Join-Path $scope 'check-receipt.json'
+          & node $driver --self-test *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: helper_contract' }
+          & node $driver --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          $project = @'
+          const fs=require('node:fs');
+          const want=new Set(['status','stage','guard']);
+          const holdStages=new Set(['unsupported_host','driver_identity_unverified','powershell_launch_unverified',
+            'helper_parse_unverified','helper_compile_unverified','owned_window_unverified','native_check_unverified','cleanup_unverified']);
+          const checkGuards=new Set(['dpi_context','process','image','foreground','visibility','window_dpi']);
+          let out={status:'HOLD',stage:'receipt_missing_or_rejected',guard:null};
+          try{
+            const file=process.argv[1], code=process.argv[2];
+            if(!fs.lstatSync(file).isFile())throw new Error();
+            const fd=fs.openSync(file,'r');
+            let text;
+            try{
+              const bytes=Buffer.alloc(513);
+              const st=fs.fstatSync(fd);
+              if(!st.isFile() || st.size<1 || st.size>512)throw new Error();
+              const used=fs.readSync(fd,bytes,0,bytes.length,0);
+              if(used!==st.size || !bytes.subarray(0,used).every(v=>v<128))throw new Error();
+              text=bytes.subarray(0,used).toString('ascii').replace(/\r?\n$/,'');
+            }finally{fs.closeSync(fd);}
+            const d=JSON.parse(text);
+            if(JSON.stringify(d)!==text || d===null || typeof d!=='object' || Array.isArray(d) ||
+                Object.keys(d).length!==3 || ![...want].every(k=>Object.hasOwn(d,k)))throw new Error();
+            if(code==='0' && d.status==='PASS' && d.stage==='complete' && d.guard===null){
+              out={status:'PASS',stage:'complete',guard:null};
+            }else if(code==='2' && d.status==='HOLD' && holdStages.has(d.stage) &&
+                (d.guard===null || (d.stage==='native_check_unverified' && checkGuards.has(d.guard)))){
+              out={status:'HOLD',stage:d.stage,guard:d.guard};
+            }
+          }catch{}
+          console.log('DEX_NATIVE_HELPER_RECEIPT '+JSON.stringify(out));
+          process.exitCode=out.status==='PASS'?0:1;
+          '@
+          & node -e $project $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) { throw 'HOLD: helper_native_check_gate' }

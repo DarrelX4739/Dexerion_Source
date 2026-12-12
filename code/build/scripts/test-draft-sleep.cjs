@@ -17,8 +17,7 @@ async function fixture(html) {
   win.require = () => ({ contextBridge: { exposeInMainWorld: (k, v) => { exposed[k] = v; } }, ipcRenderer: {} });
   win.eval(preload);
   if (win.document.readyState !== 'complete') await new Promise(r => win.addEventListener('load', r, { once: true }));
-  assert.deepEqual(Object.keys(exposed), ['dexerion']);
-  assert(!('__dexerionSafeToDiscard' in exposed.dexerion));
+  assert.deepEqual(Object.keys(exposed), []);
   return { win, safe: () => win.__dexerionSafeToDiscard(), close: () => win.close() };
 }
 

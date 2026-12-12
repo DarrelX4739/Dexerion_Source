@@ -5,8 +5,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 assert.equal(process.platform, 'linux');
-assert.equal(process.env.GITHUB_ACTIONS, 'true');
-assert(['refs/heads/mock', 'refs/heads/S1'].includes(process.env.GITHUB_REF));
+require('./hosted-ref.cjs').requireHostedRehearsal();
 const [, , mode, target, image, profile, proof] = process.argv;
 assert(['exercise', 'verify'].includes(mode));
 for (const file of [image, profile, ...(mode === 'exercise' ? [proof] : [])]) {
@@ -59,7 +58,7 @@ async function attach() {
       });
       const updater = createUpdater({
         app:host, info, profile:{data:{settings:{}}},
-        dialog:{showMessageBox:async options => record({message:options.message})},
+        showRecovery:async (_parent, options) => record({message:options.message}),
         check:async () => ({}),
         openPrompt:async () => ({consent:Promise.resolve(true), signal:new AbortController().signal,
           close(){}, progress(){}, error(){}}),

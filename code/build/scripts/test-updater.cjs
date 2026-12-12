@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const { generateKeyPairSync, createHash, sign } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -178,21 +178,33 @@ async function controller(t, opts={}) {
   app.relaunch=(...args)=>{calls.push('relaunch');opts.onRelaunch?.(...args);};
   const profile = {data:{settings:{autoUpdate:opts.enabled!==false}}};
   const win = { isDestroyed:()=>false };
-  const dialog = {showMessageBox:async (_win, spec)=>{
-    calls.push(spec?.message || _win.message);
+  const showRecovery = async (_win, spec)=>{
+    calls.push(spec.message);
+    if (opts.onDialog) await opts.onDialog();
     if (opts.failDialog) throw Error('dialog unavailable');
     return {response: opts.response ?? 0};
-  }};
+  };
   const promptController = new AbortController();
-  const updater = createUpdater({app,dialog,profile,info:opts.info || info,platform:opts.platform || 'win32-x64',
+  const updater = createUpdater({app,showRecovery,profile,info:opts.info || info,platform:opts.platform || 'win32-x64',
     openPrompt: async()=>{calls.push('Update detected');return {consent:Promise.resolve((opts.response??0)===0),signal:promptController.signal,progress(){},close(){promptController.abort();},error(){calls.push('prompt error');}};},
     check: opts.check || (async()=>{calls.push('check'); return selectUpdate(fixture,local,'win32-x64');}),
     download: async (update, base)=>{calls.push('download'); if(opts.failDownload) throw Error('unavailable'); return downloadInstaller(update,base,async()=>new Response('exe'));},
     launch: async(_app,_platform,prepared)=>{
       calls.push('launch:'+await fs.readFile(prepared.file,'utf8'));
+      if (opts.onLaunch) await opts.onLaunch(prepared);
       if (opts.failLaunch) throw Error('launch failed');
     }});
   return {updater, app, calls, win, dir, dismiss: () => promptController.abort()};
+}
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+function willQuit(app) {
+  let held = false;
+  app.emit('will-quit', {preventDefault(){held=true;}});
+  return held;
 }
 test('installed version must match the signed channel stamp, but a legacy controller need not expose getVersion', async t => {
   const stamped = identity(25, 0, info.source, publicPem, '1.0.0');
@@ -239,6 +251,53 @@ test('accepted verified installer waits for will-quit; later and failures never 
   const failure=await controller(t,{failDownload:true});
   assert.equal((await failure.updater.checkAndOffer(failure.win)).state,'error');
   assert.ok(!failure.calls.includes('quit'));
+});
+
+test('two repeated quits cannot exit or launch again while the verified installer spawn is pending',
+  {timeout:5000}, async t => {
+    const launchStarted = deferred(), spawnAccepted = deferred();
+    t.after(() => spawnAccepted.resolve());
+    const r = await controller(t, { onLaunch:async prepared => {
+      launchStarted.resolve(prepared);
+      await spawnAccepted.promise;
+    }});
+    assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'restarting');
+    assert.equal(willQuit(r.app), true);
+    const prepared = await launchStarted.promise;
+    for (let n=0; n<2; n++) {
+      r.app.quit();
+      assert.equal(willQuit(r.app), true, 'repeated quit must be held until spawn acceptance');
+    }
+    assert.equal((await r.updater.checkAndOffer(r.win,true)).state, 'busy');
+    assert.equal(await fs.readFile(prepared.file,'utf8'),'exe');
+    const exiting = once(r.app, 'before-quit');
+    spawnAccepted.resolve();
+    await exiting;
+    assert.deepEqual(r.calls, ['check','Update detected','download','quit','launch:exe','quit','quit','quit']);
+    assert.equal(willQuit(r.app), false, 'do not hold the final graceful quit');
+    assert.equal(r.app.listenerCount('before-quit'), 0);
+  });
+
+test('repeated quit waits through recovery and relaunches the unchanged browser once', {timeout:5000}, async t => {
+  const dialogShown = deferred(), dialogClosed = deferred();
+  t.after(() => dialogClosed.resolve());
+  const r = await controller(t, { failLaunch:true, onDialog:async () => {
+    dialogShown.resolve();
+    await dialogClosed.promise;
+  }});
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'restarting');
+  assert.equal(willQuit(r.app), true);
+  await dialogShown.promise;
+  assert.deepEqual(await fs.readdir(path.join(r.dir,'updater-cache')),[]);
+  r.app.quit();
+  assert.equal(willQuit(r.app), true, 'recovery dialog still owns the lifecycle');
+  assert.equal((await r.updater.checkAndOffer(r.win,true)).state,'busy');
+  const exiting = once(r.app, 'before-quit');
+  dialogClosed.resolve();
+  await exiting;
+  assert.deepEqual(r.calls.slice(-5), ['launch:exe','The updater could not open.','quit','relaunch','quit']);
+  assert.equal(r.updater.status().busy,false);
+  assert.equal(willQuit(r.app), false);
 });
 
 

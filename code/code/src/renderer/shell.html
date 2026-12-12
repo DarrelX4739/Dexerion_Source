@@ -5,16 +5,67 @@
 <title>Dexerion</title>
 <script src="shell-appearance.js"></script>
 <link rel="stylesheet" href="shell.css">
-<link rel="stylesheet" href="../../assets/color-disclosure.css">
+<link rel="stylesheet" href="tab-rail.css">
+<link rel="stylesheet" href="sidebar-tools.css">
 <link rel="stylesheet" href="../../assets/ai-artifacts.css">
 </head>
 <body>
-<div id="tabstrip"><div id="tabs"><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
-<div id="rail-timer" aria-label="Focus timer">
+<div id="tabstrip" class="rail-collapsed" aria-label="Tab sidebar">
+  <div id="tabs">
+    <div id="compact-pins" data-compact-sidebar-tool hidden>
+      <div class="compact-pin-slot">
+        <button type="button" id="compact-pin-toggle" class="compact-pin-button" aria-controls="compact-pin-items" aria-expanded="false" aria-label="Pinned pages and starred bookmarks"></button>
+        <button type="button" id="compact-pin-unpin" class="compact-pin-remove" title="Unpin tab" aria-label="Unpin tab" hidden></button>
+      </div>
+      <ul id="compact-pin-items" aria-label="Pinned pages and starred bookmarks" hidden></ul>
+    </div>
+    <div id="rail-pins" role="region" aria-label="Pinned tabs and starred bookmarks" hidden><div id="rail-active-pin" role="group" aria-label="Active pinned tab" hidden></div><div id="rail-stars"></div></div><button id="newtab-btn" aria-label="New tab" title="New tab (Ctrl+T)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="newtab-label">New tab</span></button></div>
+  <div id="sidebar-tool-inline" hidden></div>
+  <div id="sidebar-tool-dock" hidden>
+    <div id="sidebar-tool-icons" aria-label="Sidebar tools"></div>
+    <section id="sidebar-tool-popup" role="dialog" aria-labelledby="sidebar-tool-popup-title" hidden>
+      <header><strong id="sidebar-tool-popup-title"></strong><button type="button" id="sidebar-tool-close" aria-label="Close sidebar tool">×</button></header>
+      <div id="sidebar-tool-popup-body"></div>
+    </section>
+  </div>
+  <div id="rail-head" role="group" aria-label="Sidebar controls">
+    <button type="button" id="rail-settings-btn" aria-label="Tab sidebar settings" title="Open Sidebar in Settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>
+    </button>
+    <button type="button" id="rail-pin" aria-label="Keep tab sidebar expanded" aria-pressed="false" title="Keep tab sidebar expanded">
+      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 5v14m4-9 2 2-2 2"/></svg>
+    </button>
+    <button type="button" id="rail-tab-search" aria-label="Search open tabs" aria-haspopup="dialog" aria-controls="command-dialog" title="Search open tabs">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></svg>
+    </button>
+    <button id="workspace-btn" type="button" aria-label="Workspaces" aria-haspopup="dialog" title="Workspaces">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16m-9 0v10"/></svg>
+      <span id="workspace-name">Main</span>
+    </button>
+  </div>
+  <div id="tab-bulk" aria-label="Selected tab actions" hidden>
+    <span id="tab-bulk-status" role="status" aria-live="polite"></span>
+    <span id="tab-bulk-count" aria-hidden="true"><span></span><span></span></span>
+    <button id="tab-bulk-save" type="button" aria-label="Bookmark selected tabs" title="Bookmark selected tabs">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg>
+    </button>
+    <label id="tab-bulk-move" title="Move selected tabs">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6M4 6v12"/></svg>
+      <select id="tab-bulk-destination" aria-label="Move selected tabs"></select>
+    </label>
+    <button id="tab-bulk-confirm" type="button" aria-label="Confirm move" title="Confirm move" hidden>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+    </button>
+    <button id="tab-bulk-clear" type="button" aria-label="Clear tab selection" title="Clear selection (Esc)">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <div id="sidebar-tool-stash" hidden>
+<div id="rail-timer" aria-label="Focus timer" hidden>
   <div class="timer-reading"><div class="timer-caption"><span>Focus timer</span><span class="rt-phase" id="rt-phase">Ready</span></div><div class="rt-time" id="rt-time">25:00</div></div>
   <div class="rt-bar"><i id="rt-fill"></i></div>
   <div class="rt-btns"><button id="rt-toggle" title="Start / pause" aria-label="Start / pause"><svg class="transport-play" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m8 5 10 7-10 7z"/></svg><svg class="transport-pause" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 5v14m8-14v14"/></svg></button><button id="rt-skip" title="Skip to next phase" aria-label="Skip to next phase"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m6 6 9 6-9 6zm12 0v12"/></svg></button><button id="rt-reset" title="Reset timer" aria-label="Reset timer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 10a7.2 7.2 0 1 1 1 7M4 5v6h6"/></svg></button></div>
-  <details class="timer-options"><summary aria-label="Timer settings">Settings</summary><div class="timer-fields">
+  <details class="timer-options" id="rt-options"><summary aria-label="Timer settings">Settings</summary><div class="timer-fields">
   <div class="rt-grid">
     <label>Work<input id="rt-work" type="number" min="1" max="180" value="25"></label>
     <label>Break<input id="rt-break" type="number" min="1" max="60" value="5"></label>
@@ -22,26 +73,27 @@
   <label class="rt-row">Sound<select id="rt-sound"><option value="drizzlo">Drizzlo</option><option value="cuphaze">Cuphaze</option><option value="nodland">Nodland</option><option value="glidelo">Glidelo</option><option value="white">White noise</option><option value="rain">Rain</option><option value="brown">Deep hum</option><option value="pad">Ambient pad</option><option value="off">Silent</option></select></label>
   <label class="rt-row">Volume<input id="rt-vol" type="range" min="0" max="100" value="45"></label>
   <div class="rt-blockhead">Blocked during work</div>
-  <div class="rt-row"><input id="rt-site" aria-label="Site to block while working" placeholder="e.g. youtube.com" autocomplete="off" spellcheck="false"><button id="rt-site-add" title="Block site">＋</button></div>
+  <div class="rt-row"><input id="rt-site" aria-label="Website to block during focus" placeholder="e.g. youtube.com" autocomplete="off" spellcheck="false"><button id="rt-site-add" title="Block site" aria-label="Block site">＋</button></div>
   <div id="rt-sites"></div>
   </div></details>
-  <div id="rail-mini" aria-label="Focus timer (collapsed)">
-    <button id="rm-start" title="Start the pomodoro timer" aria-label="Start the pomodoro timer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.5"/><path d="M12 9.5V13l2.5 1.5M9.5 2.5h5"/></svg></button>
+  <div id="rail-mini" aria-label="Focus timer (collapsed)" data-compact-sidebar-tool>
+    <button id="rm-start" title="Start focus timer" aria-label="Start focus timer"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14M5 21h14M7 3v4l5 5-5 5v4m10-18v4l-5 5 5 5v4"/></svg></button>
     <div id="rm-run" hidden>
-      <div id="rm-time" role="timer" aria-label="25 minutes, 0 seconds remaining" title="Time remaining"><span id="rm-minutes" aria-hidden="true">25</span><span id="rm-seconds" aria-hidden="true">00</span></div>
+      <div class="rm-reading"><div id="rm-time" role="timer" aria-atomic="true" aria-label="25 minutes, 0 seconds remaining"><span id="rm-minutes" aria-hidden="true">25</span><span id="rm-seconds" aria-hidden="true">00</span></div><button id="rm-open" type="button" aria-haspopup="dialog" aria-controls="sidebar-tool-popup" aria-describedby="rm-time" aria-label="Open Focus timer" title="Open Focus timer"></button></div>
       <button id="rm-toggle" title="Start / pause" aria-label="Start / pause"><svg class="transport-play" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m8 5 10 7-10 7z"/></svg><svg class="transport-pause" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M8 5v14m8-14v14"/></svg></button>
       <button id="rm-skip" title="Skip to next phase" aria-label="Skip to next phase"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="m6 6 9 6-9 6zm12 0v12"/></svg></button>
       <button id="rm-reset" title="Reset timer" aria-label="Reset timer"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 10a7.2 7.2 0 1 1 1 7M4 5v6h6"/></svg></button>
-      <button id="rm-sound" title="Sound on / off">♪</button>
+      <button id="rm-sound" title="Mute focus timer sound" aria-label="Mute focus timer sound">♪</button>
     </div>
   </div>
 </div>
-<div id="rail-tasks" aria-label="Tasks">
-  <div id="tasks-mini">
-    <button id="tm-open" title="Tasks" aria-label="Open tasks"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 5 1 1 2-2M3.5 11l1 1 2-2M3.5 17l1 1 2-2"/></svg><span id="tm-count" hidden></span></button>
+<div id="rail-tasks" aria-label="Tasks" hidden>
+  <div id="tasks-mini" data-compact-sidebar-tool>
+    <button id="tm-open" title="Tasks" aria-label="Open Tasks" aria-haspopup="dialog" aria-controls="sidebar-tool-popup" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 5 1 1 2-2M3.5 11l1 1 2-2M3.5 17l1 1 2-2"/></svg><span id="tm-count" hidden aria-hidden="true"></span></button>
   </div>
   <div id="tasks-body">
     <div class="tk-head"><span class="tk-title">Tasks</span><span id="tk-count"></span><button id="tk-add-toggle" title="Add task" aria-label="Add task">＋</button><button id="tk-expand" title="Show all tasks" aria-label="Show all tasks">⋯</button></div>
+    <div class="tk-err" id="tk-err" role="alert" hidden></div>
     <div id="tk-peek"></div>
     <div id="tasks-full" hidden>
       <form id="tk-form" autocomplete="off">
@@ -50,7 +102,6 @@
         <input id="tk-time" type="time" aria-label="Due time (optional)">
         <select id="tk-pri" aria-label="Priority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>
         <textarea id="tk-notes" placeholder="Description (optional)" maxlength="2000" rows="1" title="Enter adds the task · Shift+Enter for a new line" aria-label="Task description"></textarea>
-        <div class="tk-err" id="tk-err" hidden></div>
         <button id="tk-add" type="submit">Add task</button>
       </form>
       <div id="tk-list"></div>
@@ -58,27 +109,48 @@
     </div>
   </div>
 </div>
+  </div>
 </div>
 <div id="mid">
 <div id="toolbar">
-  <button data-nav="back" aria-label="Go back" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
-  <button data-nav="forward" aria-label="Go forward" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
-  <button data-nav="reload" aria-label="Reload page" aria-haspopup="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1.6 6"/><path d="M20 4v7h-7"/></svg></button>
-  <div class="location-field"><div id="lock" aria-label="Connection status" role="status" aria-live="polite"></div>
-  <div id="omni-wrap">
-    <input id="omnibox" spellcheck="false" autocomplete="off" placeholder="Search Dexerion or type a URL" aria-label="Search Dexerion or type a URL" class="dx-focus-ring">
+  <div id="toolbar-controls">
+    <button data-nav="back" aria-label="Go back" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button data-nav="forward" aria-label="Go forward" aria-haspopup="false" class="dx-focus-ring"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button data-nav="reload" aria-label="Reload page" aria-haspopup="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1.6 6"/><path d="M20 4v7h-7"/></svg></button>
+    <div class="location-field">
+      <div id="lock" aria-label="Connection status" role="status" aria-live="polite"></div>
+      <div id="omni-wrap">
+        <input id="omnibox" spellcheck="false" autocomplete="off" placeholder="Search Dexerion or type a URL" aria-label="Search Dexerion or type a URL" class="dx-focus-ring">
+        <div id="address-suggestions" class="suggestions-a11y" hidden></div>
+      </div>
+    </div>
+    <div id="extbar"></div>
+    <button id="ai-btn" title="Dexerion AI sidebar" aria-label="Open Dexerion AI sidebar" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><img src="../../assets/dexi-face.png" width="24" height="18" alt="" draggable="false"></button>
+    <button id="split-exit" type="button" aria-label="Exit split view" class="dx-focus-ring" hidden>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M12 5v14"/></svg>
+      <span id="split-side"></span>
+    </button>
+    <button id="snip-btn" title="Screenshot / record (Ctrl+Shift+S)" aria-label="Screenshot or record screen" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8.1 20 18M20 6 8.2 15.9"/></svg></button>
   </div>
-  </div>
-  <button id="bookmark-btn" title="Bookmark this page" aria-label="Bookmark this page" aria-pressed="false" class="dx-focus-ring"></button>
-  <div id="extbar"></div>
-  <button id="ai-btn" title="Dexerion AI sidebar" aria-label="Open Dexerion AI sidebar" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><img src="../../assets/dexi-face.png" width="24" height="18" alt="" draggable="false"></button>
-  <button id="account-btn" title="Dexerion account" aria-label="Dexerion account" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><span id="account-av">D</span></button>
-  <button id="snip-btn" title="Screenshot / record (Ctrl+Shift+S)" aria-label="Screenshot or record screen" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8.1 20 18M20 6 8.2 15.9"/></svg></button>
   <button id="menu-btn" title="Menu" aria-label="Open menu" aria-haspopup="menu" aria-expanded="false" class="dx-focus-ring"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button>
+  <button id="account-btn" title="Dexerion account" aria-label="Dexerion account" aria-haspopup="dialog" aria-expanded="false" class="dx-focus-ring"><span id="account-av">D</span></button>
+  <div id="window-drag-handle" aria-hidden="true"></div>
 </div>
 <div id="loginbar" hidden><span id="loginbar-tx"></span><button id="loginbar-save">Save password</button><button id="loginbar-x" title="Dismiss"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<form id="loginchoice" aria-labelledby="loginchoice-label" hidden>
+  <label id="loginchoice-label" for="loginchoice-user"></label>
+  <select id="loginchoice-user" required><option value="">Choose a username</option></select>
+  <button id="loginchoice-fill" type="submit" disabled>Fill login</button>
+  <button id="loginchoice-x" type="button" aria-label="Dismiss saved logins" title="Dismiss saved logins">✕</button>
+</form>
 <div id="membar" hidden><span id="membar-tx"></span><button id="membar-allow">Allow</button><button id="membar-close">Close tab</button></div>
-<div id="bookmarkbar"></div>
+<div id="bookmarkbar" hidden></div>
+<section id="tab-failure" hidden aria-label="Page problem">
+  <span id="tab-failure-message" role="alert"></span>
+  <span id="tab-stall-message" role="status" hidden>Still waiting for this page to respond.</span>
+  <button type="button" id="tab-retry">Try again</button>
+  <button type="button" id="tab-stop-loading" hidden>Stop loading</button>
+</section>
 <aside id="ai-sidebar" aria-label="Dexerion AI" data-ai-layout="a" hidden>
   <div class="ai-resize" id="ai-resize" role="separator" aria-orientation="vertical" aria-label="Resize Dexerion AI" tabindex="0" title="Drag to resize · arrow keys"></div>
   <div class="ai-wash" aria-hidden="true"></div>
@@ -101,12 +173,14 @@
         <button type="button" class="ai-overflow-item" role="menuitem" data-sheet="projects">Projects</button>
         <button type="button" class="ai-overflow-item" role="menuitem" data-sheet="skill-log">Skill log</button>
         <button type="button" class="ai-overflow-item" role="menuitem" data-sheet="settings">Settings</button>
+        <button type="button" class="ai-overflow-item ai-explicit-close ai-menu-dismiss" id="ai-tools-menu-close" role="menuitem" title="Close assistant tools" aria-label="Close assistant tools"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
     </div>
+    <button type="button" class="ai-taskbar-new ai-taskbar-close ai-explicit-close" id="ai-sidebar-close" title="Close Dexi sidebar" aria-label="Close Dexi sidebar"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </header>
   <div class="ai-keywarn" id="ai-keywarn" hidden>
-    <span id="ai-keywarn-text">No API key set.</span>
-    <button class="ai-link-btn" id="ai-keywarn-action" type="button">Add one</button>
+    <span id="ai-keywarn-text">Local tools work without an API key.</span>
+    <button class="ai-link-btn" id="ai-keywarn-action" type="button">Connect</button>
   </div>
   <main class="ai-thread" id="ai-messages" role="log" aria-live="polite" aria-label="Conversation">
     <div class="ai-empty" id="ai-empty">
@@ -119,7 +193,7 @@
     <header class="ai-panel-head"><h2>History</h2>
       <input id="ai-search" class="ai-search" type="search" placeholder="Search chats" autocomplete="off">
       <button class="ai-clear-all" id="ai-chats-clear-all" type="button" title="Delete all chats">Clear all</button>
-      <button class="ai-icon-btn" id="ai-chats-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-chats-close" type="button" title="Close chat history" aria-label="Close chat history"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-panel-body"><div id="ai-chat-list" class="ai-chat-list"></div></div>
   </div>
@@ -130,7 +204,7 @@
       <button class="ai-icon-btn" id="ai-msg-search-back" title="Back to chat" aria-label="Back to chat"><i data-lucide="arrow-left"></i></button>
       <h2>Search conversation</h2>
       <input id="ai-msg-search-input" class="ai-search" type="search" placeholder="Search messages" autocomplete="off">
-      <button class="ai-icon-btn" id="ai-msg-search-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-msg-search-close" type="button" title="Close conversation search" aria-label="Close conversation search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-panel-body"><div id="ai-msg-search-results" class="ai-msg-search-results"></div></div>
     <div class="ai-panel-foot ai-panel-foot-compact">
@@ -140,38 +214,38 @@
   </div>
   <div class="ai-panel" id="ai-recipe-sheet" hidden aria-label="Recipes">
     <header class="ai-panel-head"><h2>Recipes</h2>
-      <button class="ai-icon-btn" id="ai-recipes-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-recipes-close" type="button" title="Close recipes" aria-label="Close recipes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-panel-body"><div id="ai-recipe-list"></div></div>
   </div>
   <div class="ai-panel" id="ai-memory-sheet" hidden aria-label="Memory">
     <header class="ai-panel-head"><h2>Memory</h2>
-      <button class="ai-icon-btn" id="ai-memory-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-memory-close" type="button" title="Close memory" aria-label="Close memory"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-panel-body"><div id="ai-memory"><span class="ai-zen-memnote">Remembered across every chat in this account — learned automatically, or type “remember …” to add more.</span><div id="ai-memory-list"></div><div class="ai-setup-row"><button id="ai-memory-clear" type="button">Forget everything</button></div></div></div>
   </div>
   <div class="ai-panel" id="ai-mission-sheet" hidden aria-label="Missions">
     <header class="ai-panel-head"><h2>Missions</h2>
       <button class="ai-clear-all" id="ai-missions-clear" type="button" title="Delete finished missions">Clear finished</button>
-      <button class="ai-icon-btn" id="ai-missions-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-missions-close" type="button" title="Close missions" aria-label="Close missions"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-panel-body"><div id="ai-mission-list"></div></div>
   </div>
   <div class="ai-panel" id="ai-skill-log-sheet" hidden aria-label="Skill log">
     <header class="ai-panel-head"><h2>Skill log</h2>
-      <button class="ai-icon-btn" id="ai-skill-log-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-skill-log-close" type="button" title="Close skill log" aria-label="Close skill log"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-panel-body"><div id="ai-skill-log-list"></div></div>
   </div>
   <div class="ai-panel" id="ai-project-sheet" hidden aria-label="Research projects">
     <header class="ai-panel-head"><h2>Projects</h2>
-      <button class="ai-icon-btn" id="ai-projects-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-projects-close" type="button" title="Close projects" aria-label="Close projects"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-panel-body"><div id="ai-project-list"></div></div>
   </div>
   <div class="ai-panel" id="ai-settings-sheet" hidden aria-label="Assistant settings">
     <header class="ai-panel-head"><h2>Settings</h2>
-      <button class="ai-icon-btn" id="ai-settings-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-settings-close" type="button" title="Close assistant settings" aria-label="Close assistant settings"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-panel-body">
       <div class="ai-group">
@@ -180,16 +254,17 @@
         <label class="ai-switch"><input type="checkbox" id="ai-set-use-selection"><span class="ai-switch-track"></span><span>Prefer highlighted text when there is any</span></label>
         <label class="ai-switch"><input type="checkbox" id="ai-set-full-page"><span class="ai-switch-track"></span><span>Send all the page text as context</span></label>
         <p class="ai-hint-p">Off, only the main article is sent. On, everything the page renders is sent — more complete, more tokens, more noise.</p>
-        <label class="ai-label" for="ai-set-context-chars">Page text limit</label>
-        <select class="ai-select" id="ai-set-context-chars">
-          <option value="4000">4,000 characters (~1k tokens)</option>
-          <option value="8000">8,000 characters (~2k tokens)</option>
-          <option value="12000">12,000 characters (~3k tokens)</option>
-          <option value="24000">24,000 characters (~6k tokens)</option>
-          <option value="60000">60,000 characters (~15k tokens)</option>
+        <label class="ai-label" for="ai-set-context-chars">Page text limit (characters)</label>
+        <select class="ai-select" id="ai-set-context-chars" aria-describedby="ai-set-context-chars-status">
+          <option value="4000">4,000 (~1k tokens)</option>
+          <option value="8000">8,000 (~2k tokens)</option>
+          <option value="12000">12,000 (~3k tokens)</option>
+          <option value="24000">24,000 (~6k tokens)</option>
+          <option value="60000">60,000 (~15k tokens)</option>
         </select>
+        <p class="ai-hint-p" id="ai-set-context-chars-status" role="status" aria-atomic="true"></p>
         <label class="ai-switch"><input type="checkbox" id="ai-set-site"><span class="ai-switch-track"></span><span>Use AI on <b id="ai-set-site-host">this site</b></span></label>
-        <p class="ai-hint-p">Off, Dexerion AI will not read or act on this site until you turn it back on.</p>
+        <p class="ai-hint-p" id="ai-set-site-status" role="status">Off, Dexerion AI will not read or act on this site until you turn it back on.</p>
       </div>
       <hr class="ai-divider">
       <div class="ai-group">
@@ -249,24 +324,24 @@
       </span>
       <button class="ai-icon-btn" id="ai-report-tab" title="Open in a new tab" aria-label="Open in a new tab"><i data-lucide="external-link"></i></button>
       <button class="ai-icon-btn" id="ai-report-download" title="Download" aria-label="Download"><i data-lucide="download"></i></button>
-      <button class="ai-icon-btn" id="ai-report-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-report-close" type="button" title="Close report" aria-label="Close report"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="ai-report-menu" id="ai-report-menu" hidden role="menu" aria-label="Download format"></div>
     <div class="ai-report-tools" id="ai-report-tools">
-      <div class="report-tool"><label class="ai-label" for="ai-report-theme">Design</label>
+      <label class="ai-label" for="ai-report-theme">Design</label>
       <select class="ai-select" id="ai-report-theme">
         <option value="clean">Clean</option><option value="editorial">Editorial</option><option value="brief">Brief</option>
         <option value="modern">Modern</option><option value="magazine">Magazine</option><option value="academic">Academic</option><option value="notebook">Notebook</option>
-      </select></div>
-      <div class="report-tool"><span class="ai-label">Paper colour</span><details class="dx-palette report-palette"><summary aria-label="Paper colour"><span class="paper-sample ai-paper-dot" data-paper="paper" aria-hidden="true"></span><span class="paper-name">Paper</span></summary><span class="ai-report-swatches" id="ai-report-papers" role="group" aria-label="Paper colours"></span></details></div>
-      <div class="report-tool"><label class="ai-label" for="ai-report-pattern">Pattern</label>
+      </select>
+      <span class="ai-report-swatches" id="ai-report-papers" role="group" aria-label="Paper colours"></span>
+      <label class="ai-label" for="ai-report-pattern">Pattern</label>
       <select class="ai-select" id="ai-report-pattern">
         <option value="solid">Solid</option><option value="hatch">Hatched</option><option value="diagonal">Diagonal</option>
-      </select></div>
-      <div class="report-tool"><label class="ai-label" for="ai-report-font">Type</label>
+      </select>
+      <label class="ai-label" for="ai-report-font">Type</label>
       <select class="ai-select" id="ai-report-font">
         <option value="neutral">Neutral</option><option value="editorial">Editorial</option><option value="typewriter">Typewriter</option>
-      </select></div>
+      </select>
     </div>
     <div class="ai-panel-body ai-report-scroll">
       <button class="ai-report-comment" id="ai-report-comment" type="button" hidden>Comment</button>
@@ -279,6 +354,7 @@
     </div>
   </div>
   <div id="ai-setup" class="ai-setup" hidden>
+    <button type="button" class="ai-icon-btn ai-explicit-close ai-menu-dismiss" id="ai-setup-close" title="Close provider setup" aria-label="Close provider setup"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div id="ai-step-key"><b>Step 1 of 2 — get a key</b>
       <div class="ai-setup-row"><select class="ai-select" id="ai-provider" aria-label="AI provider"><option value="nim">NVIDIA NIM</option></select></div>
       <span id="ai-key-help">Get one from NVIDIA (free, ~1 minute):<br>1. Open build.nvidia.com and sign in.<br>2. Open your API keys and generate a key.<br>3. Copy the key and paste it below.</span>
@@ -298,7 +374,7 @@
       <button type="button" class="ai-runbar-stop" id="ai-runbar-stop">Stop <kbd>Esc</kbd></button>
     </div>
     <div class="ai-ask" id="ai-ask" hidden role="alertdialog" aria-labelledby="ai-ask-what">
-      <div class="ai-ask-head"><i data-lucide="alert-triangle"></i><span>Dexerion AI is asking permission</span></div>
+      <div class="ai-ask-head"><i data-lucide="alert-triangle" aria-hidden="true"></i><span>Review action</span></div>
       <p class="ai-ask-what" id="ai-ask-what"></p>
       <p class="ai-ask-why" id="ai-ask-why"></p>
       <p class="ai-ask-desc" id="ai-ask-desc"></p>
@@ -318,9 +394,9 @@
       <span class="ai-ctx-text" id="ai-page-label">Reading this page — say “stop using this page” to switch it off</span>
     </div>
     <div id="ai-pending" class="ai-pending" hidden></div>
-    <div class="ai-pop-menu" id="ai-pop-menu" hidden role="listbox" aria-label="Skills and tabs"></div>
+    <div class="ai-pop-menu" id="ai-pop-menu" hidden role="group" aria-label="Skills and tabs suggestions"></div>
     <form class="ai-composer" id="ai-composer-form">
-      <textarea class="ai-prompt" id="ai-input" rows="1" placeholder="Ask Dexerion AI…" aria-label="Ask Dexerion AI" autocomplete="off" spellcheck="true"></textarea>
+      <textarea class="ai-prompt" id="ai-input" rows="1" placeholder="Ask Dexi…" aria-label="Ask Dexi" autocomplete="off" spellcheck="true"></textarea>
       <div class="ai-composer-status" aria-live="polite"><small class="ai-composer-hint" id="ai-hint"></small></div>
       <div class="ai-composer-bar">
         <input id="ai-files" type="file" accept="image/*,application/pdf,text/*,application/json,application/javascript,application/typescript,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
@@ -337,7 +413,7 @@
           <select id="ai-model-select" aria-label="Model"></select>
         </label>
         <div class="ai-composer-send">
-          <button type="button" class="ai-send" id="ai-send" title="Send (Esc stops)">↑</button>
+          <button type="button" class="ai-send" id="ai-send" aria-label="Send" title="Send (Esc stops)">↑</button>
         </div>
       </div>
     </form>
@@ -348,7 +424,7 @@
   <div class="ai-emoji-picker" id="ai-emoji-picker" hidden role="menu" aria-label="Add emoji reaction">
     <div class="ai-emoji-picker-header">
       <input id="ai-emoji-search" class="ai-search" type="search" placeholder="Search emoji" autocomplete="off">
-      <button class="ai-icon-btn" id="ai-emoji-picker-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+      <button class="ai-icon-btn ai-explicit-close" id="ai-emoji-picker-close" type="button" title="Close emoji picker" aria-label="Close emoji picker"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="ai-emoji-picker-body">
       <div id="ai-emoji-list" class="ai-emoji-list"></div>
@@ -367,71 +443,8 @@
   <!-- Scroll-to-top / scroll-to-bottom floats -->
   <button class="ai-scroll-float" id="ai-scroll-bottom" title="Jump to bottom" aria-label="Jump to bottom"><i data-lucide="chevron-down"></i></button>
   <button class="ai-scroll-float" id="ai-scroll-top" title="Jump to top" aria-label="Jump to top"><i data-lucide="chevron-up"></i></button>
-</aside><div id="ais" hidden aria-label="Search With Dexerion AI">
-  <div class="ais-aura" aria-hidden="true"></div>
-  <div class="ais-top">
-    <div class="ais-brand">
-      <span class="ais-mark" aria-hidden="true"><img src="../../assets/dexi-face.png" width="20" height="15" alt="" draggable="false"></span>
-      <b>Search With Dexerion AI</b>
-    </div>
-    <div class="ais-top-actions">
-      <div class="ais-modes" role="tablist" aria-label="Mode">
-        <button type="button" class="ais-mode on" data-mode="search" role="tab" aria-selected="true">Search</button>
-        <button type="button" class="ais-mode" data-mode="chat" role="tab" aria-selected="false">Chat</button>
-      </div>
-      <button type="button" class="ais-icon" id="ais-new" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
-      <button type="button" class="ais-icon" id="ais-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </div>
-  </div>
-  <div class="ais-body">
-    <div class="ais-scroll" id="ais-scroll">
-      <div class="ais-hero" id="ais-hero">
-        <span class="ais-hero-mark" aria-hidden="true"><img src="../../assets/dexi-idle.png" width="48" height="48" alt="" draggable="false"></span>
-        <h1>Search With Dexerion AI</h1>
-        <p>Ask anything. Dexerion runs the searches, reads the sources, and answers with citations.</p>
-      </div>
-      <div class="ais-msgs" id="ais-msgs" aria-live="polite"></div>
-    </div>
-    <div class="ais-dock">
-      <div class="ais-status" id="ais-status" hidden>
-        <span id="ais-status-label">Working…</span>
-      </div>
-      <div class="ais-connect" id="ais-connect" hidden>
-        <b id="ais-connect-title">Connect Dexerion AI to search</b>
-        <p id="ais-connect-help">Paste your provider API key. It is stored encrypted on this device.</p>
-        <div class="ais-connect-row">
-          <input id="ais-key" type="password" placeholder="API key" autocomplete="off">
-          <button type="button" id="ais-key-save">Connect</button>
-        </div>
-        <small id="ais-key-msg"></small>
-      </div>
-      <form class="ais-composer" id="ais-form" autocomplete="off">
-        <div class="ais-input-row">
-          <span class="ais-mark sm" aria-hidden="true"><img src="../../assets/dexi-face.png" width="20" height="15" alt="" draggable="false"></span>
-          <textarea id="ais-input" rows="1" placeholder="Search With Dexerion AI…" spellcheck="true" autocomplete="off"></textarea>
-          <button type="submit" class="ais-send" id="ais-send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M12 5l7 7-7 7"/></svg></button>
-        </div>
-        <div class="ais-under">
-          <!-- Effort for the search pipeline: ai-search.js wires this group
-               (paintDifficulty/setDifficulty + dex:ai-difficulty-set); the
-               markup had been lost, leaving the surface with no effort control. -->
-          <!-- A radiogroup: ai-search.js sets aria-checked on each option, which
-               only means anything when the options are radios. -->
-          <div class="ais-difficulty" id="ais-difficulty" role="radiogroup" aria-label="Effort">
-            <button type="button" class="ais-diff" data-tier="low" role="radio" aria-checked="false">Low</button>
-            <button type="button" class="ais-diff on" data-tier="medium" role="radio" aria-checked="true">Medium</button>
-            <button type="button" class="ais-diff" data-tier="high" role="radio" aria-checked="false">High</button>
-            <button type="button" class="ais-diff" data-tier="max" role="radio" aria-checked="false">Max</button>
-          </div>
-          <span class="ais-hint" id="ais-hint">Enter to search · Esc to close</span>
-        </div>
-        <div class="ais-suggest" id="ais-suggest" hidden role="listbox" aria-label="Search suggestions"></div>
-      </form>
-    </div>
-  </div>
-</div>
+</aside>
 <div id="store-banner" hidden><span>Chrome Web Store extension detected.</span><button id="store-install">Install in Dexerion</button><button id="store-dismiss" title="Dismiss"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-<div id="scrim" hidden></div>
 <div id="inspector" hidden>
   <span class="ins-mark"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3"/><path d="m9.5 14.5 5-5M14 9.5h-3.2M14 9.5v3.2"/></svg></span>
   <span class="ins-title">Inspector</span>
@@ -439,37 +452,55 @@
   <button id="ins-dock" title="Dock to the right"></button>
   <button id="ins-close" title="Close inspector (F12)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
-<div id="dmenu" hidden>
-  <div class="mgroup">
-    <div class="mlabel">Account</div>
-    <button class="mitem" data-m="accounts"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span><span class="tx" id="dmenu-acc">Account</span><kbd>switch</kbd></button>
+<form id="page-find" role="search" aria-label="Find in page" hidden>
+  <input id="page-find-query" type="search" aria-label="Find in page" placeholder="Find in page" maxlength="500" autocomplete="off">
+  <span id="page-find-count" aria-live="polite"></span>
+  <button type="button" id="page-find-prev" aria-label="Previous match">↑</button>
+  <button type="submit" aria-label="Next match">↓</button>
+  <button type="button" id="page-find-close" aria-label="Close find">×</button>
+</form>
+<dialog id="workspace-dialog" aria-labelledby="workspace-title">
+  <header><h2 id="workspace-title">Workspaces</h2><button id="workspace-close" type="button" aria-label="Close workspaces">×</button></header>
+  <p>Group tabs in this window. Pinned tabs stay visible in every workspace.</p>
+  <div id="workspace-picker">
+    <div id="workspace-list" aria-label="Switch workspace"></div>
+    <form id="workspace-create">
+      <label for="workspace-input">New workspace</label>
+      <div><input id="workspace-input" type="text" autocomplete="off" maxlength="40" required><button type="submit">Create</button></div>
+    </form>
   </div>
-  <div class="mgroup">
-    <div class="mlabel">Tabs &amp; windows</div>
-    <button class="mitem" data-m="new-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="tx">New tab</span><kbd>Ctrl T</kbd></button>
-    <button class="mitem" data-m="new-window"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="5" width="12" height="14" rx="2"/><path d="M9 3h10a2 2 0 0 1 2 2v10"/></svg></span><span class="tx">New window</span><kbd>Ctrl N</kbd></button>
-    <button class="mitem" data-m="reopen-tab"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1.6 6"/><path d="M4 4v6h6"/></svg></span><span class="tx">Reopen closed tab</span><kbd>Ctrl ⇧ T</kbd></button>
-  </div>
-  <div class="mgroup">
-    <div class="mlabel">Library</div>
-    <button class="mitem" data-m="bookmarks"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8z"/></svg></span><span class="tx">Bookmarks</span></button>
-    <button class="mitem" data-m="history"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.4l3 1.8"/></svg></span><span class="tx">History</span></button>
-    <button class="mitem" data-m="downloads"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10M8 10.5l4 4 4-4"/><path d="M5 19h14"/></svg></span><span class="tx">Downloads</span></button>
-    <button class="mitem" data-m="extensions"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M10 4.5a2 2 0 1 1 4 0V6h2.5a2 2 0 1 1 0 4H16v3.5a2 2 0 1 1-4 0V13H9.5a2 2 0 1 1 0-4H10z"/></svg></span><span class="tx">Extensions</span></button>
-    <button class="mitem" data-m="settings"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M21 12h-2.2M5.2 12H3M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6M18.4 18.4l-1.6-1.6M7.2 7.2 5.6 5.6"/></svg></span><span class="tx">Settings</span></button>
-  </div>
-  <div class="mfoot"><span class="mdot"></span><span id="menu-release">Dexerion</span><span data-m="about" class="about-link">About</span></div>
-</div>
+  <form id="workspace-edit" hidden>
+    <label for="workspace-edit-name">Workspace name</label>
+    <div><input id="workspace-edit-name" type="text" autocomplete="off" maxlength="40" required><button type="submit">Save name</button></div>
+    <footer><button type="button" id="workspace-edit-back">Back</button><button type="button" id="workspace-remove-open">Remove workspace…</button></footer>
+  </form>
+  <section id="workspace-remove" hidden aria-label="Confirm workspace removal">
+    <p id="workspace-remove-note" tabindex="-1"></p>
+    <footer><button type="button" id="workspace-remove-cancel">Keep workspace</button><button type="button" id="workspace-remove-confirm">Remove workspace</button></footer>
+  </section>
+  <p id="workspace-error" role="status" hidden></p>
+</dialog>
+<dialog id="command-dialog" aria-labelledby="command-label">
+  <label id="command-label" for="command-query">Command palette</label>
+  <input id="command-query" type="search" role="combobox" aria-autocomplete="list" aria-controls="command-results" aria-expanded="false" autocomplete="off" placeholder="Search commands or open tabs">
+  <div id="command-results" role="listbox" aria-labelledby="command-label"></div>
+  <small>↑ ↓ Select · Enter Open · Esc Close</small>
+</dialog>
+<div id="browser-command-status" role="status" hidden></div>
+
 </div>
 <script src="lofi-player.js"></script>
 <script src="lofi-songs.js"></script>
-<script src="../../assets/color-disclosure.js"></script>
+<script src="tab-rail.js"></script>
+<script src="sidebar-tools.js"></script>
+<script src="../../assets/search-suggestions.js"></script>
+<script src="options-menu-content.js"></script>
+<script src="command-search.js"></script>
 <script src="shell.js"></script>
 <script src="../../assets/ai-markdown.js"></script>
 <script src="../../assets/ai-artifacts.js"></script>
 <script src="../../assets/report-export.js"></script>
 <script src="../../assets/vendor/lucide-shell.js"></script>
 <script src="ai-sidebar.js"></script>
-<script src="ai-search.js"></script>
 </body>
 </html>

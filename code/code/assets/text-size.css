@@ -4,10 +4,100 @@
 @media screen {
   :root[data-text-size="medium"] { --dx-text-metric: 1.16; }
   :root[data-text-size="large"]  { --dx-text-metric: 1.32; }
-  :root:is([data-text-size="medium"], [data-text-size="large"]),
-  :root:is([data-text-size="medium"], [data-text-size="large"]) *,
-  :root:is([data-text-size="medium"], [data-text-size="large"]) *::before,
-  :root:is([data-text-size="medium"], [data-text-size="large"]) *::after {
+  :root:not([data-ui-zoom]):is([data-text-size="medium"], [data-text-size="large"]),
+  :root:not([data-ui-zoom]):is([data-text-size="medium"], [data-text-size="large"]) *,
+  :root:not([data-ui-zoom]):is([data-text-size="medium"], [data-text-size="large"]) *::before,
+  :root:not([data-ui-zoom]):is([data-text-size="medium"], [data-text-size="large"]) *::after {
     font-size-adjust: ic-height var(--dx-text-metric);
   }
+}
+
+/* Sizing supplies a unit for authored interface elements. It does not
+   change page zoom, the CSS viewport, browsing content, or coordinates. */
+@media screen {
+  :root { --dx-ui-scale: 1; }
+  :root[data-ui-zoom="0"] { --dx-ui-scale: .80; }
+  :root[data-ui-zoom="1"] { --dx-ui-scale: .84; }
+  :root[data-ui-zoom="2"] { --dx-ui-scale: .88; }
+  :root[data-ui-zoom="3"] { --dx-ui-scale: .92; }
+  :root[data-ui-zoom="4"] { --dx-ui-scale: .96; }
+  :root[data-ui-zoom="6"] { --dx-ui-scale: 1.05; }
+  :root[data-ui-zoom="7"] { --dx-ui-scale: 1.10; }
+  :root[data-ui-zoom="8"] { --dx-ui-scale: 1.16; }
+  :root[data-ui-zoom="9"] { --dx-ui-scale: 1.24; }
+  :root[data-ui-zoom="10"] { --dx-ui-scale: 1.32; }
+}
+
+/* Authored intrinsic icon sizes, unless the component already sets a box. */
+@media screen {
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="8"]) { width:calc(8px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="9"]) { width:calc(9px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="10"]) { width:calc(10px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="11"]) { width:calc(11px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="12"]) { width:calc(12px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="13"]) { width:calc(13px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="14"]) { width:calc(14px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="15"]) { width:calc(15px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="16"]) { width:calc(16px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="17"]) { width:calc(17px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="18"]) { width:calc(18px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="19"]) { width:calc(19px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="20"]) { width:calc(20px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="21"]) { width:calc(21px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="22"]) { width:calc(22px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="24"]) { width:calc(24px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="26"]) { width:calc(26px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="28"]) { width:calc(28px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="30"]) { width:calc(30px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="32"]) { width:calc(32px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="34"]) { width:calc(34px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="36"]) { width:calc(36px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="38"]) { width:calc(38px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="40"]) { width:calc(40px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="42"]) { width:calc(42px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="44"]) { width:calc(44px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="46"]) { width:calc(46px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="48"]) { width:calc(48px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="50"]) { width:calc(50px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="54"]) { width:calc(54px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="56"]) { width:calc(56px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="60"]) { width:calc(60px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="64"]) { width:calc(64px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="70"]) { width:calc(70px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[width="72"]) { width:calc(72px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="8"]) { height:calc(8px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="9"]) { height:calc(9px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="10"]) { height:calc(10px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="11"]) { height:calc(11px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="12"]) { height:calc(12px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="13"]) { height:calc(13px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="14"]) { height:calc(14px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="15"]) { height:calc(15px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="16"]) { height:calc(16px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="17"]) { height:calc(17px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="18"]) { height:calc(18px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="19"]) { height:calc(19px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="20"]) { height:calc(20px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="21"]) { height:calc(21px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="22"]) { height:calc(22px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="24"]) { height:calc(24px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="26"]) { height:calc(26px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="28"]) { height:calc(28px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="30"]) { height:calc(30px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="32"]) { height:calc(32px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="34"]) { height:calc(34px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="36"]) { height:calc(36px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="38"]) { height:calc(38px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="40"]) { height:calc(40px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="42"]) { height:calc(42px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="44"]) { height:calc(44px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="46"]) { height:calc(46px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="48"]) { height:calc(48px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="50"]) { height:calc(50px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="54"]) { height:calc(54px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="56"]) { height:calc(56px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="60"]) { height:calc(60px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="64"]) { height:calc(64px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="70"]) { height:calc(70px * var(--dx-ui-scale, 1)); }
+  :where(:root[data-ui-zoom]:not([data-ui-zoom="5"]) svg[height="72"]) { height:calc(72px * var(--dx-ui-scale, 1)); }
 }

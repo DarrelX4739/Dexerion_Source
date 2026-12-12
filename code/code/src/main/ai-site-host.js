@@ -110,11 +110,33 @@ const DEX_PREVIEW_REPORTER = '<script>(function(){'
   + 'window.addEventListener("unhandledrejection",function(e){'
   + 'var r=e&&e.reason;send("error","Unhandled promise rejection: "+(r&&r.message?r.message:r),0);'
   + '});'
-  // An Escape the generated page did not handle belongs to the overlay. The
-  // check runs after the event has finished propagating, so a dialog/menu that
-  // calls preventDefault() keeps its own Escape. /*dexEscape*/
-  + 'window.addEventListener("keydown",function(e){if(!e||e.key!=="Escape"||e.defaultPrevented)return;'
-  + 'setTimeout(function(){try{if(!e.defaultPrevented)post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
+  // Snapshot native top-layer ownership before Chromium or page handlers
+  // dismiss it. Outside a closed root we cannot inspect its control; when
+  // focus or trusted non-native edit events indicate opaque content, prefer
+  // keeping the preview over losing a draft. The outer Close button remains.
+  // Leave the initial press to Chromium and keep the later default check.
+  + 'var exitFocus=new WeakMap(),opaqueEditHost=null;'
+  + 'var isClosablePopover=function(n){return (n.popover==="auto"||n.popover==="hint")&&n.matches(":popover-open");};'
+  + 'var visibleNativeLayer=function(e){return document.querySelector("dialog:modal")||'
+  + 'Array.from(document.querySelectorAll("[popover]")).some(isClosablePopover)||'
+  + 'e.composedPath().some(function(n){return (n.localName==="dialog"&&n.matches("dialog:modal"))||isClosablePopover(n);});};'
+  + 'var guestFocus=function(){var a=document.activeElement,child;'
+  + 'while(a&&a.shadowRoot&&(child=a.shadowRoot.activeElement))a=child;return a;};'
+  // Opaque top-layer focus can match either focus selector on its host independently.
+  + 'var opaqueFocus=function(){var a=guestFocus();return a&&!a.shadowRoot&&(a===opaqueEditHost||'
+  + '(a.matches(":focus-within")!==a.matches(":focus")));};'
+  + 'var pageOwnsEscape=function(e){return visibleNativeLayer(e)||opaqueFocus();};'
+  + 'window.addEventListener("input",function(e){var source=e.composedPath()[0];'
+  + 'if(e.isTrusted&&e.composed&&source&&source===guestFocus()&&!source.shadowRoot&&'
+  + '!source.isContentEditable&&document.designMode!=="on"&&!/^(input|textarea|select|body|html)$/.test(source.localName))opaqueEditHost=source;},true);'
+  + 'window.addEventListener("focusin",function(){if(opaqueEditHost&&opaqueEditHost!==guestFocus())opaqueEditHost=null;},true);'
+  // A repeat can reach another native layer, even when neither is visible here.
+  + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing)return;'
+  + 'if(e.repeat)e.preventDefault();else if(!pageOwnsEscape(e))exitFocus.set(e,guestFocus());},true);'
+  + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||!exitFocus.has(e)||pageOwnsEscape(e))return;'
+  // Native dismissal can restore focus after dispatch. Keep the page in that case.
+  + 'var focused=exitFocus.get(e);setTimeout(function(){try{if(!e.defaultPrevented&&'
+   + 'focused===guestFocus()&&!pageOwnsEscape(e))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
   // The fit probe (/*dexFit*/): a page wider than its slot explains itself
   // once per width change. Deliberately soft — a scrollable table is often
   // intentional — and it never spams on every resize tick. (Renderer keeps a
@@ -308,7 +330,11 @@ function siteIdFor(files, entry) {
   const mix = (s) => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } };
   mix(String(entry || ''));
   for (const f of files) { mix('\u0000' + f.path + '\u0000'); mix(f.content); }
-  return (h >>> 0).toString(16).padStart(8, '0');
+  const hex = (h >>> 0).toString(16).padStart(8, '0');
+  // Chromium treats an all-digit host as IPv4 (or rejects invalid octal)
+  // even for this registered scheme. Prefix only those IDs: existing
+  // letter-containing hosts keep their origin and stored preview state.
+  return /^\d+$/.test(hex) ? 'site-' + hex : hex;
 }
 
 function titleOf(html) {

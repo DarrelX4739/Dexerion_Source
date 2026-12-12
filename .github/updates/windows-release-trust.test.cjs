@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { verify } = require('./windows-release-trust.cjs');
+const { verify, admit } = require('./windows-release-trust.cjs');
 const h = n => n.repeat(64);
 const pin = h('d');
 function fixture() {
@@ -47,4 +47,43 @@ test('publisher CLI admits UTF-8 receipts with or without Windows BOM and emits 
     fs.writeFileSync(file,prefix+JSON.stringify(doc));
     const refused = run(); assert.equal(refused.status,1); assert.match(refused.stderr,/untrusted timestamped Windows signature: setup/);
   }
+});
+
+const reviewedSource = '1'.repeat(40);
+const manifestPolicy = { policy: 'dexerion-manifest', source: reviewedSource, size: 512, lockHash: h('e') };
+function unsignedFixture() {
+  const doc = Object.assign(fixture(), {
+    schemaVersion: 1, platform: 'windows-x64', artifact: 'Dexerion-Setup-Branded.exe', artifactBytes: 512,
+    sourceCommit: reviewedSource, toolingCommit: reviewedSource, lockSha256: h('e'),
+  });
+  for (const row of Object.values(doc.windowsSignatures)) {
+    Object.assign(row, { status: 'NotSigned', type: 'None', timestamped: false, certificateSha256: null });
+  }
+  return doc;
+}
+test('a certificate-free installer only passes with the explicit reviewed-manifest policy', () => {
+  const doc = unsignedFixture();
+  assert.throws(() => admit(doc, h('a'), { publisherPin: pin }), /untrusted timestamped/);
+  assert.throws(() => admit(doc, h('a'), { ...manifestPolicy, policy: 'dexerion-manifest ' }), /Unknown/);
+  assert.doesNotThrow(() => admit(doc, h('a'), manifestPolicy));
+});
+test('manifest policy rejects altered bytes, missing receipts, an untrusted signature and mismatched build provenance', () => {
+  const corruptions = [
+    d => { d.sourceCommit = '2'.repeat(40); },
+    d => { d.toolingCommit = '2'.repeat(40); },
+    d => { d.lockSha256 = h('f'); },
+    d => { d.artifactBytes += 1; },
+    d => { d.artifact = 'other.exe'; },
+    d => { d.platform = 'linux-x64'; },
+    d => { delete d.windowsSignatures.installer; },
+    d => { d.windowsSignatures.browser.status = 'HashMismatch'; },
+    d => { d.windowsSignatures.setup.fileSha256 = h('f'); },
+    d => { d.windowsSignatures.setup.timestamped = true; },
+  ];
+  for (const breakReceipt of corruptions) {
+    const doc = unsignedFixture();
+    breakReceipt(doc);
+    assert.throws(() => admit(doc, h('a'), manifestPolicy));
+  }
+  assert.throws(() => admit(unsignedFixture(), h('f'), manifestPolicy), /Final Windows installer hash/);
 });

@@ -17,6 +17,15 @@ work. The external branded Setup waits for the old browser, updates the existing
 installation in place and opens the verified new browser. Machine-wide Windows
 installations can require a normal UAC approval. No updater removes user profiles.
 
+After a normal launch of a new installed release, **What’s New** appears on
+the first visible browser window. **Got it** or Escape closes it and saves a
+version high-water mark for that profile. The same release does not reopen
+it on restart, and reinstalling an older release does not lower that mark.
+Launching directly into a link or local file does not cover that destination;
+if the notice is still new, it can appear on the next normal launch. This is
+separate from the recurring Welcome page and does not change update consent
+or verification.
+
 An unsigned/unconfigured build shows that the channel is unavailable. Offline
 startup is quiet; manual failures are shown in Settings. A download or signature
 failure does not launch an installer. If the native installation fails, read the
@@ -34,8 +43,14 @@ installer into the original location without erasing the profile.
    required reviewers according to release policy. Set **environment secret**
    `DEX_UPDATE_SIGNING_KEY` to the matching private PEM. Do not override the
    build public key with an environment variable of the same name.
-3. Configure and verify trusted Windows signing as described in the
-   [S1 signing gate](S1_RELEASE.md#stable-windows-signing-gate-release-operators).
+3. The default Windows policy requires
+   [trusted Windows publisher signing](WINDOWS_SIGNING.md). For an approved
+   certificate-free GitHub Setup route, set the protected environment variable
+   `DEX_WINDOWS_RELEASE_POLICY=dexerion-manifest` only after the native
+   rehearsal passes and the release operator accepts that Windows may warn
+   or block the installer. This policy does **not** change the updater's
+   Ed25519 verification, asset hash, rollback rules, consent, GitHub download
+   names or installer URLs. Leave it unset to keep the default policy.
    Review the workflow, protect changes to release code and required checks, and
    allow the publication job `contents:write` in the canonical repository. Other
    jobs have read permissions; they never receive the private key. A configured
@@ -78,6 +93,8 @@ provenance and file hashes, and signs metadata with expiration bounded at 90 day
 The public release title is **Dexerion S1.0.0** for package version `1.0.0`.
 Assets in the uniquely tagged stable release:
 * `Dexerion-Setup-Branded.exe`
+* `Main_Exe_Dexerion.exe` (byte-identical Windows compatibility download;
+  retains the legacy `/releases/latest/download/` link)
 * `Dexerion-Setup-Linux-x64.run`
 * `dexerion-update.json` (Ed25519 envelope over exact signed bytes)
 
@@ -88,6 +105,15 @@ Windows Authenticode: SmartScreen policy still applies. The stable channel is
 the canonical repository's latest stable release. Do not mark unrelated,
 legacy or unsigned releases as “latest”. Do not delete installer assets that
 are referenced by active signatures.
+
+Affiliate links pinned to the old `v1.0.0` tag do not move automatically.
+Before promoting, verify the real campaign destination with the link owner;
+retarget an owned redirect if necessary without changing its attribution.
+
+Before promotion, the publisher verifies the complete draft asset list against
+the signed manifest and this exact build. Both platform installers, the Windows
+compatibility download and the metadata file must have the expected size and
+SHA-256; missing, incomplete, duplicate or unexpected assets fail closed.
 
 A failed upload leaves an unpublished draft; inspect the same-run artifacts,
 fix the cause and rerun. Never promote an incomplete draft manually. Publishing

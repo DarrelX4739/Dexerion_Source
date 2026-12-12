@@ -22,7 +22,52 @@ function reference(s,url){
   if(roots)for(const k of Object.keys(roots))for(const b of roots[k]||[])set.add(b.url);
   return set.has(url);
 }
+function loadBookmarkCommand(file, text = fs.readFileSync(file, 'utf8')) {
+  const shell = text.replace(/\r\n/g, '\n');
+  const action = shell.match(/^let lastAct = .*\nfunction menuAction\(m, invocation\) \{[\s\S]*?^\}/m);
+  assert(action, 'Could not find the menu dispatcher');
+  const calls = [];
+  const state = {active:'first', tabs:[
+    {id:'first', url:'https://fixture.test/first'},
+    {id:'second', url:'https://fixture.test/second'},
+  ]};
+  let now = 10_000;
+  const dispatch = vm.runInNewContext(action[0] + '\nmenuAction;', {
+    S:state, Date:{now:()=>now}, closeMenu:()=>{}, browserCommands:new Set(),
+    toggleBookmark:()=>calls.push(state.active),
+  }, {filename:file});
+  return {dispatch, calls, select:id=>{state.active=id}, advance:ms=>{now+=ms}};
+}
 function lookupControls(){
+  test('deliberate menu bookmark selections are never swallowed by shortcut deduplication',()=>{
+    const f = loadBookmarkCommand(source);
+    f.dispatch('bookmark', 'explicit-bookmark-choice');
+    f.advance(50);
+    f.select('second');
+    f.dispatch('bookmark', 'explicit-bookmark-choice');
+    f.advance(50);
+    f.dispatch('bookmark', 'explicit-bookmark-choice');
+    assert.deepEqual(f.calls, ['first','second','second']);
+  });
+  test('duplicate keyboard delivery still collapses without blocking a deliberate menu selection',()=>{
+    const f = loadBookmarkCommand(source);
+    f.dispatch('bookmark');
+    f.advance(50);
+    f.dispatch('bookmark');
+    f.dispatch('bookmark', 'explicit-bookmark-choice');
+    f.advance(350);
+    f.dispatch('bookmark');
+    assert.deepEqual(f.calls, ['first','first','first']);
+  });
+  test('bookmark command regression accepts a Windows-style CRLF checkout',()=>{
+    const checkout = fs.readFileSync(source,'utf8').replace(/\r?\n/g, '\r\n');
+    const f = loadBookmarkCommand(source,checkout);
+    f.dispatch('bookmark', 'explicit-bookmark-choice');
+    f.advance(50);
+    f.select('second');
+    f.dispatch('bookmark', 'explicit-bookmark-choice');
+    assert.deepEqual(f.calls, ['first','second']);
+  });
   test('matches old all-roots whole-URL membership including duplicate, exact spelling and odd persisted values',()=>{
     const f=load(source);
     assert(!f.stock);
@@ -64,7 +109,7 @@ function lookupControls(){
     f.set({bookmarks:{roots:{bar:[],other:[]}}});
     assert(!f.has(a));
     assert.equal(allocations,0);
-    assert.equal((f.source.match(/isBookmarked\(url\)/g)||[]).length,3);
+    assert.equal((f.source.match(/isBookmarked\(url\)/g)||[]).length,f.source.includes('function updateBookmarkStar(')?3:2);
     assert.equal((f.source.match(/bookmarkSet\(/g)||[]).length,0);
   });
 }

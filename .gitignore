@@ -8,5 +8,5 @@ test-results/
 # Large installer binary is hosted as a GitHub Release asset instead
 installer/*.exe
 
-# Generated release identity; never commit a live signing key or mutable feed.
-code/code/update-build-info.json
+# CI embeds a generated build identity after checkout; never commit it.
+/code/code/update-build-info.json

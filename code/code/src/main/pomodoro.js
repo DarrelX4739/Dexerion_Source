@@ -1,5 +1,5 @@
 // Focus Timer (Pomodoro) engine — no Electron except the injected notify().
-// Work/break state machine with a 500ms tick, persisted settings, and a
+// Work/break state machine with display-aligned ticks, persisted settings, and a
 // per-tab-session blocklist enforced by the browser's request guard while a
 // work phase is active (running or paused — pausing the clock doesn't pause
 // the commitment).
@@ -35,15 +35,16 @@ function createPomodoro({ profile, notify, onChange }) {
   const state = {
     phase: 'idle', // idle | work | break
     running: false,
-    remainMs: DEFAULTS.workMin * 60000,
+    remainMs: savedConfig().workMin * 60000,
     endsAt: 0,
     timer: null,
   };
 
-  // Ephemeral one-cycle overrides from a direct Dexi request. Never written
-  // to the profile or shared outside the existing single Focus Timer.
   let session = null;
-  function savedCfg() {
+  // Main-process identity for a pending AI approval. Ordinary clock ticks,
+  // defaults and blocklist edits do not replace a session or its phase.
+  let controlRevision = 0;
+  function savedConfig() {
     const s = (profile && profile.data && profile.data.settings) || {};
     return {
       workMin: clampInt(s.pomoWorkMin, 1, 180, DEFAULTS.workMin),
@@ -53,17 +54,41 @@ function createPomodoro({ profile, notify, onChange }) {
       blocklist: normalizeAllowlist(s.pomoBlocklist),
     };
   }
-  function cfg() {
-    const saved = savedCfg();
-    if (!session) return saved;
-    return { ...saved, ...session,
-      blocklist:session.blocklist ? normalizeAllowlist(saved.blocklist.concat(session.blocklist)) : saved.blocklist };
-  }
+  function cfg() { return {...savedConfig(), ...session}; }
   function workMs(over) { return over && over > 0 ? Math.max(MIN_MS, Math.floor(over)) : cfg().workMin * 60000; }
   function breakMs(over) { return over && over > 0 ? Math.max(MIN_MS, Math.floor(over)) : cfg().breakMin * 60000; }
 
   function emit(kind) { try { onChange && onChange(kind || 'event', publicState()); } catch {} }
   function persist() { try { profile.saveSoon && profile.saveSoon(); } catch {} }
+
+  function commitSettings(change) {
+    try {
+      return typeof profile.saveSettingsPatch === 'function' && profile.saveSettingsPatch(change,{requireFlush:true}) === true;
+    } catch { return false; }
+  }
+  function applyConfig(patch, durable) {
+    const p = patch || {}, change = {};
+    if (p.workMin !== undefined) change.pomoWorkMin = clampInt(p.workMin, 1, 180, cfg().workMin);
+    if (p.breakMin !== undefined) change.pomoBreakMin = clampInt(p.breakMin, 1, 60, cfg().breakMin);
+    if (p.sound !== undefined && SOUNDS.includes(String(p.sound))) change.pomoSound = String(p.sound);
+    if (p.volume !== undefined) change.pomoVolume = clampInt(p.volume, 0, 100, cfg().volume);
+    if (p.blocklist !== undefined) change.pomoBlocklist = normalizeAllowlist(p.blocklist);
+    if (durable) {
+      // Do not publish an in-memory preference, reset any temporary override,
+      // or confirm a save until just the approved Settings keys are committed.
+      if (!commitSettings(change)) return null;
+    } else {
+      Object.assign(profile.data.settings || (profile.data.settings = {}), change);
+    }
+    if (session) for (const key of ['workMin','breakMin','sound','volume','blocklist']) {
+      if (p[key] !== undefined) delete session[key];
+    }
+    if (state.phase === 'idle') state.remainMs = cfg().workMin * 60000;
+    if (!durable) persist();
+    emit();
+    return publicState();
+  }
+
 
   function publicState() {
     const c = cfg();
@@ -79,18 +104,38 @@ function createPomodoro({ profile, notify, onChange }) {
     };
   }
 
-  function stopTick() { if (state.timer) { clearInterval(state.timer); state.timer = null; } }
+  function stopTick() {
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+  }
+
+  function armTick() {
+    // Public state is rounded up to seconds. Wake at the next visible change,
+    // not twice per second. Align to the absolute deadline rather than the
+    // previous callback so a busy host or system suspend cannot add drift.
+    const remaining = state.endsAt - Date.now();
+    const nextChange = remaining > 0 ? (remaining % MIN_MS || MIN_MS) : 1;
+    state.timer = setTimeout(tick, nextChange);
+    state.timer.unref?.();
+  }
+
   function startTick() {
     stopTick();
-    state.timer = setInterval(tick, 500);
-    if (state.timer.unref) state.timer.unref();
+    armTick();
   }
 
   function tick() {
+    state.timer = null;
     if (!state.running) return;
     state.remainMs = state.endsAt - Date.now();
-    if (state.remainMs > 0) { emit('tick'); return; }
-    stopTick();
+    if (state.remainMs > 0) {
+      armTick();
+      emit('tick');
+      return;
+    }
+    controlRevision++;
     state.running = false;
     if (state.phase === 'work') {
       state.phase = 'break';
@@ -108,6 +153,7 @@ function createPomodoro({ profile, notify, onChange }) {
   }
 
   function begin(phase, ms) {
+    controlRevision++;
     state.phase = phase;
     state.remainMs = ms;
     state.endsAt = Date.now() + ms;
@@ -118,42 +164,34 @@ function createPomodoro({ profile, notify, onChange }) {
 
   const api = {
     state: publicState,
-    configure(patch) {
-      const s = profile.data.settings || (profile.data.settings = {});
-      const p = { ...(patch || {}) };
-      // The rail sends both times when either changes. Don't accidentally
-      // promote the unchanged half of a one-off session to a saved default.
-      if (session) for (const key of ['workMin','breakMin','sound']) {
-        if (p[key] === undefined || session[key] === undefined) continue;
-        if (p[key] === session[key]) delete p[key];
-        else if ((key === 'sound' && SOUNDS.includes(p[key])) ||
-                 (key !== 'sound' && Number.isFinite(Number(p[key])))) delete session[key];
-      }
-      if (p.blocklist !== undefined && session) delete session.blocklist;
-      if (p.workMin !== undefined) s.pomoWorkMin = clampInt(p.workMin, 1, 180, cfg().workMin);
-      if (p.breakMin !== undefined) s.pomoBreakMin = clampInt(p.breakMin, 1, 60, cfg().breakMin);
-      if (p.sound !== undefined && SOUNDS.includes(String(p.sound))) s.pomoSound = String(p.sound);
-      if (p.volume !== undefined) s.pomoVolume = clampInt(p.volume, 0, 100, cfg().volume);
-      if (p.blocklist !== undefined) s.pomoBlocklist = normalizeAllowlist(p.blocklist);
-      if (state.phase === 'idle') state.remainMs = cfg().workMin * 60000;
-      persist();
-      emit();
+    captureControlApproval() {
+      const expected = controlRevision;
+      // A suspended or busy process can reach the deadline before its tick.
+      return () => controlRevision === expected && (!state.running || Date.now() < state.endsAt);
+    },
+    savedConfig,
+    startSession(phase, overrides) {
+      if (state.phase !== 'idle') return null;
+      session = {...overrides};
+      begin(phase, phase === 'break' ? breakMs() : workMs());
       return publicState();
     },
-    // This internal method is not an IPC surface. Its sole caller supplies a
-    // validated plan from the current, trusted sidebar message.
-    startSession(plan) {
-      if (state.phase !== 'idle') return null;
-      session = { workMin:plan.workMin, breakMin:plan.breakMin,
-        ...(plan.sound ? { sound:plan.sound } : {}),
-        ...(plan.blocklist ? { blocklist:plan.blocklist.slice() } : {}) };
-      begin('work',workMs());
+    configure(patch) { return applyConfig(patch,false); },
+    configureSaved(patch) { return applyConfig(patch,true); },
+    changeSavedBlocklist(action, inputs) {
+      if (!['block','unblock'].includes(action)) return null;
+      const sites = normalizeAllowlist(inputs);
+      const revise = list => action === 'block' ? normalizeAllowlist(list.concat(sites)) :
+        list.filter(site => !sites.includes(site));
+      const saved = revise(savedConfig().blocklist);
+      if (!commitSettings({pomoBlocklist:saved})) return null;
+      if (session?.blocklist) session.blocklist = revise(session.blocklist);
+      emit();
       return publicState();
     },
     // opts.workMs/breakMs are ms overrides (used by the self-test; the UI
     // always passes minutes converted to ms).
     start(phase, opts) {
-      session = null;
       const o = opts || {};
       const ph = phase === 'break' ? 'break' : 'work';
       begin(ph, ph === 'work' ? workMs(o.workMs) : breakMs(o.breakMs));
@@ -162,6 +200,7 @@ function createPomodoro({ profile, notify, onChange }) {
     toggle() {
       if (state.running) return api.pause();
       if (state.phase === 'idle') return api.start('work');
+      controlRevision++;
       state.running = true;
       state.endsAt = Date.now() + Math.max(MIN_MS, state.remainMs);
       startTick();
@@ -170,6 +209,7 @@ function createPomodoro({ profile, notify, onChange }) {
     },
     pause() {
       if (!state.running) return publicState();
+      controlRevision++;
       state.remainMs = Math.max(0, state.endsAt - Date.now());
       state.running = false;
       state.endsAt = 0;
@@ -178,6 +218,7 @@ function createPomodoro({ profile, notify, onChange }) {
       return publicState();
     },
     skip() {
+      if (state.phase !== 'idle') controlRevision++;
       stopTick();
       state.running = false;
       state.endsAt = 0;
@@ -187,8 +228,9 @@ function createPomodoro({ profile, notify, onChange }) {
       return publicState();
     },
     reset() {
-      session = null;
+      if (state.phase !== 'idle') controlRevision++;
       stopTick();
+      session = null;
       state.phase = 'idle';
       state.running = false;
       state.endsAt = 0;
@@ -198,20 +240,21 @@ function createPomodoro({ profile, notify, onChange }) {
     },
     addBlock(input) {
       const s = profile.data.settings || (profile.data.settings = {});
-      const list = normalizeAllowlist(savedCfg().blocklist.concat([input]));
+      const list = normalizeAllowlist(savedConfig().blocklist.concat([input]));
+      if (session?.blocklist) session.blocklist = normalizeAllowlist(session.blocklist.concat([input]));
       s.pomoBlocklist = list;
       persist();
       emit();
-      return cfg().blocklist;
+      return list;
     },
     removeBlock(input) {
       const s = profile.data.settings || (profile.data.settings = {});
       const d = normalizeDomain(input);
-      s.pomoBlocklist = savedCfg().blocklist.filter((x) => x !== d);
+      s.pomoBlocklist = savedConfig().blocklist.filter((x) => x !== d);
       if (session?.blocklist) session.blocklist = session.blocklist.filter((x) => x !== d);
       persist();
       emit();
-      return cfg().blocklist;
+      return s.pomoBlocklist;
     },
     blocks(url) {
       if (state.phase !== 'work') return false;

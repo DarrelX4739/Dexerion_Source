@@ -1,0 +1,82 @@
+# Discovery only: no installs, app launch, hardware metrics or release artifacts.
+name: Dexerion Windows hardware capability
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-hardware-capability.yml']
+permissions:
+  contents: read
+jobs:
+  capability:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == 'cee120cf39c2cef7bda98b7067346c21e6470818'
+      && contains(github.event.head_commit.message, '[dexerion-windows-hardware-capability]')
+    runs-on: windows-2025
+    timeout-minutes: 4
+    env:
+      DX_BEFORE: ${{ github.event.before }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact reviewed capability files and standard Windows host
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $parent = 'cee120cf39c2cef7bda98b7067346c21e6470818'
+          if ($env:DX_BEFORE -cne $parent -or $env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID).SessionId -eq 0) { throw 'HOLD: workflow or host scope' }
+          $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
+          $marker = '[dexerion-windows-hardware-capability]'
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git show -s --format=%P HEAD) -cne $parent -or
+              $message.Count -eq 0 -or $message[-1] -cne $marker -or
+              @($message | Where-Object { $_ -ceq $marker }).Count -ne 1) { throw 'HOLD: commit identity' }
+          $pins = @{
+            'experiments/cloud-triad-windows/windows_gpu_preflight.py' = 'a9a266f0f1cc1745ebbd902da608c57b05e4e425'
+            'experiments/cloud-triad-windows/test_windows_gpu_preflight.py' = '05e9e89d08b376d2fefd33e790ec329e403726af'
+            'experiments/cloud-triad-windows/windows_power_preflight.py' = '0e099a8741bcf6693469ca2a3dd3cfbbb2ff1b75'
+            'experiments/cloud-triad-windows/test_windows_power_preflight.py' = '04258edc454f56329842991b12819626ed27d594'
+          }
+          $expected = @('.github/workflows/dexerion-windows-hardware-capability.yml') + @($pins.Keys)
+          $changed = @(git diff --name-only HEAD^ HEAD)
+          if ($changed.Count -ne $expected.Count -or @($changed | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) {
+            throw 'HOLD: commit scope'
+          }
+          foreach ($name in $pins.Keys) {
+            if ((git rev-parse "HEAD:$name") -cne $pins[$name]) { throw 'HOLD: reviewed probe differs' }
+          }
+      - name: Run classifier and fail-closed contract tests
+        working-directory: experiments/cloud-triad-windows
+        run: python -Werror -m unittest -v test_windows_gpu_preflight test_windows_power_preflight
+      - name: Check actual DXGI adapters and Windows EMI/PMB meter interfaces
+        working-directory: experiments/cloud-triad-windows
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          & python -Werror windows_gpu_preflight.py
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: DXGI discovery not completed' }
+          & python -Werror windows_power_preflight.py
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: EMI discovery not completed' }
+          $pmb = 'DISCOVERY_ERROR'
+          try {
+            $rows = @(Get-CimInstance -Namespace 'root/cimv2/power' -ClassName 'Win32_PowerMeter' -OperationTimeoutSec 5)
+            if ($rows.Count -gt 0) { $pmb = 'PMB_INSTANCE_PRESENT_UNQUALIFIED' }
+            else { $pmb = 'NO_PMB_INSTANCE' }
+          } catch [Microsoft.Management.Infrastructure.CimException] {
+            if ([string]$_.Exception.NativeErrorCode -in @('InvalidClass', 'InvalidNamespace')) {
+              $pmb = 'PMB_PROVIDER_NOT_PRESENT'
+            }
+          } catch {}
+          Write-Output ('DEX_WINDOWS_PMB_WITNESS ' + $pmb)

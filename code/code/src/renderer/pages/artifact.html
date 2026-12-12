@@ -26,6 +26,14 @@ body { margin: 0; display: flex; flex-direction: column; min-height: 100vh; }
 .dxa-page-body:has(.dxa-site) { max-width: none; }
 .dxa-page-body .dxa-frame { flex: 1; height: auto; min-height: 320px; }
 .dxa-page-body .dxa-frame-phone { width: 390px; margin: 0 auto; }
+/* Long report titles may truncate, but narrow split panes must never
+   put the report's hide/reopen control off the edge of its own viewport. */
+.dxa-page-bar:has(#hidePreviewMenu:not([hidden])) { flex-wrap: wrap; }
+/* Give the report heading room for words before the buttons wrap, using
+   the actual type size rather than a layout breakpoint. */
+:root:not([data-skin]) body:not(.dxa-site-preview) .dxa-page-bar:has(#hidePreviewMenu:not([hidden])) .dxa-page-title {
+  min-inline-size: min(19ch, 70%);
+}
 /* Print the artifact, not the toolbar. */
 @media print {
   .dxa-page-bar { display: none; }
@@ -50,7 +58,7 @@ body.dxa-site-preview .dxa-page-bar {
 }
 body.dxa-site-preview .dxa-page-bar:hover,
 body.dxa-site-preview .dxa-page-bar:focus-within { opacity: 1; }
-body.dxa-site-preview .dxa-page-bar > :not(.dxa-page-title):not(#overlayStatus):not(#sitePages):not(#btnCopyHtml):not(#btnReload):not(#btnFullscreen):not(#btnOpenTab):not(#btnCloseOverlay) { display: none !important; }
+body.dxa-site-preview .dxa-page-bar > :not(.dxa-page-title):not(#overlayStatus):not(#sitePages):not(#btnCopyHtml):not(#btnReload):not(#btnFullscreen):not(#btnOpenTab):not(#btnCloseOverlay):not(#hidePreviewMenu) { display: none !important; }
 body.dxa-site-preview .dxa-page-title { flex: 0 1 auto; max-width: 220px; }
 body.dxa-site-preview .dxa-page-body { margin: 0; width: 100%; padding: 0; max-width: none; height: 100vh; height: 100dvh; }
 body.dxa-site-preview .dxa-site { position: relative; height: 100%; min-height: 0; border: 0; border-radius: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -63,32 +71,43 @@ body.dxa-site-preview .dxa-site > .dxa-sitebar {
 body.dxa-site-preview .dxa-frame-box { display: flex; flex-direction: column; flex: 1; min-height: 0; height: auto; }
 body.dxa-site-preview .dxa-frame { display: block; flex: 1; width: 100%; max-width: none; height: 100%; min-height: 0; box-sizing: border-box; }
 body.dxa-site-preview .dxa-site.expanded .dxa-frame { height: 100%; }
-body.dxa-site-preview .dxa-site-pages { display: flex; align-items: center; gap: 4px; }
-body.dxa-site-preview .dxa-site-pages[hidden] { display: none; }
-body.dxa-site-preview .dxa-page-pick.on { color: var(--accent); border-color: var(--accent); }
-body.dxa-site-preview .dxa-page-pick { font-size: 11.5px; }
+body.dxa-site-preview .dxa-site-pages { align-items: center; gap: 4px; min-width: 0;
+  max-width: 100%; padding: 2px; scrollbar-width: thin; }
+body.dxa-site-preview .dxa-site-pages .dxa-page-btn { flex: 0 0 auto; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; min-height: 28px; font-size: 11.5px; }
+body.dxa-site-preview .dxa-site-pages .dxa-page-btn:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 /* Diagnostics stay in the chat card. The preview itself is never covered by
    an issue strip, warning or error banner. */
 body.dxa-site-preview .dxa-issues,
 body.dxa-site-preview .dxa-preview-issues { display: none !important; }
 @media print { body.dxa-site-preview .dxa-page-bar { position: static; opacity: 1; } }
+/* The return control belongs to viewer chrome, not to the report or site. */
+#bar[data-menu-collapsed], #showPreviewMenu[hidden] { display: none; }
+#showPreviewMenu { position: fixed; inset-block-start: 8px; inset-inline-end: 8px;
+  z-index: 6; min-height: 32px; padding-inline: 11px; background: var(--pbg);
+  color: var(--pfg); border: 1px solid var(--pborder-2); border-radius: 8px; }
+#showPreviewMenu:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media print { #showPreviewMenu { display: none !important; } }
 </style>
 </head><body>
-<div class="dxa-page-bar">
+<div class="dxa-page-bar" id="bar">
   <span class="dxa-page-kind" id="kind">Artifact</span>
   <h1 class="dxa-page-title" id="title">Artifact</h1>
   <span class="dxa-overlay-status" id="overlayStatus" role="status" aria-live="polite" hidden></span>
   <span class="dxa-site-pages" id="sitePages" hidden></span>
   <button class="btn ghost" id="btnCopyHtml" type="button" hidden>Copy HTML</button>
-  <button class="btn ghost primary" id="btnDownload" type="button">Download HTML</button>
+  <button class="btn primary" id="btnDownload" type="button">Download HTML</button>
   <button class="btn ghost" id="btnZip" type="button" hidden>Project .zip</button>
   <button class="btn ghost" id="btnPrint" type="button">Print</button>
   <button class="btn ghost" id="btnReload" type="button" title="Reload the preview">Reload</button>
   <button class="btn ghost" id="btnFullscreen" type="button" hidden title="Fill the whole window (Esc to exit)">Fullscreen</button>
   <button class="btn ghost" id="btnOpenTab" type="button" hidden>Open in a tab</button>
+  <button class="btn ghost" id="hidePreviewMenu" type="button" aria-controls="bar" aria-expanded="true" hidden>Hide menu</button>
   <button class="btn ghost" id="btnCloseOverlay" type="button" hidden title="Close (Esc)" aria-label="Close the preview">✕</button>
 </div>
+<button type="button" class="btn" id="showPreviewMenu" aria-controls="bar" aria-expanded="false" hidden>Show menu</button>
 <div class="dxa-page-body" id="body"></div>
+<script src="dexerion://assets/preview-menu.js"></script>
 <script src="dexerion://assets/page-theme.js"></script>
 <script src="dexerion://assets/ai-markdown.js"></script>
 <script src="dexerion://assets/ai-artifacts.js"></script>
@@ -100,6 +119,21 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
   const body = document.getElementById('body');
   const titleEl = document.getElementById('title');
   const kindEl = document.getElementById('kind');
+
+  function reportHtmlFilename(title) {
+    let safe = String(title || '').normalize('NFC')
+      .replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-').replace(/^\.+/, '');
+    // Keep the download suggestion portable even before the native save-path
+    // guard checks it. An 80-unit stem plus .html fits its UTF-8 name budget.
+    if (/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(safe)) safe = '_' + safe;
+    let stem = '';
+    for (const point of safe) {
+      if (stem.length + point.length > 80) break;
+      stem += point;
+    }
+    stem = stem.replace(/\.+$/, '');
+    return (/[\p{L}\p{N}_]/u.test(stem) ? stem : 'dexerion-report') + '.html';
+  }
 
   function empty(message) {
     body.replaceChildren();
@@ -130,12 +164,20 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
 
     document.title = (artifact.title || 'Artifact') + ' — Dexerion';
     titleEl.textContent = artifact.title || 'Artifact';
+    if (artifact.kind === 'report') titleEl.title = titleEl.textContent;
     kindEl.textContent = artifact.kind || 'artifact';
     window.DexArtifacts.renderBody(body, artifact, { document });
 
+    // Reports can open either in their dedicated viewer or in this full tab.
+    if (artifact.kind === 'site' || artifact.kind === 'report')
+      document.getElementById('hidePreviewMenu').hidden = false;
     if (artifact.kind === 'site') {
       document.body.classList.add('dxa-site-preview');
       const siteEl = body.querySelector('.dxa-site');
+      // The outer toolbar owns standalone navigation; its invisible duplicate
+      // inside the site card must not intercept Tab when the menu is closed.
+      const cardBar = siteEl?.querySelector('.dxa-sitebar');
+      if (cardBar) cardBar.inert = true;
       const sitePages = document.getElementById('sitePages');
       const btnCopyHtml = document.getElementById('btnCopyHtml');
       btnCopyHtml.hidden = false;
@@ -146,27 +188,36 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
       const previewFrame = siteEl ? siteEl.querySelector('iframe.dxa-frame') : null;
       if (previewFrame) previewFrame.classList.remove('dxa-frame-phone', 'dxa-frame-tablet');
 
-      // The page buttons inside the card are the source of truth for navigation;
-      // the floating page switcher clicks those same buttons so nothing drifts.
-      const internalPages = Array.from(siteEl ? siteEl.querySelectorAll('.dxa-sitebar .dxa-page-btn') : []);
-      const syncPages = () => {
-        Array.from(sitePages.children).forEach((b, i) => {
-          b.classList.toggle('on', Boolean(internalPages[i] && internalPages[i].classList.contains('on')));
-          b.setAttribute('aria-pressed', internalPages[i] && internalPages[i].classList.contains('on') ? 'true' : 'false');
-        });
-      };
-      if (internalPages.length > 1) {
-        sitePages.hidden = false;
-        internalPages.forEach((p, i) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'btn ghost dxa-page-pick';
-          b.textContent = p.textContent;
-          b.title = p.title;
-          b.onclick = () => { p.click(); syncPages(); };
-          sitePages.appendChild(b);
-        });
-        syncPages();
+      // This live group is filled after the async site registration returns.
+      // Move it (not the iframe) so the menu always has one current set of
+      // page buttons, including on re-serve and in-frame navigation.
+      const pages = cardBar?.querySelector('.dxa-pages');
+      if (pages) {
+        pages.id = 'sitePages';
+        pages.classList.add('dxa-site-pages');
+        pages.setAttribute('role', 'group');
+        pages.setAttribute('aria-label', 'Website pages');
+        sitePages.replaceWith(pages);
+        // An in-frame link can change the current button while the menu is
+        // hidden. Reveal it when the strip has a layout again.
+        document.getElementById('showPreviewMenu').addEventListener('click', () => siteEl.__dxaRevealPage?.());
+        // A standalone preview's scrollbar can reset when it briefly fits
+        // all pages. Reveal the same selection when this strip narrows again.
+        // Observe only this document's moved strip, never every chat card.
+        if (typeof ResizeObserver === 'function') {
+          let width = 0;
+          const observer = new ResizeObserver(() => {
+            const next = pages.clientWidth;
+            if (next === width) return;
+            width = next;
+            if (width) siteEl.__dxaRevealPage?.();
+          });
+          observer.observe(pages);
+          window.addEventListener('pagehide', () => { observer.disconnect(); width = 0; });
+          window.addEventListener('pageshow', ev => {
+            if (ev.persisted && pages.isConnected) observer.observe(pages);
+          });
+        }
       }
 
       btnCopyHtml.onclick = async () => {
@@ -203,7 +254,8 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = String(artifact.title || 'dexerion-artifact').replace(/[^\w.-]+/g, '-').slice(0, 80) + '.html';
+      a.download = artifact.kind === 'report' ? reportHtmlFilename(artifact.title)
+        : String(artifact.title || 'dexerion-artifact').replace(/[^\w.-]+/g, '-').slice(0, 80) + '.html';
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -334,6 +386,7 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
         }
         if (ev.key !== 'Escape') return;
         ev.preventDefault();
+        if (ev.repeat) return;
         // Escape first leaves fullscreen, then closes the preview.
         leaveFullscreenOrClose();
       });

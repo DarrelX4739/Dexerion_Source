@@ -1,5 +1,5 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>Dexerion menu</title>
-<link rel="stylesheet" href="../../assets/text-size.css">
+<link rel="stylesheet" href="../../assets/tokens.css">
 <style>
 /* Overlay menu. Self-contained (it loads from disk, not dexerion://) but it
    mirrors the shell's tokens so it reads as the same instrument. Glass is
@@ -13,7 +13,7 @@
   --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --font-display:"Bahnschrift","Segoe UI Variable Display","Segoe UI",sans-serif;
   --font-mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
-  --accent:#35c4ff; --err:#ff6b6b;
+  --accent:#1f6f6b; --err:#ff6b6b;
 }
 [data-theme="light"]{
   --bg:#f6f6f4; --bg2:#ffffff; --field:#ffffff;
@@ -23,7 +23,7 @@
 }
 *{box-sizing:border-box;font-family:var(--font)}
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
-body{padding:5px;color:var(--fg)}
+body{padding:calc(5px * var(--dx-ui-scale, 1));color:var(--fg)}
 /* Sheet variant (search suggestions) is edge-to-edge: any body gutter would
    expose the raw window surface as a pale frame wherever the OS can't
    composite transparency, so the panel fills the window instead. The sheet
@@ -36,37 +36,37 @@ body.sheetmode{padding:0;background:var(--bg2)}
   background:color-mix(in srgb,var(--bg2) 88%,transparent);
   backdrop-filter:blur(28px) saturate(1.3);
   -webkit-backdrop-filter:blur(28px) saturate(1.3);
-  border:1px solid var(--hair2);border-radius:12px;
+  border:1px solid var(--hair2);border-radius:calc(12px * var(--dx-ui-scale, 1));
   box-shadow:0 24px 64px -20px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.05);
-  padding:5px;overflow-y:auto;overflow-x:hidden;max-height:408px;
+  padding:calc(5px * var(--dx-ui-scale, 1));overflow-y:auto;overflow-x:hidden;max-height:calc(408px * var(--dx-ui-scale, 1));
   animation:pop .14s var(--ease) both;
 }
 [data-theme="light"] #panel{box-shadow:0 24px 60px -20px rgba(20,20,30,.28),inset 0 1px 0 #fff}
-#panel.sheet{border-radius:0;max-height:372px;animation:sheetin .16s var(--ease) both}
+#panel.sheet{border-radius:0;max-height:100vh;animation:sheetin .16s var(--ease) both}
 @keyframes sheetin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 @keyframes pop{from{opacity:0;transform:scale(.97) translateY(-4px)}to{opacity:1;transform:none}}
 .item{
-  display:flex;align-items:center;gap:11px;width:100%;
+  display:flex;align-items:center;gap:calc(11px * var(--dx-ui-scale, 1));width:100%;
   background:none;border:none;text-align:left;
-  padding:0 11px;height:33px;cursor:pointer;border-radius:var(--r);
-  font-size:13px;color:var(--fg);
+  padding:0 calc(11px * var(--dx-ui-scale, 1));height:calc(33px * var(--dx-ui-scale, 1));cursor:pointer;border-radius:var(--r);
+  font-size:calc(13px * var(--dx-ui-scale, 1));color:var(--fg);
   transition:background var(--dur) var(--ease);
 }
 .item:hover:not(:disabled),.item.sel:not(:disabled){background:var(--hover)}
 .item:disabled{opacity:.32;cursor:default}
-.item .ic{width:18px;display:grid;place-items:center;color:var(--muted);flex:none}
+.item .ic{width:calc(18px * var(--dx-ui-scale, 1));display:grid;place-items:center;color:var(--muted);flex:none}
 .item .ic svg{display:block}
 .item:hover:not(:disabled) .ic{color:var(--accent)}
 .item .tx{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.item .tx small{display:block;color:var(--faint);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .tx small{display:block;color:var(--faint);font-size:calc(11px * var(--dx-ui-scale, 1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .tx b{font-weight:700}
 .item kbd{
-  font-family:var(--font-mono);font-size:10px;color:var(--faint);
+  font-family:var(--font-mono);font-size:calc(10px * var(--dx-ui-scale, 1));color:var(--faint);
   background:var(--hover);border:1px solid var(--hair);
-  border-radius:4px;padding:2px 6px;flex:none;
+  border-radius:calc(4px * var(--dx-ui-scale, 1));padding:calc(2px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1));flex:none;
 }
-.sep{height:9px;position:relative}
-.sep::after{content:"";position:absolute;left:11px;right:11px;top:4px;border-top:1px solid var(--hair)}
+.sep{height:calc(9px * var(--dx-ui-scale, 1));position:relative}
+.sep::after{content:"";position:absolute;left:calc(11px * var(--dx-ui-scale, 1));right:calc(11px * var(--dx-ui-scale, 1));top:calc(4px * var(--dx-ui-scale, 1));border-top:1px solid var(--hair)}
 .item.danger:hover{background:color-mix(in srgb,var(--err) 15%,transparent)}
 .item.danger:hover .ic{color:var(--err)}
 /* nof1 shared paper surface; runtime accent remains untouched */
@@ -81,13 +81,24 @@ body.sheetmode{padding:0;background:var(--bg2)}
   --muted:#a49c90; --faint:#726d65; --hover:rgba(255,255,255,.055); --active:rgba(255,255,255,.09);
   --hair:rgba(255,255,255,.11); --hair2:rgba(255,255,255,.18); --err:#e47c73;
 }
-#panel { border-radius:14px; background:color-mix(in srgb,var(--bg2) 97%,transparent); }
-.item { height:36px; border-radius:var(--r); }
+#panel { border-radius:calc(14px * var(--dx-ui-scale, 1)); background:color-mix(in srgb,var(--bg2) 97%,transparent); }
+.item { height:calc(36px * var(--dx-ui-scale, 1)); border-radius:var(--r); }
+body.keyboard-menu {
+  --bg2:var(--dx-surface); --fg:var(--dx-text); --muted:var(--dx-text-muted); --faint:var(--dx-text-muted);
+  --hair:var(--dx-border); --hair2:var(--dx-border-strong); --hover:var(--dx-surface-hover);
+  --font:var(--dx-font-sans); --font-mono:var(--dx-font-mono); --r:var(--dx-radius-md);
+}
+.item:focus-visible{outline:2px solid var(--fg);outline-offset:-2px}
+.keyboard-menu .item:focus-visible{background:var(--dx-surface-active)}
+.keyboard-menu .ic:empty{display:none}
+@media(forced-colors:active){.item:focus-visible{outline-color:Highlight}}
+@media(prefers-reduced-motion:reduce){#panel,#panel.sheet{animation:none}}
 </style>
 
 </head><body><div id="panel" hidden></div>
 <script>
 const panel=document.getElementById('panel');
+let keyboardMenu=false;
 
 /* The main process identifies menu items by unicode glyph. Map them to real
    vector icons here so the menu matches the toolbar without changing IPC. */
@@ -124,14 +135,22 @@ window.dexerion.on('dex:ctx-data',(d)=>{
   window.__ctxId=d.id;
   document.documentElement.dataset.theme=d.theme||'light';
   document.documentElement.dataset.textSize=d.fontSize||'small';
-  document.documentElement.style.setProperty('--accent',d.accent||'#35c4ff');
+  if (Number.isInteger(d.uiZoom) && d.uiZoom >= 0 && d.uiZoom <= 10) document.documentElement.dataset.uiZoom = String(d.uiZoom);
+  document.documentElement.style.setProperty('--accent',d.accent||'#1f6f6b');
   document.body.classList.toggle('sheetmode',d.variant==='sheet');
+  keyboardMenu=Boolean(d.menuLabel);
+  document.body.classList.toggle('keyboard-menu',keyboardMenu);
+  if(keyboardMenu){
+    panel.setAttribute('role','menu');
+    panel.setAttribute('aria-label',d.menuLabel);
+  }
   panel.classList.toggle('sheet',d.variant==='sheet');
   panel.innerHTML='';panel.hidden=false;
   d.items.forEach((it,i)=>{
-    if(it.separator){const s=document.createElement('div');s.className='sep';panel.appendChild(s);return;}
-    const b=document.createElement('button');b.className='item'+(it.danger?' danger':'')+(i===(d.sel||0)&&d.variant==='sheet'?' sel':'');
+    if(it.separator){const s=document.createElement('div');s.className='sep';if(keyboardMenu)s.setAttribute('role','separator');panel.appendChild(s);return;}
+    const b=document.createElement('button');b.className='item'+(it.danger?' danger':'')+(!keyboardMenu&&i===(d.sel||0)&&d.variant==='sheet'?' sel':'');
     b.disabled=!!it.disabled;
+    if(keyboardMenu){b.setAttribute('role','menuitem');b.tabIndex=-1;}
     const tx=document.createElement('span');tx.className='tx';renderTx(tx,it.label,it.boldFrom);
     if(it.sub){const sm=document.createElement('small');sm.textContent=it.sub;tx.appendChild(sm);}
     const ic=document.createElement('span');ic.className='ic';
@@ -146,7 +165,7 @@ window.dexerion.on('dex:ctx-data',(d)=>{
     // keeps the focus in the opener, so the dismissal never even starts.
     let handled=false;
     b.addEventListener('mousedown',(e)=>{
-      if(e.button!==0)return;
+      if(keyboardMenu||e.button!==0)return;
       e.preventDefault();
       handled=true;
       window.dexerion.invoke('dex:ctx-result',{id:d.id,index:i});
@@ -158,11 +177,35 @@ window.dexerion.on('dex:ctx-data',(d)=>{
     };
     panel.appendChild(b);
   });
+  if (keyboardMenu) focusMenuItem(panel.querySelector('button:not(:disabled)'));
 });
 window.dexerion.on('dex:ctx-select',(idx)=>{
   panel.querySelectorAll('.item').forEach((b,i)=>b.classList.toggle('sel',i===idx));
   const el=panel.querySelectorAll('.item')[idx];
   if(el)el.scrollIntoView({block:'nearest'});
 });
-document.addEventListener('keydown',(e)=>{if(e.key==='Escape')window.dexerion.invoke('dex:ctx-result',{id:window.__ctxId,index:-1});});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'||(keyboardMenu&&e.key==='Tab')){
+    e.preventDefault();
+    window.dexerion.invoke('dex:ctx-result',{id:window.__ctxId,index:-1});
+    return;
+  }
+  if(!keyboardMenu||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  const buttons=[...panel.querySelectorAll('button:not(:disabled)')];
+  if(!buttons.length)return;
+  e.preventDefault();
+  const current=buttons.indexOf(document.activeElement);
+  let next=0;
+  if(e.key==='End')next=buttons.length-1;
+  else if(e.key==='ArrowDown')next=(current+1)%buttons.length;
+  else if(e.key==='ArrowUp')next=current<1?buttons.length-1:current-1;
+  focusMenuItem(buttons[next]);
+});
+function focusMenuItem(item){
+  if(!item)return;
+  const previous=panel.querySelector('[tabindex="0"]');
+  if(previous)previous.tabIndex=-1;
+  item.tabIndex=0;
+  item.focus();
+}
 </script></body></html>

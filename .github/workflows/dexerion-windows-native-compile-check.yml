@@ -1,0 +1,161 @@
+# Compilation-only qualification. No desktop window, browser, workload, or native input.
+name: Dexerion Windows native compile check
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-native-compile-check.yml']
+permissions:
+  contents: read
+jobs:
+  native-compile-check:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '3b9da4efaf5efbbebe801a202fdad5b776f7a85a'
+      && contains(github.event.head_commit.message, '[dexerion-windows-native-compile-check]')
+    runs-on: windows-2025
+    timeout-minutes: 6
+    env:
+      DX_COMPILE_PREDECESSOR: '3b9da4efaf5efbbebe801a202fdad5b776f7a85a'
+      DX_COMPILE_DRIVER_BLOB: 'ce9f88ce46af85292a9c892a6aa53a1cf97a613c'
+      DX_COMPILE_DRIVER_SHA: 'a78340f3ce0aa44a50eb1eb998c3af248ca1dcf8bae2838ad02359d31447983f'
+      DX_COMPILE_PS_SHA: '177be1877957d97b7ff7e412daed54807712c531f760e62605cc8b1e4a6311b0'
+      DX_COMPILE_ADD_TYPE_SHA: 'b864d6b4f1970f741eeaea3a1429197ff7792aeeda32073d32003fec38f0f43e'
+      DX_COMPILE_BEFORE: ${{ github.event.before }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Admit only the exact compile-only commit on the same public Windows image
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_REF -cne 'refs/heads/E-dev' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:DX_COMPILE_BEFORE -cne $env:DX_COMPILE_PREDECESSOR) {
+            throw 'HOLD: compile_scope'
+          }
+          if ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: compile_host' }
+          $head = git rev-parse HEAD
+          $parent = git show -s --format=%P HEAD
+          $tail = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
+          $changed = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          $allowed = @('.github/workflows/dexerion-windows-native-compile-check.yml',
+            'experiments/windows-media-consent/qualify_native_compile.cjs')
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_COMPILE_PREDECESSOR -or
+              $tail -cne '[dexerion-windows-native-compile-check]' -or
+              $changed.Count -ne $allowed.Count -or
+              @($changed | Where-Object { $allowed -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: compile_commit_scope' }
+          if ((git rev-parse 'HEAD:experiments/windows-media-consent/run_win_media_qa.cjs') -cne $env:DX_COMPILE_DRIVER_BLOB) {
+            throw 'HOLD: compile_driver_blob'
+          }
+          Write-Output 'DEX_NATIVE_COMPILE_SCOPE_PASS'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          architecture: x64
+      - name: Run isolated sentinel and exact original C# compilation, then project fixed evidence
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $scope = Join-Path $env:RUNNER_TEMP ('dx-native-compile-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: compile_private_scope' }
+          New-Item -ItemType Directory -Path $scope -ErrorAction Stop | Out-Null
+          # Read raw Git bytes to avoid any Windows checkout line-ending conversion.
+          $copyExact = @'
+          const {execFileSync}=require('node:child_process');
+          const fs=require('node:fs');
+          const path=require('node:path');
+          const {createHash}=require('node:crypto');
+          const files=['run_win_media_qa.cjs','qualify_native_compile.cjs'];
+          for(const f of files){
+            const b=execFileSync('git',['cat-file','blob','HEAD:experiments/windows-media-consent/'+f],
+              {maxBuffer:131072,stdio:['ignore','pipe','ignore']});
+            if(b.length<1 || b.length>65536)process.exit(1);
+            if(f===files[0]){
+              const hash=x=>createHash('sha256').update(x).digest('hex');
+              if(hash(b)!==process.env.DX_COMPILE_DRIVER_SHA)process.exit(1);
+              const nl=String.fromCharCode(10), literal='const POWERSHELL=';
+              const line=b.toString('utf8').split(nl).find(x=>x.startsWith(literal));
+              if(!line || !line.endsWith(';'))process.exit(1);
+              const body=JSON.parse(line.slice(literal.length,-1));
+              if(typeof body!=='string' || hash(Buffer.from(body,'utf16le'))!==process.env.DX_COMPILE_PS_SHA)process.exit(1);
+              const start=body.indexOf("Add-Type -TypeDefinition @'"), tail=nl+"'@";
+              const end=body.indexOf(tail,start);
+              if(start<0 || end<=start || hash(Buffer.from(body.slice(start,end+tail.length),'utf8'))!==process.env.DX_COMPILE_ADD_TYPE_SHA)process.exit(1);
+            }
+            fs.writeFileSync(path.join(process.argv[1],f),b,{flag:'wx'});
+          }
+          '@
+          & node -e $copyExact $scope *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: compile_exact_bytes' }
+          $driver = Join-Path $scope 'qualify_native_compile.cjs'
+          $receipt = Join-Path $scope 'compile-receipt.json'
+          & node $driver --self-test *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: compile_contract' }
+          & node $driver --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          $project = @'
+          const fs=require('node:fs');
+          const early=new Set(['unsupported_host','driver_identity_unverified','powershell_launch_unverified']);
+          const outcomes=new Set(['pass','timeout','spawn','nonzero','output_mismatch','type_absent','cleanup']);
+          const errors=new Set(['compiler','language_mode','security','other']);
+          const probeOrder=['sentinel','exact'];
+          const has=(obj,keys)=>obj!==null && typeof obj==='object' && !Array.isArray(obj) &&
+            Object.keys(obj).length===keys.length && keys.every(key=>Object.hasOwn(obj,key));
+          const need=yes=>{if(!yes)throw new Error();};
+          let out={status:'HOLD',stage:'receipt_missing_or_rejected',probes:[]};
+          try{
+            const file=process.argv[1], code=process.argv[2];
+            need(fs.lstatSync(file).isFile());
+            const fd=fs.openSync(file,'r');
+            let text;
+            try{
+              const bytes=Buffer.alloc(769);
+              const st=fs.fstatSync(fd);
+              need(st.isFile() && st.size>=1 && st.size<=768);
+              const used=fs.readSync(fd,bytes,0,bytes.length,0);
+              need(used===st.size && bytes.subarray(0,used).every(v=>v<128));
+              text=bytes.subarray(0,used).toString('ascii');
+              if(text.endsWith(String.fromCharCode(10))){
+                text=text.slice(0,-1);
+                if(text.endsWith(String.fromCharCode(13)))text=text.slice(0,-1);
+              }
+            }finally{fs.closeSync(fd);}
+            const d=JSON.parse(text);
+            need(JSON.stringify(d)===text && has(d,['status','stage','probes']));
+            need(Array.isArray(d.probes) && d.probes.length<=2);
+            const probes=d.probes.map((r,i)=>{
+              need(has(r,['probe','outcome','durationMs','error']) && r.probe===probeOrder[i] &&
+                outcomes.has(r.outcome) && Number.isInteger(r.durationMs) && r.durationMs>=0 && r.durationMs<=20500 &&
+                (r.error===null || (r.outcome==='nonzero' && errors.has(r.error))));
+              if(r.outcome==='pass')need(r.durationMs<18000);
+              return {probe:r.probe,outcome:r.outcome,durationMs:r.durationMs,error:r.error};
+            });
+            need(probes.length<2 || probes[0].outcome==='pass');
+            const last=probes.at(-1)?.outcome;
+            if(d.status==='PASS'){
+              need(code==='0' && d.stage==='complete' && probes.length===2 && last==='pass');
+              out={status:'PASS',stage:'complete',probes};
+            }else{
+              need(code==='2' && d.status==='HOLD');
+              need((early.has(d.stage) && probes.length===0) ||
+                (d.stage==='sentinel_unverified' && probes.length===1 && last!=='pass' && last!=='cleanup') ||
+                (d.stage==='exact_compile_unverified' && probes.length===2 && last!=='pass' && last!=='cleanup') ||
+                (d.stage==='cleanup_unverified' && last==='cleanup'));
+              out={status:'HOLD',stage:d.stage,probes};
+            }
+          }catch{}
+          console.log('DEX_NATIVE_COMPILE_RECEIPT '+JSON.stringify(out));
+          process.exitCode=out.status==='PASS'?0:1;
+          '@
+          & node -e $project $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) { throw 'HOLD: compile_native_gate' }

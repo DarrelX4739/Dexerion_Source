@@ -57,7 +57,7 @@ function startAiMock(options = {}) {
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => {
+    req.on('end', async () => {
       const raw = Buffer.concat(chunks).toString('utf8');
       const url = String(req.url || '');
       if (req.method === 'GET' && !url.startsWith('/v1/')) state.fetches.push(url);
@@ -96,6 +96,12 @@ function startAiMock(options = {}) {
         let body = {};
         try { body = JSON.parse(raw || '{}'); } catch {}
         state.requests.push({ url, body });
+        // Only tests that opt in can hold a specific mock request in flight.
+        if (typeof options.beforeReply === 'function') {
+          try { await options.beforeReply(body); }
+          catch { return json(res, 500, { error: { message: 'Mock reply gate failed' } }); }
+          if (res.destroyed) return;
+        }
         const model = body.model || '';
         // replyFor lets a test answer the planner and the synthesis differently.
         // An object reply may carry OpenAI tool_calls for the agent loop; plain

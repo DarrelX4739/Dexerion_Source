@@ -22,7 +22,7 @@
   --font:"Bahnschrift","DIN Alternate","Segoe UI",sans-serif;
   --font-display:"Bahnschrift","Segoe UI",sans-serif;
   --font-mono:"Cascadia Mono","Consolas",monospace;
-  --r-xs:2px; --r-sm:2px; --r:3px; --r-md:3px; --r-lg:4px;
+  --r-xs:calc(2px * var(--dx-ui-scale, 1)); --r-sm:calc(2px * var(--dx-ui-scale, 1)); --r:3px; --r-md:calc(3px * var(--dx-ui-scale, 1)); --r-lg:calc(4px * var(--dx-ui-scale, 1));
   --dur-fast:90ms; --dur:120ms; --dur-slow:180ms;
   --ease:cubic-bezier(.2,.7,.3,1);
 }
@@ -38,24 +38,24 @@
 
 /* ---------- strip: uniform keys on a ruled panel ---------- */
 [data-skin="machined"] #tabstrip {
-  height:36px; padding:5px 10px; gap:5px; align-items:center;
+  height:calc(36px * var(--dx-ui-scale, 1)); padding:calc(5px * var(--dx-ui-scale, 1)) calc(10px * var(--dx-ui-scale, 1)); gap:calc(5px * var(--dx-ui-scale, 1)); align-items:center;
   border-bottom:1px solid var(--hair);
 }
 [data-skin="machined"] #tabs {
   /* gauge at the tail: the strip reports its own load */
-  counter-reset:keys; gap:4px; align-items:center;
+  counter-reset:keys; gap:calc(4px * var(--dx-ui-scale, 1)); align-items:center;
 }
 [data-skin="machined"] #tabs::after {
   content:counter(keys) " tabs";
-  margin-left:auto; padding-left:12px; flex:none;
-  font-family:var(--font-mono); font-size:10px; letter-spacing:.08em;
+  margin-left:auto; padding-left:calc(12px * var(--dx-ui-scale, 1)); flex:none;
+  font-family:var(--font-mono); font-size:calc(10px * var(--dx-ui-scale, 1)); letter-spacing:.08em;
   color:var(--faint); text-transform:lowercase;
 }
 [data-skin="machined"] .tab {
   counter-increment:keys;
-  height:26px; min-width:118px; max-width:186px; padding:0 8px 0 10px; gap:7px;
-  border:1px solid transparent; border-radius:3px;
-  font-size:11.5px; letter-spacing:.002em;
+  height:calc(26px * var(--dx-ui-scale, 1)); min-width:calc(118px * var(--dx-ui-scale, 1)); max-width:calc(186px * var(--dx-ui-scale, 1)); padding:0 calc(8px * var(--dx-ui-scale, 1)) 0 calc(10px * var(--dx-ui-scale, 1)); gap:calc(7px * var(--dx-ui-scale, 1));
+  border:1px solid transparent; border-radius:calc(3px * var(--dx-ui-scale, 1));
+  font-size:calc(11.5px * var(--dx-ui-scale, 1)); letter-spacing:.002em;
 }
 [data-skin="machined"] .tab.active {
   background:var(--bg2); color:var(--fg); border-color:var(--hair);
@@ -63,37 +63,37 @@
 }
 /* the rail becomes an under-key lamp */
 [data-skin="machined"] .tab.active::after {
-  top:auto; bottom:-1px; left:0; right:0; height:2px; border-radius:2px 2px 0 0;
+  top:auto; bottom:calc(-1px * var(--dx-ui-scale, 1)); left:0; right:0; height:calc(2px * var(--dx-ui-scale, 1)); border-radius:calc(2px * var(--dx-ui-scale, 1)) calc(2px * var(--dx-ui-scale, 1)) 0 0;
   background:var(--identity);
 }
 /* groups are underlined in their colour, quietly */
 [data-skin="machined"] .tab.grouped::before {
-  top:auto; bottom:0; left:0; right:0; width:auto; height:2px;
+  top:auto; bottom:0; left:0; right:0; width:auto; height:calc(2px * var(--dx-ui-scale, 1));
   border-radius:0; background:var(--identity); opacity:.85;
 }
-[data-skin="machined"] .tab.active.grouped::before { display:block; top:auto; bottom:0; height:2px; opacity:1; }
-[data-skin="machined"] .tab .x:hover { background:var(--hover); border-radius:2px; }
+[data-skin="machined"] .tab.active.grouped::before { display:block; top:auto; bottom:0; height:calc(2px * var(--dx-ui-scale, 1)); opacity:1; }
+[data-skin="machined"] .tab .x:hover { background:var(--hover); border-radius:calc(2px * var(--dx-ui-scale, 1)); }
 [data-skin="machined"] #newtab-btn {
-  width:26px; height:26px; margin-bottom:0; border-radius:3px;
+  width:calc(26px * var(--dx-ui-scale, 1)); height:calc(26px * var(--dx-ui-scale, 1)); margin-bottom:0; border-radius:calc(3px * var(--dx-ui-scale, 1));
 }
 [data-skin="machined"] .gchip {
-  height:20px; padding:0 7px; margin-bottom:0; gap:5px;
-  font-family:var(--font-mono); font-size:10.5px;
-  background:var(--hover); border-color:var(--hair); border-radius:2px;
+  height:calc(20px * var(--dx-ui-scale, 1)); padding:0 calc(7px * var(--dx-ui-scale, 1)); margin-bottom:0; gap:calc(5px * var(--dx-ui-scale, 1));
+  font-family:var(--font-mono); font-size:calc(10.5px * var(--dx-ui-scale, 1));
+  background:var(--hover); border-color:var(--hair); border-radius:calc(2px * var(--dx-ui-scale, 1));
 }
-[data-skin="machined"] .gchip .gdot { width:6px; height:6px; border-radius:1px; }
-[data-skin="machined"] .gchip .gct { border-radius:2px; padding:0 4px; }
+[data-skin="machined"] .gchip .gdot { width:calc(6px * var(--dx-ui-scale, 1)); height:calc(6px * var(--dx-ui-scale, 1)); border-radius:calc(1px * var(--dx-ui-scale, 1)); }
+[data-skin="machined"] .gchip .gct { border-radius:calc(2px * var(--dx-ui-scale, 1)); padding:0 calc(4px * var(--dx-ui-scale, 1)); }
 
 /* ---------- toolbar: a control surface, not a shelf ---------- */
 [data-skin="machined"] #toolbar {
-  height:44px; gap:2px; padding:0 10px;
+  height:calc(44px * var(--dx-ui-scale, 1)); gap:calc(2px * var(--dx-ui-scale, 1)); padding:0 calc(10px * var(--dx-ui-scale, 1));
   border-bottom:1px solid var(--hair); box-shadow:none;
 }
-[data-skin="machined"] #toolbar button { width:28px; height:28px; border-radius:3px; }
+[data-skin="machined"] #toolbar button { width:calc(28px * var(--dx-ui-scale, 1)); height:calc(28px * var(--dx-ui-scale, 1)); border-radius:calc(3px * var(--dx-ui-scale, 1)); }
 [data-skin="machined"] #toolbar button:hover:not(:disabled) { background:var(--hover); border-color:var(--hair); }
-[data-skin="machined"] #omni-wrap { margin:0 8px; }
+[data-skin="machined"] #omni-wrap { margin:0 calc(8px * var(--dx-ui-scale, 1)); }
 [data-skin="machined"] #omnibox {
-  height:30px; padding:0 12px; border-radius:2px; font-size:12px;
+  height:calc(30px * var(--dx-ui-scale, 1)); padding:0 calc(12px * var(--dx-ui-scale, 1)); border-radius:calc(2px * var(--dx-ui-scale, 1)); font-size:calc(12px * var(--dx-ui-scale, 1));
   background:var(--field); box-shadow:inset 0 1px 2px rgba(0,0,0,.18);
 }
 :root[data-skin="machined"][data-theme="light"] #omnibox { box-shadow:inset 0 1px 2px rgba(18,21,26,.07); }
@@ -101,37 +101,37 @@
   border-color:color-mix(in srgb,var(--accent) 70%,transparent); background:var(--field);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent);
 }
-[data-skin="machined"] #account-btn { border-radius:2px !important; }
-[data-skin="machined"] #account-av { border-radius:2px; }
-[data-skin="machined"] #bookmarkbar { height:26px; padding:3px 10px; font-size:11.5px; }
-[data-skin="machined"] #bookmarkbar a { border-radius:2px; padding:3px 7px; }
+[data-skin="machined"] #account-btn { border-radius:calc(2px * var(--dx-ui-scale, 1)) !important; }
+[data-skin="machined"] #account-av { border-radius:calc(2px * var(--dx-ui-scale, 1)); }
+[data-skin="machined"] #bookmarkbar { height:calc(26px * var(--dx-ui-scale, 1)); padding:calc(3px * var(--dx-ui-scale, 1)) calc(10px * var(--dx-ui-scale, 1)); font-size:calc(11.5px * var(--dx-ui-scale, 1)); }
+[data-skin="machined"] #bookmarkbar a { border-radius:calc(2px * var(--dx-ui-scale, 1)); padding:calc(3px * var(--dx-ui-scale, 1)) calc(7px * var(--dx-ui-scale, 1)); }
 [data-skin="machined"] #loginbar,
 [data-skin="machined"] #store-banner,
-[data-skin="machined"] #focus-banner { font-size:12px; }
+[data-skin="machined"] #focus-banner { font-size:calc(12px * var(--dx-ui-scale, 1)); }
 
 /* overlay menu keeps its glass; only the geometry squares off */
 [data-skin="machined"] #dmenu,
-[data-skin="machined"] #gedit { border-radius:4px; }
-[data-skin="machined"] .mitem { border-radius:2px; }
+[data-skin="machined"] #gedit { border-radius:calc(4px * var(--dx-ui-scale, 1)); }
+[data-skin="machined"] .mitem { border-radius:calc(2px * var(--dx-ui-scale, 1)); }
 [data-skin="machined"] .mitem kbd {
-  font-family:var(--font-mono); font-size:10px; border-radius:2px; padding:1px 4px;
+  font-family:var(--font-mono); font-size:calc(10px * var(--dx-ui-scale, 1)); border-radius:calc(2px * var(--dx-ui-scale, 1)); padding:calc(1px * var(--dx-ui-scale, 1)) calc(4px * var(--dx-ui-scale, 1));
 }
-[data-skin="machined"] #skin-tag { border-radius:2px; letter-spacing:.08em; }
+[data-skin="machined"] #skin-tag { border-radius:calc(2px * var(--dx-ui-scale, 1)); letter-spacing:.08em; }
 
 /* ---------- vertical rail: same key, laid on its side ---------- */
 [data-skin="machined"] body.vertical #tabstrip {
-  padding:8px 6px; gap:2px;
+  padding:calc(8px * var(--dx-ui-scale, 1)) calc(6px * var(--dx-ui-scale, 1)); gap:calc(2px * var(--dx-ui-scale, 1));
   /* the horizontal panel's bottom rule has no place on the rail */
   border-bottom:0; border-right:1px solid var(--hair);
 }
-[data-skin="machined"] body.vertical #tabs { gap:2px; }
-[data-skin="machined"] body.vertical #tabs::after { margin-left:0; padding:6px 0 0 2px; align-self:flex-start; }
-[data-skin="machined"] body.vertical .tab { height:26px; border-radius:3px; }
+[data-skin="machined"] body.vertical #tabs { gap:calc(2px * var(--dx-ui-scale, 1)); }
+[data-skin="machined"] body.vertical #tabs::after { margin-left:0; padding:calc(6px * var(--dx-ui-scale, 1)) 0 0 calc(2px * var(--dx-ui-scale, 1)); align-self:flex-start; }
+[data-skin="machined"] body.vertical .tab { height:calc(26px * var(--dx-ui-scale, 1)); border-radius:calc(3px * var(--dx-ui-scale, 1)); }
 [data-skin="machined"] body.vertical .tab.active::after {
-  top:6px; bottom:6px; left:0; right:auto; width:2px; height:auto; border-radius:2px;
+  top:calc(6px * var(--dx-ui-scale, 1)); bottom:calc(6px * var(--dx-ui-scale, 1)); left:0; right:auto; width:calc(2px * var(--dx-ui-scale, 1)); height:auto; border-radius:calc(2px * var(--dx-ui-scale, 1));
 }
 [data-skin="machined"] body.vertical .tab.grouped::before {
-  display:block; top:auto; bottom:auto; left:0; top:6px; bottom:6px; width:1px; height:auto; right:auto;
+  display:block; top:auto; bottom:auto; left:0; top:calc(6px * var(--dx-ui-scale, 1)); bottom:calc(6px * var(--dx-ui-scale, 1)); width:calc(1px * var(--dx-ui-scale, 1)); height:auto; right:auto;
 }
-[data-skin="machined"] body.vertical .gchip { border-radius:2px; margin:2px 0; }
-[data-skin="machined"] body.vertical #newtab-btn { border-radius:3px; }
+[data-skin="machined"] body.vertical .gchip { border-radius:calc(2px * var(--dx-ui-scale, 1)); margin:calc(2px * var(--dx-ui-scale, 1)) 0; }
+[data-skin="machined"] body.vertical #newtab-btn { border-radius:calc(3px * var(--dx-ui-scale, 1)); }

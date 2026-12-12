@@ -10,14 +10,17 @@
 // ever touched.
 
 const { test, expect } = require('@playwright/test');
+const fs = require('node:fs/promises');
 const { startAiMock } = require('./ai-mock');
 const { launchDexerion } = require('./app');
+const { clickOption, optionsEval, openActionPalette, clickPaletteAction } = require('./options-menu-fixture');
 
 const ROUNDS = 20;
 const AREAS_PER_ROUND = 20;
 const CHECKS_PER_AREA = 50;
 const SCENARIOS_PER_ROUND = AREAS_PER_ROUND * CHECKS_PER_AREA; // 1000
 const TOTAL_SCENARIOS = ROUNDS * SCENARIOS_PER_ROUND; // 20000
+const AREA_TIMEOUT = 60_000;
 
 // The brief lists 19 named buckets but mandates 20 areas x 50 = 1000. The
 // compound "fullscreen/preview controls" bucket is therefore split into
@@ -46,7 +49,7 @@ const TIMER_PROBES = [
 ];
 const A11Y_PROBES = [
   '#toolbar', '#omnibox', '#newtab-btn', '#menu-btn',
-  '#ai-btn', '#snip-btn', '#account-btn', '#bookmark-btn',
+  '#ai-btn', '#snip-btn', '#account-btn',
 ];
 
 const SITE_HTML = [
@@ -196,23 +199,21 @@ async function runArea(ctx, code, fn) {
 // Small Playwright interaction helpers (the user-visible part of every round).
 // ---------------------------------------------------------------------------
 async function ensureMenuClosed(win) {
-  const visible = await win.locator('#dmenu').isVisible().catch(() => false);
-  if (visible) {
-    await win.click('#scrim', { position: { x: 4, y: 4 } });
-    await expect(win.locator('#dmenu')).toBeHidden({ timeout: 10000 });
-  }
+  const menu = win.locator('#menu-btn');
+  if (await menu.getAttribute('aria-expanded') === 'true') await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
 }
 
-async function openMenu(win) {
+async function openMenu(win, app) {
   await ensureMenuClosed(win);
   await win.click('#menu-btn');
-  await expect(win.locator('#dmenu')).toBeVisible({ timeout: 10000 });
+  await expect.poll(() => optionsEval(app, 'Boolean(document.querySelector("#dmenu"))')).toBe(true);
 }
 
-async function navigateViaMenu(win, action) {
-  await openMenu(win);
-  await win.click('#dmenu .mitem[data-m="' + action + '"]');
-  await expect(win.locator('#dmenu')).toBeHidden({ timeout: 10000 });
+async function navigateViaMenu(win, app, action) {
+  await openMenu(win, app);
+  expect(await clickOption(app, action)).toBe(true);
+  await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded', 'false');
 }
 
 async function internalSnapshot(app, urlPattern, expression) {
@@ -304,35 +305,35 @@ async function areaChrome(ctx) {
 }
 
 async function areaMenu(ctx) {
-  const { win } = ctx;
-  await openMenu(win);
-  await win.evaluate(() => {
-    const check = window.__dxCheck;
+  const { win, app } = ctx;
+  await openMenu(win, app);
+  const panel = await optionsEval(app, `(() => {
     const menu = document.querySelector('#dmenu');
-    const scrim = document.querySelector('#scrim');
-    const items = Array.from(document.querySelectorAll('#dmenu .mitem'));
-    const groups = document.querySelectorAll('#dmenu .mgroup').length;
+    const items = [...menu.querySelectorAll('.mitem')];
     const first = items[0] ? Number(getComputedStyle(items[0]).opacity) : 0;
-    const newTab = items.find((b) => b.dataset.m === 'new-tab');
-    const sr = scrim.getBoundingClientRect();
-    check('menu visible', !menu.hidden, menu.hidden);
-    check('scrim visible', !scrim.hidden, scrim.hidden);
-    check('menu button open state', document.querySelector('#menu-btn').classList.contains('open'), 'menu-btn');
-    check('menu item count', items.length >= 5, items.length);
-    check('menu item painted', first > 0.5, first);
-    check('new tab item labelled', Boolean(newTab) && /New tab/.test(newTab.textContent), newTab && newTab.textContent);
-    check('menu groups present', groups >= 3, groups);
-    check('scrim covers window', sr.width >= window.innerWidth - 2 && sr.height >= window.innerHeight - 2,
-      Math.round(sr.width) + 'x' + Math.round(sr.height));
-  });
-  await win.click('#scrim', { position: { x: 4, y: 4 } });
-  await expect(win.locator('#dmenu')).toBeHidden({ timeout: 10000 });
-  await win.evaluate((probes) => {
+    return { role: menu.getAttribute('role'), width: innerWidth, count: items.length,
+      groups: menu.querySelectorAll('.mgroup').length, first,
+      newTab: menu.querySelector('[data-m=new-tab]')?.textContent };
+  })()`);
+  await win.evaluate(snapshot => {
     const check = window.__dxCheck;
-    check('menu closed after scrim', document.querySelector('#dmenu').hidden, 'dmenu');
-    check('scrim closed after click', document.querySelector('#scrim').hidden, 'scrim');
+    check('menu visible', Boolean(snapshot), snapshot);
+    check('menu role', snapshot.role === 'menu', snapshot.role);
+    check('menu button open state', document.querySelector('#menu-btn').classList.contains('open'), 'menu-btn');
+    check('menu item count', snapshot.count >= 5, snapshot.count);
+    check('menu item painted', snapshot.first > 0.5, snapshot.first);
+    check('new tab item labelled', /New tab/.test(snapshot.newTab), snapshot.newTab);
+    check('menu groups present', snapshot.groups >= 3, snapshot.groups);
+    check('menu only covers its own column', snapshot.width < innerWidth, snapshot.width);
+  }, panel);
+  await ensureMenuClosed(win);
+  const closed = await optionsEval(app, 'true') === null;
+  await win.evaluate(({ probes, closed }) => {
+    const check = window.__dxCheck;
+    check('menu closed after toggle', closed, 'dmenu');
+    check('toggle state reset', document.querySelector('#menu-btn').getAttribute('aria-expanded') === 'false', 'menu-btn');
     window.__dxProbe(probes);
-  }, SHELL_PROBES);
+  }, { probes: SHELL_PROBES, closed });
 }
 
 async function areaTabs(ctx) {
@@ -433,11 +434,22 @@ async function areaSidebar(ctx) {
   const reply = chatReply(round);
   await win.evaluate(() => window.dexerion.invoke('dex:ai-open'));
   await win.waitForSelector('#ai-sidebar:not([hidden])', { timeout: 20000 });
+  await expect(win.locator('#ai-model-wrap')).toBeVisible({ timeout: 20000 });
+  await expect(win.locator('#ai-effort-wrap')).toBeVisible({ timeout: 20000 });
   await expect(win.locator('#ai-setup')).toBeHidden({ timeout: 20000 });
+  // Compare the failing Windows round with its neighboring controls. Record
+  // only eligibility, not catalogue IDs, provider keys, or conversation data.
+  const compareStage = process.platform === 'win32' && round >= 12 && round <= 15;
+  const first = compareStage ? await win.evaluate(() => ({
+    setupHidden: document.querySelector('#ai-setup').hidden,
+    effortHidden: document.querySelector('#ai-effort-wrap').hidden,
+    keyConfigured: document.querySelector('#ai-keywarn').hidden,
+    modelVisible: document.querySelector('#ai-model-wrap')?.hidden === false,
+  })) : null;
   await win.fill('#ai-input', ask);
   await win.press('#ai-input', 'Enter');
   await expect(win.locator('#ai-messages')).toContainText(reply, { timeout: 30000 });
-  await expect(win.locator('#ai-send')).toBeEnabled({ timeout: 30000 });
+  await expect(win.locator('#ai-send')).toHaveAttribute('aria-label', 'Send', { timeout: 30000 });
   const stored = await win.evaluate(async (phrase) => {
     const list = await window.dexerion.invoke('dex:ai-chats-list');
     if (!Array.isArray(list) || !list.length) return { user: '', model: '' };
@@ -451,13 +463,13 @@ async function areaSidebar(ctx) {
     };
   }, 'sidebar check');
   const posts = mock.requests.filter((r) => r.url.includes('/chat/completions') && (r.body || {}).max_tokens !== 1).length;
-  await win.evaluate((arg) => {
+  const last = await win.evaluate((arg) => {
     const check = window.__dxCheck;
     const input = document.querySelector('#ai-input').getBoundingClientRect();
     check('sidebar open', !document.querySelector('#ai-sidebar').hidden, 'ai-sidebar');
     check('setup card hidden', document.querySelector('#ai-setup').hidden, 'ai-setup');
     check('composer visible', input.width > 100 && input.height > 10, Math.round(input.width) + 'x' + Math.round(input.height));
-    check('send button idle', !document.querySelector('#ai-send').disabled, 'ai-send');
+    check('send button idle', document.querySelector('#ai-send').getAttribute('aria-label') === 'Send', 'ai-send');
     check('mock reply rendered', document.querySelector('#ai-messages').textContent.includes(arg.reply), arg.reply);
     check('mock received turn', arg.posts > 0, arg.posts);
     check('user turn stored', arg.stored.user.length > 0, arg.stored.user.slice(0, 60));
@@ -465,12 +477,34 @@ async function areaSidebar(ctx) {
     check('effort tiers present', document.querySelectorAll('#ai-effort-select option').length === 4, 'tiers');
     check('taskbar title present', (document.querySelector('#ai-taskbar-title').textContent || '').trim().length > 0, 'title');
     window.__dxProbe(arg.probes);
+    const effort = document.querySelector('#ai-effort-wrap');
+    return {
+      setupHidden: document.querySelector('#ai-setup').hidden,
+      effortHidden: effort.hidden,
+      effortHasBox: effort.getClientRects().length > 0,
+      keyConfigured: document.querySelector('#ai-keywarn').hidden,
+      modelVisible: document.querySelector('#ai-model-wrap')?.hidden === false,
+      sendIdle: document.querySelector('#ai-send').getAttribute('aria-label') === 'Send',
+    };
   }, { reply, posts, stored, probes: SIDEBAR_PROBES });
+  const eligibilityFailed = !last.setupHidden || last.effortHidden || !last.effortHasBox;
+  if (first || eligibilityFailed) {
+    const current = eligibilityFailed ? await win.evaluate(async () => {
+      const status = await window.dexerion.invoke('dex:ai-status').catch(() => null);
+      return status ? {
+        keyConfigured: Boolean(status.hasKey),
+        modelsLoaded: Boolean(status.modelsLoaded),
+        catalogueCount: Array.isArray(status.allModels) ? status.allModels.length : 0,
+        currentModelPresent: Boolean(status.model),
+      } : null;
+    }).catch(() => null) : null;
+    console.log('[sidebar-eligibility] ' + JSON.stringify({ round, first, last, current }));
+  }
 }
 
 async function areaSettings(ctx) {
   const { win, app } = ctx;
-  await navigateViaMenu(win, 'settings');
+  await navigateViaMenu(win, app, 'settings');
   const snap = await internalSnapshot(app, /dexerion:\/\/settings/, `Object.assign(${BASE_PAGE_SNAPSHOT}, {
     search: !!document.getElementById('se'),
     bookmarkBar: !!document.getElementById('bar'),
@@ -496,16 +530,23 @@ async function areaSettings(ctx) {
 
 async function areaTasks(ctx) {
   const { win, round } = ctx;
-  // The vertical rail stows its panels on mouse-out, which makes a sequence of
-  // Playwright clicks race the rail's own timers. Pin the rail mode for the
-  // duration of this area, then drive the real controls.
-  await win.evaluate(() => {
-    document.querySelector('#tabstrip').classList.add('show-tasks');
-    document.querySelector('#tk-add-toggle').click();
-  });
+  // Pin the real rail rather than adding a stale CSS class: current Sidebar
+  // Tools controls own both panel eligibility and visibility independently.
+  const pin = win.locator('#rail-pin');
+  await expect(pin).toBeVisible();
+  if (await pin.getAttribute('aria-pressed') !== 'true') await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await expect(win.locator('#tabstrip')).toHaveClass(/rail-open/);
+  await win.locator('#sidebar-tool-icons [data-tool-id="tasks"]').press('Enter');
+  await expect(win.locator('#rail-tasks')).toBeVisible();
+  await win.getByRole('button', { name: 'Add task', exact: true }).click();
   await expect(win.locator('#tasks-full')).toBeVisible({ timeout: 10000 });
   const title = 'Intensive task R' + String(round).padStart(2, '0');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = await win.evaluate(() => {
+    const now = new Date();
+    return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'),
+      String(now.getDate()).padStart(2, '0')].join('-');
+  });
   await win.fill('#tk-title', title);
   await win.fill('#tk-date', today);
   await win.click('#tk-add');
@@ -542,10 +583,11 @@ async function areaTasks(ctx) {
 
 async function areaFocus(ctx) {
   const { win } = ctx;
-  // The vertical rail swaps in the full timer on hover/focus of its mini tab.
-  await win.locator('#rm-start').focus();
-  await expect(win.locator('#rt-toggle')).toBeVisible({ timeout: 10000 });
-  await win.click('#rt-toggle');
+  // The previous area pins the rail open; reveal Focus from its launcher.
+  await win.locator('#sidebar-tool-icons [data-tool-id="timer"]').press('Enter');
+  const toggle = win.locator('#rt-toggle');
+  await expect(toggle).toBeVisible({ timeout: 10000 });
+  await toggle.click();
   await expect.poll(async () => win.evaluate(async () => {
     const state = await window.dexerion.invoke('dex:get-state');
     return Boolean(state.pomodoro && state.pomodoro.running);
@@ -562,7 +604,7 @@ async function areaFocus(ctx) {
       sound: document.querySelector('#rt-sound').value,
       work: Number(document.querySelector('#rt-work').value),
       breakMin: Number(document.querySelector('#rt-break').value),
-      toggle: document.querySelector('#rt-toggle').textContent,
+      toggle: document.querySelector('#rt-toggle').dataset.running,
       miniHidden: document.querySelector('#rm-run').hidden,
     };
   });
@@ -581,7 +623,7 @@ async function areaFocus(ctx) {
     check('sound selected', arg.running.sound.length > 0, arg.running.sound);
     check('work length valid', arg.running.work >= 1 && arg.running.work <= 180, arg.running.work);
     check('break length valid', arg.running.breakMin >= 1 && arg.running.breakMin <= 60, arg.running.breakMin);
-    check('pause glyph shown', arg.running.toggle === '⏸', arg.running.toggle);
+    check('pause glyph shown', arg.running.toggle === 'true', arg.running.toggle);
     check('timer reset', arg.reset === false, 'running after reset');
     window.__dxProbe(arg.probes);
   }, { running, reset: false, probes: TIMER_PROBES });
@@ -589,7 +631,7 @@ async function areaFocus(ctx) {
 
 async function areaHistory(ctx) {
   const { win, app } = ctx;
-  await navigateViaMenu(win, 'history');
+  await navigateViaMenu(win, app, 'history');
   const snap = await internalSnapshot(app, /dexerion:\/\/history/, `Object.assign(${BASE_PAGE_SNAPSHOT}, {
     search: !!document.getElementById('q')
   })`);
@@ -612,7 +654,7 @@ async function areaHistory(ctx) {
 
 async function areaBookmarks(ctx) {
   const { win, app } = ctx;
-  await navigateViaMenu(win, 'bookmarks');
+  await clickPaletteAction(win, 'Bookmarks');
   const snap = await internalSnapshot(app, /dexerion:\/\/bookmarks/, `Object.assign(${BASE_PAGE_SNAPSHOT}, {
     bar: !!document.getElementById('bar'),
     other: !!document.getElementById('other'),
@@ -637,7 +679,7 @@ async function areaBookmarks(ctx) {
 
 async function areaDownloads(ctx) {
   const { win, app } = ctx;
-  await navigateViaMenu(win, 'downloads');
+  await navigateViaMenu(win, app, 'downloads');
   const snap = await internalSnapshot(app, /dexerion:\/\/downloads/, `Object.assign(${BASE_PAGE_SNAPSHOT}, {
     folder: !!document.getElementById('folder'),
     folderLabel: (document.getElementById('folder') || {}).textContent || ''
@@ -665,7 +707,7 @@ async function areaDownloads(ctx) {
 
 async function areaExtensions(ctx) {
   const { win, app } = ctx;
-  await navigateViaMenu(win, 'extensions');
+  await navigateViaMenu(win, app, 'extensions');
   const snap = await internalSnapshot(app, /dexerion:\/\/extensions/, `Object.assign(${BASE_PAGE_SNAPSHOT}, {
     store: !!document.getElementById('browsestore'),
     url: !!document.getElementById('storeurl'),
@@ -698,6 +740,10 @@ async function areaScreenshots(ctx) {
   await win.click('#snip-btn');
   await expect.poll(async () => win.evaluate(() => document.querySelector('#snip-btn').classList.contains('live')),
     { timeout: 15000 }).toBe(true);
+  await expect.poll(()=>app.evaluate(async ({webContents})=>{
+    const overlay=webContents.getAllWebContents().find(w=>/snip\.html/.test(w.getURL()||''));
+    return overlay?.mainFrame.executeJavaScript(`Boolean(document.getElementById('close')?.matches(':enabled'))`).catch(()=>false) ?? false;
+  })).toBe(true);
   const snap = await app.evaluate(async ({ webContents }) => {
     const overlay = webContents.getAllWebContents().filter((wc) => /snip\.html/.test(wc.getURL() || ''));
     return {
@@ -707,15 +753,19 @@ async function areaScreenshots(ctx) {
   });
   // snip-dismiss scopes by the overlay's own webContents, so it must be sent
   // from the overlay, not from the shell bridge.
-  await app.evaluate(async ({ webContents }) => {
+  const accepted = await app.evaluate(async ({ webContents }) => {
     const wc = webContents.getAllWebContents().find((w) => /snip\.html/.test(w.getURL() || ''));
-    if (wc && !wc.isDestroyed()) {
-      // Fire-and-forget: awaiting the invoke promise inside executeJavaScript
-      // can hang because the overlay closes its own world mid-call.
-      try { await wc.executeJavaScript("void window.dexerion.invoke('dex:snip-dismiss'); true"); } catch {}
-    }
-    return true;
+    if (!wc || wc.isDestroyed()) return false;
+    // Acknowledge the fixture command before the renderer destroys itself.
+    // Have the verified overlay run its actual Close button action next.
+    return wc.mainFrame.executeJavaScript(`(() => {
+      const close = document.getElementById('close');
+      if (!close || close.disabled) return false;
+      setTimeout(() => close.click(), 100);
+      return true;
+    })()`);
   });
+  expect(accepted).toBe(true);
   await expect.poll(async () => win.evaluate(() => document.querySelector('#snip-btn').classList.contains('live')),
     { timeout: 15000 }).toBe(false);
   await win.evaluate((arg) => {
@@ -979,26 +1029,40 @@ async function areaFullscreen(ctx) {
 }
 
 async function areaAccessibility(ctx) {
-  const { win } = ctx;
-  const before = await win.evaluate(() => ({
-    lang: document.documentElement.lang,
-    overflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2,
-    rings: document.querySelectorAll('.dx-focus-ring').length,
-    labelled: Array.from(document.querySelectorAll('#toolbar button')).filter((b) =>
-      b.getAttribute('aria-label') || b.title || (b.textContent || '').trim()).length,
-    toolbarButtons: document.querySelectorAll('#toolbar button').length,
-    logRole: document.querySelector('#ai-messages').getAttribute('role'),
-    separatorRole: document.querySelector('#ai-resize').getAttribute('role'),
-    statusRole: document.querySelector('#lock').getAttribute('role'),
-    buttonTargets: Array.from(document.querySelectorAll('#toolbar button')).filter((b) => {
-      const r = b.getBoundingClientRect(); return r.width >= 24 && r.height >= 24;
-    }).length,
-    contrast: (() => {
-      const el = document.querySelector('#menu-btn');
-      const s = getComputedStyle(el);
-      return s.color !== s.backgroundColor;
-    })(),
-  }));
+  const { win, app } = ctx;
+  const bookmarkOption = await openActionPalette(win, 'Toggle bookmark for this page');
+  const bookmark = await bookmarkOption.evaluate(item => {
+    const query = document.querySelector('#command-query');
+    const box = item.getBoundingClientRect();
+    return {
+      role:item.getAttribute('role'), label:item.querySelector('span')?.textContent.trim(),
+      shortcut:item.querySelector('small')?.textContent.trim(),
+      focusable:document.activeElement===query && query.getAttribute('aria-activedescendant')===item.id,
+      targetable:box.width >= 24 && box.height >= 24 && item.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
+    };
+  });
+  await win.locator('#command-query').press('Escape');
+  const before = await win.evaluate(() => {
+    // Hidden contextual controls are not pointer targets. Check every actual
+    // toolbar target (including dynamically populated buttons) individually.
+    const buttons = [...document.querySelectorAll('#toolbar button')].filter(button =>
+      button.getClientRects().length && getComputedStyle(button).visibility === 'visible');
+    const menu = getComputedStyle(document.querySelector('#menu-btn'));
+    return {
+      lang: document.documentElement.lang,
+      overflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2,
+      rings: document.querySelectorAll('.dx-focus-ring').length,
+      labelled: buttons.filter(b => b.getAttribute('aria-label') || b.title || (b.textContent || '').trim()).length,
+      toolbarButtons: buttons.length,
+      logRole: document.querySelector('#ai-messages').getAttribute('role'),
+      separatorRole: document.querySelector('#ai-resize').getAttribute('role'),
+      statusRole: document.querySelector('#lock').getAttribute('role'),
+      buttonTargets: buttons.filter(b => {
+        const r = b.getBoundingClientRect(); return r.width >= 24 && r.height >= 24;
+      }).length,
+      contrast: menu.color !== menu.backgroundColor,
+    };
+  });
   await win.keyboard.press('Control+Shift+A');
   await expect(win.locator('#ai-sidebar')).toBeHidden({ timeout: 10000 });
   const hidden = await win.evaluate(() => document.querySelector('#ai-sidebar').hidden);
@@ -1021,8 +1085,13 @@ async function areaAccessibility(ctx) {
     check('menu control contrast', arg.before.contrast, 'computed');
     check('sidebar keyboard toggle both ways', arg.hidden === true && arg.shown === true,
       String(arg.hidden) + '/' + String(arg.shown));
+    check('Bookmark choice has an option role', arg.bookmark?.role === 'option', arg.bookmark?.role);
+    check('Bookmark choice has a descriptive name', arg.bookmark?.label === 'Toggle bookmark for this page', arg.bookmark?.label);
+    check('Bookmark choice lists its keyboard shortcut', arg.bookmark?.shortcut === 'Ctrl D', arg.bookmark?.shortcut);
+    check('Bookmark choice is selected from the focused palette', arg.bookmark?.focusable === true, arg.bookmark?.focusable);
+    check('Bookmark choice is a reachable minimum-size target', arg.bookmark?.targetable === true, arg.bookmark?.targetable);
     window.__dxProbe(arg.probes);
-  }, { before, hidden, shown, probes: A11Y_PROBES });
+  }, { before, hidden, shown, bookmark, probes: A11Y_PROBES });
 }
 
 const AREA_FNS = [
@@ -1048,23 +1117,28 @@ for (let round = 1; round <= ROUNDS; round += 1) {
       if (/report artifact/i.test(ask)) return reportReply(r);
       return chatReply(r);
     };
-    const { app, win, profile } = await launchDexerion({ aiBase: mock.url });
+    let launched;
     const pageErrors = [];
-    win.on('pageerror', (err) => pageErrors.push(String(err && err.message || err)));
     let total = 0;
     try {
-      await installCheckBridge(win, r);
-      const seeded = await win.evaluate(async (key) => ({
-        key: await window.dexerion.invoke('dex:ai-key-set', key),
-        status: await window.dexerion.invoke('dex:ai-status'),
-        state: await window.dexerion.invoke('dex:get-state'),
-      }), 'nvapi-e2e-intensive-r' + pad(r, 2));
+      launched = await test.step(roundCode + ' launch Electron', () => launchDexerion({ aiBase: mock.url }));
+      const { app, win, profile } = launched;
+      win.on('pageerror', (err) => pageErrors.push(String(err && err.message || err)));
+      const seeded = await test.step(roundCode + ' prepare disposable profile', async () => {
+        await installCheckBridge(win, r);
+        return win.evaluate(async (key) => ({
+          key: await window.dexerion.invoke('dex:ai-key-set', key),
+          status: await window.dexerion.invoke('dex:ai-status'),
+          state: await window.dexerion.invoke('dex:get-state'),
+        }), 'nvapi-e2e-intensive-r' + pad(r, 2));
+      }, { timeout: AREA_TIMEOUT });
       expect(seeded.key.hasKey).toBe(true);
       expect(seeded.status.hasKey).toBe(true);
 
       const ctx = { round: r, roundCode, app, win, mock, profile, seeded };
       for (let i = 0; i < AREAS_PER_ROUND; i += 1) {
-        total += await runArea(ctx, AREA_CODES[i], AREA_FNS[i]);
+        const code = AREA_CODES[i];
+        total += await test.step(roundCode + '-' + code, () => runArea(ctx, code, AREA_FNS[i]), { timeout: AREA_TIMEOUT });
       }
       if (total !== SCENARIOS_PER_ROUND) {
         throw new Error(roundCode + ': expected ' + SCENARIOS_PER_ROUND + ' scenarios, got ' + total);
@@ -1073,8 +1147,13 @@ for (let round = 1; round <= ROUNDS; round += 1) {
       console.log('INTENSIVE E2E ROUND ' + pad(r, 2) + ': ' + total + '/' + SCENARIOS_PER_ROUND + ' PASS');
       expect(TOTAL_SCENARIOS).toBe(20000);
     } finally {
-      await app.close().catch(() => {});
-      await mock.close();
+      await test.step(roundCode + ' clean up disposable app and mock', async () => {
+        try { await launched?.app.close(); } finally {
+          try { await mock.close(); } finally {
+            if (launched) await fs.rm(launched.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+          }
+        }
+      }, { timeout: 30_000 });
     }
   });
 }

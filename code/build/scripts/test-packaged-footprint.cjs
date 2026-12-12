@@ -5,7 +5,8 @@ const os=require('node:os');
 const path=require('node:path');
 const test=require('node:test');
 const {createPackage}=require('@electron/asar');
-const {BUDGET,checkPackagedFootprint}=require('./check-packaged-footprint.cjs');
+const {finished}=require('node:stream/promises');
+const {BUDGET,REQUIRED,checkPackagedFootprint,compareReviewFootprint}=require('./check-packaged-footprint.cjs');
 
 async function fixture(t,extend){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'dex-footprint-control-'));
@@ -20,9 +21,12 @@ async function fixture(t,extend){
   put('main.js','require("adm-zip");');
   put('package.json','{"main":"main.js"}');
   put('node_modules/adm-zip/adm-zip.js','/* fixture */');
+  for (const asset of REQUIRED.filter(loc=>loc.startsWith('assets/'))) put(asset,'fixture asset');
   if(extend)extend(put);
   const archive=path.join(root,'app.asar');
-  await createPackage(source,archive);
+  // The pinned ASAR packer returns the Writable after end() is requested.
+  // Inspect the archive only after all fixture bytes have been written.
+  await finished(await createPackage(source,archive));
   return archive;
 }
 test('accepts a lean built archive and reports exact npm bytes and headroom',async t=>{
@@ -32,8 +36,19 @@ test('accepts a lean built archive and reports exact npm bytes and headroom',asy
   assert.equal(result.appAsarBytes,fs.statSync(archive).size);
   assert.equal(result.appAsarHeadroomBytes,BUDGET.appAsar-result.appAsarBytes);
   assert.equal(result.bundledNpmBytes,Buffer.byteLength('/* fixture */'));
-  assert.equal(result.files,3);
+  assert.equal(result.files,REQUIRED.length);
   assert.equal(result.bundledNpmFiles,1);
+});
+test('flags a missing feature asset, shipped developer entrypoint or archived QA log',async t=>{
+  const archive=await fixture(t,put=>{
+    fs.unlinkSync(put('assets/pdf/pdf.worker.min.mjs',''));
+    put('dev/self-test.js','/* development only */');
+    put('TESTLOG.md','historical developer QA log');
+  });
+  assert.deepEqual(checkPackagedFootprint(archive).issues,[
+    'expected packaged runtime members are missing: assets/pdf/pdf.worker.min.mjs',
+    'developer-only files in the package: TESTLOG.md, dev/self-test.js',
+  ]);
 });
 test('detects known nested duplicates even below both budgets',async t=>{
   const a=await fixture(t,put=>{
@@ -57,4 +72,72 @@ test('refuses a secondary unpacked payload that would escape either budget',asyn
   const a=await fixture(t);
   fs.mkdirSync(a+'.unpacked');
   assert.throws(()=>checkPackagedFootprint(a),/unexpected unpacked payload/);
+});
+
+test('paired review keeps unrelated files and docs intact and cannot grow the archive', async t => {
+  const docs = (put, nestedNotice='nested dependency notice') => {
+    put('LICENSE.txt', 'notice');
+    put('node_modules/adm-zip/LICENSE', nestedNotice);
+    put('vendor/licenses/COPYING', 'attribution');
+  };
+  const before = await fixture(t, put => { put('TESTLOG.md','historical QA '.repeat(400)); docs(put); });
+  const after = await fixture(t, put => docs(put));
+  const result = compareReviewFootprint(before, after);
+  assert.deepEqual(result.removed, ['TESTLOG.md']);
+  assert.equal(result.unchangedDocuments, 3);
+  assert(result.deltaBytes < 0);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t)), /unexpected packaged paths removed: LICENSE.txt/);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => {
+    docs(put);
+    put('TESTLOG.md','the developer log must not ship');
+  })), /historical developer QA log is required to be removed/);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => docs(put,'different'))), /notice or documentation changed: node_modules\/adm-zip\/LICENSE/);
+  const large = await fixture(t, put => { docs(put); put('extra.bin',Buffer.alloc(8192)); });
+  assert.throws(() => compareReviewFootprint(before, large), /archive grew/);
+});
+
+test('paired review permits retiring only the standalone AI Search renderer', async t => {
+  const retired = 'src/renderer/ai-search.js';
+  const sidebar = 'src/renderer/ai-sidebar.js';
+  const before = await fixture(t, put => {
+    put('TESTLOG.md', 'historical QA '.repeat(400));
+    put(retired, 'retired full-window search');
+    put(sidebar, 'Dexi chat stays');
+    put('LICENSE.txt', 'original notice');
+  });
+  const candidate = await fixture(t, put => {
+    put(sidebar, 'Dexi chat stays');
+    put('LICENSE.txt', 'original notice');
+  });
+  assert.deepEqual(compareReviewFootprint(before,candidate).removed, ['TESTLOG.md', retired]);
+  await assert.rejects(async () => compareReviewFootprint(before, await fixture(t, put => {
+    put('LICENSE.txt', 'original notice');
+  })), /unexpected packaged paths removed: src\/renderer\/ai-sidebar\.js/);
+});
+
+test('paired review admits only the exact Orbit migration with both subsets and original license', async t => {
+  const fonts = path.join(__dirname, '../../code/assets/fonts');
+  const assets = 'assets/fonts/';
+  const license = put => put(assets+'OFL-Geist.txt', fs.readFileSync(path.join(fonts, 'OFL-Geist.txt')));
+  const old = ['geist-latin-wght-normal.woff2','geist-latin-ext-wght-normal.woff2'];
+  const newFiles = ['dexerion-sans-orbit-latin.woff2','dexerion-sans-orbit-latin-ext.woff2','Dexerion-Sans-Orbit-NOTICE.txt'];
+  const before = await fixture(t, put => {
+    put('TESTLOG.md','historical QA '.repeat(400));
+    license(put);
+    for (const name of old) put(assets+name,Buffer.alloc(26000));
+  });
+  const replacement = (put, omit, tamper) => {
+    if (omit !== 'OFL-Geist.txt') license(put);
+    for (const name of newFiles) {
+      if (name !== omit) put(assets+name, tamper === name ? Buffer.alloc(1) : fs.readFileSync(path.join(fonts,name)));
+    }
+  };
+  assert.equal(compareReviewFootprint(before, await fixture(t, replacement)).removed.length, 3);
+  await assert.rejects(async () => compareReviewFootprint(before,await fixture(t,put=>replacement(put,newFiles[1]))),/missing approved Orbit asset/);
+  await assert.rejects(async () => compareReviewFootprint(before,await fixture(t,put=>replacement(put,'OFL-Geist.txt'))),/requires the original Geist license/);
+  await assert.rejects(async () => compareReviewFootprint(before,await fixture(t,put=>replacement(put,null,newFiles[0]))),/Orbit asset differs/);
+  await assert.rejects(async () => compareReviewFootprint(before,await fixture(t,put=>{
+    replacement(put);
+    put(assets+old[0],Buffer.alloc(1));
+  })),/replace both old Geist subsets/);
 });

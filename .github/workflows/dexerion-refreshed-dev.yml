@@ -1,7 +1,7 @@
-name: Dexerion dev-M desktop checks
+name: Dexerion refreshed dev checks
 on:
   push:
-    branches: [dev-M, mock, S1]
+    branches: [dev-V]
     paths:
       - '.github/workflows/dexerion-refreshed-dev.yml'
       - 'code/**'
@@ -40,16 +40,31 @@ jobs:
           node scripts/test-nextgen-unit.js
           node scripts/test-polish-unit.js
           node scripts/test-scout-mapping.js
-          node --test scripts/test-updater.cjs scripts/test-release-brand.cjs scripts/test-early-session-restore.cjs scripts/test-ai-read-tabs.cjs scripts/test-dexi-native-intents.cjs scripts/test-dexi-native-tasks.cjs scripts/test-dexi-pomodoro.cjs scripts/test-text-size.cjs
+          node --test scripts/test-ai-read-tabs.cjs scripts/test-dexi-native-intents.cjs scripts/test-dexi-native-tasks.cjs scripts/test-dexi-pomodoro.cjs scripts/test-early-session-restore.cjs scripts/test-account-profile-preservation.cjs scripts/test-site-permissions.cjs scripts/test-secret-storage.cjs scripts/test-text-size.cjs
           shopt -s nullglob
-          focused=(scripts/test-search-*cache.cjs scripts/test-chat-wire-image-budget.cjs scripts/test-provider-reasoning-cap.cjs scripts/test-provider-sse-scanning.cjs scripts/test-provider-control-channel.cjs scripts/test-files-search-offset.cjs scripts/test-lucide-shell.cjs  scripts/test-agent-deadline-lifecycle.cjs scripts/test-bookmark-membership.cjs scripts/test-scout-scoring-parity.cjs scripts/test-artifact-menu-focus.cjs scripts/test-first-chat-draft.cjs scripts/test-extension-compat.cjs scripts/test-draft-sleep.cjs scripts/test-site-permissions.cjs scripts/test-secret-storage.cjs scripts/test-account-profile-preservation.cjs)
+          focused=(scripts/test-search-*cache.cjs scripts/test-chat-wire-image-budget.cjs scripts/test-provider-reasoning-cap.cjs scripts/test-provider-sse-scanning.cjs scripts/test-provider-control-channel.cjs scripts/test-files-search-offset.cjs scripts/test-lucide-shell.cjs  scripts/test-agent-deadline-lifecycle.cjs scripts/test-bookmark-membership.cjs scripts/test-scout-scoring-parity.cjs scripts/test-artifact-menu-focus.cjs scripts/test-first-chat-draft.cjs scripts/test-extension-compat.cjs scripts/test-draft-sleep.cjs)
           if (( ${#focused[@]} )); then node --test "${focused[@]}"; fi
-      - name: Install the Linux test-only OS secret store
+      - name: Verify text size and stored preference in pinned Electron
+        if: runner.os == 'Windows'
+        run: node scripts/test-text-size-electron.cjs
+      - name: Prepare Linux test keyring, PDF diagnostics and pinned Electron sandbox
         if: runner.os == 'Linux'
-        shell: bash
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools poppler-utils
+          node -p "require('electron')"
+          test -f node_modules/electron/dist/chrome-sandbox && test ! -L node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Verify text size with pinned Linux Electron and its sandbox enabled
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh node scripts/test-text-size-electron.cjs
+      - name: Verify native Dexi commands and Read My Tabs on Windows
+        if: runner.os == 'Windows'
+        run: npm run test:e2e -- e2e/dexi-native-actions.spec.js e2e/ai-read-tabs.spec.js
+      - name: Verify native Dexi commands and Read My Tabs on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash scripts/test-linux-keyring.sh npm run test:e2e -- e2e/dexi-native-actions.spec.js e2e/ai-read-tabs.spec.js
       - name: Exercise real segmented AI streaming on Windows
         if: runner.os == 'Windows'
         run: npm run test:e2e -- e2e/segmented-provider-stream.spec.js e2e/files-search-offset.spec.js e2e/image-stream-validation.spec.js

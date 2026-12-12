@@ -2,8 +2,13 @@
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
 <style>
 .hint{color:var(--pfaint)}
+.history-day{color:var(--pfg-2);font-size:calc(13px * var(--dx-ui-scale, 1));margin:calc(18px * var(--dx-ui-scale, 1)) 0 calc(5px * var(--dx-ui-scale, 1))}
+button.main{font:inherit;color:inherit;text-align:left;background:none;border:0;padding:0;cursor:pointer}
+button.main:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+/* Available to assistive technology without changing the visible layout. */
+.search-status{position:absolute;width:calc(1px * var(--dx-ui-scale, 1));height:calc(1px * var(--dx-ui-scale, 1));overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
-</head><body><div class="dx-page library-page">
+</head><body><div class="dx-page">
 <div class="dx-head">
   <div class="eyebrow">Library</div>
   <h1>History</h1>
@@ -15,11 +20,24 @@
   <input id="q" type="search" aria-label="Search history" placeholder="Search history" autocomplete="off">
 </div>
 
+<div class="search-status" id="search-status" role="status" aria-atomic="true"></div>
 <div class="dx-list" id="list"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
 <script>
 const list=document.getElementById('list');
+const searchStatus=document.getElementById('search-status');
+function announceSearchStatus(message){
+  if(searchStatus.textContent!==message)searchStatus.textContent=message;
+}
+const q=document.getElementById('q');
+// Internal history links can seed the existing local filter. Never interpret
+// the search text as markup, a destination or a browser setting.
+const initialQuery=new URLSearchParams(location.search).get('q');
+if (initialQuery && initialQuery.length<=100) q.value=initialQuery;
+let committedQuery=q.value.trim();
+const localDate=new Intl.DateTimeFormat(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'});
+let latestRequest=0;
 function hueOf(h){let n=0;for(const c of h)n=(n*31+c.charCodeAt(0))%360;return n;}
 function hostOf(u){try{return new URL(u).hostname.replace(/^www\./,'');}catch{return u||'';}}
 
@@ -31,19 +49,47 @@ function empty(title,sub){
   list.appendChild(d);
 }
 
-async function load(){
-  const term=document.getElementById('q').value.trim();
-  // A failed load must not look like an empty history: DexPage.guard shows
-  // what went wrong and offers a retry.
-  const h=await window.DexPage.guard(()=>window.dexerion.invoke('dex:history',term,300),()=>load());
-  if(!h)return;
-  list.innerHTML='';
-  if(!h.length){empty(term?'No matches':'No history yet',term?'Nothing in your history matches “'+term+'”.':'Pages you visit will show up here.');return;}
-  for(const x of h){
+async function load(restoreFocus){
+  const request=++latestRequest;
+  const term=committedQuery;
+  let entries;
+  try{
+    entries=await window.dexerion.invoke('dex:history',term,300);
+    if(request!==latestRequest)return;
+    if(!Array.isArray(entries))throw new Error('History data is unavailable.');
+  }catch(error){
+    // Both a result and an error from a previous query can arrive late.
+    if(request===latestRequest){announceSearchStatus('');window.DexPage.fail(error,load,list);}
+    return;
+  }
+  announceSearchStatus(term&&!entries.length?'No matches':'');
+  const focus=typeof restoreFocus==='function' ? restoreFocus() : null;
+  if(!entries.length){
+    empty(term?'No matches':'No history yet',term?'Try a different page title or address.':'Pages you visit will show up here.');
+    if(focus)q.focus();
+    return;
+  }
+  const content=document.createDocumentFragment();
+  const deleteButtons=[];
+  let previousDay;
+  // Main supplies the newest-first order and writes `at` as epoch ms. Compare
+  // local calendar days without ISO/UTC conversion or reordering the records.
+  for(const x of entries){
+    const date=new Date(typeof x.at==='number'&&x.at>0?x.at:NaN);
+    const valid=Number.isFinite(date.getTime());
+    const day=valid?date.toDateString():null;
+    if(day!==previousDay){
+      const heading=document.createElement('h2');
+      heading.className='history-day';
+      heading.textContent=valid?localDate.format(date):'Unknown date';
+      content.appendChild(heading);
+      previousDay=day;
+    }
     const host=hostOf(x.url);
     const row=document.createElement('div');row.className='dx-item';
 
     const fav=document.createElement('span');fav.className='fav';
+    fav.setAttribute('aria-hidden','true');
     fav.style.setProperty('--h',hueOf(host));
     fav.textContent=(host[0]||'◆').toUpperCase();
 
@@ -55,13 +101,57 @@ async function load(){
     main.title='Open '+x.url;
 
     const del=document.createElement('button');del.className='btn ghost';del.textContent='Delete';
-    del.onclick=async(e)=>{e.stopPropagation();await window.dexerion.invoke('dex:history-delete',x.url);load();};
+    const index=deleteButtons.push({url:x.url,button:del})-1;
+    // The next row gets focus after deletion. Holding a key must not
+    // turn that same gesture into permission to delete the next row.
+    del.addEventListener('keydown',e=>{
+      if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
+    });
+    del.onclick=async(e)=>{
+      e.stopPropagation();
+      if(e.detail!==0||document.activeElement!==del||!document.hasFocus()){
+        await window.dexerion.invoke('dex:history-delete',x.url);
+        await load();
+        return;
+      }
+      const view=latestRequest;
+      let moved=false;
+      const loseFocus=()=>{moved=true;};
+      del.addEventListener('blur',loseFocus,{once:true});
+      window.addEventListener('blur',loseFocus,{once:true});
+      try{
+        const removed=await window.dexerion.invoke('dex:history-delete',x.url);
+        await load(()=>{
+          if(!removed||moved||latestRequest!==view+1||!document.hasFocus()||document.activeElement!==del)return null;
+          // Prefer a surviving following row; only then look backwards.
+          return [...deleteButtons.slice(index+1),...deleteButtons.slice(0,index).reverse()].map(row=>row.url);
+        });
+      }finally{
+        del.removeEventListener('blur',loseFocus);
+        window.removeEventListener('blur',loseFocus);
+      }
+    };
 
     const acts=document.createElement('div');acts.className='actions';acts.appendChild(del);
     row.append(fav,main,acts);
-    list.appendChild(row);
+    content.appendChild(row);
+  }
+  list.replaceChildren(content);
+  if(focus){
+    const byUrl=new Map();
+    for(const row of deleteButtons)if(!byUrl.has(row.url))byUrl.set(row.url,row.button);
+    const target=focus.map(url=>byUrl.get(url)).find(Boolean)||q;
+    target.focus();
   }
 }
-document.getElementById('q').oninput=load;
+function commitSearch(e){
+  if(e.isComposing)return;
+  const term=q.value.trim();
+  if(term===committedQuery)return;
+  committedQuery=term;
+  load();
+}
+q.addEventListener('input',commitSearch);
+q.addEventListener('compositionend',commitSearch);
 load();
 </script></body></html>

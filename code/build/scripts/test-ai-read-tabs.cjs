@@ -56,7 +56,7 @@ function fixture() {
     }, settleTab:async()=>true, execTimeout:p=>p,
   });
   runInContext(functions('  function allTabsSnapshot(', '  // Actions whose meaning') +
-    functions('  async function readTabById(', '  // ---------- All-tabs inspection'),ctx);
+    functions('  async function readTabById(', '  // The agent uses the same scoped reader'),ctx);
   return {
     home, account, windows, approvals, loaded, extracted,
     add:(...args)=>add(home,...args), second:(...args)=>add(second,...args),

@@ -6,10 +6,11 @@ const os=require('node:os');
 const path=require('node:path');
 const {once}=require('node:events');
 const {_electron:electron,test,expect}=require('@playwright/test');
+const {clickPaletteAction}=require('./options-menu-fixture');
 const PIXEL='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/9t8AAAAASUVORK5CYII=';
 const DATA='data:image/png;base64,'+PIXEL;
 const BULK=1500;
-test('normal Chrome bookmark star preserves classification, keyboard, disk, tab focus and bar navigation',async()=>{
+test('browser bookmark action preserves classification, keyboard, disk, tab focus and bar navigation',async()=>{
   test.skip(!process.env.DEX_BOOKMARK_PHASE,'Explicit same-source Windows diagnostic only');
   test.setTimeout(100000);
   const phase=process.env.DEX_BOOKMARK_PHASE;
@@ -66,9 +67,23 @@ test('normal Chrome bookmark star preserves classification, keyboard, disk, tab 
     await nav(live);
     await checkNav(live,'Starred fixture');
     const star=win.locator('#bookmark-btn'), links=win.locator('#bookmarkbar a');
-    await expect(star).toBeVisible();
+    const legacyStar=await star.count()>0;
+    if(legacyStar)await expect(star).toBeVisible();
+    else await expect(star).toHaveCount(0);
     const snapshots=[];
+    const pointerBookmark=async()=>{
+      if(legacyStar){await star.click();return}
+      await clickPaletteAction(win, 'Toggle bookmark for this page');
+      await expect(win.locator('#menu-btn')).toHaveAttribute('aria-expanded','false');
+    };
     const proof=async(label,marked,title)=>{
+      if(!legacyStar){
+        const current=await active();
+        const rows=Object.values((await state()).bookmarks.roots).flat();
+        assert.equal(rows.some(b=>b.url===current?.url),marked);
+        snapshots.push({label,marked,shortcutRemoved:true});
+        return;
+      }
       await expect(star).toBeVisible();
       await expect(star).toHaveAttribute('title',title);
       if(marked)await expect(star).toHaveClass(/\bbookmarked\b/);
@@ -103,16 +118,24 @@ test('normal Chrome bookmark star preserves classification, keyboard, disk, tab 
     },{live,fresh,bar,phase,BULK});
 
     const disk=()=>Object.values(JSON.parse(fs.readFileSync(books,'utf8')).roots).flat();
-    await star.focus();
-    await expect(star).toBeFocused();
-    await win.keyboard.press('Space');
-    await proof('space removes all duplicates',false,'Bookmark this page');
+    if(legacyStar){
+      await star.focus();
+      await expect(star).toBeFocused();
+      await win.keyboard.press('Space');
+    }else{
+      // Route the same desktop accelerator the native application exposes.
+      const key=process.platform==='darwin'?'Meta+d':'Control+d';
+      await win.locator('#omnibox').focus();
+      await win.keyboard.press(key);
+    }
+    await expect.poll(()=>disk().filter(x=>x.url===live).length).toBe(0);
+    await proof('keyboard removes all duplicates',false,'Bookmark this page');
     await expect.poll(()=>disk().filter(x=>x.url===live).length).toBe(0);
     await expect(links).toHaveText(['Bar route']);
-    await expect(star).toBeFocused();
-    await star.click();
-    await proof('normal click adds page',true,'Remove this bookmark');
+    if(legacyStar)await expect(star).toBeFocused();
+    await pointerBookmark();
     await expect.poll(()=>disk().filter(x=>x.url===live).map(x=>x.title)).toEqual(['Starred fixture']);
+    await proof('normal click adds page',true,'Remove this bookmark');
     const first=(await active()).id;
 
     const second=await win.evaluate(u=>window.dexerion.invoke('dex:new-tab',u,false),fresh);

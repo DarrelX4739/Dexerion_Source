@@ -48,3 +48,37 @@ test('a custom Base URL is used for model loading, testing and verification', as
     await customMock.close();
   }
 });
+
+test('Assistant Settings distinguishes a saved key from a working connection and can retry', async () => {
+  let rejectProbe = true;
+  const mock = await startAiMock({ beforeReply() { if (rejectProbe) throw Error('Fixture unavailable'); } });
+  const fixture = await launchDexerion({ aiBase:mock.url });
+  const { app, win, profile } = fixture;
+  const fs = require('node:fs/promises');
+  const read = code => app.evaluate(({ webContents }, code) => webContents.getAllWebContents()
+    .find(w => w.getURL() === 'dexerion://settings#assistant')?.executeJavaScript(code) ?? null, code);
+  const save = () => read(`document.getElementById('aisave').click()`);
+  try {
+    await win.evaluate(() => window.dexerion.invoke('dex:new-tab','dexerion://settings#assistant',false));
+    await expect.poll(() => read(`document.getElementById('aistate').textContent`)).toBe('Not connected');
+    await read(`document.getElementById('aikey').value='nvapi-connection-fixture'`);
+    await save();
+    await expect.poll(() => read(`[
+      document.getElementById('aistate').textContent.startsWith('Key saved'),
+      /test failed/i.test(document.getElementById('aikeymsg').textContent),
+      document.getElementById('aisave').disabled,
+      Boolean(document.getElementById('aikey').value)
+    ]`)).toEqual([true,true,false,true]);
+    rejectProbe = false;
+    await save();
+    await expect.poll(() => read(`[
+      document.getElementById('aistate').textContent.startsWith('Connected'),
+      document.getElementById('aisave').disabled,
+      document.getElementById('aikey').value
+    ]`)).toEqual([true,false,'']);
+  } finally {
+    await app.close().catch(() => {});
+    await mock.close();
+    await fs.rm(profile,{recursive:true,force:true,maxRetries:4});
+  }
+});

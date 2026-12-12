@@ -1,0 +1,124 @@
+# Standard-library CHECK-only qualification. No browser, input or capture.
+name: Dexerion Windows ctypes ownership check
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-ctypes-check.yml']
+permissions:
+  contents: read
+jobs:
+  ctypes-check:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '47753b1463dceded4fedc6993c0834cd555fbb82'
+      && contains(github.event.head_commit.message, '[dexerion-windows-ctypes-check]')
+    runs-on: windows-2025
+    timeout-minutes: 6
+    env:
+      DX_CTYPES_PARENT: '47753b1463dceded4fedc6993c0834cd555fbb82'
+      DX_CTYPES_PEER_BLOB: 'f7d7692bc0e1b425817a7d5bcecfb0c32ff4a43b'
+      DX_CTYPES_PEER_SHA: '1614d85e0b31cb27d4092cf4311a6bc8160667e69598747419936eb4e5ee6753'
+      DX_CTYPES_BEFORE: ${{ github.event.before }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Admit only the exact check-only commit and the same standard Windows image
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_REF -cne 'refs/heads/E-dev' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:DX_CTYPES_BEFORE -cne $env:DX_CTYPES_PARENT) {
+            throw 'HOLD: ctypes_scope'
+          }
+          if ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: ctypes_host' }
+          $head = git rev-parse HEAD
+          $parent = git show -s --format=%P HEAD
+          $tail = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
+          $changed = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          $allowed = @('.github/workflows/dexerion-windows-ctypes-check.yml',
+            'experiments/windows-media-consent/qualify_win32_check.py')
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_CTYPES_PARENT -or
+              $tail -cne '[dexerion-windows-ctypes-check]' -or
+              $changed.Count -ne $allowed.Count -or
+              @($changed | Where-Object { $allowed -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: ctypes_commit_scope' }
+          if ((git rev-parse 'HEAD:experiments/cloud-triad-windows/win32_native.py') -cne $env:DX_CTYPES_PEER_BLOB) {
+            throw 'HOLD: ctypes_peer_blob'
+          }
+          & python -I -S -B -c 'import struct,sys;sys.exit(0 if sys.platform=="win32" and sys.version_info.major==3 and struct.calcsize("P")==8 else 1)' *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: ctypes_installed_python' }
+          Write-Output 'DEX_CTYPES_CHECK_SCOPE_PASS'
+      - name: Qualify read-only Win32 checks on an inert owned window
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $scope = Join-Path $env:RUNNER_TEMP ('dx-ctypes-check-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: ctypes_private_scope' }
+          New-Item -ItemType Directory -Path $scope -ErrorAction Stop | Out-Null
+          # Read canonical Git bytes; the peer is integrity evidence, never imported.
+          $copyExact = @'
+          import hashlib, os, pathlib, subprocess, sys
+          root=pathlib.Path(sys.argv[1])
+          ends=(("experiments/cloud-triad-windows/win32_native.py","win32_native.py"),
+                ("experiments/windows-media-consent/qualify_win32_check.py","qualify_win32_check.py"))
+          for source, leaf in ends:
+              body=subprocess.check_output(["git","cat-file","blob","HEAD:"+source],stderr=subprocess.DEVNULL,timeout=5)
+              if not 1<=len(body)<=65536:
+                  sys.exit(1)
+              if leaf=="win32_native.py" and hashlib.sha256(body).hexdigest()!=os.environ["DX_CTYPES_PEER_SHA"]:
+                  sys.exit(1)
+              with (root/leaf).open("xb") as f:
+                  f.write(body)
+          '@
+          & python -I -S -B -c $copyExact $scope *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: ctypes_exact_bytes' }
+          $qualifier = Join-Path $scope 'qualify_win32_check.py'
+          $receipt = Join-Path $scope 'check-receipt.json'
+          & python -I -S -B $qualifier --self-test *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: ctypes_contract' }
+          & python -I -S -B $qualifier --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          $project = @'
+          import json, os, pathlib, stat, sys
+          hold={"unsupported_host","peer_identity_unverified","native_bind_unverified","own_window_unverified",
+                "read_check_unverified","cleanup_unverified"}
+          guards={"dpi_context","process","image","foreground","visibility","window_dpi","hit_test"}
+          safe={"status":"HOLD","stage":"receipt_missing_or_rejected","guard":None}
+          def need(ok):
+              if not ok:
+                  raise ValueError()
+          try:
+              path=pathlib.Path(sys.argv[1]); native=sys.argv[2]
+              need(stat.S_ISREG(path.lstat().st_mode))
+              with path.open("rb") as f:
+                  info=os.fstat(f.fileno()); raw=f.read(513)
+              need(stat.S_ISREG(info.st_mode) and 1<=info.st_size==len(raw)<=512 and raw.isascii())
+              if raw.endswith(bytes([10])):
+                  raw=raw[:-1]
+                  if raw.endswith(bytes([13])):
+                      raw=raw[:-1]
+              d=json.loads(raw)
+              need(type(d) is dict and set(d)=={"status","stage","guard"} and
+                   json.dumps(d,separators=(",",":"),ensure_ascii=True).encode()==raw)
+              if native=="0" and d=={"status":"PASS","stage":"complete","guard":None}:
+                  safe={"status":"PASS","stage":"complete","guard":None}
+              elif native=="2" and d["status"]=="HOLD" and d["stage"] in hold and (
+                  d["guard"] is None or (d["stage"]=="read_check_unverified" and d["guard"] in guards)):
+                  safe={"status":"HOLD","stage":d["stage"],"guard":d["guard"]}
+          except (OSError,TypeError,ValueError,OverflowError,RecursionError):
+              pass
+          print("DEX_CTYPES_CHECK_RECEIPT "+json.dumps(safe,separators=(",",":"),ensure_ascii=True))
+          sys.exit(0 if safe["status"]=="PASS" else 1)
+          '@
+          & python -I -S -B -c $project $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) { throw 'HOLD: ctypes_native_check_gate' }

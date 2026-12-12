@@ -13,23 +13,23 @@
 @import url("text-size.css");
 
 /* ---------- type: vendored, no network ----------
-   Geist (chrome + UI), Geist Mono (URLs, code, typewriter captions) and
+   Dexerion Sans Orbit (chrome + UI), Geist Mono (URLs, code, typewriter captions) and
    Newsreader (report editorial face). All SIL Open Font License; licences sit
    next to the files. */
 @font-face {
-  font-family: "Geist Variable";
+  font-family: "Dexerion Sans Orbit";
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  src: url("fonts/geist-latin-wght-normal.woff2") format("woff2");
+  src: url("fonts/dexerion-sans-orbit-latin.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Geist Variable";
+  font-family: "Dexerion Sans Orbit";
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  src: url("fonts/geist-latin-ext-wght-normal.woff2") format("woff2");
+  src: url("fonts/dexerion-sans-orbit-latin-ext.woff2") format("woff2");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
@@ -81,7 +81,7 @@
   --dx-text-faint: #8a8a8a;
   --dx-text-ghost: #a6a6a6;
 
-  --dx-accent: #1f6f6b; /* SC Teal, before a saved accent arrives */
+  --dx-accent: #1f6f6b; /* SC Teal until the saved accent is applied. */
   --dx-accent-hover: oklch(0.58 0.105 200);
   --dx-accent-soft: oklch(0.65 0.105 200 / 0.12);
   --dx-on-accent: oklch(0.99 0 0);
@@ -93,33 +93,33 @@
   --dx-rec: #c2413b;
 
   /* ---------- typography ---------- */
-  --dx-font-sans: "Geist Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --dx-font-sans: "Dexerion Sans Orbit", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --dx-font-mono: "Geist Mono Variable", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   --dx-font-serif: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
   --dx-font-display: var(--dx-font-sans);
-  --dx-text-2xs: 11px;
-  --dx-text-xs: 12px;
-  --dx-text-sm: 13px;
-  --dx-text-md: 15px;
-  --dx-text-lg: 20px;
-  --dx-text-xl: 28px;
+  --dx-text-2xs: calc(12.1px * var(--dx-ui-scale, 1));
+  --dx-text-xs: calc(13.2px * var(--dx-ui-scale, 1));
+  --dx-text-sm: calc(14.3px * var(--dx-ui-scale, 1));
+  --dx-text-md: calc(16.5px * var(--dx-ui-scale, 1));
+  --dx-text-lg: calc(22px * var(--dx-ui-scale, 1));
+  --dx-text-xl: calc(30.8px * var(--dx-ui-scale, 1));
   --dx-leading-tight: 1.2;
   --dx-leading-normal: 1.45;
-  --dx-weight-regular: 400;
-  --dx-weight-medium: 500;
-  --dx-weight-semibold: 600;
+  --dx-weight-regular: 385;
+  --dx-weight-medium: 460;
+  --dx-weight-semibold: 530;
 
   /* ---------- space (4px grid) ---------- */
   --dx-space: 4px;
-  --dx-space-1: 4px;
-  --dx-space-2: 8px;
-  --dx-space-3: 12px;
-  --dx-space-4: 16px;
+  --dx-space-1: calc(4px * var(--dx-ui-scale, 1));
+  --dx-space-2: calc(8px * var(--dx-ui-scale, 1));
+  --dx-space-3: calc(12px * var(--dx-ui-scale, 1));
+  --dx-space-4: calc(16px * var(--dx-ui-scale, 1));
 
   /* ---------- radius: small controls / tabs & buttons / pages & popovers ---------- */
-  --dx-radius-sm: 4px;
-  --dx-radius-md: 6px;
-  --dx-radius-lg: 10px;
+  --dx-radius-sm: calc(4px * var(--dx-ui-scale, 1));
+  --dx-radius-md: calc(6px * var(--dx-ui-scale, 1));
+  --dx-radius-lg: calc(10px * var(--dx-ui-scale, 1));
 
   /* ---------- elevation: three levels, never more ---------- */
   --dx-shadow-1: 0 0 0 1px var(--dx-border);
@@ -154,10 +154,9 @@
   --dx-text-faint: #888888;
   --dx-text-ghost: #6f6f6f;
 
-  --dx-accent: #1f6f6b;
   --dx-accent-hover: oklch(0.78 0.105 200);
   --dx-accent-soft: oklch(0.72 0.105 200 / 0.16);
-  --dx-on-accent: #111111;
+  --dx-on-accent: #ffffff;
   --dx-focus-ring: oklch(0.72 0.105 200 / 0.6);
 
   --dx-success: oklch(0.72 0.13 155);
@@ -168,6 +167,12 @@
   --dx-shadow-1: 0 0 0 1px var(--dx-border);
   --dx-shadow-2: 0 0 0 1px var(--dx-border), 0 2px 8px rgb(0 0 0 / 0.3);
   --dx-shadow-3: 0 0 0 1px var(--dx-border), 0 4px 8px rgb(0 0 0 / 0.25), 0 20px 48px rgb(0 0 0 / 0.5);
+}
+
+/* The user's accent can be very light or very dark. Use the high-contrast
+   foreground for solid controls rather than guessing from the window mode. */
+@supports (color: contrast-color(#fff)) {
+  :root { --dx-accent-ink: contrast-color(var(--accent)); }
 }
 
 @media (prefers-contrast: more) {

@@ -8,6 +8,26 @@ const path = require('path');
 const https = require('https');
 const safeUnzip = require('./safe-unzip');
 
+// CRX2 and CRX3 both wrap ZIP, with different little-endian headers.
+// This is for a file explicitly selected by the person, not a publisher
+// trust decision or a replacement for Web Store validation.
+function localCrxArchive(file) {
+  const bytes = fs.readFileSync(file);
+  if (bytes.length < 12 || !bytes.subarray(0, 4).equals(Buffer.from('Cr24'))) {
+    throw new Error('This is not a complete CRX extension file.');
+  }
+  const format = bytes.readUInt32LE(4);
+  let start;
+  if (format === 3) start = 12 + bytes.readUInt32LE(8);
+  else if (format === 2 && bytes.length >= 16) {
+    start = 16 + bytes.readUInt32LE(8) + bytes.readUInt32LE(12);
+  } else throw new Error('This CRX extension format is not supported.');
+  if (start > 256 * 1024 + 16 || start + 4 > bytes.length || bytes.readUInt32LE(start) !== 0x04034b50) {
+    throw new Error('This CRX extension file has no valid ZIP payload.');
+  }
+  return bytes.subarray(start);
+}
+
 function readManifest(dir) {
   const p = path.join(dir, 'manifest.json');
   const m = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -343,45 +363,52 @@ function createExtensionManager({ profile, session }) {
   }
 
   async function installFromCrxOrZip(filePath) {
-    const dest = path.join(extDir, 'file-' + Date.now());
-    fs.mkdirSync(dest, { recursive: true });
-    if (filePath.endsWith('.crx')) {
-      const buf = fs.readFileSync(filePath);
-      const headerLen = buf.readUInt32LE(8);
-      fs.writeFileSync(path.join(dest, 'pkg.zip'), buf.subarray(12 + headerLen));
-      filePath = path.join(dest, 'pkg.zip');
-    }
-    const AdmUnzip = tryRequireUnzip();
-    if (!AdmUnzip) {
-      // No unzip dep: if user pointed at an extracted dir, copy it directly.
-      if (fs.statSync(filePath).isDirectory()) { copyDir(filePath, dest); }
-      else throw new Error('Install a folder, or add unzip support.');
-    } else if (filePath.endsWith('.zip')) {
-      // Hardened extraction: adm-zip's own extractAllTo() follows symlinks at
-      // the destination and trusts the archive's declared sizes (the HIGH
-      // advisory npm reports for adm-zip). See src/main/safe-unzip.js.
-      safeUnzip.extractZipSafely(AdmUnzip, filePath, dest);
-      // Handle zips with a single top-level folder.
-      const entries = fs.readdirSync(dest);
-      if (entries.length === 1 && fs.statSync(path.join(dest, entries[0])).isDirectory()
-          && fs.existsSync(path.join(dest, entries[0], 'manifest.json'))) {
-        const inner = path.join(dest, entries[0]);
-        for (const f of fs.readdirSync(inner)) fs.renameSync(path.join(inner, f), path.join(dest, f));
-        fs.rmdirSync(inner);
+    const suffix = path.extname(filePath).toLowerCase();
+    // Passing bytes directly leaves the extraction directory clear for
+    // detecting a single wrapper folder.
+    const archive = suffix === '.crx' ? localCrxArchive(filePath) : filePath;
+    const dest = fs.mkdtempSync(path.join(extDir, 'file-'));
+    let installed = false;
+    try {
+      const AdmUnzip = tryRequireUnzip();
+      if (!AdmUnzip) {
+        // No unzip dep: if user pointed at an extracted dir, copy it directly.
+        if (fs.statSync(filePath).isDirectory()) { copyDir(filePath, dest); }
+        else throw new Error('Install a folder, or add unzip support.');
+      } else if (suffix === '.zip' || suffix === '.crx') {
+        // Hardened extraction: adm-zip's own extractAllTo() follows symlinks at
+        // the destination and trusts the archive's declared sizes (the HIGH
+        // advisory npm reports for adm-zip). See src/main/safe-unzip.js.
+        safeUnzip.extractZipSafely(AdmUnzip, archive, dest);
+        // Handle archives with a single top-level folder.
+        const entries = fs.readdirSync(dest);
+        if (entries.length === 1 && fs.statSync(path.join(dest, entries[0])).isDirectory()
+            && fs.existsSync(path.join(dest, entries[0], 'manifest.json'))) {
+          const inner = path.join(dest, entries[0]);
+          for (const f of fs.readdirSync(inner)) fs.renameSync(path.join(inner, f), path.join(dest, f));
+          fs.rmdirSync(inner);
+        }
+      } else if (fs.statSync(filePath).isDirectory()) {
+        copyDir(filePath, dest);
       }
-    } else if (fs.statSync(filePath).isDirectory()) {
-      copyDir(filePath, dest);
+      const manifest = readManifest(dest);
+      const rec = baseRec(manifest, dest, { unpacked: false });
+      for (const key of sessions.keys()) {
+        try { await loadInto(key, rec); }
+        catch (e) { rec.loadError = `[${key}] ` + String(e.message || e); }
+      }
+      if (!Object.keys(rec.ids).length && rec.loadError) throw new Error(rec.loadError);
+      records().push(rec);
+      installed = true;
+      saveSoon();
+      return rec;
+    } finally {
+      // Only the new staging directory is ours. Never remove another
+      // import's files, and leave no unusable partial package behind.
+      if (!installed) {
+        try { fs.rmSync(dest, { recursive: true, force: true }); } catch {}
+      }
     }
-    const manifest = readManifest(dest);
-    const rec = baseRec(manifest, dest, { unpacked: false });
-    for (const key of sessions.keys()) {
-      try { await loadInto(key, rec); }
-      catch (e) { rec.loadError = `[${key}] ` + String(e.message || e); }
-    }
-    if (!Object.keys(rec.ids).length && rec.loadError) throw new Error(rec.loadError);
-    records().push(rec);
-    saveSoon();
-    return rec;
   }
 
   return {

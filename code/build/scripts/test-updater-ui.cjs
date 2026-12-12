@@ -53,12 +53,10 @@ async function run() {
           close(){},minimize(){}
         };
       });
-      await page.goto('https://dex.test/settings');
-      // dev-M opens one Settings section at a time; exercise the real route.
-      const sections=page.locator('.settings-index details');
-      if (!(await sections.evaluate(el=>el.open))) await sections.locator('summary').click();
-      await page.getByRole('link',{name:'Auto Update',exact:true}).click();
-      await page.waitForURL(url=>url.searchParams.get('section')==='auto-update');
+      // Open the real section deep link instead of assuming every Settings
+      // section is visible on the default Search page.
+      await page.goto('https://dex.test/settings#auto-update');
+      await page.getByRole('heading',{name:'Auto Update',exact:true}).waitFor();
       assert.equal(await page.locator('#auto-update').isVisible(),true);
       const check=page.getByRole('button',{name:'Check for updates'});
       const enabled=page.getByRole('checkbox',{name:'Check for updates on startup'});

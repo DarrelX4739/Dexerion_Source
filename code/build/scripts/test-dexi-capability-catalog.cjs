@@ -4,21 +4,20 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const skills = require('../../code/src/main/ai-skills');
 const prompts = require('../../code/src/main/ai-prompts');
-const {ids} = require('../../code/src/main/dexi-conversation-tools');
 const {createSkillLoop} = require('../../code/src/main/ai-skill-loop');
 const {parseTheme, applyTheme} = require('../../code/src/main/dexi-theme-actions');
 
-test('every ordinary chat tool has a dispatcher or a terminal local handler', () => {
+test('every skill offered in ordinary chat has a dispatcher; dedicated local actions stay out', () => {
   const browser = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
   const dispatcher = browser.split('async function runSkill(')[1].split('The \' + skill + \' skill is not available')[0];
   const routed = [...dispatcher.matchAll(/case '([a-z_]+)':/g)].map(match => match[1]).sort();
   const catalog = [...prompts.SYSTEM_PROMPT.matchAll(/^- ([a-z_]+) \(T\d\)/gm)].map(match => match[1]).sort();
   const schema = skills.toolDefinitions().map(tool => tool.function.name)
-    .sort();
-  assert.deepEqual(catalog,[...routed,...ids].sort());
-  assert.deepEqual(schema,catalog);
+    .filter(id => !require('../../code/src/main/dexi-natural-request').isNativeTool(id)).sort();
+  assert.deepEqual(catalog,routed);
+  assert.deepEqual(schema,routed);
   assert.match(prompts.SYSTEM_PROMPT,/Your name is Dexi\./);
-  assert.match(prompts.SYSTEM_PROMPT,/built-in Tasks and the Focus Timer/);
+  assert.match(prompts.SYSTEM_PROMPT,/built-in Tasks and a Pomodoro/);
   for (const unsupported of ['translate_page','agent']) {
     assert.equal(skills.proposalFromToolCall({name:unsupported,input:unsupported==='agent'?{goal:'act'}:{language:'English'}}),null);
   }

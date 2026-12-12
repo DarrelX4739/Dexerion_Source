@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { getRawHeader } = require('@electron/asar');
+const { createHash } = require('node:crypto');
+const { getRawHeader, extractFile } = require('@electron/asar');
 
 // Windows post-prune 29,918,687 B; dev-V 2443d9f0 Linux 29,858,705 B.
 // Intentionally leave about 3.5 MiB for growth; review/update when planned
@@ -12,7 +13,26 @@ const BUDGET = Object.freeze({ appAsar:32*1024*1024, bundledNpm:256*1024 });
 const DUPLICATE_PACKAGES = Object.freeze([
   'framer-motion','lucide','motion','motion-dom','motion-utils','open-props','tslib',
 ]);
-const REQUIRED = new Set(['main.js','package.json','node_modules/adm-zip/adm-zip.js']);
+const REQUIRED = Object.freeze([
+  'main.js', 'package.json', 'node_modules/adm-zip/adm-zip.js',
+  'assets/pdf/pdf.min.mjs', 'assets/pdf/pdf.worker.min.mjs',
+  'assets/vendor/readability.js', 'assets/vendor/tesseract.min.js',
+  'assets/ocr/worker.min.js', 'assets/ocr/eng.traineddata.gz',
+  'assets/ocr/tesseract-core-lstm.wasm.js', 'assets/ocr/tesseract-core-simd-lstm.wasm.js',
+  'assets/ocr/tesseract-core-relaxedsimd-lstm.wasm.js',
+  'assets/vendor/lucide.min.js', 'assets/vendor/lucide-shell.js', 'assets/vendor/motion.js',
+  'assets/preview-menu.js',
+]);
+
+// Orbit v0.2 replaces exactly these two Geist subsets. Keep the original
+// license byte-for-byte and require the reviewed replacements, not any font.
+const ORBIT_PREDECESSOR = ['latin', 'latin-ext'].map(subset =>
+  'assets/fonts/geist-'+subset+'-wght-normal.woff2');
+const ORBIT_FILES = Object.freeze({
+  'assets/fonts/dexerion-sans-orbit-latin.woff2':'64aff52b4abc08f226c2b414b0a5b5beb93674b8bba9c1fa6e011f6a37b2df6a',
+  'assets/fonts/dexerion-sans-orbit-latin-ext.woff2':'0dc95e667f8b5cd5d4f0b270d5ac03d7102674f8f86dba6e8112711db588c4b7',
+  'assets/fonts/Dexerion-Sans-Orbit-NOTICE.txt':'77ea4d9a85459f7fe8995caaf149a2391e1bdb0b8b1e04417a32b129de4c1c5d',
+});
 
 function checkPackagedFootprint(archive) {
   assert.equal(path.basename(archive),'app.asar','supply the built resources/app.asar');
@@ -21,7 +41,7 @@ function checkPackagedFootprint(archive) {
   assert(!fs.existsSync(archive+'.unpacked'),'unexpected unpacked payload; audit and update the footprint budget deliberately');
   const { header, headerSize } = getRawHeader(archive);
   let files=0, npmFiles=0, npmBytes=0;
-  const forbidden=new Set(), missing=new Set(REQUIRED);
+  const forbidden=new Set(), missing=new Set(REQUIRED), developerFiles=[];
   function walk(entries, parent=[]) {
     for(const [name,entry] of Object.entries(entries)) {
       assert(name!=='.' && name!=='..' && !/[\\/]/.test(name),'unexpected archive path segment');
@@ -35,6 +55,7 @@ function checkPackagedFootprint(archive) {
         'unexpected or invalid packaged member: '+loc);
       files++;
       missing.delete(loc);
+      if(next[0]==='dev' || loc==='TESTLOG.md') developerFiles.push(loc);
       if(next[0]!=='node_modules')continue;
       npmFiles++;
       npmBytes+=entry.size;
@@ -52,15 +73,63 @@ function checkPackagedFootprint(archive) {
   budget('bundled npm payload',npmBytes,BUDGET.bundledNpm);
   if(forbidden.size)issues.push('previously pruned duplicate npm packages returned: '+[...forbidden].sort().join(', '));
   if(missing.size)issues.push('expected packaged runtime members are missing: '+[...missing].sort().join(', '));
+  if(developerFiles.length)issues.push('developer-only files in the package: '+developerFiles.sort().join(', '));
   return { appAsarBytes:file.size, appAsarBudgetBytes:BUDGET.appAsar,
     appAsarHeadroomBytes:BUDGET.appAsar-file.size, files, bundledNpmBytes:npmBytes,
     bundledNpmBudgetBytes:BUDGET.bundledNpm,bundledNpmHeadroomBytes:BUDGET.bundledNpm-npmBytes,
     bundledNpmFiles:npmFiles, issues };
 }
+// Review-only, paired check against the specified baseline. Keep
+// all other baseline paths, including the app's help, legal and attribution
+// text. Test results stay in the repository, not in the installed browser.
+function compareReviewFootprint(previous, candidate) {
+  const inventory = archive => {
+    const files = new Set();
+    function walk(entries, prefix) {
+      for (const [name, entry] of Object.entries(entries)) {
+        const member = prefix ? prefix + '/' + name : name;
+        if (entry.files) walk(entry.files, member); else files.add(member);
+      }
+    }
+    walk(getRawHeader(archive).header.files, '');
+    return files;
+  };
+  const before = inventory(previous), after = inventory(candidate);
+  const removed = [...before].filter(n => !after.has(n)).sort();
+  assert(removed.includes('TESTLOG.md'), 'only the historical developer QA log is required to be removed');
+  // The standalone Search with Dexerion AI surface was deliberately retired.
+  // This exception does not include the Dexi sidebar or the shared Web Search engine.
+  if (removed.some(name => ORBIT_PREDECESSOR.includes(name))) {
+    assert(ORBIT_PREDECESSOR.every(name => before.has(name) && !after.has(name)),
+      'Orbit must replace both old Geist subsets without shipping a duplicate');
+    assert(before.has('assets/fonts/OFL-Geist.txt') && after.has('assets/fonts/OFL-Geist.txt'),
+      'Orbit requires the original Geist license');
+    for (const [name,sha] of Object.entries(ORBIT_FILES)) {
+      assert(after.has(name), 'missing approved Orbit asset: '+name);
+      const bytes = extractFile(candidate, name.split('/').join(path.sep));
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), sha, 'Orbit asset differs from the reviewed copy: '+name);
+    }
+  }
+  const unexpected = removed.filter(name => name !== 'TESTLOG.md' &&
+    name !== 'src/renderer/ai-search.js' && !ORBIT_PREDECESSOR.includes(name));
+  assert.equal(unexpected.length, 0, 'unexpected packaged paths removed: '+unexpected.join(', '));
+  const docs = [...before].filter(n => n !== 'TESTLOG.md' &&
+    (/\.md$/i.test(n) || /(?:^|\/)(?:licenses?|notices?|copying)(?:[. -]|$)/i.test(n)));
+  for (const name of docs) {
+    // Compare slash-stable names, but @electron/asar's directory lookup
+    // splits on the host separator (not both separators on Windows).
+    const member = name.split('/').join(path.sep);
+    assert(extractFile(previous,member).equals(extractFile(candidate,member)), 'packaged notice or documentation changed: '+name);
+  }
+  const deltaBytes = fs.statSync(candidate).size - fs.statSync(previous).size;
+  assert(deltaBytes <= 0, 'packaged archive grew by '+deltaBytes+' bytes');
+  return {removed, unchangedDocuments:docs.length, deltaBytes};
+}
 if(require.main===module){
   try {
-    assert.equal(process.argv.length,3,'usage: node check-packaged-footprint.cjs <.../resources/app.asar>');
+    assert([3,4].includes(process.argv.length),'usage: node check-packaged-footprint.cjs candidate-app.asar [predecessor-app.asar]');
     const result=checkPackagedFootprint(path.resolve(process.argv[2]));
+    if(process.argv[3]) result.comparison=compareReviewFootprint(path.resolve(process.argv[3]),path.resolve(process.argv[2]));
     console.log(JSON.stringify(result));
     if(result.issues.length) {
       console.error('Packaged footprint guard failed:\n- '+result.issues.join('\n- ')+
@@ -72,4 +141,4 @@ if(require.main===module){
     process.exitCode=1;
   }
 }
-module.exports={ BUDGET, checkPackagedFootprint };
+module.exports={ BUDGET, REQUIRED, checkPackagedFootprint, compareReviewFootprint };

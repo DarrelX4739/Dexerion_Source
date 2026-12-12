@@ -1,27 +1,69 @@
-# Installer download
+# Dexerion installers
 
-The Windows installer is hosted as a GitHub Release asset because it (124.8 MiB)
-exceeds GitHub's 100 MiB limit for files stored directly in Git.
+## Legacy Windows v1.0.0 — not this Beta
 
-- **Download:** [Main_Exe_Dexerion.exe](https://github.com/DarrelX4739/Dexerion_Source/releases/download/v1.0.0/Main_Exe_Dexerion.exe)
-- **Expected hashes:** [`installer/FINAL_HASHES.txt`](installer/FINAL_HASHES.txt)
+[Main_Exe_Dexerion.exe](https://github.com/DarrelX4739/Dexerion_Source/releases/download/v1.0.0/Main_Exe_Dexerion.exe)
+and [its expected hashes](installer/FINAL_HASHES.txt) belong to the original
+Windows x64 release only. If GitHub’s **Latest** still points to this tag, it
+does not offer this Beta, a Linux stable installer, or an update-enrolled
+S1 installer.
 
-The original installer file remains on the local machine; only this link and the
-hash file are stored in the repository.
+## Verify the Beta candidate without publishing
 
-## Current branded installers and updates
+The [Beta desktop integration workflow](.github/workflows/dexerion-s100-integration.yml)
+runs the source browser on Windows and Linux. The [staged update rehearsal](.github/workflows/dexerion-mock-updates.yml)
+builds the exact candidate, installs it in a disposable profile, and upgrades it
+through two maintenance versions. It also checks failed update attempts,
+profile preservation, recovery, and uninstall. Windows additionally exercises
+migration from the checksum-matched legacy installer. These rehearsal jobs
+use disposable signing material and do not publish any release or live update.
 
-The **Build branded Windows and Linux installers** workflow packages the original
-application using a custom Windows x64 Setup and a custom Linux x64 AppImage
-installer. Each first-parent commit in a push to `main` is built; `dev-T` builds
-are isolated rehearsals. A manual run produces test artifacts and **never**
-publishes a stable release. Downloadable workflow artifacts are retained for
-14 days. Only a tested main tip may be promoted to a signed update.
+A green source run is not a green installer run. Use only an approved Windows
+x64 or Linux x64 package for the exact Beta commit under review. For either
+build route, match the full source commit, platform and app version to the
+approved candidate, and verify the installer’s SHA-256 against the checksum
+in the approved build record or its matching checksum file.
 
-See [Auto Update: installation, trust and release operations](docs/AUTO_UPDATE.md)
-for the real artifact names, bootstrap and signing requirements, supported
-platforms, protections, smoke tests and recovery. The historical download above
-is not silently replaced and cannot acquire the update feature by itself.
+- **GitHub Actions package:** Match the workflow run and its full head commit,
+  and verify the version and build number in the embedded update identity.
+- **Private local package:** Use the approved local build receipt instead of
+  an Actions run. For a local Windows build, retain `build-provenance.json`
+  and the matching installer `.sha256` file together. Record the actual embedded
+  update identity, including its build number when present. If none is embedded,
+  record that explicitly and use the package for manual review only, not as
+  evidence of enrollment in the production update channel.
+
+Do not install if the package or required provenance is missing, or if any
+required identity or checksum differs. The legacy installer and older
+prereleases are not substitutes.
+
+The [branded installer workflow](.github/workflows/release.yml) can create
+test artifacts on manual dispatch without publishing a stable release.
+Signed-in readers of the public repository can download those artifacts
+until they expire. Treat an Actions upload as publicly downloadable, not
+private review storage. Manual Beta builds do not enroll the production
+update channel.
+
+## Public installer and update channel
+
+Stable publishing is a separate, protected action. The branded installer
+workflow can sign and publish only from an approved push to `main` if the
+repository has the stable update public key configured. There is no
+manual-dispatch publish checkbox. Before publishing, it checks installer
+provenance, SHA-256 checksums, the previous stable version, and the configured
+Windows release policy. It signs the update manifest with the stable signing
+key in the protected release environment. The installer names on that
+channel are `Dexerion-Setup-Branded.exe` (also published under the compatible
+`Main_Exe_Dexerion.exe` filename) and `Dexerion-Setup-Linux-x64.run`.
+
+Windows publisher signing and Dexerion update signing are separate. The
+default Windows policy requires an approved Authenticode publisher. The
+explicit `dexerion-manifest` policy allows a Windows installer without
+trusted publisher signing, but the browser still requires a Dexerion-signed
+manifest and verifies the exact installer size and SHA-256. Windows may warn
+about an unknown publisher or block that installer under device policy. A
+staged rehearsal does not prove that production credentials or the live feed
+are configured, and does not authorize publication.
 
 ## Linux / Kubuntu launch compatibility
 
@@ -43,9 +85,9 @@ An explicit `--ozone-platform=wayland`, `--ozone-platform=x11`, or
 Dexerion instances before comparing backends; an existing instance retains its
 original backend.
 
-A new AppImage or Debian package must be built from a branch containing this
-workflow change to include the launcher. Existing downloads do not change. To
-test the same workaround with an existing AppImage on Kubuntu with XWayland:
+Older standalone AppImage and Debian downloads may predate this launcher. Existing
+downloads do not change. To test the same workaround with an existing AppImage
+on Kubuntu with XWayland:
 
 ```sh
 ./Dexerion-VERSION-x64.AppImage --ozone-platform=x11
@@ -62,4 +104,6 @@ exit status, and preservation of the native executable and application archive.
 They do not replace testing the resulting AppImage on a Kubuntu desktop; the
 reported popup behavior has not been reproduced in this build environment.
 
-The signed update publisher stages both custom installers and the manifest in a draft before promotion. See the recovery procedure in the Auto Update guide.
+Assets are uploaded to a draft and verified before stable publication. If a run
+fails after draft creation, keep it unpublished and use the protected workflow
+to resume with the same approved source, rather than publishing a partial draft.

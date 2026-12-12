@@ -98,7 +98,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
     return new Response(Readable.toWeb(fs.createReadStream(setup,{highWaterMark:64*1024})),{status:200});
   };
   const u=createUpdater({app, info:lower, platform, profile:{data:{settings:{}}},
-    dialog:{showMessageBox:async()=>{handoffFailed=true;}},
+    showRecovery:async()=>{handoffFailed=true;},
     check:(local,os)=>checkRelease(local,os,fixtureFetch),
     download:(update,cache,_unused,options)=>downloadInstaller(update,cache,fixtureFetch,options),
     openPrompt:async()=>{
@@ -137,9 +137,7 @@ async function exercise(sealed, setup, from, to, installed, profile) {
   console.log('Staging '+lower.version+' → '+higher.version+': retry verified signed manifest, full size and SHA-256, and started native Setup handoff.');
 }
 (async()=>{
-  assert.equal(process.env.CI,'true');
-  assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert(['refs/heads/mock','refs/heads/S1'].includes(process.env.GITHUB_REF));
+  require('./hosted-ref.cjs').requireHostedRehearsal();
   const [command,...args]=process.argv.slice(2);
   if(command==='keygen'){assert.equal(args.length,1);await keygen(temporary(args[0]));}
   else if(command==='seal'){assert.equal(args.length,7);const [dir,...files]=args.map(temporary);await signAll(dir,[files.slice(0,3),files.slice(3)]);}

@@ -1,0 +1,218 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Privacy controls · Dexerion</title>
+<link rel="stylesheet" href="dexerion://assets/page-theme.css">
+<style>
+section{margin:2rem 0}
+label{display:block;margin:.6rem 0}
+/* Keep the HTML disabled groups without the browser's default fieldset box. */
+#controls,#popup-controls{border:0;margin:0;padding:0;min-inline-size:0}
+#privacy{margin:0 0 calc(10px * var(--dx-ui-scale, 1))}
+#status:not(:empty){margin-block-start:calc(8px * var(--dx-ui-scale, 1))}
+textarea{display:block;width:100%;max-width:32rem;min-height:5em;resize:vertical}
+textarea,input[type=url]{font:inherit;color:var(--pfg);background-color:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-md);padding:.5em}
+/* The Windows picker can use a separate surface from the closed control. */
+select{max-inline-size:100%;color-scheme:dark}
+:root[data-theme="light"] select{color-scheme:light}
+#tracking{min-inline-size:min(100%,calc(112px * var(--dx-ui-scale, 1)))}
+@media(forced-colors:none){select option{background-color:var(--pcard);color:var(--pfg)}}
+@media(forced-colors:active){
+  select{appearance:auto;-webkit-appearance:auto;background-image:none;padding-inline-end:.5em}
+  select:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+}
+#popup-origin{display:block;width:100%;max-width:32rem;margin:.5rem 0 .8rem}
+.site-rules{margin:1rem 0 0;padding:0;list-style:none;max-width:48rem}
+.site-rules li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;border-bottom:1px solid var(--hair);padding:.55rem 0}
+.site-rules span{overflow-wrap:anywhere;min-width:0}
+.site-rules button{flex:none}
+@media(max-width:420px){#media-rules li{align-items:flex-start;flex-direction:column}}</style></head><body><main class="dx-page">
+<div class="dx-head"><div class="eyebrow">Settings</div><h1>Privacy controls</h1><p>Tracking, HTTPS and autoplay settings apply to all Dexerion accounts. Pop-up rules below are only for this profile.</p></div>
+<form id="privacy">
+<fieldset id="controls" disabled>
+<section><h2>Tracking protection</h2>
+<label for="tracking">Protection level</label>
+<select id="tracking"><option value="off">Off</option><option value="standard">Standard</option><option value="strict">Strict</option></select>
+<p>Standard blocks requests to a built-in list of common ad and tracking hosts when loaded by another site. Strict adds more analytics hosts and may break some pages. This does not block every tracker.</p>
+<label for="tracking-exceptions">Sites allowed to load trackers, one host per line</label><textarea id="tracking-exceptions" spellcheck="false" placeholder="example.com"></textarea>
+<p id="blocked"></p>
+</section><section><h2>HTTPS-only browsing</h2>
+<label><input type="checkbox" id="https"> Try HTTPS instead of HTTP for web pages</label>
+<p>Dexerion won't fall back to HTTP if the secure page fails to load. Add an exception only if you trust the site. Localhost is not upgraded.</p>
+<label for="https-exceptions">Sites allowed to use HTTP, one host per line</label><textarea id="https-exceptions" spellcheck="false" placeholder="legacy.example.com"></textarea>
+</section><section id="autoplay"><h2>Autoplay</h2>
+<label for="autoplay-default">Default for websites</label>
+<select id="autoplay-default"><option value="allow">Allow audible autoplay</option><option value="block">Wait for interaction before playing sound</option></select>
+<p>Applies on the next load of an ordinary web page. Silent media may play. Embedded players, Web Audio and other audio outside the main page may not follow this preference.</p>
+<div id="autoplay-current" hidden>
+<label for="autoplay-site-rule">Autoplay on <strong id="autoplay-site-host"></strong></label>
+<select id="autoplay-site-rule"><option value="default">Use global setting</option><option value="allow">Allow</option><option value="block">Wait for interaction</option></select>
+</div>
+<label for="autoplay-allowed">Always allow, one exact host name per line</label><textarea id="autoplay-allowed" spellcheck="false" placeholder="music.example.com"></textarea>
+<label for="autoplay-blocked">Wait for interaction, one exact host name per line</label><textarea id="autoplay-blocked" spellcheck="false" placeholder="news.example.com"></textarea>
+<p>Host rules apply across ports and protocols; subdomains need their own entries. Reload existing tabs after saving.</p>
+</section>
+<button class="btn" type="submit">Save privacy settings</button>
+</fieldset>
+</form><button id="refresh" class="btn ghost" type="button">Refresh blocked count</button><p id="status" role="status"></p>
+<section id="site-media"><h2>Camera and microphone</h2>
+<p>Websites are blocked until you allow access. Saved access applies to this profile and the exact site listed. Reset makes the site ask again; close tabs using your camera or mic to stop ongoing access.</p>
+<p id="media-empty" hidden>No sites have saved access.</p>
+<ul id="media-rules" class="site-rules" aria-label="Sites with saved camera or microphone access"></ul>
+<p id="media-status" role="status"></p>
+</section>
+<section id="site-popups"><h2>Site pop-ups</h2>
+<p>Block separate pop-up windows from a site without changing links that open in tabs. This can block a site's sign-in window. Private windows keep their own behavior.</p>
+<form id="popup-form">
+<fieldset id="popup-controls" disabled>
+<label for="popup-origin">Site origin</label>
+<p id="popup-help">Include the scheme and port if needed, for example https://example.com:8443. Do not include a path or wildcard.</p>
+<input id="popup-origin" type="url" required maxlength="512" spellcheck="false" aria-describedby="popup-help" placeholder="https://example.com">
+<button class="btn" type="submit" id="popup-block">Block pop-ups</button>
+</fieldset>
+</form>
+<p id="popup-empty" hidden>No site pop-up blocks are set for this profile.</p><ul id="popup-rules" class="site-rules" aria-label="Sites with blocked pop-ups"></ul>
+<p id="popup-status" role="status"></p>
+</section>
+</main><script src="dexerion://assets/page-theme.js"></script><script>
+const el = id => document.getElementById(id);
+const lines = id => el(id).value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+const count = data => { el('blocked').textContent = data.blockedTrackers + ' tracking requests blocked since Dexerion started.'; };
+const currentHost = (new URLSearchParams(location.search).get('autoplayHost') || '').toLowerCase().replace(/\.$/, '').slice(0, 253);
+if (currentHost) {
+  el('autoplay-current').hidden = false;
+  el('autoplay-site-host').textContent = currentHost;
+  const refreshSiteRule = () => {
+    const contains = id => lines(id).some(line => line.toLowerCase().replace(/\.$/, '') === currentHost);
+    el('autoplay-site-rule').value = contains('autoplay-blocked') ? 'block' : contains('autoplay-allowed') ? 'allow' : 'default';
+  };
+  for (const id of ['autoplay-allowed', 'autoplay-blocked']) el(id).oninput = refreshSiteRule;
+  el('autoplay-site-rule').onchange = () => {
+    for (const [rule, id] of [['allow', 'autoplay-allowed'], ['block', 'autoplay-blocked']]) {
+      const hosts = lines(id).filter(line => line.toLowerCase().replace(/\.$/, '') !== currentHost);
+      if (el('autoplay-site-rule').value === rule) hosts.push(currentHost);
+      el(id).value = hosts.join('\n');
+    }
+  };
+}
+let saveRevision = 0;
+function rawDraft() {
+  return [el('tracking').value, el('https').checked,
+    el('tracking-exceptions').value, el('https-exceptions').value,
+    el('autoplay-default').value, el('autoplay-allowed').value, el('autoplay-blocked').value];
+}
+async function update(patch) {
+  const revision = patch ? ++saveRevision : saveRevision;
+  const submitted = patch ? rawDraft() : null;
+  if (patch) el('status').textContent = 'Saving privacy settings…';
+  try {
+    const data = await window.dexerion.invoke('dex:privacy-settings', patch);
+    if (revision !== saveRevision) return;
+    // An explicit Save owns its snapshot, not edits the person made while
+    // it was pending. Leave their raw values and selection alone in that case.
+    const changed = submitted && rawDraft().some((value, i) => value !== submitted[i]);
+    if (!changed) {
+      el('tracking').value = data.trackingMode;
+      el('https').checked = data.httpsOnly;
+      el('tracking-exceptions').value = data.trackingExceptions.join('\n');
+      el('https-exceptions').value = data.httpsExceptions.join('\n');
+      el('autoplay-default').value = data.autoplayDefault || 'allow';
+      el('autoplay-allowed').value = (data.autoplayAllowedHosts || []).join('\n');
+      el('autoplay-blocked').value = (data.autoplayBlockedHosts || []).join('\n');
+      if (currentHost) el('autoplay-allowed').dispatchEvent(new Event('input'));
+    }
+    count(data);
+    el('controls').disabled = false;
+    el('status').textContent = !patch ? '' : changed ?
+      'Earlier privacy settings were saved. Your newer edits are still unsaved.' :
+      'Privacy settings saved. Reload open pages to apply changes.';
+  } catch (err) {
+    if (revision === saveRevision) el('status').textContent = err.message;
+  }
+}
+el('privacy').onsubmit = e => {
+  e.preventDefault();
+  update({
+    trackingMode: el('tracking').value, httpsOnly: el('https').checked,
+    trackingExceptions: lines('tracking-exceptions'), httpsExceptions: lines('https-exceptions'),
+    autoplayDefault: el('autoplay-default').value, autoplayAllowedHosts: lines('autoplay-allowed'),
+    autoplayBlockedHosts: lines('autoplay-blocked'),
+  });
+};
+el('refresh').onclick = async () => {
+  try { count(await window.dexerion.invoke('dex:privacy-settings')); }
+  catch (err) { el('status').textContent = err.message; }
+};
+const pendingOrigin = new URLSearchParams(location.search).get('popupOrigin') || '';
+if (pendingOrigin.length <= 512) el('popup-origin').value = pendingOrigin;
+let updatingPopups = false;
+async function updatePopups(patch = null) {
+  if (updatingPopups) return;
+  updatingPopups = true;
+  for (const button of el('popup-rules').querySelectorAll('button')) button.disabled = true;
+  el('popup-controls').disabled = true;
+  try {
+    const origins = await window.dexerion.invoke('dex:popup-site-settings', patch);
+    el('popup-empty').hidden = origins.length > 0;
+    el('popup-rules').replaceChildren(...origins.sort().map(origin => {
+      const item = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = origin;
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'btn ghost';
+      reset.textContent = 'Use default';
+      reset.setAttribute('aria-label', 'Use default for ' + origin);
+      reset.onclick = () => updatePopups({ action: 'default', origin });
+      item.append(name, reset);
+      return item;
+    }));
+    if (patch?.action === 'block') el('popup-origin').value = '';
+    el('popup-status').textContent = patch ? 'Pop-up settings saved for this profile.' : '';
+  } catch (err) { el('popup-status').textContent = err.message; }
+  finally {
+    updatingPopups = false;
+    for (const button of el('popup-rules').querySelectorAll('button')) button.disabled = false;
+    el('popup-controls').disabled = false;
+  }
+}
+el('popup-form').onsubmit = event => {
+  event.preventDefault();
+  updatePopups({ action: 'block', origin: el('popup-origin').value });
+};
+updatePopups();
+let updatingMedia = false;
+async function updateMedia(origin = null) {
+  if (updatingMedia) return;
+  updatingMedia = true;
+  const list = el('media-rules');
+  const status = el('media-status');
+  for (const button of list.querySelectorAll('button')) button.disabled = true;
+  try {
+    const saved = await window.dexerion.invoke('dex:media-site-permissions',
+      origin === null ? null : { action: 'reset', origin });
+    list.replaceChildren(...saved.map(({ origin: site, camera, microphone }) => {
+      const item = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = site + ' (' + (camera && microphone ? 'Camera and microphone' : camera ? 'Camera' : 'Microphone') + ')';
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'btn ghost';
+      reset.textContent = 'Reset access';
+      reset.setAttribute('aria-label', 'Reset camera and microphone access for ' + site);
+      reset.onclick = () => updateMedia(site);
+      item.append(name, reset);
+      return item;
+    }));
+    el('media-empty').hidden = saved.length > 0;
+    status.textContent = origin === null ? '' : 'Saved access reset for ' + origin + '.';
+    if (origin !== null) {
+      status.tabIndex = -1;
+      status.focus();
+    }
+  } catch (error) { status.textContent = error.message; }
+  finally {
+    updatingMedia = false;
+    for (const button of list.querySelectorAll('button')) button.disabled = false;
+  }
+}
+updateMedia();
+update();
+</script></body></html>

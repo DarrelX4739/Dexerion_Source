@@ -17,6 +17,7 @@ const TIERS = [0, 1, 2];
 // registered so ids never collide later but are invisible to the model until
 // their executor ships.
 const SKILLS = [
+  ...require('./dexi-browser-tools').specs,
   // ----- Tier 0: current-page reads and plain answers -----------------------
   {
     id: 'read_page', name: 'Read the page', tier: 0, availability: 'ready', executor: 'page',
@@ -168,7 +169,59 @@ const SKILLS = [
     params: { title: { type: 'string', max: 80, required: true } },
   },
 
+  {
+    id:'sidebar_utility', name:'Use a sidebar utility', tier:1, availability:'ready', executor:'local_sidebar',
+    description:'Use the built-in Calculator, Unit converter, World clock, Dice and coin, or Text tools. Choose calculate for arithmetic (a operator b; percent_of means a percent of b), convert for an amount a and units, time for the current time in an IANA zone, flip for a coin, roll with the number of die sides in a, or count/uppercase/lowercase with the original text. Use directly for ordinary chat, not for creating a website containing a calculator.',
+    params:{
+      action:{type:'string',enum:['calculate','convert','time','flip','roll','count','uppercase','lowercase'],required:true},
+      a:{type:'number'},b:{type:'number'},operator:{type:'string',enum:['+','-','*','/','percent_of']},
+      measurement:{type:'string',enum:['Length','Mass','Temperature']},from:{type:'string',max:10},to:{type:'string',max:10},
+      zone:{type:'string',max:80},text:{type:'string',max:1400},
+    },
+  },
+  {
+    id:'manage_quick_notes', name:'Use Dexerion Quick notes', tier:2, availability:'ready', executor:'local_sidebar',
+    description:'Read the current profile’s local Quick notes scratchpad or append text from the user’s message verbatim. Use it if the person asks to jot something down or see what they scribbled earlier. This is not assistant memory, a task, a report, or a separate file. Never replace or erase previous notes.',
+    params:{action:{type:'string',enum:['read','append'],required:true},text:{type:'string',max:1400}},
+  },
+  {
+    id:'control_stopwatch', name:'Use Dexerion Stopwatch', tier:2, availability:'ready', executor:'local_sidebar',
+    description:'Read or control the elapsed-time Stopwatch in the current window. Start resumes, pause keeps elapsed time, and reset clears it. For a countdown or focus session use control_pomodoro instead.',
+    params:{action:{type:'string',enum:['status','start','pause','reset'],required:true}},
+  },
+  {
+    id:'manage_now_playing', name:'Use Dexerion Now Playing', tier:2, availability:'ready', executor:'local_sidebar',
+    description:'List tabs currently playing audio in this window, or switch to, mute, or unmute one currently listed tab. Pass a title fragment if the person supplied one. If no title was given, an action can only target a single unambiguous media tab. This does not start a song on a website.',
+    params:{action:{type:'string',enum:['list','switch','mute','unmute'],required:true},title:{type:'string',max:160}},
+  },
+
   // ----- Tier 2: mutations, acting, spending --------------------------------
+  {
+    id: 'control_pomodoro', name: 'Use Dexerion Focus Timer', tier: 2, availability: 'ready', executor: 'pomodoro',
+    description: 'Control the built-in Pomodoro focus timer. Start applies temporary settings and preserves saved defaults. For start, set startTiming to now for an immediate countdown, scheduled for a specific future time or trigger, or unclear if the requested start time is uncertain. Read the start intent in context: preparing now for a future event does not schedule the timer. Dexerion cannot schedule a start; never convert a future or uncertain request to now. Work and break minutes, sound, volume percent and comma-separated blocked domains are optional. Configure changes only the specified saved controls. Use block or unblock to add or remove specific sites from saved settings. Status, pause, resume, skip and reset take no other fields. For common sites resolve the name to its domain (YouTube = youtube.com, Facebook = facebook.com).',
+    params: {
+      action: { type:'string', enum:['status','start','pause','resume','skip','reset','configure','block','unblock'], required:true },
+      phase: { type:'string', enum:['work','break'] },
+      startTiming: { type:'string', enum:['now','scheduled','unclear'] },
+      workMin: { type:'number' }, breakMin: { type:'number' }, volume: { type:'number' },
+      sound: { type:'string', enum:require('./pomodoro').SOUNDS },
+      sites: { type:'string', max:500 },
+    },
+  },
+  {
+    id: 'manage_tasks', name: 'Use Dexerion Tasks', tier: 2, availability: 'ready', executor: 'tasks',
+    description: 'Use the built-in Tasks list in the current Dexerion account: list open tasks, add one task, complete one task, or reopen one task. For add, use a faithful short title (keep an explicit name as given) and date (YYYY-MM-DD in the person\'s local calendar, including relative dates like tomorrow); optional time (HH:MM, 24-hour) and priority (low, medium, high). For one add, if the context strongly supports an otherwise unstated AM or PM for a user-supplied clock, give the corresponding 24-hour time and inferredMeridiem so the assumption can be reviewed. If unclear omit the inference and ask through Tasks. For complete/reopen, supply the exact title. If chat context offers last_added and the person wants the task just added completed, use action complete with target last_added instead of a title. Requires one in-sidebar approval, never a different app or typed command. Set usePreviousDraft true only when the person now asks to save a draft they typed immediately before the assistant’s last answer; call once per task with each original title and its own due date.',
+    params: {
+      action: { type: 'string', enum: ['list', 'add', 'complete', 'reopen'], required: true },
+      title: { type: 'string', max: 200 },
+      date: { type: 'string', max: 10 },
+      time: { type: 'string', max: 5 },
+      priority: { type: 'string', enum: ['low', 'medium', 'high'] },
+      target: {type:'string',enum:['last_added']},
+      usePreviousDraft: {type:'boolean'},
+      inferredMeridiem: {type:'string',enum:['am','pm']},
+    },
+  },
   {
     id: 'translate_page', name: 'Translate the page', tier: 2, availability: 'planned', executor: 'translate',
     description: 'Translate the current page in place (restorable).',
@@ -186,7 +239,7 @@ const SKILLS = [
   },
   {
     id: 'close_tabs', name: 'Close finished tabs', tier: 2, availability: 'ready', executor: 'tabs',
-    description: 'Close tabs that look finished with (always confirmed first).',
+    description: 'Close up to ten eligible background web tabs in the current workspace: duplicate URLs, sleeping (finished), or unpinned tabs. Ask before every close. Active, pinned, busy and unsaved tabs are kept.',
     params: { scope: { type: 'string', enum: ['finished', 'duplicates', 'all-unpinned'] } },
   },
   {
@@ -219,7 +272,6 @@ const SKILLS = [
     description: 'Delete the current conversation permanently.',
     params: {},
   },
-  ...require('./dexi-conversation-tools').catalog,
 ];
 
 const SKILL_RULES = [
@@ -259,8 +311,8 @@ function readySkills() {
 }
 
 // One compact line per ready skill: `- id (T1) description {required, optional?}`
-function catalogueText() {
-  return readySkills().map((skill) => {
+function catalogueText(exclude = []) {
+  return readySkills().filter(skill => !exclude.includes(skill.id)).map((skill) => {
     const keys = Object.keys(skill.params || {});
     let hint = '';
     if (keys.length) {
@@ -271,8 +323,8 @@ function catalogueText() {
 }
 
 // The full prompt block: rules, then the catalogue.
-function skillPrompt() {
-  return 'Available skills:\n' + SKILL_RULES + '\n' + catalogueText();
+function skillPrompt(exclude) {
+  return 'Available skills:\n' + SKILL_RULES + '\n' + catalogueText(exclude);
 }
 
 // OpenAI-style tool definitions for models that support native tool calls.

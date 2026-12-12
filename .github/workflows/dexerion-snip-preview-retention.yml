@@ -1,21 +1,17 @@
 name: Dexerion Snip discarded preview retention
 on:
   push:
-    branches: [dev-M, mock]
+    branches: [dev-V]
     paths:
       - '.github/workflows/dexerion-snip-preview-retention.yml'
       - 'code/code/src/renderer/snip.html'
-      - 'code/code/src/main/browser.js'
-      - 'code/code/src/main/site-permissions.js'
       - 'code/build/e2e/snip-preview-retention.spec.js'
-      - 'code/build/package-lock.json'
-      - 'code/build/package.json'
       - 'code/build/scripts/test-snip-preview-retention.cjs'
 permissions:
   contents: read
 jobs:
   desktop:
-    if: (github.ref == 'refs/heads/dev-M' || github.ref == 'refs/heads/mock')
+    if: github.ref == 'refs/heads/dev-V'
     strategy:
       fail-fast: false
       matrix:

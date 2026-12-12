@@ -7,11 +7,14 @@ application identifiers, installer locations, or default-browser registration.
 
 ## Install or recover
 
-- Use the Windows x64 branded Setup or the Linux x64 branded installer from the
-  project's official [releases](https://github.com/DarrelX4739/Dexerion_Source/releases).
-  Install only a release advertised for your operating system. macOS, Windows
-  ARM64, portable builds, and distro-managed packages are not part of the S1
-  automatic-update support.
+- For a published stable S1 release, use the branded installer advertised for
+  your platform on the official [releases](https://github.com/DarrelX4739/Dexerion_Source/releases)
+  page. If **Latest** still points to the original Windows-only `v1.0.0` release,
+  it is not this Beta or an update-enrolled stable S1 installer.
+- For a Beta review, follow the [exact-package checklist](../INSTALLER.md#verify-the-beta-candidate-without-publishing).
+  If no approved package was supplied for your platform, stop. macOS, Windows
+  ARM64, portable builds and distro-managed packages are not supported by the
+  S1 automatic updater.
 - Back up your Dexerion profile before updating or reinstalling. On Windows it
   is normally `%APPDATA%\Dexerion`; on Linux it is normally
   `$XDG_CONFIG_HOME/Dexerion` (or `~/.config/Dexerion`). A profile can include
@@ -25,11 +28,23 @@ application identifiers, installer locations, or default-browser registration.
   official installer into the same location. The automatic updater will not
   downgrade the browser. See the [updater runbook](AUTO_UPDATE.md).
 
-## Stable Windows signing gate (release operators)
+## Stable Windows update policies (release operators)
 
-The public S1 release requires **two different signatures**. The Ed25519
-update key authenticates the update manifest; it does not authenticate a
-Windows publisher. Before authorising a public release:
+Every supported automatic update requires the Dexerion Ed25519 signature and
+the exact signed installer bytes. A Windows publisher certificate is a separate
+choice, not a prerequisite for that cryptographic update check.
+
+**GitHub installer without a Windows certificate.** Follow the
+[updater runbook](AUTO_UPDATE.md) for the protected `dexerion-manifest`
+policy. This admits only measured Windows build receipts for the exact reviewed
+source, tooling, dependency lock, and installer bytes. It does not claim a
+verified Windows publisher; SmartScreen may warn and managed PCs may block the
+installer. Legacy installs still require manual first enrollment. Do not change
+policy, expose the release key, or publish to test this route.
+
+**Default: pinned Windows publisher.** Leave the release policy unset or set
+it to `authenticode` to require **both** the Ed25519 manifest and trusted
+Windows signatures. For this route:
 
 1. Provision an approved, publicly trusted Windows code-signing provider and
    timestamp service. Integrate it with the protected release build. The
@@ -56,6 +71,8 @@ Windows publisher. Before authorising a public release:
 
 ## Browser behavior and limits
 
+- Dexerion has no Safe Browsing reputation service for phishing sites, malware
+  URLs, or downloads.
 - Chromium extension compatibility is not identical to Chrome. See the
   [extension support notes](../code/code/EXTENSIONS.md) for supported APIs and
   known limits. Test extensions you rely on before switching.

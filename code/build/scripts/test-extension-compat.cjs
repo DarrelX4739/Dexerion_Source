@@ -79,6 +79,90 @@ test('extension management buttons keep disabled extensions stopped and recover 
   assert.ok(fs.existsSync(manifestPath), 'remove only the browser copy');
 });
 
+test('extension Remove keeps a cancelled row and asks only once while confirmation is pending', async (t) => {
+  const html = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/extensions.html'), 'utf8');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
+  t.after(() => dom.window.close());
+  const { window } = dom, doc = window.document;
+  // In this isolated DOM only, model the owned foreground document.
+  doc.hasFocus=()=>true;
+  let records = [
+    { id:'owned', managementId:'owned-record', name:'Owned extension', enabled:true },
+    { id:'peer', managementId:'peer-record', name:'Separate extension', enabled:true, hostPermissions:['<all_urls>','https://fixture.invalid/*'] },
+  ];
+  const calls = [], dialogs = [];
+  window.DexPage = { guard: read => read() };
+  window.dexerion = { async invoke(channel,...args) {
+    calls.push([channel,structuredClone(args)]);
+    if (channel === 'dex:ext-list') return records;
+    if (channel === 'dex:ext-icon' || channel === 'dex:notice') return null;
+    if (channel === 'dex:confirm') {
+      const dialog = Promise.withResolvers();
+      dialogs.push(dialog);
+      return dialog.promise;
+    }
+    if (channel === 'dex:ext-remove') {
+      records = records.filter(record => record.id !== args[0]);
+      return true;
+    }
+    throw new Error('Unexpected extension fixture call: '+channel);
+  } };
+  const called = channel => calls.filter(call => call[0] === channel).map(call => call[1]);
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  window.eval(Array.from(doc.scripts).find(script => !script.src).textContent);
+  await settled();
+  const row = doc.querySelector('[data-extension-key="owned-record"]');
+  const remove = row.querySelector('[data-extension-operation="remove"]');
+  remove.focus();
+  remove.click();
+  for (const key of ['Enter',' ']) {
+    const repeated = new window.KeyboardEvent('keydown',{key,repeat:true,bubbles:true,cancelable:true});
+    remove.dispatchEvent(repeated);
+    assert.equal(repeated.defaultPrevented,true);
+  }
+  remove.click(); // A second pointer activation while the first still owns the target.
+  assert.equal(dialogs.length,1);
+  assert.deepEqual(called('dex:confirm'),[[{message:'Remove Owned extension?',action:'Remove'}]]);
+  assert.equal(remove.getAttribute('aria-disabled'),'true');
+  assert.equal(row.querySelector('.acts button').hasAttribute('aria-disabled'),false);
+  assert.equal(called('dex:ext-remove').length,0);
+  dialogs[0].resolve(false);
+  await settled();
+  assert.equal(doc.querySelector('[data-extension-key="owned-record"]'),row);
+  assert.equal(doc.activeElement,remove);
+  assert.equal(remove.hasAttribute('aria-disabled'),false);
+  assert.equal(called('dex:ext-list').length,1);
+  assert.equal(called('dex:ext-remove').length,0);
+
+  remove.click();
+  dialogs[1].reject(new Error('Owned dialog unavailable'));
+  await settled();
+  assert.deepEqual(called('dex:notice'),[['Remove failed: Owned dialog unavailable']]);
+  assert.equal(doc.activeElement,remove);
+  assert.equal(called('dex:ext-list').length,1);
+
+  remove.click();
+  assert.equal(dialogs.length,3);
+  assert.equal(called('dex:ext-remove').length,0);
+  dialogs[2].resolve(true);
+  await settled();
+  assert.deepEqual(called('dex:ext-remove'),[['owned']]);
+  assert.equal(called('dex:ext-list').length,2);
+  assert.equal(doc.querySelector('[data-extension-key="owned-record"]'),null);
+  const peer = doc.querySelector('[data-extension-key="peer-record"]');
+  assert.ok(peer);
+  const heading = doc.querySelector('#installed-extensions');
+  assert.equal(doc.activeElement,heading,'a successful removal lands on a non-action target');
+  assert.equal(heading.tagName,'H2');
+  assert.equal(heading.tabIndex,-1);
+  const declarations = peer.querySelector('.ext-hosts');
+  assert.equal(declarations.querySelector('h4').textContent,'Declared site access');
+  assert.deepEqual([...declarations.querySelectorAll('.dx-chip')].map(el=>el.textContent),['<all_urls>','https://fixture.invalid/*']);
+  assert.equal(declarations.querySelector('all_urls'),null,'manifest markers remain text');
+  assert.equal(called('dex:ext-remove').length,1);
+
+});
+
 test('legacy record with no remaining Chromium IDs keeps a management handle across restarts', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-extension-legacy-'));
   try {
@@ -190,4 +274,180 @@ test('failed native disable is visible, retry succeeds, and removal beats queued
   assert.match(results[2].reason.message, /unknown extension/);
   assert.equal(first.loaded.size + other.loaded.size, 0);
   assert.equal(manager.records().length, 0);
+});
+
+test('the local extension importer accepts ZIP filenames regardless of case', async t => {
+  const AdmZip = require('adm-zip');
+  for (const suffix of ['.zip', '.ZIP', '.ZiP']) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-extension-archive-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const archive = new AdmZip();
+    const manifest = JSON.stringify({ name: 'ZIP fixture', manifest_version: 3, version: '1.0' });
+    archive.addFile('manifest.json', Buffer.from(manifest));
+    const input = path.join(dir, 'publisher-package' + suffix);
+    archive.writeZip(input);
+    const primary = engine('archive-id');
+    const manager = createExtensionManager({
+      profile: { dir, data: { extensions: [] }, saveSoon() {} }, session: primary,
+    });
+    const rec = await manager.installFromCrxOrZip(input);
+    assert.equal(rec.name, 'ZIP fixture');
+    assert.ok(primary.loaded.has('archive-id'));
+    assert.equal(fs.readFileSync(path.join(rec.path, 'manifest.json'), 'utf8'), manifest);
+  }
+});
+
+
+test('a local CRX with one wrapper folder loads without staging ZIP bytes inside the installed extension', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-extension-crx-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const archive = new (require('adm-zip'))();
+  const manifest = JSON.stringify({ name: 'Wrapped extension', manifest_version: 3, version: '1.0' });
+  archive.addFile('extension/manifest.json', Buffer.from(manifest));
+  archive.addFile('extension/icon.txt', Buffer.from('local extension fixture'));
+  const header = Buffer.alloc(12);
+  header.write('Cr24');
+  header.writeUInt32LE(3, 4);
+  const input = path.join(dir, 'publisher-package.CrX');
+  fs.writeFileSync(input, Buffer.concat([header, archive.toBuffer()]));
+  const primary = engine('wrapped-id');
+  const manager = createExtensionManager({
+    profile: { dir, data: { extensions: [] }, saveSoon() {} }, session: primary,
+  });
+  const rec = await manager.installFromCrxOrZip(input);
+  assert.equal(rec.name, 'Wrapped extension');
+  assert.ok(primary.loaded.has('wrapped-id'));
+  assert.deepEqual(fs.readdirSync(rec.path).sort(), ['icon.txt', 'manifest.json']);
+  assert.equal(fs.readFileSync(path.join(rec.path, 'manifest.json'), 'utf8'), manifest);
+});
+
+test('an explicitly selected legacy CRX uses both header field lengths and rejects a wrong wrapper', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-extension-crx2-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const zip=new (require('adm-zip'))();
+  zip.addFile('manifest.json',Buffer.from(JSON.stringify({name:'Legacy wrapper',manifest_version:3,version:'1.0'})));
+  const header=Buffer.alloc(16);
+  header.write('Cr24');
+  header.writeUInt32LE(2,4);
+  const key=Buffer.from('fixture key bytes'), signature=Buffer.from('fixture signature bytes');
+  header.writeUInt32LE(key.length,8);
+  header.writeUInt32LE(signature.length,12);
+  const input=path.join(dir,'legacy.crx');
+  fs.writeFileSync(input,Buffer.concat([header,key,signature,zip.toBuffer()]));
+  const manager=createExtensionManager({
+    profile:{dir,data:{extensions:[]},saveSoon(){}},
+    session:engine('legacy-fixture-id'),
+  });
+  assert.equal((await manager.installFromCrxOrZip(input)).name,'Legacy wrapper');
+  fs.writeFileSync(input,zip.toBuffer());
+  await assert.rejects(manager.installFromCrxOrZip(input),/not a complete CRX/);
+  assert.equal(manager.records().length,1);
+});
+
+test('concurrent local extension imports own distinct files and a failed import leaves no staging folder', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dex-extension-concurrency-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const AdmZip=require('adm-zip');
+  function packageFor(name, valid=true) {
+    const file=path.join(dir,name+'.zip');
+    const zip=new AdmZip();
+    if(valid)zip.addFile('manifest.json',Buffer.from(JSON.stringify({name,manifest_version:3,version:'1.0'})));
+    zip.addFile('fixture.txt',Buffer.from(name));
+    zip.writeZip(file);
+    return file;
+  }
+  const manager=createExtensionManager({
+    profile:{dir,data:{extensions:[]},saveSoon(){}},
+    session:{async loadExtension(folder){return {id:path.basename(folder)}},removeExtension(){}},
+  });
+  t.mock.method(Date,'now',()=>54321);
+  const [a,b]=await Promise.all([
+    manager.installFromCrxOrZip(packageFor('Package A')),
+    manager.installFromCrxOrZip(packageFor('Package B')),
+  ]);
+  assert.notEqual(a.path,b.path);
+  assert.equal(fs.readFileSync(path.join(a.path,'fixture.txt'),'utf8'),'Package A');
+  assert.equal(fs.readFileSync(path.join(b.path,'fixture.txt'),'utf8'),'Package B');
+  await assert.rejects(manager.installFromCrxOrZip(packageFor('Incomplete',false)),/manifest\.json/);
+  assert.equal(manager.records().length,2);
+  assert.deepEqual(fs.readdirSync(path.join(dir,'Extensions')).sort(),[a.path,b.path].map(p=>path.basename(p)).sort());
+});
+
+async function extensionActionFixture(t) {
+  const html = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/extensions.html'), 'utf8');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
+  t.after(() => dom.window.close());
+  const w=dom.window,d=w.document;
+  const rows=[{id:'live-first',managementId:'stable-first',name:'Owned first',enabled:false},
+    {id:'live-other',managementId:'stable-other',name:'Owned other',enabled:true}];
+  const writes=[];
+  let redirectRead=null;
+  w.DexPage={guard: read=>read()};
+  w.dexerion={invoke:async (channel,...args)=>{
+    if(channel==='dex:ext-list')return redirectRead ? redirectRead() : structuredClone(rows);
+    if(channel==='dex:ext-icon')return null;
+    assert.ok(['dex:ext-toggle','dex:ext-reload'].includes(channel));
+    return new Promise((resolve,reject)=>writes.push({channel,args,resolve,reject}));
+  }};
+  w.eval([...d.scripts].find(s=>!s.src).textContent);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await flush();
+  const action=(i,j)=>d.querySelectorAll('.ext')[i].querySelectorAll('.acts button')[j];
+  const key=(button,key,repeat)=>button.dispatchEvent(new w.KeyboardEvent('keydown',
+    {key,repeat,bubbles:true,cancelable:true}));
+  return {w,d,rows,writes,flush,action,key,readWith(fn){redirectRead=fn;}};
+}
+test('extension Toggle and Reload coalesce per stable row, suppress repeats and allow exact retries',async t=>{
+  const f=await extensionActionFixture(t), first=f.action(0,0);
+  first.focus();first.click();
+  assert.equal(first.getAttribute('aria-disabled'),'true');
+  assert.equal(f.action(0,1).getAttribute('aria-disabled'),'true');
+  assert.equal(f.action(0,2).hasAttribute('aria-disabled'),false);
+  assert.equal(f.key(first,'Enter',true),false);
+  assert.equal(f.key(first,' ',true),false);
+  first.click();f.action(0,1).click();
+  assert.equal(f.writes.length,1);
+  f.action(1,1).click();
+  assert.equal(f.writes.length,2,'a different extension remains actionable');
+  f.rows[0].id='new-display-first';
+  f.rows[0].loadError='Owned manifest rejection';
+  f.writes[0].reject(Error(f.rows[0].loadError));await f.flush();
+  assert.equal(f.d.activeElement,f.action(0,0));
+  assert.equal(f.action(0,0).textContent,'Enable');
+  assert.equal(f.action(0,0).hasAttribute('aria-disabled'),false);
+  assert.match(f.d.querySelector('.ext .err').textContent,/Owned manifest rejection/);
+  assert.equal(f.action(1,1).getAttribute('aria-disabled'),'true','pending follows its row through a repaint');
+  f.action(1,0).click();assert.equal(f.writes.length,2);
+  assert.equal(f.key(f.action(0,0),'Enter',false),true);
+  f.action(0,0).click();
+  assert.deepEqual(f.writes.map(x=>[x.channel,x.args]),[
+    ['dex:ext-toggle',['live-first',true]],['dex:ext-reload',['live-other']],['dex:ext-toggle',['new-display-first',true]],
+  ]);
+  f.rows[0].enabled=true;delete f.rows[0].loadError;
+  f.writes[2].resolve(true);await f.flush();
+  assert.equal(f.d.activeElement,f.action(0,0));
+  assert.equal(f.action(0,0).textContent,'Disable');
+  assert.equal(f.key(f.action(0,0),'Enter',true),false);
+  assert.equal(f.d.querySelector('.ext .err'),null);
+  f.writes[1].resolve(true);await f.flush();
+  assert.equal(f.action(1,1).hasAttribute('aria-disabled'),false);
+});
+test('extension refresh preserves newer focus within another row or outside the list without owning other controls',async t=>{
+  const f=await extensionActionFixture(t);
+  const invoked=f.action(0,1);
+  invoked.focus();invoked.click();
+  let finishRead;
+  f.readWith(()=>new Promise(resolve=>{finishRead=()=>resolve(structuredClone(f.rows));}));
+  f.writes[0].resolve(true);await f.flush();
+  const popup=f.action(1,2);
+  popup.focus();finishRead();await f.flush();
+  assert.equal(f.d.activeElement,f.action(1,2));
+  assert.equal(f.d.activeElement.textContent,'Popup');
+  assert.equal(f.key(f.d.activeElement,'Enter',true),true,'unrelated controls retain their current event behavior');
+  f.action(0,1).focus();f.action(0,1).click();
+  f.writes[1].resolve(true);await f.flush();
+  const newer=f.d.getElementById('storeurl');
+  newer.focus();finishRead();await f.flush();
+  assert.equal(f.d.activeElement,newer);
+  assert.equal(f.writes.length,2);
 });

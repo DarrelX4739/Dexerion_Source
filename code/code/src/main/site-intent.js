@@ -8,6 +8,8 @@
 // pure (no Electron, no network) so it can be unit-tested directly.
 'use strict';
 
+const { explicitArtifact, nativeObjectBeforeArtifact, workspaceCreation, readingListMutation, targetsArtifact } = require('./dexi-route-intents');
+
 // A site noun must be present for a creation request - "make it blue" must
 // never rebuild a site from scratch.
 const SITE_NOUN = /\b(web\s?sites?|websites?|web\s?pages?|webpages?|landing\s?pages?|one[-\s]?pagers?|homepages?|html\s?(?:page|site|file)|portfolio|storefront|blog|web\s?app|web\s?application)\b/i;
@@ -65,7 +67,7 @@ function ownText(messages) {
 // creation / site modification request.
 function detectSiteIntent(messages, currentArtifact) {
   const text = ownText(messages);
-  if (!text) return null;
+  if (!text || nativeObjectBeforeArtifact(text) || workspaceCreation(text) || readingListMutation(text) || explicitArtifact(text)==='report') return null;
   const isSiteArtifact = Boolean(currentArtifact && String(currentArtifact.kind || '') === 'site');
 
   // A modification of an existing site -> route to the revision skill with the
@@ -75,6 +77,8 @@ function detectSiteIntent(messages, currentArtifact) {
   // modification and an explicit "website" mention — excluding it sent every
   // Fix-with-AI repair down the generic skill loop, where it failed or produced
   // prose instead of a repaired site.
+  if (isSiteArtifact && !explicitArtifact(text) && !targetsArtifact(text) &&
+      require('./dexi-natural-request').topics(text).length) return null;
   if (isSiteArtifact && MODIFY_SIGNAL.test(text) && !NEW_REQUEST.test(text)) {
     return {
       skill: 'revise_artifact',

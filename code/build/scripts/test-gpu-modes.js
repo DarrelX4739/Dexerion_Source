@@ -1,115 +1,179 @@
 'use strict';
-// Live verification of the three GPU modes (Adaptive | 10% cap | Off).
-// For each mode, on a throwaway profile:
-//   1. settings.json is seeded with the mode, the app is launched (no
-//      --gpu= override, so the persisted mode actually drives the switches),
-//   2. boot health is checked via dex:get-state (browsing state works),
-//   3. the real process metrics (dex:memory) show whether a GPU process
-//      exists — Off must have none, Adaptive and 10% cap must have one,
-//   4. persistence is checked: the seeded value must survive boot unchanged,
-//      and a settings-save through the real IPC must write through to disk.
+// Packaged native modes and shell interaction on a disposable Windows worker.
+// A software/virtual host can prove mode switching and media behavior, not
+// hardware acceleration, GPU utilization, driver/power or performance parity.
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
+const { execFileSync } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { _electron: electron } = require('@playwright/test');
 
-const BUILD = path.join(__dirname, '..');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let failures = 0;
+const executablePath = process.env.DEX_GRAPHICS_TEST_EXE;
+const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-// The GPU process's real Chromium command line. Under --disable-gpu Chromium
-// still runs a GPU process for software compositing, so process COUNT proves
-// nothing — the switch flags on the process do.
-function gpuProcessCmdline() {
-  const ps = "Get-CimInstance Win32_Process -Filter \"Name='electron.exe'\" | "
-    + "Where-Object { $_.CommandLine -match '--type=gpu-process' } | "
-    + 'Select-Object -First 1 -ExpandProperty CommandLine';
-  try {
-    return String(execFileSync('powershell.exe', ['-NoProfile', '-NoLogo', '-Command', ps], { encoding: 'utf8' }) || '').trim();
-  } catch { return ''; }
-}
-
-async function launchWith(profileDir) {
-  return electron.launch({
-    executablePath: require('electron'),
-    cwd: BUILD,
-    args: ['.', '--user-data-dir=' + profileDir],
-    env: {
-      ...process.env,
-      NODE_PATH: path.join(BUILD, 'node_modules'),
-      DEX_AI_TEST: '1',
-    },
-    timeout: 120000,
-  });
-}
-
-function check(name, cond, detail) {
-  console.log((cond ? 'PASS ' : 'FAIL ') + name + (detail ? ' — ' + detail : ''));
-  if (!cond) failures += 1;
-}
-
-(async () => {
-  // One mode exists: Adaptive, running the software-rendering configuration.
-  for (const mode of ['adaptive']) {
-    console.log('=== mode: ' + mode + ' ===');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-gpu-' + mode + '-'));
-    const settingsPath = path.join(dir, 'settings.json');
-    fs.writeFileSync(settingsPath, JSON.stringify({ gpuMode: mode }));
-    let app = null;
-    try {
-      app = await launchWith(dir);
-      const win = await app.firstWindow({ timeout: 120000 });
-      await win.waitForLoadState('domcontentloaded');
-      await sleep(1500);
-
-      // Browsing state machinery works in this mode.
-      const st = await win.evaluate(() => window.dexerion.invoke('dex:get-state'));
-      check(mode + ': boots and serves browser state', Boolean(st && Array.isArray(st.tabs)));
-
-      // Ground truth: what Chromium actually decided at boot, read from the
-      // main process (the GPU child's command line encodes switches into
-      // --gpu-preferences, so raw flag checks on it are meaningless).
-      const gpu = await win.evaluate(() => window.dexerion.invoke('dex:gpu-info'));
-      check(mode + ': gpu-info reachable', Boolean(gpu && gpu.switches));
-      if (gpu && gpu.switches) {
-        const s = gpu.switches;
-        // V1 hardware-accelerated Adaptive: GPU compositing on, zero-copy on,
-        // raster per boot tier (AC = on), memory budget 256/512 MB.
-        check(mode + ': GPU not disabled (hardware compositing)', s.disableGpu === false, 'switches=' + JSON.stringify(s));
-        check(mode + ': gpu_compositing hardware-enabled', /^enabled/.test(String(gpu.features.gpu_compositing)), 'features=' + JSON.stringify(gpu.features));
-        check(mode + ': zero-copy enabled', s.zeroCopy === true);
-        check(mode + ': raster/budget pair consistent with boot tier', (s.gpuRasterization === true && s.gpuMemBudgetMB === '512') || (s.gpuRasterization === false && s.gpuMemBudgetMB === '256'), 'raster=' + s.gpuRasterization + ' budget=' + s.gpuMemBudgetMB);
-      }
-
-      // Process metrics (informational): Chromium keeps a software GPU process
-      // even under --disable-gpu, so the count is not the assertion.
-      const mem = await win.evaluate(() => window.dexerion.invoke('dex:memory'));
-      const gpuProcs = (mem && mem.byType && mem.byType.GPU) || 0;
-      console.log('info ' + mode + ': GPU-type processes in metrics = ' + gpuProcs);
-
-      // Persistence: the seeded mode survives boot without a rewrite.
-      const afterBoot = JSON.parse(fs.readFileSync(settingsPath, 'utf8')).gpuMode;
-      check(mode + ': persisted value survives boot', afterBoot === mode, 'on disk: ' + afterBoot);
-
-      // Save round-trip: any legacy patch normalises to the single mode.
-      await win.evaluate((m) => window.dexerion.invoke('dex:settings-save', { gpuMode: m }), 'off');
-      const afterSave = JSON.parse(fs.readFileSync(settingsPath, 'utf8')).gpuMode;
-      check(mode + ': legacy save normalises to adaptive', afterSave === 'adaptive', 'on disk: ' + afterSave);
-    } catch (err) {
-      failures += 1;
-      console.error('FAIL ' + mode + ' — ' + String(err && err.message || err).split('\n')[0]);
-    } finally {
-      if (app) { try { await app.close(); } catch {} }
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
-    }
+async function until(label, fn, ms = 8000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const got = await fn();
+    if (got) return got;
+    await wait(100);
   }
+  throw new Error('Timed out: ' + label);
+}
 
-  console.log(failures === 0
-    ? 'GPU MODES: ALL CHECKS PASS'
-    : 'GPU MODES: ' + failures + ' CHECK(S) FAILED');
-  process.exitCode = failures === 0 ? 0 : 1;
-})().catch((err) => {
-  console.error('GPU MODES ERROR: ' + (err && err.stack || err));
-  process.exitCode = 1;
-});
+const html = `<!doctype html><meta charset=utf-8><title>Graphics local media fixture</title>
+<canvas id="canvas" width="320" height="120"></canvas><video id="playback" width="320" height="120" muted playsinline></video>
+<script>
+const c = document.getElementById('canvas'), ctx = c.getContext('2d'), v = document.getElementById('playback');
+let tick = 0;
+setInterval(() => { ctx.fillStyle = (++tick % 2) ? '#185c63' : '#252c74'; ctx.fillRect(0,0,320,120); }, 80);
+v.srcObject = c.captureStream(15);
+window.localGraphics = { start: () => v.play().then(() => true), pause: () => v.pause(),
+  playing: () => !v.paused && v.currentTime > 0 };
+</script>`;
+
+const viewScript = (app, basename, script) => app.evaluate(async ({webContents}, [page,code]) => {
+  const wc = webContents.getAllWebContents().find(w => {
+    try { const url = new URL(w.getURL()); return url.protocol === 'file:' && url.pathname.endsWith('/' + page); }
+    catch { return false; }
+  });
+  return wc && !wc.isDestroyed() ? await wc.executeJavaScript(code, true) : null;
+}, [basename, script]);
+
+async function select(app, win, wanted, active, target, restart = false) {
+  await win.locator('#menu-btn').click();
+  await until('graphics menu rendered', () => viewScript(app,'options-menu.html',
+    "(()=>{const b=document.querySelector('[data-m=graphics]'); if (!b) return false; b.click(); return true;})()"));
+  const state = await until('graphics submenu rendered', () => viewScript(app,'options-menu.html',
+    "document.querySelector('[role=menuitemradio][aria-checked=true]')?.dataset.m || null"));
+  assert.equal(state, 'graphics-' + active);
+  const chose = await viewScript(app,'options-menu.html',
+    "(()=>{const b=document.querySelector('[data-m=graphics-" + wanted + "]'); if (!b) return false; b.click(); return true;})()");
+  assert.equal(chose,true);
+  await until('preference persisted', () => JSON.parse(fs.readFileSync(target,'utf8')).gpuMode === wanted);
+  const notice = await until('restart notice', () => viewScript(app,'dialog.html',
+    "document.getElementById('message')?.textContent === 'Restart Dexerion to apply your graphics mode?' && Array.from(document.querySelectorAll('#actions button')).map(b=>b.textContent).join('|')"));
+  assert.equal(notice,'Restart now|Later');
+  if (restart) return;
+  await viewScript(app,'dialog.html',"document.querySelectorAll('#actions button')[1]?.click(); true");
+  await until('menu closed and keyboard focus restored', () => win.locator('#menu-btn').getAttribute('aria-expanded').then(v=>v==='false'));
+}
+
+// This helper runs outside the browser. It only considers the reviewed
+// unpacked EXE and this test's randomly named private profile. No paths,
+// command lines, window data or PIDs leave the test output.
+function ownedRestartRoots(profile, old, closePid) {
+  const ps = [
+    "$ErrorActionPreference='Stop'",
+    "$image=$env:DEX_GRAPHICS_TEST_EXE; $profile=$env:DEX_GRAPHICS_PRIVATE_PROFILE",
+    "$old=[uint32]$env:DEX_GRAPHICS_OLD_ROOT; $close=[uint32]$env:DEX_GRAPHICS_TEST_CLOSE_ROOT",
+    "if (Test-Path -LiteralPath $image -PathType Leaf) {",
+    " Get-CimInstance Win32_Process -Filter \"Name='Dexerion.exe'\" -Property ProcessId,ExecutablePath,CommandLine | ForEach-Object {",
+    "  if ($_.ProcessId -ne $old -and $_.ExecutablePath -ieq $image -and $_.CommandLine -and",
+    "      $_.CommandLine.Contains('--user-data-dir='+$profile) -and $_.CommandLine -notmatch '\\s--type=') {",
+    "    $p=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue",
+    "    if ($p -and $p.MainWindowHandle -ne 0) {",
+    "      if ($close -eq $p.Id) { $null=$p.CloseMainWindow() } else { Write-Output $p.Id }",
+    "    }",
+    "  }",
+    " }",
+    "}",
+  ].join("\n");
+  const exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const args=['-NoProfile','-NonInteractive','-Command',ps];
+  const out=execFileSync(exe,args,{windowsHide:true,timeout:6000,encoding:'utf8',stdio:['ignore','pipe','ignore'],
+    env:{...process.env,DEX_GRAPHICS_PRIVATE_PROFILE:profile,DEX_GRAPHICS_OLD_ROOT:String(old),
+      DEX_GRAPHICS_TEST_CLOSE_ROOT:String(closePid||0)}}).trim();
+  return out?out.split(/\s+/).filter(x=>/^\d+$/.test(x)).map(Number):[];
+}
+
+async function verifyRestart(app, profile) {
+  const original=app.process(), old=original.pid;
+  assert(Number.isSafeInteger(old) && old > 0);
+  assert.deepEqual(ownedRestartRoots(profile,old),[]);
+  await viewScript(app,'dialog.html',"(()=>{const b=document.querySelector('#actions button'); if(!b) return false; setTimeout(()=>b.click(),220); return true;})()")
+    .then(result=>assert.equal(result,true));
+  await until('old app exited through normal quit',()=>original.exitCode===0,18000);
+  const next=await until('one replacement window reopened',()=>{
+    const ids=ownedRestartRoots(profile,old);
+    return ids.length===1?ids[0]:null;
+  },30000);
+  assert.notEqual(old,next);
+  await wait(500);
+  assert.deepEqual(ownedRestartRoots(profile,old),[next]);
+  ownedRestartRoots(profile,old,next);  // ask only the verified replacement window to close
+  await until('replacement window closed',()=>ownedRestartRoots(profile,old).length===0,10000);
+}
+
+async function mediaCheck(app,win,url) {
+  await win.evaluate(async u=>{
+    const s=await window.dexerion.invoke('dex:get-state');
+    await window.dexerion.invoke('dex:navigate',s.active,u);
+  },url);
+  const probe = code => app.evaluate(async ({webContents},[u,c])=>{
+    const wc=webContents.getAllWebContents().find(w=>w.getURL()===u);
+    return wc && !wc.isDestroyed() ? await wc.executeJavaScript(c,true) : null;
+  },[url,code]);
+  await until('local canvas media ready',()=>probe('Boolean(window.localGraphics)'),12000);
+  assert.equal(await probe('window.localGraphics.start()'),true);
+  await until('muted video presents live frames',()=>probe('window.localGraphics.playing()'));
+  await until('actual muted playback reaches native demand tier', async () => {
+    const s = await win.evaluate(()=>window.dexerion.invoke('dex:power-state'));
+    return s.signals.video===true && s.signals.audible===false && s.tier==='accelerated';
+  });
+  await probe('window.localGraphics.pause()');
+  await until('native pause clears demand', async () =>
+    (await win.evaluate(()=>window.dexerion.invoke('dex:power-state'))).signals.video===false);
+}
+
+async function main() {
+  assert.equal(process.platform, 'win32');
+  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+  assert.match(path.basename(executablePath || ''), /^Dexerion\.exe$/i);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dexerion-native-graphics-'));
+  const settings = path.join(dir,'settings.json');
+  fs.writeFileSync(settings,JSON.stringify({gpuMode:'adaptive', welcomeDaily:false,
+    onboardingDecision:'skipped', whatsNewSeenVersion:'1.0.0', autoUpdate:false}));
+  const server = http.createServer((req,res) => {
+    if (req.method !== 'GET' || req.url !== '/native-graphics-media') { res.writeHead(404).end(); return; }
+    res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'}).end(html);
+  });
+  await new Promise((res,rej)=>server.once('error',rej).listen(0,'127.0.0.1',res));
+  const uri='http://127.0.0.1:'+server.address().port+'/native-graphics-media';
+  try {
+    for (const [mode, next] of [['adaptive','software'], ['software','hardware'], ['hardware','adaptive']]) {
+      const app = await electron.launch({ executablePath, args:['--user-data-dir='+dir], timeout:45000 });
+      try {
+        const win = await app.firstWindow({timeout:30000});
+        await win.locator('#menu-btn').waitFor({timeout:15000});
+        await until('live shell and active tab', () => win.evaluate(async()=>{
+          const s=await window.dexerion.invoke('dex:get-state');
+          return Array.isArray(s.tabs) && Boolean(s.active);
+        }));
+        assert.equal(JSON.parse(fs.readFileSync(settings,'utf8')).gpuMode,mode);
+        const info = () => win.evaluate(()=>window.dexerion.invoke('dex:gpu-info'));
+        const {switches} = await info();
+        assert.equal(switches.disableGpu,mode==='software');
+        assert.equal(switches.gpuRasterization,mode==='hardware');
+        assert.equal(switches.zeroCopy,mode==='hardware');
+        await assert.rejects(win.evaluate(()=>window.dexerion.invoke('dex:settings-save',{gpuMode:'software'})),/three-dot menu/);
+        if (mode === 'adaptive') await mediaCheck(app,win,uri);
+        const restart = mode === 'hardware';
+        await select(app,win,next,mode,settings,restart);
+        assert.deepEqual((await info()).switches,switches);
+        if (restart) await verifyRestart(app,dir);
+        console.log('DEX_GRAPHICS_NATIVE_MODE '+mode+' persisted='+next+' explicit_restart='+restart);
+      } finally { if (app.process().exitCode===null) await app.close(); }
+    }
+    assert.equal(JSON.parse(fs.readFileSync(settings,'utf8')).gpuMode,'adaptive');
+    console.log('DEX_GRAPHICS_NATIVE {"status":"passed","packaged":true,"modes":3,"mutedVideoDemand":true,"confirmedRestartReopenedWindow":true,"unpromptedRestart":false,"physicalGpuOrPowerMeasured":false}');
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+}
+
+main().catch(error => { console.error('HOLD: '+String(error.message).split('\n')[0]); process.exitCode=1; });

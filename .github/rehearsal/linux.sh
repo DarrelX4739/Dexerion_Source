@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "${GITHUB_ACTIONS:-}" == true && ( "${GITHUB_REF:-}" == refs/heads/mock || "${GITHUB_REF:-}" == refs/heads/S1 ) && -n "${DISPLAY:-}" ]]
+dir=$(cd -- "$(dirname -- "$0")" && pwd)
+node "$dir/hosted-ref.cjs"
+[[ -n "${DISPLAY:-}" ]]
 root=$(realpath "$1")
 [[ "$root" == "$RUNNER_TEMP/"* ]]
-dir=$(cd -- "$(dirname -- "$0")" && pwd)
 export HOME="$root/home" XDG_CACHE_HOME="$root/cache"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="$root/runtime"
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
@@ -116,44 +117,131 @@ wait_browser() {
   return 1
 }
 close_browser() {
-  local pid
-  pid=$(browser_pid)
-  local windows
-  windows=$(browser_window) || true
-  if [[ -n "$windows" ]]; then
-    local last
-    last=$(tail -1 <<< "$windows")
-    xdotool windowactivate --sync "$last" key Alt+F4
-    for ((t=0;t<20;t++)); do if ! browser_pid >/dev/null; then return; fi; sleep 1; done
-  fi
-  kill -TERM "$pid"
-  for ((t=0;t<20;t++)); do if ! browser_pid >/dev/null; then return; fi; sleep 1; done
+  local pid='' window='' next='' t
+  # Openbox can replace or drop an X11 window between search, PID lookup
+  # and activation while Chromium is shutting down. Re-resolve on BadWindow
+  # rather than failing the whole install/update rehearsal at that race.
+  for ((t=0;t<12;t++)); do
+    window=$(browser_window) || window=''
+    if [[ -z "$window" ]]; then
+      sleep 0.25
+      if ! browser_window >/dev/null; then return 0; fi
+      continue
+    fi
+    next=$(xdotool getwindowpid "$window" 2>/dev/null) || continue
+    [[ "$next" =~ ^[0-9]+$ ]] || continue
+    pid=$next
+    if timeout 3s xdotool windowactivate --sync "$window" key --clearmodifiers Alt+F4 2>/dev/null; then break; fi
+    sleep 0.25
+  done
+  for ((t=0;t<20;t++)); do if ! browser_window >/dev/null; then return 0; fi; sleep 1; done
+  # Fallback is limited to the current browser on the dedicated test display.
+  # Do not signal a stale PID obtained before X11 changed its active window.
+  next=$(browser_pid 2>/dev/null) || return 1
+  [[ -n "$pid" && "$next" == "$pid" ]] || return 1
+  kill -TERM "$pid" || return 1
+  for ((t=0;t<20;t++)); do if ! browser_window >/dev/null; then return 0; fi; sleep 1; done
+  return 1
+}
+notice_window() {
+  local pid=$1 parent=$2 window props relation native_pid
+  # Xdotool's one-byte wildcard does not reliably match the typographic
+  # apostrophe. Match the exact UTF-8 title, then independently verify owner.
+  while IFS= read -r window; do
+    [[ "$(xdotool getwindowname "$window" 2>/dev/null)" == 'What’s New' ]] || continue
+    props=$(xprop -id "$window" _NET_WM_PID WM_TRANSIENT_FOR 2>/dev/null) || continue
+    relation=$(sed -n 's/^WM_TRANSIENT_FOR.*# 0x\([0-9a-fA-F]*\).*$/\1/p' <<< "$props")
+    native_pid=$(sed -n 's/^_NET_WM_PID.* = \([0-9]*\).*$/\1/p' <<< "$props")
+    if [[ "$native_pid" == "$pid" ]] || [[ "$relation" =~ ^[0-9a-fA-F]+$ && "$((16#$relation))" == "$parent" ]]; then
+      printf '%s\n' "$window"
+      return
+    fi
+  done < <(xdotool search --onlyvisible --name 'New$' 2>/dev/null || true)
+  return 1
+}
+notice_disk_version() {
+  node -e '
+    const fs=require("node:fs");
+    try { process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).whatsNewSeenVersion || ""); }
+    catch (e) { if (e.code !== "ENOENT") throw e; }
+  ' "$1/settings.json"
+}
+verify_no_release_notice() {
+  local mode=$1 dirpath=${2:-$profile} pid parent t
+  parent=$(browser_window)
+  pid=$(xdotool getwindowpid "$parent")
+  for ((t=0;t<10;t++)); do
+    if notice_window "$pid" "$parent" >/dev/null; then
+      echo "Unexpected native What's New during $mode."; return 1
+    fi
+    sleep 0.3
+  done
+  [[ -z "$(notice_disk_version "$dirpath")" ]]
+  echo "No native release notice or written acknowledgement during $mode."
+}
+launch_installed() {
+  APPIMAGE_EXTRACT_AND_RUN=1 DEXERION_INSTALLED_APPIMAGE="$image" \
+    "$image" "$@" >"$root/notice-browser.log" 2>&1 &
+  wait_browser
+}
+setup_window() {
+  local setup_pid=$1 window owner parent
+  # A native window can disappear during X11 tree enumeration. Treat lookup
+  # as a snapshot, and only use a window owned by this invocation's runtime.
+  while IFS= read -r window; do
+    [[ "$window" =~ ^[0-9]+$ ]] || continue
+    owner=$(xdotool getwindowpid "$window" 2>/dev/null) || continue
+    [[ "$owner" =~ ^[0-9]+$ ]] || continue
+    parent=$(awk '$1 == "PPid:" {print $2; exit}' "/proc/$owner/status" 2>/dev/null) || continue
+    [[ "$owner" == "$setup_pid" || "$parent" == "$setup_pid" ]] || continue
+    [[ "$(xdotool getwindowname "$window" 2>/dev/null)" == 'Dexerion Setup' ]] || continue
+    printf '%s %s\n' "$window" "$owner"
+    return
+  done < <(timeout 3s xdotool search --onlyvisible --name '^Dexerion Setup$' 2>/dev/null || true)
+  return 1
+}
+setup_return() {
+  local setup_pid=$1 phase=$2 window owner candidate deadline=$((SECONDS + 60))
+  # Keep each Return on the owned Setup window, even if the browser has taken focus.
+  while ((SECONDS < deadline)); do
+    kill -0 "$setup_pid" 2>/dev/null || return 1
+    if candidate=$(setup_window "$setup_pid"); then
+      read -r window owner <<< "$candidate"
+      if timeout 2s xdotool windowactivate --sync "$window" 2>/dev/null &&
+         [[ "$(xdotool getactivewindow 2>/dev/null)" == "$window" &&
+            "$(setup_window "$setup_pid")" == "$candidate" ]]; then
+        # Never retry input itself: Return may already have advanced the UI.
+        xdotool key --clearmodifiers Return
+        return
+      fi
+    fi
+    sleep 0.25
+  done
+  echo "Timed out waiting for the owned Dexerion Setup window at $phase." >&2
   return 1
 }
 manual_install() {
-  local setup=$1 expected=$2 window
+  local setup=$1 expected=$2 t
   "$setup" > "$root/manual-setup.log" 2>&1 & local setup_pid=$!
-  if ! window=$(timeout 90s xdotool search --sync --onlyvisible --name '^Dexerion Setup$' | head -1); then
+  if ! setup_return "$setup_pid" Welcome; then
     cat "$root/manual-setup.log"; kill "$setup_pid" 2>/dev/null || true; return 1
   fi
-  xdotool windowactivate --sync "$window"
   # Focus is intentionally on the primary button at Welcome, Options, and Ready.
   sleep 1
-  xdotool key --clearmodifiers Return; sleep 1
-  xdotool key --clearmodifiers Return; sleep 1
-  xdotool key --clearmodifiers Return
+  setup_return "$setup_pid" Options
   for ((t=0;t<120;t++)); do
     if [[ -f "$image" ]] && cmp -s "$expected" "$image"; then break; fi
     sleep 1
   done
   if ! cmp "$expected" "$image"; then cat "$root/manual-setup.log"; kill "$setup_pid" 2>/dev/null || true; return 1; fi
   sleep 2
-  xdotool key --clearmodifiers Return
+  setup_return "$setup_pid" Finish
   wait "$setup_pid"
   echo 'Manual Setup wrote the exact installed AppImage and closed; checking the actual browser handoff.'
   wait_browser
 }
 manual_install "$a" "$root/a/browser.AppImage"
+verify_no_release_notice initial-install
 verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
@@ -228,6 +316,7 @@ apply_update() {
     "$root/$from/update-build-info.json" "$root/$to/update-build-info.json" "$image" "$root/controller-profile"
   wait_browser
   cmp "$root/$to/browser.AppImage" "$image"
+  verify_no_release_notice "update-$to"
   verify_update_ui "$to"
   node "$dir/profile-fixture.cjs" verify "$profile"
   close_browser
@@ -235,14 +324,44 @@ apply_update() {
 }
 apply_update a b "$b"
 apply_update b c "$c"
+launch_installed
+verify_no_release_notice same-version-restart
+close_browser
 manual_install "$a" "$root/a/browser.AppImage"
+verify_no_release_notice recovery-downgrade
 verify_update_ui a
 node "$dir/profile-fixture.cjs" verify "$profile"
 close_browser
 echo 'Recovery: reinstalling the known build A preserved the profile.'
+link_profile="$root/notice-link-profile"
+mkdir "$link_profile"
+printf '%s\n' '{"autoUpdate":false,"welcomeDaily":true}' > "$link_profile/settings.json"
+printf '%s\n' '<title>Release notice deep link fixture</title><p>Local synthetic content</p>' > "$root/notice-link.html"
+launch_installed "--user-data-dir=$link_profile" "$root/notice-link.html"
+for ((t=0;t<20;t++)); do
+  if xdotool search --all --onlyvisible --pid "$(browser_pid)" --name '^Release notice deep link fixture — Dexerion$' >/dev/null; then break; fi
+  sleep 0.3
+done
+((t < 20)) || { echo "Packaged browser did not keep the explicit local destination in front."; exit 1; }
+verify_no_release_notice deep-link "$link_profile"
+close_browser
 grep -qx 'Dexerion package installer v1' "$folder/.dexerion-setup"
 desktop="$XDG_DATA_HOME/applications/com.dexerion.browser.desktop"
 grep -qx 'X-Dexerion-Setup=1' "$desktop"
+if [[ "${DEX_VERIFY_INSTALLED_DESKTOP_LINKS:-}" == true ]]; then
+  # Reuse the entry exactly as Setup registered it. Run the diagnostic on a
+  # fresh display/session and profile, outside the required update assertions.
+  echo '[installed-desktop-link] begin'
+  if timeout --signal=TERM --kill-after=5s 80s \
+      xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- \
+      env DEX_INSTALLED_LINK_RECEIPTS_ONLY=1 \
+      node "$dir/../packaging/test-desktop-links.cjs" "$desktop"; then
+    echo '[installed-desktop-link] observed pass'
+  else
+    code=$?
+    echo "[installed-desktop-link] optional check did not pass (exit $code)"
+  fi
+fi
 rm -- "$image" "$folder/.dexerion-setup" "$folder/Dexerion.png" "$desktop"
 rmdir "$folder"
 node "$dir/profile-fixture.cjs" verify "$profile"

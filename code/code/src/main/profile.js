@@ -1,11 +1,14 @@
 // JSON-file profile store. Own data dir via app.getPath('userData').
 // Persists: settings, bookmarks, history, downloads, tabs/session, extensions.
-const { app, safeStorage } = require('electron');
-const secretStorage = require('./secret-storage');
+const { app } = require('electron');
 const fs = require('fs');
+const { randomUUID } = require('node:crypto');
 const path = require('path');
 const adaptivePower = require('./adaptive-power');
+const { DEFAULT_THEME, DEFAULT_ACCENT, appearancePatch } = require('./appearance');
 const { normalizeSize } = require('./text-size');
+const uiZoom = require('./ui-zoom');
+const { MAX_MEDIA_RULE_BYTES } = require('./media-site-permissions');
 
 // Read one profile JSON file. A file written by another tool (PowerShell's
 // -Encoding UTF8, some editors) can carry a byte-order mark, and JSON.parse
@@ -21,22 +24,41 @@ function isMissingFile(file) {
   catch (e) { return e.code === 'ENOENT'; }
 }
 
+function validChatList(rows) {
+  return Array.isArray(rows) && rows.every(row => row && typeof row.id === 'string' && row.id.trim());
+}
+
+function validReadingList(rows) {
+  return Array.isArray(rows) && rows.every(row => {
+    if (!row || typeof row.id !== 'string' || !row.id || typeof row.url !== 'string') return false;
+    try { return ['http:', 'https:'].includes(new URL(row.url).protocol); } catch { return false; }
+  });
+}
+
 // Atomic write: a crash or power loss mid-write must never truncate a store —
 // a torn file loads as DEFAULTS, which reads as "Dexerion reset my data". The
 // temp file is written and flushed first, then renamed over the real one, so
 // the loader only ever sees a complete document (the new one or the previous).
 // Every profile write (shared files and per-account files) goes through here.
-function writeJsonAtomic(file, value) {
-  const tmp = file + '.tmp';
+function writeJsonAtomic(file, value, { requireFlush = false } = {}) {
+  const tmp = file + (requireFlush ? '.explicit-' + randomUUID() : '') + '.tmp';
   const text = JSON.stringify(value, null, 2);
-  const fd = fs.openSync(tmp, 'w');
+  let ownsTemp = false;
   try {
-    fs.writeFileSync(fd, text);
-    try { fs.fsyncSync(fd); } catch { /* durable flush is best effort */ }
-  } finally {
-    fs.closeSync(fd);
+    const fd = requireFlush ? fs.openSync(tmp, 'wx', 0o600) : fs.openSync(tmp, 'w');
+    ownsTemp = requireFlush;
+    try {
+      fs.writeFileSync(fd, text);
+      if (requireFlush) fs.fsyncSync(fd);
+      else { try { fs.fsyncSync(fd); } catch { /* autosave flush is best effort */ } }
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);   // Node's rename replaces an existing file on Windows too
+  } catch (error) {
+    if (ownsTemp) { try { fs.unlinkSync(tmp); } catch {} }
+    throw error;
   }
-  fs.renameSync(tmp, file);   // Node's rename replaces an existing file on Windows too
 }
 
 const DEFAULT_SETTINGS = {
@@ -45,7 +67,7 @@ const DEFAULT_SETTINGS = {
   homepage: 'dexerion://newtab',
   restoreSession: true,
   autoUpdate: true,
-  showBookmarksBar: true,
+  showBookmarksBar: false,
   // Search With Dexerion AI (fullscreen search): suggestions are off until the
   // user turns them on; the counts stay inside the supported 4-16 / 2-8.
   aiSearchSuggest: false,
@@ -53,9 +75,17 @@ const DEFAULT_SETTINGS = {
   aiSearchAdaptations: 5,
   downloadDir: '',
   clearOnExit: [],
-  theme: 'dark', // dark | light (dark is the default)
-  accent: '#1f6f6b', // SC Teal; an existing profile's saved colour always wins.
-  fontSize: 'small',
+  trackingMode: 'off',
+  trackingExceptions: [],
+  httpsOnly: false,
+  httpsExceptions: [],
+  autoplayDefault: 'allow',
+  autoplayAllowedHosts: [],
+  autoplayBlockedHosts: [],
+  theme: DEFAULT_THEME, // dark | light
+  accent: DEFAULT_ACCENT,
+  fontSize: 'small', // Independent website reading-size preference.
+  uiZoom: uiZoom.DEFAULT_LEVEL,
   // V51+ interface density: compact | comfortable | spacious.
   uiDensity: 'comfortable',
   verticalTabs: true, // Dexerion is vertical-tabs only (migrated on launch)
@@ -74,8 +104,9 @@ const DEFAULT_SETTINGS = {
   memoryCapMB: 2048,
   // Show the welcome page when Dexerion launches (Settings > Appearance).
   welcomeDaily: true,
-  // GPU policy: a single Adaptive mode (src/main/adaptive-power.js). Legacy
-  // off/balanced/full preferences are migrated to 'adaptive' on load.
+  onboardingDecision: null, // null | skipped | finished (independent of the daily welcome)
+  // Graphics mode is device-local and applied on launch. Legacy preferences
+  // still migrate to Adaptive; manual overrides use distinct stored keys.
   gpuMode: 'adaptive',
 };
 
@@ -101,12 +132,52 @@ const ACCOUNT_FILES = {
   bookmarks: 'bookmarks.json', history: 'history.json', topSites: 'topsites.json',
   closedTabs: 'closed-tabs.json', chats: 'chats.json', memory: 'memory.json',
   tasks: 'tasks.json', missions: 'missions.json', projects: 'projects.json',
+  readingList: 'readingList.json',
 };
+
+const AI_CONTEXT_CHARS_FILE = 'ai-context-chars.json';
+const DEFAULT_AI_CONTEXT_CHARS = 12000;
+const AI_CONTEXT_CHARS_VALUES = new Set([4000, 8000, DEFAULT_AI_CONTEXT_CHARS, 24000, 60000]);
+function isAiContextChars(value) { return AI_CONTEXT_CHARS_VALUES.has(value); }
+
+function readAiContextChars(file) {
+  // Only an absent entry is writable without a valid previous value. A
+  // directory, symlink, malformed value or failed read must not be replaced.
+  let stat;
+  try { stat = fs.lstatSync(file); }
+  catch (error) { return error.code === 'ENOENT' ? undefined : null; }
+  if (!stat.isFile() || stat.size > 128) return null;
+  try {
+    const value = readJson(file);
+    return isAiContextChars(value) ? value : null;
+  } catch { return null; }
+}
+
+const AI_OFF_SITES_FILE = 'ai-off-sites.json';
+const MAX_AI_OFF_SITES = 200;
+const AI_SITE_HOST = /^[a-z0-9.-]{1,120}$/;
+
+function readAiOffSites(file) {
+  try {
+    if (fs.statSync(file).size > 32 * 1024) return null;
+    const rows = readJson(file);
+    if (!Array.isArray(rows) || rows.length > MAX_AI_OFF_SITES ||
+        rows.some(host => typeof host !== 'string' || !AI_SITE_HOST.test(host))) return null;
+    return [...new Set(rows)];
+  } catch (error) {
+    // A missing setting is not an error. For an unreadable one, retain the
+    // original bytes and don't guess which sites the user had paused.
+    return error.code === 'ENOENT' && isMissingFile(file) ? [] : null;
+  }
+}
 
 class ProfileStore {
   constructor() {
     this.dir = app.getPath('userData');
     this._unreadableAccountFiles = new Map();
+    this._unreadableSessionFiles = new Set();
+    this._unreadableSettings = false;
+    this._unreadableLogins = new Set();
     this.files = {
       settings: 'settings.json',
       bookmarks: 'bookmarks.json',
@@ -139,6 +210,14 @@ class ProfileStore {
   _path(key) { return path.join(this.dir, this.files[key]); }
 
   // ---------- accounts ----------
+  get accountRegistryNeedsRecovery() { return this._unreadableSessionFiles.has('accounts'); }
+
+  requireAccountRegistry() {
+    if (this.accountRegistryNeedsRecovery) {
+      throw new Error('The account list could not be read. Restore accounts.json and restart Dexerion before changing accounts.');
+    }
+  }
+
   accountDir(id) { return path.join(this.dir, 'Accounts', String(id).replace(/[^a-zA-Z0-9-_]/g, '')); }
 
   ensureAccounts() {
@@ -149,7 +228,7 @@ class ProfileStore {
         color: '#35c4ff', createdAt: Date.now(),
       });
     }
-    if (!this.data.defaultAccountId) this.data.defaultAccountId = 'default';
+    if (!this.data.accounts.some(a => a.id === this.data.defaultAccountId)) this.data.defaultAccountId = 'default';
     // First-run migration: seed the default account from legacy globals.
     const d = this.accountDir('default');
     if (isMissingFile(path.join(d, ACCOUNT_FILES.bookmarks))) {
@@ -178,31 +257,49 @@ class ProfileStore {
       // Assistant missions (agent runs: plan, steps, result) and research
       // projects (user-approved goals, sources, findings, decisions,
       // questions). Both are separate from personal memory.
-      missions: [], projects: [],
+      missions: [], projects: [], readingList: [], aiOffSites: [],
     };
   }
 
   loadAccountData(id) {
     const d = this.accountDir(id);
     const data = this.blankAccountData();
+    data.aiOffSites = readAiOffSites(path.join(d, AI_OFF_SITES_FILE));
+    const contextChars = readAiContextChars(path.join(d, AI_CONTEXT_CHARS_FILE));
+    if (isAiContextChars(contextChars)) data.aiPage = { contextChars };
     const unreadable = new Set();
     for (const [key, name] of Object.entries(ACCOUNT_FILES)) {
       const file = path.join(d, name);
       try {
         data[key] = readJson(file);
+        if ((key === 'closedTabs' && !Array.isArray(data[key])) ||
+            (key === 'chats' && !validChatList(data[key])) ||
+            (key === 'readingList' && !validReadingList(data[key]))) {
+          data[key] = [];
+          unreadable.add(key);
+        }
       } catch (e) {
         // Defaults can still be displayed, but must never replace data that
-        // wasn't successfully read. Only a later account load clears this.
+        // wasn't successfully read. Account reload or successful scoped
+        // Reading List recovery can clear the corresponding read failure.
         if (e.code !== 'ENOENT' || !isMissingFile(file)) unreadable.add(key);
       }
     }
     if (unreadable.size) this._unreadableAccountFiles.set(id, unreadable);
     else this._unreadableAccountFiles.delete(id);
-    // Migrate on opening the account. Leave locked/damaged stores alone
-    // and retry on an explicit password operation (not a history write).
-    data.logins = null;
-    try { data.logins = secretStorage.loadLogins(safeStorage, path.join(d, 'logins.json')); }
-    catch {}
+    // Credential rows are persisted independently of ordinary account data.
+    // A missing file is empty, while errors keep the file unwritable until
+    // a subsequent successful read. Ordinary account saves never rewrite it.
+    const loginFile = path.join(d, 'logins.json');
+    try {
+      data.logins = readJson(loginFile);
+      if (!Array.isArray(data.logins)) throw new Error('Invalid logins file');
+      this._unreadableLogins.delete(id);
+    } catch (e) {
+      data.logins = [];
+      if (e.code !== 'ENOENT' || !isMissingFile(loginFile)) this._unreadableLogins.add(id);
+      else this._unreadableLogins.delete(id);
+    }
     // Valid JSON isn't necessarily a valid bookmark store. Restore the two
     // expected roots without discarding an intact sibling or custom root.
     const roots = data.bookmarks?.roots;
@@ -218,36 +315,46 @@ class ProfileStore {
     return data;
   }
 
-  loginRows(id, data) {
-    if (data.logins === null) data.logins = secretStorage.loadLogins(safeStorage, path.join(this.accountDir(id), 'logins.json'));
-    return data.logins;
+  canReadReadingList(id) {
+    return !this._unreadableAccountFiles.get(id)?.has('readingList');
   }
 
-  saveLogins(id, rows) {
-    secretStorage.saveLogins(safeStorage, path.join(this.accountDir(id), 'logins.json'), rows);
-  }
-
-  // Dexi acknowledges a directly requested task change only after the task
-  // file is replaced. Leave unrelated chats, bookmarks and history untouched.
-  saveTasks(id, tasks) {
-    if (this._unreadableAccountFiles.get(id)?.has('tasks')) return false;
+  retryReadingList(id) {
+    const unreadable = this._unreadableAccountFiles.get(id);
+    if (!unreadable?.has('readingList')) return null;
+    // Only valid bytes from this account's Reading List can clear this latch.
+    // A missing file after a read error is not proof that the list is empty.
     try {
-      const d = this.accountDir(id);
-      fs.mkdirSync(d, { recursive: true });
-      writeJsonAtomic(path.join(d, ACCOUNT_FILES.tasks), tasks);
+      const file = path.join(this.accountDir(id), ACCOUNT_FILES.readingList);
+      if (!fs.lstatSync(file).isFile()) return null;
+      const rows = readJson(file);
+      if (!validReadingList(rows)) return null;
+      unreadable.delete('readingList');
+      if (!unreadable.size) this._unreadableAccountFiles.delete(id);
+      return rows;
+    } catch { return null; }
+  }
+
+  saveReadingList(id, entries) {
+    if (!Array.isArray(entries) || !this.canReadReadingList(id)) return false;
+    try {
+      const dir=this.accountDir(id);
+      fs.mkdirSync(dir,{recursive:true});
+      writeJsonAtomic(path.join(dir,ACCOUNT_FILES.readingList),entries);
       return true;
-    } catch {
-      return false;
-    }
+    } catch { return false; }
   }
 
-  // A Dexi bookmark command writes just its own store before reporting success.
-  saveAccountBookmarks(id, bookmarks) {
-    if (this._unreadableAccountFiles.get(id)?.has('bookmarks')) return false;
+  canReadClosedTabs(id) {
+    return !this._unreadableAccountFiles.get(id)?.has('closedTabs');
+  }
+
+  saveClosedTabs(id, entries) {
+    if (!Array.isArray(entries) || !this.canReadClosedTabs(id)) return false;
     try {
-      const d = this.accountDir(id);
-      fs.mkdirSync(d, { recursive:true });
-      writeJsonAtomic(path.join(d, ACCOUNT_FILES.bookmarks), bookmarks);
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, ACCOUNT_FILES.closedTabs), entries);
       return true;
     } catch { return false; }
   }
@@ -274,23 +381,244 @@ class ProfileStore {
     }
   }
 
+  saveAccountBookmarks(id, bookmarks) {
+    if (this._unreadableAccountFiles.get(id)?.has('bookmarks')) return false;
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'bookmarks.json'), bookmarks);
+      return true;
+    } catch (e) {
+      this.lastError = String((e && e.message) || e);
+      console.warn('[dexerion] bookmark save failed', id, this.lastError);
+      return false;
+    }
+  }
+
+  loadAccountKeywords(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'search-keywords.json');
+      return fs.statSync(file).size <= 128 * 1024 ? readJson(file) : [];
+    } catch { return []; }
+  }
+
+  saveAccountKeywords(id, rules) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'search-keywords.json'), rules);
+      return true;
+    } catch { return false; }
+  }
+
+  loadAccountPopupBlocks(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'popup-blocks.json');
+      return fs.statSync(file).size <= 128 * 1024 ? readJson(file) : [];
+    } catch { return []; }
+  }
+
+  saveAccountPopupBlocks(id, origins) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'popup-blocks.json'), origins);
+      return true;
+    } catch { return false; }
+  }
+
+  loadAccountReaderAppearance(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'reader-appearance.json');
+      return fs.statSync(file).size <= 1024 ? readJson(file) : null;
+    } catch { return null; }
+  }
+
+  saveAccountReaderAppearance(id, prefs) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'reader-appearance.json'), prefs);
+      return true;
+    } catch { return false; }
+  }
+
+  loadAccountMediaPermissions(id) {
+    const file = path.join(this.accountDir(id), 'media-permissions.json');
+    try {
+      const stat = fs.lstatSync(file);
+      return stat.isFile() && stat.size <= MAX_MEDIA_RULE_BYTES ? readJson(file) : null;
+    } catch (error) {
+      return error.code === 'ENOENT' && isMissingFile(file) ? [] : null;
+    }
+  }
+
+  saveAccountMediaPermissions(id, rows) {
+    try {
+      const dir = this.accountDir(id);
+      const file = path.join(dir, 'media-permissions.json');
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (stat && (!stat.isFile() || stat.size > MAX_MEDIA_RULE_BYTES)) return false;
+      if (Buffer.byteLength(JSON.stringify(rows, null, 2)) > MAX_MEDIA_RULE_BYTES) return false;
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(file, rows, { requireFlush: true });
+      return true;
+    } catch { return false; }
+  }
+
+  loadAccountDownloadRule(id) {
+    try {
+      const file = path.join(this.accountDir(id), 'download-rule.json');
+      return fs.statSync(file).size <= 32 * 1024 ? readJson(file) : null;
+    } catch { return null; }
+  }
+
+  saveAccountDownloadRule(id, rule) {
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'download-rule.json'), rule);
+      return true;
+    } catch { return false; }
+  }
+
+  saveAccountLogins(id, logins) {
+    if (this._unreadableLogins.has(id)) return false;
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, 'logins.json'), logins);
+      return true;
+    } catch {
+      return false; // no site, username, or credential contents in logs
+    }
+  }
+
+  // Deliberately separate from ACCOUNT_FILES: only an explicit saved choice
+  // writes this scalar, never the in-memory page/vision permissions.
+  saveAccountAiContextChars(id, value) {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id) || !isAiContextChars(value)) return false;
+    const dir = this.accountDir(id);
+    const file = path.join(dir, AI_CONTEXT_CHARS_FILE);
+    const previous = readAiContextChars(file);
+    if (previous === null) return false;
+    if (value === previous || (previous === undefined && value === DEFAULT_AI_CONTEXT_CHARS)) return true;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(file, value, { requireFlush: true });
+      return true;
+    } catch { return false; }
+  }
+
+  // Save only this restriction, not unrelated settings or browsing data.
+  // Apply the in-memory change only after the old file is safely replaced.
+  setAccountAiSitePaused(id, data, host, paused) {
+    const off = Boolean(host && (data.aiOffSites === null || data.aiOffSites?.includes(host)));
+    if (typeof host !== 'string' || !AI_SITE_HOST.test(host)) return { ok: false, off, error: 'This site is not supported by the per-site AI switch.' };
+    if (typeof paused !== 'boolean') return { ok: false, off, error: 'No site AI setting was specified.' };
+    if (!Array.isArray(data.aiOffSites)) {
+      return { ok: false, off, error: 'Could not read your site AI settings. AI remains paused for safety.' };
+    }
+    if (off === paused) return { ok: true, off };
+    if (paused && data.aiOffSites.length >= MAX_AI_OFF_SITES) {
+      return { ok: false, off, error: 'You have paused AI for 200 sites. No site settings changed.' };
+    }
+    const next = paused ? [host, ...data.aiOffSites] : data.aiOffSites.filter(item => item !== host);
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, AI_OFF_SITES_FILE), next, { requireFlush: true });
+    } catch {
+      return { ok: false, off, error: 'Could not save this site’s AI setting. No site settings changed.' };
+    }
+    data.aiOffSites = next;
+    return { ok: true, off: paused };
+  }
+
+  // A native Dexi task change is acknowledged only after the dedicated
+  // task file is replaced. Avoid writing unrelated profile data.
+  saveTasks(id, tasks) {
+    if (this._unreadableAccountFiles.get(id)?.has('tasks')) return false;
+    try {
+      const d = this.accountDir(id);
+      fs.mkdirSync(d, { recursive: true });
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.tasks), tasks);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Quick notes has a separate per-account, atomic store. A corrupt file
+  // never looks like an empty note and is never overwritten implicitly.
+  quickNotesRecord(id) {
+    const file=path.join(this.accountDir(id),'quick-notes.json');
+    if (isMissingFile(file)) return {text:'',legacyImported:false};
+    const note=readJson(file);
+    if (typeof note?.text!=='string' || note.text.length>20000 || typeof note.legacyImported!=='boolean')
+      throw new Error('Could not read Quick notes.');
+    return note;
+  }
+
+  readQuickNotes(id) { return this.quickNotesRecord(id).text; }
+
+  writeQuickNotes(id,text,{legacyImported=this.quickNotesRecord(id).legacyImported}={}) {
+    if (typeof text!=='string' || text.length>20000) throw new Error('Quick notes is limited to 20,000 characters.');
+    const dir=this.accountDir(id);
+    fs.mkdirSync(dir,{recursive:true});
+    writeJsonAtomic(path.join(dir,'quick-notes.json'),{text,legacyImported},{requireFlush:true});
+  }
+
+  importQuickNotes(id,legacy) {
+    const previous=this.quickNotesRecord(id);
+    if (previous.legacyImported) return true;
+    const combined=!previous.text || previous.text===legacy ? legacy : legacy+'\n'+previous.text;
+    this.writeQuickNotes(id,combined,{legacyImported:true});
+    return true;
+  }
+
+  // Explicit Code Save/Restore acknowledges only this account's committed
+  // chat file. Independently recheck it: accountCache can predate a broken
+  // or partially restored disk file.
+  saveAccountChats(id, chats) {
+    if (this.accountRegistryNeedsRecovery || this._unreadableAccountFiles.get(id)?.has('chats') || !validChatList(chats)) return false;
+    const dir = this.accountDir(id), file = path.join(dir, ACCOUNT_FILES.chats);
+    try {
+      if (!fs.lstatSync(file).isFile() || !validChatList(readJson(file))) throw new Error('Invalid chat list');
+    } catch (error) {
+      if (error.code !== 'ENOENT' || !isMissingFile(file)) {
+        const unreadable = this._unreadableAccountFiles.get(id) || new Set();
+        unreadable.add('chats');
+        this._unreadableAccountFiles.set(id, unreadable);
+        return false;
+      }
+    }
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(file, chats, { requireFlush: true });
+      return true;
+    } catch { return false; }
+  }
+
   // Returns true when every account file was written, false when any write
-  // failed (the reason stays in lastError). A silent empty catch here would
-  // hide a full disk or a locked profile — the person quitting Dexerion would
-  // never know their bookmarks, chats or history did not make it to disk.
-  saveAccountData(id, data) {
+  // failed (the reason stays in lastError). Navigation changes only its
+  // two stores; full account mutations and the quit checkpoint are unchanged.
+  saveAccountData(id, data, { navigationOnly = false } = {}) {
     try {
       const d = this.accountDir(id);
       fs.mkdirSync(d, { recursive: true });
       const unreadable = this._unreadableAccountFiles.get(id);
-      for (const [key, name] of Object.entries(ACCOUNT_FILES)) {
-        if (unreadable?.has(key)) continue;
+      const keys = navigationOnly ? ['history', 'topSites'] : Object.keys(ACCOUNT_FILES);
+      const skipped = [];
+      for (const key of keys) {
+        const name = ACCOUNT_FILES[key];
+        if (unreadable?.has(key)) { skipped.push(name); continue; }
         writeJsonAtomic(path.join(d, name), data[key] ?? this.blankAccountData()[key]);
       }
-      this.lastError = unreadable
-        ? 'Could not read ' + [...unreadable].map(key => ACCOUNT_FILES[key]).join(', ') + '; original data kept'
+      this.lastError = skipped.length
+        ? 'Could not read ' + skipped.join(', ') + '; original data kept'
         : '';
-      return !unreadable;
+      return !skipped.length;
     } catch (e) {
       this.lastError = String((e && e.message) || e);
       console.warn('[dexerion] account save failed', id, this.lastError);
@@ -307,14 +635,55 @@ class ProfileStore {
         fs.copyFileSync(legacy, this._path('focus'));
       }
     } catch {}
+    // The session and its account registry form a pair. Never open tabs
+    // with a guessed owner, or overwrite the original on an unrelated save.
+    this._unreadableSessionFiles.clear();
+    this._unreadableSettings = false;
+    this.data.settings = { ...DEFAULT_SETTINGS };
+    this.data.accounts = [];
+    this.data.defaultAccountId = 'default';
+    this.data.tabs = { windows: [] };
+    let accountsMissing = false;
     for (const key of Object.keys(this.files)) {
       try {
         const p = this._path(key);
-        if (fs.existsSync(p)) {
-          const raw = readJson(p);
+        if (key === 'tabs' || key === 'accounts') {
+          let raw;
+          try { raw = readJson(p); }
+          catch (e) {
+            if (e.code === 'ENOENT' && isMissingFile(p)) {
+              if (key === 'accounts') accountsMissing = true;
+              continue;
+            }
+            throw e;
+          }
+          if (key === 'tabs') {
+            if (!Array.isArray(raw?.windows)) throw new Error('Invalid session window list');
+            this.data.tabs = raw;
+          } else {
+            if (!Array.isArray(raw?.accounts) || raw.accounts.some(a => typeof a?.id !== 'string' || !a.id)) {
+              throw new Error('Invalid account list');
+            }
+            this.data.accounts = raw.accounts;
+            this.data.defaultAccountId = raw.defaultAccountId || 'default';
+          }
+          continue;
+        }
+        if (key === 'settings' || fs.existsSync(p)) {
+          let raw;
+          try { raw = readJson(p); }
+          catch (error) {
+            if (key === 'settings' && error.code === 'ENOENT' && isMissingFile(p)) continue;
+            throw error;
+          }
           if (key === 'settings') {
-            this.data.settings = { ...DEFAULT_SETTINGS, ...raw };
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid settings data');
+            this.data.settings = {
+              ...DEFAULT_SETTINGS, ...raw, theme: DEFAULT_THEME, accent: DEFAULT_ACCENT, ...appearancePatch(raw),
+            };
+            this.data.settings.restoreSession = raw?.restoreSession !== false;
             this.data.settings.fontSize = normalizeSize(this.data.settings.fontSize);
+            this.data.settings.uiZoom = uiZoom.fromSettings(raw);
             // One-time migration of the old off/balanced/full GPU picker:
             // 'off' keeps its meaning (legal choice again), balanced/full map
             // to Adaptive. The write is deferred to the end of load() (after
@@ -325,10 +694,6 @@ class ProfileStore {
               this.data.settings.gpuMode = migratedGpu.value;
               this._migratedGpuMode = true;
             }
-          }
-          else if (key === 'accounts') {
-            if (Array.isArray(raw.accounts)) this.data.accounts = raw.accounts;
-            if (raw.defaultAccountId) this.data.defaultAccountId = raw.defaultAccountId;
           }
           else if (key === 'focus') {
             this.data.focus = {
@@ -345,25 +710,38 @@ class ProfileStore {
           }
           else this.data[key] = raw;
         }
-      } catch (e) { console.warn('[dexerion] profile load failed for', key, e.message); }
+      } catch (e) {
+        if (key === 'tabs' || key === 'accounts') this._unreadableSessionFiles.add(key);
+        if (key === 'settings') this._unreadableSettings = true;
+        console.warn('[dexerion] profile load failed for', key, e.message);
+      }
+    }
+    // Old, single-account sessions legitimately have no registry. A session
+    // containing named account IDs is instead evidence of a partial restore.
+    if (accountsMissing && this.data.tabs.windows.some(w => w?.accountId != null && w.accountId !== 'default')) {
+      this._unreadableSessionFiles.add('accounts');
+    }
+    if (this._unreadableSessionFiles.has('accounts')) {
+      this._unreadableSessionFiles.add('tabs');
+      this.data.tabs = { windows: [] };
     }
     if (!this.data.settings.downloadDir) {
       this.data.settings.downloadDir = app.getPath('downloads');
     }
+    this.ensureAccounts();
     // Persist the one-time Adaptive GPU migration (all files are read by now,
     // so the write reflects the complete on-disk state, not defaults).
     if (this._migratedGpuMode) {
       this._migratedGpuMode = false;
       try { this.saveNow(); } catch {}
     }
-    this.ensureAccounts();
   }
 
-  // The sidebar may save one appearance choice, never a generic settings
-  // patch. Read the current file so unrelated on-disk changes survive, and
-  // leave both memory and disk alone on malformed/unreadable input.
-  saveThemePreference(theme) {
-    if (theme !== 'light' && theme !== 'dark') return false;
+  // Settings controls write only their approved fields. Unrelated tab or
+  // history failures must not turn a committed preference into a false error.
+  saveSettingsPatch(change,{requireFlush=false}={}) {
+    if (this._unreadableSettings || !change || typeof change !== 'object' || Array.isArray(change)) return false;
+    if (!Object.keys(change).length) return true;
     const file = this._path('settings');
     let current;
     try {
@@ -374,11 +752,17 @@ class ProfileStore {
       current = {};
     }
     try {
-      fs.mkdirSync(this.dir, { recursive:true });
-      writeJsonAtomic(file, { ...current, theme });
-      this.data.settings.theme = theme;
+      fs.mkdirSync(this.dir, { recursive: true });
+      writeJsonAtomic(file, { ...current, ...change },{requireFlush});
+      Object.assign(this.data.settings, change);
       return true;
-    } catch { return false; }
+    } catch {
+      return false;
+    }
+  }
+
+  saveSessionRestorePreference(enabled) {
+    return typeof enabled === 'boolean' && this.saveSettingsPatch({ restoreSession: enabled });
   }
 
   // Write the profile to disk NOW and report whether it worked.
@@ -392,13 +776,19 @@ class ProfileStore {
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       for (const key of Object.keys(this.files)) {
+        if (this._unreadableSessionFiles.has(key) || (key === 'settings' && this._unreadableSettings)) continue;
         const val = key === 'accounts'
           ? { accounts: this.data.accounts, defaultAccountId: this.data.defaultAccountId }
           : this.data[key];
         writeJsonAtomic(this._path(key), val);
       }
-      this.lastError = '';
-      return true;
+      const recovery = [];
+      if (this._unreadableSessionFiles.size) {
+        recovery.push('Session recovery needed; kept ' + [...this._unreadableSessionFiles].map(k => this.files[k]).join(', ') + ' unchanged');
+      }
+      if (this._unreadableSettings) recovery.push('Settings recovery needed; kept settings.json unchanged');
+      this.lastError = recovery.join(' · ');
+      return !recovery.length;
     } catch (e) {
       this.lastError = String((e && e.message) || e);
       console.warn('[dexerion] profile save failed', this.lastError);
@@ -416,4 +806,5 @@ class ProfileStore {
   }
 }
 
-module.exports = { ProfileStore, DEFAULT_SETTINGS, DEFAULT_FOCUS, SEARCH_ENGINES, writeJsonAtomic, readJson };
+module.exports = { ProfileStore, DEFAULT_SETTINGS, DEFAULT_FOCUS, SEARCH_ENGINES, writeJsonAtomic, readJson,
+  DEFAULT_AI_CONTEXT_CHARS, isAiContextChars };

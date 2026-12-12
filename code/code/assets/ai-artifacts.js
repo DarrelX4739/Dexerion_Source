@@ -551,7 +551,7 @@
           .filter((f) => f.name !== 'artifact.json')
           .map((f) => ({ path: f.name, content: drafts.has(f.name) ? drafts.get(f.name) : f.content }));
         Promise.resolve(bridge.invoke('dex:ai-artifact-source-save', {
-          chatId: options.chatId, index: options.index, files: payloadFiles, note: 'edited in Code',
+          chatId: options.chatId, index: options.index, files: payloadFiles, baseVersion: Number(artifact.version) || 1, note: 'edited in Code',
         })).then((res) => {
           saving = false;
           if (!res || !res.ok) { toast(options, (res && res.error) || 'Save failed.'); return; }
@@ -909,6 +909,9 @@
         return blockId && query ? { blockId, source, query } : null;
       }).filter(Boolean);
     } else if (raw.kind === 'site') {
+      // An ordinary chat repaint must retain the revision token; guessing v1
+      // would reject even legitimate inline edits after opening a saved chat.
+      out.version = Number.isSafeInteger(raw.version) && raw.version > 0 ? raw.version : 1;
       out.description = str(raw.description, 4000);
       out.html = str(raw.html, MAX_HTML);
       // Multi-file sites keep their manifest (path + content) so the preview
@@ -1229,10 +1232,31 @@
     + 'window.addEventListener("unhandledrejection",function(e){'
     + 'var r=e&&e.reason;send("error","Unhandled promise rejection: "+(r&&r.message?r.message:r),0);'
     + '});'
-    // Escape the generated page did not handle belongs to the overlay; checks
-    // after propagation so dialogs/menus that preventDefault keep their Escape.
-    + 'window.addEventListener("keydown",function(e){if(!e||e.key!=="Escape"||e.defaultPrevented)return;'
-    + 'setTimeout(function(){try{if(!e.defaultPrevented)post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
+    // Mirror the served reporter. Native top layers keep their own Escape;
+    // opaque focus and retargeted draft edits favor retaining the document.
+    // No generated-page prototype or private shadow content is accessed.
+    + 'var exitFocus=new WeakMap(),opaqueEditHost=null;'
+    + 'var isClosablePopover=function(n){return (n.popover==="auto"||n.popover==="hint")&&n.matches(":popover-open");};'
+    + 'var visibleNativeLayer=function(e){return document.querySelector("dialog:modal")||'
+    + 'Array.from(document.querySelectorAll("[popover]")).some(isClosablePopover)||'
+    + 'e.composedPath().some(function(n){return (n.localName==="dialog"&&n.matches("dialog:modal"))||isClosablePopover(n);});};'
+    + 'var guestFocus=function(){var a=document.activeElement,child;'
+    + 'while(a&&a.shadowRoot&&(child=a.shadowRoot.activeElement))a=child;return a;};'
+    // Opaque top-layer focus can match either focus selector on its host independently.
+    + 'var opaqueFocus=function(){var a=guestFocus();return a&&!a.shadowRoot&&(a===opaqueEditHost||'
+    + '(a.matches(":focus-within")!==a.matches(":focus")));};'
+    + 'var pageOwnsEscape=function(e){return visibleNativeLayer(e)||opaqueFocus();};'
+    + 'window.addEventListener("input",function(e){var source=e.composedPath()[0];'
+    + 'if(e.isTrusted&&e.composed&&source&&source===guestFocus()&&!source.shadowRoot&&'
+    + '!source.isContentEditable&&document.designMode!=="on"&&!/^(input|textarea|select|body|html)$/.test(source.localName))opaqueEditHost=source;},true);'
+    + 'window.addEventListener("focusin",function(){if(opaqueEditHost&&opaqueEditHost!==guestFocus())opaqueEditHost=null;},true);'
+    // A repeat can reach another native layer, even when neither is visible here.
+    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing)return;'
+    + 'if(e.repeat)e.preventDefault();else if(!pageOwnsEscape(e))exitFocus.set(e,guestFocus());},true);'
+    + 'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.repeat||e.isComposing||e.defaultPrevented||!exitFocus.has(e)||pageOwnsEscape(e))return;'
+    // Native dismissal can restore focus after dispatch. Keep the page in that case.
+    + 'var focused=exitFocus.get(e);setTimeout(function(){try{if(!e.defaultPrevented&&'
+     + 'focused===guestFocus()&&!pageOwnsEscape(e))post({kind:"escape"});}catch(err){}},0);},false);/*dexEscape*/'
     // The fit probe (/*dexFit*/): a page wider than its slot explains itself
     // once per width change. Deliberately soft — a scrollable table is often
     // intentional — and it never spams on every resize tick.
@@ -2459,6 +2483,19 @@
     let currentPage = '';
     const pagesRow = node(doc, 'div', 'dxa-pages');
     pagesRow.hidden = true;
+    function revealCurrentPage() {
+      const selected = pagesRow.querySelector('[aria-current="page"]');
+      const width = pagesRow.clientWidth;
+      if (!selected || !width) return;
+      const left = pagesRow.getBoundingClientRect().left + pagesRow.clientLeft;
+      const right = left + width;
+      const button = selected.getBoundingClientRect();
+      // Scroll just this strip. A shortcut or a link inside the iframe must
+      // not move keyboard focus, the outer viewport, or the chat history.
+      if (button.left < left) pagesRow.scrollLeft += button.left - left;
+      else if (button.right > right) pagesRow.scrollLeft += Math.min(button.left - left, button.right - right);
+    }
+    wrap.__dxaRevealPage = revealCurrentPage;
     const paintPages = (info, entry) => {
       const list = arr(info);
       pagesRow.replaceChildren();
@@ -2480,13 +2517,16 @@
         b.onclick = () => navigatePage(path);
         pagesRow.appendChild(b);
       }
+      revealCurrentPage();
     };
     const paintActive = (page) => {
       Array.from(pagesRow.children).forEach((b) => {
         const on = b.title === page;
         b.classList.toggle('on', on);
+        if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
+      revealCurrentPage();
     };
     const paintPageLabel = (path) => {
       const info = siteInfo && arr(siteInfo.pageInfo).find((p) => p && p.path === path);
@@ -2496,6 +2536,7 @@
     };
     const navigatePage = (page) => {
       if (!siteInfo || !page) return;
+      cancelStage();
       currentPage = page;
       previewPrefsSet(chatKey, { page });
       frame.src = 'dexsite://' + siteInfo.id + '/' + page + '?v=' + Date.now();
@@ -2518,10 +2559,19 @@
     // rebinds `frame`, so every closure that touches the live preview
     // (console capture, edit mode, restart, width presets) follows. The first
     // serve navigates in place: there is nothing on screen to flash.
+    let staging = null;
+    const cancelStage = () => {
+      if (!staging) return;
+      clearTimeout(staging.timer);
+      staging.next.remove();
+      staging = null;
+    };
     const stageFrame = (src, sandboxAttr) => {
+      cancelStage();
       const next = doc.createElement('iframe');
-      next.className = frame.className;
-      next.title = frame.title;
+      const old = frame;
+      next.className = old.className;
+      next.title = old.title;
       if (sandboxAttr) next.setAttribute('sandbox', sandboxAttr);
       next.setAttribute('allow', '');
       next.setAttribute('referrerpolicy', 'no-referrer');
@@ -2530,33 +2580,31 @@
       next.style.width = '100%';
       next.style.height = '100%';
       next.style.visibility = 'hidden';
-      const old = frame;
-      frameBox.appendChild(next);
-      let swapped = false;
-      const swap = () => {
-        if (swapped) return;
-        swapped = true;
-        try {
-          next.style.position = '';
-          next.style.inset = '';
-          next.style.width = '';
-          next.style.height = '';
-          next.style.visibility = '';
-          frameBox.replaceChild(next, old);
-          frame = next;
-        } catch { /* keep the old frame on any swap failure */ }
-      };
-      next.addEventListener('load', swap, { once: true });
-      // If the staged page never loads (host gone, navigation refused), fall
-      // back to navigating the live frame in place — never leave a dead
-      // preview hidden behind a twin.
-      setTimeout(() => {
-        if (swapped || frame === next) return;
-        try { next.remove(); } catch {}
-        try { old.src = src; } catch {}
+      const state = { next, timer: null };
+      staging = state;
+      next.addEventListener('load', () => {
+        if (staging !== state) return;
+        clearTimeout(state.timer);
+        staging = null;
+        // Moving an already mounted iframe with replaceChild destroys its
+        // browsing context in Chromium. Switch visibility in place instead.
+        next.className = old.className;
+        frame = next;
+        old.remove();
+        next.removeAttribute('style');
+      }, { once: true });
+      next.addEventListener('error', () => { if (frame === next) onPreviewError(); });
+      // A superseded timeout must not navigate an even newer live preview.
+      state.timer = setTimeout(() => {
+        if (staging !== state) return;
+        cancelStage();
+        if (frame === old) old.src = src;
       }, 12000);
+      // Set src before attachment so staging never promotes an initial blank
+      // document. Subsequent in-frame loads still re-arm preview edit mode.
       next.src = src;
-      return next;
+      next.addEventListener('load', () => { if (frame === next) onPreviewLoad(); });
+      frameBox.appendChild(next);
     };
     // Serve the file set from its virtual host. Returns false when serving is
     // not possible (no bridge, or no files), so the caller keeps the flattened
@@ -2567,8 +2615,9 @@
     const serveAndLoad = (next) => {
       const source = next || liveArtifact();
       const bridge = GLOBAL && GLOBAL.dexerion;
-      if (!arr(source.files).length || !bridge || typeof bridge.invoke !== 'function') return false;
+      cancelStage();
       const seq = ++serveSeq;
+      if (!arr(source.files).length || !bridge || typeof bridge.invoke !== 'function') return false;
       Promise.resolve(bridge.invoke('dex:ai-site-serve', { artifact: source })).then((res) => {
         if (seq !== serveSeq) return;   // a newer serve superseded this one
         if (!res || !res.ok || !res.id) throw new Error((res && res.error) || 'Could not serve the site');
@@ -2597,6 +2646,7 @@
         paintPages(info, target);
         paintPageLabel(target);
       }).catch(() => {
+        if (seq !== serveSeq) return;
         if (siteInfo) {
           // A reload failure keeps the running preview — but it must SAY so,
           // or the person believes the save is live in the preview (V20).
@@ -2674,16 +2724,21 @@
     };
     wrap.append(bar, frameBox);
     frameBox.appendChild(frame);
-    // Number keys 1-9 switch preview pages (multi-page sites only).
-    wrap.addEventListener('keydown', (e) => {
-      if (!siteInfo || !arr(siteInfo.pages).length) return;
-      const n = Number(e.key);
-      if (n < 1 || n > 9) return;
-      const pages = arr(siteInfo.pages);
-      if (n > pages.length) return;
+    // Leave normal Tab, editing and browser shortcuts intact. Hosted page
+    // paths are strings; pageInfo is the separate title/path object list.
+    const pageShortcut = (e) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+          !/^[1-9]$/.test(e.key) || e.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      const pages = arr(siteInfo && siteInfo.pages);
+      const path = pages[Number(e.key) - 1];
+      if (pages.length < 2 || typeof path !== 'string' || !path) return;
       e.preventDefault();
-      navigatePage(pages[n - 1].path);
-    }, true);
+      if (path !== currentPage) navigatePage(path);
+    };
+    wrap.addEventListener('keydown', pageShortcut);
+    // On a standalone preview the same group lives in the outer menu. When
+    // still inline, the handled event bubbles to wrap already prevented.
+    pagesRow.addEventListener('keydown', pageShortcut);
     if (siteFiles.length) {
       if (!serveAndLoad(artifact)) frame.srcdoc = safeSiteHtml(artifact.html, { files: siteFiles });
     } else {
@@ -2715,6 +2770,7 @@
     openCodeBtn.type = 'button';
     openCodeBtn.title = 'Open the source behind this preview';
     openCodeBtn.onclick = () => {
+      if (typeof opts?.onOpenCode === 'function') { opts.onOpenCode(); return; }
       const code = wrap.parentElement && wrap.parentElement.querySelector('.dxa-code');
       if (!code) {
         const btn = wrap.parentElement && wrap.parentElement.querySelector('.dxa-actions .dxa-btn');
@@ -2832,7 +2888,7 @@
       const bridge = GLOBAL && GLOBAL.dexerion;
       if (!bridge || typeof bridge.invoke !== 'function') { hideEditBar(); return; }
       Promise.resolve(bridge.invoke('dex:ai-artifact-source-save', {
-        chatId: opts.chatId, index: opts.index, files: nextFiles, note: 'edited text in the preview',
+        chatId: opts.chatId, index: opts.index, files: nextFiles, baseVersion: Number(liveArtifact().version) || 1, note: 'edited text in the preview',
       })).then((res) => {
         if (res && res.ok && res.artifact) {
           if (typeof opts.setArtifact === 'function') opts.setArtifact(res.artifact);
@@ -2938,8 +2994,8 @@
           openEditBar(ev.data);
           return;
         }
-        // The generated page's reporter only forwards Escape that the page
-        // itself did not preventDefault (dialogs/menus keep their own). Relay
+        // The reporter only forwards a deliberate Escape unclaimed by a
+        // native modal or page handler. Relay
         // it as a namespaced DOM event: an overlay listens, a chat card does
         // not, so the chat sidebar is never closed by a preview's Escape.
         if (ev.data.kind === 'escape') {
@@ -2958,8 +3014,8 @@
       } catch { /* a malformed message is ignored */ }
     };
     if (HOST && typeof HOST.addEventListener === 'function') HOST.addEventListener('message', onMessage);
-    frame.addEventListener('error', () => { previewFailed = true; showIssue('error', 'This preview could not be loaded — open Code to inspect the page.'); });
-    frame.addEventListener('load', () => {
+    const onPreviewError = () => { previewFailed = true; showIssue('error', 'This preview could not be loaded — open Code to inspect the page.'); };
+    const onPreviewLoad = () => {
       // Edit mode lives inside the frame; a (re)load starts it off, so the
       // flag is re-sent to whatever document just loaded.
       if (editMode && frame.contentWindow) {
@@ -2970,7 +3026,9 @@
       if (!frame.srcdoc) return;
       if (previewFailed) return;
       if (!String(liveArtifact().html || '').trim()) showIssue('error', 'This page has no HTML to render.');
-    });
+    };
+    frame.addEventListener('error', () => onPreviewError());
+    frame.addEventListener('load', () => onPreviewLoad());
     const bridge = GLOBAL && GLOBAL.dexerion;
     if (bridge && typeof bridge.invoke === 'function') {
       Promise.resolve(bridge.invoke('dex:ai-artifact-diagnose', { artifact: liveArtifact() })).then((res) => {
@@ -3062,8 +3120,7 @@
     const head = node(doc, 'div', 'dxa-head');
     const ident = node(doc, 'div', 'dxa-ident');
     ident.appendChild(node(doc, 'span', 'dxa-kind', kindLabel(artifact.kind)));
-    const cardTitle = node(doc, 'h3', 'dxa-title', artifact.title);
-    ident.appendChild(cardTitle);
+    ident.appendChild(node(doc, 'h3', 'dxa-title', artifact.title));
     head.appendChild(ident);
     const actions = node(doc, 'div', 'dxa-actions');
     // Two levels, so the row always fits: Open + Download HTML stay visible,
@@ -3159,6 +3216,7 @@
     sourcesBtn.type = 'button';
     sourcesBtn.setAttribute('aria-expanded', 'false');
     sourcesBtn.onclick = () => {
+      if (artifact.kind === 'site' && typeof options.onOpenCode === 'function') { options.onOpenCode(); return; }
       const open = card.querySelector('.dxa-code');
       if (open) {
         open.remove();
@@ -3195,7 +3253,9 @@
     let undoEditBtn = null;
     if (canEditReport) {
       undoEditBtn = menuItem('Undo edit', 'Restore the report text from before the last edit', () => undoLastEdit());
-      undoEditBtn.hidden = true;
+      // A reopened card already has its saved history. It need not be
+      // edited again for its first undo affordance to become available.
+      undoEditBtn.hidden = !arr(artifact.history).length;
     }
     // A multi-file site also exports its real project, not just the preview.
     if (artifact.kind === 'site' && arr(artifact.files).length) {
@@ -3303,6 +3363,19 @@
         menu.style.top = Math.round(top) + 'px';
       } catch { /* fall back to the CSS defaults */ }
     }
+    if (options.sidebarMenus === true) {
+      const dismiss = node(doc, 'button', 'dxa-menu-item ai-explicit-close ai-menu-dismiss');
+      dismiss.type = 'button'; dismiss.title = 'Close artifact actions';
+      dismiss.setAttribute('aria-label', 'Close artifact actions');
+      dismiss.setAttribute('role', 'menuitem');
+      dismiss.innerHTML = "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M6 6l12 12M18 6 6 18\"/></svg>";
+      dismiss.onclick = (event) => {
+        event?.stopPropagation();
+        closeMenu();
+        try { moreBtn.focus({ preventScroll: true }); } catch { /* best effort */ }
+      };
+      menu.appendChild(dismiss);
+    }
     moreBtn.onclick = () => {
       const next = menu.hidden;
       closeMenu();
@@ -3371,6 +3444,14 @@
     let body = buildBody(artifact);
     card.appendChild(body);
     card.appendChild(issueHost);
+    if (artifact.kind === 'site') card.__dxaSavedSite = (next) => {
+      if (!next || next.kind !== 'site') return;
+      artifact = next;
+      if (typeof options.onArtifactSaved === 'function') options.onArtifactSaved(next);
+      body.__dxaReload(next);
+      const chip = card.querySelector('.dxa-files');
+      if (chip) chip.textContent = fileCountLabel(arr(next.files).length);
+    };
 
     // Chat previews cap the report body (see ai-artifacts.css): when the
     // document overflows the cap, fade the cut. The check waits one frame so
@@ -3393,7 +3474,6 @@
     function replaceCardArtifact(next) {
       if (!next) return;
       artifact = next;
-      cardTitle.textContent = next.title || '';
       if (typeof options.onArtifactSaved === 'function') options.onArtifactSaved(next);
       // Old diagnostics describe the old site; clear them before the fresh
       // render attaches its own issue strip to the same chat-level host.
@@ -3517,7 +3597,6 @@
       }
       if (undoEditBtn) undoEditBtn.hidden = !(arr(artifact.history).length);
     };
-    if (canEditReport && typeof options.onBindReport === 'function') options.onBindReport(replaceCardArtifact);
     container.appendChild(card);
     // The whole card is the affordance (Dia/Claude-style): clicking anywhere
     // on it opens the report viewer. Controls inside and text selections keep

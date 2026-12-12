@@ -1,0 +1,491 @@
+const { it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+const source = path.resolve(__dirname, '../../code');
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+async function startPage(name, invoke) {
+  const dom = new JSDOM(fs.readFileSync(path.join(source, 'src/renderer/pages', name), 'utf8'), {
+    url: 'https://fixture.invalid/',
+    runScripts: 'outside-only',
+  });
+  dom.window.dexerion = { invoke, on() {} };
+  for (const script of dom.window.document.querySelectorAll('script:not([src])')) dom.window.eval(script.textContent);
+  await flush();
+  return dom;
+}
+
+it('reading list displays a saved item, marks it read and filters unread items', async () => {
+  const item = { id: 'one', url: 'https://example.com/', title: 'Alpine field notes', read: false };
+  const dom = await startPage('reading.html', async (channel, action, id) => {
+    assert.equal(channel, 'dex:reading-list');
+    if (action === 'toggle') {
+      assert.equal(id, item.id);
+      item.read = !item.read;
+    }
+    return [{ ...item }];
+  });
+  try {
+    const $ = id => dom.window.document.getElementById(id);
+    assert.match($('list').textContent, /Alpine field notes/);
+    dom.window.document.querySelector('[aria-label="Mark read: Alpine field notes"]').click();
+    await flush();
+    assert.match($('list').textContent, /Mark unread/);
+    $('filter').value = 'unread';
+    $('filter').dispatchEvent(new dom.window.Event('change'));
+    assert.match($('list').textContent, /No pages/);
+  } finally { dom.window.close(); }
+});
+
+it('privacy controls show stored settings and submit exact hostname exceptions', async () => {
+  const defaults = { trackingMode: 'off', httpsOnly: false, trackingExceptions: [], httpsExceptions: [], blockedTrackers: 4 };
+  let patch;
+  const dom = await startPage('privacy.html', async (channel, input) => {
+    assert.equal(channel, 'dex:privacy-settings');
+    patch = input;
+    return { ...defaults, ...input };
+  });
+  try {
+    const $ = id => dom.window.document.getElementById(id);
+    assert.equal($('controls').disabled, false);
+    assert.match($('blocked').textContent, /^4 tracking requests/);
+    $('tracking').value = 'strict';
+    $('https').checked = true;
+    $('https-exceptions').value = 'old.example.com\n\nlocalhost';
+    $('privacy').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    assert.match($('status').textContent, /Privacy settings saved/);
+    assert.equal(patch.trackingMode, 'strict');
+    assert.equal(patch.httpsOnly, true);
+    assert.deepEqual(Array.from(patch.httpsExceptions), ['old.example.com', 'localhost']);
+  } finally { dom.window.close(); }
+});
+
+async function privacySaveFixture() {
+  const stored={trackingMode:'standard',httpsOnly:true,trackingExceptions:[],httpsExceptions:[],
+    autoplayDefault:'allow',autoplayAllowedHosts:[],autoplayBlockedHosts:[],blockedTrackers:65};
+  const pending=[];
+  const dom=await startPage('privacy.html',async(channel,patch)=>{
+    if(channel==='dex:popup-site-settings')return [];
+    assert.equal(channel,'dex:privacy-settings');
+    if(!patch)return structuredClone(stored);
+    const snapshot=structuredClone({...stored,...patch});
+    return new Promise((resolve,reject)=>pending.push({patch,resolve:(data=snapshot)=>resolve(data),reject}));
+  });
+  const d=dom.window.document;
+  const $=id=>d.getElementById(id);
+  return {dom,d,$,pending,
+    save(){$('privacy').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));},
+    status:()=>$('status').textContent,
+  };
+}
+
+it('a privacy Save response keeps later draft text, selection and focus until a new explicit Save',async()=>{
+  const f=await privacySaveFixture();
+  const {$,d,pending}=f;
+  try{
+    $('tracking').value='strict';
+    f.save();
+    assert.equal(pending.length,1);
+    assert.equal(pending[0].patch.trackingMode,'strict');
+    assert.deepEqual(Array.from(pending[0].patch.trackingExceptions),[]);
+    const hosts=$('tracking-exceptions');
+    const typed='  owned-draft.example.test  \n';
+    hosts.focus();hosts.value=typed;hosts.setSelectionRange(3,14);
+    pending[0].resolve();await flush();
+    assert.equal(d.activeElement,hosts);
+    assert.equal(hosts.value,typed);
+    assert.deepEqual([hosts.selectionStart,hosts.selectionEnd],[3,14]);
+    assert.equal(pending.length,1,'a later edit must not be saved automatically');
+    assert.match(f.status(),/newer edits are still unsaved/);
+    f.save();
+    assert.deepEqual(Array.from(pending[1].patch.trackingExceptions),['owned-draft.example.test']);
+    pending[1].resolve();await flush();
+    assert.equal(f.status(),'Privacy settings saved. Reload open pages to apply changes.');
+    assert.equal(hosts.value,'owned-draft.example.test','a current successful Save still displays the canonical saved setting');
+  }finally{f.dom.window.close();}
+});
+
+it('older privacy Save successes or failures cannot replace the latest draft or status',async()=>{
+  const f=await privacySaveFixture();
+  const {$,pending}=f;
+  try{
+    $('tracking').value='strict';f.save();
+    $('tracking').value='off';$('https').checked=false;f.save();
+    pending[1].resolve();await flush();
+    const mostRecent=f.status();
+    assert.match(mostRecent,/Privacy settings saved/);
+    pending[0].resolve();await flush();
+    assert.equal($('tracking').value,'off');assert.equal($('https').checked,false);
+    assert.equal(f.status(),mostRecent);
+    $('tracking').value='standard';f.save();
+    $('tracking').value='strict';f.save();
+    pending[3].reject(new Error('Synthetic latest validation failure'));await flush();
+    assert.equal(f.status(),'Synthetic latest validation failure');
+    pending[2].reject(new Error('Older failure'));await flush();
+    assert.equal(f.status(),'Synthetic latest validation failure');
+    assert.equal($('tracking').value,'strict');
+    assert.equal(pending.length,4);
+  }finally{f.dom.window.close();}
+});
+
+it('the vendored Readability extraction produces bounded article blocks', () => {
+  const main = fs.readFileSync(path.join(source, 'src/main/browser.js'), 'utf8');
+  const vendor = fs.readFileSync(path.join(source, 'assets/vendor/readability.js'), 'utf8');
+  // Exercise the actual isolated-world program, not a test-only rewrite.
+  const marker = 'const article = await wc.executeJavaScriptInIsolatedWorld(792, [{ code: `';
+  const start = main.indexOf(marker);
+  assert.notEqual(start, -1);
+  const code = main.slice(start + marker.length).split('` }])')[0].replace('${readerScript}', () => vendor);
+  const dom = new JSDOM('<title>Mountain field notes</title><main><article><h1>Mountain field notes</h1>' +
+    '<p>Snowgum trees are a familiar sight on the alpine ridges. At the lake we watched the changing light and noted the tracks left in the snow.</p>' +
+    '<p>The second snowgum stood by the walking trail, where we stopped to sketch the view and record the weather before heading home.</p></article></main>', {
+      url: 'https://example.com/article',
+      runScripts: 'outside-only',
+    });
+  try {
+    const article = dom.window.eval(code);
+    assert.equal(article.title, 'Mountain field notes');
+    assert.ok(article.blocks.some(b => b.text.startsWith('Snowgum trees')));
+  } finally { dom.window.close(); }
+});
+
+it('Bookmarks displays saved-tab folders and refreshes without mixing ordinary bookmarks', async () => {
+  const item = { id: 'a', title: 'Personal page', url: 'https://other.test/' };
+  const grouped = { id: 'b', title: 'From a tab', url: 'https://example.com/', tabFolderId: 'f1' };
+  const dom = new JSDOM(fs.readFileSync(path.join(source, 'src/renderer/pages/bookmarks.html'), 'utf8'), {
+    url: 'https://fixture.invalid/', runScripts: 'outside-only',
+  });
+  const bookmarks = { roots: { bar: [], other: [item, grouped] }, tabFolders: [{ id: 'f1', name: 'Tabs, today' }] };
+  dom.window.eval(fs.readFileSync(path.join(source, 'assets/bookmark-tree.js'), 'utf8'));
+  let onChange;
+  let moved;
+  dom.window.DexPage = { guard: task => task() };
+  dom.window.dexerion = {
+    on: (event, fn) => { assert.equal(event, 'dex:bookmarks-changed'); onChange = fn; },
+    invoke: async (channel, ...args) => {
+      if (channel === 'dex:bookmark-move') {
+        moved = args;
+        bookmarks.roots.other = [item];
+        bookmarks.roots.bar = [{ ...grouped, tabFolderId: undefined }];
+        bookmarks.tabFolders = [];
+        return;
+      }
+      assert.equal(channel, 'dex:get-state');
+      return { bookmarks };
+    },
+  };
+  try {
+    for (const script of dom.window.document.querySelectorAll('script:not([src])')) dom.window.eval(script.textContent);
+    await flush();
+    const $ = id => dom.window.document.getElementById(id);
+    assert.match($('tab-folders').querySelector('summary').textContent, /Tabs, today.*1 bookmark/);
+    assert.match($('tab-folders').querySelector('.bookmark-link').textContent, /From a tab/);
+    assert.match($('other').textContent, /Personal page/);
+    assert.doesNotMatch($('other').textContent, /From a tab/);
+    $('tab-folders').querySelector('details').open = false;
+    onChange();
+    await flush();
+    assert.equal($('tab-folders').querySelector('details').open, false);
+    $('tab-folders').querySelector('.actions button').click();
+    await flush();
+    assert.deepEqual(JSON.parse(JSON.stringify(moved)), [{id:'b',url:grouped.url,root:'other',folderId:'f1'}, 'bar']);
+    assert.equal($('tab-folders').childElementCount, 0);
+    assert.match($('bar').textContent, /From a tab/);
+  } finally { dom.window.close(); }
+});
+
+it('omnibox protects a draft only while editing the active tab', async () => {
+  const renderer = path.join(source, 'src/renderer');
+  const dom = new JSDOM(fs.readFileSync(path.join(renderer, 'shell.html'), 'utf8'), {
+    url: 'file:///dexerion/renderer/shell.html', runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  const { document } = window;
+  const address = document.getElementById('omnibox');
+  const first = { id: 'first', url: 'https://example.test/initial' };
+  const second = { id: 'second', url: 'dexerion://newtab' };
+  const subscriptions = new Map();
+  const submissions = [];
+  const state = active => ({ active, tabs: [{ ...first }, second], extensions: [] });
+  const emit = (channel, arg) => {
+    for (const handler of subscriptions.get(channel) || []) handler(arg);
+  };
+  window.dexerion = {
+    on(channel, handler) {
+      if (!subscriptions.has(channel)) subscriptions.set(channel, []);
+      subscriptions.get(channel).push(handler);
+    },
+    onRendererEvent(channel, handler) { this.on(channel, handler); },
+    async invoke(channel, ...args) {
+      if (channel === 'dex:get-state') return state('first');
+      if (channel === 'dex:navigate') submissions.push(args);
+    },
+  };
+
+  try {
+    window.matchMedia = () => ({matches:false, addEventListener() {}});
+    window.eval(fs.readFileSync(path.join(renderer, 'shell-appearance.js'), 'utf8'));
+    window.eval(fs.readFileSync(path.join(renderer, 'shell.js'), 'utf8'));
+    await flush();
+    assert.equal(address.value, first.url);
+    const pointer = () => new window.PointerEvent('pointerdown', { button: 0, isPrimary: true, bubbles: true, cancelable: true });
+    assert.equal(address.dispatchEvent(pointer()), false, 'first press should prevent the default caret placement');
+    assert.equal(document.activeElement, address);
+    assert.deepEqual([address.selectionStart, address.selectionEnd], [0, first.url.length]);
+    assert.equal(address.dispatchEvent(pointer()), true, 'later presses should leave caret behavior to Chromium');
+
+    address.value = 'unsubmitted draft';
+    address.dispatchEvent(new window.Event('input', { bubbles: true }));
+    first.url = 'https://example.test/after-redirect';
+    emit('dex:state', state('first'));
+    assert.equal(address.value, 'unsubmitted draft');
+    emit('dex:omnibox-release', 'second');
+    assert.equal(document.activeElement, address, 'a different tab gaining focus must not affect this draft');
+    emit('dex:omnibox-release', 'first');
+    assert.notEqual(document.activeElement, address);
+    assert.equal(address.value, first.url);
+
+    address.focus();
+    address.value = 'fresh query';
+    address.dispatchEvent(new window.Event('input', { bubbles: true }));
+    address.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true }));
+    await flush();
+    assert.deepEqual(submissions, []);
+    address.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await flush();
+    assert.deepEqual(submissions.map(([tab, input, source]) => [tab, input, source?.source]), [['first', 'fresh query', 'omnibox']]);
+    first.url = 'https://example.test/results?q=fresh%20query';
+    emit('dex:state', state('first'));
+    assert.equal(address.value, first.url);
+
+    address.focus();
+    address.value = '!docs';
+    address.dispatchEvent(new window.Event('input', { bubbles: true }));
+    address.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await flush();
+    assert.deepEqual(submissions[1].slice(0, 2), ['first', '!docs']);
+    assert.equal(submissions[1][2].source, 'typed');
+
+    address.focus();
+    address.value = 'another draft';
+    address.dispatchEvent(new window.Event('input', { bubbles: true }));
+    emit('dex:state', state('second'));
+    assert.equal(address.value, '', 'switching tabs must not leak a draft or show the new-tab special URL');
+    assert.notEqual(document.activeElement, address);
+  } finally { window.close(); }
+});
+
+it('two Settings tabs can save different fields without resetting the other view', async () => {
+  const saved={searchEngine:'google',downloadDir:'/initial',showBookmarksBar:false,skin:'dexerion',theme:'dark',accent:'#1f6f6b'};
+  const patches=[];
+  let rejectSearch=false;
+  const invoke=async(channel,value)=>{
+    if(channel==='dex:settings')return {...saved};
+    if(channel==='dex:settings-save'){
+      patches.push({...value});
+      if(rejectSearch && value.searchEngine)throw new Error('Fixture could not save search engine');
+      return {...Object.assign(saved,value)};
+    }
+    if(channel==='dex:logins'||channel==='dex:ai-memory-list')return [];
+    if(channel==='dex:update-status')return {supported:false};
+    return {};
+  };
+  const a=await startPage('settings.html',invoke), b=await startPage('settings.html',invoke);
+  try{
+    a.window.document.getElementById('bar').click();
+    await flush();
+    const location=b.window.document.getElementById('dl');
+    location.value='/new-location';
+    location.dispatchEvent(new b.window.Event('change'));
+    await flush();
+    assert.deepEqual(patches,[{showBookmarksBar:true},{downloadDir:'/new-location'}]);
+    assert.equal(saved.showBookmarksBar,true,'a different setting retains the already-saved bookmark toolbar');
+    const engine=b.window.document.getElementById('se');
+    rejectSearch=true;
+    engine.value='bing';
+    engine.dispatchEvent(new b.window.Event('change'));
+    await flush();
+    assert.equal(engine.value,'google');
+    assert.match(b.window.document.getElementById('saved').textContent,/could not save search engine/i);
+  }finally{a.window.close();b.window.close();}
+});
+
+async function bookmarkEntryFixture(t, bookmarks) {
+  const parity=require('../../code/src/main/browser-parity');
+  const calls=[], reads=[], readFailures=[];
+  let holdReads=false, notify;
+  const clone=data=>JSON.parse(JSON.stringify(data));
+  const dom=new JSDOM(fs.readFileSync(path.join(source,'src/renderer/pages/bookmarks.html'),'utf8'),
+    {url:'https://fixture.test/bookmarks',runScripts:'outside-only',pretendToBeVisual:true});
+  t.after(()=>dom.window.close());
+  const {document}=dom.window;
+  dom.window.eval(fs.readFileSync(path.join(source,'assets/bookmark-tree.js'),'utf8'));
+  dom.window.DexPage={guard:async task=>{try{return await task();}catch{return null;}}};
+  dom.window.dexerion={
+    on(event,fn){assert.equal(event,'dex:bookmarks-changed');notify=fn;},
+    invoke(channel,...args){
+      if(channel==='dex:get-state'){
+        const snapshot=clone(bookmarks);
+        if(holdReads)return new Promise((resolve,reject)=>{
+          reads.push(()=>resolve({bookmarks:snapshot}));
+          readFailures.push(()=>reject(Error('Owned snapshot unavailable')));
+        });
+        return Promise.resolve({bookmarks:snapshot});
+      }
+      assert.ok(['dex:bookmark-entry-remove','dex:bookmark-move'].includes(channel),channel);
+      const [target,dest]=clone(args);
+      return new Promise((resolve,reject)=>calls.push({
+        channel,target,dest,
+        commit(){bookmarks=channel==='dex:bookmark-move'?parity.placeBookmark(bookmarks,target,dest):parity.removeBookmarkEntry(bookmarks,target);},
+        resolve(){resolve(true);},reject,
+      }));
+    },
+  };
+  for(const script of document.querySelectorAll('script:not([src])'))dom.window.eval(script.textContent);
+  await flush();
+  return {
+    document,calls,reads,readFailures,notify:()=>notify(),holdReads:()=>{holdReads=true;},data:()=>bookmarks,
+    moveFromOtherWindow(target,destination){bookmarks=parity.placeBookmark(bookmarks,target,destination);},
+    row:(section,id)=>document.querySelector(`#${section} [data-bookmark="${id}"]`),
+    status:()=>document.getElementById('bookmarks-organizer-status').textContent,
+    button:(section,id,action)=>document.querySelector(`#${section} [data-bookmark="${id}"] [data-bookmark-action="${action}"]`),
+    repeat(target,key='Enter'){return target.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key,repeat:true,bubbles:true,cancelable:true}));},
+  };
+}
+const bookmarkFixtureRow=(id,folder)=>({id,url:'https://example.test/'+id,title:'Fixture '+id,...(folder?{tabFolderId:folder}:{})});
+
+it('Bookmark Remove suppresses a held gesture before and after result, and restores the next exact action',async t=>{
+  const a=bookmarkFixtureRow('a'), b=bookmarkFixtureRow('b'), c=bookmarkFixtureRow('c');
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[a],other:[a,b,c]},tabFolders:[]});
+  let del=f.button('other','a','remove');
+  del.focus();del.click();
+  assert.equal(del.getAttribute('aria-disabled'),'true');
+  assert.equal(f.repeat(del),false);
+  assert.equal(f.repeat(del,' '),false);
+  del.click();f.button('other','a','move').click(); // pending guard even for separate native click attempts
+  assert.equal(f.calls.length,1);
+  assert.deepEqual(f.calls[0].target,{id:'a',url:a.url,root:'other',folderId:null});
+  f.calls[0].commit();
+  f.notify();await flush(); // native notification before invoke settlement
+  assert.equal(f.row('other','a'),null);
+  assert.ok(f.row('bar','a'),'same imported id and URL in another root stays');
+  del=f.button('other','b','remove');
+  assert.equal(f.document.activeElement,del);
+  assert.equal(f.repeat(del),false,'a repeat does not remove the next row');
+  f.calls[0].resolve();await flush();
+  del=f.button('other','b','remove');
+  assert.equal(f.document.activeElement,del);
+  assert.match(f.status(),/Bookmark removed/);
+  del.click();
+  assert.equal(f.calls.length,2,'a new explicit press applies to the next row');
+  f.calls[1].commit();f.calls[1].resolve();await flush();
+  assert.equal(f.document.activeElement,f.button('other','c','remove'));
+});
+
+it('Bookmark move stays one exact invocation until the latest issued snapshot paints',async t=>{
+  const a=bookmarkFixtureRow('a');
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[],other:[a]},tabFolders:[]});
+  const pin=f.button('other','a','move');
+  pin.focus();pin.click();
+  f.holdReads();
+  f.notify();await flush(); // older read captured the original row
+  f.calls[0].commit();f.calls[0].resolve();await flush(); // reply-before-notification
+  f.notify();await flush(); // third and newest read
+  assert.equal(f.reads.length,3);
+  f.reads[1]();f.reads[0]();await flush();
+  assert.equal(f.row('other','a')!==null,true,'older replies must not paint or clear the pending old tuple');
+  assert.equal(pin.getAttribute('aria-disabled'),'true');
+  pin.click();
+  assert.equal(f.calls.length,1);
+  assert.equal(f.repeat(pin),false);
+  f.reads[2]();await flush();
+  assert.equal(f.row('other','a'),null);
+  const unpin=f.button('bar','a','move');
+  assert.equal(f.document.activeElement,unpin);
+  assert.equal(unpin.getAttribute('aria-disabled'),null);
+  assert.equal(f.repeat(unpin),false,'holding the same key cannot reverse a move');
+  assert.match(f.status(),/pinned/);
+  unpin.click();
+  assert.equal(f.calls.length,2);
+  assert.deepEqual(f.calls[1].target,{id:'a',url:a.url,root:'bar',folderId:null});
+  assert.equal(f.calls[1].dest,'other');
+  f.calls[1].reject(Error('Fixture ended'));await flush();
+});
+
+it('Bookmark pending and focus are scoped to exact folder membership, then an explicit retry is allowed',async t=>{
+  const a=bookmarkFixtureRow('a','named'), b=bookmarkFixtureRow('a','other-folder');
+  const folders=[{id:'named',name:'One',kind:'custom'},{id:'other-folder',name:'Two',kind:'custom'}];
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[],other:[a,b]},tabFolders:folders});
+  const row=(folder,action)=>f.document.querySelector(`[data-folder="${folder}"] [data-bookmark-action="${action}"]`);
+  const one=row('named','remove');
+  one.focus();one.click();
+  const peer=row('other-folder','move');
+  assert.equal(peer.getAttribute('aria-disabled'),null);
+  peer.focus();peer.click();
+  assert.equal(f.calls.length,2);
+  assert.deepEqual(f.calls.map(x=>x.target.folderId),['named','other-folder']);
+  f.notify();await flush();
+  assert.equal(f.document.activeElement,row('other-folder','move'));
+  assert.equal(row('named','remove').getAttribute('aria-disabled'),'true');
+  assert.equal(row('other-folder','move').getAttribute('aria-disabled'),'true');
+  f.calls[0].reject(Error('Older transient fixture'));await flush();
+  f.calls[1].reject(Error('Newest transient fixture'));await flush();
+  assert.match(f.status(),/Newest transient fixture/);
+  assert.equal(row('named','remove').getAttribute('aria-disabled'),null);
+  assert.equal(row('other-folder','move').getAttribute('aria-disabled'),null);
+  assert.equal(f.document.activeElement,row('other-folder','move'));
+  row('other-folder','move').click();
+  f.calls[2].commit();
+  const external=f.document.getElementById('bookmark-export');
+  external.focus();
+  f.notify();await flush();
+  f.calls[2].resolve();await flush();
+  assert.equal(f.document.activeElement,external);
+  assert.ok(f.row('bar','a'));
+  assert.equal(f.data().roots.other[0].tabFolderId,'named');
+  assert.equal(f.data().roots.other.length,1);
+  assert.match(f.status(),/pinned/);
+});
+
+it('Bookmark removal of the last visible entry focuses a non-activating section title',async t=>{
+  const a=bookmarkFixtureRow('a'), f=await bookmarkEntryFixture(t,{roots:{bar:[],other:[a]},tabFolders:[]});
+  const del=f.button('other','a','remove');
+  del.focus();del.click();
+  f.calls[0].commit();f.calls[0].resolve();await flush();
+  assert.equal(f.document.activeElement,f.document.getElementById('bookmark-other-heading'));
+  assert.match(f.document.getElementById('other').textContent,/Nothing saved/);
+});
+
+it('a post-ACK bookmark snapshot unlocks a row legitimately restored to the exact original tuple by a peer',async t=>{
+  const a=bookmarkFixtureRow('a'), b=bookmarkFixtureRow('b');
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[],other:[a,b]},tabFolders:[]});
+  const original=()=>f.button('other','a','move');
+  original().focus();original().click();
+  f.holdReads();
+  f.calls[0].commit();
+  f.moveFromOtherWindow({id:a.id,url:a.url,root:'bar',folderId:null},'other');
+  f.notify();await flush();
+  f.reads[0]();await flush();
+  assert.equal(original().getAttribute('aria-disabled'),'true','a successful pre-ACK read must not release the pending operation');
+  assert.equal(f.document.activeElement,original());
+  f.calls[0].resolve();await flush();
+  f.readFailures[1]();await flush();
+  assert.equal(original().getAttribute('aria-disabled'),'true','a failed post-ACK read cannot unlock the old projection');
+  original().click();assert.equal(f.calls.length,1);
+  f.notify();f.notify();await flush();
+  f.reads[2]();await flush();
+  assert.equal(original().getAttribute('aria-disabled'),'true','an older superseded reply cannot unlock a still-visible stale projection');
+  f.reads[3]();await flush();
+  assert.equal(f.document.activeElement,original());
+  assert.equal(original().getAttribute('aria-disabled'),null);
+  const remove=f.button('other','a','remove');
+  assert.equal(remove.getAttribute('aria-disabled'),null);
+  assert.equal(f.repeat(remove),false,'a held continuation is still not a new action');
+  remove.click();assert.equal(f.calls.length,2);
+  assert.deepEqual(f.calls[1].target,{id:a.id,url:a.url,root:'other',folderId:null});
+  f.calls[1].commit();f.calls[1].resolve();await flush();
+  assert.deepEqual(f.data().roots.other,[b]);
+});

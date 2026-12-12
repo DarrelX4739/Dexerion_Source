@@ -38,6 +38,9 @@ function dueMsFromParts(dateStr, timeStr) {
   if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== day) {
     throw new Error('That due date does not exist.');
   }
+  // JS silently advances a wall time in a spring-forward gap. Never save
+  // 03:30 and tell the user their task is due at the nonexistent 02:30.
+  if (dt.getHours() !== hh || dt.getMinutes() !== mm) throw new Error('That local time does not exist on this date.');
   return { dueMs: dt.getTime(), hasTime };
 }
 
@@ -142,8 +145,8 @@ function reminderKind(task, nowMs) {
 // imminent: 30s from 10 minutes before the first pending reminder (the due
 // mark, or the 30-minute pre-notice if that comes first) until it fires; 5
 // minutes otherwise. An already-owed reminder counts as "now", so a task that
-// became due while the heartbeat was slow is picked up on the next tick and
-// then keeps the fast cadence until both of its reminders have fired.
+// became due while the heartbeat was slow is picked up on the next tick.
+// Only reminders that can still be delivered keep the fast cadence.
 
 // Earliest moment a reminder for this open task will fire (or has already
 // come due). Infinity when nothing is pending for the task.
@@ -155,13 +158,14 @@ function nextReminderAt(task, nowMs) {
   if (!Number.isFinite(due) || due <= 0) return Infinity;
   const candidates = [];
   if (!task.remindedDue) candidates.push(due);
-  if (!task.remindedPre) candidates.push(due - PRE_NOTIFY_MS);
+  // The pre-notice cannot be delivered at or after the deadline.
+  if (!task.remindedPre && now < due) candidates.push(due - PRE_NOTIFY_MS);
   if (!candidates.length) return Infinity;
   return Math.max(now, Math.min(...candidates));
 }
 
-// Heartbeat for the reminders sweep. `list` is the tasks of every account
-// (one account with a near reminder is enough to go fast). `opts` carries the
+// Heartbeat for one flat account list. The caller takes the shortest
+// cadence across accounts. `opts` carries the
 // named budgets from debloat-budgets.js:
 //   taskHeartbeatNearMs       — fast cadence while a reminder is imminent
 //   taskHeartbeatIdleMs       — cadence when nothing is near

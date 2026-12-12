@@ -1,8 +1,9 @@
 name: Dexerion S1 staged update rehearsal
 
 on:
+  workflow_call:
   push:
-    branches: [mock, S1]
+    branches: [mock, S1, beta, s1-github-update-rehearsal]
     paths:
       - '.github/workflows/dexerion-mock-updates.yml'
       - '.github/rehearsal/**'
@@ -21,8 +22,12 @@ env:
 
 jobs:
   windows:
-    name: Windows x64 legacy and staged upgrade
-    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1')
+    name: Windows x64 legacy and staged upgrade (${{ matrix.wrapper-mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        wrapper-mode: [untrusted-authenticode, manifest-only]
+    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) || github.ref == 'refs/heads/s1-github-update-rehearsal')
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -36,7 +41,9 @@ jobs:
           cache: npm
           cache-dependency-path: rehearsal/code/build/package-lock.json
       - name: Check stable Windows publisher admission rules without a production certificate
-        run: node --test rehearsal/.github/updates/windows-release-trust.test.cjs rehearsal/.github/updates/stable-predecessor.test.cjs rehearsal/code/build/installer/branded/windows-signing.test.cjs
+        run: node --test rehearsal/.github/updates/windows-release-trust.test.cjs rehearsal/.github/updates/stable-predecessor.test.cjs rehearsal/.github/updates/windows-download-alias.test.cjs rehearsal/.github/updates/verify-draft.test.cjs rehearsal/code/build/installer/branded/windows-signing.test.cjs
+      - name: Verify the fail-closed rehearsal branch guard
+        run: node --test rehearsal/.github/rehearsal/hosted-ref.test.cjs
       - name: Prepare exact S1 and local-only maintenance revisions
         working-directory: rehearsal
         shell: bash
@@ -100,7 +107,7 @@ jobs:
             Copy-Item -LiteralPath (Join-Path $app 'code/code/update-build-info.json') -Destination (Join-Path $out 'update-build-info.json')
           }
           Remove-Item Env:\DEX_PUBLIC_KEY
-      - name: Ensure the real unsigned rehearsal cannot be published
+      - name: Verify both admission policies against the actual rehearsal installer
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'dex-rehearsal/a'
@@ -119,16 +126,22 @@ jobs:
             throw "Expected an unsigned-Setup policy refusal, got: $reason"
           }
           Write-Host 'Production gate rejected the unsigned Setup for the expected trust reason.'
+          $size = (Get-Item -LiteralPath (Join-Path $out 'Dexerion-Setup-Branded.exe')).Length
+          $lock = (Get-FileHash -LiteralPath './a/code/build/package-lock.json' -Algorithm SHA256).Hash
+          & node rehearsal/.github/updates/windows-release-trust.cjs $receipt $sha dexerion-manifest $env:GITHUB_SHA "$size" $lock
+          if ($LASTEXITCODE -ne 0) { throw 'The manifest-only candidate must accept the exact native bytes without a Windows certificate.' }
           exit 0
       - name: Rehearse real legacy install, signed isolated update, recovery and uninstall
         shell: pwsh
         timeout-minutes: 15
+        env:
+          DEX_FIXTURE_WRAPPER_MODE: ${{ matrix.wrapper-mode }}
         run: |
-          & ./rehearsal/.github/rehearsal/windows.ps1 -Root (Join-Path $env:RUNNER_TEMP 'dex-rehearsal')
+          & ./rehearsal/.github/rehearsal/windows.ps1 -Root (Join-Path $env:RUNNER_TEMP 'dex-rehearsal') -WrapperMode $env:DEX_FIXTURE_WRAPPER_MODE
 
   linux:
     name: Linux x64 staged upgrade
-    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1')
+    if: (github.ref == 'refs/heads/mock' || github.ref == 'refs/heads/S1' || github.ref == 'refs/heads/beta' || (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) || github.ref == 'refs/heads/s1-github-update-rehearsal')
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -141,6 +154,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: rehearsal/code/build/package-lock.json
+      - name: Verify the fail-closed rehearsal branch guard
+        run: node --test rehearsal/.github/rehearsal/hosted-ref.test.cjs
       - name: Prepare exact S1 and local-only maintenance revisions
         working-directory: rehearsal
         shell: bash
@@ -165,7 +180,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth openbox xdotool xclip
+          sudo apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth openbox xdotool xclip x11-utils
           unshare --user --map-root-user --pid --fork true
       - name: Build enrolled Linux versions with a single disposable update key
         shell: bash
@@ -225,5 +240,33 @@ jobs:
           done
       - name: Rehearse clean install, signed isolated update, recovery and uninstall
         shell: bash
+        env:
+          DEX_VERIFY_INSTALLED_DESKTOP_LINKS: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/alpha' || (github.ref == 'refs/heads/release/public-readiness' || github.ref == 'refs/heads/review/dec07-native-qa')) && github.event.before == '7ae61d4577a26db0361a4baa609706925276467e' }}
         run: |
           xvfb-run -a -s '-screen 0 1280x900x24' bash rehearsal/.github/rehearsal/linux.sh "$RUNNER_TEMP/dex-rehearsal"
+      - name: Verify the retained notification sender in the exact review AppImage
+        id: review_appimage_notifications
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/review/dec07-native-qa' }}
+        working-directory: a/code/build
+        shell: bash
+        timeout-minutes: 8
+        env:
+          DEX_E2E_PRIVATE_NOTIFICATIONS: '1'
+          DEX_E2E_PRIVATE_NOTIFICATIONS_PACKAGED: '1'
+        run: |
+          if ! /usr/bin/python3 -c 'from gi.repository import Gio' || ! command -v dbus-run-session >/dev/null; then
+            sudo apt-get install -y --no-install-recommends python3-gi gir1.2-glib-2.0 dbus
+          fi
+          /usr/bin/python3 -c 'from gi.repository import Gio'
+          command -v dbus-run-session
+          export DEX_E2E_PACKAGED_EXECUTABLE="$RUNNER_TEMP/dex-rehearsal/a/browser.AppImage"
+          xvfb-run -a -s '-screen 0 1280x900x24' node scripts/test-task-notifications-linux.cjs
+          test -s task-notifications-linux-appimage.json
+      - name: Keep the exact review AppImage notification receipt
+        if: ${{ !cancelled() && steps.review_appimage_notifications.outcome == 'success' && github.ref == 'refs/heads/review/dec07-native-qa' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dexerion-review-linux-appimage-task-notifications
+          path: a/code/build/task-notifications-linux-appimage.json
+          if-no-files-found: error
+          retention-days: 7

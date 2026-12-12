@@ -1,0 +1,181 @@
+# One explicit E-dev stock-only synthetic microphone and camera control. No candidate, patch, or overlap.
+name: Dexerion Windows stock single-device synthetic consent controls
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-stock-media-single.yml']
+permissions:
+  contents: read
+jobs:
+  consent:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '2d540c6f887b9a84eca5cdd2eb4717f964688095'
+      && contains(github.event.head_commit.message, '[dexerion-windows-stock-media-single]')
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      DX_STOCK_PIN: '84dede1513a421544bddc12e1340be7524f3d4ed'
+      DX_STOCK_TREE: 'f029710746570f4e15bbe2eb2dfc6cdd351e06b1'
+      DX_MEDIA_RUNTIME_PIN: 'f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03'
+      DX_HARNESS_PARENT: '2d540c6f887b9a84eca5cdd2eb4717f964688095'
+      DX_BEFORE: ${{ github.event.before }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify test-only branch, allowlist and interactive host
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_REF -cne 'refs/heads/E-dev' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:DX_BEFORE -cne $env:DX_HARNESS_PARENT) { throw 'HOLD: media_workflow_scope' }
+          if ($env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: media_interactive_host' }
+          $head = git rev-parse HEAD
+          $parent = git show -s --format=%P HEAD
+          $trailer = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })[-1]
+          $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          $expected = @(
+            '.github/workflows/dexerion-windows-stock-media-single.yml',
+            'experiments/windows-media-consent/run_win_stock_media_single.cjs',
+            'experiments/windows-media-consent/ci_stock_media_receipt.cjs'
+          )
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $env:DX_HARNESS_PARENT -or
+              $trailer -cne '[dexerion-windows-stock-media-single]' -or
+              $paths.Count -ne $expected.Count -or
+              @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: media_commit_scope' }
+          $prior = @{
+            'experiments/windows-media-consent/qualify_win32_check.py' = 'ef25020e72e8b04cce6350660b38e706b5db592e'
+            'experiments/cloud-triad-windows/win32_native.py' = 'f7d7692bc0e1b425817a7d5bcecfb0c32ff4a43b'
+            'experiments/windows-media-consent/fixture.cjs' = '2a84eedc36b214d76fc0bea58063d9d2875f74ca'
+            'experiments/windows-media-consent/test-fixture.cjs' = '956aec4e4ef52c75c31c91ec496584c472e3338f'
+            'experiments/windows-media-consent/win_media_equivalent_pointer.py' = '58e6ae727e7b450db678c3141e1a1b41823ec540'
+            'experiments/windows-media-consent/run_win_media_qa_equivalent.cjs' = 'e73ef39511152597d3291be26fe3d93d2550e813'
+            'experiments/windows-media-consent/win_media_dpi_observer.py' = '48d7120c922a0c69074bd933662050acee90ed5c'
+          }
+          foreach ($file in $prior.Keys) {
+            if ((git rev-parse "HEAD:$file") -cne $prior[$file]) { throw 'HOLD: stock_media_single_peer_identity' }
+          }
+          $scope = Join-Path $env:RUNNER_TEMP ('dx-stock-media-single-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: media_temp_scope' }
+          New-Item -ItemType Directory -Path $scope -ErrorAction Stop | Out-Null
+          "DX_MEDIA_SCOPE=$scope" >> $env:GITHUB_ENV
+          Write-Output 'DEX_MEDIA_QA_SCOPE_PASS'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: '84dede1513a421544bddc12e1340be7524f3d4ed'
+          path: consent-stock
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          architecture: x64
+      - name: Verify the exact pristine stock tree
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $stock = Join-Path $env:GITHUB_WORKSPACE 'consent-stock'
+          if ((git -C $stock rev-parse HEAD) -cne $env:DX_STOCK_PIN -or
+              (git -C $stock rev-parse 'HEAD^{tree}') -cne $env:DX_STOCK_TREE -or
+              @(git -C $stock status --porcelain).Count -ne 0) { throw 'HOLD: stock_media_single_stock_identity' }
+          "DX_MEDIA_STOCK=$stock" >> $env:GITHUB_ENV
+          Write-Output "DEX_STOCK_MEDIA_SINGLE_STOCK_PASS $env:DX_STOCK_PIN $env:DX_STOCK_TREE"
+      - name: Set up the locked shared Electron test runtime
+        working-directory: consent-stock/code/build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          & npm.cmd ci --include=dev --no-audit --no-fund *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_locked_dependencies' }
+          & node node_modules/electron/install.js *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: media_locked_runtime' }
+          if (((Get-Content -LiteralPath 'node_modules/electron/dist/version' -Raw).Trim() -creplace '^v','') -cne '44.11.6') {
+            throw 'HOLD: media_electron_version'
+          }
+          $modules = Join-Path $env:DX_MEDIA_STOCK 'code/build/node_modules'
+          "DEX_MEDIA_QA_STOCK_MODULES=$modules" >> $env:GITHUB_ENV
+          "NODE_PATH=$modules" >> $env:GITHUB_ENV
+          $exe = Join-Path $modules 'electron/dist/electron.exe'
+          $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($exeSha -cne $env:DX_MEDIA_RUNTIME_PIN) { throw 'HOLD: media_repeat_runtime_identity' }
+          "DX_MEDIA_ELECTRON_SHA=$exeSha" >> $env:GITHUB_ENV
+          Write-Output "DEX_MEDIA_QA_RUNTIME_PASS 44.11.6 $exeSha"
+      - name: Verify existing x64 Python and copy exact synthetic control inputs
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $which = @(& python -I -S -B -c 'import os,struct,sys;assert sys.platform=="win32" and sys.version_info.major==3 and struct.calcsize("P")==8;print(os.path.realpath(sys.executable))' 2>$null)
+          if ($LASTEXITCODE -ne 0 -or $which.Count -ne 1 -or
+              ![IO.Path]::IsPathFullyQualified($which[0]) -or
+              (@('python.exe', 'python3.exe') -notcontains ([IO.Path]::GetFileName($which[0]))) -or
+              !(Test-Path -LiteralPath $which[0] -PathType Leaf)) { throw 'HOLD: stock_media_single_python_identity' }
+          $pythonExe = $which[0]
+          $pythonSha = (Get-FileHash -LiteralPath $pythonExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "DEX_MEDIA_QA_PYTHON=$pythonExe" >> $env:GITHUB_ENV
+          "DX_MEDIA_CTYPES_PYTHON_SHA=$pythonSha" >> $env:GITHUB_ENV
+          # Canonical source bytes from the already scoped Git commit; no checkout conversion.
+          $stage = @'
+          const fs=require('node:fs');
+          const path=require('node:path');
+          const {execFileSync}=require('node:child_process');
+          const {createHash}=require('node:crypto');
+          const pins={
+            'win_media_equivalent_pointer.py':'e3bb176aa26524e139255a12bdda5e4606083df275182cee969cacf191b1ea4c',
+            'win_media_dpi_observer.py':'d29ff73859e9ba6b7c1f8134bc178c93b4f9e3346e61dcf307867ea8e493a032',
+            'qualify_win32_check.py':'a0767cb5b4f65ca4ce47c07f615e2c194bc3a92c6163d578d24cd0f25e639d75',
+            'win32_native.py':'1614d85e0b31cb27d4092cf4311a6bc8160667e69598747419936eb4e5ee6753'
+          };
+          const leaves=['run_win_stock_media_single.cjs','ci_stock_media_receipt.cjs','win_media_equivalent_pointer.py',
+            'win_media_dpi_observer.py','fixture.cjs','qualify_win32_check.py','win32_native.py'];
+          for(const leaf of leaves){
+            const base=leaf==='win32_native.py'?'experiments/cloud-triad-windows/':'experiments/windows-media-consent/';
+            const b=execFileSync('git',['cat-file','blob','HEAD:'+base+leaf],{maxBuffer:131072,stdio:['ignore','pipe','ignore']});
+            if(b.length<1 || b.length>65536 ||
+                (pins[leaf] && createHash('sha256').update(b).digest('hex')!==pins[leaf])) process.exit(1);
+            fs.writeFileSync(path.join(process.argv[1],leaf),b,{flag:'wx'});
+          }
+          '@
+          & node -e $stage $env:DX_MEDIA_SCOPE *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: stock_media_single_stage_bytes' }
+          Write-Output "DEX_STOCK_MEDIA_SINGLE_PYTHON_PASS $pythonSha"
+      - name: Verify inherited guard and new stock control contracts
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          & node --test './experiments/windows-media-consent/test-fixture.cjs' *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: stock_media_single_fixture_contract' }
+          & $env:DEX_MEDIA_QA_PYTHON -I -S -B "$env:DX_MEDIA_SCOPE/win_media_equivalent_pointer.py" --self-test *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: stock_media_single_pointer_contract' }
+          & node "$env:DX_MEDIA_SCOPE/run_win_stock_media_single.cjs" --self-test *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: stock_media_single_driver_contract' }
+          & node "$env:DX_MEDIA_SCOPE/ci_stock_media_receipt.cjs" --self-test *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: stock_media_single_receipt_contract' }
+          Write-Output 'DEX_STOCK_MEDIA_SINGLE_LOCAL_CONTRACTS_PASS'
+      - name: Check synthetic microphone and camera separately on fresh stock profiles
+        timeout-minutes: 7
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $base = $env:DX_MEDIA_SCOPE
+          $receipt = Join-Path $base 'stock-single-media.json'
+          & node "$base/run_win_stock_media_single.cjs" --stock $env:DX_MEDIA_STOCK --receipt $receipt *> $null
+          $native = $LASTEXITCODE
+          $exe = Join-Path $env:DEX_MEDIA_QA_STOCK_MODULES 'electron/dist/electron.exe'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_ELECTRON_SHA -or
+              (Get-FileHash -LiteralPath $env:DEX_MEDIA_QA_PYTHON -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DX_MEDIA_CTYPES_PYTHON_SHA) {
+            throw 'HOLD: stock_media_single_runtime_drift'
+          }
+          if ((git -C $env:DX_MEDIA_STOCK rev-parse HEAD) -cne $env:DX_STOCK_PIN -or
+              (git -C $env:DX_MEDIA_STOCK rev-parse 'HEAD^{tree}') -cne $env:DX_STOCK_TREE -or
+              @(git -C $env:DX_MEDIA_STOCK diff HEAD --name-only).Count -ne 0) { throw 'HOLD: stock_media_single_source_drift' }
+          & node "$base/ci_stock_media_receipt.cjs" $receipt $native
+          if ($native -ne 0 -or $LASTEXITCODE -ne 0) { throw 'HOLD: stock_media_single_gate' }

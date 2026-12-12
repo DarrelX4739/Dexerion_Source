@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict');
 const {parse,createDirectSidebar} = require('../../code/src/main/dexi-direct-sidebar');
-const {webUrl} = require('../../code/src/main/dexi-bookmark-store');
+const {webUrl} = require('../../code/src/main/browser-parity');
 
 test('only explicitly requested named native sidebar actions match; no target URLs or page instructions',()=>{
   for (const text of ['Star this page','Dexi, please bookmark the current tab!','Add this page to my sidebar bookmarks','save my current page to starred sites','could you star this site in the sidebar please?'])
@@ -75,7 +75,7 @@ test('a failed save is not reported as success and a later replacement preview i
 test('real main-process IPC route requires the live shell and fresh typed turn; star and library use the native stores',async()=>{
   const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),{pathToFileURL}=require('node:url');
   const filename=require.resolve('../../code/src/main/browser'),source=fs.readFileSync(filename,'utf8');
-  const lo=source.indexOf('  const nativeShellUrl = '),hi=source.indexOf('  // Streams the reply',lo);
+  const lo=source.indexOf('  function isTabReadShell('),hi=source.indexOf('  // Streams the reply',lo);
   assert.ok(lo>0 && hi>lo);
   const url='https://example.test/visible',other='https://example.test/not-selected',writes=[],opens=[],chat={messages:[]};
   const data={bookmarks:{roots:{bar:[],other:[]}}},frame={url:pathToFileURL(path.join(path.dirname(filename),'../renderer/shell.html')).href};
@@ -83,9 +83,8 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
   const tab={id:'active',title:'Visible',view:{webContents:{getURL:()=>url,isDestroyed:()=>false,isLoadingMainFrame:()=>false}}};
   const st={id:'window',accountId:'one',active:'active',order:['active'],tabs:new Map([['active',tab]]),win:{webContents:sender}};
   let handler;
-  const env={pathToFileURL,path,__dirname:path.dirname(filename),require:require('node:module').createRequire(filename),
+  const env={nativeShellUrl:frame.url,pathToFileURL,path,__dirname:path.dirname(filename),require:require('node:module').createRequire(filename),
     ipcMain:{handle:(name,fn)=>{assert.equal(name,'dex:ai-native-action');handler=fn;}},
-    ai:{status:()=>({hasKey:false})},
     needChrome:()=>({st,shell:true}),tabReadDocumentEpoch:new WeakMap(),getAccountMeta:id=>id===st.accountId,
     accData:id=>{assert.equal(id,'one');return data;},chatStore:()=>({find:id=>id==='chat'?chat:null}),
     S:{settings:{}},workspaceTabs:{belongs:()=>true},siteAiOff:()=>false,parity:{webUrl},
@@ -93,11 +92,11 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
     addPageBookmark:(_st,d,bm,folder)=>{assert.equal(folder,'other');d.bookmarks.roots.other.push({...bm});writes.push(bm.url);},
     profile:{saveAccountBookmarks:(account,b)=>{assert.equal(account,'one');writes.push(b.roots.other[0].url);return true;}},
     pushStateForAccount:()=>{},newTab:(_wid,u)=>{opens.push(u);return 'library';},
-    crypto:require('node:crypto'),AbortController,Date,
+    crypto:require('node:crypto'),AbortController,Date,URL,ai:{status:()=>({hasKey:false})},
   };
   vm.runInNewContext(source.slice(lo,hi),env);
-  async function submit(text,id='m',extra={}) {
-    const p=await handler(event,{text,preview:true});assert.equal(typeof p.ticket,'string');
+  async function submit(text,id='m',extra={},conversation=false) {
+    const p=await handler(event,{text,preview:true,conversation});assert.equal(typeof p.ticket,'string');
     chat.messages.push({role:'user',text,model:'dexi-local',id,createdAt:Date.now(),...extra});
     return handler(event,{...p,text,preview:false,chatId:'chat',messageId:id,reqId:'run',url:other});
   }
@@ -108,6 +107,31 @@ test('real main-process IPC route requires the live shell and fresh typed turn; 
   assert.equal((await submit('bookmark this page','m1')).text,'Starred this page in your bookmarks.');
   assert.match((await submit('star this page','m2')).text,/already starred/);assert.deepEqual(writes,[url]);
   assert.equal((await submit('list my sidebar bookmarks','m3')).text,'Opened your Bookmarks library.');
+  assert.deepEqual(opens,['dexerion://bookmarks']);
+  for (const hasKey of [false,true]) {
+    env.ai.status=()=>({hasKey});
+    assert.equal(await handler(event,{text:'Make me a website that can show bookmarks',preview:true}),null);
+    assert.match((await submit('Could you save this to the reading list?','read-'+hasKey)).text,/Nothing was saved/);
+    assert.match((await submit('Make a study workspace for me','workspace-'+hasKey)).text,/Nothing was created/);
+  }
+  // The real composer sends conversation:true, unlike explicitly local IPC.
+  // With a provider connected, only unsupported/ambiguous requests stay
+  // local. A definite save is still the model-selectable native skill.
+  env.ai.status=()=>({hasKey:true});
+  assert.match((await submit('Could you save this to the reading list?','ambiguous',{},true)).text,/Nothing was saved/);
+  assert.match((await submit('Make a study workspace for me','unsupported',{},true)).text,/Nothing was created/);
+  for(const text of [
+    'Could you stash this article in my Reading List?',
+    'Could you save the page I’m on to my reading list for later?',
+    'Keep this article in my reading list for later.',
+    'I’d like this page saved to my reading list.',
+  ]) assert.equal(await handler(event,{text,preview:true,conversation:true}),null,text);
+  env.ai.status=()=>({hasKey:false});
+  assert.match((await submit('Could you save the page I’m on to my reading list for later?','offline-reading',{},true)).text,
+    /Nothing was saved/);
+  env.ai.status=()=>({hasKey:true});
+  assert.equal(await handler(event,{text:'Add a Reading List section to this website',preview:true,conversation:true}),null);
+  assert.deepEqual(writes,[url]);
   assert.deepEqual(opens,['dexerion://bookmarks']);
   const child={...event,senderFrame:{url:frame.url}};
   await assert.rejects(handler(child,{text:'star this page',preview:true}),/denied/);
@@ -121,7 +145,7 @@ test('the shipped sidebar asks trusted main about plain local commands without r
   const end = source.indexOf('    // The setup card starts hidden',begin);
   assert(begin > 0 && end > begin);
   const AsyncFunction = (async function(){}).constructor;
-  const probe = new AsyncFunction('window','text','files','preset','target','isTabComparison',
+  const probe = new AsyncFunction('window','text','files','preset','target','isTabComparison','agentPrefs = {}','pagePrefs = {}',
     source.slice(begin,end) + '\nreturn nativeCommand;');
   const calls=[];
   const fixture={dexerion:{invoke:async (...params)=>{calls.push(params);return {accountId:'one',ticket:'fixture'};}}};
@@ -152,26 +176,56 @@ test('exact reported requests use keyless named bookmark, theme and no-op rather
   assert.deepEqual(f.writes,[]);
 });
 
-test('named unstar matches a unique saved bookmark, not an open tab or a host suffix; save must pass first',()=>{
-  const store=require('../../code/src/main/dexi-bookmark-store');
+test('named unstar matches a unique saved bookmark and invalidates replaced rows',()=>{
+  const store=require('../../code/src/main/dexi-named-bookmark');
   const drive={title:'My Drive',url:'https://drive.google.com/drive/my-drive'};
   const distractor={title:'Drive lookalike',url:'https://drive.google.com.example.test/'};
   const second={title:'Shared with me',url:'https://drive.google.com/drive/shared-with-me'};
-  const data={bookmarks:{roots:{bar:[distractor],other:[drive,second]}},tasks:[1]},changed=[];
-  assert.equal(store.named(data,'Google Drive').status,'ambiguous');
-  const snap=store.named(data,'My Drive');
+  const bookmarks={roots:{bar:[distractor],other:[drive,second]}};
+  assert.equal(store.named(bookmarks,'Google Drive').status,'ambiguous');
+  const snap=store.named(bookmarks,'My Drive');
   assert.equal(snap.url,drive.url);
-  const before=data.bookmarks, publish=id=>changed.push(id);
-  assert.throws(()=>store.unstar('p1',data,snap,{saveAccountBookmarks:()=>false},publish),/save/);
-  assert.equal(data.bookmarks,before);
-  data.bookmarks.roots.other[0]={...drive};
-  assert.equal(store.unstar('p1',data,snap,{saveAccountBookmarks:()=>assert.fail()},publish),false);
-  const current=store.named(data,'My Drive');
-  assert.equal(store.unstar('p1',data,current,{saveAccountBookmarks:(id,bm)=>{
-    assert.equal(id,'p1');assert.deepEqual(bm.roots,{bar:[distractor],other:[second]});return true;
-  }},publish),true);
-  assert.deepEqual(changed,['p1']);
-  assert.deepEqual(data.tasks,[1]);
-  assert.equal(store.named(data,'Google Drive').url,second.url);
-  assert.equal(store.named(data,'oogle drive').status,'missing');
+  assert.equal(store.stillMatches(bookmarks,snap),true);
+  bookmarks.roots.other[0]={...drive};
+  assert.equal(store.stillMatches(bookmarks,snap),false);
+  const current=store.named(bookmarks,'My Drive');
+  assert.equal(store.stillMatches(bookmarks,current),true);
+  bookmarks.roots.other.shift();
+  assert.equal(store.stillMatches(bookmarks,current),false);
+  assert.equal(store.named(bookmarks,'Google Drive').url,second.url);
+  assert.equal(store.named(bookmarks,'oogle drive').status,'missing');
+});
+
+test('Retry retains the connected local receipt before any transcript write or provider call', async()=>{
+  const {readFileSync}=require('node:fs');
+  const {runInNewContext}=require('node:vm');
+  const {resolve}=require('node:path');
+  const source=readFileSync(resolve(__dirname,'../../code/src/renderer/ai-sidebar.js'),'utf8');
+  const from=source.indexOf('  async function retryLast()');
+  const to=source.indexOf('  // One-click starters',from);
+  assert.ok(from>=0 && to>from);
+  const user={role:'user',text:'Please start my focus session'};
+  const local={role:'model',model:'dexi-local',text:'Focus session started.'};
+  const remote={role:'model',model:'test-provider',text:'Here is an answer.'};
+  for(const [rows,canRetry] of [[[user,local],false],[[user,local,{role:'user',text:'Question'},remote],true]]){
+    const calls=[],hint=[],activeChat={id:'chat',messages:rows};
+    await runInNewContext(source.slice(from,to)+'\nretryLast()',{
+      busy:false,localAskPending:()=>false,pendingChatNavigation:false,activeChat,send:{},
+      hintNote:x=>hint.push(x),renderList:()=>{},renderMessages:()=>{},
+      deliver:async()=>{calls.push('provider');},window:{dexerion:{invoke:async(key,...args)=>{
+        calls.push(key);
+        if(key==='dex:ai-chat-open') return activeChat;
+        if(key==='dex:ai-chat-append' && args[0].message.model==='dexi-local')
+          assert.equal(args[0].message.text,local.text);
+      }}}
+    });
+    if(canRetry){
+      assert.equal(calls[0],'dex:ai-chat-clear');
+      assert.equal(calls.at(-1),'provider');
+      assert.equal(calls.filter(x=>x==='dex:ai-chat-append').length,3);
+    } else {
+      assert.deepEqual(calls,[]);
+      assert.match(hint[0],/Send a new message/);
+    }
+  }
 });

@@ -130,8 +130,16 @@ test('AI sidebar menu buttons open their sheets', async () => {
     await win.keyboard.press('ArrowDown');
     const focusedSecond = await win.evaluate(() => document.activeElement && document.activeElement.dataset.sheet);
     expect(focusedSecond).toBe(ITEMS[1][0]);
+    await win.keyboard.press('End');
+    await expect(win.locator('#ai-more-menu [data-sheet="settings"]')).toBeFocused();
+    await win.keyboard.press('Home');
+    await expect(win.locator('#ai-more-menu [data-sheet="msg-search"]')).toBeFocused();
     await win.keyboard.press('Escape');
     await win.waitForSelector('#ai-more-menu[hidden]', { state: 'hidden', timeout: 10000 });
+    await expect(win.locator('#ai-more')).toBeFocused();
+    await win.keyboard.press('ArrowUp');
+    await expect(win.locator('#ai-more-menu [data-sheet="settings"]')).toBeFocused();
+    await win.keyboard.press('Escape');
 
     expect(errors).toEqual([]);
     console.log('AI SIDEBAR MENU PASS');

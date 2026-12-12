@@ -1,0 +1,129 @@
+name: Dexerion exact Windows startup comparison
+on:
+  push:
+    branches: [review/dec07-native-qa]
+    paths: [.github/workflows/dexerion-review-windows-startup-ab.yml]
+permissions:
+  contents: read
+jobs:
+  direct-startup:
+    if: >-
+      github.repository_id == '1450735505' &&
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/dec07-native-qa' &&
+      github.event.before == 'ffb9b1e42b527fe6eff80a72aece7561a71ed252'
+    runs-on: windows-latest
+    timeout-minutes: 42
+    env:
+      DEX_BASELINE_SHA: dd012332f1cb9002f9f7c2fca4da63bb0bcda3f9
+      DEX_CANDIDATE_SHA: ffb9b1e42b527fe6eff80a72aece7561a71ed252
+      RELEASE_VERSION: '1.0.0-benchmark'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      DEX_RESOURCE_STARTUP_PHASES: '0'
+      DEX_REVIEW_BALANCED_PAIRS: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: dd012332f1cb9002f9f7c2fca4da63bb0bcda3f9
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ffb9b1e42b527fe6eff80a72aece7561a71ed252
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            baseline/code/build/package-lock.json
+            candidate/code/build/package-lock.json
+      - name: Attest and package the exact app revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "$DEX_BASELINE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$DEX_CANDIDATE_SHA"
+          for arm in baseline candidate; do
+            test "$(git -C "$arm" hash-object code/build/scripts/bench-resources.cjs)" = fbcf8e9a5e02d03f39904f992424da5f79a9ecb1
+            test "$(git -C "$arm" hash-object .github/packaging/config.cjs)" = cf3a768af4edbc4c05487f3d8ec7f716d4eb99aa
+            test "$(git -C "$arm" hash-object code/build/package-lock.json)" = 3f130b1ee21f828ec8dcc33bc22d7527b69b5e27
+            (
+              cd "$arm/code/build"
+              npm ci --no-audit --no-fund
+              node ../../.github/packaging/config.cjs
+              npx --no-install electron-builder --win --x64 --config electron-builder.ci.json --publish never
+              node scripts/check-packaged-footprint.cjs dist/win-unpacked/resources/app.asar
+            )
+          done
+      - name: Compare the unchanged build with itself, then compare the exact patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(pwd -P)"
+          mkdir -p control receipts
+          for arm in baseline candidate; do
+            git -C baseline worktree add --detach "$root/control/$arm" "$DEX_BASELINE_SHA"
+            cp -R baseline/code/build/dist "control/$arm/code/build/"
+            cmp baseline/code/build/dist/win-unpacked/Dexerion.exe "control/$arm/code/build/dist/win-unpacked/Dexerion.exe"
+            cmp baseline/code/build/dist/win-unpacked/resources/app.asar "control/$arm/code/build/dist/win-unpacked/resources/app.asar"
+          done
+          (
+            cd control
+            node "$root/candidate/code/build/scripts/bench-resources.cjs"
+          )
+          mv control/dexerion-resources.json receipts/unchanged-aa.json
+          node candidate/code/build/scripts/bench-resources.cjs
+          mv dexerion-resources.json receipts/exact-ab.json
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const os = require('node:os');
+          const { DEX_BASELINE_SHA, DEX_CANDIDATE_SHA, GITHUB_SHA, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT } = process.env;
+          const expectedOrder = Array.from({length:8}, (_, i) => i % 2
+            ? ['candidate','baseline'] : ['baseline','candidate']);
+          assert.equal(process.platform, 'win32');
+          for (const [file, candidateSha] of [['unchanged-aa', DEX_BASELINE_SHA], ['exact-ab', DEX_CANDIDATE_SHA]]) {
+            const r = JSON.parse(fs.readFileSync('receipts/' + file + '.json', 'utf8'));
+            assert.equal(r.schema, 4);
+            assert.equal(r.platform, 'win32');
+            assert.deepEqual(r.workload.order, expectedOrder);
+            assert.equal(r.baseline.commit, DEX_BASELINE_SHA);
+            assert.equal(r.candidate.commit, candidateSha);
+            for (const arm of [r.baseline,r.candidate]) {
+              assert.equal(arm.runs.length, 8);
+              for (const row of arm.runs)
+                assert(Number.isFinite(row.warmStartupMs) && row.warmStartupMs > 0, 'incomplete startup row');
+            }
+          }
+          const digest = path => crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex');
+          const packageManifest = {};
+          for (const side of ['baseline','candidate','control/baseline','control/candidate']) {
+            const root = side + '/code/build/dist/';
+            const setup = fs.readdirSync(root).filter(name => name.endsWith('.exe'));
+            assert.equal(setup.length,1);
+            packageManifest[side] = {
+              setup: digest(root + setup[0]),
+              executable: digest(root + 'win-unpacked/Dexerion.exe'),
+              asar: digest(root + 'win-unpacked/resources/app.asar'),
+            };
+          }
+          assert.deepEqual(packageManifest['control/baseline'], packageManifest.baseline);
+          assert.deepEqual(packageManifest['control/candidate'], packageManifest.baseline);
+          fs.writeFileSync('receipts/provenance.json', JSON.stringify({
+            workflowCommit: GITHUB_SHA, run: GITHUB_RUN_ID, attempt: GITHUB_RUN_ATTEMPT,
+            baselineCommit: DEX_BASELINE_SHA, candidateCommit: DEX_CANDIDATE_SHA,
+            platform: process.platform, kernel: os.release(), node: process.version,
+            measurement: 'first local request; not first paint, GPU, or Edge',
+            packages: packageManifest,
+          }, null, 2) + '\n');
+          NODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-windows-dd012-ffb9-startup-${{ github.run_attempt }}
+          path: receipts/*.json
+          if-no-files-found: error
+          retention-days: 14

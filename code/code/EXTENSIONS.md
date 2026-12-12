@@ -46,7 +46,6 @@ Legacy Manifest V2 support also depends on the embedded Chromium version.
   profile and a synthetic MV3 extension, with a declared popup, runtime
   messages, a service worker and local settings. No store traffic or real
   third-party extensions are needed.
-- The bundled `test-extensions/hello-mv3` is a minimal manifest-only
-  **loader fixture**, not evidence for popup, content-script or worker
-  compatibility. A specific store extension needs its own install and
-  behavior test on the target runtime.
+- The developer self-test uses `code/build/test-extensions/hello-mv3` to
+  verify local loading, a popup, an icon, and a loopback content script.
+  Test each store extension you rely on against the target runtime.

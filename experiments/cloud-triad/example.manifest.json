@@ -1,0 +1,28 @@
+{
+  "lane": "linux-x11-quiet-one-tab-cpu-ram-only-v1",
+  "source": "fdbb93771dcf2d526afbf259eaaa011b6c43df31",
+  "display": ":319",
+  "cgroup_parent": "/sys/fs/cgroup/dexerion-isolated-delegation",
+  "binaries": {
+    "dexerion": {
+      "path": "/absolute/official-binaries/dexerion",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "version": "1.0.0",
+      "app_asar": "/absolute/official-binaries/resources/app.asar",
+      "app_asar_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "provenance": "exact recovered fdbb9377 stock, private locked Linux package"
+    },
+    "chrome": {
+      "path": "/absolute/official-binaries/chrome",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "version": "0.0.0",
+      "provenance": "pin official tested Google Chrome Stable on eligible test host"
+    },
+    "edge": {
+      "path": "/absolute/official-binaries/msedge",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "version": "0.0.0",
+      "provenance": "pin official tested Microsoft Edge Stable on eligible test host"
+    }
+  }
+}
