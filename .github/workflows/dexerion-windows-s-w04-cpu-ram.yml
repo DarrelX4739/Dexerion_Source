@@ -1,5 +1,5 @@
-# One reviewed no-launch packaged-content diagnostic; no measurement step.
-name: Dexerion Windows exact S packaging localization, no launch
+# One reviewed staging-only exact raw custody diagnostic.
+name: Dexerion Windows raw checkout custody and sealed staging only
 on:
   push:
     branches: [E-dev]
@@ -16,8 +16,8 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '77bc9cbfde60704900d0e972a609a89403055539'
-      && contains(github.event.head_commit.message, '[dexerion-windows-s-w04-packdiag]')
+      && github.event.before == 'b2fc84283d01be98dc154edebd5d294f6041276e'
+      && contains(github.event.head_commit.message, '[dexerion-windows-s-w04-raw-custody]')
     # A standard GitHub-hosted x64 Windows VM on an already-public repository.
     # No larger runner, self-hosted runner, workflow dispatch, artifact, or Actions cache.
     runs-on: windows-2025
@@ -26,7 +26,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      REVIEW_PARENT: '77bc9cbfde60704900d0e972a609a89403055539'
+      REVIEW_PARENT: 'b2fc84283d01be98dc154edebd5d294f6041276e'
       EVENT_BEFORE: ${{ github.event.before }}
       S_SOURCE: 'c5958fef8a1417ae2038472bba5a4f04bf28b844'
       S_TREE: 'd4f8cefcaac5f62f79435f6e97707ef0f3fb6ac4'
@@ -96,7 +96,7 @@ jobs:
           if ($ev.repository.private -ne $false -or $ev.created -ne $false -or $ev.forced -ne $false) {
             throw 'HOLD: zero_cost_public_host_not_admitted'
           }
-          $trailer = '[dexerion-windows-s-w04-packdiag]'
+          $trailer = '[dexerion-windows-s-w04-raw-custody]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $trailer -or
               @($message | Where-Object { $_ -ceq $trailer }).Count -ne 1) { throw 'HOLD: reviewed_trailer' }
@@ -104,13 +104,13 @@ jobs:
           # One reviewed test-only delta. No source, release or environment changes.
           $allowed = @(
             "M`t.github/workflows/dexerion-windows-s-w04-cpu-ram.yml",
-            "A`t$base/probe_s_w04_packaged_content.cjs"
+            "M`t$base/probe_s_w04_packaged_content.cjs"
           )
           $changed = @(git -c core.quotePath=false diff --name-status --no-renames HEAD^ HEAD)
           if ($LASTEXITCODE -ne 0 -or $changed.Count -ne $allowed.Count -or
               @($changed | Where-Object { $allowed -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: test_only_commit' }
           $known = @{
-            "$base/probe_s_w04_packaged_content.cjs" = '32113d84613ea701e8f51bd110c3d0ceeb850698'
+            "$base/probe_s_w04_packaged_content.cjs" = '45a0a6af41f5867f51298f1f86bd873f71a61032'
             'experiments/cloud-triad-windows/run_s_w04_custody.py' = '31f1b66b0a3838d133fa6ab4073bfa16ef7538df'
             "$base/article_runtime_bounds.py"='25ea149cc86a791621b3c63d2cc89d74ec7de412'
             "$base/ci_identity.ps1"='27ddc972159489e659c37324c86108642d2936e8'
@@ -239,21 +239,43 @@ jobs:
           $env:TEMP = $env:DX_SCOPE
           $env:TMP = $env:DX_SCOPE
           $reader = Join-Path $env:DX_HARNESS 'probe_s_w04_packaged_content.cjs'
-          function Read-PackagedContentResult([string]$Mode, [string]$Asar = '') {
-            if ($Mode -ceq '--before-package' -and $Asar -ceq '') {
+          $rawByteMismatch = @(
+            'raw_options_bytes_unqualified','raw_privacy_bytes_unqualified',
+            'raw_settings_bytes_unqualified','raw_browser_bytes_unqualified'
+          )
+          $rawHold = @('reader_scope_unqualified','reader_subprocess_unqualified') + $rawByteMismatch
+          foreach ($leaf in @('options','privacy','settings','browser')) {
+            $rawHold += @("raw_$($leaf)_missing","raw_$($leaf)_not_regular","raw_$($leaf)_size_unqualified",
+                          "raw_$($leaf)_realpath_unverified","raw_$($leaf)_path_alias")
+          }
+          function Read-PackagedContentResult([string]$Mode, [string]$Extra = '') {
+            if ($Mode -ceq '--before-package' -and $Extra -ceq '') {
               $pass = 'exact_raw_checkout_verified'
-              $hold = @('raw_options_unqualified','raw_privacy_unqualified','raw_settings_unqualified',
-                        'raw_browser_unqualified','reader_scope_unqualified','reader_subprocess_unqualified')
+              $hold = $rawHold
               $call = @($reader,$Mode)
-            } elseif ($Mode -ceq '--after-package' -and $Asar -cne '') {
+            } elseif ($Mode -ceq '--repair-raw' -and $rawByteMismatch -ccontains $Extra) {
+              $pass = 'exact_raw_checkout_repaired'
+              $hold = $rawHold + @('raw_checkout_identity_unqualified','raw_repair_not_required',
+                                  'raw_repair_selection_unqualified','raw_repair_object_unqualified','raw_repair_write_unqualified')
+              $call = @($reader,$Mode,$Extra)
+            } elseif ($Mode -ceq '--after-package' -and $Extra -cne '') {
               $pass = 'exact_content_verified'
               $hold = @('reader_scope_unqualified','reader_unavailable','asar_metadata_unqualified',
                         'electron_runtime_unqualified','options_leaf_unqualified','privacy_leaf_unqualified',
                         'settings_leaf_unqualified','browser_leaf_unqualified')
-              $call = @($reader,$Mode,$Asar)
+              $call = @($reader,$Mode,$Extra)
             } else { throw 'HOLD: package_reader_mode' }
-            $line = @(& node @call 2>$null)
-            $rc = $LASTEXITCODE
+            if ($Mode -ceq '--repair-raw') {
+              if (Test-Path Env:DX_S_W04_RAW_REPAIR) { throw 'HOLD: ambiguous_raw_repair_token' }
+              try {
+                $env:DX_S_W04_RAW_REPAIR='reviewed-s-w04-four-pinned-raw-materialization-v1'
+                $line = @(& node @call 2>$null)
+                $rc = $LASTEXITCODE
+              } finally { Remove-Item Env:DX_S_W04_RAW_REPAIR }
+            } else {
+              $line = @(& node @call 2>$null)
+              $rc = $LASTEXITCODE
+            }
             $prefix = 'DEX_S_W04_CONTENT '
             if ($line.Count -ne 1 -or $line[0].Length -gt 80 -or
                 !$line[0].StartsWith($prefix,[StringComparison]::Ordinal)) { throw 'HOLD: package_reader_subprocess_or_protocol' }
@@ -262,8 +284,7 @@ jobs:
                 ($status -cne $pass -and ($hold -cnotcontains $status -or $rc -ne 41))) {
               throw 'HOLD: package_reader_subprocess_or_protocol'
             }
-            Write-Output ($prefix + $status)
-            if ($status -cne $pass) { throw 'HOLD: exact_packaging_diagnostic' }
+            return $status
           }
           # Re-materialize the disposable seat from Git blobs, so Windows
           # checkout autocrlf does not select different ASAR source bytes.
@@ -278,7 +299,19 @@ jobs:
                 (git rev-parse 'HEAD:code/build/scripts/check-packaged-footprint.cjs') -cne $env:S_BUILD_CHECK) {
               throw 'HOLD: s_source_or_authorized_build_dependencies'
             }
-            Read-PackagedContentResult -Mode '--before-package'
+            $raw = Read-PackagedContentResult -Mode '--before-package'
+            Write-Output ('DEX_S_W04_CONTENT ' + $raw)
+            if ($raw -cne 'exact_raw_checkout_verified') {
+              if ($rawByteMismatch -cnotcontains $raw) { throw 'HOLD: raw_checkout_unqualified_no_write' }
+              # The helper verifies all four exact path identities and payloads before any write.
+              # One bounded repair call; no normalization, retries, missing-file creation or path fallback.
+              $fixed = Read-PackagedContentResult -Mode '--repair-raw' -Extra $raw
+              Write-Output ('DEX_S_W04_CONTENT ' + $fixed)
+              if ($fixed -cne 'exact_raw_checkout_repaired') { throw 'HOLD: raw_checkout_repair_unverified' }
+              $raw = Read-PackagedContentResult -Mode '--before-package'
+              Write-Output ('DEX_S_W04_CONTENT ' + $raw)
+              if ($raw -cne 'exact_raw_checkout_verified') { throw 'HOLD: raw_checkout_exact_replay_unverified' }
+            }
             $target = Join-Path $env:DX_SCOPE 'S'
             if (Test-Path -LiteralPath $target) { throw 'HOLD: fresh_source_target_unavailable' }
             & npm.cmd ci --include=dev --no-audit --no-fund *> $null
@@ -294,7 +327,9 @@ jobs:
             }
             & node scripts/check-packaged-footprint.cjs $asar *> $null
             if ($LASTEXITCODE -ne 0) { throw 'HOLD: asar_footprint' }
-            Read-PackagedContentResult -Mode '--after-package' -Asar $asar
+            $packed = Read-PackagedContentResult -Mode '--after-package' -Extra $asar
+            Write-Output ('DEX_S_W04_CONTENT ' + $packed)
+            if ($packed -cne 'exact_content_verified') { throw 'HOLD: exact_packaging_diagnostic' }
           } finally { Pop-Location }
       - name: Locate exact custody gate without launching either browser
         timeout-minutes: 3
