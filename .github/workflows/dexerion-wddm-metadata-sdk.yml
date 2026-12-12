@@ -11,7 +11,7 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '791c9657f9adc56ea6a784331b6e57b20ee61f00'
+      && github.event.before == 'a85c83f322df17847377194999ceca59949b7636'
       && contains(github.event.head_commit.message, '[dexerion-wddm-metadata-sdk-check]')
     runs-on: windows-2025
     timeout-minutes: 5
@@ -55,3 +55,6 @@ jobs:
           } finally { Pop-Location }
           $receipt = [ordered]@{ status='sdk_compiled_invalid_adapter_refused'; sourceSha256=$h; sdk=$sdk; nativeDeviceQueried=$false; benchmarkRan=$false }
           Write-Output ('DEX_WDDM_SDK_ABI ' + ($receipt | ConvertTo-Json -Compress))
+          # Status 2 above is the required, successfully verified negative control.
+          # Do not propagate that child status as a failed workflow step.
+          exit 0
