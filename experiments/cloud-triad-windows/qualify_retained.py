@@ -193,7 +193,7 @@ def native_scene(callback, *args):
         raise v6.Hold("native_scene_unqualified") from None
 
 
-def qualify_arm(native, role, spec, observe_stage=lambda _stage: None, *, private_sink=None):
+def qualify_arm(native, role, spec, observe_stage=lambda _stage: None, *, private_sink=None, diagnostic=None):
     pending_sample = []
     observe_stage("initial_load")
     v6.ensure_assets(spec)
@@ -219,12 +219,18 @@ def qualify_arm(native, role, spec, observe_stage=lambda _stage: None, *, privat
             native_scene(natural.fit, v6, native, job, hwnd, role)
             sweep(lab, keys, "pre")
             # Drain marker/UI setup outside the fixed quiet interval.
-            time.sleep(natural.QUIET_SETTLE_SECONDS)
+            if diagnostic is None:
+                time.sleep(natural.QUIET_SETTLE_SECONDS)
+            else:
+                v6.need(private_sink is None, "diagnostic_and_scored_sinks_are_mutually_exclusive")
+                diagnostic.after_sweep(job, hwnd)
             unique_window(job, hwnd)
             native_scene(natural.endpoint, v6, native, job, hwnd)
             observe_stage("timed")
             lab.advance("timed")
-            if private_sink is None:
+            if diagnostic is not None:
+                diagnostic.capture(job, hwnd)
+            elif private_sink is None:
                 quiet_bracket(job, hwnd)
             else:
                 quiet_bracket(job, hwnd, private_sink=pending_sample.append)

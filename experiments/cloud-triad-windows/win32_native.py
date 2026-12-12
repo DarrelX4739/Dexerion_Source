@@ -524,7 +524,7 @@ class OwnedJob:
         need(len(set(row))==len(row) and all(row),"owned_pid_inventory_invalid")
         return row
 
-    def memory_sample(self):
+    def memory_sample(self, *, private_image_sink=None):
         a=self.api
         self._root_live()
         rows={}
@@ -540,20 +540,43 @@ class OwnedJob:
                      "private_ram_generation_changed")
                 rows[pid]=(handle,generation)
             total=0
-            for handle,birth in rows.values():
+            native_bytes = {} if private_image_sink is not None else None
+            for pid,(handle,birth) in rows.items():
                 m=RamEx2()
                 m.cb=C.sizeof(m)
                 need(a.K32GetProcessMemoryInfo(handle,C.byref(m),C.sizeof(m))
                      and m.cb==C.sizeof(m),"private_resident_ex2_unavailable")
                 need(m.private_ws <= m.ws,"private_resident_ex2_invalid")
                 total+=m.private_ws
+                if native_bytes is not None:
+                    native_bytes[pid] = (m.private_ws, m.ws)
             need(total>0 and first==self.job_pids(),"private_ram_job_inventory_changed")
             for handle,birth in rows.values():
                 now,_,_=_proc_times(a,handle)
                 need(now==birth and a.WaitForSingleObject(handle,0)==258 and self._in_job(handle),
                      "private_ram_generation_changed")
             after=time.perf_counter_ns()
-            return {"before_ns":before,"after_ns":after,"private_working_set_bytes":total,"processes":len(first)}
+            sample = {"before_ns":before,"after_ns":after,"private_working_set_bytes":total,"processes":len(first)}
+            if private_image_sink is not None:
+                # Existing EX2 result is already fixed. Attribute its exact rows
+                # via the same still-open process handles, not a second RAM read.
+                expected = os.path.normcase(os.path.normpath(str(self.exe)))
+                details = []
+                for pid,(handle,birth) in rows.items():
+                    try:
+                        same_pinned_path = _image(a,handle) == expected
+                    except Hold:
+                        same_pinned_path = False
+                    now,_,_ = _proc_times(a,handle)
+                    alive = a.WaitForSingleObject(handle,0)==258 and self._in_job(handle)
+                    need(now==birth and alive,"private_ram_attribution_generation_changed")
+                    details.append((pid,birth,now,*native_bytes[pid],same_pinned_path))
+                last = self.job_pids()
+                need(first==last,"private_ram_attribution_inventory_changed")
+                self._root_live()
+                identity_end = time.perf_counter_ns()
+                private_image_sink(self.pid,self.birth,first,last,tuple(details),identity_end,sample)
+            return sample
         finally:
             for handle,_ in rows.values():
                 a.CloseHandle(handle)
