@@ -154,6 +154,8 @@ async function main() {
   try {
     for (const [mode, next] of [['adaptive','software'], ['software','hardware'], ['hardware','adaptive']]) {
       const app = await electron.launch({ executablePath, args:['--user-data-dir='+dir], timeout:45000 });
+      const launcher = app.process();  // the Playwright facade detaches after a real restart
+      let replaced = false;
       try {
         const win = await app.firstWindow({timeout:30000});
         await win.locator('#menu-btn').waitFor({timeout:15000});
@@ -174,9 +176,12 @@ async function main() {
         const current = (await info()).switches;
         for (const key of Object.keys(switches))
           assert.equal(current[key],switches[key],'mode changes may not mutate startup switch '+key+' in a running process');
-        if (restart) await verifyRestart(app,dir);
+        if (restart) {
+          await verifyRestart(app,dir);
+          replaced = true;
+        }
         console.log('DEX_GRAPHICS_NATIVE_MODE '+mode+' persisted='+next+' explicit_restart='+restart);
-      } finally { if (app.process().exitCode===null) await app.close(); }
+      } finally { if (!replaced && launcher.exitCode===null) await app.close(); }
     }
     assert.equal(JSON.parse(fs.readFileSync(settings,'utf8')).gpuMode,'adaptive');
     console.log('DEX_GRAPHICS_NATIVE {"status":"passed","packaged":true,"modes":3,"mutedVideoDemand":true,"confirmedRestartReopenedWindow":true,"unpromptedRestart":false,"physicalGpuOrPowerMeasured":false}');
