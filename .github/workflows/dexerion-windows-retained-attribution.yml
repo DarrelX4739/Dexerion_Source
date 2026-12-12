@@ -12,7 +12,7 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '896de6b4e54975cdb82cf9e5be603a14f01a61be'
+      && github.event.before == 'a9d14a1e08941db6010cf99a7e0a2d404910d8a0'
       && contains(github.event.head_commit.message, '[dexerion-windows-retained-attribution]')
     runs-on: windows-2025
     timeout-minutes: 18
@@ -22,7 +22,7 @@ jobs:
       DEX_STOCK_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       DX_BEFORE: ${{ github.event.before }}
-      DX_REVIEWED_PARENT: '896de6b4e54975cdb82cf9e5be603a14f01a61be'
+      DX_REVIEWED_PARENT: 'a9d14a1e08941db6010cf99a7e0a2d404910d8a0'
       DX_CHROME_PIN: 'b0e30c8a3b531dee8f5688da8dac56c8d3beef311d45ad4f304830f47dfc6ce7'
       DX_EDGE_PIN: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
       DX_DEX_PIN: 'cfc06c0ce417a2a4111a18ed84e542f2c6059c26e84fd8a8cf4681a509c7feb0'
@@ -58,18 +58,12 @@ jobs:
           $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           $expected = @(
             '.github/workflows/dexerion-windows-retained-attribution.yml',
-            'experiments/cloud-triad-windows/win32_native.py',
-            'experiments/cloud-triad-windows/qualify_retained.py',
-            'experiments/cloud-triad-windows/cpu_phase_observer.py',
-            'experiments/cloud-triad-windows/test_cpu_phase_observer.py',
-            'experiments/cloud-triad-windows/ram_attribution.py',
-            'experiments/cloud-triad-windows/test_ram_attribution.py',
-            'experiments/cloud-triad-windows/run_retained_attribution.py',
-            'experiments/cloud-triad-windows/test_run_retained_attribution.py'
+            'experiments/cloud-triad-windows/test_win32_native.py'
           )
           if ($paths.Count -ne $expected.Count -or
               @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: commit_scope' }
           $pins = @{
+            'experiments/cloud-triad-windows/test_win32_native.py' = '61154ae4d06c555cd18458a0412e5662e1089e69'
             'experiments/cloud-triad-windows/run_win_triad.py' = '235c37d9a1137eca7cfb662561e75b5a4e352adb'
             'experiments/cloud-triad-windows/win32_native.py' = '4c668f86c49f6941d4fb1ae19ea68f506156f67a'
             'experiments/cloud-triad-windows/win_natural_compare.py' = '5e89c3305e430b6c370fe2646e6890b656a05511'

@@ -154,7 +154,10 @@ class Collectors(unittest.TestCase):
         a.AssignProcessToJobObject.side_effect=assign
         a.ResumeThread.side_effect=lambda h:order.append("resume") or 1
         j._in_job=Mock(return_value=True)
-        with patch.object(n,"_image",return_value="/suite/Dexerion.exe"),patch.object(n,"_proc_times",return_value=(99,0,0)):
+        # QueryFullProcessImageNameW is normalised by the actual collector.
+        # Model that contract on both POSIX and Windows, not a POSIX literal.
+        normalized=n.os.path.normcase(n.os.path.normpath(str(j.exe)))
+        with patch.object(n,"_image",return_value=normalized) as image,patch.object(n,"_proc_times",return_value=(99,0,0)):
             self.assertIs(j.__enter__(),j)
             self.assertEqual(order,["create-suspended","assign","resume"])
             a.AssignProcessToJobObject.side_effect=None
@@ -166,6 +169,13 @@ class Collectors(unittest.TestCase):
                 j.__enter__()
             a.ResumeThread.assert_not_called()
             a.TerminateProcess.assert_called_once_with(56,1)
+            # An incorrect native image must still be stopped before resume,
+            # even if the synthetic job assignment itself succeeded.
+            a.AssignProcessToJobObject.return_value=True
+            image.return_value=normalized+".different"
+            with self.assertRaisesRegex(n.Hold,"launched_image_mismatch"):
+                j.__enter__()
+            a.ResumeThread.assert_not_called()
 
 
 if __name__=="__main__":
