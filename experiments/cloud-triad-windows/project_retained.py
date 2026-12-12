@@ -11,6 +11,7 @@ MAX_BYTES = 1800
 QUOTED_KEYS = {
     "lane", "status", "why", "admittedRoles", "fixture", "source", "sourceTree",
     "target", "tenTabOnly", "scored", "cpu", "privateRam", "gpu", "power",
+    "atStage", "failedRole",
 }
 
 
@@ -45,17 +46,12 @@ def project(path, rc):
                 or any(x[key] is not None for key in ("cpu","privateRam","gpu","power"))):
             raise ValueError
         status, why, roles = x["status"], x["why"], x["admittedRoles"]
-        permitted = list(q.v6.BROWSER)
-        if type(roles) is not list or roles != permitted[:len(roles)]:
-            raise ValueError
-        if not ((status == "QUALIFIED_UNSCORED" and why == "native_retained_tab_controls_passed"
-                and roles == permitted and rc == 0)
-                or (status == "HOLD" and type(why) is str and why in q.REASONS
-                    and roles != permitted and rc == 1)):
+        stage, role = x["atStage"],x["failedRole"]
+        if not q.valid_verdict(status, why, roles, stage, role, rc):
             raise ValueError
         return {
             "lane":q.LANE, "status":status, "why":why,
-            "admittedRoles":roles, "source":q.v6.SOURCE, "sourceTree":q.v6.SOURCE_TREE,
+            "admittedRoles":roles, "atStage":stage, "failedRole":role, "source":q.v6.SOURCE, "sourceTree":q.v6.SOURCE_TREE,
             "target":list(q.natural.TARGET),"scored":False,
             "cpu":None,"privateRam":None,"gpu":None,"power":None,
         }

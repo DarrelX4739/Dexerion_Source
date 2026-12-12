@@ -18,9 +18,9 @@ import time
 
 import run_win_triad as v6
 import win_natural_compare as natural
-from retained_fixture import Hold as FixtureHold, retained_server
+from retained_fixture import Hold as FixtureHold, Reason as FixtureReason, retained_server
 
-LANE = "windows-desktop-ten-retained-tabs-unscored-v1"
+LANE = "windows-desktop-ten-retained-tabs-unscored-v2-diagnostic"
 REPOSITORY = "DarrelX4739/Dexerion_Source"
 # Admitted, identical V5 and V6 identities. Updates need independent host
 # requalification; caller-supplied pins cannot accept a different executable.
@@ -36,6 +36,8 @@ BRACKET_NS = int(SECONDS * 1e9)
 MAX_BRACKET_OVERRUN_NS = 500_000_000
 MAX_RAM_START_LAG_NS = 50_000_000
 MAX_RAM_BRACKET_NS = 500_000_000
+ARM_STAGES = ("initial_load", "tab_opening", "pre_sweep", "timed", "post_sweep", "cleanup")
+GLOBAL_STAGES = ("host", "assets", "complete")
 TAB_SWITCH_SETTLE_SECONDS = .45  # Exceeds Dexerion's 350 ms shortcut dedupe.
 TAB_ROUTE = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/retained-tabs/([0-9a-f]{32})/([0-9]{2})\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
@@ -46,7 +48,7 @@ REASONS = frozenset({
     "owned_collector_unavailable", "incomparable_cpu_bracket",
     "unbound_private_resident_sample", "owned_scope_unverified",
     "native_or_setup_unavailable",
-})
+}) | frozenset(r.value for r in FixtureReason)
 
 
 def validate_routes(urls):
@@ -178,7 +180,8 @@ def native_scene(callback, *args):
         raise v6.Hold("native_scene_unqualified") from None
 
 
-def qualify_arm(native, role, spec):
+def qualify_arm(native, role, spec, observe_stage=lambda _stage: None):
+    observe_stage("initial_load")
     v6.ensure_assets(spec)
     with tempfile.TemporaryDirectory(prefix="dexwin-retained-") as d, retained_server(v6.vis.scene_html(), COUNT) as (lab, urls):
         # Context nesting intentionally drains the owned process job before
@@ -188,18 +191,22 @@ def qualify_arm(native, role, spec):
             hwnd = job.window(timeout=30)
             job.activate(hwnd, width=natural.INITIAL[0], height=natural.INITIAL[1])
             lab.wait_count(1, timeout=12)
+            observe_stage("tab_opening")
             keys = RetainedInput(native, job, hwnd, urls)
             for slot in range(1, COUNT):
                 keys.open_next(slot)
                 lab.wait_count(slot + 1)
+            observe_stage("pre_sweep")
             native_scene(natural.fit, v6, native, job, hwnd, role)
             sweep(lab, keys, "pre")
             # Drain marker/UI setup outside the fixed quiet interval.
             time.sleep(natural.QUIET_SETTLE_SECONDS)
             unique_window(job, hwnd)
             native_scene(natural.endpoint, v6, native, job, hwnd)
+            observe_stage("timed")
             lab.advance("timed")
             quiet_bracket(job, hwnd)
+            observe_stage("post_sweep")
             # Take the RAM sample before any post-window input or pixels.
             # A transition/fetch in the fixture's timed phase causes HOLD.
             native_scene(natural.endpoint, v6, native, job, hwnd)
@@ -207,6 +214,7 @@ def qualify_arm(native, role, spec):
             unique_window(job, hwnd)
             native_scene(natural.endpoint, v6, native, job, hwnd)
             lab.advance("done")
+            observe_stage("cleanup")
             v6.ensure_assets(spec)
             job.close(hwnd)
         witness = lab.receipt()
@@ -244,21 +252,33 @@ def check_asset_pin(role, spec, pin, asar_pin):
 
 def bounded_reason(exc):
     if isinstance(exc, FixtureHold):
-        return "retained_fixture_unqualified"
+        return exc.reason.value if isinstance(exc.reason, FixtureReason) else "retained_fixture_unqualified"
     if type(exc) is v6.Hold and str(exc) in REASONS:
         return str(exc)
     return "native_or_setup_unavailable"
 
 
-def write_receipt(path, status, reason, admitted):
-    success = status == "QUALIFIED_UNSCORED"
-    v6.need((success and reason == "native_retained_tab_controls_passed"
-             or status == "HOLD" and reason in REASONS)
-            and type(admitted) is list and admitted == list(v6.BROWSER)[:len(admitted)]
-            and (admitted == list(v6.BROWSER)) == success,
-            "native_or_setup_unavailable")
+def valid_verdict(status, why, admitted, stage, failed_role, rc):
+    roles = list(v6.BROWSER)
+    if (type(admitted) is not list or admitted != roles[:len(admitted)]
+            or type(stage) is not str or type(why) is not str):
+        return False
+    if status == "QUALIFIED_UNSCORED":
+        return (why == "native_retained_tab_controls_passed" and admitted == roles
+                and stage == "complete" and failed_role is None and rc == 0)
+    if status != "HOLD" or why not in REASONS or rc != 1 or len(admitted) >= len(roles):
+        return False
+    if stage in GLOBAL_STAGES[:2]:
+        return not admitted and failed_role is None
+    return stage in ARM_STAGES and failed_role == roles[len(admitted)]
+
+
+def write_receipt(path, status, reason, admitted, stage, failed_role):
+    v6.need(valid_verdict(status, reason, admitted, stage, failed_role,
+             0 if status == "QUALIFIED_UNSCORED" else 1), "native_or_setup_unavailable")
     v6.private_receipt(path, {
         "lane":LANE, "status":status, "why":reason, "admittedRoles":admitted,
+        "atStage":stage, "failedRole":failed_role,
         "fixture":v6.SCENE_SHA, "source":v6.SOURCE, "sourceTree":v6.SOURCE_TREE,
         "target":list(natural.TARGET), "tenTabOnly":True, "scored":False,
         "cpu":None, "privateRam":None, "gpu":None, "power":None,
@@ -281,12 +301,19 @@ def main(argv=None):
     p.add_argument("--receipt", required=True)
     a = p.parse_args(argv)
     admitted, status, reason, rc = [], "HOLD", "unsupported_review_host", 1
+    stage, failed_role = "host", None
+
+    def observe(at):
+        nonlocal stage
+        stage = at
+
     try:
         v6.need(native_platform(), "unsupported_review_host")
         import win32_native as native
         # Verify declared job context before even the V6 desktop controls.
         verified_host(os.environ, {"workPx":natural.WORK,"screenPx":natural.SCREEN})
         verified_host(os.environ, v6.host_controls(native))
+        stage = "assets"
         v6.need(a.source == v6.SOURCE and a.source_tree == v6.SOURCE_TREE, "wrong_stock_source")
         v6.need(sha256(v6.vis.scene_html()).hexdigest() == v6.SCENE_SHA,
                 "fixture_source_changed")
@@ -300,12 +327,14 @@ def main(argv=None):
             check_asset_pin(role, spec, getattr(a,"expected_"+role+"_sha"), a.expected_dexerion_asar_sha)
             specs[role] = spec
         for role in v6.BROWSER:
-            qualify_arm(native, role, specs[role])
+            failed_role = role
+            qualify_arm(native, role, specs[role], observe)
             admitted.append(role)
+        stage, failed_role = "complete", None
         status, reason, rc = "QUALIFIED_UNSCORED", "native_retained_tab_controls_passed", 0
     except Exception as exc:
         reason = bounded_reason(exc)
-    write_receipt(a.receipt, status, reason, admitted)
+    write_receipt(a.receipt, status, reason, admitted, stage, failed_role)
     return rc
 
 

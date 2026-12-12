@@ -174,5 +174,33 @@ class FixtureTest(unittest.TestCase):
         self.assertIn(b'visibilitychange',s)
 
 
+    def test_typed_initial_load_distinguishes_delivery_and_activation_timeout(self):
+        from retained_fixture import Reason
+        for got_body, rejected, expected in (
+                (False, None, Reason.DELIVERY_MISSING),
+                (True, None, Reason.ACTIVATION_MISSING),
+                (True, Reason.MARK_HEADER_REJECTED, Reason.MARK_HEADER_REJECTED),
+                (True, Reason.MARK_BODY_REJECTED, Reason.MARK_BODY_REJECTED),
+                (True, "arbitrary-sensitive-reason", Reason.ACTIVATION_MISSING)):
+            with self.subTest(got_body=got_body,rejected=rejected):
+                lane=Ledger(10)
+                if got_body:
+                    lane.deliver(0,lambda:True)
+                if rejected is not None:
+                    lane.note_rejected_mark(0,rejected)
+                with self.assertRaises(Hold) as x:
+                    lane.wait_count(1,timeout=0)
+                self.assertIs(x.exception.reason,expected)
+
+    def test_marker_diagnostic_does_not_admit_or_reject_a_later_valid_marker(self):
+        from retained_fixture import Reason
+        lane=Ledger(10)
+        lane.deliver(0,lambda:True)
+        lane.note_rejected_mark(0,Reason.MARK_HEADER_REJECTED)
+        self.assertEqual(lane.marks,[])
+        lane.mark(0,dict(page=lane.keys[0],doc="f"*32,n=1,w=890,h=615,dpr=1000))
+        lane.wait_count(1,timeout=0)
+        self.assertEqual(lane.marks,[0])
+
 if __name__ == '__main__':
     unittest.main()

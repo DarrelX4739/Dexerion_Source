@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import contextmanager
+from enum import Enum
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -15,8 +16,32 @@ MARK_BYTES = 256
 HEX32 = re.compile(r'[0-9a-f]{32}\Z')
 
 
+class Reason(str, Enum):
+    FETCH_IN_WINDOW = 'fixture_fetch_during_timed_window'
+    RELOAD_OR_DUPLICATE = 'fixture_reloaded_or_duplicated'
+    DELIVERY_OUT_OF_ORDER = 'fixture_delivery_out_of_order'
+    DELIVERY_INCOMPLETE = 'fixture_delivery_incomplete'
+    ACTIVATION_IN_WINDOW = 'fixture_activation_during_timed_window'
+    ACTIVATION_OUT_OF_ORDER = 'fixture_activation_out_of_order'
+    ACTIVATION_WRONG_PAGE = 'fixture_activation_wrong_page'
+    ACTIVATION_SEQUENCE = 'fixture_activation_sequence_changed'
+    DOCUMENT_NOT_DISTINCT = 'fixture_document_not_distinct'
+    DOCUMENT_CHANGED = 'fixture_document_changed'
+    CSS_GEOMETRY_CHANGED = 'fixture_css_geometry_changed'
+    ACTIVATION_MISSING = 'fixture_activation_missing'
+    DELIVERY_MISSING = 'fixture_delivery_missing'
+    MARK_HEADER_REJECTED = 'fixture_marker_headers_rejected'
+    MARK_BODY_REJECTED = 'fixture_marker_body_rejected'
+    PHASE_OUT_OF_ORDER = 'fixture_phase_out_of_order'
+    ACTIVATION_INCOMPLETE = 'fixture_activation_incomplete'
+    NOT_FINISHED = 'fixture_not_finished'
+
+
 class Hold(ValueError):
-    """Unscorable fixture state; use bounded reason text only."""
+    """Unscorable fixture state. Arbitrary exception text cannot be exposed."""
+    def __init__(self, reason):
+        self.reason = reason if isinstance(reason, Reason) else None
+        super().__init__(self.reason.value if self.reason else 'retained_fixture_unqualified')
 
 
 def read_mark(raw):
@@ -50,11 +75,14 @@ class Ledger:
         self.delivered = set()
         self.marks = []
         self.active_geometry = {}
+        self.rejected_marks = {}
         self.phase = 'setup'
         self.failure = None
         self.cv = Condition()
 
     def _hold(self, cause):
+        if not isinstance(cause, Reason):
+            raise Hold(None)
         if self.failure is None:
             self.failure = cause
             self.cv.notify_all()
@@ -69,17 +97,17 @@ class Ledger:
         with self.cv:
             self._clean()
             if self.phase == 'timed':
-                self._hold('fixture_fetch_during_timed_window')
+                self._hold(Reason.FETCH_IN_WINDOW)
             if slot in self.delivered:
-                self._hold('fixture_reloaded_or_duplicated')
+                self._hold(Reason.RELOAD_OR_DUPLICATE)
             if self.phase != 'setup' or slot != len(self.delivered) or len(self.marks) != slot:
-                self._hold('fixture_delivery_out_of_order')
+                self._hold(Reason.DELIVERY_OUT_OF_ORDER)
             try:
                 completed = write()
             except OSError:
-                self._hold('fixture_delivery_incomplete')
+                self._hold(Reason.DELIVERY_INCOMPLETE)
             if completed is not True:
-                self._hold('fixture_delivery_incomplete')
+                self._hold(Reason.DELIVERY_INCOMPLETE)
             self.delivered.add(slot)
             self.cv.notify_all()
 
@@ -87,25 +115,34 @@ class Ledger:
         with self.cv:
             self._clean()
             if self.phase == 'timed':
-                self._hold('fixture_activation_during_timed_window')
+                self._hold(Reason.ACTIVATION_IN_WINDOW)
             if self.phase not in ('setup', 'pre', 'post') or slot != len(self.marks):
-                self._hold('fixture_activation_out_of_order')
+                self._hold(Reason.ACTIVATION_OUT_OF_ORDER)
             if slot not in self.delivered or marker['page'] != self.keys[slot]:
-                self._hold('fixture_activation_wrong_page')
+                self._hold(Reason.ACTIVATION_WRONG_PAGE)
             expected = {'setup':1, 'pre':2, 'post':3}[self.phase]
             if marker['n'] != expected:
-                self._hold('fixture_activation_sequence_changed')
+                self._hold(Reason.ACTIVATION_SEQUENCE)
             if self.phase == 'setup':
                 if marker['doc'] in self.docs.values():
-                    self._hold('fixture_document_not_distinct')
+                    self._hold(Reason.DOCUMENT_NOT_DISTINCT)
                 self.docs[slot] = marker['doc']
             elif marker['doc'] != self.docs[slot]:
-                self._hold('fixture_document_changed')
+                self._hold(Reason.DOCUMENT_CHANGED)
             if self.phase != 'setup' and (marker['w'], marker['h'], marker['dpr']) != (890,615,1000):
-                self._hold('fixture_css_geometry_changed')
+                self._hold(Reason.CSS_GEOMETRY_CHANGED)
             self.active_geometry[slot] = (marker['w'], marker['h'], marker['dpr'])
             self.marks.append(slot)
             self.cv.notify_all()
+
+    def note_rejected_mark(self, slot, reason):
+        # Diagnostics do not grant or make a request admissible. Retain only
+        # the fixed enum for the expected slot, never a request field or body.
+        if reason not in (Reason.MARK_HEADER_REJECTED, Reason.MARK_BODY_REJECTED):
+            return
+        with self.cv:
+            if self.phase in ('setup', 'pre', 'post') and slot == len(self.marks) and slot in self.delivered:
+                self.rejected_marks.setdefault(slot, reason)
 
     def wait_count(self, count, timeout=5):
         if type(count) is not int or not 0 <= count <= self.count or not 0 <= timeout <= 15:
@@ -114,7 +151,9 @@ class Ledger:
             self.cv.wait_for(lambda: len(self.marks) >= count or self.failure is not None, timeout)
             self._clean()
             if len(self.marks) < count:
-                self._hold('fixture_activation_missing')
+                slot = len(self.marks)
+                self._hold(Reason.DELIVERY_MISSING if slot not in self.delivered else
+                           self.rejected_marks.get(slot, Reason.ACTIVATION_MISSING))
 
     def advance(self, new_phase):
         with self.cv:
@@ -123,20 +162,21 @@ class Ledger:
             expected = ({'setup':'timed', 'timed':'done'} if one else
                         {'setup':'pre', 'pre':'timed', 'timed':'post', 'post':'done'})
             if expected.get(self.phase) != new_phase:
-                self._hold('fixture_phase_out_of_order')
+                self._hold(Reason.PHASE_OUT_OF_ORDER)
             if self.phase != 'timed' and len(self.marks) != self.count:
-                self._hold('fixture_activation_incomplete')
+                self._hold(Reason.ACTIVATION_INCOMPLETE)
             if len(self.delivered) != self.count or len(self.docs) != self.count:
-                self._hold('fixture_delivery_incomplete')
+                self._hold(Reason.DELIVERY_INCOMPLETE)
             self.phase = new_phase
             self.marks.clear()
+            self.rejected_marks.clear()
             self.cv.notify_all()
 
     def receipt(self):
         with self.cv:
             self._clean()
             if self.phase != 'done':
-                self._hold('fixture_not_finished')
+                self._hold(Reason.NOT_FINISHED)
             return {'tabCount':self.count, 'documentIdentityPreserved':self.count == 10,
                     'noTimedFixtureActivations':True, 'exactOneDeliveryPerTab':True}
 
@@ -226,17 +266,20 @@ def retained_server(scene, count):
             try:
                 lab.deliver(slot, write)
             except Hold as error:
-                if str(error) != 'fixture_delivery_incomplete':
+                if error.reason is not Reason.DELIVERY_INCOMPLETE:
                     self.respond(409)
 
         def do_POST(self):
             slot = posts.get(self.path)
             size = self.headers.get_all('Content-Length', [])
-            if (slot is None or self.headers.get_all('Host') != [host] or
-                self.headers.get_all('Origin') != [origin] or
+            if slot is None or self.headers.get_all('Host') != [host]:
+                self.respond(400)
+                return
+            if (self.headers.get_all('Origin') != [origin] or
                 self.headers.get_all('Content-Type') != ['application/json'] or
                 self.headers.get_all('Transfer-Encoding') is not None or
                 len(size) != 1 or not re.fullmatch('[1-9][0-9]{0,2}', size[0]) or int(size[0]) > MARK_BYTES):
+                lab.note_rejected_mark(slot, Reason.MARK_HEADER_REJECTED)
                 self.respond(400)
                 return
             try:
@@ -245,6 +288,7 @@ def retained_server(scene, count):
                     raise ValueError
                 marker = read_mark(raw)
             except (ValueError, OSError, RecursionError):
+                lab.note_rejected_mark(slot, Reason.MARK_BODY_REJECTED)
                 self.respond(400)
                 return
             try:

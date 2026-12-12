@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import qualify_retained as q
 import run_win_triad as v6
-from retained_fixture import Hold as FixtureHold, Ledger
+from retained_fixture import Hold as FixtureHold, Ledger, Reason
 
 def urls(port="38751", seed="b"*32):
     return tuple(f"http://127.0.0.1:{port}/retained-tabs/{seed}/{i:02}" for i in range(10))
@@ -202,10 +202,12 @@ class QualifyTest(unittest.TestCase):
             events.append(("bracket",lab.phase))
         native=SimpleNamespace(OwnedJob=Job)
         spec={"path":Path("unused"),"version":"1.0.0"}
+        stages=[]
         with patch.object(q,"retained_server",server), patch.object(q.v6,"ensure_assets"), \
              patch.object(q,"RetainedInput",FakeKeys), patch.object(q,"quiet_bracket",quiet), \
              patch.object(q,"native_scene",scene), patch.object(q.time,"sleep"):
-            self.assertIs(q.qualify_arm(native,"dexerion",spec),True)
+            self.assertIs(q.qualify_arm(native,"dexerion",spec,stages.append),True)
+        self.assertEqual(stages,list(q.ARM_STAGES))
         self.assertEqual(events,["activated",("fit","setup"),("endpoint","pre"),
                          ("bracket","timed"),("endpoint","timed"),("endpoint","post"),
                          ("closing","done"),"job_drained","http_closed"])
@@ -237,19 +239,21 @@ class QualifyTest(unittest.TestCase):
 
     def test_receipt_is_bounded_and_never_exports_resource_values_or_raw_causes(self):
         self.assertEqual(q.bounded_reason(FixtureHold("sensitive")), "retained_fixture_unqualified")
+        self.assertEqual(str(FixtureHold("private-input")), "retained_fixture_unqualified")
+        self.assertEqual(q.bounded_reason(FixtureHold(Reason.DELIVERY_MISSING)), "fixture_delivery_missing")
         self.assertEqual(q.bounded_reason(v6.Hold("C:\\secret")), "native_or_setup_unavailable")
         self.assertEqual(q.bounded_reason(v6.Hold("asset_identity_changed")), "asset_identity_changed")
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/"private.json"
-            q.write_receipt(p,"QUALIFIED_UNSCORED","native_retained_tab_controls_passed",list(v6.BROWSER))
+            q.write_receipt(p,"QUALIFIED_UNSCORED","native_retained_tab_controls_passed",list(v6.BROWSER),"complete",None)
             receipt=json.loads(p.read_text())
             self.assertIs(receipt["scored"],False)
             self.assertIs(receipt["tenTabOnly"],True)
             self.assertEqual([receipt[k] for k in ("cpu","privateRam","gpu","power")],[None]*4)
             with self.assertRaises(v6.Hold):
-                q.write_receipt(p,"HOLD","unexpected",[])
+                q.write_receipt(p,"HOLD","unexpected",[],"host",None)
             with self.assertRaises(v6.Hold):
-                q.write_receipt(p,"QUALIFIED_UNSCORED","native_retained_tab_controls_passed",["edge"])
+                q.write_receipt(p,"QUALIFIED_UNSCORED","native_retained_tab_controls_passed",["edge"],"complete",None)
 
     @patch.object(q,"native_platform",return_value=False)
     def test_exact_entry_point_holds_before_native_on_other_host(self, _platform):
