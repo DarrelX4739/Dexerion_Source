@@ -11,7 +11,7 @@ import stage_reviewed_oem_edge as s
 
 class StageOnly(TestCase):
     def fixture(self):
-        root=Path("/synthetic/Edge/Application")
+        root=Path(Path.cwd().anchor) / "synthetic" / "Edge" / "Application"
         ver=root/s.VERSION
         data={}
         def add(p,mode,size=0):
@@ -54,7 +54,17 @@ class StageOnly(TestCase):
             q=ver/"resources.pak"
             if kind=="file_reparse":data[q].st_file_attributes=0x400
             elif kind=="folder_reparse":data[ver/"Locales"].st_file_attributes=0x400
-            elif kind=="collision":data[ver/"RESOURCES.PAK"]=data[q]
+            elif kind=="collision":
+                default_walk=walk
+                def walk(folder):
+                    with default_walk(folder) as native:
+                        observed=list(native)
+                    if folder==ver:
+                        # Windows Path dict keys collapse case; native
+                        # directory enumeration must supply both spellings.
+                        observed.append(SimpleNamespace(name="RESOURCES.PAK",is_symlink=lambda:False,
+                                                        is_file=lambda **_:True,is_dir=lambda **_:False))
+                    return nullcontext(iter(observed))
             elif kind=="hardlink":data[q].st_nlink=2
             else:data[q].st_size=s.MAX_BYTES
             with patch.object(Path,"resolve",lambda p,**_:p),patch.object(Path,"lstat",record), \
@@ -75,5 +85,5 @@ class StageOnly(TestCase):
 
     def test_host_scope_denies_before_read_if_contract_absent(self):
         with patch.object(Path,"lstat") as stat_fn:
-            with self.assertRaises(ValueError):s.source_scope({},Path("/not-runner"))
+            with self.assertRaises(ValueError):s.source_scope({},Path(Path.cwd().anchor) / "not-runner")
         stat_fn.assert_not_called()

@@ -97,8 +97,11 @@ class SnapshotTests(unittest.TestCase):
         self.fs.stats[p.parent].st_file_attributes = 0x400
         self.fixture.held(self.create)
         self.fs.stats[p.parent].st_file_attributes = 0
-        self.fs.file(p.with_name("FFMPEG.DLL"), self.fs.data[p])
+        self.fs.opened.clear()
+        self.fs.listed_spellings[p.parent] = tuple(k.name for k in self.fs.stats if k.parent == p.parent and
+                                                   k != p.parent) + ("FFMPEG.DLL",)
         self.fixture.held(self.create)
+        self.assertNotIn("FFMPEG.DLL", [k.name for k in self.fs.opened])
         self.assertEqual(self.writes, [])
 
     def test_other_edge_version_is_never_entered(self):

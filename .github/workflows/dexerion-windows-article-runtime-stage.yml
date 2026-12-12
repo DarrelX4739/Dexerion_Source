@@ -1,4 +1,4 @@
-# One reviewed E-dev staging job. No browser launch, benchmark, release, or artifact.
+# One reviewed E-dev staging retry with portable test fixtures. No browser launch, benchmark, release, or artifact.
 name: Dexerion Windows article runtime custody stage
 on:
   push:
@@ -15,8 +15,8 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '68265b39c8679299a062136fb1bbcc9b031d0a5f'
-      && contains(github.event.head_commit.message, '[dexerion-windows-article-runtime-stage]')
+      && github.event.before == '3c81a8c3a79302eb407e77a1e7b64fa3f21a2862'
+      && contains(github.event.head_commit.message, '[dexerion-windows-article-runtime-stage-portable-tests]')
     # A standard GitHub-hosted x64 Windows VM on an already-public repository.
     # No larger runner, self-hosted runner, workflow dispatch, artifact, or Actions cache.
     runs-on: windows-2025
@@ -25,7 +25,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      REVIEW_PARENT: '68265b39c8679299a062136fb1bbcc9b031d0a5f'
+      REVIEW_PARENT: '3c81a8c3a79302eb407e77a1e7b64fa3f21a2862'
       EVENT_BEFORE: ${{ github.event.before }}
       BASE_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
       BASE_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
@@ -62,20 +62,16 @@ jobs:
           if ($ev.repository.private -ne $false -or $ev.created -ne $false -or $ev.forced -ne $false) {
             throw 'HOLD: zero_cost_public_host_not_admitted'
           }
-          $trailer = '[dexerion-windows-article-runtime-stage]'
+          $trailer = '[dexerion-windows-article-runtime-stage-portable-tests]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $trailer -or
               @($message | Where-Object { $_ -ceq $trailer }).Count -ne 1) { throw 'HOLD: reviewed_trailer' }
           $base = 'experiments/cloud-triad-windows'
           $expectedNew = @(
             '.github/workflows/dexerion-windows-article-runtime-stage.yml',
-            "$base/stage_reviewed_oem_edge.py",
             "$base/test_stage_reviewed_oem_edge.py",
-            "$base/observe_runtime_manifest.py",
-            "$base/test_observe_runtime_manifest.py",
-            "$base/reviewed_runtime_custody.py",
             "$base/test_reviewed_runtime_custody.py",
-            "$base/article_runtime_bounds.py"
+            "$base/test_observe_runtime_manifest.py"
           )
           $changed = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           if ($LASTEXITCODE -ne 0 -or $changed.Count -ne $expectedNew.Count -or
@@ -87,9 +83,9 @@ jobs:
             "$base/resource_runner_core.py"='287425e9f1f76123c1e5acdb4d21548c6fa5d3d6'
             "$base/reviewed_runtime_custody.py"='4683afe57bfe408092ec692d9b93d422e90a9c50'
             "$base/stage_reviewed_oem_edge.py"='f86d86cb26e0c0f107e93a998d966b030ea6b7d4'
-            "$base/test_observe_runtime_manifest.py"='ebf917f90305663423e94550f6766db81288388f'
-            "$base/test_reviewed_runtime_custody.py"='92e00bc8481b1d039f8d8a691ca0c08da97fe769'
-            "$base/test_stage_reviewed_oem_edge.py"='58257e9227d630ec173193d5ef926d78d908dcef'
+            "$base/test_observe_runtime_manifest.py"='931ebcaa938abfd1f1522e69f8f87f8bd27667f7'
+            "$base/test_reviewed_runtime_custody.py"='bf69949b8eb8a14db0936f2f2b14a62bf5a9c9d5'
+            "$base/test_stage_reviewed_oem_edge.py"='75595417043e70982deb379d7f38ce6b182309ee'
           }
           foreach ($file in $known.Keys) {
             if ((git rev-parse "HEAD:$file") -cne $known[$file]) { throw 'HOLD: article_harness_identity' }

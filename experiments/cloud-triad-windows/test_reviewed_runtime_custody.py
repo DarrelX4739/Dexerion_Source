@@ -23,6 +23,7 @@ class FakeFS:
     def __init__(self):
         self.stats, self.data, self.fds = {}, {}, {}
         self.opened, self.scanned = [], []
+        self.listed_spellings = {}
         self.serial = 100
         self.read_override = {}
         self.stat_override = {}
@@ -55,8 +56,9 @@ class FakeFS:
     def scandir(self, root):
         self.scanned.append(root)
         assert stat.S_ISDIR(self.stats[root].st_mode)
-        return nullcontext(iter(SimpleNamespace(name=p.name)
-                                for p in self.stats if p.parent == root and p != root))
+        names = self.listed_spellings.get(root, tuple(
+            p.name for p in self.stats if p.parent == root and p != root))
+        return nullcontext(iter(SimpleNamespace(name=name) for name in names))
 
     def fstat(self, fd):
         path = self.fds[fd]
@@ -82,7 +84,7 @@ class FakeFS:
 class CustodyTests(unittest.TestCase):
     def setUp(self):
         self.fs = FakeFS()
-        self.area = Path("/private-lab/only-this-run")
+        self.area = Path(Path.cwd().anchor) / "private-lab" / "only-this-run"
         self.lock = self.area / c.LOCK_FILE
         self.roots = {role: self.area.joinpath(*c.ROOTS[role]) for role in c.ROLES}
         self.paths = {role: root / c.ENTRY[role] for role, root in self.roots.items()}
@@ -149,10 +151,10 @@ class CustodyTests(unittest.TestCase):
 
     def test_unapproved_same_existing_external_path_never_read(self):
         paths = dict(self.paths)
-        paths["edge"] = Path("/do-not-inspect/installed/msedge.exe")
+        paths["edge"] = Path(Path.cwd().anchor) / "do-not-inspect" / "installed" / "msedge.exe"
         self.held(self.start, paths=paths)
         self.assertFalse(self.fs.opened)
-        self.held(self.start, edge=Path("/do-not-inspect/installed/msedge.dll"))
+        self.held(self.start, edge=Path(Path.cwd().anchor) / "do-not-inspect" / "installed" / "msedge.dll")
         self.assertFalse(self.fs.opened)
 
     def test_reparse_or_symbolic_directory_chain_fails_before_scans(self):
@@ -200,11 +202,15 @@ class CustodyTests(unittest.TestCase):
         guard = self.start()
         root = self.roots["edge"]
         old, alias = root / c.ENGINE, self.edge.with_name("MSEDGE.dll")
-        self.fs.file(alias, self.fs.data[old])
+        default = tuple(p.name for p in self.fs.stats if p.parent == old.parent and p != old.parent)
+        self.fs.opened.clear()
+        self.fs.listed_spellings[old.parent] = default + (alias.name,)
         self.held(guard.verify, "edge")
-        self.assertNotIn(alias, self.fs.opened)
-        del self.fs.stats[old]
+        self.assertNotIn(alias.name, [p.name for p in self.fs.opened])
+        self.fs.opened.clear()
+        self.fs.listed_spellings[old.parent] = tuple(alias.name if n == old.name else n for n in default)
         self.held(guard.verify, "edge")
+        self.assertNotIn(alias.name, [p.name for p in self.fs.opened])
 
     def test_extra_dir_is_not_traversed_and_unknown_file_not_hashed(self):
         witness = self.start()
