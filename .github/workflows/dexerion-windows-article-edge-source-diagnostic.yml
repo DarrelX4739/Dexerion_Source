@@ -1,0 +1,144 @@
+# One finite source-only diagnostic. No Edge build, copy, browser, or metrics.
+name: Dexerion Windows signed Edge source diagnostic
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-article-edge-source-diagnostic.yml']
+permissions:
+  contents: read
+concurrency:
+  group: dexerion-ed-article-edge-source-diagnostic
+  cancel-in-progress: false
+jobs:
+  edge-source:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
+      && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '86e12ecb93d772f4d0caefb2e20eb0a07f53b386'
+      && contains(github.event.head_commit.message, '[dexerion-windows-article-edge-source-diagnostic]')
+    # A standard GitHub-hosted x64 Windows VM on an already-public repository.
+    # No larger runner, self-hosted runner, workflow dispatch, artifact, or Actions cache.
+    runs-on: windows-2025
+    timeout-minutes: 6
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      REVIEW_PARENT: '86e12ecb93d772f4d0caefb2e20eb0a07f53b386'
+      EVENT_BEFORE: ${{ github.event.before }}
+      EDGE_VERSION: '158.0.4370.61'
+      EDGE_EXE: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
+      EDGE_DLL: 'a2ac3aaf0d57e88a493675d1589d36f93c244b2a5dba59849dd7e4b514a0ddf3'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact signed OEM source and return one redacted outcome
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              $env:EVENT_BEFORE -cne $env:REVIEW_PARENT -or
+              (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
+              (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: reviewed_host_or_source' }
+          $ev = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if ($ev.repository.private -ne $false -or $ev.created -ne $false -or $ev.forced -ne $false) {
+            throw 'HOLD: zero_cost_public_host_not_admitted'
+          }
+          $trailer = '[dexerion-windows-article-edge-source-diagnostic]'
+          $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
+          if ($message.Count -eq 0 -or $message[-1] -cne $trailer -or
+              @($message | Where-Object { $_ -ceq $trailer }).Count -ne 1) { throw 'HOLD: reviewed_trailer' }
+          $base = 'experiments/cloud-triad-windows'
+          $expectedNew = @(
+            '.github/workflows/dexerion-windows-article-edge-source-diagnostic.yml',
+            "$base/diagnose_reviewed_oem_edge_source.py",
+            "$base/test_diagnose_reviewed_oem_edge_source.py"
+          )
+          $changed = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne $expectedNew.Count -or
+              @($changed | Where-Object { $expectedNew -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: test_only_commit' }
+          $known = @{
+            "$base/article_runtime_bounds.py"='25ea149cc86a791621b3c63d2cc89d74ec7de412'
+            "$base/ci_identity.ps1"='27ddc972159489e659c37324c86108642d2936e8'
+            "$base/resource_runner_core.py"='287425e9f1f76123c1e5acdb4d21548c6fa5d3d6'
+            "$base/reviewed_runtime_custody.py"='4683afe57bfe408092ec692d9b93d422e90a9c50'
+            "$base/stage_reviewed_oem_edge.py"='f86d86cb26e0c0f107e93a998d966b030ea6b7d4'
+            "$base/diagnose_reviewed_oem_edge_source.py"='18e6ef319f3c926fc6b2445ebe2101a97b58115f'
+            "$base/test_diagnose_reviewed_oem_edge_source.py"='df2bffb1ef22aa701914e9ef1d0614e5b4252fe7'
+          }
+          foreach ($file in $known.Keys) {
+            if ((git rev-parse "HEAD:$file") -cne $known[$file]) { throw 'HOLD: article_harness_identity' }
+          }
+          $scope = Join-Path $env:RUNNER_TEMP ('dex-article-native-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $scope) { throw 'HOLD: private_temp_scope_preexists' }
+          New-Item -ItemType Directory -Path $scope | Out-Null
+          "DX_SCOPE=$scope" >> $env:GITHUB_ENV
+          # Copy only the already approved immutable Git blobs; do not execute
+          # unreviewed workspace code or re-encode CRLF text through PowerShell.
+          $export = @'
+          from pathlib import Path, PurePosixPath
+          from subprocess import run
+          import hashlib, re, sys
+          root=Path(sys.argv[1])/"harness"
+          root.mkdir()
+          pairs=sys.argv[2:]
+          assert 0 < len(pairs) <= 48
+          for item in pairs:
+              path,marker,expected=item.partition("=")
+              leaf=PurePosixPath(path)
+              assert marker and re.fullmatch(r"[a-f0-9]{40}",expected)
+              assert not leaf.is_absolute() and len(leaf.parts)==3
+              assert leaf.parts[0]=="experiments" and leaf.parts[1] in ("cloud-triad","cloud-triad-windows")
+              assert re.fullmatch(r"[A-Za-z0-9_.-]+",leaf.name) and leaf.name not in (".","..")
+              blob=run(["git","show","HEAD:"+path],check=True,capture_output=True).stdout
+              assert 0 < len(blob) < 1_048_576
+              assert hashlib.sha1(b"blob "+str(len(blob)).encode()+b"\x00"+blob).hexdigest()==expected
+              file=root.joinpath(*leaf.parts)
+              file.parent.mkdir(parents=True,exist_ok=True)
+              with file.open("xb") as out: out.write(blob)
+          '@
+          $argsList=@($known.Keys | Sort-Object | ForEach-Object { "$_=$($known[$_])" })
+          & python -I -B -c $export $scope @argsList *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: could_not_materialize_reviewed_harness' }
+          $base = Join-Path $scope 'harness/experiments/cloud-triad-windows'
+          "DX_HARNESS=$base" >> $env:GITHUB_ENV
+          . "$base/ci_identity.ps1"
+          function Seal-Edge {
+            try {
+              $edge = Read-OemImage -Role edge
+              if ($edge.Sha -cne $env:EDGE_EXE -or $edge.Version -cne $env:EDGE_VERSION) { throw 'pin' }
+              $dll = Get-Item -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($edge.Path)) ($edge.Version + '/msedge.dll'))
+              if ($dll.PSIsContainer -or $dll.Length -le 0 -or $dll.Length -gt 750MB -or
+                  ($dll.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'engine' }
+              $sig = Get-AuthenticodeSignature -LiteralPath $dll.FullName
+              if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation' -or
+                  [string]$dll.VersionInfo.ProductVersion -notmatch ('^' + [regex]::Escape($env:EDGE_VERSION) + '(?:$|\s)') -or
+                  (Get-FileHash -LiteralPath $dll.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EDGE_DLL) { throw 'engine' }
+              return @{ path=$edge.Path; engine=$dll.FullName }
+            } catch { throw 'HOLD: pinned_signed_Edge_unavailable' }
+          }
+          try { $edge = Seal-Edge } catch {
+            Write-Output 'DEX_ARTICLE_EDGE_SOURCE_DIAGNOSTIC signed_edge_unverified'
+            exit 0
+          }
+          $env:DX_EDGE = $edge.path
+          $env:DX_EDGE_ENGINE = $edge.engine
+          $env:DX_SCOPE = $scope
+          $env:TMP = $scope
+          $env:TEMP = $scope
+          & python -B -Werror -m unittest discover -s $base -p 'test_diagnose_reviewed_oem_edge_source.py' *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: diagnostic_offline_tests' }
+          $result=@(& python -B -Werror "$base/diagnose_reviewed_oem_edge_source.py" 2>$null)
+          if ($LASTEXITCODE -ne 0 -or $result.Count -ne 1 -or
+              $result[0] -cnotmatch '^DEX_ARTICLE_EDGE_SOURCE_DIAGNOSTIC (host_scope_unverified|approved_oem_root_unverified|source_layout_unverified|source_reparse|source_hardlink|source_identity_unavailable|source_path_drift|source_fd_path_identity_mismatch|source_checks_pass_full_copy_unresolved)$') {
+            throw 'HOLD: redacted_source_diagnostic_unverified'
+          }
+          Write-Output $result[0]
