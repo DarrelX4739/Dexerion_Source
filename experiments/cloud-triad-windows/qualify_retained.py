@@ -159,7 +159,7 @@ def validate_bracket(first, last, memory):
     return True
 
 
-def quiet_bracket(job, hwnd, *, clock=time.perf_counter_ns, sleeper=time.sleep):
+def quiet_bracket(job, hwnd, *, clock=time.perf_counter_ns, sleeper=time.sleep, private_sink=None):
     job.assert_foreground(hwnd)
     first = job.cpu_sample()
     deadline = first["right_ns"] + BRACKET_NS
@@ -172,7 +172,11 @@ def quiet_bracket(job, hwnd, *, clock=time.perf_counter_ns, sleeper=time.sleep):
     job.assert_foreground(hwnd)
     last = job.cpu_sample()
     memory = job.memory_sample()
-    return validate_bracket(first, last, memory)
+    admitted = validate_bracket(first, last, memory)
+    if private_sink is not None:
+        private_sink((last["left_ns"] - first["right_ns"], last["right_ns"] - first["left_ns"],
+                      last["usage_100ns"] - first["usage_100ns"], memory["private_working_set_bytes"]))
+    return admitted
 
 
 def unique_window(job, hwnd):
@@ -189,7 +193,8 @@ def native_scene(callback, *args):
         raise v6.Hold("native_scene_unqualified") from None
 
 
-def qualify_arm(native, role, spec, observe_stage=lambda _stage: None):
+def qualify_arm(native, role, spec, observe_stage=lambda _stage: None, *, private_sink=None):
+    pending_sample = []
     observe_stage("initial_load")
     v6.ensure_assets(spec)
     with tempfile.TemporaryDirectory(prefix="dexwin-retained-") as d, retained_server(v6.vis.scene_html(), COUNT) as (lab, urls):
@@ -219,7 +224,10 @@ def qualify_arm(native, role, spec, observe_stage=lambda _stage: None):
             native_scene(natural.endpoint, v6, native, job, hwnd)
             observe_stage("timed")
             lab.advance("timed")
-            quiet_bracket(job, hwnd)
+            if private_sink is None:
+                quiet_bracket(job, hwnd)
+            else:
+                quiet_bracket(job, hwnd, private_sink=pending_sample.append)
             observe_stage("post_sweep")
             # Take the RAM sample before any post-window input or pixels.
             # A transition/fetch in the fixture's timed phase causes HOLD.
@@ -236,6 +244,9 @@ def qualify_arm(native, role, spec, observe_stage=lambda _stage: None):
               "noTimedFixtureActivations":True, "exactOneDeliveryPerTab":True},
                 "retained_fixture_unqualified")
     v6.ensure_assets(spec)
+    if private_sink is not None:
+        v6.need(len(pending_sample) == 1, "owned_collector_unavailable")
+        private_sink(pending_sample[0])
     return True
 
 
