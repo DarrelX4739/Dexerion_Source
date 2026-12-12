@@ -91,7 +91,7 @@ class StandaloneTest(unittest.TestCase):
 
     def test_no_ci_environment_inputs_and_no_results_after_a_different_lock(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d);(root/"assets").mkdir()
+            root=Path(d).resolve(strict=True);(root/"assets").mkdir()
             events=[]
             original=manifest()
             result=matched()
