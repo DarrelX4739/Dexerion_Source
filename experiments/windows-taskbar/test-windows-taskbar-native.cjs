@@ -77,7 +77,7 @@ async function run(){
   const archive=path.join(path.dirname(exe),'resources','app.asar');
   const fileHash=process.env.DEX_TASKBAR_EXPECTED_BROWSER_SOURCE;
   assert(SHA.test(fileHash||''));
-  assert.equal(signature(extractFile(archive,'src/main/browser.js')),fileHash);
+  assert.equal(signature(extractFile(archive,path.join('src','main','browser.js'))),fileHash);
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'dex-taskbar-private-'));
   fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({welcomeDaily:false,whatsNewSeenVersion:'1.0.0'}));
   let app=null,authority,armed=false,url;

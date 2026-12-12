@@ -12,15 +12,15 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '504e13a87bd115a794c578f743d7282c6e9a2e9d'
-      && contains(github.event.head_commit.message, '[dexerion-windows-taskbar-fix]')
+      && github.event.before == 'a3c199ff55adc97bd6071ca659f734d597a53ec9'
+      && contains(github.event.head_commit.message, '[dexerion-windows-taskbar-path-retest]')
     runs-on: windows-2025
     timeout-minutes: 14
     defaults:
       run:
         shell: pwsh
     env:
-      REVIEW_PARENT: '504e13a87bd115a794c578f743d7282c6e9a2e9d'
+      REVIEW_PARENT: 'a3c199ff55adc97bd6071ca659f734d597a53ec9'
       DEX_TASKBAR_EXPECTED_BROWSER_SOURCE: '14606d5901b4b4d5d32b0dbfdae2fb6c0c0b5305c21da5a534a3016b38c65f11'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
@@ -37,16 +37,12 @@ jobs:
               $env:ImageVersion -cne '20261207.335.1' -or
               (Get-Process -Id $PID).SessionId -eq 0 -or (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
               (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: desktop or scope' }
-          $trailer = '[dexerion-windows-taskbar-fix]'
+          $trailer = '[dexerion-windows-taskbar-path-retest]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $trailer) { throw 'HOLD: trailer' }
           $expected = @(
             '.github/workflows/dexerion-windows-taskbar-fix.yml',
-            'code/code/src/main/browser.js',
-            'code/build/scripts/test-s1-unit.cjs',
-            'code/build/scripts/test-windows-taskbar-restoration.cjs',
-            'experiments/windows-taskbar/test-windows-taskbar-native.cjs',
-            'experiments/windows-taskbar/taskbar-witness.ps1'
+            'experiments/windows-taskbar/test-windows-taskbar-native.cjs'
           )
           $actual = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           if ($actual.Count -ne $expected.Count -or
@@ -55,7 +51,7 @@ jobs:
             'code/code/src/main/browser.js' = 'f7676f30fa0173568f83dfb9c63931c4e442b918'
             'code/build/scripts/test-s1-unit.cjs' = 'c1f974022f5591ee0b8bc4a4af081cf9ec6b1ad1'
             'code/build/scripts/test-windows-taskbar-restoration.cjs' = '8679da74f1ea0712646f89ee1ae98f56d734f8e7'
-            'experiments/windows-taskbar/test-windows-taskbar-native.cjs' = '66083b28840fcc7cf0f07b0aa6542eed1fb242fd'
+            'experiments/windows-taskbar/test-windows-taskbar-native.cjs' = '5658b96b168da4f5fb1b4d1e31519ee668a6e8f3'
             'experiments/windows-taskbar/taskbar-witness.ps1' = '3bb24f6b25cc4cae240558d8f9c0fc83964c7b26'
           }
           foreach ($file in $pins.Keys) {
