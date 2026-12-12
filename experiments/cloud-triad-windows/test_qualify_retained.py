@@ -26,15 +26,15 @@ class QualifyTest(unittest.TestCase):
             with self.subTest(candidate=candidate), self.assertRaisesRegex(v6.Hold,"fixture_routes_invalid"):
                 q.validate_routes(candidate)
 
-    def test_only_route_changes_from_v6_normal_flags(self):
+    def test_native_start_preserves_v6_flags_but_supplies_no_external_url(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)
             group = urls()
             for role in v6.BROWSER:
                 args = q.launch_args(role,path,"1.0.0",group)
                 old = v6.window_args(role,path,"1.0.0","http://127.0.0.1:38751/comparison-diagnostic/"+"b"*32,diagnose=True)
-                self.assertEqual(args[:-1],old[:-1])
-                self.assertEqual(args[-1],group[0])
+                self.assertEqual(args,old[:-1])
+                self.assertFalse(any(arg.startswith("http") for arg in args))
             self.assertEqual(json.loads((path/"settings.json").read_text()),
                              {"welcomeDaily":False,"whatsNewSeenVersion":"1.0.0"})
 
@@ -52,7 +52,7 @@ class QualifyTest(unittest.TestCase):
         native = SimpleNamespace(_keys=inject)
         job = SimpleNamespace(api=4, assert_foreground=check)
         keys = q.RetainedInput(native, job, 5, urls(), sleeper=lambda _:None)
-        for v in (0,True,2,"1",10):
+        for v in (0,True,1,2,"1",10):
             with self.assertRaises(v6.Hold):
                 keys.open_next(v)
         with self.assertRaises(v6.Hold):
@@ -60,31 +60,38 @@ class QualifyTest(unittest.TestCase):
         self.assertEqual(events,[])
         live = False
         with self.assertRaisesRegex(v6.Hold,"lost"):
-            keys.open_next(1)
+            keys.start_existing()
         self.assertEqual(events,[])
         live = True
+        keys.start_existing()
+        with self.assertRaises(v6.Hold):
+            keys.start_existing()
+        self.assertEqual(len(events),9)
+        self.assertEqual(events[1],((17,0,0),(76,0,0),(76,0,2),(17,0,2)))
+        self.assertEqual("".join(chr(j[1]) for j in events[4] if j[2]==4),urls()[0])
+        self.assertEqual(events[7],((13,0,0),(13,0,2)))
         for i in range(1,10):
             keys.open_next(i)
         keys.cycle()
-        self.assertEqual(len(events),111)
-        self.assertEqual(events[1],((17,0,0),(84,0,0),(84,0,2),(17,0,2)))
-        self.assertEqual(events[4],((17,0,0),(76,0,0),(76,0,2),(17,0,2)))
-        self.assertEqual("".join(chr(j[1]) for j in events[7] if j[2]==4),urls()[1])
-        self.assertEqual(events[10],((13,0,0),(13,0,2)))
+        self.assertEqual(len(events),120)
+        self.assertEqual(events[10],((17,0,0),(84,0,0),(84,0,2),(17,0,2)))
+        self.assertEqual(events[13],((17,0,0),(76,0,0),(76,0,2),(17,0,2)))
+        self.assertEqual("".join(chr(j[1]) for j in events[16] if j[2]==4),urls()[1])
         self.assertEqual(events[-2],((17,0,0),(9,0,0),(9,0,2),(17,0,2)))
 
     def test_focus_loss_after_open_prevents_address_and_typing(self):
         state = {"keys":0}
         def check(_):
-            if state["keys"]:
+            if state["keys"] > 3:
                 raise v6.Hold("lost")
         def send(_, __):
             state["keys"] += 1
         io = q.RetainedInput(SimpleNamespace(_keys=send),
             SimpleNamespace(api=None,assert_foreground=check),5,urls(),sleeper=lambda _:None)
+        io.start_existing()
         with self.assertRaisesRegex(v6.Hold,"lost"):
             io.open_next(1)
-        self.assertEqual(state["keys"],1)
+        self.assertEqual(state["keys"],4)
 
     def test_pre_and_post_require_each_distinct_expected_document(self):
         lab = Ledger(10)
@@ -166,6 +173,9 @@ class QualifyTest(unittest.TestCase):
         class FakeKeys:
             def __init__(self,*_):
                 pass
+            def start_existing(self):
+                events.append("navigated_existing")
+                self.open_next(0)
             def open_next(self,slot):
                 lab.deliver(slot,lambda:True)
                 lab.mark(slot,marker(1,slot))
@@ -183,8 +193,6 @@ class QualifyTest(unittest.TestCase):
             def __init__(self,*_):
                 pass
             def __enter__(self):
-                lab.deliver(0,lambda:True)
-                lab.mark(0,marker(1,0))
                 return self
             def __exit__(self,*_):
                 events.append("job_drained")
@@ -208,7 +216,7 @@ class QualifyTest(unittest.TestCase):
              patch.object(q,"native_scene",scene), patch.object(q.time,"sleep"):
             self.assertIs(q.qualify_arm(native,"dexerion",spec,stages.append),True)
         self.assertEqual(stages,list(q.ARM_STAGES))
-        self.assertEqual(events,["activated",("fit","setup"),("endpoint","pre"),
+        self.assertEqual(events,["activated","navigated_existing",("fit","setup"),("endpoint","pre"),
                          ("bracket","timed"),("endpoint","timed"),("endpoint","post"),
                          ("closing","done"),"job_drained","http_closed"])
 

@@ -1,5 +1,5 @@
 # Private review template: replace the exact parent marker only after authorization.
-name: Dexerion Windows retained-tabs qualification (unscored diagnostics)
+name: Dexerion Windows retained-tabs qualification (unscored, normal startup)
 on:
   push:
     branches: [E-dev]
@@ -12,7 +12,7 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '906fa730fbd444d295608736a9eab8e534e50e77'
+      && github.event.before == '4373f0df669e6cd5b7aa941672be0c93b4c6d2f2'
       && contains(github.event.head_commit.message, '[dexerion-windows-retained-tabs-qualification]')
     runs-on: windows-2025
     timeout-minutes: 20
@@ -21,7 +21,7 @@ jobs:
       DEX_STOCK_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       DX_BEFORE: ${{ github.event.before }}
-      DX_REVIEWED_PARENT: '906fa730fbd444d295608736a9eab8e534e50e77'
+      DX_REVIEWED_PARENT: '4373f0df669e6cd5b7aa941672be0c93b4c6d2f2'
       DX_CHROME_PIN: 'b0e30c8a3b531dee8f5688da8dac56c8d3beef311d45ad4f304830f47dfc6ce7'
       DX_EDGE_PIN: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
       DX_DEX_PIN: 'cfc06c0ce417a2a4111a18ed84e542f2c6059c26e84fd8a8cf4681a509c7feb0'
@@ -57,11 +57,7 @@ jobs:
           $expected = @(
             '.github/workflows/dexerion-windows-retained-tabs-qualification.yml',
             'experiments/cloud-triad-windows/qualify_retained.py',
-            'experiments/cloud-triad-windows/test_qualify_retained.py',
-            'experiments/cloud-triad-windows/retained_fixture.py',
-            'experiments/cloud-triad-windows/test_retained_fixture.py',
-            'experiments/cloud-triad-windows/project_retained.py',
-            'experiments/cloud-triad-windows/test_project_retained.py'
+            'experiments/cloud-triad-windows/test_qualify_retained.py'
           )
           if ($paths.Count -ne $expected.Count -or
               @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: commit_scope' }
@@ -76,8 +72,8 @@ jobs:
             'experiments/cloud-triad/visual_preflight.py' = '6978bec28584cc19a1d2571a0e85c5699d47a41d'
             'experiments/cloud-triad-windows/ci_identity.ps1' = '27ddc972159489e659c37324c86108642d2936e8'
             'experiments/cloud-triad-windows/ci_receipt.py' = '82cac6d7e50bb7aca0ec32be2088833d9271c375'
-            'experiments/cloud-triad-windows/qualify_retained.py' = 'a4d9529434845d2db336c495dfd677e9ddd5a736'
-            'experiments/cloud-triad-windows/test_qualify_retained.py' = '25c5f442caed960f0562a3d3852345e22c70f930'
+            'experiments/cloud-triad-windows/qualify_retained.py' = 'eb27bd5910fa04679c397cc6e2ecbc0ec8d18258'
+            'experiments/cloud-triad-windows/test_qualify_retained.py' = '1146cdf63a66a038bfa3c4130c990efcbd76be84'
             'experiments/cloud-triad-windows/retained_fixture.py' = '77d6fadac90d10a4cb113d01e2af4cb71ec8c0a3'
             'experiments/cloud-triad-windows/test_retained_fixture.py' = '1dc07f995208af7fcfff3bdc2ee9911e6568fed4'
             'experiments/cloud-triad-windows/project_retained.py' = '21e82d17ea15a82127a7cccce5bd4f6bda11c284'

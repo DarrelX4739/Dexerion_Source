@@ -20,7 +20,8 @@ import run_win_triad as v6
 import win_natural_compare as natural
 from retained_fixture import Hold as FixtureHold, Reason as FixtureReason, retained_server
 
-LANE = "windows-desktop-ten-retained-tabs-unscored-v2-diagnostic"
+LANE = "windows-desktop-ten-retained-tabs-unscored-v3-normal-start"
+INITIAL_WINDOW_SETTLE_SECONDS = 1.25
 REPOSITORY = "DarrelX4739/Dexerion_Source"
 # Admitted, identical V5 and V6 identities. Updates need independent host
 # requalification; caller-supplied pins cannot accept a different executable.
@@ -65,15 +66,16 @@ def validate_routes(urls):
 
 
 def launch_args(role, profile, version, urls):
-    # Preserve V6's native launch and avoid broadening its route validator:
-    # ask it to generate its normal controlled settings; change only the
-    # route to the first exact fixture URL minted for this arm.
+    # Preserve the existing app flags and vetted disposable profile settings.
+    # Open no URL on the command line: Dexerion normally appends an external
+    # destination after creating its first New Tab. Using that path here would
+    # leave an extra selectable tab outside the ten-document fixture.
     urls = validate_routes(urls)
     m = TAB_ROUTE.fullmatch(urls[0])
     reference = f"http://127.0.0.1:{m[1]}/comparison-diagnostic/{m[2]}"
     args = v6.window_args(role, profile, version, reference, diagnose=True)
     v6.need(args[-1] == reference, "fixture_routes_invalid")
-    return [*args[:-1], urls[0]]
+    return args[:-1]
 
 
 class RetainedInput:
@@ -86,7 +88,7 @@ class RetainedInput:
 
     def __init__(self, native, job, hwnd, urls, *, sleeper=time.sleep):
         self._urls = validate_routes(urls)
-        self._next_slot = 1
+        self._next_slot = 0
         self._native, self._job, self._hwnd, self._sleep = native, job, hwnd, sleeper
 
     def _foreground_packet(self, packet):
@@ -97,12 +99,19 @@ class RetainedInput:
     def _chord(self, key):
         self._foreground_packet(((self._CTRL,0,0),(key,0,0),(key,0,2),(self._CTRL,0,2)))
 
+    def start_existing(self):
+        v6.need(self._next_slot == 0, "fixture_routes_invalid")
+        self._navigate(0)
+
     def open_next(self, index):
-        v6.need(type(index) is int and index == self._next_slot and index < COUNT,
+        v6.need(type(index) is int and index == self._next_slot and 1 <= index < COUNT,
                 "fixture_routes_invalid")
-        url = self._urls[index]
         self._chord(self._OPEN)
         self._sleep(.25)
+        self._navigate(index)
+
+    def _navigate(self, index):
+        url = self._urls[index]
         self._chord(self._ADDRESS)
         self._sleep(.25)
         chars = tuple(item for ch in url for item in ((0,ord(ch),4),(0,ord(ch),6)))
@@ -190,9 +199,14 @@ def qualify_arm(native, role, spec, observe_stage=lambda _stage: None):
         with native.OwnedJob(spec["path"], args, spec["path"].parent) as job:
             hwnd = job.window(timeout=30)
             job.activate(hwnd, width=natural.INITIAL[0], height=natural.INITIAL[1])
+            keys = RetainedInput(native, job, hwnd, urls)
+            # Give the existing startup tab time to appear, then use the
+            # normal address bar on every browser. No readiness polling or
+            # UI interaction from this step overlaps the measured bracket.
+            time.sleep(INITIAL_WINDOW_SETTLE_SECONDS)
+            keys.start_existing()
             lab.wait_count(1, timeout=12)
             observe_stage("tab_opening")
-            keys = RetainedInput(native, job, hwnd, urls)
             for slot in range(1, COUNT):
                 keys.open_next(slot)
                 lab.wait_count(slot + 1)
