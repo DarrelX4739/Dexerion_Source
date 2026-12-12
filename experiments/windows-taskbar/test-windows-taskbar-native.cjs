@@ -1,0 +1,154 @@
+'use strict';
+// Standalone disposable Windows integration, not part of the app or installer.
+const assert = require('node:assert/strict');
+const {execFile}=require('node:child_process');
+const {promisify}=require('node:util');
+const fs=require('node:fs');
+const http=require('node:http');
+const {once}=require('node:events');
+const os=require('node:os');
+const path=require('node:path');
+const {createHash}=require('node:crypto');
+const {_electron:electron,expect}=require('@playwright/test');
+const {extractFile}=require('@electron/asar');
+
+const BODY='<!DOCTYPE html><meta charset=utf-8><title>Local fullscreen control</title><button id="fs" style="width:240px;height:120px">Full screen</button><script>document.getElementById("fs").onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();</script>';
+const SHA=/^[a-f0-9]{64}$/;
+const full=(browser,url,test)=>browser.evaluate(async ({BrowserWindow,webContents,screen},{url,test})=>{
+  const shell = BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed()&&w.webContents.getURL().includes('/renderer/shell.html'));
+  if(shell.length!==1) throw Error('taskbar_shell_not_unique');
+  const w=shell[0];
+  if(test==='bounds'){
+    const matched=screen.getDisplayMatching(w.getBounds());
+    return {bounds:w.getBounds(),full:w.isFullScreen(),max:w.isMaximized(),
+            display:matched.bounds,work:matched.workArea,scale:matched.scaleFactor};
+  }
+  const targets=webContents.getAllWebContents().filter(c=>c.getURL()===url);
+  if(targets.length!==1)throw Error('taskbar_fixture_not_unique');
+  const target=targets[0];
+  if(test==='stale'){
+    const display=screen.getDisplayMatching(w.getBounds());
+    if(globalThis.__dxTaskbarFixture||w.isMaximized()||w.isFullScreen())throw Error('taskbar_fixture_wrong_state');
+    const a=Object.getOwnPropertyDescriptor(w,'getNormalBounds');
+    const b=Object.getOwnPropertyDescriptor(w,'setBounds');
+    const prior=w.setBounds.bind(w);
+    const rows=[];
+    Object.defineProperty(w,'getNormalBounds',{configurable:true,value:()=>({...display.bounds})});
+    Object.defineProperty(w,'setBounds',{configurable:true,value:(rect,...args)=>{
+      rows.push({...rect});
+      return prior(rect,...args);
+    }});
+    globalThis.__dxTaskbarFixture={a,b,rows};
+    return true;
+  }
+  if(test==='finish'){
+    const item=globalThis.__dxTaskbarFixture;
+    if(!item)throw Error('taskbar_fixture_not_armed');
+    for(const [key,value] of [['getNormalBounds',item.a],['setBounds',item.b]]){
+      if(value)Object.defineProperty(w,key,value);
+      else delete w[key];
+    }
+    delete globalThis.__dxTaskbarFixture;
+    return item.rows;
+  }
+  if(test==='click'){
+    // Use bounded synthetic UI coordinates derived only from the exact local
+    // fixture. No arbitrary links, arbitrary JS input or user pages.
+    const at=await target.executeJavaScript('(() => {const r=document.querySelector("#fs").getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()');
+    if(!at||at.x<20||at.x>275||at.y<20||at.y>175)throw Error('taskbar_click_out_of_bounds');
+    w.focus();
+    target.focus();
+    for(const type of ['mouseDown','mouseUp'])target.sendInputEvent({type,button:'left',clickCount:1,...at});
+    return true;
+  }
+  throw Error('taskbar_invalid_fixture_operation');
+},{url,test});
+
+const fits=(v,a)=>v.x>=a.x&&v.y>=a.y&&v.x+v.width<=a.x+a.width&&v.y+v.height<=a.y+a.height;
+const signature=p=>createHash('sha256').update(p).digest('hex');
+
+async function run(){
+  assert.equal(process.platform,'win32');
+  assert.equal(process.env.GITHUB_ACTIONS,'true');
+  assert.equal(process.env.GITHUB_REPOSITORY,'DarrelX4739/Dexerion_Source');
+  assert.equal(process.env.GITHUB_REF,'refs/heads/E-dev');
+  const exe=process.env.DEX_TASKBAR_REVIEW_EXE;
+  assert(path.isAbsolute(exe||'')&&fs.statSync(exe).isFile()&&path.basename(exe)==='Dexerion.exe');
+  const archive=path.join(path.dirname(exe),'resources','app.asar');
+  const fileHash=process.env.DEX_TASKBAR_EXPECTED_BROWSER_SOURCE;
+  assert(SHA.test(fileHash||''));
+  assert.equal(signature(extractFile(archive,'src/main/browser.js')),fileHash);
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'dex-taskbar-private-'));
+  fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({welcomeDaily:false,whatsNewSeenVersion:'1.0.0'}));
+  let app=null,authority,armed=false,url;
+  const srv=http.createServer((req,res)=>{
+    if(req.method!=='GET'||req.headers.host!==authority||req.url!=='/fullscreen'){
+      res.writeHead(404,{Connection:'close'}).end();return;
+    }
+    const digest=createHash('sha256').update(BODY.split('<script>')[1].split('</script>')[0]).digest('base64');
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
+      'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-"+digest+"'; connect-src 'none'; frame-ancestors 'none'",Connection:'close'}).end(BODY);
+  });
+  try {
+    const listening=once(srv,'listening');srv.listen(0,'127.0.0.1');await listening;
+    authority='127.0.0.1:'+srv.address().port;
+    url='http://'+authority+'/fullscreen';
+    app=await electron.launch({executablePath:exe,cwd:path.dirname(exe),chromiumSandbox:true,
+           args:['--user-data-dir='+root],env:{...process.env},timeout:120000});
+    const identity=await app.evaluate(({app},p)=>{
+      const path=process.getBuiltinModule('path');
+      return {packaged:app.isPackaged,archive:path.relative(p.archive,app.getAppPath()),
+              profile:path.relative(p.root,app.getPath('userData')),version:process.versions.electron};
+    },{archive,root});
+    assert.deepEqual(identity,{packaged:true,archive:'',profile:'',version:'44.11.6'});
+    const win=await app.firstWindow();
+    await expect.poll(()=>win.url(),{timeout:15000}).toMatch(/\/renderer\/shell\.html/);
+    await expect.poll(()=>win.evaluate(()=>Boolean(window.dexerion)),{timeout:15000}).toBe(true);
+    const closed=await win.evaluate(uri=>window.dexerion.invoke('dex:new-tab',uri,false),url);
+    assert(closed);
+    await expect.poll(()=>app.evaluate(({webContents},u)=>webContents.getAllWebContents().some(x=>x.getURL()===u&&!x.isLoading()),url),
+       {timeout:15000}).toBe(true);
+    const state=await full(app,url,'bounds');
+    assert.equal(state.scale,1);
+    assert.equal(state.full,false);
+    assert.equal(state.max,false);
+    assert.equal(state.work.x,state.display.x);
+    assert.equal(state.work.width,state.display.width);
+    assert.equal(state.work.y,state.display.y);
+    assert(state.display.height>state.work.height+12);
+    const x=state.work.x+Math.floor(state.work.width/2),y=state.work.y+state.work.height+
+       Math.floor((state.display.height-state.work.height)/2);
+    const observer=async()=>await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive',
+        '-File',path.join(__dirname,'taskbar-witness.ps1'),String(x),String(y)],{timeout:12000,windowsHide:true});
+    assert.equal(String((await observer()).stdout).trim(),'TASKBAR_HIT');
+    await full(app,url,'stale');
+    armed=true;
+    await full(app,url,'click');
+    await expect.poll(async()=>(await full(app,url,'bounds')).full,{timeout:8000}).toBe(true);
+    await full(app,url,'click');
+    await expect.poll(async()=>(await full(app,url,'bounds')).full,{timeout:10000}).toBe(false);
+    // Let the original 400ms self-heal path settle before checking native bounds.
+    await new Promise(r=>setTimeout(r,700));
+    const finished=await full(app,url,'bounds');
+    const attempted=await full(app,url,'finish');armed=false;
+    assert(attempted.length>0&&attempted.every(r=>fits(r,state.work)));
+    assert(fits(finished.bounds,state.work));
+    assert.equal(finished.max,false);
+    assert.equal(String((await observer()).stdout).trim(),'TASKBAR_HIT');
+    process.stdout.write('DEX_TASKBAR_NATIVE '+JSON.stringify({status:"qualified",nativeFullscreenEntered:true,
+      savedWindowUsedStaleDisplayBounds:true,restoredWithinWorkArea:true,explorerTaskbarHitBefore:true,
+      explorerTaskbarHitAfter:true,dpiScale:state.scale,siteFixtureOnly:true,
+      browserSourceSha256:fileHash})+'\n');
+  }finally{
+    if(app&&armed) await full(app,url,'finish').catch(()=>{});
+    if(app)await app.close().catch(()=>{});
+    await new Promise(done=>srv.close(done));
+    // Remove only this process's freshly made test directory.
+    const base=fs.realpathSync(os.tmpdir()),actual=fs.realpathSync(root);
+    if(path.dirname(actual)===base&&path.basename(actual).startsWith('dex-taskbar-private-'))
+      fs.rmSync(actual,{recursive:true,force:true,maxRetries:4,retryDelay:300});
+  }
+}
+
+run().catch(e=>{ console.error("HOLD: Windows taskbar native test did not qualify: "+
+   String(e.message||"").split("\n")[0].replace(/[^a-zA-Z0-9 _.,:-]/g,"").slice(0,160)); process.exitCode=1; });

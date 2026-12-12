@@ -1702,7 +1702,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           if (r.maximized) {
             if (!pop.isMaximized()) pop.maximize();
           } else if (r.bounds) {
-            pop.setBounds(r.bounds);
+            restoreWindowBounds(pop, r.bounds);
           }
         } catch {}
       });
@@ -2627,6 +2627,38 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   // and the transitions below own the window state entirely.
   const FS_HEAL_MS = 400;
 
+  // A saved normal rectangle can overlap the taskbar after the work area
+  // changes while fullscreen. Leave normal placement and native maximize
+  // alone; only adjust the axes that would cover a reserved desktop edge.
+  function restoreWindowBounds(win, bounds) {
+    let next = bounds;
+    if (process.platform === 'win32') {
+      try {
+        const { bounds: monitor, workArea: area } = screen.getDisplayMatching(bounds);
+        const right = r => r.x + r.width;
+        const bottom = r => r.y + r.height;
+        if (area.width > 0 && area.height > 0 &&
+            bounds.x < right(monitor) && right(bounds) > monitor.x &&
+            bounds.y < bottom(monitor) && bottom(bounds) > monitor.y) {
+          const fitX = (monitor.x < area.x && bounds.x < area.x) ||
+            (right(area) < right(monitor) && right(area) < right(bounds));
+          const fitY = (monitor.y < area.y && bounds.y < area.y) ||
+            (bottom(area) < bottom(monitor) && bottom(area) < bottom(bounds));
+          if (fitX || fitY) {
+            const width = fitX ? Math.min(bounds.width, area.width) : bounds.width;
+            const height = fitY ? Math.min(bounds.height, area.height) : bounds.height;
+            next = {
+              x: fitX ? Math.max(area.x, Math.min(bounds.x, right(area) - width)) : bounds.x,
+              y: fitY ? Math.max(area.y, Math.min(bounds.y, bottom(area) - height)) : bounds.y,
+              width, height,
+            };
+          }
+        }
+      } catch {} // A display may be removed while Windows updates its geometry.
+    }
+    win.setBounds(next);
+  }
+
   function sendHtmlFullscreen(st, on) {
     try { st.win.webContents.send('dex:html-fullscreen', on); } catch {}
   }
@@ -2666,7 +2698,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (restore.maximized) {
         if (!st.win.isMaximized()) st.win.maximize();
       } else if (restore.bounds) {
-        st.win.setBounds(restore.bounds);
+        restoreWindowBounds(st.win, restore.bounds);
       }
     } catch {}
     layout(winId);
@@ -2684,7 +2716,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           if (restore.maximized) {
             if (!st.win.isMaximized()) st.win.maximize();
           } else if (restore.bounds) {
-            st.win.setBounds(restore.bounds);
+            restoreWindowBounds(st.win, restore.bounds);
           }
         }
       } catch {}
@@ -2703,7 +2735,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         if (!st.win.isMaximized()) st.win.maximize();
       } else {
         if (st.win.isMaximized()) st.win.restore();
-        if (rec.priorBounds) st.win.setBounds(rec.priorBounds);
+        if (rec.priorBounds) restoreWindowBounds(st.win, rec.priorBounds);
       }
     } catch {}
     rec.priorBounds = null;

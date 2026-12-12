@@ -1,0 +1,93 @@
+# One exact-parent disposable Windows validation. No installer or publication.
+name: Dexerion Windows taskbar restoration check
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-taskbar-fix.yml']
+permissions:
+  contents: read
+jobs:
+  taskbar:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
+      && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '504e13a87bd115a794c578f743d7282c6e9a2e9d'
+      && contains(github.event.head_commit.message, '[dexerion-windows-taskbar-fix]')
+    runs-on: windows-2025
+    timeout-minutes: 14
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      REVIEW_PARENT: '504e13a87bd115a794c578f743d7282c6e9a2e9d'
+      DEX_TASKBAR_EXPECTED_BROWSER_SOURCE: '14606d5901b4b4d5d32b0dbfdae2fb6c0c0b5305c21da5a534a3016b38c65f11'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact reviewed source and disposable Windows desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:ImageOS -cne 'win25-vs2026' -or
+              $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID).SessionId -eq 0 -or (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
+              (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: desktop or scope' }
+          $trailer = '[dexerion-windows-taskbar-fix]'
+          $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
+          if ($message.Count -eq 0 -or $message[-1] -cne $trailer) { throw 'HOLD: trailer' }
+          $expected = @(
+            '.github/workflows/dexerion-windows-taskbar-fix.yml',
+            'code/code/src/main/browser.js',
+            'code/build/scripts/test-s1-unit.cjs',
+            'code/build/scripts/test-windows-taskbar-restoration.cjs',
+            'experiments/windows-taskbar/test-windows-taskbar-native.cjs',
+            'experiments/windows-taskbar/taskbar-witness.ps1'
+          )
+          $actual = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          if ($actual.Count -ne $expected.Count -or
+              @($actual | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: unexpected changes' }
+          $pins = @{
+            'code/code/src/main/browser.js' = 'f7676f30fa0173568f83dfb9c63931c4e442b918'
+            'code/build/scripts/test-s1-unit.cjs' = 'c1f974022f5591ee0b8bc4a4af081cf9ec6b1ad1'
+            'code/build/scripts/test-windows-taskbar-restoration.cjs' = '8679da74f1ea0712646f89ee1ae98f56d734f8e7'
+            'experiments/windows-taskbar/test-windows-taskbar-native.cjs' = '66083b28840fcc7cf0f07b0aa6542eed1fb242fd'
+            'experiments/windows-taskbar/taskbar-witness.ps1' = '3bb24f6b25cc4cae240558d8f9c0fc83964c7b26'
+          }
+          foreach ($file in $pins.Keys) {
+            if ((git rev-parse "HEAD:$file") -cne $pins[$file]) { throw 'HOLD: file mismatch' }
+          }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          architecture: x64
+      - name: Run narrow regression tests and unpack the exact candidate
+        working-directory: code/build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test scripts/test-windows-taskbar-restoration.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: source regression' }
+          & npm.cmd ci --include=dev *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: locked build dependencies' }
+          & node node_modules/electron/install.js *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: locked Electron' }
+          $target = Join-Path $env:RUNNER_TEMP ('dx-taskbar-private-' + $env:GITHUB_RUN_ID)
+          if (Test-Path -LiteralPath $target) { throw 'HOLD: temporary scope exists' }
+          & node node_modules/electron-builder/cli.js --win dir --x64 --config electron-builder.json "--config.directories.output=$target" --publish never *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: candidate package' }
+          $exe = Join-Path $target 'win-unpacked/Dexerion.exe'
+          $asar = Join-Path $target 'win-unpacked/resources/app.asar'
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $asar -PathType Leaf)) { throw 'HOLD: package missing' }
+          "DEX_TASKBAR_REVIEW_EXE=$exe" >> $env:GITHUB_ENV
+          Write-Output ('DEX_TASKBAR_PACKAGE ' + (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() + ' ' + (Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash.ToLowerInvariant())
+      - name: Check live Windows restore and Explorer taskbar hit
+        timeout-minutes: 7
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:NODE_PATH = Join-Path $PWD 'code/build/node_modules'
+          & node experiments/windows-taskbar/test-windows-taskbar-native.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: native taskbar test' }
