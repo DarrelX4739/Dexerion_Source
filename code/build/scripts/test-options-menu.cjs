@@ -73,6 +73,42 @@ test('palette keeps actionable current-page tools; Settings only links to manage
 });
 
 
+test('Graphics uses the requested order, keeps descriptions and defaults to Balanced', t => {
+  const { window:w } = new JSDOM(read('options-menu.html'), {runScripts:'outside-only',
+    url:'https://fixture.invalid/options-menu.html?graphicsMode=adaptive&graphicsActive=adaptive'});
+  t.after(()=>w.close());
+  const invoked=[];
+  w.dexOptions={choose: value => invoked.push(value)};
+  w.HTMLElement.prototype.scrollIntoView=function(){};
+  w.eval(menuSource+'\n'+read('options-menu.js'));
+  const d=w.document;
+  assert.equal(d.querySelector('#graphics-summary').textContent, 'Balanced');
+  d.querySelector('[data-m=graphics]').click();
+  const modes=[...d.querySelectorAll('[role=menuitemradio]')];
+  assert.deepEqual(modes.map(b=>[
+    b.dataset.m,
+    b.querySelector('.tx').firstChild.textContent,
+    d.getElementById(b.getAttribute('aria-describedby')).textContent,
+  ]), [
+    ['graphics-software', 'Off', 'Turns off hardware acceleration. Some games and video may work less well.'],
+    ['graphics-adaptive', 'Balanced', 'Lets Chromium use hardware where it helps. Background rendering is reduced.'],
+    ['graphics-hardware', 'Performance', 'Prefers GPU rasterisation when supported. May use more power.'],
+  ]);
+  assert.equal(d.activeElement.dataset.m, 'graphics-adaptive');
+  assert.equal(d.querySelector('[role=menuitemradio][aria-checked=true]').dataset.m, 'graphics-adaptive');
+  assert.equal(d.querySelector('button .mstatus').closest('button').dataset.m, 'graphics-adaptive');
+  assert.equal(d.querySelector('[data-m=graphics-restart]'), null);
+  assert.equal(d.querySelector('.mgraphics-help').textContent, 'Manual choices apply after quitting and reopening Dexerion.');
+  modes[1].click();
+  assert.deepEqual(invoked, ['graphics-adaptive']);
+  const settings=new JSDOM(read('pages/settings.html'));
+  t.after(()=>settings.window.close());
+  const details=[...settings.window.document.querySelectorAll('#performance .dx-row .tx')]
+    .find(row=>row.querySelector('b')?.textContent==='Graphics mode');
+  assert.equal(details.querySelector('small').textContent,
+    'Balanced lets Chromium use hardware where it helps and reduces background rendering. Change it under Graphics in the three-dot menu. Manual changes apply after restarting Dexerion.');
+});
+
 test('Graphics submenu labels current and pending choices and returns keyboard focus', t => {
   const { window:w } = new JSDOM(read('options-menu.html'), {runScripts:'outside-only',
     url:'https://fixture.invalid/options-menu.html?keyboard=1&graphicsMode=hardware&graphicsActive=adaptive'});
@@ -88,9 +124,12 @@ test('Graphics submenu labels current and pending choices and returns keyboard f
   assert.equal(d.querySelector('#dmenu').getAttribute('aria-label'), 'Graphics mode');
   assert.equal(d.activeElement.dataset.m, 'graphics-hardware');
   assert.equal(d.querySelector('[role=menuitemradio][aria-checked=true]').dataset.m, 'graphics-hardware');
-  assert.match(d.querySelector('.mgraphics-help').textContent, /Currently using Adaptive/);
+  assert.equal(d.querySelector('.mgraphics-help').textContent, 'Restart Dexerion when ready to switch to Performance. Currently using Balanced.');
+  assert.equal(d.querySelector('button .mstatus').closest('button').dataset.m, 'graphics-adaptive');
+  assert.ok(d.querySelector('[data-m=graphics-restart]'));
   assert.equal(d.querySelectorAll('[role=menuitemradio]').length, 3);
-  key('ArrowDown'); assert.equal(d.activeElement.dataset.m, 'graphics-software');
+  key('ArrowUp'); assert.equal(d.activeElement.dataset.m, 'graphics-adaptive');
+  key('ArrowUp'); assert.equal(d.activeElement.dataset.m, 'graphics-software');
   d.activeElement.click(); assert.deepEqual(invoked, ['graphics-software']);
   key('Escape'); assert.equal(d.activeElement.dataset.m, 'graphics');
   key('Escape'); assert.deepEqual(invoked, ['graphics-software',null]);
