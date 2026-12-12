@@ -12,7 +12,7 @@ const {createHash}=require('node:crypto');
 const {_electron:electron,expect}=require('@playwright/test');
 const {extractFile}=require('@electron/asar');
 
-const BODY='<!DOCTYPE html><meta charset=utf-8><title>Local fullscreen control</title><button id="fs" style="width:240px;height:120px">Full screen</button><script>document.getElementById("fs").onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();</script>';
+const BODY='<!DOCTYPE html><meta charset=utf-8><title>Local fullscreen control</title><button id="fs" style="width:240px;height:120px">Full screen</button><script>const b=document.getElementById("fs");b.dataset.result="ready";b.onclick=async e=>{b.dataset.result=e.isTrusted?"clicked":"untrusted";if(!e.isTrusted)return;try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();b.dataset.result="fulfilled";}catch{b.dataset.result="rejected";}};</script>';
 const SHA=/^[a-f0-9]{64}$/;
 const full=(browser,url,test)=>browser.evaluate(async ({BrowserWindow,webContents,screen},{url,test})=>{
   const shell = BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed()&&w.webContents.getURL().includes('/renderer/shell.html'));
@@ -51,15 +51,19 @@ const full=(browser,url,test)=>browser.evaluate(async ({BrowserWindow,webContent
     delete globalThis.__dxTaskbarFixture;
     return item.rows;
   }
-  if(test==='click'){
-    // Use bounded synthetic UI coordinates derived only from the exact local
-    // fixture. No arbitrary links, arbitrary JS input or user pages.
-    const at=await target.executeJavaScript('(() => {const r=document.querySelector("#fs").getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()');
-    if(!at||at.x<20||at.x>275||at.y<20||at.y>175)throw Error('taskbar_click_out_of_bounds');
+  if(test==='click' || test==='state'){
+    const views=w.contentView.children.filter(v=>v.webContents===target);
+    if(views.length!==1||!views[0].getVisible()||w.isMinimized()||!w.isVisible())
+      throw Error('taskbar_fixture_not_visible');
+    const hit=await target.executeJavaScript('(() => {const b=document.querySelector("#fs");const r=b.getBoundingClientRect();const x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2);return {x,y,top:document.elementFromPoint(x,y)===b,result:b.dataset.result}})()');
+    if(test==='state')return ['ready','clicked','untrusted','fulfilled','rejected'].includes(hit?.result)?hit.result:'unknown';
+    if(!hit?.top||hit.x<20||hit.x>275||hit.y<20||hit.y>175)throw Error('taskbar_click_out_of_bounds');
     w.focus();
     target.focus();
-    for(const type of ['mouseDown','mouseUp'])target.sendInputEvent({type,button:'left',clickCount:1,...at});
-    return true;
+    if(BrowserWindow.getFocusedWindow()!==w||!w.isFocused())throw Error('taskbar_window_not_foreground');
+    const r=views[0].getBounds(), hwnd=w.getNativeWindowHandle();
+    if(!Buffer.isBuffer(hwnd)||hwnd.length!==8)throw Error('taskbar_native_handle');
+    return {x:r.x+hit.x,y:r.y+hit.y,hwnd:hwnd.readBigUInt64LE().toString(),pid:process.pid};
   }
   throw Error('taskbar_invalid_fixture_operation');
 },{url,test});
@@ -83,7 +87,7 @@ async function run(){
   assert.equal(packedHash,fileHash,'Unexpected packaged browser hash: '+packedHash);
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'dex-taskbar-private-'));
   fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({welcomeDaily:false,whatsNewSeenVersion:'1.0.0'}));
-  let app=null,authority,armed=false,url;
+  let app=null,authority,armed=false,url,clickOutcome='not_checked';
   const srv=http.createServer((req,res)=>{
     if(req.method!=='GET'||req.headers.host!==authority||req.url!=='/fullscreen'){
       res.writeHead(404,{Connection:'close'}).end();return;
@@ -131,13 +135,31 @@ async function run(){
     phase='explorer_before';
     assert.equal(String((await observer()).stdout).trim(),'TASKBAR_HIT');
     phase='fullscreen_enter';
-    await full(app,url,'stale');
-    armed=true;
-    await full(app,url,'click');
-    await expect.poll(async()=>(await full(app,url,'bounds')).full,{timeout:8000}).toBe(true);
-    phase='fullscreen_exit';
-    await full(app,url,'click');
-    await expect.poll(async()=>(await full(app,url,'bounds')).full,{timeout:10000}).toBe(false);
+    const click=async()=>{
+      const {x,y,hwnd,pid}=await full(app,url,'click');
+      assert(Number.isInteger(x)&&x>=0&&x<=8192&&Number.isInteger(y)&&y>=0&&y<=8192);
+      assert(Number.isInteger(pid)&&pid>4&&pid<=0x7fffffff&&/^[1-9][0-9]{0,19}$/.test(hwnd)&&BigInt(hwnd)<=0x7fffffffffffffffn);
+      const ps=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+      const result=await promisify(execFile)(ps,['-NoLogo','-NoProfile','-NonInteractive','-File',
+        path.join(__dirname,'taskbar-click.ps1')],{timeout:10000,windowsHide:true,maxBuffer:4096,
+        env:{...process.env,DEX_TASKBAR_CLICK_PID:String(pid),DEX_TASKBAR_CLICK_HWND:hwnd,
+          DEX_TASKBAR_CLICK_X:String(x),DEX_TASKBAR_CLICK_Y:String(y),DEX_TASKBAR_CLICK_ACTION:'click',
+          DEX_TASKBAR_CLICK_IMAGE:exe}});
+      assert.equal(String(result.stdout).trim(),'owned');
+    };
+    try {
+      await full(app,url,'stale');
+      armed=true;
+      await click();
+      await expect.poll(async()=>(await full(app,url,'bounds')).full,{timeout:8000}).toBe(true);
+      phase='fullscreen_exit';
+      await click();
+      await expect.poll(async()=>(await full(app,url,'bounds')).full,{timeout:10000}).toBe(false);
+    } catch (error) {
+      clickOutcome=await full(app,url,'state').catch(()=> 'unknown');
+      console.error('DEX_TASKBAR_FIXTURE '+clickOutcome);
+      throw error;
+    }
     // Let the original 400ms self-heal path settle before checking native bounds.
     await new Promise(r=>setTimeout(r,700));
     phase='bounds_check';
