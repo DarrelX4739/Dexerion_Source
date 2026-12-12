@@ -1,0 +1,57 @@
+name: Dexerion Windows SDK metadata ABI
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-wddm-metadata-sdk.yml']
+permissions:
+  contents: read
+jobs:
+  syntax:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '6bfa9d4b38235bac113e0e3b783d660eef955e16'
+      && contains(github.event.head_commit.message, '[dexerion-wddm-metadata-sdk-check]')
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: experiments/cloud-triad-windows/wddm_node_metadata.cpp
+          sparse-checkout-cone-mode: false
+      - name: Compile Windows headers and verify inert argument rejection
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:GITHUB_WORKSPACE 'experiments/cloud-triad-windows/wddm_node_metadata.cpp'
+          # Git checkout may write CRLF; pin the LF source bytes first.
+          $raw = [IO.File]::ReadAllText($src).Replace("`r`n", "`n")
+          $temp = Join-Path $env:RUNNER_TEMP 'dexerion-wddm-metadata-abi'
+          [void](New-Item -ItemType Directory -Path $temp -ErrorAction Stop)
+          $pinned = Join-Path $temp 'input.cpp'
+          [IO.File]::WriteAllText($pinned, $raw, [Text.UTF8Encoding]::new($false))
+          $h = (Get-FileHash -LiteralPath $pinned -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($h -ne 'e19fddcd602f45bd0eec82aa12e72b88417139802ae94f1edde292b9c40ea2a1') {
+            throw 'Source hash mismatch'
+          }
+          $where = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = (& $where -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if (!$vs) { throw 'Windows MSVC toolchain missing' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $sdk = $env:WindowsSDKVersion
+          if ($sdk -notmatch '^10\.0\.\d+\.0\\?$') { throw 'Unrecognised Windows SDK version' }
+          $exe = Join-Path $temp 'metadata-only.exe'
+          Push-Location -LiteralPath $temp
+          try {
+            & cl.exe /nologo /std:c++17 /EHsc /W4 /WX $pinned "/Fe$exe" /link Gdi32.lib
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $exe)) { throw 'Windows ABI build failed' }
+            # No LUID, no hardware query, no browser, no installer.
+            $result = & $exe --metadata-only 0 0 3
+            if ($LASTEXITCODE -ne 2 -or $result) { throw 'Missing adapter did not fail closed' }
+          } finally { Pop-Location }
+          $receipt = [ordered]@{ status='sdk_compiled_invalid_adapter_refused'; sourceSha256=$h; sdk=$sdk; nativeDeviceQueried=$false; benchmarkRan=$false }
+          Write-Output ('DEX_WDDM_SDK_ABI ' + ($receipt | ConvertTo-Json -Compress))
