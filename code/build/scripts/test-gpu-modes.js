@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const { execFileSync } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron: electron } = require('@playwright/test');
@@ -41,7 +42,7 @@ const viewScript = (app, basename, script) => app.evaluate(async ({webContents},
   return wc && !wc.isDestroyed() ? await wc.executeJavaScript(code, true) : null;
 }, [basename, script]);
 
-async function select(app, win, wanted, active, target) {
+async function select(app, win, wanted, active, target, restart = false) {
   await win.locator('#menu-btn').click();
   await until('graphics menu rendered', () => viewScript(app,'options-menu.html',
     "(()=>{const b=document.querySelector('[data-m=graphics]'); if (!b) return false; b.click(); return true;})()"));
@@ -53,10 +54,57 @@ async function select(app, win, wanted, active, target) {
   assert.equal(chose,true);
   await until('preference persisted', () => JSON.parse(fs.readFileSync(target,'utf8')).gpuMode === wanted);
   const notice = await until('restart notice', () => viewScript(app,'dialog.html',
-    "document.getElementById('message')?.textContent === 'Graphics preference saved' && document.getElementById('detail')?.textContent"));
-  assert.match(notice,/Quit and reopen Dexerion/);
-  await viewScript(app,'dialog.html',"document.querySelector('#actions button')?.click(); true");
+    "document.getElementById('message')?.textContent === 'Restart Dexerion to apply your graphics mode?' && Array.from(document.querySelectorAll('#actions button')).map(b=>b.textContent).join('|')"));
+  assert.equal(notice,'Restart now|Later');
+  if (restart) return;
+  await viewScript(app,'dialog.html',"document.querySelectorAll('#actions button')[1]?.click(); true");
   await until('menu closed and keyboard focus restored', () => win.locator('#menu-btn').getAttribute('aria-expanded').then(v=>v==='false'));
+}
+
+// This helper runs outside the browser. It only considers the reviewed
+// unpacked EXE and this test's randomly named private profile. No paths,
+// command lines, window data or PIDs leave the test output.
+function ownedRestartRoots(profile, old, closePid) {
+  const ps = [
+    "$ErrorActionPreference='Stop'",
+    "$image=$env:DEX_GRAPHICS_TEST_EXE; $profile=$env:DEX_GRAPHICS_PRIVATE_PROFILE",
+    "$old=[uint32]$env:DEX_GRAPHICS_OLD_ROOT; $close=[uint32]$env:DEX_GRAPHICS_TEST_CLOSE_ROOT",
+    "if (Test-Path -LiteralPath $image -PathType Leaf) {",
+    " Get-CimInstance Win32_Process -Filter \"Name='Dexerion.exe'\" -Property ProcessId,ExecutablePath,CommandLine | ForEach-Object {",
+    "  if ($_.ProcessId -ne $old -and $_.ExecutablePath -ieq $image -and $_.CommandLine -and",
+    "      $_.CommandLine.Contains('--user-data-dir='+$profile) -and $_.CommandLine -notmatch '\\s--type=') {",
+    "    $p=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue",
+    "    if ($p -and $p.MainWindowHandle -ne 0) {",
+    "      if ($close -eq $p.Id) { $null=$p.CloseMainWindow() } else { Write-Output $p.Id }",
+    "    }",
+    "  }",
+    " }",
+    "}",
+  ].join("\n");
+  const exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const args=['-NoProfile','-NonInteractive','-Command',ps];
+  const out=execFileSync(exe,args,{windowsHide:true,timeout:6000,encoding:'utf8',stdio:['ignore','pipe','ignore'],
+    env:{...process.env,DEX_GRAPHICS_PRIVATE_PROFILE:profile,DEX_GRAPHICS_OLD_ROOT:String(old),
+      DEX_GRAPHICS_TEST_CLOSE_ROOT:String(closePid||0)}}).trim();
+  return out?out.split(/\s+/).filter(x=>/^\d+$/.test(x)).map(Number):[];
+}
+
+async function verifyRestart(app, profile) {
+  const original=app.process(), old=original.pid;
+  assert(Number.isSafeInteger(old) && old > 0);
+  assert.deepEqual(ownedRestartRoots(profile,old),[]);
+  await viewScript(app,'dialog.html',"(()=>{const b=document.querySelector('#actions button'); if(!b) return false; setTimeout(()=>b.click(),220); return true;})()")
+    .then(result=>assert.equal(result,true));
+  await until('old app exited through normal quit',()=>original.exitCode===0,18000);
+  const next=await until('one replacement window reopened',()=>{
+    const ids=ownedRestartRoots(profile,old);
+    return ids.length===1?ids[0]:null;
+  },30000);
+  assert.notEqual(old,next);
+  await wait(500);
+  assert.deepEqual(ownedRestartRoots(profile,old),[next]);
+  ownedRestartRoots(profile,old,next);  // ask only the verified replacement window to close
+  await until('replacement window closed',()=>ownedRestartRoots(profile,old).length===0,10000);
 }
 
 async function mediaCheck(app,win,url) {
@@ -112,13 +160,15 @@ async function main() {
         assert.equal(switches.zeroCopy,mode==='hardware');
         await assert.rejects(win.evaluate(()=>window.dexerion.invoke('dex:settings-save',{gpuMode:'software'})),/three-dot menu/);
         if (mode === 'adaptive') await mediaCheck(app,win,uri);
-        await select(app,win,next,mode,settings);
+        const restart = mode === 'hardware';
+        await select(app,win,next,mode,settings,restart);
         assert.deepEqual((await info()).switches,switches);
-        console.log('DEX_GRAPHICS_NATIVE_MODE '+mode+' persisted='+next+' restart_required=true');
-      } finally { await app.close(); }
+        if (restart) await verifyRestart(app,dir);
+        console.log('DEX_GRAPHICS_NATIVE_MODE '+mode+' persisted='+next+' explicit_restart='+restart);
+      } finally { if (app.process().exitCode===null) await app.close(); }
     }
     assert.equal(JSON.parse(fs.readFileSync(settings,'utf8')).gpuMode,'adaptive');
-    console.log('DEX_GRAPHICS_NATIVE {"status":"passed","packaged":true,"modes":3,"mutedVideoDemand":true,"automaticRestart":false,"physicalGpuOrPowerMeasured":false}');
+    console.log('DEX_GRAPHICS_NATIVE {"status":"passed","packaged":true,"modes":3,"mutedVideoDemand":true,"confirmedRestartReopenedWindow":true,"unpromptedRestart":false,"physicalGpuOrPowerMeasured":false}');
   } finally {
     server.closeAllConnections();
     await new Promise(resolve=>server.close(resolve));

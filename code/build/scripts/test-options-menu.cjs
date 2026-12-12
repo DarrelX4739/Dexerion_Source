@@ -54,7 +54,7 @@ test('palette keeps actionable current-page tools; Settings only links to manage
   assert.deepEqual([...d.querySelectorAll('#library-tools a')].map(a=>a.getAttribute('href')),
     ['dexerion://bookmarks','dexerion://reading','dexerion://recently-closed','dexerion://sessions','dexerion://task-references']);
   assert.equal(d.querySelector('#privacy a').getAttribute('href'),'dexerion://privacy');
-  const protocol = fs.readFileSync(path.join(renderer,'../main/browser.js'),'utf8');
+  const protocol = fs.readFileSync(path.join(renderer,'../main/browser.js'),'utf8').replace(/\r\n/g,'\n');
   const table = protocol.match(/const map = (\{[\s\S]*?\});\n      const file = map\[page\]/);
   assert.ok(table,'found the shipped first-party protocol table');
   const pages = runInNewContext('('+table[1]+')',{u:{searchParams:new URLSearchParams()}});
@@ -97,13 +97,15 @@ test('Graphics submenu labels current and pending choices and returns keyboard f
 });
 
 test('Graphics routes only through the correct first-party options sender', () => {
-  const protocol = fs.readFileSync(path.join(renderer,'../main/browser.js'),'utf8');
+  const protocol = fs.readFileSync(path.join(renderer,'../main/browser.js'),'utf8').replace(/\r\n/g,'\n');
   const code = protocol.slice(protocol.indexOf("ipcMain.on('dex:options-menu-choice'"),
     protocol.indexOf("ipcMain.handle('dex:command-palette-visible'"));
   assert.match(code,/view.webContents === e.sender/);
   assert.match(code,/e.senderFrame !== e.sender.mainFrame/);
   assert.match(code,/if \(st.private \|\| st.preview\) return/);
-  assert.match(code,/saveSettingsPatch\(\{ gpuMode: graphicsMode \}, \{ requireFlush: true \}\)/);
+  assert.match(code,/saveSettingsPatch\(\{ gpuMode: pending \}, \{ requireFlush: true \}\)/);
   assert.doesNotMatch(code,/app\.(quit|relaunch|exit)\(/);
+  assert.match(code,/buttons: \['Restart now', 'Later'\], defaultId: 1, cancelId: 1/);
+  assert.match(code,/response !== 0.*return;/);
   assert.match(protocol,/Object.hasOwn\(patch, 'gpuMode'\)\) throw/);
 });

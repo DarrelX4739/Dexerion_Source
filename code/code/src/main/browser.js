@@ -92,6 +92,7 @@ const { BUDGETS, activeProfile } = require('./debloat-budgets');
 const tasks = require('./tasks');
 const { attachSyncBridge } = require('./ext-sync-bridge');
 const adaptivePower = require('./adaptive-power');
+const { createGraphicsRestart, restartOptions } = require('./graphics-restart');
 const textSize = require('./text-size');
 const uiZoom = require('./ui-zoom');
 
@@ -291,6 +292,21 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   let probeRound = 0;
   const S = profile.data;
   const bootGraphicsMode = adaptivePower.normalizeGpuMode(activeGraphicsMode);
+  const restartGraphics = createGraphicsRestart(app, {
+    allowed: () => updater?.status()?.busy !== true,
+    options: () => restartOptions({
+      packaged: app.isPackaged, profileDir: app.getPath('userData'), devEntry: process.argv[1],
+      platform: process.platform, appImage: process.env.APPIMAGE,
+    }),
+    onFailure: () => setImmediate(() => {
+      // Saving succeeded and the old windows closed normally. Keep the
+      // process available to tell the user rather than silently exiting.
+      void showBrowserDialog(null, {
+        title: 'Graphics', type: 'error', message: 'Dexerion couldn’t reopen.',
+        detail: 'Open Dexerion from your usual shortcut. The preference is saved.',
+      }, S.settings).catch(() => {});
+    }),
+  });
   // Dexerion is vertical-tabs only: migrate any stored horizontal preference
   // once, then never consult the setting again.
   if (!S.settings) S.settings = {};
@@ -8371,20 +8387,34 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const picked = typeof action === 'string' && /^[a-z-]{1,30}$/.test(action);
     if (action !== null && !picked) return;
     const graphicsMode = adaptivePower.graphicsMenuChoice(action);
-    if (graphicsMode) {
+    if (graphicsMode || action === 'graphics-restart') {
       // This is app-wide. Only the actual attached first-party menu in a
       // normal window can save it; no page, AI tool or preview can do so.
       if (st.private || st.preview) return;
       closeOptionsMenu(st, true);
-      if (graphicsMode === S.settings.gpuMode) return;
-      const saved = profile.saveSettingsPatch({ gpuMode: graphicsMode }, { requireFlush: true });
-      if (!saved || graphicsMode !== bootGraphicsMode) {
-        const options = saved
-          ? { title: 'Graphics', message: 'Graphics preference saved',
-              detail: 'Quit and reopen Dexerion when you’re ready to apply it. This won’t restart the browser or interrupt your tabs.' }
-          : { title: 'Graphics', message: 'Couldn’t save the graphics preference.',
-              detail: 'Your current mode has not changed.', type: 'error' };
-        void showBrowserDialog(st.win, options, S.settings).catch(() => {});
+      const pending = graphicsMode || adaptivePower.normalizeGpuMode(S.settings.gpuMode);
+      if (graphicsMode && pending !== S.settings.gpuMode &&
+          !profile.saveSettingsPatch({ gpuMode: pending }, { requireFlush: true })) {
+        void showBrowserDialog(st.win, {
+          title: 'Graphics', type: 'error', message: 'Couldn’t save the graphics preference.',
+          detail: 'Your current mode has not changed.',
+        }, S.settings).catch(() => {});
+        return;
+      }
+      if (pending !== bootGraphicsMode) {
+        const restoreNote = S.settings.restoreSession === false
+          ? 'Session restore is off, so open tabs won’t reopen.' : 'Private windows won’t reopen.';
+        void showBrowserDialog(st.win, {
+          title: 'Graphics', message: 'Restart Dexerion to apply your graphics mode?',
+          detail: 'This closes Dexerion windows. ' + restoreNote,
+          buttons: ['Restart now', 'Later'], defaultId: 1, cancelId: 1,
+        }, S.settings).then(({ response }) => {
+          if (response !== 0 || st.win.isDestroyed() || S.settings.gpuMode !== pending) return;
+          if (!restartGraphics()) void showBrowserDialog(st.win, {
+            title: 'Graphics', message: 'Dexerion can’t restart right now.',
+            detail: 'The preference is saved. Finish any update, then try again from the Graphics menu.',
+          }, S.settings).catch(() => {});
+        }).catch(() => {});
       }
       return;
     }

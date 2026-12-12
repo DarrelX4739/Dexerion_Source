@@ -1,4 +1,4 @@
-name: Dexerion Windows Adaptive graphics validation
+name: Dexerion Windows Adaptive graphics and restart validation
 on:
   push:
     branches: [E-dev]
@@ -11,15 +11,15 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == 'dcad92a85446dbbfe0ab57f63c259a728214b5dc'
-      && contains(github.event.head_commit.message, '[dexerion-windows-adaptive-graphics]')
+      && github.event.before == '77aafd3597102a45e2d750c62003327ec7194046'
+      && contains(github.event.head_commit.message, '[dexerion-windows-graphics-restart]')
     runs-on: windows-2025
     timeout-minutes: 18
     defaults:
       run:
         shell: pwsh
     env:
-      REVIEW_PARENT: 'dcad92a85446dbbfe0ab57f63c259a728214b5dc'
+      REVIEW_PARENT: '77aafd3597102a45e2d750c62003327ec7194046'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -35,24 +35,34 @@ jobs:
               $env:ImageVersion -cne '20261207.335.1' -or
               (Get-Process -Id $PID).SessionId -eq 0 -or (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
               (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: desktop or scope' }
-          $trailer = '[dexerion-windows-adaptive-graphics]'
+          $trailer = '[dexerion-windows-graphics-restart]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $trailer) { throw 'HOLD: trailer' }
           $pins = @{
+            'code/build/scripts/test-graphics-restart.cjs' = '21ba072da3bcafc50e9420a8e31c6366e873cc80'
+            'code/code/src/main/graphics-restart.js' = 'c7bb4c8c5fcdf04db5cb29ec0dab6c0df24ebe06'
             'code/build/scripts/instrument-resource-startup.cjs' = '605fd88a7a79291145a3b0b6da7227edbb41f5f8'
             'code/build/scripts/test-adaptive-power.js' = '6dfb2b54e1c6927d5ddd303cb7e34f31db74fd99'
-            'code/build/scripts/test-gpu-modes.js' = '966a3ae5d5c5123c1d67723ff35351c401646493'
-            'code/build/scripts/test-options-menu.cjs' = '2a54e99861a09312ea885ccca317d59bfaa3e9a5'
+            'code/build/scripts/test-gpu-modes.js' = 'c6fddcba5fbe7429e1145e63b64d5fdadecdaebf'
+            'code/build/scripts/test-options-menu.cjs' = '56476414870b0fb4b0964d9f1c24c8a6fcde357c'
             'code/code/main.js' = '17f3d25565311e287d657a32dd18fe2b51fecb1b'
             'code/code/src/main/adaptive-power.js' = '84b47da0b80643a108a95b832725c4fa8eca0edf'
-            'code/code/src/main/browser.js' = '1339fc54e978f7b83ec27f57820572be1bd9afe1'
+            'code/code/src/main/browser.js' = '1ece9ed595ea9521c4a90ad6c410183404df8a42'
             'code/code/src/main/profile.js' = '7981425ca6805ac5ff4c01d6ee3db0a871d9f4c6'
-            'code/code/src/renderer/options-menu-content.js' = '4abc650a225515e7508309502d392e02efac77be'
+            'code/code/src/renderer/options-menu-content.js' = 'e17749c43be839956215c8e66b29d9a5559d63db'
             'code/code/src/renderer/options-menu.css' = '8c053ea59acca3daaaa5271f0aa464f758913ef3'
             'code/code/src/renderer/options-menu.js' = 'ca83bf3dbb949fb5a60db8513077cc67735a5253'
             'code/code/src/renderer/pages/settings.html' = '5fc4e57d5e876e76521e64ee00a61bffe2c1e8b1'
           }
-          $expected = @($pins.Keys) + @('.github/workflows/dexerion-windows-adaptive-graphics.yml')
+          $expected = @(
+            'code/code/src/main/browser.js',
+            'code/code/src/main/graphics-restart.js',
+            'code/code/src/renderer/options-menu-content.js',
+            'code/build/scripts/test-options-menu.cjs',
+            'code/build/scripts/test-gpu-modes.js',
+            'code/build/scripts/test-graphics-restart.cjs',
+            '.github/workflows/dexerion-windows-adaptive-graphics.yml'
+          )
           $actual = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           if ($actual.Count -ne $expected.Count -or
               @($actual | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: unexpected changes' }
@@ -74,6 +84,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'HOLD: locked Electron' }
           & node scripts/test-adaptive-power.js
           if ($LASTEXITCODE -ne 0) { throw 'HOLD: graphics policy' }
+          & node --test scripts/test-graphics-restart.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'HOLD: graceful restart policy' }
           & node scripts/test-s1-unit.cjs
           if ($LASTEXITCODE -ne 0) { throw 'HOLD: browser regression offline' }
       - name: Build and read back the exact unpacked candidate without publishing
@@ -98,7 +110,7 @@ jobs:
           const a = require('@electron/asar');
           const norm = b => String(b).replace(/\r\n/g, '\n');
           const src = path => cp.execFileSync('git',['show','HEAD:code/code/'+path],{windowsHide:true});
-          const deployed = ["main.js", "src/main/adaptive-power.js", "src/main/browser.js", "src/main/profile.js", "src/renderer/options-menu-content.js", "src/renderer/options-menu.css", "src/renderer/options-menu.js", "src/renderer/pages/settings.html"];
+          const deployed = ["main.js", "src/main/adaptive-power.js", "src/main/browser.js", "src/main/graphics-restart.js", "src/main/profile.js", "src/renderer/options-menu-content.js", "src/renderer/options-menu.css", "src/renderer/options-menu.js", "src/renderer/pages/settings.html"];
           for(const path of deployed) {
             assert.equal(norm(a.extractFile(process.argv[1],path.split('/').join(p.sep))),norm(src(path)),path);
           }
@@ -106,7 +118,7 @@ jobs:
           process.stdout.write(String(deployed.length));
           '@
           $n = & node -e $verify $asar
-          if ($LASTEXITCODE -ne 0 -or $n -cne '8') { throw 'HOLD: exact package readback' }
+          if ($LASTEXITCODE -ne 0 -or $n -cne '9') { throw 'HOLD: exact package readback' }
           "DEX_GRAPHICS_TEST_EXE=$exe" >> $env:GITHUB_ENV
           Write-Output ('DEX_GRAPHICS_PACKAGE ' + (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() + ' ' + (Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash.ToLowerInvariant())
       - name: Run real packaged graphics controls and muted-video test

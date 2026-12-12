@@ -60,6 +60,7 @@ const graphicsMenuMarkup = ({ chosen, active }) => `<div id="dmenu" role="menu" 
         ${mode === active ? '<span class="mstatus" aria-hidden="true">In use</span>' : ''}
       </button>`).join('')}
   </div>
+  ${chosen !== active ? '<div class="mgroup"><button type="button" role="menuitem" tabindex="-1" class="mitem" data-m="graphics-restart"><span class="ic" aria-hidden="true">↻</span><span class="tx">Restart to apply…</span></button></div>' : ''}
   <p class="mgraphics-help">${chosen === active ? 'Manual choices apply after quitting and reopening Dexerion.'
     : `Restart Dexerion when ready to switch to ${graphicsLabels[chosen]}. Currently using ${graphicsLabels[active]}.`}</p>
 </div>`;
