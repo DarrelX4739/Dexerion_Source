@@ -8,8 +8,8 @@ from unittest.mock import patch
 import process_snapshot as p
 import resource_runner_core as core
 import standalone_resource_v2 as f
-import run_four_metric as runner
-from test_run_four_metric import matched
+import standalone_receipt_v2 as runner
+from test_standalone_receipt_v2 import matched
 
 
 class Api:

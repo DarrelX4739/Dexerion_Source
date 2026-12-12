@@ -12,8 +12,8 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '7146524535cfa8079246415cf6222a485883631c'
-      && contains(github.event.head_commit.message, '[dexerion-windows-standalone-test-custody]')
+      && github.event.before == 'bfa7e1b5f478b4fdc4e005b624c9328fa73fa090'
+      && contains(github.event.head_commit.message, '[dexerion-windows-standalone-v2-projection]')
     runs-on: windows-2025
     timeout-minutes: 7
     env:
@@ -22,7 +22,7 @@ jobs:
       DEX_STOCK_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       DX_BEFORE: ${{ github.event.before }}
-      DX_REVIEWED_PARENT: '7146524535cfa8079246415cf6222a485883631c'
+      DX_REVIEWED_PARENT: 'bfa7e1b5f478b4fdc4e005b624c9328fa73fa090'
       DX_CHROME_PIN: 'b0e30c8a3b531dee8f5688da8dac56c8d3beef311d45ad4f304830f47dfc6ce7'
       DX_EDGE_PIN: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
       DX_DEX_PIN: 'cfc06c0ce417a2a4111a18ed84e542f2c6059c26e84fd8a8cf4681a509c7feb0'
@@ -49,7 +49,7 @@ jobs:
               $env:DX_BEFORE -cne $env:DX_REVIEWED_PARENT -or
               $env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
               (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: workflow_scope' }
-          $marker = '[dexerion-windows-standalone-test-custody]'
+          $marker = '[dexerion-windows-standalone-v2-projection]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $marker -or
               @(($message | Where-Object { $_ -ceq $marker })).Count -ne 1 -or
@@ -58,8 +58,7 @@ jobs:
           $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
           $expected = @(
             '.github/workflows/dexerion-windows-standalone-lab.yml',
-            'experiments/cloud-triad-windows/test_process_snapshot.py',
-            'experiments/cloud-triad-windows/test_run_standalone_lab.py'
+            'experiments/cloud-triad-windows/test_process_snapshot.py'
           )
           if ($paths.Count -ne $expected.Count -or
               @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: commit_scope' }
@@ -119,7 +118,7 @@ jobs:
             'experiments/cloud-triad-windows/native_gpu_dxcore.py' = '2d072a4454a3d0cda9d71e3d809b15490a2929bb'
             'experiments/cloud-triad-windows/test_native_gpu_dxcore.py' = '4305b4485996fdc911e6ba5a4cf2979b35b12a2e'
             'experiments/cloud-triad-windows/process_snapshot.py' = '06a7e219b04513509d6820fd117cb72a45454fe4'
-            'experiments/cloud-triad-windows/test_process_snapshot.py' = '3a24478b42e8727610e0a8e5af373340e8ede289'
+            'experiments/cloud-triad-windows/test_process_snapshot.py' = '34a841e431f955df5078c8cb0d4d7dda8ca9e431'
             'experiments/cloud-triad-windows/windows_gpu_preflight.py' = 'a9a266f0f1cc1745ebbd902da608c57b05e4e425'
             'experiments/cloud-triad-windows/windows_power_preflight.py' = '0e099a8741bcf6693469ca2a3dd3cfbbb2ff1b75'
           }
