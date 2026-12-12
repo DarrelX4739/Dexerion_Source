@@ -67,6 +67,7 @@ const full=(browser,url,test)=>browser.evaluate(async ({BrowserWindow,webContent
 const fits=(v,a)=>v.x>=a.x&&v.y>=a.y&&v.x+v.width<=a.x+a.width&&v.y+v.height<=a.y+a.height;
 const signature=p=>createHash('sha256').update(p).digest('hex');
 
+let phase='admission';
 async function run(){
   assert.equal(process.platform,'win32');
   assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -77,7 +78,9 @@ async function run(){
   const archive=path.join(path.dirname(exe),'resources','app.asar');
   const fileHash=process.env.DEX_TASKBAR_EXPECTED_BROWSER_SOURCE;
   assert(SHA.test(fileHash||''));
-  assert.equal(signature(extractFile(archive,path.join('src','main','browser.js'))),fileHash);
+  phase='archive_readback';
+  const packedHash=signature(extractFile(archive,path.join('src','main','browser.js')));
+  assert.equal(packedHash,fileHash,'Unexpected packaged browser hash: '+packedHash);
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'dex-taskbar-private-'));
   fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({welcomeDaily:false,whatsNewSeenVersion:'1.0.0'}));
   let app=null,authority,armed=false,url;
@@ -93,21 +96,26 @@ async function run(){
     const listening=once(srv,'listening');srv.listen(0,'127.0.0.1');await listening;
     authority='127.0.0.1:'+srv.address().port;
     url='http://'+authority+'/fullscreen';
+    phase='launch';
     app=await electron.launch({executablePath:exe,cwd:path.dirname(exe),chromiumSandbox:true,
            args:['--user-data-dir='+root],env:{...process.env},timeout:120000});
+    phase='app_identity';
     const identity=await app.evaluate(({app},p)=>{
       const path=process.getBuiltinModule('path');
       return {packaged:app.isPackaged,archive:path.relative(p.archive,app.getAppPath()),
               profile:path.relative(p.root,app.getPath('userData')),version:process.versions.electron};
     },{archive,root});
     assert.deepEqual(identity,{packaged:true,archive:'',profile:'',version:'44.11.6'});
+    phase='shell_ready';
     const win=await app.firstWindow();
     await expect.poll(()=>win.url(),{timeout:15000}).toMatch(/\/renderer\/shell\.html/);
     await expect.poll(()=>win.evaluate(()=>Boolean(window.dexerion)),{timeout:15000}).toBe(true);
+    phase='local_fixture_ready';
     const closed=await win.evaluate(uri=>window.dexerion.invoke('dex:new-tab',uri,false),url);
     assert(closed);
     await expect.poll(()=>app.evaluate(({webContents},u)=>webContents.getAllWebContents().some(x=>x.getURL()===u&&!x.isLoading()),url),
        {timeout:15000}).toBe(true);
+    phase='desktop_work_area';
     const state=await full(app,url,'bounds');
     assert.equal(state.scale,1);
     assert.equal(state.full,false);
@@ -120,21 +128,27 @@ async function run(){
        Math.floor((state.display.height-state.work.height)/2);
     const observer=async()=>await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive',
         '-File',path.join(__dirname,'taskbar-witness.ps1'),String(x),String(y)],{timeout:12000,windowsHide:true});
+    phase='explorer_before';
     assert.equal(String((await observer()).stdout).trim(),'TASKBAR_HIT');
+    phase='fullscreen_enter';
     await full(app,url,'stale');
     armed=true;
     await full(app,url,'click');
     await expect.poll(async()=>(await full(app,url,'bounds')).full,{timeout:8000}).toBe(true);
+    phase='fullscreen_exit';
     await full(app,url,'click');
     await expect.poll(async()=>(await full(app,url,'bounds')).full,{timeout:10000}).toBe(false);
     // Let the original 400ms self-heal path settle before checking native bounds.
     await new Promise(r=>setTimeout(r,700));
+    phase='bounds_check';
     const finished=await full(app,url,'bounds');
     const attempted=await full(app,url,'finish');armed=false;
     assert(attempted.length>0&&attempted.every(r=>fits(r,state.work)));
     assert(fits(finished.bounds,state.work));
     assert.equal(finished.max,false);
+    phase='explorer_after';
     assert.equal(String((await observer()).stdout).trim(),'TASKBAR_HIT');
+    phase='receipt';
     process.stdout.write('DEX_TASKBAR_NATIVE '+JSON.stringify({status:"qualified",nativeFullscreenEntered:true,
       savedWindowUsedStaleDisplayBounds:true,restoredWithinWorkArea:true,explorerTaskbarHitBefore:true,
       explorerTaskbarHitAfter:true,dpiScale:state.scale,siteFixtureOnly:true,
@@ -150,5 +164,5 @@ async function run(){
   }
 }
 
-run().catch(e=>{ console.error("HOLD: Windows taskbar native test did not qualify: "+
+run().catch(e=>{ console.error("HOLD: Windows taskbar native test did not qualify at "+phase+": "+
    String(e.message||"").split("\n")[0].replace(/[^a-zA-Z0-9 _.,:-]/g,"").slice(0,160)); process.exitCode=1; });

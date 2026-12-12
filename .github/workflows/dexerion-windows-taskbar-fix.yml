@@ -12,15 +12,15 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && github.ref == 'refs/heads/E-dev' && github.event_name == 'push'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == 'a3c199ff55adc97bd6071ca659f734d597a53ec9'
-      && contains(github.event.head_commit.message, '[dexerion-windows-taskbar-path-retest]')
+      && github.event.before == '00ae9c1b8f47f94653ac806aee1438735c14da3d'
+      && contains(github.event.head_commit.message, '[dexerion-windows-taskbar-readback]')
     runs-on: windows-2025
     timeout-minutes: 14
     defaults:
       run:
         shell: pwsh
     env:
-      REVIEW_PARENT: 'a3c199ff55adc97bd6071ca659f734d597a53ec9'
+      REVIEW_PARENT: '00ae9c1b8f47f94653ac806aee1438735c14da3d'
       DEX_TASKBAR_EXPECTED_BROWSER_SOURCE: '14606d5901b4b4d5d32b0dbfdae2fb6c0c0b5305c21da5a534a3016b38c65f11'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
@@ -37,7 +37,7 @@ jobs:
               $env:ImageVersion -cne '20261207.335.1' -or
               (Get-Process -Id $PID).SessionId -eq 0 -or (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
               (git show -s --format=%P HEAD) -cne $env:REVIEW_PARENT) { throw 'HOLD: desktop or scope' }
-          $trailer = '[dexerion-windows-taskbar-path-retest]'
+          $trailer = '[dexerion-windows-taskbar-readback]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $trailer) { throw 'HOLD: trailer' }
           $expected = @(
@@ -51,7 +51,7 @@ jobs:
             'code/code/src/main/browser.js' = 'f7676f30fa0173568f83dfb9c63931c4e442b918'
             'code/build/scripts/test-s1-unit.cjs' = 'c1f974022f5591ee0b8bc4a4af081cf9ec6b1ad1'
             'code/build/scripts/test-windows-taskbar-restoration.cjs' = '8679da74f1ea0712646f89ee1ae98f56d734f8e7'
-            'experiments/windows-taskbar/test-windows-taskbar-native.cjs' = '5658b96b168da4f5fb1b4d1e31519ee668a6e8f3'
+            'experiments/windows-taskbar/test-windows-taskbar-native.cjs' = 'bf0af4b935cc24acd7e46071052b5bc6314cbf31'
             'experiments/windows-taskbar/taskbar-witness.ps1' = '3bb24f6b25cc4cae240558d8f9c0fc83964c7b26'
           }
           foreach ($file in $pins.Keys) {
@@ -65,6 +65,21 @@ jobs:
         working-directory: code/build
         run: |
           $ErrorActionPreference = 'Stop'
+          $browser = Join-Path $env:GITHUB_WORKSPACE 'code/code/src/main/browser.js'
+          $checkoutHash = (Get-FileHash -LiteralPath $browser -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Output ('DEX_TASKBAR_CHECKOUT ' + $checkoutHash)
+          # Export the exact committed bytes for the package on Git-for-Windows
+          # checkouts that convert JavaScript text files to CRLF. No file is
+          # rewritten unless its checkout differs from the reviewed Git blob.
+          if ($checkoutHash -cne $env:DEX_TASKBAR_EXPECTED_BROWSER_SOURCE) {
+            Set-Location $env:GITHUB_WORKSPACE
+            & git -c core.autocrlf=false -c core.eol=lf checkout-index --force -- code/code/src/main/browser.js
+            if ($LASTEXITCODE -ne 0) { throw 'HOLD: exact Git blob checkout' }
+            Set-Location (Join-Path $env:GITHUB_WORKSPACE 'code/build')
+          }
+          $inputHash = (Get-FileHash -LiteralPath $browser -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($inputHash -cne $env:DEX_TASKBAR_EXPECTED_BROWSER_SOURCE) { throw 'HOLD: packaging input hash' }
+          Write-Output ('DEX_TASKBAR_INPUT ' + $inputHash)
           node --test scripts/test-windows-taskbar-restoration.cjs
           if ($LASTEXITCODE -ne 0) { throw 'HOLD: source regression' }
           & npm.cmd ci --include=dev *> $null
