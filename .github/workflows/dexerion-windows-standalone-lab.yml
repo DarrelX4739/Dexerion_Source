@@ -1,0 +1,166 @@
+# Private review template: replace the exact parent marker only after authorization.
+name: Dexerion standalone Windows lab validation
+on:
+  push:
+    branches: [E-dev]
+    paths: ['.github/workflows/dexerion-windows-standalone-lab.yml']
+permissions:
+  contents: read
+jobs:
+  attribution:
+    if: >-
+      github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
+      && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
+      && !github.event.created && !github.event.forced && github.run_attempt == 1
+      && github.event.before == '8f8e8c580cc6b68f50f7a083c5379e51b4c94478'
+      && contains(github.event.head_commit.message, '[dexerion-windows-standalone-lab]')
+    runs-on: windows-2025
+    timeout-minutes: 7
+    env:
+      DXV3_PRIOR_QUALIFICATION: "48920859194"
+      DEX_STOCK_PIN: '59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c'
+      DEX_STOCK_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      DX_BEFORE: ${{ github.event.before }}
+      DX_REVIEWED_PARENT: '8f8e8c580cc6b68f50f7a083c5379e51b4c94478'
+      DX_CHROME_PIN: 'b0e30c8a3b531dee8f5688da8dac56c8d3beef311d45ad4f304830f47dfc6ce7'
+      DX_EDGE_PIN: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
+      DX_DEX_PIN: 'cfc06c0ce417a2a4111a18ed84e542f2c6059c26e84fd8a8cf4681a509c7feb0'
+      DX_ASAR_PIN: 'd44893a1c742324b96aa18380f27a9284054ddbd455f483ae5065137c0fadf5c'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact reviewed paths, inputs, and standard host
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          if ($env:DXV3_PRIOR_QUALIFICATION -cnotmatch '^\d+$' -or
+              $env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:DX_REVIEWED_PARENT -cnotmatch '^[a-f0-9]{40}$' -or
+              $env:DX_BEFORE -cne $env:DX_REVIEWED_PARENT -or
+              $env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
+              (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: workflow_scope' }
+          $marker = '[dexerion-windows-standalone-lab]'
+          $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
+          if ($message.Count -eq 0 -or $message[-1] -cne $marker -or
+              @(($message | Where-Object { $_ -ceq $marker })).Count -ne 1 -or
+              (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
+              (git show -s --format=%P HEAD) -cne $env:DX_REVIEWED_PARENT) { throw 'HOLD: commit_identity' }
+          $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
+          $expected = @(
+            '.github/workflows/dexerion-windows-standalone-lab.yml',
+            'experiments/cloud-triad-windows/standalone_resource_v2.py',
+            'experiments/cloud-triad-windows/standalone_receipt_v2.py',
+            'experiments/cloud-triad-windows/process_snapshot.py',
+            'experiments/cloud-triad-windows/test_process_snapshot.py',
+            'experiments/cloud-triad-windows/test_standalone_resource_v2.py',
+            'experiments/cloud-triad-windows/test_standalone_receipt_v2.py',
+            'experiments/cloud-triad-windows/taskmgr_gpu_snapshot.py',
+            'experiments/cloud-triad-windows/test_taskmgr_gpu_snapshot.py',
+            'experiments/cloud-triad-windows/run_standalone_lab.py',
+            'experiments/cloud-triad-windows/test_run_standalone_lab.py',
+            'experiments/cloud-triad-windows/stage_standalone_lock.py',
+            'experiments/cloud-triad-windows/d3d11_control.py',
+            'experiments/cloud-triad-windows/qualify_gpu_host.py',
+            'experiments/cloud-triad-windows/strict_resource_admission.py',
+            'experiments/cloud-triad-windows/test_strict_resource_admission.py',
+            'experiments/windows-four-metric/STANDALONE.md'
+          )
+          if ($paths.Count -ne $expected.Count -or
+              @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: commit_scope' }
+          $pins = @{
+            'experiments/windows-four-metric/STANDALONE.md' = 'f82f14161db24dc5eabb6bea633ded6296c94ea8'
+            'experiments/cloud-triad-windows/test_strict_resource_admission.py' = '17393f0271fa72872a1957e442455c790c8f6669'
+            'experiments/cloud-triad-windows/strict_resource_admission.py' = '0edb2dff2a432fc99902cfaa2ec08a1b3999c8a8'
+            'experiments/cloud-triad-windows/qualify_gpu_host.py' = 'c736012985a2b447e3efcec684629f31958c3e7a'
+            'experiments/cloud-triad-windows/d3d11_control.py' = '632044e779e8a57978e628da7a19a6997ee3f6a4'
+            'experiments/cloud-triad-windows/stage_standalone_lock.py' = '6c052f371e0ad343227b27a7e0b1f9e48f26d210'
+            'experiments/cloud-triad-windows/test_run_standalone_lab.py' = '9c3820e19896846f5f9f91635012f90ca98f5e1b'
+            'experiments/cloud-triad-windows/run_standalone_lab.py' = '7db73a89c3a605f4439e9fef0ece25dc132a160a'
+            'experiments/cloud-triad-windows/test_taskmgr_gpu_snapshot.py' = '07a5ba600b3f35766646f773b4ed4747f716db96'
+            'experiments/cloud-triad-windows/taskmgr_gpu_snapshot.py' = '769eb046e9527555396ec3a673246f06ee317ca8'
+            'experiments/cloud-triad-windows/test_standalone_receipt_v2.py' = '7599aed033be35bdbcbab0a7742eb4d3fc966347'
+            'experiments/cloud-triad-windows/test_standalone_resource_v2.py' = '0f63bb4c46196754a80f5f3cbf0a70366e7e93d1'
+            'experiments/cloud-triad-windows/standalone_receipt_v2.py' = 'dcb8053239810c81a331cf1881379b292b40ec69'
+            'experiments/cloud-triad-windows/standalone_resource_v2.py' = '9f4201a9c1fbe2685555cfb11edfac74d0c2aba7'
+            'experiments/cloud-triad-windows/run_win_triad.py' = '235c37d9a1137eca7cfb662561e75b5a4e352adb'
+            'experiments/cloud-triad-windows/win32_native.py' = '4c668f86c49f6941d4fb1ae19ea68f506156f67a'
+            'experiments/cloud-triad-windows/win_natural_compare.py' = '5e89c3305e430b6c370fe2646e6890b656a05511'
+            'experiments/cloud-triad-windows/win_paint_ready.py' = '73f9f1839df4787abb07a7ae2e2d557b19d791c9'
+            'experiments/cloud-triad-windows/win_presentation.py' = 'c2cdc6f2bdbd2fdfc54e08917874214ecb8f2c59'
+            'experiments/cloud-triad-windows/win_ready_compare.py' = '68898f3b96b9fd844ed25477d407fcc4d9a87ca7'
+            'experiments/cloud-triad/diagnostic_fixture.py' = '318cef7bd1c27ff0047117cf1ab01231dbd9a630'
+            'experiments/cloud-triad/visual_preflight.py' = '6978bec28584cc19a1d2571a0e85c5699d47a41d'
+            'experiments/cloud-triad-windows/ci_identity.ps1' = '27ddc972159489e659c37324c86108642d2936e8'
+            'experiments/cloud-triad-windows/ci_receipt.py' = '82cac6d7e50bb7aca0ec32be2088833d9271c375'
+            'experiments/cloud-triad-windows/qualify_retained.py' = '033f8183f1852b5183300a5d6c2cd949b0b28a3f'
+            'experiments/cloud-triad-windows/test_qualify_retained.py' = '1146cdf63a66a038bfa3c4130c990efcbd76be84'
+            'experiments/cloud-triad-windows/retained_fixture.py' = '77d6fadac90d10a4cb113d01e2af4cb71ec8c0a3'
+            'experiments/cloud-triad-windows/test_retained_fixture.py' = '1dc07f995208af7fcfff3bdc2ee9911e6568fed4'
+            'experiments/cloud-triad-windows/project_retained.py' = '21e82d17ea15a82127a7cccce5bd4f6bda11c284'
+            'experiments/cloud-triad-windows/test_project_retained.py' = 'e7ad8d3530217e863931ac94033115b058487bf2'
+            'experiments/cloud-triad-windows/retained_exploratory_score.py' = '7fa51c3e7ba513a4133c94e808173b2d4a98869f'
+            'experiments/cloud-triad-windows/test_retained_exploratory_score.py' = 'fea6429f465b3bf9915859f1aaf36d742c3edcef'
+            'experiments/cloud-triad-windows/run_retained_exploratory.py' = '4aecd569a1da1b679aadc4581c6066a710214d8e'
+            'experiments/cloud-triad-windows/project_retained_exploratory.py' = 'c92791d852eea9a818b833cb4b9864d81942ba25'
+            'experiments/cloud-triad-windows/test_run_retained_exploratory.py' = 'c7a76f886a96c11ecba97818d06df57602731800'
+            'experiments/cloud-triad-windows/cpu_phase_observer.py' = 'd3396d7b3c892f88016330b291425ca57413d266'
+            'experiments/cloud-triad-windows/test_cpu_phase_observer.py' = '8606a5fbc63bb0346c32658b19d895e7354c7ff0'
+            'experiments/cloud-triad-windows/ram_attribution.py' = 'eebd757e3b196c80271a11f776a686b0fbc9fcf2'
+            'experiments/cloud-triad-windows/test_ram_attribution.py' = 'ed7bf430c43f397ba4c30733198f801eea25e390'
+            'experiments/cloud-triad-windows/run_retained_attribution.py' = '46c2d92c9a400b4cf4186a3382407a09b6e6c680'
+            'experiments/cloud-triad-windows/test_run_retained_attribution.py' = '3c80b839ca1a9031eb35353e42b8324ae875d1ca'
+            'experiments/cloud-triad-windows/emi_windows.py' = 'c0bc4a56e20b40508acddbd3292c4649bc6fefbe'
+            'experiments/cloud-triad-windows/meter_worker.py' = 'ff486e93585ddd895a282b07e3f5de7e0dcf5402'
+            'experiments/cloud-triad-windows/resource_runner_core.py' = '287425e9f1f76123c1e5acdb4d21548c6fa5d3d6'
+            'experiments/cloud-triad-windows/retained_four_metric.py' = '279fa135037c014f581e1e2612716e70891c2d02'
+            'experiments/cloud-triad-windows/run_four_metric.py' = 'e3212aa328cb3cafba4f86aa566d8b3dc19e762b'
+            'experiments/cloud-triad-windows/test_emi_windows.py' = '787d93167afca39fb9e4fde4caa972fb61316703'
+            'experiments/cloud-triad-windows/test_resource_runner_core.py' = '27d2d1e89238be9b97580e697325a079751fe263'
+            'experiments/cloud-triad-windows/test_retained_four_metric.py' = '4debf1f55ca40747e533b4d411d8c8edaeac6852'
+            'experiments/cloud-triad-windows/test_run_four_metric.py' = '5172fac18e707adb49c2d5e6270b0a4c7ec1c9f5'
+            'experiments/cloud-triad-windows/gpu_dxcore_admission.py' = '073442233cb40891c61cd0ae7f623556368357aa'
+            'experiments/cloud-triad-windows/test_gpu_dxcore_admission.py' = 'bec59e16b1565f59f13cea22d9b00379424c7fda'
+            'experiments/cloud-triad-windows/native_gpu_dxcore.py' = '2d072a4454a3d0cda9d71e3d809b15490a2929bb'
+            'experiments/cloud-triad-windows/test_native_gpu_dxcore.py' = '4305b4485996fdc911e6ba5a4cf2979b35b12a2e'
+            'experiments/cloud-triad-windows/process_snapshot.py' = '06a7e219b04513509d6820fd117cb72a45454fe4'
+            'experiments/cloud-triad-windows/test_process_snapshot.py' = '8d675354befe27e147229b1ff38b8971ef6b186e'
+            'experiments/cloud-triad-windows/windows_gpu_preflight.py' = 'a9a266f0f1cc1745ebbd902da608c57b05e4e425'
+            'experiments/cloud-triad-windows/windows_power_preflight.py' = '0e099a8741bcf6693469ca2a3dd3cfbbb2ff1b75'
+          }
+          foreach ($file in $pins.Keys) {
+            if ((git rev-parse "HEAD:$file") -cne $pins[$file]) { throw 'HOLD: qualification_harness_identity' }
+          }
+      - name: Verify exact native controls and the resource collector
+        working-directory: experiments/cloud-triad-windows
+        run: python -Werror -m unittest -v test_retained_fixture test_qualify_retained test_project_retained test_retained_exploratory_score test_run_retained_exploratory test_win32_native test_ram_attribution test_cpu_phase_observer test_run_retained_attribution test_emi_windows test_resource_runner_core test_retained_four_metric test_run_four_metric test_gpu_dxcore_admission test_native_gpu_dxcore test_process_snapshot test_run_standalone_lab test_taskmgr_gpu_snapshot test_standalone_resource_v2 test_standalone_receipt_v2 test_strict_resource_admission
+      - name: Verify the mandatory hardware gate without opening a browser
+        timeout-minutes: 2
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Stop'
+          $base = 'experiments/cloud-triad-windows'
+          $row = & python "$base/run_standalone_lab.py" --check-hardware
+          $rc = $LASTEXITCODE
+          $prefix = 'DEX_STANDALONE_HARDWARE '
+          if ($row -isnot [string] -or !$row.StartsWith($prefix) -or $row.Length -gt 512) {
+            throw 'HOLD: readiness_receipt'
+          }
+          $receipt = $row.Substring($prefix.Length) | ConvertFrom-Json
+          if ($rc -eq 1 -and $receipt.state -ceq 'hold' -and
+              $receipt.reason -ceq 'timed_gpu_or_physical_energy_evidence_missing' -and
+              $null -eq $receipt.readings -and $null -eq $receipt.comparativeScore) {
+            Write-Output 'DEX_STANDALONE_NATIVE_PREFLIGHT hardware_hold_no_benchmark'
+          } elseif ($rc -eq 0 -and $receipt.state -ceq 'qualified_preflight_only' -and
+                    $receipt.fullBenchmarkPassed -eq $false) {
+            Write-Output 'DEX_STANDALONE_NATIVE_PREFLIGHT hardware_preflight_only'
+          } else { throw 'HOLD: readiness_gate_unverified' }
