@@ -258,11 +258,19 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   const deferredRestoreRows=new Map([[retireKey,data.tabs.windows[0]],[keepKey,data.tabs.windows[1]]]);
   const accountTimers = new Map([['retired', {timer:11}], ['default', {timer:12}]]);
   const cancelled = [], clearedZoom = [];
+  const { createMediaSitePermissions } = require('../../code/src/main/media-site-permissions');
+  const site = 'https://camera.fixture.test';
+  const permissions = () => createMediaSitePermissions({
+    read: () => [{origin:site,camera:true,microphone:false}], write: () => true,
+  });
+  const retiringMedia = permissions(), retainedMedia = permissions();
+  const accountMediaPermissions = new Map([['retired',retiringMedia], ['default',retainedMedia]]);
+  assert.equal(retiringMedia.allows(site,'media:video'),true);
   let remove, saved;
   const context = vm.createContext({ accountTimers, clearTimeout: timer => cancelled.push(timer), ipcMain:{handle(_event,cb){remove=cb;}}, needChrome(){}, listAccounts:()=>accounts,
     windows, pendingRows, deferredRestoreRows, S:data, readerPages:new Map(), accountCache:new Map(), accountPopupBlocks:new Map(),
     accountKeywords:new Map(), accountReaderAppearance:new Map(), accountDownloadRules:new Map(), accountSessions:new Map(),
-    websiteZoom:{clearAccount:id=>clearedZoom.push(id)},
+    accountMediaPermissions, websiteZoom:{clearAccount:id=>clearedZoom.push(id)},
     fs:{rmSync(){},unlinkSync(){}}, path, profile:{dir:directory, accountDir:()=>directory, requireAccountRegistry(){},
       saveSoon(){saved=JSON.parse(JSON.stringify(data));}}, sesFor:()=>({clearStorageData:async()=>{}}), broadcastState(){},
   });
@@ -273,6 +281,10 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   assert.deepEqual([...deferredRestoreRows.keys()], [keepKey]);
   assert.deepEqual(cancelled, [11]);
   assert.deepEqual(clearedZoom, ['retired']);
+  assert.equal(accountMediaPermissions.has('retired'),false);
+  assert.equal(retiringMedia.allows(site,'media:video'),false);
+  assert.equal(accountMediaPermissions.get('default'),retainedMedia);
+  assert.equal(retainedMedia.allows(site,'media:video'),true);
   assert.deepEqual([...accountTimers.keys()], ['default']);
   assert.equal(saved.defaultAccountId, 'default');
   assert.deepEqual(restore(saved.tabs.windows), [['default',saved.tabs.windows[0].tabs,true]]);

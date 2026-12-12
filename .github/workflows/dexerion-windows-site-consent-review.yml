@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'DarrelX4739/Dexerion_Source' && github.event.repository.private == false
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '8aadbfb6be8d52b466414014626756c77228bc46'
+      && github.event.before == 'a92e19889b166867b9fa2bda9b222fbf79baf7b9'
       && contains(github.event.head_commit.message, '[dexerion-windows-site-consent-review]')
     runs-on: windows-2025
     timeout-minutes: 18
@@ -28,12 +28,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or
-              (git show -s --format=%P HEAD) -cne '8aadbfb6be8d52b466414014626756c77228bc46' -or
+              (git show -s --format=%P HEAD) -cne 'a92e19889b166867b9fa2bda9b222fbf79baf7b9' -or
               $env:GITHUB_REF -cne 'refs/heads/E-dev' -or
               $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
               (Get-Process -Id $PID).SessionId -eq 0) { throw 'Unexpected source or noninteractive host' }
           $paths = @(git diff --name-only HEAD^ HEAD)
-          $expected = @('.github/workflows/dexerion-windows-site-consent-review.yml')
+          $expected = @('.github/workflows/dexerion-windows-site-consent-review.yml',
+            'code/build/scripts/test-early-session-restore.cjs')
           if ($paths.Count -ne $expected.Count -or @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) {
             throw 'Unexpected changed paths'
           }
@@ -41,25 +42,34 @@ jobs:
         with:
           node-version: '24'
       - name: Check exact site consent and profile contracts
-        run: node --test scripts/test-site-permissions.cjs scripts/test-account-profile-preservation.cjs
-      - name: Install locked review runtime
+        run: node --test scripts/test-site-permissions.cjs scripts/test-account-profile-preservation.cjs scripts/test-early-session-restore.cjs
+      - name: Install locked runtime dependencies
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - name: Verify exact official Electron release archive and executable
         run: |
           $ErrorActionPreference = 'Stop'
-          & npm.cmd ci --include=dev --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency install failed' }
-          & node node_modules/electron/install.js
-          if ($LASTEXITCODE -ne 0) { throw 'Locked Electron installer failed' }
-      - name: Verify signed Electron 44.11.6
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dist = Join-Path $PWD 'node_modules/electron/dist'
+          $ProgressPreference = "SilentlyContinue"
+          $zip = Join-Path $env:RUNNER_TEMP ('electron-44.11.6-site-review-' + $env:GITHUB_RUN_ID + '.zip')
+          Invoke-WebRequest -Uri 'https://github.com/electron/electron/releases/download/v44.11.6/electron-v44.11.6-win32-x64.zip' -OutFile $zip
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($zipHash -cne 'bad2e25648b1365c48a22dab323db22bf5147891ddc0be1ff3ca08234d28d8f9') {
+            throw 'Official Electron archive did not match release digest'
+          }
+          $module = Join-Path $PWD 'node_modules/electron'
+          $dist = Join-Path $module 'dist'
+          if (Test-Path -LiteralPath $dist) { throw 'Runtime directory was not fresh' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dist
           $path = Join-Path $dist 'electron.exe'
           $version = ((Get-Content -LiteralPath (Join-Path $dist 'version') -Raw).Trim() -creplace '^v','')
-          if ($version -cne '44.11.6') { throw 'Unexpected Electron version' }
           $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -cne 'f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03' -or
-              (Get-AuthenticodeSignature -LiteralPath $path).Status -ne 'Valid') {
-            throw 'Runtime did not match pinned signed binary'
+          $signature = (Get-AuthenticodeSignature -LiteralPath $path).Status.ToString()
+          Write-Output "DEX_CONSENT_RUNTIME $version $zipHash $hash $signature"
+          if ($version -cne '44.11.6' -or $hash -cne 'f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03' -or
+              @('Valid','NotSigned') -cnotcontains $signature) {
+            throw 'Runtime not an exact official release artifact'
           }
+          # Release hashes attest this test runtime, not production installer signing.
+          [IO.File]::WriteAllText((Join-Path $module 'path.txt'),'electron.exe')
+          Remove-Item -LiteralPath $zip
       - name: Run real browser permission dialog and site isolation regression
         run: npm run test:e2e -- e2e/site-permissions.spec.js
