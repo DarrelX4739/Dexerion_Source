@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import run_standalone_lab as s
 import resource_runner_core as core
-from test_run_four_metric import matched
+from test_standalone_receipt_v2 import matched
 
 
 def manifest():
@@ -103,7 +103,7 @@ class StandaloneTest(unittest.TestCase):
                        "workPx":s.q.natural.WORK,"screenPx":s.q.natural.SCREEN}
             with patch.object(s,"os",SimpleNamespace(name="nt")), patch.object(s,"fixed_drive",return_value=True), \
                  patch.object(s,"read_lock",side_effect=(original,dict(original,format="changed"))), \
-                 patch.object(s,"verify_payload"),patch.object(s.stock,"stocks_for",return_value={}), \
+                 patch.object(s,"verify_payload"),patch.object(s,"stage_browser_specs",return_value={}), \
                  patch.object(s.q.v6,"host_controls",return_value=synthetic),patch.object(s,"measured_memory_control"), \
                  patch.object(s.runner,"run",side_effect=lab_job),patch.object(s,"hardware_preflight",return_value=lambda:None), \
                  patch.object(s.entry,"inspect_receipt",return_value=(result,0)),patch.object(s.strict,"require_every_arm",return_value=result):
@@ -112,6 +112,27 @@ class StandaloneTest(unittest.TestCase):
             self.assertEqual(events,["run"])
             self.assertFalse((root/"receipt.json").exists())
             self.assertFalse((root/"scratch").exists())
+
+    def test_exact_review_candidate_requires_its_matching_manifest_and_binary_bytes(self):
+        from copy import deepcopy
+        _,old_tree,old_exe,old_asar=s.DEXERION_REVIEWS["stock"]
+        source,tree,exe,asar=s.DEXERION_REVIEWS["adaptive-restart-review"]
+        obj=manifest()
+        obj.update(source=source,sourceTree=tree)
+        obj["assets"]["dexerion"].update({"dexerion.exe":exe,"resources/app.asar":asar})
+        def admits(x):
+            raw=json.dumps(x,separators=(",",":")).encode("ascii")
+            return s.decode_lock(raw,hashlib.sha256(raw).hexdigest())
+        self.assertEqual(admits(obj),obj)
+        for change in [
+            lambda x:x.update(sourceTree=old_tree),lambda x:x.update(source="0"*40),
+            lambda x:x["assets"]["dexerion"].update({"dexerion.exe":old_exe}),
+            lambda x:x["assets"]["dexerion"].update({"resources/app.asar":old_asar}),
+        ]:
+            bad=deepcopy(obj)
+            change(bad)
+            with self.assertRaises(core.Hold):
+                admits(bad)
 
     def test_host_uses_safe_work_area_not_a_specific_image_or_screen_size(self):
         gate={"interactiveDefaultDesktop":True,"nativeRgbWitness":True,"bornExitedChildCredited":True}

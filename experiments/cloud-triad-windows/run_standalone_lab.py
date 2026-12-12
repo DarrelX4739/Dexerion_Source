@@ -1,4 +1,4 @@
-"""Run the pinned stock comparison in a disposable local Windows lab, not CI."""
+"""Run a pinned exact-browser comparison in a disposable local Windows lab."""
 from __future__ import annotations
 
 import argparse
@@ -21,12 +21,19 @@ import strict_resource_admission as strict
 from meter_worker import Meter
 import standalone_resource_v2 as runner
 import standalone_receipt_v2 as entry
-import run_retained_exploratory as stock
 import win32_native as native
 from run_retained_attribution import measured_memory_control
 
 LAB = "DexerionResourceLab"
-FORMAT = "dexerion-disposable-windows-stock-lab-lock-v1"
+FORMAT = "dexerion-disposable-windows-reviewed-lab-lock-v2"
+DEXERION_REVIEWS = {
+    "stock": (q.v6.SOURCE, q.v6.SOURCE_TREE, q.PINNED["dexerion"][1], q.STOCK_ASAR),
+    "adaptive-restart-review": (
+        "dfe4cfb2fd3cd221372dc762a743015e975eb783", "0ab6187745dadb4ee34015295d0fa5390be0d0b1",
+        "aa06808c875567d733d71f5d2b02824714f4d6085f9cb4a870cab4e4daf3af86",
+        "f7aca2ab9a81e6091772cddadc18c6f17da4d9fa7ddb02a51932de49a37520fa",
+    ),
+}
 ACKNOWLEDGE = "disposable-offline-lab"
 ROLE_PATHS = {"dexerion": "dexerion.exe", "edge": "msedge.exe", "chrome": "chrome.exe"}
 ENGINE_FILES = {"edge": "msedge.dll", "chrome": "chrome.dll"}
@@ -84,12 +91,19 @@ def unique_keys(pairs):
     return out
 
 
+def reviewed_dexerion(source,tree):
+    pins=[row for row in DEXERION_REVIEWS.values() if row[:2]==(source,tree)]
+    need(len(pins)==1)
+    return pins[0]
+
+
 def decode_lock(raw, required_digest):
     need(type(required_digest) is str and HEX.fullmatch(required_digest)
          and 0 < len(raw) <= MAX_LOCK and hashlib.sha256(raw).hexdigest() == required_digest)
     obj = json.loads(raw.decode("utf-8","strict"),object_pairs_hook=unique_keys)
     need(type(obj) is dict and set(obj)=={"format","source","sourceTree","assets"}
-         and obj["format"]==FORMAT and obj["source"]==q.v6.SOURCE and obj["sourceTree"]==q.v6.SOURCE_TREE)
+         and obj["format"]==FORMAT)
+    reviewed=reviewed_dexerion(obj["source"],obj["sourceTree"])
     assets=obj["assets"]
     need(type(assets) is dict and set(assets)==set(ROLE_PATHS))
     for role, rows in assets.items():
@@ -99,9 +113,9 @@ def decode_lock(raw, required_digest):
             relfile(name)
             need(type(digest) is str and HEX.fullmatch(digest))
         exe=ROLE_PATHS[role]
-        need(rows.get(exe)==q.PINNED[role][1])
+        need(rows.get(exe)==(reviewed[2] if role=="dexerion" else q.PINNED[role][1]))
         if role=="dexerion":
-            need(rows.get("resources/app.asar")==q.STOCK_ASAR)
+            need(rows.get("resources/app.asar")==reviewed[3])
         else:
             canonical=ENGINE_FILES[role]
             need(sum(name in (canonical, q.PINNED[role][0]+"/"+canonical) for name in rows)==1)
@@ -172,6 +186,18 @@ def fixed_drive(root):
         return False
 
 
+def stage_browser_specs(root, lock):
+    dest={}
+    review=reviewed_dexerion(lock["source"],lock["sourceTree"])
+    for role,filename in ROLE_PATHS.items():
+        version= q.PINNED[role][0]
+        exe=review[2] if role=="dexerion" else q.PINNED[role][1]
+        data=q.v6.stable_binary(role,root/"assets"/role/filename,version)
+        need(data["sha256"]==exe and (role!="dexerion" or data["appAsarSha256"]==review[3]))
+        dest[role]=data
+    return dest
+
+
 def hardware_preflight(host=native):
     try:
         make_gpu=qualify_gpu_host.gpu_factory(host)
@@ -196,10 +222,7 @@ def run(root, lock_digest, *, host=native):
     lock_path=root/"asset-lock.json"
     lock=read_lock(lock_path,lock_digest)
     verify_payload(root,lock)
-    specs=stock.stocks_for(argparse.Namespace(
-        source=lock["source"],source_tree=lock["sourceTree"],
-        **{r:str(root/"assets"/r/ROLE_PATHS[r]) for r in ROLE_PATHS},
-    ))
+    specs=stage_browser_specs(root,lock)
     verify_desktop(q.v6.host_controls(host))
     measured_memory_control(host)
     scratch=root/"scratch"
@@ -224,6 +247,7 @@ def run(root, lock_digest, *, host=native):
                 0,gpu_project=strict.require_gpu)
             need(status==0)
             payload=strict.require_every_arm(payload)
+            payload={**payload,"dexerionSource":lock["source"],"dexerionSourceTree":lock["sourceTree"]}
         except core.Hold as e:
             if "gpu" in str(e) or "energy" in str(e):
                 raise core.Hold("timed_gpu_or_physical_energy_evidence_missing") from None

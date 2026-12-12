@@ -12,8 +12,8 @@ jobs:
       github.event_name == 'push' && github.repository == 'DarrelX4739/Dexerion_Source'
       && github.event.repository.private == false && github.ref == 'refs/heads/E-dev'
       && !github.event.created && !github.event.forced && github.run_attempt == 1
-      && github.event.before == '5de5bd915b197520176ea550f91f78081ceba923'
-      && contains(github.event.head_commit.message, '[dexerion-windows-standalone-verified-hold]')
+      && github.event.before == 'b9a72de72ce7e08253abd0c3a64d270c1f4a4232'
+      && contains(github.event.head_commit.message, '[dexerion-windows-standalone-reviewed-builds]')
     runs-on: windows-2025
     timeout-minutes: 7
     env:
@@ -22,7 +22,7 @@ jobs:
       DEX_STOCK_TREE: '68a002f34cd8147739257db3ad81bd23fc3ecb3c'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       DX_BEFORE: ${{ github.event.before }}
-      DX_REVIEWED_PARENT: '5de5bd915b197520176ea550f91f78081ceba923'
+      DX_REVIEWED_PARENT: 'b9a72de72ce7e08253abd0c3a64d270c1f4a4232'
       DX_CHROME_PIN: 'b0e30c8a3b531dee8f5688da8dac56c8d3beef311d45ad4f304830f47dfc6ce7'
       DX_EDGE_PIN: 'a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd'
       DX_DEX_PIN: 'cfc06c0ce417a2a4111a18ed84e542f2c6059c26e84fd8a8cf4681a509c7feb0'
@@ -49,25 +49,31 @@ jobs:
               $env:DX_BEFORE -cne $env:DX_REVIEWED_PARENT -or
               $env:ImageOS -cne 'win25-vs2026' -or $env:ImageVersion -cne '20261207.335.1' -or
               (Get-Process -Id $PID -ErrorAction Stop).SessionId -eq 0) { throw 'HOLD: workflow_scope' }
-          $marker = '[dexerion-windows-standalone-verified-hold]'
+          $marker = '[dexerion-windows-standalone-reviewed-builds]'
           $message = @(git show -s --format=%B HEAD | Where-Object { $_.Trim().Length -gt 0 })
           if ($message.Count -eq 0 -or $message[-1] -cne $marker -or
               @(($message | Where-Object { $_ -ceq $marker })).Count -ne 1 -or
               (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
               (git show -s --format=%P HEAD) -cne $env:DX_REVIEWED_PARENT) { throw 'HOLD: commit_identity' }
           $paths = @(git -c core.quotePath=false diff --name-only HEAD^ HEAD)
-          $expected = @('.github/workflows/dexerion-windows-standalone-lab.yml')
+          $expected = @(
+            'experiments/cloud-triad-windows/run_standalone_lab.py',
+            'experiments/cloud-triad-windows/stage_standalone_lock.py',
+            'experiments/cloud-triad-windows/test_run_standalone_lab.py',
+            'experiments/windows-four-metric/STANDALONE.md',
+            '.github/workflows/dexerion-windows-standalone-lab.yml'
+          )
           if ($paths.Count -ne $expected.Count -or
               @($paths | Where-Object { $expected -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: commit_scope' }
           $pins = @{
-            'experiments/windows-four-metric/STANDALONE.md' = 'f82f14161db24dc5eabb6bea633ded6296c94ea8'
+            'experiments/windows-four-metric/STANDALONE.md' = '7915b2a0e99d41101a723b2cfe1c18e013557622'
             'experiments/cloud-triad-windows/test_strict_resource_admission.py' = '17393f0271fa72872a1957e442455c790c8f6669'
             'experiments/cloud-triad-windows/strict_resource_admission.py' = '0edb2dff2a432fc99902cfaa2ec08a1b3999c8a8'
             'experiments/cloud-triad-windows/qualify_gpu_host.py' = 'c736012985a2b447e3efcec684629f31958c3e7a'
             'experiments/cloud-triad-windows/d3d11_control.py' = '632044e779e8a57978e628da7a19a6997ee3f6a4'
-            'experiments/cloud-triad-windows/stage_standalone_lock.py' = '6c052f371e0ad343227b27a7e0b1f9e48f26d210'
-            'experiments/cloud-triad-windows/test_run_standalone_lab.py' = 'f17f2b7147da2b69f154a675c0d1fde06795353c'
-            'experiments/cloud-triad-windows/run_standalone_lab.py' = '7db73a89c3a605f4439e9fef0ece25dc132a160a'
+            'experiments/cloud-triad-windows/stage_standalone_lock.py' = 'b242d464598572a02058f9bdff2a7ed62b6019cc'
+            'experiments/cloud-triad-windows/test_run_standalone_lab.py' = '2aedec2fc587acb8e3a07e90d5bfcfc2f12f4971'
+            'experiments/cloud-triad-windows/run_standalone_lab.py' = '5376ed86854ee64b9d0ec4e62489b06872c1a862'
             'experiments/cloud-triad-windows/test_taskmgr_gpu_snapshot.py' = '07a5ba600b3f35766646f773b4ed4747f716db96'
             'experiments/cloud-triad-windows/taskmgr_gpu_snapshot.py' = '769eb046e9527555396ec3a673246f06ee317ca8'
             'experiments/cloud-triad-windows/test_standalone_receipt_v2.py' = '7599aed033be35bdbcbab0a7742eb4d3fc966347'

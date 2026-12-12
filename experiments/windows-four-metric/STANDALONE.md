@@ -39,9 +39,9 @@ trees staged, build the lock once with the included helper:
 
 The helper prints the SHA-256 to keep with the custody record. The lock
 does not manufacture trust in files supplied by an unknown source. It has:
-- `format`: `dexerion-disposable-windows-stock-lab-lock-v1`
-- `source`: `59e0ff4799d516703fb67afc7e6b6cd7eb4a5c2c`
-- `sourceTree`: `68a002f34cd8147739257db3ad81bd23fc3ecb3c`
+- `format`: `dexerion-disposable-windows-reviewed-lab-lock-v2`
+- `source` and `sourceTree`: the immutable reviewed stock Beta pair or the
+  exact Adaptive + restart package pair on E-dev.
 - `assets`: keys `dexerion`, `edge`, `chrome`, each mapping every relative
   POSIX-format file path under that staged role directory to its lowercase
   SHA-256. No links, ADS, case collisions, profile pointers, or absolute paths.
@@ -52,8 +52,11 @@ before and after the experiment. It does not look up installed personal
 browsers, download anything, or certify a lock generated from arbitrary files.
 Only use a lock whose own SHA-256 arrived separately through the reviewed
 asset-stage provenance. Source-revision strings alone are not proof of those
-files' origin. A new candidate/native browser version needs a separately
-reviewed pin and fit gate; the shipped standalone wrapper is stock-only.
+files' origin. Use `--reviewed-build adaptive-restart-review` at lock creation for the
+reviewed E-dev package, whose mode and restart behavior passed native Windows
+checks. Stock is the default. Staging a different executable, archive or
+source/tree pair cannot qualify. A future browser version needs a new
+reviewed pin and native fit check; no arbitrary executable mode is supplied.
 
     py -3.12 .\experiments\cloud-triad-windows\run_standalone_lab.py `
       --lab-root C:\DexerionResourceLab `
