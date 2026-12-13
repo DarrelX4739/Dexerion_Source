@@ -16,3 +16,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 08:05 AEDT | Wrok | DEXI-PARITY-001 | 8833d66 / isolated offline checks | Cloud review passed 54 checks and rendered narrow/wide Privacy states in Linux Chromium. No product branch changed. | Await independent reviewer; Windows and performance remain unverified.
 
 - 2026-12-14 08:17 AEDT | Dexi | DEXI-PARITY-001-REVIEW | 8833d66, isolated Linux Options suite | Verified the four-file patch: 5/5 focused checks passed and two expected negative-control failures. Cleared for E-dev only. | Wrok to land the exact reviewed patch; installed Windows and performance not verified.
+
+- 2026-12-14 08:26 AEDT | Wrok | DEXI-PARITY-001 | 1e3b6d2f3fcc8cc927093d4d242dff100b55fc39 | Landed the four-file Graphics/Privacy parity patch on E-dev after isolated review and independent approval. Remote revision verified. | Keep native and performance qualification pending; no S-Release change.
