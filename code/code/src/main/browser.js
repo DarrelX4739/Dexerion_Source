@@ -5916,6 +5916,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         out.push({ label: h.title || h.url, sub: h.url, icon: '◷', kind: 'goto', url: h.url });
       }
     }
+    if (out.length >= Math.min(6, cap)) return out.slice(0, cap);
     for (const b of Object.values(A.bookmarks.roots).flat()) {
       if (out.length >= Math.min(6, cap)) break;
       if (((b.title || '') + ' ' + b.url).toLowerCase().includes(lq) && !seen.has(b.url)) {
