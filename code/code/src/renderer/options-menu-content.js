@@ -39,8 +39,8 @@ const menuActionRows = {
 const commandPaletteMenuMarkup = Object.values(menuActionRows).join('');
 const optionGroup = (label, actions) => `<div class="mgroup">${label ? `<div class="mlabel">${label}</div>` : ''}
   ${actions.map(action => menuActionRows[action]).join('')}</div>`;
-const graphicsModes = ['adaptive', 'hardware', 'software'];
-const graphicsLabels = { adaptive: 'Adaptive', hardware: 'Prefer hardware', software: 'Software only' };
+const graphicsModes = ['software', 'adaptive', 'hardware'];
+const graphicsLabels = { software: 'Off', adaptive: 'Balanced', hardware: 'Performance' };
 const graphicsDescriptions = {
   adaptive: 'Lets Chromium use hardware where it helps. Background rendering is reduced.',
   hardware: 'Prefers GPU rasterisation when supported. May use more power.',

@@ -1,6 +1,23 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Privacy controls · Dexerion</title>
 <link rel="stylesheet" href="dexerion://assets/page-theme.css">
-<style>section{margin:2rem 0}label{display:block;margin:.6rem 0}textarea{display:block;width:100%;max-width:32rem;min-height:5em;resize:vertical}textarea,select,input[type=url]{font:inherit;color:inherit;background:var(--bg2);border:1px solid var(--hair2);border-radius:calc(6px * var(--dx-ui-scale, 1));padding:.5em}
+<style>
+section{margin:2rem 0}
+label{display:block;margin:.6rem 0}
+/* Keep the HTML disabled groups without the browser's default fieldset box. */
+#controls,#popup-controls{border:0;margin:0;padding:0;min-inline-size:0}
+#privacy{margin:0 0 calc(10px * var(--dx-ui-scale, 1))}
+#status:not(:empty){margin-block-start:calc(8px * var(--dx-ui-scale, 1))}
+textarea{display:block;width:100%;max-width:32rem;min-height:5em;resize:vertical}
+textarea,input[type=url]{font:inherit;color:var(--pfg);background-color:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-md);padding:.5em}
+/* The Windows picker can use a separate surface from the closed control. */
+select{max-inline-size:100%;color-scheme:dark}
+:root[data-theme="light"] select{color-scheme:light}
+#tracking{min-inline-size:min(100%,calc(112px * var(--dx-ui-scale, 1)))}
+@media(forced-colors:none){select option{background-color:var(--pcard);color:var(--pfg)}}
+@media(forced-colors:active){
+  select{appearance:auto;-webkit-appearance:auto;background-image:none;padding-inline-end:.5em}
+  select:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+}
 #popup-origin{display:block;width:100%;max-width:32rem;margin:.5rem 0 .8rem}
 .site-rules{margin:1rem 0 0;padding:0;list-style:none;max-width:48rem}
 .site-rules li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;border-bottom:1px solid var(--hair);padding:.55rem 0}
