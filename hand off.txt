@@ -22,3 +22,7 @@ Exact commit 363749089b76a45e30ab4fbcfb361ac0e0d9ff5d, tree 2f7dd456d3b3ad3f95bf
 ---
 2026-12-14 09:31 AEDT | DEXI-PRIVACY-RECOVERY-001 | LANDED_E_DEV (scoped offline)
 Exact commit 88802743f92241444414ab5fc4656ec77e3096ab, tree 7fbed0e08d7923efeffede00ce5667bd308d74d0. Cloud 44 scoped checks plus independent Dexi 7 focused checks and migrated snapshots verified. Retry is read-only; count refresh preserves edits and Save status. Windows keyboard/installed smoke and resource comparisons are HOLD. S-Release unchanged. Next: Dexi verify exact remote base and scope next priority.
+
+---
+2026-12-14 09:40 AEDT | DEXI-NEW-TAB-TASK-001 | BUILD_IN_PROGRESS
+E-dev 88802743f92241444414ab5fc4656ec77e3096ab, tree 7fbed0e08d7923efeffede00ce5667bd308d74d0. Implementer accepted a bounded New Tab task reliability fix and tests for write/refresh ordering. Independent review follows exact output. No change to product branches or release stage yet.
