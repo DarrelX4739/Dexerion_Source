@@ -40,3 +40,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 09:31 AEDT | Wrok | DEXI-PRIVACY-RECOVERY-001 | 88802743f92241444414ab5fc4656ec77e3096ab | Landed the exact two-file Retry and Save-state fix after Cloud and independent offline checks. Remote E-dev verified. | Native smoke and performance remain pending; no S-Release change.
 
 - 2026-12-14 09:35 AEDT | Wrok | E-DEV-INTEGRATION | E-dev 8880274 / broader offline checks | Began an exact landed-tree regression run in Codex Cloud for the combined changes. | Report scope, pass/fail/skips; no result or native qualification yet.
+
+- 2026-12-14 09:37 AEDT | Dexi | DEXI-NEW-TAB-TASK-001 | 8880274, isolated renderer fixture | Verified the Privacy landing and reproduced a duplicate Mark done write after save but before list refresh. | Wrok to add a renderer-only guard and stale-list, retry, and peer-reopen regression checks.
