@@ -14,3 +14,7 @@ Previous handoff: Dexi is working on it!
 ---
 2026-12-14 08:26 AEDT | DEXI-PARITY-001 | LANDED_E_DEV (scoped offline)
 Exact commit 1e3b6d2f3fcc8cc927093d4d242dff100b55fc39, tree 31e8162f250e95692721fc133adaf090f5f1e86c. Four files only; Cloud 54 scoped checks and independent Dexi 5 focused checks passed. Windows themed picker/restart and performance remain HOLD. S-Release stays unchanged. Next owner: Dexi to verify E-dev readback, retain native follow-up, then deliver the highest-priority independently grounded next ticket. No desktop, public release or promotion implied.
+
+---
+2026-12-14 08:46 AEDT | DEXI-SUGGEST-001 | LANDED_E_DEV (scoped offline and source Electron)
+Exact commit 363749089b76a45e30ab4fbcfb361ac0e0d9ff5d, tree 2f7dd456d3b3ad3f95bf6df54544ae524a7bf1e9. Two paths only; isolated Cloud and independent Dexi checks match outputs for capped New Tab and unchanged address bar. Native and resource totals remain unverified. S-Release unchanged. Next owner: Dexi for exact remote readback and next bounded independent ticket.
