@@ -265,3 +265,193 @@ test('New Tab task fold follows the first three ranked rows through live Sizing,
   assert.equal(box.style.maxHeight, '');
   assert.equal(observers.size, 0);
 });
+
+async function deferredTasks(t) {
+  const dom = new JSDOM(section(html, '<div id="tasks-panel">', '<script src="dexerion://assets/page-theme.js">'),
+    { runScripts: 'outside-only' });
+  t.after(() => dom.window.close());
+  const w = dom.window, d = w.document;
+  const reads = [], writes = [];
+  let changed;
+  w.dexerion = {
+    on(name, fn) { if (name === 'dex:tasks-changed') changed = fn; },
+    invoke(name, ...args) {
+      const call = Promise.withResolvers();
+      (name === 'dex:tasks-list' ? reads : writes).push({ ...call, name, args });
+      return call.promise;
+    },
+  };
+  w.eval(section(html, '(async function tasksNt(){', '/* ================= Dexerion AI'));
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const rows = ['a', 'b', 'c'].map(id => ({ id, title: id, dueMs: 1900000000000, done: false }));
+  reads[0].resolve(rows);
+  await settle();
+  const button = id => d.querySelector('[data-task-id="' + id + '"] .tk-box');
+  const titles = () => Array.from(d.querySelectorAll('.tk-todo b'), el => el.textContent);
+  const checkWrites = (...ids) => assert.deepEqual(writes.map(({ name, args }) => [name, ...args]),
+    ids.map(id => ['dex:tasks-toggle', id, true]));
+  return { reads, writes, changed, settle, rows, button, titles, checkWrites, d };
+}
+
+test('New Tab retires a committed button before refresh even when the read fails', async t => {
+  const { reads, writes, changed, settle, rows, button, checkWrites, d } = await deferredTasks(t);
+  const first = button('a');
+  first.focus();
+  first.click();
+  first.click();
+  checkWrites('a');
+  changed(); // Main broadcasts before returning the durable result.
+  writes[0].resolve([{ ...rows[0], done: true }, ...rows.slice(1)]);
+  await settle();
+  first.click();
+  checkWrites('a');
+  assert.equal(button('a'), null);
+  assert.equal(d.activeElement, button('b'));
+  reads[2].reject(new Error('refresh failed'));
+  reads[1].resolve(rows);
+  await settle();
+  assert.equal(button('a'), null);
+  assert.equal(d.querySelector('#tasks-feedback').textContent, '');
+  first.click();
+  checkWrites('a');
+});
+
+test('New Tab retries only on explicit activation and accepts a later peer reopen once', async t => {
+  const { reads, writes, changed, settle, rows, button, checkWrites, d } = await deferredTasks(t);
+  const first = button('a');
+  first.focus();
+  first.click();
+  writes[0].reject(new Error('save failed'));
+  await settle();
+  checkWrites('a');
+  assert.equal(d.activeElement, first);
+  assert.match(d.querySelector('#tasks-feedback').textContent, /Try again/);
+  first.click();
+  writes[1].resolve(rows.slice(1));
+  await settle();
+  assert.equal(button('a'), null);
+  changed();
+  reads[2].resolve(rows);
+  await settle();
+  reads[1].resolve(rows.slice(1));
+  await settle();
+  button('a').click();
+  button('a').click();
+  checkWrites('a', 'a', 'a');
+  writes[2].resolve(rows.slice(1));
+  await settle();
+  assert.equal(button('a'), null);
+});
+
+test('New Tab overlapping completions preserve peer edits across reversed acknowledgements and reads', async t => {
+  const { reads, writes, changed, settle, rows, button, titles, checkWrites } = await deferredTasks(t);
+  button('a').click();
+  button('b').click();
+  writes[1].resolve(rows.slice(2));
+  await settle();
+  assert.equal(button('b'), null);
+  changed();
+  const peer = { ...rows[2], title: 'peer edit' };
+  reads[2].resolve([rows[0], peer]);
+  await settle();
+  button('a').click();
+  checkWrites('a', 'b');
+  writes[0].resolve(rows.slice(1));
+  await settle();
+  assert.deepEqual(titles(), ['peer edit']);
+  reads[3].resolve([peer]);
+  await settle();
+  reads[1].resolve(rows);
+  await settle();
+  assert.deepEqual(titles(), ['peer edit']);
+  checkWrites('a', 'b');
+});
+
+test('New Tab keeps a peer reopen observed before a delayed acknowledgement despite refresh failure', async t => {
+  const { reads, writes, changed, settle, rows, button, titles, checkWrites, d } = await deferredTasks(t);
+  const original = button('a');
+  original.focus();
+  original.click();
+  const completed = [...rows.slice(1), { ...rows[0], done: true }];
+  changed();
+  reads[1].resolve(completed);
+  await settle();
+  assert.equal(button('a'), null);
+  assert.equal(d.activeElement, button('b'));
+  changed();
+  reads[2].resolve([{ ...rows[0], title: 'reopened' }, ...rows.slice(1)]);
+  await settle();
+  const reopened = button('a');
+  reopened.focus();
+  reopened.click();
+  checkWrites('a');
+  writes[0].resolve(completed);
+  await settle();
+  reads[3].reject(new Error('refresh failed'));
+  await settle();
+  assert.deepEqual(titles(), ['reopened', 'b', 'c']);
+  assert.equal(d.activeElement, reopened);
+  original.click();
+  checkWrites('a');
+  reopened.click();
+  reopened.click();
+  checkWrites('a', 'a');
+  writes[1].resolve(completed);
+  await settle();
+  assert.equal(button('a'), null, 'the first attempt observation must expire');
+});
+
+test('New Tab ignores stale completion evidence across two pending writes', async t => {
+  const { reads, writes, changed, settle, rows, button, titles, checkWrites, d } = await deferredTasks(t);
+  const original = button('a');
+  original.click();
+  button('b').click();
+  changed();
+  changed();
+  reads[1].resolve(rows.map(row => ({ ...row, done: true }))); // superseded
+  await settle();
+  reads[2].resolve([rows[0], rows[2], { ...rows[1], done: true }]);
+  await settle();
+  changed();
+  reads[3].resolve(rows);
+  await settle();
+  const stale = button('a');
+  stale.focus();
+  stale.click();
+  checkWrites('a', 'b');
+  writes[0].resolve(rows.slice(1));
+  await settle();
+  assert.deepEqual(titles(), ['b', 'c']);
+  assert.equal(d.activeElement, button('b'));
+  original.click();
+  stale.click();
+  button('b').click();
+  checkWrites('a', 'b');
+  writes[1].resolve(rows.slice(2));
+  await settle();
+  reads[5].reject(new Error('refresh failed'));
+  reads[4].resolve(rows);
+  await settle();
+  assert.deepEqual(titles(), ['b', 'c']);
+  checkWrites('a', 'b');
+});
+
+test('New Tab treats a single open refresh as unconfirmed until the write settles', async t => {
+  const { reads, writes, changed, settle, rows, button, checkWrites } = await deferredTasks(t);
+  button('a').click();
+  changed();
+  reads[1].reject(new Error('unavailable'));
+  await settle();
+  changed();
+  reads[2].resolve(rows);
+  await settle();
+  const replacement = button('a');
+  replacement.click();
+  writes[0].resolve(rows.slice(1));
+  await settle();
+  reads[3].reject(new Error('unavailable'));
+  await settle();
+  replacement.click();
+  checkWrites('a');
+  assert.equal(button('a'), null);
+});
