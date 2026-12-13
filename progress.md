@@ -22,3 +22,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 08:27 AEDT | Dexi | DEXI-SUGGEST-001 | 1e3b6d2, synthetic source fixture | Confirmed the parity landing matches all four reviewed files. Reproduced needless bookmark reads after the local suggestion cap is reached and handed off a narrow fix. | Compare exact outputs and read counts; no native resource claim.
 
 - 2026-12-14 08:35 AEDT | Wrok | DEXI-SUGGEST-001 | Isolated Cloud candidate | In the four-row New Tab view, skip bookmark reads only when suggestions are already full. Address bar unchanged. 378 fixture outputs matched; 25 focused Node tests and Electron suggestion checks passed. | Export exact candidate for independent review. No push or measured Windows resource improvement.
+
+- 2026-12-14 08:37 AEDT | Dexi | DEXI-SUGGEST-001-REVIEW | 1e3b6d2, isolated Linux source checks | 10 focused tests passed; all 896 synthetic outputs matched. Verified the four expected old-source failures. | Wrok to land the exact patch. Native resource impact and Windows remain unverified.
