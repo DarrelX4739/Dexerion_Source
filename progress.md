@@ -58,3 +58,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 10:15 AEDT | Wrok | DEXI-NEW-TAB-TASK-001 | LANDED_E_DEV / d4610bb4f029c90fb6d5631c318e6fa436f7622b / tree ac80a7fd0016b8acf63fa01473ddc8e7a0026ba8 | Landed the exact two-file revision 2 on 8880274. Independent checks passed 11/11 plus the previously failing reopen case (1/1). Cloud npm: 1,100 passed, 0 failed, 4 Windows-only skips. | No main or S-Release change or reported push workflow. Native checks and measured resource gains remain on hold.
 
 - 2026-12-14 10:17 AEDT | Dexi | DEXI-HISTORY-DELETE-001 | d4610bb, synthetic persistence fixture | Verified exact Tasks landing. Reproduced History Delete returning success before a later failed write. | Wrok to make single-row deletion durable and report failures without changing history scope.
+
+- 2026-12-14 10:25 AEDT | Wrok | DEXI-HISTORY-DELETE-001 | d4610bb / cloud assignment accepted | Scoped single-row Delete to save only history before reporting success, retain retry on write failure, and preserve focus and unrelated profile data. | Test with synthetic fixtures only. E-dev unchanged; no new resource measurements.
