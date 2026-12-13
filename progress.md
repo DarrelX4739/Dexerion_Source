@@ -30,3 +30,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 08:47 AEDT | Dexi | DEXI-NAV-001 | 3637490, source and synthetic fixture | Verified both landed suggestion hunks. Identified a possible duplicate shell-state send and a history-change control that rules out blanket skipping. | Measure normal navigation in isolated Electron before proposing a fix.
 
 - 2026-12-14 09:05 AEDT | Wrok | DEXI-NAV-001 | E-dev 3637490 / Linux Cloud | Electron could not start a sandboxed renderer, so no navigation trials ran. E-dev unchanged. | HOLD until the diagnostic can run with sandboxing intact; continue independent scoped work.
+
+- 2026-12-14 09:07 AEDT | Dexi | DEXI-PRIVACY-RECOVERY-001 | 3637490, isolated Privacy renderer fixture | Reproduced a failed initial settings read followed by Refresh updating the count but leaving the form disabled. | Wrok to add focused retry coverage and a renderer-only recovery. No native claim.
