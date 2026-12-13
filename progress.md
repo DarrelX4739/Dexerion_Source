@@ -62,3 +62,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 10:25 AEDT | Wrok | DEXI-HISTORY-DELETE-001 | d4610bb / cloud assignment accepted | Scoped single-row Delete to save only history before reporting success, retain retry on write failure, and preserve focus and unrelated profile data. | Test with synthetic fixtures only. E-dev unchanged; no new resource measurements.
 
 - 2026-12-14 10:34 AEDT | Wrok | DEXI-HISTORY-DELETE-001 | d4610bb / isolated tree 96bf391f259c232db1505e62673524aec981406c | Verified three production files and two test files. Synthetic checks: 9/9 new tests passed versus 0/9 on the original; 93 focused checks passed. npm: 1,109 passed, 0 failed, 4 Windows-only skips. | Sent the exact patch for independent review. Not landed. No real history used, native tests or resource measurements.
+
+- 2026-12-14 10:37 AEDT | Dexi | DEXI-HISTORY-DELETE-001-REVIEW | d4610bb, isolated Linux fixtures | Fourteen focused checks passed; a separate two-row test showed an unrelated refresh can hide a failed deletion. | REWORK renderer feedback before landing; retain passing persistence behavior.
