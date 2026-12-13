@@ -1,0 +1,333 @@
+
+import ctypes as C, hashlib, http.server, json, re, secrets, socket, sys, threading, time
+from pathlib import Path
+
+root = Path(__file__).resolve().parent
+stage = Path(r"C:\SET_PRIVATE_BENCH_WORK_ROOT")
+lib = stage / "dexerion-source" / "experiments" / "cloud-triad-windows"
+electron = root/"dex-lab-official-runtime-44116"/"electron.exe"
+boot = root/"dex-lab-host-v4"
+probe=root/"dex-lab-profile-probe-v4"/"lab-probe.json"
+def sha(p):
+    with p.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+assert socket.gethostname().upper()=="SET_APPROVED_BENCH_HOST"
+assert sha(lib/"win32_native.py")=="b0b08efd1eb8f9669b6ecd6b787014a344fc66d9bde41857910b219b09c29a2b"
+assert sha(electron)=="f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03"
+prior_probe=json.loads(probe.read_text(encoding="utf-8"))
+assert prior_probe["packaged"] is False and prior_probe["isolatedStorage"] is True and prior_probe["entryPointLoaded"] is False
+assert prior_probe["stockArchiveSha256"]=="62d3548c5a9e32cbbbadd981fbb13aa8c1ad151b7cc78590b6597b361ad63ea4"
+sys.path.insert(0,str(lib))
+from win32_native import OwnedJob, Hold
+edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+assert sha(edge)=="16a60fd58dc3af1437acd28130f0b14e5bdeffb270ab2bebf2be5b40cdf7ff43"
+
+arm=sys.argv[1]
+assert arm in ("dex-ram1","edge-ram1")
+is_dex=arm.startswith("dex-")
+profile=root/("dex-lab-profile-pair-dex-a1" if is_dex else "edge-settled-fresh-profile-A")
+assert profile.resolve().parent==root and profile.is_dir()
+seed=json.loads((root/("dex-edge-matched-nav-receipt-dex-a1.json" if is_dex else "dex-edge-matched-nav-receipt-edge-w1.json")).read_text(encoding="utf-8"))
+assert seed["status"]=="observed_paired_fixture_arm" and seed["verified_navigations"]==24 and seed["viewport"]==[960,600,1.25]
+route="/navigation-fixture-"+secrets.token_hex(12)
+N=24
+TARGET=(960,600,1.25)
+size_box=[]
+ram_offsets=(0,10,30,60)
+ram_token=[secrets.token_hex(12) for _ in ram_offsets]
+ram_release=[threading.Event() for _ in ram_offsets]
+ram_ready=[threading.Event() for _ in ram_offsets]
+ram_metadata={}
+nav_release=threading.Event()
+nav_done=threading.Event()
+nav=[]
+served=[]
+nav_lock=threading.Lock()
+ticket={p:secrets.token_hex(12) for p in ("pre","post")}
+release={p:threading.Event() for p in ticket}
+seen={p:threading.Event() for p in ticket}
+data={}
+stats={"page_get":0,"initial":0,"unexpected":0,"duplicate":0}
+ready=threading.Event()
+events={}
+article_text=("The path follows the same surface throughout this generated article. "
+              "This repeated paragraph contains fixed text and predictable line breaks. "
+              "The layout includes a small illustration and related headings. ")
+payloads=[]
+for n in range(N+1):
+    blocks="".join(f"<section><h2>Section {v+1}</h2><p>{article_text*8}</p></section>" for v in range(8))
+    body="""<!doctype html><meta charset=utf-8><title>Local navigation fixture</title>
+<style>body{font:18px/1.5 system-ui;background:#ecf0ea;color:#213631;margin:30px}
+main{max-width:700px}#marker{display:block;background:#bddfca;padding:12px;margin:6px 0}
+section{min-height:260px}h1,h2,p{margin:4px 0}</style>
+<main><h1>Local navigation trial INDEX</h1><div id="marker">Visible page marker</div>
+<svg width="240" height="70" viewBox="0 0 240 70" role="img" aria-label="Abstract trial image"><rect width="240" height="70" fill="#cddecf"/><path d="M0 60 55 10 110 60 165 10 220 60" fill="none" stroke="#436c60" stroke-width="8"/></svg>
+BLOCKS</main><script>
+const p=ROUTE,index=INDEX,max=MAX;
+function delay(ms){return new Promise(r=>setTimeout(r,ms));}
+function frame(){return new Promise(requestAnimationFrame);}
+async function geometry(){
+ if(index!==0||document.visibilityState!=="visible")return;
+ await frame();await frame();
+ if(document.visibilityState==="visible")await fetch(p+"/geometry/"+[innerWidth,innerHeight,devicePixelRatio].join("/"),{cache:"no-store"});
+}
+window.addEventListener("resize",()=>{void geometry();});
+async function receipt(){
+ if(document.visibilityState!=="visible")return false;
+ const n=document.getElementById("marker"),q=n.getBoundingClientRect();
+ if(document.elementFromPoint(Math.floor(q.left+q.width/2),Math.floor(q.top+q.height/2))!==n)return false;
+ const r=await fetch(p+"/seen/"+index+"/"+[innerWidth,innerHeight,devicePixelRatio].join("/"),{cache:"no-store"});
+ return r.ok;
+}
+window.addEventListener("load",async()=>{
+ await frame();await frame();
+ if(!await receipt())return;
+ if(index===max){
+   for(let k=0;k<4;k++){
+     const hint=await fetch(p+"/rampermit/"+k,{cache:"no-store"});
+     if(!hint.ok)return;
+     const key=await hint.text();
+     await frame();await frame();
+     const n=document.getElementById("marker"),q=n.getBoundingClientRect();
+     if(document.visibilityState!=="visible"||document.elementFromPoint(Math.floor(q.left+q.width/2),Math.floor(q.top+q.height/2))!==n)return;
+     const ok=await fetch(p+"/ramseen/"+k+"/"+key+"/"+[innerWidth,innerHeight,devicePixelRatio].join("/"),{cache:"no-store"});
+     if(!ok.ok)return;
+   }
+   return;
+ }
+ if(index===0){
+   await geometry();
+   const r=await fetch(p+"/start",{cache:"no-store"});
+   if(!r.ok||document.visibilityState!=="visible")return;
+ }else{await delay(350);}
+ if(document.visibilityState==="visible")location.assign(p+"/page/"+(index+1));
+});
+</script>"""
+    payloads.append(body.replace("BLOCKS",blocks).replace("ROUTE",json.dumps(route)).replace("INDEX",str(n)).replace("MAX",str(N)).encode("utf-8"))
+fixture_sha=hashlib.sha256(b"".join(x.replace(route.encode(),b"/FIXTURE") for x in payloads)).hexdigest()
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*_): pass
+    def send_bytes(self,payload,status,ctype="text/plain; charset=utf-8"):
+        self.send_response(status)
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Type",ctype)
+        self.send_header("Content-Length",str(len(payload)))
+        self.end_headers()
+        if payload:
+            try: self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
+    def do_GET(self):
+        if self.headers.get("Host")!=f"127.0.0.1:{self.server.server_port}":
+            self.send_bytes(b"",404)
+            return
+        if self.path.startswith(route+"/page/"):
+            suffix=self.path.rsplit("/",1)[1]
+            if suffix.isdigit() and len(suffix)<3 and 0<=int(suffix)<=N:
+                i=int(suffix)
+                with nav_lock: served.append(i)
+                self.send_bytes(payloads[i],200,"text/html; charset=utf-8")
+            else:
+                stats["unexpected"]+=1
+                self.send_bytes(b"",404)
+        elif self.path.startswith(route+"/seen/"):
+            m=re.fullmatch(r"/seen/([0-9]{1,2})/([0-9]{2,5})/([0-9]{2,5})/([0-9]{1,2}(?:\.[0-9]{1,4})?)",self.path[len(route):])
+            with nav_lock:
+                if m and int(m[1])==len(nav) and (not nav or nav_release.is_set()) and int(m[1])<=N:
+                    nav.append((int(m[1]),int(m[2]),int(m[3]),float(m[4]),time.perf_counter_ns()))
+                    self.send_bytes(b"",204)
+                    if int(m[1])==0: ready.set()
+                    if int(m[1])==N: nav_done.set()
+                    return
+                stats["duplicate"]+=1
+                self.send_bytes(b"",409)
+        elif self.path.startswith(route+"/geometry/"):
+            m=re.fullmatch(r"/geometry/([0-9]{2,5})/([0-9]{2,5})/([0-9]{1,2}(?:\.[0-9]{1,4})?)",self.path[len(route):])
+            if not m:
+                self.send_bytes(b"",400)
+            else:
+                with nav_lock: size_box[:]=[(int(m[1]),int(m[2]),float(m[3]))]
+                self.send_bytes(b"",204)
+        elif self.path.startswith(route+"/rampermit/"):
+            tail=self.path.rsplit("/",1)[1]
+            if tail not in ("0","1","2","3"):
+                self.send_bytes(b"",404)
+                return
+            i=int(tail)
+            if ram_release[i].wait(78): self.send_bytes(ram_token[i].encode(),200)
+            else: self.send_bytes(b"",408)
+        elif self.path.startswith(route+"/ramseen/"):
+            m=re.fullmatch(r"/ramseen/([0-3])/([a-f0-9]{24})/([0-9]{2,5})/([0-9]{2,5})/([0-9]{1,2}(?:\.[0-9]{1,4})?)",self.path[len(route):])
+            if not m:
+                self.send_bytes(b"",400)
+            else:
+                idx=int(m[1])
+                if m[2]!=ram_token[idx] or not ram_release[idx].is_set() or ram_ready[idx].is_set():
+                    self.send_bytes(b"",409)
+                else:
+                    ram_metadata[idx]=(int(m[3]),int(m[4]),float(m[5]))
+                    self.send_bytes(b"",204)
+                    ram_ready[idx].set()
+        elif self.path==route+"/start" and nav_release.wait(120):
+            self.send_bytes(b"",204)
+        elif self.path=="/favicon.ico":
+            self.send_bytes(b"",204)
+        else:
+            stats["unexpected"]+=1
+            self.send_bytes(b"",404)
+
+def align_viewport(job,hwnd):
+    t=time.monotonic()+8
+    while time.monotonic()<t and not size_box:
+        job.assert_foreground(hwnd)
+        time.sleep(.05)
+    if not size_box: raise Hold("viewport_observation_missing")
+    user=C.WinDLL("user32",use_last_error=True)
+    class Bounds(C.Structure):
+        _fields_=[(x,C.c_long) for x in ("left","top","right","bottom")]
+    rectfn=user.GetWindowRect
+    rectfn.argtypes=(C.c_void_p,C.POINTER(Bounds))
+    rectfn.restype=C.c_int
+    move=user.SetWindowPos
+    move.argtypes=(C.c_void_p,C.c_void_p,C.c_int,C.c_int,C.c_int,C.c_int,C.c_uint)
+    move.restype=C.c_int
+    dpi=user.SetThreadDpiAwarenessContext
+    dpi.argtypes=(C.c_void_p,)
+    dpi.restype=C.c_void_p
+    ctx=dpi(C.c_void_p(-4))
+    if not ctx: raise Hold("physical_resize_context_unavailable")
+    try:
+        for _ in range(6):
+            job.assert_foreground(hwnd)
+            now=size_box[0]
+            if now==TARGET: return
+            if now[2]!=TARGET[2]: raise Hold("viewport_scale_mismatch")
+            r=Bounds()
+            if not rectfn(hwnd,C.byref(r)): raise Hold("owned_window_geometry_unavailable")
+            w=r.right-r.left+round((TARGET[0]-now[0])*now[2])
+            h=r.bottom-r.top+round((TARGET[1]-now[1])*now[2])
+            out.setdefault("size_attempts",[]).append({"content":now,"owned_outer":[r.right-r.left,r.bottom-r.top],"requested_outer":[w,h]})
+            if not (800<=w<=1700 and 650<=h<=1300): raise Hold("requested_test_window_bounds_invalid")
+            # Verified owned foreground HWND only; never moves, raises or activates it.
+            if not move(hwnd,None,0,0,w,h,0x2|0x4|0x10): raise Hold("owned_window_resize_denied")
+            t=time.monotonic()+2.5
+            while time.monotonic()<t and size_box[0]==now:
+                job.assert_foreground(hwnd)
+                time.sleep(.06)
+        if size_box[0]!=TARGET: raise Hold("exact_test_viewport_not_reached")
+    finally:
+        dpi(ctx)
+
+out={"status":"hold","arm":arm,"scope":"Same local workload; Edge stock versus Dexerion archive under unpackaged host","fixture_sha256":fixture_sha}
+with http.server.ThreadingHTTPServer(("127.0.0.1",0),Fixture) as server:
+    worker=threading.Thread(target=server.serve_forever,kwargs={"poll_interval":.05},daemon=True)
+    worker.start()
+    try:
+        url=f"http://127.0.0.1:{server.server_port}{route}/page/0"
+        exe=electron if is_dex else edge
+        args=([str(boot),f"--user-data-dir={profile}","--dexerion-lab-mode=local-fixture",url] if is_dex
+              else [f"--user-data-dir={profile}","--no-first-run","--no-default-browser-check","--new-window",url])
+        with OwnedJob(exe,args,root) as job:
+            if is_dex:
+                t=time.monotonic()+10
+                admission=profile/"lab-admission.json"
+                while not admission.is_file() and time.monotonic()<t:
+                    time.sleep(.05)
+                if not admission.is_file(): raise Hold("unpacked_guard_did_not_admit")
+                mode_info=json.loads(admission.read_text(encoding="utf-8"))
+                if mode_info != {"mode":"local-fixture","packaged":False,"stockArchiveSha256":prior_probe["stockArchiveSha256"],"electron":"44.11.6","isolatedStorage":True}:
+                    raise Hold("unpacked_guard_receipt_mismatch")
+            hwnd=job.window(timeout=15)
+            if not ready.wait(16): raise Hold("fixture_did_not_appear")
+            initial=hwnd
+            stable_start=None
+            stable_hwnd=None
+            focus_profile={}
+            cutoff=time.monotonic()+55
+            while time.monotonic()<cutoff:
+                now=time.monotonic()
+                front=job.api.GetForegroundWindow()
+                own=bool(front and job._owner(front))
+                if front==initial and own: label="initial_owned_window"
+                elif own: label="different_owned_window"
+                elif not front: label="no_foreground_window"
+                else:
+                    pid=C.c_uint32()
+                    ok=job.api.GetWindowThreadProcessId(front,C.byref(pid))
+                    label="owned_nonprimary_window" if ok and pid.value in job.job_pids() else "outside_test_job"
+                focus_profile[label]=focus_profile.get(label,0)+1
+                if own and front==stable_hwnd:
+                    if now-stable_start>=15:
+                        hwnd=front
+                        break
+                else:
+                    stable_hwnd=front if own else None
+                    stable_start=now if own else None
+                time.sleep(.25)
+            else:
+                out["focus_profile"]=focus_profile
+                raise Hold("owned_fixture_foreground_not_established")
+            out["focus_profile"]=focus_profile
+            out["rebound_to_another_owned_window"]=hwnd!=initial
+            job.assert_foreground(hwnd)
+            align_viewport(job,hwnd)
+            t=time.monotonic()+6
+            while time.monotonic()<t:
+                job.assert_foreground(hwnd)
+                if size_box[0]!=TARGET: raise Hold("viewport_unstable_before_start")
+                time.sleep(.1)
+            if len(nav)!=1: raise Hold("unexpected_page_before_trigger")
+            initial_frame=nav[0]
+            nav[0]=(0,*size_box[0],initial_frame[4])
+            out["test_viewport"]=size_box[0]
+            first=job.cpu_sample()
+            nav_release.set()
+            n=0
+            deadline=time.monotonic()+45
+            while not nav_done.wait(.1):
+                job.assert_foreground(hwnd)
+                n+=1
+                if time.monotonic()>deadline: raise Hold("visible_navigation_sequence_incomplete")
+            job.assert_foreground(hwnd)
+            last=job.cpu_sample()
+            if served!=list(range(N+1)) or len(nav)!=N+1 or len({row[1:4] for row in nav})!=1:
+                raise Hold("fixture_sequence_or_viewport_changed")
+            if any(stats[k] for k in ("unexpected","duplicate")): raise Hold("unexpected_probe_requests")
+            arrivals=[round((nav[i][4]-nav[i-1][4])/1e6,3) for i in range(2,len(nav))]
+            anchor=time.perf_counter()
+            out["private_resident_trace"]=[]
+            for idx,offset in enumerate(ram_offsets):
+                target=anchor+offset
+                while time.perf_counter()<target:
+                    job.assert_foreground(hwnd)
+                    time.sleep(min(.2,max(0,target-time.perf_counter())))
+                ram_release[idx].set()
+                if not ram_ready[idx].wait(1.5):
+                    raise Hold("ram_snapshot_fixture_not_verified")
+                job.assert_foreground(hwnd)
+                if ram_metadata[idx]!=TARGET:
+                    raise Hold("ram_snapshot_viewport_or_marker_changed")
+                mem=job.memory_sample()
+                job.assert_foreground(hwnd)
+                elapsed=(mem["after_ns"]/1e9)-anchor
+                if abs(elapsed-offset)>2:
+                    raise Hold("ram_snapshot_outside_time_bound")
+                out["private_resident_trace"].append({"target_after_end_s":offset,"observed_after_end_s":round(elapsed,3),
+                    "private_ram_mib":round(mem["private_working_set_bytes"]/1048576,2),"owned_processes":mem["processes"]})
+            out.update(status="observed_ram_trace_arm",verified_navigations=N,viewport=nav[0][1:4],
+                       cpu_ms=round((last["usage_100ns"]-first["usage_100ns"])/10000,2),
+                       sample_s=round((last["left_ns"]-first["right_ns"])/1e9,3),
+                       measured_process_launches=last["total_processes"]-first["total_processes"],
+                       browser_jobs_verified_foreground=n,reply_gap_ms_p50=round(sorted(arrivals)[len(arrivals)//2],3))
+            try: job.close(hwnd)
+            except Hold: pass
+    except Hold as e:
+        out["reason"]=str(e)
+    finally:
+        nav_release.set()
+        for e in ram_release: e.set()
+        server.shutdown()
+        worker.join(2)
+out.update(actual_seen_count=len(nav),served_count=len(served),request_counts=stats)
+with (root/("dex-edge-private-ram-trace-receipt-"+arm+".json")).open("x",encoding="utf-8") as f:
+    json.dump(out,f)
+print(json.dumps(out),flush=True)

@@ -1,0 +1,421 @@
+
+import ctypes as C, hashlib, http.server, json, re, secrets, socket, subprocess, sys, threading, time
+from pathlib import Path
+
+root = Path(__file__).resolve().parent
+stage = Path(r"C:\SET_PRIVATE_BENCH_WORK_ROOT")
+lib = stage / "dexerion-source" / "experiments" / "cloud-triad-windows"
+edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+electron=root/"dex-lab-official-runtime-44116"/"electron.exe"
+boot=root/"dex-lab-host-v4"
+proof=root/"dex-lab-profile-probe-v4"/"lab-probe.json"
+def sha(p):
+    with p.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+assert socket.gethostname().upper()=="SET_APPROVED_BENCH_HOST"
+assert sha(lib/"win32_native.py")=="b0b08efd1eb8f9669b6ecd6b787014a344fc66d9bde41857910b219b09c29a2b"
+assert sha(edge)=="16a60fd58dc3af1437acd28130f0b14e5bdeffb270ab2bebf2be5b40cdf7ff43"
+assert sha(electron)=="f85deacab8fbe16c0d23c535b7f8117f840c658065c30585bc47b2b840b14f03"
+original=json.loads(proof.read_text(encoding="utf-8"))
+assert original["packaged"] is False and original["isolatedStorage"] is True and original["entryPointLoaded"] is False
+assert original["stockArchiveSha256"]=="62d3548c5a9e32cbbbadd981fbb13aa8c1ad151b7cc78590b6597b361ad63ea4"
+sys.path.insert(0,str(lib))
+from win32_native import OwnedJob, Hold, _proc_times
+
+arm=sys.argv[1]
+assert re.fullmatch(r"(edge|dex)-gpu[1-9]",arm)
+is_dex=arm.startswith("dex-")
+if is_dex:
+    profile=root/("dex-lab-profile-"+arm)
+    profile.mkdir(exist_ok=False)
+else:
+    profile=root/"edge-settled-fresh-profile-A"
+    assert profile.resolve().parent==root and profile.is_dir()
+    prior=json.loads((root/"edge-settled-receipt-A.json").read_text(encoding="utf-8"))
+    assert prior["status"]=="edge_only_pilot" and prior["served"]==1 and prior["visible"]==1
+TARGET=None
+size_box=[]
+route="/fixture-"+secrets.token_hex(12)
+ticket={p:secrets.token_hex(12) for p in ("pre","post")}
+release={p:threading.Event() for p in ticket}
+seen={p:threading.Event() for p in ticket}
+data={}
+stats={"page_get":0,"initial":0,"unexpected":0,"duplicate":0}
+ready=threading.Event()
+events={}
+webgl_done=threading.Event()
+webgl={}
+release["draw"]=threading.Event()
+ticket["draw"]=secrets.token_hex(12)
+html=("""<!doctype html><meta charset="utf-8"><title>Local benchmark fixture</title>
+<style>body{font:18px system-ui;background:#eff0ea;color:#25332c;margin:44px;max-width:690px}
+#target{display:block;background:#bde1cc;padding:20px;margin:20px 0;border-radius:8px}</style>
+<h1>Browser comparison fixture</h1><div id="target">Visible test marker</div>
+<canvas id="work" width="512" height="512" style="display:block;width:288px;height:288px"></canvas>
+<script>
+const base=ROUTE;
+const inform=async(path)=>{let r=await fetch(base+path,{cache:"no-store"});
+  if(!r.ok)throw Error("fixture");return r;};
+const signal=(slug)=>inform("/signal/"+slug).catch(()=>{});
+async function geometry(){
+  await new Promise(requestAnimationFrame);
+  if(document.visibilityState==="visible")await inform("/geometry/"+[innerWidth,innerHeight,devicePixelRatio].join("/"));
+}
+window.addEventListener("resize",()=>{void geometry();});
+document.addEventListener("visibilitychange",()=>{void signal(document.visibilityState);});
+function waitVisible(){
+  if(document.visibilityState==="visible")return Promise.resolve();
+  return new Promise(resolve=>{
+    const cb=()=>{if(document.visibilityState==="visible"){
+      document.removeEventListener("visibilitychange",cb);resolve();}};
+    document.addEventListener("visibilitychange",cb);
+  });
+}
+async function checkpoint(phase){
+  const fid=await (await inform("/wait/"+phase)).text();
+  await signal(phase+"-permit-received");
+  await waitVisible();
+  await new Promise(requestAnimationFrame);
+  const n=document.getElementById("target"), q=n.getBoundingClientRect();
+  const x=Math.floor(q.left+q.width/2),y=Math.floor(q.top+q.height/2);
+  const hit=document.elementFromPoint(x,y);
+  if(document.visibilityState==="visible"&&hit===n)await inform("/seen/"+phase+"/"+fid+"/"+[innerWidth,innerHeight,devicePixelRatio].join("/"));
+  else await signal(phase+"-marker-not-visible");
+}
+const c=document.getElementById("work");
+const gl=c.getContext("webgl",{alpha:false,antialias:false,preserveDrawingBuffer:false});
+function frame(i){
+  if(!gl||gl.isContextLost()||document.visibilityState!=="visible")throw Error("webgl");
+  gl.clearColor(i%2,1-i%2,0,1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  const p=new Uint8Array(4);
+  gl.readPixels(256,256,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);
+  if(gl.getError()!==gl.NO_ERROR||p[0]!==255*(i%2)||p[1]!==255*(1-i%2)||p[2]!==0||p[3]!==255)throw Error("pixel");
+}
+window.addEventListener("load",async()=>{
+  await waitVisible();
+  await new Promise(requestAnimationFrame);
+  await inform("/initial");
+  await geometry();
+  try{for(let i=0;i<4;i++){await new Promise(requestAnimationFrame);frame(i);}}
+  catch(e){await signal("webgl-error");return;}
+  await checkpoint("pre");
+  const code=await(await inform("/wait/draw")).text();
+  const start=performance.now();
+  let verified=0;
+  try{
+    for(let i=0;i<120;i++){
+      await new Promise(requestAnimationFrame);
+      frame(i);
+      verified++;
+      await new Promise(r=>setTimeout(r,40));
+    }
+    await inform("/draw-done/"+code+"/"+verified+"/"+Math.round(performance.now()-start));
+  }catch(e){await signal("webgl-error");return;}
+  await checkpoint("post");
+});
+</script>""".replace("ROUTE",json.dumps(route))).encode("utf-8")
+fixture_sha=hashlib.sha256(html.replace(route.encode(),b"/FIXTURE")).hexdigest()
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*_): pass
+    def send_bytes(self,payload,status,ctype="text/plain; charset=utf-8"):
+        self.send_response(status)
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Type",ctype)
+        self.send_header("Content-Length",str(len(payload)))
+        self.end_headers()
+        if payload:
+            try: self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
+    def do_GET(self):
+        if self.headers.get("Host")!=f"127.0.0.1:{self.server.server_port}":
+            self.send_bytes(b"",404)
+            return
+        if self.path==route:
+            stats["page_get"]+=1
+            self.send_bytes(html,200,"text/html; charset=utf-8")
+        elif self.path==route+"/initial":
+            stats["initial"]+=1
+            self.send_bytes(b"",204)
+            ready.set()
+        elif self.path.startswith(route+"/geometry/"):
+            m=re.fullmatch(r"/geometry/([0-9]{2,5})/([0-9]{2,5})/([0-9]{1,2}(?:\.[0-9]{1,4})?)",self.path[len(route):])
+            if not m:
+                self.send_bytes(b"",400)
+            else:
+                size_box[:]=[(int(m[1]),int(m[2]),float(m[3]))]
+                self.send_bytes(b"",204)
+        elif self.path.startswith(route+"/wait/"):
+            t=self.path.rsplit("/",1)[1]
+            if t in ticket and release[t].wait(120):
+                self.send_bytes(ticket[t].encode(),200)
+            else:
+                self.send_bytes(b"",410)
+        elif self.path.startswith(route+"/seen/"):
+            m=re.fullmatch(r"/seen/(pre|post)/([a-f0-9]{24})/([0-9]{2,5})/([0-9]{2,5})/([0-9]+(?:\.[0-9]+)?)",self.path[len(route):])
+            if m and release[m[1]].is_set() and m[2]==ticket[m[1]] and not seen[m[1]].is_set():
+                data[m[1]]={"width":int(m[3]),"height":int(m[4]),"scale":float(m[5])}
+                self.send_bytes(b"",204)
+                seen[m[1]].set()
+            else:
+                stats["duplicate"]+=1
+                self.send_bytes(b"",409)
+        elif self.path.startswith(route+"/draw-done/"):
+            m=re.fullmatch(r"/draw-done/([a-f0-9]{24})/([0-9]{1,3})/([0-9]{1,5})",self.path[len(route):])
+            if m and release["draw"].is_set() and m[1]==ticket["draw"] and not webgl_done.is_set():
+                webgl.update(frames=int(m[2]),duration_ms=int(m[3]))
+                self.send_bytes(b"",204)
+                webgl_done.set()
+            else:
+                stats["duplicate"]+=1
+                self.send_bytes(b"",409)
+        elif self.path.startswith(route+"/signal/"):
+            sig=self.path.rsplit("/",1)[1]
+            if sig in ("visible","hidden","pre-permit-received","post-permit-received","pre-marker-not-visible","post-marker-not-visible","webgl-error"):
+                events[sig]=events.get(sig,0)+1
+                self.send_bytes(b"",204)
+            else:
+                self.send_bytes(b"",404)
+        elif self.path=="/favicon.ico":
+            self.send_bytes(b"",204)
+        else:
+            stats["unexpected"]+=1
+            self.send_bytes(b"",404)
+
+SHELL=Path(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+LUID="SET_LOCALLY_QUALIFIED_GPU_LUID"
+
+def require(cond,reason):
+    if not cond: raise Hold(reason)
+
+def gpu_query(job,hwnd,handles,epoch):
+    job.assert_foreground(hwnd)
+    require(job.job_pids()==tuple(handles) and job.cpu_sample()["total_processes"]==epoch,"job_population_changed")
+    for pid,(p,birth) in handles.items():
+        require(_proc_times(job.api,p)[0]==birth and job.api.WaitForSingleObject(p,0)==258 and job._in_job(p),"job_generation_changed")
+    wql=" OR ".join("Name LIKE 'pid_"+str(pid)+"_luid_"+LUID+"_%'" for pid in handles)
+    cmd=("\n$ErrorActionPreference='Stop'\n$ProgressPreference='SilentlyContinue'\n"
+        "$rows=@(Get-CimInstance -ClassName Win32_PerfRawData_GPUPerformanceCounters_GPUEngine -Filter \""+wql+"\" "
+        "-Property Name,RunningTime,UtilizationPercentage,Timestamp_Sys100NS)\n"
+        "ConvertTo-Json -InputObject @($rows | Select-Object Name,RunningTime,UtilizationPercentage,Timestamp_Sys100NS) -Compress\n")
+    t0=time.perf_counter_ns()
+    try:
+        p=subprocess.run([str(SHELL),"-NoLogo","-NoProfile","-NonInteractive","-Command",cmd],
+            capture_output=True,timeout=12,creationflags=subprocess.CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise Hold("scoped_counter_timeout")
+    t1=time.perf_counter_ns()
+    require(not p.returncode and len(p.stdout)<=262144,"scoped_counter_read_failed")
+    try: values=json.loads(p.stdout)
+    except (ValueError,UnicodeError): raise Hold("counter_response_invalid")
+    require(isinstance(values,list),"counter_response_invalid")
+    match=re.compile(r"pid_([0-9]+)_luid_"+LUID+r"_phys_([0-9]+)_eng_([0-9]+)_engtype_([A-Za-z0-9 _#-]{0,40})",re.I)
+    rows={}
+    for row in values:
+        require(isinstance(row,dict) and isinstance(row.get("Name"),str),"raw_counter_row_invalid")
+        m=match.fullmatch(row["Name"])
+        require(m is not None and int(m[1]) in handles,"counter_scope_not_owned_adapter")
+        key=(int(m[1]),int(m[2]),int(m[3]),m[4] or "unlabelled")
+        raw=tuple(row.get(k) for k in ("RunningTime","UtilizationPercentage","Timestamp_Sys100NS"))
+        require(key not in rows and all(type(x) is int and 0<=x<2**64 for x in raw),"raw_counter_row_invalid")
+        rows[key]=raw
+    require(job.job_pids()==tuple(handles) and job.cpu_sample()["total_processes"]==epoch,"job_population_changed")
+    for pid,(p,birth) in handles.items():
+        require(_proc_times(job.api,p)[0]==birth and job.api.WaitForSingleObject(p,0)==258 and job._in_job(p),"job_generation_changed")
+    job.assert_foreground(hwnd)
+    return (t0,t1,rows)
+
+def gpu_delta(a,b):
+    ra,rb=a[2],b[2]
+    require(ra.keys()==rb.keys() and bool(ra),"missing_or_changed_live_gpu_rows")
+    rows=[]
+    for key,v in ra.items():
+        d,r,s=(y-x for x,y in zip(v,rb[key]))
+        require(d>=0 and d==r and s>0,"gpu_counter_disagreement_or_clock_reset")
+        rows.append((key,d,s))
+    scope=sum(1 for k in ra if k[3]=="3D")
+    require(scope>0,"no_observed_live_3d_engine")
+    active=[(key[1:],round(d/10000,4)) for key,d,_ in rows if d>0]
+    return {"live_engine_rows":len(rows),"live_pid_count":len({key[0] for key in ra}),
+            "stable_3d_rows":scope,"observed_active_rows_without_pids":active,
+            "sum_observed_3d_engine_ms":round(sum(d for key,d,_ in rows if key[3]=="3D")/10000,4),
+            "native_bracket_low_s":round((b[0]-a[1])/1e9,3),"native_bracket_high_s":round((b[1]-a[0])/1e9,3)}
+
+def timed_gpu_control(job,hwnd):
+    handles={}
+    try:
+        out["stage"]="job_settle"
+        t=time.monotonic()+54
+        since=None
+        match=None
+        while time.monotonic()<t:
+            job.assert_foreground(hwnd)
+            now=time.monotonic()
+            x=(job.job_pids(), job.cpu_sample()["total_processes"])
+            if x!=match:
+                match=x
+                since=now
+            elif now-since>=20:
+                break
+            time.sleep(.25)
+        else:
+            raise Hold("job_did_not_settle")
+        pids,epoch=match
+        out["job_count_after_settle"]=len(pids)
+        for pid in pids:
+            p=job.api.OpenProcess(0x101000,False,pid)
+            require(bool(p),"owned_process_handle_missing")
+            handles[pid]=(p,0)
+            birth=_proc_times(job.api,p)[0]
+            require(birth>0 and job._in_job(p),"job_generation_changed")
+            handles[pid]=(p,birth)
+        out["stage"]="quiet_start"
+        q0=gpu_query(job,hwnd,handles,epoch)
+        t=time.monotonic()+7
+        while time.monotonic()<t:
+            job.assert_foreground(hwnd)
+            time.sleep(.25)
+        out["stage"]="quiet_end"
+        q1=gpu_query(job,hwnd,handles,epoch)
+        release["draw"].set()
+        out["stage"]="visible_draw"
+        t=time.monotonic()+22
+        while not webgl_done.wait(.25):
+            job.assert_foreground(hwnd)
+            require(time.monotonic()<t and not events.get("webgl-error"),"visible_webgl_frames_not_confirmed")
+        require(webgl.get("frames")==120 and 3500<=webgl.get("duration_ms",0)<=22000,"incorrect_number_or_timing_of_webgl_frames")
+        time.sleep(1)
+        out["stage"]="draw_end"
+        g1=gpu_query(job,hwnd,handles,epoch)
+        return len(handles),gpu_delta(q0,q1),gpu_delta(q1,g1)
+    finally:
+        for p,_ in handles.values(): job.api.CloseHandle(p)
+
+def align_viewport(job,hwnd):
+    t=time.monotonic()+8
+    while time.monotonic()<t and not size_box:
+        job.assert_foreground(hwnd)
+        time.sleep(.05)
+    if not size_box: raise Hold("viewport_observation_missing")
+    user=C.WinDLL("user32",use_last_error=True)
+    class Bounds(C.Structure):
+        _fields_=[(x,C.c_long) for x in ("left","top","right","bottom")]
+    rectfn=user.GetWindowRect
+    rectfn.argtypes=(C.c_void_p,C.POINTER(Bounds))
+    rectfn.restype=C.c_int
+    move=user.SetWindowPos
+    move.argtypes=(C.c_void_p,C.c_void_p,C.c_int,C.c_int,C.c_int,C.c_int,C.c_uint)
+    move.restype=C.c_int
+    dpi=user.SetThreadDpiAwarenessContext
+    dpi.argtypes=(C.c_void_p,)
+    dpi.restype=C.c_void_p
+    ctx=dpi(C.c_void_p(-4))
+    if not ctx: raise Hold("physical_resize_context_unavailable")
+    try:
+        for _ in range(6):
+            job.assert_foreground(hwnd)
+            now=size_box[0]
+            if now==TARGET: return
+            if now[2]!=TARGET[2]: raise Hold("viewport_scale_mismatch")
+            r=Bounds()
+            if not rectfn(hwnd,C.byref(r)): raise Hold("owned_window_geometry_unavailable")
+            w=r.right-r.left+round((TARGET[0]-now[0])*now[2])
+            h=r.bottom-r.top+round((TARGET[1]-now[1])*now[2])
+            out.setdefault("size_attempts",[]).append({"content":now,"owned_outer":[r.right-r.left,r.bottom-r.top],"requested_outer":[w,h]})
+            if not (800<=w<=1800 and 650<=h<=1400): raise Hold("requested_test_window_bounds_invalid")
+            # Verified owned foreground HWND only; never moves, raises or activates it.
+            if not move(hwnd,None,0,0,w,h,0x2|0x4|0x10): raise Hold("owned_window_resize_denied")
+            t=time.monotonic()+2.5
+            while time.monotonic()<t and size_box[0]==now:
+                job.assert_foreground(hwnd)
+                time.sleep(.06)
+        if size_box[0]!=TARGET: raise Hold("exact_test_viewport_not_reached")
+    finally:
+        dpi(ctx)
+
+out={"status":"hold","arm":arm,"scope":"Owned live Intel 3D process measurements for matched local WebGL content only","fixture_sha256":fixture_sha}
+with http.server.ThreadingHTTPServer(("127.0.0.1",0),Fixture) as server:
+    worker=threading.Thread(target=server.serve_forever,kwargs={"poll_interval":.05},daemon=True)
+    worker.start()
+    try:
+        url=f"http://127.0.0.1:{server.server_port}{route}"
+        exe=electron if is_dex else edge
+        args=([str(boot),f"--user-data-dir={profile}","--dexerion-lab-mode=local-fixture",url] if is_dex
+              else [f"--user-data-dir={profile}","--no-first-run","--no-default-browser-check","--new-window",url])
+        with OwnedJob(exe,args,root) as job:
+            if is_dex:
+                until=time.monotonic()+10
+                admission=profile/"lab-admission.json"
+                while not admission.is_file() and time.monotonic()<until: time.sleep(.05)
+                if not admission.is_file(): raise Hold("unpacked_guard_did_not_admit")
+                info=json.loads(admission.read_text(encoding="utf-8"))
+                if info!={"mode":"local-fixture","packaged":False,"stockArchiveSha256":original["stockArchiveSha256"],"electron":"44.11.6","isolatedStorage":True}:
+                    raise Hold("unpacked_guard_receipt_mismatch")
+            hwnd=job.window(timeout=15)
+            if not ready.wait(16): raise Hold("fixture_did_not_appear")
+            t=None
+            cutoff=time.monotonic()+65
+            changed=0
+            while time.monotonic()<cutoff:
+                now=time.monotonic()
+                # Verify only the owned HWND; never inspect another app.
+                if job.api.GetForegroundWindow()==hwnd:
+                    t=t or now
+                    if now-t>=15: break
+                elif t is not None:
+                    changed+=1
+                    t=None
+                time.sleep(.25)
+            else: raise Hold("fixture_foreground_not_settled")
+            job.assert_foreground(hwnd)
+            t=time.monotonic()+7
+            while time.monotonic()<t and not size_box:
+                job.assert_foreground(hwnd)
+                time.sleep(.05)
+            if not size_box: raise Hold("natural_viewport_observation_missing")
+            if is_dex:
+                baseline_path=root/("dex-edge-live-webgl-receipt-edge-"+arm.split("-",1)[1]+".json")
+                if not baseline_path.is_file(): raise Hold("gpu_baseline_record_missing")
+                baseline=json.loads(baseline_path.read_text(encoding="utf-8"))
+                if baseline.get("fixture_sha256")!=fixture_sha or baseline.get("status")!="observed_live_gpu_arm":
+                    raise Hold("gpu_baseline_content_or_status_mismatch")
+                TARGET=tuple(baseline.get("test_viewport",()))
+                if len(TARGET)!=3: raise Hold("gpu_baseline_viewport_missing")
+            else:
+                TARGET=size_box[0]
+            if type(TARGET[0]) is not int or type(TARGET[1]) is not int or not (800<=TARGET[0]<=1300 and 530<=TARGET[1]<=800 and TARGET[2]==1.25):
+                raise Hold("natural_gpu_viewport_out_of_controlled_range")
+            if is_dex:
+                align_viewport(job,hwnd)
+            out["test_viewport"]=size_box[0]
+            release["pre"].set()
+            if not seen["pre"].wait(6): raise Hold("owned_fixture_content_not_visible_before")
+            job.assert_foreground(hwnd)
+            try:
+                owned_count,idle,render=timed_gpu_control(job,hwnd)
+            except Hold as first_hold:
+                # One reacquisition only before a scored quiet bracket exists.
+                # Never ignore process churn during the actual workload.
+                if out.get("stage")!="quiet_start" or str(first_hold) not in ("job_population_changed","job_generation_changed"):
+                    raise
+                out["reacquired_before_measurement"]=str(first_hold)
+                owned_count,idle,render=timed_gpu_control(job,hwnd)
+            release["post"].set()
+            if not seen["post"].wait(6): raise Hold("owned_fixture_content_not_visible_after")
+            job.assert_foreground(hwnd)
+            if data["pre"]!=data["post"] or (data["post"]["width"],data["post"]["height"],data["post"]["scale"])!=TARGET or stats!={"page_get":1,"initial":1,"unexpected":0,"duplicate":0}:
+                raise Hold("fixture_or_viewport_changed")
+            out.update(status="observed_live_gpu_arm",stage="verified",owned_count=owned_count,idle=idle,render=render,verified_draw=webgl,
+                       focus_breaks_before=changed,min_continuous_foreground_settle_s=15)
+            try: job.close(hwnd)
+            except Hold: pass
+    except Hold as e:
+        out["reason"]=str(e)
+    finally:
+        for event in release.values(): event.set()
+        server.shutdown()
+        worker.join(2)
+out.update(fixture=data,request_counts=stats,fixture_signals=events)
+with (root/("dex-edge-live-webgl-receipt-"+arm+".json")).open("x",encoding="utf-8") as f:
+    json.dump(out,f)
+print(json.dumps(out),flush=True)

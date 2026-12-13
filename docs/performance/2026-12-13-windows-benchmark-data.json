@@ -1,0 +1,345 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-13",
+  "disposition": "paused_at_user_request_no_release_or_source_changes",
+  "baselines": {
+    "e_dev_at_handoff": "8e82dcdb070f60ba188957525937d190018b40fc",
+    "s_release_source": "c5958fef8a1417ae2038472bba5a4f04bf28b844",
+    "dexerion_archive_sha256": "62d3548c5a9e32cbbbadd981fbb13aa8c1ad151b7cc78590b6597b361ad63ea4",
+    "dexerion_host": "official Windows x64 Electron 44.11.6; guarded unpackaged host, not installed release",
+    "edge_executable_sha256": "16a60fd58dc3af1437acd28130f0b14e5bdeffb270ab2bebf2be5b40cdf7ff43",
+    "profiles": "disposable synthetic profiles",
+    "power": "not measured"
+  },
+  "earlier_exploratory_pairs": {
+    "navram_endpoint": [
+      {
+        "label": "pilot_1",
+        "order": [
+          "dex",
+          "edge"
+        ],
+        "dex": {
+          "fixture_sha256": "751acfc216b8d519fa2c10c6cdf9f923eeb4965c8895b2d59631cb70fc68c5ad",
+          "viewport_css_and_dpr": [
+            960,
+            600,
+            1.25
+          ],
+          "pages": 24,
+          "cpu_ms": 8125,
+          "elapsed_s": 12.251,
+          "endpoint_private_resident_ram_mib": 240.25,
+          "owned_processes": 6,
+          "process_launches": 0
+        },
+        "edge": {
+          "fixture_sha256": "751acfc216b8d519fa2c10c6cdf9f923eeb4965c8895b2d59631cb70fc68c5ad",
+          "viewport_css_and_dpr": [
+            960,
+            600,
+            1.25
+          ],
+          "pages": 24,
+          "cpu_ms": 10640.62,
+          "elapsed_s": 12.606,
+          "endpoint_private_resident_ram_mib": 229.75,
+          "owned_processes": 8,
+          "process_launches": 2
+        },
+        "notes": "Different profile prehistory; one fixed-viewport pair, kept out of the repeated series."
+      },
+      {
+        "label": "pilot_2",
+        "order": [
+          "dex",
+          "edge"
+        ],
+        "dex": {
+          "fixture_sha256": "751acfc216b8d519fa2c10c6cdf9f923eeb4965c8895b2d59631cb70fc68c5ad",
+          "viewport_css_and_dpr": [
+            960,
+            600,
+            1.25
+          ],
+          "pages": 24,
+          "cpu_ms": 9140.62,
+          "elapsed_s": 12.685,
+          "endpoint_private_resident_ram_mib": 236.25,
+          "owned_processes": 6,
+          "process_launches": 0
+        },
+        "edge": {
+          "fixture_sha256": "751acfc216b8d519fa2c10c6cdf9f923eeb4965c8895b2d59631cb70fc68c5ad",
+          "viewport_css_and_dpr": [
+            960,
+            600,
+            1.25
+          ],
+          "pages": 24,
+          "cpu_ms": 10796.88,
+          "elapsed_s": 12.389,
+          "endpoint_private_resident_ram_mib": 259.23,
+          "owned_processes": 9,
+          "process_launches": 2
+        }
+      }
+    ],
+    "webgl": [
+      {
+        "label": "one_gpu_pilot",
+        "edge": {
+          "fixture_sha256": "62a17ad30b13eb7053ab3995e610749d8eca8ebdd2c8b53e4fcc41c7225d6459",
+          "viewport_css_and_dpr": [
+            960,
+            602,
+            1.25
+          ],
+          "frames": 120,
+          "frame_sequence_ms": 6536,
+          "hardware_3d_engine_busy_ms": 62.5628,
+          "quiet_3d_engine_busy_ms": 0,
+          "render_bracket_s": [
+            7.55,
+            9.128
+          ],
+          "observed_gpu_processes": 1,
+          "stable_engine_rows": 9
+        },
+        "dex": {
+          "fixture_sha256": "62a17ad30b13eb7053ab3995e610749d8eca8ebdd2c8b53e4fcc41c7225d6459",
+          "viewport_css_and_dpr": [
+            960,
+            602,
+            1.25
+          ],
+          "frames": 120,
+          "frame_sequence_ms": 6535,
+          "hardware_3d_engine_busy_ms": 88.5047,
+          "quiet_3d_engine_busy_ms": 0,
+          "render_bracket_s": [
+            7.553,
+            9.386
+          ],
+          "observed_gpu_processes": 1,
+          "stable_engine_rows": 9
+        },
+        "notes": "Live owned Intel 3D engine only; not whole GPU, decode, or energy. Excluded from repeated series."
+      }
+    ]
+  },
+  "paused_repeat_batch": {
+    "target_complete_pairs_per_workload": 20,
+    "attempts": {
+      "navram": 3,
+      "gpu": 3
+    },
+    "eligible_pairs": {
+      "navram": 1,
+      "gpu": 0
+    },
+    "excluded_pairs": {
+      "navram": 2,
+      "gpu": 3
+    },
+    "final_hold_by_workload": {
+      "gpu": "owned_browser_not_foreground"
+    },
+    "results": [
+      {
+        "workload": "navram",
+        "attempt": 1,
+        "run_order": [
+          "edge",
+          "dex"
+        ],
+        "accepted": true,
+        "edge": {
+          "metrics": {
+            "cpu_ms": 12937.5,
+            "page_elapsed_s": 13.761,
+            "ram_at_0s_mib": 228.05,
+            "ram_at_10s_mib": 193.94,
+            "ram_at_30s_mib": 155.71,
+            "ram_at_60s_mib": 149.11
+          },
+          "fixture_sha256": "10bee069df19634ea9e88decf649fc1f53c860deb7e4903215afc1dce75cd845",
+          "viewport_css_and_dpr": [
+            960,
+            600,
+            1.25
+          ]
+        },
+        "dex": {
+          "metrics": {
+            "cpu_ms": 7843.75,
+            "page_elapsed_s": 11.935,
+            "ram_at_0s_mib": 241,
+            "ram_at_10s_mib": 200.13,
+            "ram_at_30s_mib": 152.57,
+            "ram_at_60s_mib": 150.75
+          },
+          "fixture_sha256": "10bee069df19634ea9e88decf649fc1f53c860deb7e4903215afc1dce75cd845",
+          "viewport_css_and_dpr": [
+            960,
+            600,
+            1.25
+          ]
+        }
+      },
+      {
+        "workload": "gpu",
+        "attempt": 1,
+        "run_order": [
+          "edge",
+          "dex"
+        ],
+        "accepted": false,
+        "edge": {
+          "hold": "job_population_changed",
+          "stage": "quiet_end"
+        }
+      },
+      {
+        "workload": "navram",
+        "attempt": 2,
+        "run_order": [
+          "dex",
+          "edge"
+        ],
+        "accepted": false,
+        "dex": {
+          "hold": "owned_browser_not_foreground",
+          "stage": null
+        }
+      },
+      {
+        "workload": "gpu",
+        "attempt": 2,
+        "run_order": [
+          "edge",
+          "dex"
+        ],
+        "accepted": false,
+        "edge": {
+          "hold": "fixture_foreground_not_settled",
+          "stage": null
+        }
+      },
+      {
+        "workload": "navram",
+        "attempt": 3,
+        "run_order": [
+          "dex",
+          "edge"
+        ],
+        "accepted": false,
+        "edge": {
+          "hold": "owned_browser_not_foreground",
+          "stage": null
+        },
+        "dex": {
+          "metrics": {
+            "cpu_ms": 7562.5,
+            "page_elapsed_s": 11.784,
+            "ram_at_0s_mib": 240.65,
+            "ram_at_10s_mib": 202.46,
+            "ram_at_30s_mib": 159.44,
+            "ram_at_60s_mib": 156.6
+          },
+          "fixture_sha256": "10bee069df19634ea9e88decf649fc1f53c860deb7e4903215afc1dce75cd845",
+          "viewport_css_and_dpr": [
+            960,
+            600,
+            1.25
+          ]
+        }
+      },
+      {
+        "workload": "gpu",
+        "attempt": 3,
+        "run_order": [
+          "edge",
+          "dex"
+        ],
+        "accepted": false,
+        "edge": {
+          "hold": "owned_browser_not_foreground",
+          "stage": "job_settle"
+        }
+      }
+    ],
+    "qualified_pair_ram_timing": {
+      "edge": {
+        "fixture_sha256": "10bee069df19634ea9e88decf649fc1f53c860deb7e4903215afc1dce75cd845",
+        "viewport_css_and_dpr": [
+          960,
+          600,
+          1.25
+        ],
+        "trace": [
+          {
+            "target_after_end_s": 0,
+            "observed_after_end_s": 0.046,
+            "private_ram_mib": 228.05,
+            "owned_processes": 8
+          },
+          {
+            "target_after_end_s": 10,
+            "observed_after_end_s": 10.019,
+            "private_ram_mib": 193.94,
+            "owned_processes": 8
+          },
+          {
+            "target_after_end_s": 30,
+            "observed_after_end_s": 30.033,
+            "private_ram_mib": 155.71,
+            "owned_processes": 8
+          },
+          {
+            "target_after_end_s": 60,
+            "observed_after_end_s": 60.027,
+            "private_ram_mib": 149.11,
+            "owned_processes": 8
+          }
+        ],
+        "process_launches": 2
+      },
+      "dex": {
+        "fixture_sha256": "10bee069df19634ea9e88decf649fc1f53c860deb7e4903215afc1dce75cd845",
+        "viewport_css_and_dpr": [
+          960,
+          600,
+          1.25
+        ],
+        "trace": [
+          {
+            "target_after_end_s": 0,
+            "observed_after_end_s": 0.031,
+            "private_ram_mib": 241,
+            "owned_processes": 6
+          },
+          {
+            "target_after_end_s": 10,
+            "observed_after_end_s": 10.037,
+            "private_ram_mib": 200.13,
+            "owned_processes": 6
+          },
+          {
+            "target_after_end_s": 30,
+            "observed_after_end_s": 30.043,
+            "private_ram_mib": 152.57,
+            "owned_processes": 6
+          },
+          {
+            "target_after_end_s": 60,
+            "observed_after_end_s": 60.034,
+            "private_ram_mib": 150.75,
+            "owned_processes": 6
+          }
+        ],
+        "process_launches": 0
+      }
+    }
+  }
+}

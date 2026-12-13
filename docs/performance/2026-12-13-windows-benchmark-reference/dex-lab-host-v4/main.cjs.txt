@@ -1,0 +1,76 @@
+'use strict';
+const { app } = require('electron');
+const fs = require('node:fs');
+const raw = require('original-fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const archive = String.raw`C:\SET_PRIVATE_BENCH_WORK_ROOT\built-s-c5958fe\win-unpacked\resources\app.asar`;
+const archiveSha = '62d3548c5a9e32cbbbadd981fbb13aa8c1ad151b7cc78590b6597b361ad63ea4';
+const root = path.resolve(__dirname, '..');
+const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+function boundedArchiveDigest(filename) {
+  const fd=raw.openSync(filename,'r');
+  try {
+    if(raw.fstatSync(fd).size!==30842647) throw new Error('stock_archive_length_changed');
+    const digest=crypto.createHash('sha256');
+    const block=Buffer.allocUnsafe(262144);
+    let bytes;
+    while((bytes=raw.readSync(fd,block,0,block.length,null))>0) {
+      digest.update(block.subarray(0,bytes));
+    }
+    return digest.digest('hex');
+  } finally { raw.closeSync(fd); }
+}
+let guardStep='entry';
+function guarded() {
+  const fail = (reason) => { throw new Error(reason); };
+  guardStep='runtime';
+  if (process.platform !== 'win32' || process.arch !== 'x64' || process.versions.electron !== '44.11.6') fail('runtime_version_mismatch');
+  if (app.isPackaged || !process.defaultApp || app.isReady()) fail('not_approved_unpacked_start');
+  if (require('node:os').hostname().toUpperCase() !== 'SET_APPROVED_BENCH_HOST' || process.env.ELECTRON_RUN_AS_NODE) fail('wrong_host_or_mode');
+  if (!same(fs.realpathSync(root), root) || !same(fs.realpathSync(__dirname), __dirname)) fail('lab_directory_redirected');
+  if (process.argv.some(a => /^--(?:no-sandbox|disable-web-security|remote-debugging-(?:port|pipe))(?:=|$)/i.test(a))) fail('unexpected_insecure_switch');
+  const flags = (name) => process.argv.filter(v => v.startsWith(name + '=')).map(v => v.slice(name.length + 1));
+  const mode = flags('--dexerion-lab-mode');
+  const dirs = flags('--user-data-dir');
+  if (mode.length !== 1 || !['probe','local-fixture'].includes(mode[0]) || dirs.length !== 1) fail('missing_or_duplicate_lab_arguments');
+  const profile = path.resolve(dirs[0]);
+  if (!same(path.dirname(profile), root) || !/^dex-lab-profile-[a-z0-9-]{1,60}$/.test(path.basename(profile))) fail('profile_outside_lab');
+  if (!same(fs.realpathSync(profile), profile) || !fs.statSync(profile).isDirectory()) fail('profile_directory_redirected');
+  guardStep='storage_setup';
+  // Override all Electron app storage before executing any Dexerion code.
+  for (const k of ['userData','sessionData','crashDumps']) {
+    app.setPath(k, profile);
+    if (!same(fs.realpathSync(app.getPath(k)), profile)) fail('storage_path_not_isolated');
+  }
+  guardStep='storage_done';
+  const urls = process.argv.filter(a => /^[A-Za-z][A-Za-z0-9+.-]+:\/\//.test(a));
+  if (mode[0] === 'probe') {
+    if (urls.length !== 0) fail('probe_unexpected_url');
+  } else {
+    if (urls.length !== 1 || !/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/(?:navigation-fixture-|fixture-)[a-f0-9]{24}(?:\/page\/0)?$/.test(urls[0])) fail('non_fixture_navigation');
+  }
+  guardStep='archive';
+  if (!same(raw.realpathSync(archive), archive) || boundedArchiveDigest(archive) !== archiveSha) fail('stock_archive_changed');
+  guardStep='app_path';
+  app.setAppPath(archive);
+  if (app.isPackaged || !process.defaultApp || !same(app.getAppPath(), archive)) fail('archive_not_unpacked_host');
+  const record = (file, body) => fs.writeFileSync(path.join(profile,file), JSON.stringify(body), {encoding:'utf8',flag:'wx'});
+  const metadata = {mode:mode[0],packaged:app.isPackaged,stockArchiveSha256:archiveSha,electron:process.versions.electron,isolatedStorage:true};
+  if (mode[0] === 'probe') {
+    guardStep='probe_ready';
+    app.whenReady().then(() => {
+      record('lab-probe.json',{...metadata,entryPointLoaded:false});
+      app.quit();
+    }).catch(() => hold('unable_to_write_probe_receipt',71));
+  } else {
+    record('lab-admission.json',metadata);
+    require(path.join(archive,'main.js'));
+  }
+}
+function hold(reason, code) {
+  const safe=String(reason).match(/^[a-z][a-z0-9_]{0,64}$/)?.[0] || 'host_api_error';
+  try { fs.writeFileSync(path.join(__dirname,'lab-guard-hold.json'),JSON.stringify({step:guardStep,reason:safe,productLoaded:false,defaultApp:!!process.defaultApp,packaged:app.isPackaged,ready:app.isReady()}),{encoding:'utf8',flag:'wx'}); } catch {}
+  app.exit(code);
+}
+try { guarded(); } catch(e) { hold(e?.message || 'unspecified_start_hold',72); }

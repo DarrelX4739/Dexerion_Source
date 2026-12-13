@@ -1,0 +1,199 @@
+import ctypes, hashlib, json, os, re, socket, statistics, subprocess, sys, time, traceback, winreg
+from pathlib import Path
+from datetime import datetime, timezone
+
+R=Path(__file__).resolve().parent
+RUN=R/"direct20"
+if socket.gethostname().upper()!="SET_APPROVED_BENCH_HOST" or R.name!="SET_PRIVATE_BENCH_SCRATCH_BASENAME": raise SystemExit("wrong_host_or_scratch")
+RUN.mkdir(exist_ok=True)
+LOCK=RUN/"run.lock"
+with LOCK.open("x",encoding="utf-8") as f: f.write(str(os.getpid()))
+START=time.monotonic()
+DEADLINE=START+10800
+N=20
+F={
+ "navram":("native-dex-edge-v4-ram-trace.py","a557fe9be2f2cb1e0b95d3cd9e03aae94978c39560cc46c0c339e8100962fed5"),
+ "gpu":("native-dex-edge-paired-gpu-v2-dex-follow.py","78e8cc1cb8354027f8626a87f38221be64e4bc4447cef18b829b99b1e3879f8a")
+}
+ARCHIVE="62d3548c5a9e32cbbbadd981fbb13aa8c1ad151b7cc78590b6597b361ad63ea4"
+GUARD="b36410bae044260bcd2e52ade2c45c3f7e658edaeb2de8a6f2f20285783f0c35"
+PROFILES={
+ ("navram","edge"):"edge-settled-fresh-profile-A",("navram","dex"):"dex-lab-profile-pair-dex-a1",
+ ("gpu","edge"):"edge-settled-fresh-profile-A",("gpu","dex"):"dex-lab-profile-dex-gpu2"
+}
+PREFIX={"navram":"dex-edge-private-ram-trace-receipt-","gpu":"dex-edge-live-webgl-receipt-"}
+EXPECTED={"navram":"observed_ram_trace_arm","gpu":"observed_live_gpu_arm"}
+GEOMETRY={"navram":[960,600,1.25],"gpu":[960,602,1.25]}
+state={"status":"starting","pid":os.getpid(),"target_pairs_per_test":N,"test_order":["navram","gpu"],
+    "scope":"same backup laptop; Edge installed executable with synthetic profile; Dexerion unchanged S archive in guarded unpackaged host with synthetic profile; no product edits; no power meter",
+    "started_at":datetime.now(timezone.utc).isoformat(),"attempts":{},"qualified":{},"held":{},"last":None}
+pairs={k:[] for k in F}
+consecutive={k:0 for k in F}
+tried={k:0 for k in F}
+blocked={}
+def sha(p):
+    with p.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+def tidy(x): return str(x)[:350]
+def now(): return datetime.now(timezone.utc).isoformat()
+def registry():
+    keys=[(r"Software\Classes\DexerionHTML\DefaultIcon",""),(r"Software\Classes\DexerionHTML\shell\open\command",""),
+    (r"Software\Clients\StartMenuInternet\Dexerion\DefaultIcon",""),(r"Software\Clients\StartMenuInternet\Dexerion\shell\open\command",""),
+    (r"Software\Clients\StartMenuInternet\Dexerion\Capabilities","ApplicationIcon"),
+    (r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice","ProgId"),
+    (r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice","ProgId")]
+    values=[]
+    for key,name in keys:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key,0,winreg.KEY_READ) as h:
+                value,kind=winreg.QueryValueEx(h,name)
+                values.append((value,kind))
+        except FileNotFoundError: values.append(None)
+    if not (values[1] and values[3]): raise RuntimeError("installed_link_commands_not_available")
+    installed=str(Path(os.environ["LOCALAPPDATA"])/"Programs"/"Dexerion"/"Dexerion.exe").casefold()
+    if any(installed not in str(values[x][0]).casefold() for x in (1,3)):
+        raise RuntimeError("installed_link_identity_unqualified")
+    return hashlib.sha256(json.dumps(values,ensure_ascii=True).encode()).hexdigest()
+def update(status=None):
+    if status is not None: state["status"]=status
+    state["updated_at"]=now()
+    state["attempts"]=tried.copy()
+    state["qualified"]={k:len(v) for k,v in pairs.items()}
+    state["held"]={k:tried[k]-len(pairs[k]) for k in pairs}
+    state["blocked"]=blocked.copy()
+    dest=RUN/"status.json"
+    temp=RUN/"status.new"
+    temp.write_text(json.dumps(state,indent=2),encoding="utf-8")
+    os.replace(temp,dest)
+def log(data):
+    data["at"]=now()
+    with (RUN/"results.jsonl").open("a",encoding="utf-8") as f:
+        f.write(json.dumps(data,ensure_ascii=True)+"\n")
+        f.flush()
+def replace_once(text,left,right):
+    if text.count(left)!=1: raise RuntimeError("reviewed_source_layout_changed")
+    return text.replace(left,right,1)
+def stage(kind):
+    name,h=F[kind]
+    p=R/name
+    if sha(p)!=h: raise RuntimeError("source_hash_changed")
+    text=p.read_text(encoding="utf-8")
+    if kind=="navram":
+        text=replace_once(text,'assert arm in ("dex-ram1","edge-ram1")','assert re.fullmatch(r"(edge|dex)-nav20-r[0-9]{3}",arm)')
+    else:
+        text=replace_once(text,'assert re.fullmatch(r"(edge|dex)-gpu[1-9]",arm)','assert re.fullmatch(r"(edge|dex)-gpu20-r[0-9]{3}",arm)')
+        text=replace_once(text,'    profile=root/("dex-lab-profile-"+arm)\n    profile.mkdir(exist_ok=False)','    profile=root/"dex-lab-profile-dex-gpu2"\n    assert profile.resolve().parent==root and profile.is_dir()')
+        idx=text.index("            if is_dex:\n                baseline_path=")
+        needle='            out["test_viewport"]=size_box[0]'
+        stop=text.index(needle,idx)
+        text=text[:idx]+'            TARGET=(960,602,1.25)\n            align_viewport(job,hwnd)\n'+text[stop:]
+    script=R/f"native-dex-edge-direct20-{kind}.py"
+    compile(text,str(script),"exec")
+    with script.open("x",encoding="utf-8") as f: f.write(text)
+    return script
+def unchanged():
+    if registry()!=state["link_default_baseline_sha256"]: raise RuntimeError("installed_link_or_defaults_changed_stop")
+def archive_admission(kind,arm):
+    profile=R/PROFILES[(kind,"dex")]
+    if profile.resolve().parent!=R or not profile.is_dir(): raise RuntimeError("profile_boundary")
+    receipt=profile/"lab-admission.json"
+    if not receipt.exists(): return
+    if receipt.resolve().parent!=profile.resolve(): raise RuntimeError("admission_boundary")
+    expected={"mode":"local-fixture","packaged":False,"stockArchiveSha256":ARCHIVE,"electron":"44.11.6","isolatedStorage":True}
+    if json.loads(receipt.read_text(encoding="utf-8"))!=expected: raise RuntimeError("unexpected_synthetic_admission")
+    dest=profile/("previous-admission-"+arm+".json")
+    if dest.exists(): raise RuntimeError("admission_archive_collision")
+    receipt.rename(dest)
+def sample(kind,browser,attempt):
+    if (RUN/"stop.txt").exists() or time.monotonic()>DEADLINE: return {"reason":"stop_requested_or_time_cap"}
+    unchanged()
+    arm=f"{browser}-{'nav20' if kind=='navram' else 'gpu20'}-r{attempt:03d}"
+    profile=R/PROFILES[(kind,browser)]
+    if profile.resolve().parent!=R or not profile.is_dir(): raise RuntimeError("profile_boundary")
+    if browser=="dex": archive_admission(kind,arm)
+    receipt=R/(PREFIX[kind]+arm+".json")
+    if receipt.exists(): raise RuntimeError("receipt_collision")
+    state["last"]={"kind":kind,"browser":browser,"attempt":attempt,"phase":"running","arm":arm}
+    update()
+    with (RUN/(arm+".log")).open("xb") as out:
+        try:
+            p=subprocess.run([sys.executable,"-I","-B",str(scripts[kind]),arm],cwd=R,stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,timeout=190,creationflags=subprocess.CREATE_NO_WINDOW)
+            rc=p.returncode
+        except subprocess.TimeoutExpired: rc=-100
+    unchanged()
+    if rc or not receipt.exists():
+        return {"arm":arm,"reason":f"collector_exit_{rc}" if rc else "receipt_absent"}
+    d=json.loads(receipt.read_text(encoding="utf-8"))
+    if d.get("status")!=EXPECTED[kind]: return {"arm":arm,"reason":d.get("reason","not_qualified"),"stage":d.get("stage")}
+    if d.get("arm")!=arm or d.get("viewport",d.get("test_viewport"))!=GEOMETRY[kind] or not re.fullmatch(r"[a-f0-9]{64}",d.get("fixture_sha256","")):
+        return {"arm":arm,"reason":"receipt_identity_or_geometry"}
+    if kind=="navram":
+        trace=d.get("private_resident_trace",[])
+        if d.get("verified_navigations")!=24 or [x.get("target_after_end_s") for x in trace]!=[0,10,30,60]:
+            return {"arm":arm,"reason":"page_or_ram_trace_count"}
+        metrics={"cpu_ms":d["cpu_ms"],"page_elapsed_s":d["sample_s"]}
+        metrics.update({f"ram_at_{x['target_after_end_s']}s_mib":x["private_ram_mib"] for x in trace})
+    else:
+        if d.get("verified_draw",{}).get("frames")!=120:
+            return {"arm":arm,"reason":"frame_count"}
+        draw=d["render"]
+        metrics={"intel_3d_render_busy_ms":draw["sum_observed_3d_engine_ms"],"intel_3d_quiet_busy_ms":d["idle"]["sum_observed_3d_engine_ms"]}
+        if metrics["intel_3d_render_busy_ms"]<=0: return {"arm":arm,"reason":"no_verified_positive_hardware_3d_work"}
+    return {"arm":arm,"metrics":metrics,"receipt":receipt.name,"fixture":d["fixture_sha256"],"viewport":GEOMETRY[kind]}
+def spread(xs):
+    return {"mean":statistics.mean(xs),"median":statistics.median(xs),"sample_sd":statistics.stdev(xs) if len(xs)>1 else None,"min":min(xs),"max":max(xs)}
+def summarize():
+    summary={}
+    for k,values in pairs.items():
+        if not values: continue
+        result={}
+        for m in values[0]["edge"]["metrics"]:
+            e=[a["edge"]["metrics"][m] for a in values]
+            d=[a["dex"]["metrics"][m] for a in values]
+            result[m]={"edge":spread(e),"dex":spread(d),"paired_percent_less":spread([100*(1-y/x) for x,y in zip(e,d)]) if all(x>0 for x in e) else None,
+                "percent_less_using_means":(100*(1-statistics.mean(d)/statistics.mean(e))) if any(e) else None}
+        summary[k]={"qualified_pairs":len(values),"measurements":result}
+    state["summary"]=summary
+try:
+    if sha(R/"dex-lab-host-v4"/"main.cjs")!=GUARD: raise RuntimeError("guard_hash_changed")
+    state["link_default_baseline_sha256"]=registry()
+    scripts={k:stage(k) for k in F}
+    update("running")
+    while not (RUN/"stop.txt").exists() and time.monotonic()<DEADLINE:
+        active=[k for k in F if len(pairs[k])<N and k not in blocked]
+        if not active: break
+        for k in active:
+            if (RUN/"stop.txt").exists() or time.monotonic()>DEADLINE: break
+            attempt=tried[k]+1
+            order=("edge","dex") if len(pairs[k])%2==0 else ("dex","edge")
+            got={}
+            for b in order:
+                got[b]=sample(k,b,attempt)
+                if "metrics" not in got[b]: break
+            tried[k]=attempt
+            ok=len(got)==2 and all("metrics" in a for a in got.values()) and got["edge"]["fixture"]==got["dex"]["fixture"] and got["edge"]["viewport"]==got["dex"]["viewport"]
+            entry={"kind":k,"attempt":attempt,"order":order,"accepted":ok,**got}
+            log(entry)
+            if ok:
+                pairs[k].append(got)
+                consecutive[k]=0
+            else:
+                consecutive[k]+=1
+                reasons=[a.get("reason","pair_metadata_mismatch") for a in got.values() if "metrics" not in a]
+                if consecutive[k]>=3 or attempt>=35:
+                    blocked[k]=(reasons or ["pair_metadata_mismatch"])[-1]
+            state["last"]={"kind":k,"attempt":attempt,"phase":"pair_complete" if ok else "pair_held"}
+            summarize()
+            update()
+    summarize()
+    if all(len(v)==N for v in pairs.values()): update("complete")
+    elif (RUN/"stop.txt").exists(): update("stopped")
+    elif time.monotonic()>=DEADLINE: update("time_cap")
+    else: update("partial_held")
+except BaseException as error:
+    state["error"]=tidy(error)
+    summarize()
+    update("error")
+    raise
+finally:
+    # Keep the immutable lock and receipts as a no-duplicates record.
+    pass
