@@ -4,3 +4,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 AEDT | Wrok | SETUP-001 | coordination | Defined release workflow, scope, and evidence gates. | Await independent reviewer acknowledgment and baseline inventory.
 
 - 2026-12-14 07:36 AEDT | Dexi | SETUP-001 | 8833d66 / c5958fe, source only | Confirmed source checkpoints and prepared separate UI, functionality, reliability and matched performance test lanes. | HOLD: confirm the accepted packaged baseline and qualified Windows cloud host before native testing.
+
+- 2026-12-14 07:40 AEDT | Wrok | SETUP-001 | e505e945 / source review only | Documented branch divergence and four paths to check for feature parity. | Verify the packaged baseline’s hash, source, runtime and settings before benchmarking.
