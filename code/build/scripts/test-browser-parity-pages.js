@@ -39,10 +39,16 @@ it('reading list displays a saved item, marks it read and filters unread items',
   } finally { dom.window.close(); }
 });
 
+const privacySnapshot = {
+  trackingMode: 'strict', httpsOnly: true, trackingExceptions: ['one.test'], httpsExceptions: ['two.test'],
+  autoplayDefault: 'block', autoplayAllowedHosts: ['three.test'], autoplayBlockedHosts: ['four.test'], blockedTrackers: 17,
+};
+
 it('privacy controls show stored settings and submit exact hostname exceptions', async () => {
-  const defaults = { trackingMode: 'off', httpsOnly: false, trackingExceptions: [], httpsExceptions: [], blockedTrackers: 4 };
+  const defaults = { ...privacySnapshot, trackingMode: 'off', httpsOnly: false, trackingExceptions: [], httpsExceptions: [], blockedTrackers: 4 };
   let patch;
   const dom = await startPage('privacy.html', async (channel, input) => {
+    if (channel === 'dex:popup-site-settings' || channel === 'dex:media-site-permissions') return [];
     assert.equal(channel, 'dex:privacy-settings');
     patch = input;
     return { ...defaults, ...input };
@@ -63,12 +69,157 @@ it('privacy controls show stored settings and submit exact hostname exceptions',
   } finally { dom.window.close(); }
 });
 
+async function privacyRecovery(t) {
+  const reads = [], writes = [], other = [];
+  const dom = await startPage('privacy.html', (channel, patch) => {
+    if (channel !== 'dex:privacy-settings') {
+      other.push([channel, patch]);
+      if (channel === 'dex:popup-site-settings') return ['https://popup.test'];
+      if (channel === 'dex:media-site-permissions') return [{ origin: 'https://media.test', camera: true }];
+      throw new Error(channel);
+    }
+    const request = Promise.withResolvers();
+    (patch == null ? reads : writes).push({ ...request, patch });
+    return request.promise;
+  });
+  t.after(() => dom.window.close());
+  const d = dom.window.document;
+  const $ = id => d.getElementById(id);
+  return { $, d, reads, writes, other, refresh: $('refresh'), status: () => $('status').textContent };
+}
+
+it('privacy retry restores the full form after a failed initial read without writing', async t => {
+  const { $, reads, writes, other, refresh, status } = await privacyRecovery(t);
+  reads[0].reject(new Error('Read failed'));
+  await flush();
+  assert.equal($('controls').disabled, true);
+  assert.match(status(), /Read failed/);
+  refresh.click();
+  reads[1].resolve(privacySnapshot);
+  await flush();
+  assert.match($('blocked').textContent, /^17 tracking requests/);
+  assert.deepEqual({ disabled: $('controls').disabled, status: status() }, { disabled: false, status: '' });
+  assert.equal($('tracking').value, 'strict');
+  assert.equal($('https').checked, true);
+  assert.equal($('tracking-exceptions').value, 'one.test');
+  assert.equal($('https-exceptions').value, 'two.test');
+  assert.equal($('autoplay-default').value, 'block');
+  assert.equal($('autoplay-allowed').value, 'three.test');
+  assert.equal($('autoplay-blocked').value, 'four.test');
+  assert.equal(refresh.textContent, 'Refresh blocked count');
+  assert.equal(writes.length, 0);
+  assert.deepEqual(other, [['dex:popup-site-settings', null], ['dex:media-site-permissions', null]]);
+  assert.match($('popup-rules').textContent, /popup\.test/);
+  assert.match($('media-rules').textContent, /media\.test/);
+});
+
+it('privacy retry stays focusable across repeated failures and coalesces rapid clicks', async t => {
+  const { $, d, reads, writes, refresh, status } = await privacyRecovery(t);
+  refresh.click();
+  assert.equal(reads.length, 1);
+  for (const message of ['Initial failure', 'Retry failed']) {
+    reads.at(-1).reject(new Error(message));
+    await flush();
+    assert.equal($('controls').disabled, true);
+    assert.equal(status(), message);
+    assert.equal(refresh.type, 'button');
+    assert.match(refresh.textContent, /retry.*settings/i);
+    refresh.focus();
+    const before = reads.length;
+    refresh.click();
+    refresh.click();
+    assert.equal(reads.length, before + 1);
+    assert.equal(d.activeElement, refresh);
+  }
+  reads.at(-1).resolve(privacySnapshot);
+  await flush();
+  assert.equal(d.activeElement, refresh);
+  assert.equal($('controls').disabled, false);
+  assert.equal(status(), '');
+  assert.equal(writes.length, 0);
+});
+
+it('privacy rejects malformed snapshots before changing any settings or count', async t => {
+  const { $, reads, writes, refresh, status } = await privacyRecovery(t);
+  for (const invalid of [{ blockedTrackers: 5 }, null, ...[
+    { trackingMode: 'unknown' }, { httpsOnly: 1 }, { trackingExceptions: [null] }, { httpsExceptions: '' },
+    { autoplayDefault: 'unknown' }, { autoplayAllowedHosts: undefined }, { autoplayBlockedHosts: [1] },
+    { blockedTrackers: -1 }, { blockedTrackers: '17' },
+  ].map(fields => ({ ...privacySnapshot, ...fields }))]) {
+    reads.at(-1).resolve(invalid);
+    await flush();
+    assert.equal($('controls').disabled, true);
+    assert.equal($('tracking').value, 'off');
+    assert.equal($('blocked').textContent, '');
+    assert.ok(status());
+    $('privacy').requestSubmit();
+    assert.equal(writes.length, 0);
+    refresh.click();
+  }
+  reads.at(-1).resolve(privacySnapshot);
+  await flush();
+  assert.equal($('controls').disabled, false);
+});
+
+it('privacy count refresh preserves edits, selection and pending or completed Save status', async t => {
+  const { $, d, reads, writes, refresh, status } = await privacyRecovery(t);
+  reads[0].resolve(privacySnapshot);
+  await flush();
+  const hosts = $('tracking-exceptions');
+  hosts.value = '  draft.test  ';
+  hosts.focus();
+  hosts.setSelectionRange(2, 7);
+  refresh.click();
+  refresh.click();
+  assert.equal(reads.length, 2);
+  reads[1].resolve({ ...privacySnapshot, blockedTrackers: 18 });
+  await flush();
+  assert.match($('blocked').textContent, /^18 /);
+  assert.equal(hosts.value, '  draft.test  ');
+  assert.equal(d.activeElement, hosts);
+  assert.deepEqual([hosts.selectionStart, hosts.selectionEnd], [2, 7]);
+  assert.equal(writes.length, 0);
+  const save = $('privacy').querySelector('button[type=submit]');
+  save.click();
+  refresh.click();
+  reads[2].reject(new Error('Count unavailable'));
+  await flush();
+  assert.match(status(), /Saving privacy/);
+  assert.match($('blocked').textContent, /^18 .*Could not refresh count/);
+  refresh.click();
+  writes[0].resolve({ ...privacySnapshot, trackingExceptions: ['draft.test'], blockedTrackers: 21 });
+  await flush();
+  const success = status();
+  assert.match(success, /Privacy settings saved/);
+  reads[3].resolve({ ...privacySnapshot, blockedTrackers: 19 });
+  await flush();
+  assert.match($('blocked').textContent, /^21 /);
+  assert.equal(status(), success);
+  refresh.click();
+  save.click();
+  writes[1].reject(new Error('Save failed'));
+  await flush();
+  reads[4].reject(new Error('Late count failure'));
+  await flush();
+  assert.equal(status(), 'Save failed');
+  refresh.click();
+  reads[5].resolve({ ...privacySnapshot, blockedTrackers: 22 });
+  await flush();
+  assert.match($('blocked').textContent, /^22 /);
+  assert.equal(status(), 'Save failed');
+  assert.equal(writes.length, 2);
+  assert.deepEqual(structuredClone(writes[0].patch), {
+    trackingMode: 'strict', httpsOnly: true, trackingExceptions: ['draft.test'], httpsExceptions: ['two.test'],
+    autoplayDefault: 'block', autoplayAllowedHosts: ['three.test'], autoplayBlockedHosts: ['four.test'],
+  });
+});
+
 async function privacySaveFixture() {
   const stored={trackingMode:'standard',httpsOnly:true,trackingExceptions:[],httpsExceptions:[],
     autoplayDefault:'allow',autoplayAllowedHosts:[],autoplayBlockedHosts:[],blockedTrackers:65};
   const pending=[];
   const dom=await startPage('privacy.html',async(channel,patch)=>{
-    if(channel==='dex:popup-site-settings')return [];
+    if(channel==='dex:popup-site-settings'||channel==='dex:media-site-permissions')return [];
     assert.equal(channel,'dex:privacy-settings');
     if(!patch)return structuredClone(stored);
     const snapshot=structuredClone({...stored,...patch});

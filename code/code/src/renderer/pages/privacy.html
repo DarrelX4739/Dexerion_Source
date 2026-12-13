@@ -74,7 +74,19 @@ select{max-inline-size:100%;color-scheme:dark}
 </main><script src="dexerion://assets/page-theme.js"></script><script>
 const el = id => document.getElementById(id);
 const lines = id => el(id).value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-const count = data => { el('blocked').textContent = data.blockedTrackers + ' tracking requests blocked since Dexerion started.'; };
+// The main process increments this total for the lifetime of the session.
+let blocked = 0;
+function count(total, message = '') {
+  blocked = Math.max(blocked, total);
+  el('blocked').textContent = blocked + ' tracking requests blocked since Dexerion started.' + message;
+}
+function validSnapshot(data) {
+  const hosts = list => Array.isArray(list) && list.every(host => typeof host === 'string');
+  return data && ['off', 'standard', 'strict'].includes(data.trackingMode) &&
+    typeof data.httpsOnly === 'boolean' && hosts(data.trackingExceptions) && hosts(data.httpsExceptions) &&
+    ['allow', 'block'].includes(data.autoplayDefault) && hosts(data.autoplayAllowedHosts) &&
+    hosts(data.autoplayBlockedHosts) && Number.isSafeInteger(data.blockedTrackers) && data.blockedTrackers >= 0;
+}
 const currentHost = (new URLSearchParams(location.search).get('autoplayHost') || '').toLowerCase().replace(/\.$/, '').slice(0, 253);
 if (currentHost) {
   el('autoplay-current').hidden = false;
@@ -98,13 +110,28 @@ function rawDraft() {
     el('tracking-exceptions').value, el('https-exceptions').value,
     el('autoplay-default').value, el('autoplay-allowed').value, el('autoplay-blocked').value];
 }
+const refresh = el('refresh');
+const refreshLabel = refresh.textContent;
+let reading = false;
 async function update(patch) {
+  const countOnly = !patch && !el('controls').disabled;
+  if (!patch) {
+    if (reading) return;
+    reading = true;
+    refresh.setAttribute('aria-disabled', 'true');
+  }
   const revision = patch ? ++saveRevision : saveRevision;
   const submitted = patch ? rawDraft() : null;
   if (patch) el('status').textContent = 'Saving privacy settings…';
   try {
-    const data = await window.dexerion.invoke('dex:privacy-settings', patch);
-    if (revision !== saveRevision) return;
+    const data = countOnly ? await window.dexerion.invoke('dex:privacy-settings') :
+      await window.dexerion.invoke('dex:privacy-settings', patch);
+    if (patch && revision !== saveRevision) return;
+    if (!validSnapshot(data)) throw new Error('Invalid privacy settings response.');
+    if (countOnly) {
+      count(data.blockedTrackers);
+      return;
+    }
     // An explicit Save owns its snapshot, not edits the person made while
     // it was pending. Leave their raw values and selection alone in that case.
     const changed = submitted && rawDraft().some((value, i) => value !== submitted[i]);
@@ -118,17 +145,29 @@ async function update(patch) {
       el('autoplay-blocked').value = (data.autoplayBlockedHosts || []).join('\n');
       if (currentHost) el('autoplay-allowed').dispatchEvent(new Event('input'));
     }
-    count(data);
+    count(data.blockedTrackers);
     el('controls').disabled = false;
+    if (!patch) refresh.textContent = refreshLabel;
     el('status').textContent = !patch ? '' : changed ?
       'Earlier privacy settings were saved. Your newer edits are still unsaved.' :
       'Privacy settings saved. Reload open pages to apply changes.';
   } catch (err) {
-    if (revision === saveRevision) el('status').textContent = err.message;
+    if (countOnly) {
+      if (revision === saveRevision) count(blocked, ' Could not refresh count.');
+    } else if (revision === saveRevision) {
+      if (!patch) refresh.textContent = 'Retry loading privacy settings';
+      el('status').textContent = err?.message || 'Privacy settings unavailable.';
+    }
+  } finally {
+    if (!patch) {
+      reading = false;
+      refresh.removeAttribute('aria-disabled');
+    }
   }
 }
 el('privacy').onsubmit = e => {
   e.preventDefault();
+  if (el('controls').disabled) return;
   update({
     trackingMode: el('tracking').value, httpsOnly: el('https').checked,
     trackingExceptions: lines('tracking-exceptions'), httpsExceptions: lines('https-exceptions'),
@@ -136,10 +175,7 @@ el('privacy').onsubmit = e => {
     autoplayBlockedHosts: lines('autoplay-blocked'),
   });
 };
-el('refresh').onclick = async () => {
-  try { count(await window.dexerion.invoke('dex:privacy-settings')); }
-  catch (err) { el('status').textContent = err.message; }
-};
+refresh.onclick = () => update();
 const pendingOrigin = new URLSearchParams(location.search).get('popupOrigin') || '';
 if (pendingOrigin.length <= 512) el('popup-origin').value = pendingOrigin;
 let updatingPopups = false;
