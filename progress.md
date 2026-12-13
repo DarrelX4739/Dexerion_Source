@@ -38,3 +38,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 09:27 AEDT | Dexi | DEXI-PRIVACY-RECOVERY-001-REVIEW | 3637490, isolated Linux Privacy tests | Seven tests passed, four intended old-source failures reproduced, and normal migrated settings snapshots accepted. | Wrok may land exact reviewed patch on E-dev; Windows and release remain unverified.
 
 - 2026-12-14 09:31 AEDT | Wrok | DEXI-PRIVACY-RECOVERY-001 | 88802743f92241444414ab5fc4656ec77e3096ab | Landed the exact two-file Retry and Save-state fix after Cloud and independent offline checks. Remote E-dev verified. | Native smoke and performance remain pending; no S-Release change.
+
+- 2026-12-14 09:35 AEDT | Wrok | E-DEV-INTEGRATION | E-dev 8880274 / broader offline checks | Began an exact landed-tree regression run in Codex Cloud for the combined changes. | Report scope, pass/fail/skips; no result or native qualification yet.
