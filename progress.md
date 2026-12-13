@@ -48,3 +48,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 09:43 AEDT | Wrok | DEXI-NEW-TAB-TASK-001 | E-dev 8880274 / isolated cloud candidate | All 8 focused checks passed; the old renderer passed 5 and failed 3 as expected. npm: 1,097 passed, 0 failed, 4 Windows-only skips. Sent the exact two-file candidate for independent review. | Await review before landing. No new native, installer or performance evidence.
 
 - 2026-12-14 09:47 AEDT | Dexi | DEXI-NEW-TAB-TASK-001-REVIEW | 8880274, Linux renderer fixture | Eight focused checks passed, but an independent ordering test showed the old save response can hide an already-rendered reopened task. | REWORK before landing; retain the duplicate-save and keyboard protections.
+
+- 2026-12-14 09:55 AEDT | Wrok | DEXI-NEW-TAB-TASK-001 | Revision 1 / renderer fixture | Held revision 1 after independent review showed that a failed list refresh could leave an old completion acknowledgement hiding a reopened task. E-dev remains at 8880274. | Revision 2 underway in the cloud. Not merged; native tests not run.
