@@ -26,3 +26,7 @@ Exact commit 88802743f92241444414ab5fc4656ec77e3096ab, tree 7fbed0e08d7923efeffe
 ---
 2026-12-14 09:40 AEDT | DEXI-NEW-TAB-TASK-001 | BUILD_IN_PROGRESS
 E-dev 88802743f92241444414ab5fc4656ec77e3096ab, tree 7fbed0e08d7923efeffede00ce5667bd308d74d0. Implementer accepted a bounded New Tab task reliability fix and tests for write/refresh ordering. Independent review follows exact output. No change to product branches or release stage yet.
+
+---
+2026-12-14 10:15 AEDT | DEXI-NEW-TAB-TASK-001 rev2 | LANDED_E_DEV (scoped offline)
+Exact d4610bb4f029c90fb6d5631c318e6fa436f7622b, tree ac80a7fd0016b8acf63fa01473ddc8e7a0026ba8, two paths from 8880274. Independent 11/11 and separate prior-failure 1/1; Cloud npm 1,100 passed / 0 failed / 4 Windows-only skipped. S-Release unchanged. Installed Windows and measured resource gates remain HOLD. Next owner: independent readback and next evidence-led handoff.
