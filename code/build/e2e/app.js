@@ -97,7 +97,7 @@ async function launchOnce(options, existingProfile) {
         ...(process.platform === 'linux' && options.checkWeakKeyring ? ['--password-store=basic'] : keyringArgs()),
         ...(options.gpu === 'adaptive' ? [] : ['--gpu=off']),
         ...([1.25,1.5].includes(options.deviceScaleFactor)
-          ? ['--force-device-scale-factor='+options.deviceScaleFactor] : [])],
+          ? ['--force-device-scale-factor='+options.deviceScaleFactor] : []), ...(options.args || [])],
       env,
       timeout: Number(process.env.E2E_LAUNCH_TIMEOUT_MS) || 120000,
     });

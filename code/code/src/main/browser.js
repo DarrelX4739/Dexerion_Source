@@ -13,39 +13,11 @@ const pinnedTabs = require('./pinned-tabs');
 const workspaceTabs = require('./workspaces');
 const downloadRouting = require('./download-routing');
 const { pathToFileURL } = require('node:url');
-// ---------- B3: lazy main-process AI/module stack ----------
-// Boot only needs the browsing core. The AI/report/agent stack below is
-// required on first use instead of at load: every accessor hands back the
-// REAL module object (or function) on first touch, so all exports, method
-// behaviour and call sites are unchanged — only the boot-time require is
-// deferred, and a session that never opens the AI panel never loads it.
-// Modules already pulled in by the eager boot set (ai.js loads ai-router,
-// ai-artifacts, ai-skills via ai-prompts, site-research-assets and
-// ai-search-read; pomodoro.js loads site-policy) stay eager: deferring those
-// would save nothing. ai.js itself stays eager in main.js (createAi is needed
-// for IPC registration at boot).
-// A/B: DEX_EAGER_AI=1 restores the old boot-time loading exactly.
-const EAGER_AI = process.env.DEX_EAGER_AI === '1';
-const lazyModule = (name) => {
-  if (EAGER_AI) return require(name);
-  let mod = null;
-  return new Proxy({}, {
-    get: (_t, prop) => { if (!mod) mod = require(name); return mod[prop]; },
-    has: (_t, prop) => { if (!mod) mod = require(name); return prop in mod; },
-  });
-};
-// Same seam for a single function export (the call sites keep the bare name).
-const lazyFn = (name, prop) => {
-  if (EAGER_AI) return require(name)[prop];
-  let fn = null;
-  return (...args) => {
-    if (!fn) fn = require(name)[prop];
-    return fn(...args);
-  };
-};
+// Register the handlers at startup, loading their AI dependencies on first use.
+const { lazyModule, lazyFn } = require('./ai-lazy');
 const aiRouter = require('./ai-router');            // eager: ai.js loads it anyway
 const aiPage = lazyModule('./ai-page');
-const aiArtifacts = require('./ai-artifacts');      // eager: ai.js loads it anyway
+const aiArtifacts = lazyModule('./ai-artifacts');
 const aiSiteHost = lazyModule('./ai-site-host');
 const artifactHtml = lazyModule('./ai-artifact-html');
 const artifactZip = lazyModule('./ai-artifact-zip');
@@ -60,13 +32,13 @@ const aiSkillLoop = lazyModule('./ai-skill-loop');
 // read at handler setup — keep it eager.
 const { createApprovals, DEFAULT_TIMEOUT_MS: SKILL_ASK_TIMEOUT_MS } = require('./ai-approvals');
 const aiSearch = lazyModule('./ai-search');
-const aiSearchRead = require('./ai-search-read');   // eager: site-research-assets loads it anyway
+const aiSearchRead = lazyModule('./ai-search-read');
 const aiSearchSynth = lazyModule('./ai-search-synth');
 const research = lazyModule('./ai-research');
 const sitePolicy = require('./site-policy');        // eager: pomodoro.js loads it anyway
 const siteVersions = lazyModule('./site-generator-versions');
 const siteIntent = lazyModule('./site-intent');
-const siteResearchAssets = require('./site-research-assets'); // eager: ai.js loads it anyway
+const siteResearchAssets = lazyModule('./site-research-assets');
 const reportIntent = lazyModule('./report-intent');
 const siteSystemPrompt = lazyFn('./site-system-prompt', 'siteSystemPrompt');
 const reportVersions = lazyModule('./report-version-spec');
@@ -1038,7 +1010,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // Build metadata in one pass. Background pages get a view only when
       // requested; preview windows remain eager for their screenshots.
       const restored = list.map((url, i) => newTab(id, url, true, {
-        lazy: !opts.preview, restoring: true, title: savedTabs?.[i]?.title,
+        lazy: !opts.preview, restoring: true,
+        title: opts.launchLink && i === 0 ? 'New Tab — Dexerion' : savedTabs?.[i]?.title,
         workspaceId: savedTabs ? (savedTabs[i]?.workspaceId || workspaceTabs.DEFAULT_ID) : state.activeWorkspace,
         pinned: savedTabs?.[i]?.pinned === true,
       }));
@@ -2812,9 +2785,18 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     };
     wc.on('did-start-loading', () => { tabPatch(winId, tabId, { loading: true }); armWatchdog(); });
     wc.on('did-stop-loading', () => { clearTimeout(loadTimer); tabPatch(winId, tabId, { loading: false, url: wc.getURL() }); });
-    wc.on('page-title-updated', (e, title) => { tabPatch(winId, tabId, { title }); });
+    const currentTab = () => {
+      const tab = windows.get(winId)?.tabs.get(tabId);
+      return tab?.view?.webContents === wc ? tab : null;
+    };
+    wc.on('page-title-updated', (e, title) => {
+      const tab = currentTab();
+      if (tab && tab.title !== title) tabPatch(winId, tabId, { title });
+    });
     wc.on('page-favicon-updated', (e, favs) => {
-      tabPatch(winId, tabId, { favicon: favs && favs.length ? favs[0] : undefined });
+      const tab = currentTab();
+      const favicon = favs && favs.length ? favs[0] : undefined;
+      if (tab && tab.favicon !== favicon) tabPatch(winId, tabId, { favicon });
     });
     wc.on('did-fail-load', (e, code, desc, failedUrl, isMainFrame) => {
       clearTimeout(loadTimer);
@@ -3467,7 +3449,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         const t = st.tabs.get(id);
         const wc = t.view && t.view.webContents;
         let canBack = false, canForward = false;
-        try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
+        if (wc) {
+          try { canBack = wc.navigationHistory.canGoBack(); canForward = wc.navigationHistory.canGoForward(); } catch {}
+        }
         return { id, title: t.title, url: t.url, loading: t.loading, favicon: t.favicon, canBack, canForward, groupId: t.groupId || null, pinned: Boolean(t.pinned), sleeping: Boolean(t.sleeping) };
       }),
       groups: [...st.groups.values()].filter(g => visibleGroups.has(g.id)),
@@ -3612,8 +3596,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const wins = S.settings.restoreSession ? S.tabs.windows : [];
     const valid = (wins || []).filter(w => Array.isArray(w?.tabs) && (w.tabs.length || w.workspaces?.length > 1));
     if (!valid.length) {
-      newWindow(undefined, S.defaultAccountId || 'default', null, { onReady: welcome });
-      return;
+      // Restore both entries in one pass. Only the requested link needs
+      // a live renderer until the user selects the initial New Tab.
+      const urls = opts.initialUrl ? ['dexerion://newtab', opts.initialUrl] : undefined;
+      newWindow(urls, S.defaultAccountId || 'default', null, { onReady: welcome, launchLink: Boolean(urls) });
+      return Boolean(urls);
     }
     let first = true;
     for (const w of valid.slice(0, 10)) {
@@ -4299,6 +4286,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:nav', (e, tabId, action) => {
     const { st } = needChrome(e); const t = st.tabs.get(tabId || st.active); if (!t) return;
     const wasSleeping = !t.view;
+    if (wasSleeping && t.lazy && t.pendingUrl === 'dexerion://newtab') {
+      if (action !== 'reload' && action !== 'hard-reload') return;
+      // This is a background reload. Attach only when activateTab selects it.
+      t.view = createTabView(st.id, t.id);
+      t.view.setVisible(false);
+      t.lazy = false;
+      delete t.pendingUrl;
+      t.loading = true;
+      t.view.webContents.loadURL(t.url).catch(() => {});
+      return;
+    }
     if (wasSleeping) wakeTab(st.id, t.id);
     if (!t.view) return;
     const wc = t.view.webContents;
@@ -4412,19 +4410,27 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // 5000 entries and the old loop lowercased every entry on a miss, so fast
     // typing blocked the event loop. Most-recent 500 still covers what users
     // expect from suggestions while bounding the work to a constant.
-    const recent = A.history.length > 500 ? A.history.slice(0, 500) : A.history;
-    for (const h of recent) {
-      if (out.length >= Math.min(5, cap)) break;
+    const historyLimit = Math.min(A.history.length, 500);
+    const historyCap = Math.min(5, cap);
+    for (let i = 0; i < historyLimit && out.length < historyCap; i++) {
+      const h = A.history[i];
       if (((h.title || '') + ' ' + h.url).toLowerCase().includes(lq) && !seen.has(h.url)) {
         seen.add(h.url);
         out.push({ label: h.title || h.url, sub: h.url, icon: '◷', kind: 'goto', url: h.url });
       }
     }
-    for (const b of Object.values(A.bookmarks.roots).flat()) {
-      if (out.length >= Math.min(6, cap)) break;
-      if (((b.title || '') + ' ' + b.url).toLowerCase().includes(lq) && !seen.has(b.url)) {
-        seen.add(b.url);
-        out.push({ label: b.title || b.url, sub: b.url, icon: '★', kind: 'goto', url: b.url });
+    // Walk roots in order without flattening the entire library per keystroke.
+    const bookmarkCap = Math.min(6, cap);
+    for (const root of Object.values(A.bookmarks.roots)) {
+      if (out.length >= bookmarkCap) break;
+      const entries = Array.isArray(root) ? root : [root];
+      for (let i = 0; i < entries.length && out.length < bookmarkCap; i++) {
+        if (!(i in entries)) continue; // Array.flat skips sparse slots.
+        const b = entries[i];
+        if (((b.title || '') + ' ' + b.url).toLowerCase().includes(lq) && !seen.has(b.url)) {
+          seen.add(b.url);
+          out.push({ label: b.title || b.url, sub: b.url, icon: '★', kind: 'goto', url: b.url });
+        }
       }
     }
     return out.slice(0, cap);

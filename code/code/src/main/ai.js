@@ -14,9 +14,10 @@ const { safeStorage } = require('electron');
 const secretStorage = require('./secret-storage');
 const providers = require('./ai-providers');
 const router = require('./ai-router');
-const artifacts = require('./ai-artifacts');
-const siteInteractivity = require('./site-interactivity');
-const siteResearchAssets = require('./site-research-assets');
+const { lazyModule } = require('./ai-lazy');
+const artifacts = lazyModule('./ai-artifacts');
+const siteInteractivity = lazyModule('./site-interactivity');
+const siteResearchAssets = lazyModule('./site-research-assets');
 const modelScout = require('./ai-model-scout');
 
 const { PROVIDERS, PROVIDER_IDS, NIM_BASE: BASE, NIM_RECOMMENDED: RECOMMENDED } = providers;
@@ -1717,7 +1718,7 @@ module.exports = {
   PROVIDERS, PROVIDER_IDS,
   classifyTask: router.classifyTask,
   chooseModel: router.chooseModel,
-  parseArtifactBlock: artifacts.parseArtifactBlock,
-  normalizeArtifact: artifacts.normalizeArtifact,
+  get parseArtifactBlock() { return artifacts.parseArtifactBlock; },
+  get normalizeArtifact() { return artifacts.normalizeArtifact; },
   parseMemoryCommand, addMemory, removeMemory, memoryPrompt, memoryRecap,
 };

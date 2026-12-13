@@ -323,7 +323,8 @@ async function startup(initialUrl) {
   // restoreSessionOrNewTab (tabs exist only after the shell loads, so calling
   // it directly here would race the freshly planted newtab). A link/file
   // launch skips it — that destination was explicitly asked for.
-  browser.restoreSessionOrNewTab({
+  const openedLaunchLink = browser.restoreSessionOrNewTab({
+    initialUrl,
     noWelcome: Boolean(initialUrl),
     onFirstReady(win) {
       if (!updater.status().supported) return;
@@ -365,7 +366,7 @@ async function startup(initialUrl) {
   // returns to its site if work mode is no longer blocking it.
   try { browser.refreshPomodoro(); } catch {}
   // Opened with a link/file (default-browser invocation).
-  if (initialUrl) browser.openExternalUrl(initialUrl);
+  if (initialUrl && !openedLaunchLink) browser.openExternalUrl(initialUrl);
 
   app.on('activate', () => {
     if (browser.windowCount() === 0) browser.newWindow();

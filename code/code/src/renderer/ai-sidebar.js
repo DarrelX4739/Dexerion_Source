@@ -19,7 +19,7 @@
   const modelWrap = $('#ai-model-wrap');
   const effortSelect = $('#ai-effort-select');
   const effortWrap = $('#ai-effort-wrap');
-  let state = null;
+  let pageIdentity = '';
   let accountId = '';
   let chats = [];
   let activeChat = null;
@@ -3488,9 +3488,13 @@ function sanitizeInput(text) {
     const tab=value?.tabs?.find(t=>t.id===value.active);
     return tab?[value.account?.id,tab.id,tab.url,tab.title].join('\n'):'';
   }
-  window.dexerion.on('dex:state', next => {
-    const changed=!panel.hidden&&pagePrefs.usePage&&pageSourceIdentity(state)!==pageSourceIdentity(next);
-    state = next;
+  // Standalone sidebar hosts can still subscribe directly.
+  const observeState = typeof onShellState === 'function' ? onShellState
+    : fn => window.dexerion.on('dex:state', fn);
+  observeState(state => {
+    const nextIdentity = pageSourceIdentity(state);
+    const changed = !panel.hidden && pagePrefs.usePage && pageIdentity !== nextIdentity;
+    pageIdentity = nextIdentity;
     if (state && state.account) {
       accountChanged(state.account.id);
       if (state.aiOpen && panel.hidden) setPanel(true);
@@ -4645,8 +4649,8 @@ function sanitizeInput(text) {
     }
   });
 
-  window.dexerion.invoke('dex:get-state').then(next => {
-    state = next;
+  window.dexerion.invoke('dex:get-state').then(state => {
+    pageIdentity = pageSourceIdentity(state);
     if (state && state.account) {
       accountChanged(state.account.id);
       if (state.aiOpen && panel.hidden) setPanel(true);

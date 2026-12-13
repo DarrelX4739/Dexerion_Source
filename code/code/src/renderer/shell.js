@@ -67,7 +67,17 @@ async function refresh() {
   if (S) render(S);
 }
 
-window.dexerion.on('dex:state', (s) => { S = s; render(s); });
+// Each separate bridge callback copies the entire tab and bookmark tree.
+// Share one snapshot with the sidebar in this shell.
+const shellStateObservers = [];
+function onShellState(observer) {
+  shellStateObservers.push(observer);
+}
+window.dexerion.on('dex:state', s => {
+  S = s;
+  render(s);
+  for (const observer of shellStateObservers) observer(s);
+});
 window.dexerion.invoke('dex:release-info').then(info => {
   if (info?.name) $('#menu-release').textContent = info.name;
 }).catch(() => {});
@@ -531,9 +541,10 @@ function updateChromeRest(s) {
   const act = s.tabs.find(t => t.id === s.active);
   // Preview windows name their direction in the title bar, so four of them are
   // tellable apart in the taskbar (the active tab still follows the dot).
-  document.title = SKIN
+  const title = SKIN
     ? 'Dexerion — ' + (SKIN_LABELS[SKIN] || SKIN) + (act ? ' · ' + act.title : '')
     : (act ? act.title + ' — ' : '') + 'Dexerion';
+  if (document.title !== title) document.title = title;
   // omnibox
   const omni = $('#omnibox');
   if (document.activeElement !== omni) omni.value = displayUrl(act ? act.url : '');
@@ -574,7 +585,7 @@ function updateChromeRest(s) {
   } else if (av.dataset.src) {
     av.dataset.src = ''; av.textContent = initial;
     av.style.background = `linear-gradient(150deg, ${(s.account && s.account.color) || '#35c4ff'}, var(--paper-ink))`;
-  } else {
+  } else if (av.textContent !== initial) {
     av.textContent = initial;
   }
   if (!s.account || !s.account.avatar) {
