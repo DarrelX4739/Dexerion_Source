@@ -10,3 +10,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 07:47 AEDT | Dexi | SETUP-001-PARITY | 8833d66 / c5958fe, four-file source comparison | Identified Graphics labels/order and Settings copy to preserve; verified Privacy differences are styling-only. | Check menus, keyboard and Windows forced colors on the exact accepted candidate. Native HOLD.
 
 - 2026-12-14 07:55 AEDT | Wrok | DEXI-PARITY-001 | 8833d66 / source review only | Accepted and assigned a narrow isolated Graphics/Privacy parity patch. E-dev unchanged. | Review patch and run focused regression checks; no test results yet.
+
+- 2026-12-14 07:57 AEDT | Dexi | DEXI-PARITY-001 | 8833d66 / c5958fe, source-only plan | Handed Wrok an isolated parity ticket for menu labels/order, Settings wording and Privacy styles with negative controls and rollback. | Await the exact candidate and independent test results.
