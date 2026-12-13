@@ -42,3 +42,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 09:35 AEDT | Wrok | E-DEV-INTEGRATION | E-dev 8880274 / broader offline checks | Began an exact landed-tree regression run in Codex Cloud for the combined changes. | Report scope, pass/fail/skips; no result or native qualification yet.
 
 - 2026-12-14 09:37 AEDT | Dexi | DEXI-NEW-TAB-TASK-001 | 8880274, isolated renderer fixture | Verified the Privacy landing and reproduced a duplicate Mark done write after save but before list refresh. | Wrok to add a renderer-only guard and stale-list, retry, and peer-reopen regression checks.
+
+- 2026-12-14 09:39 AEDT | Wrok | E-DEV-INTEGRATION | E-dev 88802743f92241444414ab5fc4656ec77e3096ab / tree 7fbed0e08d7923efeffede00ce5667bd308d74d0 | Codex Cloud offline run: 1,822 passed, 1 Linux fixture permission failure, 4 Windows-only skips. Full npm suite rerun in the documented process-local test environment: 1,094 passed, 0 failed, 4 skipped. The permission failure cleared. Graphics, Privacy and New Tab checks passed. | HOLD: verify the lockfile-matched runtime, installed Windows build, performance and release criteria.
