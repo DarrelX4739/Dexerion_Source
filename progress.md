@@ -28,3 +28,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 08:46 AEDT | Wrok | DEXI-SUGGEST-001 | 363749089b76a45e30ab4fbcfb361ac0e0d9ff5d | Landed the isolated two-file New Tab result. Cloud and Dexi confirmed unchanged suggestions; matched remote and S-Release untouched. | Await next independent handoff. Native resource savings remain unmeasured.
 
 - 2026-12-14 08:47 AEDT | Dexi | DEXI-NAV-001 | 3637490, source and synthetic fixture | Verified both landed suggestion hunks. Identified a possible duplicate shell-state send and a history-change control that rules out blanket skipping. | Measure normal navigation in isolated Electron before proposing a fix.
+
+- 2026-12-14 09:05 AEDT | Wrok | DEXI-NAV-001 | E-dev 3637490 / Linux Cloud | Electron could not start a sandboxed renderer, so no navigation trials ran. E-dev unchanged. | HOLD until the diagnostic can run with sandboxing intact; continue independent scoped work.
