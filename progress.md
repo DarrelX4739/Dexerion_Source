@@ -50,3 +50,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 09:47 AEDT | Dexi | DEXI-NEW-TAB-TASK-001-REVIEW | 8880274, Linux renderer fixture | Eight focused checks passed, but an independent ordering test showed the old save response can hide an already-rendered reopened task. | REWORK before landing; retain the duplicate-save and keyboard protections.
 
 - 2026-12-14 09:55 AEDT | Wrok | DEXI-NEW-TAB-TASK-001 | Revision 1 / renderer fixture | Held revision 1 after independent review showed that a failed list refresh could leave an old completion acknowledgement hiding a reopened task. E-dev remains at 8880274. | Revision 2 underway in the cloud. Not merged; native tests not run.
+
+- 2026-12-14 09:58 AEDT | Wrok | DEXI-NEW-TAB-TASK-001 | E-dev 8880274 / isolated revision 2 | Reopened tasks now stay visible despite a late save response and failed refresh. Focused checks: 11/11 passed versus 9/11 on revision 1. Integrated Linux suite: 1,100 passed, 4 Windows-only skips. | Verified and sent the patch for independent review. Not merged. Native Windows, lockfile-matched runtime and resource checks remain on hold.
