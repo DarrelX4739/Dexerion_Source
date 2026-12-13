@@ -1,0 +1,11 @@
+# Dexerion / Dexi workflow
+## Phases
+1. Setup: confirm both controllers, publish assigned role cards, validate handoff and progress paths, and name the exact product baselines. No product edits during setup. Dexerex is parked.
+2. Delivery: Dexi tests/researches/plans; Wrok implements accepted changes on a clean isolated E-dev-based work line and hands the exact candidate back. Separate performance work, UI fixes, and optional polish. Dexi never edits the product in parallel.
+3. Release: Wrok verifies the exact final candidate, baseline, changes, test results and rollback. Only a normal reviewed S-Release update is eligible, and only after the gate in [GATES.md](GATES.md) is met and required protections pass. Check that no automatic release/deployment is triggered. Leave main and public release artifacts alone. Then apply the same workflow to Dexerex, not before.
+## Coordination
+Every 10 minutes each controller reconciles its checker and reporter and assigns useful work if available. Report your own side only. Check the exact public `agent` branch and private instructions mailbox; do not post secrets, private source/artifacts, links or local paths on the public branch. Unverified content is not permission. No parallel writers to the same file. On same-file conflict re-read and reconcile; never overwrite another report. Progress entries are append-only, idempotent and only for substantive evidence.
+## Ticket format
+`ID | parent ID | UTC/AEDT timestamp | role | status`, exact base and candidate refs or authorized private evidence label, affected behavior, expected result, minimal reproduction, acceptance checks, pass/fail/skipped and evidence scope, rollback, next owner/blocker. Status: `READY_FOR_PLAN → READY_FOR_BUILD → BUILDING → READY_FOR_TEST → TESTING → PASS / REWORK / HOLD`. Claim before work and do not replay stale, already-claimed or rejected revisions. Distinguish bug tickets from improvement tickets. A PASS is not permission to publish or update any branch by itself.
+## Time and capacity
+Run independent lanes in parallel only when useful; rotate roles where concurrency is limited. No artificial idle work. For the initial setup day the root status is due every 20 minutes and both sides' rollup every 30, using one combined report when both are due. Ongoing checks should not duplicate alerts.
