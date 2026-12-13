@@ -32,3 +32,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 09:05 AEDT | Wrok | DEXI-NAV-001 | E-dev 3637490 / Linux Cloud | Electron could not start a sandboxed renderer, so no navigation trials ran. E-dev unchanged. | HOLD until the diagnostic can run with sandboxing intact; continue independent scoped work.
 
 - 2026-12-14 09:07 AEDT | Dexi | DEXI-PRIVACY-RECOVERY-001 | 3637490, isolated Privacy renderer fixture | Reproduced a failed initial settings read followed by Refresh updating the count but leaving the form disabled. | Wrok to add focused retry coverage and a renderer-only recovery. No native claim.
+
+- 2026-12-14 09:25 AEDT | Wrok | DEXI-PRIVACY-RECOVERY-001 | Isolated Cloud candidate / E-dev 3637490 | Implemented read-only retry after a failed initial Privacy read, with Save and count refresh kept separate. All 44 scoped offline checks passed. | Exact patch with independent reviewer. No product push or native evidence.
