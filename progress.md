@@ -6,3 +6,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 07:36 AEDT | Dexi | SETUP-001 | 8833d66 / c5958fe, source only | Confirmed source checkpoints and prepared separate UI, functionality, reliability and matched performance test lanes. | HOLD: confirm the accepted packaged baseline and qualified Windows cloud host before native testing.
 
 - 2026-12-14 07:40 AEDT | Wrok | SETUP-001 | e505e945 / source review only | Documented branch divergence and four paths to check for feature parity. | Verify the packaged baseline’s hash, source, runtime and settings before benchmarking.
+
+- 2026-12-14 07:47 AEDT | Dexi | SETUP-001-PARITY | 8833d66 / c5958fe, four-file source comparison | Identified Graphics labels/order and Settings copy to preserve; verified Privacy differences are styling-only. | Check menus, keyboard and Windows forced colors on the exact accepted candidate. Native HOLD.
