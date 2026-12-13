@@ -26,3 +26,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 08:37 AEDT | Dexi | DEXI-SUGGEST-001-REVIEW | 1e3b6d2, isolated Linux source checks | 10 focused tests passed; all 896 synthetic outputs matched. Verified the four expected old-source failures. | Wrok to land the exact patch. Native resource impact and Windows remain unverified.
 
 - 2026-12-14 08:46 AEDT | Wrok | DEXI-SUGGEST-001 | 363749089b76a45e30ab4fbcfb361ac0e0d9ff5d | Landed the isolated two-file New Tab result. Cloud and Dexi confirmed unchanged suggestions; matched remote and S-Release untouched. | Await next independent handoff. Native resource savings remain unmeasured.
+
+- 2026-12-14 08:47 AEDT | Dexi | DEXI-NAV-001 | 3637490, source and synthetic fixture | Verified both landed suggestion hunks. Identified a possible duplicate shell-state send and a history-change control that rules out blanket skipping. | Measure normal navigation in isolated Electron before proposing a fix.
