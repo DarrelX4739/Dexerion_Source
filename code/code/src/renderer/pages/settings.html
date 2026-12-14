@@ -350,6 +350,7 @@
       <input type="text" id="download-rule-ext" placeholder="e.g. pdf" aria-label="File extension" spellcheck="false" maxlength="13" required disabled>
       <button type="submit" class="btn" id="download-rule-choose" disabled>Choose folder</button>
       <button type="button" class="btn" id="download-rule-remove" hidden>Remove rule</button>
+      <button type="button" class="btn" id="download-rule-retry" hidden>Retry</button>
     </form></div>
   </div>
 </div>
@@ -530,6 +531,8 @@ async function initDownloadRule() {
   const remove=document.getElementById('download-rule-remove');
   const current=document.getElementById('download-rule-current');
   const status=document.getElementById('download-rule-status');
+  const retry=document.getElementById('download-rule-retry');
+  const card=document.getElementById('downloads');
   let rule;
   function render(next, populate=true) {
     rule=next;
@@ -566,17 +569,82 @@ async function initDownloadRule() {
     status.textContent=text;
     status.toggleAttribute('data-error',error);
   }
-  try {
-    render(await window.dexerion.invoke('dex:download-rule'));
+  const ownsRow=()=>[card,form,ext,choose,remove,current,status,retry].every(
+    node=>document.getElementById(node.id)===node&&card.contains(node));
+  const visible=()=>!document.hidden&&!retry.closest('[hidden],[data-settings-inactive]');
+  function showLoadError() {
+    say('Could not load the download rule.',true);
+    retry.hidden=false;
+  }
+  async function load(retrying) {
+    const section=location.hash;
+    const hadFocus=document.hasFocus();
+    let abandoned=false, restore=retrying&&hadFocus&&document.activeElement===retry;
+    const abandon=()=>{abandoned=true;};
+    const watching=new AbortController();
+    const options={signal:watching.signal};
+    // Finder can switch cards and back without changing the fragment.
+    const changes=new MutationObserver(abandon);
+    if(retrying){
+      // Keep keyboard focus on Retry while suppressing further activations.
+      retry.setAttribute('aria-disabled','true');
+      changes.observe(card,{attributeFilter:['hidden','data-settings-inactive']});
+      retry.addEventListener('blur',()=>{restore=false;},options);
+      window.addEventListener('blur',abandon,options);
+      window.addEventListener('hashchange',abandon,options);
+      document.addEventListener('visibilitychange',abandon,options);
+    }
+    window.addEventListener('pagehide',event=>{
+      abandon();
+      if(retrying||!event.persisted)return;
+      // A restored page needs a way to retry even if the initial read already settled.
+      window.addEventListener('pageshow',function restored(shown){
+        if(!shown.persisted)return;
+        window.removeEventListener('pageshow',restored);
+        if(ownsRow())showLoadError();
+      });
+    },{...options,once:true});
+    let next;
+    try {
+      next=await window.dexerion.invoke('dex:download-rule');
+    } catch { next=undefined; }
+    finally {
+      watching.abort();
+      if(changes.takeRecords().length)abandon();
+      changes.disconnect();
+      if(retrying)retry.removeAttribute('aria-disabled');
+    }
+    // The initial read also runs when another section is open.
+    if(abandoned||!ownsRow())return;
+    if(retrying&&(!visible()||location.hash!==section||(hadFocus&&!document.hasFocus())))return;
+    if(next!==null&&(typeof next?.extension!=='string'||!next.extension||
+      typeof next.folder!=='string'||!next.folder)){
+      showLoadError();
+      return;
+    }
+    render(next);
+    say('');
     busy(false);
-  } catch { say('Could not load the download rule.',true); return; }
+    if(restore&&document.activeElement===retry&&document.hasFocus())ext.focus({preventScroll:true});
+    retry.hidden=true;
+  }
+  busy(true);
+  retry.onclick=()=>{
+    if(ownsRow()&&visible()&&!retry.hasAttribute('aria-disabled'))return load(true);
+  };
   form.addEventListener('keydown',e=>{
+    // Space can activate on keyup after the pending read has already failed.
+    if(e.target===retry&&retry.hasAttribute('aria-disabled')&&(e.key===' '||e.key==='Enter')){
+      e.preventDefault();
+      return;
+    }
     if(!e.repeat||e.isComposing)return;
-    const button=e.target===choose||e.target===remove;
+    const button=e.target===choose||e.target===remove||e.target===retry;
     if((e.key==='Enter'&&(button||e.target===ext))||(e.key===' '&&button))e.preventDefault();
   });
   form.onsubmit=async e=>{
     e.preventDefault();
+    if(choose.disabled)return;
     const input=ext.value.trim();
     if(!/^\.?[a-z0-9]{1,12}$/i.test(input)){say('Enter one file extension, such as pdf.',true);ext.focus();return;}
     const finish=beginRuleChange(choose);
@@ -589,12 +657,14 @@ async function initDownloadRule() {
     finally{finish(choose);}
   };
   remove.onclick=async()=>{
+    if(remove.disabled)return;
     const finish=beginRuleChange(remove);
     say('');
     try{await window.dexerion.invoke('dex:download-rule-remove');render(null);say('Download rule removed.');}
     catch{say('Could not remove the download rule.',true);}
     finally{finish(rule?remove:ext);}
   };
+  await load(false);
 }
 initDownloadRule();
 
