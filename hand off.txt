@@ -94,3 +94,7 @@ Exact 74e005e78c2bc9b5066d258410b40d420d79b2ea, tree 22ddfdd940a9c2575e1bfb749ef
 ---
 2026-12-14 20:15 AEDT | DEXI-DOWNLOAD-DELETE-RESULT-001 rev3 | LANDED_E_DEV (scoped offline)
 Exact e5cd9e18aa3b9de87872b07c049267784f7ede9c, tree 1787b0357042843b5facc5e5f3c62bb54a269ff6, two independently approved paths from 74e005e78c2bc9b5066d258410b40d420d79b2ea. Independent 23/23 plus two controls; Cloud 23/23 and broad 1,222 passed, zero failed, four Windows-only skips. Current list refresh on persisted return and a safe late cancellation error across filters, not a claim of physical file removal. Stable unchanged; no actual file/native/runtime/installer/resource or release change.
+
+---
+2026-12-14 20:45 AEDT | DEXI-DOWNLOAD-TRASH-MESSAGE-001 | LANDED_E_DEV (scoped offline)
+Exact 81cb317d52db19c29bda10f8920d0137a8dcf50a, tree 39e23986617ca4b9bc31a00f2d30331759fce6fd, one reviewed source assignment and existing fixture from e5cd9e18aa3b9de87872b07c049267784f7ede9c. Independent 50/50 with extra mocked renderer controls; Cloud adjacent 54/54 both revisions and synthetic negative controls. New removal failures use app-owned retry guidance; no changes to past records or Delete behavior; no actual exposure observation. Stable unchanged; no runtime, installer, performance or release result.
