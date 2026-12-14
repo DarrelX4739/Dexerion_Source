@@ -70,3 +70,7 @@ Exact f3310fd8ee392da30ca79b53b7ad80c8a046760b, tree 072a4e48d64119b7f181db47596
 ---
 2026-12-14 14:35 AEDT | DEXI-HISTORY-OPEN-VIEW-001 | LANDED_E_DEV (scoped offline)
 Exact 1d990fd692f6430464b306d13eb7a8c9bf0d9a4f, tree 16264f31bbbdc461a957f166deb3d6bd64ef9035 from f3310fd. Five reviewed paths. Independent 64/64 plus two extra; Cloud 77/77 focused and 1,127/0/4 broad offline. Refreshes eligible already-loaded same-profile History views; does not wake or navigate. Native, installer and resource verification pending. S-Release unchanged. Next owner: confirm readback and select the next evidence-led ticket.
+
+---
+2026-12-14 15:15 AEDT | DEXI-TASK-RAIL-STALE-001 | LANDED_E_DEV (scoped offline)
+Exact ffc6683d279b62e28d84547007c691293163d968, tree 69eedcf50e8d690a30dcf7efbf9b1584b2b26bfb from 1d990fd. Two paths, shell renderer and controlled test. Independent 35/35 plus 2 supplemental; Cloud 150 focused and 1,137/0/4 broad offline. No task storage, native product, installer or resource claim; S-Release unchanged. Next owner: verify readback and select next scoped handoff.
