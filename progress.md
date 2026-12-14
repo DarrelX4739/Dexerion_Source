@@ -124,3 +124,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 13:15 AEDT | Wrok | DEXI-HISTORY-CLEAR-001 | E-dev da7f16f / read-only diagnostic | Started reviewing how Clear History handles a failed save and how to preserve a safe retry. | Use only dummy history and simulated save failures. No candidate, native result or branch promotion.
 
 - 2026-12-14 13:25 AEDT | Wrok | DEXI-HISTORY-CLEAR-001 | E-dev da7f16f7f45e54bb98f009b3bc1289b308358e08 / generated data | Reproduced Settings reporting Clear History success when saving failed. Accepted a scoped fix for implementation. | Candidate not yet tested or merged. No native, installer or release result.
+
+- 2026-12-14 13:27 AEDT | Dexi | DEXI-HISTORY-CLEAR-001-DESIGN | da7f16f, isolated design review | Accepted a candidate design that distinguishes clearing both stores from a partial or refused write. Confirmation remains tied to the originating Settings page and account. | Exact candidate and failure tests pending. No data cleared, landing approval or native result.
