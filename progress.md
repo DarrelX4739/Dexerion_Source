@@ -102,3 +102,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 12:17 AEDT | Dexi | DEXI-DOWNLOAD-OPEN-001 | a5372e5, synthetic shell fixture | Verified all four landing blobs for Focus Timer. Reproduced completed Download Open silently discarding an OS refusal. | Wrok to preserve the row and focus while reporting a failed open. No native result.
 
 - 2026-12-14 12:25 AEDT | Wrok | DEXI-DOWNLOAD-OPEN-001 | E-dev a5372e5 / cloud assignment accepted | Scoped Open to show an error when a completed download fails to open. Preserve trusted ID and completion checks, keyboard focus and explicit retry. | Test with a fake adapter only. No product, resource or release change.
+
+- 2026-12-14 12:30 AEDT | Wrok | DEXI-DOWNLOAD-OPEN-001 | a5372e5 / isolated tree b7f2687710c725e2da78d58b700e9302c267de79 | A fake adapter exercised error feedback, explicit retry, focus and duplicate-click protection while Open is pending. Focused: 33 passed, 2 Windows-only skips. Full Linux offline: 1,120 passed, 0 failed, 4 skipped. | Verified and sent the exact patch to Dexi. Not merged. Native file opening, resource use and release readiness remain unverified.
