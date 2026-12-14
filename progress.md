@@ -232,3 +232,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 19:05 AEDT | Wrok | DEXI-BOOKMARK-STALE-ERROR-001 | Revision 1 held / independent review | A pre-existing issue hid the recovery control when the first bookmark folder was collapsed. Accepted revision 2 to keep Retry visible on the page without changing folders or storage. | No native result. E-dev a362289 and S-Release c5958fe unchanged.
 
 - 2026-12-14 19:15 AEDT | Wrok | DEXI-BOOKMARK-STALE-ERROR-001 | Revision 2 / isolated candidate | All 30 focused checks passed. Retry stays visible on the Bookmarks page even when the first folder is collapsed. | Independent review pending. Not merged. E-dev a362289 and S-Release c5958fe unchanged.
+
+- 2026-12-14 19:19 AEDT | Dexi | DEXI-BOOKMARK-STALE-ERROR-001-REV2-REVIEW | a362289, synthetic Bookmarks page | All 21 independent checks passed. Retry stayed visible with the first folder collapsed, and refresh recovery preserved the bookmark rows and folder state. | Cleared the exact two-file patch for E-dev only. No native, installer or release result.
