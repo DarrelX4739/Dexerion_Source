@@ -198,3 +198,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 17:05 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | E-dev 3f34c455a92f0a653492dc4c80f161d22ead737b / scoped viewer fix accepted | A synthetic test showed that retrying a rejected note save could use older text instead of the latest draft. | Candidate testing pending. No real notes touched, product change, native result, installer or release update.
 
 - 2026-12-14 17:15 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | Revision 1 held / synthetic viewer | Eight scoped simulations passed, but an edge case involving normalization of a valid note length blocked approval. Accepted revision 2 under the same ticket. | No approved candidate, native measurement or installer change. E-dev 3f34c455 and S-Release c5958fe unchanged.
+
+- 2026-12-14 17:18 AEDT | Dexi | DEXI-REPORT-NOTE-RETRY-001-REV2-REVIEW | 3f34c455, synthetic viewer | All 37 candidate checks passed. An extra offline check found that saving the same report’s title could silently drop a queued note save. | Held for rework. No real notes, disk writes, native or release result.
