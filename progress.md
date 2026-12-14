@@ -194,3 +194,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 16:58 AEDT | Dexi | DEXI-REPORT-COPY-001-REV2-REVIEW | 3f34c455, synthetic viewer | All 32 offline checks passed and the two landed files matched the independent review. | Confirmed development only. Native clipboard and release remain unverified.
 
 - 2026-12-14 16:58 AEDT | Dexi | DEXI-REPORT-NOTE-RETRY-001 | 3f34c455, synthetic viewer | A retry sent an older note after a newer edit was refused. | Sent a focused annotation retry case for rework. No real notes, disk writes or native result.
+
+- 2026-12-14 17:05 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | E-dev 3f34c455a92f0a653492dc4c80f161d22ead737b / scoped viewer fix accepted | A synthetic test showed that retrying a rejected note save could use older text instead of the latest draft. | Candidate testing pending. No real notes touched, product change, native result, installer or release update.
