@@ -42,7 +42,7 @@ async function prepareCache(app) {
   return dir;
 }
 
-function createUpdater({ app, profile, info, platform = process.platform + '-' + process.arch, showRecovery,
+function createUpdater({ app, profile, info, platform = process.platform + '-' + process.arch, showRecovery, now = Date.now,
   openPrompt = require('./update-prompt').openUpdatePrompt, check = checkRelease, download = downloadInstaller, launch = nativeLaunch }) {
   const appImage = platform === 'linux-x64' && process.env.APPIMAGE || '';
   const enrolledImage = path.isAbsolute(appImage) && path.basename(appImage) === 'Dexerion.AppImage';
@@ -58,7 +58,7 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
   // Launch only once Electron has agreed to close all windows (including
   // beforeunload prompts). Hold graceful exit until the OS accepts the
   // verified updater process; the native wizard waits for this PID to exit.
-  function handoff(prepared) {
+  function handoff(prepared, expiresAt) {
     let timeout, requested = false, launching = false;
     const cleanup = () => fs.rm(prepared.dir, { recursive: true, force: true }).catch(() => {});
     const disarm = () => {
@@ -85,8 +85,11 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
       app.removeListener('before-quit', onBeforeQuit);
       clearTimeout(timeout);
       let failed = false;
-      try { await launch(app, platform, prepared); }
-      catch (error) {
+      try {
+        // Window close prompts can outlast the signed manifest.
+        if (!(now() < expiresAt)) throw Error('The signed update expired before launch.');
+        await launch(app, platform, prepared);
+      } catch (error) {
         failed = true;
         await cleanup();
         try {
@@ -139,12 +142,13 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
       if (!await prompt.consent || prompt.signal.aborted) return { state: 'dismissed' };
       const prepared = await download(update, await prepareCache(app), undefined,
         { signal: prompt.signal, onProgress: prompt.progress });
-      if (prompt.signal.aborted) {
+      if (prompt.signal.aborted || !(now() < update.expiresAt)) {
         await fs.rm(prepared.dir, { recursive:true, force:true }).catch(() => {});
+        if (!prompt.signal.aborted) throw Error('The signed update expired before restart.');
         return { state:'dismissed' };
       }
       prompt.close();
-      handoff(prepared);
+      handoff(prepared, update.expiresAt);
       hold = true;
       return { state: 'restarting' };
     } catch (error) {

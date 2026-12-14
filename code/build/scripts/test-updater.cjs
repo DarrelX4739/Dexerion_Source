@@ -185,7 +185,7 @@ async function controller(t, opts={}) {
     return {response: opts.response ?? 0};
   };
   const promptController = new AbortController();
-  const updater = createUpdater({app,showRecovery,profile,info:opts.info || info,platform:opts.platform || 'win32-x64',
+  const updater = createUpdater({app,showRecovery,profile,now:opts.now,info:opts.info || info,platform:opts.platform || 'win32-x64',
     openPrompt: async()=>{calls.push('Update detected');return {consent:Promise.resolve((opts.response??0)===0),signal:promptController.signal,progress(){},close(){promptController.abort();},error(){calls.push('prompt error');}};},
     check: opts.check || (async()=>{calls.push('check'); return selectUpdate(fixture,local,'win32-x64');}),
     download: async (update, base)=>{calls.push('download'); if(opts.failDownload) throw Error('unavailable'); return downloadInstaller(update,base,async()=>new Response('exe'));},
@@ -252,6 +252,36 @@ test('accepted verified installer waits for will-quit; later and failures never 
   assert.equal((await failure.updater.checkAndOffer(failure.win)).state,'error');
   assert.ok(!failure.calls.includes('quit'));
 });
+
+test('expiry before restart removes staging and leaves the session open', async t => {
+  const r = await controller(t, { now: () => manifest.expiresAt });
+  assert.equal((await r.updater.checkAndOffer(r.win, true)).state, 'error');
+  assert.deepEqual(r.calls, ['check','Update detected','download','prompt error']);
+  assert.deepEqual(await fs.readdir(path.join(r.dir, 'updater-cache')), []);
+  assert.equal(willQuit(r.app), false);
+  r.dismiss();
+  assert.equal(r.updater.status().busy, false);
+});
+
+for (const offset of [-1, 0, 1]) {
+  test(`consented close at expiry ${offset} ms checks freshness once before launch`, {timeout:5000}, async t => {
+    let clock = manifest.expiresAt - 1;
+    const r = await controller(t, { now: () => clock });
+    assert.equal((await r.updater.checkAndOffer(r.win)).state, 'restarting');
+    clock = manifest.expiresAt + offset;
+    const exiting = once(r.app, 'before-quit');
+    assert.equal(willQuit(r.app), true);
+    assert.equal(willQuit(r.app), true);
+    await exiting;
+    const result = offset < 0 ? ['launch:exe'] : ['The updater could not open.', 'relaunch'];
+    assert.deepEqual(r.calls, ['check','Update detected','download','quit', ...result, 'quit']);
+    assert.equal(willQuit(r.app), false);
+    if (offset >= 0) {
+      assert.equal(r.updater.status().busy, false);
+      assert.deepEqual(await fs.readdir(path.join(r.dir, 'updater-cache')), []);
+    }
+  });
+}
 
 test('two repeated quits cannot exit or launch again while the verified installer spawn is pending',
   {timeout:5000}, async t => {
