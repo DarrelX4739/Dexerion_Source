@@ -86,3 +86,7 @@ Exact 3f34c455a92f0a653492dc4c80f161d22ead737b, tree e361470b4a92defa7bec72110e4
 ---
 2026-12-14 18:15 AEDT | DEXI-REPORT-NOTE-RETRY-001 rev5 | LANDED_E_DEV (scoped offline)
 Exact a362289a802c028428c48cc3090ca8122d199e9a, tree 5534733797d5431d0db7d07f2e6fb900e53ff0fa, two approved paths, sole parent 3f34c455a92f0a653492dc4c80f161d22ead737b. Independent 49/49 plus two extra controls; Cloud 49/49 and 1,186 passed / 0 failed / 4 Windows-only skips. Preserves latest note intent after a rejected save, leaves editor usable and avoids retry on unchanged report. S-Release unchanged; no native, installer, product performance or release claim. Next: independent exact source readback.
+
+---
+2026-12-14 19:25 AEDT | DEXI-BOOKMARK-STALE-ERROR-001 rev2 | LANDED_E_DEV (scoped offline)
+Exact 74e005e78c2bc9b5066d258410b40d420d79b2ea, tree 22ddfdd940a9c2575e1bfb749eff0f476c553cb7, two reviewed paths from a362289a802c028428c48cc3090ca8122d199e9a. Independent 19/19 plus two controls; Cloud 30/30 and broad 1,199 passed, zero failed, four Windows-only skips. Genuine failure recovery stays visible outside collapsed folders; late responses do not overwrite fresh results. S-Release unchanged. No native, installer, resource or release result. Next: independent exact source readback.
