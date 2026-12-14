@@ -79,7 +79,9 @@ function setDestinations({moving=false,root='other',excluded=null,selected=root}
 function openEditor(mode, options={}){
   if(editor.open)return;
   const root=tree.rootOf(options.id || options.destination);
-  edit={mode,id:options.id,root,target:options.target};
+  edit?.watch.abort();
+  const current=edit={mode,opener:document.activeElement,id:options.id,root,target:options.target,
+    hosts:['bar','other','bar-folders','tab-folders','bookmark-recovery'].map($),watch:new AbortController()};
   const moving=mode==='bookmark';
   $('folder-editor-title').textContent=moving?'Move bookmark':mode==='create'?'New folder':'Edit folder';
   $('folder-name-label').hidden=moving;
@@ -90,16 +92,37 @@ function openEditor(mode, options={}){
   folderSubmit.textContent=moving?'Move bookmark':mode==='create'?'Create folder':'Save folder';
   editor.showModal();
   (moving?destination:nameField).focus();
+  const {signal}=current.watch;
+  current.owned=editor.contains(document.activeElement)&&document.hasFocus();
+  const release=()=>{current.owned=false;};
+  document.addEventListener('focusin',event=>{
+    if(editor.open&&editor.contains(event.target))return;
+    if(current.closing&&event.target===current.opener)return;
+    release();
+  },{signal});
+  window.addEventListener('blur',release,{signal});
 }
 
 $('bookmark-folder-new').onclick=()=>openEditor('create');
 $('folder-cancel').onclick=()=>editor.close();
 editor.addEventListener('cancel',event=>{if(folderSubmit.disabled)event.preventDefault();});
+function clearClosedEditor(){
+  if(edit&&!editor.open&&!edit.saving){
+    edit.watch.abort();
+    edit=null;
+  }
+}
+editor.addEventListener('close',clearClosedEditor);
 $('folder-editor-form').onsubmit=async event=>{
   event.preventDefault();
   const current=edit;
   if(!current||folderSubmit.disabled)return;
   const chosen=destination.value;
+  const system=chosen==='bar'||chosen==='other';
+  const save={edit:current,chosen,path:tree.ancestors(chosen),root:system?chosen:tree.rootOf(chosen)};
+  current.saving=true;
+  current.submitting=document.activeElement===folderSubmit;
+  if(!editor.contains(document.activeElement)||!document.hasFocus())current.owned=false;
   formError.hidden=true;
   folderSubmit.disabled=true;
   $('folder-cancel').disabled=true;
@@ -116,18 +139,19 @@ $('folder-editor-form').onsubmit=async event=>{
       revealFolder=folder.id;
       $('bookmarks-organizer-status').textContent=current.mode==='create'?'Folder created.':'Folder saved.';
     }
-    const focusFolder=revealFolder;
+    save.folder=revealFolder;
+    if(!inEditor(current))current.owned=false;
+    save.beforeClose=document.activeElement;
+    current.closing=true;
     editor.close();
-    await load();
-    if(current.mode==='bookmark'){
-      const row=[...document.querySelectorAll('[data-bookmark]')].find(el=>el.dataset.bookmark===current.id);
-      row?.querySelector('.bookmark-link')?.focus();
-    }else{
-      const folder=[...document.querySelectorAll('[data-folder]')].find(el=>el.dataset.folder===focusFolder);
-      folder?.querySelector('summary')?.focus();
-    }
+    current.closing=false;
+    await load(save);
   }catch(error){formError.textContent=error.message;formError.hidden=false;}
-  finally{folderSubmit.disabled=false;$('folder-cancel').disabled=false;}
+  finally{
+    current.saving=false;
+    if(edit===current)clearClosedEditor();
+    folderSubmit.disabled=false;$('folder-cancel').disabled=false;
+  }
 };
 
 for (const action of ['import','export']) {
@@ -209,7 +233,40 @@ async function mutateEntry(entry,dest){
   await load();
 }
 
-async function load(){
+function inEditor(session){
+  // Disabling a focused submit button can itself leave body active.
+  return session&&session===edit&&session.owned&&editor.open&&editor.isConnected&&document.hasFocus()&&
+    (editor.contains(document.activeElement)||
+     (session.saving&&session.submitting&&folderSubmit.disabled&&document.activeElement===document.body));
+}
+
+function focusSavedEntry({edit:source,chosen,folder,path,root},folded,records){
+  const moving=source.mode==='bookmark';
+  const system=chosen==='bar'||chosen==='other';
+  const id=moving?(system?null:chosen):folder;
+  // The renderer repairs broken paths. Focus requires the original destination
+  // and a unique raw record for every step, including the saved folder.
+  const expected=moving?path:[id,...path];
+  if(!system&&!path.length)return;
+  for(const [index,key] of expected.entries()){
+    const parent=expected[index+1]??null;
+    const raw=tree.folders.get(key);
+    if(!raw||folded.has(key)||records.filter(f=>f?.id===key).length!==1||
+       (raw.parentId??null)!==parent||tree.parents.get(key)!==parent||
+       tree.rootOf(key)!==root||(raw.root!=null&&raw.root!==root))return;
+  }
+  let target;
+  if(moving){
+    target=exactEntry(entryKey({...source.target,root,folderId:id}))?.controls.open;
+  }else{
+    if(root!==source.root)return;
+    const matches=[...document.querySelectorAll('[data-folder]')].filter(el=>el.dataset.folder===id);
+    if(matches.length===1)target=matches[0].querySelector('summary');
+  }
+  if(target?.isConnected&&!target.closest('details:not([open]),[hidden]'))target.focus();
+}
+
+async function load(save){
   const version=++loadVersion, bar=$('bar'), recovery=$('bookmark-recovery');
   const live=()=>!window.closed && bar?.isConnected && recovery?.isConnected &&
     $('bar')===bar && $('bookmark-recovery')===recovery;
@@ -241,7 +298,20 @@ async function load(){
     },true);
     return;
   }
-  const focus=captureEntryFocus();
+  // Both unrelated writes before submit and our own notification can
+  // replace the opener. Observe that transition during this render only.
+  const session=edit;
+  const replacing=inEditor(session)&&session.opener?.isConnected&&
+    session.opener.closest('#bar,#other,#bar-folders,#tab-folders');
+  const source=save?.edit, opener=source?.opener;
+  const atOpener=opener?.isConnected&&opener!==document.body&&opener===document.activeElement;
+  const ownsFocus=()=>source?.owned&&edit===source&&!editor.open&&editor.isConnected&&
+    document.hasFocus()&&source.hosts.every(host=>host?.isConnected&&$(host.id)===host);
+  const detached=()=>!opener.isConnected&&(document.activeElement===document.body||
+    (source.replaced&&document.activeElement===save.beforeClose));
+  const transfer=(atOpener||(source?.replaced&&detached()))&&ownsFocus();
+  // The Move dialog opener must not also trigger row-action fallback.
+  const focus=atOpener?null:captureEntryFocus();
   const {roots,tabFolders}=s.bookmarks;
   renderedEntries=new Map();
   tree=window.DexBookmarkTree.build(tabFolders);
@@ -288,13 +358,16 @@ async function load(){
     box.replaceChildren(...tree.top(root).map(folderView));
     put($(root),plain[root],root,!box.childElementCount);
   }
+  if(replacing&&current()&&!session.opener.isConnected&&inEditor(session))session.replaced=true;
   const recoveredFocus=recovery.contains(document.activeElement);
   recovery.replaceChildren();
   if(requested){
     const detail=[...document.querySelectorAll('[data-folder]')].find(el=>el.dataset.folder===requested);
     detail?.querySelector('summary')?.focus();
   }else if(recoveredFocus)$('bookmark-bar-heading').focus({preventScroll:true});
-  else restoreEntryFocus(focus);
+  else if(transfer&&current()&&ownsFocus()&&(document.activeElement===opener||detached())){
+    focusSavedEntry(save,folded,tabFolders);
+  }else restoreEntryFocus(focus);
   for(const [key,op] of pendingEntries){
     if(op.releaseAfterRead===null||version<op.releaseAfterRead)continue;
     pendingEntries.delete(key);
