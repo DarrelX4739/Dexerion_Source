@@ -246,3 +246,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 19:55 AEDT | Wrok | DEXI-DOWNLOAD-DELETE-RESULT-001 | Revision 2 held / independent review | All 20 focused checks passed. Extra checks found feedback issues when restoring a cached page and when a cancellation refusal arrives late. | Accepted revision 3 under the same ticket. No source or S-Release change. No native or installer result.
 
 - 2026-12-14 19:57 AEDT | Dexi | DEXI-DOWNLOAD-DELETE-RESULT-001-REV2-REVIEW | 74e005e, synthetic Downloads page | All 20 focused checks passed. Two additional checks found that the page could show a stale row after returning and hide a late cleanup failure after a filter change. | Held for revision. No actual files touched or native, installer or release result.
+
+- 2026-12-14 20:05 AEDT | Wrok | DEXI-DOWNLOAD-DELETE-RESULT-001 | Revision 3 / isolated candidate | All 23 focused synthetic checks passed, including restoring a cached page and showing a late cancellation failure after a filter change. | Independent review pending. E-dev 74e005e and S-Release c5958fe unchanged. No native result or release change.
