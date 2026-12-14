@@ -5,7 +5,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-async function viewer(t) {
+const { normalizeArtifact } = require('../../code/src/main/ai-artifacts');
+const { artifactHtml } = require('../../code/src/main/ai-artifact-html');
+const tick = () => new Promise(setImmediate);
+
+function serialize(artifact) {
+  const checked = normalizeArtifact(artifact);
+  if (!checked.ok) return checked;
+  return { ok: true, kind: checked.artifact.kind, html: artifactHtml(checked.artifact) };
+}
+
+async function viewer(t, chatId = 'c') {
   const read = file => fs.readFileSync(path.join(__dirname, '../../code', file), 'utf8');
   const { window: w } = new JSDOM(read('src/renderer/pages/report.html'), {
     runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://fixture.test/?chat=c&i=0&b=1',
@@ -14,14 +24,19 @@ async function viewer(t) {
   const d = w.document, el = id => d.getElementById(id);
   w.scrollY = 120;
   w.scrollTo = (_, y) => { w.scrollY = y; };
-  const original = { kind: 'report', title: 'Fixture', blocks: [], theme: 'clean',
+  const original = { kind: 'report', title: 'Fixture', blocks: [{ type: 'paragraph', text: 'A & <sample> **bold**' }], theme: 'clean',
     paper: 'paper', pattern: 'solid', font: 'neutral' };
   const message = { id: 'm', artifact: { ...original } }, calls = [], exports = [];
-  const io = { reads: 0, copies: 0 };
-  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async () => io.copies++ } });
+  const io = { reads: 0, writes: [], requests: [], formats: [], serialize };
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async html => io.writes.push(html) } });
   w.dexerion = { invoke(name, data) {
     if (name === 'dex:ai-chat-open' && io.reads++) return Promise.resolve(io.chat);
-    if (name === 'dex:ai-chat-open') return Promise.resolve({ id: 'c', messages: [message] });
+    if (name === 'dex:ai-chat-open') return Promise.resolve({ id: chatId, messages: [message] });
+    if (name === 'dex:ai-artifact-html') {
+      const artifact = structuredClone(data.artifact);
+      io.requests.push(artifact);
+      return Promise.resolve(io.serialize(artifact));
+    }
     if (name === 'dex:ai-artifact-look') return new Promise((resolve, reject) => {
       calls.push({ data: structuredClone(data), resolve, reject });
     });
@@ -29,6 +44,7 @@ async function viewer(t) {
       return Promise.resolve({ ok: true, artifact: { ...message.artifact, title: 'Edited' } });
     }
     if (name === 'dex:ai-report-export') {
+      io.formats.push([data.format, data.html, data.markdown]);
       exports.push(structuredClone(data.artifact));
       return Promise.resolve({ canceled: true });
     }
@@ -37,8 +53,6 @@ async function viewer(t) {
   for (const asset of ['preview-menu', 'ai-markdown', 'ai-artifacts', 'report-editor']) {
     w.eval(read('assets/' + asset + '.js'));
   }
-  // The shipped asset lacks the Copy formatter. Observe its input at the boundary.
-  w.DexArtifacts = { ...w.DexArtifacts, artifactHtml: art => { io.theme = art.theme; return 'fixture'; } };
   await w.eval(d.querySelector('script:not([src])').textContent);
   const choose = (id, value) => {
     el(id).value = value;
@@ -65,7 +79,8 @@ test('different fields preview immediately and rebase on canonical replies', asy
     el(id).click();
     assert.match(el('copyStatus').textContent, /try again/i);
   }
-  assert.equal(exports.length + io.copies, 0);
+  assert.equal(exports.length + io.writes.length, 0);
+  assert.equal(io.requests.length, 0);
   assert.equal(el('reportEditTools').hidden, true);
   message.artifact.annotations = [];
   await accept({ theme: 'modern', pattern: 'hatch' });
@@ -77,11 +92,15 @@ test('different fields preview immediately and rebase on canonical replies', asy
   assert.equal(el('font').value, 'editorial');
   assert.equal(body().font, 'editorial');
   assert.deepEqual(message.artifact.annotations, []);
-  assert.equal(exports.length + io.copies, 0);
+  assert.equal(exports.length + io.writes.length, 0);
   el('btnCopy').click();
   el('btnExportHtml').click();
-  assert.equal(io.copies, 1);
-  assert.equal(io.theme, 'modern');
+  await tick();
+  assert.equal(io.requests.length, 1);
+  assert.equal(io.requests[0].theme, 'modern');
+  assert.equal(io.requests[0].font, 'editorial');
+  assert.equal(io.requests[0].pattern, 'hatch');
+  assert.deepEqual(io.writes, [serialize(message.artifact).html]);
   assert.deepEqual(exports[0], message.artifact);
 });
 
@@ -230,3 +249,144 @@ test('settled edit replacement keeps output usable', async t => {
   assert.equal(exports[0].title, 'Edited');
   assert.equal(exports[0].theme, 'brief');
 });
+
+test('Copy writes standalone HTML source only, preserving focus and position', async t => {
+  const { w, d, io, el, message } = await viewer(t);
+  const copy = el('btnCopy');
+  Object.assign(message.artifact, { settings: 'private', annotations: [{ note: 'private' }],
+    dynamicData: [{ query: 'private' }], html: 'private' });
+  el('btnEditReport').click();
+  d.querySelector('.dxa-report-title').textContent = 'private draft';
+  copy.click();
+  el('cancelReportEdit').click();
+  copy.focus();
+  assert.equal(io.requests.length, 0);
+  // Native keyboard activation delivers a click with detail zero.
+  copy.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 0 }));
+  await tick();
+  assert.equal(d.activeElement, copy);
+  assert.equal(w.scrollY, 120);
+  assert.equal(w.location.search, '?chat=c&i=0&b=1');
+  assert.equal(io.writes.length, 1);
+  assert.match(io.writes[0], /^<!doctype html>[\s\S]*<style>[\s\S]*<h1>Fixture<\/h1>/);
+  assert.match(io.writes[0], /A &amp; &lt;sample&gt; <strong>bold<\/strong>/);
+  assert.doesNotMatch(io.writes[0], /private|<button|<script|<sample>|data-report-edit/);
+  assert.doesNotMatch(JSON.stringify(io.requests), /private/);
+  assert.equal(el('copyStatus').textContent, 'Copied to clipboard.');
+  for (const id of ['btnExportHtml', 'btnExportPdf', 'btnExportMd']) {
+    el(id).click();
+    await tick();
+  }
+  assert.deepEqual(io.formats, [['html', '', ''], ['pdf', '', ''],
+    ['md', '', w.DexArtifacts.toMarkdown(message.artifact)]]);
+  assert.equal(io.writes.length, 1);
+});
+
+test('Copy failures stay plain and require explicit retry', async t => {
+  const { w, io, el } = await viewer(t);
+  const click = () => el('btnCopy').dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 1 }));
+  const refused = async () => { throw Error('/private/path'); };
+  for (const fn of [refused, () => ({ ok: false, error: '/private/path' }),
+    () => ({ ok: true, kind: 'site', html: 'wrong' }), () => ({ ok: true, kind: 'report', html: ' ' })]) {
+    io.serialize = fn;
+    click();
+    await tick();
+    assert.match(el('copyStatus').textContent, /^Copy not available here\.$|^Could not prepare report HTML\.$/);
+    assert.equal(io.writes.length, 0);
+  }
+  io.serialize = serialize;
+  const sink = w.navigator.clipboard;
+  const write = sink.writeText;
+  let attempts = 0;
+  sink.writeText = () => { attempts++; return refused(); };
+  click();
+  await tick();
+  assert.equal(attempts, 1);
+  assert.equal(el('copyStatus').textContent, 'Copy not available here.');
+  sink.writeText = write;
+  click();
+  await tick();
+  assert.equal(io.writes.length, 1);
+  assert.equal(el('copyStatus').textContent, 'Copied to clipboard.');
+});
+
+test('Copy rejects a mismatched loaded chat', async t => {
+  const { io, el } = await viewer(t, 'other');
+  el('btnCopy').click();
+  await tick();
+  assert.equal(io.requests.length, 0);
+});
+
+for (const change of ['id', 'artifact', 'pagehide', 'style', 'editor']) {
+  test('Copy drops delayed HTML after ' + change, async t => {
+    const { w, io, el, message, choose, accept } = await viewer(t);
+    let finish;
+    io.serialize = art => new Promise(resolve => { finish = () => resolve(serialize(art)); });
+    el('btnCopy').click();
+    el('btnCopy').click();
+    assert.equal(io.requests.length, 1);
+    if (change === 'id') message.id = 'other';
+    if (change === 'artifact') message.artifact = { ...message.artifact };
+    if (change === 'pagehide') w.dispatchEvent(new w.PageTransitionEvent('pagehide'));
+    if (change === 'editor') el('btnEditReport').click();
+    if (change === 'style') {
+      choose('theme', 'brief');
+      await accept({ theme: 'brief' });
+    }
+    finish();
+    await tick();
+    assert.equal(io.writes.length, 0);
+    assert.doesNotMatch(el('copyStatus').textContent, /copied/i);
+  });
+}
+
+for (const phase of ['hidden', 'returned', 'writing']) {
+  test('Copy visibility change while ' + phase, async t => {
+    const { w, d, io, el, choose, accept } = await viewer(t);
+    const copy = el('btnCopy');
+    copy.focus();
+    assert.equal(d.activeElement, copy);
+    function visibility(state) {
+      Object.defineProperty(d, 'visibilityState', { configurable: true, value: state });
+      Object.defineProperty(d, 'hidden', { configurable: true, value: state === 'hidden' });
+      d.dispatchEvent(new w.Event('visibilitychange', { bubbles: true }));
+    }
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const writing = phase === 'writing';
+    if (writing) {
+      w.navigator.clipboard.writeText = html => { io.writes.push(html); return pending; };
+    } else io.serialize = async art => { await pending; return serialize(art); };
+    copy.click();
+    await tick();
+    assert.equal(io.requests.length, 1);
+    assert.equal(io.writes.length, Number(writing));
+    visibility('hidden');
+    if (phase !== 'hidden') {
+      visibility('visible');
+      visibility('hidden');
+      visibility('visible');
+    }
+    finish();
+    await tick();
+    assert.equal(io.writes.length, Number(writing));
+    assert.equal(el('copyStatus').textContent, '');
+    if (phase === 'hidden') {
+      copy.click();
+      await tick();
+      visibility('visible');
+    }
+    await tick();
+    assert.equal(io.requests.length, 1);
+    choose('theme', 'brief');
+    copy.click();
+    await accept({ theme: 'brief' });
+    assert.equal(io.requests.length, 1);
+    copy.focus();
+    copy.click();
+    await tick();
+    assert.equal(io.requests.length, 2);
+    assert.equal(io.writes.length, Number(writing) + 1);
+    assert.equal(el('copyStatus').textContent, 'Copied to clipboard.');
+  });
+}

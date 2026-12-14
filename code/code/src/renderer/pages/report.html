@@ -395,6 +395,9 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   let chatId = params.get('chat') || '';
   let index = parseInt(params.get('i'), 10);
   let message = null;
+  let copyTarget = null;
+  let copyBusy = false;
+  let copyRevision = 0;
   const editButton = document.getElementById('btnEditReport');
   const editor = window.DexReportEditor.make({
     root: wrap, toolbar: document.getElementById('reportEditTools'),
@@ -408,6 +411,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
       const result = await window.dexerion.invoke('dex:ai-report-edit', { chatId, index, changes });
       if (result?.ok && result.artifact) {
         message.artifact = result.artifact;
+        if (copyTarget) copyTarget.art = result.artifact;
         document.title = (result.artifact.title || 'Report') + ' — Dexerion';
       }
       return result;
@@ -416,6 +420,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     controls(on) {
       bar.classList.toggle('report-edit-mode', on);
       if (on) {
+        copyRevision++;
         closeAll(false);
         document.getElementById('reportEditMessage').textContent = 'Type directly on the report.';
       } else editButton.focus({preventScroll:true});
@@ -1155,6 +1160,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   let lookClosed = false;
   window.addEventListener('pagehide', event => {
     lookClosed = true;
+    copyRevision++;
     if (!event.persisted) { lookQueue = null; return; }
     const q = lookQueue;
     if (!currentLook(q)) return;
@@ -1183,7 +1189,11 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   }, true);
 
   function currentLook(q) {
-    return q && q === lookQueue && !window.closed && q.chatId === chatId && q.index === index &&
+    return q === lookQueue && currentReport(q);
+  }
+
+  function currentReport(q) {
+    return q && !window.closed && q.chatId === chatId && q.index === index &&
       q.message === message && q.id === message?.id && q.art === message?.artifact && q.art.kind === 'report';
   }
 
@@ -1220,6 +1230,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     const field = Object.keys(patch)[0];
     const older = q.pending.findIndex((item, i) => i > 0 && field in item);
     if (older > 0) q.pending.splice(older, 1);
+    copyRevision++;
     q.pending.push(patch);
     renderPreservingView();
     if (lookQueue.pending.length === 1) saveLooks(lookQueue);
@@ -1350,14 +1361,35 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     clearTimeout(copyStatusTimer);
     copyStatusTimer = setTimeout(() => { copyStatus.textContent = ''; }, 3200);
   }
+  // A return to the viewer must not revive an earlier Copy activation.
+  const copyVisible = () => document.visibilityState === 'visible' && !document.hidden;
+  document.addEventListener('visibilitychange', () => {
+    if (!copyVisible()) copyRevision++;
+  });
   document.getElementById('btnCopy').addEventListener('click', async () => {
-    const art = message && message.artifact;
-    if (!art) return;
-    const html = window.DexArtifacts.artifactHtml(art);
+    if (copyBusy || editor.active || lookClosed || window.closed || !copyVisible()) return;
+    if (!currentReport(copyTarget)) return showCopyStatus('Reopen this report and try again.');
+    const revision = copyRevision;
+    const current = () => revision === copyRevision && copyVisible() && currentReport(copyTarget);
+    copyBusy = true;
+    showCopyStatus('');
     try {
-      await navigator.clipboard.writeText(html);
-      showCopyStatus('Copied to clipboard.');
-    } catch { showCopyStatus('Copy not available here.'); }
+      // Same normalized standalone document as HTML export, without reading notes.
+      const { title, kicker, subtitle, summary, executiveSummary, blocks, sections, findings,
+        references, chart, theme, paper, pattern, font } = copyTarget.art;
+      const artifact = { kind: 'report', title, kicker, subtitle, summary, executiveSummary,
+        blocks, sections, findings, references, chart, theme, paper, pattern, font };
+      const result = await window.dexerion.invoke('dex:ai-artifact-html', { artifact });
+      if (!current()) return;
+      if (result?.ok !== true || result.kind !== 'report' || typeof result.html !== 'string' ||
+          !result.html.trim()) return showCopyStatus('Could not prepare report HTML.');
+      await navigator.clipboard.writeText(result.html);
+      if (current()) showCopyStatus('Copied to clipboard.');
+    } catch {
+      if (current()) showCopyStatus('Copy not available here.');
+    } finally {
+      copyBusy = false;
+    }
   });
   // Export controls: real, functional format actions with a visible text
   // status line. Busy state disables every export button while work is in
@@ -1582,7 +1614,12 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
       : messages.find((m) => m.artifact && m.artifact.kind === 'report');
     if (!found || !found.artifact) throw new Error('This report is no longer available.');
     message = found;
+    const requestedIndex = index;
     index = messages.indexOf(found);
+    if (chatId && (!params.has('chat') || params.get('chat') === chatId) &&
+        (!params.has('i') || requestedIndex === index)) {
+      copyTarget = { chatId, index, message, id: message.id, art: message.artifact };
+    }
     if (!params.get('chat')) {
       try { history.replaceState(null, '', location.pathname + '?chat=' + encodeURIComponent(chatId) + '&i=' + index); } catch {}
     }
