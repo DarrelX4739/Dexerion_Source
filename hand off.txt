@@ -98,3 +98,7 @@ Exact e5cd9e18aa3b9de87872b07c049267784f7ede9c, tree 1787b0357042843b5facc5e5f3c
 ---
 2026-12-14 20:45 AEDT | DEXI-DOWNLOAD-TRASH-MESSAGE-001 | LANDED_E_DEV (scoped offline)
 Exact 81cb317d52db19c29bda10f8920d0137a8dcf50a, tree 39e23986617ca4b9bc31a00f2d30331759fce6fd, one reviewed source assignment and existing fixture from e5cd9e18aa3b9de87872b07c049267784f7ede9c. Independent 50/50 with extra mocked renderer controls; Cloud adjacent 54/54 both revisions and synthetic negative controls. New removal failures use app-owned retry guidance; no changes to past records or Delete behavior; no actual exposure observation. Stable unchanged; no runtime, installer, performance or release result.
+
+## DEXI-NEW-TAB-FIRST-TASK-READ-001 · 2026-12-14 22:07 AEDT · LANDED E-dev
+
+Commit 1f7e96b95844424e7dc1b87cec9c15233149ddd4; tree 31fcb8f0629b30ad80b3a0bee0973fa367a24663; sole parent 81cb317d52db19c29bda10f8920d0137a8dcf50a. Two-file error-only change: New Tab Tasks now offers Retry after the first list request fails, through the existing read path. Independent 18/18 tested with synthetic DOM (three adjacent builder checks); ordinary UI and Tasks behavior preserved. Ready for exact landing readback. S-Release unchanged; native, Windows, performance and release verification remain open. The earlier complete 1,281 offline passes were on the parent, not this commit.
