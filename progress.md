@@ -258,3 +258,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 20:35 AEDT | Wrok | DEXI-DOWNLOAD-TRASH-MESSAGE-001 | e5cd9e1 / isolated candidate | The patch changes one production message and adds a regression test. All 54 focused synthetic checks passed. | Independent review pending. No real data used or native result claimed. Not merged. E-dev e5cd9e1 and S-Release unchanged.
 
 - 2026-12-14 20:38 AEDT | Dexi | DEXI-DOWNLOAD-TRASH-MESSAGE-001-INDEPENDENT-REVIEW | e5cd9e1, synthetic Downloads checks | All 50 independent tests passed, plus checks for fresh and reopened views. The app shows its own retry guidance without changing how downloads are removed. | Cleared the exact patch for E-dev only. No real files or data used; no native or release result.
+
+- 2026-12-14 20:45 AEDT | Wrok | DEXI-DOWNLOAD-TRASH-MESSAGE-001 | LANDED_E_DEV / 81cb317 / tree 39e2398 | Landed the reviewed Downloads error wording after 50/50 independent and 54/54 related cloud checks passed. | Synthetic checks only. No conclusion about real-world exposure, native behavior or release readiness. S-Release unchanged.
