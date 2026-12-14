@@ -17,7 +17,7 @@
 .dl-meta small{color:var(--pmuted);font-family:var(--font-mono);font-size:calc(11px * var(--dx-ui-scale, 1));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl-percent{color:var(--pfg-2);font-family:var(--font-mono);font-size:calc(11px * var(--dx-ui-scale, 1));flex:none}
 .dl-path{display:block;color:var(--pfaint);font-family:var(--font-mono);font-size:calc(10.5px * var(--dx-ui-scale, 1));margin-top:calc(4px * var(--dx-ui-scale, 1));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dl-error,.dl-delete-status:not(:empty),.dl-open-status:not(:empty){display:block;color:var(--err);font-size:calc(11px * var(--dx-ui-scale, 1));margin-top:calc(6px * var(--dx-ui-scale, 1))}
+.dl-error,#folder-status:not(:empty),.dl-delete-status:not(:empty),.dl-open-status:not(:empty){display:block;color:var(--err);font-size:calc(11px * var(--dx-ui-scale, 1));margin-top:calc(6px * var(--dx-ui-scale, 1))}
 #download-transfer-status{margin:0;overflow-wrap:anywhere}
 #download-transfer-status:not(:empty){margin-bottom:calc(10px * var(--dx-ui-scale, 1))}
 .dl-progress{height:calc(5px * var(--dx-ui-scale, 1));margin-top:calc(10px * var(--dx-ui-scale, 1));overflow:hidden;background:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-pill)}
@@ -43,8 +43,9 @@
       <h1>Downloads</h1>
       <p>Files this profile has saved, with live progress while transfers are active.</p>
     </div>
-    <button class="btn ghost" id="folder">Open download folder</button>
+    <button class="btn ghost" id="folder" aria-describedby="folder-status">Open download folder</button>
   </div>
+  <small id="folder-status" role="status" aria-atomic="true"></small>
 </div>
 <div id="download-filters">
   <div class="dx-search"><input id="download-query" type="search" aria-label="Search downloads" placeholder="Search file names or sources" autocomplete="off" maxlength="160"></div>
@@ -93,6 +94,7 @@ window.addEventListener('pagehide',event=>{
   pageLive=false;
   cached=event.persisted;
   generation++;
+  folderStatus.textContent='';
   latestRequest++;
   clearTimeout(refreshTimer);
   clearDeleteFeedback();
@@ -541,7 +543,24 @@ function scheduleLoad(){
   clearTimeout(refreshTimer);
   refreshTimer=setTimeout(()=>{if(scheduled===generation)return load();},50);
 }
-document.getElementById('folder').onclick=()=>window.dexerion.invoke('dex:download-folder');
+const folderButton=document.getElementById('folder');
+const folderStatus=document.getElementById('folder-status');
+folderButton.addEventListener('keydown',event=>{
+  if(activationKey(event)&&(event.repeat||folderButton.hasAttribute('aria-disabled')))event.preventDefault();
+});
+folderButton.onclick=async()=>{
+  if(!liveList()||folderButton.hasAttribute('aria-disabled'))return;
+  const started=generation;
+  folderButton.setAttribute('aria-disabled','true');
+  folderStatus.textContent='';
+  let opened=false;
+  try{opened=await window.dexerion.invoke('dex:download-folder')===true;}
+  catch{ /* Keep IPC errors out of the page. */ }
+  folderButton.removeAttribute('aria-disabled');
+  if(!opened&&started===generation&&liveList()&&folderButton.isConnected){
+    folderStatus.textContent='Could not open the download folder. Check the download location in Settings and try again.';
+  }
+};
 list.addEventListener('click',event=>{
   const retry=event.target.closest?.('.dx-error > button');
   // Move keyboard focus before Retry removes its own button, not after the read.

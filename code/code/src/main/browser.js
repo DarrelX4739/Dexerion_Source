@@ -7451,7 +7451,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       openingDownloads.delete(id);
     }
   });
-  ipcMain.handle('dex:download-folder', (e) => { needChrome(e); shell.openPath(S.settings.downloadDir); });
+  ipcMain.handle('dex:download-folder', async (e) => {
+    needChrome(e);
+    try {
+      return (await shell.openPath(S.settings.downloadDir)) === '';
+    } catch {
+      return false;
+    }
+  });
   ipcMain.handle('dex:download-cancel', (e, id) => {
     needChrome(e);
     const rec = S.downloads.find(download => download.id === id);
