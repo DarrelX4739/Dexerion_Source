@@ -7345,6 +7345,24 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   ipcMain.handle('dex:history', (e, q, limit) => {
     const { A } = Aof(e);
     const query = String(q || '').toLowerCase();
+    if (query && limit === 300 && Array.isArray(A.history) && A.history.length > limit) {
+      const rows = A.history;
+      const result = [];
+      const matches = h => (h.title + ' ' + h.url).toLowerCase().includes(query);
+      for (let i = 0; i < rows.length; i++) {
+        if (!(i in rows)) continue;
+        const h = rows[i];
+        if (result.length < limit) {
+          if (matches(h)) result.push(h);
+        } else if (typeof h.title !== 'string' || typeof h.url !== 'string' ||
+                   h.title.length + h.url.length > 1e6) {
+          // History loads raw JSON. Preserve coercion errors after the UI cap,
+          // and still evaluate oversized strings to preserve length errors.
+          matches(h);
+        }
+      }
+      return result;
+    }
     const list = query ? A.history.filter(h => (h.title + ' ' + h.url).toLowerCase().includes(query)) : A.history;
     return list.slice(0, limit || 200);
   });
