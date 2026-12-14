@@ -127,7 +127,7 @@ test('native Address accelerator transfers real keyboard ownership before select
 function task(id) {
   return { id, title:'Task '+id, notes:'', priority:'medium', done:false, dueMs:2e12, hasTime:false };
 }
-async function shell(t, railMode = 'expanded', gate = null) {
+async function shell(t, railMode = 'expanded', gate = null, {listGate, tasks} = {}) {
   const errors = [], calls = [], listeners = new Map();
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'shell.html'), 'utf8'), {
     url:'https://shell.example/shell.html', runScripts:'outside-only', pretendToBeVisual:true,
@@ -144,7 +144,7 @@ async function shell(t, railMode = 'expanded', gate = null) {
       tabFolders:[{id:'folder',root:'bar',parentId:null,name:'Research'}]},bookmarksBar:true,
     account:{id:'default',name:'Personal'},accounts:[],ui:{theme:'dark',fontSize:'medium'},extensions:[],downloads:[],
     pomodoro:{running:false,phase:'idle',workMin:25,breakMin:5,remainMs:1500000,volume:40,sound:'off',blocklist:[]},
-    tasks:[task('A'),task('B'),task('C'),task('D')],
+    tasks:tasks || [task('A'),task('B'),task('C'),task('D')],
   };
   const on = (key, fn) => {
     const list = listeners.get(key) || []; list.push(fn); listeners.set(key,list);
@@ -158,7 +158,11 @@ async function shell(t, railMode = 'expanded', gate = null) {
       if (gate) await gate;
       return snapshot;
     }
-    if (key === 'dex:tasks-list') return structuredClone(state.tasks);
+    if (key === 'dex:tasks-list') {
+      const list = structuredClone(state.tasks);
+      if (listGate) await listGate;
+      return list;
+    }
     if (key === 'dex:quick-notes' && args[0]==='read') return '';
     if (key === 'dex:ai-status') return {hasKey:false};
     if (key === 'dex:tab-pin') return true;
@@ -339,6 +343,77 @@ test('bookmarks, workspace, split focus, window captions and compact tool dismis
   assert.equal($('#sidebar-tool-popup').hidden,true);
   assert.equal(doc.activeElement,$('#tm-open'));
 });
+
+const taskIds = doc => Array.from(doc.querySelectorAll('#tk-list .tk-row'), row => row.dataset.taskId);
+
+for (const pending of ['dex:tasks-list', 'dex:get-state', 'dragend']) {
+  test('direct task update survives ' + pending, async t => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const {w,doc,emit} = await shell(t, 'expanded', pending === 'dex:get-state' ? gate : null,
+      {tasks:[task('A')],listGate:pending === 'dex:tasks-list' ? gate : null});
+    doc.querySelector('[data-tool-id="tasks"]').click();
+    emit('dex:tasks-updated', [task('A'),task('peer')]);
+    const ids = taskIds(doc);
+    assert.deepEqual(ids, ['A','peer']);
+    release();
+    await tick();
+    if (pending === 'dragend') doc.dispatchEvent(new w.Event('dragend'));
+    assert.deepEqual(taskIds(doc), ids);
+  });
+}
+
+for (const scenario of ['peer','removed','early','interrupted','offline','detached','sync']) {
+  test('task Add with ' + scenario + ' snapshot', async t => {
+    const {w,doc,$,emit,state} = await shell(t, 'expanded', null, {tasks:[task('A')]});
+    const saved = [task('A'),task('saved')], both = [...saved,task('peer')];
+    const original = w.dexerion.invoke;
+    let reply, reconcile, reads = 0;
+    w.dexerion.invoke = (ch,...args) => {
+      if (ch === 'dex:tasks-add') return scenario === 'sync' ? saved : new Promise(r => { reply = r; });
+      if (ch === 'dex:tasks-list') {
+        reads++;
+        if (scenario === 'offline') return Promise.reject(new Error('offline'));
+        return new Promise(r => { reconcile = r; });
+      }
+      return original(ch,...args);
+    };
+    $('[data-tool-id="tasks"]').click();
+    $('#tk-add-toggle').click();
+    const title = $('#tk-title');
+    title.value = 'Task saved';
+    $('#tk-date').value = '2031-02-02';
+    $('#tk-form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+    title.value = 'Next draft';
+    const early = [task('A'),task('peer')];
+    if (scenario !== 'sync') {
+      emit('dex:tasks-updated', scenario === 'peer' || scenario === 'removed' ? both : early);
+      if (scenario === 'removed') emit('dex:state', {...state,tasks:early});
+      reply(saved);
+    }
+    await tick();
+    assert.equal($('#tk-add').disabled,false);
+    assert.equal(title.value,'Next draft');
+    assert.equal(doc.activeElement,title);
+    assert.equal($('#tk-err').hidden,true);
+    if (scenario === 'sync') return assert.deepEqual(taskIds(doc),['A','saved']);
+    if (scenario === 'peer') {
+      assert.deepEqual(taskIds(doc),['A','saved','peer']);
+      assert.equal(reads,0);
+      emit('dex:tasks-updated',saved);
+      return assert.deepEqual(taskIds(doc),['A','saved']);
+    }
+    assert.deepEqual(taskIds(doc),['A','peer']);
+    assert.equal(reads,1);
+    if (scenario === 'interrupted') emit('dex:tasks-updated',[task('A')]);
+    if (scenario === 'detached') $('#tk-form').remove();
+    reconcile?.(scenario === 'removed' ? early : both);
+    await tick();
+    assert.equal(reads,1);
+    assert.deepEqual(taskIds(doc), scenario === 'early'
+      ? ['A','saved','peer'] : scenario === 'interrupted' ? ['A'] : ['A','peer']);
+  });
+}
 
 test('sidebar task submission is single-flight; errors and intervening edits preserve the draft for retry', async t => {
   const {w,$} = await shell(t);

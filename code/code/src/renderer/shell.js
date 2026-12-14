@@ -130,7 +130,11 @@ function updateWindowOverlay() {
 }
 window.addEventListener('dex-ui-zoom-updated', () => requestAnimationFrame(reportChrome));
 
+// Each IPC snapshot replaces the array. Its identity guards pending reads
+// in this window without treating task dates as a list revision.
+let TASKS = [];
 async function refresh() {
+  const tasksAtRequest = TASKS;
   // A save or navigation can push newer state while this snapshot is in
   // flight. Never repaint an old palette, tab or workspace over that push.
   const atRequest = S, palette = window.DexShellAppearance.lastChange;
@@ -138,7 +142,7 @@ async function refresh() {
   if (!latest || S !== atRequest) return;
   const now = window.DexShellAppearance.lastChange;
   S = now !== palette ? { ...latest, ui: { ...latest.ui, ...now } } : latest;
-  render(S);
+  render(S, tasksAtRequest === TASKS);
 }
 
 // Private source experiment: leave off until installed parity and native measurements.
@@ -148,10 +152,10 @@ window.dexerion.on('dex:state', experimentalFoldFindState
   ? (s) => {
       const activeTabId = s?.active; // Match the independent stock listener's input.
       S = s;
-      render(s);
+      render(s, true);
       onFoldedFindState?.(activeTabId);
     }
-  : (s) => { S = s; render(s); });
+  : (s) => { S = s; render(s, true); });
 window.dexerion.on('dex:store-detected', ({ url }) => {
   pendingStoreUrl = url;
   $('#store-banner').hidden = false;
@@ -167,7 +171,7 @@ window.dexerion.on('dex:html-fullscreen', (on) => {
   if (!on) reportChrome();
 });
 
-function render(s) {
+function render(s, acceptTasks = false) {
   // theme / accent / layout
   window.DexShellAppearance.applySnapshot(s.ui);
   document.body.classList.add('vertical');
@@ -192,7 +196,9 @@ function render(s) {
   updateTabFailure(s.tabFailure, s.navigationWaiting);
   updateChromeRest(s);
   updateTimer(s);
-  updateTasks(s);
+  // Local drag/group repaints reuse S, which can predate a task push.
+  if (acceptTasks) updateTasks(s.tasks);
+  else renderTasks();
   updateInspector(s);
   updateMemBar(s);
 }
@@ -2447,18 +2453,17 @@ refresh();
 // ---------- Tasks (additive; timer/rail logic above untouched) ----------
 // Lists arrive sorted from the main process (due date, then priority, then
 // oldest first). The shell only renders + forwards CRUD over dex:tasks-*.
-let TASKS = [];
-function updateTasks(s) {
-  if (s && Array.isArray(s.tasks)) { TASKS = s.tasks; renderTasks(); }
+function updateTasks(list) {
+  if (Array.isArray(list)) { TASKS = list; renderTasks(); }
 }
 window.dexerion.on('dex:tasks-updated', (list) => {
-  TASKS = Array.isArray(list) ? list : [];
-  renderTasks();
+  updateTasks(Array.isArray(list) ? list : []);
 });
 async function tasksRefresh() {
+  const atRequest = TASKS;
   try {
     const list = await window.dexerion.invoke('dex:tasks-list');
-    if (Array.isArray(list)) { TASKS = list; renderTasks(); }
+    if (TASKS === atRequest && _tkForm?.isConnected) updateTasks(list);
   } catch {}
 }
 const TASK_DATE_OPTIONS = { month: 'short', day: 'numeric' };
@@ -2640,12 +2645,18 @@ if (_tkForm) _tkForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (tkAdding) return;
   tkShowErr('');
-  const draft = tkReadDraft();
+  const draft = tkReadDraft(), atSubmit = TASKS;
   tkAdding = true;
   $('#tk-add').disabled = true;
   try {
     const res = await window.dexerion.invoke('dex:tasks-add', { ...draft, title:draft.title.trim() });
-    if (Array.isArray(res)) { TASKS = res; renderTasks(); }
+    if (TASKS === atSubmit) updateTasks(res);
+    else if (Array.isArray(res) && _tkForm.isConnected) {
+      // Add returns a whole list, not the saved ID. If anything is missing
+      // it could also have been deleted. Verify once, never merge the reply.
+      const ids = new Set(TASKS.map(t => t.id));
+      if (res.some(t => !ids.has(t.id))) void tasksRefresh();
+    }
     // A slow write must neither double-submit on Enter nor erase a new
     // draft the person started typing before the first write finished.
     const current = tkReadDraft();
