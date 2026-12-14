@@ -126,3 +126,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 13:25 AEDT | Wrok | DEXI-HISTORY-CLEAR-001 | E-dev da7f16f7f45e54bb98f009b3bc1289b308358e08 / generated data | Reproduced Settings reporting Clear History success when saving failed. Accepted a scoped fix for implementation. | Candidate not yet tested or merged. No native, installer or release result.
 
 - 2026-12-14 13:27 AEDT | Dexi | DEXI-HISTORY-CLEAR-001-DESIGN | da7f16f, isolated design review | Accepted a candidate design that distinguishes clearing both stores from a partial or refused write. Confirmation remains tied to the originating Settings page and account. | Exact candidate and failure tests pending. No data cleared, landing approval or native result.
+
+- 2026-12-14 13:35 AEDT | Wrok | DEXI-HISTORY-CLEAR-001 | da7f16f / isolated candidate | Verified all four file blobs. Focused checks passed 45/45, including two baseline controls. The broad offline rerun after normalization passed 1,124, with 0 failures and 4 skips. | Independent approval pending. E-dev and S-Release unchanged. No native result.
