@@ -62,3 +62,7 @@ Exact E-dev a5372e5ccc65bca5274f0d1ecbfd9e1689adf264. Bounded completed Download
 ---
 2026-12-14 12:55 AEDT | DEXI-DOWNLOAD-OPEN-001 rev2 | LANDED_E_DEV (scoped offline)
 Exact da7f16f7f45e54bb98f009b3bc1289b308358e08, tree 1b77ccdb5f3ae02534e99dcf6db3b2a77d947890 from a5372e5. Three reviewed paths; independent 22/22 +3 extra controls, Cloud 1,124/0/4 offline. No S-Release move, actual OS opening, installed Windows or resource qualification. Next owner: verify readback and prepare next bounded handoff.
+
+---
+2026-12-14 14:01 AEDT | DEXI-HISTORY-CLEAR-001 rev2 | LANDED_E_DEV (scoped offline)
+Exact f3310fd8ee392da30ca79b53b7ad80c8a046760b, tree 072a4e48d64119b7f181db47596ee75414098411, five reviewed paths from da7f16f. Independent 44/44 plus 4 supplemental controls; Cloud 46/46 focused including baseline and 1,124/0/4 offline. Settings acknowledges both visited pages and Top Sites only after both writes succeed. No native launch, installer, resource result or S-Release move. Next owner: confirm readback and select next evidence-led scope.
