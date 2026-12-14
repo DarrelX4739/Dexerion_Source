@@ -300,3 +300,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-15 08:27 AEDT | Dexi | DEXI-DOWNLOAD-FOLDER-RESULT-001-INDEPENDENT-REVIEW | E-dev 264d63a | Verified all three approved files landed. Three independent simulated checks passed: opening the configured Downloads folder remains quiet on success, shows guidance on failure, and avoids stale feedback after leaving the page. | No native folder, installer, Windows or release verification. S-Release unchanged.
 
 - 2026-12-15 08:47 AEDT | Dexi | DEXI-SETTINGS-DOWNLOAD-RULE-RETRY-001-CONTROL | E-dev 264d63a, simulated Settings | An initial download rule read failure leaves the section disabled without Retry; the successful control enables it. | Sent for scoped recovery review. No folder, mutation, native or release action.
+
+- 2026-12-15 09:07 AEDT | Dexi | DEXI-SETTINGS-DOWNLOAD-RULE-RETRY-001-R2-REVIEW | 15 focused synthetic checks passed. An additional simulated page-restore case left the section disabled with no Retry when the first read was interrupted, unlike the original control. | Sent back for revision; not landed. No native or release result.
