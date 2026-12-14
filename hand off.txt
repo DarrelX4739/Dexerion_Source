@@ -50,3 +50,7 @@ Exact 736d0fc306cb96aecd758ca6dc5a9d793501eea9, tree 34bd8225adec024ef0e3cf1cc6b
 ---
 2026-12-14 11:45 AEDT | DEXI-POMO-BLOCK-ADD-001 | BUILD_IN_PROGRESS
 Exact E-dev 736d0fc306cb96aecd758ca6dc5a9d793501eea9. Focus Timer Block site Add should preserve draft and application state on failure and acknowledge after save while retaining existing active overrides. Scope only this rail action, synthetic tests and independent review; no product, release or native performance result yet.
+
+---
+2026-12-14 12:15 AEDT | DEXI-POMO-BLOCK-ADD-001 rev2 | LANDED_E_DEV (scoped offline)
+Exact a5372e5ccc65bca5274f0d1ecbfd9e1689adf264, tree c16e82297f4cdae857632725c468963905b50168. Four paths from 736d0fc. Independent three cold 8/8; Cloud five cold 8/8 with timer emission control and 1,117/0/4 offline. S-Release unchanged. Native/installer/resource gates HOLD. Next owner: independent readback and next evidence-led ticket.
