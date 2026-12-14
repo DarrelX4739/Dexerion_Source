@@ -204,3 +204,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 17:25 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | Revision 2 held / synthetic viewer | All 37 scoped offline checks passed, but an independent scenario showed that saving the same report in the full Editor could silently discard a queued note. | Accepted revision 3 under the same ticket. E-dev and S-Release unchanged. No Windows, resource or installer result.
 
 - 2026-12-14 17:35 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | Revision 3 / isolated candidate | Corrected the order of report and queued note saves. All 43 focused offline checks passed. | Independent review pending. E-dev and S-Release unchanged. No native or installer result.
+
+- 2026-12-14 17:38 AEDT | Dexi | DEXI-REPORT-NOTE-RETRY-001-REV3-REVIEW | 3f34c455, synthetic viewer | All 43 candidate checks passed. An extra check showed that waiting for a note save could disable both Save and Cancel without saying why. | Held for responsive editor feedback and recovery. No native, installer or release result.
