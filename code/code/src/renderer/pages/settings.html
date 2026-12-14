@@ -916,7 +916,23 @@ initDownloadRule();
     return saveField('skin',id,value=>{skin=value;paintSkin();});
   });
   paintSkin();
-  document.getElementById('clear').onclick=async()=>{try{if(await window.dexerion.invoke('dex:confirm',{message:'Clear all history?',action:'Clear history'})){await window.dexerion.invoke('dex:history-clear');toast();}}catch(err){await window.dexerion.invoke('dex:notice', err.message).catch(()=>{});}};
+  const clearHistoryButton=document.getElementById('clear');
+  clearHistoryButton.onclick=async()=>{
+    if(clearHistoryButton.disabled)return;
+    clearHistoryButton.disabled=true;
+    try{
+      const result=await window.dexerion.invoke('dex:history-clear');
+      if(result==='cleared')toast('Visited pages and Top Sites cleared for this profile.');
+      else if(result==='partial')toast('Visited pages were cleared, but top sites could not be cleared. Try again.',true);
+      else if(result==='unreadable')toast('History or top sites could not be read. Check storage and restart before trying again.',true);
+      else if(result==='busy')toast('History is already being cleared for this profile.',true);
+      else if(result!=='cancelled')toast('Could not confirm that history and top sites were cleared. Try again.',true);
+    }catch{
+      toast('Could not confirm that history and top sites were cleared. Try again.',true);
+    }finally{
+      clearHistoryButton.disabled=false;
+    }
+  };
   async function loadLogins(){
     const box=document.getElementById('logins');
     let ls;

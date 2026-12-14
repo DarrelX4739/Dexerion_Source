@@ -175,6 +175,7 @@ class ProfileStore {
   constructor() {
     this.dir = app.getPath('userData');
     this._unreadableAccountFiles = new Map();
+    this.pendingSettingsHistoryClears = new Set();
     this._unreadableSessionFiles = new Set();
     this._unreadableSettings = false;
     this._unreadableLogins = new Set();
@@ -359,10 +360,34 @@ class ProfileStore {
     } catch { return false; }
   }
 
-  // Same scope as Settings > Clear history, but acknowledge a Dexi request
-  // only after writing those two files. Do not flush unrelated account data.
-  // A later batched save must not resurrect an individually completed write.
-  clearAccountHistory(id, data) {
+  // Check both current files even if one fails. Keep failed keys protected
+  // from batched saves until loadAccountData reads the account again.
+  checkSettingsHistoryStores(id) {
+    const dir = this.accountDir(id);
+    const unreadable = this._unreadableAccountFiles.get(id) || new Set();
+    for (const key of ['history', 'topSites']) {
+      const file = path.join(dir, ACCOUNT_FILES[key]);
+      try {
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile()) { unreadable.add(key); continue; }
+        const value = readJson(file);
+        // Clearing replaces whole containers. Legacy entries and counts
+        // accepted by the loader must not disable ordinary saves.
+        const valid = key === 'history' ? Array.isArray(value)
+          : value && typeof value === 'object' && !Array.isArray(value);
+        if (!valid) unreadable.add(key);
+      } catch (error) {
+        if (error.code !== 'ENOENT' || !isMissingFile(file)) unreadable.add(key);
+      }
+    }
+    if (unreadable.size) this._unreadableAccountFiles.set(id, unreadable);
+    return !unreadable.has('history') && !unreadable.has('topSites');
+  }
+
+  // Settings requires a fresh preflight and explicit flush for each store.
+  // Dexi keeps its existing write policy and result contract.
+  clearAccountHistory(id, data, { strict = false } = {}) {
+    if (strict && !this.checkSettingsHistoryStores(id)) return {ok:false, unreadable:true};
     const unreadable = this._unreadableAccountFiles.get(id);
     if (unreadable?.has('history') || unreadable?.has('topSites') ||
         !Array.isArray(data?.history) || !data.topSites || typeof data.topSites !== 'object' || Array.isArray(data.topSites)) return {ok:false};
@@ -370,10 +395,10 @@ class ProfileStore {
     let clearedVisits = false;
     try {
       fs.mkdirSync(d, {recursive:true});
-      writeJsonAtomic(path.join(d, ACCOUNT_FILES.history), []);
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.history), [], { requireFlush: strict });
       data.history = [];
       clearedVisits = true;
-      writeJsonAtomic(path.join(d, ACCOUNT_FILES.topSites), {});
+      writeJsonAtomic(path.join(d, ACCOUNT_FILES.topSites), {}, { requireFlush: strict });
       data.topSites = {};
       return {ok:true};
     } catch {
@@ -624,6 +649,8 @@ class ProfileStore {
     try {
       const d = this.accountDir(id);
       fs.mkdirSync(d, { recursive: true });
+      // A queued save can fire while the Settings dialog is still open.
+      if (this.pendingSettingsHistoryClears.has(id)) this.checkSettingsHistoryStores(id);
       const unreadable = this._unreadableAccountFiles.get(id);
       const keys = navigationOnly ? ['history', 'topSites'] : Object.keys(ACCOUNT_FILES);
       const skipped = [];

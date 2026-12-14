@@ -34,7 +34,7 @@ test('About keeps release notes in Settings and themed confirmations protect his
       await invoke('dex:settings-save', { theme, accent: theme === 'dark' ? '#121212' : '#ffffff' });
       await settings('document.querySelector("#clear").click()');
       const prompt = await popupWindow(app, 'dialog.html');
-      await expect(prompt.getByRole('dialog', { name: 'Clear all history?' })).toBeVisible();
+      await expect(prompt.getByRole('dialog', { name: 'Clear visited pages and Top Sites for this profile?' })).toBeVisible();
       await expect(prompt.locator('html')).toHaveAttribute('data-theme', theme);
       const cancel = prompt.getByRole('button', { name: 'Cancel' });
       await expect(cancel).toBeFocused();

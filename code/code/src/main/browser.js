@@ -7370,7 +7370,42 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const { st, A } = Aof(e);
     return profile.deleteHistoryUrl(st.accountId, A, url);
   });
-  ipcMain.handle('dex:history-clear', (e) => { const { st, A } = Aof(e); A.history = []; A.topSites = {}; saveAcc(st.accountId); return true; });
+  ipcMain.handle('dex:history-clear', async (e, ...args) => {
+    if (args.length) return 'failed';
+    try {
+      const { st, tab } = needChrome(e);
+      const wc = e.sender, frame = e.senderFrame, win = st.win;
+      const owner = st.tabs.get(tab), id = st.accountId, account = getAccountMeta(id);
+      const epoch = tabReadDocumentEpoch.get(wc), url = frame.url;
+      // Same-URL reloads and a departure followed by Back invalidate consent.
+      const live = () => windows.get(st.id) === st && st.win === win && !win.isDestroyed() &&
+        !st.private && !st.preview && account && !profile.accountRegistryNeedsRecovery &&
+        st.accountId === id && getAccountMeta(id) === account && owner && st.tabs.get(tab) === owner &&
+        owner.view?.webContents === wc && !wc.isDestroyed() && !wc.isLoadingMainFrame() &&
+        frame === wc.mainFrame && frame.url === url && wc.getURL() === url &&
+        /^dexerion:\/\/settings\/?(?:[?#].*)?$/.test(url) && tabReadDocumentEpoch.get(wc) === epoch;
+      if (!Number.isSafeInteger(epoch) || !live()) return 'stale';
+      const pending = profile.pendingSettingsHistoryClears;
+      if (pending.has(id)) return 'busy';
+      pending.add(id);
+      try {
+        const { response } = await showBrowserDialog(win, {
+          title: 'Confirm action', type: 'danger', message: 'Clear visited pages and Top Sites for this profile?',
+          buttons: ['Cancel', 'Clear history'], cancelId: 0, defaultId: 0,
+        }, S.settings);
+        if (response !== 1) return 'cancelled';
+        if (!live()) return 'stale';
+        const result = profile.clearAccountHistory(id, accData(id), { strict: true });
+        if (result.ok === true) return 'cleared';
+        if (result.partial === true) return 'partial';
+        return result.unreadable ? 'unreadable' : 'failed';
+      } finally {
+        pending.delete(id);
+      }
+    } catch {
+      return 'failed';
+    }
+  });
 
   // downloads
   ipcMain.handle('dex:downloads', (e) => { needChrome(e); return S.downloads; });
