@@ -54,3 +54,7 @@ Exact E-dev 736d0fc306cb96aecd758ca6dc5a9d793501eea9. Focus Timer Block site Add
 ---
 2026-12-14 12:15 AEDT | DEXI-POMO-BLOCK-ADD-001 rev2 | LANDED_E_DEV (scoped offline)
 Exact a5372e5ccc65bca5274f0d1ecbfd9e1689adf264, tree c16e82297f4cdae857632725c468963905b50168. Four paths from 736d0fc. Independent three cold 8/8; Cloud five cold 8/8 with timer emission control and 1,117/0/4 offline. S-Release unchanged. Native/installer/resource gates HOLD. Next owner: independent readback and next evidence-led ticket.
+
+---
+2026-12-14 12:30 AEDT | DEXI-DOWNLOAD-OPEN-001 | READY_FOR_INDEPENDENT_REVIEW
+Exact E-dev a5372e5ccc65bca5274f0d1ecbfd9e1689adf264. Bounded completed Downloads Open should report failure without exposing OS details, support deliberate retry, and keep focus and unrelated actions. Three-path verified scratch patch, test adapter only. Independent review pending; no branch, native or release result.
