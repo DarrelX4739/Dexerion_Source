@@ -82,3 +82,7 @@ Exact 67a0a50a285ef437e1b406dda37dd8a4bc01abf5, tree cb76bcafcfba3d7d0b3d150e8af
 ---
 2026-12-14 16:55 AEDT | DEXI-REPORT-COPY-001 rev2 | LANDED_E_DEV (scoped offline)
 Exact 3f34c455a92f0a653492dc4c80f161d22ead737b, tree e361470b4a92defa7bec72110e4e0744ede9a67a from 67a0a50, two approved paths. Independent 26/26 and six additional controls. Cloud 26/26 and 1,163 offline passes with four skips. Standalone HTML source as text, with simulated clipboard and hidden-view checks; no OS/installer performance claim. S-Release unchanged. Next: verify exact readback and identify the next evidence-led task.
+
+---
+2026-12-14 18:15 AEDT | DEXI-REPORT-NOTE-RETRY-001 rev5 | LANDED_E_DEV (scoped offline)
+Exact a362289a802c028428c48cc3090ca8122d199e9a, tree 5534733797d5431d0db7d07f2e6fb900e53ff0fa, two approved paths, sole parent 3f34c455a92f0a653492dc4c80f161d22ead737b. Independent 49/49 plus two extra controls; Cloud 49/49 and 1,186 passed / 0 failed / 4 Windows-only skips. Preserves latest note intent after a rejected save, leaves editor usable and avoids retry on unchanged report. S-Release unchanged; no native, installer, product performance or release claim. Next: independent exact source readback.
