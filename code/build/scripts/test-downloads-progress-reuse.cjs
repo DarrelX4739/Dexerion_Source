@@ -134,7 +134,7 @@ if (process.argv.includes('--bench')) {
       original.click();
       await settle();
       assert.equal(original.hasAttribute('aria-disabled'), false);
-      await f.update([active(), row]);
+      await f.update([active(), complete(2,{state:'cancelled'}), row]);
       const open = button(f.list.lastElementChild, 'Open');
       assert.notEqual(open, original);
       assert.equal(f.document.activeElement, open);
@@ -142,7 +142,7 @@ if (process.argv.includes('--bench')) {
       if (allowed && key === 'Enter') open.click();
       assert.equal(calls, 1);
       assert.equal(allowed, false);
-      const other = button(f.list.lastElementChild, 'Delete');
+      const other = button(f.list, 'Retry');
       other.focus();
       assert.equal(dispatch(other, 'keydown', true), false);
       dispatch(other, 'keyup');
@@ -160,9 +160,9 @@ if (process.argv.includes('--bench')) {
 
   test('Open does not arm Space during pending IPC and clears gesture state on blur or hide', async t => {
     const f = fixture(html, t);
-    await f.update([complete(1)]);
+    await f.update([complete(1),complete(2,{state:'cancelled'})]);
     const open = button(f.list.firstElementChild, 'Open');
-    const other = button(f.list.firstElementChild, 'Delete');
+    const other = button(f.list, 'Retry');
     const space = (target, repeat = false) => target.dispatchEvent(new f.window.KeyboardEvent(
       'keydown', { key: ' ', code: 'Space', repeat, bubbles: true, cancelable: true }));
     const pending = Promise.withResolvers();
@@ -582,7 +582,7 @@ if (process.argv.includes('--bench')) {
       const replacement = button(f.list.children[0], next);
       assert.equal(f.document.activeElement, replacement);
       assert.equal(trigger(replacement, 'keydown', key, code, true), false);
-      await f.update([finished]);
+      await f.update([finished,complete(2,{state:'cancelled'})]);
       const open = button(f.list.children[0], 'Open');
       assert.equal(f.document.activeElement, open);
       assert.equal(trigger(open, 'keydown', key, code, true), false, 'do not open on the transfer key repeat');
@@ -591,7 +591,7 @@ if (process.argv.includes('--bench')) {
       assert.equal(trigger(open, 'keydown', key, code), true);
       assert.equal(trigger(open, 'keydown', key, code, true), false, 'a fresh Open press owns its repeats');
       trigger(open, 'keyup', key, code);
-      const other = button(f.list.firstElementChild, 'Delete');
+      const other = button(f.list, 'Retry');
       assert.equal(trigger(other, 'keydown', key, code, true), true, 'an unrelated repeat is not captured');
     }
   });
@@ -713,6 +713,307 @@ if (process.argv.includes('--bench')) {
     assert.equal(f.document.activeElement, search);
   });
 
+  const remove = 'dex:download-delete';
+  const feedback = f => f.list.querySelector('.dl-delete-status')?.textContent;
+  const deletes = f => f.calls.filter(([channel]) => channel === remove);
+
+  for (const [name, reply, expected] of [
+    ['rejection', () => Promise.reject(Error('IPC /secret')), /confirm deletion/],
+    ['busy', () => ({ok:false, reason:'busy'}), /busy/],
+    ['refusal', () => ({ok:false, reason:'shared-path', error:'IPC /secret'}), /Could not delete/],
+    ['unknown', () => ({ok:true}), /confirm deletion/],
+    ['missing', () => undefined, /confirm deletion/],
+  ]) test('Delete handles ' + name + ' and retries only after confirmation', async t => {
+    const f = fixture(html,t);
+    await f.update([complete(1)]);
+    const control = button(f.list,'Delete');
+    control.focus();
+    f.invoke.set(remove,reply);
+    await control.onclick();
+    assert.match(feedback(f),expected);
+    assert.match(feedback(f),/Try Delete again/);
+    assert.doesNotMatch(f.list.textContent,/secret|IPC/);
+    assert.equal(f.document.activeElement,control);
+    f.invoke.set('dex:confirm',()=>false);
+    await control.onclick();
+    assert.equal(deletes(f).length,1);
+    f.invoke.set('dex:confirm',()=>true);
+    f.invoke.set(remove,()=>true);
+    f.invoke.set('dex:downloads',()=>[]);
+    await control.onclick();
+    assert.deepEqual(deletes(f),[[remove,'done-1'],[remove,'done-1']]);
+    assert.equal(f.list.querySelector('.dl-row'),null);
+    assert.equal(f.document.activeElement.id,'download-query');
+  });
+
+  test('Delete guards confirmation, dispatch and refresh across progress paints and key repeats', async t => {
+    const f = fixture(html,t);
+    const confirm = Promise.withResolvers(), result = Promise.withResolvers(), read = Promise.withResolvers();
+    await f.update([active()]);
+    const control = () => button(f.list,'Delete');
+    const blocked = (key,repeat) => !control().dispatchEvent(new f.window.KeyboardEvent('keydown',{key,repeat,bubbles:true,cancelable:true}));
+    f.invoke.set('dex:confirm',()=>confirm.promise);
+    f.invoke.set(remove,()=>result.promise);
+    control().focus();
+    assert.equal(blocked('Enter',false),false);
+    const operation = control().onclick();
+    control().click();
+    assert.equal(f.calls.filter(([c])=>c==='dex:confirm').length,1);
+    confirm.resolve(true);
+    await settle();
+    await f.update([active({received:2048}),complete(2)]);
+    assert.equal(f.document.activeElement,control());
+    assert.equal(blocked(' ',false),true);
+    control().click();
+    f.invoke.set('dex:downloads',()=>read.promise);
+    result.resolve(true);
+    await settle();
+    control().click();
+    read.resolve([active({active:false,state:'cancelled'})]);
+    await operation;
+    assert.match(feedback(f),/still listed/);
+    assert.equal(blocked('Enter',true),true);
+    assert.equal(blocked(' ',true),true);
+    assert.deepEqual(deletes(f),[[remove,'moving']]);
+    assert.equal(control().hasAttribute('aria-disabled'),false);
+    f.invoke.delete('dex:downloads');
+    await f.update([]);
+    assert.equal(feedback(f),undefined);
+  });
+
+  for (const change of ['filter','pagehide','replacement','detached']) test('Delete drops stale feedback after '+change, async t => {
+    const f = fixture(html,t);
+    const result = Promise.withResolvers();
+    await f.update([complete(1)]);
+    f.invoke.set(remove,()=>result.promise);
+    const operation = button(f.list,'Delete').onclick();
+    await settle();
+    if(change==='filter'){updateFilters(f,'none','');updateFilters(f,'','');}
+    if(change==='pagehide')f.window.dispatchEvent(new f.window.Event('pagehide'));
+    if(change==='replacement')await f.update([complete(1,{path:'/other'})]);
+    if(change==='detached')f.list.remove();
+    const calls = f.calls.length;
+    result.resolve({ok:false,reason:'busy'});
+    await operation;
+    assert.equal(f.calls.length,calls);
+    assert.equal(feedback(f),'');
+    assert.equal(button(f.list,'Delete').hasAttribute('aria-disabled'),false);
+  });
+
+  test('Delete keeps Open feedback and hides native errors in replies, records and recovery', async t => {
+    const f = fixture(html,t);
+    showRecoveryCard(f);
+    await f.update([complete(1)]);
+    f.invoke.set('dex:download-open',()=>false);
+    await button(f.list,'Open').onclick();
+    const error = 'IPC EACCES /secret';
+    f.invoke.set(remove,()=>({ok:false,error}));
+    f.invoke.set('dex:downloads',()=>[complete(1,{error})]);
+    await button(f.list,'Delete').onclick();
+    assert.match(f.list.querySelector('.dl-open-status').textContent,/Could not open/);
+    assert.match(feedback(f),/Could not delete/);
+    assert.doesNotMatch(f.list.textContent,/IPC|secret|EACCES/);
+    f.invoke.set(remove,()=>true);
+    f.invoke.set('dex:downloads',()=>{throw Error(error);});
+    button(f.list,'Delete').focus();
+    await button(f.list,'Delete').onclick();
+    assert.doesNotMatch(f.list.textContent,/IPC|secret|EACCES|deleted/i);
+    const retry = f.list.querySelector('.dx-error button');
+    assert.equal(f.document.activeElement,retry);
+    f.invoke.delete('dex:downloads');
+    retry.click();
+    await settle();
+    assert.equal(feedback(f),'');
+    assert.equal(deletes(f).length,2);
+  });
+
+  for (const change of ['search','filter','hide','popup','newer notification','pagehide','replaced']) {
+    test('Delete read ordering across '+change, async t => {
+      const f = fixture(html,t);
+      const rows = [complete(1),active()];
+      await f.update(rows);
+      const result = Promise.withResolvers(), older = Promise.withResolvers(), newer = Promise.withResolvers();
+      f.invoke.set(remove,()=>result.promise);
+      const reads = [older.promise,newer.promise];
+      f.invoke.set('dex:downloads',()=>reads.shift());
+      let queued;
+      f.window.setTimeout = fn => { queued=fn; };
+      const notify = () => { f.hooks.get('dex:downloads-updated')(); return queued(); };
+      const op = button(f.list,'Delete').onclick();
+      await settle();
+      const later = change==='newer notification';
+      const first = later ? null : notify();
+      result.resolve(true);
+      await settle();
+      const second = later ? notify() : null;
+      assert.equal(reads.length,0);
+      if(change==='search')updateFilters(f,'slow','');
+      if(change==='filter')updateFilters(f,'','active');
+      if(change==='hide'){
+        Object.defineProperty(f.document,'hidden',{value:true});
+        f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+      }
+      if(change==='popup')f.window.dispatchEvent(new f.window.Event('blur'));
+      if(change==='pagehide')f.window.dispatchEvent(new f.window.Event('pagehide'));
+      if(change==='replaced')f.list.replaceWith(f.list.cloneNode(false));
+      newer.resolve([active()]);
+      await (later ? second : op);
+      older.resolve(rows);
+      await (later ? op : first);
+      if(change==='search'||change==='filter')updateFilters(f,'','');
+      const closed = change==='pagehide'||change==='replaced';
+      assert.equal(f.list.querySelectorAll('.dl-row').length,closed?2:1);
+      assert.doesNotMatch(f.list.textContent,/deleted|still listed|try delete/i);
+    });
+  }
+
+  test('Delete shields only new target errors through notifications and delayed cancellation', async t => {
+    const f = fixture(html,t);
+    const other = complete(2,{error:'Check your save folder.'});
+    await f.update([active({error:'Existing hint'}),other]);
+    const result = Promise.withResolvers();
+    f.invoke.set(remove,()=>result.promise);
+    const op = button(f.list,'Delete').onclick();
+    await settle();
+    const cancelled = active({state:'cancelled',active:false,error:'Existing hint'});
+    await f.update([cancelled,other]);
+    assert.match(f.list.textContent,/Existing hint/);
+    result.resolve(true);
+    await op;
+    await f.update([{...cancelled,error:'EACCES /secret'},other]);
+    assert.match(feedback(f),/Could not delete/);
+    updateFilters(f,'finished','');updateFilters(f,'','');
+    assert.doesNotMatch(f.list.textContent,/EACCES|secret|still listed/);
+    assert.match(f.list.textContent,/Check your save folder/);
+    await f.update([{...cancelled,path:'/different',error:'Replacement hint'},other]);
+    assert.match(f.list.textContent,/Replacement hint/);
+  });
+
+  test('Delete notification before the reply protects only the exact failed record', async t => {
+    const f = fixture(html,t);
+    await f.update([complete(1)]);
+    const result = Promise.withResolvers();
+    f.invoke.set(remove,()=>result.promise);
+    const op = button(f.list,'Delete').onclick();
+    await settle();
+    const error = 'EPERM /secret';
+    await f.update([complete(1,{error}),complete(2,{error:'Other hint'})]);
+    assert.doesNotMatch(f.list.textContent,/EPERM|secret/);
+    assert.match(f.list.textContent,/Other hint/);
+    result.resolve({ok:false,error});
+    await op;
+    assert.match(feedback(f),/Could not delete/);
+    assert.doesNotMatch(f.list.textContent,/EPERM|secret/);
+    f.invoke.set(remove,()=>({ok:false,reason:'busy'}));
+    await button(f.list,'Delete').onclick();
+    assert.match(feedback(f),/busy/);
+    assert.doesNotMatch(f.list.textContent,/EPERM|secret/);
+  });
+
+  const transition = (f,type,persisted) => f.window.dispatchEvent(new f.window.PageTransitionEvent(type,{persisted}));
+  const readCount = f => f.calls.filter(([c])=>c==='dex:downloads').length;
+
+  test('Delete restores a persisted page with one fresh read and no replay', async t => {
+    const f=fixture(html,t);
+    await f.update([complete(1)]);
+    const before=readCount(f);
+    transition(f,'pageshow',false);
+    const held=Promise.withResolvers();
+    f.invoke.set('dex:downloads',()=>held.promise);
+    const op=button(f.list,'Delete').onclick();
+    await settle();
+    assert.equal(readCount(f),before+1);
+    transition(f,'pagehide',true);
+    held.resolve([]);
+    await op;
+    assert.ok(button(f.list,'Delete'));
+    f.invoke.set('dex:downloads',()=>[]);
+    transition(f,'pageshow',true);
+    transition(f,'pageshow',true);
+    await settle();
+    assert.equal(f.list.querySelector('.dl-row'),null);
+    assert.equal(readCount(f),before+2);
+    assert.equal(deletes(f).length,1);
+    assert.equal(f.calls.filter(([c])=>c==='dex:confirm').length,1);
+  });
+
+  test('Delete restoration rejects earlier notifications and yields to newer ones', async t => {
+    const f=fixture(html,t);
+    await f.update([complete(1)]);
+    const old=Promise.withResolvers(), restored=Promise.withResolvers();
+    const reads=[old.promise,restored.promise,[active()]];
+    f.invoke.set('dex:downloads',()=>reads.shift());
+    let queued;
+    f.window.setTimeout=fn=>{queued=fn;};
+    const notify=f.hooks.get('dex:downloads-updated');
+    notify();
+    const first=queued();
+    notify();
+    const stale=queued;
+    transition(f,'pagehide',true);
+    notify();
+    transition(f,'pageshow',true);
+    stale();
+    assert.equal(reads.length,1);
+    notify();
+    await queued();
+    restored.resolve([]);
+    old.resolve([complete(1)]);
+    await first;
+    await settle();
+    assert.equal(f.list.querySelector('.dl-title').textContent,'slow-transfer.bin');
+    const count=readCount(f);
+    transition(f,'pagehide',false);
+    transition(f,'pageshow',false);
+    notify();
+    await queued();
+    assert.equal(readCount(f),count);
+  });
+
+  test('Delete retained cleanup failure is readable after leaving Active without a second announcement', async t => {
+    const f=fixture(html,t);
+    await f.update([active()]);
+    updateFilters(f,'','active');
+    const row=active({active:false,state:'cancelled'});
+    f.invoke.set('dex:downloads',()=>[row]);
+    await button(f.list,'Delete').onclick();
+    assert.equal(f.list.querySelector('.dl-row'),null);
+    const failed={...row,error:'EPERM /secret'};
+    f.invoke.set('dex:downloads',()=>[failed]);
+    let queued;
+    f.window.setTimeout=fn=>{queued=fn;};
+    f.hooks.get('dex:downloads-updated')();
+    await queued();
+    updateFilters(f,'','');
+    const checkHint=()=>{
+      assert.equal(f.list.textContent.match(/Could not delete/g)?.length,1);
+      assert.doesNotMatch(f.list.textContent,/secret|EPERM|accepted/);
+      assert.equal(feedback(f),'');
+      assert.equal(f.list.querySelector('.dl-error').closest('[role=status]'),null);
+    };
+    checkHint();
+    updateFilters(f,'','active');updateFilters(f,'','');
+    checkHint();
+    f.invoke.set('dex:confirm',()=>false);
+    await button(f.list,'Delete').onclick();
+    assert.equal(deletes(f).length,1);
+    checkHint();
+    f.invoke.set('dex:confirm',()=>true);
+    f.invoke.set(remove,()=>({ok:false,reason:'busy'}));
+    await button(f.list,'Delete').onclick();
+    assert.match(feedback(f),/busy/);
+    assert.doesNotMatch(f.list.textContent,/Could not delete|secret/);
+    f.invoke.set(remove,()=>({ok:false,error:failed.error}));
+    await button(f.list,'Delete').onclick();
+    assert.match(feedback(f),/Could not delete/);
+    assert.equal(f.list.textContent.match(/Could not delete/g).length,1);
+    f.invoke.set(remove,()=>true);
+    f.invoke.set('dex:downloads',()=>[]);
+    await button(f.list,'Delete').onclick();
+    assert.equal(deletes(f).length,4);
+    assert.equal(f.list.querySelector('.dl-row'),null);
+  });
+
   test('pending deletion, state changes, ordering and empty/error paths retain existing behavior', async (t) => {
     const f = fixture(html, t);
     const rows = [active(), complete(1), complete(2)];
@@ -723,10 +1024,10 @@ if (process.argv.includes('--bench')) {
     f.invoke.set('dex:download-delete', () => new Promise(resolve => { finishDelete = resolve; }));
     button(old, 'Delete').click();
     await settle();
-    assert.equal(button(old, 'Delete').disabled, true);
+    assert.equal(button(old, 'Delete').getAttribute('aria-disabled'), 'true');
     await f.update(rows);
-    assert.notEqual(f.list.children[1], old);
-    assert.equal(button(f.list.children[1], 'Delete').disabled, false);
+    assert.equal(f.list.children[1], old);
+    assert.equal(button(old, 'Delete').getAttribute('aria-disabled'), 'true');
     finishDelete(true);
     await settle();
 

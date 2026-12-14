@@ -17,7 +17,7 @@
 .dl-meta small{color:var(--pmuted);font-family:var(--font-mono);font-size:calc(11px * var(--dx-ui-scale, 1));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl-percent{color:var(--pfg-2);font-family:var(--font-mono);font-size:calc(11px * var(--dx-ui-scale, 1));flex:none}
 .dl-path{display:block;color:var(--pfaint);font-family:var(--font-mono);font-size:calc(10.5px * var(--dx-ui-scale, 1));margin-top:calc(4px * var(--dx-ui-scale, 1));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dl-error,.dl-open-status:not(:empty){display:block;color:var(--err);font-size:calc(11px * var(--dx-ui-scale, 1));margin-top:calc(6px * var(--dx-ui-scale, 1))}
+.dl-error,.dl-delete-status:not(:empty),.dl-open-status:not(:empty){display:block;color:var(--err);font-size:calc(11px * var(--dx-ui-scale, 1));margin-top:calc(6px * var(--dx-ui-scale, 1))}
 #download-transfer-status{margin:0;overflow-wrap:anywhere}
 #download-transfer-status:not(:empty){margin-bottom:calc(10px * var(--dx-ui-scale, 1))}
 .dl-progress{height:calc(5px * var(--dx-ui-scale, 1));margin-top:calc(10px * var(--dx-ui-scale, 1));overflow:hidden;background:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-pill)}
@@ -74,11 +74,42 @@ function clearOpenFeedback(){
   for(const {status} of openFeedback.values())status.textContent='';
   openFeedback.clear();
 }
+const pendingDeletes=new Set(), deleteFeedback=new Map();
+// A retained record can outlive its action's live announcement.
+function setDeleteStatus(status,message){
+  const hint=status.parentElement?.querySelector('.dl-delete-hint');
+  if(hint){
+    hint.textContent=message?'':deleteFailure;
+    hint.classList.toggle('dl-error',!message);
+  }
+  if(status.textContent!==message)status.textContent=message;
+}
+function clearDeleteFeedback(){
+  for(const {status} of deleteFeedback.values())setDeleteStatus(status,'');
+  deleteFeedback.clear();
+}
+let pageLive=true, cached=false, generation=0;
+window.addEventListener('pagehide',event=>{
+  pageLive=false;
+  cached=event.persisted;
+  generation++;
+  latestRequest++;
+  clearTimeout(refreshTimer);
+  clearDeleteFeedback();
+});
+window.addEventListener('pageshow',event=>{
+  if(!cached||!event.persisted)return;
+  cached=false;
+  pageLive=true;
+  load();
+});
+const liveList=()=>pageLive&&list.isConnected&&document.getElementById('list')===list;
 const heldActionKeys=new Set();
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
     heldActionKeys.clear();
     clearOpenFeedback();
+    clearDeleteFeedback();
   }
 });
 const pendingForTransfer=channel=>channel==='dex:download-cancel'?pendingCancels:
@@ -89,14 +120,15 @@ list.addEventListener('keydown',event=>{
   if(!key)return;
   const channel=actionChannels.get(event.target);
   const open=channel==='dex:download-open';
-  const guarded=open||pendingForTransfer(channel);
+  const removing=channel==='dex:download-delete';
+  const guarded=open||removing||pendingForTransfer(channel);
   // A fast reply or a repaint does not end a physical key press.
   if(event.repeat){
     if(guarded||heldActionKeys.has(key))event.preventDefault();
   }else if(guarded){
     heldActionKeys.add(key);
-    // Do not arm a Space release while a previous Open is pending.
-    if(open&&event.target.hasAttribute('aria-disabled'))event.preventDefault();
+    // Do not arm a Space release while a previous action is pending.
+    if((open||removing)&&event.target.hasAttribute('aria-disabled'))event.preventDefault();
   }else heldActionKeys.delete(key);
 },true);
 document.addEventListener('keyup',event=>heldActionKeys.delete(activationKey(event)),true);
@@ -118,7 +150,7 @@ function matchesDownloadStatus(download,status){
 function filteredDownloads(preserveFocus=false){
   // Filter edits must not replace the recovery card with stale transfer controls.
   if(listReadFailed)return;
-  if(preserveFocus!==true)clearOpenFeedback();
+  if(preserveFocus!==true){clearOpenFeedback();clearDeleteFeedback();}
   const terms=normalizeSearch(committedQuery).split(/\s+/u).filter(Boolean), status=statusFilter.value;
   const visible=allDownloads.filter(d=>{
     if(!matchesDownloadStatus(d,status))return false;
@@ -221,12 +253,65 @@ function actionButton(label,channel,id,danger){
   };
   return button;
 }
-function deleteButton(x){
-  const button=actionButton('Delete','dex:download-delete',x.id,true);
-  const invoke=button.onclick;
+function deleteButton(download,body){
+  const {id}=download;
+  const button=actionButton('Delete','dex:download-delete',id,true);
+  button.classList.add('dl-delete');
+  if(pendingDeletes.has(id))button.setAttribute('aria-disabled','true');
+  const status=deleteFeedback.get(id)?.status||document.createElement('small');
+  status.className='dl-delete-status';
+  status.setAttribute('role','status');
+  if(status.textContent)status.setAttribute('aria-live','off');
+  body.appendChild(status);
+  if(download.error===deleteHint){
+    const hint=document.createElement('small');
+    hint.className='dl-delete-hint';
+    body.appendChild(hint);
+    setDeleteStatus(status,status.textContent);
+  }
   button.onclick=async()=>{
-    const ok=await window.dexerion.invoke('dex:confirm',{message:'Delete '+x.fileName+'?'});
-    if(ok)await invoke();
+    if(!list.contains(button)||!liveList()||pendingDeletes.has(id))return;
+    pendingDeletes.add(id);
+    button.setAttribute('aria-disabled','true');
+    const owner={download,status}, started=generation;
+    deleteFeedback.set(id,owner);
+    const current=()=>deleteFeedback.get(id)===owner&&liveList()&&list.contains(status);
+    try{
+      const ok=await window.dexerion.invoke('dex:confirm',{message:'Delete '+download.fileName+'?'});
+      if(!ok||!current())return;
+      setDeleteStatus(status,'');
+      // A notification can arrive before the reply, or after an active
+      // cancellation returns true and its native cleanup finishes.
+      const target=deleteTargets.get(id)||{download};
+      deleteTargets.set(id,target);
+      target.waiting=true;
+      target.failed=false;
+      let result;
+      try{result=await window.dexerion.invoke('dex:download-delete',id);}
+      catch{ /* The outcome is unknown. Reconcile with the list. */ }
+      if(result===true&&download.active&&!target.failed)target.cleanup=true;
+      target.waiting=target.cleanup||result?.ok!==false&&result!==true;
+      if(result?.ok===false&&!result.reason&&typeof result.error==='string')target.error=result.error;
+      if(started!==generation)return;
+      if(!current()&&(result!==true||deleteTargets.get(id)!==target))return;
+      await load(current);
+      target.waiting=target.cleanup;
+      if(!current())return;
+      // True also covers cancellation awaiting native cleanup. Only a
+      // fresh list can remove a row, and neither reply proves file removal.
+      status.removeAttribute('aria-live');
+      setDeleteStatus(status,result?.ok===false&&result.reason==='busy'?'Download is busy. Try Delete again later.':
+        target.failed?deleteFailure:
+        result===true?deleteAccepted:
+        result?.ok===false?deleteFailure:
+        'Could not confirm deletion. Try Delete again.');
+    }catch{
+      if(current())setDeleteStatus(status,'Could not confirm deletion. Try Delete again.');
+    }finally{
+      pendingDeletes.delete(id);
+      button.removeAttribute('aria-disabled');
+      paintedDownloads.find(r=>r.download.id===id)?.row.querySelector('.dl-delete')?.removeAttribute('aria-disabled');
+    }
   };
   return button;
 }
@@ -249,6 +334,36 @@ async function openDownload(download,button,status){
   current.removeAttribute('aria-disabled');
   if(opened)openFeedback.delete(id);
   else if(openFeedback.has(id))status.textContent='Could not open this download. Try Open again.';
+}
+// Keep native Trash errors local to this page and exact confirmed record.
+// Do not change stored data, an existing hint or another download's error.
+const deleteTargets=new Map(), deleteHint=Symbol('retained Delete failure');
+const deleteAccepted='Delete request accepted. This download is still listed.';
+const deleteFailure='Could not delete this download. Try Delete again.';
+function protectDeleteErrors(downloads){
+  if(!deleteTargets.size)return downloads;
+  const seen=new Set();
+  const rows=downloads.map(row=>{
+    const target=deleteTargets.get(row.id);
+    if(!target||!sameRecord(target.download,row))return row;
+    seen.add(row.id);
+    const {error}=row;
+    if(!error||error===target.download.error)return row;
+    if(error!==target.error){
+      if(!target.waiting||(target.download.active&&row.state!=='cancelled'))return row;
+      target.error=error;
+      target.waiting=target.cleanup=false;
+      target.failed=true;
+      const owner=deleteFeedback.get(row.id);
+      if(owner?.status.textContent===deleteAccepted&&!pendingDeletes.has(row.id)){
+        owner.status.removeAttribute('aria-live');
+        setDeleteStatus(owner.status,deleteFailure);
+      }
+    }
+    return {...row,error:deleteHint};
+  });
+  for(const id of deleteTargets.keys())if(!seen.has(id))deleteTargets.delete(id);
+  return rows;
 }
 function render(download){
   const row=document.createElement('div');
@@ -279,7 +394,7 @@ function render(download){
   folder.className='dl-path';
   folder.textContent=String(download.path||'').replace(/[\\/][^\\/]*$/,'');
   body.append(title,meta,folder);
-  if(download.error){
+  if(download.error&&download.error!==deleteHint){
     const error=document.createElement('small');
     error.className='dl-error';
     error.textContent=download.error;
@@ -332,12 +447,15 @@ function render(download){
     const retry=actionButton('Retry','dex:download-retry',download.id);
     actions.appendChild(retry);
   }
-  actions.appendChild(deleteButton(download));
+  actions.appendChild(deleteButton(download,body));
   row.append(icon,body,status,actions);
   return row;
 }
 function sameOpenTarget(a,b){
-  return b?.state==='completed'&&a.state==='completed'&&a.id===b.id&&
+  return b?.state==='completed'&&a.state==='completed'&&sameRecord(a,b);
+}
+function sameRecord(a,b){
+  return b&&a.id===b.id&&
     a.fileName===b.fileName&&a.name===b.name&&a.path===b.path&&a.at===b.at&&a.url===b.url;
 }
 // Active transfers still get their original fresh progress controls. An
@@ -347,8 +465,14 @@ function sameCompletedDownload(a,b){
     a.received===b.received&&a.total===b.total&&a.error===b.error;
 }
 function paintDownloads(downloads,filtered){
-  if(openFeedback.size){
+  if(openFeedback.size||deleteFeedback.size){
     const visible=new Map(downloads.map(d=>[d.id,d]));
+    for(const [id,{download,status}] of deleteFeedback){
+      if(!sameRecord(download,visible.get(id))){
+        status.textContent='';
+        deleteFeedback.delete(id);
+      }
+    }
     for(const [id,{download,status}] of openFeedback){
       if(!sameOpenTarget(download,visible.get(id))){
         status.textContent='';
@@ -361,10 +485,7 @@ function paintDownloads(downloads,filtered){
     for(let i=0;i<downloads.length;i++){
       const previous=paintedDownloads[i];
       const download=downloads[i];
-      // A pending Delete still takes the old rebuild path. Delete is
-      // always the last control in a completed row.
-      if(sameCompletedDownload(previous.download,download)&&
-          !previous.row.lastElementChild.lastElementChild.disabled)continue;
+      if(sameCompletedDownload(previous.download,download))continue;
       const row=render(download);
       previous.row.replaceWith(row);
       paintedDownloads[i]={download,row};
@@ -389,30 +510,36 @@ function paintDownloads(downloads,filtered){
     list.appendChild(row);
   }
 }
-async function load(){
+async function load(deleteOwner){
+  if(!liveList())return;
   const request=++latestRequest;
   try{
     const downloads=await window.dexerion.invoke('dex:downloads');
-    if(request!==latestRequest)return;
+    if(request!==latestRequest||!liveList())return;
     if(!Array.isArray(downloads))throw Error('Download data is unavailable.');
-    allDownloads=downloads;
+    allDownloads=protectDeleteErrors(downloads);
     listReadFailed=false;
     filteredDownloads(true);
   }catch(error){
-    if(request===latestRequest){
+    if(request===latestRequest&&liveList()){
       listReadFailed=true;
       clearOpenFeedback();
       // The error card replaces the list children. Same-ID retries need
       // fresh rows, not the cached nodes that were just detached.
       paintedDownloads=[];
       announceSearchStatus('');
-      window.DexPage.fail(error,load,list);
+      const retryDelete=deleteOwner?.()&&document.hasFocus()&&actionChannels.get(document.activeElement)==='dex:download-delete';
+      clearDeleteFeedback();
+      window.DexPage.fail(deleteOwner||pendingDeletes.size?'Could not refresh downloads.':error,load,list);
+      if(retryDelete)list.querySelector('.dx-error button')?.focus();
     }
   }
 }
 function scheduleLoad(){
+  if(!liveList())return;
+  const scheduled=generation;
   clearTimeout(refreshTimer);
-  refreshTimer=setTimeout(load,50);
+  refreshTimer=setTimeout(()=>{if(scheduled===generation)return load();},50);
 }
 document.getElementById('folder').onclick=()=>window.dexerion.invoke('dex:download-folder');
 list.addEventListener('click',event=>{
