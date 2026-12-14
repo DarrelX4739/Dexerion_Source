@@ -264,3 +264,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 20:55 AEDT | Wrok | DEXI-DOWNLOAD-TRASH-MESSAGE-001 | E-dev 81cb317 / landing confirmed | Dexi independently confirmed the Downloads wording change. Started a separate investigation after a synthetic test showed stale Recently Closed rows on return. | Verify the behavior during actual navigation. No source or S-Release change, installer, Windows or resource result.
 
 - 2026-12-14 20:57 AEDT | Dexi | DEXI-RECENT-CLOSED-RETURN-001-RENDERER-CONTROL | 81cb317, synthetic Recently Closed page | In a simulated return, Reopen Latest still chose the older tab. A freshly loaded page chose the newer tab from the same dummy list. | Native navigation remains unverified. No real tabs or history used and no release change.
+
+- 2026-12-14 21:05 AEDT | Wrok | DEXI-RECENT-CLOSED-RETURN-001 | 81cb317 / isolated renderer activation test | Reproduced stale Recently Closed rows on return. Held the renderer-only fix because it could not reliably identify the selected split pane. | No code change or packaged-app or performance result. E-dev 81cb317 and S-Release c5958fe unchanged.
