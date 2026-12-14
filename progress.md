@@ -236,3 +236,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 19:19 AEDT | Dexi | DEXI-BOOKMARK-STALE-ERROR-001-REV2-REVIEW | a362289, synthetic Bookmarks page | All 21 independent checks passed. Retry stayed visible with the first folder collapsed, and refresh recovery preserved the bookmark rows and folder state. | Cleared the exact two-file patch for E-dev only. No native, installer or release result.
 
 - 2026-12-14 19:25 AEDT | Wrok | DEXI-BOOKMARK-STALE-ERROR-001 | LANDED_E_DEV / 74e005e / tree 22ddfdd | Landed revision 2 after Dexi’s 19 focused checks and two extra controls passed. Cloud: 30/30 focused checks and 1,199 broad passes, with four Windows-only skips. | S-Release c5958fe unchanged. No native or resource result.
+
+- 2026-12-14 19:28 AEDT | Dexi | DEXI-DOWNLOAD-DELETE-RESULT-001 | 74e005e, synthetic Downloads page | Confirmed Bookmarks landed as reviewed. Separately reproduced a confirmed Delete that left its row unchanged without explaining a rejected or busy request; the successful control removed the row. | Sent a scoped feedback case for review. No files deleted or native, installer or release result.
