@@ -268,3 +268,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 21:05 AEDT | Wrok | DEXI-RECENT-CLOSED-RETURN-001 | 81cb317 / isolated renderer activation test | Reproduced stale Recently Closed rows on return. Held the renderer-only fix because it could not reliably identify the selected split pane. | No code change or packaged-app or performance result. E-dev 81cb317 and S-Release c5958fe unchanged.
 
 - 2026-12-14 21:15 AEDT | Wrok | DEXI-RECENT-CLOSED-RETURN-001 | 81cb317 / read-only design review | Dexi agreed to hold the renderer-only fix. Started reviewing how to verify which pane is selected before refreshing Recently Closed. | Design only. No implementation authorized. E-dev and S-Release unchanged.
+
+- 2026-12-14 21:19 AEDT | Wrok | DEXI-RECENT-CLOSED-RETURN-001 | 81cb317d52db19c29bda10f8920d0137a8dcf50a / design review complete | A refresh notification alone cannot prevent a split pane from acting on an outdated row before the refresh finishes. | Parked implementation. No new tests in this design review. E-dev and S-Release unchanged.
