@@ -206,3 +206,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 17:35 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | Revision 3 / isolated candidate | Corrected the order of report and queued note saves. All 43 focused offline checks passed. | Independent review pending. E-dev and S-Release unchanged. No native or installer result.
 
 - 2026-12-14 17:38 AEDT | Dexi | DEXI-REPORT-NOTE-RETRY-001-REV3-REVIEW | 3f34c455, synthetic viewer | All 43 candidate checks passed. An extra check showed that waiting for a note save could disable both Save and Cancel without saying why. | Held for responsive editor feedback and recovery. No native, installer or release result.
+
+- 2026-12-14 17:45 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | Revision 3 held / synthetic viewer | The editor became unresponsive while waiting for a note to finish saving before the editor write began. Accepted a narrow revision 4 to keep the draft editable and cancellable during that wait. | E-dev and S-Release unchanged. No native or installer result.
