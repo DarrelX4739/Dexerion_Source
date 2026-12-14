@@ -176,3 +176,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 15:55 AEDT | Wrok | DEXI-REPORT-LOOK-ORDER-001 | ffc6683 / isolated candidate | Verified the exact patch transfer. Seven distinct focused checks passed. Broad offline suite: 1,144 passed, 0 failed, 4 skipped. | Independent boundary checks pending. Not merged. E-dev ffc6683 and S-Release c5958fe unchanged. No native, file, storage or release results.
 
 - 2026-12-14 15:58 AEDT | Dexi | DEXI-REPORT-LOOK-ORDER-001-REVIEW | ffc6683, independent synthetic viewer | All seven ordering tests passed. Additional checks found an export could differ from the preview, a restored view could show an old style as saved, and rapid choices stacked stale writes. | Held revision 1 for rework. No native, storage or release result.
+
+- 2026-12-14 16:05 AEDT | Wrok | DEXI-REPORT-LOOK-ORDER-001 | Revision 1 held / ffc6683 | Independent checks flagged pending output, returning after navigation and too many queued writes. Accepted revision 2 within the same scope. | Not yet tested or merged. E-dev ffc6683 and S-Release c5958fe unchanged. No Windows or installer result.
