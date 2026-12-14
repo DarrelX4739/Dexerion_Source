@@ -464,7 +464,7 @@ it('two Settings tabs can save different fields without resetting the other view
   }finally{a.window.close();b.window.close();}
 });
 
-async function bookmarkEntryFixture(t, bookmarks) {
+async function bookmarkEntryFixture(t, bookmarks, holdInitial=false) {
   const parity=require('../../code/src/main/browser-parity');
   const calls=[], reads=[], readFailures=[];
   let holdReads=false, notify;
@@ -473,20 +473,18 @@ async function bookmarkEntryFixture(t, bookmarks) {
     {url:'https://fixture.test/bookmarks',runScripts:'outside-only',pretendToBeVisual:true});
   t.after(()=>dom.window.close());
   const {document}=dom.window;
-  dom.window.eval(fs.readFileSync(path.join(source,'assets/bookmark-tree.js'),'utf8'));
-  dom.window.DexPage={guard:async task=>{try{return await task();}catch{return null;}}};
   dom.window.dexerion={
-    on(event,fn){assert.equal(event,'dex:bookmarks-changed');notify=fn;},
+    on(event,fn){if(event==='dex:bookmarks-changed')notify=fn;},
     invoke(channel,...args){
       if(channel==='dex:get-state'){
         const snapshot=clone(bookmarks);
         if(holdReads)return new Promise((resolve,reject)=>{
-          reads.push(()=>resolve({bookmarks:snapshot}));
+          reads.push((state={bookmarks:snapshot})=>resolve(state));
           readFailures.push(()=>reject(Error('Owned snapshot unavailable')));
         });
         return Promise.resolve({bookmarks:snapshot});
       }
-      assert.ok(['dex:bookmark-entry-remove','dex:bookmark-move'].includes(channel),channel);
+      assert.ok(['dex:bookmark-entry-remove','dex:bookmark-move','dex:bookmark-folder-edit'].includes(channel),channel);
       const [target,dest]=clone(args);
       return new Promise((resolve,reject)=>calls.push({
         channel,target,dest,
@@ -495,6 +493,10 @@ async function bookmarkEntryFixture(t, bookmarks) {
       }));
     },
   };
+  for(const asset of ['page-theme.js','bookmark-tree.js']){
+    dom.window.eval(fs.readFileSync(path.join(source,'assets',asset),'utf8'));
+  }
+  holdReads=holdInitial;
   for(const script of document.querySelectorAll('script:not([src])'))dom.window.eval(script.textContent);
   await flush();
   return {
@@ -639,4 +641,243 @@ it('a post-ACK bookmark snapshot unlocks a row legitimately restored to the exac
   assert.deepEqual(f.calls[1].target,{id:a.id,url:a.url,root:'other',folderId:null});
   f.calls[1].commit();f.calls[1].resolve();await flush();
   assert.deepEqual(f.data().roots.other,[b]);
+});
+
+for(const newestFirst of [true,false]){
+  it(`Bookmarks ignores stale failure (newest first: ${newestFirst})`,async t=>{
+    const a=bookmarkFixtureRow('a'), b=bookmarkFixtureRow('b');
+    const f=await bookmarkEntryFixture(t,{roots:{bar:[a,b],other:[]},tabFolders:[{id:'f',name:'Folder'}]});
+    const d=f.document, bar=d.getElementById('bar');
+    const remove=()=>f.button('bar','a','remove');
+    d.querySelector('details').open=false;
+    remove().focus();
+    f.holdReads();
+    f.notify();
+    a.title='Latest';
+    f.notify();
+    const paint=async()=>{
+      f.reads[1]();await flush();
+      assert.deepEqual([...bar.querySelectorAll('b')].map(el=>el.textContent),['Latest',b.title]);
+      assert.equal(d.activeElement,remove());
+      assert.equal(d.querySelector('details').open,false);
+    };
+    if(newestFirst)await paint();
+    const row=remove();
+    f.readFailures[0]();await flush();
+    assert.equal(d.querySelectorAll('.dx-error').length,0);
+    assert.equal(remove(),row);
+    assert.equal(d.activeElement,row);
+    if(!newestFirst)await paint();
+    assert.equal(f.calls.length,0);
+  });
+
+  it(`Bookmarks keeps the newest failure until Try again (newest first: ${newestFirst})`,async t=>{
+    const a=bookmarkFixtureRow('a');
+    const f=await bookmarkEntryFixture(t,{roots:{bar:[a],other:[]}});
+    const bar=f.document.getElementById('bar'), row=bar.firstChild;
+    f.holdReads();
+    f.notify();f.notify();
+    if(!newestFirst){
+      f.reads[0]();await flush();
+      assert.equal(bar.firstChild,row);
+    }
+    f.readFailures[1]();await flush();
+    const retry=f.document.querySelector('.dx-error button');
+    assert.equal(retry.textContent,'Try again');
+    retry.focus();
+    if(newestFirst){f.reads[0]();await flush();}
+    assert.equal(f.document.activeElement,retry);
+    assert.match(f.document.querySelector('.dx-error').textContent,/This page could not load.*Owned snapshot unavailable/);
+    assert.equal(f.reads.length,2);
+    a.title='Recovered';
+    retry.click();
+    assert.equal(f.reads.length,3);
+    f.reads[2]();await flush();
+    assert.equal(bar.querySelector('b').textContent,'Recovered');
+    assert.equal(f.document.querySelector('.dx-error'),null);
+  });
+}
+
+it('Bookmarks ignores repeated obsolete errors during a pending removal',async t=>{
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[bookmarkFixtureRow('a')],other:[]}});
+  const remove=f.button('bar','a','remove');
+  remove.focus();remove.click();
+  f.holdReads();
+  f.notify();f.notify();f.notify();
+  for(const fail of f.readFailures.slice(0,2)){
+    fail();await flush();
+    assert.equal(f.document.activeElement,remove);
+    assert.equal(remove.getAttribute('aria-disabled'),'true');
+    remove.click();
+    assert.equal(f.calls.length,1);
+    assert.equal(f.status(),'');
+  }
+  f.reads[2]();await flush();
+  assert.equal(f.button('bar','a','remove').getAttribute('aria-disabled'),'true');
+  f.calls[0].reject(Error('Removal failed'));await flush();
+  assert.equal(f.status(),'Removal failed');
+  assert.equal(f.button('bar','a','remove').hasAttribute('aria-disabled'),false);
+});
+
+it('Bookmarks rejects malformed roots',async t=>{
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[bookmarkFixtureRow('a')],other:[]}});
+  f.holdReads();
+  f.notify();
+  f.reads[0]({bookmarks:{roots:{bar:[]}}});await flush();
+  assert.ok(f.document.querySelector('.dx-error button'));
+});
+
+it('Bookmarks ignores replies for a replaced bar',async t=>{
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[bookmarkFixtureRow('a')],other:[]}});
+  f.holdReads();
+  for(const finish of ['reads','readFailures']){
+    f.notify();
+    const previous=f.document.getElementById('bar'), replacement=previous.cloneNode(false);
+    replacement.textContent='Replacement';
+    previous.replaceWith(replacement);
+    f[finish].at(-1)();await flush();
+    assert.equal(replacement.textContent,'Replacement');
+  }
+});
+
+it('Bookmarks keeps a pending folder edit locked through an obsolete failure',async t=>{
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[],other:[]},tabFolders:[{id:'f',name:'Folder'}]});
+  const d=f.document, dialog=d.getElementById('folder-editor');
+  dialog.showModal=()=>{dialog.open=true;}; // JSDOM lacks modal dialogs.
+  d.querySelector('[data-folder] button').click();
+  const input=d.getElementById('folder-name'), save=d.getElementById('folder-submit');
+  input.value='Draft';
+  save.click();
+  f.holdReads();
+  f.notify();f.notify();
+  f.reads[1]();await flush();
+  f.readFailures[0]();await flush();
+  assert.equal(d.querySelectorAll('.dx-error').length,0);
+  assert.equal(d.activeElement,input);
+  assert.equal(input.value,'Draft');
+  assert.ok(dialog.open&&save.disabled&&d.getElementById('folder-cancel').disabled);
+  save.click();
+  assert.equal(f.calls.length,1);
+  f.calls[0].reject(Error('Edit failed'));await flush();
+  assert.equal(d.getElementById('folder-editor-error').textContent,'Edit failed');
+  assert.equal(save.disabled,false);
+});
+
+it('Bookmarks ignores replies after the window closes',async t=>{
+  for(const finish of ['reads','readFailures']){
+    const f=await bookmarkEntryFixture(t,{roots:{bar:[bookmarkFixtureRow('a')],other:[]}});
+    const bar=f.document.getElementById('bar'), row=bar.firstChild;
+    f.holdReads();
+    const pending=f.notify();
+    const view=f.document.defaultView;
+    view.close();
+    // JSDOM leaves the DOM connected and does not implement Window.closed.
+    Object.defineProperty(view,'closed',{value:true});
+    f[finish][0]();await pending;
+    assert.equal(bar.firstChild,row);
+  }
+});
+
+function visibleRetry(d){
+  assert.equal(d.querySelectorAll('.dx-error').length,1);
+  const buttons=d.querySelectorAll('.dx-error button');
+  assert.equal(buttons.length,1);
+  const button=buttons[0];
+  assert.equal(button.textContent,'Try again');
+  assert.ok(!button.disabled&&!button.closest('details,[hidden],.dx-list'));
+  return button;
+}
+
+it('Bookmarks keeps a folded bar intact across failure, failed retry and recovery',async t=>{
+  const a=bookmarkFixtureRow('a'), grouped=bookmarkFixtureRow('g','f');
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[grouped,a],other:[]},tabFolders:[{id:'f',root:'bar',name:'Folder'}]});
+  const d=f.document, folder=d.querySelector('#bar-folders details'), inside=f.row('bar-folders','g');
+  const remove=f.button('bar','a','remove');
+  folder.open=false;
+  remove.focus();
+  f.holdReads();
+  f.notify();
+  f.readFailures[0]();await flush();
+  const first=visibleRetry(d);
+  assert.equal(d.activeElement,remove);
+  first.focus();first.click();first.click();
+  assert.equal(f.reads.length,2);
+  assert.match(d.querySelector('.dx-page').textContent,/Refreshing bookmarks/);
+  f.readFailures[1]();await flush();
+  const second=visibleRetry(d);
+  assert.equal(d.activeElement,second);
+  assert.equal(folder.open,false);
+  assert.ok(inside.isConnected&&remove.isConnected);
+  first.click();
+  assert.equal(f.reads.length,2);
+  a.title='Fresh';
+  second.click();
+  f.notify();
+  f.reads[2]();await flush();
+  assert.match(d.querySelector('.dx-page').textContent,/Refreshing bookmarks/);
+  assert.ok(remove.isConnected);
+  f.reads[3]();await flush();
+  assert.equal(d.querySelector('#bar .bookmark-link b').textContent,'Fresh');
+  assert.equal(d.querySelector('#bar-folders details').open,false);
+  assert.equal(d.activeElement.id,'bookmark-bar-heading');
+  assert.doesNotMatch(d.querySelector('.dx-page').textContent,/Refreshing bookmarks|Try again/);
+  second.click();
+  assert.equal(f.reads.length,4);
+});
+
+it('Bookmarks can retry an initial failure with ungrouped legacy rows',async t=>{
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[],other:[{url:'https://legacy.test/'}]}},true);
+  const d=f.document;
+  f.readFailures[0]();await flush();
+  assert.equal(d.querySelectorAll('[data-bookmark],.dx-empty').length,0);
+  visibleRetry(d).click();
+  assert.match(d.querySelector('.dx-page').textContent,/Refreshing bookmarks/);
+  f.reads[1]();await flush();
+  assert.equal(d.querySelector('#other .bookmark-link b').textContent,'legacy.test');
+  assert.equal(d.querySelectorAll('.dx-error').length,0);
+});
+
+it('Bookmarks preserves a removal lock and ignores detached retry controls',async t=>{
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[bookmarkFixtureRow('a')],other:[]}});
+  const d=f.document, remove=f.button('bar','a','remove');
+  remove.focus();remove.click();
+  f.holdReads();
+  f.notify();
+  f.readFailures[0]();await flush();
+  const old=visibleRetry(d);
+  assert.equal(d.activeElement,remove);
+  assert.equal(remove.getAttribute('aria-disabled'),'true');
+  remove.click();
+  assert.equal(f.calls.length,1);
+  f.notify();f.notify();
+  assert.equal(visibleRetry(d),old);
+  f.readFailures[2]();await flush();
+  const next=visibleRetry(d);
+  old.click();
+  f.readFailures[1]();await flush();
+  assert.equal(visibleRetry(d),next);
+  next.remove();next.click();
+  assert.equal(f.reads.length,3);
+  f.calls[0].reject(Error('No change'));await flush();
+  assert.equal(remove.hasAttribute('aria-disabled'),false);
+});
+
+it('Bookmarks discards replies and retry clicks after recovery host replacement',async t=>{
+  const f=await bookmarkEntryFixture(t,{roots:{bar:[bookmarkFixtureRow('a')],other:[]}});
+  const d=f.document, row=f.row('bar','a');
+  f.holdReads();
+  f.notify();
+  f.readFailures[0]();await flush();
+  const retry=visibleRetry(d);
+  for(const finish of ['reads','readFailures']){
+    f.notify();
+    const host=d.getElementById('bookmark-recovery'), replacement=host.cloneNode(false);
+    replacement.textContent='Replacement';
+    host.replaceWith(replacement);
+    f[finish].at(-1)();await flush();
+    assert.equal(replacement.textContent,'Replacement');
+    assert.ok(row.isConnected);
+  }
+  retry.click();
+  assert.equal(f.reads.length,3);
 });

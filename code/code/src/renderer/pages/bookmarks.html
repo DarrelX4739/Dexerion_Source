@@ -33,6 +33,7 @@
   <button class="btn ghost" id="bookmark-export">Export HTML</button>
   <p id="bookmark-transfer-status" role="status">Import keeps folders and toolbar placement without moving or replacing your existing bookmarks.</p>
 </div>
+<div id="bookmark-recovery" role="status" tabindex="-1"></div>
 <div class="dx-section"><h2 id="bookmark-bar-heading" tabindex="-1">Bookmarks bar</h2></div>
 <div id="bar-folders"></div>
 <div class="dx-list" id="bar"></div>
@@ -209,11 +210,37 @@ async function mutateEntry(entry,dest){
 }
 
 async function load(){
-  const version=++loadVersion;
-  // A failed load must not look like two empty lists: DexPage.guard shows
-  // what went wrong and offers a retry.
-  const s=await window.DexPage.guard(()=>window.dexerion.invoke('dex:get-state'),()=>load());
-  if(!s||version!==loadVersion)return;
+  const version=++loadVersion, bar=$('bar'), recovery=$('bookmark-recovery');
+  const live=()=>!window.closed && bar?.isConnected && recovery?.isConnected &&
+    $('bar')===bar && $('bookmark-recovery')===recovery;
+  const current=()=>version===loadVersion && live();
+  // DexPage.guard paints failures before the caller can discard a stale read.
+  let s;
+  try{
+    s=await window.dexerion.invoke('dex:get-state');
+    if(!current())return;
+    const roots=s?.bookmarks?.roots;
+    const validList=list=>Array.isArray(list)&&list.every(row=>row&&typeof row.url==='string');
+    if(!validList(roots?.bar)||!validList(roots?.other)){
+      throw Error('Invalid bookmark data.');
+    }
+  }catch(error){
+    if(!current())return;
+    const refocus=recovery.contains(document.activeElement);
+    window.DexPage.fail(error,()=>{
+      recovery.textContent='Refreshing bookmarks…';
+      load();
+    },recovery);
+    // The shared handler removes its card before calling retry. Check ownership
+    // while the button is still attached, including during a background refresh.
+    const retry=recovery.querySelector('button');
+    if(refocus)retry.focus({preventScroll:true});
+    retry.addEventListener('click',event=>{
+      if(!live()||!recovery.contains(retry))event.stopImmediatePropagation();
+      else if(document.activeElement===retry)recovery.focus({preventScroll:true});
+    },true);
+    return;
+  }
   const focus=captureEntryFocus();
   const {roots,tabFolders}=s.bookmarks;
   renderedEntries=new Map();
@@ -261,10 +288,13 @@ async function load(){
     box.replaceChildren(...tree.top(root).map(folderView));
     put($(root),plain[root],root,!box.childElementCount);
   }
+  const recoveredFocus=recovery.contains(document.activeElement);
+  recovery.replaceChildren();
   if(requested){
     const detail=[...document.querySelectorAll('[data-folder]')].find(el=>el.dataset.folder===requested);
     detail?.querySelector('summary')?.focus();
-  }else restoreEntryFocus(focus);
+  }else if(recoveredFocus)$('bookmark-bar-heading').focus({preventScroll:true});
+  else restoreEntryFocus(focus);
   for(const [key,op] of pendingEntries){
     if(op.releaseAfterRead===null||version<op.releaseAfterRead)continue;
     pendingEntries.delete(key);
