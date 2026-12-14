@@ -381,6 +381,23 @@ class ProfileStore {
     }
   }
 
+  deleteHistoryUrl(id, data, url) {
+    // A failed read can look like an empty history. Check before the no-op.
+    if (this._unreadableAccountFiles.get(id)?.has('history') || !Array.isArray(data.history)) return false;
+    const next = data.history.filter(visit => visit.url !== url);
+    if (next.length === data.history.length) return true;
+    try {
+      const dir = this.accountDir(id);
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonAtomic(path.join(dir, ACCOUNT_FILES.history), next, { requireFlush: true });
+    } catch {
+      return false;
+    }
+    // Pending navigation and quit saves read this same account object.
+    data.history = next;
+    return true;
+  }
+
   saveAccountBookmarks(id, bookmarks) {
     if (this._unreadableAccountFiles.get(id)?.has('bookmarks')) return false;
     try {

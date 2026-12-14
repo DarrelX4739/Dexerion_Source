@@ -21,6 +21,7 @@ button.main:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 </div>
 
 <div class="search-status" id="search-status" role="status" aria-atomic="true"></div>
+<div id="delete-error" role="alert"></div>
 <div class="dx-list" id="list"></div>
 </div>
 <script src="dexerion://assets/page-theme.js"></script>
@@ -38,6 +39,10 @@ if (initialQuery && initialQuery.length<=100) q.value=initialQuery;
 let committedQuery=q.value.trim();
 const localDate=new Intl.DateTimeFormat(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 let latestRequest=0;
+// Same-search refreshes replace rows without invalidating a pending delete error.
+let searchView=0;
+let latestDelete=0;
+const deleteError=document.getElementById('delete-error');
 function hueOf(h){let n=0;for(const c of h)n=(n*31+c.charCodeAt(0))%360;return n;}
 function hostOf(u){try{return new URL(u).hostname.replace(/^www\./,'');}catch{return u||'';}}
 
@@ -51,6 +56,7 @@ function empty(title,sub){
 
 async function load(restoreFocus){
   const request=++latestRequest;
+  const view=searchView;
   const term=committedQuery;
   let entries;
   try{
@@ -107,26 +113,37 @@ async function load(restoreFocus){
     del.addEventListener('keydown',e=>{
       if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
     });
+    let pending=false;
     del.onclick=async(e)=>{
       e.stopPropagation();
-      if(e.detail!==0||document.activeElement!==del||!document.hasFocus()){
-        await window.dexerion.invoke('dex:history-delete',x.url);
-        await load();
-        return;
-      }
-      const view=latestRequest;
-      let moved=false;
+      if(pending)return;
+      pending=true;
+      const attempt=++latestDelete;
+      deleteError.textContent='';
+      let moved=e.detail!==0||document.activeElement!==del||!document.hasFocus();
       const loseFocus=()=>{moved=true;};
       del.addEventListener('blur',loseFocus,{once:true});
       window.addEventListener('blur',loseFocus,{once:true});
       try{
-        const removed=await window.dexerion.invoke('dex:history-delete',x.url);
+        let removed;
+        try{
+          removed=await window.dexerion.invoke('dex:history-delete',x.url);
+        }catch{
+          removed=false;
+        }
+        if(!removed){
+          if(view===searchView&&attempt===latestDelete){
+            deleteError.textContent='Could not delete this history entry. Try again.';
+          }
+          return;
+        }
         await load(()=>{
-          if(!removed||moved||latestRequest!==view+1||!document.hasFocus()||document.activeElement!==del)return null;
+          if(moved||latestRequest!==request+1||!document.hasFocus()||document.activeElement!==del)return null;
           // Prefer a surviving following row; only then look backwards.
           return [...deleteButtons.slice(index+1),...deleteButtons.slice(0,index).reverse()].map(row=>row.url);
         });
       }finally{
+        pending=false;
         del.removeEventListener('blur',loseFocus);
         window.removeEventListener('blur',loseFocus);
       }
@@ -149,6 +166,8 @@ function commitSearch(e){
   const term=q.value.trim();
   if(term===committedQuery)return;
   committedQuery=term;
+  searchView++;
+  deleteError.textContent='';
   load();
 }
 q.addEventListener('input',commitSearch);

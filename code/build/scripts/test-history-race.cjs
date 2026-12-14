@@ -113,3 +113,99 @@ test('pre-existing History status emits one message per committed empty transiti
   assert.deepEqual(mutations,['No matches','','No matches']);
   assert.equal(f.document.activeElement,f.q);
 });
+
+for (const detail of [0,1]) for (const refusal of ['false','reject']) {
+  test('History Delete '+(detail?'mouse':'keyboard')+' '+refusal+' keeps the filtered row for deliberate retry',async t=>{
+    const f=fixture();t.after(f.close);
+    f.requests[0].resolve([]);await drain();
+    f.search('match');
+    f.requests.at(-1).resolve(['match1','match2'].map(entry));await drain();
+    const first=buttons(f)[0], status=f.document.querySelector('[role="alert"]');
+    const activate=()=>first.dispatchEvent(new f.document.defaultView.MouseEvent('click',{bubbles:true,detail}));
+    first.focus();
+    for(const key of ['Enter',' ']){
+      const repeat=new f.document.defaultView.KeyboardEvent('keydown',{key,repeat:true,cancelable:true});
+      assert.equal(first.dispatchEvent(repeat),false);
+    }
+    activate();
+    const deletion=f.requests.at(-1);
+    assert.equal(deletion.channel,'dex:history-delete');
+    assert.equal(deletion.query,entry('match1').url);
+    if(refusal==='false')deletion.resolve(false);
+    else deletion.reject(Error('/private/path https://secret.test/'));
+    await drain();
+    assert.equal(f.requests.length,3);
+    assert.equal(buttons(f)[0],first);
+    assert.equal(f.document.activeElement,first);
+    assert.match(status.textContent,/could not delete.*try again/i);
+    assert.doesNotMatch(status.textContent,/private|secret/);
+    activate();
+    assert.equal(status.textContent,'');
+    assert.equal(f.requests.length,4);
+    assert.equal(f.requests.at(-1).channel,'dex:history-delete');
+    f.requests.at(-1).resolve(true);await drain();
+    assert.equal(f.requests.at(-1).query,'match');
+    f.requests.at(-1).resolve([entry('match2')]);await drain();
+    assert.equal(buttons(f).length,1);
+    assert.equal(f.q.value,'match');
+    assert.equal(focusedRow(f),detail?undefined:'match2');
+    assert.equal(status.textContent,'');
+  });
+}
+
+test('History Delete ignores stale refusal and keeps read errors separate after success',async t=>{
+  const f=fixture();t.after(f.close);
+  f.requests[0].resolve(['first','second'].map(entry));await drain();
+  buttons(f)[0].click();
+  const stale=f.requests.at(-1);
+  f.q.focus();f.search('second');
+  f.requests.at(-1).resolve([entry('second')]);await drain();
+  f.search('');
+  f.requests.at(-1).resolve(['first','second'].map(entry));await drain();
+  stale.resolve(false);await drain();
+  assert.equal(f.requests.length,4);
+  assert.equal(f.document.activeElement,f.q);
+  const status=f.document.querySelector('[role="alert"]');
+  assert.equal(status.textContent,'');
+  buttons(f)[0].click();
+  f.requests.at(-1).resolve(true);await drain();
+  f.requests.at(-1).reject(Error('refresh failed'));await drain();
+  assert.deepEqual(f.failures,['refresh failed']);
+  assert.equal(status.textContent,'');
+});
+
+for(const refusal of ['false','reject']){
+  test('History Delete keeps '+refusal+' feedback across another row’s same-search refresh',async t=>{
+    const f=fixture();t.after(f.close);
+    f.search('match');
+    f.requests.at(-1).resolve(['match1','match2'].map(entry));await drain();
+    const status=f.document.querySelector('[role="alert"]');
+    const writes=()=>f.requests.filter(r=>r.channel==='dex:history-delete');
+    const [first,second]=buttons(f);
+    first.click();second.click();
+    f.q.focus();
+    assert.deepEqual(writes().map(r=>r.query),['match1','match2'].map(title=>entry(title).url));
+    writes()[0].resolve(true);await drain();
+    const refresh=f.requests.at(-1);
+    assert.equal(refresh.channel,'dex:history');
+    assert.equal(refresh.query,'match');
+    if(refusal==='false')writes()[1].resolve(false);
+    else writes()[1].reject(Error('/private/path https://secret.test/'));
+    await drain();
+    refresh.resolve([entry('match2')]);await drain();
+    assert.match(status.textContent,/could not delete.*try again/i);
+    assert.doesNotMatch(status.textContent,/private|secret/);
+    assert.equal(f.document.activeElement,f.q);
+    assert.equal(f.q.value,'match');
+    assert.equal(buttons(f).length,1);
+    assert.equal(writes().length,2);
+    buttons(f)[0].click();
+    assert.equal(status.textContent,'');
+    assert.equal(writes()[2].query,entry('match2').url);
+    writes()[2].resolve(true);await drain();
+    f.requests.at(-1).resolve([]);await drain();
+    assert.equal(writes().length,3);
+    assert.equal(buttons(f).length,0);
+    assert.equal(status.textContent,'');
+  });
+}

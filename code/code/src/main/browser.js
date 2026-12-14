@@ -7350,7 +7350,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   });
   ipcMain.handle('dex:history-delete', (e, url) => {
     const { st, A } = Aof(e);
-    A.history = A.history.filter(h => h.url !== url); saveAcc(st.accountId); return true;
+    return profile.deleteHistoryUrl(st.accountId, A, url);
   });
   ipcMain.handle('dex:history-clear', (e) => { const { st, A } = Aof(e); A.history = []; A.topSites = {}; saveAcc(st.accountId); return true; });
 

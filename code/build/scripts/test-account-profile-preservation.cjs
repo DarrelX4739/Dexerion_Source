@@ -1063,3 +1063,144 @@ test('media permission persistence is account-scoped and does not overwrite unre
   assert.throws(() => unavailable.reset(site), /Could not read/);
   assert.equal(fs.readFileSync(file,'utf8'), malformed);
 });
+
+function historyFixture(t, rows) {
+  const {profile, reopen} = fixture(t);
+  const id = 'reader', other = 'default';
+  const file = path.join(profile.accountDir(id), 'history.json');
+  const peer = path.join(profile.accountDir(other), 'history.json');
+  for (const target of [file, peer]) {
+    fs.mkdirSync(path.dirname(target), {recursive:true});
+    fs.writeFileSync(target, typeof rows === 'string' ? rows : JSON.stringify(rows) + '\n');
+  }
+  const data = profile.loadAccountData(id);
+  const cache = new Map([[id, data]]);
+  const timer = schedulerFixture(profile, cache);
+  const source = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
+  const sender = {mainFrame:{url:'dexerion://history'}}, handlers = new Map();
+  const tabs = new Map([[1, {view:{webContents:sender}}]]);
+  const windows = new Map([[1, {accountId:id, win:{}, tabs}]]);
+  const section = (start, end) => {
+    const from = source.indexOf(start), to = source.indexOf(end, from);
+    assert(from >= 0 && to > from);
+    return source.slice(from, to);
+  };
+  new Function('ipcMain', 'windows', 'accountCache', 'profile', 'saveAcc',
+    section('  function chromeSender(', '  // Unlike generic internal-page') +
+    section('  function accData(', '  function keywordsFor(') +
+    section('  function Aof(', '  // The difficulty preference') +
+    section("  ipcMain.handle('dex:history',", "  ipcMain.handle('dex:history-clear',")
+  )({handle:(name, fn)=>handlers.set(name, fn)}, windows, cache, profile, timer.saveAcc);
+  const remove = (url, senderFrame=sender.mainFrame) =>
+    handlers.get('dex:history-delete')({sender, senderFrame}, url);
+  return {id, data, file, peer, remove, timer, read:()=>reopen().loadAccountData(id)};
+}
+
+const nearVisit = {...page, url:page.url + '?keep=1'};
+const visits = [page, nearVisit, {...page, at:123}];
+
+test('History Delete refuses a failed flush or replacement before changing the account', t => {
+  const {file, data, remove, timer, read} = historyFixture(t, visits);
+  const original = fs.readFileSync(file), cached = data.history;
+  const sync = fs.fsyncSync, rename = fs.renameSync;
+  let phase = 'rename', flushes = 0, attempts = 0;
+  t.mock.method(fs, 'fsyncSync', fd => {
+    flushes++;
+    if (phase === 'flush') throw Error('fixture flush');
+    sync(fd);
+  });
+  t.mock.method(fs, 'renameSync', (src, dest) => {
+    attempts++;
+    assert.equal(dest, file);
+    assert.deepEqual(JSON.parse(fs.readFileSync(src)), [nearVisit]);
+    if (phase === 'rename') throw Error('fixture refusal ' + file + page.url);
+    rename(src, dest);
+  });
+  for (phase of ['rename', 'flush']) {
+    const result = remove(page.url);
+    assert.equal(timer.scheduled.size, 0);
+    assert.equal(result, false);
+    assert.equal(data.history, cached);
+    assert.deepEqual(data.history, visits);
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['history.json']);
+    assert.deepEqual(read().history, visits);
+  }
+  assert.deepEqual([flushes, attempts], [2,1]);
+  phase = 'retry';
+  assert.equal(remove(page.url), true);
+  assert.deepEqual([flushes, attempts], [3,2]);
+  assert.deepEqual(read().history, [nearVisit]);
+});
+
+test('History Delete commits exact visits once and keeps queued navigation and bookmarks scoped through quit', t => {
+  const {id, file, peer, data, remove, timer, read} = historyFixture(t, visits);
+  const originalPeer = fs.readFileSync(peer);
+  const rename = fs.renameSync, writes = [];
+  t.mock.method(fs, 'renameSync', (src, dest) => {
+    writes.push(dest);
+    rename(src, dest);
+  });
+  const navigation = {...page, url:'https://next.test/'};
+  data.history.unshift(navigation);
+  data.topSites = {[page.url]:{count:2}};
+  data.bookmarks = bookmarks;
+  timer.saveAcc(id, 'navigation');
+  timer.saveAcc(id, 'bookmarks');
+  const pending = [...timer.scheduled.keys()];
+  assert.throws(()=>remove(page.url, {url:'dexerion://history'}), /denied/);
+  assert.equal(remove('https://absent.test/'), true);
+  assert.deepEqual(writes, []);
+  assert.equal(remove(page.url), true);
+  assert.equal(remove(page.url), true);
+  assert.deepEqual(writes, [file]);
+  assert.deepEqual([...timer.scheduled.keys()], pending);
+  const expected = [navigation, nearVisit];
+  assert.deepEqual(data.history, expected);
+  assert.deepEqual(read().history, expected);
+  timer.runTimers();
+  assert.deepEqual(writes, [file, file, ...['topsites.json','bookmarks.json'].map(name=>path.join(path.dirname(file), name))]);
+  assert.deepEqual(read().history, expected);
+  assert.deepEqual(read().topSites, {[page.url]:{count:2}});
+  assert.deepEqual(read().bookmarks, bookmarks);
+  timer.flushAccounts();
+  assert.deepEqual(read().history, expected);
+  assert.deepEqual(fs.readFileSync(peer), originalPeer);
+});
+
+test('History Delete leaves pending saves intact on refusal and never retries the deletion', t => {
+  const {id, file, data, remove, timer, read} = historyFixture(t, visits);
+  data.bookmarks = bookmarks;
+  timer.saveAcc(id, 'navigation');
+  timer.saveAcc(id, 'bookmarks');
+  const rename = fs.renameSync, writes = [];
+  t.mock.method(fs, 'renameSync', (src, dest) => {
+    writes.push(dest);
+    if (writes.length === 1) throw Error('refused');
+    rename(src, dest);
+  });
+  assert.equal(remove(page.url), false);
+  assert.deepEqual(writes, [file]);
+  timer.runTimers();
+  assert.deepEqual(writes.map(dest=>path.basename(dest)), ['history.json','history.json','topsites.json','bookmarks.json']);
+  assert.deepEqual(read().history, visits);
+  assert.deepEqual(read().bookmarks, bookmarks);
+});
+
+test('History Delete cannot acknowledge even an absent visit when history was unreadable', t => {
+  const {id, file, data, remove, timer} = historyFixture(t, '{broken');
+  const rename = fs.renameSync, writes = [];
+  t.mock.method(fs, 'renameSync', (src, dest) => {
+    writes.push(dest);
+    rename(src, dest);
+  });
+  assert.equal(remove(page.url), false);
+  data.history.push(page);
+  assert.equal(remove(page.url), false);
+  assert.deepEqual(data.history, [page]);
+  assert.deepEqual(writes, []);
+  timer.saveAcc(id, 'navigation');
+  timer.runTimers();
+  assert.deepEqual(writes, [path.join(path.dirname(file), 'topsites.json')]);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+});
