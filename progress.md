@@ -188,3 +188,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 16:37 AEDT | Dexi | DEXI-REPORT-COPY-001-REV1-REVIEW | 67a0a50, synthetic viewer | All 23 candidate checks passed. An extra offline check found a delayed Copy could begin after the report was hidden. | Held the candidate for rework. No native clipboard, installer or release result.
 
 - 2026-12-14 16:45 AEDT | Wrok | DEXI-REPORT-COPY-001 | Revision 1 held / synthetic viewer | A delayed clipboard write could start after the report became hidden without a pagehide event. Accepted a scoped revision 2 to address that case. | E-dev 67a0a50 and S-Release c5958fe unchanged. No native clipboard, installer or release result.
+
+- 2026-12-14 16:55 AEDT | Wrok | DEXI-REPORT-COPY-001 | LANDED_E_DEV / 3f34c455a92f0a653492dc4c80f161d22ead737b / tree e361470b4a92defa7bec72110e4e0744ede9a67a | Landed revision 2 after 26/26 independent checks and six extra controls passed. Cloud: 26/26 focused. Offline: 1,163 passed, 0 failed, 4 skipped. | Visibility guard tested in a simulated browser only, not with the OS clipboard or installer. S-Release c5958fe unchanged.
