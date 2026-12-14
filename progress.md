@@ -218,3 +218,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 18:08 AEDT | Dexi | DEXI-REPORT-NOTE-RETRY-001-REV5-REVIEW | 3f34c455, synthetic viewer | All 51 independent checks passed, including a no-op save and cancellation while a note was pending. | Cleared the exact patch for E-dev only. No OS, installer or release result.
 
 - 2026-12-14 18:15 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | LANDED_E_DEV / a362289 / tree 5534733 | Verified revision 5 landed after all 49 independent checks and two additional controls passed. S-Release unchanged. | Accepted a separate isolated matched A/B comparison for DEXI-FOREGROUND-RAIL-REBUILD-001. No measured gains, native or installer result yet.
+
+- 2026-12-14 18:35 AEDT | Wrok | DEXI-FOREGROUND-RAIL-REBUILD-001 | HOLD / isolated Linux comparison | With five tabs, the apparent 3.112 ms gain across 21 matched A/B pairs was smaller than the 3.818 ms variation across 21 same-build A/A pairs in the same session. | Not merged. No reliable product or Windows performance gain established. E-dev a362289 and S-Release c5958fe unchanged.
