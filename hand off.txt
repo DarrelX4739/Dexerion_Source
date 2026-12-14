@@ -38,3 +38,7 @@ Exact E-dev d4610bb4f029c90fb6d5631c318e6fa436f7622b. Work scope: acknowledge an
 ---
 2026-12-14 11:00 AEDT | DEXI-HISTORY-DELETE-001 rev2 | LANDED_E_DEV (scoped offline)
 Exact c6189beb7c44f253355f2a65e7268cb7b864af75, tree 559fd34ca73d3db1927c205be95ac354d67ee92a, five paths from d4610bb. Independent 16/16 plus repeat overlap/search controls; Cloud npm 1,111 passed, 0 failures, 4 Windows-only skips. S-Release unchanged. Native and resource measurements HOLD. Next owner: independent branch verification and evidence-led scope for next ticket.
+
+---
+2026-12-14 11:15 AEDT | DEXI-HISTORY-SEARCH-001 | MEASUREMENT_IN_PROGRESS
+Exact E-dev c6189beb7c44f253355f2a65e7268cb7b864af75. Investigate bounded read-only History search under existing cap and exact result/legacy error behavior. Require matched synthetic CPU evidence beyond noise with no ordinary regression, then independent review. No write from diagnostic, native or release qualification.
