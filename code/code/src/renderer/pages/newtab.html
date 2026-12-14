@@ -693,21 +693,48 @@ q.focus();
       (same?.querySelector(focusedControl)||same?.querySelector('.tk-box')||fallback)?.focus({preventScroll:Boolean(same)});
     }
   }
+  let retry=null;
+  const mounted=()=>box.isConnected&&document.getElementById('tasks-nt')===box;
+  function showRetry(request){
+    const focused=retry&&document.activeElement===retry;
+    box.innerHTML='<div class="empty"><b>Tasks unavailable</b> </div>';
+    const button=document.createElement('button');
+    button.type='button';button.className='hbtn';button.textContent='Retry';
+    button.onkeydown=e=>{
+      if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
+    };
+    button.onclick=()=>{
+      if(request===revision&&box.contains(button))void load();
+    };
+    retry=button;
+    box.firstElementChild.appendChild(button);
+    if(focused)button.focus({preventScroll:true});
+  }
   async function load(){
+    if(!mounted())return;
     const request=++revision;
+    // Keep keyboard focus while pending. Any newer read invalidates this button.
+    retry?.setAttribute('aria-disabled','true');
+    let received=false;
     try{
       const list=await window.dexerion.invoke('dex:tasks-list');
-      if(request!==revision)return;
+      if(request!==revision||!mounted())return;
+      received=true;
       if(pendingCompletions.size&&Array.isArray(list)){
         for(const task of list){
           const attempt=task?.done&&pendingCompletions.get(task.id);
           if(attempt)attempt.sawDone=true;
         }
       }
+      // Never transfer a held Retry key to a completion button.
+      if(retry&&document.activeElement===retry)heading?.focus({preventScroll:true});
+      retry=null;
       paint(list);
       hasTasks=true;
     }catch{
-      if(request===revision&&!hasTasks)box.innerHTML='<div class="empty"><b>Tasks unavailable</b></div>';
+      if(request!==revision||!mounted()||hasTasks)return;
+      if(!received&&typeof window.dexerion?.invoke==='function')showRetry(request);
+      else box.innerHTML='<div class="empty"><b>Tasks unavailable</b></div>';
     }
   }
   window.dexerion.on('dex:tasks-changed',load);

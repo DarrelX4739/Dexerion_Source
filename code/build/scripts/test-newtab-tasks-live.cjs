@@ -455,3 +455,170 @@ test('New Tab treats a single open refresh as unconfirmed until the write settle
   checkWrites('a');
   assert.equal(button('a'), null);
 });
+
+function firstRead(t) {
+  const w = new JSDOM('<input id="q">' + section(html, '<div id="tasks-panel">', '<script src="dexerion://assets/page-theme.js">'),
+    { runScripts: 'outside-only' }).window;
+  t.after(() => w.close());
+  const d = w.document, box = d.querySelector('#tasks-nt'), search = d.querySelector('#q');
+  search.value = 'draft';
+  search.focus();
+  const calls = [], reads = [];
+  let changed;
+  w.dexerion = {
+    on(name, cb) { assert.equal(name, 'dex:tasks-changed'); changed = cb; },
+    invoke(...args) {
+      calls.push(args);
+      return new Promise((resolve, reject) => reads.push({ resolve, reject }));
+    },
+  };
+  w.setTimeout = w.setInterval = () => calls.push(['timer']);
+  w.eval(section(html, '(async function tasksNt(){', '/* ================= Dexerion AI'));
+  const check = n => assert.deepEqual(calls, Array.from({ length: n }, () => ['dex:tasks-list']));
+  check(1);
+  const rows = [{ id: 'a', title: 'First', notes: 'Details', priority: 'high', dueMs: 1900000000000 }];
+  async function finish(i, list) {
+    if (list) reads[i].resolve(list);
+    else reads[i].reject(Error('private detail'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!d.body.textContent.includes('private detail'));
+  }
+  function retry() {
+    assert.match(box.textContent, /Tasks unavailable/);
+    const buttons = box.querySelectorAll('button');
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].textContent, 'Retry');
+    assert.equal(buttons[0].type, 'button');
+    return buttons[0];
+  }
+  return { w, d, box, search, changed, rows, finish, retry, check };
+}
+
+test('New Tab Retry owns one read per activation and returns focus to the heading', async t => {
+  const { w, d, box, search, rows, finish, retry, check, changed } = firstRead(t);
+  await finish(0);
+  const old = retry();
+  check(1);
+  assert.equal(d.activeElement, search);
+  old.focus();
+  old.click();
+  old.click();
+  check(2);
+  assert.equal(d.activeElement, old);
+  await finish(1);
+  const current = retry();
+  assert.equal(d.activeElement, current);
+  old.click();
+  for (const key of ['Enter', ' ']) {
+    const event = new w.KeyboardEvent('keydown', { key, repeat: true, cancelable: true });
+    assert.equal(current.dispatchEvent(event), false);
+  }
+  check(2);
+  current.click();
+  await finish(2, rows);
+  assert.equal(d.activeElement, d.querySelector('#tasks-sect h2'));
+  current.click();
+  const expand = box.querySelector('.tk-exp');
+  expand.focus();
+  expand.click();
+  changed();
+  await finish(3);
+  assert.equal(d.activeElement, expand);
+  assert.equal(expand.getAttribute('aria-expanded'), 'true');
+  assert.equal(d.querySelector('#tasks-n').textContent, '1');
+  assert.equal(box.querySelector('.tx b').textContent, 'First');
+  assert.doesNotMatch(box.textContent, /Retry/);
+  check(4);
+});
+
+test('New Tab Retry accepts empty and leaves search alone through a later failure', async t => {
+  const { d, search, box, finish, retry, changed, check } = firstRead(t);
+  await finish(0);
+  const button = retry();
+  button.focus();
+  button.click();
+  search.focus();
+  await finish(1, []);
+  changed();
+  await finish(2);
+  assert.match(box.textContent, /No open tasks/);
+  assert.equal(box.querySelector('button'), null);
+  assert.equal(d.activeElement, search);
+  assert.equal(search.value, 'draft');
+  check(3);
+});
+
+for (const latestFirst of [true, false]) {
+  test('New Tab change supersedes Retry, latest settles first = ' + latestFirst, async t => {
+    const { box, rows, finish, retry, changed, check } = firstRead(t);
+    await finish(0);
+    const button = retry();
+    button.click();
+    changed();
+    if (latestFirst) {
+      await finish(2, rows);
+      await finish(1);
+      assert.equal(box.querySelector('.tx b').textContent, 'First');
+    } else {
+      await finish(1, rows);
+      assert.equal(retry().getAttribute('aria-disabled'), 'true');
+      button.click();
+      await finish(2, []);
+      assert.match(box.textContent, /No open tasks/);
+    }
+    button.click();
+    check(3);
+  });
+}
+
+test('New Tab change can recover without Retry and ignores a superseded initial failure', async t => {
+  const { box, rows, finish, retry, changed, check } = firstRead(t);
+  changed();
+  await finish(0);
+  assert.equal(box.textContent, '');
+  await finish(1);
+  const button = retry();
+  changed();
+  button.click();
+  await finish(2, rows);
+  assert.equal(box.querySelector('.tx b').textContent, 'First');
+  check(3);
+});
+
+test('New Tab detached retries and late reads cannot affect another widget', async t => {
+  const a = firstRead(t), b = firstRead(t);
+  await a.finish(0);
+  await b.finish(0);
+  const button = a.retry();
+  button.remove();
+  button.click();
+  a.check(1);
+  a.changed();
+  a.box.replaceWith(a.box.cloneNode(false));
+  await a.finish(1, a.rows);
+  assert.equal(a.d.querySelector('#tasks-n').textContent, '');
+  assert.equal(a.d.querySelector('#tasks-nt').textContent, '');
+  b.retry().click();
+  await b.finish(1, []);
+  assert.match(b.box.textContent, /No open tasks/);
+  a.check(2);
+  b.check(2);
+});
+
+test('New Tab latest failure keeps Retry available despite an older successful read', async t => {
+  const { d, search, rows, finish, retry, changed, check } = firstRead(t);
+  await finish(0);
+  const old = retry();
+  old.click();
+  changed();
+  await finish(2);
+  const current = retry();
+  await finish(1, rows);
+  assert.equal(retry(), current);
+  assert.equal(d.activeElement, search);
+  old.click();
+  check(3);
+  current.click();
+  await finish(3, []);
+  check(4);
+});
