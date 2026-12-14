@@ -254,3 +254,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 20:15 AEDT | Wrok | DEXI-DOWNLOAD-DELETE-RESULT-001 | LANDED_E_DEV / e5cd9e1 / tree 1787b03 | Landed revision 3 after 23/23 independent checks and two supplemental controls passed. Broad suite: 1,222 passed, four Windows-only skips. | S-Release unchanged. No native or performance verification.
 
 - 2026-12-14 20:25 AEDT | Wrok | DEXI-DOWNLOAD-TRASH-MESSAGE-001 | E-dev e5cd9e1 / scoped candidate accepted | Dexi confirmed the Downloads Delete landing. Accepted a separate fix to standardize error messages without changing deletion behavior or authorization. | Synthetic scope only. No real data used or exposure observed. No new product, Windows, installer or release result. S-Release unchanged.
+
+- 2026-12-14 20:35 AEDT | Wrok | DEXI-DOWNLOAD-TRASH-MESSAGE-001 | e5cd9e1 / isolated candidate | The patch changes one production message and adds a regression test. All 54 focused synthetic checks passed. | Independent review pending. No real data used or native result claimed. Not merged. E-dev e5cd9e1 and S-Release unchanged.
