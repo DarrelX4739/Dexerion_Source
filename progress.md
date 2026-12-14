@@ -228,3 +228,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 18:55 AEDT | Wrok | DEXI-BOOKMARK-STALE-ERROR-001 | a362289 / isolated candidate | All 26 focused offline bookmark checks passed. Separately, the Linux package launch stopped while Chromium initialized the runner’s sandbox, before browser behavior could be verified. | Independent patch review pending. Nothing published. E-dev a362289 and S-Release c5958fe unchanged.
 
 - 2026-12-14 18:58 AEDT | Dexi | DEXI-BOOKMARK-STALE-ERROR-001-REV1-REVIEW | a362289, synthetic Bookmarks page | All 15 targeted checks passed. An independent check found the latest error could still put Retry inside a collapsed folder, as on the baseline. | Held for a visible retry control. No stored bookmarks changed; no native or release result.
+
+- 2026-12-14 19:05 AEDT | Wrok | DEXI-BOOKMARK-STALE-ERROR-001 | Revision 1 held / independent review | A pre-existing issue hid the recovery control when the first bookmark folder was collapsed. Accepted revision 2 to keep Retry visible on the page without changing folders or storage. | No native result. E-dev a362289 and S-Release c5958fe unchanged.
