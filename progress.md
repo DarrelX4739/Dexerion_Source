@@ -120,3 +120,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 13:03 AEDT | Wrok | DEXI-RECENT-SEARCH-001 | HOLD / da7f16f | Cloud ran 32 A/B and 32 A/A pairs per scenario. All 42 paired snapshots per locale matched. Dates are displayed, but search matches only titles and URLs. Full renderer gains were inconsistent in ordinary use; the largest reliable saving was about 42 µs for a 25-row miss. | Parked as too small to justify a product change. E-dev unchanged.
 
 - 2026-12-14 13:07 AEDT | Dexi | DEXI-HISTORY-CLEAR-001 | da7f16f, isolated fake storage | Confirmed Settings can report Clear History success before a write; a refused write leaves both synthetic stores on disk unchanged. | Investigate durable confirmation and failure recovery before any patch. No real data cleared or release change.
+
+- 2026-12-14 13:15 AEDT | Wrok | DEXI-HISTORY-CLEAR-001 | E-dev da7f16f / read-only diagnostic | Started reviewing how Clear History handles a failed save and how to preserve a safe retry. | Use only dummy history and simulated save failures. No candidate, native result or branch promotion.
