@@ -143,8 +143,17 @@ async function changeExtension(key,channel,...args){
     showPending(rowFor(key),key);
   }
 }
+const removalFocus=new WeakMap();
 async function removeExtension(key,id,name){
   if(pendingRemovals.has(key))return;
+  const opener=document.activeElement;
+  let ownsFocus=opener===rowFor(key)?.querySelector('[data-extension-operation="remove"]');
+  function revokeFocus(){
+    if(!ownsFocus)return;
+    ownsFocus=false;
+    opener.removeEventListener('blur',revokeFocus);
+    removalFocus.delete(opener);
+  }
   pendingRemovals.add(key);
   showPending(rowFor(key),key);
   let confirmed=false,removed=false;
@@ -152,28 +161,99 @@ async function removeExtension(key,id,name){
     try {
       confirmed=await window.dexerion.invoke('dex:confirm',{message:'Remove '+name+'?',action:'Remove'})===true;
       if(!confirmed)return;
+      // Leaving the opener while Remove is in flight ends the handoff.
+      if(ownsFocus&&opener===document.activeElement)opener.addEventListener('blur',revokeFocus);
+      else revokeFocus();
       removed=await window.dexerion.invoke('dex:ext-remove',id)===true;
+      if(removed&&ownsFocus&&opener===document.activeElement&&ownsList())removalFocus.set(opener,key);
+      else revokeFocus();
     } catch(err){
+      revokeFocus();
       await window.dexerion.invoke('dex:notice','Remove failed: '+err.message).catch(()=>{});
     }
     // Only an accepted removal may have changed this list. On Cancel, leave
     // the exact row and its keyboard anchor mounted for a deliberate retry.
     if(confirmed)await load(removed,removed?key:null);
   } finally {
+    revokeFocus();
     pendingRemovals.delete(key);
     showPending(rowFor(key),key);
   }
 }
-async function load(keepActionFocus=false,removedKey=null){
-  // A failed load must not look like "no extensions installed": DexPage.guard
-  // shows what went wrong and offers a retry.
-  const xs=await window.DexPage.guard(()=>window.dexerion.invoke('dex:ext-list'),()=>load(keepActionFocus,removedKey));
+let latestRead, unloaded=false, suspended=false;
+function ownsList(){
+  return !unloaded&&!window.closed&&list.isConnected&&list.ownerDocument===window.document&&
+    !list.closest('[hidden]')&&document.getElementById('list')===list;
+}
+window.addEventListener('pagehide',event=>{
+  if(event.persisted&&ownsList()){
+    suspended=true;
+    if(latestRead?.pending)latestRead.interrupted=true;
+  }else unloaded=true;
+  latestRead?.interrupt?.();
+  latestRead?.wake?.();
+});
+window.addEventListener('pageshow',event=>{
+  if(!event.persisted||!suspended)return;
+  suspended=false;
+  latestRead?.wake?.();
+});
+document.addEventListener('visibilitychange',()=>latestRead?.wake?.());
+function load(keepActionFocus=false,removedKey=null){
+  if(!ownsList())return;
+  // A write can finish during suspension. Queue its refresh like any other
+  // hidden read and let superseded actions wait for the newest result.
+  latestRead?.interrupt?.();
+  latestRead?.wake?.();
+  const read=latestRead={pending:true};
+  read.done=refreshList(read,keepActionFocus,removedKey);
+  return read.done;
+}
+async function refreshList(read,keepActionFocus,removedKey){
+  const owned=()=>read===latestRead&&ownsList();
+  const hidden=()=>suspended||document.visibilityState==='hidden';
+  const current=()=>owned()&&!hidden();
+  const wait=()=>new Promise(resolve=>{read.wake=resolve;});
+  let xs, failure;
+  do{
+    while(owned()&&hidden())await wait();
+    if(!owned())return read===latestRead?undefined:latestRead.done;
+    read.interrupted=false;
+    failure=null;
+    // A persisted pagehide must release the caller even if IPC never settles.
+    // Repeat only the list query on return, keeping the action pending.
+    const interrupted=new Promise(resolve=>{read.interrupt=resolve;});
+    read.wake=null;
+    try{
+      xs=await Promise.race([window.dexerion.invoke('dex:ext-list'),interrupted]);
+    }catch(error){
+      failure={error};
+    }
+    read.interrupt=null;
+    while(owned()&&hidden())await wait();
+    if(!owned())return read===latestRead?undefined:latestRead.done;
+  }while(read.interrupted);
+  read.pending=false;
+  read.wake=null;
+  // DexPage.guard would paint a stale error before we could check ownership.
+  if(failure){
+    window.DexPage.fail(failure.error,()=>{
+      if(current())load(keepActionFocus,removedKey);
+    },list);
+    // The shared click handler removes the card before calling retry.
+    const retry=list.querySelector('.dx-error button');
+    retry.addEventListener('click',event=>{
+      if(!current()||!list.contains(retry))event.stopImmediatePropagation();
+    },true);
+    return;
+  }
   if(!xs)return;
   // Read current focus after the list reply, not when the operation began.
   // Preserve that same action if it is still present, never pull focus back.
   const active=document.activeElement;
   const actionBar=keepActionFocus&&list.contains(active)?active?.closest('.acts'):null;
   const focusKey=actionBar?.closest('.ext')?.dataset.extensionKey;
+  if(focusKey&&removalFocus.get(active)===focusKey)removedKey=focusKey;
   const focusIndex=actionBar?[...actionBar.children].indexOf(active):-1;
   const before=focusIndex>=0?active.getBoundingClientRect():null;
   const focusWasVisible=before&&before.width&&before.height&&
