@@ -580,6 +580,7 @@ function firstPartyPage() {
 
 // One-way events used by first-party renderer controls.
 const RENDERER_EVENTS = new Set([
+  'dex:settings-history-cleared',
   'dex:window-fullscreen',
   'dex:overlay-fullscreen-changed',
 ]);

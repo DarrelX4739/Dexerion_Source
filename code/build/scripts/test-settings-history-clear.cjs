@@ -451,3 +451,60 @@ test('cancel after queued full save protects malformed Top Sites and saves bookm
   assert.equal(JSON.parse(f.raw('bookmarks.json')).roots.bar[0].title, 'keep');
   assert.deepEqual(f.restart('b'), old);
 });
+
+function openHistory(f, account = 'a') {
+  const v = f.view(account), sent = [];
+  v.navigate('dexerion://history/?q=a#results');
+  const tab = v.st.tabs.get(1);
+  Object.assign(tab, { id: 1, url: v.frame.url });
+  v.wc.isCrashed = v.frame.isDestroyed = () => false;
+  v.frame.send = (...args) => sent.push(args);
+  return { ...v, tab, sent };
+}
+
+for (const partial of [false, true]) test('Settings invalidates live account History only, partial=' + partial, async t => {
+  const f = fixture(t);
+  if (partial) f.control.fail = 'replace:' + T;
+  const first = openHistory(f);
+  first.frame.send = () => { throw Error('closed'); };
+  const excluded = [openHistory(f, 'b')];
+  for (const change of [
+    v => v.st.private = true, v => v.st.preview = true, v => v.st.win.isDestroyed = () => true,
+    v => v.tab.lazy = true, v => v.tab.sleeping = true, v => v.tab.loading = true,
+    v => v.wc.isDestroyed = () => true, v => v.wc.isLoadingMainFrame = () => true,
+    v => v.frame.detached = true, v => v.frame.isDestroyed = () => true,
+    v => v.wc.getURL = () => 'dexerion://settings/', v => v.tab.url = 'dexerion://history/',
+    v => v.tab.url = v.frame.url = 'dexerion://history/other',
+    v => v.tab.url = v.frame.url = 'https://history.invalid/',
+    v => v.wc.getURL = () => { v.navigate(v.frame.url); return v.frame.url; },
+  ]) {
+    const v = openHistory(f);
+    change(v);
+    excluded.push(v);
+  }
+  const live = openHistory(f), sibling = openHistory(f);
+  sibling.st.tabs.delete(1);
+  live.st.tabs.set(2, Object.assign(sibling.tab, { id: 2 }));
+  const peer = openHistory(f);
+  await f.click();
+  assert.deepEqual(f.replies, [partial ? 'partial' : 'cleared']);
+  for (const v of [live, sibling, peer]) assert.deepEqual(v.sent, [['dex:settings-history-cleared']]);
+  for (const v of excluded) assert.deepEqual(v.sent, []);
+});
+
+test('no invalidation without a verified replacement', async t => {
+  const f = fixture(t), v = openHistory(f);
+  f.control.confirm = async () => {
+    assert.equal(await f.request(), 'busy');
+    return { response: 0 };
+  };
+  assert.equal(await f.request(), 'cancelled');
+  f.control.confirm = () => ({ response: 1 });
+  f.control.fail = 'replace:' + H;
+  assert.equal(await f.request(), 'failed');
+  f.put(T, '{');
+  assert.equal(await f.request(), 'unreadable');
+  f.profile.clearAccountHistory = () => ({});
+  assert.equal(await f.request(), 'failed');
+  assert.deepEqual(v.sent, []);
+});

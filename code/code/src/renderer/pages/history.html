@@ -170,6 +170,15 @@ function commitSearch(e){
   deleteError.textContent='';
   load();
 }
+window.dexerion.onRendererEvent?.('dex:settings-history-cleared',()=>{
+  const returnToSearch=document.hasFocus()&&list.contains(document.activeElement);
+  searchView++;
+  deleteError.textContent='';
+  announceSearchStatus('');
+  list.replaceChildren();
+  load();
+  if(returnToSearch)q.focus();
+});
 q.addEventListener('input',commitSearch);
 q.addEventListener('compositionend',commitSearch);
 load();

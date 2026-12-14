@@ -7396,6 +7396,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         if (response !== 1) return 'cancelled';
         if (!live()) return 'stale';
         const result = profile.clearAccountHistory(id, accData(id), { strict: true });
+        if (result.ok === true || (result.ok === false && result.partial === true)) {
+          invalidateSettingsHistoryViews(id);
+        }
         if (result.ok === true) return 'cleared';
         if (result.partial === true) return 'partial';
         return result.unreadable ? 'unreadable' : 'failed';
@@ -7406,6 +7409,29 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       return 'failed';
     }
   });
+
+  // The write has committed. A closing window or frame must not change its result.
+  function invalidateSettingsHistoryViews(id) {
+    for (const st of windows.values()) {
+      try {
+        if (st.accountId !== id || st.private || st.preview || st.win.isDestroyed()) continue;
+        for (const [key, tab] of st.tabs) {
+          try {
+            if (tab.lazy || tab.sleeping || tab.loading || tab.pendingUrl || tab.failure ||
+                tab.stalledNavigation || !/^dexerion:\/\/history\/?(?:[?#].*)?$/.test(tab.url)) continue;
+            const wc = tab.view?.webContents;
+            if (!wc || wc.isDestroyed() || wc.isCrashed() || wc.isLoadingMainFrame()) continue;
+            const frame = wc.mainFrame, epoch = tabReadDocumentEpoch.get(wc);
+            if (!frame || frame.detached || frame.isDestroyed() || !Number.isSafeInteger(epoch) ||
+                frame.url !== tab.url || wc.getURL() !== tab.url) continue;
+            if (windows.get(st.id) !== st || st.tabs.get(key) !== tab || tab.id !== key ||
+                tab.view?.webContents !== wc || frame !== wc.mainFrame || tabReadDocumentEpoch.get(wc) !== epoch) continue;
+            frame.send('dex:settings-history-cleared');
+          } catch {}
+        }
+      } catch {}
+    }
+  }
 
   // downloads
   ipcMain.handle('dex:downloads', (e) => { needChrome(e); return S.downloads; });

@@ -2,15 +2,24 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const {JSDOM} = require('jsdom'), fs=require('node:fs'), path=require('node:path');
 const html=fs.readFileSync(path.join(__dirname,'../../code/src/renderer/pages/history.html'),'utf8');
+const preload=fs.readFileSync(path.join(__dirname,'../../code/preload.js'),'utf8');
 const drain=()=>new Promise(resolve => setImmediate(resolve));
 function fixture() {
-  const requests=[], failures=[];
-  const dom=new JSDOM(html,{runScripts:'dangerously',beforeParse(win){
-    win.dexerion={invoke(channel, query){return new Promise((resolve,reject)=>requests.push({channel,query,resolve,reject}));}};
-    win.DexPage={fail(err){failures.push(err.message);}};
+  const requests=[], failures=[], events=new Map();
+  const dom=new JSDOM(html,{url:'dexerion://history/',runScripts:'dangerously',beforeParse(win){
+    win.process={isMainFrame:true};
+    win.require=()=>({
+      contextBridge:{exposeInMainWorld(name,api){win[name]=api;}},
+      ipcRenderer:{
+        on:(name,fn)=>events.set(name,fn),
+        invoke(channel,query){return new Promise((resolve,reject)=>requests.push({channel,query,resolve,reject}));},
+      },
+    });
+    win.eval(preload);
+    win.DexPage={fail(err,retry){win.retry=retry;failures.push(err.message);}};
   }});
   const q=dom.window.document.getElementById('q'), list=dom.window.document.getElementById('list');
-  return {requests,failures,list,q,document:dom.window.document,search(value){q.value=value;q.dispatchEvent(new dom.window.Event('input'));},close:()=>dom.window.close()};
+  return {requests,failures,list,q,clear:()=>events.get('dex:settings-history-cleared')(),document:dom.window.document,search(value){q.value=value;q.dispatchEvent(new dom.window.Event('input'));},close:()=>dom.window.close()};
 }
 test('an older success or error cannot replace the newer search results', async t=>{
   const f=fixture();t.after(f.close);
@@ -209,3 +218,55 @@ for(const refusal of ['false','reject']){
     assert.equal(status.textContent,'');
   });
 }
+
+test('Settings clear removes actions immediately and supersedes A-B-A results and errors', async t=>{
+  const f=fixture();t.after(f.close);
+  f.search('a');
+  f.requests[1].resolve([entry('past')]);await drain();
+  buttons(f)[0].focus();
+  f.search('b');f.search('a');
+  f.clear();
+  assert.equal(f.document.activeElement,f.q);
+  assert.equal(f.list.childElementCount,0);
+  assert.equal(f.q.value,'a');
+  assert.equal(f.requests.length,5);
+  assert.equal(f.requests[4].query,'a');
+  f.requests[4].resolve([entry('after')]);await drain();
+  f.requests[0].reject(Error('late'));f.requests[2].reject(Error('late'));
+  f.requests[3].resolve([entry('past')]);await drain();
+  assert.deepEqual(f.failures,[]);
+  assert.equal(f.list.querySelector('b').textContent,'after');
+});
+
+test('nested clear supersedes a pending refresh, preserves toolbar focus and permits retry', async t=>{
+  const f=fixture();t.after(f.close);
+  f.requests[0].resolve([entry('past')]);await drain();
+  const toolbar=f.document.body.appendChild(f.document.createElement('button'));
+  toolbar.focus();
+  const win=f.document.defaultView, invoke=win.dexerion.invoke;
+  win.dexerion.invoke=(...args)=>{
+    win.dexerion.invoke=invoke;
+    const old=invoke(...args);
+    f.clear();
+    return old;
+  };
+  f.clear();
+  f.requests[2].reject(Error('failed'));await drain();
+  assert.deepEqual(f.failures,['failed']);
+  assert.equal(f.list.childElementCount,0);
+  win.retry();
+  f.requests[3].resolve([]);await drain();
+  f.requests[1].resolve([entry('past')]);await drain();
+  assert.match(f.list.textContent,/No history yet/);
+  assert.equal(f.document.activeElement,toolbar);
+});
+
+test('clear does not take focus from outside the document', async t=>{
+  const f=fixture();t.after(f.close);
+  f.requests[0].resolve([entry('past')]);await drain();
+  f.list.querySelector('.main').focus();
+  f.document.hasFocus=()=>false;
+  f.clear();
+  f.requests[1].resolve([]);await drain();
+  assert.notEqual(f.document.activeElement,f.q);
+});
