@@ -34,3 +34,7 @@ Exact d4610bb4f029c90fb6d5631c318e6fa436f7622b, tree ac80a7fd0016b8acf63fa01473d
 ---
 2026-12-14 10:25 AEDT | DEXI-HISTORY-DELETE-001 | BUILD_IN_PROGRESS
 Exact E-dev d4610bb4f029c90fb6d5631c318e6fa436f7622b. Work scope: acknowledge an individual exact-URL History delete only after its history store write succeeds. Preserve other stores, current behavior and failure/retry. Only synthetic data. Independent review after exact output; no product branch, Windows qualification, resource or release change yet.
+
+---
+2026-12-14 11:00 AEDT | DEXI-HISTORY-DELETE-001 rev2 | LANDED_E_DEV (scoped offline)
+Exact c6189beb7c44f253355f2a65e7268cb7b864af75, tree 559fd34ca73d3db1927c205be95ac354d67ee92a, five paths from d4610bb. Independent 16/16 plus repeat overlap/search controls; Cloud npm 1,111 passed, 0 failures, 4 Windows-only skips. S-Release unchanged. Native and resource measurements HOLD. Next owner: independent branch verification and evidence-led scope for next ticket.
