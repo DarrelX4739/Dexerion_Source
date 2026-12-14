@@ -4112,7 +4112,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         if (!stillFile) return refuseDownloadFile(rec, 'not-a-file', 'The downloaded file is no longer at this path. Nothing was deleted.');
         try { await shell.trashItem(rec.path); }
         catch (error) {
-          rec.error = error.message || 'Could not delete the file';
+          rec.error = 'Could not remove this downloaded file. Close it if it is in use or check permissions, then try again.';
           profile.saveSoon();
           notifyDownloads();
           return { ok: false, error: rec.error };

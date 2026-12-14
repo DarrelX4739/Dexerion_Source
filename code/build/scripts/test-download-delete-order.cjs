@@ -39,16 +39,23 @@ test('an arriving download during an async trash operation cannot lose the wrong
   assert.equal(f.pendingDownloadDeletes.has('a'),false);
   assert.deepEqual(f.counts(),{notifications:1,saves:1});
 });
-test('a rejected OS trash leaves every transfer record and reports the selected failure',async()=>{
-  const f=fixture(),op=f.remove('a',true);
-  f.S.downloads.unshift({id:'c'});
-  f.reject(new Error('Locked file fixture'));
-  const result=await op;
-  assert.equal(result.ok,false);
-  assert.equal(result.error,'Locked file fixture');
-  assert.deepEqual(f.S.downloads.map(x=>x.id),['c','a','b']);
-  assert.equal(f.S.downloads[1].error,'Locked file fixture');
-  assert.equal(f.S.downloads[2].error,undefined);
+test('a rejected OS trash retains the original row without reading native details',async()=>{
+  const marker='SYNTHETIC_TRASH_DETAIL_Q7P39';
+  const message='Could not remove this downloaded file. Close it if it is in use or check permissions, then try again.';
+  let reads=0;
+  for(const failure of [{get message(){reads++; return marker;}},marker]){
+    const f=fixture(),row=f.S.downloads[0],op=f.remove('a',true);
+    f.S.downloads.unshift({id:'c'});
+    f.reject(failure);
+    const result=await op;
+    assert.deepEqual({...result},{ok:false,error:message});
+    assert.equal(reads,0);
+    assert.deepEqual(f.S.downloads.map(x=>x.id),['c','a','b']);
+    assert.equal(f.S.downloads[1],row);
+    assert.equal(row.error,message);
+    assert.equal(f.S.downloads[2].error,undefined);
+    assert.deepEqual(f.counts(),{notifications:1,saves:1});
+  }
 });
 
 test('legacy shared destination is not trashed, cancelled or removed',async()=>{
