@@ -46,3 +46,7 @@ Exact E-dev c6189beb7c44f253355f2a65e7268cb7b864af75. Investigate bounded read-o
 ---
 2026-12-14 11:30 AEDT | DEXI-HISTORY-SEARCH-001 | LANDED_E_DEV (synthetic handler CPU only)
 Exact 736d0fc306cb96aecd758ca6dc5a9d793501eea9, tree 34bd8225adec024ef0e3cf1cc6b3aa43c94e5e25 from c6189be. Independent measured broad improvement at both large sample sizes, no demonstrated narrow/miss gain. No UI or storage change. Small unusual-limit timing caveat retained. No native/resource qualification, Actions run reported, or S-Release move. Next owner: independent readback and next bounded candidate.
+
+---
+2026-12-14 11:45 AEDT | DEXI-POMO-BLOCK-ADD-001 | BUILD_IN_PROGRESS
+Exact E-dev 736d0fc306cb96aecd758ca6dc5a9d793501eea9. Focus Timer Block site Add should preserve draft and application state on failure and acknowledge after save while retaining existing active overrides. Scope only this rail action, synthetic tests and independent review; no product, release or native performance result yet.
