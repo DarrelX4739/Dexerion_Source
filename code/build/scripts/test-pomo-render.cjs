@@ -93,3 +93,171 @@ test('ordered updates rebuild the correct controls, including empty list and pau
   assert.equal(mt.children.length, 1);
   assert.equal(mt.children[0].textContent, 'Nothing blocked.');
 });
+
+function addFixture(t, active) {
+  const { createRequire } = require('node:module');
+  const { createPomodoro } = require('../../code/src/main/pomodoro');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pomo-add-'));
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }));
+  const file = require.resolve('../../code/src/main/profile');
+  const local = createRequire(file), mod = { exports:{} };
+  const io = Object.create(fs);
+  new Function('require', 'module', fs.readFileSync(file, 'utf8'))(
+    id => id === 'electron' ? { app:{ getPath:() => root } } : id === 'fs' ? io : local(id), mod);
+  const profile = new mod.exports.ProfileStore();
+  const settings = path.join(root, 'settings.json');
+  fs.writeFileSync(settings, JSON.stringify({ other:42, pomoBlocklist:['saved.test'] }));
+  const disk = () => JSON.parse(fs.readFileSync(settings, 'utf8'));
+  profile.data.settings.pomoBlocklist = disk().pomoBlocklist;
+  const writes = [], events = [];
+  profile.saveSoon = () => writes.push('deferred');
+  const save = profile.saveSettingsPatch.bind(profile);
+  profile.saveSettingsPatch = (patch, options) => {
+    writes.push([patch, options, timer.state().blocklist]);
+    return save(patch, options);
+  };
+  const timer = createPomodoro({ profile, onChange:(_, state) => events.push([disk(), state.blocklist]) });
+  t.after(() => timer.reset());
+  if (active) {
+    // Freeze scheduled ticks while Add settles, but keep all change events observable.
+    t.mock.timers.enable({ apis:['Date', 'setTimeout'] });
+    timer.startSession('work', { blocklist:['session.test'] });
+  }
+  events.length = 0;
+  return { timer, io, profile, disk, writes, events };
+}
+
+test('invalid rail input does not schedule a write or emit', async t => {
+  const { input, button, messages, calls } = rail(t);
+  const { timer, writes, events } = addFixture(t, true);
+  input.value = 'bad host';
+  button.click();
+  calls[0].resolve(timer.addBlock(calls[0].args[1]));
+  await settled();
+  assert.deepEqual(writes, []);
+  assert.deepEqual(events, []);
+  assert.equal(input.value, 'bad host');
+  assert.equal(messages.length, 1);
+  assert.deepEqual(timer.savedConfig().blocklist, ['saved.test']);
+  assert.deepEqual(timer.state().blocklist, ['session.test']);
+  t.mock.timers.tick(1000);
+  assert.equal(events.length, 1, 'the active timer still emits on its first tick');
+});
+
+for (const active of [false, true]) {
+  test('rail Add validates and commits before changing either list, active=' + active, t => {
+    const { timer, io, profile, disk, writes, events } = addFixture(t, active);
+    const before = timer.state().blocklist;
+    const saved = ['saved.test', 'new.test'];
+    const input = ' HTTPS://WWW.New.TEST.:443/path?q=1 ';
+    io.fsyncSync = () => { throw Error('private path'); };
+    assert.equal(timer.addBlock(input), null);
+    assert.deepEqual(timer.state().blocklist, before);
+    assert.deepEqual(profile.data.settings.pomoBlocklist, ['saved.test']);
+    assert.deepEqual(disk(), { other:42, pomoBlocklist:['saved.test'] });
+    assert.deepEqual(events, []);
+    delete io.fsyncSync;
+    assert.deepEqual(timer.addBlock(input), saved);
+    assert.deepEqual(timer.addBlock('*.NEW.test'), saved);
+    const attempt = [{ pomoBlocklist:saved }, { requireFlush:true }, before];
+    assert.deepEqual(writes, [attempt, attempt]);
+    assert.deepEqual(events, [[{ other:42, pomoBlocklist:saved }, [...before, 'new.test']]]);
+    assert.deepEqual(timer.savedConfig().blocklist, saved);
+    assert.deepEqual(timer.state().blocklist, [...before, 'new.test']);
+  });
+}
+
+test('a duplicate on just one side still requires a strict save', t => {
+  const { timer, profile, writes, events } = addFixture(t, true);
+  const save = profile.saveSettingsPatch;
+  profile.saveSettingsPatch = () => { throw Error('private path'); };
+  assert.equal(timer.addBlock('saved.test'), null);
+  assert.equal(timer.addBlock('session.test'), null);
+  assert.deepEqual(timer.state().blocklist, ['session.test']);
+  assert.deepEqual(timer.savedConfig().blocklist, ['saved.test']);
+  assert.equal(events.length, 0);
+  profile.saveSettingsPatch = save;
+  assert.deepEqual(timer.addBlock('saved.test'), ['saved.test']);
+  assert.deepEqual(timer.addBlock('session.test'), ['saved.test', 'session.test']);
+  assert.deepEqual(timer.state().blocklist, ['session.test', 'saved.test']);
+  assert.equal(writes.length, 2);
+  assert.equal(events.length, 2);
+});
+
+function rail(t) {
+  const { JSDOM } = require('jsdom');
+  const { window } = new JSDOM(fs.readFileSync(path.join(__dirname, '../../code/src/renderer/shell.html'), 'utf8'));
+  t.after(() => window.close());
+  const $ = selector => window.document.querySelector(selector);
+  const input = $('#rt-site'), button = $('#rt-site-add'), calls = [], messages = [];
+  window.dexerion = { invoke(...args) {
+    const pending = Promise.withResolvers();
+    calls.push({ args, ...pending });
+    return pending.promise;
+  } };
+  const from = source.indexOf("$('#rt-vol').addEventListener('change'");
+  const to = source.indexOf('// Collapsed-rail timer controls', from);
+  assert.ok(from > 0 && to > from);
+  vm.runInNewContext(source.slice(from, to), { window, $, commandStatus:text => messages.push(text) });
+  const enter = (target, repeat = false) => target.dispatchEvent(
+    new window.KeyboardEvent('keydown', { key:'Enter', repeat, cancelable:true }));
+  window.document.body.append($('#rail-timer'));
+  $('#rail-timer').hidden = false;
+  $('#rt-options').open = true;
+  input.focus();
+  input.value = ' New.test ';
+  return { input, button, calls, enter, messages, window };
+}
+
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
+test('Enter and click share pending Add, retain focus and allow deliberate retry', async t => {
+  const { input, button, calls, enter, messages, window } = rail(t);
+  const { timer, io, writes, events } = addFixture(t, true);
+  assert.equal(enter(input), false);
+  button.click();
+  enter(input);
+  assert.equal(input.value, ' New.test ');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args, ['dex:pomo-block-add', 'New.test']);
+  io.fsyncSync = () => { throw Error('private path'); };
+  calls[0].resolve(timer.addBlock(calls[0].args[1]));
+  await settled();
+  assert.equal(input.value, ' New.test ');
+  assert.equal(window.document.activeElement, input);
+  assert.equal(messages.length, 1);
+  assert.equal(events.length, 0);
+  assert.equal(enter(input, true), false);
+  button.focus();
+  assert.equal(enter(button, true), false);
+  assert.equal(calls.length, 1);
+  delete io.fsyncSync;
+  button.click();
+  calls[1].resolve(timer.addBlock(calls[1].args[1]));
+  await settled();
+  assert.equal(input.value, '');
+  assert.equal(window.document.activeElement, button);
+  assert.equal(writes.length, 2);
+  assert.equal(events.length, 1);
+});
+
+test('rail preserves rejected and edited drafts, including change away and back', async t => {
+  const { input, button, calls, window, messages } = rail(t);
+  button.click();
+  calls[0].reject(Error('private path'));
+  await settled();
+  assert.equal(input.value, ' New.test ');
+  assert.equal(messages.length, 1);
+  assert.doesNotMatch(messages[0], /private path/);
+  for (const edits of [['other.test'], ['third.test', 'other.test']]) {
+    button.click();
+    for (const value of edits) {
+      input.value = value;
+      input.dispatchEvent(new window.Event('input'));
+    }
+    calls.at(-1).resolve(['new.test', 'other.test']);
+    await settled();
+    assert.equal(input.value, 'other.test');
+  }
+  assert.equal(calls.length, 3);
+});

@@ -1805,15 +1805,36 @@ $('#rt-work').addEventListener('change', e => pomoCommitTime('workMin', e));
 $('#rt-break').addEventListener('change', e => pomoCommitTime('breakMin', e));
 $('#rt-sound').addEventListener('change', (e) => window.dexerion.invoke('dex:pomo-configure', { sound: e.target.value }).catch(() => {}));
 $('#rt-vol').addEventListener('change', (e) => window.dexerion.invoke('dex:pomo-configure', { volume: Math.floor(Number(e.target.value)) }).catch(() => {}));
-function pomoAddSite() {
-  const el = $('#rt-site');
-  const v = el.value.trim();
-  if (!v) return;
-  el.value = '';
-  window.dexerion.invoke('dex:pomo-block-add', v).catch(() => {});
+const pomoSite = $('#rt-site');
+const pomoAddButton = $('#rt-site-add');
+let pomoSiteRevision = 0;
+let pomoAddPending = false;
+pomoSite.addEventListener('input', () => { pomoSiteRevision++; });
+async function pomoAddSite() {
+  const draft = pomoSite.value;
+  if (pomoAddPending || !draft.trim()) return;
+  const revision = pomoSiteRevision;
+  pomoAddPending = true;
+  try {
+    const list = await window.dexerion.invoke('dex:pomo-block-add', draft.trim());
+    if (Array.isArray(list)) {
+      if (revision === pomoSiteRevision && pomoSite.value === draft) pomoSite.value = '';
+      return;
+    }
+  } catch {} finally {
+    pomoAddPending = false;
+  }
+  commandStatus('Could not add site. Check the address and try again.');
 }
-$('#rt-site-add').onclick = pomoAddSite;
-$('#rt-site').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pomoAddSite(); } });
+pomoAddButton.onclick = pomoAddSite;
+pomoAddButton.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.repeat) e.preventDefault();
+});
+pomoSite.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  if (!e.repeat) pomoAddSite();
+});
 // Collapsed-rail timer controls reuse the same pomodoro IPC as the full UI.
 $('#rm-start').onclick = () => window.dexerion.invoke('dex:pomo-toggle').catch(() => {});
 $('#rm-toggle').onclick = () => window.dexerion.invoke('dex:pomo-toggle').catch(() => {});

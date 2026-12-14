@@ -212,6 +212,11 @@ test('one-off sound and site options are closed, atomic, and never execute quote
 
 test('explicit rail edits are honoured without writing other transient values into settings', t=>{
   const profile = {data:{settings:{pomoBreakMin:7,pomoBlocklist:['baseline.test']}}};
+  profile.saveSettingsPatch = (patch, options) => {
+    if (!options.requireFlush) return false;
+    Object.assign(profile.data.settings, patch);
+    return true;
+  };
   const timer = createPomodoro({profile});
   t.after(()=>timer.reset());
   focus.execute(focus.parse(reported),timer);

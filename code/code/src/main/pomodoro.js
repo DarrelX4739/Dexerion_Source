@@ -239,11 +239,17 @@ function createPomodoro({ profile, notify, onChange }) {
       return publicState();
     },
     addBlock(input) {
-      const s = profile.data.settings || (profile.data.settings = {});
-      const list = normalizeAllowlist(savedConfig().blocklist.concat([input]));
-      if (session?.blocklist) session.blocklist = normalizeAllowlist(session.blocklist.concat([input]));
-      s.pomoBlocklist = list;
-      persist();
+      const domain = normalizeDomain(input);
+      if (!domain) return null;
+      const saved = savedConfig().blocklist;
+      const active = session?.blocklist;
+      if (saved.includes(domain) && (!active || active.includes(domain))) return saved;
+
+      // Keep session-only sites out of the saved list.
+      const list = normalizeAllowlist(saved.concat([input]));
+      const nextActive = active && normalizeAllowlist(active.concat([input]));
+      if (!commitSettings({ pomoBlocklist: list })) return null;
+      if (active) session.blocklist = nextActive;
       emit();
       return list;
     },
