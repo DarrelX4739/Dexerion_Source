@@ -17,7 +17,7 @@
 .dl-meta small{color:var(--pmuted);font-family:var(--font-mono);font-size:calc(11px * var(--dx-ui-scale, 1));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl-percent{color:var(--pfg-2);font-family:var(--font-mono);font-size:calc(11px * var(--dx-ui-scale, 1));flex:none}
 .dl-path{display:block;color:var(--pfaint);font-family:var(--font-mono);font-size:calc(10.5px * var(--dx-ui-scale, 1));margin-top:calc(4px * var(--dx-ui-scale, 1));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dl-error{display:block;color:var(--err);font-size:calc(11px * var(--dx-ui-scale, 1));margin-top:calc(6px * var(--dx-ui-scale, 1))}
+.dl-error,.dl-open-status:not(:empty){display:block;color:var(--err);font-size:calc(11px * var(--dx-ui-scale, 1));margin-top:calc(6px * var(--dx-ui-scale, 1))}
 #download-transfer-status{margin:0;overflow-wrap:anywhere}
 #download-transfer-status:not(:empty){margin-bottom:calc(10px * var(--dx-ui-scale, 1))}
 .dl-progress{height:calc(5px * var(--dx-ui-scale, 1));margin-top:calc(10px * var(--dx-ui-scale, 1));overflow:hidden;background:var(--pfield);border:1px solid var(--pborder);border-radius:var(--r-pill)}
@@ -66,23 +66,41 @@ function announceSearchStatus(message){
   if(searchStatus.textContent!==message)searchStatus.textContent=message;
 }
 const actionChannels=new WeakMap(), pendingTransferActions=new Set(), pendingCancels=new Set();
-const heldTransferKeys=new Set();
+const pendingOpens=new Set();
+// Keep feedback only while its completed row remains in this view.
+// Pending IPC stays guarded by ID even if the user leaves and returns.
+const openFeedback=new Map();
+function clearOpenFeedback(){
+  for(const {status} of openFeedback.values())status.textContent='';
+  openFeedback.clear();
+}
+const heldActionKeys=new Set();
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    heldActionKeys.clear();
+    clearOpenFeedback();
+  }
+});
 const pendingForTransfer=channel=>channel==='dex:download-cancel'?pendingCancels:
   channel==='dex:download-pause'||channel==='dex:download-resume'?pendingTransferActions:null;
 const activationKey=event=>(event.key==='Enter'||event.key===' ')?event.code||event.key:null;
 list.addEventListener('keydown',event=>{
   const key=activationKey(event);
   if(!key)return;
-  const transfer=pendingForTransfer(actionChannels.get(event.target));
+  const channel=actionChannels.get(event.target);
+  const open=channel==='dex:download-open';
+  const guarded=open||pendingForTransfer(channel);
+  // A fast reply or a repaint does not end a physical key press.
   if(event.repeat){
-    // The authoritative repaint can move focus to Resume, Pause, Open, or Retry.
-    // A repeat still belongs to the original transfer gesture, not that action.
-    if(transfer||heldTransferKeys.has(key))event.preventDefault();
-  }else if(transfer)heldTransferKeys.add(key);
-  else heldTransferKeys.delete(key);
+    if(guarded||heldActionKeys.has(key))event.preventDefault();
+  }else if(guarded){
+    heldActionKeys.add(key);
+    // Do not arm a Space release while a previous Open is pending.
+    if(open&&event.target.hasAttribute('aria-disabled'))event.preventDefault();
+  }else heldActionKeys.delete(key);
 },true);
-document.addEventListener('keyup',event=>heldTransferKeys.delete(activationKey(event)),true);
-window.addEventListener('blur',()=>heldTransferKeys.clear());
+document.addEventListener('keyup',event=>heldActionKeys.delete(activationKey(event)),true);
+window.addEventListener('blur',()=>heldActionKeys.clear());
 let refreshTimer=null;
 let paintedDownloads=[], allDownloads=[], latestRequest=0, latestTransferIntent=0;
 let listReadFailed=false;
@@ -100,6 +118,7 @@ function matchesDownloadStatus(download,status){
 function filteredDownloads(preserveFocus=false){
   // Filter edits must not replace the recovery card with stale transfer controls.
   if(listReadFailed)return;
+  if(preserveFocus!==true)clearOpenFeedback();
   const terms=normalizeSearch(committedQuery).split(/\s+/u).filter(Boolean), status=statusFilter.value;
   const visible=allDownloads.filter(d=>{
     if(!matchesDownloadStatus(d,status))return false;
@@ -211,6 +230,26 @@ function deleteButton(x){
   };
   return button;
 }
+async function openDownload(download,button,status){
+  const {id}=download;
+  if(pendingOpens.has(id))return;
+  pendingOpens.add(id);
+  button.setAttribute('aria-disabled','true');
+  status.textContent='';
+  status.removeAttribute('aria-live');
+  openFeedback.set(id,{download,status});
+  let opened=false;
+  try{opened=await window.dexerion.invoke('dex:download-open',id)===true;}
+  catch{ /* Keep IPC errors out of the page. */ }
+  pendingOpens.delete(id);
+  // An unrelated progress event can rebuild the entire list during Open.
+  const row=paintedDownloads.find(r=>r.download.id===id)?.row;
+  const current=row?.querySelector('.dl-open');
+  if(!current)return;
+  current.removeAttribute('aria-disabled');
+  if(opened)openFeedback.delete(id);
+  else if(openFeedback.has(id))status.textContent='Could not open this download. Try Open again.';
+}
 function render(download){
   const row=document.createElement('div');
   row.className='dx-item dl-row';
@@ -276,10 +315,17 @@ function render(download){
   if(download.active)actions.appendChild(actionButton('Cancel','dex:download-cancel',download.id));
   if(download.state==='completed'){
     const open=document.createElement('button');
-    open.className='btn ghost';
+    const feedback=openFeedback.get(download.id)?.status||document.createElement('small');
+    // Restoring an existing message is not a new live announcement.
+    if(feedback.textContent)feedback.setAttribute('aria-live','off');
+    feedback.className='dl-open-status';
+    feedback.setAttribute('role','status');
+    body.appendChild(feedback);
+    open.className='btn ghost dl-open';
+    if(pendingOpens.has(download.id))open.setAttribute('aria-disabled','true');
     open.textContent='Open';
     actionChannels.set(open,'dex:download-open');
-    open.onclick=()=>window.dexerion.invoke('dex:download-open',download.id);
+    open.onclick=()=>openDownload(download,open,feedback);
     actions.appendChild(open);
   }
   if(!download.active&&(download.state==='interrupted'||download.state==='cancelled')&&download.url){
@@ -290,14 +336,26 @@ function render(download){
   row.append(icon,body,status,actions);
   return row;
 }
+function sameOpenTarget(a,b){
+  return b?.state==='completed'&&a.state==='completed'&&a.id===b.id&&
+    a.fileName===b.fileName&&a.name===b.name&&a.path===b.path&&a.at===b.at&&a.url===b.url;
+}
 // Active transfers still get their original fresh progress controls. An
 // unchanged completed row has no running animation or resume state.
 function sameCompletedDownload(a,b){
-  return !a.active&&!b.active&&a.state==='completed'&&b.state==='completed'&&
-    a.fileName===b.fileName&&a.name===b.name&&a.received===b.received&&
-    a.total===b.total&&a.path===b.path&&a.error===b.error;
+  return !a.active&&!b.active&&sameOpenTarget(a,b)&&
+    a.received===b.received&&a.total===b.total&&a.error===b.error;
 }
 function paintDownloads(downloads,filtered){
+  if(openFeedback.size){
+    const visible=new Map(downloads.map(d=>[d.id,d]));
+    for(const [id,{download,status}] of openFeedback){
+      if(!sameOpenTarget(download,visible.get(id))){
+        status.textContent='';
+        openFeedback.delete(id);
+      }
+    }
+  }
   if(downloads.length&&downloads.length===paintedDownloads.length&&
       downloads.every((download,i)=>download.id===paintedDownloads[i].download.id)){
     for(let i=0;i<downloads.length;i++){
@@ -343,6 +401,7 @@ async function load(){
   }catch(error){
     if(request===latestRequest){
       listReadFailed=true;
+      clearOpenFeedback();
       // The error card replaces the list children. Same-ID retries need
       // fresh rows, not the cached nodes that were just detached.
       paintedDownloads=[];

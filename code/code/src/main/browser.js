@@ -7374,10 +7374,21 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
 
   // downloads
   ipcMain.handle('dex:downloads', (e) => { needChrome(e); return S.downloads; });
-  ipcMain.handle('dex:download-open', (e, id) => {
+  const openingDownloads = new Map();
+  ipcMain.handle('dex:download-open', async (e, id) => {
     needChrome(e);
     const d = S.downloads.find(x => x.id === id);
-    if (d?.state === 'completed') shell.openPath(d.path);
+    if (d?.state !== 'completed' || typeof d.path !== 'string' || !d.path) return false;
+    if (openingDownloads.has(id)) return openingDownloads.get(id);
+    try {
+      const result = shell.openPath(d.path).then(error => error === '', () => false);
+      openingDownloads.set(id, result);
+      return await result;
+    } catch {
+      return false;
+    } finally {
+      openingDownloads.delete(id);
+    }
   });
   ipcMain.handle('dex:download-folder', (e) => { needChrome(e); shell.openPath(S.settings.downloadDir); });
   ipcMain.handle('dex:download-cancel', (e, id) => {

@@ -90,6 +90,197 @@ if (process.argv.includes('--bench')) {
     }
   })().catch(error => { console.error(error); process.exitCode = 1; });
 } else {
+  test('Open checks the sender and stored completed row, sharing only pending work', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../code/src/main/browser.js'), 'utf8');
+    const frame = { url: 'dexerion://downloads' }, sender = { mainFrame: frame };
+    const event = { sender, senderFrame: frame };
+    const tab = { view: { webContents: sender } };
+    const calls = [], row = complete(1);
+    let open, reply;
+    require('node:vm').runInNewContext(
+      src.slice(src.indexOf('  function chromeSender('), src.indexOf('  function parityShell(')) +
+      src.slice(src.indexOf("  ipcMain.handle('dex:downloads'"), src.indexOf("  ipcMain.handle('dex:download-folder'")), {
+        windows: [{ win: {}, tabs: [[1, tab]] }],
+        S: { downloads: [row, active(), complete(2, { path: '' })] },
+        ipcMain: { handle(name, fn) { if (name === 'dex:download-open') open = fn; } },
+        shell: { async openPath(p) { calls.push(p); return reply; } },
+      });
+    await assert.rejects(open({ sender, senderFrame: {} }, row.id), /denied/);
+    for (const id of ['gone', 'moving', 'done-2', '/mock/other', { id: row.id }]) {
+      assert.equal(await open(event, id), false);
+    }
+    assert.deepEqual(calls, []);
+    for (reply of ['', 'private error', undefined, Promise.reject(Error('private'))]) {
+      const pair = await Promise.all([open(event, row.id, '/mock/other'), open(event, row.id)]);
+      assert.deepEqual(pair, [reply === '', reply === '']);
+    }
+    assert.deepEqual(calls, Array(4).fill(row.path));
+  });
+
+  for (const [key, code] of [['Enter', 'Enter'], [' ', 'Space']]) {
+    test('Open owns held ' + code + ' through fast failure and repaint until release', async t => {
+      const f = fixture(html, t);
+      const row = complete(1);
+      await f.update([row]);
+      let calls = 0;
+      f.invoke.set('dex:download-open', async () => ++calls > 1);
+      const dispatch = (target, type, repeat = false) => target.dispatchEvent(
+        new f.window.KeyboardEvent(type, { key, code, repeat, bubbles: true, cancelable: true }));
+      const original = button(f.list.firstElementChild, 'Open');
+      original.focus();
+      assert.equal(dispatch(original, 'keydown'), true);
+      // JSDOM has no native keyboard click. Model Enter's default and an
+      // activation already in flight during a held Space press.
+      original.click();
+      await settle();
+      assert.equal(original.hasAttribute('aria-disabled'), false);
+      await f.update([active(), row]);
+      const open = button(f.list.lastElementChild, 'Open');
+      assert.notEqual(open, original);
+      assert.equal(f.document.activeElement, open);
+      const allowed = dispatch(open, 'keydown', true);
+      if (allowed && key === 'Enter') open.click();
+      assert.equal(calls, 1);
+      assert.equal(allowed, false);
+      const other = button(f.list.lastElementChild, 'Delete');
+      other.focus();
+      assert.equal(dispatch(other, 'keydown', true), false);
+      dispatch(other, 'keyup');
+      assert.equal(dispatch(other, 'keydown', true), true);
+      open.focus();
+      assert.equal(dispatch(open, 'keydown'), true);
+      if (key === 'Enter') open.click();
+      assert.equal(dispatch(open, 'keyup'), true);
+      if (key === ' ') open.click();
+      await settle();
+      assert.equal(calls, 2);
+      assert.equal(f.list.querySelector('.dl-open-status').textContent, '');
+    });
+  }
+
+  test('Open does not arm Space during pending IPC and clears gesture state on blur or hide', async t => {
+    const f = fixture(html, t);
+    await f.update([complete(1)]);
+    const open = button(f.list.firstElementChild, 'Open');
+    const other = button(f.list.firstElementChild, 'Delete');
+    const space = (target, repeat = false) => target.dispatchEvent(new f.window.KeyboardEvent(
+      'keydown', { key: ' ', code: 'Space', repeat, bubbles: true, cancelable: true }));
+    const pending = Promise.withResolvers();
+    f.invoke.set('dex:download-open', () => pending.promise);
+    open.click();
+    assert.equal(space(open), false);
+    pending.resolve(false);
+    await settle();
+    assert.equal(space(open, true), false);
+    f.window.dispatchEvent(new f.window.Event('blur'));
+    assert.equal(space(other, true), true);
+    assert.equal(space(open), true);
+    assert.equal(space(other, true), false);
+    Object.defineProperty(f.document, 'hidden', { value: true });
+    f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    assert.equal(space(other, true), true);
+    assert.equal(f.list.querySelector('.dl-open-status').textContent, '');
+    assert.equal(f.calls.filter(([c]) => c === 'dex:download-open').length, 1);
+  });
+
+  test('Open failure survives background rebuilds quietly and expires with its row or view', async t => {
+    const f = fixture(html, t);
+    const row = complete(1);
+    await f.update([row]);
+    f.invoke.set('dex:download-open', async () => false);
+    const open = () => button(f.list.lastElementChild, 'Open');
+    const feedback = () => f.list.querySelector('.dl-open-status');
+    open().focus();
+    await open().onclick();
+    const message = feedback().textContent;
+    assert.match(message, /Could not open/);
+    assert.equal(feedback().getAttribute('role'), 'status');
+    assert.notEqual(feedback().getAttribute('aria-live'), 'off');
+    for (const rows of [[active(), row], [active({ received: 2048 }), row], [row]]) {
+      await f.update(rows);
+      assert.equal(feedback().textContent, message);
+      assert.equal(feedback().getAttribute('aria-live'), 'off');
+      assert.equal(f.document.activeElement, open());
+    }
+    const filter = f.document.getElementById('download-filter');
+    filter.value = 'completed';
+    filter.dispatchEvent(new f.window.Event('change'));
+    assert.equal(feedback().textContent, '');
+    for (const rows of [[], [complete(1, { path: '/mock/new' })], [complete(1, { at: 2 })]]) {
+      await open().onclick();
+      assert.equal(feedback().textContent, message);
+      assert.notEqual(feedback().getAttribute('aria-live'), 'off');
+      await f.update(rows);
+      await f.update([row]);
+      assert.equal(feedback().textContent, '');
+    }
+    const late = Promise.withResolvers();
+    f.invoke.set('dex:download-open', () => late.promise);
+    open().click();
+    await f.update([]);
+    await f.update([row]);
+    late.resolve(false);
+    await settle();
+    assert.equal(feedback().textContent, '');
+    assert.equal(open().hasAttribute('aria-disabled'), false);
+  });
+
+  test('Open survives repaint, reports failure in place and permits deliberate retry', async t => {
+    const f = fixture(html, t);
+    const rows = [complete(1), complete(2)];
+    await f.update(rows);
+    const pending = Promise.withResolvers();
+    f.invoke.set('dex:download-open', id => id === 'done-1' ? pending.promise : true);
+    const first = () => button(f.list.firstElementChild, 'Open');
+    const old = first();
+    old.focus();
+    old.click();
+    old.click();
+    await f.update([...rows, active()]);
+    const open = first();
+    assert.notEqual(open, old);
+    assert.equal(f.document.activeElement, open);
+    assert.equal(open.getAttribute('aria-disabled'), 'true');
+    for (const key of ['Enter', ' ']) {
+      assert.equal(open.dispatchEvent(new f.window.KeyboardEvent('keydown',
+        { key, repeat: true, bubbles: true, cancelable: true })), false);
+    }
+    open.click();
+    button(f.list.children[1], 'Open').click();
+    pending.resolve(false);
+    await settle();
+    const status = f.list.querySelector('[role=status]');
+    assert.equal(status.textContent, 'Could not open this download. Try Open again.');
+    assert.equal(f.document.activeElement, open);
+    assert.equal(open.hasAttribute('aria-disabled'), false);
+    f.invoke.set('dex:download-open', async () => true);
+    open.click();
+    await settle();
+    assert.equal(status.textContent, '');
+    assert.equal(first(), open);
+    assert.deepEqual(f.calls.slice(2), [['dex:download-open', 'done-1'], ['dex:downloads'],
+      ['dex:download-open', 'done-2'], ['dex:download-open', 'done-1']]);
+  });
+
+  test('Open contains IPC errors and drops late feedback after a filter change', async t => {
+    const f = fixture(html, t);
+    await f.update([complete(1)]);
+    const open = button(f.list.firstElementChild, 'Open');
+    f.invoke.set('dex:download-open', async () => { throw Error('private'); });
+    await open.onclick();
+    const status = f.list.querySelector('[role=status]');
+    assert.equal(status.textContent, 'Could not open this download. Try Open again.');
+    open.click();
+    const filter = f.document.getElementById('download-filter');
+    filter.focus();
+    filter.value = 'completed';
+    filter.dispatchEvent(new f.window.Event('change'));
+    await settle();
+    assert.equal(status.textContent, '');
+    assert.equal(f.document.activeElement, filter);
+    assert.equal(open.hasAttribute('aria-disabled'), false);
+  });
+
   test('live progress replaces only changed rows and keeps accurate transfer, ARIA, and route controls', async (t) => {
     const f = fixture(html, t);
     await f.update([active(), complete(1), complete(2)]);
@@ -398,7 +589,10 @@ if (process.argv.includes('--bench')) {
       const query = f.document.getElementById('download-query');
       assert.equal(trigger(query, 'keyup', key, code), true, 'release may take place outside the list');
       assert.equal(trigger(open, 'keydown', key, code), true);
-      assert.equal(trigger(open, 'keydown', key, code, true), true, 'an unrelated repeat is not captured');
+      assert.equal(trigger(open, 'keydown', key, code, true), false, 'a fresh Open press owns its repeats');
+      trigger(open, 'keyup', key, code);
+      const other = button(f.list.firstElementChild, 'Delete');
+      assert.equal(trigger(other, 'keydown', key, code, true), true, 'an unrelated repeat is not captured');
     }
   });
 
