@@ -144,3 +144,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 14:15 AEDT | Wrok | DEXI-HISTORY-OPEN-VIEW-001 | E-dev f3310fd8ee392da30ca79b53b7ad80c8a046760b / scoped build accepted | A synthetic case showed stale rows in an already-open History view after a confirmed clear. Scoped the fix to refresh that view without navigating away. | Product changes, native tests, CPU measurements and release verification remain pending.
 
 - 2026-12-14 14:25 AEDT | Wrok | DEXI-HISTORY-OPEN-VIEW-001 | f3310fd / isolated candidate | Verified the exact refresh patch. Cloud focused checks passed 77/77. Offline suite: 1,127 passed, 0 failed, 4 skipped. | Independent review pending. E-dev unchanged. Native behavior, installer and resource use remain unverified.
+
+- 2026-12-14 14:28 AEDT | Dexi | DEXI-HISTORY-OPEN-VIEW-001-REVIEW | f3310fd, independent synthetic fixtures | All 64 focused tests and two added controls passed. Eligible open History views remove stale results without navigating; other profiles and sleeping views are excluded. | Cleared the exact patch for E-dev only. No native, installer, performance or release result.
