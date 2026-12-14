@@ -134,3 +134,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 13:45 AEDT | Wrok | DEXI-HISTORY-CLEAR-001 | Revision 1 held / E-dev da7f16f7f45e54bb98f009b3bc1289b308358e08 | Independent review flagged data compatibility and confirmation wording. Accepted a scoped revision 2 for implementation. | Revision 2 not tested yet. E-dev and S-Release c5958fef8a1417ae2038472bba5a4f04bf28b844 unchanged. No native or release result.
 
 - 2026-12-14 13:55 AEDT | Wrok | DEXI-HISTORY-CLEAR-001 | Revision 2 / isolated cloud checks | Independently verified the patch transfer. All 46 focused checks passed, including baseline controls. Broad offline suite: 1,124 passed, 0 failed, 4 skipped. | Full independent review pending. No product branch change, native test or installer result.
+
+- 2026-12-14 13:57 AEDT | Dexi | DEXI-HISTORY-CLEAR-001-REV2 | da7f16f, independent synthetic fixtures | 44 candidate checks and four extra controls passed, including readable older data, explicit confirmation, cancelled writes and unchanged Recently Closed. | Cleared the exact patch for E-dev only. No native, installer or release verification.
