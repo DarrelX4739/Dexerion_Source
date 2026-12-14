@@ -399,6 +399,20 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   let copyBusy = false;
   let copyRevision = 0;
   const editButton = document.getElementById('btnEditReport');
+  const staleReport = 'Reopen this report before saving.';
+  async function saveReport(changes, target) {
+    const result = await window.dexerion.invoke('dex:ai-report-edit', { chatId, index, changes });
+    if (suspended) await suspended;
+    if (!liveReport(target)) throw Error(staleReport);
+    if (result?.ok && result.artifact?.kind !== 'report') throw Error(staleReport);
+    if (result?.ok) {
+      message.artifact = result.artifact;
+      if (copyTarget) copyTarget.art = result.artifact;
+      document.title = (result.artifact.title || 'Report') + ' — Dexerion';
+    }
+    return result;
+  }
+
   const editor = window.DexReportEditor.make({
     root: wrap, toolbar: document.getElementById('reportEditTools'),
     save: document.getElementById('saveReportEdit'), cancel: document.getElementById('cancelReportEdit'),
@@ -407,18 +421,22 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
       if (editor.active) document.getElementById('reportEditMessage').textContent = text;
       else showCopyStatus(text);
     },
-    async write(changes) {
-      const result = await window.dexerion.invoke('dex:ai-report-edit', { chatId, index, changes });
-      if (result?.ok && result.artifact) {
-        message.artifact = result.artifact;
-        if (copyTarget) copyTarget.art = result.artifact;
-        document.title = (result.artifact.title || 'Report') + ' — Dexerion';
+    write(changes) {
+      const target = copyTarget && { ...copyTarget };
+      if (!liveReport(target)) throw Error(staleReport);
+      // Only the editor knows whether normalized content changed. Throw
+      // synchronously so its catch restores editing before the click returns.
+      if (latestTurn || retryTarget) {
+        waitingForNotes = true;
+        if (liveReport(retryTarget)) persistAnnotations();
+        throw Error(waitingText);
       }
-      return result;
+      return saveReport(changes, target);
     },
     rerender: () => render(),
     controls(on) {
       bar.classList.toggle('report-edit-mode', on);
+      waitingForNotes = false;
       if (on) {
         copyRevision++;
         closeAll(false);
@@ -945,32 +963,78 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   // failed write is NOT lost: the local state stays, the hint says it will be
   // retried, and the next change (or the page being hidden) writes the whole
   // state again — a note must survive a flaky moment, not vanish on reload.
+  // A cached page can resume its queue. A discarded page cannot.
+  let suspended, resume, departed = false;
+  const liveReport = target => !departed && !lookClosed && currentReport(target);
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) suspended ??= new Promise(resolve => { resume = resolve; });
+    else { departed = true; resume?.(); }
+  });
+  window.addEventListener('pageshow', () => { resume?.(); suspended = resume = null; });
   let annoSaveChain = Promise.resolve();
-  let annoDirty = false;
+  const retryHint = 'Could not save the note — it stays on screen and is retried on the next change.';
+  const noteVersions = new WeakMap();
+  const noteLabels = new WeakMap();
+  let latestTurn, retryTarget, waitingForNotes;
+  const waitingText = 'Waiting for notes. Save again after confirmation.';
+  const editMessage = document.getElementById('reportEditMessage');
   function persistAnnotations() {
-    const snapshot = getAnnotations(message && message.artifact).map((a) => Object.assign({}, a));
-    annoSaveChain = annoSaveChain.then(() => window.dexerion.invoke('dex:ai-artifact-patch', {
-      chatId, index, patch: { annotations: snapshot },
-    })).then((res) => {
-      if (res && res.ok && res.artifact) {
-        annoDirty = false;
-        message.artifact.annotations = res.artifact.annotations;
-        return;
+    if (!liveReport(copyTarget)) return;
+    const target = { ...copyTarget };
+    // Freeze membership and text at this turn. A row stays live for its DOM
+    // handlers, and unchanged versions share canonical fields across turns.
+    const entries = getAnnotations(target.art).map(row => {
+      if (!noteVersions.has(row)) noteVersions.set(row, { note: row.note, at: row.at });
+      return { row, version: noteVersions.get(row) };
+    });
+    latestTurn = entries;
+    if (waitingForNotes) editMessage.textContent = waitingText;
+    retryTarget = null;
+    if (annoHint.textContent === retryHint) hideHint();
+    annoSaveChain = annoSaveChain.then(async () => {
+      if (suspended) await suspended;
+      if (!liveReport(target)) return;
+      const annotations = entries.map(({ row, version }) => ({ ...row, ...version }));
+      const res = await window.dexerion.invoke('dex:ai-artifact-patch', {
+        chatId: target.chatId, index: target.index, patch: { annotations },
+      });
+      if (suspended) await suspended;
+      if (!liveReport(target)) return;
+      const saved = res?.artifact?.annotations;
+      // Main trims again after the viewer's slice can expose whitespace.
+      const canonicalText = text => text.replace(/\r\n/g, '\n').trim().slice(0, ANNO_NOTE_MAX);
+      // The main normalizer preserves order. Never pair a partial or
+      // unrelated response with the live rows, or install its artifact.
+      if (res?.ok !== true || res.artifact?.kind !== 'report' || !Array.isArray(saved) ||
+          saved.length !== entries.length || !annotations.every((a, i) =>
+            saved[i]?.note === canonicalText(a.note) && saved[i].id === a.id &&
+            Number.isInteger(saved[i].at) && typeof saved[i].who === 'string' &&
+            typeof saved[i].blockId === 'string')) throw Error('Invalid note acknowledgement');
+      entries.forEach(({ row, version }, i) => {
+        version.note = saved[i].note;
+        version.at = saved[i].at;
+        Object.assign(row, saved[i], noteVersions.get(row));
+        const label = noteLabels.get(row);
+        if (label?.isConnected && label.textContent !== row.note) label.textContent = row.note;
+      });
+    }).catch(async () => {
+      if (suspended) await suspended;
+      if (latestTurn !== entries || !liveReport(target)) return;
+      retryTarget = target;
+      showHint(retryHint);
+    }).finally(() => {
+      if (latestTurn !== entries) return;
+      latestTurn = null;
+      if (waitingForNotes && editor.active && liveReport(target)) {
+        editMessage.textContent = retryTarget ? 'Notes not confirmed. Save again to retry notes.'
+          : 'Notes confirmed. Save changes to apply your edits.';
       }
-      annoDirty = true;
-      showHint('Could not save the note — it stays on screen and is retried on the next change.');
-    }).catch(() => {
-      annoDirty = true;
-      showHint('Could not save the note — it stays on screen and is retried on the next change.');
     });
     return annoSaveChain;
   }
-  // The last moment a person can notice a pending write: leaving the page
-  // retries once with the freshest state.
+  // Consume the failed turn once. Another failure re-arms the next event.
   document.addEventListener('visibilitychange', () => {
-    try {
-      if (annoDirty && (document.visibilityState === 'hidden' || document.visibilityState === 'visible')) persistAnnotations();
-    } catch { /* retry is best effort */ }
+    if (currentReport(retryTarget) && (document.visibilityState === 'hidden' || document.visibilityState === 'visible')) persistAnnotations();
   });
 
   function repaintAnnotations() {
@@ -1016,6 +1080,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
       if (!text) { showHint('A note needs text.'); return; }
       a.note = text;
       a.at = Date.now();
+      noteVersions.set(a, { note: text, at: a.at });
       repaintAnnotations();
       persistAnnotations();
     };
@@ -1040,6 +1105,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
       quote.title = a.quote || '';
       const note = document.createElement('span');
       note.className = 'note';
+      noteLabels.set(a, note);
       note.textContent = a.note || '';
       const meta = document.createElement('div');
       meta.className = 'meta';

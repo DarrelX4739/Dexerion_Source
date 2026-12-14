@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const { normalizeArtifact } = require('../../code/src/main/ai-artifacts');
+const { normalizeArtifact, normalizeAnnotation } = require('../../code/src/main/ai-artifacts');
 const { artifactHtml } = require('../../code/src/main/ai-artifact-html');
 const tick = () => new Promise(setImmediate);
 
@@ -15,7 +15,7 @@ function serialize(artifact) {
   return { ok: true, kind: checked.artifact.kind, html: artifactHtml(checked.artifact) };
 }
 
-async function viewer(t, chatId = 'c') {
+async function viewer(t, chatId = 'c', annotations = []) {
   const read = file => fs.readFileSync(path.join(__dirname, '../../code', file), 'utf8');
   const { window: w } = new JSDOM(read('src/renderer/pages/report.html'), {
     runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://fixture.test/?chat=c&i=0&b=1',
@@ -26,7 +26,7 @@ async function viewer(t, chatId = 'c') {
   w.scrollTo = (_, y) => { w.scrollY = y; };
   const original = { kind: 'report', title: 'Fixture', blocks: [{ type: 'paragraph', text: 'A & <sample> **bold**' }], theme: 'clean',
     paper: 'paper', pattern: 'solid', font: 'neutral' };
-  const message = { id: 'm', artifact: { ...original } }, calls = [], exports = [];
+  const message = { id: 'm', artifact: { ...original, annotations } }, calls = [], exports = [];
   const io = { reads: 0, writes: [], requests: [], formats: [], serialize };
   Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async html => io.writes.push(html) } });
   w.dexerion = { invoke(name, data) {
@@ -37,10 +37,11 @@ async function viewer(t, chatId = 'c') {
       io.requests.push(artifact);
       return Promise.resolve(io.serialize(artifact));
     }
-    if (name === 'dex:ai-artifact-look') return new Promise((resolve, reject) => {
+    if (name === 'dex:ai-artifact-look' || name === 'dex:ai-artifact-patch') return new Promise((resolve, reject) => {
       calls.push({ data: structuredClone(data), resolve, reject });
     });
     if (name === 'dex:ai-report-edit') {
+      if (io.edit) return io.edit(data);
       return Promise.resolve({ ok: true, artifact: { ...message.artifact, title: 'Edited' } });
     }
     if (name === 'dex:ai-report-export') {
@@ -389,4 +390,327 @@ for (const phase of ['hidden', 'returned', 'writing']) {
     assert.equal(io.writes.length, Number(writing) + 1);
     assert.equal(el('copyStatus').textContent, 'Copied to clipboard.');
   });
+}
+
+async function notes(t, chatId) {
+  const v = await viewer(t, chatId, ['A', 'B'].map(id => normalizeAnnotation({
+    id, note: id + '-old', quote: 'bold', blockId: '0', offset: 5, at: 1, status: 'resolved',
+  })));
+  const { d, w, el, calls, accept } = v;
+  el('btnAnnotations').click();
+  const row = id => d.querySelector('.anno[data-id="' + id + '"]');
+  const edit = (id, text, save = true) => {
+    row(id).querySelector('[title="Edit this note"]').click();
+    const area = row(id).querySelector('textarea');
+    area.value = text;
+    if (save) row(id).querySelector('.primary').click();
+    return area;
+  };
+  const sent = () => calls.at(-1).data.patch.annotations;
+  const confirm = (changes = {}) => accept({
+    annotations: sent().map(a => normalizeAnnotation({ ...a, ...changes[a.id] })), theme: 'modern',
+  });
+  const visibility = state => {
+    Object.defineProperty(d, 'visibilityState', { configurable: true, value: state });
+    d.dispatchEvent(new w.Event('visibilitychange'));
+    return tick();
+  };
+  return { ...v, row, edit, sent, confirm, visibility };
+}
+
+test('notes keep B through A acknowledgement, refusal and visibility retry', async t => {
+  const { edit, calls, sent, answer, confirm, visibility, message, row, el, io, exports } = await notes(t);
+  edit('A', 'A-new');
+  await tick();
+  edit('B', 'B-new');
+  assert.equal(calls.length, 1);
+  assert.equal(sent()[1].note, 'B-old');
+  await confirm({ A: { who: 'Canonical' } });
+  assert.equal(sent()[0].who, 'Canonical');
+  assert.equal(sent()[1].note, 'B-new');
+  await answer(new Error('failed'));
+  assert.match(el('annoHint').textContent, /retried/);
+  assert.equal(calls.length, 2);
+  el('btnCopy').click();
+  el('btnExportHtml').click();
+  await tick();
+  await visibility('hidden');
+  await visibility('visible');
+  assert.equal(calls.length, 3);
+  assert.equal(sent()[1].note, 'B-new');
+  assert.equal(sent()[0].who, 'Canonical');
+  assert.equal(sent()[0].status, 'resolved');
+  assert.equal(io.requests[0].annotations, undefined);
+  assert.match(serialize(exports[0]).html, /B-new/);
+  await confirm();
+  await visibility('visible');
+  assert.equal(calls.length, 3);
+  assert.equal(message.artifact.theme, 'clean');
+  assert.equal(message.artifact.annotations[1].note, 'B-new');
+  assert.equal(row('B').querySelector('.note').textContent, 'B-new');
+  assert.ok(el('annoHint').hidden);
+});
+
+test('notes delete survives older edit and failed retry', async t => {
+  const { edit, calls, row, sent, answer, confirm, visibility, message } = await notes(t);
+  edit('A', boundary);
+  await tick();
+  const del = row('A').querySelector('[title="Delete this note"]');
+  del.click();
+  del.click();
+  await confirm();
+  for (const state of ['hidden', 'visible']) {
+    assert.deepEqual(sent().map(a => a.id), ['B']);
+    await answer({ ok: false });
+    await visibility(state);
+  }
+  assert.deepEqual(sent().map(a => a.id), ['B']);
+  await confirm();
+  assert.equal(calls.length, 4);
+  assert.equal(row('A'), null);
+  assert.equal(message.artifact.annotations.length, 1);
+});
+
+test('notes preserve focused typing and live Save binding across canonical success', async t => {
+  const { edit, d, w, el, calls, sent, confirm, visibility } = await notes(t);
+  edit('A', 'A-new');
+  await tick();
+  const row = d.querySelector('.anno[data-id="B"]');
+  row.querySelector('[title="Scroll to the highlighted text"]').click();
+  assert.equal(w.location.search, '?chat=c&i=0&b=0');
+  const area = edit('B', 'typing', false);
+  area.setSelectionRange(2, 4);
+  el('annotationsBody').scrollTop = 37;
+  await confirm({ B: { prefix: 'accepted' } });
+  await visibility('visible');
+  assert.equal(calls.length, 1);
+  assert.equal(d.activeElement, area);
+  assert.equal(area.value, 'typing');
+  assert.equal(area.selectionStart, 2);
+  assert.equal(w.scrollY, 120);
+  assert.equal(el('annotationsBody').scrollTop, 37);
+  assert.equal(w.location.search, '?chat=c&i=0&b=0');
+  area.nextSibling.querySelector('.primary').click();
+  await tick();
+  assert.equal(sent()[1].note, 'typing');
+  assert.equal(sent()[1].prefix, 'accepted');
+  await confirm();
+});
+
+test('notes ignore obsolete failure and reject malformed success', async t => {
+  const { edit, el, calls, sent, answer, confirm, visibility } = await notes(t);
+  edit('A', 'A-new');
+  edit('A', 'later-new');
+  await tick();
+  assert.equal(sent()[0].note, 'A-new');
+  await answer({ ok: false });
+  assert.ok(el('annoHint').hidden);
+  assert.equal(sent()[0].note, 'later-new');
+  await confirm();
+  await visibility('visible');
+  assert.equal(calls.length, 2);
+  edit('B', 'B-new');
+  await tick();
+  await answer({ ok: true, artifact: { kind: 'report', annotations: [] } });
+  assert.match(el('annoHint').textContent, /retried/);
+  await visibility('hidden');
+  assert.equal(sent()[1].note, 'B-new');
+  await confirm();
+});
+
+for (const state of ['closed', 'replacement', 'id', 'mismatch']) {
+  test('notes stop on ' + state, async t => {
+    const { w, edit, calls, message, confirm, visibility } = await notes(t, state === 'mismatch' ? 'other' : 'c');
+    edit('A', 'A-new');
+    await tick();
+    if (state === 'mismatch') return assert.equal(calls.length, 0);
+    edit('B', 'B-new');
+    if (state === 'closed') w.dispatchEvent(new w.Event('pagehide'));
+    if (state === 'replacement') message.artifact = { ...message.artifact, annotations: [] };
+    if (state === 'id') message.id = 'other';
+    const before = JSON.stringify(message);
+    await confirm();
+    await visibility('visible');
+    assert.equal(calls.length, 1);
+    assert.equal(JSON.stringify(message), before);
+  });
+}
+
+const boundary = 'a'.repeat(1999) + ' b';
+for (const action of ['add', 'edit']) {
+  test('notes accept trimmed boundary on ' + action + ' without retry', async t => {
+    const { edit, w, d, el, sent, confirm, calls, visibility, message, row } = await notes(t);
+    if (action === 'add') {
+      const range = d.createRange();
+      range.selectNodeContents(d.querySelector('[data-block-index] strong').firstChild);
+      w.getSelection().removeAllRanges();
+      w.getSelection().addRange(range);
+      el('annoAdd').click();
+      el('annoNote').value = boundary;
+      el('annoSave').click();
+    } else edit('B', boundary);
+    await tick();
+    const submitted = sent().at(-1);
+    assert.equal(submitted.note, boundary.slice(0, 2000));
+    const canonical = normalizeAnnotation(submitted).note;
+    assert.equal(canonical.length, 1999);
+    const draft = edit('A', 'one\r\ntwo\rthree', false);
+    await confirm();
+    await visibility('hidden');
+    assert.equal(calls.length, 1);
+    assert.ok(el('annoHint').hidden);
+    assert.equal(message.artifact.annotations.at(-1).note, canonical);
+    assert.equal(row(submitted.id).querySelector('.note').textContent, canonical);
+    assert.equal(d.activeElement, draft);
+    assert.equal(draft.value, 'one\ntwo\nthree');
+    draft.nextSibling.querySelector('.primary').click();
+    await tick();
+    assert.equal(sent()[0].note, draft.value);
+    assert.equal(sent().at(-1).note, canonical);
+    await confirm();
+    assert.ok(el('annoHint').hidden);
+  });
+}
+
+test('notes apply canonical metadata without replacing newer text or accepting unrelated text', async t => {
+  const { edit, sent, confirm, el, visibility, message } = await notes(t);
+  edit('A', boundary);
+  await tick();
+  edit('A', 'newer');
+  await confirm({ A: { who: 'Canonical' } });
+  assert.equal(sent()[0].note, 'newer');
+  assert.equal(sent()[0].who, 'Canonical');
+  await confirm({ A: { note: 'unrelated' } });
+  assert.match(el('annoHint').textContent, /retried/);
+  assert.equal(message.artifact.annotations[0].note, 'newer');
+  await visibility('visible');
+  assert.equal(sent()[0].note, 'newer');
+  await confirm();
+});
+
+// Simulate main independently of the viewer's optimistic artifact.
+for (const mode of ['accepted', 'refused A', 'refused B', 'cached', 'departed', 'replaced', 'cancel', 'unchanged']) {
+  test('notes precede report Save: ' + mode, async t => {
+    const { applyReportEdit } = require('../../code/src/main/ai-artifact-edit');
+    const { w, d, el, io, message, edit, calls, sent, answer } = await notes(t);
+    const stored = structuredClone(message.artifact);
+    let saves = 0;
+    io.edit = data => {
+      saves++;
+      return applyReportEdit(structuredClone(stored), data);
+    };
+    function acceptNotes() {
+      stored.annotations = sent().map(normalizeAnnotation);
+      return { ok: true, artifact: structuredClone(stored) };
+    }
+    edit('A', 'A-new');
+    await tick();
+    const first = mode === 'refused A' ? { ok: false } : acceptNotes();
+    edit('B', 'B-new');
+    el('btnEditReport').click();
+    const title = d.querySelector('.dxa-report-title');
+    if (mode !== 'unchanged') title.textContent = mode === 'refused B' ? 'Fixture ' : 'Edited';
+    if (mode === 'refused B') d.querySelector('[data-block-index]').textContent = 'Changed passage';
+    const save = el('saveReportEdit');
+    const selection = w.getSelection();
+    selection.setBaseAndExtent(title.firstChild, 1, title.firstChild, 3);
+    save.click();
+    if (mode === 'accepted') {
+      assert.ok(!save.disabled && !el('cancelReportEdit').disabled);
+      await Promise.resolve();
+      assert.equal(selection.toString(), 'di');
+      assert.equal(title.getAttribute('contenteditable'), 'plaintext-only');
+      assert.match(el('reportEditMessage').textContent, /Waiting for notes/);
+      await new Promise(resolve => setTimeout(resolve, 420));
+    }
+    await tick();
+    assert.equal(saves, 0);
+    if (mode === 'unchanged') {
+      assert.ok(el('reportEditTools').hidden);
+    } else {
+      assert.equal(title.getAttribute('contenteditable'), 'plaintext-only');
+      assert.ok(!save.disabled && !el('cancelReportEdit').disabled);
+      assert.match(el('reportEditMessage').textContent, /Waiting for notes/);
+      save.click();
+      if (mode === 'accepted') title.textContent = 'Still editing';
+      if (mode === 'cancel') el('cancelReportEdit').click();
+    }
+    if (mode === 'replaced') message.artifact = structuredClone(stored);
+    if (mode === 'cached' || mode === 'departed') {
+      w.dispatchEvent(new w.PageTransitionEvent('pagehide', { persisted: mode === 'cached' }));
+    }
+    await answer(first);
+    if (mode === 'cached') {
+      assert.equal(calls.length, 1);
+      w.dispatchEvent(new w.PageTransitionEvent('pageshow', { persisted: true }));
+      await tick();
+    }
+    if (mode === 'departed' || mode === 'replaced') {
+      save.click();
+      await tick();
+      assert.equal(calls.length, 1);
+      assert.equal(saves, 0);
+      return;
+    }
+    assert.equal(calls.length, 2);
+    assert.equal(saves, 0);
+    assert.deepEqual(sent().map(a => a.note), ['A-new', 'B-new']);
+    if (mode === 'refused B') {
+      await answer({ ok: false });
+      assert.equal(saves, 0);
+      assert.equal(calls.length, 2);
+      assert.equal(title.textContent, 'Fixture ');
+      assert.ok(title.isConnected && !save.disabled);
+      assert.match(el('reportEditMessage').textContent, /retry/);
+      save.click();
+      await tick();
+      save.click();
+      await tick();
+      assert.ok(!save.disabled && !el('cancelReportEdit').disabled);
+      assert.equal(calls.length, 3);
+      assert.equal(sent()[1].note, 'B-new');
+    }
+    await answer(acceptNotes());
+    assert.equal(saves, 0);
+    assert.equal(calls.length, mode === 'refused B' ? 3 : 2);
+    if (mode === 'cancel' || mode === 'unchanged') {
+      assert.ok(el('reportEditTools').hidden);
+      assert.equal(d.querySelector('.dxa-report-title').textContent, 'Fixture');
+      return;
+    }
+    assert.match(el('reportEditMessage').textContent, /Notes confirmed/);
+    if (mode === 'accepted') assert.equal(title.textContent, 'Still editing');
+    title.textContent = 'Edited again';
+    save.click();
+    await tick();
+    assert.equal(saves, 1);
+    assert.equal(message.artifact.title, 'Edited again');
+    assert.deepEqual(message.artifact.annotations, stored.annotations);
+    if (mode === 'refused B') {
+      assert.equal(message.artifact.blocks[0].text, 'Changed passage');
+      assert.equal(d.querySelector('.anno .badge').textContent, 'Text not found');
+    }
+  });
+}
+
+for (const state of ['pending', 'refused']) {
+  for (const change of ['space', 'markup']) {
+    test('notes leave normalized no-op alone: ' + state + ' ' + change, async t => {
+      const { d, el, edit, calls, answer, io } = await notes(t);
+      let saves = 0;
+      io.edit = () => { saves++; return { ok: false }; };
+      edit('A', 'A-new');
+      await tick();
+      if (state === 'refused') await answer({ ok: false });
+      el('btnEditReport').click();
+      if (change === 'space') d.querySelector('.dxa-report-title').textContent += ' ';
+      else d.querySelector('[data-block-index] strong').outerHTML = '<b>bold</b>';
+      el('saveReportEdit').click();
+      await tick();
+      assert.equal(saves, 0);
+      assert.equal(calls.length, 1);
+      assert.ok(el('reportEditTools').hidden);
+      assert.equal(el('copyStatus').textContent, 'No changes to save.');
+    });
+  }
 }
