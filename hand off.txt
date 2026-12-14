@@ -102,3 +102,7 @@ Exact 81cb317d52db19c29bda10f8920d0137a8dcf50a, tree 39e23986617ca4b9bc31a00f2d3
 ## DEXI-NEW-TAB-FIRST-TASK-READ-001 · 2026-12-14 22:07 AEDT · LANDED E-dev
 
 Commit 1f7e96b95844424e7dc1b87cec9c15233149ddd4; tree 31fcb8f0629b30ad80b3a0bee0973fa367a24663; sole parent 81cb317d52db19c29bda10f8920d0137a8dcf50a. Two-file error-only change: New Tab Tasks now offers Retry after the first list request fails, through the existing read path. Independent 18/18 tested with synthetic DOM (three adjacent builder checks); ordinary UI and Tasks behavior preserved. Ready for exact landing readback. S-Release unchanged; native, Windows, performance and release verification remain open. The earlier complete 1,281 offline passes were on the parent, not this commit.
+
+## WROK-UPDATER-FRESHNESS-001 · 2026-12-15 07:22 AEDT · LANDED E-dev
+
+Exact commit `c950bd99af410a2ac512f1072ec3b6eb95e872e2`, tree `e7347879752a0cb8038a0d539bdae3757cef9c8d`, sole parent `1f7e96b95844424e7dc1b87cec9c15233149ddd4`. Two reviewed paths: updater controller and its test fixture. Independent scoped updater suite passed 25/25; 11 separate mocked checks covered timing, recovery and ownership. No change to signing policy, distribution configuration or consent. S-Release unchanged. Next: independent exact readback; native signed installer and release gates remain on hold. Bookmark editor focus revision is separate and not landed.
