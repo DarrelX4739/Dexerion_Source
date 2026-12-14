@@ -1100,7 +1100,8 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
   // ---------- render ----------
   function render() {
     wrap.replaceChildren();
-    const body = window.DexArtifacts.renderBody(wrap, message.artifact, { onToast: () => {} });
+    const display = previewLook(message.artifact);
+    const body = window.DexArtifacts.renderBody(wrap, display, { onToast: () => {} });
     // The report viewer is a document of its own, so it needs a real <h1>.
     // It is inserted here - in the viewer path only - so the sidebar card
     // keeps its compact title and the title is never announced twice.
@@ -1112,7 +1113,7 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
       h1.dataset.reportEdit = 'report:0:title:plain';
       body.insertBefore(h1, body.firstChild);
     }
-    paintControls();
+    paintControls(display);
     // Attach meta badges to blocks (conditions, deps, versions, annotations)
     buildToc(message.artifact);
     // Notes re-resolve against the fresh DOM and repaint (the cascade moves
@@ -1124,9 +1125,12 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
 
 
   // Sync the design bar to the artifact: theme, font and the paper swatch.
-  function paintControls() {
-    const art = message && message.artifact;
+  function paintControls(art) {
     if (!art) return;
+    const q = currentLook(lookQueue) ? lookQueue : null;
+    document.getElementById('lookHint').textContent = q?.blocked ? 'Style unavailable. Reopen this report.'
+      : q?.restore ? 'Checking style…' : q?.pending.length ? 'Saving style…'
+      : q?.failed.size ? 'Could not confirm style changes. Try again.' : 'Style is saved with the report';
     const theme = document.getElementById('theme');
     if (theme) theme.value = (art.theme && window.DexArtifacts.REPORT_THEMES.includes(art.theme)) ? art.theme : 'clean';
     const font = document.getElementById('font');
@@ -1145,18 +1149,47 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     }
   }
 
-  // Reverting a failed look matters: an optimistic paint with a swallowed
-  // failure shows a style the store does not have — the design would silently
-  // reset on the next open, looking like data loss.
-  let lookHintTimer = 0;
-  function showLookHint(text) {
-    const hint = document.getElementById('lookHint');
-    if (!hint) return;
-    hint.textContent = text;
-    clearTimeout(lookHintTimer);
-    lookHintTimer = setTimeout(() => {
-      hint.textContent = 'Style is saved with the report';
-    }, 3200);
+  // Only the viewer previews pending choices. Copy, export and the editor
+  // continue to read the accepted artifact, including any local annotations.
+  let lookQueue = null;
+  let lookClosed = false;
+  window.addEventListener('pagehide', event => {
+    lookClosed = true;
+    if (!event.persisted) { lookQueue = null; return; }
+    const q = lookQueue;
+    if (!currentLook(q)) return;
+    if (q.reading) q.blocked = true;
+    if (q.pending.length) {
+      q.pending.length = 1; // only the dispatched choice can still take effect
+      q.restore = true;
+    }
+  });
+  window.addEventListener('pageshow', () => {
+    if (!lookClosed) return;
+    lookClosed = false;
+    const q = lookQueue;
+    if (!currentLook(q) || !q.restore || editor.active) return;
+    renderPreservingView();
+    reconcileLook(q);
+  });
+
+  // Button activation covers mouse and keyboard. Never replay blocked actions.
+  bar.addEventListener('click', event => {
+    if (!event.target.closest('#btnCopy,#btnExportHtml,#btnExportMd,#btnExportPdf,#btnEditReport')) return;
+    const q = lookQueue;
+    if (!lookClosed && !q?.pending.length && !q?.restore && !q?.blocked) return;
+    event.stopImmediatePropagation();
+    showCopyStatus(q?.blocked || !currentLook(q) ? 'Reopen this report and try again.' : 'Wait for the style update and try again.');
+  }, true);
+
+  function currentLook(q) {
+    return q && q === lookQueue && !window.closed && q.chatId === chatId && q.index === index &&
+      q.message === message && q.id === message?.id && q.art === message?.artifact && q.art.kind === 'report';
+  }
+
+  function previewLook(art) {
+    if (editor.active || !currentLook(lookQueue) || lookQueue.restore || !lookQueue.pending.length) return art;
+    return Object.assign({}, art, ...lookQueue.pending);
   }
 
   // A look change repaints the whole body. Keep the reader's place and the
@@ -1176,23 +1209,80 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     paintTop();
   }
 
-  async function applyLook(patch) {
-    if (!message) return;
-    const previous = message.artifact;
-    message.artifact = Object.assign({}, message.artifact, patch);
-    renderPreservingView(); // optimistic paint; the stored reply follows
-    try {
-      const res = await window.dexerion.invoke('dex:ai-artifact-look', { chatId, index, look: patch });
-      if (res && res.ok && res.artifact) { message.artifact = res.artifact; renderPreservingView(); }
-      else {
-        message.artifact = previous;
-        renderPreservingView();
-        showLookHint('Could not save the style — reverted.');
+  function applyLook(patch) {
+    if (lookClosed || window.closed || !chatId || !Number.isInteger(index) || index < 0 || message?.artifact?.kind !== 'report' || editor.active) return;
+    if (!currentLook(lookQueue)) {
+      if (lookQueue?.pending.length || lookQueue?.restore || lookQueue?.blocked) return;
+      lookQueue = { chatId, index, message, id: message.id, art: message.artifact, pending: [], failed: new Set() };
+    }
+    const q = lookQueue;
+    if (q.restore || q.blocked) { paintControls(q.art); return; }
+    const field = Object.keys(patch)[0];
+    const older = q.pending.findIndex((item, i) => i > 0 && field in item);
+    if (older > 0) q.pending.splice(older, 1);
+    q.pending.push(patch);
+    renderPreservingView();
+    if (lookQueue.pending.length === 1) saveLooks(lookQueue);
+  }
+
+  function verifiedLook(q, saved, field) {
+    if (saved?.kind !== 'report') return null;
+    const { REPORT_THEMES: theme, REPORT_PAPERS: paper, REPORT_PATTERNS: pattern, REPORT_FONTS: font } = window.DexArtifacts;
+    const look = {};
+    for (const [key, values] of Object.entries({ theme, paper, pattern, font })) {
+      if (key !== field && saved[key] === undefined && q.art[key] === undefined) continue;
+      if (!values.includes(saved[key])) return null;
+      look[key] = saved[key];
+    }
+    return look;
+  }
+
+  async function reconcileLook(q) {
+    if (lookClosed || q.pending.length || q.reading || q.blocked) return;
+    q.reading = true;
+    let chat;
+    try { chat = await window.dexerion.invoke('dex:ai-chat-open', q.chatId); } catch {}
+    if (lookClosed || !currentLook(q) || q.blocked) return;
+    q.reading = q.restore = false;
+    const row = chat?.messages?.[q.index];
+    const saved = row?.artifact;
+    const same = chat?.id === q.chatId && row && (q.id ? row.id === q.id :
+      !row.id && row.createdAt === message.createdAt && saved?.title === q.art.title &&
+      JSON.stringify(saved?.blocks) === JSON.stringify(q.art.blocks));
+    const look = same && verifiedLook(q, saved, q.field);
+    if (!look) q.blocked = true;
+    else {
+      Object.assign(q.art, look);
+      if (q.confirmed === look[q.field]) q.failed.delete(q.field);
+      else q.failed.add(q.field);
+    }
+    if (!editor.active) renderPreservingView();
+  }
+
+  async function saveLooks(q) {
+    while (currentLook(q) && q.pending.length) {
+      const look = q.pending[0];
+      const field = Object.keys(look)[0];
+      let result;
+      try {
+        result = await window.dexerion.invoke('dex:ai-artifact-look', { chatId, index, look });
+      } catch { /* same feedback as a refused change */ }
+      if (!currentLook(q)) return;
+      q.pending.shift();
+      const accepted = result?.ok === true && verifiedLook(q, result.artifact, field);
+      if (q.restore) {
+        q.field = field;
+        q.confirmed = accepted ? accepted[field] : undefined;
+        reconcileLook(q);
+        return;
       }
-    } catch {
-      message.artifact = previous;
-      renderPreservingView();
-      showLookHint('Could not save the style — reverted.');
+      if (accepted) {
+        Object.assign(q.art, accepted);
+        q.failed.delete(field);
+      } else {
+        q.failed.add(field);
+      }
+      if (!editor.active) renderPreservingView();
     }
   }
 
