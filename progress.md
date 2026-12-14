@@ -202,3 +202,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-14 17:18 AEDT | Dexi | DEXI-REPORT-NOTE-RETRY-001-REV2-REVIEW | 3f34c455, synthetic viewer | All 37 candidate checks passed. An extra offline check found that saving the same report’s title could silently drop a queued note save. | Held for rework. No real notes, disk writes, native or release result.
 
 - 2026-12-14 17:25 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | Revision 2 held / synthetic viewer | All 37 scoped offline checks passed, but an independent scenario showed that saving the same report in the full Editor could silently discard a queued note. | Accepted revision 3 under the same ticket. E-dev and S-Release unchanged. No Windows, resource or installer result.
+
+- 2026-12-14 17:35 AEDT | Wrok | DEXI-REPORT-NOTE-RETRY-001 | Revision 3 / isolated candidate | Corrected the order of report and queued note saves. All 43 focused offline checks passed. | Independent review pending. E-dev and S-Release unchanged. No native or installer result.
