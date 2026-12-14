@@ -58,3 +58,7 @@ Exact a5372e5ccc65bca5274f0d1ecbfd9e1689adf264, tree c16e82297f4cdae857632725c46
 ---
 2026-12-14 12:30 AEDT | DEXI-DOWNLOAD-OPEN-001 | READY_FOR_INDEPENDENT_REVIEW
 Exact E-dev a5372e5ccc65bca5274f0d1ecbfd9e1689adf264. Bounded completed Downloads Open should report failure without exposing OS details, support deliberate retry, and keep focus and unrelated actions. Three-path verified scratch patch, test adapter only. Independent review pending; no branch, native or release result.
+
+---
+2026-12-14 12:55 AEDT | DEXI-DOWNLOAD-OPEN-001 rev2 | LANDED_E_DEV (scoped offline)
+Exact da7f16f7f45e54bb98f009b3bc1289b308358e08, tree 1b77ccdb5f3ae02534e99dcf6db3b2a77d947890 from a5372e5. Three reviewed paths; independent 22/22 +3 extra controls, Cloud 1,124/0/4 offline. No S-Release move, actual OS opening, installed Windows or resource qualification. Next owner: verify readback and prepare next bounded handoff.
