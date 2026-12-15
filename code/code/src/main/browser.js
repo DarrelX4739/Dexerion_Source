@@ -2272,6 +2272,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!last || !newTab(st.id, last.url, false)) return null;
     A.closedTabs = entries.slice(0, -1);
     saveAcc(st.accountId);
+    // Undo can arrive after the close snapshot, leaving the tab out of both stores.
+    if (S.settings.restoreSession !== false) persistSoon();
     return last;
   }
 

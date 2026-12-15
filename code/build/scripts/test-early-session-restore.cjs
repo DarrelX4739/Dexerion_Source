@@ -845,3 +845,81 @@ for (const candidate of ['absent','loading','destroyed','private','preview','wor
     }
   });
 }
+
+function undoFixture(settings = {}) {
+  const f = fixture({settings});
+  const st = f.open(saved);
+  st.win.webContents.emit('did-finish-load');
+  const account = {closedTabs: []}, saves = [];
+  Object.assign(f.context, {
+    require: require('node:module').createRequire(file),
+    accData(id) { assert.equal(id, st.accountId); return account; },
+    saveAcc(id) { saves.push(id); },
+    nowPlaying: {sync() {}},
+  });
+  vm.runInContext(between('  function closeTab(', '  function duplicateTab(') +
+    between('  function reopenClosed(', '  function clearSplit(') +
+    between('  function pushClosed(', '  // ---------- profile-scoped password manager') +
+    between('  let persistTimer =', '  // Hang fix: resize'), f.context);
+  return {...f, st, account, saves, undo: () => f.context.reopenClosed(st.id)};
+}
+
+test('undo after close persistence refreshes only the live session, retaining pending windows', () => {
+  const {context, st, account, saves, undo, runTimers, persisted} = undoFixture();
+  const other = {...saved, accountId: 'work'};
+  context.newWindow(null, 'work', other);
+  context.closeTab(st.id, st.active);
+  runTimers();
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0][0].tabs.length, 1);
+  const url = saved.tabs[1].url;
+  assert.equal(undo().url, url);
+  assert.equal(account.closedTabs.length, 0);
+  assert.deepEqual(saves, ['personal', 'personal']);
+  assert.equal(persisted.length, 1);
+  runTimers();
+  assert.equal(persisted.length, 2);
+  const [row, pending] = persisted[1];
+  assert.equal(row.accountId, 'personal');
+  assert.equal(row.activeWorkspace, workId);
+  assert.equal(row.tabs[row.activeIndex].url, url);
+  assert.equal(row.tabs[row.activeIndex].workspaceId, workId);
+  assert.deepEqual(pending, other);
+});
+
+test('undo coalesces with close and respects disabled restore without disabling manual undo', () => {
+  for (const restoreSession of [true, false]) {
+    const {context, st, undo, runTimers, persisted} = undoFixture({restoreSession});
+    context.closeTab(st.id, st.active);
+    if (!restoreSession) runTimers();
+    assert.equal(undo().url, saved.tabs[1].url);
+    runTimers();
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0][0].tabs.length, restoreSession ? 2 : 1);
+  }
+});
+
+test('failed or ineligible undo leaves the stack untouched and schedules no saves', () => {
+  const {context, registered, st, account, saves, undo, runTimers, persisted} = undoFixture();
+  assert.equal(undo(), null);
+  account.closedTabs = [{url: 'malformed'}];
+  assert.equal(undo(), null);
+  const entries = account.closedTabs = [saved.tabs[1]];
+  for (const flag of ['preview', 'private']) {
+    st[flag] = true;
+    assert.equal(undo(), null);
+    st[flag] = false;
+  }
+  registered.delete(st.accountId);
+  assert.equal(undo(), null);
+  registered.add(st.accountId);
+  context.newTab = () => null;
+  assert.equal(undo(), null);
+  context.newTab = () => { throw new Error('view creation failed'); };
+  assert.throws(undo, /view creation failed/);
+  runTimers();
+  assert.equal(account.closedTabs, entries);
+  assert.equal(entries.length, 1);
+  assert.deepEqual(saves, []);
+  assert.deepEqual(persisted, []);
+});
