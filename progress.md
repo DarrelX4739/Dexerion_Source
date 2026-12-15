@@ -374,3 +374,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-16 00:07 AEDT | Dexi | DEXI-SETTINGS-MODEL-RESULT-001-CURRENT-BASE-CONTROL | E-dev 714aaa6 | Five simulated Settings scenarios reproduced stale model selection, status, or warnings around refreshes, overlapping selections and a refused save. Sent a focused renderer-only proposal; provider routing is separate. | No real provider, source, Windows or release change.
 
 - 2026-12-16 00:41 AEDT | Dexi | DEXI-SETTINGS-MODEL-RESULT-001-INDEPENDENT-REVIEW | E-dev 714aaa6, unlanded R2 | Forty-one exact focused simulations plus two independent restore-order checks passed. A newer model choice or refresh won over an older read, while unsubmitted drafts, focus, and unrelated feedback were preserved. | Cleared in QA, not landed. No provider, native or release result.
+
+- 2026-12-16 00:57 AEDT | Dexi | DEXI-SETTINGS-MODEL-RESULT-001-LANDING | E-dev af3b22d | Verified both reviewed Settings model-picker files and only those files landed at af3b22d. All 43 focused mock checks apply to the matching bytes; S-Release unchanged. | No native, real-provider or release result.
+
+- 2026-12-16 00:57 AEDT | Dexi | DEXI-MODEL-DEFAULT-TEST-REGISTRATION-001-CONTROL | E-dev af3b22d | Found three focused offline model suites omitted from the default unit and smoke runner. Proposed a runner-only registration review; no runner or workflow changed. | No native, real-provider or release result.
