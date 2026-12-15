@@ -10,8 +10,14 @@
 
   // Reserve focus ownership before waiting on saves. A later edit or focus
   // supersedes even a refresh that has not started its IPC yet.
-  let focusRevision = 0;
+  let focusRevision = 0, editRevision = 0;
   let paintedRail, draft = null;
+
+  // Focus alone must not cancel reconciliation of an invalid edit.
+  function beginEdit() {
+    focusRevision++;
+    return ++editRevision;
+  }
 
   function setStatus(message, error = false) {
     status.textContent = message;
@@ -43,9 +49,7 @@
     root.dataset.ready = 'true';
     ready = true;
   }
-  async function read(attempts = 1, focus = null) {
-    // Startup and failed-save reconciliation do not belong to a focus event.
-    const stale = () => focus !== null && focus !== focusRevision;
+  async function read(attempts = 1, stale = () => false) {
     for (let i = 0; i < attempts; i++) {
       try {
         const state = await window.dexerion.invoke('dex:sidebar-settings');
@@ -59,7 +63,7 @@
     }
   }
   function save(patch) {
-    focusRevision++;
+    beginEdit();
     const perform = async () => {
       try {
         paint(await window.dexerion.invoke('dex:sidebar-settings', patch));
@@ -76,7 +80,7 @@
   for (const input of rail) if (input.type === 'number') {
     input.oninput = () => {
       if (!ready) return;
-      focusRevision++;
+      beginEdit();
       draft = input.value === String(paintedRail[input.dataset.sidebar]) ? null : input;
     };
     input.onblur = () => {
@@ -87,8 +91,10 @@
     if (draft === input) draft = null;
     const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value;
     if (input.type === 'number' && (!Number.isFinite(value) || !input.checkValidity())) {
-      focusRevision++;
-      await read();
+      const revision = beginEdit();
+      const stale = () => revision !== editRevision;
+      await read(1, stale);
+      if (stale()) return;
       setStatus('Enter a value between ' + input.min + ' and ' + input.max + '.', true);
       return;
     }
@@ -97,8 +103,9 @@
   window.addEventListener('focus', () => {
     if (!ready || draft) return;
     const revision = ++focusRevision;
+    const stale = () => revision !== focusRevision;
     saving.then(() => {
-      if (revision === focusRevision) return read(1, revision);
+      if (!stale()) return read(1, stale);
     });
   });
   read(6);

@@ -256,3 +256,95 @@ test('window blur keeps the active draft, leaving the field without change relea
   await f.reply(1, state('expanded'));
   f.check('expanded');
 });
+
+const delayError = 'Enter a value between 0 and 900.';
+async function invalidDelay(f) {
+  const delay = f.d.getElementById('sidebar-open-delay');
+  assert.deepEqual([delay.min, delay.max], ['0', '900']);
+  type(f, delay, '901');
+  await f.change('901', delay);
+  delay.blur();
+  assert.deepEqual(f.calls.at(-1), read);
+  return delay;
+}
+
+for (const order of ['validation only', 'early success', 'late success', 'late rejection']) {
+  test('Open delay validation: ' + order, async t => {
+    const only = order === 'validation only';
+    const f = await fixture(t, read, ...(only ? [] : [compact]));
+    const delay = await invalidDelay(f);
+    if (only || order === 'early success') {
+      await f.reply(1, state());
+      assert.equal(delay.value, '100');
+      f.check('auto', delayError, true);
+      if (only) return;
+    }
+    await f.change();
+    await f.reply(2, state('compact'));
+    f.check('compact', saved);
+    if (order.startsWith('late')) await f.reply(1, order === 'late success' ? state() : Error());
+    f.check('compact', saved);
+    assert.ok(delay.disabled);
+  });
+}
+
+test('a newer width validation owns reconciliation and feedback across navigation', async t => {
+  const f = await fixture(t, read, read);
+  await invalidDelay(f);
+  const width = f.d.getElementById('sidebar-width');
+  await f.change('301', width);
+  for (const hash of ['#search', '#sidebar']) {
+    f.w.history.replaceState(null, '', hash);
+    f.w.dispatchEvent(new f.w.Event('hashchange'));
+    f.d.dispatchEvent(new f.w.Event('visibilitychange'));
+  }
+  await f.reply(2, state('expanded'));
+  await f.reply(1, state());
+  assert.equal(width.value, '220');
+  f.check('expanded', 'Enter a value between 176 and 300.', true);
+});
+
+test('a new draft survives validation and still blocks focus refresh', async t => {
+  const f = await fixture(t, read);
+  const delay = await invalidDelay(f);
+  type(f, delay, '125');
+  await f.reply(1, state());
+  assert.equal(delay.value, '125');
+  f.check('auto');
+  await f.focus();
+});
+
+test('queued Compact supersedes validation before its write starts', async t => {
+  const f = await fixture(t, tool, read, compact);
+  await f.change('inline', f.select);
+  await invalidDelay(f);
+  await f.change();
+  assert.deepEqual(f.calls, [read, tool, read]);
+  await f.reply(2, state());
+  f.check('compact');
+  assert.equal(f.select.value, 'inline');
+  await f.reply(1, state('auto', 'inline'));
+  await f.reply(3, state('compact', 'inline'));
+  f.check('compact', saved);
+});
+
+test('failed save reconciliation keeps ownership over older validation', async t => {
+  const f = await fixture(t, read, compact, read);
+  await invalidDelay(f);
+  await f.change();
+  await f.reply(2, Error());
+  await f.reply(3, state('expanded'));
+  await f.reply(1, state());
+  f.check('expanded', failed, true);
+});
+
+test('focus alone does not cancel current validation feedback', async t => {
+  const f = await fixture(t, read, read);
+  const delay = await invalidDelay(f);
+  await f.focus();
+  await f.reply(1, state());
+  assert.equal(delay.value, '100');
+  f.check('auto', delayError, true);
+  await f.reply(2, state());
+  f.check('auto', delayError, true);
+});
