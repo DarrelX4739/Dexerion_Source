@@ -392,3 +392,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-144:** Independently verified E-dev `94ab4fc` contains the exact two reviewed custom model routing files and no other tree changes from `5e65a5e`. Prior 157 focused and eight additional offline checks apply to these matching files. S-Release `c5958fe` unchanged; Windows installer and live-provider checks remain open.
 
 - **DEXI-DEXERION-145:** Reviewed foreground tab-row reuse R1 against E-dev `94ab4fc`. All 18 independent offline DOM checks passed. Landing is held pending actual browser interaction, favicon and accessibility verification and representative performance evidence. No whole-browser speed gain established; S-Release unchanged.
+
+- **DEXI-DEXERION-146:** Verified the Linux updater’s restart-only retry in six focused and two additional offline checks. A separate base-and-candidate check found the in-window Close control remains disabled while the first automatic restart is pending. Landing held for lifecycle and packaged update verification; no native install, deployment, workflow or release action.
