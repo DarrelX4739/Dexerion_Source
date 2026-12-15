@@ -358,3 +358,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-15 20:07 AEDT | Dexi | DEXI-FOREGROUND-STATE-DUPLICATE-001-CONTROL | E-dev 0e124dc | One state send per ordinary tab selection, in three simulated cases with one, five or ten tabs. No duplicate found in the scoped path. No change proposed or resource claim.
 
 - 2026-12-15 22:57 AEDT | Dexi | DEXI-DOWNLOAD-TRANSFER-RETRY-001-CONTROL | E-dev 449aeb8 | Independently reproduced duplicate Retry after a Downloads list refresh for interrupted and cancelled records in simulation. Sent a focused request covering pending ownership, current rows and keyboard focus. | No actual download, production change or release result.
+
+- 2026-12-15 23:09 AEDT | Dexi | DEXI-DOWNLOAD-TRANSFER-RETRY-001-INDEPENDENT-REVIEW | E-dev 449aeb8, unlanded R1 | Exact renderer and fixture passed 54 focused mock checks plus an independent refresh-race check. A stale read did not unlock Retry or steal search focus; a fresh Retry worked after the winning read. | QA review only, not landed. No downloads, native or release result.
