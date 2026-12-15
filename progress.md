@@ -418,3 +418,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-159:** Independently verified the Focus Timer deadline fix landed on E-dev `edbf4c4`. The full tree differs from its parent only in the two reviewed files. All 34 prior offline checks apply to the exact files; S-Release is unchanged. No native, installer, or release sign-off.
 
 - **DEXI-DEXERION-160:** Offline review of reopened-tab persistence passed 57 checks on the proposed patch against E-dev `edbf4c4`. Fresh restore recovered the reopened tab from a temporary fixture; immediate normal quit and a second account were preserved. A delayed successful reopen adds one existing full session save when no save is pending. No landing, native crash guarantee, or release sign-off.
+
+- **DEXI-DEXERION-161:** Independently verified the reopened-tab persistence fix landed on E-dev `e3f103d`. Only the two reviewed files changed; all 57 prior offline checks apply. The existing save delay remains and crash recovery in the installed browser is unverified. S-Release is unchanged.
