@@ -13,9 +13,9 @@ const start = browser.indexOf("ipcMain.handle('dex:ai-model-set'");
 const handler = browser.slice(start, browser.indexOf('\n  });', start) + 6);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const missing = Object.assign(Error('missing'), { code: 'model_missing' });
-function fixture(difficulty = 0) {
+function fixture(difficulty = 0, stored) {
   const row = (model) => ({ key: 'synthetic', pinned: model, model });
-  let disk = { providers: { nim: row('initial'), openai: row('other') } };
+  let disk = stored || { providers: { nim: row('initial'), openai: row('other') } };
   const tests = [], chats = [], lists = [], writes = [], mirrors = [], timers = [];
   const queue = list => (id, { model }) => new Promise((ok, fail) => list.push({ id, model, ok, fail }));
   const storage = {
@@ -32,23 +32,24 @@ function fixture(difficulty = 0) {
   };
   const mod = {};
   runInNewContext(source, { module: mod, require: id => mocks[id] || local(id), process: { env: {} },
-    AbortController, performance, setTimeout(fn, ms) { if (ms < 15000) timers.push(fn); }, clearTimeout() {} });
+    AbortController, AbortSignal, performance, setTimeout(fn, ms) { if (ms < 15000) timers.push(fn); }, clearTimeout() {} });
   const settings = { aiModel: 'initial' };
   const profile = { dir: '/synthetic', saveSoon() { mirrors.push(settings.aiModel); } };
   const ai = mod.exports.createAi({ profile });
   let pick;
   runInNewContext(handler, { ipcMain: { handle(_, fn) { pick = fn; } }, ai, profile, S: { settings },
     Aof(e) { if (!e) throw Error('denied'); return { A: e }; }, difficultyOf: () => difficulty });
-  return { ai, pick, settings, profile, storage, tests, chats, lists, writes, mirrors, timers, pin: (id = 'nim') => disk.providers[id].pinned };
+  return { ai, pick, settings, profile, storage, tests, chats, lists, writes, mirrors, timers,
+    restart: () => fixture(difficulty, structuredClone(disk)), pin: (id = 'nim') => disk.providers[id].pinned };
 }
 
 const catalogue = { ids: ['old', 'fresh'], all: ['old', 'fresh'], recommended: ['fresh'],
   models: [{ id: 'old' }, { id: 'fresh' }] };
 const warning = Error('temporarily unavailable');
-async function loadCatalogue(f) {
+async function loadCatalogue(f, list = catalogue) {
   if (!f.ai.status().hasKey) f.ai.save({ key: 'synthetic' });
   const pending = f.ai.refreshModels();
-  f.lists.at(-1).ok(catalogue);
+  f.lists.at(-1).ok(list);
   await pending;
   assert.equal(f.ai.status().modelsLoaded, true);
 }
@@ -610,3 +611,460 @@ test('same model in two windows has distinct request identities', async () => {
   await loadCatalogue(f);
   assert.equal(f.ai.status().modelAvailable, true);
 });
+
+const custom = 'custom-text';
+const fallback = local('./ai-providers').PROVIDERS.nim.defaultModel;
+function modelList(...ids) {
+  return { ids, all: ids, recommended: ids, models: ids.map(id => ({ id, vision: id === fallback })) };
+}
+const omitted = modelList(fallback);
+async function verified(f, model = custom) {
+  const pick = f.pick(1, model);
+  assert.equal(f.tests.at(-1).model, model);
+  f.tests.at(-1).ok(true);
+  assert.equal((await pick).ok, true);
+  assert.equal(f.pin(), model);
+}
+function message(f, images) {
+  return f.ai.stream('ordinary', [{ role: 'user', text: 'hello', images }], () => {}, { difficulty: 'high' });
+}
+async function checkText(f, expected) {
+  const status = f.ai.status('high');
+  assert.equal(status.model, expected);
+  if (expected === custom) assert.equal(status.modelAvailable, true);
+  const n = f.chats.length;
+  const reply = message(f);
+  assert.equal(f.chats[n].id, 'nim');
+  assert.equal(f.chats[n].model, expected);
+  f.chats[n].ok({ text: 'answer' });
+  assert.equal((await reply).model, expected);
+  assert.equal(f.chats.length, n + 1);
+}
+
+test('verified manual text pin survives catalogue omission without adding a catalogue entry', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  assert.deepEqual(f.mirrors, [custom]);
+  await checkText(f, custom);
+  assert.deepEqual(f.ai.status().allModels, [fallback]);
+  await loadCatalogue(f, modelList(custom, fallback));
+  await checkText(f, custom);
+  await loadCatalogue(f, modelList());
+  await checkText(f, custom);
+  await loadCatalogue(f, omitted);
+  await checkText(f, custom);
+  const restarted = f.restart();
+  assert.equal(restarted.pin(), custom);
+  await loadCatalogue(restarted, omitted);
+  await checkText(restarted, fallback);
+});
+
+for (const [name, change] of Object.entries({
+  provider: ai => { ai.setProvider('openai'); ai.setProvider('nim'); },
+  account: ai => { ai.save({ key: 'replacement' }); ai.save({ key: 'synthetic' }); },
+  endpoint: ai => { ai.save({ baseUrl: 'https://b.invalid' }); ai.save({ baseUrl: '' }); },
+  unpin: ai => ai.save({ pinned: '' }),
+  direct: ai => ai.setModel(custom),
+  restore: ai => ai.save({ model: custom, pinned: custom }),
+})) {
+  test('omitted pin loses verification on ' + name, async () => {
+    const f = fixture();
+    await verified(f);
+    await loadCatalogue(f, omitted);
+    await checkText(f, custom);
+    change(f.ai);
+    await loadCatalogue(f, omitted);
+    await checkText(f, fallback);
+  });
+}
+
+test('same-ID warning replaces proof, late success and prewarm cannot restore it', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  const late = f.pick(1, custom);
+  const current = f.pick(2, custom);
+  f.tests[2].fail(warning);
+  assert.ok((await current).warning);
+  assert.equal(f.pin(), custom);
+  assert.equal(f.chats[0].model, fallback);
+  f.chats[0].ok({ text: 'warm' });
+  f.tests[1].ok(true);
+  assert.equal((await late).ok, false);
+  await checkText(f, fallback);
+});
+
+test('catalogue membership and a generic connect test cannot verify a manual pin', async () => {
+  const f = fixture();
+  f.ai.setModel(custom);
+  await loadCatalogue(f, modelList(custom, fallback));
+  const connect = f.ai.test();
+  f.tests[0].ok(true);
+  await connect;
+  await loadCatalogue(f, omitted);
+  await checkText(f, fallback);
+});
+
+test('automatic probes and memory keep catalogue routing, vision requires a vision candidate', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  const connect = f.ai.test();
+  assert.equal(f.tests[1].model, fallback);
+  f.tests[1].ok(true);
+  await connect;
+  const warm = f.ai.prewarm(true);
+  assert.equal(f.chats[0].model, fallback);
+  f.chats[0].ok({ text: 'warm' });
+  await warm;
+  const memory = f.ai.extractMemory([], 'hello', []);
+  assert.equal(f.chats[1].model, fallback);
+  f.chats[1].ok({ text: 'NONE' });
+  await memory;
+  await checkText(f, custom);
+  const vision = message(f, [{ url: 'data:image/png;base64,AA==' }]);
+  assert.equal(f.chats.at(-1).model, fallback);
+  f.chats.at(-1).ok({ text: 'image' });
+  await vision;
+});
+
+for (const newer of ['none', 'before miss', 'during rescue']) {
+  test('omitted model missing rescues once and respects newer verification: ' + newer, async () => {
+    const f = fixture();
+    await loadCatalogue(f, omitted);
+    await verified(f);
+    const send = message(f);
+    assert.equal(f.chats[0].model, custom);
+    if (newer === 'before miss') await verified(f);
+    f.chats[0].fail(missing);
+    await tick();
+    f.lists[1].ok(omitted);
+    await tick();
+    assert.deepEqual(f.chats.map(c => [c.id, c.model]), [['nim', custom], ['nim', fallback]]);
+    if (newer === 'during rescue') await verified(f);
+    f.chats[1].ok({ text: 'rescued' });
+    assert.equal((await send).model, fallback);
+    await checkText(f, newer === 'none' ? fallback : custom);
+  });
+}
+
+test('failed rescue revokes proof even without a winner or a config write', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  const failed = assert.rejects(message(f), /missing/);
+  f.chats[0].fail(missing);
+  await tick();
+  f.lists[1].ok(omitted);
+  await tick();
+  f.chats[1].fail(missing);
+  await failed;
+  assert.deepEqual(f.chats.map(c => c.id), ['nim', 'nim']);
+  await loadCatalogue(f, modelList('alternative'));
+  await checkText(f, 'alternative');
+});
+
+test('late missing reply cannot rescue an omitted pin on a different endpoint', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  const failed = assert.rejects(message(f), /missing/);
+  f.chats[0].fail(missing);
+  await tick();
+  f.ai.save({ baseUrl: 'https://other.invalid' });
+  await loadCatalogue(f, omitted);
+  f.lists[1].ok(omitted);
+  await failed;
+  assert.equal(f.chats.length, 1);
+  await checkText(f, fallback);
+});
+
+test('delayed retry cannot reuse proof after endpoint A-B-A', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  const failed = assert.rejects(message(f), /selection changed/);
+  f.chats[0].fail(Object.assign(Error('busy'), { retryable: true }));
+  await tick();
+  f.ai.save({ baseUrl: 'https://other.invalid' });
+  f.ai.save({ baseUrl: '' });
+  f.timers.at(-1)();
+  await failed;
+  assert.equal(f.chats.length, 1);
+});
+
+test('memory rescue after a listed model miss cannot revive it on later omission', async () => {
+  const f = fixture();
+  await loadCatalogue(f, modelList(custom, fallback));
+  await verified(f);
+  const memory = f.ai.extractMemory([], 'hello', []);
+  assert.equal(f.chats[0].model, custom);
+  f.chats[0].fail(missing);
+  await tick();
+  f.lists[1].ok(omitted);
+  await tick();
+  assert.equal(f.chats[1].model, fallback);
+  f.chats[1].ok({ text: 'NONE' });
+  await memory;
+  await checkText(f, fallback);
+});
+
+test('a refused save or a copied verdict cannot mint proof', async () => {
+  const f = fixture();
+  f.ai.setModel(custom);
+  await loadCatalogue(f, omitted);
+  const pick = f.pick(1, custom);
+  f.storage.fail = true;
+  f.tests[0].ok(true);
+  assert.equal((await pick).ok, false);
+  f.storage.fail = false;
+  await checkText(f, fallback);
+  const owner = f.ai.beginModelPick(custom);
+  const probe = f.ai.verifyModel(custom, owner);
+  f.tests[1].ok(true);
+  f.ai.acceptVerification(owner, custom, { ...await probe });
+  await checkText(f, fallback);
+});
+
+test('explicit missing repick releases the omitted pin without a warm request', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  const repick = f.pick(1, custom);
+  f.tests[1].fail(missing);
+  assert.equal((await repick).ok, false);
+  assert.equal(f.pin(), '');
+  assert.equal(f.chats.length, 0);
+  await checkText(f, fallback);
+});
+
+test('a newer accepted ID replaces the old proof even if an old chat succeeds later', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  const old = message(f);
+  assert.equal(f.chats[0].model, custom);
+  await verified(f, 'another-text');
+  f.chats[0].ok({ text: 'late' });
+  await old;
+  await checkText(f, 'another-text');
+});
+
+const imageInput = [{ url: 'data:image/png;base64,AA==' }];
+for (const outcome of ['success', 'failure', 'cancel', 'rescue', 'repick', 'endpoint ABA']) {
+  test('temporary vision route keeps text selection isolated: ' + outcome, async () => {
+    const f = fixture();
+    await loadCatalogue(f, omitted);
+    await verified(f);
+    await checkText(f, custom);
+    const writes = f.writes.length;
+    const send = message(f, imageInput);
+    const image = f.chats.at(-1);
+    assert.equal(image.model, fallback);
+    assert.equal(f.writes.length, writes);
+    assert.equal(f.ai.status().model, custom);
+    let expected = custom;
+    if (outcome === 'cancel') {
+      f.ai.cancel('ordinary');
+      image.fail(Object.assign(Error('cancelled'), { name: 'AbortError' }));
+      assert.equal((await send).cancelled, true);
+    } else if (outcome === 'failure') {
+      image.fail(Error('image failed'));
+      await assert.rejects(send, /image failed/);
+    } else if (outcome === 'success') {
+      image.ok({ text: 'image' });
+      assert.equal((await send).model, fallback);
+    } else {
+      image.fail(missing);
+      await tick();
+      const list = modelList('vision-alt');
+      list.models[0].vision = true;
+      f.lists.at(-1).ok(list);
+      await tick();
+      const rescue = f.chats.at(-1);
+      assert.equal(rescue.model, 'vision-alt');
+      if (outcome === 'repick') {
+        expected = 'new-text';
+        await verified(f, expected);
+      }
+      if (outcome === 'endpoint ABA') {
+        f.ai.save({ baseUrl: 'https://other.invalid' });
+        f.ai.save({ baseUrl: '' });
+        await loadCatalogue(f, omitted);
+        expected = fallback;
+      }
+      const count = f.writes.length;
+      rescue.ok({ text: 'image' });
+      assert.equal((await send).model, 'vision-alt');
+      assert.equal(f.writes.length, count);
+    }
+    assert.equal(f.pin(), outcome === 'repick' ? expected : custom);
+    await checkText(f, expected);
+  });
+}
+
+test('unverified legacy vision substitution still saves its model', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  f.ai.setModel(custom);
+  const writes = f.writes.length;
+  const send = message(f, imageInput);
+  assert.equal(f.chats[0].model, fallback);
+  assert.equal(f.writes.length, writes + 1);
+  f.chats[0].ok({ text: 'image' });
+  await send;
+  assert.equal(f.ai.status().providers.find(p => p.active).model, fallback);
+});
+
+test('known empty catalogue keeps verified text available without automatic requests', async () => {
+  const f = fixture();
+  await verified(f);
+  await loadCatalogue(f, modelList());
+  await checkText(f, custom);
+  const connect = f.ai.test();
+  const denied = assert.rejects(connect, /No models to try/);
+  assert.equal(f.tests.length, 1);
+  await denied;
+  assert.equal((await f.ai.prewarm(true)).warmed, false);
+  await assert.rejects(f.ai.extractMemory([], 'hello', []), /No models to try/);
+  assert.equal(f.chats.length, 1);
+  assert.equal(f.lists.length, 1);
+  await checkText(f, custom);
+  await loadCatalogue(f, omitted);
+  const warm = f.ai.prewarm(true);
+  assert.equal(f.chats.at(-1).model, fallback);
+  f.chats.at(-1).ok({ text: 'warm' });
+  await warm;
+  await checkText(f, custom);
+});
+
+test('no catalogue yet retains saved-model behavior and Connect fetches before deciding', async () => {
+  const f = fixture();
+  await verified(f);
+  assert.equal(f.ai.status().modelsLoaded, false);
+  const memory = f.ai.extractMemory([], 'hello', []);
+  assert.equal(f.chats[0].model, custom);
+  f.chats[0].ok({ text: 'NONE' });
+  await memory;
+  const connect = f.ai.test();
+  assert.equal(f.tests.length, 1);
+  f.lists[0].ok(omitted);
+  await tick();
+  assert.equal(f.tests[1].model, fallback);
+  f.tests[1].ok(true);
+  await connect;
+  await checkText(f, custom);
+});
+
+for (const kind of ['warning', 'restart']) {
+  test('empty catalogue preserves legacy automatic behavior after ' + kind, async () => {
+    let f = fixture();
+    await verified(f);
+    if (kind === 'restart') f = f.restart();
+    await loadCatalogue(f, modelList());
+    if (kind === 'warning') {
+      const pick = f.pick(1, custom);
+      f.tests.at(-1).fail(warning);
+      assert.ok((await pick).warning);
+      assert.equal(f.chats[0].model, custom);
+      f.chats[0].ok({ text: 'warm' });
+    }
+    const connect = f.ai.test();
+    assert.equal(f.tests.at(-1).model, custom);
+    f.tests.at(-1).ok(true);
+    await connect;
+  });
+}
+
+for (const change of ['repick', 'account ABA']) {
+  test('Connect and prewarm abandon stale shared catalogue after ' + change, async () => {
+    const f = fixture();
+    await verified(f);
+    const connect = assert.rejects(f.ai.test(), /selection changed/);
+    const warm = f.ai.prewarm(true);
+    assert.equal(f.lists.length, 1);
+    if (change === 'repick') await verified(f, 'replacement-text');
+    else {
+      f.ai.save({ key: 'different' });
+      f.ai.save({ key: 'synthetic' });
+    }
+    const probes = f.tests.length;
+    f.lists[0].ok(modelList());
+    await connect;
+    assert.equal((await warm).warmed, false);
+    assert.equal(f.tests.length, probes);
+    assert.equal(f.chats.length, 0);
+    if (change === 'repick') await checkText(f, 'replacement-text');
+  });
+}
+
+test('vision notes cannot continue under a replacement connection', async () => {
+  const f = fixture();
+  await loadCatalogue(f, omitted);
+  await verified(f);
+  const failed = assert.rejects(message(f, [...imageInput, ...imageInput]), /selection changed/);
+  assert.equal(f.chats[0].model, fallback);
+  f.ai.save({ baseUrl: 'https://other.invalid' });
+  f.chats[0].ok({ text: 'note' });
+  await failed;
+  assert.equal(f.chats.length, 1);
+});
+
+// Explicit callers use their original plans. A probe grants no extra
+// capability and background eligibility does not control a user request.
+for (const state of ['empty', 'listed default', 'unloaded', 'failed fetch', 'warning']) {
+  async function selection() {
+    const f = fixture();
+    if (state === 'failed fetch') {
+      const fetch = f.ai.refreshModels();
+      f.lists[0].fail(warning);
+      await assert.rejects(fetch, /temporarily unavailable/);
+    } else if (state !== 'unloaded') {
+      await loadCatalogue(f, state === 'listed default' ? omitted : modelList());
+    }
+    if (state === 'warning') {
+      const pick = f.pick(1, custom);
+      f.tests[0].fail(warning);
+      assert.ok((await pick).warning);
+      f.chats[0].ok({ text: 'warm' });
+      await tick();
+    } else await verified(f);
+    return f;
+  }
+  const expected = state === 'listed default' ? fallback : custom;
+
+  test('explicit parity: marked quiz score with ' + state, async () => {
+    const f = await selection();
+    const n = f.chats.length;
+    const grade = f.ai.gradeShort({ question: '2 + 2', answer: '4', expected: '4' });
+    f.chats[n]?.ok({ text: '{"verdict":"correct","score":1,"feedback":"Correct"}' });
+    const result = await grade;
+    assert.equal(f.chats.length, n + 1);
+    assert.equal(f.chats[n].model, expected);
+    assert.equal(result.verdict, 'correct');
+    assert.equal(result.score, 1);
+  });
+
+  test('explicit parity: confirmed native task list with ' + state, async () => {
+    const f = await selection();
+    const natural = local('./dexi-natural-request');
+    const skills = local('./ai-skills');
+    const text = 'Which to-dos are still outstanding?';
+    const events = [];
+    const n = f.chats.length;
+    const request = natural.handleNaturalRequest({
+      text, live: () => true,
+      resolve: (typed, names) => f.ai.proposeNative(
+        natural.toolRequest(typed, names, skills.toolDefinitions()), new AbortController().signal),
+      confirm: async proposal => { events.push('confirm ' + proposal.name); return true; },
+      tasks: action => { events.push(action); return []; },
+    });
+    f.chats[n]?.ok({ toolCalls: [{ name: 'manage_tasks', input: { action: 'list' } }] });
+    const result = await request;
+    assert.equal(f.chats.length, n + 1);
+    assert.equal(f.chats[n].model, expected);
+    assert.deepEqual(events, ['confirm manage_tasks', 'list']);
+    assert.equal(result.text, 'You have no open tasks.');
+  });
+}

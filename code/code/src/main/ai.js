@@ -284,6 +284,9 @@ function createAi({ profile }) {
   // No credentials or model names in the token, even across A -> B -> A.
   let modelOwner = Symbol();
   let pendingPick = null;
+  // Per-instance only. Even a successful probe is inert until its exact
+  // verdict is committed by the current owner.
+  let verifiedPin = null;
   let warmedAt = 0;       // last successful exchange (prewarm, connect test or chat)
   let keepWarmFailedAt = 0; // last failed stay-warm refresh (bounded backoff)
   let circuitFailures = 0;   // consecutive failures (trips circuit breaker)
@@ -302,7 +305,10 @@ function createAi({ profile }) {
   // them - the catalogue lists models the key cannot actually chat with.
   const provisionBlocks = new Map(); // providerId -> Set(modelId)
   const blockedModels = (providerId) => provisionBlocks.get(providerId) || null;
-  function noteProvisionMiss(providerId, model) {
+  function noteProvisionMiss(providerId, model, accepted = verifiedPin) {
+    // An older send cannot disqualify a newer probe of the same ID.
+    if (verifiedPin && verifiedPin !== accepted && verifiedPin.model === model
+        && verifiedPin.connection === connections.get(providerId)) return;
     const pid = String(providerId || '');
     const mid = String(model || '');
     if (!pid || !mid) return;
@@ -393,6 +399,7 @@ function createAi({ profile }) {
     }
     if (active !== cur.provider || rotated
         || patch.pinned !== undefined || previous.model !== saved.model) {
+      verifiedPin = null;
       modelOwner = Symbol();
       pendingPick = null;
     }
@@ -439,6 +446,23 @@ function createAi({ profile }) {
 
   function catalogueFor(id) {
     return catalogues.get(id) || null;
+  }
+
+  // Evidence for status and text turns only. Never add an ID to the
+  // catalogue, fallback pool, vision capabilities or automatic probes.
+  function omittedTextPin(c) {
+    const pin = verifiedPin;
+    const p = c.providers[c.provider];
+    const cat = catalogueFor(c.provider);
+    return pin && pin.connection === connections.get(c.provider)
+      && pin.model === p.pinned && pin.model === p.model
+      && cat && !cat.ids.includes(pin.model) && !blockedModels(c.provider)?.has(pin.model)
+      ? pin : null;
+  }
+
+  function revokeOnMiss(proof, providerId, model, error) {
+    if (proof && proof === verifiedPin && proof.connection === connections.get(providerId)
+        && proof.model === model && modelMissing(error)) verifiedPin = null;
   }
 
   function modelInfo(c, task) {
@@ -538,6 +562,18 @@ function createAi({ profile }) {
     return { model: saved || prov.defaultModel, substituted: false, providerId: c.provider };
   }
 
+  // Connect, prewarm and memory must not inherit an omitted text pin
+  // through the saved-model fallback. Explicit grading and native proposals
+  // keep the original resolver, including its cold and empty-list behavior.
+  function resolveAutomaticModel(c) {
+    const plan = resolveModel(c, false);
+    const pin = omittedTextPin(c);
+    if (pin && pin.model === plan.model) {
+      throw new Error('No models to try — reload the model list first.');
+    }
+    return plan;
+  }
+
   function systemContent(memory) {
     const mem = memoryPrompt(memory);
     // Every request carries today's date + the search-for-time-sensitive rule.
@@ -561,17 +597,17 @@ function createAi({ profile }) {
     const c = load();
     const { p, prov } = activeConfig(c);
     const cat = catalogueFor(c.provider);
+    const proof = omittedTextPin(c);
     const { model: resolved, substituted } = resolveModel(c, false);
     // What the controls say the assistant will use: a manual pin, else the
     // effort tier's Nemotron pick, else the saved choice. The picker shows
     // exactly this - routing must never make a selection look like it "did
-    // not take". A retired model (gone from the catalogue) is the one case
-    // that still substitutes, because it can never answer again.
+    // not take". A direct probe can contradict a catalogue omission.
     const saved = (p && typeof p.model === 'string') ? p.model : '';
     const pinned = (p && typeof p.pinned === 'string') ? p.pinned : '';
-    const validPinned = pinned && (!cat || cat.ids.includes(pinned)) ? pinned : '';
+    const validPinned = pinned && (proof || !cat || cat.ids.includes(pinned)) ? pinned : '';
     const tierPick = tierPickFor(difficulty);
-    const retired = Boolean(saved && cat && !cat.ids.includes(saved));
+    const retired = Boolean(saved && cat && !proof && !cat.ids.includes(saved));
     const chosen = validPinned || tierPick || (retired ? '' : saved);
     const blocked = blockedModels(c.provider);
     const model = validPinned || tierPick || (retired ? resolved : (saved || resolved));
@@ -588,7 +624,7 @@ function createAi({ profile }) {
       encrypted: secretStorage.secureBackend(safeStorage),
       model,
       modelAvailable: chosen
-        ? Boolean(!cat || (cat.ids.includes(chosen) && !(blocked && blocked.has(chosen))))
+        ? Boolean(proof || !cat || (cat.ids.includes(chosen) && !(blocked && blocked.has(chosen))))
         : !substituted,
       warm: Boolean(warmedAt) && (Date.now() - warmedAt) < WARM_TTL_MS,
       // the picker is populated from the live catalogue, never a hard-coded list
@@ -752,7 +788,7 @@ function createAi({ profile }) {
       out.push(m);
     };
     try {
-      const resolved = resolveModel(c, requireVision);
+      const resolved = requireVision ? resolveModel(c, true) : resolveAutomaticModel(c);
       push(resolved.modelInfo || { id: resolved.model });
     } catch {}
     if (cat) {
@@ -767,7 +803,10 @@ function createAi({ profile }) {
     requireKey();
     const c = load();
     const { p, prov } = activeConfig(c);
+    const owner = modelOwner;
+    const proof = verifiedPin;
     if (!catalogueFor(c.provider)) { try { await refreshModels(); } catch {} }
+    if (proof && proof !== verifiedPin) throw new Error('Model selection changed.');
     const candidates = candidateModels(c, false);
     if (!candidates.length) throw new Error('No models to try — reload the model list first.');
     let lastErr = null;
@@ -782,12 +821,14 @@ function createAi({ profile }) {
           await new Promise((r) => setTimeout(r, Math.min(5000, Math.max(300, Number(e.retryAfter) || 700))));
           await providers.testChat(c.provider, { apiKey: p.key, model: model.id, baseUrl: p.baseUrl });
         }
-        if (p.model !== model.id) save({ model: model.id });
+        // A connect test on a listed substitute is not a new manual choice.
+        if (owner === modelOwner && !omittedTextPin(c) && p.model !== model.id) save({ model: model.id });
         markWarm();
         return { ok: true, provider: prov.label, providerId: c.provider, model: model.id };
       } catch (e) {
         lastErr = e;
         if (e && e.code !== 'model_missing' && e.nimStatus !== 404) throw e;
+        revokeOnMiss(proof, c.provider, model.id, e);
       }
     }
     throw lastErr;
@@ -799,13 +840,14 @@ function createAi({ profile }) {
     const c = load();
     const { p, prov } = activeConfig(c);
     if (!p.key) return { ok: false, warmed: false };
+    const proof = verifiedPin;
     const now = Date.now();
     if (!force && warmedAt && (now - warmedAt) < WARM_TTL_MS) return { ok: true, warmed: true, cached: true };
     try {
       const catalogueKnown = Boolean(catalogueFor(c.provider));
       if (!catalogueKnown) await refreshModels(undefined, owner);
-      if (owner && owner !== modelOwner) return { ok: false, warmed: false };
-      const { model } = resolveModel(c, false);
+      if ((owner && owner !== modelOwner) || (proof && proof !== verifiedPin)) return { ok: false, warmed: false };
+      const { model } = resolveAutomaticModel(c);
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 15000);
       const t0 = performance.now();
@@ -821,6 +863,9 @@ function createAi({ profile }) {
           stream: false,
           signal: ctl.signal,
         });
+      } catch (e) {
+        revokeOnMiss(proof, c.provider, model, e);
+        throw e;
       } finally {
         clearTimeout(timer);
       }
@@ -985,6 +1030,7 @@ function createAi({ profile }) {
     const sysSuffix = (opts && typeof opts.systemSuffix === 'string') ? opts.systemSuffix : '';
     const artifactHint = opts && opts.artifact === true;
     const tools = (opts && Array.isArray(opts.tools) && opts.tools.length) ? opts.tools : null;
+    const proof = verifiedPin;
     const resolved = plan || resolveModel(c, false, opts);
     const model = resolved.model;
     const reasoningModel = Boolean(resolved.modelInfo && resolved.modelInfo.reasoning)
@@ -1056,6 +1102,7 @@ function createAi({ profile }) {
       }
       return { ok: true, text: full, cancelled: false, model, providerId, toolCalls, usage, thinking, metrics: metricsOf(timing, meter, full, thinking) };
     } catch (e) {
+      revokeOnMiss(proof, providerId, model, e);
       // Only genuine provider flakiness counts toward the pause: the person
       // stopping a run, a retired model, or a bad key are not provider
       // failures and must never lock the assistant out.
@@ -1228,16 +1275,26 @@ function createAi({ profile }) {
 
     // The plan carries the difficulty tier through: resolveModel prefers the
     // scout's pick for that tier over the saved model when one is passed.
-    const plan = resolveModel(c, hasImages, { ...(opts || {}), task });
+    // A vision substitution (including its rescue) belongs to this turn.
+    // Keep the accepted text choice without using it as vision evidence.
+    const textPin = hasImages ? verifiedPin : omittedTextPin(c);
+    const proof = !hasImages && textPin;
+    const changedConnection = () => textPin && (cached.provider !== c.provider
+      || connections.get(c.provider) !== textPin.connection);
+    const plan = proof
+      ? { model: proof.model, providerId: c.provider, substituted: false }
+      : resolveModel(c, hasImages, { ...(opts || {}), task });
     plan.task = task;
     plan.reason = plan.reason || 'selected model';
     plan.routed = Boolean(plan.routed);
     if (!plan.providerId) plan.providerId = c.provider;
-    if (hasImages && c.providers[c.provider].model !== plan.model) save({ model: plan.model });
+    if (hasImages && !textPin && c.providers[c.provider].model !== plan.model) save({ model: plan.model });
 
     // One chain attempt. 0-1 images: exactly today's single send.
     // optsOverride rides corrective retries: tools off + a nudge suffix.
     const run = async (planOverride, optsOverride) => {
+      // Never replay a scoped plan on a changed connection or choice.
+      if (textPin && planOverride === plan && textPin !== verifiedPin) throw new Error('Model selection changed.');
       const useOpts = optsOverride || baseOpts;
       const legs = normalizedLegImages(messages, matchesImage);
       if (legs.length <= 1) {
@@ -1252,6 +1309,7 @@ function createAi({ profile }) {
         const r = await streamOnce(reqId, legPayload(messages, legs, k, notes), () => {},
           { ...legBase, systemSuffix: NOTE_TAKER_SUFFIX, maxTokens: NOTE_TAKER_TOKENS }, planOverride, matchesImage);
         if (r.cancelled || chainStopped(reqId)) return { ok: true, text: '', cancelled: true, model: r.model, providerId: r.providerId, toolCalls: [] };
+        if (hasImages && textPin && textPin !== verifiedPin) throw new Error('Model selection changed.');
         if (r.text) {
           notes.push({ after: legs[k].message, text: r.text });
           produced = true;
@@ -1267,6 +1325,8 @@ function createAi({ profile }) {
       let emptyRetried = false;    // one nudge for a reasoning-only empty reply
       let artifactRetried = false; // one rebuild for an artifact cut off mid-block
       const connection = connections.get(plan.providerId);
+      const owner = modelOwner;
+      const accepted = verifiedPin;
       try {
         result = await run(plan);
       } catch (e) {
@@ -1276,7 +1336,8 @@ function createAi({ profile }) {
           // candidate list until one actually answers. One candidate was not
           // enough - catalogues list models the key cannot chat with, and a
           // single unlucky pick used to kill every message.
-          if (connections.get(plan.providerId) === connection) noteProvisionMiss(plan.providerId, plan.model);
+          if (changedConnection()) throw e;
+          if (connections.get(plan.providerId) === connection) noteProvisionMiss(plan.providerId, plan.model, accepted);
           try { await refreshModels(); } catch {}
           runScout('failure', { refresh: false }).catch(() => {});
           const failed = plan.model;
@@ -1288,9 +1349,10 @@ function createAi({ profile }) {
             const nextId = String(next.model || '');
             if (!nextId || tried.has(nextId)) continue;
             tried.add(nextId);
-            if (chainStopped(reqId)) throw e;
+            if (chainStopped(reqId) || changedConnection()) throw e;
             const nextProvider = next.providerId || plan.providerId;
             const nextConnection = connections.get(nextProvider);
+            const nextPin = verifiedPin;
             try {
               rescued = await run({ ...plan, ...next, substituted: true });
               winner = next;
@@ -1298,12 +1360,13 @@ function createAi({ profile }) {
             } catch (e2) {
               if (chainStopped(reqId)) throw e2;
               if (!modelMissing(e2)) throw e2;
-              if (connections.get(nextProvider) === nextConnection) noteProvisionMiss(nextProvider, next.model);
+              if (connections.get(nextProvider) === nextConnection) noteProvisionMiss(nextProvider, next.model, nextPin);
               lastMissing = e2;
             }
           }
           if (!rescued) throw lastMissing;
-          if (winner && winner.providerId === c.provider) save({ model: winner.model });
+          if (winner && winner.providerId === c.provider && owner === modelOwner
+              && !(hasImages && textPin)) save({ model: winner.model });
           result = rescued;
         } else if (e && e.code === 'empty' && !produced && !emptyRetried) {
           // A reasoning model can spend the whole budget thinking and send no
@@ -1434,17 +1497,22 @@ function createAi({ profile }) {
       const m = String(model || '').trim();
       if (!m) return { ok: false, modelMissing: false, error: 'Pick a model first.' };
       if (!p.key) return { ok: false, modelMissing: false, error: 'Add your ' + prov.label + ' API key to use Dexerion AI.' };
+      let answered;
       try {
-        await providers.testChat(c.provider, { apiKey: p.key, model: m, baseUrl: p.baseUrl });
+        answered = await providers.testChat(c.provider, { apiKey: p.key, model: m, baseUrl: p.baseUrl });
       } catch (e) {
         if (owner !== modelOwner || !transient(e)) throw e;
         // The same one bounded retry a send gets, so a rate-limit blip does
         // not fail an otherwise good pick.
         await new Promise((r) => setTimeout(r, Math.min(5000, Math.max(300, Number(e.retryAfter) || 700))));
         if (owner !== modelOwner) throw e;
-        await providers.testChat(c.provider, { apiKey: p.key, model: m, baseUrl: p.baseUrl });
+        answered = await providers.testChat(c.provider, { apiKey: p.key, model: m, baseUrl: p.baseUrl });
       }
-      return { ok: true, modelMissing: false, error: '' };
+      const verdict = { ok: true, modelMissing: false, error: '' };
+      if (answered === true && owner === modelOwner && pendingPick?.model === m) {
+        pendingPick = Object.freeze({ ...pendingPick, verdict });
+      }
+      return verdict;
     } catch (e) {
       const missing = modelMissing(e);
       return { ok: false, modelMissing: missing, error: selectionError(e, connection) };
@@ -1464,6 +1532,7 @@ function createAi({ profile }) {
     if (owner !== modelOwner || !pendingPick || pendingPick.model !== model) return null;
     const provider = cached.provider;
     if (pendingPick.connection !== connections.get(provider)) return null;
+    const probed = pendingPick.verdict === verdict && verdict.ok;
     pendingPick = null; // Consume once, including when persistence refuses.
 
     if (verdict.modelMissing) {
@@ -1473,6 +1542,7 @@ function createAi({ profile }) {
       noteProvisionMiss(provider, model);
     } else {
       commitConfig({ model, pinned: model });
+      if (probed) verifiedPin = { model, connection: connections.get(provider) };
       provisionBlocks.get(provider)?.delete(model);
       if (verdict.ok) markWarm();
     }
@@ -1521,7 +1591,8 @@ function createAi({ profile }) {
     const user = 'CURRENT MEMORY:\n'
       + (existing.length ? existing.map(f => '- ' + f).join('\n') : '(empty)')
       + '\n\nCONVERSATION:\n' + lines.join('\n');
-    const { model } = resolveModel(c, false);
+    const { model } = resolveAutomaticModel(c);
+    const proof = verifiedPin;
     // Same self-healing as chat: a retired default falls through to whatever
     // the key can reach. Bounded: two attempts max, 30s each.
     let lastErr = null;
@@ -1552,6 +1623,7 @@ function createAi({ profile }) {
         if (e && e.name === 'AbortError') throw new Error('Memory extraction timed out.');
         lastErr = e;
         if (!modelMissing(e)) throw e;
+        revokeOnMiss(proof, c.provider, useModel, e);
       }
     }
     throw lastErr;
