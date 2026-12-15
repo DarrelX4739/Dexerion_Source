@@ -8685,45 +8685,54 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try { await ai.refreshModels(); return { ok: true, ...ai.status() }; }
     catch (err) { return { ok: false, error: String(err && err.message || err) }; }
   });
-  // The model picker commits a choice only after it has answered once with
-  // this key: the NIM catalogue lists models an account may not be
-  // provisioned for, and a silently substituted model is worse than a clear
-  // "not available on your account" plus a revert to the previous choice.
+  // Pending picks are private to the probe. Every window continues to see
+  // the last committed preference until the current owner gets a verdict.
   ipcMain.handle('dex:ai-model-set', async (e, model) => {
     const { A } = Aof(e);
+    // ProfileStore schedules a separate write. Its later disk errors belong
+    // to ProfileStore and cannot be observed by this handler.
+    const mirror = (value) => {
+      try {
+        S.settings.aiModel = value;
+        profile.saveSoon();
+        return '';
+      } catch {
+        return 'The profile update could not be scheduled.';
+      }
+    };
     try {
       const before = ai.status(difficultyOf(A)).model || '';
       const picked = String(model || '').trim();
-      const m = ai.setModel(picked);
-      S.settings.aiModel = m;
-      profile.saveSoon();
-      if (!picked) return { ok: true, model: m };
-      const verdict = await ai.verifyModel(picked)
-        .catch((err) => ({ ok: false, modelMissing: false, error: String(err && err.message || err) }));
-      if (verdict.ok) {
-        // verifyModel already paid the cold start with a real one-token
-        // exchange and marked the connection warm. A second forced prewarm
-        // here only queues another NIM completion before the first message.
-        return { ok: true, model: picked };
+      if (!picked) {
+        const current = ai.setModel('');
+        const warning = mirror(current);
+        return warning ? { ok: true, model: current, warning } : { ok: true, model: current };
       }
+      const owner = ai.beginModelPick(picked);
+      const verdict = await ai.verifyModel(picked, owner);
+      const committed = ai.acceptVerification(owner, picked, verdict);
+      if (!committed) return { ok: false, error: 'Model selection changed.' };
       if (verdict.modelMissing) {
-        // Not provisioned: drop the pin so the effort tier (the default
-        // chooser) takes over again, and say what happened.
-        let reverted = before || m;
-        try {
-          ai.save({ pinned: '' });
-          reverted = ai.status(difficultyOf(A)).model || reverted;
-        } catch {}
-        S.settings.aiModel = reverted;
-        profile.saveSoon();
-        return { ok: false, model: reverted, error: verdict.error || 'That model is not available on your account.' };
+        let reverted = before;
+        try { reverted = ai.status(difficultyOf(A)).model || reverted; } catch {}
+        const warning = mirror(reverted);
+        const error = warning ? 'Model unavailable. Pin removed. ' + warning
+          : verdict.error || 'That model is not available on your account.';
+        return { ok: false, model: reverted, error };
       }
-      // Transient failure (network, rate limit): keep the pick. The send path
-      // retries, and blocking a choice on a blip helps nobody.
-      ai.prewarm(true).catch(() => {});
-      return { ok: true, model: picked, warning: verdict.error || '' };
-    } catch (err) {
-      return { ok: false, error: String(err && err.message || err) };
+      const warning = mirror(picked);
+      if (verdict.ok) {
+        // The probe already warmed the connection.
+        return warning ? { ok: true, model: picked, warningKind: 'profile-mirror', warning: 'Model verified and saved. ' + warning }
+          : { ok: true, model: picked };
+      }
+      // Keep the existing one forced prewarm on a transient warning.
+      ai.prewarm(true, committed).catch(() => {});
+      return warning
+        ? { ok: true, model: picked, warningKind: 'unverified-and-profile-mirror', warning: 'Model saved but unverified. ' + warning }
+        : { ok: true, model: picked, warning: verdict.error || '' };
+    } catch {
+      return { ok: false, error: 'Could not update the model selection.' };
     }
   });
   // Custom base URL for the active provider (e.g. a self-hosted OpenAI-compatible

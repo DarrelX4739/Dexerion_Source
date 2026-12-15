@@ -280,6 +280,10 @@ function normalizeStored(raw) {
 function createAi({ profile }) {
   const cfgFile = path.join(profile.dir, 'ai-config.json');
   let cached = null;
+  // Every pick and relevant committed config change replaces this identity.
+  // No credentials or model names in the token, even across A -> B -> A.
+  let modelOwner = Symbol();
+  let pendingPick = null;
   let warmedAt = 0;       // last successful exchange (prewarm, connect test or chat)
   let keepWarmFailedAt = 0; // last failed stay-warm refresh (bounded backoff)
   let circuitFailures = 0;   // consecutive failures (trips circuit breaker)
@@ -289,9 +293,10 @@ function createAi({ profile }) {
   const catalogues = new Map(); // providerId -> {all, recommended, models, at}
   // A key save, model test and prewarm can all ask for the same catalogue at
   // once. Share the in-flight request so a cold start does not pay the NIM
-  // /models round trip two or three times. Keyed by provider + key + baseUrl so
-  // a config change can never reuse a stale fetch.
-  const catalogFetches = new Map(); // provider+config -> in-flight Promise
+  // /models round trip two or three times. Each provider has its own
+  // connection generation, so even A -> B -> A cannot adopt an old fetch.
+  const connections = new Map(PROVIDER_IDS.map(id => [id, Symbol()]));
+  const catalogFetches = new Map(); // connection generation -> { task, owner }
   // Models this account is not provisioned for (404 "function not found").
   // Remembered for the session so resolution and the fallback stop picking
   // them - the catalogue lists models the key cannot actually chat with.
@@ -347,7 +352,20 @@ function createAi({ profile }) {
     return cached;
   }
 
+  function sameConnection(id, a, b) {
+    // Stored URLs are already trimmed and stripped of trailing slashes.
+    const base = PROVIDERS[id].base;
+    return a.key === b.key && (a.baseUrl || base) === (b.baseUrl || base);
+  }
+
   function save(patch) {
+    commitConfig(patch);
+    return status();
+  }
+
+  // Keep persistence separate from status reads, which can independently
+  // fail after a successful write (for example if the keychain locks).
+  function commitConfig(patch) {
     const cur = load();
     const next = JSON.parse(JSON.stringify(cur));
     if (patch.provider !== undefined && patch.provider !== null) {
@@ -366,6 +384,18 @@ function createAi({ profile }) {
     if (patch.routing !== undefined) next.routing = sanitizeRouting({ ...next.routing, ...(patch.routing || {}) });
     persist(next);
     cached = next;
+    const previous = cur.providers[active];
+    const saved = next.providers[active];
+    const rotated = !sameConnection(active, previous, saved);
+    if (rotated) {
+      connections.set(active, Symbol());
+      provisionBlocks.delete(active);
+    }
+    if (active !== cur.provider || rotated
+        || patch.pinned !== undefined || previous.model !== saved.model) {
+      modelOwner = Symbol();
+      pendingPick = null;
+    }
     // A key/provider/baseUrl change invalidates the catalogue — it is per-key
     // and per-endpoint. Leaving a stale catalogue after a Base URL edit made a
     // custom provider "connect" against the old host and then fail on send.
@@ -386,7 +416,6 @@ function createAi({ profile }) {
     if (patch.key !== undefined && patch.key !== null && String(patch.key).trim()) {
       runScout('key-connect').catch(() => {});
     }
-    return status();
   }
 
   function activeConfig(c) {
@@ -604,22 +633,28 @@ function createAi({ profile }) {
 
   // Fetch what this key can actually reach. Catalogue shape is provider
   // specific only at the adapter boundary; callers see IDs plus model info.
-  async function refreshModels(providerId) {
+  async function refreshModels(providerId, owner) {
     const c = load();
     const id = PROVIDER_IDS.includes(providerId) ? providerId : c.provider;
     const p = c.providers[id];
     if (!p.key) throw new Error('Add your ' + PROVIDERS[id].label + ' API key first.');
-    const fetchKey = id + '\u0000' + p.key + '\u0000' + (p.baseUrl || '');
+    const fetchKey = connections.get(id);
     const running = catalogFetches.get(fetchKey);
-    if (running) return running;
+    // A shared request still serves independent callers or a newer picker.
+    if (running) {
+      if (running.owner) running.owner = owner;
+      return running.task;
+    }
+    const entry = { owner };
     const task = (async () => {
       const t0 = performance.now();
       const cat = await providers.listModels(id, { apiKey: p.key, baseUrl: p.baseUrl });
       if (AI_TIMING) console.log('[dex-ai] models fetched ms=' + Math.round(performance.now() - t0) + ' count=' + ((cat && cat.all && cat.all.length) || 0));
+      if (fetchKey !== connections.get(id) || (entry.owner && entry.owner !== modelOwner)) return cat;
       const current = load().providers[id];
       // The key/baseUrl may have changed while this was in flight. Never let
       // an old answer overwrite the new configuration's catalogue.
-      if (current && current.key === p.key && (current.baseUrl || '') === (p.baseUrl || '')) {
+      if (current && sameConnection(id, current, p)) {
         catalogues.set(id, cat);
         // A changed catalogue is a re-scan trigger (the fingerprint is compared
         // inside runScout; a scan already in flight suppresses the nested call).
@@ -627,11 +662,12 @@ function createAi({ profile }) {
       }
       return cat;
     })();
-    catalogFetches.set(fetchKey, task);
+    entry.task = task;
+    catalogFetches.set(fetchKey, entry);
     try {
       return await task;
     } finally {
-      if (catalogFetches.get(fetchKey) === task) catalogFetches.delete(fetchKey);
+      if (catalogFetches.get(fetchKey) === entry) catalogFetches.delete(fetchKey);
     }
   }
 
@@ -758,7 +794,8 @@ function createAi({ profile }) {
   }
 
   // Pay the connection and cold-start cost before the user asks anything.
-  async function prewarm(force) {
+  async function prewarm(force, owner) {
+    if (owner && owner !== modelOwner) return { ok: false, warmed: false };
     const c = load();
     const { p, prov } = activeConfig(c);
     if (!p.key) return { ok: false, warmed: false };
@@ -766,7 +803,8 @@ function createAi({ profile }) {
     if (!force && warmedAt && (now - warmedAt) < WARM_TTL_MS) return { ok: true, warmed: true, cached: true };
     try {
       const catalogueKnown = Boolean(catalogueFor(c.provider));
-      if (!catalogueKnown) await refreshModels();
+      if (!catalogueKnown) await refreshModels(undefined, owner);
+      if (owner && owner !== modelOwner) return { ok: false, warmed: false };
       const { model } = resolveModel(c, false);
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 15000);
@@ -786,13 +824,16 @@ function createAi({ profile }) {
       } finally {
         clearTimeout(timer);
       }
+      if (owner && owner !== modelOwner) return { ok: false, warmed: false };
       markWarm();
       if (AI_TIMING) console.log('[dex-ai] prewarm ms=' + Math.round(performance.now() - t0) + ' model=' + model + ' catalogue=' + (catalogueKnown ? 'memory' : 'network'));
       return { ok: true, warmed: true, model, providerId: c.provider };
     } catch (e) {
+      if (owner && owner !== modelOwner) return { ok: false, warmed: false };
       warmedAt = 0;
-      if (AI_TIMING) console.log('[dex-ai] prewarm failed: ' + String(e && e.message || e));
-      return { ok: false, warmed: false, error: String(e && e.message || e), providerId: c.provider };
+      const error = owner ? selectionError(e, p) : String(e && e.message || e);
+      if (AI_TIMING) console.log('[dex-ai] prewarm failed: ' + error);
+      return { ok: false, warmed: false, error, providerId: c.provider };
     }
   }
 
@@ -1225,6 +1266,7 @@ function createAi({ profile }) {
       let result;
       let emptyRetried = false;    // one nudge for a reasoning-only empty reply
       let artifactRetried = false; // one rebuild for an artifact cut off mid-block
+      const connection = connections.get(plan.providerId);
       try {
         result = await run(plan);
       } catch (e) {
@@ -1234,7 +1276,7 @@ function createAi({ profile }) {
           // candidate list until one actually answers. One candidate was not
           // enough - catalogues list models the key cannot chat with, and a
           // single unlucky pick used to kill every message.
-          noteProvisionMiss(plan.providerId, plan.model);
+          if (connections.get(plan.providerId) === connection) noteProvisionMiss(plan.providerId, plan.model);
           try { await refreshModels(); } catch {}
           runScout('failure', { refresh: false }).catch(() => {});
           const failed = plan.model;
@@ -1247,6 +1289,8 @@ function createAi({ profile }) {
             if (!nextId || tried.has(nextId)) continue;
             tried.add(nextId);
             if (chainStopped(reqId)) throw e;
+            const nextProvider = next.providerId || plan.providerId;
+            const nextConnection = connections.get(nextProvider);
             try {
               rescued = await run({ ...plan, ...next, substituted: true });
               winner = next;
@@ -1254,7 +1298,7 @@ function createAi({ profile }) {
             } catch (e2) {
               if (chainStopped(reqId)) throw e2;
               if (!modelMissing(e2)) throw e2;
-              noteProvisionMiss(next.providerId || plan.providerId, next.model);
+              if (connections.get(nextProvider) === nextConnection) noteProvisionMiss(nextProvider, next.model);
               lastMissing = e2;
             }
           }
@@ -1343,14 +1387,13 @@ function createAi({ profile }) {
   function setModel(m) {
     const active = load().provider;
     const next = String(m || '').trim();
-    // An explicit pick gets a fresh chance: forget an earlier provisioning
-    // miss for it (the picker re-verifies right after this). It is also a
-    // PIN - it wins over the effort tiers until the effort is changed.
+    const result = save({ model: next, pinned: next });
+    // Direct settings and startup restoration still pin immediately.
     if (next) {
       const set = provisionBlocks.get(active);
       if (set) set.delete(next);
     }
-    return save({ model: next, pinned: next }).model;
+    return result.model;
   }
 
   // The scout's model for one effort tier, when it is in the catalogue and
@@ -1370,33 +1413,71 @@ function createAi({ profile }) {
     return found.id;
   }
 
+  function selectionError(err, connection) {
+    const message = String(err && err.message || err);
+    if (connection && [connection.key, connection.baseUrl].some(value => value && message.includes(value))) {
+      return 'Model verification failed.';
+    }
+    return message;
+  }
+
   // Verify ONE model can actually answer with this key. The NIM catalogue
   // lists models an account may not be provisioned for, so the picker probes
   // the choice at selection time instead of failing the first message.
-  async function verifyModel(model) {
+  async function verifyModel(model, owner = modelOwner) {
+    let connection;
     try {
       requireKey();
       const c = load();
       const { p, prov } = activeConfig(c);
+      connection = p;
       const m = String(model || '').trim();
       if (!m) return { ok: false, modelMissing: false, error: 'Pick a model first.' };
       if (!p.key) return { ok: false, modelMissing: false, error: 'Add your ' + prov.label + ' API key to use Dexerion AI.' };
       try {
         await providers.testChat(c.provider, { apiKey: p.key, model: m, baseUrl: p.baseUrl });
       } catch (e) {
-        if (!transient(e)) throw e;
+        if (owner !== modelOwner || !transient(e)) throw e;
         // The same one bounded retry a send gets, so a rate-limit blip does
         // not fail an otherwise good pick.
         await new Promise((r) => setTimeout(r, Math.min(5000, Math.max(300, Number(e.retryAfter) || 700))));
+        if (owner !== modelOwner) throw e;
         await providers.testChat(c.provider, { apiKey: p.key, model: m, baseUrl: p.baseUrl });
       }
-      markWarm();
       return { ok: true, modelMissing: false, error: '' };
     } catch (e) {
       const missing = modelMissing(e);
-      if (missing) noteProvisionMiss(load().provider, model);
-      return { ok: false, modelMissing: missing, error: String(e && e.message || e) };
+      return { ok: false, modelMissing: missing, error: selectionError(e, connection) };
     }
+  }
+
+  function beginModelPick(model) {
+    // Invalidate pending probes and picker prewarms without changing the
+    // accepted choice. commitConfig also rotates this on connection changes.
+    const connection = connections.get(load().provider);
+    modelOwner = Symbol();
+    pendingPick = Object.freeze({ connection, model });
+    return modelOwner;
+  }
+
+  function acceptVerification(owner, model, verdict) {
+    if (owner !== modelOwner || !pendingPick || pendingPick.model !== model) return null;
+    const provider = cached.provider;
+    if (pendingPick.connection !== connections.get(provider)) return null;
+    pendingPick = null; // Consume once, including when persistence refuses.
+
+    if (verdict.modelMissing) {
+      // Leave the saved preference alone. Release the pin to effort routing
+      // and only publish the miss after the durable write succeeds.
+      commitConfig({ pinned: '' });
+      noteProvisionMiss(provider, model);
+    } else {
+      commitConfig({ model, pinned: model });
+      provisionBlocks.get(provider)?.delete(model);
+      if (verdict.ok) markWarm();
+    }
+    // Use the post-commit identity for the existing warning prewarm.
+    return modelOwner;
   }
 
   // One bounded, tool-only proposal. No chat history, search, memory, agent
@@ -1716,6 +1797,7 @@ function createAi({ profile }) {
   return {
     status, save, test, verifyModel, proposeNative, stream, streamSite, streamReport, cancel, refreshModels, prewarm, keepWarm,
     runScout, scoutState: () => (load().scout || null),
+    beginModelPick, acceptVerification,
     setModel, setMode: setModel, setProvider, setRouting, extractMemory, gradeShort,
     parseMemoryCommand, addMemory, removeMemory, memoryPrompt, memoryRecap,
   };

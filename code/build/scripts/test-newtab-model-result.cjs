@@ -22,26 +22,35 @@ const raw = '<img src=x> private diagnostic';
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function fakeMain() {
+function fakeMain(failMirror = false) {
   const pins = { one: 'first', two: 'third' };
-  const verified = [], writes = [];
-  let provider = 'one', invoke, finish;
+  const verified = [], writes = [], mirrors = [], warms = [];
+  const settings = {};
+  let provider = 'one', invoke, finish, owner;
   const ai = {
     status: () => ({ ...status, providerId: provider, model: pins[provider] || 'fallback' }),
-    setModel(model) { writes.push(model); return pins[provider] = model; },
+    beginModelPick() { return owner = Symbol(); },
+    acceptVerification(token, model, verdict) {
+      if (token !== owner) return null;
+      if (verdict.modelMissing) this.save({ pinned: '' });
+      else this.setModel(model);
+      return owner;
+    },
+    setModel(model) { owner = Symbol(); writes.push(model); return pins[provider] = model; },
     save({ pinned }) { writes.push(pinned); pins[provider] = pinned; },
     verifyModel(model) {
       verified.push(model);
       return new Promise(resolve => { finish = resolve; });
     },
-    prewarm: async () => {},
+    prewarm: async force => { warms.push(force); },
   };
   runInNewContext(handler, {
     ipcMain: { handle(name, fn) { assert.equal(name, 'dex:ai-model-set'); invoke = fn; } },
-    ai, S: { settings: {} }, Aof: () => ({}), difficultyOf: () => 0, profile: { saveSoon() {} },
+    ai, S: { settings }, Aof: () => ({}), difficultyOf: () => 0,
+    profile: { saveSoon() { mirrors.push(settings.aiModel); if (failMirror) throw Error(raw); } },
   });
-  return { pins, verified, writes, pick: value => invoke({}, value),
-    switchTo(id) { provider = id; return ai.status(); },
+  return { pins, verified, writes, mirrors, warms, pick: value => invoke({}, value),
+    switchTo(id) { owner = Symbol(); provider = id; return ai.status(); },
     async resolve(result) { finish(result); await settle(); } };
 }
 
@@ -147,7 +156,8 @@ for (const [name, verdict, model, feedback] of [
     change('third');
     change('first');
     assert.deepEqual(backend.verified, ['second']);
-    assert.deepEqual(backend.writes, ['second']);
+    assert.deepEqual(backend.writes, []);
+    assert.equal(backend.pins.one, 'first');
     assert.equal(key('ArrowDown'), false);
     assert.equal(key('Tab'), true);
     assert.equal(select.getAttribute('aria-busy'), 'true');
@@ -159,7 +169,7 @@ for (const [name, verdict, model, feedback] of [
     check(model, feedback);
     assert.equal(key('ArrowDown'), true);
     assert.deepEqual(backend.verified, ['second']);
-    assert.deepEqual(backend.writes, verdict.modelMissing ? ['second', ''] : ['second']);
+    assert.deepEqual(backend.writes, verdict.modelMissing ? [''] : ['second']);
     pick('third');
     await backend.resolve({ ok: true });
     check('third');
@@ -193,8 +203,7 @@ for (const back of [false, true]) {
     assert.deepEqual(backend.verified, ['second']);
     assert.equal(select.selectedIndex, -1);
     await backend.resolve(back ? { ok: true } : { ok: false, modelMissing: true, error: raw });
-    // The existing handler can clear the other provider's pin. Never assert it is current.
-    if (!back) assert.equal(backend.pins.two, '');
+    assert.equal(backend.pins.two, 'third');
     assert.equal(select.selectedIndex, -1);
     assert.match(sub.textContent, /unconfirmed/i);
     assert.equal(select.hasAttribute('aria-busy'), false);
@@ -223,4 +232,29 @@ test('loss of connection remains disabled after a stale verification', async t =
   w.observe(status);
   await pick('third')({ ok: true, model: 'third' });
   assert.equal(select.value, 'third');
+});
+
+for (const verified of [true, false]) {
+  test('committed pick with profile scheduling failure, verified=' + verified, async t => {
+    const backend = fakeMain(true);
+    const { pick, check } = await fixture(t, backend);
+    pick('second');
+    assert.deepEqual(backend.writes, []);
+    assert.deepEqual(backend.mirrors, []);
+    await backend.resolve(verified ? { ok: true } : { ok: false, error: raw });
+    assert.equal(backend.pins.one, 'second');
+    assert.deepEqual(backend.verified, ['second']);
+    assert.deepEqual(backend.writes, ['second']);
+    assert.deepEqual(backend.mirrors, ['second']);
+    assert.deepEqual(backend.warms, verified ? [] : [true]);
+    check('second', verified
+      ? /^Verified and saved · Profile update not scheduled · second$/
+      : /^Selected, unverified · Profile update not scheduled · second$/);
+  });
+}
+
+test('warning text alone cannot claim a verified selection', async t => {
+  const { pick, check } = await fixture(t);
+  await pick('second')({ ok: true, model: 'second', warning: 'Model verified and saved. ' + raw });
+  check('second', /^Selected, unverified · second$/);
 });

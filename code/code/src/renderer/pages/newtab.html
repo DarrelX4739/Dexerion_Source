@@ -929,6 +929,8 @@ modelSel.onchange=async()=>{
   }
   modelSel.value=model;
   const feedback=!returnedModel?'Could not change model':!result.ok?'Model unavailable':
+    result.warningKind==='profile-mirror'?'Verified and saved · Profile update not scheduled':
+    result.warningKind==='unverified-and-profile-mirror'?'Selected, unverified · Profile update not scheduled':
     result.warning?'Selected, unverified':'Dexerion Assistant';
   modelSub.textContent=feedback+' · '+(model||'Select a model');
 };
