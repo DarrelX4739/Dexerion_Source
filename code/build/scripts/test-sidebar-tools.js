@@ -503,6 +503,127 @@ function utilityFixture(t,id,placement='inline',invoke){
     event:(el,name='input')=>el.dispatchEvent(new win.Event(name,{bubbles:true}))};
 }
 
+test('Quick notes retries only an unavailable first read and returns focus to the panel',async t=>{
+  const reads=[];
+  const f=utilityFixture(t,'notes','popup',()=>new Promise((resolve,reject)=>reads.push({resolve,reject})));
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const note=f.field('Local notes'),status=f.field('Notes status'),save=f.panel.querySelector('button');
+  const retry=()=>[...f.panel.querySelectorAll('button')].find(b=>b.textContent==='Retry');
+  await flush();
+  assert.equal(retry(),undefined);
+  reads[0].reject(Error('private detail'));await flush();
+  const button=retry();
+  assert.ok(button);
+  assert.equal(button.type,'button');
+  assert.equal(note.disabled,true);
+  assert.equal(status.textContent,'Could not load Quick notes.');
+  button.focus();button.click();button.click();save.click();await flush();
+  assert.equal(button.getAttribute('aria-disabled'),'true');
+  assert.equal(status.textContent,'Loading Quick notes…');
+  assert.equal(reads.length,2);
+  reads[1].reject(Error('private detail'));await flush();
+  assert.equal(status.textContent,'Could not load Quick notes.');
+  assert.equal(note.disabled,true);
+  assert.equal(f.doc.activeElement,button);
+  assert.equal(button.hasAttribute('aria-disabled'),false);
+  for(const key of ['Enter',' ']){
+    assert.equal(button.dispatchEvent(new f.doc.defaultView.KeyboardEvent('keydown',
+      {key,repeat:true,cancelable:true})),false);
+  }
+  button.click();await flush();
+  reads[2].resolve('');await flush();
+  assert.equal(note.disabled,false);
+  assert.equal(note.value,'');
+  assert.equal(retry(),undefined);
+  assert.equal(f.doc.activeElement,f.panel);
+  button.click();await flush();
+  assert.deepEqual(f.calls,Array(3).fill(['dex:quick-notes','read']));
+  f.emit('dex:quick-notes-changed');await flush();
+  reads[3].reject(Error('private detail'));await flush();
+  assert.equal(status.textContent,'Could not refresh Quick notes.');
+  assert.equal(retry(),undefined);
+});
+
+test('Quick notes ignores Space started during Retry even if the read fails before release',async t=>{
+  const f=await controlledQuickNotes(t,{failFirstRead:true});
+  const retry=f.doc.querySelector('.sidebar-notes button:last-child');
+  f.pauseReads();
+  retry.focus();
+  const key=(type,key,repeat=false)=>retry.dispatchEvent(new f.doc.defaultView.KeyboardEvent(type,
+    {key,repeat,bubbles:true,cancelable:true}));
+  // JSDOM lacks native Space activation. Model a click on release only
+  // when the focused button accepted the press and still owns focus.
+  function pressSpace(){
+    const armed=key('keydown',' ');
+    return ()=>{
+      if(key('keyup',' ') && armed && f.doc.activeElement===retry)retry.click();
+    };
+  }
+  retry.click();await f.flush();
+  assert.equal(key('keydown','Tab'),true);
+  assert.equal(key('keydown','Enter'),true);
+  for(const k of [' ','Enter'])assert.equal(key('keydown',k,true),false);
+  const release=pressSpace();
+  f.reads[0].reject(Error('fixture'));await f.flush();
+  assert.equal(f.doc.activeElement,retry);
+  release();await f.flush();
+  assert.equal(f.readCount(),2,'release after failure must not start another read');
+  assert.equal(f.status.textContent,'Could not load Quick notes.');
+
+  pressSpace()();await f.flush();
+  assert.equal(f.readCount(),3,'a fresh Space can retry');
+  pressSpace()();await f.flush();
+  assert.equal(f.readCount(),3,'release before settlement is ignored');
+  const releaseAfterSuccess=pressSpace();
+  f.reads[1].deliver();await f.flush();
+  releaseAfterSuccess();await f.flush();
+  assert.equal(f.readCount(),3);
+  assert.equal(f.doc.activeElement,f.note.closest('[data-sidebar-tool]'));
+  assert.equal(f.note.value,f.ordinary);
+  assert.equal(f.saves.length,0);
+});
+
+test('Quick notes can finish a retry while closed without moving launcher focus',async t=>{
+  const f=await controlledQuickNotes(t,{failFirstRead:true});
+  const retry=f.doc.querySelector('.sidebar-notes button:last-child');
+  f.pauseReads();
+  retry.focus();retry.click();f.close();await f.flush();
+  const launcher=f.doc.activeElement;
+  assert.equal(launcher.dataset.toolId,'notes');
+  f.reads[0].deliver();await f.flush();
+  assert.equal(f.doc.activeElement,launcher);
+  f.open();await f.flush();
+  assert.equal(f.note.value,f.ordinary);
+  assert.equal(f.readCount(),2);
+  assert.equal(f.saves.length,0);
+});
+
+test('Quick notes retry respects reopening, newer peer reads and focus elsewhere',async t=>{
+  const f=await controlledQuickNotes(t,{failFirstRead:true});
+  const retry=f.doc.querySelector('.sidebar-notes button:last-child');
+  assert.equal(retry.textContent,'Retry');
+  f.pauseReads();
+  retry.focus();retry.click();f.close();retry.click();f.open();await f.flush();
+  assert.equal(f.readCount(),2);
+  f.peer('Peer revision');await f.flush();
+  f.save.focus();
+  f.reads[1].deliver();await f.flush();
+  assert.equal(f.note.value,'Peer revision');
+  assert.equal(f.note.disabled,false);
+  assert.equal(retry.isConnected,false);
+  assert.equal(f.doc.activeElement,f.save);
+  f.type('Local draft');
+  f.reads[0].deliver();await f.flush();
+  assert.equal(f.note.value,'Local draft');
+  assert.equal(f.status.textContent,'Unsaved changes.');
+  assert.equal(f.saves.length,0);
+  f.save.click();
+  assert.equal(f.saves[0].expected,'Peer revision');
+  retry.click();await f.flush();
+  assert.equal(f.readCount(),3);
+  assert.equal(f.status.textContent,'Saving note…');
+});
+
 test('Quick notes groups Save and status without changing draft or duplicate-save handling',async t=>{
   let release;
   const f=utilityFixture(t,'notes','popup',(_channel,action,value)=>{

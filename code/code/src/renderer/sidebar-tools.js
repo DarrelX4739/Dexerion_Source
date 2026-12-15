@@ -147,6 +147,13 @@
         if(t.value===baseline)cleanEdit=edits;
         feedback.textContent=hasDraft()?'Unsaved changes.':'Stored on this browser profile.';
       });
+      let retry=null;
+      function preventHeldActivation(event){
+        if(event.repeat && (event.key==='Enter'||event.key===' '))event.preventDefault();
+      }
+      function retryInitialRead(){
+        if(shown && baseline===null && !loading)load();
+      }
       async function load() {
         // Main broadcasts its writes before resolving Save. Read once the
         // exact write settles, so an echo can't repaint a newer local edit
@@ -154,6 +161,10 @@
         if(pending){pending.refresh=true;return;}
         const id=++revision;
         loading=true;
+        if(baseline===null){
+          feedback.textContent='Loading Quick notes…';
+          retry?.setAttribute('aria-disabled','true');
+        }
         try {
           await legacyImport;
           if(id!==revision)return;
@@ -172,13 +183,32 @@
           conflict=false;
           if(t.value!==saved)t.value=saved;
           t.disabled=false;
-          if(initial)feedback.textContent='Stored on this browser profile.';
+          if(initial){
+            feedback.textContent='Stored on this browser profile.';
+            if(retry){
+              // A held Enter must not type into the editor or activate Save.
+              if(shown && doc.activeElement===retry && doc.hasFocus())body.parentElement.focus();
+              retry.remove();
+              retry=null;
+            }
+          }
           else if(changed)feedback.textContent='Quick notes updated elsewhere.';
           else if(checkingSave)showSaved();
         }catch{
           if(id!==revision)return;
           if(checkingSave)showSaved('Could not check for other changes.');
-          else if(baseline===null)feedback.textContent='Could not load Quick notes.';
+          else if(baseline===null){
+            feedback.textContent='Could not load Quick notes.';
+            if(!retry){
+              retry=button(footer,'Retry',retryInitialRead);
+              retry.addEventListener('keydown',event=>{
+                // Space activates on release, which may follow a failed read.
+                if(loading && event.key===' ')event.preventDefault();
+                else preventHeldActivation(event);
+              });
+            }
+            retry.removeAttribute('aria-disabled');
+          }
           else if(!hasDraft())feedback.textContent='Could not refresh Quick notes.';
         }finally{
           if(id===revision){loading=false;checkingSave=false;}
@@ -214,19 +244,12 @@
         }
         if(request.refresh)await load();
       });
-      save.addEventListener('keydown',event=>{
-        if(event.repeat && (event.key==='Enter'||event.key===' '))event.preventDefault();
-      });
+      save.addEventListener('keydown',preventHeldActivation);
       bridge?.on('dex:quick-notes-changed',load);
       return visible=>{
         if(visible===shown)return;
         shown=visible;
-        // Only opening an uninitialized editor can retry its initial read.
-        // Layout/visibility repeats or reopening a loaded draft never reload it.
-        if(visible && baseline===null && !loading){
-          feedback.textContent='Loading Quick notes…';
-          load();
-        }
+        if(visible)retryInitialRead();
       };
     }
     function stopwatchBody(body) {
