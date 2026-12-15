@@ -596,6 +596,209 @@ if (process.argv.includes('--bench')) {
     }
   });
 
+  const retryFixture = t => {
+    const f=fixture(html,t);
+    // JSDOM starts prerendered. Model the visible Downloads document.
+    Object.defineProperty(f.document,'hidden',{value:false,configurable:true});
+    return f;
+  };
+  const retryChannel = 'dex:download-retry';
+  const retries = f => f.calls.filter(([channel]) => channel === retryChannel);
+  const stopped = (changes = {}) => complete(1, {state:'cancelled', ...changes});
+
+  for (const outcome of [true, false, 'reject']) {
+    test('Retry owns one record across repaint and reconciliation on ' + outcome, async t => {
+      const f = retryFixture(t);
+      const row = stopped({state:outcome===false?'interrupted':'cancelled'});
+      const reply = Promise.withResolvers(), read = Promise.withResolvers();
+      await f.update([row]);
+      const retry = () => button(f.list,'Retry');
+      const original = retry();
+      original.focus();
+      f.invoke.set(retryChannel,()=>reply.promise);
+      const pending = original.onclick();
+      await f.update([{...row,received:42}]);
+      assert.notEqual(retry(),original);
+      retry().click();
+      assert.deepEqual(retries(f),[[retryChannel,row.id]]);
+      assert.equal(f.document.activeElement,retry());
+      assert.equal(retry().getAttribute('aria-disabled'),'true');
+      updateFilters(f,'missing','');
+      updateFilters(f,'','retryable');
+      original.onclick();
+      retry().click();
+      const before = readCount(f);
+      f.invoke.set('dex:downloads',()=>read.promise);
+      if(outcome==='reject')reply.reject(Error('private IPC details'));
+      else reply.resolve(outcome);
+      await settle();
+      assert.equal(readCount(f),before+1);
+      retry().click();
+      assert.deepEqual(retries(f),[[retryChannel,row.id]]);
+      const query = f.document.getElementById('download-query');
+      query.focus();
+      read.resolve([row]);
+      await pending;
+      assert.equal(f.document.activeElement,query);
+      assert.equal(retry().hasAttribute('aria-disabled'),false);
+      assert.doesNotMatch(f.list.textContent,/private IPC details|Complete/);
+      await original.onclick();
+      assert.deepEqual(retries(f),[[retryChannel,row.id]]);
+      if(outcome!==true){
+        f.invoke.set(retryChannel,()=>true);
+        await retry().onclick();
+        assert.deepEqual(retries(f),Array(2).fill([retryChannel,row.id]));
+      }
+    });
+  }
+
+  for(const [key,code] of [['Enter','Enter'],[' ','Space']]){
+    test('Retry guards held '+code+' through fast settlement and release', async t=>{
+      const f=retryFixture(t);
+      const row=stopped(), retry=()=>button(f.list,'Retry');
+      const dispatch=(type,repeat=false)=>retry().dispatchEvent(new f.window.KeyboardEvent(
+        type,{key,code,repeat,bubbles:true,cancelable:true}));
+      await f.update([row]);
+      const reply=Promise.withResolvers();
+      f.invoke.set(retryChannel,()=>reply.promise);
+      retry().focus();
+      assert.equal(dispatch('keydown'),true);
+      // Model Enter's default click or a pointer click while Space is down.
+      retry().click();
+      await f.update([row]);
+      assert.equal(dispatch('keydown',true),false);
+      assert.equal(dispatch('keyup'),true);
+      const armed=dispatch('keydown');
+      assert.equal(armed,false,'pending Retry must not arm Space');
+      reply.resolve(false);
+      await settle();
+      assert.equal(f.document.activeElement,retry());
+      assert.equal(dispatch('keydown',true),false);
+      if(dispatch('keyup')&&armed&&key===' ')retry().click();
+      assert.deepEqual(retries(f),[[retryChannel,row.id]]);
+      assert.equal(dispatch('keydown'),true);
+      if(key==='Enter'){
+        retry().click();
+        await settle();
+        assert.equal(dispatch('keydown',true),false,'fast failure cannot repeat on the replacement');
+      }
+      assert.equal(dispatch('keyup'),true);
+      if(key===' ')retry().click();
+      await settle();
+      assert.deepEqual(retries(f),Array(2).fill([retryChannel,row.id]));
+    });
+  }
+
+  test('Retry is independent of peer Retry, Delete and active controls', async t=>{
+    const f=retryFixture(t);
+    const a=stopped(), b=complete(2,{state:'interrupted'});
+    const held=Promise.withResolvers();
+    await f.update([a,b]);
+    f.invoke.set(retryChannel,id=>id===a.id?held.promise:true);
+    f.invoke.set('dex:confirm',()=>false);
+    const pending=button(f.list,'Retry').onclick();
+    await button(f.list,'Delete').onclick();
+    const peer=button(f.list.children[1],'Retry');
+    peer.focus();
+    await peer.onclick();
+    assert.equal(button(f.list,'Retry').getAttribute('aria-disabled'),'true');
+    await f.update([{...a,state:'progressing',active:true},b]);
+    assert.equal(button(f.list,'Cancel').hasAttribute('aria-disabled'),false);
+    held.resolve(true);
+    await pending;
+    assert.equal(f.document.activeElement,button(f.list.children[1],'Retry'));
+    assert.deepEqual(structuredClone(f.calls.filter(([c])=>c!=='dex:downloads')),[
+      [retryChannel,a.id],['dex:confirm',{message:'Delete '+a.fileName+'?'}],[retryChannel,b.id]]);
+  });
+
+  test('Retry does not follow a reused ID, detached control or ineligible row', async t=>{
+    const f=retryFixture(t);
+    const a=stopped(), b=stopped({url:'https://example.invalid/replacement'});
+    const old=Promise.withResolvers(), current=Promise.withResolvers();
+    await f.update([a]);
+    f.invoke.set(retryChannel,()=>old.promise);
+    const stale=button(f.list,'Retry');
+    stale.focus();
+    const first=stale.onclick();
+    await f.update([b]);
+    assert.equal(f.document.activeElement,f.document.getElementById('download-query'));
+    f.invoke.set(retryChannel,()=>current.promise);
+    const fresh=button(f.list,'Retry');
+    assert.equal(fresh.hasAttribute('aria-disabled'),false);
+    const second=fresh.onclick();
+    const reads=readCount(f);
+    old.resolve(true);
+    await first;
+    assert.equal(readCount(f),reads);
+    assert.equal(fresh.getAttribute('aria-disabled'),'true');
+    fresh.click();
+    fresh.focus();
+    await f.update([{...b,active:true,state:'progressing',canResume:false}]);
+    assert.equal(f.document.activeElement,button(f.list,'Pause'));
+    current.resolve(false);
+    await second;
+    for(const changes of [{url:''},{active:true},{state:'completed'}]){
+      await f.update([{...b,...changes}]);
+      assert.equal(button(f.list,'Retry'),undefined);
+      await stale.onclick();
+      await fresh.onclick();
+    }
+    assert.deepEqual(retries(f),Array(2).fill([retryChannel,a.id]));
+  });
+
+  test('Retry waits for the winning read and recovers after a read error', async t=>{
+    const f=retryFixture(t);
+    const row=stopped(), first=Promise.withResolvers(), latest=Promise.withResolvers();
+    await f.update([row]);
+    f.invoke.set('dex:downloads',()=>first.promise);
+    const pending=button(f.list,'Retry').onclick();
+    await settle();
+    f.invoke.set('dex:downloads',()=>latest.promise);
+    const winning=f.update([row]);
+    first.resolve([row]);
+    await pending;
+    button(f.list,'Retry').click();
+    assert.deepEqual(retries(f),[[retryChannel,row.id]]);
+    latest.reject(Error('list unavailable'));
+    await winning;
+    f.invoke.delete('dex:downloads');
+    await f.update([row]);
+    await button(f.list,'Retry').onclick();
+    assert.deepEqual(retries(f),Array(2).fill([retryChannel,row.id]));
+  });
+
+  test('Retry rejects hidden, restored stale and disconnected list controls', async t=>{
+    const f=retryFixture(t);
+    const row=stopped(), reply=Promise.withResolvers(), restore=Promise.withResolvers();
+    await f.update([row]);
+    const original=button(f.list,'Retry');
+    let hidden=true;
+    Object.defineProperty(f.document,'hidden',{get:()=>hidden});
+    f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    await original.onclick();
+    assert.deepEqual(retries(f),[]);
+    hidden=false;
+    f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    f.invoke.set(retryChannel,()=>reply.promise);
+    const pending=original.onclick();
+    const before=readCount(f);
+    transition(f,'pagehide',true);
+    reply.resolve(false);
+    await pending;
+    f.invoke.set('dex:downloads',()=>restore.promise);
+    transition(f,'pageshow',true);
+    original.click();
+    restore.resolve([row]);
+    await settle();
+    assert.equal(readCount(f),before+1);
+    const fresh=button(f.list,'Retry');
+    assert.notEqual(fresh,original);
+    assert.equal(fresh.hasAttribute('aria-disabled'),false);
+    f.list.remove();
+    await fresh.onclick();
+    assert.deepEqual(retries(f),[[retryChannel,row.id]]);
+  });
+
   test('rejected live commands show a named failure and retry against the authoritative row', async (t) => {
     const f = fixture(html, t);
     const status = f.document.getElementById('download-transfer-status');

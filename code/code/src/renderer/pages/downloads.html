@@ -94,6 +94,7 @@ window.addEventListener('pagehide',event=>{
   pageLive=false;
   cached=event.persisted;
   generation++;
+  for(const owner of pendingRetries)if(owner.reconciling)releaseRetry(owner);
   folderStatus.textContent='';
   latestRequest++;
   clearTimeout(refreshTimer);
@@ -123,14 +124,15 @@ list.addEventListener('keydown',event=>{
   const channel=actionChannels.get(event.target);
   const open=channel==='dex:download-open';
   const removing=channel==='dex:download-delete';
+  const retry=channel==='dex:download-retry';
   const guarded=open||removing||pendingForTransfer(channel);
   // A fast reply or a repaint does not end a physical key press.
   if(event.repeat){
-    if(guarded||heldActionKeys.has(key))event.preventDefault();
-  }else if(guarded){
+    if(guarded||heldActionKeys.has(key)||(retry&&event.target.hasAttribute('aria-disabled')))event.preventDefault();
+  }else if(guarded||retry){
     heldActionKeys.add(key);
     // Do not arm a Space release while a previous action is pending.
-    if((open||removing)&&event.target.hasAttribute('aria-disabled'))event.preventDefault();
+    if((open||removing||retry)&&event.target.hasAttribute('aria-disabled'))event.preventDefault();
   }else heldActionKeys.delete(key);
 },true);
 document.addEventListener('keyup',event=>heldActionKeys.delete(activationKey(event)),true);
@@ -170,7 +172,8 @@ function filteredDownloads(preserveFocus=false){
   paintDownloads(visible,filtered);
   announceSearchStatus(filtered&&!visible.length?'No downloads match':'');
   if(previous&&!focused.isConnected&&document.hasFocus()&&document.activeElement===document.body){
-    const current=paintedDownloads.find(({download})=>download.id===previous.download.id);
+    const current=paintedDownloads.find(({download})=>channel==='dex:download-retry'?
+      sameRecord(previous.download,download):download.id===previous.download.id);
     const buttons=current?[...current.row.querySelectorAll('.dl-actions button:not(:disabled)')]:[];
     const actions=channel==='dex:download-pause'? [channel,'dex:download-resume','dex:download-open','dex:download-retry']:
       channel==='dex:download-resume'? [channel,'dex:download-pause','dex:download-open','dex:download-retry']:
@@ -216,9 +219,9 @@ function actionButton(label,channel,id,danger){
   button.textContent=label;
   actionChannels.set(button,channel);
   const pending=pendingForTransfer(channel);
-  if(pending?.has(id))button.setAttribute('aria-disabled','true');
-  button.onclick=async()=>{
-    if(pending){
+  if(pending){
+    if(pending.has(id))button.setAttribute('aria-disabled','true');
+    button.onclick=async()=>{
       if(button.disabled||pending.has(id))return;
       // Native disabled moves focus to BODY before the resulting repaint.
       // Keep the control focused but reject repeat activation during the IPC.
@@ -247,11 +250,45 @@ function actionButton(label,channel,id,danger){
           if(pendingForTransfer(action)===pending)control.removeAttribute('aria-disabled');
         }
       }
+    };
+  }
+  return button;
+}
+// A retry starts a new transfer. The history row can remain retryable even
+// after acceptance, and progress notifications replace its button.
+const pendingRetries=new Set();
+function retryPending(download){
+  for(const owner of pendingRetries)if(sameRecord(owner.download,download))return true;
+  return false;
+}
+function releaseRetry(owner){
+  if(!pendingRetries.delete(owner))return;
+  const current=paintedDownloads.find(entry=>sameRecord(owner.download,entry.download));
+  current?.row.querySelector('.dl-retry')?.removeAttribute('aria-disabled');
+}
+function retryButton(download,row){
+  const channel='dex:download-retry', created=generation;
+  const button=actionButton('Retry',channel,download.id);
+  button.classList.add('dl-retry');
+  if(retryPending(download))button.setAttribute('aria-disabled','true');
+  button.onclick=async()=>{
+    if(created!==generation||!liveList()||document.hidden||
+       button.disabled||!list.contains(row)||!row.contains(button)||
+       !paintedDownloads.some(entry=>entry.row===row&&entry.download===download)||
+       !matchesDownloadStatus(download,'retryable')||retryPending(download))return;
+    const owner={download};
+    pendingRetries.add(owner);
+    button.setAttribute('aria-disabled','true');
+    try{await window.dexerion.invoke(channel,download.id);}
+    catch{ /* Reconcile an unknown outcome without replaying the request. */ }
+    if(created!==generation||!liveList()||!allDownloads.some(item=>sameRecord(download,item))){
+      releaseRetry(owner);
       return;
     }
-    button.disabled=true;
-    try{await window.dexerion.invoke(channel,id);await load();}
-    finally{button.disabled=false;}
+    // If a notification supersedes this read, only the winning read can
+    // release the row. A stale response cannot unlock a newer attempt.
+    owner.reconciling=true;
+    await load();
   };
   return button;
 }
@@ -445,10 +482,7 @@ function render(download){
     open.onclick=()=>openDownload(download,open,feedback);
     actions.appendChild(open);
   }
-  if(!download.active&&(download.state==='interrupted'||download.state==='cancelled')&&download.url){
-    const retry=actionButton('Retry','dex:download-retry',download.id);
-    actions.appendChild(retry);
-  }
+  if(matchesDownloadStatus(download,'retryable'))actions.appendChild(retryButton(download,row));
   actions.appendChild(deleteButton(download,body));
   row.append(icon,body,status,actions);
   return row;
@@ -534,6 +568,10 @@ async function load(deleteOwner){
       clearDeleteFeedback();
       window.DexPage.fail(deleteOwner||pendingDeletes.size?'Could not refresh downloads.':error,load,list);
       if(retryDelete)list.querySelector('.dx-error button')?.focus();
+    }
+  }finally{
+    if(request===latestRequest){
+      for(const owner of pendingRetries)if(owner.reconciling)releaseRetry(owner);
     }
   }
 }
