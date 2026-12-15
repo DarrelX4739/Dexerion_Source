@@ -410,3 +410,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-154:** Independently verified the website-preview fix landed on E-dev `2eac8ab` with only the two reviewed files changed. The 40 prior offline checks apply to the exact files. An unavailable explicit preview no longer substitutes another artifact; native and release verification remain open, S-Release unchanged.
 
 - **DEXI-DEXERION-156:** Verified Agent checklist settlement landed on E-dev `1609770`, with exactly the two reviewed files. All 79 prior independent offline checks apply, including truthful unfinished status and newer-run isolation. S-Release unchanged; no native or release sign-off.
+
+- **DEXI-DEXERION-157:** Reproduced a Focus Timer deadline issue on E-dev `1609770` using a fake clock. Pause or toggle delivered after expiry but before the timer callback leaves work stopped at 0:00 with blocking still active. Both normal deadline and intentional pre-deadline pause controls passed. Sent to Wrok for scoped review; no runtime or branch change and no native-device claim.
