@@ -3559,7 +3559,7 @@
       const bridge = GLOBAL && GLOBAL.dexerion;
       if (!bridge || typeof bridge.invoke !== 'function') { toast(options, 'Undo needs the app.'); return; }
       Promise.resolve(bridge.invoke('dex:ai-artifact-restore', {
-        chatId: options.chatId, index: options.index,
+        chatId: options.chatId, index: options.index, intent: 'undoReportText',
       })).then((res) => {
         if (!res || !res.ok) { toast(options, (res && res.error) || 'Undo failed.'); return; }
         replaceCardArtifact(res.artifact);

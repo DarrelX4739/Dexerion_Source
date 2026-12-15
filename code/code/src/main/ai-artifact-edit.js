@@ -166,7 +166,7 @@ function applyReportEdit(current, payload) {
 
 // Swaps the artifact back to a snapshot. The version being left becomes the new
 // head of the stack, so restore is undoable too.
-function restoreVersion(current, at) {
+function restoreVersion(current, at, intent) {
   if (!current || typeof current !== 'object') return { ok: false, error: 'There is no artifact to restore.' };
   const history = Array.isArray(current.history) ? current.history.slice() : [];
   if (!history.length) return { ok: false, error: 'There are no earlier versions.' };
@@ -176,16 +176,6 @@ function restoreVersion(current, at) {
   }
   const restored = history[which].artifact;
   const snapshot = pushHistory(history.filter((_, i) => i !== which), current, 'before restore');
-  // Reading notes are USER data, not document content (V20 polish): an undo of
-  // a text edit must never delete notes added after the snapshot was taken.
-  // Union by id — the restored snapshot's notes first, then any newer ones it
-  // predates. Sites carry no notes, so this is a no-op there.
-  const restoredNotes = Array.isArray(restored.annotations) ? restored.annotations : [];
-  const currentNotes = Array.isArray(current.annotations) ? current.annotations : [];
-  const seenNoteIds = new Set(restoredNotes.map((a) => String((a && a.id) || '')));
-  const mergedNotes = restoredNotes.concat(
-    currentNotes.filter((a) => a && !seenNoteIds.has(String(a.id || ''))),
-  );
   // A restore is a new head, so the version number moves forward with it —
   // otherwise the version list shows the same number twice.
   const next = {
@@ -194,7 +184,20 @@ function restoreVersion(current, at) {
     version: (Number(current.version) || 1) + 1,
     updatedAt: Date.now(),
   };
-  if (mergedNotes.length) next.annotations = mergedNotes;
+  // The card undoes text only. Notes may have changed in another view.
+  if (intent === 'undoReportText' && at === undefined && current.kind === 'report' && restored.kind === 'report') {
+    if (Object.hasOwn(current, 'annotations')) next.annotations = current.annotations;
+    else delete next.annotations;
+  } else {
+    // Full version restores keep the snapshot-first union by id.
+    const restoredNotes = Array.isArray(restored.annotations) ? restored.annotations : [];
+    const currentNotes = Array.isArray(current.annotations) ? current.annotations : [];
+    const seenNoteIds = new Set(restoredNotes.map((a) => String((a && a.id) || '')));
+    const mergedNotes = restoredNotes.concat(
+      currentNotes.filter((a) => a && !seenNoteIds.has(String(a.id || ''))),
+    );
+    if (mergedNotes.length) next.annotations = mergedNotes;
+  }
   return {
     ok: true,
     artifact: next,

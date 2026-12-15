@@ -6886,7 +6886,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const at = Number(p.index);
     const message = Number.isInteger(at) ? chat.messages[at] : null;
     if (!message || !message.artifact) throw new Error('Artifact not found.');
-    const undo = artifactEdit.restoreVersion(message.artifact, p.at);
+    const undo = artifactEdit.restoreVersion(message.artifact, p.at, p.intent);
     if (!undo.ok) return undo;
     message.artifact = undo.artifact;
     chat.updatedAt = Date.now();
