@@ -553,6 +553,69 @@ function schedulerFixture(profile, cached) {
   return { ...api, runTimers, scheduled };
 }
 
+function runReorderCheckpoint(profile, flushAccounts) {
+  const source = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
+  const start = source.indexOf('  const CLOSE_GRACE_MS');
+  const end = source.indexOf('  const layoutPending', start);
+  assert(start >= 0 && end > start);
+  const owner = {
+    id: 1, accountId: 'default', active: 1, order: [1, 2],
+    tabs: new Map([[1, page], [2, bookmark]]), groups: new Map(), workspaces: new Map()
+  };
+  let checkpoint;
+  const persistSoon = new Function('windows', 'S', 'profile', 'flushAccounts', 'getAccountMeta',
+    'isOnboardingUrl', 'setTimeout', source.slice(start, end) + '\nreturn persistSoon;')(
+    new Map([[owner.id, owner]]), profile.data, profile, flushAccounts, id => id === owner.accountId,
+    () => false, (fn, ms) => { assert.equal(ms, 800); checkpoint = fn; return 1; });
+  owner.order.reverse();
+  persistSoon();
+  assert.equal(typeof checkpoint, 'function');
+  checkpoint();
+}
+
+for (const store of ['history', 'settings']) {
+  test(`a scheduled tab reorder recovers a failed ${store} replacement`, t => {
+    const { profile, root, accountDir } = fixture(t);
+    profile.load();
+    const owner = profile.loadAccountData('default');
+    const timer = schedulerFixture(profile, new Map([['default', owner]]));
+    assert.equal(profile.saveAccountData('default', owner), true);
+    assert.equal(profile.saveNow(), true);
+    const file = store === 'history' ? path.join(accountDir, 'history.json') : path.join(root, 'settings.json');
+    const before = fs.readFileSync(file);
+    const showBar = !profile.data.settings.showBookmarksBar;
+    const rename = fs.renameSync;
+    let attempted;
+    t.mock.method(fs, 'renameSync', (src, dest) => {
+      if (dest === file && !attempted) {
+        attempted = JSON.parse(fs.readFileSync(src));
+        throw Error('fixture replacement failure');
+      }
+      return rename(src, dest);
+    });
+
+    if (store === 'history') {
+      owner.history.unshift(page);
+      timer.saveAcc('default', 'navigation');
+      timer.runTimers(); // Also checks that the account timer entry is gone.
+    } else {
+      profile.data.settings.showBookmarksBar = showBar;
+      assert.equal(profile.saveNow(), false);
+    }
+    if (store === 'history') assert.deepEqual(attempted, [page]);
+    else assert.equal(attempted.showBookmarksBar, showBar);
+    assert.deepEqual(fs.readFileSync(file), before);
+
+    runReorderCheckpoint(profile, timer.flushAccounts);
+    const [row] = JSON.parse(fs.readFileSync(path.join(root, 'tabs.json'))).windows;
+    assert.equal(row.accountId, 'default');
+    assert.deepEqual(row.tabs.map(tab => tab.url), [bookmark.url, page.url]);
+    const recovered = JSON.parse(fs.readFileSync(file));
+    if (store === 'history') assert.deepEqual(recovered, [page]);
+    else assert.equal(recovered.showBookmarksBar, showBar);
+  });
+}
+
 test('account save debounce unions narrow scopes and preserves full writes in either order', () => {
   const calls = [];
   const { saveAcc: save, runTimers, scheduled } = schedulerFixture({
