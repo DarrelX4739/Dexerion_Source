@@ -6848,9 +6848,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return { ok: true, artifact: edit.artifact, version: edit.artifact.version, warnings: edit.warnings };
   });
 
-  // Direct report editing: one block text field, edited in place in the
-  // reader. Same store, same history stack, same persistence as every other
-  // artifact save — never optimistic (the response carries the new artifact).
+  // The report preview submits a structured draft. The older inline
+  // reader still submits one block at a time.
   ipcMain.handle('dex:ai-report-edit', (e, payload) => {
     const { st, A } = Aof(e);
     const store = chatStore(st, A);
@@ -6862,10 +6861,17 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!message || !message.artifact) throw new Error('Artifact not found.');
     const edit = artifactEdit.applyReportEdit(message.artifact, p);
     if (!edit.ok) return edit;
-    message.artifact = edit.artifact;
-    message.editedAt = Date.now();
-    chat.updatedAt = Date.now();
-    store.persist();
+    if (Array.isArray(p.changes)) {
+      const { commitArtifact } = require('./site-editor');
+      if (!commitArtifact(chat, message, edit.artifact, store.persistSiteEdit)) {
+        return { ok: false, error: 'Could not save the report. Please try again.' };
+      }
+    } else {
+      message.artifact = edit.artifact;
+      message.editedAt = Date.now();
+      chat.updatedAt = Date.now();
+      store.persist();
+    }
     store.notify();
     return { ok: true, artifact: edit.artifact, version: edit.artifact.version, warnings: edit.warnings };
   });

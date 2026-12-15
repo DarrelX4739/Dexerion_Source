@@ -553,6 +553,142 @@ function schedulerFixture(profile, cached) {
   return { ...api, runTimers, scheduled };
 }
 
+function reportFixture(t) {
+  const { profile, reopen } = fixture(t);
+  const id = 'work';
+  const account = profile.loadAccountData(id);
+  const artifact = { kind:'report', version:1, blocks:[{type:'heading',level:2,text:'Observation'}],
+    references:[{title:'Source',url:'https://example.test'}] };
+  const message = { artifact };
+  const chat = { id:'fixture', messages:[message] };
+  account.chats.push(chat);
+  assert.equal(profile.saveAccountChats(id, account.chats), true);
+  const file = path.join(profile.accountDir(id), 'chats.json');
+  const timer = schedulerFixture(profile, new Map([[id, account]]));
+  const main = require.resolve('../../code/src/main/browser');
+  const source = fs.readFileSync(main, 'utf8');
+  const part = (from, to) => {
+    const start = source.indexOf(from), end = source.indexOf(to, start);
+    assert(start >= 0 && end > start);
+    return source.slice(start, end);
+  };
+  const notices = [];
+  let handler;
+  const st = { accountId:id };
+  const bindings = {
+    require:createRequire(main), artifactEdit:require('../../code/src/main/ai-artifact-edit'),
+    ipcMain:{ handle(key, fn) { assert.equal(key, 'dex:ai-report-edit'); handler = fn; } },
+    needChrome:() => ({st}), accData:key => { assert.equal(key,id); return account; },
+    profile, saveAcc:timer.saveAcc, broadcastChats:key => {
+      notices.push(key);
+      if (account.aiUi?.saveChats !== false) assert.deepEqual(JSON.parse(fs.readFileSync(file)), account.chats);
+    },
+    uiZoom:{assistantSavedWidth:() => 400}, AI_SIDEBAR_W:400, AI_SIDEBAR_MIN_W:300, AI_SIDEBAR_MAX_W:600,
+  };
+  new Function(...Object.keys(bindings),
+    part('  function Aof(', '  // The difficulty') +
+    part('  function aiUiPrefs(', '  // The page view') +
+    part('  function chatFor(', '  function newChat(') +
+    part("  ipcMain.handle('dex:ai-report-edit'", '  // Undo:'))(...Object.values(bindings));
+  const change = { group:'blocks', index:0, field:'text', before:'Observation', value:'New observations' };
+  const save = (changes = [change]) => handler({}, {chatId:chat.id, index:0, changes});
+  return {profile, reopen, id, account, chat, message, artifact, file, timer, notices, st, save, change};
+}
+
+test('structured report Save rolls back failed writes and commits one retry before notifying', t => {
+  const {profile, reopen, id, account, chat, message, artifact, file, timer, notices, save, change} = reportFixture(t);
+  const before = fs.readFileSync(file);
+  const other = profile.accountDir('default');
+  fs.mkdirSync(other, {recursive:true});
+  fs.writeFileSync(path.join(other,'chats.json'), before);
+  const dir = path.dirname(file);
+  const foreign = path.join(dir, 'chats.json.tmp');
+  fs.writeFileSync(foreign, 'unrelated');
+  profile.data.settings.homepage = 'https://example.test/pending';
+  profile.data.downloads.push({id:'pending-transfer'});
+  account.tasks.push({id:'pending'});
+  account.history.push(page);
+  timer.saveAcc(id);
+  const pending = [...timer.scheduled];
+  const write = profile.saveAccountChats.bind(profile);
+  const rename = fs.renameSync;
+  let phase, attempts = 0;
+  t.mock.method(profile, 'saveAccountChats', (key, chats) => {
+    attempts++;
+    assert.equal(key, id);
+    assert.equal(chats, account.chats);
+    if (phase === 'false') return false;
+    if (phase === 'throw') throw Error('private path ' + file);
+    return write(key, chats);
+  });
+  for (phase of ['false','throw','flush','rename']) {
+    const fault = () => { throw Object.assign(Error('private path ' + file), {code:'EIO'}); };
+    const mock = phase === 'flush' ? t.mock.method(fs,'fsyncSync',fault) :
+      phase === 'rename' ? t.mock.method(fs,'renameSync',(src,dst) => dst === file ? fault() : rename(src,dst)) : null;
+    const result = save();
+    if (mock) {
+      assert.equal(mock.mock.callCount(), 1);
+      mock.mock.restore();
+    }
+    assert.equal(result.ok, false);
+    assert.match(result.error, /try again/i);
+    assert.ok(!result.error.includes(file));
+    assert.equal(message.artifact, artifact);
+    assert.deepEqual(chat, JSON.parse(before)[0]);
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['chats.json','chats.json.tmp']);
+    assert.deepEqual(notices, []);
+    assert.deepEqual([...timer.scheduled], pending);
+  }
+  assert.equal(attempts, 4);
+  phase = 'success';
+  t.mock.method(Date, 'now', () => 1700000000000);
+  assert.equal(save([{...change,before:'stale'}]).ok, false);
+  const result = save();
+  assert.equal(result.ok, true);
+  assert.equal(result.version, 2);
+  assert.equal(result.artifact.sections[0].heading, change.value);
+  assert.deepEqual(result.artifact.references, artifact.references);
+  assert.equal(result.artifact.history.length, 1);
+  assert.equal(result.artifact.history[0].artifact.blocks[0].text, change.before);
+  assert.deepEqual(reopen().loadAccountData(id).chats, account.chats);
+  assert.equal(save().ok, false);
+  assert.equal(attempts, 5);
+  assert.deepEqual(notices, [id]);
+  assert.deepEqual([...timer.scheduled], pending);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['chats.json','chats.json.tmp']);
+  assert.equal(fs.readFileSync(foreign,'utf8'), 'unrelated');
+  assert.deepEqual(fs.readFileSync(path.join(other,'chats.json')), before);
+  phase = 'throw';
+  const saved = structuredClone(chat);
+  assert.equal(save([{...change,before:change.value,value:'Another heading'}]).ok, false);
+  assert.equal(message.artifact, result.artifact);
+  assert.deepEqual(chat, saved);
+  assert.deepEqual(notices, [id]);
+  timer.runTimers();
+  const disk = reopen().loadAccountData(id);
+  assert.equal(profile.data.settings.homepage, 'https://example.test/pending');
+  assert.deepEqual(profile.data.downloads, [{id:'pending-transfer'}]);
+  for (const key of ['settings','downloads']) assert.equal(fs.existsSync(profile._path(key)), false);
+  assert.deepEqual(disk.chats, [saved]);
+  assert.deepEqual(disk.tasks, account.tasks);
+  assert.deepEqual(disk.history, account.history);
+});
+
+test('structured report Save with conversations off edits the window copy only', t => {
+  const {profile, id, account, file, timer, notices, st, save, change} = reportFixture(t);
+  const before = fs.readFileSync(file);
+  account.aiUi = {saveChats:false};
+  const writes = t.mock.method(profile, 'saveAccountChats');
+  assert.equal(save().ok, true);
+  assert.equal(st.aiSessionChats[0].messages[0].artifact.blocks[0].text, change.value);
+  assert.deepEqual(account.chats, JSON.parse(before));
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.equal(writes.mock.callCount(), 0);
+  assert.equal(timer.scheduled.size, 0);
+  assert.deepEqual(notices, [id]);
+});
+
 function runReorderCheckpoint(profile, flushAccounts) {
   const source = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
   const start = source.indexOf('  const CLOSE_GRACE_MS');
