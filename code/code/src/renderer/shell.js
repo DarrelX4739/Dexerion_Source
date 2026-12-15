@@ -1420,6 +1420,7 @@ function updateRailMini(p, reading) {
   if (moveToStart) start.focus({preventScroll:true});
 }
 let lastPomoSites = null;
+const pendingUnblocks = new Map();
 function renderPomoSites(p) {
   const box = $('#rt-sites');
   if (!box) return;
@@ -1430,6 +1431,10 @@ function renderPomoSites(p) {
   if (lastPomoSites && lastPomoSites.length === list.length &&
       list.every((host, i) => host === lastPomoSites[i])) return;
   lastPomoSites = list.slice();
+  // Keep pending attempts across unrelated edits. A re-added site gets a new attempt.
+  for (const host of pendingUnblocks.keys()) {
+    if (!list.includes(host)) pendingUnblocks.delete(host);
+  }
   box.replaceChildren();
   if (!list.length) {
     const d = document.createElement('div');
@@ -1449,7 +1454,21 @@ function renderPomoSites(p) {
     x.title = 'Unblock';
     x.setAttribute('aria-label', 'Unblock ' + h);
     x.textContent = '×';
-    x.onclick = () => window.dexerion.invoke('dex:pomo-block-remove', h).catch(() => {});
+    x.onkeydown = e => {
+      if ((e.key === 'Enter' && e.repeat) ||
+          (e.key === ' ' && (e.repeat || pendingUnblocks.has(h)))) e.preventDefault();
+    };
+    x.onclick = async () => {
+      if (!box.contains(row) || pendingUnblocks.has(h)) return;
+      pendingUnblocks.set(h, x);
+      let result;
+      try {
+        result = await window.dexerion.invoke('dex:pomo-block-remove', h);
+      } catch {}
+      if (pendingUnblocks.get(h) !== x) return;
+      pendingUnblocks.delete(h);
+      if (!Array.isArray(result)) commandStatus('Could not unblock site. Try again.');
+    };
     row.append(tx, x);
     box.appendChild(row);
   }

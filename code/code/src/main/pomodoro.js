@@ -254,13 +254,17 @@ function createPomodoro({ profile, notify, onChange }) {
       return list;
     },
     removeBlock(input) {
-      const s = profile.data.settings || (profile.data.settings = {});
-      const d = normalizeDomain(input);
-      s.pomoBlocklist = savedConfig().blocklist.filter((x) => x !== d);
-      if (session?.blocklist) session.blocklist = session.blocklist.filter((x) => x !== d);
-      persist();
+      const domain = normalizeDomain(input);
+      if (!domain) return null;
+      const saved = savedConfig().blocklist;
+      const active = session?.blocklist;
+      if (!saved.includes(domain) && !active?.includes(domain)) return saved;
+
+      const list = saved.filter(site => site !== domain);
+      if (!commitSettings({ pomoBlocklist: list })) return null;
+      if (active) session.blocklist = active.filter(site => site !== domain);
       emit();
-      return s.pomoBlocklist;
+      return list;
     },
     blocks(url) {
       if (state.phase !== 'work') return false;

@@ -35,7 +35,7 @@ function setup() {
   };
   const update = vm.runInNewContext(source.slice(start, end) + '\nupdateTimer;', {
     $: (id) => nodes.get(id),
-    window: { dexerion: { invoke(...args) { calls.push(args); return Promise.resolve(); } } },
+    window: { dexerion: { invoke(...args) { calls.push(args); return Promise.resolve([]); } } },
     document,
     syncPomoAudio: (p, on) => calls.push(['audio', p.running, on]),
   });
@@ -198,7 +198,10 @@ function rail(t) {
   const from = source.indexOf("$('#rt-vol').addEventListener('change'");
   const to = source.indexOf('// Collapsed-rail timer controls', from);
   assert.ok(from > 0 && to > from);
-  vm.runInNewContext(source.slice(from, to), { window, $, commandStatus:text => messages.push(text) });
+  const sites = source.slice(source.indexOf('let lastPomoSites'), end);
+  const render = vm.runInNewContext(sites + source.slice(from, to) + '\nrenderPomoSites;', {
+    window, document:window.document, $, commandStatus:text => messages.push(text),
+  });
   const enter = (target, repeat = false) => target.dispatchEvent(
     new window.KeyboardEvent('keydown', { key:'Enter', repeat, cancelable:true }));
   window.document.body.append($('#rail-timer'));
@@ -206,7 +209,7 @@ function rail(t) {
   $('#rt-options').open = true;
   input.focus();
   input.value = ' New.test ';
-  return { input, button, calls, enter, messages, window };
+  return { input, button, calls, enter, messages, window, render };
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
@@ -260,4 +263,139 @@ test('rail preserves rejected and edited drafts, including change away and back'
     assert.equal(input.value, 'other.test');
   }
   assert.equal(calls.length, 3);
+});
+
+for (const active of [false, true]) {
+  test('manual Unblock publishes only a flushed removal, active=' + active, t => {
+    const { createPomodoro } = require('../../code/src/main/pomodoro');
+    t.mock.timers.enable({ apis:['Date', 'setTimeout'] });
+    let saved = ['one.test', 'saved.test'], accept = false;
+    const settings = { pomoBlocklist:saved.slice() }, writes = [], events = [];
+    const profile = {
+      data:{ settings },
+      saveSoon() { writes.push('deferred'); },
+      saveSettingsPatch(change, options) {
+        writes.push([change, options, timer.state().blocklist]);
+        if (!accept) return false;
+        saved = change.pomoBlocklist.slice();
+        Object.assign(settings, change);
+        return true;
+      },
+    };
+    const timer = createPomodoro({ profile, onChange:(_, state) => events.push([saved, state.blocklist]) });
+    t.after(() => timer.reset());
+    if (active) timer.startSession('work', { blocklist:['one.test', 'session.test'] });
+    events.length = 0;
+    const before = timer.state();
+    const result = timer.removeBlock('one.test');
+    assert.deepEqual([result, saved, settings.pomoBlocklist, timer.state(), events],
+      [null, ['one.test', 'saved.test'], ['one.test', 'saved.test'], before, []]);
+    accept = true;
+    assert.deepEqual(timer.addBlock('other.test'), ['one.test', 'saved.test', 'other.test']);
+    events.length = 0;
+    const current = timer.state().blocklist;
+    const after = ['saved.test', 'other.test'];
+    assert.deepEqual(timer.removeBlock('one.test'), after);
+    assert.deepEqual(timer.removeBlock('one.test'), after);
+    assert.deepEqual(writes, [
+      [{ pomoBlocklist:['saved.test'] }, { requireFlush:true }, before.blocklist],
+      [{ pomoBlocklist:['one.test', ...after] }, { requireFlush:true }, before.blocklist],
+      [{ pomoBlocklist:after }, { requireFlush:true }, current],
+    ]);
+    assert.deepEqual(events, [[after, active ? ['session.test', 'other.test'] : after]]);
+  });
+}
+
+test('session-only Unblock requires a flush without copying transient hosts', t => {
+  const { timer, io, events, disk } = addFixture(t, true);
+  io.fsyncSync = () => { throw Error('private path'); };
+  assert.equal(timer.removeBlock('session.test'), null);
+  assert.deepEqual(timer.state().blocklist, ['session.test']);
+  assert.deepEqual(events, []);
+  delete io.fsyncSync;
+  assert.deepEqual(timer.removeBlock('session.test'), ['saved.test']);
+  assert.deepEqual(events, [[disk(), []]]);
+  assert.deepEqual(disk(), { other:42, pomoBlocklist:['saved.test'] });
+});
+
+test('Unblock rejects safely, ignores held Enter and waits for deliberate retry', async t => {
+  const { render, input, calls, enter, messages, window } = rail(t);
+  render({ blocklist:['one.test'] });
+  const button = window.document.querySelector('#rt-sites button');
+  button.focus();
+  button.click();
+  button.click();
+  calls[0].reject(Error('private path'));
+  await settled();
+  assert.deepEqual(messages, ['Could not unblock site. Try again.']);
+  assert.equal(window.document.activeElement, button);
+  assert.equal(enter(button, true), false);
+  assert.deepEqual(calls.map(c => c.args), [['dex:pomo-block-remove', 'one.test']]);
+  button.click();
+  calls[1].resolve(null);
+  await settled();
+  assert.equal(messages.length, 2);
+  button.click();
+  calls[2].resolve([]);
+  await settled();
+  assert.equal(messages.length, 2);
+  assert.equal(button.isConnected, true);
+  assert.equal(input.value, ' New.test ');
+});
+
+test('Unblock follows surviving rows across edits and ignores replaced attempts', async t => {
+  const { render, calls, messages, window } = rail(t);
+  const buttons = () => window.document.querySelectorAll('#rt-sites button');
+  render({ blocklist:['one.test'] });
+  const old = buttons()[0];
+  old.click();
+  render({ blocklist:['two.test', 'one.test'] });
+  old.click();
+  buttons()[1].click();
+  buttons()[0].click();
+  assert.deepEqual(calls.map(c => c.args[1]), ['one.test', 'two.test']);
+  render({ blocklist:['two.test'] });
+  render({ blocklist:['one.test', 'two.test'] });
+  buttons()[0].click();
+  calls[0].reject(Error('obsolete'));
+  await settled();
+  buttons()[0].click();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(messages, []);
+  calls[1].resolve(null);
+  calls[2].resolve([]);
+  await settled();
+  assert.deepEqual(messages, ['Could not unblock site. Try again.']);
+});
+
+test('Space begun during Unblock cannot retry on release', async t => {
+  for (const order of ['refuse', 'reject', 'release first']) {
+    const { render, calls, messages, window } = rail(t);
+    render({ blocklist:['one.test'] });
+    const button = window.document.querySelector('#rt-sites button');
+    button.focus();
+    button.click();
+    // jsdom has no default keyboard activation. Model Space arming on
+    // uncancelled keydown and clicking the focused button on keyup.
+    const space = (type, repeat = false) => button.dispatchEvent(
+      new window.KeyboardEvent(type, { key:' ', repeat, cancelable:true }));
+    const release = armed => {
+      if (space('keyup') && armed && window.document.activeElement === button) button.click();
+    };
+    const armed = space('keydown');
+    if (order === 'release first') release(armed);
+    if (order === 'reject') calls[0].reject(Error('private'));
+    else calls[0].resolve(null);
+    await settled();
+    if (order !== 'release first') release(armed);
+    assert.equal(calls.length, 1, order);
+    assert.equal(armed, false);
+    assert.equal(window.document.activeElement, button);
+    assert.deepEqual(messages, ['Could not unblock site. Try again.']);
+    assert.equal(space('keydown', true), false);
+    release(space('keydown'));
+    assert.equal(calls.length, 2);
+    calls[1].resolve([]);
+    await settled();
+  }
 });
