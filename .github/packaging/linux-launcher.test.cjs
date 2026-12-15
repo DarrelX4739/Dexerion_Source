@@ -56,14 +56,21 @@ for (const flags of [['--ozone-platform=wayland'], ['--ozone-platform', 'wayland
   });
 }
 
-test('hook preserves application archive and native executable bytes and permissions', async t => {
-  const f = await fixture(t);
-  await afterPack(f.context);
-  assert.equal(await fs.readFile(path.join(f.appOutDir, 'dexerion-bin'), 'utf8'), f.original);
-  assert.deepEqual(await fs.readFile(path.join(f.appOutDir, 'resources', 'app.asar')), f.archive);
-  assert.equal((await fs.stat(path.join(f.appOutDir, 'dexerion'))).mode & 0o777, 0o755);
-  assert.equal((await fs.stat(path.join(f.appOutDir, 'dexerion-bin'))).mode & 0o777, 0o755);
-});
+for (const mode of [0o700, 0o755]) {
+  test(`hook preserves application archive and native executable bytes and mode 0${mode.toString(8)}`, async t => {
+    const f = await fixture(t);
+    const entry = path.join(f.appOutDir, 'dexerion');
+    const binary = path.join(f.appOutDir, 'dexerion-bin');
+    await fs.chmod(entry, mode);
+    assert.equal((await fs.stat(entry)).mode & 0o777, mode);
+
+    await afterPack(f.context);
+    assert.equal(await fs.readFile(binary, 'utf8'), f.original);
+    assert.deepEqual(await fs.readFile(path.join(f.appOutDir, 'resources', 'app.asar')), f.archive);
+    assert.equal((await fs.stat(entry)).mode & 0o777, 0o755);
+    assert.equal((await fs.stat(binary)).mode & 0o777, mode);
+  });
+}
 
 test('Debian-style executable symlinks resolve to the packaged binary', async t => {
   const f = await fixture(t);
