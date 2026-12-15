@@ -143,9 +143,9 @@ test('the standalone report download suggests a meaningful, portable Unicode fil
     const dom = new JSDOM(html,{runScripts:'outside-only',url:'https://fixture.test/artifact.html?chat=sample&i=0'});
     const {window}=dom, {document}=window;
     try {
-      window.DexArtifacts={renderBody(){}};
+      window.eval(source);
       window.dexerion={invoke:async topic=>topic==='dex:ai-chat-open'
-        ? {messages:[{artifact:{kind:'report',title}}]}
+        ? {id:'sample',messages:[{artifact:{kind:'report',title}}]}
         : {ok:true,html:'<!doctype html><p>Report body</p>'}};
       window.URL.createObjectURL=()=> 'blob:https://fixture.test/sample';
       window.URL.revokeObjectURL=()=> {};
@@ -192,7 +192,7 @@ test('a numbered or in-frame Website choice reveals only the selected button in 
     return nativeRect.call(this);
   };
   w.dexerion={async invoke(ch) {
-    if(ch==='dex:ai-chat-open')return {messages:[{artifact}]};
+    if(ch==='dex:ai-chat-open')return {id:'review',messages:[{artifact}]};
     if(ch==='dex:ai-site-serve')return frameReg;
     throw Error('Unexpected fixture request: '+ch);
   }};
@@ -521,4 +521,100 @@ test('a repeated Escape cannot dismiss the Report Find drawer or close the Repor
   assert.deepEqual(calls,[],'additional repeat packets cannot close the Report');
   await escape(false);
   assert.deepEqual(calls,['dex:overlay-fullscreen-state','dex:report-overlay-close']);
+});
+
+function previewFixture(t, search, lookup) {
+  const html = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/artifact.html'), 'utf8');
+  const { window: w } = new JSDOM(html, { runScripts: 'outside-only' });
+  t.after(() => w.close());
+  const d = w.document, calls = [], rendered = [], location = { search };
+  w.eval(fs.readFileSync(path.join(__dirname, '../../code/assets/preview-menu.js'), 'utf8'));
+  w.eval(source);
+  const render = w.DexArtifacts.renderBody;
+  w.DexArtifacts.renderBody = (el, artifact, opts) => {
+    rendered.push(artifact.title);
+    return render(el, artifact, opts);
+  };
+  w.dexerion = { invoke: async (name, arg) => {
+    calls.push([name, arg]);
+    if (name === 'dex:ai-chats-list') return [{ id: 'A' }];
+    if (name === 'dex:ai-chat-open') return arg === 'A' ? previewChat('A') : lookup(arg);
+    return false;
+  }};
+  const run = () => w.Function('location', 'return ' + d.querySelector('script:not([src])').textContent.trim())(location);
+  return { d, calls, rendered, location, run, button: id => d.getElementById(id) };
+}
+
+function previewChat(id) {
+  return { id, messages: [0, 1].map(i => ({
+    id: id + i, artifact: { kind: 'site', title: id + i, html: '<main>Fixture</main>' },
+  })) };
+}
+
+test('an unavailable Website never borrows a different chat or message', async t => {
+  const cases = [
+    ['rejected', () => { throw Error('Chat not found.'); }],
+    ['missing', () => null],
+    ['wrong owner', () => previewChat('A')],
+    ['no owner', () => ({ messages: previewChat('B').messages })],
+    ['invalid messages', () => ({ id: 'B', messages: { 1: previewChat('B').messages[1] } })],
+    ['missing artifact', () => ({ id: 'B', messages: [previewChat('B').messages[0], {}] })],
+    ['empty site', () => ({ id: 'B', messages: [null, { artifact: { kind: 'site' } }] })],
+    ['wrong overlay kind', () => ({ id: 'B', messages: [null, { artifact: { kind: 'report' } }] })],
+    ['invalid artifact', () => ({ id: 'B', messages: [null, { artifact: { kind: 'unknown' } }] })],
+  ];
+  for (const query of ['chat=B', 'i=1', 'chat=&i=1', 'chat=B&chat=A&i=1', 'chat=B&i=0&i=1',
+    ...['', '2', '-1', '1.0', '1e0', ' 0', '9007199254740992'].map(i => 'chat=B&i=' + i)]) {
+    cases.push([query, previewChat, query]);
+  }
+  for (const [name, lookup, query = 'chat=B&i=1'] of cases) await t.test(name, async t => {
+    const f = previewFixture(t, '?' + query + '&overlay=1', lookup);
+    await f.run();
+    assert.deepEqual(f.rendered, []);
+    assert.match(f.d.querySelector('.dxa-page-empty').textContent, /No artifact found/);
+    assert.equal(f.button('btnOpenTab').hidden, true);
+    f.button('btnOpenTab').click();
+    assert.ok(f.calls.every(([name, id]) => name === 'dex:ai-chat-open' && id === 'B'));
+    f.button('btnCloseOverlay').click();
+    assert.equal(f.calls.at(-1)[0], 'dex:site-overlay-close');
+  });
+});
+
+test('Website preview keeps its resolved message, focus and unsaved input across menu toggles', async t => {
+  for (const [query, title] of [['?chat=B&i=0', 'B0'], ['?chat=B&i=1&overlay=1', 'B1'], ['?overlay=1', 'A1']]) {
+    const f = previewFixture(t, query, previewChat);
+    await f.run();
+    assert.deepEqual(f.rendered, [title]);
+    const frame = f.d.querySelector('iframe');
+    const input = frame.contentDocument.createElement('input');
+    frame.contentDocument.body.append(input);
+    input.value = 'local draft';
+    f.button('hidePreviewMenu').click();
+    assert.equal(f.d.activeElement, f.button('showPreviewMenu'));
+    f.button('showPreviewMenu').click();
+    assert.equal(f.d.activeElement, f.button('hidePreviewMenu'));
+    assert.equal(f.d.querySelector('iframe').contentDocument.querySelector('input'), input);
+    assert.equal(input.value, 'local draft');
+    if (query.includes('overlay')) {
+      f.button('btnOpenTab').click();
+      assert.deepEqual(f.calls.at(-1), ['dex:new-tab', 'dexerion://artifact?chat=' + title[0] + '&i=' + title[1]]);
+    } else assert.equal(f.button('btnOpenTab').hidden, true);
+  }
+});
+
+test('a late Website lookup cannot replace the next preview draft', async t => {
+  let finish;
+  const f = previewFixture(t, '?chat=B&i=0', () => new Promise(resolve => { finish = resolve; }));
+  const first = f.run();
+  f.location.search = '?chat=A&i=1';
+  await f.run();
+  const frame = f.d.querySelector('iframe');
+  const draft = frame.contentDocument.createElement('textarea');
+  frame.contentDocument.body.append(draft);
+  draft.value = 'newer input';
+  finish(previewChat('B'));
+  await first;
+  assert.deepEqual(f.rendered, ['A1']);
+  assert.equal(f.d.querySelector('iframe'), frame);
+  assert.equal(frame.contentDocument.querySelector('textarea').value, 'newer input');
 });

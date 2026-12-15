@@ -113,9 +113,11 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
 <script src="dexerion://assets/ai-artifacts.js"></script>
 <script>
 (async function () {
-  const params = new URLSearchParams(location.search);
+  const search = location.search;
+  const params = new URLSearchParams(search);
   const chatId = params.get('chat') || '';
-  const index = Number(params.get('i'));
+  const slot = params.get('i');
+  const overlay = params.get('overlay') === '1';
   const body = document.getElementById('body');
   const titleEl = document.getElementById('title');
   const kindEl = document.getElementById('kind');
@@ -143,30 +145,47 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
     body.appendChild(p);
   }
 
+  function canPreview(artifact) {
+    if (!window.DexArtifacts.KINDS.includes(artifact?.kind)) return false;
+    if (artifact.kind !== 'site') return !overlay;
+    if (typeof artifact.html === 'string' && artifact.html.trim()) return true;
+    return Array.isArray(artifact.files) && artifact.files.some(file =>
+      typeof file?.path === 'string' && file.path.trim() && typeof file.content === 'string');
+  }
+
   try {
     if (!window.dexerion || !window.DexArtifacts) throw new Error('The artifact renderer did not load.');
-    let chat = chatId ? await window.dexerion.invoke('dex:ai-chat-open', chatId).catch(() => null) : null;
-    if (!chat) {
-      // No handle (or a stale one): fall back to the newest artifact anywhere.
-      const list = await window.dexerion.invoke('dex:ai-chats-list').catch(() => []);
-      for (const row of list || []) {
-        const candidate = await window.dexerion.invoke('dex:ai-chat-open', row.id).catch(() => null);
-        const messages = (candidate && candidate.messages) || [];
-        if (messages.some((m) => m.artifact)) { chat = candidate; break; }
-      }
+    // The sidebar and Files identify a message by the pair (chat, i).
+    // Only an untargeted viewer may discover an artifact in another chat.
+    const explicit = params.has('chat') || params.has('i');
+    const index = Number(slot);
+    const valid = params.getAll('chat').length === 1 && chatId.trim() &&
+      params.getAll('i').length === 1 && /^(0|[1-9][0-9]*)$/.test(slot) && Number.isSafeInteger(index);
+    const rows = explicit ? (valid ? [{ id: chatId }] : [])
+      : await window.dexerion.invoke('dex:ai-chats-list').catch(() => []);
+    let target;
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (typeof row?.id !== 'string' || !row.id.trim()) continue;
+      const chat = await window.dexerion.invoke('dex:ai-chat-open', row.id).catch(() => null);
+      if (location.search !== search) return;
+      if (chat?.id !== row.id || !Array.isArray(chat.messages)) continue;
+      const at = explicit ? index : chat.messages.findLastIndex(m => canPreview(m?.artifact));
+      const artifact = chat.messages[at]?.artifact;
+      if (!canPreview(artifact)) continue;
+      target = { chatId: row.id, index: at, artifact };
+      break;
     }
-    const messages = (chat && chat.messages) || [];
-    const at = Number.isInteger(index) && index >= 0 && messages[index] && messages[index].artifact
-      ? index
-      : messages.reduce((found, m, i) => (m && m.artifact ? i : found), -1);
-    const artifact = at >= 0 ? messages[at].artifact : null;
-    if (!artifact) { empty('No artifact found. Generate one in the assistant and open it again.'); return; }
-
+    if (location.search !== search) return;
+    if (!target || !window.DexArtifacts.renderBody(body, target.artifact, { document })) {
+      empty('No artifact found. Generate one in the assistant and open it again.');
+      setupOverlay();
+      return;
+    }
+    const { artifact } = target;
     document.title = (artifact.title || 'Artifact') + ' — Dexerion';
     titleEl.textContent = artifact.title || 'Artifact';
     if (artifact.kind === 'report') titleEl.title = titleEl.textContent;
     kindEl.textContent = artifact.kind || 'artifact';
-    window.DexArtifacts.renderBody(body, artifact, { document });
 
     // Reports can open either in their dedicated viewer or in this full tab.
     if (artifact.kind === 'site' || artifact.kind === 'report')
@@ -275,15 +294,21 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
       window.print();
     };
 
+    setupOverlay(target);
+  } catch (err) {
+    if (location.search === search) empty('This artifact could not be opened: ' + (err && err.message ? err.message : err));
+  }
+
+  function setupOverlay(target) {
     // Focus preview (?overlay=1): the same page layered over the current tab
     // with the chat beside it — its own escape hatch to a full tab and Esc.
-    if (params.get('overlay') === '1') {
+    if (overlay) {
       const closeBtn = document.getElementById('btnCloseOverlay');
       const tabBtn = document.getElementById('btnOpenTab');
       const fsBtn = document.getElementById('btnFullscreen');
       const statusEl = document.getElementById('overlayStatus');
       closeBtn.hidden = false;
-      tabBtn.hidden = false;
+      tabBtn.hidden = !target;
       fsBtn.hidden = false;
       // This document IS the overlay surface. Dialog semantics + a focus trap
       // keep keyboard users inside its chrome (and the preview frame) until it
@@ -340,13 +365,10 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
         });
       }
       closeBtn.addEventListener('click', closeOverlay);
-      tabBtn.addEventListener('click', () => {
+      if (target) tabBtn.addEventListener('click', () => {
         clearStatus();
         tabBtn.disabled = true;
-        const q = [];
-        if (chatId) q.push('chat=' + encodeURIComponent(chatId));
-        if (Number.isInteger(index) && index >= 0) q.push('i=' + String(index));
-        const url = 'dexerion://artifact' + (q.length ? '?' + q.join('&') : '');
+        const url = 'dexerion://artifact?chat=' + encodeURIComponent(target.chatId) + '&i=' + target.index;
         // Only close the overlay AFTER the tab exists. A failed open leaves the
         // preview in place and explains why, instead of losing the artifact.
         Promise.resolve(window.dexerion.invoke('dex:new-tab', url, false)).then((res) => {
@@ -394,8 +416,6 @@ body.dxa-site-preview .dxa-preview-issues { display: none !important; }
       document.addEventListener('dex:preview-escape', leaveFullscreenOrClose);
       try { closeBtn.focus(); } catch (err) { /* focus is a nicety, not a gate */ }
     }
-  } catch (err) {
-    empty('This artifact could not be opened: ' + (err && err.message ? err.message : err));
   }
 })();
 </script></body></html>
