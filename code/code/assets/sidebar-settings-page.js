@@ -8,6 +8,11 @@
   const toolControls = new Map();
   let saving = Promise.resolve(), ready = false;
 
+  // Reserve focus ownership before waiting on saves. A later edit or focus
+  // supersedes even a refresh that has not started its IPC yet.
+  let focusRevision = 0;
+  let paintedRail, draft = null;
+
   function setStatus(message, error = false) {
     status.textContent = message;
     status.toggleAttribute('data-error', error);
@@ -33,21 +38,28 @@
       else input.value = state.rail[key];
       input.disabled = (key === 'railHoverDelay' || key === 'railCloseDelay' || key === 'railAnimate') && state.rail.railMode !== 'auto';
     }
+    paintedRail = state.rail;
+    draft = null;
     root.dataset.ready = 'true';
     ready = true;
   }
-  async function read(attempts = 1) {
+  async function read(attempts = 1, focus = null) {
+    // Startup and failed-save reconciliation do not belong to a focus event.
+    const stale = () => focus !== null && focus !== focusRevision;
     for (let i = 0; i < attempts; i++) {
       try {
-        paint(await window.dexerion.invoke('dex:sidebar-settings'));
+        const state = await window.dexerion.invoke('dex:sidebar-settings');
+        if (!stale()) paint(state);
         return;
       } catch (err) {
+        if (stale()) return;
         if (i + 1 === attempts) setStatus('Sidebar settings could not be loaded. Reload this page to try again.', true);
         else await new Promise(resolve => setTimeout(resolve, 125));
       }
     }
   }
   function save(patch) {
+    focusRevision++;
     const perform = async () => {
       try {
         paint(await window.dexerion.invoke('dex:sidebar-settings', patch));
@@ -59,15 +71,35 @@
     };
     saving = saving.then(perform, perform);
   }
+  // Number fields can have uncommitted text across a window focus cycle.
+  // Restoring the painted value may never produce a change event.
+  for (const input of rail) if (input.type === 'number') {
+    input.oninput = () => {
+      if (!ready) return;
+      focusRevision++;
+      draft = input.value === String(paintedRail[input.dataset.sidebar]) ? null : input;
+    };
+    input.onblur = () => {
+      if (draft === input && document.activeElement !== input) draft = null;
+    };
+  }
   for (const input of rail) input.onchange = async () => {
+    if (draft === input) draft = null;
     const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value;
     if (input.type === 'number' && (!Number.isFinite(value) || !input.checkValidity())) {
+      focusRevision++;
       await read();
       setStatus('Enter a value between ' + input.min + ' and ' + input.max + '.', true);
       return;
     }
     save({ rail: { [input.dataset.sidebar]: value } });
   };
-  window.addEventListener('focus', () => { if (ready) saving.then(() => read()); });
+  window.addEventListener('focus', () => {
+    if (!ready || draft) return;
+    const revision = ++focusRevision;
+    saving.then(() => {
+      if (revision === focusRevision) return read(1, revision);
+    });
+  });
   read(6);
 })();
