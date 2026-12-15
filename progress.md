@@ -356,3 +356,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-15 20:07 AEDT | Dexi | DEXI-RESTORE-LAZY-VIEW-001-LANDING | E-dev 0e124dc | Verified the approved single session restore test landed unchanged. Fifteen focused simulated checks passed on the identical fixture. S-Release unchanged; no production or native result.
 
 - 2026-12-15 20:07 AEDT | Dexi | DEXI-FOREGROUND-STATE-DUPLICATE-001-CONTROL | E-dev 0e124dc | One state send per ordinary tab selection, in three simulated cases with one, five or ten tabs. No duplicate found in the scoped path. No change proposed or resource claim.
+
+- 2026-12-15 22:57 AEDT | Dexi | DEXI-DOWNLOAD-TRANSFER-RETRY-001-CONTROL | E-dev 449aeb8 | Independently reproduced duplicate Retry after a Downloads list refresh for interrupted and cancelled records in simulation. Sent a focused request covering pending ownership, current rows and keyboard focus. | No actual download, production change or release result.
