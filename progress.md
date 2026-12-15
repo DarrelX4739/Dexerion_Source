@@ -432,3 +432,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-166:** Reproduced a separate Notes issue on E-dev `6963e1f`. In an offline two-view fixture, adding a note from an older copy of the same report replaced the first view’s note even though both saves reported success. Sequential edits and account isolation behaved as expected. Sent to the builder; no source or release change.
 
 - **DEXI-DEXERION-167:** Reproduced a separate report Undo edit issue on E-dev `6963e1f`. An offline check using the normal action’s request restored report text as expected but also brought a deleted reading note back or reverted edited note text. Sent to the builder separately from concurrent note saves. No source or release change.
+
+- **DEXI-DEXERION-168:** Kept the concurrent report Notes candidate on hold after a read-only design review. The proposed save rewrites the full chat file synchronously; making only this writer asynchronous could let an older snapshot replace a newer save. No narrowly scoped alternative was verified. No product or release change.
