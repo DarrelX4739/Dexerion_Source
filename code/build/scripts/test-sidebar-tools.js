@@ -493,13 +493,13 @@ function utilityFixture(t,id,placement='inline',invoke){
   const {window:win}=new (require('jsdom').JSDOM)(require('node:fs').readFileSync(
     require.resolve('../../code/src/renderer/shell.html'),'utf8'),{url:'https://fixture.test/',pretendToBeVisual:true});
   t.after(()=>win.close());
-  const doc=win.document,calls=[];
-  win.dexerion={on(){},invoke:async(...args)=>{calls.push(args);return invoke?.(...args);}};
+  const doc=win.document,calls=[],listeners=new Map();
+  win.dexerion={on:(channel,fn)=>listeners.set(channel,fn),invoke:async(...args)=>{calls.push(args);return invoke?.(...args);}};
   win.localStorage.setItem('dexerion.sidebarTools.v1',JSON.stringify({[id]:placement}));
   const tools=require('../../code/src/renderer/sidebar-tools').mount(doc,win,{isExpanded:()=>true,setToolPopup(){}});
   const open=()=>doc.querySelector('[data-tool-id="'+id+'"]').click(); open();
   const panel=doc.querySelector('[data-sidebar-tool="'+id+'"]');
-  return {doc,calls,tools,open,panel,field:label=>panel.querySelector('[aria-label="'+label+'"]'),
+  return {doc,calls,tools,open,panel,emit:(channel,row)=>listeners.get(channel)(row),field:label=>panel.querySelector('[aria-label="'+label+'"]'),
     event:(el,name='input')=>el.dispatchEvent(new win.Event(name,{bubbles:true}))};
 }
 
@@ -535,6 +535,89 @@ test('Now Playing chips update without replacing the existing keyboard controls'
   assert.equal(f.doc.activeElement,mute);
   assert.match(row.querySelector('.sidebar-media-track').textContent,/Muted · Current tab/);
   assert.equal(f.control('Switch to Local fixture track').disabled,true);
+});
+
+function pendingStopwatch(t) {
+  const requests=[];
+  const f=utilityFixture(t,'stopwatch','popup',(channel,action)=>{
+    const request=Promise.withResolvers();
+    requests.push({action,...request});
+    return request.promise;
+  });
+  const toggle=f.panel.querySelector('.sidebar-stopwatch-primary');
+  const changed=row=>f.emit('dex:sidebar-stopwatch-changed',row);
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  return {...f,requests,toggle,changed,flush};
+}
+
+for(const order of ['status first','reply only','broadcast only','broadcast then reply']){
+  test('Stopwatch keeps Running across opening status and Start: '+order,async t=>{
+    const {requests,toggle,changed,flush,panel,calls}=pendingStopwatch(t);
+    const ready={elapsed:0,running:false}, running={elapsed:0,running:true};
+    assert.equal(requests[0].action,'status');
+    if(order==='status first'){requests[0].resolve(ready);await flush();}
+    toggle.click();
+    assert.equal(requests[1].action,'start');
+    if(order!=='reply only')changed(running);
+    if(order!=='broadcast only')requests[1].resolve(running);
+    await flush();
+    if(order!=='status first'){requests[0].resolve(ready);await flush();}
+    assert.equal(panel.querySelector('[role="status"]').textContent,'Running');
+    assert.equal(toggle.textContent,'Pause');
+    toggle.click();
+    assert.deepEqual(calls.at(-1),['dex:sidebar-stopwatch','pause']);
+  });
+}
+
+test('Stopwatch keeps elapsed time from the broadcast when Start replies late',async t=>{
+  const f=pendingStopwatch(t), win=f.doc.defaultView;
+  let now=0,tick;
+  t.mock.method(win.performance,'now',()=>now);
+  t.mock.method(win,'setInterval',fn=>{tick=fn;return 1;});
+  t.mock.method(win,'clearInterval',()=>{tick=null;});
+  f.toggle.click();
+  f.changed({elapsed:0,running:true});
+  now=2300;
+  f.requests[1].resolve({elapsed:0,running:true});
+  await f.flush();
+  tick();
+  assert.equal(f.field('Elapsed time').textContent,'00:00:02');
+});
+
+test('Stopwatch keeps the latest broadcast over a delayed action reply',async t=>{
+  const f=pendingStopwatch(t);
+  f.toggle.click();
+  f.changed({elapsed:0,running:true});
+  f.changed({elapsed:4200,running:false});
+  f.requests[1].resolve({elapsed:0,running:true});
+  await f.flush();
+  assert.equal(f.toggle.textContent,'Start');
+  assert.equal(f.field('Elapsed time').textContent,'00:00:04');
+});
+
+test('Stopwatch accepts current status after failure and ignores closed panel reads',async t=>{
+  const f=pendingStopwatch(t), other=pendingStopwatch(t);
+  f.toggle.click();
+  f.requests[1].reject(Error('denied'));
+  await f.flush();
+  f.requests[0].resolve({elapsed:3100,running:false});
+  await f.flush();
+  assert.equal(f.field('Elapsed time').textContent,'00:00:03');
+  f.event(f.doc,'visibilitychange');
+  f.doc.getElementById('sidebar-tool-close').click();
+  f.requests[2].resolve({elapsed:0,running:false});
+  await f.flush();
+  assert.equal(f.field('Elapsed time').textContent,'00:00:03');
+  f.open();
+  f.event(f.doc,'visibilitychange');
+  f.requests[3].resolve({elapsed:0,running:false});
+  await f.flush();
+  assert.equal(f.field('Elapsed time').textContent,'00:00:03');
+  f.requests[4].resolve({elapsed:7000,running:true});
+  other.requests[0].resolve({elapsed:5000,running:false});
+  await f.flush();
+  assert.equal(f.toggle.textContent,'Pause');
+  assert.equal(other.field('Elapsed time').textContent,'00:00:05');
 });
 
 test('Stopwatch reflects ready, running and paused state without changing the clock or focus',async t=>{

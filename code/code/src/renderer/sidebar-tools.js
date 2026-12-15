@@ -260,11 +260,22 @@
         toggleLabel.textContent=row.running?'Pause':'Start';
         toggleIcon.setAttribute('d',row.running?'M9 5v14m6-14v14':'m8 5 11 7-11 7z');
       }
-      function receive(next) {
-        if(!next) return;
+      // Main broadcasts before replying. Its matching reply must not restart
+      // the elapsed clock or overwrite a later change in this window.
+      let sequence=0, applied=0, latestStatus=0;
+      function receive(next,order) {
+        if(!next || order<=applied) return;
+        applied=order;
         row=next;observed=win.performance.now();paintState();update();
       }
-      const run=action=>bridge?.invoke('dex:sidebar-stopwatch',action).then(receive).catch(()=>{});
+      function run(action) {
+        const order=++sequence;
+        if(action==='status') latestStatus=order;
+        bridge?.invoke('dex:sidebar-stopwatch',action).then(next=>{
+          if(action==='status' && (!visible || order!==latestStatus)) return;
+          receive(next,order);
+        }).catch(()=>{});
+      }
       const actions=make('div');actions.className='sidebar-stopwatch-actions';body.append(actions);
       function transport(iconPath,label,act) {
         const control=button(actions,'',act);
@@ -277,7 +288,7 @@
       const [toggle,toggleLabel,toggleIcon]=transport('m8 5 11 7-11 7z','Start',()=>run(row.running?'pause':'start'));
       toggle.className='sidebar-stopwatch-primary';
       transport('M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6','Reset',()=>run('reset'));
-      bridge?.on('dex:sidebar-stopwatch-changed',receive);
+      bridge?.on('dex:sidebar-stopwatch-changed',next=>receive(next,++sequence));
       paintState();view();
       return show=>{visible=show;if(show) run('status');update();};
     }
