@@ -54,7 +54,7 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
     BrowserWindow:Window, windows, winSeq:0, lastAudioWin:null, S, BRAND:{name:'Dexerion'}, path, process, __dirname,
     nativeShellUrl:'file:///fixture/shell.html', localUiPages:new WeakMap(),
     customWindowFrame:false, workspaceTabs, pinnedTabs, uiZoom:require('../../code/src/main/ui-zoom'), isOnboardingUrl:()=>false,
-    APP_ICON:null, sesFor(){}, getAccountMeta:id=>registered.has(id), pushState(){}, flushAccounts(){},
+    APP_ICON:null, maybeOpenWelcome(){}, sesFor(){}, getAccountMeta:id=>registered.has(id), pushState(){}, flushAccounts(){},
     GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(id){timerCallbacks.delete(id);},
     setTimeout(fn){const id=++timerNo;timerCallbacks.set(id,fn);return id;},
     snipState:new Map(),reportOverlayState:new Map(),siteOverlayState:new Map(),siteActiveHostByWin:new Map(),
@@ -264,7 +264,7 @@ function restore(windows, settings = {}) {
   const opened = [], registered = new Set(['default', 'work']);
   const S = { tabs: { windows }, settings, defaultAccountId: 'work' };
   const scope = vm.createContext({ S, getAccountMeta:id => registered.has(id),
-    newWindow:(_urls, aid, saved, opts) => opened.push([aid, saved?.tabs, Boolean(opts.onReady)]),
+    newWindow:(_urls, aid, saved, opts) => opened.push([aid, saved?.tabs, Boolean(opts.startup || opts.onReady)]),
   });
   vm.runInContext(between('  const CLOSE_GRACE_MS', '  function restorableTabUrl(')+
     between('  function restoreSessionOrNewTab(', '  function openOnboarding('), scope);
@@ -314,7 +314,7 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   const accountMediaPermissions = new Map([['retired',retiringMedia], ['default',retainedMedia]]);
   assert.equal(retiringMedia.allows(site,'media:video'),true);
   let remove, saved;
-  const context = vm.createContext({ accountTimers, clearTimeout: timer => cancelled.push(timer), ipcMain:{handle(_event,cb){remove=cb;}}, needChrome(){}, listAccounts:()=>accounts,
+  const context = vm.createContext({ pendingStartup:null, accountTimers, clearTimeout: timer => cancelled.push(timer), ipcMain:{handle(_event,cb){remove=cb;}}, needChrome(){}, listAccounts:()=>accounts,
     windows, pendingRows, deferredRestoreRows, S:data, readerPages:new Map(), accountCache:new Map(), accountPopupBlocks:new Map(),
     accountKeywords:new Map(), accountReaderAppearance:new Map(), accountDownloadRules:new Map(), accountSessions:new Map(),
     accountMediaPermissions, websiteZoom:{clearAccount:id=>clearedZoom.push(id)},
@@ -354,3 +354,494 @@ test('simultaneous account creation cannot share a partition or write into a reg
   assert.notEqual(one.id,two.id);
   assert.deepEqual(touched.filter(x=>x[0]==='partition').map(x=>x[1]), [one.id,two.id]);
 });
+
+// Exercise the main-process queue as well as the window lifecycle. Only the
+// startup hooks run here, with no app bootstrap, profile I/O or native launch.
+function launch(accounts, urls = ['https://incoming.example/cold']) {
+  const f = fixture({savedWindows:accounts.map((accountId,i) => ({
+    accountId, tabs:[{url:'https://saved.example/' + i}],
+  }))});
+  const main = fs.readFileSync(path.join(__dirname, '../../code/main.js'), 'utf8');
+  function section(start, end) {
+    const i = main.indexOf(start), j = main.indexOf(end, i + start.length);
+    assert.ok(i >= 0 && j > i);
+    return main.slice(i, j);
+  }
+  const app = new EventEmitter(), scheduled = [];
+  Object.assign(f.context, {
+    app, process:{argv:['dexerion', ...urls], env:{}}, traceRestore:null,
+    browser:{restoreSessionOrNewTab:f.restore, openExternalUrl:f.openExternal},
+    ...require('../../code/src/main/defaultbrowser'),
+    updater:{status:()=>({supported:false})},
+    scheduleReleaseStartup:win=>scheduled.push(win),
+  });
+  vm.runInContext(section('const startupLinks =', 'async function startup()') +
+    section("  app.on('second-instance'", '  startup();') +
+    section('  browser.restoreSessionOrNewTab({', "  traceStartup('shell restoration requested')"), f.context);
+  return {...f, scheduled, states:[...f.windows.values()],
+    forward:url=>app.emit('second-instance', {}, ['dexerion'], null, {launchUrls:[url]}),
+    queued:()=>Array.from(vm.runInContext('startupLinks', f.context)),
+  };
+}
+const loaded = st => st.win.webContents.emit('did-finish-load');
+const tabUrls = st => Array.from(st.tabs.values(), tab => tab.url);
+const cold = 'https://incoming.example/cold', early = 'http://incoming.example/early';
+const warm = 'https://incoming.example/warm';
+
+for (const readyFirst of [true,false]) {
+  test('startup owner closes with replacement ' + (readyFirst ? 'ready' : 'loading'), () => {
+    const f = launch(['personal','personal']);
+    const [a,b] = f.states;
+    b.win.minimized = true;
+    b.win.visible = false;
+    f.forward(early);
+    if (readyFirst) loaded(b);
+    assert.deepEqual(f.queued(), [cold,early]);
+    assert.deepEqual(b.win.actions, []);
+    a.win.close();
+    if (!readyFirst) {
+      assert.deepEqual(f.queued(), [cold,early]);
+      assert.deepEqual(b.win.actions, []);
+      loaded(b);
+    }
+    f.runTimers();
+    assert.deepEqual(f.queued(), []);
+    assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold,early]);
+    assert.deepEqual(b.win.actions, ['restore','show','focus']);
+    loaded(b);
+    f.forward(warm);
+    assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold,early,warm]);
+    assert.equal(b.tabs.get(b.active).url, warm);
+    assert.deepEqual(b.win.actions, ['restore','show','focus']);
+    assert.deepEqual(f.scheduled, [b.win]);
+  });
+}
+
+test('a vetoed close keeps startup on the original even if another shell is ready', () => {
+  const f = launch(['personal','personal']);
+  const [a,b] = f.states;
+  loaded(b);
+  a.win.once('close', e=>e.preventDefault());
+  a.win.close();
+  assert.deepEqual(f.queued(), [cold]);
+  loaded(a);
+  a.win.close();
+  f.forward(warm);
+  assert.deepEqual(tabUrls(a), ['https://saved.example/0',cold]);
+  assert.deepEqual(tabUrls(b), ['https://saved.example/1',warm]);
+  assert.deepEqual(f.scheduled, [a.win]);
+});
+
+test('only a live, normal shell of the original account can take the queue', () => {
+  const f = launch(['personal','work','personal','personal','personal']);
+  const [a,work,privateWin,preview,dead] = f.states;
+  privateWin.private = true;
+  preview.preview = true;
+  for (const st of [work,privateWin,preview,dead]) loaded(st);
+  dead.win.destroyed = true;
+  work.win.focus();
+  a.win.close();
+  f.forward(early);
+  assert.deepEqual(f.queued(), [cold,early]);
+  assert.deepEqual(f.scheduled, []);
+  const next = f.open(saved);
+  assert.deepEqual(f.queued(), [cold,early]);
+  loaded(next);
+  assert.deepEqual(tabUrls(next), [...saved.tabs.map(t=>t.url),cold,early]);
+  assert.deepEqual(f.scheduled, [next.win]);
+  for (const st of [work,privateWin,preview,dead]) assert.equal(st.tabs.size, 1);
+});
+
+test('a close during readiness and a late load cannot claim startup twice', () => {
+  const f = launch(['personal','personal','personal']);
+  const [a,b,c] = f.states;
+  loaded(b);
+  loaded(c);
+  const ensure = f.context.ensureWorkspaceTab;
+  f.context.ensureWorkspaceTab = (st,id) => { ensure(st,id); st.win.close(); };
+  loaded(a);
+  assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold]);
+  assert.deepEqual(tabUrls(c), ['https://saved.example/2']);
+  assert.deepEqual(f.scheduled, [b.win]);
+});
+
+test('default startup waits for a new same-account shell after an early close', () => {
+  const f = launch([]);
+  f.states[0].win.close();
+  const next = f.windows.get(f.context.newWindow());
+  loaded(next);
+  assert.deepEqual(tabUrls(next), ['dexerion://newtab',cold]);
+  assert.deepEqual(f.scheduled, [next.win]);
+});
+
+test('ordinary no-link startup keeps the welcome hook and does not force activation', () => {
+  const f = launch(['personal'], []);
+  let greetings = 0;
+  f.context.maybeOpenWelcome = () => greetings++;
+  const [a] = f.states;
+  loaded(a);
+  loaded(a);
+  assert.equal(greetings,1);
+  assert.deepEqual(a.win.actions, []);
+  assert.deepEqual(f.scheduled, [a.win]);
+});
+
+test('a later warm activation surfaces the survivor after early close and session shrink', () => {
+  const f = launch(['personal','personal']);
+  const [a,b] = f.states;
+  a.win.close();
+  loaded(b);
+  f.runTimers();
+  assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold]);
+  b.win.actions.length = 0;
+  b.win.visible = false;
+  b.win.minimized = true;
+  b.win.isFocused = () => false;
+  f.forward(warm);
+  assert.deepEqual(b.win.actions, ['restore','show','focus']);
+  assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold,warm]);
+  assert.deepEqual(f.queued(), []);
+});
+
+test('recovery without launch links does not greet or activate another window', () => {
+  const f = launch(['personal','personal'], []);
+  let greetings = 0;
+  f.context.maybeOpenWelcome = () => greetings++;
+  const [a,b] = f.states;
+  loaded(b);
+  a.win.close();
+  assert.equal(greetings,0);
+  assert.deepEqual(b.win.actions, []);
+  assert.deepEqual(f.scheduled, [b.win]);
+  f.forward(warm);
+  assert.deepEqual(tabUrls(b), ['https://saved.example/1',warm]);
+});
+
+test('closing during activation cannot redirect the rest of a startup batch to Work', () => {
+  const f = launch(['personal','personal','work'], [cold,early]);
+  const [a,b,work] = f.states;
+  loaded(work);
+  loaded(b);
+  work.win.focus();
+  b.win.focus = () => b.win.close();
+  a.win.close();
+  assert.deepEqual(tabUrls(work), ['https://saved.example/2']);
+  assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold,early]);
+  assert.deepEqual(f.queued(), []);
+  assert.deepEqual(f.scheduled, []);
+});
+
+// Native private chrome has its own registry. A synthetic private flag here
+// exercises the normal map's selection contract without registering real chrome.
+for (const kind of ['private-marked','work']) {
+  test('unbound warm activation retains focused ' + kind + ' selection', () => {
+    const f = launch(['personal',kind === 'work' ? 'work' : 'personal'], []);
+    const [owner,focused] = f.states;
+    focused.private = kind === 'private-marked';
+    loaded(owner);
+    loaded(focused);
+    focused.win.focus();
+    focused.win.actions.length = 0;
+    focused.win.minimized = true;
+    focused.win.visible = false;
+    f.forward(warm);
+    assert.deepEqual(tabUrls(owner), ['https://saved.example/0']);
+    assert.deepEqual(owner.win.actions, []);
+    assert.deepEqual(tabUrls(focused), ['https://saved.example/1',warm]);
+    assert.equal(focused.tabs.get(focused.active).url, warm);
+    assert.deepEqual(focused.win.actions, ['restore','show']);
+  });
+}
+
+test('unbound warm activation retains the normal fallback for focus outside the registry', () => {
+  const f = launch(['personal','work'], []);
+  const [owner,work] = f.states;
+  loaded(owner);
+  loaded(work);
+  f.context.lastAudioWin = work.id;
+  const outside = new f.context.BrowserWindow();
+  outside.focus();
+  f.forward(warm);
+  assert.deepEqual(tabUrls(owner), ['https://saved.example/0']);
+  assert.deepEqual(tabUrls(work), ['https://saved.example/1',warm]);
+  assert.deepEqual(work.win.actions, ['focus']);
+  assert.deepEqual(outside.actions, ['focus']);
+});
+
+function closeOnFirstAppend(f, target, callback) {
+  const attempts = [];
+  const add = f.context.newTab;
+  f.context.newTab = (id,url,background,opts) => {
+    const result = add(id,url,background,opts);
+    if (opts?.restoring) return result;
+    attempts.push([id,url]);
+    if (id === target.id && url === cold) {
+      target.win.close();
+      callback?.();
+    }
+    return result;
+  };
+  return attempts;
+}
+
+for (const timing of ['ready','delayed','during append']) {
+  test('startup resumes only the untouched tail with a survivor ' + timing, () => {
+    const f = launch(['personal','personal','personal'], [cold,early]);
+    const [a,b,c] = f.states;
+    const during = 'https://incoming.example/during';
+    const attempts = closeOnFirstAppend(f,b,() => {
+      if (timing === 'during append') loaded(c);
+      f.forward(during);
+    });
+    loaded(b);
+    if (timing === 'ready') loaded(c);
+    a.win.close();
+    if (timing === 'delayed') {
+      assert.deepEqual(f.queued(), [early,during]);
+      assert.deepEqual(f.scheduled, []);
+      loaded(c);
+    }
+    assert.deepEqual(attempts, [[b.id,cold],[c.id,early],[c.id,during]]);
+    assert.deepEqual(f.queued(), []);
+    assert.deepEqual(c.win.actions, ['focus']);
+    assert.deepEqual(b.win.actions, []);
+    loaded(c);
+    f.forward(warm);
+    assert.deepEqual(tabUrls(c), ['https://saved.example/2',early,during,warm]);
+    assert.deepEqual(f.scheduled, [c.win]);
+  });
+}
+
+test('a bound tail waits for a newly loaded normal shell in the original account', () => {
+  const f = launch(['personal','work','personal','personal','personal'], [cold,early]);
+  const [a,work,privateWin,preview,dead] = f.states;
+  privateWin.private = true;
+  preview.preview = true;
+  for (const st of [work,privateWin,preview,dead]) loaded(st);
+  dead.win.destroyed = true;
+  work.win.focus();
+  const attempts = closeOnFirstAppend(f,a);
+  loaded(a);
+  f.runTimers();
+  f.forward(warm);
+  assert.deepEqual(f.queued(), [early,warm]);
+  assert.deepEqual(attempts, [[a.id,cold]]);
+  const next = f.open(saved);
+  assert.equal(next.pendingExternalLinks, undefined);
+  assert.deepEqual(f.queued(), [early,warm]);
+  loaded(next);
+  assert.deepEqual(attempts, [[a.id,cold],[next.id,early],[next.id,warm]]);
+  for (const st of [work,privateWin,preview,dead]) assert.equal(st.tabs.size,1);
+  assert.deepEqual(f.scheduled, [next.win]);
+});
+
+test('a missing account lookup cannot transfer its pending startup tail', () => {
+  const f = launch(['personal','personal','work'], [cold,early]);
+  const [a,b,work] = f.states;
+  const attempts = closeOnFirstAppend(f,a,()=>f.registered.delete('personal'));
+  loaded(b);
+  loaded(work);
+  loaded(a);
+  const next = f.windows.get(f.context.newWindow(null,'work'));
+  loaded(next);
+  assert.deepEqual(f.queued(), [early]);
+  assert.deepEqual(attempts, [[a.id,cold]]);
+  assert.deepEqual(f.scheduled, []);
+});
+
+test('an ambiguous throwing append is never replayed on the survivor', () => {
+  const f = launch(['personal','personal'], [cold,early]);
+  const [a,b] = f.states;
+  const attempts = closeOnFirstAppend(f,a,()=>{ throw Error('fixture after append'); });
+  loaded(b);
+  loaded(a);
+  assert.deepEqual(attempts, [[a.id,cold],[b.id,early]]);
+  assert.deepEqual(f.queued(), []);
+  assert.deepEqual(f.scheduled, [b.win]);
+});
+
+test('partial delivery does not reset the 100-link startup budget', () => {
+  const urls = [cold,...Array.from({length:99},(_,i)=>'https://incoming.example/'+i)];
+  const f = launch(['personal','personal'],urls);
+  const [a,b] = f.states;
+  const attempts = closeOnFirstAppend(f,a);
+  loaded(a);
+  f.forward(early);
+  assert.deepEqual(f.queued(), urls.slice(1));
+  loaded(b);
+  assert.deepEqual(attempts.map(([,url])=>url),urls);
+  f.forward(warm);
+  assert.equal(b.tabs.get(b.active).url,warm);
+});
+
+for (const ready of [true,false]) {
+  test('final append closes the replacement and hooks wait for a live survivor, ready=' + ready, () => {
+    const f = launch(['personal','personal','personal']);
+    const [a,b,c] = f.states;
+    const attempts = closeOnFirstAppend(f,b);
+    loaded(b);
+    if (ready) loaded(c);
+    a.win.close();
+    assert.deepEqual(f.queued(), []);
+    assert.deepEqual(attempts, [[b.id,cold]]);
+    if (!ready) {
+      assert.deepEqual(f.scheduled, []);
+      loaded(c);
+    }
+    loaded(c);
+    assert.deepEqual(f.scheduled, [c.win]);
+    assert.deepEqual(c.win.actions, ['focus']);
+    assert.deepEqual(tabUrls(c), ['https://saved.example/2']);
+    f.forward(warm);
+    assert.deepEqual(attempts, [[b.id,cold],[c.id,warm]]);
+  });
+}
+
+// Run the real deletion handler against the same in-memory window registry.
+// All account data, files, sessions and IPC are fixture objects.
+function deletionHandler(f) {
+  let remove;
+  const ctx = f.context;
+  const accounts = [...f.registered].map(id=>({id}));
+  Object.assign(ctx, {
+    ipcMain:{handle(_name,fn){remove=fn;}}, needChrome(){}, listAccounts:()=>accounts,
+    getAccountMeta:id=>accounts.find(row=>row.id===id),
+    accountTimers:new Map(), accountCache:new Map(), accountPopupBlocks:new Map(),
+    accountMediaPermissions:new Map(), accountKeywords:new Map(), accountReaderAppearance:new Map(),
+    websiteZoom:{clearAccount(){}}, accountDownloadRules:new Map(), accountSessions:new Map(),
+    fs:{rmSync(){},unlinkSync(){}}, sesFor:()=>({clearStorageData:async()=>{}}), broadcastState(){},
+  });
+  Object.assign(ctx.profile, {
+    dir:'/fixture', accountDir:()=>'/fixture/account', saveSoon(){},
+    requireAccountRegistry(){if (this.accountRegistryNeedsRecovery) throw Error('unavailable');},
+  });
+  vm.runInContext(between("  ipcMain.handle('dex:account-delete'", '  // ---------- password manager IPC'),ctx);
+  return () => remove({},'personal');
+}
+
+for (const urls of [[],[cold,early]]) {
+  test('confirmed retirement discards only prior startup URLs and admits a fresh warm link, count=' + urls.length, async () => {
+    const f = launch(['personal','personal','work'],urls);
+    const [a,b,work] = f.states;
+    const remove = deletionHandler(f);
+    loaded(b);
+    loaded(work);
+    work.win.focus();
+    await remove();
+    assert.equal(a.win.destroyed,true);
+    assert.deepEqual(tabUrls(b), ['https://saved.example/1']);
+    assert.deepEqual(f.queued(), []);
+    assert.deepEqual(f.scheduled, []);
+    assert.deepEqual(tabUrls(work), ['https://saved.example/2']);
+    f.forward(warm);
+    assert.deepEqual(tabUrls(work), ['https://saved.example/2',warm]);
+    assert.deepEqual(f.queued(), []);
+  });
+}
+
+test('unavailable registry cannot cancel startup or admit queued links to another account', async () => {
+  const f = launch(['personal','personal','work']);
+  const [a,b,work] = f.states;
+  const remove = deletionHandler(f);
+  loaded(work);
+  work.win.focus();
+  f.context.profile.accountRegistryNeedsRecovery = true;
+  await assert.rejects(remove(), /unavailable/);
+  const lookup = f.context.getAccountMeta;
+  f.context.getAccountMeta = id=>id==='personal' ? null : lookup(id);
+  a.win.close();
+  f.forward(early);
+  assert.deepEqual(f.queued(), [cold,early]);
+  assert.deepEqual(tabUrls(work), ['https://saved.example/2']);
+  f.context.profile.accountRegistryNeedsRecovery = false;
+  f.context.getAccountMeta = lookup;
+  loaded(b);
+  assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold,early]);
+  assert.deepEqual(f.scheduled, [b.win]);
+});
+
+test('retirement during append cancels the untouched tail without completing the old batch', async () => {
+  const f = launch(['personal','work'],[cold,early]);
+  const [a,work] = f.states;
+  const remove = deletionHandler(f);
+  loaded(work);
+  work.win.focus();
+  const add = f.context.newTab;
+  let done;
+  f.context.newTab = (id,url,...args) => {
+    const result = add(id,url,...args);
+    if (url===cold) done = remove();
+    return result;
+  };
+  loaded(a);
+  await done;
+  assert.deepEqual(tabUrls(a), ['https://saved.example/0',cold]);
+  assert.deepEqual(f.queued(), []);
+  assert.deepEqual(f.scheduled, []);
+  f.forward(warm);
+  assert.deepEqual(tabUrls(work), ['https://saved.example/1',warm]);
+});
+
+test('retiring an already closed owner releases later warm admission without another load', async () => {
+  const f = launch(['personal','work']);
+  const [a,work] = f.states;
+  const remove = deletionHandler(f);
+  loaded(work);
+  work.win.focus();
+  a.win.close();
+  f.forward(early);
+  assert.deepEqual(f.queued(), [cold,early]);
+  await remove();
+  assert.deepEqual(f.queued(), []);
+  f.forward(warm);
+  assert.deepEqual(tabUrls(work), ['https://saved.example/1',warm]);
+  assert.deepEqual(f.scheduled, []);
+});
+
+for (const action of ['show','focus']) {
+  test('close during ' + action + ' transfers only the first-ready hook to a live survivor', () => {
+    const f = launch(['personal','personal','personal']);
+    const [a,b,c] = f.states;
+    loaded(b);
+    loaded(c);
+    b.win.visible = action !== 'show';
+    b.win[action] = () => { b.win.actions.push(action); b.win.close(); };
+    a.win.close();
+    assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold]);
+    assert.deepEqual(f.queued(), []);
+    assert.deepEqual(f.scheduled, [c.win]);
+    assert.deepEqual(c.win.actions, []);
+    assert.deepEqual(tabUrls(c), ['https://saved.example/2']);
+    assert.equal(b.win.actions.filter(event=>event===action).length, 1);
+    loaded(c);
+    assert.deepEqual(f.scheduled, [c.win]);
+    assert.deepEqual(c.win.actions, []);
+  });
+}
+
+for (const candidate of ['absent','loading','destroyed','private','preview','work','deleted']) {
+  test('close during activation skips the hook with no eligible survivor: ' + candidate, () => {
+    const accounts = ['personal','personal'];
+    if (candidate !== 'absent') accounts.push(candidate === 'work' ? 'work' : 'personal');
+    const f = launch(accounts);
+    const [a,b,c] = f.states;
+    loaded(b);
+    if (c && candidate !== 'loading') loaded(c);
+    if (candidate === 'destroyed') c.win.destroyed = true;
+    if (candidate === 'private') c.private = true;
+    if (candidate === 'preview') c.preview = true;
+    b.win.focus = () => {
+      b.win.close();
+      if (candidate === 'deleted') f.registered.delete('personal');
+    };
+    a.win.close();
+    if (candidate === 'loading') loaded(c);
+    assert.deepEqual(f.scheduled, []);
+    assert.deepEqual(f.queued(), []);
+    assert.deepEqual(tabUrls(b), ['https://saved.example/1',cold]);
+    if (c) {
+      assert.deepEqual(c.win.actions, []);
+      assert.deepEqual(tabUrls(c), ['https://saved.example/2']);
+    }
+  });
+}

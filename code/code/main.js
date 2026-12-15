@@ -230,21 +230,25 @@ let extensions = null;
 
 const startupLinks = findLaunchUrls(process.argv);
 let canOpenExternalLinks = false;
-let didOpenStartupLinks = false;
+// Count accepted arrivals, including any forwarded synchronously while draining.
+let startupLinkCount = startupLinks.length;
 // CI diagnosis only: fixed readiness milestones, no profile data or URLs.
 const traceStartup = !app.isPackaged && process.env.DEX_AI_TEST === '1' &&
   process.env.DEX_E2E_STARTUP_TRACE === '1'
   ? phase => console.log('[dex-startup] ' + phase)
   : () => {};
-function routeExternalLinks(urls, windowId) {
+function routeExternalLinks(urls) {
   for (const url of urls) {
     if (!canOpenExternalLinks) {
       // Electron can forward a second invocation while the first is still
       // initializing. Bound the early queue but don't drop ordinary links.
-      if (startupLinks.length < 100) startupLinks.push(url);
+      if (startupLinkCount < 100) {
+        startupLinks.push(url);
+        startupLinkCount++;
+      }
       continue;
     }
-    try { browser.openExternalUrl(url, windowId); }
+    try { browser.openExternalUrl(url); }
     catch (err) { console.warn('[dexerion] could not open an external link:', err.message); }
   }
 }
@@ -337,12 +341,12 @@ async function startup() {
     : null;
   browser.restoreSessionOrNewTab({
     ...(traceRestore ? { traceRestore } : {}),
-    noWelcome: () => startupLinks.length > 0 || didOpenStartupLinks,
-    onReady: windowId => {
+    startupLinks,
+    onStartupCancelled: () => { canOpenExternalLinks = true; },
+    noWelcome: () => startupLinkCount > 0,
+    onReady: () => {
       traceStartup('first shell ready');
-      didOpenStartupLinks = startupLinks.length > 0;
       canOpenExternalLinks = true;
-      routeExternalLinks(startupLinks.splice(0), windowId);
     },
     onFirstReady(win) {
       scheduleReleaseStartup(win, {

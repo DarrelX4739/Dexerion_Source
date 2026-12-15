@@ -1204,6 +1204,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       groups: Array.isArray(saved.groups) ? saved.groups : [],
     };
     windows.set(id, state);
+    if (opts.startup) pendingStartup = { id, accountId: aid, ...opts.startup };
     watchOptionsMenuKeys(state, win.webContents);
     win.on('resize', () => { clearSizingPreview(state, null, false); layoutSoon(id); });
     // A fullscreen transition resizes the window: re-layout so the tab view
@@ -1294,6 +1295,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       } catch {}
       clearSkillAsks(id);
       windows.delete(id);
+      if (pendingStartup?.id === id) finishStartup();
     });
     win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
       if ((_event.isMainFrame ?? mainFrame) && !(_event.isSameDocument ?? inPlace)) nowPlaying.setVisible(state, false);
@@ -1393,10 +1395,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           });
         }
       }
-      // Ready for work — callers may add tabs of their own now. The daily
-      // welcome rides this hook: tabs only exist after the shell loads, so
-      // opening it from startup() would race the freshly planted newtab.
       if (typeof opts.onReady === 'function') { try { opts.onReady(id); } catch {} }
+      finishStartup();
     });
     return id;
   }
@@ -4549,6 +4549,42 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   const deferredRestoreRows = new Map(); // token -> intact session row with no native window
   let lastRowWids = [];          // ordered native window IDs and deferred row tokens
   let shrinkTimer = null;
+
+  // Only a confirmed close relinquishes the first window's priority. A
+  // same-account shell can finish loading on either side of that event,
+  // including a new normal window opened after the original was closed.
+  let pendingStartup = null;
+  function finishStartup() {
+    const batch = pendingStartup;
+    if (!batch || batch.draining || batch.retiring) return;
+    const { id, accountId, links } = batch;
+    const eligible = st => st && st.accountId === accountId && !st.preview && !st.private &&
+      st.readyForExternalLinks && !st.win.isDestroyed() && getAccountMeta(accountId);
+    batch.draining = true;
+    try {
+      // A close or another shell-ready event can fire inside newTab. The
+      // outer loop reselects after each attempt, including a throwing one.
+      while (pendingStartup === batch && !batch.retiring) {
+        const original = windows.get(id);
+        const target = original || [...windows.values()].find(eligible);
+        if (!eligible(target)) return;
+        if (links.length) {
+          // An exception may follow a tab side effect. Consume only the
+          // attempted URL and retain the untouched tail in the capped FIFO.
+          appendExternalTab(target, links.shift());
+          // Even the final append can close its shell. Select a live owner
+          // for the once-only startup hooks without retrying that URL.
+          continue;
+        }
+        pendingStartup = null;
+        try { batch.complete(target.id, !original, eligible); } catch { /* startup hooks are best effort */ }
+        return;
+      }
+    } finally {
+      batch.draining = false;
+    }
+  }
+
   function restorableTabUrl(url, accountId) {
     const match = /^dexerion:\/\/reader\/([^/?#]+)/.exec(String(url));
     if (!match) return url;
@@ -4634,21 +4670,26 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // The welcome goes to the FIRST window and only once its shell is up —
     // by then the restored tabs exist, so "a lone newtab becomes the welcome"
     // sees the real tab list instead of racing the deferred creation.
-    const welcome = id => {
+    const welcome = (id, recovered, eligible) => {
       const hasLaunchTarget = typeof opts.noWelcome === 'function' ? opts.noWelcome() : opts.noWelcome;
       opts.onReady?.(id);
-      const st = windows.get(id);
+      if (hasLaunchTarget && windows.has(id)) showExternalWindow(windows.get(id).win);
+      // Show/focus may synchronously close the target. Transfer only the
+      // one-time hook, without activating a second window or replaying links.
+      let st = windows.get(id);
+      if (hasLaunchTarget && !eligible(st)) st = [...windows.values()].find(eligible);
       // Quick setup is opt-in from Welcome or Settings, never a startup takeover.
-      if (!hasLaunchTarget) maybeOpenWelcome();
+      if (!recovered && !hasLaunchTarget) maybeOpenWelcome();
       if (st) opts.onFirstReady?.(st.win);
     };
+    const startup = { links: opts.startupLinks || [], complete: welcome, cancel: opts.onStartupCancelled };
     const wins = S.settings.restoreSession === false ? [] : S.tabs.windows;
     // A named profile is never interchangeable with the current default.
     // Pre-account session rows belong to the built-in Personal account.
     const valid = (Array.isArray(wins) ? wins : []).filter(w => Array.isArray(w?.tabs)
       && (w.tabs.length || w.workspaces?.length > 1) && getAccountMeta(w.accountId ?? 'default'));
     if (!valid.length) {
-      newWindow(undefined, S.defaultAccountId || 'default', null, { onReady: welcome });
+      newWindow(undefined, S.defaultAccountId || 'default', null, { startup });
       return;
     }
     // Keep every saved row in order, but only make the first ten native
@@ -4662,7 +4703,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (let index = 0; index < Math.min(valid.length, MAX_STARTUP_WINDOWS); index++) {
       const key = lastRowWids[index], row = deferredRestoreRows.get(key);
       // Keep activeIndex and workspace metadata for the original account.
-      const options = index === 0 ? { onReady: welcome } : {};
+      const options = index === 0 ? { startup } : {};
       if (opts.traceRestore && index < 2) options.traceRestore = phase => opts.traceRestore(index + 1, phase);
       lastRowWids[index] = newWindow(null, row.accountId ?? 'default', row, options);
       deferredRestoreRows.delete(key);
@@ -8039,11 +8080,22 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (id === 'default') throw new Error('The built-in account cannot be deleted.');
     const i = listAccounts().findIndex(a => a.id === id);
     if (i < 0) throw new Error('unknown account');
+    // Closing the first window can synchronously resume its startup batch.
+    // Freeze it until this validated registry deletion has taken effect.
+    const retiring = pendingStartup?.accountId === id ? pendingStartup : null;
+    if (retiring) retiring.retiring = true;
     for (const st of [...windows.values()]) {
       if (st.accountId === id) { try { st.win.close(); } catch {} }
     }
     listAccounts().splice(i, 1);
     if (S.defaultAccountId === id) S.defaultAccountId = 'default';
+    if (retiring && pendingStartup === retiring) {
+      // Only an explicit removal cancels ownership. A missing lookup can
+      // mean an unreadable registry and must never release queued URLs.
+      pendingStartup = null;
+      retiring.links.length = 0;
+      retiring.cancel?.();
+    }
     // Window close events save a short-lived recovery snapshot. Forget
     // deleted-account URLs immediately, including a quit within that grace.
     for (const [wid, row] of pendingRows) if (row.accountId === id) pendingRows.delete(wid);
