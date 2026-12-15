@@ -400,3 +400,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-148:** Held the startup link recovery patch at E-dev `94ab4fc`. The 25-case focused suite passed; a separate mocked lifecycle check showed an unprocessed link can be lost if the replacement window closes during append. No real browser launch, product branch change or release sign-off.
 
 - **DEXI-DEXERION-149:** Startup link recovery R3 passed the 35 focused offline checks and recovered the previously dropped batch tail. Held after additional mocked checks identified missing completion if the last append closes its window and a fresh request staying queued after a profile is removed. No source branch change, native result or release sign-off.
+
+- **DEXI-DEXERION-150:** Startup link recovery R4 passed 42 focused offline checks and fixed the prior final-append and removed-profile cases. Held after a separate mock showed startup checks can still be skipped when the replacement closes during activation even though an eligible window survives. No dropped or replayed links in that control; no native or release result.
