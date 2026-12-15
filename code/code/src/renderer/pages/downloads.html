@@ -566,8 +566,16 @@ async function load(deleteOwner){
       announceSearchStatus('');
       const retryDelete=deleteOwner?.()&&document.hasFocus()&&actionChannels.get(document.activeElement)==='dex:download-delete';
       clearDeleteFeedback();
+      // An explicit retry already removed its card. Only carry focus across a live replacement.
+      const recovery=()=>list.querySelector(':scope > .dx-error:only-child > button:only-of-type');
+      const previous=recovery(), replacing=generation;
+      const restore=previous?.isConnected&&document.activeElement===previous&&!document.hidden&&document.hasFocus();
       window.DexPage.fail(deleteOwner||pendingDeletes.size?'Could not refresh downloads.':error,load,list);
       if(retryDelete)list.querySelector('.dx-error button')?.focus();
+      else if(restore&&!previous.isConnected&&request===latestRequest&&replacing===generation&&liveList()&&
+        !document.hidden&&document.hasFocus()&&document.activeElement===document.body){
+        recovery()?.focus({preventScroll:true});
+      }
     }
   }finally{
     if(request===latestRequest){

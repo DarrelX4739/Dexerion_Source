@@ -437,9 +437,110 @@ if (process.argv.includes('--bench')) {
     assert.deepEqual(f.calls.filter(([ch])=>ch.startsWith('dex:download-')),[]);
   });
 
+  async function recoveryFixture(t){
+    const f=fixture(html,t,async()=>false);
+    Object.defineProperty(f.document,'hidden',{value:false,configurable:true});
+    showRecoveryCard(f);
+    await settle();
+    f.recovery=()=>f.list.querySelector('.dx-error > button');
+    f.refresh=read=>{
+      f.invoke.set('dex:downloads',read);
+      let scheduled;
+      f.window.setTimeout=(callback,delay)=>{assert.equal(delay,50);scheduled=callback;return 1;};
+      f.hooks.get('dex:downloads-updated')();
+      return scheduled();
+    };
+    t.after(()=>assert.ok(f.calls.every(([channel])=>channel==='dex:downloads'||channel==='dex:get-state')));
+    return f;
+  }
+
+  test('failed notifications preserve Try again focus at replacement time until a successful read', async t=>{
+    const f=await recoveryFixture(t);
+    const held=Promise.withResolvers();
+    const first=f.refresh(()=>held.promise);
+    f.recovery().focus();
+    held.reject(Error('Read failed'));
+    for(const refresh of [()=>first,()=>f.refresh(async()=>false),()=>f.refresh(async()=>null)]){
+      const old=f.recovery();
+      await refresh();
+      assert.equal(old.isConnected,false);
+      assert.equal(f.list.querySelectorAll('.dx-error').length,1);
+      assert.equal(f.recovery().textContent,'Try again');
+      assert.equal(f.document.activeElement,f.recovery(),'focus fell to '+f.document.activeElement.tagName);
+    }
+    assert.equal(f.list.querySelector('.dx-error span').textContent,'Download data is unavailable.');
+    await f.refresh(async()=>[complete(1)]);
+    assert.equal(f.recovery(),null);
+    assert.equal(f.document.activeElement,f.document.body);
+    assert.ok(button(f.list,'Open'));
+    button(f.list,'Open').focus();
+    await f.refresh(async()=>false);
+    assert.equal(f.document.activeElement,f.document.body);
+  });
+
+  test('a failed notification yields to controls focused during the read', async t=>{
+    const f=await recoveryFixture(t);
+    for(const id of ['download-query','download-filter','folder']){
+      f.recovery().focus();
+      const pending=f.refresh(async()=>false);
+      const control=f.document.getElementById(id);
+      control.focus();
+      await pending;
+      assert.equal(f.document.activeElement,control);
+    }
+  });
+
+  test('stale and pre-restore failures leave the winning recovery card alone', async t=>{
+    const f=await recoveryFixture(t);
+    f.recovery().focus();
+    for(const restore of [false,true]){
+      const original=f.recovery();
+      const held=Promise.withResolvers();
+      const pending=f.refresh(()=>held.promise);
+      if(restore){
+        transition(f,'pagehide',true);
+        f.invoke.set('dex:downloads',async()=>false);
+        transition(f,'pageshow',true);
+        await settle();
+      }else await f.refresh(async()=>false);
+      const winner=f.recovery();
+      assert.notEqual(winner,original);
+      winner.focus();
+      held.reject(Error('Stale'));
+      await pending;
+      assert.equal(f.recovery(),winner);
+      assert.equal(f.document.activeElement,winner);
+    }
+  });
+
+  for(const change of ['initially hidden','hidden','inactive','detached','replaced list','reconnected button','pagehide','focus moved']){
+    test('recovery focus skips '+change+' during card replacement',async t=>{
+      const f=await recoveryFixture(t);
+      const folder=f.document.getElementById('folder');
+      const original=f.recovery();
+      original.focus();
+      if(change==='initially hidden')Object.defineProperty(f.document,'hidden',{value:true});
+      const fail=f.window.DexPage.fail;
+      f.window.DexPage.fail=(...args)=>{
+        fail(...args);
+        if(change==='initially hidden')Object.defineProperty(f.document,'hidden',{value:false});
+        if(change==='hidden')Object.defineProperty(f.document,'hidden',{value:true});
+        if(change==='replaced list')f.list.id='obsolete';
+        if(change==='reconnected button')f.document.body.append(original);
+        if(change==='inactive')f.document.hasFocus=()=>false;
+        if(change==='detached')f.list.remove();
+        if(change==='pagehide')transition(f,'pagehide',true);
+        if(change==='focus moved')folder.focus();
+      };
+      await f.refresh(async()=>false);
+      assert.equal(f.document.activeElement,change==='focus moved'?folder:f.document.body);
+    });
+  }
+
   test('the focused Downloads keyboard retry hands off to Search before the error card unmounts', async t=>{
     const f=fixture(html,t,async()=>{throw Error('Owned read failure');});
     showRecoveryCard(f);await settle();
+    Object.defineProperty(f.document,'hidden',{value:false});
     const [query,filter]=updateFilters(f,'slow','active');
     const retry=f.list.querySelector('.dx-error button');
     let resolve;
@@ -465,6 +566,7 @@ if (process.argv.includes('--bench')) {
   test('Downloads does not redirect focus from pointer retry, another control, or a passive refresh', async t=>{
     const f=fixture(html,t,async()=>{throw Error('Owned read failure');});
     showRecoveryCard(f);await settle();
+    Object.defineProperty(f.document,'hidden',{value:false});
     let retry=f.list.querySelector('.dx-error button');
     const query=f.document.getElementById('download-query');
     const filter=f.document.getElementById('download-filter');
