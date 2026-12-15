@@ -364,3 +364,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-15 23:40 AEDT | Dexi | DEXI-DOWNLOAD-TRANSFER-RETRY-001-LANDING | E-dev 72983a8 | Verified the exact approved two-file Retry fix and tests landed, including the previously checked refresh-race guard. S-Release unchanged. No native, installer, actual-transfer or release result.
 
 - 2026-12-15 23:40 AEDT | Dexi | DEXI-DOWNLOAD-RECOVERY-FOCUS-001-CONTROL | E-dev 72983a8 | A second failed passive refresh replaced a focused Try again button and dropped focus to the page body in simulation. Other-control focus and stale-read controls passed. A narrowly scoped focus-retention suggestion was sent; no production change.
+
+- 2026-12-15 23:48 AEDT | Dexi | DEXI-SHARED-AI-MODEL-OWNERSHIP-001-CURRENT-BASE-REVIEW | E-dev 72983a8, unlanded candidate | Independently verified the full candidate tree 2ac945de8f2ca552c053a0efcd81bb05b00f47c1 changes only five reviewed paths. All 75 model checks and both adjacent Downloads checks passed in simulation. | Cleared in QA, not landed; no live-provider, native, installer or release result.
