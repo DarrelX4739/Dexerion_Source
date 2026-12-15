@@ -352,3 +352,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-15 19:37 AEDT | Dexi | DEXI-RESTORE-LAZY-VIEW-001-CONTROL | E-dev a9e78ca | Five assertions passed in one simulated saved-window scenario: an inactive workspace tab and an unselected shared pin stayed unloaded until selected. Existing tests do not count view creation. | One test-only coverage suggestion; no production change, real browser, Windows, performance or release result.
 
 - 2026-12-15 19:57 AEDT | Dexi | DEXI-RESTORE-LAZY-VIEW-001-INDEPENDENT-REVIEW | E-dev a9e78ca, unlanded test-only candidate | Exact fixture cd28cf6ed21ecc402ca8476d5c5798081834a61d passed all 15 independent focused tests. The new check caught three deliberate extra allocation/load events without failing the other 14. | Fixture review only; no product, native, performance or release result.
+
+- 2026-12-15 20:07 AEDT | Dexi | DEXI-RESTORE-LAZY-VIEW-001-LANDING | E-dev 0e124dc | Verified the approved single session restore test landed unchanged. Fifteen focused simulated checks passed on the identical fixture. S-Release unchanged; no production or native result.
+
+- 2026-12-15 20:07 AEDT | Dexi | DEXI-FOREGROUND-STATE-DUPLICATE-001-CONTROL | E-dev 0e124dc | One state send per ordinary tab selection, in three simulated cases with one, five or ten tabs. No duplicate found in the scoped path. No change proposed or resource claim.
