@@ -457,8 +457,9 @@ let theme='dark', accent=DEFAULT_ACCENT;
 let appearanceRequest=0;
 let skin='dexerion';
 const openedFromDexi=new URLSearchParams(location.search).get('source')==='dexi';
-function toast(msg,err){
+function toast(msg,err,owner){
   const t=document.getElementById('saved');
+  t._owner=owner;
   t.textContent=msg||'Saved';
   t.classList.toggle('err',!!err);
   t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),err?4200:1700);
@@ -1057,7 +1058,55 @@ initDownloadRule();
   loadDef();
   // ---- Dexerion Assistant: guided NIM connect + live models + memory ----
   const aikey=document.getElementById('aikey'), aimodel=document.getElementById('aimodel');
-  function modelName(st){return (st&&typeof st.model==='string'&&st.model)?st.model:'—';}
+  const aimodelCustom=document.getElementById('aimodel-custom'), aibase=document.getElementById('aibaseurl');
+  const modelSub=document.getElementById('aimodelsub'), details=document.getElementById('aisub');
+  // Both controls choose one model. Catalogue requests and local status reads
+  // can also finish out of order without a new choice being made.
+  let connection=0, selection=0, catalogue=0, statusRead=0;
+  let feedback='', connectionShown=false;
+  let customDraft=false, baseDraft=false;
+  aimodelCustom.oninput=()=>{customDraft=true;};
+  aibase.oninput=()=>{baseDraft=true;};
+  const savedToast=document.getElementById('saved'), modelToast=Symbol();
+  function dismissModelToast(){
+    if(savedToast._owner===modelToast)savedToast.classList.remove('show');
+  }
+  function announceModel(){
+    if(!savedToast.classList.contains('show')||savedToast._owner===modelToast)toast(undefined,false,modelToast);
+  }
+  let pendingModel=null, modelPage='active', connectionLabel=null;
+  function takeModelPage(){
+    // An explicit action on the restored page supersedes a deferred read.
+    if(modelPage==='waiting'&&!document.hidden)modelPage='active';
+  }
+  function changeConnection(){
+    takeModelPage();
+    connection++;
+    selection++;
+    pendingModel=null;
+    feedback='';
+    dismissModelToast();
+  }
+  // A cached page can outlive the setter. Wait for its settlement, then
+  // consume one paired, visible restoration with a local status read only.
+  window.addEventListener('pagehide',event=>{
+    if(modelPage==='closed')return;
+    modelPage=event.persisted?'cached':'closed';
+    connection++;
+    selection++;
+    dismissModelToast();
+  });
+  function resumeModel(){
+    if(modelPage!=='waiting'||document.hidden||pendingModel)return;
+    modelPage='active';
+    if(aimodel.isConnected&&document.getElementById('aimodel')===aimodel)readModel(selection);
+  }
+  window.addEventListener('pageshow',event=>{
+    if(!event.persisted||modelPage!=='cached')return;
+    modelPage='waiting';
+    resumeModel();
+  });
+  document.addEventListener('visibilitychange',resumeModel);
   function fillModels(st){
     const rec=st.models||[], all=st.allModels||[];
     aimodel.innerHTML='';
@@ -1077,35 +1126,70 @@ initDownloadRule();
     };
     add('Recommended for chat',rec);
     add('All other models',all.filter(id=>!rec.includes(id)));
-    if(typeof st.model==='string'&&st.model&&all.includes(st.model))aimodel.value=st.model;
+    aimodel.value=all.includes(st.model)?st.model:'';
     document.getElementById('aimodelsub').textContent=
       all.length+' models available'+(st.modelAvailable?'':' — previous model retired, switched automatically');
   }
-  function fillAi(st, testOk){
+  function fillConnection(st, testOk){
+    connectionShown=true;
     const dot=document.getElementById('aistat-dot');
     dot.className='statusdot '+(st.hasKey && testOk===true?'on':'off');
     document.getElementById('aistate').textContent=!st.hasKey?'Not connected':
       testOk===true?'Connected · '+st.keyMasked:'Key saved · '+st.keyMasked;
-    const details=document.getElementById('aisub');
-    details.hidden=!st.hasKey;
     document.getElementById('aikey-help').hidden=st.hasKey;
-    if(st.hasKey)details.textContent=testOk===false
-      ? 'Key stored, but the last test failed — check the key, then Save & test again.'
-      : 'Model: '+modelName(st);
     if(!aikey.dataset.touched)aikey.placeholder=st.hasKey?('Saved '+st.keyMasked):'Paste key';
-    fillModels(st);
-    // Base URL and custom model ID — populated from provider summary
-    const baseInput=document.getElementById('aibaseurl');
-    const customInput=document.getElementById('aimodel-custom');
     const prov=(st.providers||[]).find(p=>p.active);
-    if(baseInput){
-      baseInput.disabled=!st.hasKey;
-      baseInput.value=prov&&prov.baseUrl?prov.baseUrl:'';
-      baseInput.placeholder=st.hasKey?'Custom API endpoint (leave blank for provider default)':'Connect first';
+    aibase.disabled=!st.hasKey;
+    if(!baseDraft)aibase.value=prov&&prov.baseUrl?prov.baseUrl:'';
+    aibase.placeholder=st.hasKey?'Custom API endpoint (leave blank for provider default)':'Connect first';
+    aimodelCustom.disabled=!st.hasKey;
+    aimodelCustom.placeholder=st.hasKey?'Or enter a custom model ID':'Connect first';
+  }
+  function paintModel(st,testOk){
+    details.hidden=!st.hasKey;
+    details.textContent=!st.hasKey?'':testOk===false
+      ? 'Key stored, but the last test failed — check the key, then Save & test again.'
+      : 'Model: '+(st.model||'—');
+    fillModels(st);
+    if(feedback)modelSub.textContent=feedback;
+  }
+  // Only dex:ai-status includes this window's effort tier. Never infer an
+  // active model from a setter result, a catalogue, or a previous connection.
+  async function readModel(owner,{list, testOk, full=false}={}){
+    // A delayed connection test can still report on the key, but must not
+    // supersede the read belonging to a more recent model selection.
+    if(modelPage!=='active'||(owner!==selection&&!full))return;
+    const context=connection, read=owner===selection?++statusRead:null;
+    const st=await window.dexerion.invoke('dex:ai-status').catch(()=>null);
+    if(context!==connection||!aimodel.isConnected||document.getElementById('aimodel')!==aimodel)return;
+    const valid=st&&st.ok!==false&&typeof st.hasKey==='boolean'&&
+      (!st.hasKey||st.modelsLoaded===false||(typeof st.model==='string'&&st.model.length>0));
+    if(valid&&full)fillConnection(st,testOk);
+    if(owner!==selection||pendingModel||read!==statusRead||(list!==undefined&&list!==catalogue))return;
+    if(connectionLabel?.isConnected)connectionLabel.data=valid&&st.hasKey&&st.model?' — model '+st.model:'';
+    if(!valid){
+      aimodel.value='';
+      details.textContent='Model: —';
+      modelSub.textContent=feedback||'Could not read model status.';
+      return;
     }
-    if(customInput){
-      customInput.disabled=!st.hasKey;
-      customInput.placeholder=st.hasKey?'Or enter a custom model ID':'Connect first';
+    if(!connectionShown)fillConnection(st);
+    paintModel(st,testOk);
+    return st;
+  }
+  async function refreshModels(manual){
+    const context=connection, owner=selection, list=++catalogue;
+    const r=await window.dexerion.invoke('dex:ai-models-refresh').catch(e=>({ok:false,error:e.message}));
+    if(context!==connection||list!==catalogue||pendingModel)return;
+    // A custom pick can finish before the first list exists. In that case
+    // populate the empty picker from a fresh read, never from the old reply.
+    if(r?.ok){
+      if(owner!==selection&&!aimodel.disabled)return;
+      const st=await readModel(selection,{list});
+      if(manual&&st&&owner===selection&&list===catalogue&&!feedback)announceModel();
+    }else if(owner===selection&&(manual||!feedback)){
+      const target=manual?document.getElementById('aikeymsg'):modelSub;
+      target.textContent='Could not load models: '+(r?.error||'unknown error');
     }
   }
   async function fillMem(){
@@ -1120,6 +1204,8 @@ initDownloadRule();
     window.dexerion.invoke('dex:new-tab','https://build.nvidia.com',false).catch(()=>{});
   };
   document.getElementById('aisave').onclick=async()=>{
+    changeConnection();
+    const context=connection, owner=selection;
     const btn=document.getElementById('aisave');btn.disabled=true;btn.textContent='Testing…';
     const msg=document.getElementById('aikeymsg');
     msg.textContent='Testing the provider connection…';
@@ -1136,36 +1222,50 @@ initDownloadRule();
       if(typed)await window.dexerion.invoke('dex:ai-key-set',typed);
       const cat=await window.dexerion.invoke('dex:ai-models-refresh').catch(e=>({ok:false,error:e.message}));
       const r=await window.dexerion.invoke('dex:ai-test');
-      if(!r.ok){
-        // The key is stored but unproven: say exactly that, keep the key in
-        // the box so a typo can be fixed, and show stored state honestly.
-        msg.textContent='Saved, but the test failed: '+r.error;
-        fillAi(await window.dexerion.invoke('dex:ai-status'), false);
-        return;
+      if(context!==connection)return;
+      if(r.ok&&aikey.value.trim()===typed){aikey.value='';aikey.dataset.touched='';}
+      const st=await readModel(owner,{full:true,testOk:r.ok});
+      if(context!==connection)return;
+      if(!r.ok)msg.textContent='Saved, but the test failed: '+r.error;
+      else if(cat&&!cat.ok)msg.textContent='Connected, but the model list failed: '+(cat.error||'unknown error');
+      else{
+        msg.textContent='Connected ✓';
+        if(st?.hasKey&&st.model&&owner===selection){
+          connectionLabel=document.createTextNode(' — model '+st.model);
+          msg.appendChild(connectionLabel);
+        }
       }
-      if(cat&&!cat.ok)msg.textContent='Connected, but the model list failed: '+(cat.error||'unknown error');
-      else{msg.textContent='Connected ✓ — model '+(r.model||'ready');}
-      aikey.value='';aikey.dataset.touched='';
-      fillAi(await window.dexerion.invoke('dex:ai-status'), true);
-      toast();
-    }catch(err){msg.textContent='Could not save: '+err.message;}
+      if(st&&r.ok&&owner===selection&&!feedback)toast();
+    }catch(err){
+      if(context===connection){
+        msg.textContent='Could not save: '+err.message;
+        await readModel(owner);
+      }
+    }
     finally{btn.disabled=false;btn.textContent='Save & test';}
   };
   document.getElementById('aimodels').onclick=async()=>{
     const b=document.getElementById('aimodels');b.disabled=true;b.textContent='Loading…';
-    const r=await window.dexerion.invoke('dex:ai-models-refresh').catch(e=>({ok:false,error:e.message}));
-    b.disabled=false;b.textContent='Refresh models';
-    if(r&&r.ok){fillAi(r);toast();}
-    else document.getElementById('aikeymsg').textContent='Could not load models: '+(r.error||'unknown error');
+    try{await refreshModels(true);}
+    finally{b.disabled=false;b.textContent='Refresh models';}
   };
   document.getElementById('aiclear').onclick=async()=>{
     if(!await window.dexerion.invoke('dex:confirm',{message:'Remove the stored NVIDIA key?',action:'Remove key'}).catch(()=>false))return;
+    changeConnection();
+    const context=connection, owner=selection, key=aikey.value;
     try{
       const st=await window.dexerion.invoke('dex:ai-key-clear');
-      aikey.value='';aikey.dataset.touched='';
+      if(context!==connection)return;
+      if(aikey.value===key){aikey.value='';aikey.dataset.touched='';}
       document.getElementById('aikeymsg').textContent='';
-      fillAi(st);toast();
-    }catch(err){await window.dexerion.invoke('dex:notice', 'Could not remove the key: '+err.message).catch(()=>{});}
+      fillConnection(st);
+      if(owner===selection){paintModel(st);toast();}
+    }catch(err){
+      if(context===connection){
+        await readModel(owner);
+        await window.dexerion.invoke('dex:notice', 'Could not remove the key: '+err.message).catch(()=>{});
+      }
+    }
   };
   document.getElementById('aimemclear').onclick=async()=>{
     if(!await window.dexerion.invoke('dex:confirm',{message:'Forget everything the assistant remembers about this account?',action:'Forget memory'}).catch(()=>false))return;
@@ -1174,43 +1274,52 @@ initDownloadRule();
       await fillMem();toast();
     }catch(err){toast(err.message||'Could not clear memory',true);}
   };
-  // The pick is verified against the live key before it sticks; an
-  // unprovisioned model reverts to the previous choice with the reason shown.
   const applyModel=async(id)=>{
-    const sub=document.getElementById('aimodelsub');
-    const r=await window.dexerion.invoke('dex:ai-model-set',id).catch(e=>({ok:false,error:String(e&&e.message||e)}));
-    if(r&&r.ok===false){
-      if(sub)sub.textContent=r.error||'That model is not available on your account.';
-      if(r.model&&aimodel){aimodel.value=r.model;}
-      return r;
-    }
-    if(r&&r.warning&&sub)sub.textContent=r.warning;
-    toast();
-    return r;
+    takeModelPage();
+    const owner=++selection;
+    feedback='';
+    modelSub.textContent='';
+    dismissModelToast();
+    const request=window.dexerion.invoke('dex:ai-model-set',id).catch(e=>({ok:false,error:String(e&&e.message||e)}));
+    pendingModel=request;
+    const r=await request;
+    if(pendingModel===request)pendingModel=null;
+    if(owner!==selection){resumeModel();return;}
+    feedback=r?.ok?r.warning||'':r?.error||'That model is not available on your account.';
+    modelSub.textContent=feedback;
+    const st=await readModel(owner);
+    if(st?.hasKey&&st.model&&owner===selection&&!feedback)announceModel();
   };
-  aimodel.onchange=async()=>{await applyModel(aimodel.value);};
-  const aibase=document.getElementById('aibaseurl');
-  if(aibase)aibase.onchange=async()=>{
+  aimodel.onchange=()=>{
+    if(!customDraft)aimodelCustom.value='';
+    return applyModel(aimodel.value);
+  };
+  aimodelCustom.onchange=()=>{
+    customDraft=false;
+    return applyModel(aimodelCustom.value);
+  };
+  aibase.onchange=async()=>{
+    changeConnection();
+    const context=connection, owner=selection;
+    baseDraft=false;
     try{
       const r=await window.dexerion.invoke('dex:ai-baseurl-set',aibase.value);
       if(r?.ok===false)throw Error(r.error || 'Could not save the endpoint.');
-      toast();
-    }catch(err){toast(err.message||'Could not save the endpoint.',true);}
-  };
-  const aimodelCustom=document.getElementById('aimodel-custom');
-  if(aimodelCustom)aimodelCustom.onchange=async()=>{await applyModel(aimodelCustom.value);};
-  // The catalogue lives in the main process and resets on restart, so a
-  // stored key alone leaves the picker empty — reload it automatically.
-  window.dexerion.invoke('dex:ai-status').then(async st=>{
-    fillAi(st);
-    // A local Dexi Settings command is navigation, not approval to contact
-    // the model provider. The visible Refresh models button still works.
-    if(st&&st.hasKey&&!st.modelsLoaded&&!openedFromDexi){
-      const r=await window.dexerion.invoke('dex:ai-models-refresh').catch(e=>({ok:false,error:e.message}));
-      if(r&&r.ok)fillAi(r);
-      else document.getElementById('aimodelsub').textContent='Could not load models: '+(r.error||'unknown error');
+      if(context!==connection||owner!==selection)return;
+      const st=await readModel(owner);
+      if(st&&owner===selection)toast();
+    }catch(err){
+      if(context===connection){
+        await readModel(owner);
+        if(context===connection)toast(err.message||'Could not save the endpoint.',true);
+      }
     }
-  }).catch(()=>{});
+  };
+  // A local Dexi Settings command is navigation, not approval to contact
+  // the model provider. The visible Refresh models button still works.
+  readModel(selection,{list:catalogue}).then(st=>{
+    if(st&&st.hasKey&&!st.modelsLoaded&&!openedFromDexi)refreshModels(false);
+  });
   fillMem();
   if (window.dexerion.on) window.dexerion.on('dex:ai-memory-updated', () => fillMem());
   // These display samples are useful only while Settings can paint. Detached
