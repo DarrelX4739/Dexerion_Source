@@ -406,3 +406,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-151:** Independently cleared startup link recovery R5 offline on E-dev `94ab4fc`. The 51 focused and five additional cases passed, including activation-close recovery with no link replay or second activation. No landing, native launch or release sign-off.
 
 - **DEXI-DEXERION-152:** Independently verified startup link recovery R5 landed on E-dev `cf978f1` with only the three reviewed files changed. All 56 earlier offline checks apply to the matching files; S-Release unchanged. Native startup, Windows installer, live AI and release remain unverified.
+
+- **DEXI-DEXERION-154:** Independently verified the website-preview fix landed on E-dev `2eac8ab` with only the two reviewed files changed. The 40 prior offline checks apply to the exact files. An unavailable explicit preview no longer substitutes another artifact; native and release verification remain open, S-Release unchanged.
