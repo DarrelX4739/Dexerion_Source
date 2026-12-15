@@ -524,7 +524,7 @@ body.ai{background:transparent}
 <div id="chat">
   <div id="ai-head">
     <span class="ai-av"><img src="dexerion://assets/logo.png" alt=""></span>
-    <span class="tx"><b>Dexerion AI</b><small id="ai-sub">Your Dexerion assistant</small></span>
+    <span class="tx"><b>Dexerion AI</b><small id="ai-sub" role="status">Your Dexerion assistant</small></span>
     <select id="ai-model" aria-label="AI model" title="Model"></select>
     <button class="hbtn" id="ai-new">New chat</button>
     <button class="hbtn" id="ai-back">Search</button>
@@ -825,6 +825,20 @@ box.addEventListener('paste',e=>{
 
 const modelSel=document.getElementById('ai-model');
 let lastNtStatus=null;
+const modelSub=document.getElementById('ai-sub');
+let modelPending=false;
+function observeModelStatus(st){
+  // Same-provider reads during verification can contain a provisional pin.
+  if(!st?.providerId||!lastNtStatus)return;
+  if(st.providerId===lastNtStatus.providerId&&st.hasKey===lastNtStatus.hasKey)return;
+  if(st.hasKey)paintModels(st);
+  else{
+    lastNtStatus=st;
+    modelSel.innerHTML='';
+    modelSel.disabled=true;
+    modelSub.textContent='Dexerion Assistant · not connected';
+  }
+}
 function paintProviderHints(st){
   if(!st)return;
   lastNtStatus=st;
@@ -867,13 +881,57 @@ function paintModels(st){
   add('All other models', all.filter(id=>!rec.includes(id)));
   if(st.model&&all.includes(st.model))modelSel.value=st.model;
   modelSel.disabled=false;
-  const sub=document.getElementById('ai-sub');
-  if(sub)sub.textContent='Dexerion Assistant · '+(st.model||'ready');
+  if(modelPending){
+    // A late rollback in main can still change the newly observed provider.
+    lastNtStatus={...st,model:''};
+    modelSel.selectedIndex=-1;
+    modelSub.textContent='Model unconfirmed · Select again after verification';
+  }else modelSub.textContent='Dexerion Assistant · '+(st.model||'ready');
 }
 async function refreshModels(){
   try{ paintModels(await window.dexerion.invoke('dex:ai-status')); }catch{}
 }
-modelSel.onchange=async()=>{await window.dexerion.invoke('dex:ai-model-set',modelSel.value).catch(()=>{});};
+// Keep the select focusable. Block repeat input without queuing a second write.
+function keepPendingModel(){
+  if(modelPending)modelSel.value=lastNtStatus.model||'';
+}
+modelSel.onmousedown=e=>{if(modelPending)e.preventDefault();};
+modelSel.onkeydown=e=>{
+  if(modelPending&&e.key!=='Tab'&&e.key!=='Escape'&&!e.ctrlKey&&!e.metaKey)e.preventDefault();
+};
+modelSel.oninput=keepPendingModel;
+modelSel.onchange=async()=>{
+  if(modelPending)return keepPendingModel();
+  const picked=modelSel.value;
+  if(!lastNtStatus||!picked||modelSel.disabled)return;
+  const context=lastNtStatus;
+  modelPending=true;
+  keepPendingModel();
+  modelSel.setAttribute('aria-busy','true');
+  modelSel.setAttribute('aria-disabled','true');
+  modelSub.textContent='Checking model · '+picked;
+  let result;
+  try{result=await window.dexerion.invoke('dex:ai-model-set',picked);}catch{}
+  finally{
+    modelPending=false;
+    modelSel.removeAttribute('aria-busy');
+    modelSel.removeAttribute('aria-disabled');
+  }
+  if(context!==lastNtStatus){
+    if(!modelSel.disabled)modelSub.textContent='Model unconfirmed · Select a model';
+    return;
+  }
+  const returnedModel=typeof result?.ok==='boolean'&&typeof result.model==='string'&&result.model.trim();
+  const model=returnedModel||context.model||'';
+  lastNtStatus={...context,model};
+  if(model&&![...modelSel.options].some(option=>option.value===model)){
+    modelSel.add(new Option(model,model));
+  }
+  modelSel.value=model;
+  const feedback=!returnedModel?'Could not change model':!result.ok?'Model unavailable':
+    result.warning?'Selected, unverified':'Dexerion Assistant';
+  modelSub.textContent=feedback+' · '+(model||'Select a model');
+};
 
 // Guided connect: key → live catalogue → model picker → chat.
 const keyCardEl=document.getElementById('ai-key-card'),
@@ -1003,6 +1061,8 @@ form.onsubmit=async e=>{
   const text=box.value.trim(),selected=attachments.slice();
   if((!text&&!selected.length)||busy)return;
   const st=await window.dexerion.invoke('dex:ai-status').catch(()=>({hasKey:false}));
+  observeModelStatus(st);
+  const sendContext=lastNtStatus;
   if(!st.hasKey){
     if(keyCardEl)keyCardEl.hidden=false;
     if(keyMsgEl){keyMsgEl.textContent='Connect your '+((st.providerLabel)||'AI provider')+' key above to start chatting.';keyMsgEl.className='err';}
@@ -1033,7 +1093,8 @@ form.onsubmit=async e=>{
       });
     }
     history.push({role:'model',text:text2});
-    if(r.model&&[...modelSel.options].some(option=>option.value===r.model))modelSel.value=r.model;
+    if(!modelPending&&sendContext===lastNtStatus&&lastNtStatus?.model&&r.model&&
+        [...modelSel.options].some(option=>option.value===r.model))modelSel.value=r.model;
     setMeta(streamBubble,(r&&r.model)||st.model,Date.now()-sentAt);
   }else if(!(r&&r.cancelled)){
     renderMd(streamBubble,'⚠ '+((r&&r.error)||'Could not reach the provider.'));
