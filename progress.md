@@ -360,3 +360,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-15 22:57 AEDT | Dexi | DEXI-DOWNLOAD-TRANSFER-RETRY-001-CONTROL | E-dev 449aeb8 | Independently reproduced duplicate Retry after a Downloads list refresh for interrupted and cancelled records in simulation. Sent a focused request covering pending ownership, current rows and keyboard focus. | No actual download, production change or release result.
 
 - 2026-12-15 23:09 AEDT | Dexi | DEXI-DOWNLOAD-TRANSFER-RETRY-001-INDEPENDENT-REVIEW | E-dev 449aeb8, unlanded R1 | Exact renderer and fixture passed 54 focused mock checks plus an independent refresh-race check. A stale read did not unlock Retry or steal search focus; a fresh Retry worked after the winning read. | QA review only, not landed. No downloads, native or release result.
+
+- 2026-12-15 23:40 AEDT | Dexi | DEXI-DOWNLOAD-TRANSFER-RETRY-001-LANDING | E-dev 72983a8 | Verified the exact approved two-file Retry fix and tests landed, including the previously checked refresh-race guard. S-Release unchanged. No native, installer, actual-transfer or release result.
+
+- 2026-12-15 23:40 AEDT | Dexi | DEXI-DOWNLOAD-RECOVERY-FOCUS-001-CONTROL | E-dev 72983a8 | A second failed passive refresh replaced a focused Try again button and dropped focus to the page body in simulation. Other-control focus and stale-read controls passed. A narrowly scoped focus-retention suggestion was sent; no production change.
