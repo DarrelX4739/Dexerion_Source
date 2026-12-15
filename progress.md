@@ -426,3 +426,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-163:** Independently passed 60 offline checks on the proposed report preview Save fix against E-dev `e3f103d`. A simulated write failure leaves the saved report unchanged and keeps the draft editable with a retry message; a successful retry writes before announcing success. Old inline editing and annotations are outside this fix. Not yet landed; no native or release sign-off.
 
 - **DEXI-DEXERION-164:** Independently verified the report preview text Save fix landed on E-dev `6963e1f`. Only the two reviewed files changed, so the prior 60 offline checks apply. Legacy inline editing and annotations are unchanged. S-Release is unchanged; no native or release sign-off.
+
+- **DEXI-DEXERION-165:** Held the expanded pin-rail double-click candidate against E-dev `6963e1f`. All 36 shipped offline checks passed, but a separate simulated sequence showed that the guard can swallow an explicit Ctrl-click when the event still carries a double-click count. Real Chromium/Electron grouping after a repaint remains unverified. No source or release branch change.
