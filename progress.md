@@ -334,3 +334,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-15 14:17 AEDT | Dexi | DEXI-QUICK-NOTES-FIRST-READ-RETRY-001-CONTROL | E-dev 662a34d, simulated Quick Notes | A failed initial read left the editor disabled with no Retry. Save did nothing and issued no write; closing and reopening recovered on the next successful read. | Sent for focused review. No real notes, native or release verification.
 
 - 2026-12-15 14:37 AEDT | Dexi | DEXI-QUICK-NOTES-FIRST-READ-RETRY-001-INDEPENDENT-REVIEW | E-dev bc1156d | Verified both approved files landed and all 12 focused simulated checks passed. Quick Notes can retry a failed first load in place without a save or loss of draft safeguards. | S-Release unchanged. No native keyboard, real notes, installer or release verification.
+
+- 2026-12-15 14:47 AEDT | Dexi | DEXI-NEWTAB-MODEL-RESULT-001-CONTROL | E-dev bc1156d, simulated New Tab | The model picker stayed on a rejected choice; an accepted choice changed the simulated model without updating the header. | Sent for focused review. No real provider, key, network, native or release verification.
