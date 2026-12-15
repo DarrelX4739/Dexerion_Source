@@ -773,7 +773,7 @@
     if (Array.isArray(steps) && steps.length && !isEditing) {
       const wrapSteps = document.createElement('div');
       wrapSteps.className = 'ai-steps';
-      for (const s of steps) wrapSteps.appendChild(makeStepRow(s.status === 'live' ? {...s, status:'stopped'} : s));
+      for (const s of steps) wrapSteps.appendChild(recordedStepRow(s));
       wrap.insertBefore(wrapSteps, bubble);
     }
 
@@ -1492,6 +1492,10 @@
     mark.title = label;
   }
 
+  function recordedStepRow(step) {
+    return makeStepRow(step.status === 'live' ? {...step, status:'stopped'} : step);
+  }
+
   function makeStepRow(step) {
     const d = document.createElement('details');
     const status = step?.status || 'live';
@@ -1587,7 +1591,7 @@
 
   // Plan checklist (update_plan): goal + steps with per-step state. Rendered
   // in the live run bubble, in saved messages, and in the missions sheet.
-  function makePlanEl(plan, nextSteps) {
+  function makePlanEl(plan, nextSteps, live = false) {
     if (!plan || !Array.isArray(plan.steps) || !plan.steps.length) return null;
     const box = document.createElement('div');
     box.className = 'ai-plan';
@@ -1604,12 +1608,14 @@
     const ready = Array.isArray(nextSteps) ? new Set(nextSteps.map((s) => s && s.id)) : null;
     for (const s of plan.steps) {
       const row = document.createElement('div');
-      row.className = 'ai-plan-step is-' + (s.status || 'pending');
+      // A saved checklist records the last known state, not an active run.
+      const stopped = !live && s.status === 'doing';
+      row.className = 'ai-plan-step is-' + (stopped ? 'stopped' : s.status || 'pending');
       // Dependency-aware: a step that is ready to run right now says so, and
       // one that is waiting on others is marked rather than looking idle.
       if (s.status === 'pending' && ready && ready.has(s.id)) row.classList.add('is-ready');
       if (s.status === 'pending' && Array.isArray(s.dependsOn) && s.dependsOn.length) row.classList.add('is-waiting');
-      const dot = stepMark(s.status === 'done' ? 'ok' : s.status === 'doing' ? 'live' : s.status === 'failed' ? 'bad' : s.status === 'blocked' ? 'asked' : 'pending');
+      const dot = stepMark(stopped ? 'stopped' : s.status === 'done' ? 'ok' : s.status === 'doing' ? 'live' : s.status === 'failed' ? 'bad' : s.status === 'blocked' ? 'asked' : 'pending');
       const tx = document.createElement('span');
       tx.textContent = s.text || '';
       if (s.status === 'pending' && ready && ready.has(s.id)) {
@@ -1741,7 +1747,23 @@
     }
   }
 
+  // The live trace can survive a rejected run or chat save. Settle only
+  // this run's rows, even if the final reply never arrives.
+  function settleAgentTrace({ planSlot, stepsEl }) {
+    for (const row of planSlot.querySelectorAll('.ai-plan-step.is-doing')) {
+      row.classList.replace('is-doing', 'is-stopped');
+      updateStepMark(row.querySelector('.ai-step-dot'), 'stopped');
+    }
+    for (const row of stepsEl.querySelectorAll('.ai-step.is-live')) {
+      paintStepRow(row, {
+        status: 'stopped', what: row.querySelector('.ai-step-what').textContent,
+        detail: row.querySelector('.ai-step-body').textContent,
+      });
+    }
+  }
+
   function endAgentRun() {
+    if (agentRun) settleAgentTrace(agentRun);
     if (agentRun && agentRun.leaseTimer) clearInterval(agentRun.leaseTimer);
     agentRun = null;
     agentAsk = null;
@@ -1892,7 +1914,7 @@
     } else if (ev.type === 'plan' && ev.plan) {
       // Live plan checklist: replaces the previous one in place.
       agentRun.plan = ev.plan;
-      const el = makePlanEl(ev.plan, ev.nextSteps);
+      const el = makePlanEl(ev.plan, ev.nextSteps, true);
       if (el && agentRun.planSlot) agentRun.planSlot.replaceChildren(el);
       messages.scrollTop = messages.scrollHeight;
     } else if (ev.type === 'progress') {
@@ -1981,9 +2003,11 @@
         gateResolve();
       }
     };
+    let finalMessage;
     try {
       const result = await window.dexerion.invoke(channel, buildArgs(requestId)).finally(() => { pendingRunStart = null; if (gateResolve) gateResolve(); });
       await gate;
+      settleAgentTrace({ planSlot, stepsEl });
       if (result && result.ok) {
         const message = { role: 'model', text: result.text, steps: result.steps };
         if (result.plan) message.plan = result.plan;
@@ -1996,6 +2020,7 @@
           message.partial = true;
           if (Array.isArray(result.remaining) && result.remaining.length) message.remaining = result.remaining.slice(0, 5);
         }
+        finalMessage = message;
         activeChat = await window.dexerion.invoke('dex:ai-chat-append', { id: activeChat.id, message });
         renderList();
         renderMessages();
@@ -2004,6 +2029,15 @@
       }
       if (liveBubble) { liveBubble.style.display = ''; liveBubble.textContent = '⚠ ' + ((result && result.error) || 'The run did not finish.'); }
     } catch (error) {
+      // A failed save leaves the temporary trace in place. The final reply
+      // can contain outcomes that never arrived as live events.
+      if (finalMessage) {
+        const plan = makePlanEl(finalMessage.plan);
+        if (plan) planSlot.replaceChildren(plan);
+        if (Array.isArray(finalMessage.steps) && finalMessage.steps.length) {
+          stepsEl.replaceChildren(...finalMessage.steps.map(recordedStepRow));
+        }
+      }
       if (liveBubble) { liveBubble.style.display = ''; liveBubble.textContent = '⚠ ' + (error.message || 'The run did not finish.'); }
     } finally {
       cancelLivePaint();
@@ -2235,14 +2269,15 @@
         const detail = await window.dexerion.invoke('dex:ai-mission-get', m.id).catch(() => null);
         const body = document.createElement('div');
         body.className = 'ai-mission-body';
+        const live = detail?.status === 'running' || detail?.status === 'paused';
         if (detail && detail.plan) {
-          const planEl = makePlanEl(detail.plan);
+          const planEl = makePlanEl(detail.plan, null, live);
           if (planEl) body.appendChild(planEl);
         }
         if (detail && detail.steps && detail.steps.length) {
           const wrap = document.createElement('div');
           wrap.className = 'ai-steps';
-          for (const s of detail.steps) wrap.appendChild(makeStepRow(s));
+          for (const s of detail.steps) wrap.appendChild(live ? makeStepRow(s) : recordedStepRow(s));
           body.appendChild(wrap);
         }
         if (detail && detail.approvals && detail.approvals.length) {

@@ -1463,3 +1463,79 @@ test('a Tasks result from a mismatched reply cannot create a step', async t => {
   await until(() => h.el('ai-messages').textContent.includes('Ordinary reply.'));
   assert.equal(h.el('ai-messages').querySelectorAll('.ai-step').length,0);
 });
+
+for (const mode of ['saved', 'cancelled', 'rejected', 'append rejected', 'completed', 'failed', 'completed unsaved', 'failed unsaved']) {
+  test('Agent checklist settles only its own run: ' + mode, async t => {
+    const h = await setup(t), reply = defer();
+    const messages = h.el('ai-messages'), event = h.events.get('dex:agent-event');
+    const send = text => { h.el('ai-input').value = text; h.enter(); };
+    const plan = { goal: 'Fixture plan', steps: [
+      { id:'a', text:'First item', status:'done' },
+      { id:'b', text:'Second item', status:'doing' },
+      { id:'c', text:'Third item', status:'failed' },
+    ] };
+    const step = { n:1, what:'Fixture action', status:'live' };
+    const start = runId => {
+      event({type:'start', runId});
+      event({type:'plan', runId, plan:structuredClone(plan)});
+      event({type:'step', runId, step:{...step}});
+    };
+    const finalStatus = mode.startsWith('completed') ? 'done' : mode.startsWith('failed') ? 'failed' : 'doing';
+    const terminal = structuredClone(plan);
+    terminal.steps[1].status = finalStatus;
+    const action = {...step, status: finalStatus === 'done' ? 'ok' : finalStatus === 'failed' ? 'bad' : 'live'};
+    h.control.agentPrefs = () => ({agent:true});
+    h.events.get('dex:ai-open')();
+    await tick();
+    h.control.agentRun = async ({reqId}) => {
+      start('first');
+      await reply.wait;
+      if (mode === 'rejected') throw Error('Fixture run rejected');
+      if (mode !== 'append rejected') event({type:'end', runId:'first', halted:mode === 'cancelled'});
+      return {ok:true, reqId, text:'Fixture result', plan:terminal, steps:[action],
+        partial:mode === 'cancelled', halted:mode === 'cancelled'};
+    };
+    if (mode === 'append rejected' || mode.endsWith('unsaved')) h.control.append = ({message}) => {
+      if (message.role === 'model') throw Error('Fixture append rejected');
+    };
+    send('Fixture plan');
+    await until(() => messages.querySelector('.ai-plan-step.is-doing'));
+    assert.equal(messages.querySelector('.is-doing .ai-step-dot').title, 'Running');
+    if (mode === 'cancelled') {
+      h.el('ai-send').click();
+      assert.equal(h.forKey('dex:ai-agent-stop').at(-1).args, 'first');
+    }
+    reply.resolve();
+    await until(() => /Fixture (result|run rejected|append rejected)/.test(messages.textContent));
+    await tick();
+    const check = () => {
+      const expected = finalStatus === 'done' ? 'Completed' : finalStatus === 'failed' ? 'Failed' : 'Completion not confirmed';
+      assert.equal(messages.querySelector('.ai-plan-count').textContent, finalStatus === 'done' ? '2/3' : '1/3');
+      assert.equal(messages.querySelectorAll('.ai-plan-step.is-doing, .ai-step.is-live').length, 0);
+      assert.deepEqual([...messages.querySelectorAll('.ai-plan-step .ai-step-dot')].map(dot => dot.getAttribute('aria-label')),
+        ['Completed', expected, 'Failed']);
+      assert.equal(messages.querySelector('.ai-step .ai-step-dot').title, expected);
+      assert.ok(messages.querySelector('.ai-plan-step.is-done .ai-step-mark'));
+    };
+    check();
+    if (mode !== 'saved') return;
+    assert.equal(h.chats.get('chat-1').messages.at(-1).plan.steps[1].status, 'doing');
+    const previous = messages.querySelector('.ai-plan');
+    h.el('ai-history').click();
+    h.el('ai-chat-sheet').querySelector('[data-id="chat-1"] .chat-main').click();
+    await until(() => !previous.isConnected && messages.querySelector('.ai-plan'));
+    check();
+
+    const second = defer();
+    h.control.agentRun = async () => { start('second'); return second.wait; };
+    send('Next fixture');
+    await until(() => messages.querySelector('.ai-plan-step.is-doing'));
+    event({type:'end', runId:'first'});
+    assert.equal(messages.querySelectorAll('.ai-plan-step.is-doing').length, 1);
+    assert.equal(messages.querySelectorAll('.ai-step.is-live').length, 1);
+    event({type:'end', runId:'second'});
+    assert.equal(messages.querySelectorAll('.ai-plan-step.is-doing, .ai-step.is-live').length, 0);
+    second.resolve({ok:false, error:'Second fixture ended'});
+    await tick();
+  });
+}
