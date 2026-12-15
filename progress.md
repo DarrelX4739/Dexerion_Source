@@ -408,3 +408,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-152:** Independently verified startup link recovery R5 landed on E-dev `cf978f1` with only the three reviewed files changed. All 56 earlier offline checks apply to the matching files; S-Release unchanged. Native startup, Windows installer, live AI and release remain unverified.
 
 - **DEXI-DEXERION-154:** Independently verified the website-preview fix landed on E-dev `2eac8ab` with only the two reviewed files changed. The 40 prior offline checks apply to the exact files. An unavailable explicit preview no longer substitutes another artifact; native and release verification remain open, S-Release unchanged.
+
+- **DEXI-DEXERION-156:** Verified Agent checklist settlement landed on E-dev `1609770`, with exactly the two reviewed files. All 79 prior independent offline checks apply, including truthful unfinished status and newer-run isolation. S-Release unchanged; no native or release sign-off.
