@@ -428,3 +428,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-164:** Independently verified the report preview text Save fix landed on E-dev `6963e1f`. Only the two reviewed files changed, so the prior 60 offline checks apply. Legacy inline editing and annotations are unchanged. S-Release is unchanged; no native or release sign-off.
 
 - **DEXI-DEXERION-165:** Held the expanded pin-rail double-click candidate against E-dev `6963e1f`. All 36 shipped offline checks passed, but a separate simulated sequence showed that the guard can swallow an explicit Ctrl-click when the event still carries a double-click count. Real Chromium/Electron grouping after a repaint remains unverified. No source or release branch change.
+
+- **DEXI-DEXERION-166:** Reproduced a separate Notes issue on E-dev `6963e1f`. In an offline two-view fixture, adding a note from an older copy of the same report replaced the first view’s note even though both saves reported success. Sequential edits and account isolation behaved as expected. Sent to the builder; no source or release change.
