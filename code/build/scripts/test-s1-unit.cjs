@@ -9,6 +9,7 @@ const env = { ...process.env, NODE_PATH: [path.join(build, 'node_modules'), proc
 const groups = [
   'account-profile-preservation.cjs early-session-restore.cjs desktop-launch-args.js site-permissions.cjs windows-taskbar-restoration.cjs secret-storage.cjs credential-vault.js credential-fields.js credential-navigation.js sandbox-preload.cjs private-policy.js',
   'release-brand.cjs local-clock.cjs whats-new.cjs updater.cjs updater-settings-dom.cjs installer-journey.cjs',
+  'model-ownership.cjs newtab-model-result.cjs settings-model-result.cjs',
   'ai-read-tabs.cjs ai-agent-tab-scope.cjs ai-active-page-binding.cjs page-limit-saves.cjs dexi-native-intents.cjs dexi-conversation-turn.cjs dexi-live-harness.cjs dexi-close-tabs.cjs dexi-native-tasks.cjs dexi-pomodoro.cjs pomo-render.cjs ai-pdf-attachment.cjs first-chat-draft.cjs',
   'draft-sleep.cjs adaptive-power.js memory-sweep-fastpath.cjs resource-startup.cjs startup-barrier-evidence.cjs native-bookmark-restart.cjs first-live-paint.cjs snip-preview-retention.cjs snip-window.cjs text-size.cjs ui-zoom.cjs website-zoom.cjs',
   'artifact-menu-focus.cjs report-look.cjs site-editor.cjs newtab-tasks-live.cjs extension-compat.cjs lucide-shell.cjs zip-runtime.cjs packaged-footprint.cjs',
