@@ -117,8 +117,20 @@ function createPomodoro({ profile, notify, onChange }) {
     // previous callback so a busy host or system suspend cannot add drift.
     const remaining = state.endsAt - Date.now();
     const nextChange = remaining > 0 ? (remaining % MIN_MS || MIN_MS) : 1;
-    state.timer = setTimeout(tick, nextChange);
-    state.timer.unref?.();
+    // A cancelled callback can already be queued, even for an identical deadline.
+    const timer = setTimeout(function tick() {
+      if (state.timer !== timer) return;
+      state.timer = null;
+      state.remainMs = state.endsAt - Date.now();
+      if (state.remainMs > 0) {
+        armTick();
+        emit('tick');
+        return;
+      }
+      completePhase();
+    }, nextChange);
+    state.timer = timer;
+    timer.unref?.();
   }
 
   function startTick() {
@@ -126,15 +138,7 @@ function createPomodoro({ profile, notify, onChange }) {
     armTick();
   }
 
-  function tick() {
-    state.timer = null;
-    if (!state.running) return;
-    state.remainMs = state.endsAt - Date.now();
-    if (state.remainMs > 0) {
-      armTick();
-      emit('tick');
-      return;
-    }
+  function completePhase() {
     controlRevision++;
     state.running = false;
     if (state.phase === 'work') {
@@ -209,11 +213,16 @@ function createPomodoro({ profile, notify, onChange }) {
     },
     pause() {
       if (!state.running) return publicState();
+      const remaining = state.endsAt - Date.now();
+      stopTick();
+      if (remaining <= 0) {
+        completePhase();
+        return publicState();
+      }
       controlRevision++;
-      state.remainMs = Math.max(0, state.endsAt - Date.now());
+      state.remainMs = remaining;
       state.running = false;
       state.endsAt = 0;
-      stopTick();
       emit();
       return publicState();
     },

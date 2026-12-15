@@ -282,6 +282,95 @@ test('Focus cancels old ticks on pause and skips missed ticks after a late wake'
   assert.equal(timer.state().running, false);
 });
 
+function delayedFocus(t) {
+  let now = 500;
+  const pending = new Set();
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(global, 'setTimeout', callback => {
+    const handle = { fire() { pending.delete(handle); callback(); } };
+    pending.add(handle);
+    return handle;
+  });
+  t.mock.method(global, 'clearTimeout', handle => pending.delete(handle));
+  const log = [];
+  const settings = { pomoBlocklist: ['example.test'] };
+  const profile = { data: { settings }, saveSoon: () => log.push('save'), saveSettingsPatch: () => log.push('patch') };
+  const timer = createPomodoro({
+    profile,
+    notify: title => log.push(title),
+    onChange: (kind, state) => log.push([kind, state]),
+  });
+  t.after(() => assert.deepEqual(settings, { pomoBlocklist: ['example.test'] }));
+  return { timer, log, pending, advance(ms) { now += ms; } };
+}
+
+for (const phase of ['work', 'break']) {
+  for (const action of ['pause', 'toggle']) {
+    for (const delta of [-1, 0, 1]) {
+      test(`Focus ${action} at ${phase} deadline ${delta}ms with callback still queued`, t => {
+        const { timer, log, pending, advance } = delayedFocus(t);
+        const start = timer.start(phase, { workMs: 60000, breakMs: 60000 });
+        const approved = timer.captureControlApproval();
+        const [old] = pending;
+        advance(60000 + delta);
+        const result = timer[action]();
+        const work = phase === 'work';
+        const early = delta < 0;
+        const expected = {
+          ...start, running: false, endsAt: 0,
+          phase: early ? phase : work ? 'break' : 'work',
+          remainMs: early ? 1000 : work ? 300000 : 1500000,
+          blocking: early ? work : !work,
+        };
+        assert.deepEqual(result, expected);
+        assert.equal(timer.blocks('https://example.test/'), expected.blocking);
+        assert.equal(approved(), false);
+        assert.equal(pending.size, 0);
+        timer.pause();
+        old.fire();
+        const notices = early ? [] : [work ? 'Work done' : 'Break over'];
+        assert.deepEqual(log, [['event', start], ...notices, ['event', expected]]);
+      });
+    }
+  }
+}
+
+test('Focus ignores buffered callbacks across same-deadline restart, pause/resume and completion', t => {
+  const { timer, log, pending, advance } = delayedFocus(t);
+  const dexi = createDexiPomodoro(timer);
+  const first = timer.start('work', { workMs: 60000 });
+  const [original] = pending;
+  timer.reset();
+  assert.equal(timer.startSession('work', { workMin: 1, breakMin: 7 }).endsAt, first.endsAt);
+  const [paused] = pending;
+  advance(1234);
+  assert.equal(timer.pause().remainMs, 59000);
+  assert.equal(timer.toggle().endsAt, first.endsAt);
+  const [active] = pending;
+  advance(58766);
+  original.fire();
+  paused.fire();
+  assert.deepEqual([...pending], [active]);
+  assert.equal(log.length, 5);
+  assert.equal(dexi('pause').state.remainMs, 420000);
+  assert.equal(timer.state().running, false);
+  timer.toggle();
+  const [rest] = pending;
+  active.fire();
+  assert.deepEqual([...pending], [rest]);
+  advance(420000);
+  rest.fire();
+  assert.equal(timer.state().workMin, 25);
+  assert.equal(timer.state().remainMs, 1500000);
+  timer.toggle();
+  const [next] = pending;
+  rest.fire();
+  assert.deepEqual([...pending], [next]);
+  assert.deepEqual(log.map(item => typeof item === 'string' ? item : item[0]), [
+    'event', 'event', 'event', 'event', 'event', 'Work done', 'event', 'event', 'Break over', 'event', 'event',
+  ]);
+});
+
 test('a brand-new idle Focus Timer and Dexi status reflect the same clamped saved work duration without writing', () => {
   for (const [saved,expected] of [[42,42],['75.9',75],[1000,180],[0,1],['not a duration',25],[undefined,25]]) {
     const settings={pomoWorkMin:saved,pomoBreakMin:9,pomoSound:'rain',pomoVolume:33,pomoBlocklist:['fixture.test']};
