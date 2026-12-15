@@ -420,3 +420,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-160:** Offline review of reopened-tab persistence passed 57 checks on the proposed patch against E-dev `edbf4c4`. Fresh restore recovered the reopened tab from a temporary fixture; immediate normal quit and a second account were preserved. A delayed successful reopen adds one existing full session save when no save is pending. No landing, native crash guarantee, or release sign-off.
 
 - **DEXI-DEXERION-161:** Independently verified the reopened-tab persistence fix landed on E-dev `e3f103d`. Only the two reviewed files changed; all 57 prior offline checks apply. The existing save delay remains and crash recovery in the installed browser is unverified. S-Release is unchanged.
+
+- **DEXI-DEXERION-162:** Reproduced a report text-save failure on E-dev `e3f103d` with an offline write stub: the editor can receive success while the saved copy stays unchanged. Four neighboring controls passed, including stale-edit rejection and keeping session-only conversations off disk. Sent to the builder for a targeted fix; no real data or release change.
