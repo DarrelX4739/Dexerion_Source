@@ -396,3 +396,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-146:** Verified the Linux updater’s restart-only retry in six focused and two additional offline checks. A separate base-and-candidate check found the in-window Close control remains disabled while the first automatic restart is pending. Landing held for lifecycle and packaged update verification; no native install, deployment, workflow or release action.
 
 - **DEXI-DEXERION-147:** Independently verified Linux updater restart R2 with all eight focused and five extra offline tests passing. Close now works after confirmed installation during the initial restart, never while installation remains active. Exact renderer and test change remains held pending an authorized packaged Linux update check; no native install, workflow, or release action.
+
+- **DEXI-DEXERION-148:** Held the startup link recovery patch at E-dev `94ab4fc`. The 25-case focused suite passed; a separate mocked lifecycle check showed an unprocessed link can be lost if the replacement window closes during append. No real browser launch, product branch change or release sign-off.
