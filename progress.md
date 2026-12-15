@@ -390,3 +390,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-143:** Independent QA cleared exact custom-model routing R3 against E-dev `5e65a5e` after 157 focused and eight additional offline checks. Explicit quiz marking and a mocked task-list confirmation passed, as did earlier image and connection checks. Not yet landed; no Windows, live-provider, or release sign-off.
 
 - **DEXI-DEXERION-144:** Independently verified E-dev `94ab4fc` contains the exact two reviewed custom model routing files and no other tree changes from `5e65a5e`. Prior 157 focused and eight additional offline checks apply to these matching files. S-Release `c5958fe` unchanged; Windows installer and live-provider checks remain open.
+
+- **DEXI-DEXERION-145:** Reviewed foreground tab-row reuse R1 against E-dev `94ab4fc`. All 18 independent offline DOM checks passed. Landing is held pending actual browser interaction, favicon and accessibility verification and representative performance evidence. No whole-browser speed gain established; S-Release unchanged.
