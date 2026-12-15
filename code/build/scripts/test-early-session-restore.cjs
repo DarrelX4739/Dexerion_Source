@@ -75,7 +75,7 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
     between("  const CLOSE_GRACE_MS", "  // Hang fix: persistAll()")+
     between("  function restoreSessionOrNewTab(", "  function openOnboarding("), context);
   return {open:saved=>windows.get(context.newWindow(null,"personal",saved)),persisted, persist:context.persistAll,
-    restore:context.restoreSessionOrNewTab, windows, registered, openExternal:context.openExternalUrl,
+    restore:context.restoreSessionOrNewTab, context, windows, registered, openExternal:context.openExternalUrl,
     runTimers(){for (const [id,fn] of timerCallbacks) { timerCallbacks.delete(id); fn(); }},
   };
 }
@@ -100,6 +100,53 @@ test('after shell-ready, real tab state takes over and a closed tab does not rea
   assert.deepEqual(f.persisted.at(-1)[0].tabs, [{url:'https://two.example/',title:'Loaded',groupId:null,workspaceId:workId}]);
   assert.equal(f.persisted.at(-1)[0].activeIndex,0);
   assert.equal(f.persisted.at(-1)[0].activeWorkspace,workId);
+});
+
+test('stored windows allocate and load ordinary tabs and shared pins only on first selection', () => {
+  const pin = {url:'https://fixture.invalid/pin',workspaceId:workId,pinned:true};
+  const row = {...saved,accountId:'personal',tabs:[...saved.tabs,pin]};
+  const {context,restore,windows} = fixture({savedWindows:[row]});
+  const views = [], loads = [];
+  // Replace the lifecycle fixture's tab stubs with the real creation and activation paths.
+  Object.assign(context, {
+    tabSeq:0, parity:require('../../code/src/main/browser-parity'),
+    sleepGuard:require('../../code/src/main/sleep-guard').createSleepGuard(),
+    layout(){}, detachView(){}, persistSoon(){}, clearTabCredentials(){}, nowPlaying:{sync(){},setVisible(){}},
+    createTabView(_winId,id) {
+      views.push(id);
+      return {setVisible(){},webContents:{stopFindInPage(){},async loadURL(url){loads.push([id,url]);}}};
+    },
+  });
+  vm.runInContext(between('  function resolveInput(', '  let privateWindows;')+
+    between('  function newTab(', '  function sleepDecision(')+
+    between('  function clearSplit(', '  function splitSurfaceAvailable(')+
+    between('  function ensureWorkspaceTab(', '  function moveToWorkspace('), context);
+
+  restore();
+  const [st] = windows.values();
+  st.win.webContents.emit('did-finish-load');
+  const byUrl = new Map(Array.from(st.tabs.values(), tab => [tab.url,tab]));
+  const [main,work,shared] = row.tabs.map(tab => byUrl.get(tab.url));
+  assert.ok(main && work && shared?.pinned);
+  assert.equal(main.pinned,false);
+  assert.equal(work.pinned,false);
+  function checkSelection(...selected) {
+    assert.equal(st.active,selected.at(-1).id);
+    assert.deepEqual(views,selected.map(tab => tab.id), 'only selected tabs should allocate a view, once each');
+    assert.deepEqual(loads,selected.map(tab => [tab.id,tab.url]), 'only selected tabs should load, once each');
+  }
+  checkSelection(work);
+  assert.equal(main.view,null);
+  assert.equal(shared.view,null);
+
+  context.selectWorkspace(st,'main');
+  checkSelection(work,main);
+  assert.equal(shared.view,null);
+  context.focusWorkspaceTab(st,shared.id);
+  assert.equal(st.activeWorkspace,'main');
+  checkSelection(work,main,shared);
+  context.focusWorkspaceTab(st,shared.id);
+  checkSelection(work,main,shared);
 });
 
 test('external activation restores and shows the existing normal window without duplicating it', () => {
