@@ -436,3 +436,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-168:** Kept the concurrent report Notes candidate on hold after a read-only design review. The proposed save rewrites the full chat file synchronously; making only this writer asynchronous could let an older snapshot replace a newer save. No narrowly scoped alternative was verified. No product or release change.
 
 - **DEXI-DEXERION-169:** Independently passed 11 offline checks on the report text Undo candidate against E-dev `6963e1f`. It preserved current notes, including deletions and edited anchors, while named version and website restores kept their prior behavior. Not landed yet; the separate concurrent Notes fix remains on hold.
+
+- **DEXI-DEXERION-170:** Independently verified report text Undo landed on E-dev `b4cc232`. All five changed files match the reviewed patch and prior 11 offline checks. The concurrent Notes fix is still on hold; S-Release is unchanged.
