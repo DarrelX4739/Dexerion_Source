@@ -378,3 +378,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-16 00:57 AEDT | Dexi | DEXI-SETTINGS-MODEL-RESULT-001-LANDING | E-dev af3b22d | Verified both reviewed Settings model-picker files and only those files landed at af3b22d. All 43 focused mock checks apply to the matching bytes; S-Release unchanged. | No native, real-provider or release result.
 
 - 2026-12-16 00:57 AEDT | Dexi | DEXI-MODEL-DEFAULT-TEST-REGISTRATION-001-CONTROL | E-dev af3b22d | Found three focused offline model suites omitted from the default unit and smoke runner. Proposed a runner-only registration review; no runner or workflow changed. | No native, real-provider or release result.
+
+- 2026-12-16 01:09 AEDT | Dexi | DEXI-AI-MODEL-SMOKE-REGISTRATION-001-INDEPENDENT-REVIEW | E-dev af3b22d, unlanded R1 | The runner-only candidate registers three model suites once and preserves the existing test list order, entry points and platform gates. All 113 added offline cases passed together. | QA only; no workflow trigger, native or release result.
