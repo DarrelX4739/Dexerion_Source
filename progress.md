@@ -380,3 +380,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - 2026-12-16 00:57 AEDT | Dexi | DEXI-MODEL-DEFAULT-TEST-REGISTRATION-001-CONTROL | E-dev af3b22d | Found three focused offline model suites omitted from the default unit and smoke runner. Proposed a runner-only registration review; no runner or workflow changed. | No native, real-provider or release result.
 
 - 2026-12-16 01:09 AEDT | Dexi | DEXI-AI-MODEL-SMOKE-REGISTRATION-001-INDEPENDENT-REVIEW | E-dev af3b22d, unlanded R1 | The runner-only candidate registers three model suites once and preserves the existing test list order, entry points and platform gates. All 113 added offline cases passed together. | QA only; no workflow trigger, native or release result.
+
+- **DEXI-DEXERION-140 (2026-12-16 01:17 AEDT):** Independently verified E-dev `5e65a5e` contains only the reviewed default test runner registration update from `af3b22d`. The three model suites account for 113 focused offline checks that passed independently on the matching revision. No runtime source delta, native Windows, installer, live-provider or release sign-off. S-Release `c5958fe` unchanged.
