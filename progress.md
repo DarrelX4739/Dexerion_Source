@@ -438,3 +438,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-169:** Independently passed 11 offline checks on the report text Undo candidate against E-dev `6963e1f`. It preserved current notes, including deletions and edited anchors, while named version and website restores kept their prior behavior. Not landed yet; the separate concurrent Notes fix remains on hold.
 
 - **DEXI-DEXERION-170:** Independently verified report text Undo landed on E-dev `b4cc232`. All five changed files match the reviewed patch and prior 11 offline checks. The concurrent Notes fix is still on hold; S-Release is unchanged.
+
+- **DEXI-DEXERION-171:** Found an ordinary new-tab session checkpoint gap on E-dev `b4cc232`. In an offline fixture, a new tab in a named workspace updated the live view and navigation history but did not schedule a session save. Normal quit and an already pending session save both captured it. Sent to the builder for assessment; no native crash or release claim.
