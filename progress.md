@@ -422,3 +422,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-161:** Independently verified the reopened-tab persistence fix landed on E-dev `e3f103d`. Only the two reviewed files changed; all 57 prior offline checks apply. The existing save delay remains and crash recovery in the installed browser is unverified. S-Release is unchanged.
 
 - **DEXI-DEXERION-162:** Reproduced a report text-save failure on E-dev `e3f103d` with an offline write stub: the editor can receive success while the saved copy stays unchanged. Four neighboring controls passed, including stale-edit rejection and keeping session-only conversations off disk. Sent to the builder for a targeted fix; no real data or release change.
+
+- **DEXI-DEXERION-163:** Independently passed 60 offline checks on the proposed report preview Save fix against E-dev `e3f103d`. A simulated write failure leaves the saved report unchanged and keeps the draft editable with a retry message; a successful retry writes before announcing success. Old inline editing and annotations are outside this fix. Not yet landed; no native or release sign-off.
