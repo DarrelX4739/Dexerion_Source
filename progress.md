@@ -476,3 +476,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-188:** Saved Sessions Remove-focus R1 passed 31 existing offline checks and nine independent controls. Search focus and newer drafts stayed in place; the normal fallback still worked, and overlapping removals ran once per approved row. Native dialog, keyboard and accessibility remain unverified. Sent to the builder; no merge or release action.
 
 - **DEXI-DEXERION-189:** Independently verified Saved Sessions Remove-focus R1 landed on E-dev `9c4afc9`. Only the reviewed renderer and existing fixture changed, so the 40 prior offline checks apply. All workflows and S-Release are unchanged. No installed or native verification.
+
+- **DEXI-DEXERION-190:** In an offline Privacy fixture on E-dev `9c4afc9`, a successful reset of a fictional saved permission pulled keyboard focus out of a newer edit. The draft remained intact, and only one reset request was sent. Sent the focus issue to the builder; no actual permissions, device, product code or release changed.
