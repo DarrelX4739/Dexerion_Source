@@ -11178,7 +11178,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     const candidates = list.filter(p => !denied(p.url, p.tabId));
     const exact = new Map(candidates.map(p => [p.tabId, { p, t: p.originalTab }]));
     const candidateIds = new Set(candidates.map(p => p.tabId));
-    const sleep = new Set(list.slice(0, maxTabs).filter(p => candidateIds.has(p.tabId)).filter(p => p.asleep || p.lazy).map(p => p.tabId));
+    // Freeze the wake subset separately from the report. Each window owns its
+    // workspace, and a later switch must not add tabs to an existing approval.
+    const sleep = new Set(list.slice(0, maxTabs)
+      .filter(p => candidateIds.has(p.tabId) && (p.asleep || p.lazy) &&
+        consentTabs.canWake(windows.get(p.windowId), p, accountId))
+      .map(p => p.tabId));
     let mayWake = false;
     if (sleep.size) {
       const choice = await askSkill(st, { skill: 'wake_tabs', tier: 2 }, {
@@ -11210,6 +11215,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           return { st: w, t };
         };
         if (!start()) return { ok: false, reason: 'tab changed or closed after consent' };
+        if ((p.asleep || p.lazy) && !wake) return { ok: false, reason: 'asleep' };
         return readTabById(tabId, { scope, allowWake: wake,
           settleMs: research.INSPECT_SETTLE_MS, extractMs: research.INSPECT_EXTRACT_MS,
           gate: (url) => denied(url, tabId) || (url !== p.url ? { reason: 'tab navigated after consent' } : null),
