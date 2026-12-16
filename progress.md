@@ -444,3 +444,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-172:** Held the Downloads Retry feedback candidate on E-dev `b4cc232`. The exact 65 offline checks passed, but additional cases showed both definite and unknown retry outcomes disappear if the first list refresh fails and a later refresh succeeds. No retry was replayed; no product or release change.
 
 - **DEXI-DEXERION-173:** Independently passed 82 offline checks on Downloads Retry feedback R2 against E-dev `b4cc232`. Definite and unknown outcomes survive a failed list refresh, without replaying Retry; outdated warnings clear when the row becomes ineligible. Sent back for normal E-dev landing. No installed download or release verification.
+
+- **DEXI-DEXERION-174:** Independently verified Downloads Retry feedback landed on E-dev `402719b`. Only the two reviewed files changed, so all 82 prior offline checks apply. S-Release is unchanged; no installed transfer or release sign-off.
