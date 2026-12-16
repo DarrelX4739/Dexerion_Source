@@ -43,18 +43,19 @@ function validReadingList(rows) {
 function writeJsonAtomic(file, value, { requireFlush = false } = {}) {
   const tmp = file + (requireFlush ? '.explicit-' + randomUUID() : '') + '.tmp';
   const text = JSON.stringify(value, null, 2);
-  let ownsTemp = false;
+  let ownsTemp = false, flushed = true;
   try {
     const fd = requireFlush ? fs.openSync(tmp, 'wx', 0o600) : fs.openSync(tmp, 'w');
     ownsTemp = requireFlush;
     try {
       fs.writeFileSync(fd, text);
       if (requireFlush) fs.fsyncSync(fd);
-      else { try { fs.fsyncSync(fd); } catch { /* autosave flush is best effort */ } }
+      else { try { fs.fsyncSync(fd); } catch { flushed = false; } }
     } finally {
       fs.closeSync(fd);
     }
     fs.renameSync(tmp, file);   // Node's rename replaces an existing file on Windows too
+    return flushed; // Only after the replacement succeeded.
   } catch (error) {
     if (ownsTemp) { try { fs.unlinkSync(tmp); } catch {} }
     throw error;
@@ -671,6 +672,7 @@ class ProfileStore {
   }
 
   load() {
+    this._savedGraphicsMode = null;
     fs.mkdirSync(this.dir, { recursive: true });
     // Migrate the legacy schedule.json to focus.json once (data preserved).
     try {
@@ -734,6 +736,7 @@ class ProfileStore {
             // every file has been read) so it can never flush defaults over a
             // file that has not been read yet.
             const migratedGpu = adaptivePower.migrateGpuMode(this.data.settings.gpuMode);
+            if (adaptivePower.GPU_MODES.includes(raw.gpuMode)) this._savedGraphicsMode = raw.gpuMode;
             if (migratedGpu.changed) {
               this.data.settings.gpuMode = migratedGpu.value;
               this._migratedGpuMode = true;
@@ -784,6 +787,20 @@ class ProfileStore {
     }
   }
 
+  hasSavedGraphicsMode(mode) {
+    return !this._unreadableSettings && adaptivePower.GPU_MODES.includes(mode)
+      && this._savedGraphicsMode === mode && this.data.settings.gpuMode === mode;
+  }
+
+  // Both settings writers report the exact field after flush and replacement.
+  // A partial patch to another field may preserve evidence, never create it.
+  _writeSettings(value, requireFlush, includesGraphics) {
+    const mode = value.gpuMode;
+    const flushed = writeJsonAtomic(this._path('settings'), value, { requireFlush });
+    this._savedGraphicsMode = flushed && adaptivePower.GPU_MODES.includes(mode)
+      && (includesGraphics || this._savedGraphicsMode === mode) ? mode : null;
+  }
+
   // Settings controls write only their approved fields. Unrelated tab or
   // history failures must not turn a committed preference into a false error.
   saveSettingsPatch(change,{requireFlush=false}={}) {
@@ -793,14 +810,16 @@ class ProfileStore {
     let current;
     try {
       current = readJson(file);
+      if (current?.gpuMode !== this._savedGraphicsMode) this._savedGraphicsMode = null;
       if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
     } catch (error) {
+      this._savedGraphicsMode = null;
       if (error.code !== 'ENOENT' || !isMissingFile(file)) return false;
       current = {};
     }
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      writeJsonAtomic(file, { ...current, ...change },{requireFlush});
+      this._writeSettings({ ...current, ...change }, requireFlush, Object.hasOwn(change, 'gpuMode'));
       Object.assign(this.data.settings, change);
       return true;
     } catch {
@@ -827,7 +846,8 @@ class ProfileStore {
         const val = key === 'accounts'
           ? { accounts: this.data.accounts, defaultAccountId: this.data.defaultAccountId }
           : this.data[key];
-        writeJsonAtomic(this._path(key), val);
+        if (key === 'settings') this._writeSettings(val, false, true);
+        else writeJsonAtomic(this._path(key), val);
       }
       const recovery = [];
       if (this._unreadableSessionFiles.size) {
