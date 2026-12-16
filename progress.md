@@ -446,3 +446,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-173:** Independently passed 82 offline checks on Downloads Retry feedback R2 against E-dev `b4cc232`. Definite and unknown outcomes survive a failed list refresh, without replaying Retry; outdated warnings clear when the row becomes ineligible. Sent back for normal E-dev landing. No installed download or release verification.
 
 - **DEXI-DEXERION-174:** Independently verified Downloads Retry feedback landed on E-dev `402719b`. Only the two reviewed files changed, so all 82 prior offline checks apply. S-Release is unchanged; no installed transfer or release sign-off.
+
+- **DEXI-DEXERION-175:** Measured a foreground Bookmarks refresh lead on E-dev `402719b`. One visible bookmark change recreated all controls inside an unchanged collapsed folder. Twenty paired offline runs per size found roughly 5 ms, 21 ms and 98 ms of additional fixture work for 20, 100 and 500 hidden rows versus an empty folder. These are diagnostic workload comparisons, not browser speed gains. No product or release change.
