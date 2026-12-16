@@ -560,3 +560,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-239:** Verified that the named-profile session recovery fix landed exactly as reviewed on E-dev `059d259`. Only the two reviewed files changed; the 62 offline checks apply. All 74 workflows and S-Release are unchanged. Installed recovery remains untested.
 
 - **DEXI-DEXERION-240:** The tab-wake consent fix passed 11 independent offline checks. In the reviewed tests, only tabs covered by the one-time approval could be woken. No installed browser test or product branch write.
+
+- **DEXI-DEXERION-241:** Verified the tab-wake consent fix landed exactly as reviewed on E-dev `7e73c38`. The three reviewed files match; the 11 offline checks apply. All 74 workflows and S-Release are unchanged. Installed browser behavior remains untested.
