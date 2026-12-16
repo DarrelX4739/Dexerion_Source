@@ -344,7 +344,7 @@
         const generation = watchGeneration;
         row.transport.setAttribute('aria-disabled', 'true');
         feedback.hidden = true;
-        const ok = await bridge.invoke('dex:now-playing-action', id, action).catch(() => false);
+        const ok = await bridge.invoke('dex:now-playing-action', id, action, row.documentId).catch(() => false);
         row.transport.removeAttribute('aria-disabled');
         if (!watching || watchGeneration !== generation || ok) return;
         feedback.textContent = action === 'pause'
@@ -388,6 +388,7 @@
             list.append(root);
           }
           row.muted = item.muted;
+          row.documentId = item.documentId;
           row.paused = Boolean(item.paused);
           row.root.toggleAttribute('data-playing-paused', row.paused);
           row.root.toggleAttribute('data-current', item.active);

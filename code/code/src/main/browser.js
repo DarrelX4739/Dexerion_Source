@@ -5050,8 +5050,8 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     nowPlaying.setVisible(nowPlayingSender(e), visible);
     return true;
   });
-  ipcMain.handle('dex:now-playing-action', (e, id, action) =>
-    nowPlaying.action(nowPlayingSender(e), id, action));
+  ipcMain.handle('dex:now-playing-action', (e, id, action, documentId) =>
+    nowPlaying.action(nowPlayingSender(e), id, action, documentId));
   const sidebarStopwatches=new WeakMap();
   function sidebarStopwatch(st, action) {
     let run=sidebarStopwatches.get(st);

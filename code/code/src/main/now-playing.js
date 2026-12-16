@@ -56,6 +56,9 @@ function createNowPlaying(publish, activate) {
   const mutedHere = new WeakMap();
   const pausedHere = new WeakMap();
   const pending = new WeakMap();
+  // Unique across tabs, including replacement WebContents under the same tab id.
+  const documents = new WeakMap();
+  let nextDocument = 0;
 
   function contents(tab) {
     if (!tab?.view || tab.sleeping || tab.lazy || tab.failure) return null;
@@ -75,7 +78,12 @@ function createNowPlaying(publish, activate) {
     return {id,title:(tab.title || wc.getTitle() || 'Media tab').slice(0,160),muted,active:id===st.active,...(paused ? {paused:true} : {})};
   }
   function entries(st,rec) {
-    return [...rec.watching].map(([id,{wc}])=>entry(st,id,wc,true)).filter(Boolean);
+    return [...rec.watching].map(([id,{wc}]) => {
+      const row = entry(st,id,wc,true);
+      if (!row) return null;
+      if (!documents.has(wc)) documents.set(wc, ++nextDocument);
+      return { ...row, documentId: documents.get(wc) };
+    }).filter(Boolean);
   }
   // One requested snapshot, no polling or new tabs. Keep document identity
   // in main only so a navigation during consent cannot retarget the action.
@@ -130,7 +138,8 @@ function createNowPlaying(publish, activate) {
       const listeners = [
         ['audio-state-changed', changed],
         ['page-title-updated', changed],
-        ['did-navigate', changed],
+        // A snapshot during loading can still describe the outgoing player.
+        ['did-navigate', () => { documents.delete(wc); changed(); }],
         ['destroyed', destroyed],
       ];
       for (const [event, handler] of listeners) wc.on(event, handler);
@@ -185,17 +194,20 @@ function createNowPlaying(publish, activate) {
     } catch { return false; }
   }
 
-  function action(st, id, command) {
+  function action(st, id, command, documentId) {
     const rec = open.get(st);
     if (!rec || typeof id !== 'string') return false;
     const wc=rec.watching.get(id)?.wc,item=entry(st,id,wc,true);
     if (!item) return false;
-    if (command === 'pause' || command === 'resume') return changePlayback(st,id,wc,command);
+    if (command === 'pause' || command === 'resume') {
+      if (!documents.has(wc) || documents.get(wc) !== documentId) return false;
+      return changePlayback(st,id,wc,command);
+    }
     return apply(st,{...item,wc,url:wc.getURL()},command,true);
   }
 
   // Never carry mute or pause bookkeeping across a real navigation.
-  function forgetDocument(wc) { mutedHere.delete(wc); pausedHere.delete(wc); pending.delete(wc); }
+  function forgetDocument(wc) { documents.delete(wc); mutedHere.delete(wc); pausedHere.delete(wc); pending.delete(wc); }
   return { setVisible, sync, refresh, action, list, apply, forgetDocument };
 }
 

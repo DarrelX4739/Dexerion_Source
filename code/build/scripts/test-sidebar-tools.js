@@ -70,7 +70,9 @@ test('Now Playing observes only open tools, only their own awake tabs, and safel
   audio.audible = true;
   audio.emit('audio-state-changed');
   await Promise.resolve();
-  assert.deepEqual(reports.get(first), [{ id: 'player', title: 'Loopback audio', muted: false, active: false }]);
+  const [{documentId,...row}]=reports.get(first);
+  assert.ok(Number.isSafeInteger(documentId));
+  assert.deepEqual(row,{ id: 'player', title: 'Loopback audio', muted: false, active: false });
   assert.equal(controls.action(first, 'player', 'mute'), true);
   assert.equal(audio.muted, true);
   assert.equal(reports.get(first)[0].muted, true);
@@ -853,6 +855,10 @@ function mediaTransportFixture(t, { audio = '<audio src="/tone"></audio>', audib
   const controller=createNowPlaying((who,items)=>updates.push({who,items}),(who,id)=>selections.push([who,id]));
   return {
     controller,wc,peer,st,another,updates,selections,
+    playback(command) {
+      const row=updates.findLast(u=>u.who===st)?.items.find(item=>item.id==='local');
+      return controller.action(st,'local',command,row?.documentId);
+    },
     get document(){return origin.document;},
     get first(){return origin.document.querySelector('audio');},
     info(el=origin.document.querySelector('audio')){return origin.player(el);},
@@ -869,12 +875,12 @@ test('Now Playing pauses the chosen tab, retains its row through the event, and 
   const quiet=f.document.querySelector('audio[muted]'), waiting=f.document.querySelector('video');
   quiet.muted=true;
   f.info(waiting).paused=true;
-  assert.equal(ctl.action(f.st,'local','pause'),false);
+  assert.equal(f.playback('pause'),false);
   ctl.setVisible(f.st,true); ctl.setVisible(f.another,true);
   assert.equal(ctl.action(f.st,'peer','pause'),false);
   assert.equal(f.peer.scripts,0);
   assert.equal(ctl.apply(f.st,ctl.list(f.st)[0],'pause'),false,'Dexi action set is unchanged');
-  assert.equal(await ctl.action(f.st,'local','pause'),true);
+  assert.equal(await f.playback('pause'),true);
   assert.equal(f.wc.muted,false);
   assert.equal(f.info().pauseCount,1);
   assert.equal(f.info(quiet).pauseCount,0);
@@ -885,7 +891,7 @@ test('Now Playing pauses the chosen tab, retains its row through the event, and 
   ctl.setVisible(f.st,false);
   ctl.setVisible(f.st,true);
   assert.equal(f.updates.at(-1).items[0].paused,true);
-  assert.equal(await ctl.action(f.st,'local','resume'),true);
+  assert.equal(await f.playback('resume'),true);
   assert.equal(f.info().playCount,1);
   assert.equal(f.info(quiet).playCount,0);
   assert.equal(f.info(waiting).playCount,0);
@@ -897,22 +903,22 @@ test('Now Playing never resumes a new document or newer source and unsupported p
   const f=mediaTransportFixture(t);
   const ctl=f.controller;
   ctl.setVisible(f.st,true);
-  assert.equal(await ctl.action(f.st,'local','pause'),true);
+  assert.equal(await f.playback('pause'),true);
   f.first.setAttribute('src','/replacement');
-  assert.equal(await ctl.action(f.st,'local','resume'),false);
+  assert.equal(await f.playback('resume'),false);
   assert.equal(f.info().playCount,0);
   f.wc.audible=true;
   ctl.refresh(f.st);
   const onSecondPhase = f.wc.scripts+2;
   f.wc.runInNewDocument=true;
   f.wc.beforeScript=phase=>{if(phase===onSecondPhase)f.reload();};
-  assert.equal(await ctl.action(f.st,'local','pause'),false);
+  assert.equal(await f.playback('pause'),false);
   assert.equal(f.info().pauseCount,0,'an identical-URL new document lacks the prepare nonce');
-  assert.equal(await ctl.action(f.st,'local','resume'),false);
+  assert.equal(await f.playback('resume'),false);
   f.wc.beforeScript=null;
   f.reload('<div>Web Audio without an HTML player</div>');
   ctl.refresh(f.st);
-  assert.equal(await ctl.action(f.st,'local','pause'),false);
+  assert.equal(await f.playback('pause'),false);
   assert.equal(f.updates.at(-1).items[0].paused,undefined);
 });
 
@@ -920,34 +926,34 @@ test('Now Playing batches only one user action and keeps the exact player retrya
   const f=mediaTransportFixture(t);
   const ctl=f.controller;
   ctl.setVisible(f.st,true);
-  const first=ctl.action(f.st,'local','pause');
-  assert.equal(await ctl.action(f.st,'local','pause'),false);
+  const first=f.playback('pause');
+  assert.equal(await f.playback('pause'),false);
   assert.equal(await first,true);
   f.info().refuse=true;
-  assert.equal(await ctl.action(f.st,'local','resume'),false);
+  assert.equal(await f.playback('resume'),false);
   assert.equal(f.info().paused,true);
   assert.equal(f.updates.at(-1).items[0].paused,true);
   f.info().refuse=false;
-  assert.equal(await ctl.action(f.st,'local','resume'),true);
+  assert.equal(await f.playback('resume'),true);
   assert.equal(f.info().paused,false);
 });
 
 test('Now Playing keeps the same keyboard control when Pause becomes Resume',async t=>{
   const f=controlledMediaFocus(t);
-  f.snapshot([audioRow('Track'),audioRow('Peer')]);
+  f.snapshot([{...audioRow('Track'),documentId:17},audioRow('Peer')]);
   const transport=f.control('Pause Track');
   transport.focus();
   transport.click();
   transport.click();
   assert.equal(transport.getAttribute('aria-disabled'),'true');
-  assert.deepEqual(f.calls.filter(([channel])=>channel==='dex:now-playing-action'),[['dex:now-playing-action','Track','pause']]);
+  assert.deepEqual(f.calls.filter(([channel])=>channel==='dex:now-playing-action'),[['dex:now-playing-action','Track','pause',17]]);
   await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
-  f.snapshot([{...audioRow('Track'),paused:true},audioRow('Peer')]);
+  f.snapshot([{...audioRow('Track'),documentId:17,paused:true},audioRow('Peer')]);
   assert.equal(f.control('Resume Track'),transport);
   assert.equal(f.doc.activeElement,transport);
   assert.match(f.panel.querySelector('[data-playing-paused]').textContent,/Player paused/);
   transport.click();
-  assert.deepEqual(f.calls.at(-1),['dex:now-playing-action','Track','resume']);
+  assert.deepEqual(f.calls.at(-1),['dex:now-playing-action','Track','resume',17]);
 });
 
 test('Focus timer uses a separate hourglass in both the catalog and compact launch button', t => {
@@ -961,4 +967,71 @@ test('Focus timer uses a separate hourglass in both the catalog and compact laun
   assert.equal(start.getAttribute('aria-label'),'Start focus timer');
   assert.equal(start.querySelector('svg path').getAttribute('d'),timer.iconPath);
   assert.equal(start.querySelector('svg').getAttribute('aria-hidden'),'true');
+});
+
+for (const command of ['pause','resume']) {
+  test('Now Playing rejects stale '+command+' on identical reload and accepts the refreshed row',async t=>{
+    const f=mediaTransportFixture(t), ui=controlledMediaFocus(t);
+    const {controller:ctl,st,wc}=f;
+    let result;
+    ui.win.dexerion.invoke=async(channel,...args)=>{
+      assert.equal(channel,'dex:now-playing-action');
+      return result=Promise.resolve(ctl.action(st,...args));
+    };
+    const click=async label=>{
+      result=null;
+      ui.control(label+' Fixture').click();
+      assert.ok(result);
+      const ok=await result;
+      await new Promise(resolve=>setImmediate(resolve));
+      return ok;
+    };
+    ctl.setVisible(st,true);
+    const latest=()=>f.updates.at(-1).items;
+    if(command==='resume') assert.equal(await ctl.action(st,'local','pause',latest()[0].documentId),true);
+    ui.snapshot(structuredClone(latest()));
+    const label=command==='pause'?'Pause':'Resume';
+    const original=ui.control(label+' Fixture');
+    // Keep the old snapshot on screen while main observes a same-title, same-URL reload.
+    f.reload();
+    wc.audible=true;
+    ctl.sync(st);
+    const loading=latest()[0].documentId;
+    wc.emit('did-navigate');
+    await Promise.resolve();
+    if(command==='resume') assert.equal(await ctl.action(st,'local','pause',latest()[0].documentId),true);
+    const count=wc.scripts;
+    assert.equal(await click(label),false);
+    assert.equal(wc.scripts,count);
+    assert.equal(ui.panel.querySelector('.sidebar-media-feedback').hidden,false);
+    assert.equal(ctl.action(st,'local',command,loading),false);
+    assert.equal(ctl.action(st,'local',command),false);
+    ui.snapshot(structuredClone(latest()));
+    assert.equal(ui.control(label+' Fixture'),original);
+    assert.equal(await click(label),true);
+    assert.equal(f.info().paused,command==='pause');
+    assert.equal(ui.panel.querySelector('.sidebar-media-feedback').hidden,true);
+  });
+}
+
+test('Now Playing keeps the displayed owner across focus, workspace and history changes only',async t=>{
+  const f=mediaTransportFixture(t), other=mediaTransportFixture(t);
+  const {controller:ctl,st,wc}=f;
+  st.tabs.set('other',other.st.tabs.get('local'));
+  ctl.setVisible(st,true);
+  const displayed=f.updates.at(-1).items[0].documentId;
+  st.active='other';
+  st.tabs.get('local').workspaceId='two';
+  f.document.defaultView.location.hash='track';
+  wc.getURL=()=>f.document.URL;
+  wc.emit('did-navigate-in-page',{},wc.getURL(),true);
+  ctl.sync(st);
+  assert.equal(await ctl.action(st,'local','pause',displayed),true);
+  assert.equal(await ctl.action(st,'local','resume',displayed),true);
+  assert.equal(other.wc.scripts,0);
+  st.tabs.delete('other');
+  st.tabs.set('local',other.st.tabs.get('local'));
+  ctl.sync(st);
+  assert.equal(await ctl.action(st,'local','pause',displayed),false);
+  assert.equal(other.wc.scripts,0);
 });
