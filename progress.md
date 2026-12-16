@@ -532,3 +532,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-225:** Independently reviewed the offline Tasks date rollover fix on E-dev `0124d6e`. All 100 shipped offline Tasks checks and eight separate controls passed, covering local dates, daylight saving, freshness, and unchanged connected-chat routing. This does not verify an installed build or live provider, and the review did not land the change.
 
 - **DEXI-DEXERION-226:** Verified the offline Tasks date rollover fix landed on E-dev `6250612`. Only the two reviewed files changed; the prior 108 offline checks apply. All 74 workflows and S-Release are unchanged. No installed or live-provider check was run.
+
+- **DEXI-DEXERION-227:** Reproduced a separate offline date issue when adding two Tasks together. A request sent just before midnight can show and save both deadlines one day late if processing starts after midnight. Absolute dates and canceling without a write passed. Sent to Wrok; no product or release branch change.
