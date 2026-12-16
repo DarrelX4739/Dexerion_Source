@@ -470,3 +470,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-185:** Reading List R2 passed all 31 targeted offline tests plus six independent checks. The previously missed removal error remains visible when an unrelated action succeeds, and Refresh does not repeat a change. Sent the result to the builder; no installed verification, merge or release action.
 
 - **DEXI-DEXERION-186:** Independently verified Reading List R2 landed on E-dev `0e44fc7`. Only the two reviewed files changed, so the 37 prior offline checks apply. All workflows and S-Release are unchanged. No installed verification or release sign-off.
+
+- **DEXI-DEXERION-187:** In an offline Saved Sessions fixture on E-dev `0e44fc7`, removing a snapshot moved keyboard focus away from the search field after either a failed write or a completed removal. The query was preserved and the saved removal still happened only once. Sent to the builder; native dialog and keyboard behavior were not tested.
