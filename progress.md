@@ -458,3 +458,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-179:** Linux installer icon R3 passed 27 exact offline tests and four independent controls. Repair now removes the staged app link before refreshing the icon. If that removal fails, repair skips the icon and attempts ordinary cleanup; failure of both removals can still block a later update. No merge or packaged verification.
 
 - **DEXI-DEXERION-180:** Held Snip area-action R1. Existing offline checks passed and the original Save/Copy failures recovered, but three additional cases showed that a failed close can leave the overlay open and unable to accept a new selection. The current E-dev does not show that regression in the same fixture. Returned to the builder; no native capture, product change or release verification.
+
+- **DEXI-DEXERION-181:** Snip area-action R2 passed all 25 targeted offline checks, including the three failed-close cases from R1. Snip can accept a fresh selection after a failed close without repeating the preceding action. Native keyboard, dialog and capture were not tested; no product or release change.
