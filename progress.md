@@ -506,3 +506,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-205:** Held the separate last-entry Reopen latest focus fix after 86 offline tests passed. It fixes one simulated focus behavior but loses focus in another model where hiding the button immediately moves focus to the page. Returned for revision. That behavior has not been verified in an installed browser. No product or release change.
 
 - **DEXI-DEXERION-206:** Last-entry Reopen latest focus R2 passed 114 offline tests and 13 independent simulated scenarios on E-dev `d1bf30e`. Search gains focus exactly once when the disappearing button still owns it, and a newer focus choice is preserved. No real history, installed test, product branch or release change.
+
+- **DEXI-DEXERION-207:** Verified the reviewed last-entry focus fix landed on E-dev `aa7cd0b`. Only the two reviewed files changed; the prior offline checks apply. All 74 workflows and S-Release are unchanged. Installed keyboard and release checks remain open.
