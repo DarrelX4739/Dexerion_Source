@@ -131,6 +131,8 @@ function entryCopy(row,tallies,ordinals){
   return {title,time,key,duplicate:tallies.get(key)>1?'Entry '+nth+' of '+tallies.get(key):''};
 }
 
+// Keep identity tied to the actual handlers, even for identical-looking rows.
+const rowActions=new WeakMap();
 function buildRow(row,copy){
   const item=document.createElement('li');item.className='dx-item';item.dataset.entryId=row.id;
   const content=document.createElement('div');content.className='recent-entry';
@@ -152,6 +154,7 @@ function buildRow(row,copy){
       (copy.duplicate?' · '+copy.duplicate:''));
     if(pending)button.setAttribute('aria-disabled','true');
     button.addEventListener('click',()=>mutate(action,row.id,button));
+    rowActions.set(button,{id:row.id,action});
     actions.appendChild(button);
   }
   item.append(content,actions);
@@ -170,6 +173,51 @@ function makeDay(date,i){
   group.setAttribute('role','list');
   panel.append(heading,group);
   return {panel,group};
+}
+
+// Focus is optional. Never let a DOM inspection or focus failure change a write result.
+function focusedControl(){
+  try{
+    if(!document.hidden&&document.hasFocus())return document.activeElement;
+  }catch{}
+}
+
+function usableControl(button){
+  // The temporary pending aria lock blocks activation but allows keyboard focus.
+  return button?.isConnected&&!button.disabled&&!button.closest('[hidden],[inert],[aria-hidden="true"],:disabled');
+}
+
+function rowAction(button){
+  const key=rowActions.get(button);
+  if(key&&list.contains(button)&&button.dataset.action===key.action&&
+    button.closest('[data-entry-id]')?.dataset.entryId===key.id&&usableControl(button))return key;
+}
+
+function focusAfterPaint(target,owner){
+  try{
+    if(!usableControl(target))return;
+    const active=focusedControl();
+    if(active===document.body||(owner===latest&&latest.hidden&&active===owner))target.focus();
+  }catch{}
+}
+
+function replaceRows(fragment){
+  // Sample afresh at each replacement, including after an awaited stale reread.
+  const source=pending&&focusedControl();
+  let target;
+  try{
+    const key=rowAction(source);
+    if(key){
+      target=Array.from(fragment.querySelectorAll('button')).find(button=>{
+        const candidate=rowActions.get(button);
+        return candidate?.id===key.id&&candidate.action===key.action;
+      });
+    }
+  }catch{}
+  list.replaceChildren(fragment);
+  try{
+    if(target&&!source.isConnected&&rowAction(target))focusAfterPaint(target);
+  }catch{}
 }
 
 function render(){
@@ -200,7 +248,7 @@ function render(){
     currentGroup.appendChild(buildRow(row,copy));
     visible.push(row.id);
   }
-  list.replaceChildren(fragment);
+  replaceRows(fragment);
   list.hidden=!visible.length;
   empty.hidden=Boolean(entries.length);
   nomatch.hidden=!entries.length||Boolean(visible.length);
@@ -250,12 +298,12 @@ async function mutate(action,id,button){
     if(!result?.ok){
       if(result?.reason==='stale'){
         announce('That closed tab is no longer available.',true);
-        const restoreFocus=document.activeElement===button;
+        const restoreFocus=focusedControl()===button;
         // A confirmed stale id must disappear even if refresh is unavailable.
         // Do not remove a same-address entry or loosen exact identity checks.
         entries=entries.filter(row=>row.id!==id);
         render();
-        if(restoreFocus&&document.activeElement===document.body)input.focus();
+        if(restoreFocus)focusAfterPaint(input);
         await load();
       }else{
         announce(action==='restore'?'The tab could not be reopened.':'The entry could not be removed.',true);
@@ -263,14 +311,16 @@ async function mutate(action,id,button){
       return;
     }
     // Update by the exact opaque id, not by moving index or duplicate URL.
-    const restoreFocus=document.activeElement===button;
+    const restoreFocus=focusedControl()===button;
     entries=entries.filter(row=>row.id!==id);
     render();
     announce(action==='restore'?'Tab reopened.':'Removed from Recently Closed.');
     if(restoreFocus){
-      const rows=list.querySelectorAll('[data-entry-id]');
-      const next=rows[Math.min(from,rows.length-1)]?.querySelector('[data-action="'+action+'"]');
-      (button===latest&&!latest.hidden ? latest : next||input).focus();
+      try{
+        const rows=list.querySelectorAll('[data-entry-id]');
+        const next=rows[Math.min(from,rows.length-1)]?.querySelector('[data-action="'+action+'"]');
+        focusAfterPaint(button===latest&&!latest.hidden ? latest : next||input,button);
+      }catch{}
     }
   }catch{
     announce(action==='restore'?'The tab could not be reopened.':'The entry could not be removed.',true);

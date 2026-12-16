@@ -85,6 +85,158 @@ test('Accounts Create keeps the validated draft on failure and permits a separat
   assert.deepEqual(f.draft(),['','','']);
 });
 
+async function pendingClosedRemoval(t) {
+  const ids=['a','b"] #opaque','c'];
+  const rows=ids.map(id=>({id,title:'Same',url:'https://fixture.test/same',closedAt:1700000000000}));
+  const calls=[],write=Promise.withResolvers(),refresh=Promise.withResolvers();
+  const d=await page(t,'recently-closed',(...args)=>{
+    calls.push(args);
+    if(args[0]==='dex:recently-closed-list')return calls.length===1?rows:refresh.promise;
+    return write.promise;
+  });
+  const q=d.querySelector('#q'),list=d.querySelector('#list');
+  const button=(i,action='restore')=>Array.from(list.querySelectorAll('[data-entry-id]'))
+    .find(row=>row.dataset.entryId===ids[i])?.querySelector('[data-action="'+action+'"]');
+  q.value='Same';
+  q.dispatchEvent(new d.defaultView.Event('input'));
+  const start=button(0,'remove');
+  start.focus();start.click();start.click();
+  const check=(message,reads=1)=>{
+    assert.equal(d.querySelector('#message').textContent,message);
+    assert.equal(q.value,'Same');
+    assert.deepEqual(calls,[['dex:recently-closed-list'],['dex:recently-closed-remove','a'],
+      ...(reads===2?[['dex:recently-closed-list']]:[])]);
+    assert.equal(list.querySelector('[aria-disabled=true]'),null);
+  };
+  return {d,q,list,button,rows,write,refresh,check};
+}
+
+for(const scenario of ['owned','owned throw','throw inspection','throw focus','no window focus']){
+  test('Recently Closed stale recovery survives '+scenario,async t=>{
+    const {d,q,list,button,rows,write,refresh,check}=await pendingClosedRemoval(t);
+    const fail=()=>{throw Error('focus unavailable');};
+    if(!scenario.startsWith('owned'))button(1).focus();
+    if(scenario==='owned throw')q.focus=fail;
+    if(scenario==='throw inspection')button(1).closest=fail;
+    if(scenario==='no window focus')d.hasFocus=()=>false;
+    if(scenario==='throw focus'){
+      const replace=list.replaceChildren.bind(list);
+      list.replaceChildren=(...nodes)=>{replace(...nodes);button(1).focus=fail;};
+    }
+    write.resolve({reason:'stale'});
+    await flush();
+    assert.equal(button(0),undefined);
+    refresh.resolve([rows[1]]);
+    await flush();
+    check('That closed tab is no longer available.',2);
+    assert.equal(button(2),undefined);
+    assert.ok(button(1));
+    assert.equal(d.activeElement,scenario==='owned'?q:d.body);
+  });
+}
+
+for(const action of ['restore','remove']){
+  for(const stale of [false,true]){
+    test('Recently Closed keeps exact '+action+' across '+(stale?'stale and refresh':'success'),async t=>{
+      const {d,button,rows,write,refresh,check}=await pendingClosedRemoval(t);
+      button(1,action).focus();
+      write.resolve(stale?{ok:false,reason:'stale'}:{ok:true});
+      await flush();
+      assert.equal(button(0),undefined);
+      assert.equal(d.activeElement,button(1,action));
+      if(stale){
+        assert.equal(button(1,action).getAttribute('aria-disabled'),'true');
+        button(1,action).click();
+        refresh.resolve([rows[2],rows[1]]);
+        await flush();
+        assert.equal(d.activeElement,button(1,action));
+      }
+      const repeat=new d.defaultView.KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true});
+      assert.equal(d.activeElement.dispatchEvent(repeat),false);
+      check(stale?'That closed tab is no longer available.':'Removed from Recently Closed.',stale?2:1);
+    });
+  }
+}
+
+for(const choice of ['search','another row','gone','filtered','refresh failed']){
+  test('Recently Closed stale reread respects '+choice,async t=>{
+    const {d,q,button,rows,write,refresh,check}=await pendingClosedRemoval(t);
+    button(1).focus();
+    write.resolve({reason:'stale'});
+    await flush();
+    const target=choice==='search'?q:button(2,'remove');
+    target.focus();
+    if(choice==='refresh failed')refresh.reject(Error('offline'));
+    else refresh.resolve([rows[1],...(choice==='gone'?[]:[choice==='filtered'?
+      {...rows[2],title:'Other',url:'https://fixture.test/other'}:rows[2]])]);
+    await flush();
+    check('That closed tab is no longer available.',2);
+    assert.equal(d.activeElement,choice==='search'?q:button(2,'remove')||d.body);
+    if(choice==='refresh failed')assert.match(d.querySelector('#error').textContent,/unavailable/);
+  });
+}
+
+for(const outcome of ['failed','rejected']){
+  test('Recently Closed '+outcome+' write leaves the surviving control intact',async t=>{
+    const {d,button,write,check}=await pendingClosedRemoval(t);
+    const old=button(1);
+    old.focus();
+    if(outcome==='failed')write.resolve({ok:false});
+    else write.reject(Error('offline'));
+    await flush();
+    check('The entry could not be removed.');
+    assert.ok(button(0));
+    assert.equal(button(1),old);
+    assert.equal(d.activeElement,old);
+  });
+}
+
+for(const scenario of ['owned','search','late search','owned late search','late row','blur','hidden','inert','disabled','removed',
+  'clone','source clone','different action','missing focus','throw focus','throw active','throw hasFocus',
+  'missing hasFocus','throw inspection','owned throw']){
+  test('Recently Closed repaint guards '+scenario,async t=>{
+    const {d,q,list,button,write,check}=await pendingClosedRemoval(t);
+    const fail=()=>{throw Error('optional focus API');};
+    if(scenario==='search')q.focus();
+    else if(!scenario.startsWith('owned')){
+      if(scenario==='source clone')button(1).replaceWith(button(1).cloneNode(true));
+      button(1).focus();
+    }
+    if(scenario==='throw active')Object.defineProperty(d,'activeElement',{configurable:true,get:fail});
+    if(scenario==='throw hasFocus')d.hasFocus=fail;
+    if(scenario==='missing hasFocus')d.hasFocus=undefined;
+    const replace=list.replaceChildren.bind(list);
+    let attempts=0;
+    list.replaceChildren=(...nodes)=>{
+      replace(...nodes);
+      const next=button(1);
+      if(scenario.endsWith('late search'))q.focus();
+      if(scenario==='late row')button(2).focus();
+      if(scenario==='blur')d.hasFocus=()=>false;
+      if(scenario==='hidden')next.closest('li').hidden=true;
+      if(scenario==='inert')next.parentNode.setAttribute('inert','');
+      if(scenario==='disabled')next.disabled=true;
+      if(scenario==='removed')next.remove();
+      if(scenario==='clone')next.replaceWith(next.cloneNode(true));
+      if(scenario==='different action')next.dataset.action='remove';
+      if(scenario==='throw inspection')next.closest=fail;
+      if(scenario==='missing focus')next.focus=undefined;
+      if(scenario==='throw focus')next.focus=fail;
+      if(scenario==='owned throw')button(1,'remove').focus=fail;
+      if(['hidden','inert','disabled','removed','clone','different action','blur'].includes(scenario))
+        next.focus=()=>attempts++;
+    };
+    write.resolve({ok:true});
+    await flush();
+    check('Removed from Recently Closed.');
+    assert.equal(button(0),undefined);
+    assert.equal(attempts,0);
+    if(scenario==='throw active')delete d.activeElement;
+    assert.equal(d.activeElement,scenario==='owned'?button(1,'remove'):
+      scenario.includes('search')?q:scenario==='late row'?button(2):d.body);
+  });
+}
+
 test('shipped Recently Closed page distinguishes repeated exact long URLs, removes one, and restores the other',async t=>{
   const url='https://journal.test/notes#'+'z'.repeat(8500);
   let rows=closed.appendClosedTab([], {url,title:'<strong>Journal</strong>'});
