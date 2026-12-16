@@ -631,3 +631,21 @@ test('late initialization cannot release the active manual lock',async t=>{
   await checking;
   assert.equal(ui.check.disabled,false);
 });
+
+test('graphics restart skip explains the missed check and leaves manual retry usable', async t => {
+  let checks = 0;
+  const ui = await setup(t, {
+    'dex:update-status': () => ({ supported: true, build: 264 }),
+    'dex:update-check': () => ({ state: ++checks === 1 ? 'graphics-restart' : 'current' }),
+  });
+  ui.check.focus();
+  ui.check.click();
+  await tick();
+  assert.equal(ui.status.textContent, 'Check skipped while a graphics restart was pending. Try again later.');
+  assert.equal(ui.check.disabled, false);
+  assert.equal(ui.document.activeElement, ui.check);
+  ui.check.click();
+  await tick();
+  assert.equal(ui.status.textContent, 'You’re up to date.');
+  assert.equal(checks, 2);
+});

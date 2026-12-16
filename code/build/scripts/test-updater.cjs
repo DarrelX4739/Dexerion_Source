@@ -511,3 +511,156 @@ test('rejected staging cleanup settles before cancellation and a fresh manual ch
     assert.equal(Object.hasOwn(r.updater.status(),'restart'),false);
   }finally{remove.mock.restore();}
 });
+
+const { createGraphicsRestart } = require('../../code/src/main/graphics-restart');
+const { scheduleReleaseStartup } = require('../../code/src/main/whats-new');
+
+function graphicsFixture(r) {
+  const timers = [], failures = [];
+  const request = createGraphicsRestart(r.app, {
+    allowed: () => !r.updater.status().busy, options: () => ({ args: [] }),
+    onFailure: () => failures.push('failed'),
+    schedule(fn, ms) {
+      assert.equal(ms, 90000);
+      const timer = { fire: fn, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clear(timer) { timer.cleared = true; },
+  });
+  return { request, timers, failures };
+}
+
+function startupCheck(r) {
+  let result;
+  scheduleReleaseStartup({ ...r.win, isVisible: () => true, isMinimized: () => false }, {
+    defer: fn => fn(), check: win => { result = r.updater.checkAndOffer(win); },
+  });
+  assert.ok(result);
+  return result;
+}
+
+for (const kind of ['manual', 'startup']) {
+  test('graphics first preserves relaunch during ' + kind + ' check', { timeout: 3000 }, async t => {
+    const response = deferred();
+    let checks = 0;
+    const r = await controller(t, { check: () => { checks++; return response.promise; } });
+    const g = graphicsFixture(r);
+    assert.equal(g.request(), true);
+    const check = kind === 'manual' ? r.updater.checkAndOffer(r.win, true) : startupCheck(r);
+    const busy = r.updater.status().busy;
+    assert.equal(willQuit(r.app), false);
+    response.resolve(null);
+    const result = await check;
+    assert.deepEqual(r.calls, ['quit', 'relaunch']);
+    assert.equal(busy, false);
+    assert.equal(checks, 0);
+    assert.deepEqual(result, { state: 'graphics-restart' });
+    assert.equal(g.timers[0].cleared, true);
+  });
+}
+
+test('coalesced quit and rapid graphics requests leave only one owner', async t => {
+  const r = await controller(t, { check: async () => null });
+  const g = graphicsFixture(r);
+  assert.equal(g.request(), true);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(g.request(), false);
+    assert.equal((await r.updater.checkAndOffer(r.win, true)).state, 'graphics-restart');
+  }
+  assert.equal(g.timers.length, 1);
+  assert.equal(willQuit(r.app), false);
+  assert.equal(willQuit(r.app), false);
+  assert.deepEqual(r.calls, ['quit', 'relaunch']);
+});
+
+test('retired graphics callbacks cannot disarm or finish a later request', async t => {
+  const r = await controller(t, { check: async () => null });
+  const g = graphicsFixture(r);
+  assert.equal(g.request(), true);
+  const [oldFinish] = r.app.listeners('will-quit');
+  const [oldBefore] = r.app.listeners('before-quit');
+  g.timers[0].fire();
+  assert.equal(g.request(), true);
+  g.timers[0].fire();
+  oldBefore({});
+  oldFinish({});
+  assert.deepEqual(r.calls, ['quit', 'quit']);
+  assert.equal(g.request(), false);
+  assert.equal((await startupCheck(r)).state, 'graphics-restart');
+  assert.equal(willQuit(r.app), false);
+  assert.deepEqual(r.calls, ['quit', 'quit', 'relaunch']);
+});
+
+for (const end of ['before veto', 'will veto', 'second quit', 'timeout', 'quit throws', 'relaunch throws']) {
+  test('graphics releases checks after ' + end, { timeout: 3000 }, async t => {
+    let checks = 0;
+    const r = await controller(t, { check: async () => { checks++; return null; } });
+    const g = graphicsFixture(r);
+    if (end === 'before veto') r.app.quit = () => r.app.emit('before-quit', { defaultPrevented: true });
+    if (end === 'quit throws') r.app.quit = () => { throw Error('quit failed'); };
+    if (end === 'relaunch throws') r.app.relaunch = () => { throw Error('relaunch failed'); };
+    assert.equal(g.request(), end !== 'quit throws');
+    if (end === 'will veto') r.app.emit('will-quit', { defaultPrevented: true });
+    if (end === 'second quit') { r.app.quit(); assert.equal(willQuit(r.app), false); }
+    if (end === 'timeout') {
+      assert.equal((await startupCheck(r)).state, 'graphics-restart');
+      g.timers[0].fire();
+    }
+    if (end === 'relaunch throws') assert.equal(willQuit(r.app), true);
+    assert.equal(g.failures.length, end === 'relaunch throws' ? 1 : 0);
+    assert.equal(g.timers[0].cleared, true);
+    assert.equal(r.app.listenerCount('before-quit'), 0);
+    assert.equal(r.app.listenerCount('will-quit'), 0);
+    assert.equal(r.calls.includes('relaunch'), false);
+    assert.equal((await r.updater.checkAndOffer(r.win, true)).state, 'current');
+    assert.equal((await startupCheck(r)).state, 'current');
+    assert.equal(checks, 2);
+  });
+}
+
+test('graphics owner is app scoped and disabled startup stays disabled', async t => {
+  const r = await controller(t, { enabled: false, check: async () => null });
+  const other = await controller(t, { check: async () => null });
+  const g = graphicsFixture(r);
+  assert.equal(g.request(), true);
+  assert.equal((await startupCheck(r)).state, 'disabled');
+  assert.equal((await startupCheck(other)).state, 'current');
+  assert.equal((await r.updater.checkAndOffer(r.win, true)).state, 'graphics-restart');
+  g.timers[0].fire();
+  assert.equal((await r.updater.checkAndOffer(r.win, true)).state, 'current');
+});
+
+test('updater first keeps priority through verified handoff and final quit', { timeout: 3000 }, async t => {
+  const r = await controller(t);
+  const g = graphicsFixture(r);
+  const check = r.updater.checkAndOffer(r.win, true);
+  assert.equal(g.request(), false);
+  assert.equal((await check).state, 'restarting');
+  assert.equal(g.request(), false);
+  const exiting = once(r.app, 'before-quit');
+  assert.equal(willQuit(r.app), true);
+  await exiting;
+  assert.deepEqual(r.calls, ['check','Update detected','download','quit','launch:exe','quit']);
+  assert.equal(g.timers.length, 0);
+});
+
+for (const coalesced of [true, false]) {
+  test('graphics first excludes a complete update with repeated quit coalesced=' + coalesced,
+    { timeout: 3000 }, async t => {
+      const r = await controller(t);
+      const g = graphicsFixture(r);
+      let requests = 0;
+      r.app.quit = () => {
+        if (++requests === 1 || !coalesced) r.app.emit('before-quit');
+      };
+      assert.equal(g.request(), true);
+      const result = await r.updater.checkAndOffer(r.win, true);
+      const held = willQuit(r.app);
+      assert.equal(held, false);
+      assert.equal(requests, 1);
+      assert.deepEqual(r.calls, ['relaunch']);
+      assert.equal(result.state, 'graphics-restart');
+      assert.equal(r.updater.status().restart, undefined);
+    });
+}

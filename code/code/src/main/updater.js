@@ -1,4 +1,5 @@
 'use strict';
+const { graphicsRestartPending } = require('./graphics-restart');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -138,6 +139,7 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
     if (!local) return { state: 'unsupported' };
     if (busy) return { state: 'busy', ...restartStatus() };
     if (!manual && (profile.data.settings.autoUpdate === false || !win || win.isDestroyed())) return { state: 'disabled' };
+    if (graphicsRestartPending(app)) return { state: 'graphics-restart' };
     busy = true;
     restart = undefined;
     let hold = false, prompt;

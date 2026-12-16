@@ -933,6 +933,7 @@ initDownloadRule();
       updateStatus.textContent=({
         unsupported:'Automatic updates aren’t available for this build.', busy:busySnapshot,
         current:'You’re up to date.', dismissed:'Update available. Check again when you’re ready.',
+        'graphics-restart':'Check skipped while a graphics restart was pending. Try again later.',
         restarting:updateBusy,
         error:'Could not check for or download the update. Try again later.',
       })[state]||'Update status unavailable.';

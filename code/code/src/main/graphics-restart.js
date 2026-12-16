@@ -3,6 +3,11 @@
 const path = require('node:path');
 const QUIT_TIMEOUT_MS = 90000;
 
+// Both startup and Settings can request a check while windows are closing.
+// Keep one owner per app and ignore callbacks from a retired request.
+const pending = new WeakMap();
+const graphicsRestartPending = app => pending.has(app);
+
 // Relaunch the installed executable (not a transient AppImage mount). Keep
 // only the app entry in development, and the explicit current profile in all
 // builds. Do not replay old external links or devtools/debugging flags.
@@ -23,24 +28,25 @@ function createGraphicsRestart(app, {
   options, allowed = () => true, onFailure = () => {},
   schedule = setTimeout, clear = clearTimeout,
 }) {
-  let busy = false;
   return function request() {
-    if (busy || !allowed()) return false;
-    busy = true;
+    if (graphicsRestartPending(app) || !allowed()) return false;
+    const attempt = {};
+    pending.set(app, attempt);
     let began = false, timer;
     const disarm = () => {
-      busy = false;
+      if (pending.get(app) !== attempt) return false;
+      pending.delete(app);
       clear(timer);
       app.off('before-quit', before);
       app.off('will-quit', finish);
+      return true;
     };
     const before = event => {
       if (began || event?.defaultPrevented) disarm();
       else began = true;
     };
     const finish = event => {
-      disarm();
-      if (!began || event?.defaultPrevented || !allowed()) return;
+      if (!disarm() || !began || event?.defaultPrevented || !allowed()) return;
       try { app.relaunch(options()); }
       catch {
         event?.preventDefault?.();
@@ -57,4 +63,4 @@ function createGraphicsRestart(app, {
   };
 }
 
-module.exports = { restartOptions, createGraphicsRestart };
+module.exports = { restartOptions, createGraphicsRestart, graphicsRestartPending };
