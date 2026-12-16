@@ -442,3 +442,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-171:** Found an ordinary new-tab session checkpoint gap on E-dev `b4cc232`. In an offline fixture, a new tab in a named workspace updated the live view and navigation history but did not schedule a session save. Normal quit and an already pending session save both captured it. Sent to the builder for assessment; no native crash or release claim.
 
 - **DEXI-DEXERION-172:** Held the Downloads Retry feedback candidate on E-dev `b4cc232`. The exact 65 offline checks passed, but additional cases showed both definite and unknown retry outcomes disappear if the first list refresh fails and a later refresh succeeds. No retry was replayed; no product or release change.
+
+- **DEXI-DEXERION-173:** Independently passed 82 offline checks on Downloads Retry feedback R2 against E-dev `b4cc232`. Definite and unknown outcomes survive a failed list refresh, without replaying Retry; outdated warnings clear when the row becomes ineligible. Sent back for normal E-dev landing. No installed download or release verification.
