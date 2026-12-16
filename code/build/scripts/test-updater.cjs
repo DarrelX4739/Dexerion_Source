@@ -414,3 +414,100 @@ test('Linux recovery relaunches the outer installed AppImage with the original b
   assert.deepEqual(r.calls.slice(-3),['The updater could not open.','relaunch','quit']);
   assert.deepEqual(await fs.readdir(path.join(r.dir,'updater-cache')),[]);
 });
+
+for (const end of ['timeout','second quit','handoff']) {
+  test('restart status tracks only the consented attempt through ' + end, async t => {
+    let checks = 0;
+    const r = await controller(t,{check:async()=> ++checks === 1 ? selectUpdate(fixture,local,'win32-x64') : null});
+    const status = () => r.updater.status();
+    const manual = () => r.updater.checkAndOffer(r.win,true);
+    assert.equal(Object.hasOwn(status(),'restart'),false);
+    t.mock.timers.enable({apis:['setTimeout']});
+    const result = await manual();
+    const pending = {id:1,state:'pending'};
+    const cache = path.join(r.dir,'updater-cache');
+    assert.equal((await fs.readdir(cache)).length,1);
+    t.mock.timers.tick(89999);
+    assert.deepEqual(result,{state:'restarting',restart:pending});
+    assert.deepEqual(status().restart,pending);
+    assert.deepEqual(await manual(),{state:'busy',restart:pending});
+    assert.equal(r.app.listenerCount('before-quit'),1);
+    assert.equal(r.app.listenerCount('will-quit'),1);
+    if (end === 'handoff') {
+      const exiting = once(r.app,'before-quit');
+      assert.equal(willQuit(r.app),true);
+      t.mock.timers.tick(1);
+      await exiting;
+      assert.deepEqual(r.calls.slice(-2),['launch:exe','quit']);
+      assert.equal(status().busy,true);
+      assert.equal(Object.hasOwn(status(),'restart'),false);
+    } else {
+      const gate = deferred(), cleaned = deferred();
+      const remove = fs.rm;
+      const cleanup = t.mock.method(fs,'rm',async (...args)=>{
+        await gate.promise;
+        await remove(...args);
+        cleaned.resolve();
+      });
+      if (end === 'timeout') t.mock.timers.tick(1);
+      else r.app.quit();
+      assert.equal(cleanup.mock.callCount(),1);
+      assert.equal(status().busy,true);
+      assert.deepEqual(status().restart,pending);
+      assert.equal(willQuit(r.app),false);
+      gate.resolve();
+      await cleaned.promise;
+      await new Promise(resolve=>setImmediate(resolve));
+      t.mock.timers.tick(90000);
+      assert.equal(cleanup.mock.callCount(),1);
+      cleanup.mock.restore();
+      assert.deepEqual(await fs.readdir(cache),[]);
+      assert.equal(status().busy,false);
+      assert.deepEqual(status().restart,{id:1,state:'canceled'});
+      assert.deepEqual(await manual(),{state:'current'});
+      assert.equal(Object.hasOwn(status(),'restart'),false);
+      assert.equal(r.calls.some(call=>call.startsWith('launch:')),false);
+    }
+    assert.equal(r.app.listenerCount('before-quit'),0);
+    assert.equal(r.app.listenerCount('will-quit'),0);
+  });
+}
+
+test('synchronous will-quit drops pending identity before the manual response',async t=>{
+  const r=await controller(t);
+  const quit=r.app.quit;
+  r.app.quit=()=>{
+    quit();
+    if(r.app.listenerCount('will-quit'))assert.equal(willQuit(r.app),true);
+  };
+  const result=await r.updater.checkAndOffer(r.win,true);
+  assert.deepEqual(result,{state:'restarting'});
+  assert.equal(r.updater.status().busy,true);
+  assert.equal(Object.hasOwn(r.updater.status(),'restart'),false);
+  const exiting=once(r.app,'before-quit');
+  await exiting;
+  assert.equal(r.calls.filter(c=>c==='launch:exe').length,1);
+  assert.equal(r.app.listenerCount('will-quit'),0);
+});
+
+test('rejected staging cleanup settles before cancellation and a fresh manual check',async t=>{
+  let checks=0;
+  const r=await controller(t,{check:async()=>++checks===1?selectUpdate(fixture,local,'win32-x64'):null});
+  const result=await r.updater.checkAndOffer(r.win,true);
+  const cleanup=Promise.withResolvers();
+  const remove=t.mock.method(fs,'rm',()=>cleanup.promise);
+  try{
+    r.app.quit();
+    assert.equal(remove.mock.callCount(),1);
+    assert.equal(r.updater.status().busy,true);
+    assert.deepEqual(r.updater.status().restart,{id:1,state:'pending'});
+    assert.equal(r.app.listenerCount('will-quit'),0);
+    assert.equal(r.app.listenerCount('before-quit'),0);
+    cleanup.reject(Error('simulated cleanup failure'));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(r.updater.status().busy,false);
+    assert.deepEqual(r.updater.status().restart,{id:result.restart.id,state:'canceled'});
+    assert.deepEqual(await r.updater.checkAndOffer(r.win,true),{state:'current'});
+    assert.equal(Object.hasOwn(r.updater.status(),'restart'),false);
+  }finally{remove.mock.restore();}
+});

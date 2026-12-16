@@ -52,13 +52,16 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
   // package. Legacy stamps deliberately keep the original build-only check.
   const local = stamped?.version && app.getVersion?.() !== stamped.version ? null : stamped;
   let busy = false;
-  const status = () => ({ supported: Boolean(local), build: local?.build ?? null, busy,
+  let restart, nextRestart = 0;
+  const restartStatus = () => restart ? { restart: { ...restart } } : {};
+  const status = () => ({ supported: Boolean(local), build: local?.build ?? null, busy, ...restartStatus(),
     ...(local?.version ? { version: local.version } : {}) });
 
   // Launch only once Electron has agreed to close all windows (including
   // beforeunload prompts). Hold graceful exit until the OS accepts the
   // verified updater process; the native wizard waits for this PID to exit.
   function handoff(prepared, expiresAt) {
+    const attempt = restart = { id: ++nextRestart, state: 'pending' };
     let timeout, requested = false, launching = false;
     const cleanup = () => fs.rm(prepared.dir, { recursive: true, force: true }).catch(() => {});
     const disarm = () => {
@@ -68,7 +71,10 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
     };
     const cancel = () => {
       disarm();
-      void cleanup().finally(() => { busy = false; });
+      void cleanup().finally(() => {
+        busy = false;
+        attempt.state = 'canceled';
+      });
     };
     const onBeforeQuit = () => {
       // A new before-quit means Electron abandoned the earlier attempt.
@@ -80,6 +86,7 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
       event.preventDefault();
       if (launching) return;
       launching = true;
+      restart = undefined;
       // The consented quit reached will-quit; a new quit no longer means the
       // original was vetoed. Keep holding quit while spawn/recovery is pending.
       app.removeListener('before-quit', onBeforeQuit);
@@ -129,9 +136,10 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
 
   async function checkAndOffer(win, manual = false) {
     if (!local) return { state: 'unsupported' };
-    if (busy) return { state: 'busy' };
+    if (busy) return { state: 'busy', ...restartStatus() };
     if (!manual && (profile.data.settings.autoUpdate === false || !win || win.isDestroyed())) return { state: 'disabled' };
     busy = true;
+    restart = undefined;
     let hold = false, prompt;
     try {
       const update = await check(local, platform);
@@ -150,7 +158,7 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
       prompt.close();
       handoff(prepared, update.expiresAt);
       hold = true;
-      return { state: 'restarting' };
+      return { state: 'restarting', ...restartStatus() };
     } catch (error) {
       if (prompt?.signal.aborted) return { state: 'dismissed' };
       if (!manual) console.warn('[dexerion] update check or download:', error.message);

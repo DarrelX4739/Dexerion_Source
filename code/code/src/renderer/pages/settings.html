@@ -702,11 +702,12 @@ initDownloadRule();
       window.addEventListener('blur',giveUp);
     }
     control.disabled=true;
-    return ()=>{
+    return (release=true)=>{
       if(wasFocused){
         document.removeEventListener('focusin',moved);
         window.removeEventListener('blur',giveUp);
       }
+      if(!release)return;
       control.disabled=false;
       if(keepFocus&&document.hasFocus()&&document.activeElement===document.body&&
         control.isConnected&&!control.closest('[hidden]'))control.focus({preventScroll:true});
@@ -718,10 +719,116 @@ initDownloadRule();
     });
   }
   autoUpdate.checked=s.autoUpdate!==false;
-  Promise.all([window.dexerion.invoke('dex:update-status'),release]).then(([info,local])=>{
-    autoUpdate.disabled=checkUpdate.disabled=!info.supported;
-    updateStatus.textContent=info.supported?'Installed: '+(local?.name || 'Dexerion')+' (build '+info.build+')':'Automatic updates aren’t available for this build.';
-  }).catch(()=>{updateStatus.textContent='Update settings are unavailable.';});
+  const restartMessage='Update verified. Close any tabs that are preventing the restart.';
+  const updateBusy='An update is in progress.';
+  const busySnapshot='An update was in progress. Check again for the latest status.';
+  const unavailable='Update status unavailable.';
+  const unsupported='Automatic updates aren’t available for this build.';
+  let updateOwner=0, observer, installedMessage, pageHidden=false;
+  function retireUpdate(){
+    observer?.stop();
+    return ++updateOwner;
+  }
+  // One budget per observation, including changes of pending restart and
+  // duplicate manual checks. Only a matching cleanup report means canceled.
+  function observeRestart(id){
+    let remaining=100, timer, reading=false, paused=false, stale=false;
+    function stop(){
+      clearTimeout(expiry);
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange',visibility);
+      observer=undefined;
+    }
+    function expire(){
+      if(!paused)updateStatus.textContent=unavailable;
+      stop();
+    }
+    const expiry=setTimeout(expire,105000);
+    function schedule(){
+      clearTimeout(timer);
+      if(document.hidden||reading||paused)return;
+      if(!remaining)return expire();
+      timer=setTimeout(refresh,1000);
+    }
+    function visibility(){
+      if(document.hidden){
+        clearTimeout(timer);
+        if(reading)stale=true;
+      }else if(!paused&&!reading){
+        if(stale)refresh();
+        else schedule();
+      }
+    }
+    async function refresh(){
+      if(observer!==watch||paused||document.hidden||reading)return;
+      if(!remaining)return expire();
+      stale=false;
+      reading=true;
+      remaining--;
+      let info;
+      try{info=await window.dexerion.invoke('dex:update-status');}catch{}
+      reading=false;
+      if(observer!==watch||paused)return;
+      // A hide/show pair can finish before this IPC resolves. Discard
+      // the snapshot and take exactly one fresh read when visible again.
+      if(stale||document.hidden)return refresh();
+      const restart=info?.restart;
+      // Busy alone can be a new check in another window or will-quit.
+      // Drop the old identity but keep the original observation budget.
+      if(info?.supported && (restart?.state==='pending'||info.busy)){
+        id=restart?.state==='pending'?restart.id:null;
+        updateStatus.textContent=id===null?updateBusy:restartMessage;
+        schedule();
+        return;
+      }
+      if(info?.supported===false)updateStatus.textContent=unsupported;
+      else if(!info?.supported)updateStatus.textContent=unavailable;
+      else if(id!==null&&restart?.id===id&&restart.state==='canceled'){
+        updateStatus.textContent='Restart canceled. Check for updates again to retry.';
+      }else updateStatus.textContent=installedMessage;
+      stop();
+    }
+    const watch=observer={
+      stop,
+      pause(){
+        paused=true;
+        stale=true;
+        clearTimeout(timer);
+      },
+      resume(nextId){
+        paused=false;
+        id=nextId;
+        updateStatus.textContent=id===null?updateBusy:restartMessage;
+        schedule();
+      }
+    };
+    document.addEventListener('visibilitychange',visibility);
+    watch.resume(id);
+  }
+  async function initializeUpdates(){
+    const owner=retireUpdate();
+    try{
+      const [info,local]=await Promise.all([window.dexerion.invoke('dex:update-status'),release]);
+      if(owner!==updateOwner)return;
+      autoUpdate.disabled=checkUpdate.disabled=!info.supported;
+      installedMessage='Installed: '+(local?.name || 'Dexerion')+' (build '+info.build+')';
+      if(!info.supported)updateStatus.textContent=unsupported;
+      else if(info.restart?.state==='pending')observeRestart(info.restart.id);
+      else updateStatus.textContent=info.busy?busySnapshot:installedMessage;
+    }catch{if(owner===updateOwner)updateStatus.textContent='Update settings are unavailable.';}
+  }
+  // The Check lock belongs to one invocation, independent of status expiry.
+  // Retire its focus listeners without unlocking a restored page's control.
+  let activeCheck;
+  function retireCheck(){
+    activeCheck?.(false);
+    activeCheck=undefined;
+  }
+  window.addEventListener('pagehide',()=>{pageHidden=true;retireCheck();retireUpdate();});
+  window.addEventListener('pageshow',()=>{
+    if(pageHidden){pageHidden=false;initializeUpdates();}
+  });
+  initializeUpdates();
   autoUpdate.onchange=async()=>{
     const next=autoUpdate.checked;
     const finish=disableUpdateControl(autoUpdate);
@@ -730,18 +837,47 @@ initDownloadRule();
     finally{finish();}
   };
   checkUpdate.onclick=async()=>{
+    const owner=++updateOwner;
+    const previous=observer;
+    previous?.pause();
+    retireCheck();
     const finish=disableUpdateControl(checkUpdate);
+    activeCheck=finish;
+    let canEnable=true;
     updateStatus.textContent='Checking for updates…';
     try{
-      const {state}=await window.dexerion.invoke('dex:update-check');
+      const {state,restart}=await window.dexerion.invoke('dex:update-check');
+      if(owner!==updateOwner)return;
+      canEnable=state!=='unsupported';
+      // Another window may be checking after our restart was canceled.
+      // Retain the budget, but forget the old attempt unless reported pending.
+      if(state==='busy'&&previous){
+        if(observer===previous)previous.resume(restart?.state==='pending'?restart.id:null);
+        else updateStatus.textContent=unavailable;
+        return;
+      }
+      previous?.stop();
+      if((state==='restarting'||state==='busy')&&restart?.state==='pending'){
+        observeRestart(restart.id);
+        return;
+      }
       updateStatus.textContent=({
-        unsupported:'Automatic updates aren’t available for this build.', busy:'An update check is already in progress.',
+        unsupported:'Automatic updates aren’t available for this build.', busy:busySnapshot,
         current:'You’re up to date.', dismissed:'Update available. Check again when you’re ready.',
-        restarting:'Update verified. Close any tabs that are preventing the restart.',
+        restarting:updateBusy,
         error:'Could not check for or download the update. Try again later.',
       })[state]||'Update status unavailable.';
-    }catch{updateStatus.textContent='Could not check for updates. Try again later.';}
-    finally{finish();}
+    }catch{
+      if(owner===updateOwner){
+        previous?.stop();
+        updateStatus.textContent='Could not check for updates. Try again later.';
+      }
+    }finally{
+      if(activeCheck===finish){
+        activeCheck=undefined;
+        finish(canEnable);
+      }
+    }
   };
   document.getElementById('se').value=s.searchEngine;
   document.getElementById('bar').checked=!!s.showBookmarksBar;

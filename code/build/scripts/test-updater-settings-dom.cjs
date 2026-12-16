@@ -10,11 +10,12 @@ const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const html = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/settings.html'), 'utf8');
 
-async function setup(t, replies) {
+async function setup(t, replies, configure) {
   const calls = [];
   const dom = new JSDOM(html, { url:'https://settings.invalid/', runScripts:'outside-only' });
   t.after(() => dom.window.close());
   const { window } = dom;
+  configure?.(window);
   window.dexerion = { on() {}, async invoke(channel, ...args) {
     calls.push([channel, ...args]);
     if (Object.hasOwn(replies, channel)) return replies[channel](...args);
@@ -102,4 +103,531 @@ test('update controls return only their own lost keyboard focus, without a repea
     assert.equal(activation(true),false);
     assert.equal(activation(false),true);
   }
+});
+
+const installed = {supported:true,build:264};
+const pending = {id:1,state:'pending'};
+const canceled = {id:1,state:'canceled'};
+const waitingText = 'Update verified. Close any tabs that are preventing the restart.';
+const canceledText = 'Restart canceled. Check for updates again to retry.';
+
+async function restartPage(t, status, check) {
+  const timers = new Map(), expiry = new Map();
+  let next = 0;
+  const ui = await setup(t, {'dex:update-status':status,'dex:update-check':check}, window=>{
+    Object.defineProperty(window.document,'hidden',{value:false,writable:true});
+    const original = window.setTimeout.bind(window);
+    window.setTimeout = (fn,ms)=>{
+      if (ms === 105000) {
+        expiry.set(--next,fn);
+        return next;
+      }
+      if (ms !== 1000) return original(fn,ms);
+      timers.set(--next,fn);
+      return next;
+    };
+    const clear = window.clearTimeout.bind(window);
+    window.clearTimeout = id=>{if (!timers.delete(id) && !expiry.delete(id)) clear(id);};
+  });
+  return {...ui,timers,expiry,async step(){
+    assert.equal(timers.size,1);
+    const [[id,fn]] = timers;
+    timers.delete(id);
+    fn();
+    await tick();
+  }};
+}
+
+test('Settings follows a verified restart through busy, cleanup, retry and stale responses', async t=>{
+  let info = installed, result = {state:'restarting',restart:pending};
+  const ui = await restartPage(t,()=>info,()=>result);
+  assert.equal(ui.timers.size,0);
+  assert.equal(ui.calls.filter(([name])=>name==='dex:update-status').length,1);
+  info = {...installed,busy:true,restart:pending};
+  ui.check.click(); await tick();
+  assert.equal(ui.status.textContent,waitingText);
+  await ui.step();
+  result = {state:'busy',restart:pending};
+  ui.check.click(); await tick();
+  assert.equal(ui.status.textContent,waitingText);
+  info = {...installed,busy:false,restart:canceled};
+  await ui.step();
+  assert.equal(ui.status.textContent,canceledText);
+  assert.equal(ui.timers.size,0);
+  result = {state:'restarting',restart:{...pending,id:2}};
+  ui.check.click(); await tick();
+  const late = Promise.withResolvers();
+  info = late.promise;
+  await ui.step();
+  result = {state:'current'};
+  ui.check.click(); await tick();
+  late.resolve({...installed,restart:{...canceled,id:2}});
+  await tick();
+  assert.equal(ui.status.textContent,'You’re up to date.');
+  assert.equal(ui.timers.size,0);
+});
+
+test('reopen observes only pending restarts and pagehide retires outstanding reads', async t=>{
+  let info = {...installed,busy:true,restart:pending};
+  const ui = await restartPage(t,()=>info);
+  assert.equal(ui.status.textContent,waitingText);
+  const late = Promise.withResolvers();
+  info = late.promise;
+  await ui.step();
+  ui.window.dispatchEvent(new ui.window.Event('pagehide'));
+  late.resolve({...installed,restart:canceled}); await tick();
+  assert.equal(ui.status.textContent,waitingText);
+  assert.equal(ui.timers.size,0);
+  const reopened = await restartPage(t,()=>({...installed,restart:canceled}));
+  assert.match(reopened.status.textContent,/^Installed/);
+  assert.equal(reopened.timers.size,0);
+});
+
+test('late initialization cannot overwrite manual results or arm a stale observer', async t=>{
+  const late = Promise.withResolvers();
+  const ui = await restartPage(t,()=>late.promise,()=>({state:'current'}));
+  await ui.check.onclick();
+  late.resolve({...installed,restart:pending}); await tick();
+  assert.equal(ui.status.textContent,'You’re up to date.');
+  assert.equal(ui.timers.size,0);
+});
+
+test('observation stops on unrelated cancellation, idle, pagehide or budget without inferring cancellation', async t=>{
+  for (const end of ['other','idle','hide','budget']) {
+    let info = {...installed,restart:pending};
+    const ui = await restartPage(t,()=>info);
+    assert.equal(ui.timers.size,1);
+    if (end==='hide') ui.window.dispatchEvent(new ui.window.Event('pagehide'));
+    else if (end==='budget') for(let i=0;i<100;i++) await ui.step();
+    else {
+      info = end==='other' ? {...installed,restart:{...canceled,id:2}} : installed;
+      await ui.step();
+    }
+    assert.equal(ui.expiry.size,0);
+    assert.notEqual(ui.status.textContent,canceledText);
+    assert.equal(ui.timers.size,0);
+  }
+});
+
+test('hidden Settings pauses reads and a late cancellation cannot interrupt a newer check', async t=>{
+  const late = Promise.withResolvers(), manual = Promise.withResolvers();
+  let info = {...installed,restart:pending};
+  const ui = await restartPage(t,()=>info,()=>manual.promise);
+  for (const hidden of [true,false]) {
+    ui.document.hidden = hidden;
+    ui.document.dispatchEvent(new ui.window.Event('visibilitychange'));
+    assert.equal(ui.timers.size,hidden ? 0 : 1);
+  }
+  info = late.promise;
+  await ui.step();
+  ui.check.click();
+  late.resolve({...installed,restart:canceled}); await tick();
+  assert.equal(ui.status.textContent,'Checking for updates…');
+  manual.resolve({state:'busy'}); await tick();
+  assert.equal(ui.status.textContent,busyText);
+  assert.equal(ui.timers.size,1);
+  info = installed;
+  await ui.step();
+  assert.match(ui.status.textContent,/^Installed/);
+  assert.equal(ui.timers.size+ui.expiry.size,0);
+});
+
+test('expiry retires even a stalled read without guessing the outcome', async t=>{
+  const late = Promise.withResolvers();
+  let info = {...installed,restart:pending};
+  const ui = await restartPage(t,()=>info);
+  info = late.promise;
+  await ui.step();
+  assert.equal(ui.expiry.size,1);
+  const [expire] = ui.expiry.values();
+  expire();
+  late.resolve({...installed,restart:canceled}); await tick();
+  assert.equal(ui.status.textContent,'Update status unavailable.');
+  assert.equal(ui.expiry.size,0);
+  assert.equal(ui.timers.size,0);
+});
+
+const busyText = 'An update is in progress.';
+const busySnapshot = 'An update was in progress. Check again for the latest status.';
+const nextRestart = {...pending,id:2};
+const visible = (ui,value)=>{
+  ui.document.hidden=!value;
+  ui.document.dispatchEvent(new ui.window.Event('visibilitychange'));
+};
+
+test('two Settings windows follow B when A completes between reads, without renewing the budget',async t=>{
+  let info={...installed,busy:true,restart:pending};
+  const first=await restartPage(t,()=>info);
+  const [deadline]=first.expiry.keys();
+  info={...installed,restart:canceled};
+  const second=await restartPage(t,()=>info,()=>{
+    info={...installed,busy:true,restart:nextRestart};
+    return {state:'restarting',restart:nextRestart};
+  });
+  assert.match(second.status.textContent,/^Installed/);
+  await second.check.onclick();
+  await first.step();
+  assert.equal(first.status.textContent,waitingText);
+  assert.deepEqual([...first.expiry.keys()],[deadline]);
+  info={...installed,restart:{...canceled,id:2}};
+  for(const ui of [first,second]){
+    await ui.step();
+    assert.equal(ui.status.textContent,canceledText);
+    assert.equal(ui.expiry.size+ui.timers.size,0);
+  }
+});
+
+test('busy without a restart never claims installation on open, cross-window check or synchronous quit',async t=>{
+  const info={...installed,busy:true};
+  const ui=await restartPage(t,()=>info,()=>({state:'restarting'}));
+  assert.equal(ui.status.textContent,busySnapshot);
+  assert.equal(ui.timers.size,0);
+  await ui.check.onclick();
+  assert.equal(ui.status.textContent,busyText);
+});
+
+for(const [end,reply,expected] of [
+  ['busy check or will-quit',{...installed,busy:true},busyText],
+  ['unsupported',{supported:false},'Automatic updates aren’t available for this build.'],
+  ['error',null,'Update status unavailable.'],
+  ['idle',installed,'Installed: Dexerion S1.0.0 (build 264)'],
+]){
+  test('a restart observation distinguishes '+end,async t=>{
+    let info={...installed,restart:pending};
+    const ui=await restartPage(t,()=>{if(!info)throw Error('offline');return info;});
+    info=reply;
+    await ui.step();
+    assert.equal(ui.status.textContent,expected);
+    if(reply?.busy){
+      info=installed;
+      await ui.step();
+      assert.match(ui.status.textContent,/^Installed/);
+    }
+    assert.equal(ui.timers.size+ui.expiry.size,0);
+  });
+}
+
+for(const early of [false,true]){
+  test('visibility invalidates an outstanding cancellation, return before reply = '+early,async t=>{
+    let info={...installed,restart:pending}, reads=0;
+    const ui=await restartPage(t,()=>{reads++;return info;});
+    const [deadline]=ui.expiry.keys();
+    const stale=Promise.withResolvers();
+    info=stale.promise;
+    await ui.step();
+    visible(ui,false);
+    info={...installed,restart:nextRestart};
+    if(early)visible(ui,true);
+    stale.resolve({...installed,restart:canceled});
+    await tick();
+    assert.equal(ui.status.textContent,waitingText);
+    if(!early){
+      assert.equal(reads,2);
+      assert.equal(ui.timers.size,0);
+      visible(ui,true);
+    }
+    await tick();
+    assert.equal(reads,3);
+    assert.deepEqual([...ui.expiry.keys()],[deadline]);
+    assert.equal(ui.timers.size,1);
+    info={...installed,restart:{...canceled,id:2}};
+    await ui.step();
+    assert.equal(ui.status.textContent,canceledText);
+    assert.equal(ui.timers.size+ui.expiry.size,0);
+  });
+}
+
+test('a busy retry does not extend the original restart observation',async t=>{
+  const ui=await restartPage(t,()=>({...installed,restart:pending}),()=>({state:'busy',restart:pending}));
+  const [deadline]=ui.expiry.keys();
+  await ui.check.onclick();
+  assert.equal(ui.status.textContent,waitingText);
+  assert.deepEqual([...ui.expiry.keys()],[deadline]);
+  assert.equal(ui.timers.size,1);
+});
+
+test('page restore owns one current read, stale initialization and manual replies cannot replace it',async t=>{
+  const init=Promise.withResolvers(), manual=Promise.withResolvers();
+  let info=init.promise;
+  const ui=await restartPage(t,()=>info,()=>manual.promise);
+  const checking=ui.check.onclick();
+  ui.window.dispatchEvent(new ui.window.Event('pagehide'));
+  info={...installed,busy:true,restart:nextRestart};
+  ui.window.dispatchEvent(new ui.window.Event('pageshow'));
+  await tick();
+  init.resolve(installed);
+  manual.resolve({state:'current'});
+  await checking;
+  await tick();
+  assert.equal(ui.status.textContent,waitingText);
+  assert.equal(ui.timers.size,1);
+  assert.equal(ui.expiry.size,1);
+});
+
+test('cross-window busy gap relinquishes A and follows B within the same budget',async t=>{
+  let info={...installed,restart:pending};
+  const ui=await restartPage(t,()=>info);
+  const [deadline]=ui.expiry.keys();
+  info={...installed,busy:true};
+  await ui.step();
+  assert.equal(ui.status.textContent,busyText);
+  info={...installed,busy:true,restart:nextRestart};
+  await ui.step();
+  assert.equal(ui.status.textContent,waitingText);
+  assert.deepEqual([...ui.expiry.keys()],[deadline]);
+  info={...installed,restart:canceled};
+  await ui.step();
+  assert.match(ui.status.textContent,/^Installed/);
+  assert.equal(ui.timers.size+ui.expiry.size,0);
+});
+
+test('manual ownership survives observer expiry and delayed busy cannot restart the clock',async t=>{
+  for(const result of [{state:'current'},{state:'busy',restart:pending},{state:'busy'}]){
+    const manual=Promise.withResolvers();
+    const ui=await restartPage(t,()=>({...installed,restart:pending}),()=>manual.promise);
+    const [expire]=ui.expiry.values();
+    const checking=ui.check.onclick();
+    expire();
+    assert.equal(ui.status.textContent,'Checking for updates…');
+    manual.resolve(result);
+    await checking;
+    assert.equal(ui.status.textContent,result.state==='current'?'You’re up to date.':'Update status unavailable.');
+    assert.equal(ui.timers.size+ui.expiry.size,0);
+  }
+});
+
+test('cold busy snapshots invite retry without subscribing or losing control focus',async t=>{
+  const ui=await restartPage(t,()=>({...installed,busy:true}),()=>({state:'busy'}));
+  assert.equal(ui.status.textContent,busySnapshot);
+  ui.check.focus();
+  ui.check.click();
+  ui.document.body.tabIndex=-1;
+  ui.document.body.focus();
+  await tick();
+  assert.equal(ui.document.activeElement,ui.check);
+  assert.equal(ui.check.disabled,false);
+  assert.equal(ui.status.textContent,busySnapshot);
+  visible(ui,false);
+  visible(ui,true);
+  assert.equal(ui.timers.size+ui.expiry.size,0);
+  assert.equal(ui.calls.filter(([ch])=>ch==='dex:update-status').length,1);
+});
+
+test('manual busy between A and B keeps one deadline, forgets A and follows only observed B',async t=>{
+  let info={...installed,busy:true,restart:pending};
+  const ui=await restartPage(t,()=>info,()=>({state:'busy'}));
+  const [deadline]=ui.expiry.keys();
+  info={...installed,busy:true};
+  for(let i=0;i<3;i++){
+    await ui.check.onclick();
+    assert.equal(ui.status.textContent,busyText);
+    assert.equal(ui.timers.size,1);
+    assert.deepEqual([...ui.expiry.keys()],[deadline]);
+    await ui.step();
+  }
+  info={...installed,busy:true,restart:nextRestart};
+  await ui.step();
+  assert.equal(ui.status.textContent,waitingText);
+  info={...installed,busy:false,restart:{...canceled,id:2}};
+  await ui.step();
+  assert.equal(ui.status.textContent,canceledText);
+  assert.equal(ui.timers.size+ui.expiry.size,0);
+});
+
+test('unidentified manual busy clears cancellation authority for A',async t=>{
+  let info={...installed,restart:pending};
+  const ui=await restartPage(t,()=>info,()=>({state:'busy'}));
+  await ui.check.onclick();
+  info={...installed,restart:canceled};
+  await ui.step();
+  assert.match(ui.status.textContent,/^Installed/);
+  assert.equal(ui.timers.size+ui.expiry.size,0);
+});
+
+test('hidden old poll after manual busy cannot publish A or duplicate fresh reads',async t=>{
+  const old=Promise.withResolvers();
+  let info={...installed,restart:pending}, reads=0;
+  const ui=await restartPage(t,()=>{reads++;return info;},()=>({state:'busy'}));
+  info=old.promise;
+  await ui.step();
+  await ui.check.onclick();
+  visible(ui,false);
+  old.resolve({...installed,restart:canceled});
+  await tick();
+  assert.equal(ui.status.textContent,busyText);
+  assert.equal(reads,2);
+  assert.equal(ui.timers.size,0);
+  info={...installed,busy:true,restart:nextRestart};
+  visible(ui,true);
+  await tick();
+  assert.equal(reads,3);
+  assert.equal(ui.status.textContent,waitingText);
+  assert.equal(ui.timers.size,1);
+  ui.window.dispatchEvent(new ui.window.Event('pagehide'));
+  visible(ui,false);
+  visible(ui,true);
+  assert.equal(reads,3);
+  assert.equal(ui.timers.size+ui.expiry.size,0);
+});
+
+test('repeated manual busy consumes the original 100 reads and respects the 105-second deadline',async t=>{
+  for(const end of ['reads','deadline']){
+    let info={...installed,restart:pending};
+    const ui=await restartPage(t,()=>info,()=>({state:'busy'}));
+    const [expire]=ui.expiry.values();
+    info={...installed,busy:true};
+    for(let i=0;i<99;i++)await ui.step();
+    await ui.check.onclick();
+    await ui.check.onclick();
+    if(end==='reads')await ui.step();
+    else expire();
+    assert.equal(ui.status.textContent,'Update status unavailable.');
+    assert.equal(ui.timers.size+ui.expiry.size,0);
+    assert.equal(ui.calls.filter(([ch])=>ch==='dex:update-status').length,end==='reads'?101:100);
+  }
+});
+
+// Count only the temporary focus guards attached after Settings initialized.
+function trackCheckFocus(ui){
+  const listeners=[];
+  for(const [target,event] of [[ui.document,'focusin'],[ui.window,'blur']]){
+    const active=new Set();
+    listeners.push(active);
+    for(const method of ['addEventListener','removeEventListener']){
+      const original=target[method].bind(target);
+      target[method]=(name,fn,...args)=>{
+        if(name===event){
+          if(method==='addEventListener')active.add(fn);
+          else active.delete(fn);
+        }
+        return original(name,fn,...args);
+      };
+    }
+  }
+  return count=>assert.deepEqual(listeners.map(set=>set.size),[count,count]);
+}
+
+function startFocusedCheck(ui){
+  ui.check.focus();
+  ui.check.click();
+  assert.equal(ui.check.disabled,true);
+  ui.document.body.tabIndex=-1;
+  ui.document.body.focus();
+}
+
+async function restorePage(ui){
+  for(const event of ['pagehide','pageshow'])ui.window.dispatchEvent(new ui.window.Event(event));
+  await tick();
+}
+
+for(const failure of [false,true]){
+  test('restored Check B keeps its own lock after A '+(failure?'rejects':'resolves'),async t=>{
+    const a=Promise.withResolvers(), b=Promise.withResolvers();
+    let calls=0;
+    const ui=await restartPage(t,()=>installed,()=>++calls===1?a.promise:b.promise);
+    const guards=trackCheckFocus(ui);
+    startFocusedCheck(ui);
+    guards(1);
+    await restorePage(ui);
+    assert.equal(ui.check.disabled,false);
+    startFocusedCheck(ui);
+    if(failure)a.reject(Error('old'));
+    else a.resolve({state:'current'});
+    await tick();
+    assert.equal(ui.check.disabled,true);
+    assert.equal(ui.document.activeElement,ui.document.body);
+    assert.equal(ui.status.textContent,'Checking for updates…');
+    guards(1);
+    ui.check.click();
+    assert.equal(calls,2);
+    if(failure)b.resolve({state:'current'});
+    else b.reject(Error('current'));
+    await tick();
+    guards(0);
+    assert.equal(ui.check.disabled,false);
+    assert.equal(ui.document.activeElement,ui.check);
+    assert.match(ui.status.textContent,failure?/up to date/:/Could not check/);
+  });
+}
+
+test('unsupported restore keeps Check disabled and stale focus guards cannot steal focus',async t=>{
+  const a=Promise.withResolvers();
+  let info=installed;
+  const ui=await restartPage(t,()=>info,()=>a.promise);
+  const guards=trackCheckFocus(ui);
+  startFocusedCheck(ui);
+  info={supported:false};
+  await restorePage(ui);
+  a.resolve({state:'current'});
+  await tick();
+  guards(0);
+  assert.equal(ui.document.activeElement,ui.document.body);
+  assert.equal(ui.check.disabled,true);
+  assert.equal(ui.auto.disabled,true);
+  assert.match(ui.status.textContent,/aren’t available/);
+});
+
+test('pagehide removes focus guards before a pending restore and late A cannot enable Check',async t=>{
+  const a=Promise.withResolvers(), init=Promise.withResolvers();
+  let info=installed;
+  const ui=await restartPage(t,()=>info,()=>a.promise);
+  const guards=trackCheckFocus(ui);
+  startFocusedCheck(ui);
+  info=init.promise;
+  await restorePage(ui);
+  guards(0);
+  a.reject(Error('stale'));
+  await tick();
+  assert.equal(ui.check.disabled,true);
+  assert.equal(ui.document.activeElement,ui.document.body);
+  init.resolve(installed);
+  await tick();
+  assert.equal(ui.check.disabled,false);
+});
+
+test('current unsupported Check cleans listeners without enabling or restoring focus',async t=>{
+  const ui=await restartPage(t,()=>installed,()=>({state:'unsupported'}));
+  const guards=trackCheckFocus(ui);
+  startFocusedCheck(ui);
+  await tick();
+  guards(0);
+  assert.equal(ui.check.disabled,true);
+  assert.equal(ui.document.activeElement,ui.document.body);
+  assert.equal(ui.auto.disabled,false);
+});
+
+test('restored B unlocks after observer expiry even with a stale A reply still outstanding',async t=>{
+  const a=Promise.withResolvers(), b=Promise.withResolvers();
+  let calls=0;
+  const ui=await restartPage(t,()=>({...installed,restart:pending}),()=>++calls===1?a.promise:b.promise);
+  const guards=trackCheckFocus(ui);
+  startFocusedCheck(ui);
+  await restorePage(ui);
+  startFocusedCheck(ui);
+  const [expire]=ui.expiry.values();
+  expire();
+  assert.equal(ui.check.disabled,true);
+  b.resolve({state:'current'});
+  await tick();
+  assert.equal(ui.check.disabled,false);
+  assert.equal(ui.document.activeElement,ui.check);
+  guards(0);
+  a.resolve({state:'unsupported'});
+  await tick();
+  assert.equal(ui.status.textContent,'You’re up to date.');
+  assert.equal(ui.check.disabled,false);
+  assert.equal(ui.timers.size+ui.expiry.size,0);
+});
+
+test('late initialization cannot release the active manual lock',async t=>{
+  const init=Promise.withResolvers(), manual=Promise.withResolvers();
+  const ui=await restartPage(t,()=>init.promise,()=>manual.promise);
+  const checking=ui.check.onclick();
+  init.resolve(installed);
+  await tick();
+  assert.equal(ui.check.disabled,true);
+  assert.equal(ui.status.textContent,'Checking for updates…');
+  manual.resolve({state:'current'});
+  await checking;
+  assert.equal(ui.check.disabled,false);
 });
