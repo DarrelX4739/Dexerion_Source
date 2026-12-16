@@ -1254,3 +1254,129 @@ test('a direct single-task command preserves literal titles and refuses dependen
     assert.deepEqual(parseNativeIntent('Add a task called '+raw+next),{kind:'tasks',action:'add',input:{title,date,time:'09:30'}});
   }
 });
+
+// Exercise main-process append, sidebar preview/submit and the disk-backed
+// Tasks adapter together. Only the window, chat notifications and AI status
+// are stand-ins. Advance the fake clock between the two IPC calls.
+function offlineSidebar(t) {
+  const zone = process.env.TZ;
+  process.env.TZ = 'Australia/Sydney';
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  t.mock.timers.enable({apis:['Date'], now:Date.parse('2032-12-31T23:59:59+11:00')});
+  const {profile, dexiTasks, calls} = fixture(t);
+  const load = createRequire(path.join(main, 'browser.js'));
+  const pomodoro = load('./pomodoro').createPomodoro({profile, onChange() {}});
+  t.after(() => pomodoro.reset());
+  const chat = {id:'A', messages:[]}, A = {chats:[chat]};
+  const st = {accountId:'personal'}, frame = {url:'file:///fixture-shell'};
+  const event = {senderFrame:frame, sender:{mainFrame:frame, isDestroyed:()=>false}};
+  const ipc = new Map(), directSidebarActions = load('./dexi-direct-sidebar');
+  const deps = {
+    require:load, ipcMain:{handle:(name, fn)=>ipc.set(name, fn)},
+    Aof:()=>({st,A}), aiUiPrefs:()=>({}), saveAcc() {}, broadcastChats() {},
+    needChrome:()=>({st,shell:true}), isTabReadShell:()=>true, nativeShellUrl:frame.url,
+    accData:()=>A, getAccountMeta:id=>id===st.accountId, ai:{status:()=>({hasKey:false})},
+    naturalNative:load('./dexi-natural-request'), directSidebarActions,
+    directSidebar:directSidebarActions.createDirectSidebar({hasAccount:()=>true}),
+    nativeTaskBatch:load('./dexi-task-batch'), directHistory:load('./dexi-history-action'),
+    directFocus:load('./dexi-focus-session'), pomodoro, dexiTasks,
+    dexiPomodoro:load('./pomodoro').createDexiPomodoro(pomodoro),
+  };
+  function section(start, end) {
+    const i = browser.indexOf(start), j = browser.indexOf(end, i);
+    assert.ok(i >= 0 && j > i);
+    return browser.slice(i,j);
+  }
+  vm.compileFunction([
+    section('  function chatFor(', '  function broadcastChats('),
+    section("  ipcMain.handle('dex:ai-chat-append'", '  // Dedicated report generation'),
+    section('  const nativePreviews =', '  // Streams the reply as'),
+  ].join('\n'), Object.keys(deps))(...Object.values(deps));
+  const invoke = args => ipc.get('dex:ai-native-action')(event,args);
+  async function submit(text) {
+    const preview = await invoke({text, preview:true, conversation:true});
+    assert.equal(preview.accountId, st.accountId);
+    const saved = ipc.get('dex:ai-chat-append')(event,{id:chat.id,
+      message:{role:'user', model:'dexi-local', text, createdAt:1}});
+    const message = saved.messages.at(-1);
+    assert.equal(message.createdAt, Date.now());
+    return {message, run:(extra={})=>invoke({...preview, text, preview:false, chatId:chat.id,
+      messageId:message.id, reqId:'req', createdAt:1, ...extra})};
+  }
+  return {submit, pomodoro, calls, read:()=>profile.loadAccountData(st.accountId).tasks};
+}
+
+const offlineAdd = 'Add a task to pack reeds tomorrow at 09:00 high priority';
+for (const [label, at, day, offset] of [
+  ['same day','2032-12-31T15:00:00+11:00','2033-01-01','+11:00'],
+  ['year rollover','2032-12-31T23:59:59+11:00','2033-01-01','+11:00'],
+  ['fresh after midnight','2033-01-01T00:00:01+11:00','2033-01-02','+11:00'],
+  ['spring forward','2026-10-03T23:59:59+10:00','2026-10-04','+11:00'],
+  ['fall back','2026-04-04T23:59:59+11:00','2026-04-05','+10:00'],
+]) test('offline task uses the Sydney message calendar at '+label, async t => {
+  const f = offlineSidebar(t);
+  t.mock.timers.setTime(Date.parse(at));
+  const request = await f.submit(offlineAdd);
+  t.mock.timers.tick(2000);
+  const result = await request.run();
+  assert.equal(result.text, 'Added **pack reeds** to your tasks for '+day+' at 09:00.');
+  assert.equal((await request.run()).ok, false);
+  const rows = f.read();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].dueMs, Date.parse(day+'T09:00:00'+offset));
+  assert.equal(rows[0].priority, 'high');
+  assert.equal(rows[0].createdAt, Date.now());
+  assert.deepEqual(f.calls.filter(c=>c.channel==='dex:tasks-updated').map(c=>c.list), [rows]);
+});
+
+for (const [when, due] of [
+  ['today at 23:59','2032-12-31T23:59:00+11:00'],
+  ['tomorrow at 00:00','2033-01-01T00:00:00+11:00'],
+  ['2033-01-08 at 17:00','2033-01-08T17:00:00+11:00'],
+]) test('offline task keeps its deadline across midnight for '+when, async t => {
+  const f = offlineSidebar(t);
+  const request = await f.submit('Add a task to pack reeds '+when);
+  t.mock.timers.tick(2000);
+  assert.equal((await request.run()).ok, true);
+  const [row] = f.read();
+  assert.equal(row.dueMs, Date.parse(due));
+  assert.equal(tasks.reminderKind(row, Date.now()), when.startsWith('2033') ? null : 'due');
+});
+
+test('offline task rejects invalid, expired, displaced and out-of-scope messages', async t => {
+  const f = offlineSidebar(t);
+  for (const stamp of [undefined, NaN, Date.now()+1, Date.now()-120001, String(Date.now()), Date.now()-0.5]) {
+    const request = await f.submit(offlineAdd);
+    request.message.createdAt = stamp;
+    assert.equal((await request.run()).ok, false, String(stamp));
+  }
+  const displaced = await f.submit(offlineAdd);
+  const latest = await f.submit(offlineAdd);
+  assert.equal((await displaced.run()).ok, false);
+  for (const extra of [{accountId:'work'}, {chatId:'B'}, {text:offlineAdd.replace('09','10')}])
+    assert.equal((await latest.run(extra)).ok, false);
+  t.mock.timers.tick(120001);
+  assert.equal((await latest.run()).ok, false);
+  assert.deepEqual(f.read(), []);
+  assert.deepEqual(f.calls, []);
+});
+
+test('offline non-action, ambiguous titles and one-off Focus remain independent', async t => {
+  const f = offlineSidebar(t);
+  assert.equal((await (await f.submit("Don't "+offlineAdd)).run()).text, 'No task was added.');
+  assert.deepEqual(f.read(), []);
+  for (let i=0; i<2; i++) await (await f.submit(offlineAdd)).run();
+  const rows = f.read();
+  assert.equal(rows.length, 2);
+  assert.match((await (await f.submit('Complete task pack reeds')).run()).text, /More than one task/);
+  assert.deepEqual(f.read(), rows);
+  const saved = f.pomodoro.savedConfig();
+  const request = await f.submit('Start Focus Timer for 40 minutes work and 10 minutes break, play rain and block video.test');
+  t.mock.timers.tick(2000);
+  assert.equal((await request.run()).ok, true);
+  const p = f.pomodoro.state();
+  assert.deepEqual([p.phase,p.running,p.workMin,p.breakMin,p.sound,p.blocklist],
+    ['work',true,40,10,'rain',[...saved.blocklist,'video.test']]);
+  assert.deepEqual(f.pomodoro.savedConfig(), saved);
+  assert.deepEqual(f.read(), rows);
+});

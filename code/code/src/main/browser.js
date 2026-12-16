@@ -10116,7 +10116,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       catch { return {ok:false,error:'Could not start the Focus session.'}; }
     }
     if (command && !proposed && !clearHistory) {
-      try { return {ok:true, model:'dexi-local', text:runNativeIntent(command,{tasks,pomodoro:dexiPomodoro})}; }
+      // cleanChatMessage stamped the latest user message checked by fresh().
+      // Only the task calendar follows that instant. Replay and expiry use now.
+      let intent = command;
+      if (command.kind === 'tasks' && command.action === 'add') {
+        const acceptedAt = submitted()?.createdAt;
+        if (!Number.isSafeInteger(acceptedAt)) return {ok:false,error:'Please send a fresh task request.'};
+        intent = parseNativeIntent(text, acceptedAt);
+      }
+      try { return {ok:true, model:'dexi-local', text:runNativeIntent(intent,{tasks,pomodoro:dexiPomodoro})}; }
       catch (err) { return {ok:false,error:err?.message || 'Could not run the task or timer command.'}; }
     }
     if (st.aiRequestId) { ai.cancel(st.aiRequestId); clearSkillAsks(st.id); }
