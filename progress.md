@@ -518,3 +518,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-213:** Held updater status R2 despite 51 passing offline tests. Passive status updates follow a newer window correctly, but a deliberate Check for updates during the other window’s check could stop status updates and leave a stale busy message. Returned for revision. No actual update, product branch or release change.
 
 - **DEXI-DEXERION-215:** Updater status R3 passed 57 offline tests and corrected the previously held busy-message behavior. Held a separate case: after a simulated Settings page restore, completion of an old check could unlock the button during a newer check. Sent for revision. No real update, product branch or release change.
+
+- **DEXI-DEXERION-216:** Updater status R4 passed 64 offline tests and 13 independent simulated checks. An older check no longer unlocks or pulls focus from a newer Check, and the restart message remains accurate in the tested cases. No real installer, product branch or release change.
