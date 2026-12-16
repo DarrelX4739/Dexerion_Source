@@ -215,15 +215,39 @@ el('popup-form').onsubmit = event => {
 };
 updatePopups();
 let updatingMedia = false;
-async function updateMedia(origin = null) {
+async function updateMedia(origin = null, trigger = null) {
   if (updatingMedia) return;
   updatingMedia = true;
   const list = el('media-rules');
   const status = el('media-status');
+  // Disabling the focused reset may drop focus to body. Remember whether the
+  // user moved on, even if focus later returns to body or the window.
+  const focus = new AbortController();
+  const { signal } = focus;
+  const release = () => focus.abort();
+  function ownsFocus(allowBody = false) {
+    // Optional focus information must never turn a confirmed reset into an error.
+    try {
+      return !signal.aborted && trigger && list.isConnected && list.contains(trigger) &&
+        document.hasFocus() && (document.activeElement === trigger ||
+          (allowBody && document.activeElement === document.body)) &&
+        window.getSelection()?.isCollapsed === true;
+    } catch { return false; }
+  }
+  if (ownsFocus()) {
+    window.addEventListener('blur', release, { signal });
+    for (const type of ['focusin', 'pointerdown', 'keydown', 'input', 'select']) {
+      document.addEventListener(type, release, { capture: true, signal });
+    }
+    document.addEventListener('selectionchange', () => {
+      if (!ownsFocus(true)) release();
+    }, { signal });
+  } else release();
   for (const button of list.querySelectorAll('button')) button.disabled = true;
   try {
     const saved = await window.dexerion.invoke('dex:media-site-permissions',
       origin === null ? null : { action: 'reset', origin });
+    const restoreFocus = ownsFocus(true);
     list.replaceChildren(...saved.map(({ origin: site, camera, microphone }) => {
       const item = document.createElement('li');
       const name = document.createElement('span');
@@ -233,7 +257,7 @@ async function updateMedia(origin = null) {
       reset.className = 'btn ghost';
       reset.textContent = 'Reset access';
       reset.setAttribute('aria-label', 'Reset camera and microphone access for ' + site);
-      reset.onclick = () => updateMedia(site);
+      reset.onclick = () => updateMedia(site, reset);
       item.append(name, reset);
       return item;
     }));
@@ -241,10 +265,13 @@ async function updateMedia(origin = null) {
     status.textContent = origin === null ? '' : 'Saved access reset for ' + origin + '.';
     if (origin !== null) {
       status.tabIndex = -1;
-      status.focus();
+      if (restoreFocus && !signal.aborted && status.isConnected) {
+        try { status.focus(); } catch { /* Keep the confirmed result visible. */ }
+      }
     }
   } catch (error) { status.textContent = error.message; }
   finally {
+    release();
     updatingMedia = false;
     for (const button of list.querySelectorAll('button')) button.disabled = false;
   }

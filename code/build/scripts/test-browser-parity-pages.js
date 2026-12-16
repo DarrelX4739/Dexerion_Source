@@ -69,6 +69,158 @@ it('privacy controls show stored settings and submit exact hostname exceptions',
   } finally { dom.window.close(); }
 });
 
+async function mediaReset(t) {
+  const rows = [
+    { origin: 'https://one.test', camera: true },
+    { origin: 'https://two.test', microphone: true },
+  ];
+  const pending = Promise.withResolvers();
+  const requests = [];
+  const dom = await startPage('privacy.html', (channel, patch) => {
+    if (channel === 'dex:privacy-settings') return privacySnapshot;
+    if (channel === 'dex:popup-site-settings') return [];
+    assert.equal(channel, 'dex:media-site-permissions');
+    if (patch === null) return rows;
+    requests.push({ ...patch });
+    return requests.length === 1 ? pending.promise : [];
+  });
+  const { window } = dom;
+  t.after(() => window.close());
+  const d = window.document;
+  const list = d.getElementById('media-rules');
+  const status = d.getElementById('media-status');
+  const hosts = d.getElementById('tracking-exceptions');
+  const [reset, other] = list.querySelectorAll('button');
+  let focuses = 0;
+  status.addEventListener('focus', () => focuses++);
+  reset.focus();
+  reset.click();
+  assert.ok(reset.disabled && other.disabled);
+  return { window, d, hosts, reset, other, status, requests, pending, focuses: () => focuses,
+    async succeed() {
+      pending.resolve(rows.slice(1));
+      await flush();
+      assert.deepEqual(requests, [{ action: 'reset', origin: rows[0].origin }]);
+      assert.equal(list.children.length, 1);
+      assert.equal(list.querySelector('span').textContent, 'https://two.test (Microphone)');
+      assert.equal(list.querySelector('button').disabled, false);
+      assert.equal(status.getAttribute('role'), 'status');
+      assert.equal(status.textContent, 'Saved access reset for https://one.test.');
+    },
+  };
+}
+
+for (const phase of ['settlement', 'selectionchange', 'throwing selection', 'throwing hasFocus']) {
+  it('media reset still paints success when focus information is unavailable at ' + phase, async t => {
+    const { window, d, requests, succeed, status, focuses } = await mediaReset(t);
+    const getSelection = window.getSelection;
+    const errors = [];
+    window.addEventListener('error', event => { errors.push(event.message); event.preventDefault(); });
+    const unavailable = () => { throw new Error('Unavailable'); };
+    d.hasFocus = phase === 'throwing hasFocus' ? unavailable : () => true;
+    window.getSelection = phase === 'throwing selection' ? unavailable : () => null;
+    if (phase === 'selectionchange') {
+      d.dispatchEvent(new window.Event('selectionchange'));
+      window.getSelection = getSelection;
+    }
+    await succeed();
+    assert.deepEqual(errors, []);
+    assert.equal(focuses(), 0);
+
+    // Recovery alone must not replay the request or restore lost ownership.
+    d.hasFocus = () => true;
+    window.getSelection = getSelection;
+    d.dispatchEvent(new window.Event('selectionchange'));
+    await flush();
+    assert.equal(requests.length, 1);
+    assert.equal(focuses(), 0);
+
+    const next = d.querySelector('#media-rules button');
+    next.focus();
+    next.click();
+    await flush();
+    assert.deepEqual(requests, [
+      { action: 'reset', origin: 'https://one.test' },
+      { action: 'reset', origin: 'https://two.test' },
+    ]);
+    assert.equal(d.getElementById('media-rules').children.length, 0);
+    assert.equal(d.getElementById('media-empty').hidden, false);
+    assert.equal(status.textContent, 'Saved access reset for https://two.test.');
+    assert.equal(focuses(), 1);
+    assert.equal(d.activeElement, status);
+  });
+}
+
+for (const move of ['keyboard', 'mouse']) {
+  it('media reset preserves Tracking exceptions edits and selection after ' + move + ' navigation', async t => {
+    const { window, d, hosts, succeed, focuses } = await mediaReset(t);
+    if (move === 'keyboard') d.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab' }));
+    else hosts.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+    hosts.focus();
+    hosts.value = 'later.test';
+    hosts.dispatchEvent(new window.Event('input', { bubbles: true }));
+    hosts.setSelectionRange(1, 5);
+    await succeed();
+    assert.equal(hosts.value, 'later.test');
+    assert.deepEqual([hosts.selectionStart, hosts.selectionEnd], [1, 5]);
+    assert.equal(focuses(), 0);
+    assert.equal(d.activeElement, hosts);
+  });
+}
+
+it('media reset coalesces repeated activation and focuses status once on owned success', async t => {
+  const { d, reset, other, status, succeed, focuses } = await mediaReset(t);
+  reset.click();
+  other.onclick();
+  await succeed();
+  assert.equal(focuses(), 1);
+  assert.equal(d.activeElement, status);
+});
+
+for (const action of [
+  'disable only', 'blur', 'blur and return', 'pointer', 'key', 'selection',
+  'selection before event delivery', 'focus and leave', 'replaced button',
+]) {
+  it('media reset when disabling drops focus to body: ' + action, async t => {
+    const { window, d, reset, hosts, succeed, focuses } = await mediaReset(t);
+    // jsdom keeps disabled buttons focused. Model Chromium dropping focus within the page.
+    reset.disabled = false;
+    reset.blur();
+    reset.disabled = true;
+    d.hasFocus = () => true;
+    if (action.startsWith('blur')) {
+      d.hasFocus = () => false;
+      window.dispatchEvent(new window.Event('blur'));
+      if (action === 'blur and return') {
+        d.hasFocus = () => true;
+        window.dispatchEvent(new window.Event('focus'));
+      }
+    }
+    if (action === 'pointer') d.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+    if (action === 'key') d.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    if (action.startsWith('selection')) {
+      window.getSelection().selectAllChildren(d.querySelector('h1'));
+      if (action === 'selection') d.dispatchEvent(new window.Event('selectionchange'));
+    }
+    if (action === 'focus and leave') { hosts.focus(); hosts.blur(); }
+    if (action === 'replaced button') reset.replaceWith(reset.cloneNode(true));
+    assert.equal(d.activeElement, d.body);
+    await succeed();
+    assert.equal(focuses(), action === 'disable only' ? 1 : 0);
+  });
+}
+
+it('media reset failure retains rows, restores controls and leaves later focus alone', async t => {
+  const { d, hosts, reset, other, status, pending, focuses } = await mediaReset(t);
+  hosts.focus();
+  pending.reject(new Error('Reset failed'));
+  await flush();
+  assert.equal(status.textContent, 'Reset failed');
+  assert.ok(reset.isConnected && other.isConnected && !reset.disabled && !other.disabled);
+  assert.equal(focuses(), 0);
+  assert.equal(d.activeElement, hosts);
+});
+
 async function privacyRecovery(t) {
   const reads = [], writes = [], other = [];
   const dom = await startPage('privacy.html', (channel, patch) => {
