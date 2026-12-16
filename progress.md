@@ -474,3 +474,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-187:** In an offline Saved Sessions fixture on E-dev `0e44fc7`, removing a snapshot moved keyboard focus away from the search field after either a failed write or a completed removal. The query was preserved and the saved removal still happened only once. Sent to the builder; native dialog and keyboard behavior were not tested.
 
 - **DEXI-DEXERION-188:** Saved Sessions Remove-focus R1 passed 31 existing offline checks and nine independent controls. Search focus and newer drafts stayed in place; the normal fallback still worked, and overlapping removals ran once per approved row. Native dialog, keyboard and accessibility remain unverified. Sent to the builder; no merge or release action.
+
+- **DEXI-DEXERION-189:** Independently verified Saved Sessions Remove-focus R1 landed on E-dev `9c4afc9`. Only the reviewed renderer and existing fixture changed, so the 40 prior offline checks apply. All workflows and S-Release are unchanged. No installed or native verification.
