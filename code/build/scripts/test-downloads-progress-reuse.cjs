@@ -744,11 +744,16 @@ if (process.argv.includes('--bench')) {
       assert.equal(f.document.activeElement,query);
       assert.equal(retry().hasAttribute('aria-disabled'),false);
       assert.doesNotMatch(f.list.textContent,/private IPC details|Complete/);
+      const status=f.document.getElementById('download-transfer-status');
+      assert.equal(status.textContent,outcome===true?'':outcome===false?
+        'Could not retry “finished-1.txt”.':
+        'Could not confirm the retry for “finished-1.txt”. Check Downloads before trying again.');
       await original.onclick();
       assert.deepEqual(retries(f),[[retryChannel,row.id]]);
       if(outcome!==true){
         f.invoke.set(retryChannel,()=>true);
         await retry().onclick();
+        assert.equal(status.textContent,'');
         assert.deepEqual(retries(f),Array(2).fill([retryChannel,row.id]));
       }
     });
@@ -839,6 +844,7 @@ if (process.argv.includes('--bench')) {
     assert.equal(f.document.activeElement,button(f.list,'Pause'));
     current.resolve(false);
     await second;
+    assert.equal(f.document.getElementById('download-transfer-status').textContent,'');
     for(const changes of [{url:''},{active:true},{state:'completed'}]){
       await f.update([{...b,...changes}]);
       assert.equal(button(f.list,'Retry'),undefined);
@@ -846,6 +852,181 @@ if (process.argv.includes('--bench')) {
       await fresh.onclick();
     }
     assert.deepEqual(retries(f),Array(2).fill([retryChannel,a.id]));
+  });
+
+  const retryStatus=f=>f.document.getElementById('download-transfer-status').textContent;
+  const interrupted=stopped({state:'interrupted'});
+  const refused='Could not retry “finished-1.txt”.';
+  const uncertain='Could not confirm the retry for “finished-1.txt”. Check Downloads before trying again.';
+  async function failedRetryRead(t,outcome=false){
+    const f=retryFixture(t);
+    showRecoveryCard(f);
+    await f.update([interrupted]);
+    f.invoke.set(retryChannel,()=>{
+      if(outcome==='reject')return Promise.reject(Error('private acknowledgement'));
+      if(outcome==='throw')throw Error('private bridge');
+      return outcome;
+    });
+    f.invoke.set('dex:downloads',async()=>{throw Error('private refresh');});
+    const retry=button(f.list,'Retry');
+    retry.focus();
+    await retry.onclick();
+    assert.equal(retryStatus(f),'');
+    assert.ok(button(f.list,'Try again'));
+    return f;
+  }
+  for(const outcome of [false,'reject','throw',true]){
+    test('Retry feedback after repeated failed refresh and recovery: '+outcome,async t=>{
+      const f=await failedRetryRead(t,outcome);
+      const card=()=>button(f.list,'Try again');
+      const firstFocus=f.document.activeElement===card();
+      const error=f.list.textContent;
+      card().focus();
+      card().click();
+      await settle();
+      assert.equal(f.document.activeElement,f.document.getElementById('download-query'));
+      const secondError=f.list.textContent;
+      f.invoke.delete('dex:downloads');
+      card().click();
+      await settle();
+      assert.equal(retryStatus(f),outcome===true?'':outcome===false?refused:uncertain);
+      assert.equal(firstFocus,true);
+      assert.doesNotMatch(error+secondError+f.document.body.textContent,/private /);
+      assert.equal(button(f.list,'Retry').hasAttribute('aria-disabled'),false);
+      assert.deepEqual(retries(f),[[retryChannel,interrupted.id]]);
+      f.invoke.set(retryChannel,()=>true);
+      await button(f.list,'Retry').onclick();
+      assert.equal(retryStatus(f),'');
+      assert.equal(retries(f).length,2);
+    });
+  }
+
+  test('Retry feedback waits for a visible matching row through search, filter and tab hiding',async t=>{
+    const f=await failedRetryRead(t);
+    f.invoke.delete('dex:downloads');
+    updateFilters(f,'absent','');
+    await f.update([interrupted]);
+    assert.equal(retryStatus(f),'');
+    updateFilters(f,'absent','active');
+    updateFilters(f,'','active');
+    assert.equal(retryStatus(f),'');
+    const visibility=hidden=>{
+      Object.defineProperty(f.document,'hidden',{value:hidden,configurable:true});
+      f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    };
+    visibility(true);
+    updateFilters(f,'','');
+    assert.equal(retryStatus(f),'');
+    visibility(false);
+    assert.equal(retryStatus(f),refused);
+    assert.equal(retries(f).length,1);
+  });
+
+  test('Retry feedback expires on removal, replacement, lost eligibility or view disposal',async t=>{
+    for(const changes of [null,{at:42},{url:''},{active:true},{state:'completed'}]){
+      const f=await failedRetryRead(t);
+      f.invoke.delete('dex:downloads');
+      await f.update(changes?[{...interrupted,...changes}]:[]);
+      await f.update([interrupted]);
+      assert.equal(retryStatus(f),'');
+      assert.equal(retries(f).length,1);
+    }
+    for(const cached of [true,false]){
+      const f=await failedRetryRead(t,'reject');
+      transition(f,'pagehide',cached);
+      f.invoke.delete('dex:downloads');
+      transition(f,'pageshow',cached);
+      await settle();
+      assert.equal(retryStatus(f),'');
+      assert.equal(retries(f).length,1);
+      if(cached)assert.equal(button(f.list,'Retry').hasAttribute('aria-disabled'),false);
+    }
+  });
+
+  test('Retry feedback survives a superseding failed read and a stale empty reply',async t=>{
+    const f=retryFixture(t),read=Promise.withResolvers();
+    showRecoveryCard(f);
+    await f.update([interrupted]);
+    f.invoke.set(retryChannel,()=>false);
+    f.invoke.set('dex:downloads',()=>read.promise);
+    const pending=button(f.list,'Retry').onclick();
+    await settle();
+    f.invoke.set('dex:downloads',async()=>{throw Error('unavailable');});
+    await f.update([]);
+    read.resolve([]);
+    await pending;
+    f.invoke.delete('dex:downloads');
+    await f.update([interrupted]);
+    assert.equal(retryStatus(f),refused);
+    assert.equal(retries(f).length,1);
+  });
+
+  test('Retry feedback yields to newer Retry or Pause while its row is filtered out',async t=>{
+    for(const pause of [false,true]){
+      const f=await failedRetryRead(t);
+      f.invoke.delete('dex:downloads');
+      const peer=pause?active():stopped({id:'peer',fileName:'peer.txt'});
+      updateFilters(f,pause?'slow':'peer','');
+      await f.update([interrupted,peer]);
+      f.invoke.set(retryChannel,()=>false);
+      await button(f.list,pause?'Pause':'Retry').onclick();
+      updateFilters(f,'','');
+      assert.equal(retryStatus(f),pause?'':'Could not retry “peer.txt”.');
+      assert.deepEqual(f.calls.filter(([name])=>name.startsWith('dex:download-')),
+        [[retryChannel,interrupted.id],[pause?'dex:download-pause':retryChannel,peer.id]]);
+    }
+  });
+
+  test('Retry feedback from a late rejection cannot overwrite a newer refusal',async t=>{
+    const f=retryFixture(t),late=Promise.withResolvers();
+    await f.update([interrupted,stopped({id:'peer',fileName:'peer.txt'})]);
+    f.invoke.set(retryChannel,id=>id==='peer'?false:late.promise);
+    const pending=button(f.list,'Retry').onclick();
+    const peer=button(f.list.children[1],'Retry');
+    peer.focus();
+    await peer.onclick();
+    late.reject(Error('private acknowledgement'));
+    await pending;
+    assert.equal(retryStatus(f),'Could not retry “peer.txt”.');
+    assert.equal(f.document.activeElement,button(f.list.children[1],'Retry'));
+    assert.equal(retries(f).length,2);
+  });
+
+  test('Retry feedback waits through a hidden recovery, announces once and clears on removal',async t=>{
+    const f=await failedRetryRead(t,'reject');
+    const status=f.document.getElementById('download-transfer-status');
+    const changes=new f.window.MutationObserver(()=>{});
+    changes.observe(status,{childList:true});
+    f.invoke.delete('dex:downloads');
+    Object.defineProperty(f.document,'hidden',{value:true,configurable:true});
+    f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    await f.update([interrupted]);
+    assert.equal(retryStatus(f),'');
+    Object.defineProperty(f.document,'hidden',{value:false});
+    f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    assert.equal(retryStatus(f),uncertain);
+    assert.equal(changes.takeRecords().length,1);
+    f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    assert.equal(changes.takeRecords().length,0);
+    changes.disconnect();
+    await f.update([]);
+    assert.equal(retryStatus(f),'');
+    assert.equal(retries(f).length,1);
+  });
+
+  test('Retry feedback cannot outlive pagehide during recovery or a detached list',async t=>{
+    for(const close of [true,false]){
+      const f=await failedRetryRead(t);
+      const read=Promise.withResolvers();
+      f.invoke.set('dex:downloads',()=>read.promise);
+      const pending=f.update([interrupted]);
+      if(close)transition(f,'pagehide',false);
+      else f.list.remove();
+      read.resolve([interrupted]);
+      await pending;
+      assert.equal(retryStatus(f),'');
+      assert.equal(retries(f).length,1);
+    }
   });
 
   test('Retry waits for the winning read and recovers after a read error', async t=>{

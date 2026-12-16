@@ -94,6 +94,7 @@ window.addEventListener('pagehide',event=>{
   pageLive=false;
   cached=event.persisted;
   generation++;
+  clearRetryFeedback();
   for(const owner of pendingRetries)if(owner.reconciling)releaseRetry(owner);
   folderStatus.textContent='';
   latestRequest++;
@@ -113,7 +114,7 @@ document.addEventListener('visibilitychange',()=>{
     heldActionKeys.clear();
     clearOpenFeedback();
     clearDeleteFeedback();
-  }
+  }else showRetryFeedback();
 });
 const pendingForTransfer=channel=>channel==='dex:download-cancel'?pendingCancels:
   channel==='dex:download-pause'||channel==='dex:download-resume'?pendingTransferActions:null;
@@ -170,6 +171,7 @@ function filteredDownloads(preserveFocus=false){
   const previous=channel?paintedDownloads.find(({row})=>row.contains(focused)):null;
   const filtered=Boolean(terms.length||status);
   paintDownloads(visible,filtered);
+  showRetryFeedback();
   announceSearchStatus(filtered&&!visible.length?'No downloads match':'');
   if(previous&&!focused.isConnected&&document.hasFocus()&&document.activeElement===document.body){
     const current=paintedDownloads.find(({download})=>channel==='dex:download-retry'?
@@ -227,6 +229,7 @@ function actionButton(label,channel,id,danger){
       // Keep the control focused but reject repeat activation during the IPC.
       pending.add(id);
       button.setAttribute('aria-disabled','true');
+      clearRetryFeedback();
       const intent=++latestTransferIntent;
       const title=button.closest('.dl-row')?.querySelector('.dl-title')?.textContent;
       transferStatus.textContent='';
@@ -266,6 +269,25 @@ function releaseRetry(owner){
   const current=paintedDownloads.find(entry=>sameRecord(owner.download,entry.download));
   current?.row.querySelector('.dl-retry')?.removeAttribute('aria-disabled');
 }
+// A failed read releases the activation guard, but says nothing about the
+// transfer. Keep only the latest intent until a winning read can verify it.
+let retryFeedback=null;
+function clearRetryFeedback(){
+  if(retryFeedback?.shown)transferStatus.textContent='';
+  retryFeedback=null;
+}
+function showRetryFeedback(){
+  const owner=retryFeedback;
+  if(!owner||!owner.verified||owner.shown||listReadFailed||document.hidden||
+     owner.created!==generation||owner.intent!==latestTransferIntent||!liveList())return;
+  const current=paintedDownloads.find(entry=>sameRecord(owner.download,entry.download));
+  if(!current?.row.querySelector('.dl-retry'))return;
+  const title=current.row.querySelector('.dl-title')?.textContent;
+  const target=title?'“'+title+'”':'this download';
+  owner.shown=true;
+  transferStatus.textContent=owner.accepted===false?'Could not retry '+target+'.':
+    'Could not confirm the retry for '+target+'. Check Downloads before trying again.';
+}
 function retryButton(download,row){
   const channel='dex:download-retry', created=generation;
   const button=actionButton('Retry',channel,download.id);
@@ -276,10 +298,12 @@ function retryButton(download,row){
        button.disabled||!list.contains(row)||!row.contains(button)||
        !paintedDownloads.some(entry=>entry.row===row&&entry.download===download)||
        !matchesDownloadStatus(download,'retryable')||retryPending(download))return;
-    const owner={download};
+    const owner={download,created,intent:++latestTransferIntent};
+    transferStatus.textContent='';
+    retryFeedback=owner;
     pendingRetries.add(owner);
     button.setAttribute('aria-disabled','true');
-    try{await window.dexerion.invoke(channel,download.id);}
+    try{owner.accepted=await window.dexerion.invoke(channel,download.id);}
     catch{ /* Reconcile an unknown outcome without replaying the request. */ }
     if(created!==generation||!liveList()||!allDownloads.some(item=>sameRecord(download,item))){
       releaseRetry(owner);
@@ -554,6 +578,11 @@ async function load(deleteOwner){
     if(request!==latestRequest||!liveList())return;
     if(!Array.isArray(downloads))throw Error('Download data is unavailable.');
     allDownloads=protectDeleteErrors(downloads);
+    if(retryFeedback&&(retryFeedback.accepted===true||!allDownloads.some(item=>
+      sameRecord(retryFeedback.download,item)&&matchesDownloadStatus(item,'retryable')))){
+      clearRetryFeedback();
+    }
+    if(retryFeedback?.reconciling)retryFeedback.verified=true;
     listReadFailed=false;
     filteredDownloads(true);
   }catch(error){
@@ -568,9 +597,11 @@ async function load(deleteOwner){
       clearDeleteFeedback();
       // An explicit retry already removed its card. Only carry focus across a live replacement.
       const recovery=()=>list.querySelector(':scope > .dx-error:only-child > button:only-of-type');
-      const previous=recovery(), replacing=generation;
+      const focusedRetry=actionChannels.get(document.activeElement)==='dex:download-retry'&&
+        list.contains(document.activeElement);
+      const previous=focusedRetry?document.activeElement:recovery(), replacing=generation;
       const restore=previous?.isConnected&&document.activeElement===previous&&!document.hidden&&document.hasFocus();
-      window.DexPage.fail(deleteOwner||pendingDeletes.size?'Could not refresh downloads.':error,load,list);
+      window.DexPage.fail(deleteOwner||pendingDeletes.size||retryFeedback||pendingRetries.size?'Could not refresh downloads.':error,load,list);
       if(retryDelete)list.querySelector('.dx-error button')?.focus();
       else if(restore&&!previous.isConnected&&request===latestRequest&&replacing===generation&&liveList()&&
         !document.hidden&&document.hasFocus()&&document.activeElement===document.body){
