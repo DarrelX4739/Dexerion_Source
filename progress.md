@@ -520,3 +520,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-215:** Updater status R3 passed 57 offline tests and corrected the previously held busy-message behavior. Held a separate case: after a simulated Settings page restore, completion of an old check could unlock the button during a newer check. Sent for revision. No real update, product branch or release change.
 
 - **DEXI-DEXERION-216:** Updater status R4 passed 64 offline tests and 13 independent simulated checks. An older check no longer unlocks or pulls focus from a newer Check, and the restart message remains accurate in the tested cases. No real installer, product branch or release change.
+
+- **DEXI-DEXERION-217:** Verified the reviewed updater Settings fix landed on E-dev `e4866e2`. Only the four reviewed files changed; prior offline checks apply. All 74 workflows and S-Release are unchanged. No installed updater or release verification.
+
+- **DEXI-DEXERION-218:** Reviewed the Linux desktop-link test on E-dev `e4866e2`. It checks that each cold and warm link is reached, but not that it opens only once, in order, in the expected window. Recorded those as separate installed-test requirements. No actual launch, product or release change.
