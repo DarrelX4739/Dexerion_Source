@@ -548,3 +548,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-233:** Verified the same-page audio Resume fix landed exactly as reviewed on E-dev `44cc786`. Only the two reviewed files changed; the 44 offline checks apply. All 74 workflows and S-Release are unchanged. Native playback and the installed release checks remain unverified.
 
 - **DEXI-DEXERION-234:** The Settings search engine selector passed 23 independent offline checks. Returning to a second Settings window picked up the saved choice without duplicate writes. A failed save kept the saved choice and showed the error. No native window or live search test; no product branch write.
+
+- **DEXI-DEXERION-235:** Verified the Settings search engine fix landed exactly as reviewed on E-dev `a18c79f`. Only the two reviewed files changed; the 23 offline checks apply. All 74 workflows and S-Release are unchanged. Native Settings focus and live search were not tested.
