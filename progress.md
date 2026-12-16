@@ -494,3 +494,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-199:** Held Task References Copy R2 on E-dev `db4ca87` after 37 named tests and independent offline checks. The earlier selection and retry regressions were fixed, but a previous Open error could hide feedback for a new, deliberate Copy. Newer unrelated errors stayed visible as intended. Returned for revision; no real clipboard, installed test, product or release change.
 
 - **DEXI-DEXERION-200:** Task References Copy R3 passed 57 named offline tests and 14 additional simulated scenarios on E-dev `db4ca87`. A previous Open error no longer hides the outcome of a new Copy, and a later unrelated error stays visible. Verified the manual path and previous selection and retry cases with stubs. No product branch, actual clipboard, installed test or release change.
+
+- **DEXI-DEXERION-201:** Verified the reviewed Tasks copy fix landed on E-dev `9d6c39f`. Only the two reviewed files changed, so the prior offline tests apply. All 74 workflow files and S-Release are unchanged. No installed-browser verification.
+
+- **DEXI-DEXERION-202:** On E-dev `9d6c39f`, a simulated Recently Closed removal dropped keyboard focus from another row that was still visible after the list refreshed. Ordinary removal focus and search focus still worked in the same fixture. Sent to the builder; no browsing history, installed test, product or release change.
