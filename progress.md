@@ -552,3 +552,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-235:** Verified the Settings search engine fix landed exactly as reviewed on E-dev `a18c79f`. Only the two reviewed files changed; the 23 offline checks apply. All 74 workflows and S-Release are unchanged. Native Settings focus and live search were not tested.
 
 - **DEXI-DEXERION-236:** The graphics restart fix passed 87 independent offline checks. A pending graphics restart blocks a competing update check, and an update already in progress keeps priority. Native restart and live updates remain untested; no product branch write.
+
+- **DEXI-DEXERION-237:** Verified the graphics restart fix landed exactly as reviewed on E-dev `b02460d`. Only the five reviewed files changed; the 87 offline checks apply. All 74 workflows and S-Release are unchanged. Native restart and live updater behavior remain untested.
