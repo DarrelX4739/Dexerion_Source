@@ -392,6 +392,134 @@ async function validateFormFocus(b,opts) {
     console.log(opts.name+': six delayed Save/Rename focus paths passed');
   } finally { await c.close(); }
 }
+async function validateRemoveFocus(b,opts) {
+  const {c,page:p,store,errors,blocked} = await setup(b,opts);
+  const filter = p.locator('#session-filter');
+  const remove = p.getByRole('button',{name:'Remove',exact:true});
+  const calls = channel => store.calls.filter(call => call.channel === channel);
+  const results = [];
+  try {
+    // Keep the search tools available even after the confirmed write.
+    const names = ['Alpha','Beta','Gamma','Delta','Echo'];
+    for (const [i,name] of names.entries()) {
+      store.rows = model.save(store.rows,{name,tabs:demo,activeIndex:1},ts-i).sessions;
+    }
+    const original = store.rows;
+    const alphaId = original.find(item=>item.name==='Alpha').id;
+    for (const [phase,outcome,target,action] of [
+      ['confirm','cancel','session-filter'], ['confirm','success','session-filter'],
+      ['write','failure','session-filter'], ['write','success','session-filter'],
+      ['read','success','session-filter'], ['read','retry','session-filter'],
+      ['read','success','Gamma'], ['read','retry','Gamma'],
+      ['write','failure','Remove'], ['read','success','Beta'], ['read','retry','Beta'],
+      ['write','failure','BODY'], ['read','success','BODY'],
+      ['read','success','Delta','filter'], ['read','retry','Gamma','collapse'],
+      ['confirm','cancel','BODY','blur'], ['confirm','cancel','Remove'],
+      ['read','success','session-filter','empty'], ['read','retry','retry-list','empty']
+    ]) {
+      store.rows = original;
+      store.calls.length = 0;
+      store.approved = outcome !== 'cancel';
+      await p.goto(url);
+      await row(p,'Alpha').press('Enter');
+      if (outcome === 'cancel') {
+        await p.evaluate(() => {
+          const bridge = window.dexerion;
+          const invoke = bridge.invoke;
+          bridge.invoke = async (...args) => {
+            const reply = await invoke(...args);
+            if (args[0] === 'dex:confirm') setTimeout(() => { window.confirmationSettled = true; },0);
+            return reply;
+          };
+        });
+      }
+      const channel = {confirm:'dex:confirm',write:'dex:sessions-remove',read:'dex:sessions-list'}[phase];
+      const gate = holdNext(store,channel);
+      await remove.press('Enter');
+      await gate.wait();
+      if (action === 'blur') {
+        await remove.evaluate(el=>el.blur());
+      } else if (action === 'collapse') {
+        const beta = row(p,'Beta');
+        await beta.evaluate(el=>{ el.parentElement.style.visibility='collapse'; });
+        // Reduced motion still allows a short visibility transition.
+        await beta.waitFor({state:'hidden'});
+      } else if (action === 'filter' || action === 'empty') {
+        // Change the visible neighbors without moving focus.
+        await filter.evaluate((el,value) => {
+          el.value=value;
+          el.dispatchEvent(new Event('input'));
+        },action === 'empty' ? 'absent' : 'del');
+      } else if (target === 'session-filter') {
+        await filter.fill('a');
+        await p.keyboard.press('ArrowLeft');
+      } else if (target === 'Gamma') {
+        await row(p,'Gamma').focus();
+      } else if (target === 'BODY') {
+        await p.evaluate(() => {
+          document.activeElement.blur();
+          window.dispatchEvent(new Event('blur'));
+        });
+      }
+      gate.resolve(outcome !== 'failure' && outcome !== 'retry');
+      if (outcome === 'cancel') {
+        // Wait a task past the mocked reply before checking focus.
+        await p.waitForFunction(() => window.confirmationSettled);
+      } else if (outcome === 'failure') {
+        await p.getByText('Dexerion could not update saved sessions.',{exact:true}).waitFor();
+      } else {
+        await p.getByText(outcome === 'retry' ? 'Saved session removed. Retry to refresh the list.'
+          : 'Saved session removed.',{exact:true}).waitFor();
+        assert.equal(await row(p,'Alpha').count(),0);
+      }
+      assert.equal(calls('dex:confirm').length,1);
+      assert.deepEqual(calls('dex:sessions-remove').map(call=>call.data),store.approved ? [[alphaId]] : []);
+      assert.equal(await p.locator('#retry-list').isVisible(),outcome === 'retry');
+      if (target === 'session-filter' && !action) {
+        assert.equal(await filter.inputValue(),'a');
+        assert.equal(await filter.evaluate(el=>el.selectionStart),0);
+      }
+      const actual = await p.evaluate(() => {
+        const el = document.activeElement;
+        if (el === document.body) return 'BODY';
+        return el.id || el.querySelector('.session-name')?.textContent || el.textContent;
+      });
+      results.push({phase,outcome,target,actual,action});
+    }
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(blocked,[]);
+    assert.deepEqual(results.filter(r=>r.target!==r.actual),[]);
+
+    // The write unlocks the shelf before its read returns. A late read must
+    // neither collapse a newer editor nor replace a newer error or its focus.
+    for (const ok of [true,false]) {
+      store.rows = original;
+      store.calls.length = 0;
+      await p.goto(url);
+      await row(p,'Alpha').press('Enter');
+      const read = holdNext(store,'dex:sessions-list');
+      await remove.press('Enter');
+      await read.wait();
+      await row(p,'Gamma').press('Enter');
+      await p.getByRole('button',{name:'Rename',exact:true}).press('Enter');
+      const editor = p.locator('.rename-panel input:visible');
+      await editor.fill('Later draft');
+      store.nextError = 'dex:sessions-rename';
+      await editor.press('Enter');
+      await p.getByText('Could not rename this session.',{exact:true}).waitFor();
+      read.resolve(ok);
+      await p.locator('#session-list[aria-busy]').waitFor({state:'detached'});
+      assert.equal(await editor.evaluate(el=>el===document.activeElement),true);
+      assert.equal(await editor.inputValue(),'Later draft');
+      assert.equal(await p.locator('#session-error-message').textContent(),'Could not rename this session.');
+      assert.equal(await status(p).textContent(),'');
+      assert.equal(calls('dex:sessions-remove').length,1);
+    }
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(blocked,[]);
+    console.log(opts.name+': '+results.length+' delayed Remove focus paths and two overlapping reads passed');
+  } finally { await c.close(); }
+}
 (async () => {
   if(args.output)await fs.mkdir(args.output,{recursive:true});
   const b = await chromium.launch({chromiumSandbox:true,...(args.browser?{executablePath:args.browser}:{})});
@@ -404,6 +532,7 @@ async function validateFormFocus(b,opts) {
     ]) {
       await validate(b,opts);
       await validateFormFocus(b,opts);
+      await validateRemoveFocus(b,opts);
     }
   } finally { await b.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

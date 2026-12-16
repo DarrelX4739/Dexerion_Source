@@ -221,8 +221,10 @@ function mutationError(result, fallback) {
   if (!result || result.ok !== true) errorMessage(result, fallback);
   return result?.ok === true;
 }
+let mutationVersion = 0;
 async function runMutation(fn, fallback, controls) {
   if (state.busy) return null;
+  mutationVersion++;
   state.busy = true;
   const previouslyDisabled = controls.map(el => el.disabled);
   controls.forEach(el => { el.disabled = true; });
@@ -350,13 +352,13 @@ shelfQuery.addEventListener('keydown',event=>{
     clearShelf();
   }
 });
-async function refresh({preserveRowFocus = false} = {}) {
+async function refresh({preserveRowFocus = false, isCurrent = () => true} = {}) {
   const request = ++state.listRequest;
   list.setAttribute('aria-busy','true');
   clearError();
   try {
     const response = await bridge.invoke('dex:sessions-list');
-    if (request !== state.listRequest) return false;
+    if (request !== state.listRequest || !isCurrent()) return false;
     if (!response?.ok || !Array.isArray(response.sessions)) {
       errorMessage(response,'Saved sessions could not be loaded.',true);
       return false;
@@ -374,7 +376,7 @@ async function refresh({preserveRowFocus = false} = {}) {
     }
     return true;
   } catch {
-    if (request === state.listRequest) errorMessage(null,'Saved sessions could not be loaded.',true);
+    if (request === state.listRequest && isCurrent()) errorMessage(null,'Saved sessions could not be loaded.',true);
     return false;
   } finally {
     if (request === state.listRequest) list.removeAttribute('aria-busy');
@@ -496,6 +498,10 @@ function renderDetail(item, snapshot) {
   });
   remove.addEventListener('click', async () => {
     if (state.busy) return;
+    let focus = document.hasFocus() && document.activeElement === remove ? focusVersion : null;
+    function recover(target) {
+      if (document.hasFocus()) restoreFormFocus(target, focus);
+    }
     state.busy = true;
     let confirmed = false;
     try {
@@ -505,21 +511,35 @@ function renderDetail(item, snapshot) {
     } catch {
       errorMessage(null,'Could not ask for removal confirmation.');
     } finally { state.busy = false; }
-    if (confirmed !== true) { remove.focus(); return; }
-    const visible=Array.from(list.children).filter(row=>!row.hidden);
-    const index=visible.indexOf(item.row);
-    const nextId=(visible[index+1]||visible[index-1])?.dataset.sessionId;
+    // A deliberate blur before we disable Remove also relinquishes focus.
+    if (document.activeElement !== remove) focus = null;
+    if (confirmed !== true) return;
+    // Resolve these neighbors against the live list after the read. Filtering
+    // can change during either await, and a successful read replaces the DOM.
+    const order = Array.from(list.children, row => row.dataset.sessionId);
+    const index = order.indexOf(item.model.id);
+    const neighbors = order.slice(index+1).concat(order.slice(0,index).reverse());
     const result = await runMutation(() => bridge.invoke('dex:sessions-remove', item.model.id),
       'Could not remove this session.', [restore,rename,remove]);
-    if (!result) { if (!state.busy) remove.focus(); return; }
+    if (!result) { if (!state.busy) recover(remove); return; }
     // The confirmed write is authoritative even if a subsequent list read
     // fails. Do not retain actions for the session that no longer exists.
     closeDetail();
+    state.rows.get(item.model.id)?.row.remove();
     state.rows.delete(item.model.id);
-    item.row.remove();
     syncListSummary();
-    const refreshed = await refresh();
-    (state.rows.get(nextId)?.toggle || (refreshed ? (shelfQuery.value ? shelfQuery : openSave) : retryButton)).focus();
+    // The write releases busy before this read. A new inspection or write
+    // owns its controls, errors and feedback even if our reply arrives last.
+    const detail = state.detailRequest;
+    const mutation = mutationVersion;
+    const isCurrent = () => detail === state.detailRequest && mutation === mutationVersion;
+    const refreshed = await refresh({preserveRowFocus:true, isCurrent});
+    if (!isCurrent()) return;
+    const neighbor = neighbors.map(id => state.rows.get(id)).find(entry =>
+      entry?.toggle.isConnected && !entry.toggle.disabled && !entry.toggle.closest('[hidden],[inert]') &&
+      getComputedStyle(entry.row).visibility === 'visible' &&
+      entry.toggle.checkVisibility?.({visibilityProperty:true,opacityProperty:true}) !== false);
+    recover(neighbor?.toggle || (refreshed ? (shelfQuery.value ? shelfQuery : openSave) : retryButton));
     feedback.textContent = refreshed ? 'Saved session removed.' : 'Saved session removed. Retry to refresh the list.';
   });
 }
