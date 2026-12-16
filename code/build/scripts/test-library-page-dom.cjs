@@ -85,6 +85,165 @@ test('Accounts Create keeps the validated draft on failure and permits a separat
   assert.deepEqual(f.draft(),['','','']);
 });
 
+for(const scenario of ['empty','failed refresh','reappears','later input','search','blur','window blur',
+  'hidden document','hidden search','throw active','throw hasFocus','throw focus','focus getter',
+  'late search','missing hasFocus','missing focus','visible','newer row','success']){
+  test('Recently Closed Reopen latest respects '+scenario,async t=>{
+    const rows=['a','b'].map(id=>({id,title:'Same',url:'https://fixture.test/same',closedAt:1700000000000}));
+    const survivor=['visible','newer row','success'].includes(scenario);
+    const calls=[],write=Promise.withResolvers(),refresh=Promise.withResolvers();
+    const d=await page(t,'recently-closed',(...args)=>{
+      calls.push(args);
+      if(args[0]==='dex:recently-closed-list')return calls.length===1?rows.slice(0,survivor?2:1):refresh.promise;
+      return write.promise;
+    });
+    const latest=d.querySelector('#reopen-latest'),q=d.querySelector('#q'),list=d.querySelector('#list');
+    const newer=()=>list.querySelector('[data-entry-id="b"] [data-action="remove"]');
+    latest.focus();
+    for(const key of ['Enter',' '])assert.equal(latest.dispatchEvent(new d.defaultView.KeyboardEvent(
+      'keydown',{key,repeat:true,bubbles:true,cancelable:true})),false);
+    latest.click();latest.click();
+    if(scenario==='search')q.focus();
+    if(scenario==='newer row')newer().focus();
+    const fail=()=>{throw Error('optional focus API');};
+    const focus=q.focus.bind(q);
+    let attempts=0;
+    q.focus=()=>{attempts++;if(scenario==='throw focus')fail();focus();};
+    if(scenario==='focus getter')Object.defineProperty(q,'focus',{get:fail});
+    if(scenario==='missing focus')q.focus=undefined;
+    const replace=list.replaceChildren.bind(list);
+    list.replaceChildren=(...nodes)=>{
+      replace(...nodes);
+      if(scenario==='late search')focus();
+      if(scenario==='missing hasFocus')d.hasFocus=undefined;
+      if(scenario==='blur'){d.hasFocus=()=>true;latest.blur();}
+      if(scenario==='window blur')d.hasFocus=()=>false;
+      if(scenario==='hidden document')Object.defineProperty(d,'hidden',{configurable:true,value:true});
+      if(scenario==='hidden search')q.hidden=true;
+      if(scenario==='throw active')Object.defineProperty(d,'activeElement',{configurable:true,get:fail});
+      if(scenario==='throw hasFocus')d.hasFocus=fail;
+    };
+    const success=scenario==='success';
+    write.resolve(success?{ok:true}:{reason:'stale'});
+    await flush();
+    if(scenario==='throw active')delete d.activeElement;
+    const fallback=['empty','failed refresh','reappears','later input'].includes(scenario);
+    const expected=()=>fallback||['search','late search'].includes(scenario)?q:scenario==='newer row'?newer():
+      scenario==='blur'?d.body:latest;
+    assert.equal(latest.hidden,!survivor);
+    assert.equal(list.querySelector('[data-entry-id="a"]'),null);
+    assert.equal(d.activeElement,expected());
+    const attempted=Number(fallback||scenario==='throw focus');
+    assert.equal(attempts,attempted);
+    const read=['dex:recently-closed-list'];
+    assert.deepEqual(calls,[read,['dex:recently-closed-restore','a'],...(success?[]:[read])]);
+    if(!success){
+      assert.equal(latest.getAttribute('aria-disabled'),'true');
+      latest.click();
+      if(scenario==='later input'){
+        q.value='different';
+        q.dispatchEvent(new d.defaultView.Event('input'));
+        d.querySelector('#clear-search').focus();
+      }
+      if(scenario==='failed refresh')refresh.reject(Error('offline'));
+      else refresh.resolve(survivor||scenario==='reappears'||scenario==='later input'||
+        scenario.startsWith('throw')||scenario==='focus getter'?rows.slice(1):[]);
+      await flush();
+      if(scenario==='throw active')delete d.activeElement;
+      assert.equal(Boolean(d.querySelector('#error button')),scenario==='failed refresh');
+      const shown=survivor||scenario==='reappears'||scenario.startsWith('throw')||scenario==='focus getter';
+      assert.equal(latest.hidden,!shown);
+      assert.equal(Boolean(newer()),shown);
+      assert.equal(q.value,scenario==='later input'?'different':'');
+      assert.equal(d.activeElement,scenario==='later input'?d.querySelector('#clear-search'):expected());
+      assert.equal(attempts,attempted);
+      assert.deepEqual(calls,[read,['dex:recently-closed-restore','a'],read]);
+    }
+    assert.equal(latest.hasAttribute('aria-disabled'),false);
+    assert.equal(d.querySelector('#message').dataset.error,String(!success));
+    assert.equal(d.querySelector('#message').textContent,success?'Tab reopened.':'That closed tab is no longer available.');
+  });
+}
+
+// Simulate a synchronous focus drop as part of hiding the button. jsdom
+// normally leaves it active, so exercise the same stale replies both ways.
+for(const drop of [false,true]){
+  for(const scenario of ['refresh','failed refresh','selection','selection then blur','window blur',
+    'hidden search','restored','inspection failure','focus getter moves','reentrant input','hidden getter',
+    'listener failure','setter failure','pre-hide inspection']){
+    test('Recently Closed stale Latest '+(drop?'drops':'retains')+' focus during hide, '+scenario,async t=>{
+      const calls=[],refresh=Promise.withResolvers();
+      const row={id:'one',title:'Fiction',url:'https://fixture.test/story',closedAt:1700000000000};
+      const d=await page(t,'recently-closed',(...args)=>{
+        calls.push(args);
+        if(args[0]==='dex:recently-closed-list')return calls.length===1?[row]:refresh.promise;
+        return {reason:'stale'};
+      });
+      const latest=d.querySelector('#reopen-latest'),q=d.querySelector('#q');
+      d.hasFocus=()=>true; // The document remains active even when focus drops to body.
+      const other=d.body.appendChild(d.createElement('button'));
+      const focus=q.focus.bind(q);
+      let attempts=0,transition=false;
+      q.focus=()=>{attempts++;focus();};
+      if(scenario==='focus getter moves'){
+        const attempt=q.focus;
+        Object.defineProperty(q,'focus',{get(){other.focus();return attempt;}});
+      }
+      const fail=()=>{throw Error('transition unavailable');};
+      if(scenario==='listener failure'){
+        const listen=d.addEventListener.bind(d);
+        d.addEventListener=(type,...args)=>type==='focusin'?fail():listen(type,...args);
+      }
+      if(scenario==='pre-hide inspection')latest.closest=fail;
+      const hidden=Object.getOwnPropertyDescriptor(d.defaultView.HTMLElement.prototype,'hidden');
+      Object.defineProperty(latest,'hidden',{configurable:true,get(){
+        if(transition&&scenario==='hidden getter')throw Error('optional observation');
+        return hidden.get.call(this);
+      },set(value){
+        // jsdom ignores blur() on an already hidden button.
+        if(value&&!transition&&drop&&d.activeElement===this)this.blur();
+        if(scenario==='setter failure'&&value){transition=true;fail();}
+        hidden.set.call(this,value);
+        if(!value||transition)return;
+        transition=true;
+        if(scenario==='selection'||scenario==='selection then blur')other.focus();
+        if(scenario==='selection then blur')other.blur();
+        if(scenario==='window blur')d.defaultView.dispatchEvent(new d.defaultView.Event('blur'));
+        if(scenario==='hidden search')q.hidden=true;
+        if(scenario==='restored')hidden.set.call(this,false);
+        if(scenario==='inspection failure')d.hasFocus=()=>{throw Error('optional observation');};
+        if(scenario==='reentrant input'){
+          q.value='new query';
+          q.dispatchEvent(new d.defaultView.Event('input'));
+        }
+      }});
+      latest.focus();latest.click();
+      await flush();
+      delete latest.hidden;
+      const recover=scenario==='refresh'||scenario==='failed refresh';
+      const expected=recover?q:['selection','focus getter moves'].includes(scenario)?other:
+        drop||scenario==='selection then blur'?d.body:latest;
+      assert.ok(transition);
+      if(scenario!=='restored')assert.equal(latest.hidden,true);
+      assert.equal(d.querySelector('#empty').hidden,false);
+      assert.equal(d.activeElement,expected);
+      assert.equal(attempts,Number(recover));
+      other.focus();
+      if(scenario==='failed refresh')refresh.reject(Error('offline'));
+      else refresh.resolve([{...row,id:'two'}]);
+      await flush();
+      assert.equal(d.activeElement,other);
+      assert.equal(attempts,Number(recover));
+      assert.equal(q.value,scenario==='reentrant input'?'new query':'');
+      assert.equal(latest.hidden,scenario==='failed refresh'||scenario==='reentrant input');
+      assert.equal(latest.hasAttribute('aria-disabled'),false);
+      assert.equal(d.querySelector('#message').textContent,'That closed tab is no longer available.');
+      assert.deepEqual(calls,[['dex:recently-closed-list'],['dex:recently-closed-restore','one'],
+        ['dex:recently-closed-list']]);
+    });
+  }
+}
+
 async function pendingClosedRemoval(t) {
   const ids=['a','b"] #opaque','c'];
   const rows=ids.map(id=>({id,title:'Same',url:'https://fixture.test/same',closedAt:1700000000000}));
