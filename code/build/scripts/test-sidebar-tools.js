@@ -1035,3 +1035,187 @@ test('Now Playing keeps the displayed owner across focus, workspace and history 
   assert.equal(await ctl.action(st,'local','pause',displayed),false);
   assert.equal(other.wc.scripts,0);
 });
+
+function routedPlayer(t, options) {
+  const f=mediaTransportFixture(t,options), peer=mediaTransportFixture(t);
+  const {controller:ctl,st,wc}=f;
+  st.tabs.set('other',peer.st.tabs.get('local'));
+  st.active='other';
+  wc.getURL=()=>f.document.URL;
+  ctl.setVisible(st,true);
+  f.row=()=>f.updates.at(-1).items.find(item=>item.id==='local');
+  f.route=(method='pushState')=>{
+    const win=f.document.defaultView;
+    if(method==='hash') win.location.hash='track';
+    else win.history[method]({},'', '/album?track=2');
+    wc.emit('did-navigate-in-page',{},wc.getURL(),true);
+    ctl.sync(st);
+  };
+  t.after(()=>{
+    assert.equal(peer.wc.scripts,0);
+    assert.equal(st.active,'other');
+    assert.deepEqual(f.selections,[]);
+  });
+  return f;
+}
+
+for(const method of ['hash','pushState','replaceState']) {
+  test('Now Playing retains Resume across '+method+' and reopening',async t=>{
+    const f=routedPlayer(t), id=f.row().documentId;
+    assert.equal(await f.playback('pause'),true);
+    f.route(method);
+    assert.equal(f.row()?.paused,true);
+    f.controller.setVisible(f.st,false);
+    f.controller.setVisible(f.st,true);
+    assert.equal(f.row().documentId,id);
+    assert.equal(await f.playback('resume'),true);
+    assert.equal(f.info().playCount,1);
+  });
+}
+
+// Deliver navigation before the isolated script or after it runs but before
+// its reply reaches main. Keep the mock's original world selection semantics.
+function interceptMedia(f, step, when, callback) {
+  const wc=f.wc, target=wc.scripts+step;
+  if(when==='before') {
+    wc.beforeScript=n=>{ if(n===target) callback(); };
+  } else {
+    const invoke=wc.executeJavaScriptInIsolatedWorld.bind(wc);
+    wc.executeJavaScriptInIsolatedWorld=async(...args)=>{
+      const result=await invoke(...args);
+      if(wc.scripts===target) callback();
+      return result;
+    };
+  }
+}
+
+for(const command of ['pause','resume']) {
+  for(const [step,when] of [[1,'after'],[2,'before'],[2,'after']]) {
+    test('Now Playing route '+when+' script '+step+' of '+command,async t=>{
+      const f=routedPlayer(t), id=f.row().documentId;
+      if(command==='resume') assert.equal(await f.playback('pause'),true);
+      interceptMedia(f,step,when,()=>f.route());
+      assert.equal(await f.playback(command),true);
+      assert.equal(f.row().documentId,id);
+      if(command==='pause') {
+        assert.ok(f.row().paused);
+        assert.equal(await f.playback('resume'),true);
+      }
+      assert.equal(f.info().pauseCount,1);
+      assert.equal(f.info().playCount,1);
+      assert.equal(f.row().paused,undefined);
+    });
+  }
+
+  for(const kind of ['node','src','srcObject']) {
+    test('Now Playing never transfers '+command+' to a changed '+kind+' on a route',async t=>{
+      const f=routedPlayer(t), original=f.first;
+      if(command==='resume') assert.equal(await f.playback('pause'),true);
+      interceptMedia(f,2,'before',()=>{
+        f.route();
+        if(kind==='node') original.replaceWith(original.cloneNode());
+        if(kind==='src') original.setAttribute('src','/next');
+        if(kind==='srcObject') f.info().srcObject={};
+        f.info().paused=command==='resume';
+      });
+      assert.equal(await f.playback(command),false);
+      for(const el of [original,f.first]) {
+        assert.equal(f.info(el).playCount,0);
+        assert.equal(f.info(el).pauseCount,command==='resume' && el===original ? 1 : 0);
+      }
+    });
+  }
+
+  for(const [step,when] of [[1,'before'],[1,'after'],[2,'before'],[2,'after']]) {
+    test('Now Playing drops '+command+' on reload '+when+' script '+step,async t=>{
+      const f=routedPlayer(t), id=f.row().documentId;
+      if(command==='resume') assert.equal(await f.playback('pause'),true);
+      f.wc.runInNewDocument=true;
+      interceptMedia(f,step,when,()=>{
+        f.reload();
+        f.wc.audible=true;
+        f.controller.sync(f.st);
+        f.wc.emit('did-navigate');
+      });
+      assert.equal(await f.playback(command),false);
+      assert.notEqual(f.row().documentId,id);
+      assert.equal(f.row().paused,undefined);
+      assert.equal(f.info().pauseCount,0);
+      assert.equal(f.info().playCount,0);
+      assert.equal(f.controller.action(f.st,'local',command,id),false);
+    });
+  }
+}
+
+test('Now Playing rejects a route mismatch before Pause can capture its players',async t=>{
+  const f=routedPlayer(t);
+  interceptMedia(f,1,'before',()=>f.route());
+  assert.equal(await f.playback('pause'),false);
+  assert.equal(f.info().pauseCount,0);
+  assert.equal(await f.playback('pause'),true);
+});
+
+test('Now Playing retries only the refused route player after mixed results',async t=>{
+  const f=routedPlayer(t,{audio:'<audio src="/a"></audio><video src="/b"></video>'});
+  const b=f.document.querySelector('video');
+  assert.equal(await f.playback('pause'),true);
+  f.info(b).refuse=true;
+  f.route();
+  assert.equal(await f.playback('resume'),false);
+  assert.equal(f.row().paused,true);
+  f.info(b).refuse=false;
+  f.route('hash');
+  assert.equal(await f.playback('resume'),true);
+  assert.equal(f.info().playCount,1);
+  assert.equal(f.info(b).playCount,2);
+});
+
+test('Now Playing drops saved route state on navigation while hidden',async t=>{
+  const f=routedPlayer(t), id=f.row().documentId;
+  assert.equal(await f.playback('pause'),true);
+  f.controller.setVisible(f.st,false);
+  f.reload();
+  f.route();
+  f.wc.audible=true;
+  f.controller.setVisible(f.st,true);
+  assert.notEqual(f.row().documentId,id);
+  assert.equal(f.row().paused,undefined);
+  assert.equal(f.controller.action(f.st,'local','resume',id),false);
+  assert.equal(f.info().playCount,0);
+});
+
+test('Now Playing delayed old Pause reply cannot consume a new pending Pause',async t=>{
+  const f=routedPlayer(t), wc=f.wc;
+  const invoke=wc.executeJavaScriptInIsolatedWorld.bind(wc);
+  let release, ready;
+  const gate=new Promise(resolve=>release=resolve), started=new Promise(resolve=>ready=resolve);
+  wc.executeJavaScriptInIsolatedWorld=async(...args)=>{
+    const result=await invoke(...args);
+    if(wc.scripts===2){ ready(); await gate; }
+    return result;
+  };
+  const old=f.playback('pause');
+  await started;
+  f.reload();
+  wc.audible=true;
+  wc.emit('did-navigate');
+  await Promise.resolve();
+  const fresh=f.playback('pause');
+  release();
+  assert.equal(await old,false);
+  assert.equal(await fresh,true);
+  assert.equal(await f.playback('resume'),true);
+  assert.equal(f.info().playCount,1);
+});
+
+test('Now Playing retains a pause when the route notification trails the reply',async t=>{
+  const f=routedPlayer(t), original=f.wc.getURL();
+  f.wc.getURL=()=>original;
+  interceptMedia(f,2,'after',()=>f.document.defaultView.history.replaceState({},'','/late'));
+  assert.equal(await f.playback('pause'),true);
+  f.wc.getURL=()=>f.document.URL;
+  f.wc.emit('did-navigate-in-page',{},f.wc.getURL(),true);
+  f.controller.sync(f.st);
+  assert.ok(f.row()?.paused);
+  assert.equal(await f.playback('resume'),true);
+});
