@@ -550,3 +550,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-234:** The Settings search engine selector passed 23 independent offline checks. Returning to a second Settings window picked up the saved choice without duplicate writes. A failed save kept the saved choice and showed the error. No native window or live search test; no product branch write.
 
 - **DEXI-DEXERION-235:** Verified the Settings search engine fix landed exactly as reviewed on E-dev `a18c79f`. Only the two reviewed files changed; the 23 offline checks apply. All 74 workflows and S-Release are unchanged. Native Settings focus and live search were not tested.
+
+- **DEXI-DEXERION-236:** The graphics restart fix passed 87 independent offline checks. A pending graphics restart blocks a competing update check, and an update already in progress keeps priority. Native restart and live updates remain untested; no product branch write.
