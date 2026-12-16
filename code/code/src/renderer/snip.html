@@ -350,7 +350,20 @@ function busy(on, tx) {
   $('#busy').hidden = !on;
   if (tx) $('#busy-tx').textContent = tx;
 }
-function dismiss() { window.dexerion.invoke('dex:snip-dismiss').catch(() => {}); }
+// Only the pending dismissal can reopen this document for a new drag.
+// Acknowledgement or pagehide is terminal, even if a late IPC reply fails.
+let exiting = null;
+window.addEventListener('pagehide', () => { exiting = true; clearSel(); });
+async function dismiss() {
+  if (exiting) return;
+  const attempt = { document };
+  exiting = attempt;
+  clearSel();
+  let accepted = false;
+  try { accepted = await window.dexerion.invoke('dex:snip-dismiss'); } catch {}
+  if (exiting !== attempt) return;
+  exiting = accepted === true || window.closed || document !== attempt.document;
+}
 $('#close').onclick = () => { if (recorder) { toast('Stop the recording first'); return; } dismiss(); };
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (recorder) { toast('Stop the recording first'); return; } dismiss(); }
@@ -373,12 +386,13 @@ function setMode(m) {
 // ---------- area selection (crosshair drag) ----------
 const stage = $('#stage'), sel = $('#sel'), acts = $('#actions');
 stage.addEventListener('pointerdown', (e) => {
-  if (mode !== 'area' || !frozenShot || e.button !== 0) return;
+  if (exiting || mode !== 'area' || !frozenShot || e.button !== 0) return;
   if (e.target.closest('#bar,#actions,#preview,#recpanel')) return;
   if (rect && (e.clientX < rect.x || e.clientY < rect.y || e.clientX > rect.x + rect.w || e.clientY > rect.y + rect.h)) {
     clearSel();
     return;
   }
+  invalidateAreaJob();
   drag = { x0: e.clientX, y0: e.clientY };
   stage.setPointerCapture(e.pointerId);
 });
@@ -406,7 +420,12 @@ function paintSel() {
   sel.style.width = rect.w + 'px'; sel.style.height = rect.h + 'px';
 }
 stage.addEventListener('pointercancel', clearSel);
-function clearSel() { drag = null; rect = null; sel.hidden = true; acts.hidden = true; }
+let areaJob = null;
+function invalidateAreaJob() {
+  if (areaJob) busy(false);
+  areaJob = null;
+}
+function clearSel() { invalidateAreaJob(); drag = null; rect = null; sel.hidden = true; acts.hidden = true; }
 function showActions() {
   acts.hidden = false;
   const ax = Math.max(8, Math.min(rect.x + rect.w - acts.offsetWidth - 4, window.innerWidth - acts.offsetWidth - 8));
@@ -423,17 +442,44 @@ async function copyImage(dataUrl) {
 
 // capture the current rect; 'copy' | 'save' | 'prev' | 'attach'
 async function doCapture(how) {
-  if (!rect) return;
+  if (exiting || areaJob || drag || !rect || mode !== 'area' || !$('#preview').hidden) return;
+  const selection = rect;
+  // Redrawing even the same bounds creates a different selection. A late
+  // reply must not touch its controls, status or pending operation.
+  const job = {};
+  areaJob = job;
+  const current = () => areaJob === job && rect === selection && !exiting &&
+    mode === 'area' && $('#preview').hidden;
   acts.hidden = true;
   busy(true, 'Capturing…');
   try {
-    const dataUrl = await cropFrozen(rect);
+    const dataUrl = await cropFrozen(selection);
+    if (!current()) return;
     busy(false);
-    if (how === 'copy') { await copyImage(dataUrl); toast('Copied ✓ — paste it anywhere'); clearSel(); dismiss(); }
-    else if (how === 'save') { const r = await saveImage(dataUrl, 'snip'); if (r && !r.canceled) { clearSel(); dismiss(); } }
-    else if (how === 'attach') { await attachImage(dataUrl); clearSel(); dismiss(); }
-    else showPreview(dataUrl, 'snip');
-  } catch (err) { busy(false); toast('Capture failed: ' + (err.message || err)); }
+    if (how === 'copy') {
+      await copyImage(dataUrl);
+      if (!current()) return;
+      toast('Copied ✓ — paste it anywhere');
+    } else if (how === 'save') {
+      const r = await saveImage(dataUrl, 'snip', current);
+      if (!current() || !r || r.canceled) return;
+    } else if (how === 'attach') {
+      await attachImage(dataUrl, current);
+      if (!current()) return;
+    } else {
+      showPreview(dataUrl, 'snip');
+      return;
+    }
+    dismiss();
+  } catch (err) {
+    if (current()) toast('Capture failed: ' + (err.message || err));
+  } finally {
+    if (current()) {
+      busy(false);
+      if (!sel.hidden && (how === 'copy' || how === 'save')) showActions();
+    }
+    if (areaJob === job) areaJob = null;
+  }
 }
 $('#a-copy').onclick = () => doCapture('copy');
 $('#a-save').onclick = () => doCapture('save');
@@ -470,12 +516,12 @@ async function stitch(parts, scale, totalH) {
 }
 
 // ---------- preview: copy / save / attach / retake ----------
-async function attachImage(url) {
+async function attachImage(url, current) {
   if (!url) { toast('Nothing to attach'); return; }
   try {
     await window.dexerion.invoke('dex:snip-attach', { dataUrl: url });
-    toast('Attached ✓ — back in the chat');
-  } catch (err) { toast('Attach failed: ' + (err.message || err)); throw err; }
+    if (!current || current()) toast('Attached ✓ — back in the chat');
+  } catch (err) { if (!current || current()) toast('Attach failed: ' + (err.message || err)); throw err; }
 }
 function showPreview(url, kind) {
   previewUrl = url; previewKind = kind; recVideoBlob = null;
@@ -507,8 +553,9 @@ function showVideoPreview(blob, secs) {
     + ' • ' + (blob.size / 1048576).toFixed(1) + ' MB';
   $('#preview').hidden = false;
 }
-async function saveImage(url, kind) {
+async function saveImage(url, kind, current) {
   const r = await window.dexerion.invoke('dex:snip-save', { dataUrl: url, kind });
+  if (current && (!current() || !r)) return r;
   if (r && r.canceled) { toast('Save cancelled'); return r; }
   toast('Saved ✓ ' + ((r && r.name) || 'screenshot'));
   return r;

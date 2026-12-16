@@ -134,7 +134,144 @@ test('save cancel/failure keep the valid current image; save/copy/attach still u
   f.state.fail=false;
   f.state.cancel=false;
   await f.item('pv-save').onclick();
-  await f.item('pv-copy').onclick();
-  await f.item('pv-attach').onclick();
-  assert.deepEqual(f.calls,['dex:snip-save','dex:snip-save','dex:snip-save','dex:snip-dismiss','dex:snip-copy','dex:snip-dismiss','dex:snip-attach','dex:snip-dismiss']);
+  // An accepted dismiss ends the overlay. Exercise each subsequent success
+  // in a fresh overlay with the identical source and full IPC sequence.
+  const copy=fixture(t),attach=fixture(t);
+  copy.w.showPreview(primary,'full');
+  attach.w.showPreview(primary,'full');
+  await copy.item('pv-copy').onclick();
+  await attach.item('pv-attach').onclick();
+  assert.deepEqual([...f.calls,...copy.calls,...attach.calls],['dex:snip-save','dex:snip-save','dex:snip-save','dex:snip-dismiss','dex:snip-copy','dex:snip-dismiss','dex:snip-attach','dex:snip-dismiss']);
+});
+
+// Exercise the actual Snip controller. Only image decoding, canvas and IPC
+// are inert. Replies are released independently of the originating gesture.
+const settle = () => new Promise(resolve => setImmediate(resolve));
+async function areaFixture(t) {
+  const { w, item } = fixture(t);
+  const requests = [];
+  w.dexerion.invoke = (key, body) => new Promise((resolve, reject) => {
+    requests.push({ key, body, resolve, reject });
+  });
+  w.Image = class {
+    get naturalWidth() { return 320; }
+    get naturalHeight() { return 240; }
+    get complete() { return true; }
+    set src(value) { queueMicrotask(() => this.onload()); }
+  };
+  w.HTMLCanvasElement.prototype.getContext = () => ({
+    fillRect() {}, drawImage() {}, save() {}, restore() {},
+  });
+  w.HTMLCanvasElement.prototype.toDataURL = () => second;
+  const bounds = { x: 0, y: 0, width: 320, height: 240 };
+  await w.setFrozenFrame({ ...bounds, parts: [{ bounds, dataUrl: second }] });
+  item('stage').setPointerCapture = () => {};
+  function drag() {
+    for (const [type, n] of [['pointerdown', 40], ['pointermove', 180], ['pointerup', 180]]) {
+      item('stage').dispatchEvent(new w.MouseEvent(type, { clientX: n, clientY: n, bubbles: true }));
+    }
+    return !item('actions').hidden;
+  }
+  function escape() { w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); }
+  const keys = () => requests.map(r => r.key);
+  assert(drag());
+  return { w, item, requests, keys, drag, escape };
+}
+
+for (const cause of ['copy false dismiss', 'copy rejected dismiss', 'escape rejected dismiss']) {
+  test('area redraw after ' + cause, async t => {
+    const f = await areaFixture(t);
+    const expected = [];
+    if (cause.startsWith('copy')) {
+      f.item('a-copy').click();
+      await settle();
+      expected.push('dex:snip-copy');
+      assert.deepEqual(f.keys(), expected);
+      f.requests[0].resolve(true);
+      await settle();
+      assert.match(f.item('toast').textContent, /Copied/);
+    } else f.escape();
+    expected.push('dex:snip-dismiss');
+    assert.deepEqual(f.keys(), expected);
+    assert(!f.drag(), 'blocked before release');
+    const close = f.requests.at(-1);
+    if (cause.includes('false')) close.resolve(false);
+    else close.reject(new Error('dismiss unavailable'));
+    await settle();
+    assert(f.item('actions').hidden && f.item('sel').hidden);
+    assert(f.drag(), 'fresh drag after failed dismissal');
+    assert.deepEqual(f.keys(), expected, 'no replay');
+    f.item('close').click();
+    f.escape();
+    assert.deepEqual(f.keys(), [...expected, 'dex:snip-dismiss']);
+    f.requests.at(-1).resolve(true);
+    await settle();
+    assert(!f.drag());
+    f.escape();
+    assert.equal(f.requests.length, expected.length + 1);
+  });
+}
+
+test('area dismissal coalesces while pending and pagehide wins over rejection', async t => {
+  const f = await areaFixture(t);
+  f.escape();
+  f.item('close').click();
+  f.escape();
+  assert.deepEqual(f.keys(), ['dex:snip-dismiss']);
+  f.w.dispatchEvent(new f.w.Event('pagehide'));
+  const next = await areaFixture(t);
+  f.requests[0].reject(new Error('late'));
+  await settle();
+  assert(!f.drag());
+  assert(!next.item('actions').hidden);
+  assert.deepEqual(next.keys(), []);
+});
+
+test('area retry stays manual through cancellation, false, rejection and success', async t => {
+  const f = await areaFixture(t);
+  const selection = f.w.eval('rect');
+  for (const [index, action] of ['save', 'copy', 'copy', 'copy'].entries()) {
+    f.item('a-' + action).click();
+    f.item('a-copy').click();
+    await settle();
+    assert.equal(f.requests.length, index + 1);
+    const request = f.requests[index];
+    assert.equal(request.key, 'dex:snip-' + action);
+    assert.equal(request.body.dataUrl, second);
+    if (index === 2) request.reject(new Error('clipboard unavailable'));
+    else request.resolve([{ canceled: true }, false, null, true][index]);
+    await settle();
+    if (index < 3) {
+      assert(!f.item('actions').hidden);
+      assert.equal(f.w.eval('rect'), selection);
+      assert.equal(f.requests.length, index + 1);
+      assert.match(f.item('toast').textContent, index ? /Capture failed/ : /Save cancelled/);
+    }
+  }
+  assert(f.item('actions').hidden);
+  assert.equal(f.requests.length, 5);
+  assert.equal(f.requests[4].key, 'dex:snip-dismiss');
+  f.requests[4].resolve(true);
+  await settle();
+  assert(!f.drag());
+});
+
+test('failed exit does not revive stale area jobs on identical replacement bounds', async t => {
+  const f = await areaFixture(t);
+  f.item('a-copy').click();
+  await settle();
+  f.escape();
+  f.requests[1].resolve(false);
+  await settle();
+  assert(f.drag());
+  f.item('a-save').click();
+  await settle();
+  f.requests[0].resolve(true);
+  await settle();
+  assert.deepEqual(f.keys(), ['dex:snip-copy', 'dex:snip-dismiss', 'dex:snip-save']);
+  assert(f.item('actions').hidden);
+  assert.doesNotMatch(f.item('toast').textContent, /Copied/);
+  f.requests[2].resolve({ canceled: true });
+  await settle();
+  assert(!f.item('actions').hidden);
 });
