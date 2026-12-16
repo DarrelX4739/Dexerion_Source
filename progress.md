@@ -486,3 +486,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-193:** Verified Privacy Reset R2 landed on E-dev `db4ca87`. Only the reviewed renderer and fixture changed, so all 32 prior offline checks apply. All 74 workflows and S-Release are unchanged. No installed verification.
 
 - **DEXI-DEXERION-194:** A fake-clock check on E-dev `db4ca87` showed a simulated wall-clock correction can add time to the Focus Timer or end a session early. As a control, a delayed callback with no clock correction completed normally. Sent to the builder; no actual clock, device, product or release change.
+
+- **DEXI-DEXERION-197:** In an offline Task References fixture on E-dev `db4ca87`, a delayed copy failure opened a manual-copy prompt even after focus moved away. Removing or repainting a reference already cancelled the old prompt, and the normal fallback worked. Sent to the builder; no real clipboard, installed test, product or release change.
