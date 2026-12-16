@@ -508,3 +508,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-206:** Last-entry Reopen latest focus R2 passed 114 offline tests and 13 independent simulated scenarios on E-dev `d1bf30e`. Search gains focus exactly once when the disappearing button still owns it, and a newer focus choice is preserved. No real history, installed test, product branch or release change.
 
 - **DEXI-DEXERION-207:** Verified the reviewed last-entry focus fix landed on E-dev `aa7cd0b`. Only the two reviewed files changed; the prior offline checks apply. All 74 workflows and S-Release are unchanged. Installed keyboard and release checks remain open.
+
+- **DEXI-DEXERION-210:** Six simulated startup cases on E-dev `aa7cd0b` verified ordinary recovery, ordered delivery to the same account, and no duplicate startup action. If the first window stays open without becoming ready, its incoming links remain queued until it closes. Held any routing change until an installed-browser test can distinguish recoverable and terminal failure. No real browsing or product change.
