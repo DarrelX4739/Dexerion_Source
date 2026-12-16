@@ -540,3 +540,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-229:** Verified the multi-Task date fix landed exactly as reviewed on E-dev `3f61ec0`. Only the two reviewed files changed; the 124 offline checks apply. All 74 workflows and S-Release are unchanged. No installed or live-provider check was run.
 
 - **DEXI-DEXERION-230:** The playback control fix passed 15 independent offline checks. An old sidebar control no longer pauses or resumes a replacement document in the reviewed tests; refreshed controls still work. No product branch update or native playback verification.
+
+- **DEXI-DEXERION-231:** Verified the playback control fix landed exactly as reviewed on E-dev `3367d0f`. Only the four reviewed files changed; the 15 offline checks apply. All 74 workflows and S-Release are unchanged. Native playback, capture and picture-in-picture were not tested.
