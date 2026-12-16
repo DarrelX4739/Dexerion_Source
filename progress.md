@@ -528,3 +528,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-221:** Independent offline review of the expanded pinned-shortcut revision on E-dev `e4866e2` passed 43 shell tests and 13 separate interaction checks, including quick retry, modified clicks, focus, and rail layout changes. Wrok’s isolated browser checks are separate. This review did not land the change or verify an installed app.
 
 - **DEXI-DEXERION-222:** Verified the pinned-shortcut revision landed on E-dev `0124d6e`. Only the two reviewed files changed; prior offline evidence applies. All 74 workflows and S-Release are unchanged. No installed release checks were run.
+
+- **DEXI-DEXERION-225:** Independently reviewed the offline Tasks date rollover fix on E-dev `0124d6e`. All 100 shipped offline Tasks checks and eight separate controls passed, covering local dates, daylight saving, freshness, and unchanged connected-chat routing. This does not verify an installed build or live provider, and the review did not land the change.
