@@ -126,3 +126,366 @@ test('caps each task and the whole account without evicting links', () => {
   assert.equal(model.attachTaskReference(own, index, 't255', safe, now).reason, 'account-full');
   assert.equal(index.t0.length, model.MAX_TASK_REFERENCES);
 });
+
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { JSDOM } = require('jsdom');
+const page = file => readFileSync(join(__dirname, '../../code', file), 'utf8');
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+async function copyFixture(t, { legacy = false, copied = false, setup, priorOpen, pendingOpen = false } = {}) {
+  const dom = new JSDOM(page('src/renderer/pages/task-references.html'), { runScripts: 'outside-only' });
+  const { window } = dom;
+  const { document } = window;
+  t.after(() => window.close());
+  const get = id => document.getElementById(id);
+  const references = ['first', 'second'].map(id => ({ id, title: id, url: 'https://fiction.test/' + id + '?q=1#part' }));
+  const writes = [], commands = [], opens = [];
+  window.dexerion = { invoke: async command => {
+    if (command === 'dex:task-reference-open') return new Promise(resolve => opens.push(resolve));
+    if (command === 'dex:task-reference-remove') return { ok: true, tasks: [task('a', { references: [] })] };
+    assert.equal(command, 'dex:task-references-list');
+    return { initialTaskId: 'a', tasks: [task('a', { references }), task('b')] };
+  } };
+  if (!legacy) Object.defineProperty(window.navigator, 'clipboard', { value: {
+    writeText: text => new Promise((resolve, reject) => writes.push({ text, resolve, reject })),
+  } });
+  document.execCommand = command => {
+    commands.push([command, document.querySelector('.ref-copy-temp').value]);
+    return copied;
+  };
+  const manual = get('ref-copy-manual');
+  manual.scrollIntoView = () => {};
+  window.eval(page('assets/task-references-page.js'));
+  await settle();
+  const [first, second] = document.querySelectorAll('[data-action="copy"]');
+  const open = document.querySelector('[data-action="open"]');
+  if (priorOpen) {
+    open.click();
+    opens.shift()(priorOpen);
+    await settle();
+    assert.equal(get('feedback').textContent, priorOpen.ok ? '' : openError);
+  }
+  if (pendingOpen) open.click();
+  first.focus();
+  setup?.(window);
+  first.click();
+  assert.deepEqual(writes.map(write => write.text), legacy ? [] : [references[0].url]);
+  return { window, document, first, second, opens, writes, commands, manual, references,
+    selector: get('task'), feedback: get('feedback'), input: get('ref-copy-text') };
+}
+
+for (const [name, move] of [
+  ['selector focus', f => f.selector.focus()],
+  ['focus moved and returned', f => { f.selector.focus(); f.first.focus(); }],
+  ['window blur', f => f.window.dispatchEvent(new f.window.Event('blur'))],
+  ['window blur and return', f => {
+    for (const type of ['blur', 'focus']) f.window.dispatchEvent(new f.window.Event(type));
+  }],
+  ['keyboard navigation', f => {
+    const event = new f.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    assert.ok(f.first.dispatchEvent(event));
+  }],
+  ...['mousedown', 'pointerdown'].map(type => [type, f => {
+    assert.ok(f.selector.dispatchEvent(new f.window.MouseEvent(type, { bubbles: true, cancelable: true })));
+  }]),
+  ['disabled source', f => { f.first.disabled = true; }],
+  ['replaced source', f => f.first.replaceWith(f.first.cloneNode(true))],
+  ['new text selection', f => {
+    f.window.getSelection().selectAllChildren(f.document.querySelector('#references .ref-name'));
+    assert.equal(String(f.window.getSelection()), 'first');
+  }],
+  ['task change', f => { f.selector.value = 'b'; f.selector.dispatchEvent(new f.window.Event('change')); }],
+  ['reference removal', f => f.document.querySelector('[data-action="remove"]').click()],
+]) {
+  test('late copy failure after ' + name, async t => {
+    const f = await copyFixture(t);
+    move(f);
+    await settle();
+    const active = f.document.activeElement;
+    const selection = String(f.window.getSelection());
+    const feedback = f.feedback.textContent;
+    f.writes[0].reject();
+    await settle();
+    assert.equal(f.document.activeElement, active);
+    assert.equal(String(f.window.getSelection()), selection);
+    assert.equal(f.writes.length, 1);
+    assert.deepEqual([f.commands.length, f.manual.hidden, f.feedback.textContent], [0, true, feedback]);
+    assert.equal(f.document.querySelector('.ref-copy-temp'), null);
+  });
+}
+
+test('successful requested write still reports completion after focus moves', async t => {
+  const f = await copyFixture(t);
+  f.selector.focus();
+  f.writes[0].resolve();
+  await settle();
+  assert.equal(f.feedback.textContent, 'Link copied.');
+  assert.equal(f.document.activeElement, f.selector);
+  assert.deepEqual(f.commands, []);
+});
+
+for (const older of ['resolve', 'reject']) {
+  test('newer manual copy survives older ' + older, async t => {
+    const f = await copyFixture(t);
+    f.second.focus();
+    f.second.click();
+    assert.deepEqual(f.writes.map(write => write.text), f.references.map(ref => ref.url));
+    f.writes[1].reject();
+    await settle();
+    f.writes[0][older]();
+    await settle();
+    assert.deepEqual(f.commands, [['copy', f.references[1].url]]);
+    assert.equal(f.manual.hidden, false);
+    assert.match(f.feedback.textContent, /Automatic copy unavailable/);
+    assert.equal(f.input.value, f.references[1].url);
+    assert.deepEqual([f.input.selectionStart, f.input.selectionEnd], [0, f.input.value.length]);
+    f.input.focus();
+    const escape = new f.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    f.input.dispatchEvent(escape);
+    assert.ok(escape.defaultPrevented);
+    assert.ok(f.manual.hidden);
+    assert.equal(f.document.activeElement, f.second);
+  });
+}
+
+for (const legacy of [true, false]) {
+  test('legacy copy succeeds once ' + (legacy ? 'without API' : 'after owned rejection'), async t => {
+    const f = await copyFixture(t, { legacy, copied: true });
+    if (!legacy) {
+      assert.deepEqual(f.commands, []);
+      f.writes[0].reject();
+      await settle();
+    }
+    assert.deepEqual(f.commands, [['copy', f.references[0].url]]);
+    assert.equal(f.feedback.textContent, 'Link copied.');
+    assert.ok(f.manual.hidden);
+    assert.equal(f.document.querySelector('.ref-copy-temp'), null);
+  });
+}
+
+test('a second copy on the same button supersedes the first without a focus change', async t => {
+  const f = await copyFixture(t);
+  f.first.click();
+  assert.equal(f.writes.length, 2);
+  f.writes[0].reject();
+  await settle();
+  assert.deepEqual(f.commands, []);
+  assert.ok(f.manual.hidden);
+  f.writes[1].resolve();
+  await settle();
+  assert.equal(f.feedback.textContent, 'Link copied.');
+});
+
+const unavailable = () => { throw new Error('selection unavailable'); };
+for (const [name, probe] of [
+  ['missing', undefined], ['throwing', unavailable],
+  ['throwing property', () => ({ get anchorNode() { return unavailable(); } })],
+]) {
+  test(name + ' selection cannot prevent a successful explicit write', async t => {
+    const f = await copyFixture(t, { setup: w => { w.getSelection = probe; } });
+    f.writes[0].resolve();
+    await settle();
+    assert.equal(f.feedback.textContent, 'Link copied.');
+    assert.deepEqual(f.commands, []);
+  });
+}
+
+for (const phase of ['click', 'settlement']) {
+  test('selection probe failure at ' + phase + ' retires only fallback', async t => {
+    const f = await copyFixture(t, { setup: w => {
+      if (phase === 'click') w.getSelection = unavailable;
+    } });
+    if (phase === 'settlement') f.window.getSelection = unavailable;
+    f.writes[0].reject();
+    await settle();
+    assert.deepEqual(f.commands, []);
+    assert.ok(f.manual.hidden);
+    assert.equal(f.document.activeElement, f.first);
+    assert.equal(f.feedback.textContent, '');
+  });
+}
+
+test('stable null selection allows owned fallback', async t => {
+  const f = await copyFixture(t, { setup: w => { w.getSelection = () => null; } });
+  f.writes[0].reject();
+  await settle();
+  assert.deepEqual(f.commands, [['copy', f.references[0].url]]);
+  assert.equal(f.manual.hidden, false);
+});
+
+test('missing clipboard API never needs a selection probe', async t => {
+  let probes = 0;
+  const f = await copyFixture(t, { legacy: true, setup: w => {
+    w.getSelection = () => { probes++; return unavailable(); };
+  } });
+  assert.equal(probes, 0);
+  assert.deepEqual(f.commands, [['copy', f.references[0].url]]);
+  assert.equal(f.input.value, f.references[0].url);
+});
+
+test('modifier keys alone preserve the owned fallback', async t => {
+  const f = await copyFixture(t);
+  for (const key of ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph']) {
+    for (const type of ['keydown', 'keyup']) {
+      assert.ok(f.first.dispatchEvent(new f.window.KeyboardEvent(type, { key, bubbles: true, cancelable: true })));
+    }
+  }
+  f.writes[0].reject();
+  await settle();
+  assert.deepEqual(f.commands, [['copy', f.references[0].url]]);
+  assert.equal(f.input.value, f.references[0].url);
+});
+
+test('retry clears old success even when the retry later loses focus', async t => {
+  const f = await copyFixture(t);
+  f.writes[0].resolve();
+  await settle();
+  assert.equal(f.feedback.textContent, 'Link copied.');
+  f.second.focus();
+  f.second.click();
+  const pending = f.feedback.textContent;
+  f.selector.focus();
+  f.writes[1].reject();
+  await settle();
+  assert.deepEqual([pending, f.feedback.textContent], ['', '']);
+  assert.deepEqual(f.commands, []);
+  f.second.focus();
+  f.second.click();
+  f.writes[2].reject();
+  await settle();
+  assert.deepEqual(f.commands, [['copy', f.references[1].url]]);
+  assert.equal(f.manual.hidden, false);
+});
+
+for (const outcome of ['resolve', 'reject']) {
+  test('newer feedback survives ' + outcome + ' until a successful retry', async t => {
+    const f = await copyFixture(t);
+    f.feedback.textContent = 'Page attached.';
+    f.writes[0][outcome]();
+    await settle();
+    assert.equal(f.feedback.textContent, 'Page attached.');
+    assert.deepEqual(f.commands, []);
+    assert.ok(f.manual.hidden);
+    f.second.click();
+    assert.equal(f.feedback.textContent, 'Page attached.');
+    f.writes[1].resolve();
+    await settle();
+    assert.equal(f.feedback.textContent, 'Link copied.');
+  });
+}
+
+test('manual result is retired on retry without clearing a later unrelated message', async t => {
+  const f = await copyFixture(t);
+  f.writes[0].reject();
+  await settle();
+  f.first.click();
+  assert.ok(f.manual.hidden);
+  assert.equal(f.feedback.textContent, '');
+  f.writes[1].reject();
+  await settle();
+  f.feedback.textContent = 'Page attached.';
+  f.input.dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Escape' }));
+  assert.equal(f.feedback.textContent, 'Page attached.');
+});
+
+const openError = 'The saved page couldn’t open. Try again.';
+const failedOpen = { ok: false, reason: 'unavailable' };
+const manualMessage = 'Automatic copy unavailable. Copy the selected address.';
+
+for (const priorOpen of [{ ok: true }, failedOpen]) {
+  for (const [mode, legacy, copied, outcome] of [
+    ['async success', false, false, 'resolve'],
+    ['async legacy success', false, true, 'reject'],
+    ['async manual', false, false, 'reject'],
+    ['immediate legacy success', true, true],
+    ['immediate manual', true, false],
+  ]) {
+    test(mode + ' after prior Open ' + (priorOpen.ok ? 'success' : 'failure'), async t => {
+      const f = await copyFixture(t, { priorOpen, legacy, copied });
+      if (!legacy) {
+        assert.equal(f.feedback.textContent, priorOpen.ok ? '' : openError);
+        f.writes[0][outcome]();
+        await settle();
+      }
+      const automatic = outcome === 'resolve' || copied;
+      assert.deepEqual(f.commands, outcome === 'resolve' ? [] : [['copy', f.references[0].url]]);
+      assert.equal(f.feedback.textContent, automatic ? 'Link copied.' : manualMessage);
+      assert.equal(f.manual.hidden, automatic);
+      if (!automatic) {
+        assert.equal(f.input.value, f.references[0].url);
+        f.input.focus();
+        f.input.dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Escape' }));
+        assert.equal(f.feedback.textContent, '');
+        assert.ok(f.manual.hidden);
+      }
+      assert.equal(f.document.activeElement, f.first);
+    });
+  }
+}
+
+for (const outcome of ['resolve', 'reject']) {
+  for (const scenario of ['new', 'same text', 'cleared then restored']) {
+    test('later Open error (' + scenario + ') takes priority over ' + outcome, async t => {
+      const f = await copyFixture(t, { priorOpen: scenario === 'new' ? null : failedOpen, pendingOpen: true });
+      const previous = f.feedback.firstChild;
+      if (scenario === 'cleared then restored') f.feedback.textContent = '';
+      f.opens.shift()(failedOpen);
+      await settle();
+      const latest = f.feedback.firstChild;
+      assert.notEqual(latest, previous);
+      assert.equal(f.feedback.textContent, openError);
+      f.writes[0][outcome]();
+      await settle();
+      assert.equal(f.feedback.firstChild, latest);
+      assert.equal(f.feedback.textContent, openError);
+      assert.equal(f.document.activeElement, f.first);
+      assert.deepEqual(f.commands, []);
+      assert.ok(f.manual.hidden);
+    });
+  }
+}
+
+test('a quiet Open completion does not block a newer Copy result', async t => {
+  const f = await copyFixture(t, { priorOpen: failedOpen, pendingOpen: true });
+  f.opens.shift()({ ok: true });
+  await settle();
+  assert.equal(f.feedback.textContent, openError);
+  f.writes[0].resolve();
+  await settle();
+  assert.equal(f.feedback.textContent, 'Link copied.');
+  assert.equal(f.document.activeElement, f.first);
+});
+
+for (const reason of ['focus returned', 'selection unavailable']) {
+  test('prior Open feedback remains when Copy has no outcome after ' + reason, async t => {
+    const f = await copyFixture(t, { priorOpen: failedOpen });
+    const previous = f.feedback.firstChild;
+    if (reason === 'focus returned') {
+      f.selector.focus();
+      f.first.focus();
+    } else f.window.getSelection = unavailable;
+    f.writes[0].reject();
+    await settle();
+    assert.equal(f.feedback.firstChild, previous);
+    assert.equal(f.feedback.textContent, openError);
+    assert.equal(f.document.activeElement, f.first);
+    assert.deepEqual(f.commands, []);
+    assert.ok(f.manual.hidden);
+  });
+}
+
+test('Escape after a later Open failure retires only the manual field', async t => {
+  const f = await copyFixture(t, { pendingOpen: true });
+  f.writes[0].reject();
+  await settle();
+  assert.equal(f.feedback.textContent, manualMessage);
+  f.input.focus();
+  f.opens.shift()(failedOpen);
+  await settle();
+  assert.equal(f.feedback.textContent, openError);
+  f.input.dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Escape' }));
+  assert.equal(f.feedback.textContent, openError);
+  assert.equal(f.document.activeElement, f.first);
+  assert.ok(f.manual.hidden);
+});

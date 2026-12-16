@@ -252,6 +252,36 @@
     }
   }
 
+  // One set of page listeners, even if a clipboard promise never settles.
+  // A later interaction retires only fallback, not the requested write.
+  let fallbackRevision=0;
+  const modifiers=new Set(['Shift','Control','Alt','Meta','AltGraph']);
+  function retireFallback(event){
+    if(event.type==='keydown'&&modifiers.has(event.key))return;
+    ++fallbackRevision;
+  }
+  for(const type of ['blur','focus','pointerdown','mousedown','keydown','selectstart']){
+    window.addEventListener(type,retireFallback,true);
+  }
+
+  function selectionSnapshot(){
+    try{
+      const selection=window.getSelection();
+      if(selection===null)return [];
+      return [selection.anchorNode,selection.anchorOffset,selection.focusNode,selection.focusOffset];
+    }catch{
+      // An unavailable probe must never prevent the explicit write.
+      return null;
+    }
+  }
+
+  // Only retire the message we actually placed in the shared status region.
+  let copyMessage=null;
+  function clearCopyMessage(){
+    if(copyMessage?.parentNode===$feedback)copyMessage.remove();
+    copyMessage=null;
+  }
+
   function dismissCopy(){
     ++copyRevision;
     $manualCopy.hidden=true;
@@ -263,14 +293,29 @@
     dismissCopy();
     const revision=copyRevision;
     copyOrigin=button;
+    clearCopyMessage();
+    // showMessage replaces the text node even when two errors read alike.
+    // Keep the prior message until this copy has a result to replace it.
+    const status=$feedback.firstChild;
+    const ownsStatus=()=>revision===copyRevision&&status===$feedback.firstChild;
+    function reportCopy(message){
+      if(!ownsStatus())return;
+      showMessage(message);
+      copyMessage=$feedback.firstChild;
+    }
     const text=reference.url;
     if(navigator.clipboard?.writeText){
+      const interaction=fallbackRevision;
+      const before=selectionSnapshot();
       try{
         await navigator.clipboard.writeText(text);
-        if(revision===copyRevision)showMessage('Link copied.');
+        reportCopy('Link copied.');
         return;
       }catch{}
-      if(revision!==copyRevision)return;
+      if(!ownsStatus()||interaction!==fallbackRevision)return;
+      if(!button.isConnected||!$list.contains(button)||button.matches(':disabled,[aria-disabled="true"]'))return;
+      const after=selectionSnapshot();
+      if(!before||!after||before.length!==after.length||before.some((value,i)=>value!==after[i]))return;
     }
     // Dexerion's opaque first-party scheme may not expose the clipboard API.
     // Use the explicit click's activation and never read the clipboard.
@@ -285,12 +330,13 @@
     try{copied=document.execCommand('copy');}catch{}
     if(document.activeElement===scratch&&button.isConnected)button.focus({preventScroll:true});
     scratch.remove();
-    if(copied){showMessage('Link copied.');return;}
+    if(!ownsStatus())return;
+    if(copied){reportCopy('Link copied.');return;}
     $copyText.value=text;
     $manualCopy.hidden=false;
     $copyText.select();
     $manualCopy.scrollIntoView({block:'nearest',inline:'nearest'});
-    showMessage('Automatic copy unavailable. Copy the selected address.');
+    reportCopy('Automatic copy unavailable. Copy the selected address.');
   }
   $copyText.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
@@ -298,7 +344,7 @@
     event.stopPropagation();
     dismissCopy();
     (copyOrigin?.isConnected?copyOrigin:$task).focus();
-    showMessage('');
+    clearCopyMessage();
   });
 
   get('saved-heading').tabIndex = -1;
