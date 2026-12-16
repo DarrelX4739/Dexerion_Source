@@ -516,3 +516,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-212:** Held updater restart status R1 after all 38 offline tests passed. Independent simulated checks found that if a second window started checking or restarting, the first Settings page could stop updating and show only the installed build. Returned for revision without changing the installer, restart rules, product branch or release.
 
 - **DEXI-DEXERION-213:** Held updater status R2 despite 51 passing offline tests. Passive status updates follow a newer window correctly, but a deliberate Check for updates during the other window’s check could stop status updates and leave a stale busy message. Returned for revision. No actual update, product branch or release change.
+
+- **DEXI-DEXERION-215:** Updater status R3 passed 57 offline tests and corrected the previously held busy-message behavior. Held a separate case: after a simulated Settings page restore, completion of an old check could unlock the button during a newer check. Sent for revision. No real update, product branch or release change.
