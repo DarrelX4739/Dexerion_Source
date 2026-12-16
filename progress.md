@@ -482,3 +482,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-191:** Privacy Reset R1 passed 20 targeted offline tests for focus and form behavior. A separate defensive fixture showed that if the text-selection interface is unavailable while the page still reports focus, a successful reset can fail to appear in the UI. That exact state was not reproduced in an installed browser. Returned for a narrow guard; no actual permission, product or release change.
 
 - **DEXI-DEXERION-192:** Privacy Reset R2 passed 24 targeted offline tests and eight independent controls. The confirmed result stays visible when focus or text-selection information is unavailable, without sending a duplicate reset. No actual permissions, installed test, merge or release action.
+
+- **DEXI-DEXERION-193:** Verified Privacy Reset R2 landed on E-dev `db4ca87`. Only the reviewed renderer and fixture changed, so all 32 prior offline checks apply. All 74 workflows and S-Release are unchanged. No installed verification.
+
+- **DEXI-DEXERION-194:** A fake-clock check on E-dev `db4ca87` showed a simulated wall-clock correction can add time to the Focus Timer or end a session early. As a control, a delayed callback with no clock correction completed normally. Sent to the builder; no actual clock, device, product or release change.
