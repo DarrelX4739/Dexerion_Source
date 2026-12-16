@@ -247,6 +247,90 @@ test('a missing registry on a restored multi-profile session is not seeded over;
   assert.equal(JSON.parse(fs.readFileSync(accounts)).accounts[0].id, 'default');
 });
 
+for (const settings of [{}, { gpuMode: 'balanced' }, { restoreSession: false }]) {
+  test('a failed session read cannot seed a missing registry ' + JSON.stringify(settings), t => {
+    const { profile, root, reopen } = fixture(t);
+    const tabs = path.join(root, 'tabs.json'), accounts = path.join(root, 'accounts.json');
+    const prefs = path.join(root, 'settings.json');
+    fs.writeFileSync(prefs, JSON.stringify(settings));
+    fs.writeFileSync(tabs, session);
+    const original = fs.readFileSync(tabs);
+    const read = fs.readFileSync;
+    let failed = false;
+    const fault = t.mock.method(fs, 'readFileSync', (file, ...args) => {
+      if (file === tabs && !failed) {
+        failed = true;
+        throw Object.assign(new Error('temporary session read error'), { code: 'EIO' });
+      }
+      return read(file, ...args);
+    });
+    profile.load();
+    fault.mock.restore();
+    assert.equal(failed, true);
+    if (settings.gpuMode) assert.equal(JSON.parse(read(prefs)).gpuMode, 'adaptive');
+    const unchanged = () => {
+      assert.equal(fs.existsSync(accounts), false);
+      assert.deepEqual(read(tabs), original);
+    };
+    unchanged();
+    runReorderCheckpoint(profile, () => {});
+    unchanged();
+    assert.equal(profile.saveNow(), false);
+    assert.match(profile.lastError, /accounts\.json/);
+    assert.match(profile.lastError, /tabs\.json/);
+    assert.throws(() => profile.requireAccountRegistry(), /restart Dexerion/);
+    unchanged();
+
+    // The next boot can read the named row but still cannot establish its owner.
+    const retry = reopen();
+    retry.load();
+    assert.deepEqual(retry.data.tabs.windows, []);
+    assert.equal(retry.saveNow(), false);
+    unchanged();
+
+    // Repairing the registry on disk must survive a final fallback quit save.
+    fs.writeFileSync(accounts, registry);
+    retry.save();
+    assert.equal(read(accounts, 'utf8'), registry);
+    assert.deepEqual(read(tabs), original);
+    const repaired = reopen();
+    repaired.load();
+    assert.doesNotThrow(() => repaired.requireAccountRegistry());
+    assert.equal(repaired.data.settings.restoreSession, settings.restoreSession !== false);
+    assert.deepEqual(repaired.data.tabs.windows, [namedWindow]);
+    assert.equal(repaired.saveNow(), true, repaired.lastError);
+    assert.deepEqual(JSON.parse(read(tabs)).windows, [namedWindow]);
+  });
+}
+
+test('a malformed session cannot establish legacy Personal ownership until repaired', t => {
+  const { profile, root } = fixture(t);
+  const tabs = path.join(root, 'tabs.json'), accounts = path.join(root, 'accounts.json');
+  fs.writeFileSync(tabs, '{"windows":');
+  profile.load();
+  assert.equal(profile.saveNow(), false);
+  assert.equal(fs.existsSync(accounts), false);
+  assert.equal(fs.readFileSync(tabs, 'utf8'), '{"windows":');
+  fs.writeFileSync(tabs, JSON.stringify({ windows: [{ tabs: [page] }] }));
+  profile.load();
+  assert.equal(profile.saveNow(), true, profile.lastError);
+  assert.equal(JSON.parse(fs.readFileSync(accounts)).accounts[0].id, 'default');
+});
+
+test('truly absent tabs allow first run and an existing account registry', t => {
+  const { profile, root, reopen } = fixture(t);
+  profile.load();
+  assert.equal(profile.saveNow(), true, profile.lastError);
+  const accounts = path.join(root, 'accounts.json');
+  assert.equal(JSON.parse(fs.readFileSync(accounts)).accounts[0].id, 'default');
+  fs.unlinkSync(path.join(root, 'tabs.json'));
+  fs.writeFileSync(accounts, registry);
+  const existing = reopen();
+  existing.load();
+  assert.equal(existing.data.defaultAccountId, namedAccount.id);
+  assert.equal(existing.saveNow(), true, existing.lastError);
+});
+
 test('malformed closed-tab store is not overwritten by dedicated or ordinary account writes', t=>{
   const {profile,accountDir}=fixture(t);
   fs.mkdirSync(accountDir,{recursive:true});

@@ -762,7 +762,10 @@ class ProfileStore {
     }
     // Old, single-account sessions legitimately have no registry. A session
     // containing named account IDs is instead evidence of a partial restore.
-    if (accountsMissing && this.data.tabs.windows.some(w => w?.accountId != null && w.accountId !== 'default')) {
+    // An unreadable session cannot establish legacy ownership either.
+    // Seeding Personal now would discard named rows on the next readable boot.
+    if (accountsMissing && (this._unreadableSessionFiles.has('tabs') ||
+        this.data.tabs.windows.some(w => w?.accountId != null && w.accountId !== 'default'))) {
       this._unreadableSessionFiles.add('accounts');
     }
     if (this._unreadableSessionFiles.has('accounts')) {
