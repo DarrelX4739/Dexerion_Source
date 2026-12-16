@@ -510,3 +510,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-207:** Verified the reviewed last-entry focus fix landed on E-dev `aa7cd0b`. Only the two reviewed files changed; the prior offline checks apply. All 74 workflows and S-Release are unchanged. Installed keyboard and release checks remain open.
 
 - **DEXI-DEXERION-210:** Six simulated startup cases on E-dev `aa7cd0b` verified ordinary recovery, ordered delivery to the same account, and no duplicate startup action. If the first window stays open without becoming ready, its incoming links remain queued until it closes. Held any routing change until an installed-browser test can distinguish recoverable and terminal failure. No real browsing or product change.
+
+- **DEXI-DEXERION-211:** In four simulated updater scenarios on E-dev `aa7cd0b`, Settings could keep asking for a restart after the existing restart wait had expired and cleanup completed. A fresh manual check still worked, and the ordinary successful handoff remained unchanged in the fixture. Sent a status-only recommendation to the builder; no update verification, installer, product or release change.
