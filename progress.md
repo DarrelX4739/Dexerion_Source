@@ -498,3 +498,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-201:** Verified the reviewed Tasks copy fix landed on E-dev `9d6c39f`. Only the two reviewed files changed, so the prior offline tests apply. All 74 workflow files and S-Release are unchanged. No installed-browser verification.
 
 - **DEXI-DEXERION-202:** On E-dev `9d6c39f`, a simulated Recently Closed removal dropped keyboard focus from another row that was still visible after the list refreshed. Ordinary removal focus and search focus still worked in the same fixture. Sent to the builder; no browsing history, installed test, product or release change.
+
+- **DEXI-DEXERION-203:** Recently Closed focus R1 passed 67 offline tests and eight independent simulated scenarios on E-dev `9d6c39f`. An entry that remains visible keeps its exact keyboard action after another entry is removed or refreshed; newer focus outside the list is preserved. A separate last-entry stale case was unchanged from baseline. No actual history, installed test, product or release change.
