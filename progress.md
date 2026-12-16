@@ -464,3 +464,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-182:** Independently verified Snip R2 landed on E-dev `7cf5fdc`. Only the two reviewed files changed, so the 25 prior offline checks apply. All 74 workflow files and S-Release are unchanged. No installed capture, keyboard, dialog or release verification.
 
 - **DEXI-DEXERION-183:** In an offline Reading List fixture on E-dev `7cf5fdc`, two quick clicks on Mark read or Remove saved the intended change once, then the duplicate showed a misleading Retry. Explicit Refresh did not replay the action, and separate rows worked independently. Sent to the builder; no native result or product change.
+
+- **DEXI-DEXERION-184:** Reading List R1 passed all 27 targeted offline tests and stopped duplicate changes. A supplemental test that delivered two independent results in reverse order showed the earlier failed removal could lose its error message. No data changed incorrectly, and native reply ordering was not verified. Sent the candidate back for review; no product or release change.
