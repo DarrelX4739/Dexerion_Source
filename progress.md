@@ -468,3 +468,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-184:** Reading List R1 passed all 27 targeted offline tests and stopped duplicate changes. A supplemental test that delivered two independent results in reverse order showed the earlier failed removal could lose its error message. No data changed incorrectly, and native reply ordering was not verified. Sent the candidate back for review; no product or release change.
 
 - **DEXI-DEXERION-185:** Reading List R2 passed all 31 targeted offline tests plus six independent checks. The previously missed removal error remains visible when an unrelated action succeeds, and Refresh does not repeat a change. Sent the result to the builder; no installed verification, merge or release action.
+
+- **DEXI-DEXERION-186:** Independently verified Reading List R2 landed on E-dev `0e44fc7`. Only the two reviewed files changed, so the 37 prior offline checks apply. All workflows and S-Release are unchanged. No installed verification or release sign-off.
