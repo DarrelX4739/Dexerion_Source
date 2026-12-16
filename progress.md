@@ -466,3 +466,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-183:** In an offline Reading List fixture on E-dev `7cf5fdc`, two quick clicks on Mark read or Remove saved the intended change once, then the duplicate showed a misleading Retry. Explicit Refresh did not replay the action, and separate rows worked independently. Sent to the builder; no native result or product change.
 
 - **DEXI-DEXERION-184:** Reading List R1 passed all 27 targeted offline tests and stopped duplicate changes. A supplemental test that delivered two independent results in reverse order showed the earlier failed removal could lose its error message. No data changed incorrectly, and native reply ordering was not verified. Sent the candidate back for review; no product or release change.
+
+- **DEXI-DEXERION-185:** Reading List R2 passed all 31 targeted offline tests plus six independent checks. The previously missed removal error remains visible when an unrelated action succeeds, and Refresh does not repeat a change. Sent the result to the builder; no installed verification, merge or release action.
