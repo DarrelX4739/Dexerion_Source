@@ -532,6 +532,7 @@ function revealKeyboardPin(control) {
   }
 }
 
+let pinPointer = null;
 const keyboardStarredActivations = new WeakSet();
 let lastStarredRows = [], lastStarredMore = false;
 function updateStarredShortcuts(s) {
@@ -568,6 +569,7 @@ function updateStarredShortcuts(s) {
     const failed = () => { clearActivation(); commandStatus('Could not open this bookmark.'); };
     button.addEventListener('blur', clearActivation);
     button.onclick = event => {
+      rememberPinPointer(event, row.url);
       if (event.detail === 0 && button === document.activeElement)
         keyboardStarredActivations.add(button);
       else clearActivation();
@@ -584,6 +586,13 @@ function updateStarredShortcuts(s) {
     buttons.push(all);
   }
   railStars.replaceChildren(...buttons);
+  // Only a redraw that replaced this shortcut with its active pin can
+  // displace the next click. A rebuilt shortcut still accepts a retry.
+  if (pinPointer?.shortcut) {
+    const url = pinPointer.shortcut;
+    if (pinned?.url === url || pinned?.sidebarBookmarkUrl === url) pinPointer.promoted = pinned.id;
+    else pinPointer = null;
+  }
   if (focused !== undefined) {
     const shortcut = buttons.find(button => button.dataset.bookmarkUrl === focused);
     const real = pinned && (pinned.url === focused || pinned.sidebarBookmarkUrl === focused)
@@ -605,7 +614,6 @@ const compactPinRemove = $('#compact-pin-unpin'), compactPinList = $('#compact-p
 const compactPinLabel = 'Pinned pages and starred bookmarks';
 const pinGlyph = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4v2H6v-2l4-4-1-6zm3 12v5"/></svg>';
 let compactPinEntries = [], compactPinSlot = null, compactUnpinRequest = null;
-let compactPinPointer = null;
 compactPinRemove.innerHTML = ICONS.x;
 
 function compactPinIcon(button, entry) {
@@ -693,6 +701,7 @@ function paintCompactPinEntries(s) {
 }
 function updateCompactPins(s) {
   const compact = tabsEl.parentElement.classList.contains('rail-collapsed');
+  if (compact && pinPointer?.shortcut) pinPointer = null;
   const saved = s.starredShortcuts;
   const hidden = !compact || !(saved?.rows?.length || saved?.more || s.tabs.some(tab => tab.pinned));
   if (hidden) { compactPins.hidden = true; closeCompactPins(); return; }
@@ -723,23 +732,31 @@ function closeCompactPins(returnFocus = false) {
   if (returnFocus && !compactPins.hidden) revealKeyboardPin(compactPinToggle);
   tabRailController?.setCompactPinTray(false);
 }
-function rememberCompactPinPointer(e) {
-  if (e.detail > 0 && e.button === 0) compactPinPointer = {x:e.clientX, y:e.clientY, at:e.timeStamp};
+function modifiedPinPress(e) {
+  return e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;
 }
-function preventCompactPinClickThrough(e) {
-  if (!compactPinPointer || e.button !== 0) return;
-  const {x,y,at} = compactPinPointer;
-  // Closing the list moves the ordinary rows below it. Consume only the
-  // continuation of this mouse gesture at the old spot, not the next click.
+function rememberPinPointer(e, shortcut) {
+  if (shortcut && modifiedPinPress(e)) return;
+  if (e.detail > 0 && e.button === 0) pinPointer = {x:e.clientX, y:e.clientY, at:e.timeStamp, shortcut};
+}
+function preventPinClickThrough(e) {
+  if (!pinPointer || e.button !== 0) return;
+  const {x,y,at,shortcut} = pinPointer;
+  // Closing the compact tray or promoting a shortcut can move rail controls.
   if (e.timeStamp - at > 1300 || Math.abs(e.clientX-x) > 4 || Math.abs(e.clientY-y) > 4 ||
-      (e.type === 'mousedown' && e.detail === 1)) { compactPinPointer = null; return; }
+      (e.type === 'mousedown' && e.detail === 1)) { pinPointer = null; return; }
+  if (shortcut && (!pinPointer.promoted || pinPointer.promoted !== S.active ||
+      modifiedPinPress(e) || !e.detail || !tabsEl.contains(e.target) || !compactPins.hidden)) {
+    pinPointer = null;
+    return;
+  }
   if (e.detail < 2) return;
   e.preventDefault(); e.stopImmediatePropagation();
 }
-for (const type of ['mousedown','click','dblclick']) document.addEventListener(type,preventCompactPinClickThrough,true);
+for (const type of ['mousedown','click','dblclick']) document.addEventListener(type,preventPinClickThrough,true);
 function selectCompactPin(entry, event) {
   if (compactPinList.hidden) return;
-  rememberCompactPinPointer(event);
+  rememberPinPointer(event);
   closeCompactPins(event.detail === 0);
   if (entry.kind === 'pin') {
     clearTabSelection(); selectionAnchor = null;
@@ -752,7 +769,7 @@ function selectCompactPin(entry, event) {
 }
 function unpinCompactTab(id, event) {
   if (!id || compactUnpinRequest) return;
-  rememberCompactPinPointer(event);
+  rememberPinPointer(event);
   const focus = compactPins.contains(document.activeElement);
   closeCompactPins(focus);
   if (focus) compactPinToggle.focus({preventScroll:true});
@@ -829,7 +846,10 @@ function leaveCompactPins() {
 }
 document.addEventListener('focusin', e => { if (!compactPins.contains(e.target)) leaveCompactPins(); });
 document.addEventListener('pointerdown', e => { if (!compactPins.contains(e.target)) leaveCompactPins(); }, true);
-window.addEventListener('blur', leaveCompactPins);
+window.addEventListener('blur', () => {
+  if (pinPointer?.shortcut) pinPointer = null;
+  leaveCompactPins();
+});
 // The webpage is a native sibling, so its clicks can miss shell DOM events.
 window.dexerion.on('dex:omnibox-release', leaveCompactPins);
 $('#tabstrip').addEventListener('dexerion:rail-layout', e => {

@@ -506,6 +506,99 @@ test('pinned rows and bookmarks share the rail without duplicate URLs or unsolic
 
 });
 
+test('expanded shortcut redraw protects the second press but allows fresh rail actions', async t => {
+  const {w,doc,$,state,calls,emit} = await shell(t);
+  const [other,pin] = state.tabs;
+  pin.pinned = true;
+  state.starredShortcuts = {rows:[other,pin],more:false};
+  const send = () => emit('dex:state',state);
+  const star = tab => $('.starred-shortcut[data-bookmark-url="'+tab.url+'"]');
+  const mouse = (node,type,detail,x) => node.dispatchEvent(new w.MouseEvent(type,{
+    bubbles:true,cancelable:true,detail,clientX:x,clientY:30,
+  }));
+  const click = (node,detail,x) => {
+    mouse(node,'mousedown',detail,x);
+    mouse(node,'click',detail,x);
+  };
+  const actions = () => calls.filter(([op]) => /^dex:(activate-|tab-pin|new-tab|duplicate-tab)/.test(op));
+  for (const [target,expected] of [
+    [()=>star(other),['dex:activate-sidebar-bookmark',other.url]],
+    [()=>$('.tab-unpin-btn'),['dex:tab-pin',pin.id,false]],
+    [()=>$('#newtab-btn'),['dex:new-tab','dexerion://newtab',false]],
+  ]) {
+    state.active = other.id;
+    send();
+    calls.length = 0;
+    const first = star(pin);
+    first.focus();
+    click(first,1,57);
+    state.active = pin.id;
+    send();
+    assert.equal(first.isConnected,false);
+    const next = target();
+    const selected = $('#rail-active-pin .tab-select');
+    assert.equal(doc.activeElement,selected);
+    assert.equal(mouse(next,'mousedown',2,57),false);
+    mouse(next,'click',2,57);
+    mouse(next,'dblclick',2,57);
+    assert.equal(doc.activeElement,selected);
+    assert.deepEqual(actions(),[['dex:activate-sidebar-bookmark',pin.url]]);
+    click(next,1,57);
+    assert.deepEqual(actions().slice(1),[expected]);
+  }
+  calls.length = 0;
+  click(star(other),1,112);
+  click($('#newtab-btn'),2,30);
+  assert.deepEqual(actions(),[['dex:activate-sidebar-bookmark',other.url],['dex:new-tab','dexerion://newtab',false]]);
+});
+
+for (const scenario of ['pending','rejected','rebuilt','ctrlKey','metaKey','shiftKey','altKey']) {
+  test('expanded shortcuts preserve input on '+scenario, async t => {
+    const {w,$,state,emit} = await shell(t);
+    const [other,pin] = state.tabs;
+    pin.pinned = true;
+    state.starredShortcuts = {rows:[other,pin],more:false};
+    const send = () => emit('dex:state',state);
+    const star = () => $('.starred-shortcut[data-bookmark-url="'+pin.url+'"]');
+    let finish, attempts = 0;
+    const invoke = w.dexerion.invoke;
+    w.dexerion.invoke = (op,...args) => {
+      if (op !== 'dex:activate-sidebar-bookmark') return invoke(op,...args);
+      if (++attempts > 1) return Promise.resolve(pin.id);
+      return new Promise((resolve,reject) => {
+        finish = () => scenario === 'rejected' ? reject(new Error('offline')) : resolve(pin.id);
+      });
+    };
+    const press = (node,detail,mods={}) => {
+      for (const type of ['mousedown','click']) node.dispatchEvent(new w.MouseEvent(type,{
+        bubbles:true,cancelable:true,clientX:57,clientY:30,detail,...mods,
+      }));
+    };
+    send();
+    const first = star();
+    press(first,1);
+    if (scenario !== 'pending') { finish(); await tick(); }
+    if (scenario.endsWith('Key')) {
+      state.active = pin.id;
+      send();
+      const next = $('#rail-active-pin .tab-select');
+      const received = [];
+      for (const type of ['mousedown','click']) next.addEventListener(type,()=>received.push(type));
+      press(next,2,{[scenario]:true});
+      assert.deepEqual(received,['mousedown','click']);
+    } else {
+      if (scenario === 'rebuilt') {
+        state.starredShortcuts.rows = [pin,other];
+        send();
+        assert.notEqual(star(),first);
+      }
+      press(star(),2);
+      assert.equal(attempts,2);
+      if (scenario === 'pending') { finish(); await tick(); }
+    }
+  });
+}
+
 test('compact pins disclose on demand without waking, keep focus and unpin the same dormant tab', async t => {
   const {w,doc,$,state,calls,emit}=await shell(t,'compact');
   const root=$('#compact-pins'), toggle=$('#compact-pin-toggle'), tray=$('#compact-pin-items');
