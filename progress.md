@@ -480,3 +480,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-190:** In an offline Privacy fixture on E-dev `9c4afc9`, a successful reset of a fictional saved permission pulled keyboard focus out of a newer edit. The draft remained intact, and only one reset request was sent. Sent the focus issue to the builder; no actual permissions, device, product code or release changed.
 
 - **DEXI-DEXERION-191:** Privacy Reset R1 passed 20 targeted offline tests for focus and form behavior. A separate defensive fixture showed that if the text-selection interface is unavailable while the page still reports focus, a successful reset can fail to appear in the UI. That exact state was not reproduced in an installed browser. Returned for a narrow guard; no actual permission, product or release change.
+
+- **DEXI-DEXERION-192:** Privacy Reset R2 passed 24 targeted offline tests and eight independent controls. The confirmed result stays visible when focus or text-selection information is unavailable, without sending a duplicate reset. No actual permissions, installed test, merge or release action.
