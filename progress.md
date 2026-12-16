@@ -554,3 +554,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-236:** The graphics restart fix passed 87 independent offline checks. A pending graphics restart blocks a competing update check, and an update already in progress keeps priority. Native restart and live updates remain untested; no product branch write.
 
 - **DEXI-DEXERION-237:** Verified the graphics restart fix landed exactly as reviewed on E-dev `b02460d`. Only the five reviewed files changed; the 87 offline checks apply. All 74 workflows and S-Release are unchanged. Native restart and live updater behavior remain untested.
+
+- **DEXI-DEXERION-238:** The named-profile session recovery fix passed 62 independent offline checks. A transient startup read error no longer overwrites saved named-profile windows in the reviewed cases. Normal first-run and deliberate deletion still work. No native recovery test or product branch write.
