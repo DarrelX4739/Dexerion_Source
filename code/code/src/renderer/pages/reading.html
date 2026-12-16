@@ -8,6 +8,9 @@
 const list = document.querySelector('#list'), filter = document.querySelector('#filter'), status = document.querySelector('#status');
 const retry = document.querySelector('#retry-reading-list');
 let items = null, painted = [], loading = false;
+const pending = new Set();
+const failures = new Map();
+let request = 0, lastSnapshot = 0, lastRefresh = 0;
 function render() {
   // Filtering is safe before load, but cannot turn unavailable data into an
   // empty-list claim or display controls for rows that were never read.
@@ -60,38 +63,65 @@ function render() {
     (target || filter).focus();
   }
 }
-function paintReadingRows(rows) {
+function paintReadingRows(rows, order) {
+  if (order < lastSnapshot) return;
+  lastSnapshot = order;
   items = rows;
-  status.textContent = '';
   list.hidden = false;
   render();
-  if (document.hasFocus() && document.activeElement === retry) filter.focus();
-  retry.hidden = true;
+}
+// The single status line shows the newest unresolved failure. A successful
+// change on another row updates the snapshot without resolving this gesture.
+function showFailure(order, source) {
+  let latest, canRefresh = false;
+  for (const failure of failures.values()) {
+    if (failure.refresh) canRefresh = true;
+    if (!latest || failure.order > latest.order) latest = failure;
+  }
+  status.textContent = latest?.message || '';
+  if (!canRefresh && document.hasFocus() && document.activeElement === retry) filter.focus();
+  retry.hidden = !canRefresh;
+  if (latest?.refresh && latest.order === order && document.hasFocus() && document.activeElement === source) retry.focus();
 }
 async function change(action, id, expected, source) {
-  try { paintReadingRows(await window.dexerion.invoke('dex:reading-list', action, id, expected)); }
-  catch (err) {
+  // Both actions share ownership across filter changes and row replacement.
+  if (!list.contains(source) || pending.has(id)) return;
+  pending.add(id);
+  const order = ++request;
+  try {
+    paintReadingRows(await window.dexerion.invoke('dex:reading-list', action, id, expected), order);
+    failures.delete(id);
+    showFailure();
+  } catch (err) {
+    if (order < lastRefresh) return;
     const message = String(err?.message || err || 'Could not change the reading list.');
-    status.textContent = message;
-    // The main process still rejects a stale target. Offer only a fresh read,
-    // never replay the old mutation, and don't take a newer focus choice.
-    if (message.endsWith('This reading-list item changed. Refresh and try again.')) {
-      retry.hidden = false;
-      if (document.hasFocus() && document.activeElement === source) retry.focus();
-    }
+    const refresh = message.endsWith('This reading-list item changed. Refresh and try again.');
+    failures.set(id, {order, message, refresh});
+    showFailure(order, source);
+  } finally {
+    pending.delete(id);
   }
 }
 async function loadReadingList() {
   if (loading) return;
   loading = true;
+  const order = ++request;
   if (!retry.hidden) retry.setAttribute('aria-disabled', 'true');
   try {
     const rows = await window.dexerion.invoke('dex:reading-list', 'list');
     if (!Array.isArray(rows)) throw new Error('Could not read your reading list. It was not changed.');
-    paintReadingRows(rows);
+    paintReadingRows(rows, order);
+    // Only an explicit read can settle failures across rows, including
+    // earlier requests whose rejection has not arrived yet.
+    lastRefresh = order;
+    for (const [id, failure] of failures) {
+      if (failure.order < order) failures.delete(id);
+    }
+    showFailure();
   } catch (err) {
-    status.textContent = err.message;
-    retry.hidden = false;
+    if (order < lastSnapshot) return;
+    failures.set(null, {order, message:err.message, refresh:true});
+    showFailure();
   } finally {
     loading = false;
     retry.removeAttribute('aria-disabled');

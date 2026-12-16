@@ -471,6 +471,207 @@ test('a same-account Reading List conflict offers a read-only retry without stea
   }
 });
 
+// Run the shipped synchronous handler with fixture data, delaying only IPC delivery.
+async function pendingReadingList(t) {
+  const source = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
+  const ipc = source.match(/  ipcMain\.handle\('dex:reading-list',[\s\S]*?(?=  ipcMain\.handle\('dex:search-keywords',)/)?.[0];
+  assert.ok(ipc);
+  const data = {readingList:['one','two'].map(id=>({id,title:id,url:'https://reading.test/'+id,read:false}))};
+  const calls = [], replies = [], saves = [];
+  let handle;
+  const profile = {canReadReadingList:()=>true, saveReadingList:(_,rows)=>{ saves.push(rows); return true; }};
+  new Function('ipcMain','parityPage','getAccountMeta','accData','profile','parity',ipc)(
+    {handle(name,fn){ assert.equal(name,'dex:reading-list'); handle=fn; }},
+    event=>event, ()=>true, ()=>data, profile, require('../../code/src/main/browser-parity'));
+  const d = await page(t,'reading',async(channel,action,id,expected)=>{
+    assert.equal(channel,'dex:reading-list');
+    calls.push([action,id]);
+    const gate = calls.length > 1 && Promise.withResolvers();
+    if (gate) replies.push(gate.resolve);
+    try { return structuredClone(handle({accountId:'fixture'},action,id,expected)); }
+    finally { if (gate) await gate.promise; }
+  });
+  const button = (id,action='toggle')=>d.querySelector(`[data-reading-id="${id}"] [data-reading-control="${action}"]`);
+  const finish = async index=>{ replies[index](); await flush(); };
+  return {d,button,finish,profile,data,calls,saves,retry:d.querySelector('#retry-reading-list'),
+    status:d.querySelector('#status'),filter:d.querySelector('#filter')};
+}
+
+for (const action of ['toggle','remove']) test('Reading List coalesces pending '+action+' across repeated activation and repaint',async t=>{
+  const {d,button,finish,calls,saves,retry,status,filter} = await pendingReadingList(t);
+  const source = button('one',action);
+  source.focus();
+  source.click();
+  source.click();
+  for (const key of ['Enter',' ']) {
+    assert.equal(source.dispatchEvent(new d.defaultView.KeyboardEvent('keydown',{key,repeat:true,cancelable:true})),false);
+  }
+  filter.dispatchEvent(new d.defaultView.Event('change'));
+  assert.equal(d.activeElement,button('one',action));
+  button('one').click();
+  button('one','remove').click();
+  assert.deepEqual(calls,[['list',undefined],[action,'one']]);
+  await finish(0);
+  assert.equal(saves.length,1);
+  assert.equal(status.textContent,'');
+  assert.ok(retry.hidden);
+  assert.equal(d.activeElement,button(action==='toggle'?'one':'two',action));
+  if (action==='toggle') {
+    assert.equal(button('one').textContent,'Mark unread');
+    button('one').click();
+    await finish(1);
+    assert.equal(button('one').textContent,'Mark read');
+    assert.equal(saves.length,2);
+  }
+});
+
+test('Reading List accepts parallel rows without painting an older acknowledgment over a newer one',async t=>{
+  const {d,button,finish,calls,filter} = await pendingReadingList(t);
+  button('one').click();
+  button('two','remove').click();
+  assert.deepEqual(calls.slice(1),[['toggle','one'],['remove','two']]);
+  filter.focus();
+  await finish(1);
+  button('one').click();
+  assert.equal(calls.length,3);
+  await finish(0);
+  assert.equal(button('two'),null);
+  assert.equal(button('one').textContent,'Mark unread');
+  assert.equal(d.activeElement,filter);
+});
+
+test('Reading List paints an earlier save without clearing a newer conflict or moving focus',async t=>{
+  const {d,button,finish,data,status,retry,filter} = await pendingReadingList(t);
+  button('one').click();
+  data.readingList = data.readingList.filter(row=>row.id!=='two');
+  const source = button('two','remove');
+  source.focus();
+  source.click();
+  filter.dispatchEvent(new d.defaultView.Event('change'));
+  await finish(1);
+  assert.equal(d.activeElement,button('two','remove'));
+  await finish(0);
+  assert.equal(button('one').textContent,'Mark unread');
+  assert.equal(d.activeElement,button('two','remove'));
+  assert.match(status.textContent,/Refresh and try again/);
+  assert.equal(retry.hidden,false);
+  retry.click();
+  await finish(2);
+  assert.equal(button('two'),null);
+  assert.equal(d.activeElement,button('one','remove'));
+});
+
+test('Reading List releases a failed save only for a deliberate new attempt',async t=>{
+  const {button,finish,profile,calls,status,retry} = await pendingReadingList(t);
+  profile.saveReadingList=()=>false;
+  button('one').click();
+  button('one').click();
+  await finish(0);
+  assert.equal(status.textContent,'Could not save the reading list.');
+  assert.ok(retry.hidden);
+  assert.equal(calls.length,2);
+  profile.saveReadingList=()=>true;
+  button('one').click();
+  await finish(1);
+  assert.equal(calls.length,3);
+  assert.equal(button('one').textContent,'Mark unread');
+  assert.equal(status.textContent,'');
+});
+
+test('Reading List ignores delayed refresh after a newer save and delayed conflict after a newer refresh',async t=>{
+  const {d,button,finish,data,calls,status,retry} = await pendingReadingList(t);
+  data.readingList[0].read=true;
+  button('one').click();
+  await finish(0);
+  assert.match(status.textContent,/Refresh and try again/);
+  retry.click();
+  retry.click();
+  button('two').focus();
+  button('two').click();
+  await finish(2);
+  await finish(1);
+  assert.equal(button('two').textContent,'Mark unread');
+  assert.equal(d.activeElement,button('two'));
+  data.readingList.forEach(row=>{row.read=false;});
+  button('one').click();
+  await finish(3);
+  button('two').click();
+  retry.click();
+  await finish(5);
+  await finish(4);
+  assert.equal(status.textContent,'');
+  assert.ok(retry.hidden);
+  assert.equal(d.activeElement,button('two'));
+  assert.equal(button('two').textContent,'Mark read');
+  assert.deepEqual(calls.map(([action])=>action),['list','toggle','list','toggle','toggle','toggle','list']);
+});
+
+for (const successFirst of [true,false]) test('Reading List preserves an independent stale Remove when Toggle succeeds '+
+  (successFirst?'first':'last'),async t=>{
+  const {d,button,finish,data,calls,status,retry,filter,saves} = await pendingReadingList(t);
+  data.readingList[0].read=true;
+  button('one','remove').focus();
+  button('one','remove').click();
+  button('two').click();
+  if (!successFirst) filter.focus();
+  await finish(successFirst?1:0);
+  await finish(successFirst?0:1);
+  assert.equal(button('one').textContent,'Mark unread');
+  assert.equal(button('two').textContent,'Mark unread');
+  assert.match(status.textContent,/Refresh and try again/);
+  assert.equal(retry.hidden,false);
+  assert.equal(d.activeElement,successFirst?button('one','remove'):filter);
+  retry.click();
+  await finish(2);
+  assert.equal(status.textContent,'');
+  assert.ok(retry.hidden);
+  assert.equal(saves.length,1);
+  assert.deepEqual(calls.map(([action])=>action),['list','remove','toggle','list']);
+});
+
+test('Reading List refresh clears only earlier failures, even when delivered after a newer error',async t=>{
+  const {button,finish,data,profile,status,retry,calls} = await pendingReadingList(t);
+  data.readingList[0].read=true;
+  button('one','remove').click();
+  await finish(0);
+  retry.click();
+  profile.saveReadingList=()=>false;
+  button('two').click();
+  await finish(2);
+  await finish(1);
+  assert.equal(button('one').textContent,'Mark unread');
+  assert.equal(status.textContent,'Could not save the reading list.');
+  assert.ok(retry.hidden);
+  profile.saveReadingList=()=>true;
+  button('two').click();
+  await finish(3);
+  assert.equal(status.textContent,'');
+  assert.equal(button('two').textContent,'Mark unread');
+  assert.deepEqual(calls.map(([action])=>action),['list','remove','list','toggle','toggle']);
+});
+
+test('Reading List successful retry resolves only its own row and reveals an outstanding conflict',async t=>{
+  const {button,finish,data,profile,status,retry} = await pendingReadingList(t);
+  data.readingList[0].read=true;
+  button('one','remove').click();
+  profile.saveReadingList=()=>false;
+  button('two').click();
+  await finish(1);
+  await finish(0);
+  assert.equal(status.textContent,'Could not save the reading list.');
+  assert.equal(retry.hidden,false,'the earlier conflict still permits a read-only refresh');
+  profile.saveReadingList=()=>true;
+  button('two').click();
+  await finish(2);
+  assert.match(status.textContent,/Refresh and try again/);
+  assert.equal(retry.hidden,false);
+  button('one','remove').click();
+  await finish(3);
+  assert.equal(button('one'),null);
+  assert.equal(status.textContent,'');
+  assert.ok(retry.hidden);
+});
+
 async function readingRetryFixture(t) {
   const calls = [];
   const d = await page(t, 'reading', (channel, action) => {
