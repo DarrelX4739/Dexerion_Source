@@ -538,3 +538,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-228:** The two-task date fix passed 124 independent offline checks, including correct deadlines across midnight, delayed consent, retry protection, and no writes on failure. The review did not land the change or verify an installed browser.
 
 - **DEXI-DEXERION-229:** Verified the multi-Task date fix landed exactly as reviewed on E-dev `3f61ec0`. Only the two reviewed files changed; the 124 offline checks apply. All 74 workflows and S-Release are unchanged. No installed or live-provider check was run.
+
+- **DEXI-DEXERION-230:** The playback control fix passed 15 independent offline checks. An old sidebar control no longer pauses or resumes a replacement document in the reviewed tests; refreshed controls still work. No product branch update or native playback verification.
