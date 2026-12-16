@@ -500,3 +500,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-202:** On E-dev `9d6c39f`, a simulated Recently Closed removal dropped keyboard focus from another row that was still visible after the list refreshed. Ordinary removal focus and search focus still worked in the same fixture. Sent to the builder; no browsing history, installed test, product or release change.
 
 - **DEXI-DEXERION-203:** Recently Closed focus R1 passed 67 offline tests and eight independent simulated scenarios on E-dev `9d6c39f`. An entry that remains visible keeps its exact keyboard action after another entry is removed or refreshed; newer focus outside the list is preserved. A separate last-entry stale case was unchanged from baseline. No actual history, installed test, product or release change.
+
+- **DEXI-DEXERION-204:** Verified Recently Closed surviving-row focus R1 landed on E-dev `d1bf30e`. Only the two reviewed files changed, so prior offline checks apply. All workflows and S-Release are unchanged. No installed-browser verification.
+
+- **DEXI-DEXERION-205:** Held the separate last-entry Reopen latest focus fix after 86 offline tests passed. It fixes one simulated focus behavior but loses focus in another model where hiding the button immediately moves focus to the page. Returned for revision. That behavior has not been verified in an installed browser. No product or release change.
