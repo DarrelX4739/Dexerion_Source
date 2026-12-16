@@ -462,3 +462,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-181:** Snip area-action R2 passed all 25 targeted offline checks, including the three failed-close cases from R1. Snip can accept a fresh selection after a failed close without repeating the preceding action. Native keyboard, dialog and capture were not tested; no product or release change.
 
 - **DEXI-DEXERION-182:** Independently verified Snip R2 landed on E-dev `7cf5fdc`. Only the two reviewed files changed, so the 25 prior offline checks apply. All 74 workflow files and S-Release are unchanged. No installed capture, keyboard, dialog or release verification.
+
+- **DEXI-DEXERION-183:** In an offline Reading List fixture on E-dev `7cf5fdc`, two quick clicks on Mark read or Remove saved the intended change once, then the duplicate showed a misleading Retry. Explicit Refresh did not replay the action, and separate rows worked independently. Sent to the builder; no native result or product change.
