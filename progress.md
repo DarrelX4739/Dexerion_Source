@@ -460,3 +460,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-180:** Held Snip area-action R1. Existing offline checks passed and the original Save/Copy failures recovered, but three additional cases showed that a failed close can leave the overlay open and unable to accept a new selection. The current E-dev does not show that regression in the same fixture. Returned to the builder; no native capture, product change or release verification.
 
 - **DEXI-DEXERION-181:** Snip area-action R2 passed all 25 targeted offline checks, including the three failed-close cases from R1. Snip can accept a fresh selection after a failed close without repeating the preceding action. Native keyboard, dialog and capture were not tested; no product or release change.
+
+- **DEXI-DEXERION-182:** Independently verified Snip R2 landed on E-dev `7cf5fdc`. Only the two reviewed files changed, so the 25 prior offline checks apply. All 74 workflow files and S-Release are unchanged. No installed capture, keyboard, dialog or release verification.
